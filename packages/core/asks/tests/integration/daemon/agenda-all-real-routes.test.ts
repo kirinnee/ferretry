@@ -436,6 +436,34 @@ describe('fy agenda all over the real routes', () => {
     expect(page).toMatch(/his answer: .*yes/u);
     expect(own.some(item => item.state === 'answered')).toBe(true);
 
+    // a Got it he pressed is answered but is not "your turn": it is left out of the answered list, a real answer stays
+    const gotIt = json(
+      await call('POST', '/v1/agendas', lead, {
+        agenda: {
+          title: 'The shed is painted',
+          topic: own[0]?.topic,
+          premise: 'Told for the record.',
+          whereWeAre: 'Done.',
+          rounds: [{ action: { type: 'got-it' }, after: 'Nothing is asked of you.' }],
+          links: { tasks: [], artifacts: [] },
+        },
+        newItem: { reason: 'a different question from the others' },
+      }),
+    ) as { id: string };
+    const read = json(await call('GET', `/v1/agendas/${gotIt.id}`, lead)) as { etag: string };
+    const pressed = await call('POST', `/v1/agendas/${gotIt.id}/answer`, OWNER, {
+      etag: read.etag,
+      reply: { type: 'got-it' },
+    });
+    expect([pressed.status, pressed.status === 200 ? '' : pressed.body]).toEqual([200, '']);
+    const afterPress = (
+      json(await call('GET', '/v1/agendas', lead, undefined, { ferret: LEAD })) as {
+        agendas: { id: string; state: string }[];
+      }
+    ).agendas;
+    expect(afterPress.find(item => item.id === gotIt.id)).toBeUndefined();
+    expect(afterPress.filter(item => item.state === 'answered').length).toBeGreaterThanOrEqual(1);
+
     // a Request is an item too, and the list marks it (a Request row is written beside the lead's first open item)
     const first = own.find(item => item.state === 'open') as { id: string };
     const raw = new Database(rig.path);

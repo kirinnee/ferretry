@@ -2,7 +2,8 @@
  * THE ITEMS A FERRET RAISED THAT STILL NEED IT, each with the topic it stands on (`fy agenda all`, which finds an item that no topic
  * read holds): the open ones, Requests among them (a Request is the question that blocks the ferret), and the latest ones the owner
  * ANSWERED that the ferret has not closed with a result yet, so that with topics off a ferret does not lose his answer after a
- * compaction. An item that is its own topic, or has none, comes with no `topic`.
+ * compaction. A Got it he pressed is not one: every item a ferret finishes with `done --result` becomes a Got it, and listing it would put it
+ * before him again and push his real answers off the 20. An item that is its own topic, or has none, comes with no `topic`.
  */
 
 import type { AskId } from '../../../contract/v2/index.ts';
@@ -39,7 +40,7 @@ interface Row {
 const SELECT =
   "SELECT a.id, a.title, a.waiting, COALESCE(a.closed_at, a.raised_at) AS at, o.topic_id, r.ask_id IS NOT NULL AS is_request FROM asks a JOIN ask_objects o ON o.ask_id = a.id LEFT JOIN ask_requests r ON r.ask_id = a.id WHERE a.kind = 'agenda' AND a.raised_by = 'agent' AND a.raiser = ?";
 const OPEN = `${SELECT} AND a.state = 'open' ORDER BY a.id DESC LIMIT ?`;
-const ANSWERED = `${SELECT} AND a.state = 'answered' AND a.close_reason IS NULL ORDER BY a.closed_at DESC, a.id DESC LIMIT ?`;
+const ANSWERED = `${SELECT} AND a.state = 'answered' AND a.close_reason IS NULL AND o.action IS NOT 'got-it' ORDER BY a.closed_at DESC, a.id DESC LIMIT ?`;
 
 const itemOf = (row: Row, state: OwnAgenda['state']): OwnAgenda => ({
   id: idText(row.id),
