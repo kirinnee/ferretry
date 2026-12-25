@@ -42,11 +42,11 @@ import { fileURLToPath } from 'node:url';
  *   4. re-measure `tests/perf/hypermedia-size.test.ts` and say what moved.
  */
 
-/** The reviewed release: tag `v0.6.2` (signed), the commit it points at, and the tag object. MIT. */
+/** The reviewed release: tag `v0.12.0` (signed), the commit it points at, and the tag object. MIT. */
 const DURIAN_PIN = {
-  tag: 'v0.6.2',
-  tagObject: 'c0a189a837a59219c9a927f13e8bc2cf7445ee77',
-  commit: '635b083de304070660d0df104df5a2055f63e944',
+  tag: 'v0.12.0',
+  tagObject: 'cde51832a6dd99555a3b970444f1bff1f8266dda',
+  commit: '56613efea79a7ab231654dfc2b1debee4b513e94',
 } as const;
 
 const PACKAGE = 'durian-hypermedia';

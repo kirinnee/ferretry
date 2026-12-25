@@ -10,6 +10,7 @@ import {
 import { ExternalLink } from '@ferretry/app/ui';
 import type { CodeSlotProps, InlineCodeSlotProps, LinkSlotProps, Slots } from 'durian-hypermedia/react/strict';
 import type { MouseEvent, ReactNode } from 'react';
+import { HypermediaMermaid } from './mermaid-slot.tsx';
 import { type ReferenceProof, referenceClick, useReferenceProof } from './reference-proof.tsx';
 
 /**
@@ -188,7 +189,12 @@ function decorated(proof: ReferenceProof | null, code: string, html: string | nu
   return decoratedCodeNodes({ code, html, resolvers: proof.trusted, isOpenable: proof.hasOpener });
 }
 
-export function HypermediaCode({ lang, text }: CodeSlotProps) {
+/** TRIAL: 0.12 has no mermaid part, so a mermaid fence arrives here and goes to the same door as before. */
+export function HypermediaCode(props: CodeSlotProps) {
+  return props.lang.toLowerCase() === 'mermaid' ? <HypermediaMermaid active src={props.text} title="" /> : <PlainCode {...props} />;
+}
+
+function PlainCode({ lang, text }: CodeSlotProps) {
   const proof = useReferenceProof();
   const language = lang.toLowerCase();
   const html = useHighlight(language)(text, language);

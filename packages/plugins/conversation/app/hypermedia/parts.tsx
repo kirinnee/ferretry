@@ -4,7 +4,6 @@ import {
   AlignmentPart,
   EditorPart,
   FileTreePart,
-  HostMermaidPart,
   type Components,
   type Slots,
   TabsPart,
@@ -16,7 +15,6 @@ import { HypermediaHeading } from './demoted-heading.tsx';
 import { FY_RENDER_COMPONENT_BLOCK, FY_RENDER_SLOTS } from './fy-render-host.tsx';
 import { HELD_COMPONENT_BLOCKS } from './held-fences.tsx';
 import { HumanSegment, UndrawnPart, withLlmText } from './llm-text.tsx';
-import { HypermediaMermaid } from './mermaid-slot.tsx';
 
 /**
  * THE PARTS A MESSAGE DRAWS, and the policy each one is drawn under (r12 H4). `durian-hypermedia/react/strict` is the
@@ -51,7 +49,7 @@ import { HypermediaMermaid } from './mermaid-slot.tsx';
  */
 type PartName = Exclude<Block['type'], 'markdown' | 'toc' | 'error' | 'host'>;
 
-export const HYPERMEDIA_PARTS: Required<Pick<Components, PartName>> = {
+export const HYPERMEDIA_PARTS: Required<Pick<Components, Exclude<PartName, 'mermaid'>>> = {
   terminal: withLlmText(heavyOnTap('terminal output', TerminalPart)),
   filetree: withLlmText(FileTreePart),
   editor: withLlmText(EditorPart),
@@ -62,7 +60,6 @@ export const HYPERMEDIA_PARTS: Required<Pick<Components, PartName>> = {
   human: HumanSegment,
   chart: UndrawnPart,
   animation: UndrawnPart,
-  mermaid: withLlmText(HostMermaidPart),
   codewalk: UndrawnPart,
 };
 
@@ -73,5 +70,4 @@ export const HYPERMEDIA_COMPONENT_BLOCKS = [FY_RENDER_COMPONENT_BLOCK, ...HELD_C
 export const HYPERMEDIA_PART_SLOTS: Slots = {
   ...FY_RENDER_SLOTS,
   Heading: HypermediaHeading,
-  Mermaid: HypermediaMermaid,
 };
