@@ -1,3 +1,5 @@
+import { appendFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { recordCommittedDeclines } from '../lib/lead-answer-feed.ts';
 import { StateLeadAnswerCursor } from '../adapters/state-store.ts';
 import { milliseconds } from '@ferretry/std';
@@ -15,7 +17,7 @@ function register({
   pulse,
   late,
 }: Pick<WardenContext, 'kernel' | 'asks' | 'nowMs' | 'pulse'> & {
-  readonly late: Pick<WardenBindings, 'autoMove' | 'leadTeller' | 'service' | 'runService' | 'syncMachineReading'>;
+  readonly late: Pick<WardenBindings, 'autoMove' | 'leadTeller' | 'service' | 'facts' | 'runService' | 'syncMachineReading'>;
 }) {
   // A flag is announced when it first appears (not on every sweep that still sees it).
   let flagged = new Set<string>();
@@ -90,7 +92,29 @@ function register({
         error => kernel.log.error('warden: the sweep timer did not start', { error: String(error) }),
       );
 
-      return { stop: () => disarm?.() };
+      // THROWAWAY (quick look B): the small look every 15 s while QL_SMALL_LOOK=1, one at a time, no model, nothing acted on.
+      let offLook: (() => void) | undefined;
+      if (process.env.QL_SMALL_LOOK === "1") {
+        let looking = false;
+        const out = join(process.env.QL_OUT ?? "/tmp", "looks.jsonl");
+        offLook = kernel.clock.every(milliseconds(15_000), () => {
+          if (looking || stopped()) return;
+          looking = true;
+          void late.service
+            .smallLook(() => late.facts.facts())
+            .then(r => appendFileSync(out, JSON.stringify(r) + "\n"))
+            .catch(e => appendFileSync(out, JSON.stringify({ error: String(e) }) + "\n"))
+            .finally(() => {
+              looking = false;
+            });
+        });
+      }
+      return {
+        stop: () => {
+          disarm?.();
+          offLook?.();
+        },
+      };
     },
   };
 }
