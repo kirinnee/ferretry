@@ -103,7 +103,11 @@ async function formOfDocument(path: string, ending: 'json' | 'jsonl'): Promise<F
 }
 
 export class FsForms implements IFormsPort {
-  constructor(private readonly place: FormsPlace) {}
+  /** `proc` is where the process table is read from: `/proc` on Linux; a test points it at a folder that is not there. */
+  constructor(
+    private readonly place: FormsPlace,
+    private readonly proc = '/proc',
+  ) {}
 
   #file(home: string): string {
     return join(home, 'state', this.place.folder, this.place.file);
@@ -201,7 +205,7 @@ export class FsForms implements IFormsPort {
   async holders(home: string): Promise<string | undefined> {
     let pids: string[];
     try {
-      pids = (await readdir('/proc')).filter(name => /^\d+$/u.test(name) && Number(name) !== process.pid);
+      pids = (await readdir(this.proc)).filter(name => /^\d+$/u.test(name) && Number(name) !== process.pid);
     } catch {
       return undefined;
     }
@@ -214,14 +218,14 @@ export class FsForms implements IFormsPort {
     for (const pid of pids) {
       let fds: string[];
       try {
-        fds = await readdir(`/proc/${pid}/fd`);
+        fds = await readdir(`${this.proc}/${pid}/fd`);
       } catch {
         continue;
       }
       for (const fd of fds) {
         let target: string;
         try {
-          target = await readlink(`/proc/${pid}/fd/${fd}`);
+          target = await readlink(`${this.proc}/${pid}/fd/${fd}`);
         } catch {
           continue;
         }
@@ -230,7 +234,7 @@ export class FsForms implements IFormsPort {
         const relative = target.slice(root.length);
         if (!DATABASE.test(relative.replace(/-(wal|shm)$/u, '')) || left(relative.split('/'), this.place.folder))
           continue;
-        const program = (await readFile(`/proc/${pid}/comm`, 'utf8').catch(() => 'a program')).trim();
+        const program = (await readFile(`${this.proc}/${pid}/comm`, 'utf8').catch(() => 'a program')).trim();
         return `${program} (process ${pid}) still has ${target.slice(root.length)} open`;
       }
     }

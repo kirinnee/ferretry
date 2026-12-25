@@ -192,6 +192,11 @@ describe('FsForms.holders — who still has a database open', () => {
     }
   });
 
+  test('a system without /proc (a Mac) claims nothing: only stopNew proves the new daemon is gone', async () => {
+    const root = await home();
+    expect(await new FsForms(PLACE, join(root, 'no-such-proc')).holders(root)).toBeUndefined();
+  });
+
   test('a home with no state folder has nothing held', async () => {
     const root = await mkdtemp(join(tmpdir(), 'fy-forms-nostate-'));
     homes.push(root);
