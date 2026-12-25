@@ -34,8 +34,61 @@ export const SurfaceKeySchema = z
   .transform(value => value.replace(/^%(?:terminal|browser):/u, ''))
   .pipe(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u, 'not a surface name or id'));
 
-/** Where a value goes: a terminal, a page, or the Vault's own store (a secure-copy paste). */
+export const InputFieldIdSchema = z
+  .string()
+  .regex(/^[a-z][a-z0-9_]{0,31}$/u, 'a field id is a short lowercase word: letters, digits and underscores');
+
+export const INPUT_MAX_SECRET_ROWS = 12;
+export const SECRET_ROW_WHY_MAX = 120;
+export const ROW_LABEL_MAX = 60;
+export const ROW_OPTION_MAX = 40;
+
+/**
+ * ONE ROW OF A MANY-SECRETS CARD, as the ferret raises it (docs/input-requests.md, "Typed secrets and ordinary rows"). A
+ * `secret` row names the secret and where it applies, plus one line on what it is for: the owner types the value and it
+ * goes straight to the Vault. An ordinary row (`text`, `yesno`, `one`) is a question whose answer is PLAIN and goes to the
+ * ferret; the card says so beside it. Which kind a row is decides how the card draws it; no word of the ferret's can
+ * change that.
+ */
+export const SecretRowSchema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    id: InputFieldIdSchema,
+    kind: z.literal('secret'),
+    name: SecretNameSchema,
+    scope: SecretScopeSchema.optional(),
+    why: boundedLine(SECRET_ROW_WHY_MAX),
+  }),
+  z.strictObject({ id: InputFieldIdSchema, kind: z.literal('text'), label: boundedLine(ROW_LABEL_MAX) }),
+  z.strictObject({ id: InputFieldIdSchema, kind: z.literal('yesno'), label: boundedLine(ROW_LABEL_MAX) }),
+  z.strictObject({
+    id: InputFieldIdSchema,
+    kind: z.literal('one'),
+    label: boundedLine(ROW_LABEL_MAX),
+    options: z.array(boundedLine(ROW_OPTION_MAX)).min(2).max(12),
+  }),
+]);
+export type SecretRow = z.infer<typeof SecretRowSchema>;
+
+/** The rows of a card must have their own ids, at least one secret, and each `one` row its own distinct options. */
+export function secretRowsProblem(rows: readonly SecretRow[]): string | undefined {
+  if (new Set(rows.map(row => row.id)).size !== rows.length) return 'each row needs its own id';
+  if (!rows.some(row => row.kind === 'secret')) return 'a many-secrets card needs at least one secret row';
+  const names = rows.flatMap(row => (row.kind === 'secret' ? [`${row.scope ?? ''}:${row.name}`] : []));
+  if (new Set(names).size !== names.length) return 'a secret may be asked for once on a card';
+  for (const row of rows)
+    if (row.kind === 'one' && new Set(row.options).size !== row.options.length)
+      return 'the options of a row must differ';
+  return undefined;
+}
+
+/** Where a value goes: a terminal, a page, or the Vault's own store (a secure-copy paste, or a card of many secrets). */
 export const InputTargetSchema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('secrets'),
+    /** Fixed: the card has no surface to name; the rows are the whole target. */
+    key: z.literal('set'),
+    rows: z.array(SecretRowSchema).min(1).max(INPUT_MAX_SECRET_ROWS),
+  }),
   z.strictObject({ kind: z.literal('terminal'), key: SurfaceKeySchema }),
   z.strictObject({ kind: z.literal('page'), key: SurfaceKeySchema }),
   z.strictObject({
@@ -86,10 +139,6 @@ export const TerminalFactsSchema = z.strictObject({
   trustedProgram: z.literal(true).optional(),
 });
 export type TerminalFacts = z.infer<typeof TerminalFactsSchema>;
-
-export const InputFieldIdSchema = z
-  .string()
-  .regex(/^[a-z][a-z0-9_]{0,31}$/u, 'a field id is a short lowercase word: letters, digits and underscores');
 
 const PageFieldSchema = z.strictObject({
   tag: boundedLine(32),
@@ -169,11 +218,31 @@ export const SecretStoreFactsSchema = z.strictObject({
   scopeId: ScopeIdSchema.optional(),
 });
 
+/** What the daemon saw for the secret rows of a many-secrets card: for each, whether the scoped name already holds a value. */
+export const SecretSetFactsSchema = z.strictObject({
+  kind: z.literal('secrets'),
+  rows: z
+    .array(
+      z.strictObject({
+        id: InputFieldIdSchema,
+        name: SecretNameSchema,
+        exists: z.boolean(),
+        scope: z.enum(['project', 'ferret']).optional(),
+        scopeId: ScopeIdSchema.optional(),
+        /** A wider value of this name exists (the machine's, or the project's) and this narrower one will hide it for these ferrets. */
+        hides: z.boolean().optional(),
+      }),
+    )
+    .min(1)
+    .max(INPUT_MAX_SECRET_ROWS),
+});
+
 /** WHAT THE DAEMON SAW at the target, drawn large on the card; re-observed before it types. */
 export const InputTargetFactsSchema = z.discriminatedUnion('kind', [
   TerminalFactsSchema,
   PageFactsSchema,
   SecretStoreFactsSchema,
+  SecretSetFactsSchema,
 ]);
 export type InputTargetFacts = z.infer<typeof InputTargetFactsSchema>;
 

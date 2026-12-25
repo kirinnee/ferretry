@@ -12,11 +12,12 @@ import {
   type InputSensitivity,
   InputSensitivitySchema,
   InputSubmitModeSchema,
+  SecretRowResultSchema,
 } from './inputs.ts';
 import { SecretScopeSchema } from './secret-scopes.ts';
 import { MIN_SECRET_VALUE_LENGTH, SecretNameSchema } from './secrets.ts';
 import {
-  INPUT_MAX_FIELDS,
+  INPUT_MAX_SECRET_ROWS,
   InputFieldIdSchema,
   InputTargetFactsSchema,
   InputTargetSchema,
@@ -641,7 +642,9 @@ export const InputRequestSchema = z.strictObject({
   /** The most careful of the fields' sensitivities: what the journal and the audit record. */
   sensitivity: ReadInputSensitivitySchema,
   /** The values the card asks for, in the order the daemon types them. A terminal's request has exactly one. */
-  fields: z.array(InputRequestFieldSchema).min(1).max(INPUT_MAX_FIELDS),
+  fields: z.array(InputRequestFieldSchema).min(1).max(INPUT_MAX_SECRET_ROWS),
+  /** A many-secrets card: what each secret row came to so far. Statuses only; the owner's card and the ferret read the same. */
+  results: z.array(SecretRowResultSchema).max(INPUT_MAX_SECRET_ROWS).optional(),
   submit: InputSubmitModeSchema,
   raisedAt: InstantSchema,
   expiresAt: InstantSchema,
@@ -703,8 +706,13 @@ export const InputDeliverBodySchema = z
         }),
       )
       .min(1)
-      .max(INPUT_MAX_FIELDS)
+      .max(INPUT_MAX_SECRET_ROWS)
       .optional(),
+    /**
+     * A many-secrets card: the secret rows whose existing value the owner ticked "replace" for. A row that exists and is not named
+     * here is refused, whatever the box holds; the others are still written.
+     */
+    replace: z.array(InputFieldIdSchema).max(INPUT_MAX_SECRET_ROWS).optional(),
     /** A saved login, by its handle: the daemon types the fields the request needs from it. */
     entry: LoginEntryIdSchema.optional(),
     /**
@@ -793,6 +801,13 @@ export const InputDeliverBodySchema = z
         message: 'send a value: padded, fields, a saved entry, or sealed for a paste',
       });
     }
+    if (body.replace !== undefined && body.fields === undefined) {
+      context.addIssue({
+        code: 'custom',
+        message: 'replace names rows of a card: send it with fields',
+        path: ['replace'],
+      });
+    }
     if (body.fields !== undefined) {
       const problem = fieldsProblem(body.fields.map(typed => ({ id: typed.field })));
       if (problem !== undefined) context.addIssue({ code: 'custom', path: ['fields'], message: problem });
@@ -820,6 +835,8 @@ export const InputDeliverResultSchema = z.strictObject({
   state: InputRequestStateSchema,
   submitted: z.boolean(),
   reason: InputReasonSchema.optional(),
+  /** A many-secrets card: what each row came to, whole, after this deliver. */
+  results: z.array(SecretRowResultSchema).max(INPUT_MAX_SECRET_ROWS).optional(),
   /**
    * What came of "Save as", when it was asked for. The value was typed either way: a save that failed
    * says why (`problem`, a fixed sentence) and the owner can save it from Settings instead.

@@ -1,7 +1,13 @@
 import { defineState } from '@ferretry/kernel/contract';
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
-import { INPUT_MAX_FIELDS, InputFieldIdSchema, InputTargetSchema } from './targets.ts';
+import {
+  INPUT_MAX_FIELDS,
+  INPUT_MAX_SECRET_ROWS,
+  InputFieldIdSchema,
+  InputTargetSchema,
+  secretRowsProblem,
+} from './targets.ts';
 
 /**
  * Input requests (today's `protocol/src/lib/input-request.ts`): a card asking the owner to type a value into a target.
@@ -96,6 +102,23 @@ export const InputHoldSchema = z.strictObject({
 
 const FieldLabelSchema = z.string().trim().min(1).max(60);
 
+/**
+ * WHAT ONE SECRET ROW CAME TO. `saved`: a new secret was written. `replaced`: the owner ticked "replace" and an existing
+ * one was overwritten. `not_given`: the owner left the box empty. `refused`: it was not written, and `sentence` says why in a
+ * fixed sentence that carries no value and none of the ferret's words. A `saved` or `replaced` row is never written again.
+ */
+export const SECRET_ROW_STATUSES = ['saved', 'replaced', 'not_given', 'refused'] as const;
+export const SecretRowResultSchema = z
+  .strictObject({
+    id: InputFieldIdSchema,
+    status: z.enum(SECRET_ROW_STATUSES),
+    sentence: z.string().trim().min(1).max(240).optional(),
+  })
+  .refine(result => (result.status === 'refused') === (result.sentence !== undefined), {
+    message: 'only a refused row says why',
+  });
+export type SecretRowResult = z.infer<typeof SecretRowResultSchema>;
+
 /** One value a card asks for, as the ferret raises it (today's `InputFieldRaiseSchema`). */
 export const InputFieldRaiseSchema = z.strictObject({
   id: InputFieldIdSchema,
@@ -136,6 +159,14 @@ export const InputRaiseSchema = z
     source: z.strictObject({ kind: z.literal('sealed'), name: z.string().min(1).max(64) }).optional(),
   })
   .superRefine((raise, context) => {
+    if (raise.target.kind === 'secrets') {
+      // The rows ARE the fields of a many-secrets card: nothing else names a value, a sensitivity or a paste.
+      if (raise.sensitivity !== undefined || raise.fields !== undefined || raise.source !== undefined)
+        context.addIssue({ code: 'custom', message: 'a many-secrets card names its rows in the target, nothing else' });
+      const problem = secretRowsProblem(raise.target.rows);
+      if (problem !== undefined) context.addIssue({ code: 'custom', path: ['target', 'rows'], message: problem });
+      return;
+    }
     if ((raise.sensitivity === undefined) === (raise.fields === undefined))
       context.addIssue({ code: 'custom', message: 'name the sensitivity of one value, or the fields of several' });
     const ids = (raise.fields ?? []).map(field => field.id);
@@ -152,6 +183,8 @@ export const InputRequestRecordSchema = z.strictObject({
   raise: InputRaiseSchema,
   state: InputRequestStateSchema,
   reason: InputReasonSchema.optional(),
+  /** A many-secrets card: what each row came to so far (statuses only; never a value). It survives a restart. */
+  results: z.array(SecretRowResultSchema).max(INPUT_MAX_SECRET_ROWS).optional(),
   raisedAt: InstantSchema,
   expiresAt: InstantSchema,
   /** Producer-owned generation and wording, retained with the request rather than inferred from Asks rows. */
