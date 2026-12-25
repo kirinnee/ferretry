@@ -6,7 +6,7 @@ import {
   textResponse,
 } from '@ferretry/kernel/contract';
 import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
-import { ferretOf, isFerretCall, openLooseningAct, OWNER_ONLY_CODE } from '@ferretry/core-gate/contract';
+import { ferretOf, isFerretCall, OWNER_ONLY_CODE } from '@ferretry/core-gate/contract';
 import {
   DialogLearnRequestSchema,
   WardenSettingsSaveSchema,
@@ -18,6 +18,7 @@ import { parseBody, parseOptionalBody } from './lib/body.ts';
 import { WardenConfigHeld, WardenConfigMoved, WardenConfigRefused } from './adapters/index.ts';
 import type { WardenDialogs, WardenSubsystem } from './subsystem.ts';
 import { OnePressRefused } from './lib/one-press.ts';
+import { savePressed } from './lib/one-press-route.ts';
 import { createOnePress, type OnePressContext } from './lib/one-press-wiring.ts';
 import { DialogLearnRefused, WardenRequestError, type WardenRequestFailure } from './lib/index.ts';
 import {
@@ -162,42 +163,18 @@ export function wardenRoutes(
       // The held sentences come back with THIS change's view, so two changes in flight never answer each other's.
       const { nameJevKey, autoMoveLogins, ...patch } = await parseBody(call.request, WardenSettingsSaveSchema);
       const marked = (autoMoveLogins?.allow.length ?? 0) + (autoMoveLogins?.stop.length ?? 0) > 0;
-      if (!marked) return jsonResponse(await subsystem.updateConfig(patch, { nameJevKey: nameJevKey === true }));
-      // ONE save of the settings AND the logins' marks: one passkey (the act below) covers every loosening of this request.
-      if (onePress === undefined || autoMoveLogins === undefined || !onePress.available())
-        throw new ApiError(
-          503,
-          'logins are not available here, so no login can be marked; nothing was saved',
-          'plugin_unavailable',
-        );
-      const effect = await onePress.effectOf(autoMoveLogins);
-      const hasSettings = nameJevKey === true || Object.values(patch).some(value => value !== undefined);
-      // Only a mark GIVEN loosens by itself; marks taken away and a settings write that loosens are judged as ever.
-      const act =
-        effect.allow.length > 0
-          ? openLooseningAct(call, 'save these settings and let these logins move ferrets by themselves')
-          : undefined;
-      if (act !== undefined && 'refused' in act) return act.refused;
-      try {
-        let view: Awaited<ReturnType<typeof subsystem.updateConfig>> | undefined;
-        const done = await onePress.run(
-          effect,
-          hasSettings
-            ? async () => {
-                view = await subsystem.updateConfig(patch, { nameJevKey: nameJevKey === true });
-                return view.held ?? [];
-              }
-            : undefined,
-        );
-        const base = view ?? (await subsystem.config());
-        return jsonResponse({
-          ...base,
-          ...(done.held.length > 0 ? { held: [...done.held] } : {}),
-          onePress: done.report,
-        });
-      } finally {
-        act?.end();
-      }
+      if (!marked || autoMoveLogins === undefined)
+        return jsonResponse(await subsystem.updateConfig(patch, { nameJevKey: nameJevKey === true }));
+      // ONE save of the settings AND the logins' marks: one passkey (the act in `savePressed`) covers every loosening of this request.
+      return await savePressed({
+        call,
+        onePress,
+        marks: autoMoveLogins,
+        patch,
+        nameJevKey: nameJevKey === true,
+        updateConfig: subsystem.updateConfig as never,
+        config: async () => await subsystem.config(),
+      });
     }),
     // Names the one reference `warden.yaml` needs before the kernel spends the stored Jev key. No body: nothing a caller
     // sends is read, and the answer is the settings view, which says whether it is named — never the key.

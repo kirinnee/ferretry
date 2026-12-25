@@ -9,7 +9,13 @@
  *
  * Names only. A login is named by its id; nothing it holds is read.
  */
-import type { OnePressPlanFile, OnePressReport, OnePressStep, WardenAutoMoveLogins } from '../../contract/one-press.ts';
+import {
+  onePressSentence,
+  type OnePressPlanFile,
+  type OnePressReport,
+  type OnePressStep,
+  type WardenAutoMoveLogins,
+} from '../../contract/one-press.ts';
 
 /** A refusal the route answers as a plain sentence; nothing was written when `written` is empty. */
 export class OnePressRefused extends Error {
@@ -22,6 +28,21 @@ export class OnePressRefused extends Error {
     this.name = 'OnePressRefused';
   }
 }
+
+/**
+ * A write that is KNOWN not to have landed (refused, or the file moved before the write): its file reads "not saved". Any other
+ * throw says nothing about whether the file was written, so it reads "may be in effect" until the live state is looked at again.
+ */
+export class NotWritten extends Error {
+  readonly notWritten = true as const;
+  constructor(message: string) {
+    super(message);
+    this.name = 'NotWritten';
+  }
+}
+
+/** What the live state says of one file after its write threw. */
+export type OnePressSighting = 'in-effect' | 'not-in-effect' | 'unknown';
 
 /** The plan of the last save, kept between daemon runs. */
 export interface OnePressPlanStore {
@@ -37,6 +58,8 @@ export interface OnePressDeps {
   readonly setMark: (id: string, allowed: boolean) => Promise<{ readonly held: readonly string[] }>;
   /** The settings write (`warden.yaml`): the sentences of what the kernel held, none when it is in effect. */
   readonly saveSettings: () => Promise<{ readonly held: readonly string[] }>;
+  /** After a write threw: is the file's change in effect, looking at the live state (never at what the write said). */
+  readonly sight: (step: OnePressStep) => Promise<OnePressSighting>;
   readonly plans: OnePressPlanStore;
   readonly now: () => string;
 }
@@ -48,13 +71,37 @@ export interface OnePressEffect {
 }
 
 /** Whether the report says a file may or may not have landed. */
-export const reportOf = (plan: OnePressPlanFile): OnePressReport => ({
-  startedAt: plan.startedAt,
-  files: plan.steps,
-  unfinished: plan.steps.some(
-    step => step.status === 'running' || step.status === 'waiting' || step.status === 'failed',
-  ),
-});
+export const reportOf = (plan: OnePressPlanFile): OnePressReport => {
+  const landed = plan.steps.some(step => step.status === 'done' || step.status === 'held');
+  return {
+    startedAt: plan.startedAt,
+    files: plan.steps,
+    // Not finished: a file whose write left no word (`running`), or some files landed and others never did. A save of which
+    // NOTHING landed was answered to the person when it failed and leaves nothing half done.
+    unfinished:
+      plan.steps.some(step => step.status === 'running') ||
+      (landed && plan.steps.some(step => step.status === 'waiting' || step.status === 'failed')),
+  };
+};
+
+/**
+ * The plan of the last save read against what is live NOW: a mark whose write left no word (`running`) is in effect when the
+ * file says so and not when it does not; the settings file cannot be compared and stays `running`.
+ */
+export async function resolveAgainst(
+  plan: OnePressPlanFile,
+  sight: (step: OnePressStep) => Promise<OnePressSighting>,
+): Promise<OnePressPlanFile> {
+  const steps = await Promise.all(
+    plan.steps.map(async (step): Promise<OnePressStep> => {
+      if (step.status !== 'running') return step;
+      const seen = await sight(step).catch((): OnePressSighting => 'unknown');
+      if (seen === 'in-effect') return { ...step, status: 'done' };
+      return seen === 'not-in-effect' ? { ...step, status: 'failed' } : step;
+    }),
+  );
+  return { ...plan, steps };
+}
 
 const fileOf = (id: string): string => `logins/${id}.yaml`;
 
@@ -112,12 +159,18 @@ export async function onePressSave(
       held.push(...outcome.held);
       await set(index, outcome.held.length > 0 ? 'held' : 'done');
     } catch (error) {
-      await set(index, 'failed').catch(() => undefined);
+      // A write that threw may still have landed: only a refusal that says nothing was written reads "not saved"; the rest is
+      // looked up in the live state, and when even that cannot be read the file stays "may be in effect".
+      const seen: OnePressSighting =
+        error instanceof NotWritten ? 'not-in-effect' : await deps.sight(step).catch((): OnePressSighting => 'unknown');
+      const status = seen === 'in-effect' ? 'done' : seen === 'not-in-effect' ? 'failed' : 'running';
+      await set(index, status).catch(() => undefined);
       const report = reportOf({ ...plan, steps: [...plan.steps] });
       const sentence = error instanceof Error ? error.message : 'the file was refused';
+      const verdict = status === 'failed' ? 'was not saved' : status === 'done' ? 'was saved, but the write ended with an error' : 'may be in effect: the write ended with an error and the file could not be read again';
       throw new OnePressRefused(
         step.kind === 'settings' ? 'settings_refused' : 'login_change_refused',
-        `${step.file} was not saved: ${sentence}. ${describe(report)}`,
+        `${step.file} ${verdict}: ${sentence}. ${describe(report)}`,
         report,
       );
     }
@@ -125,15 +178,5 @@ export async function onePressSave(
   return { report: reportOf({ ...plan, steps: [...plan.steps] }), held };
 }
 
-/** One plain sentence of where a save stands: what is in effect, what may be, what never started. */
-export function describe(report: OnePressReport): string {
-  const of = (...statuses: OnePressStep['status'][]): string[] =>
-    report.files.filter(step => statuses.includes(step.status)).map(step => step.file);
-  const parts = [
-    of('done').length > 0 ? `In effect: ${of('done').join(', ')}.` : '',
-    of('held').length > 0 ? `Waiting for your OK: ${of('held').join(', ')}.` : '',
-    of('running').length > 0 ? `May be in effect: ${of('running').join(', ')}.` : '',
-    of('waiting', 'failed').length > 0 ? `Not saved: ${of('waiting', 'failed').join(', ')}.` : '',
-  ].filter(part => part !== '');
-  return parts.join(' ');
-}
+/** One plain sentence of where a save stands (the contract's, so the page says it in the same words). */
+export const describe = onePressSentence;
