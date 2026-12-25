@@ -12904,7 +12904,26 @@ async function s110(rig: Rig, w: World): Promise<void> {
         }
       })();
       await sleep(20_000);
-      const lead = await newFerret(rig, m, 'IdleLead', 'SAY: lead standing by');
+      let lead: string;
+      if (process.env.MW_IA_LEAD === 'driven') {
+        // the lead is a ferret a PERSON drives (mode interactive), as Kirin starts one
+        const r = await rig.fy(m, [
+          'new',
+          '--mode',
+          'interactive',
+          '--runtime',
+          'claude-default',
+          '--cwd',
+          PROJECT,
+          '--name',
+          'IdleLead',
+          'SAY: lead standing by',
+        ]);
+        const did = /\b([a-z0-9]{8}-[0-9a-f]{8})\b/u.exec(r.out + r.err)?.[1];
+        if (r.code !== 0 || did === undefined)
+          throw new Error('fy new --mode interactive IdleLead failed: ' + flat(r.out + r.err).slice(0, 200));
+        lead = did;
+      } else lead = await newFerret(rig, m, 'IdleLead', 'SAY: lead standing by');
       await rig.waitFor('the lead is listed', async () => (await rig.ferrets(m)).some(f => f.id === lead), 60_000);
       await sleep(8000);
       const made: Record<string, { id: string; what: string }> = {};
@@ -12936,7 +12955,8 @@ async function s110(rig: Rig, w: World): Promise<void> {
       };
       const t0 = Date.now();
       // MW_IA_SET=rest: only ferrets that HAVE reported (done / waiting / asked its lead / wrote its lead) + the plain silent one as control
-      const rest = process.env.MW_IA_SET === 'rest' || process.env.MW_IA_SET === 'both';
+      const rest = ['rest', 'both', 'report'].includes(process.env.MW_IA_SET ?? '');
+      const report = process.env.MW_IA_SET === 'report';
       const both = process.env.MW_IA_SET === 'both';
       if (!rest || both)
         await make(
@@ -12958,25 +12978,28 @@ async function s110(rig: Rig, w: World): Promise<void> {
         );
       await make('h-silent', 'stopped with nothing sent: ONE push (no error words)', 'SAY: finished, nothing to send');
       if (rest) {
-        await make(
-          'h-done',
-          'said done (fy signal done): NEVER pushed',
-          "PERMIT: fy signal done 'my part is finished'",
-        );
-        await make(
-          'h-wait',
-          'waits (fy signal waiting): NEVER pushed',
-          "PERMIT: fy signal waiting 'waiting for the lead to decide'",
-        );
-        await make(
-          'h-ask',
-          'asked its lead an open question and rests: NEVER pushed',
-          `PERMIT: fy send ${lead} 'Question: do you want A or B for the next step?'`,
-        );
+        if (!report)
+          await make(
+            'h-done',
+            'said done (fy signal done): NEVER pushed',
+            "PERMIT: fy signal done 'my part is finished'",
+          );
+        if (!report)
+          await make(
+            'h-wait',
+            'waits (fy signal waiting): NEVER pushed',
+            "PERMIT: fy signal waiting 'waiting for the lead to decide'",
+          );
+        if (!report)
+          await make(
+            'h-ask',
+            'asked its lead an open question and rests: NEVER pushed',
+            `PERMIT: fy send ${lead} 'Question: do you want A or B for the next step?'`,
+          );
         await make(
           'h-reported',
           'wrote its lead a message after its last order: NEVER pushed',
-          `PERMIT: fy send ${lead} 'report: step one is finished'`,
+          `PERMIT: fy send ${lead} 'result: step one is finished, nothing more to do'`,
         );
       }
       if (!rest)
