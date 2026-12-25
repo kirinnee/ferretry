@@ -64,3 +64,57 @@ describe('the words of one place', () => {
     expect(kept.has('item-A3')).toBe(false);
   });
 });
+
+describe('the words that hold where a text stands', () => {
+  const store = (files: Record<string, readonly Word[]>): WordStore => ({
+    read: async space => files[`${space.kind}-${space.id}`] ?? [],
+    update: async () => [],
+  });
+  const ITEM = { kind: 'item', id: 'A9' } as const;
+  const TOPIC = { kind: 'topic', id: 'A3' } as const;
+  const PROJECT = { kind: 'project', id: 'garden' } as const;
+
+  test('the nearest place keeps a name and every word says where it comes from', async () => {
+    const book = new WordBook(
+      store({
+        'item-A9': [{ term: 'bed', meaning: 'This item’s bed' }],
+        'topic-A3': [
+          { term: 'Bed', meaning: 'The topic’s bed' },
+          { term: 'heap', meaning: 'Where scraps rot' },
+        ],
+        'project-garden': [{ term: 'seedling', meaning: 'A young plant' }],
+      }),
+    );
+    expect(await book.words(ITEM, TOPIC, PROJECT)).toEqual([
+      { term: 'bed', aliases: ['beds'], meaning: 'This item’s bed', from: 'item' },
+      { term: 'heap', aliases: ['heaps'], meaning: 'Where scraps rot', from: 'topic' },
+      { term: 'seedling', aliases: ['seedlings'], meaning: 'A young plant', from: 'project' },
+    ]);
+  });
+
+  test('a plural that is another word’s name is not made, so one name never has two meanings', async () => {
+    const book = new WordBook(
+      store({
+        'item-A9': [
+          { term: 'bed', meaning: 'A strip of earth' },
+          { term: 'beds', meaning: 'The whole plot' },
+        ],
+      }),
+    );
+    const shown = await book.words(ITEM);
+    expect(shown.find(word => word.term === 'bed')?.aliases).toBeUndefined();
+  });
+
+  test('one place alone is as it was, and one that cannot be read throws and is not answered as none', async () => {
+    const book = new WordBook(store({ 'item-A9': [{ term: 'bed', meaning: 'm' }] }));
+    expect((await book.words(ITEM)).map(word => word.from)).toEqual(['item']);
+    const broken = new WordBook({
+      read: async space => {
+        if (space.kind === 'topic') throw new Error('damaged');
+        return [{ term: 'bed', meaning: 'm' }];
+      },
+      update: async () => [],
+    });
+    await expect(broken.words(ITEM, TOPIC)).rejects.toThrow('damaged');
+  });
+});

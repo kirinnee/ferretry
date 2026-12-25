@@ -21,6 +21,7 @@
     "@ferretry/core-ferrets": "workspace:*",
     "@ferretry/core-gate": "workspace:*",
     "@ferretry/kernel": "workspace:*",
+    "yaml": "2.9.0",
     "zod": "4.4.3"
   },
   "sideEffects": false
