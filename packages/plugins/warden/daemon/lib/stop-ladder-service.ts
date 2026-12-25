@@ -248,7 +248,8 @@ export class StopLadderService {
 
   private async look(): Promise<void> {
     let memory = await this.load();
-    if (!Object.values(memory.points).some(point => isLive(point) || this.eventsDue(point))) return;
+    // A closed point still on the owner's item (`listed`) keeps the look going: the item is closed by the look that finds nothing left.
+    if (!Object.values(memory.points).some(point => isLive(point) || this.eventsDue(point) || point.listed === true)) return;
     const nowMs = this.ports.nowMs();
     const fleet = await this.fleetMap();
     // An unreadable fleet changes nothing but the hard end, which needs no fleet.
@@ -438,6 +439,12 @@ export class StopLadderService {
     const lines = waiting.filter(point => point.stop.ownerCard === undefined).map(ownerLine);
     try {
       await this.ports.ownerList(lines);
+      // The item now says what waits: a closed point is no longer on it.
+      for (const point of Object.values(next.points))
+        if (point.listed === true && point.state !== 'needs-owner') {
+          const { listed: _listed, ...rest } = point;
+          next = { ...next, points: { ...next.points, [point.stop.key]: rest } };
+        }
       for (const point of waiting) {
         if (point.stop.ownerCard === undefined && point.listed !== true)
           next = {

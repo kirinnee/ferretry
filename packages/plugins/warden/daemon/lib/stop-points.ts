@@ -280,9 +280,15 @@ export function planLadder(memory: StopsMemory, look: LadderLook): LadderPlan {
     if (waiting.state !== 'needs-owner' || waiting.stop.kind !== 'stopped') continue;
     if (waiting.stop.finished === true || waiting.stop.ownerCard !== undefined) continue;
     const now = look.ferretsNow(waiting);
-    // At the owner a ferret that runs for two looks has gone on again, seen stopped before or not (a ferret with no lead reaches the owner
-    // in the same look it was first read, or was already up by then).
-    if (now === 'running' && look.runningSteady?.(waiting) !== false)
+    // At the owner a ferret that runs for two looks has gone on again. One never SEEN stopped counts only after a whole step: the Warden's
+    // own stops write the point BEFORE the act, and a polite stop takes 10 to 20 s to land, so a ferret that still runs a few looks later
+    // may be about to be stopped; after ten minutes no act can still be under way.
+    const stopAt = instantMs(waiting.stop.at) ?? instantMs(waiting.openedAt) ?? nowMs;
+    if (
+      now === 'running' &&
+      (waiting.sawStopped === true || nowMs - stopAt >= STOP_STEP_MS) &&
+      look.runningSteady?.(waiting) !== false
+    )
       next = withPoint(next, { ...waiting, state: 'settled', settled: 'it runs again', closedAt: nowIso(nowMs) });
     else if (now === 'stopped' && waiting.sawStopped !== true) next = withPoint(next, { ...waiting, sawStopped: true });
   }

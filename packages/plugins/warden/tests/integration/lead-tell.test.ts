@@ -436,3 +436,32 @@ describe('the memory of what was told', () => {
     should(points[0]?.stop.key).startWith('warden:died:dead:');
   });
 });
+
+describe('a ferret on a usage limit, read by the stop ladder', () => {
+  const stateOf = async (w: ReturnType<typeof world>) =>
+    (await w.points()).find(point => point.stop.key.startsWith('warden:died:dead:'))?.state;
+  it('should keep a stop open while its ferret only stands still on a limit, and close it two looks after the limit is over', async () => {
+    // Arrange: the ferret died, the ladder saw it stopped, then it is started again but its pane shows a usage limit (Ferrets says plain "working")
+    const w = world({ autoResume: false, parent: {} });
+    await w.sweep();
+    await w.pass(10_000);
+    should(await stateOf(w)).equal('open');
+    await w.ferrets.resume(ferretId('dead'));
+    w.ferrets.setPaneLimits([
+      { ferret: ferretId('dead'), notice: 'usage window', spend: false, retryAt: DIED_AT + 3_600_000 },
+    ]);
+
+    // Act: many looks while it is limited
+    await w.pass(40_000);
+
+    // Assert: a limited ferret is not going on, so nobody took the stop over
+    should(await stateOf(w)).equal('open');
+
+    // Act: the limit is over and the ferret runs
+    w.ferrets.setPaneLimits([]);
+    await w.pass(30_000);
+
+    // Assert
+    should(await stateOf(w)).equal('settled');
+  });
+});
