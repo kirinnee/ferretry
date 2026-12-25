@@ -125,11 +125,15 @@ class FakeLedger implements SendLedger {
     return { record, created: true };
   }
 
+  /** A revision that throws, as a ledger that cannot be written does. */
+  reviseThrows: Error | undefined;
+
   async revise(
     _id: SessionId,
     sendId: string,
     patch: Partial<Pick<SendRecord, 'path' | 'matchText' | 'payloadFile' | 'held' | 'turn'>>,
   ): Promise<SendRecord | undefined> {
+    if (this.reviseThrows !== undefined) throw this.reviseThrows;
     if (this.reviseRefuses) return undefined;
     const current = this.records.get(sendId);
     if (current === undefined) return undefined;
@@ -1311,6 +1315,25 @@ describe('re-attempting a send under its original id', () => {
         });
         should(ledger.only().matchText).equal(terminal.typed[0]);
         should(record).match({ fate: 'queued', busyTyped: true });
+      }
+    });
+
+    it('waits, typing nothing, when the body is long and its row cannot be revised to name the file', async () => {
+      for (const failure of ['refuses', 'throws'] as const) {
+        const long = 'x'.repeat(1_500);
+        const { service, terminal, ledger } = await settled('accepted', {
+          untyped: true,
+          message: long,
+          matchText: long,
+        });
+        terminal.notReady = busy;
+        if (failure === 'refuses') ledger.reviseRefuses = true;
+        else ledger.reviseThrows = new Error('ledger unwritable');
+
+        const withheld = await service.reattempt(ID, 'send-1', { by: 'daemon' }).catch((error: unknown) => error);
+
+        should(withheld).be.instanceof(SendRetypeWithheld);
+        should(terminal.calls).not.containEql('queue');
       }
     });
 
