@@ -164,8 +164,9 @@ describe('the item names the task by its own title', () => {
     expect((await raisedFor(stuck(1000, { kind: 'busy', cause: 'load' }), titleOf)).title).toBe(
       `${TITLE} is waiting for this computer`,
     );
+    // 19 characters are left for the title next to " waits: the disk is nearly full": cut at a word.
     expect((await raisedFor(stuck(1000, { kind: 'busy', cause: 'disk' }), titleOf)).title).toBe(
-      `${TITLE} waits: the disk is nearly full`,
+      'Tidy the sign-in… waits: the disk is nearly full',
     );
     expect(asked).toEqual(['F1', 'F1', 'F1']);
     for (const run of [stuck(1000), stuck(1000, { kind: 'busy', cause: 'disk' })]) {

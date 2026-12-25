@@ -77,11 +77,17 @@ export const passWords = (input: {
   /** Where the work lives, read from git at the pass; absent says nothing. */
   readonly placed?: Placement | undefined;
 }): string => {
-  const built = input.moved
-    ? 'The task is built.'
-    : `NOT built (${clip(input.reason ?? 'the Board said no', 50)}): move it yourself.`;
   const rule = "Merge only this commit, with your topic's grant or the owner's yes; else tell the owner.";
-  const head = `Rounds passed for ${input.task} on ${input.sha.slice(0, 8)}. ${built}`;
+  // The Board's refusal is told in its own words first; when the message is tight it is cut shorter, then left out (the lead looks at
+  // the Board for it): the pushed and main words and the pull request address are worth more than the reason.
+  const headWith = (reasonMax: number): string => {
+    const built = input.moved
+      ? 'The task is built.'
+      : reasonMax === 0
+        ? 'NOT built: move it yourself.'
+        : `NOT built (${clip(input.reason ?? 'the Board said no', reasonMax)}): move it yourself.`;
+    return `Rounds passed for ${input.task} on ${input.sha.slice(0, 8)}. ${built}`;
+  };
   const notes =
     input.notes === 0
       ? ''
@@ -97,20 +103,26 @@ export const passWords = (input: {
     const words = placementWords(input.placed, named);
     return words === '' ? '' : ` ${words}`;
   };
-  // A pull request address is NEVER cut: the notes sentence goes first when the message is too tall, then the branch's name (the
-  // pushed and main words stay: they are what the lead must not guess), and an address that still does not fit is replaced by the
-  // pointer to the full reading. The last form always fits.
-  for (const [named, withNotes] of [
-    [true, true],
-    [true, false],
-    [false, false],
-  ] as const) {
-    const text = `${head}${at(named)}${where(input.pr)} ${rule}${withNotes ? notes : ''}`;
+  const pointer = `Its pull request: ${SHOWN_COMMANDS.roundShow(input.task)}.`;
+  // A pull request address is NEVER cut. When the message is too tall, in this order: the notes sentence goes, then the branch's name,
+  // then the Board's reason is cut and left out (the pushed and main words stay: they are what the lead must not guess); an address
+  // that still does not fit is replaced by the pointer to the full reading. The last form always fits.
+  const forms: readonly (readonly [named: boolean, withNotes: boolean, reasonMax: number])[] = [
+    [true, true, 50],
+    [true, false, 50],
+    [false, false, 50],
+    [false, false, 15],
+    [false, false, 0],
+  ];
+  for (const [named, withNotes, reasonMax] of forms) {
+    const text = `${headWith(reasonMax)}${at(named)}${where(input.pr)} ${rule}${withNotes ? notes : ''}`;
     if (text.length <= room) return text;
   }
-  const pointer = `${head} Its pull request: ${SHOWN_COMMANDS.roundShow(input.task)}. ${rule}`;
-  const placed = `${head}${at(false)} Its pull request: ${SHOWN_COMMANDS.roundShow(input.task)}. ${rule}`;
-  return placed.length <= room ? placed : pointer;
+  for (const reasonMax of [50, 15, 0]) {
+    const placed = `${headWith(reasonMax)}${at(false)} ${pointer} ${rule}`;
+    if (placed.length <= room) return placed;
+  }
+  return `${headWith(50)} ${pointer} ${rule}`;
 };
 
 /** "Rounds stopped": why, what happened to the task, and what the lead does next. */

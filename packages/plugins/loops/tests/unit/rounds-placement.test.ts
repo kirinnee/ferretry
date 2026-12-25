@@ -113,7 +113,8 @@ describe('the pass reads where the work lives from git when it is told', () => {
   const passRig = async (placed: { pushed?: boolean; mainHas?: boolean } | undefined, branch: string | undefined) => {
     const r = await rig();
     r.fakes.task = facts({ branch });
-    if (placed !== undefined) r.fakes.git = { ...r.fakes.git, placed: async () => placed };
+    // The runner holds the fake git object itself: its method is replaced, not the object.
+    if (placed !== undefined) r.fakes.git.placed = async () => placed;
     const reviewer = await toReviewing(r, HEAD_A);
     r.fakes.checks = green(HEAD_A);
     await review(r, reviewer, 1, HEAD_A, 'ready');
@@ -148,11 +149,8 @@ describe('the pass reads where the work lives from git when it is told', () => {
 
   test('a git that throws never stops the pass', async () => {
     const r = await rig();
-    r.fakes.git = {
-      ...r.fakes.git,
-      placed: async () => {
-        throw new Error('git is not here');
-      },
+    r.fakes.git.placed = async () => {
+      throw new Error('git is not here');
     };
     const reviewer = await toReviewing(r, HEAD_A);
     r.fakes.checks = green(HEAD_A);
