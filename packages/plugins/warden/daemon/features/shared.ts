@@ -229,8 +229,11 @@ export function createWardenShared(host: WardenHost) {
     const key = await recordOwnStop(ownStops, { ferret, kind, reason, launch });
     if (key === undefined) return 'declined';
     try {
-      const outcome = await plainStopIf(ferret, launch, reason, confirm);
-      if (outcome !== 'stopped') await endOwnStop(ownStops, key);
+      // "stopped" without the confirmation ever passing is a ferret that had ended before the stop entered the queue: the Warden stopped
+      // nothing, so its point must not stand (the ladder would tell a lead "the Warden stopped it").
+      let confirmed = false;
+      const outcome = await plainStopIf(ferret, launch, reason, async () => (confirmed = await confirm()));
+      if (outcome !== 'stopped' || !confirmed) await endOwnStop(ownStops, key);
       return outcome;
     } catch (error) {
       await endOwnStop(ownStops, key);

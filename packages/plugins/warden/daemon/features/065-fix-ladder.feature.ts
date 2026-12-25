@@ -170,7 +170,8 @@ export default {
         // Where the stop of this stuck ferret has its open point, only the ladder speaks (the old notice says "no reply is needed").
         if (
           request.cause.kind === 'unanswered' &&
-          (await late.stopLadder?.hasPoint(`warden:stuck:${request.sessionId}:`).catch(() => false)) === true
+          request.cause.stopped &&
+          (await late.stopLadder?.hasLivePoint(`warden:stuck:${request.sessionId}:`).catch(() => false)) === true
         )
           return 'already';
         return await late.leadTeller.tell(request);
