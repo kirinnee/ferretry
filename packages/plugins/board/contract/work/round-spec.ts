@@ -103,6 +103,10 @@ const CONTROL = new RegExp('[\\u0000-\\u0008\\u000B-\\u001F\\u007F-\\u009F\\u202
  * A value written between one pair of backticks reads as what is inside them. A CI check name keeps them EXACTLY (``lint `` names
  * the check `lint `, which GitHub treats as another check than `lint`); a command or a goal is read trimmed.
  */
+/** A run of this many spaces or tabs in a plan is refused before any pattern reads a line: no real plan holds even eight in a row. */
+export const LONG_SPACE_RUN = /[ \t]{201}/u;
+export const LONG_SPACE_RUN_SENTENCE = 'a line holds more than 200 spaces or tabs in a row: take them out';
+
 const unticked = (value: string, exact = false): string => {
   const match = /^`([^`]+)`$/u.exec(value);
   return match?.[1] === undefined ? value : exact ? match[1] : match[1].trim();
@@ -176,6 +180,13 @@ const readChecks = (list: SpecList | undefined, problems: string[]): readonly Bu
       problems.push(`a \`${kind}:\` line in \`Built check\` is blank or holds a control character`);
       continue;
     }
+    if (kind === 'run' && subject.includes('`')) {
+      // A shell RUNS what stands in ticks: ticks around only a part of the command, or words after the command, are a sentence, not a command.
+      problems.push(
+        `a \`run:\` line in \`Built check\` holds ticks around only a part of the command: write the command alone, or all of it in one pair of ticks: ${line.text.slice(0, 120)}`,
+      );
+      continue;
+    }
     if (kind === 'run' && subject.length > MAX_COMMAND) {
       problems.push(`a command in \`Built check\` is longer than ${String(MAX_COMMAND)} characters`);
       continue;
@@ -197,6 +208,7 @@ const readChecks = (list: SpecList | undefined, problems: string[]): readonly Bu
 
 /** The goals and the checks of a make spec, or EVERY thing wrong with them (so a lead fixes the spec once). */
 export const readMakeSpec = (markdown: string): Result<MakeSpecChecks, readonly string[]> => {
+  if (LONG_SPACE_RUN.test(markdown)) return err([LONG_SPACE_RUN_SENTENCE]);
   const problems: string[] = [];
   const goals = readGoals(specSectionList(markdown, 'Done when'), problems);
   const checks = readChecks(specSectionList(markdown, 'Built check'), problems);

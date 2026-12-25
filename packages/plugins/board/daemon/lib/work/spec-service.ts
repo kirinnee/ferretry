@@ -44,6 +44,8 @@ import {
   supersede as planSupersede,
   triageDepth,
   ciChecksOf,
+  LONG_SPACE_RUN,
+  LONG_SPACE_RUN_SENTENCE,
   readyForRounds,
   shapeMakeSpec,
   validateSpec,
@@ -643,6 +645,8 @@ export class SpecService {
   }
 
   private requireComplete(work: WorkBlock, markdown: string): void {
+    // Every way of writing a plan comes here first: one long run of spaces would hold the daemon in the patterns that read the plan.
+    if (LONG_SPACE_RUN.test(markdown)) throw new BoardError('invalid', LONG_SPACE_RUN_SENTENCE);
     if (work.triage === undefined) return;
     const missing = validateSpec(work.kind, triageDepth(work.triage), markdown, {
       performance: work.triage.performance !== undefined,

@@ -275,6 +275,30 @@ describe('a make spec the rounds cannot read is refused when it is written', () 
   });
 });
 
+describe('a plan with a long run of spaces is refused at the door, whatever its kind', () => {
+  const long = (record: TriageRecord): string => `${spec(record, TODAY)}\n${' '.repeat(201)}x\n`;
+
+  it('should refuse it when written and when it supersedes, at once, in one sentence, and store nothing', async () => {
+    const record = triage();
+    const written = workWorld([atSpec(record)], { roundsInUse: true });
+    const refused = await refusal(written.spec.write(F1, { markdown: long(record) }, LEAD));
+    should(refused.code).equal('invalid');
+    should(refused.message).equal('a line holds more than 200 spaces or tabs in a row: take them out');
+    should(stored(written).work?.spec).equal(undefined);
+
+    const approved = atSpec(record, {
+      stage: 'work',
+      spec: workSpecOf({ version: 1, markdown: spec(record, TODAY), approved: { via: 'owner', at: NOW, by: 'owner' } }),
+    });
+    const kept = workWorld([approved], { roundsInUse: true });
+    const superseded = await refusal(
+      kept.spec.supersede(F1, { words: 'smaller scope', markdown: long(record) }, OWNER),
+    );
+    should(superseded.message).equal('a line holds more than 200 spaces or tabs in a row: take them out');
+    should(stored(kept).work?.spec?.version).equal(1);
+  });
+});
+
 describe('the template shows the form the rounds read', () => {
   const filled = (): string =>
     specTemplate('make', 'full')

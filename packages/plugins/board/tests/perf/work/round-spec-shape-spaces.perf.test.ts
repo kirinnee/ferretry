@@ -16,13 +16,15 @@ describe('the plan form reads a check line with one long run of spaces in a mome
     return Math.min(...times);
   };
 
-  test('20,000 spaces in a check line that names its goals, or ends half-written, take under 50 ms', () => {
-    const spaces = ' '.repeat(20_000);
+  test('28,000 spaces in a check line that names its goals, ends half-written or goes on, are refused in under 50 ms', () => {
+    const spaces = ' '.repeat(28_000);
     for (const line of [
       `- run: bun test${spaces}(proves G1)`,
       `- run: bun test${spaces}(proves G1`,
       `- bun test${spaces}- proves${spaces}G1${spaces}x`,
       `- run: bun test${spaces}`,
+      `- run: bun test${spaces}x`,
+      `- G1: a${spaces}b`,
     ]) {
       expect(quickest(spec('- G1: a', line))).toBeLessThan(50);
     }

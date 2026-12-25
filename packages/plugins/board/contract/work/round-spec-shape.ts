@@ -19,7 +19,7 @@
  *
  * Pure: markdown in, markdown and the list of what was done out.
  */
-import { readMakeSpec, roundSpecRefusal } from './round-spec.ts';
+import { LONG_SPACE_RUN, LONG_SPACE_RUN_SENTENCE, readMakeSpec, roundSpecRefusal } from './round-spec.ts';
 import { COMMAND_STARTS_LINE, specSectionLocated, specSectionScan, type SpecLocatedLine } from './spec.ts';
 
 export interface ShapedSpec {
@@ -139,7 +139,8 @@ const AROUND_WORDS = new Set([
   'must',
 ]);
 const aroundIsClosed = (words: string): boolean =>
-  (words.toLowerCase().match(/[a-z0-9]+/gu) ?? []).every(word => AROUND_WORDS.has(word) || /^[0-9]+$/u.test(word));
+  /^[\p{L}\p{N}\s.,:;()'’–—-]*$/u.test(words) &&
+  (words.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).every(word => AROUND_WORDS.has(word) || word === '0');
 /** A path that is run itself, `./x.sh` or `scripts/x.sh`: a command with no arguments. */
 const RUN_PATH = /^(?:\.\/|scripts\/)\S+$/u;
 const ARGUMENT = /^[A-Za-z0-9_./:=@%+~*-]+$/u;
@@ -161,6 +162,28 @@ const SENTENCE_WORDS = new Set([
   'ok',
   'then',
   'all',
+  ...[
+    'not',
+    'never',
+    'no',
+    'nobody',
+    'only',
+    'by',
+    'hand',
+    'manually',
+    'later',
+    'himself',
+    'here',
+    'until',
+    'unless',
+    'when',
+    'if',
+    'before',
+    'after',
+    'without',
+    'does',
+    'cannot',
+  ],
 ]);
 const MAX_COMMAND_WORDS = 12;
 
@@ -232,19 +255,32 @@ const checkOf = (line: SpecLocatedLine): Check | undefined => {
   const proves = proved === null ? [] : [...new Set(proved.goals.match(/G[0-9]+/gu) ?? [])];
   const loose = proved !== null && !STRICT_PROVES.test(rest);
   const base = { lead, index: line.index, proves, loose, details: [] as string[] };
-  if (written?.[1] !== undefined)
+  if (written?.[1] !== undefined) {
+    // `run: <words> \`cmd\` <words>`: a shell RUNS what stands in ticks, so only the closed list of words may stand around ONE command.
+    if (written[1].toLowerCase() === 'run' && subject.includes('`') && !WHOLE_TICKS.test(subject))
+      return sentenceAround(subject, base, body);
     return { ...base, word: written[1], subject, touched: boxed || loose || line.kind === 'prose' };
+  }
   if (subject !== '' && (isMarked(WHOLE_TICKS.exec(subject)?.[1] ?? '') || isCommand(subject)))
     return { ...base, word: 'run', subject, touched: true };
   // Exactly one command in ticks with words around it: the command is the check, the sentence stays under it, whole.
   // A sentence that says no (`never run ... here`, `... without ...`) before the ticks is not a command: nobody can tell what it asks.
+  return sentenceAround(subject, base, body);
+};
+
+/** A line with exactly ONE command in ticks and nothing but the closed list of words around it: the command is the check, the sentence stays under it. */
+const sentenceAround = (
+  subject: string,
+  base: Omit<Check, 'word' | 'subject' | 'touched'>,
+  body: string,
+): Check | undefined => {
   const spans = [...subject.matchAll(/`([^`]+)`/gu)];
   const only = spans.length === 1 ? spans[0]?.[1] : undefined;
-  const before = only === undefined ? '' : subject.slice(0, subject.indexOf(`\`${only}\``));
-  const after = only === undefined ? '' : subject.slice(before.length + only.length + 2);
-  if (only !== undefined && isMarked(only) && !SAYS_NO.test(before) && aroundIsClosed(`${before} ${after}`))
-    return { ...base, word: 'run', subject: `\`${only}\``, touched: true, details: [body] };
-  return undefined;
+  if (only === undefined || !isMarked(only)) return undefined;
+  const before = subject.slice(0, subject.indexOf(`\`${only}\``));
+  const after = subject.slice(before.length + only.length + 2);
+  if (SAYS_NO.test(before) || !aroundIsClosed(`${before} ${after}`)) return undefined;
+  return { ...base, word: 'run', subject: `\`${only}\``, touched: true, details: [body] };
 };
 
 /** One code block under `Built check` that is only commands, when the section holds no other check: a run line each. */
@@ -273,6 +309,8 @@ const fencedChecks = (
 
 /** The plan with its goals numbered and its checks in the form; `markdown` unchanged when there was nothing to put right. */
 export const shapeMakeSpec = (markdown: string, options: ShapeOptions = {}): ShapedSpec => {
+  // A run of spaces this long is refused by the reader and by the write: no pattern here ever sees it.
+  if (LONG_SPACE_RUN.test(markdown)) return { markdown, changes: [] };
   const edits = new Map<number, readonly string[]>();
   const changes: string[] = [];
 
@@ -512,7 +550,7 @@ export const CI_CHECK_WITHOUT_REPOSITORY =
 
 /** The CI checks a plan names (its `check:` lines), read from the section itself, whatever else is wrong with the plan. */
 export const ciChecksOf = (markdown: string): readonly string[] =>
-  (specSectionLocated(markdown, 'Built check') ?? []).flatMap(line => {
+  (LONG_SPACE_RUN.test(markdown) ? [] : (specSectionLocated(markdown, 'Built check') ?? [])).flatMap(line => {
     if (line.kind !== 'item' || !line.top || line.commented) return [];
     const found = CHECK_LINE.exec(line.body.replace(BOX, '').trim());
     return found?.[1]?.toLowerCase() === 'check' && found[2] !== undefined
@@ -522,6 +560,7 @@ export const ciChecksOf = (markdown: string): readonly string[] =>
 
 /** A make plan put in the form, and what is still wrong with it after that. */
 export const readyForRounds = (markdown: string, options: ReadyOptions = {}): ReadyForRounds => {
+  if (LONG_SPACE_RUN.test(markdown)) return { markdown, changes: [], after: '', refusal: LONG_SPACE_RUN_SENTENCE };
   const shaped = shapeMakeSpec(markdown);
   // A plan that names CI checks needs a place where they run. What the project can say is known now, so it is said now, with every other fault.
   const ci = ciChecksOf(shaped.markdown);
