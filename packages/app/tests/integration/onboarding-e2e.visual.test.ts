@@ -39,25 +39,42 @@ const GAP_ROOT = '.fy-spf__line, .fy-spf__demo:not(:empty), .fy-spf__main';
 const shotsDir = process.env.FY_ONBOARDING_E2E_SHOTS_DIR ?? '';
 
 /**
- * The page is settled: its main button counts a pointer press. The product holds a page's main button for 500 ms after the page is painted
- * (use-press-settle.ts; `press-settle.test.tsx` pins the hold itself), and this walk met that hold on every page: about ten times 0.5 s of real
- * waiting. Here the page's own clock is moved on by the hold once the page has painted (two frames), so the button counts the press at once; the press
- * is still a real pointer press and the hold is still the product's. The clock runs on by itself (it is only installed, never paused).
- */
-/**
  * Waits until `test` holds in the page, moving the page's clock on by 250 ms between looks, so a wait that is only the page's own poll interval
- * (a device grant polled every few seconds) takes the time the work takes. A wait for something that is not the page's own timer ends the same way, only
- * not sooner. Throws, like a Playwright wait, when `within` ms of real time pass first.
+ * (Codex's device grant, read again every `SIGN_IN_POLL_MS`) takes the time the work takes and not the interval. The PAGE time moved is capped
+ * (`MOVE_AT_MOST`: the 2 s poll needs 4 s); after that the wait looks every 20 ms and real time runs, so a poll that grew to 20 s is still found red,
+ * as it was when this wait was a plain 30 s one. The bound counts real time AND moved page time, so it is never longer than the old 30 s.
+ * What it cannot bound: a page whose thread is blocked (`evaluate` and `fastForward` have no time limit of their own): the case limit ends that.
  */
-const movingUntil = async (tab: Page, within: number, test: (arg: string) => boolean, arg: string): Promise<void> => {
-  const end = Date.now() + within;
+const MOVE_AT_MOST = 6_000;
+const movingUntil = async (
+  tab: Page,
+  within: number,
+  what: string,
+  test: (arg: string) => boolean,
+  arg: string,
+): Promise<void> => {
+  const began = Date.now();
+  let moved = 0;
   while (!(await tab.evaluate(test, arg))) {
-    if (Date.now() > end) throw new Error(`the page did not get there within ${within} ms`);
-    await tab.clock.fastForward(250);
+    if (Date.now() - began + moved > within)
+      throw new Error(`${what}: not there within ${within} ms (${moved} ms of page time moved on, the rest real)`);
+    if (moved < MOVE_AT_MOST) {
+      await tab.clock.fastForward(250);
+      moved += 250;
+    } else await new Promise(resolve => setTimeout(resolve, 20));
   }
 };
+
+/**
+ * The page is settled: its main button counts a pointer press. The product holds a page's main button for 500 ms after the page is painted
+ * (use-press-settle.ts; `press-settle.test.tsx` pins the hold itself); this walk met that hold on every page (0.35 s in all, measured). Here the page's
+ * own clock is moved on by the hold after two animation frames, so the button counts the press at once; the press is still a real pointer press and
+ * the hold is still the product's. NOTE: the installed page clock (`clock.install()`, once per tab below) also paces `requestAnimationFrame` as a
+ * 16 ms timer and replaces `performance` and an event's `timeStamp` for the whole walk, so a frame wait inside `settled`/`reach` no longer waits for
+ * a real paint; every measurement here reads layout directly, none reads a frame count.
+ */
 const pageSettled = async (tab: Page): Promise<void> => {
-  await tab.waitForSelector('[data-step-page]', { state: 'attached' });
+  await tab.waitForSelector('[data-step-page]', { state: 'attached', timeout: 3_000 });
   await tab.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
   await tab.clock.fastForward(600);
   await pageSettledInTime(tab);
@@ -442,6 +459,7 @@ describe('the first run, end to end', () => {
         await movingUntil(
           tab,
           30_000,
+          "Codex's runtime on the machine",
           machine =>
             (window as unknown as { __fake: { daemon: (id: string) => { runtimesMade: string[] } } }).__fake.daemon(
               machine,
