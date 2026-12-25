@@ -49,9 +49,9 @@ const buildOnce = async (entry: string): Promise<string> => {
   }
 };
 
-/** A scene's JavaScript, built once per test process: `mcp-app-host-scene` (the host alone) or `mcp-app-mount-scene` (the chat's rows). */
+/** A scene's JavaScript, built once per test process: `mcp-app-host-scene` (the host alone) `mcp-app-mount-scene` (the chat's rows) or `face-scene`. */
 export const mcpAppSceneBytes = (
-  entry: 'mcp-app-host-scene' | 'mcp-app-mount-scene' = 'mcp-app-host-scene',
+  entry: 'mcp-app-host-scene' | 'mcp-app-mount-scene' | 'face-scene' = 'mcp-app-host-scene',
 ): Promise<string> => {
   const held = pending.get(entry);
   if (held !== undefined) return held;
