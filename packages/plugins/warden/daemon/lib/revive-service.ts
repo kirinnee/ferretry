@@ -33,7 +33,7 @@
  */
 
 import { BootRevive, type BootRecovery } from './boot-revive.ts';
-import type { LaunchOrigin } from '@ferretry/core-ferrets/contract';
+import { type LaunchOrigin, SAY_NOTHING } from '@ferretry/core-ferrets/contract';
 import type { WardenAction, WardenConfig } from './protocol.ts';
 import type { CutCommand } from './cut-command.ts';
 import { judgeCauses, type CauseJudgement, type RebootRead } from './reboot.ts';
@@ -151,6 +151,11 @@ export interface WardenRevivePorts {
   ownerHold?(sessionId: string): Promise<string | undefined>;
   /** The masked, still-open shell call from this ferret's own transcript. A failed or ambiguous read says nothing. */
   cutCommand?(sessionId: string): Promise<CutCommand | undefined>;
+  /**
+   * Whether the ferret's turn was FINISHED when it ended (Ferrets' read of the state it reported last): `true` brings it back
+   * silently, anything else (`false`, `undefined`, a throw, no such read) keeps today's text.
+   */
+  endedBetweenTurns?(sessionId: string): Promise<boolean | undefined>;
   /**
    * A ferret's third death in a row on `from`: move it to another login, through the mover's own guard (its lock, the
    * owner-hold read, the hourly cap, the allowed logins). The move is PROPOSED to the owner and made on their Yes, so
@@ -981,9 +986,13 @@ export class WardenReviveService {
       }
       state = attempted;
     }
+    // A ferret whose turn was FINISHED comes back silently, whatever its mode: a typed message costs it a paid turn for work that
+    // was done. Anything else (cut mid-turn, a doubt, a command that was cut) is told as before.
+    const rested =
+      cut === undefined && (await this.ports.endedBetweenTurns?.(planned.id).catch(() => undefined)) === true;
     const outcome = await this.ports.resume(
       planned.id,
-      reviveMessage(planned.cause, planned.diedAt, planned.mode, task, cut),
+      rested ? SAY_NOTHING : reviveMessage(planned.cause, planned.diedAt, planned.mode, task, cut),
       // Nobody asked for this revive: the Warden did, unattended, so it is an agent's launch.
       WARDEN_SWEEP_ORIGIN,
     );
@@ -1054,7 +1063,7 @@ export class WardenReviveService {
       action: {
         ...base,
         outcome: 'done',
-        detail: `Started it again: ${causeText(planned.cause)}. ${outcome.caveat ?? (planned.mode === 'interactive' ? 'Told it so, nothing more.' : 'Told it why, and to re-read its last turn and continue.')}`,
+        detail: `Started it again: ${causeText(planned.cause)}. ${outcome.caveat ?? (rested ? 'Its turn had finished, so nothing was typed to it.' : planned.mode === 'interactive' ? 'Told it so, nothing more.' : 'Told it why, and to re-read its last turn and continue.')}`,
       },
       revived: true,
     };

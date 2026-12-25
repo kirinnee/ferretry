@@ -6,6 +6,7 @@ import {
   LOST_ANSWER_RETRY_MS,
   NoLongerOwed,
 } from '../../../../../daemon/lib/session/auto-resume/policy.ts';
+import { SAY_NOTHING } from '../../../../../contract/index.ts';
 import { AutoResumeService } from '../../../../../daemon/lib/session/auto-resume/service.ts';
 import {
   type AutoResumeCandidate,
@@ -216,14 +217,50 @@ describe('auto-resume service', () => {
 
     // Assert
     should(actual).deepEqual({ at: NOW, resumed: 2, skipped: [] });
-    should(h.resumed.find(entry => entry.id === 'idle-auto')?.message).containEql('nothing was interrupted');
+    should(h.resumed.find(entry => entry.id === 'idle-auto')?.message).equal(SAY_NOTHING);
     should(h.resumed.find(entry => entry.id === 'idle-chat')?.message).equal(undefined);
     should(h.journal.map(entry => entry.outcome)).deepEqual([
-      { kind: 'resumed', notified: true },
+      { kind: 'resumed', notified: false },
       { kind: 'resumed', notified: false },
     ]);
     should(h.ledger).deepEqual([]);
     should(h.summaries).deepEqual([actual as AutoResumeSummary]);
+  });
+
+  it('should bring 23 auto ferrets that sat at their prompt back, and type nothing into any of them', async () => {
+    // Arrange: the restart that cost 23 paid turns for nothing
+    const h = new Harness();
+    const ids = Array.from({ length: 23 }, (_, index) => `rest-${index}`);
+    h.ledger = ids.map(id => candidate(id, 'awaiting_user'));
+    for (const id of ids) h.fail(id, 'auto');
+
+    // Act
+    const actual = await h.service({ ...SETTINGS, concurrency: 2 }).run();
+
+    // Assert: all 23 are back, none was typed to, none counts as told
+    should(actual).deepEqual({ at: NOW, resumed: 23, skipped: [] });
+    should(h.resumed.map(entry => entry.id).sort()).deepEqual([...ids].sort());
+    should(h.resumed.every(entry => entry.message === SAY_NOTHING)).equal(true);
+    should(h.journal.every(entry => entry.outcome.kind === 'resumed' && entry.outcome.notified === false)).equal(true);
+  });
+
+  it('should still tell the one that was cut in the middle of its turn, once, and bring the finished one back silently', async () => {
+    // Arrange
+    const h = new Harness();
+    h.ledger = [candidate('cut', 'tool_running'), candidate('rest', 'awaiting_user')];
+    h.fail('cut', 'auto');
+    h.fail('rest', 'auto');
+
+    // Act
+    await h.service({ ...SETTINGS, concurrency: 1 }).run();
+
+    // Assert
+    should(h.resumed.find(entry => entry.id === 'cut')?.message).startWith('Ferretry resumed you after the machine restarted mid-turn');
+    should(h.resumed.find(entry => entry.id === 'rest')?.message).equal(SAY_NOTHING);
+    should(h.journal.map(entry => entry.outcome)).deepEqual([
+      { kind: 'resumed', notified: true },
+      { kind: 'resumed', notified: false },
+    ]);
   });
 
   it('should leave an owner-stopped, finished, revived or deleted session alone', async () => {

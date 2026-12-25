@@ -13,6 +13,7 @@ import {
 } from '../../../contract/index.ts';
 import type { CauseActor } from '../../../contract/causes.ts';
 import { WARDEN_LABEL } from '../session/peers/warden-lifecycle.ts';
+import { endedBetweenTurns } from './ended-between-turns.ts';
 import { InstallReadings } from './install-readings.ts';
 import type { FerretsService } from './service.ts';
 import { stopOnly } from './stop-only.ts';
@@ -314,6 +315,7 @@ export function ferretsPort(service: FerretsService, consumer: string, gate?: St
     workBranch: ferret => service.workBranch(ferret),
     causes: async ferret => (await service.core.ports.causes?.inspect(ferret)) ?? { kind: 'unavailable' },
     bootId: async () => await service.core.ports.causes?.bootId(),
+    endedBetweenTurns: async ferret => await endedBetweenTurns(service.core, ferret),
     sitrep: ferret => service.sitrep(ferret),
     summary: ferret => service.summary(ferret),
     managedWorktrees: () => service.managedWorktrees(),
