@@ -427,8 +427,12 @@ describe('a command that only waits for something far away', () => {
     const steps = run([0, 30, 90], quiet, 'watch');
     expect(steps.map(({ step }) => step.kind)).toEqual(['waiting', 'looked', 'sure']);
   });
-  it('a far wait of an ordinary program (gh run watch shows as gh) is told at 45 minutes, saying it may only wait elsewhere', () => {
-    const steps = run([0, 15, 45], quiet, 'gh');
+  it('gh (a CI run of an hour is ordinary) has the longer window too: nothing at 45 minutes', () => {
+    const steps = run([0, 30, 90], quiet, 'gh');
+    expect(steps.map(({ step }) => step.kind)).toEqual(['waiting', 'looked', 'sure']);
+  });
+  it('a far wait of an ordinary program (ssh to a slow job) is told at 45 minutes, saying it may only wait elsewhere', () => {
+    const steps = run([0, 15, 45], quiet, 'ssh');
     const last = steps[2]?.step;
     expect(steps.map(({ step }) => step.kind)).toEqual(['waiting', 'looked', 'sure']);
     expect(last?.kind === 'sure' && last.sentence).toContain('it only waits for something elsewhere');

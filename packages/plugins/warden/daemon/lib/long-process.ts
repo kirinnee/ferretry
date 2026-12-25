@@ -137,7 +137,7 @@ function why(screen: string): { screenKey: string; shapeKey: string; progress: n
 /** Whether the command's name says it is meant to run long: a build, a test run, a server, a watcher. */
 function knownLong(argv: string | undefined): boolean {
   if (argv === undefined) return false;
-  return /\b(?:build|test|tests|bench|compile|tsc|vite|webpack|rollup|esbuild|turbo|nx|make|cmake|ninja|cargo|gradle|mvn|pytest|jest|vitest|playwright|serve|server|dev|watch|install|download|docker|nix)\b/iu.test(
+  return /\b(?:build|test|tests|bench|compile|tsc|vite|webpack|rollup|esbuild|turbo|nx|make|cmake|ninja|cargo|gradle|mvn|pytest|jest|vitest|playwright|serve|server|dev|watch|install|download|docker|nix|gh)\b/iu.test(
     argv,
   );
 }
