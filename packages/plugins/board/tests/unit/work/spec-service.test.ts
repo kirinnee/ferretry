@@ -1508,6 +1508,28 @@ describe('SpecService.write with his “Build it” behind it', () => {
     should(notes.filter(text => text.includes('"Build it" on ^A9'))).have.length(1);
   });
 
+  it('should judge the plan as the rounds read it: put in their form, approved on his press, and the press is the newest line', async () => {
+    const world = workWorld([atSpec(small)], { roundsInUse: true, hisPress: async () => PRESS });
+    const sections = { 'Done when': '- the time stands first\n- large cards stay', 'Built check': '- run: bun test' };
+    const written = Object.entries(sections).reduce(
+      (text, [name, words]) =>
+        text.includes(`## ${name}\n`)
+          ? text.replace(new RegExp(`## ${name}\\n[^#]*`, 'u'), `## ${name}\n${words}\n\n`)
+          : `${text}\n## ${name}\n${words}\n`,
+      spec(small),
+    );
+
+    await world.spec.write(F1, { markdown: written }, LEAD);
+
+    const task = stored(world, F1);
+    should(task.work.spec?.markdown).containEql('- G1: the time stands first\n- G2: large cards stay');
+    should(task.work.spec?.approved?.via).equal('owner');
+    should(world.raised.approvals).be.empty();
+    const notes = task.history.flatMap(event => (event.type === 'note' ? [event.text] : []));
+    should(notes[0]).containEql('the board put the spec in the form the rounds read');
+    should(notes[1]).containEql('"Build it" on ^A9');
+  });
+
   it('should ask him as ever when there is no press, or it cannot be read', async () => {
     for (const press of [undefined, new Error('Asks is down')]) {
       const { world } = looked(press);
