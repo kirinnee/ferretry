@@ -25,7 +25,7 @@ export interface NoRoundsPorts {
   readonly oneRuntime: () => Promise<boolean | undefined>;
 }
 
-const finished = (task: Task): boolean => {
+export const finished = (task: Task): boolean => {
   const category = taskCategory(task);
   return category === 'shipped' || category === 'verify' || category === 'closed';
 };

@@ -162,14 +162,15 @@ export function unreviewedWiring(needs: UnreviewedNeeds) {
     openUnder: async prefix => await asks.openUnder(prefix),
   };
 
+  const rounds = roundsHere({
+    childrenOf: async ids => await needs.ports.store.childrenOf(ids),
+    change: needs.change,
+    oneRuntime: async () => await needs.roundRoles()[0]?.oneRuntime?.(),
+  });
   const service = new NoReviewService({
     get: async id => await needs.ports.store.get(id),
     standing: needs.standing,
-    rounds: roundsHere({
-      childrenOf: async ids => await needs.ports.store.childrenOf(ids),
-      change: needs.change,
-      oneRuntime: async () => await needs.roundRoles()[0]?.oneRuntime?.(),
-    }),
+    rounds,
     otherwiseRefused: needs.otherwiseRefused,
     items,
     moveAsOwner: async (id, request, requestId) => await needs.move(id, request, { kind: 'owner' }, requestId),
@@ -179,6 +180,10 @@ export function unreviewedWiring(needs: UnreviewedNeeds) {
   });
 
   return {
+    /** For the other rule about work nobody looked at (`built-first-wiring.ts`): the same item, topic and look. */
+    asks,
+    topicOf,
+    rounds,
     /** For the review gate: why no review can run for a task, only while the owner has the item that asks him about it. */
     owned: async (id: TaskId): Promise<NoRoundsWhy | undefined> => service.owned(id),
     /** Before a ferret's stage move: raises what the owner has to be asked, so the refusal that follows is true. */
