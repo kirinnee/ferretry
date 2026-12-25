@@ -112,6 +112,8 @@ export class NoMoveTargetError extends Error {}
 /** Logins is asked for a fresh number at most once a minute for the whole Warden, and once an hour for a login whose numbers said none has room. */
 const NUMBERS_MIN_GAP_MS = 60_000;
 const NUMBERS_NONE_AGAIN_MS = 60 * 60_000;
+/** How long one ask for fresh numbers may hold the move lock: a read that is slower than this is no number. */
+const NUMBERS_READ_BOUND_MS = 10_000;
 
 export class WardenAutoMoveService {
   /**
@@ -857,10 +859,12 @@ export class WardenAutoMoveService {
   }
 
   /**
-   * Just before a near-limit move: ask Logins for a fresh number of the candidates whose own is too old (the terminal's own
-   * sign-in too, which the owner allowed on demand). At most once a minute for the whole Warden, and when the numbers then said
-   * none has room, not again for this login and window for an hour. Each ask is written in the journal (ids only). Returns the
-   * facts read again, or `undefined` when nothing was asked.
+   * Just before a near-limit move: ask Logins for a fresh number of the candidates whose own is too old. The terminal's own
+   * sign-in is NEVER named: the owner allowed that read for a person's add, sign-in and Check now only. At most once a minute
+   * for the whole Warden, and when the numbers then said none has room, not again for this login and window for an hour. The ask
+   * waits at most {@link NUMBERS_READ_BOUND_MS} (a slow login must not hold the one lock every other ferret's move runs under);
+   * an ask that has not answered by then is no number. Each ask is written in the journal (ids only). Returns the facts read
+   * again, or `undefined` when nothing was asked.
    */
   private async freshNumbers(
     subject: AutoMoveSubject,
@@ -885,10 +889,23 @@ export class WardenAutoMoveService {
     if (none !== undefined && nowMs - none < NUMBERS_NONE_AGAIN_MS) return undefined;
     if (nowMs - this.lastNumbersMs < NUMBERS_MIN_GAP_MS) return undefined;
     this.lastNumbersMs = nowMs;
+    let stopWaiting: (() => void) | undefined;
     try {
-      await refreshNumbers.call(this.ports, ids);
+      const ask = refreshNumbers.call(this.ports, ids);
+      // A port with no clock waits for the answer; the wiring always gives one (the kernel's), so a slow login never holds the lock for long.
+      const { after } = this.ports;
+      await (after === undefined
+        ? ask
+        : Promise.race([
+            ask,
+            new Promise<void>(resolve => {
+              stopWaiting = after(NUMBERS_READ_BOUND_MS, resolve);
+            }),
+          ]));
     } catch {
       // A read that did not come is no number: nothing is moved on it.
+    } finally {
+      stopWaiting?.();
     }
     this.ports.journal.record('fleet.warden_move_number_read', {
       sessionId: subject.id,

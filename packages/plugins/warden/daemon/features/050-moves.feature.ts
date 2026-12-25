@@ -1,3 +1,4 @@
+import { milliseconds } from '@ferretry/std';
 import { MovePreflightRefusal } from '../lib/move-retry.ts';
 import { isOwner } from '@ferretry/core-asks/contract/v2';
 import { type FerretId, recordedFamilyOfKey } from '@ferretry/core-ferrets/contract';
@@ -151,6 +152,7 @@ function register({
       ),
     // A ferret the owner drives is moved near its limit only while nobody types in its box (the runner's own look; it presses nothing).
     // The number of a target, asked of Logins only just before a near-limit move (it reads the free usage number, at most once a minute each).
+    after: (delayMs, action) => kernel.clock.after(milliseconds(delayMs), action),
     refreshNumbers: async loginIds => {
       await host.logins?.()?.observeForMove?.(loginIds);
     },

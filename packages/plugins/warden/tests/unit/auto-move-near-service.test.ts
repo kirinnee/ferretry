@@ -52,7 +52,7 @@ interface Parts {
   /** How many ferrets rest on the source login. */
   readonly ferrets?: number;
   /** What Logins' fresh read does to the targets: `fills` stamps them now (at their percent), `nothing` leaves them old, `throws` fails. Absent: no such port. */
-  readonly refresh?: 'fills' | 'nothing' | 'throws';
+  readonly refresh?: 'fills' | 'nothing' | 'throws' | 'hangs';
   /** The targets are the terminal's own sign-ins (`store: host`). */
   readonly hostTargets?: boolean;
 }
@@ -121,9 +121,15 @@ function rig(parts: Parts = {}) {
     ...(parts.refresh === undefined
       ? {}
       : {
+          // The kernel's clock, as a clock that has run out at once: the bound is over as soon as it is asked for.
+          after: (_delayMs: number, action: () => void) => {
+            if (parts.refresh === 'hangs') action();
+            return () => undefined;
+          },
           refreshNumbers: async (ids: readonly string[]) => {
             refreshed.push(ids);
             if (parts.refresh === 'throws') throw new Error('Logins did not answer');
+            if (parts.refresh === 'hangs') await new Promise<void>(() => undefined);
             if (parts.refresh === 'fills') fresh = true;
           },
         }),
@@ -371,6 +377,14 @@ describe('moving a ferret before its login is cut off', () => {
       expect(r.proposedFor.size).toBe(0);
       expect(r.leads).toHaveLength(1);
       expect(JSON.stringify(r.leads[0])).toContain('terminal');
+    });
+
+    it('should free the move lock after a bound when the read hangs: no number, no move, and the next ferret is not kept waiting', async () => {
+      const r = rig({ targetAge: 3600, refresh: 'hangs' });
+      // The read never answers; the clock's bound runs out, so the sweep ends instead of waiting for ever.
+      await r.sweep([view('s1'), view('s2')]);
+      expect(r.refreshed).toHaveLength(1);
+      expect(r.moves).toEqual([]);
     });
 
     it('should not move on a number that is too old when there is no way to ask', async () => {

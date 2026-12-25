@@ -57,6 +57,11 @@ export interface WardenAutoMovePorts {
    * only the number. Never rejects; absent: the numbers stay as they were and a target without a fresh one is not moved to.
    */
   refreshNumbers?(loginIds: readonly string[]): Promise<void>;
+  /**
+   * The kernel's clock: run `action` once after `delayMs`, and return the way to cancel it. It bounds the wait for `refreshNumbers`
+   * (10 s), so a slow login never holds the one move lock. Absent: the wait is not bounded.
+   */
+  after?(delayMs: number, action: () => void): () => void;
   /** The ferret's own background jobs that keep the move's safety check from passing. Throws when it cannot look. */
   blockingJobs(sessionId: string): Promise<readonly AgentJob[]>;
   /** Stop the ferret's own jobs under its own pane, and nothing else. */
