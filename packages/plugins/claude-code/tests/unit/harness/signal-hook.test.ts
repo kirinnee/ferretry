@@ -4,6 +4,9 @@ import should from 'should';
 import { fixedLayer } from '../../../daemon/lib/harness/fixed-layer.ts';
 import { homeText } from '../../../daemon/lib/harness/launch.ts';
 import {
+  CLAUDE_CALL_RECORD_EVENT,
+  CLAUDE_CALL_RECORD_TIMEOUT_SECONDS,
+  claudeCallRecordCommand,
   CLAUDE_IDLE_MATCHER,
   CLAUDE_PERMISSION_MATCHER,
   CLAUDE_SIGNAL_HOOKS,
@@ -31,6 +34,7 @@ describe('the Claude report hooks in the fixed layer', () => {
       should(Object.keys(overlay.hooks).toSorted()).eql([
         'Notification',
         'PreCompact',
+        ...(mode === 'auto' ? ['PreToolUse'] : []),
         'SessionStart',
         'Stop',
         'UserPromptSubmit',
@@ -60,6 +64,24 @@ describe('the Claude report hooks in the fixed layer', () => {
         undefined,
       ]);
       should(commands('UserPromptSubmit')).eql([claudeConversationCommand()]);
+      // The one hook that does nothing, on Bash only, with its own short limit: so a real Claude writes the call into its file. Never in bypass mode.
+      should(overlay.hooks[CLAUDE_CALL_RECORD_EVENT]).eql(
+        mode === 'auto'
+          ? [
+              {
+                matcher: 'Bash',
+                hooks: [
+                  {
+                    type: 'command',
+                    command: claudeCallRecordCommand(),
+                    timeout: CLAUDE_CALL_RECORD_TIMEOUT_SECONDS,
+                  },
+                ],
+              },
+            ]
+          : undefined,
+      );
+      should(CLAUDE_CALL_RECORD_TIMEOUT_SECONDS).be.belowOrEqual(2);
       // Never in the fingerprinted settings entry, which is what a ferret's own folder reads.
       should('hooks' in fixedLayer(mode, '/work').settings).equal(false);
     }

@@ -31,12 +31,19 @@ export const COVERED: Readonly<Record<string, Covered>> = {
     via: 'stopBuzzWords',
   },
   [`${P}plugins/agenda/daemon/lib/buzz-service.ts`]: { tests: [`${P}plugins/agenda/tests/unit/daemon/buzz.test.ts`] },
+  [`${P}plugins/board/daemon/adapters/line-asks.ts`]: {
+    tests: [`${P}plugins/board/tests/unit/work/line-asks.test.ts`],
+  },
   [`${P}plugins/board/daemon/adapters/spec-asks.ts`]: {
     tests: [`${P}plugins/board/tests/integration/board/spec-adapters.test.ts`],
   },
   [`${P}plugins/board/daemon/built-first-wiring.ts`]: {
     tests: [`${P}plugins/board/tests/integration/daemon/built-first.test.ts`],
     via: 'board.built-first:',
+  },
+  [`${P}plugins/board/daemon/job-result-wiring.ts`]: {
+    tests: [`${P}plugins/board/tests/integration/daemon/job-result.test.ts`],
+    via: 'board.result:',
   },
   [`${P}plugins/board/daemon/unreviewed-wiring.ts`]: {
     tests: [`${P}plugins/board/tests/integration/daemon/no-review.test.ts`],
@@ -58,6 +65,12 @@ export const COVERED: Readonly<Record<string, Covered>> = {
   },
   [`${P}plugins/git-accounts/daemon/features/signed-out/notices.ts`]: {
     tests: [`${P}plugins/git-accounts/tests/unit/signed-out.test.ts`],
+  },
+  [`${P}plugins/loops/daemon/lib/items/lead-ended-items.ts`]: {
+    tests: [`${P}plugins/loops/tests/unit/rounds-ended-leads.test.ts`],
+  },
+  [`${P}plugins/loops/daemon/lib/items/stuck-run-items.ts`]: {
+    tests: [`${P}plugins/loops/tests/unit/rounds-stuck-items.test.ts`],
   },
   [`${P}plugins/loops/daemon/lib/items/owner-items.ts`]: {
     tests: [`${P}plugins/loops/tests/unit/owner-items.test.ts`],
@@ -143,6 +156,9 @@ export const COVERED: Readonly<Record<string, Covered>> = {
     tests: ['packages/plugins/accounts/tests/integration/daemon/ssh-end-to-end.test.ts'],
   },
   'packages/plugins/warden/daemon/asks.ts': { tests: ['packages/plugins/warden/tests/unit/dialog-watch.test.ts'] },
+  'packages/plugins/warden/daemon/lib/driven-sightings.ts': {
+    tests: ['packages/plugins/warden/tests/unit/driven-sightings-words.test.ts'],
+  },
   'packages/plugins/warden/daemon/lib/dialog-watch.ts': {
     tests: ['packages/plugins/warden/tests/unit/dialog-watch.test.ts'],
     via: 'dialogNotice',
@@ -175,6 +191,10 @@ export const DELEGATES: Readonly<Record<string, Delegates>> = {
   [`${P}plugins/board/daemon/lib/work/built-first-service.ts`]: {
     to: `${P}plugins/board/daemon/built-first-wiring.ts`,
     reason: 'hands the case to its items port; the words are made in built-first-wiring.ts',
+  },
+  [`${P}plugins/board/daemon/lib/work/job-result-service.ts`]: {
+    to: `${P}plugins/board/daemon/job-result-wiring.ts`,
+    reason: 'hands the case to its items port; the words are made in job-result-wiring.ts',
   },
   [`${P}plugins/board/daemon/lib/work/no-review-service.ts`]: {
     to: `${P}plugins/board/daemon/unreviewed-wiring.ts`,

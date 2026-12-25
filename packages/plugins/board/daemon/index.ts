@@ -9,6 +9,7 @@ import {
   BoardProjectIdSchema,
   CardMoved,
   CardMoving,
+  LoopNowSources,
   RoundRoles,
   WorkDispatch,
   type TaskRef,
@@ -44,6 +45,8 @@ import { ConversationMessages } from './adapters/messages.ts';
 import { boardTell, workPlanner } from './work-wiring.ts';
 import { dispatchLine } from './lib/work/reconciler.ts';
 import { KickGate } from './lib/work/kick-gate.ts';
+import { LOOP_NOW_INTERVAL_MS, LoopNowFeed } from './lib/work/loop-now-feed.ts';
+import { FerretsNames } from './adapters/ferrets.ts';
 import { projectHistoryRoutes } from './routes/project-history.ts';
 import { boardProjectRoutes } from './routes/projects.ts';
 import { projectNeeds } from './project-needs-wiring.ts';
@@ -87,7 +90,9 @@ export default implementDaemon(manifest, {
       boards: stateOf('boards') as BoardDefs['boards'],
       sweep: stateOf('sweep') as BoardDefs['sweep'],
       answers: stateOf('answers') as BoardDefs['answers'],
+      heldLines: stateOf('held-lines') as BoardDefs['heldLines'],
       reviews: stateOf('reviews') as BoardDefs['reviews'],
+      loops: stateOf('loops') as BoardDefs['loops'],
       config: manifest.data.config[0] as unknown as ConfigFileDef<BoardConfig>,
     };
     // The planner is built after the world (it reads its store); a write before then has nothing to wake.
@@ -235,7 +240,33 @@ export default implementDaemon(manifest, {
       now: () => kernel.clock.now() as string,
     });
 
+    // ── where each task's loop is (Loops contributes `board.loop-now`): a card's line "now" ──
+    const loopNowFeed = new LoopNowFeed({
+      sources: () => ctx.hooks.contributions(LoopNowSources).map(contribution => contribution.item),
+      board: world.loopNow,
+      nameOf: async ferret => await new FerretsNames(ctx.needs.ferrets).nameOf(ferret),
+      announce: world.relane,
+      nowMs: () => Date.parse(kernel.clock.now() as string),
+      warn: message => kernel.log.warn(message),
+    });
+    kernel.lifecycle.onStop(() => loopNowFeed.stop());
+
     // ── jobs: the sweep, the answers' drain, the GitHub watch ─────────────────────────────────────────────────
+    // The boot ask, and the tick that heals a lost push: Loops's whole answer; a task it does not name loses its line.
+    kernel.jobs.add({
+      id: 'board-loop-now',
+      schedule: { every: milliseconds(LOOP_NOW_INTERVAL_MS) },
+      run: async () => {
+        await loopNowFeed.refresh();
+      },
+    });
+    kernel.jobs.add({
+      id: 'board-loop-now-boot',
+      schedule: { onceAfterStart: true },
+      run: async () => {
+        await loopNowFeed.refresh();
+      },
+    });
     kernel.jobs.add({
       id: 'board-sweep',
       schedule: { every: milliseconds(BOARD_SWEEP_INTERVAL_MS) },
@@ -256,6 +287,8 @@ export default implementDaemon(manifest, {
       id: WORK_PLAN_JOB,
       schedule: { every: milliseconds(WORK_PLAN_INTERVAL_MS) },
       run: async () => {
+        // A ferret that runs again gets what the owner decided meanwhile.
+        await world.leadLines.look();
         const line = dispatchLine((await planner.tick()).dispatch);
         if (line !== undefined) kernel.log.info(line);
       },

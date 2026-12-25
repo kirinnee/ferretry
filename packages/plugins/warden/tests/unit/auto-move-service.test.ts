@@ -3608,3 +3608,36 @@ describe('autoMove.waitMinutes: a move by itself waits for the ferret’s jobs',
     should(recorded.moves).have.length(1);
   });
 });
+
+describe('"No other login is set up" is said only when it is true (counted by family)', () => {
+  /** What each notice said was looked at: `none` is the sentence "No other login is set up.", `undefined` says nothing. */
+  const looked = async (runtimes: ReturnType<typeof runtime>[]): Promise<(string | undefined)[]> => {
+    const said: (string | undefined)[] = [];
+    await subject({
+      facts: async () =>
+        facts({
+          runtimes,
+          credentials: runtimes.map(each => credential(`${each.name}-login`)),
+          tools: [tool('claude', true)],
+        }),
+      looked: said,
+    }).sweep();
+    return said;
+  };
+
+  it('says nothing when a real home calls the program claude-code and two other logins are free', async () => {
+    // A real home lists its logins as `claude-code`; the ferret's own record says `claude`: the same family, so two logins ARE set up.
+    const said = await looked([
+      runtime('claude-a', { harness: 'claude-code' as never }),
+      runtime('claude-b', { harness: 'claude-code' as never }),
+      runtime('claude-c', { harness: 'claude-code' as never }),
+    ]);
+    should(said).eql([undefined]);
+  });
+
+  it('says it when the ferret’s own login is the only one of its program, even beside another program', async () => {
+    should(await looked([runtime('claude-a', { harness: 'claude-code' as never })])).eql(['none']);
+    should(await looked([runtime('claude-a'), runtime('codex-a', { harness: 'codex' })])).eql(['none']);
+    should(await looked([runtime('claude-a')])).eql(['none']);
+  });
+});
