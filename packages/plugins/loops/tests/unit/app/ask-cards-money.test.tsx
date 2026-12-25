@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
 import { ensureDom, interact, mount, type Mounted } from '@ferretry/app/testing';
+import { moneyLeadEndedSentence } from '../../../contract/money-words.ts';
 import { loopsAskRenderer } from '../../../app/features/ask-cards/renderer.tsx';
 import { fakeClient, flush, press, refused, typeInto } from './ask-cards-rig.ts';
 
@@ -345,4 +346,84 @@ test('R19 no answer: a retry keeps the same start identity and never allows twic
   expect((sent(START)[0]?.init as { headers?: object })?.headers).toEqual(
     (sent(START)[1]?.init as { headers?: object })?.headers,
   );
+});
+
+// MUST 4 (A2a-A2c): a lead that has ENDED is named where the card promises the rounds start again.
+const ended = { id: 'invented-lead', name: 'Maple Lead', ended: true };
+
+test('A2a: before the press, a lead that has ended is named in the Go on words, never "the lead starts the rounds again"', async () => {
+  const { client } = fakeClient({ [READ]: () => snapshot([row({ lead: ended })]) });
+  const root = await draw(client);
+  expect(root.textContent).toContain(moneyLeadEndedSentence('Maple Lead'));
+  expect(root.textContent).not.toContain('the lead starts the rounds again.');
+});
+
+test('A2b: after the press, the receipt says the lead has ended and who to write to', async () => {
+  const { client } = fakeClient({
+    [READ]: () => snapshot([row({ lead: ended })]),
+    [ALLOW]: () => ({}),
+    [HOLD]: () => ({}),
+  });
+  const root = await draw(client);
+  await press(root, '[data-money-go="F12"]');
+  expect(root.textContent).toContain(`Sent. ${moneyLeadEndedSentence('Maple Lead')}`);
+  expect(root.textContent).not.toContain('Sent. The lead starts the rounds again.');
+});
+
+test('A2c: on the page read again, an ended lead is named and the card never says that nothing is waiting', async () => {
+  const sentence = moneyLeadEndedSentence('Maple Lead');
+  const { client } = fakeClient({
+    [READ]: () =>
+      snapshot([
+        row({ state: 'allowed', recovery: 'task', sentence, lead: ended, continuation: undefined, hold: undefined }),
+      ]),
+  });
+  const root = await draw(client);
+  expect(root.textContent).toContain(sentence);
+  expect(root.textContent?.split(sentence).length, 'the sentence stands once (u3)').toBe(2);
+  expect(root.textContent).not.toContain('Nothing is waiting');
+  expect(
+    root.querySelector('[data-money-go="F12"]'),
+    'no Go on: the money is allowed, the lead is what is missing',
+  ).toBeNull();
+});
+
+test('A2c: the held card with an ended lead carries its own line (data-money-lead-ended)', async () => {
+  const { client } = fakeClient({ [READ]: () => snapshot([row({ lead: ended })]) });
+  const root = await draw(client);
+  expect(root.querySelector('[data-money-lead-ended="invented-lead"]')?.textContent).toBe(
+    moneyLeadEndedSentence('Maple Lead'),
+  );
+});
+
+test('A: a day stop held by ferrets that LEFT says so on the card itself, never "when they are done, press Go on here"', async () => {
+  const { client } = fakeClient({
+    [READ]: () =>
+      snapshot([
+        row({
+          recovery: 'day',
+          sentence:
+            'This task used $3.60 of $5.00 today. The rest is set aside, because the last costs of 2 ferrets could not be read.',
+          usedUsd: 3.6,
+          limitUsd: 5,
+          money: {
+            ...row().money,
+            refusal: { kind: 'later', scope: 'task-day', laterAtMs: 1_000, usedUsd: 3.6, limitUsd: 5, closed: 2 },
+          },
+        }),
+      ]),
+  });
+  const root = await draw(client);
+  expect(root.textContent).toContain('The rest is set aside, because the last costs of 2 ferrets could not be read.');
+  expect(root.textContent).not.toContain('When they are done');
+  expect(root.textContent).not.toContain('already started');
+});
+
+test('a damaged stop knows no folder, so the card does not say "Work kept" with nothing behind it', async () => {
+  const known = await draw(fakeClient({ [READ]: () => snapshot() }).client);
+  expect(known.textContent).toContain('Work kept: pine-ridge');
+  await mounted?.unmount();
+  const damaged = await draw(fakeClient({ [READ]: () => snapshot([row({ folder: '' })]) }).client);
+  shown(damaged);
+  expect(damaged.textContent).not.toContain('Work kept');
 });

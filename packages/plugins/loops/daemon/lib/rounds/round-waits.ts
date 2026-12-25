@@ -2,7 +2,7 @@
  * Every state in which a make task's rounds may WAIT or STAND, as ONE closed list. A step of the runner returns what it did, or the
  * reason it waits, or that the guard overtook it; a bare `return` does not compile, so a new wait cannot exist without a row here.
  * A row says who is told, in what words, what wakes it and within how many looks (a look = 15 s), and how it ends. The test walks the
- * record (round-waits.test.ts) and `docs`-style readers can print it; the words are the ones the code says.
+ * record (rounds-waits.test.ts) and `docs`-style readers can print it; the words are the ones the code says.
  *
  * `where` names the place that owns the wait: the runner's own step, the start line, a stop, or a computer restart. Only the runner's
  * rows are RETURNED by the runner; the others are named here so one table holds them all and their proofs share keys.
@@ -20,6 +20,8 @@ export interface WaitRow {
   readonly end:
     | { readonly afterMs: number; readonly becomes: 'stop+item' | 'missed' | 'cancelled' | 'on' }
     | 'person'
+    /** The day turns: it is told, and midnight ends it with nobody's help. */
+    | 'midnight'
     | 'open-told';
   readonly proof: 'runner' | 'ferrets' | 'daemon';
   /** The only way to be silent without an end; the test pins the number of such rows. */
@@ -28,37 +30,60 @@ export interface WaitRow {
 
 const MIN = 60_000;
 const LOOK = 15_000;
-const SPEND = /until spend is known/iu;
+/** A refusal that waiting never clears is missed after this much observed time (a harness being updated is "not installed" for a moment). */
+export const CERTAIN_REFUSAL_MS = 2 * MIN;
+const SPEND = /until (?:spend is known|that is settled)/iu;
 const RESERVE = /set aside for/iu;
 const CEILING = /limit of live loop ferrets/iu;
 
 export const ROUND_WAITS = {
   // ── A. the runner waits ─────────────────────────────────────────────────────────────────────────────────────────────────
+  // This run's own ferret, or Usage as a whole: refused before any role is looked at, about 75 s after every builder. A message each time
+  // would be noise, so nobody is told until the five minutes are over, and then the stop and its item say it (`words` are the stop's).
   'spend-unknown': {
     where: 'runner',
-    told: 'lead',
-    words: SPEND,
-    wakes: 'the figure is read',
+    told: 'nobody',
+    words: /^Stopped/u,
+    wakes: 'the figure is read, or Usage answers again',
     withinLooks: 1,
     end: { afterMs: 5 * MIN, becomes: 'stop+item' },
     proof: 'runner',
   },
-  'usage-off': {
-    where: 'runner',
-    told: 'lead',
-    words: SPEND,
-    wakes: 'Usage answers again',
-    withinLooks: 1,
-    end: { afterMs: 5 * MIN, becomes: 'stop+item' },
-    proof: 'runner',
-  },
+  // Another run's ferret: THAT run stops after five minutes and its ferret's last figure closes at most five minutes later. This run goes on.
   'other-unknown': {
     where: 'runner',
     told: 'lead',
     words: SPEND,
-    wakes: 'the other run’s figure is read, or that run is stopped',
+    wakes: 'the other run’s figure is read, or its ferret has left',
+    withinLooks: 1,
+    end: { afterMs: 10 * MIN, becomes: 'on' },
+    proof: 'runner',
+  },
+  'left-unread': {
+    where: 'runner',
+    told: 'lead',
+    words: /could not find out what .+ spent before/iu,
+    wakes: 'the day turns, or the owner takes that ferret out',
+    withinLooks: 1,
+    end: 'midnight',
+    proof: 'runner',
+  },
+  'task-unread': {
+    where: 'runner',
+    told: 'lead',
+    words: /task could not be read/iu,
+    wakes: 'the Board answers',
     withinLooks: 1,
     end: { afterMs: 5 * MIN, becomes: 'stop+item' },
+    proof: 'runner',
+  },
+  'runs-of-day': {
+    where: 'runner',
+    told: 'lead',
+    words: /runs for today/iu,
+    wakes: 'the day turns',
+    withinLooks: 1,
+    end: 'midnight',
     proof: 'runner',
   },
   'others-reserve': {
@@ -73,7 +98,8 @@ export const ROUND_WAITS = {
   'own-idle': {
     where: 'runner',
     told: 'lead',
-    words: RESERVE,
+    // One reserve still fits ("set aside for this task's ferrets"), or not even that ("too little"): its idle member may still change the figure.
+    words: /set aside for this task|too little to start the next ferret/iu,
     wakes: 'the idle member of this run ends',
     withinLooks: 2,
     end: { afterMs: ROUND_TIMES.reviewMs, becomes: 'stop+item' },
@@ -106,13 +132,24 @@ export const ROUND_WAITS = {
     end: 'open-told',
     proof: 'runner',
   },
+  // A refusal that may clear (a login or runner away, a pack limit, a timed-out money check): told once, tried on every look.
   'start-refused': {
     where: 'runner',
     told: 'lead',
     words: /could not start/iu,
     wakes: 'the same request id is accepted',
     withinLooks: 1,
-    end: 'open-told',
+    end: { afterMs: 45 * MIN, becomes: 'missed' },
+    proof: 'runner',
+  },
+  // A refusal that waiting never clears (no such harness, a model that cannot be served, the folder, the state home).
+  'start-refused-certain': {
+    where: 'runner',
+    told: 'lead',
+    words: /could not start/iu,
+    wakes: 'nothing: the same refusal comes again',
+    withinLooks: 1,
+    end: { afterMs: CERTAIN_REFUSAL_MS, becomes: 'missed' },
     proof: 'runner',
   },
   'launch-burnt': {
@@ -133,15 +170,6 @@ export const ROUND_WAITS = {
     end: 'open-told',
     proof: 'runner',
   },
-  'prompt-missing': {
-    where: 'runner',
-    told: 'lead',
-    words: /start text is missing/iu,
-    wakes: 'nothing: the saved start has no text',
-    withinLooks: 0,
-    end: 'open-told',
-    proof: 'runner',
-  },
   // Silent for the first five minutes (the records are still loading after a start), then the run's own line says it (step-failing.ts); after 45 minutes the owner gets one item.
   'lead-unknown': {
     where: 'runner',
@@ -156,18 +184,47 @@ export const ROUND_WAITS = {
     where: 'runner',
     told: 'nobody',
     words: /./u,
-    wakes: 'the money look names the reason: a figure is read or the run is stopped',
+    wakes:
+      'nothing: the money has decided (a stop is made or saved, or the spec changed), and that stop is what is told',
     withinLooks: 1,
     end: { afterMs: 2 * LOOK, becomes: 'stop+item' },
+    proof: 'runner',
+  },
+  // The watcher cannot save (money-blind.ts, proof money-blind.test.ts): a stop with an item, never a silence.
+  'blind-save-failed': {
+    where: 'stop',
+    told: 'owner',
+    words: /could not save what they spent/iu,
+    wakes: 'the database answers again: the decided stop is written under the key of the item',
+    withinLooks: 1,
+    end: { afterMs: 0, becomes: 'stop+item' },
+    proof: 'runner',
+  },
+  'blind-watch': {
+    where: 'stop',
+    told: 'owner',
+    words: /could not save what they spent/iu,
+    wakes: 'the database answers again: each such run gets the ordinary stop with its Go on',
+    withinLooks: 1,
+    end: { afterMs: 5 * MIN, becomes: 'stop+item' },
     proof: 'runner',
   },
   // The same table proves these two: they are not waits, the run is stopped or ended at once.
   'too-little-left': {
     where: 'stop',
     told: 'owner',
-    words: /too little is left/iu,
+    words: /too little to start the next ferret|set aside/iu,
     wakes: 'the owner’s choice',
     withinLooks: 0,
+    end: { afterMs: 0, becomes: 'stop+item' },
+    proof: 'runner',
+  },
+  'lead-gone': {
+    where: 'stop',
+    told: 'owner',
+    words: /ferret that led this task is gone/iu,
+    wakes: 'the owner gives the task to another ferret',
+    withinLooks: 1,
     end: { afterMs: 0, becomes: 'stop+item' },
     proof: 'runner',
   },
@@ -260,15 +317,6 @@ export const ROUND_WAITS = {
     wakes: 'the check’s result',
     withinLooks: 1,
     end: 'open-told',
-    proof: 'runner',
-  },
-  'checks-running': {
-    where: 'runner',
-    told: 'nobody',
-    words: /./u,
-    wakes: 'the command ends',
-    withinLooks: 1,
-    end: { afterMs: ROUND_TIMES.commandMs, becomes: 'missed' },
     proof: 'runner',
   },
   // ── B. the start line (proved with the real Loops door, beside this commit) ─────────────────────────────────────────────
@@ -421,8 +469,10 @@ export const ROUND_WAITS = {
   },
 } as const satisfies Record<string, WaitRow>;
 
-/** The closed list of reasons: a new one cannot be written without its row above. */
-export type WaitReason = keyof typeof ROUND_WAITS;
+/** What the runner may answer: the rows it owns (`where: 'runner'`), each returned somewhere. A new one cannot be written without its row above. */
+export type WaitReason = {
+  [K in keyof typeof ROUND_WAITS]: (typeof ROUND_WAITS)[K]['where'] extends 'runner' ? K : never;
+}[keyof typeof ROUND_WAITS];
 
 /**
  * What one step of the runner did. `did`: an act was made (or the step had nothing to wait for). `waits`: the step cannot go on, and

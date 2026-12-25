@@ -38,6 +38,8 @@ class World {
   listFails = false;
   ratesFail = false;
   stalled = false;
+  /** Set by a test: every transcript read waits here first, so a read can be made to take as long as the test says. */
+  slow: (() => Promise<void>) | undefined;
 
   readonly store: FoldStore = {
     read: async ferret => this.stored.get(ferret),
@@ -46,6 +48,7 @@ class World {
 
   readonly reads = new FoldReads({
     events: async (ferret, options) => {
+      if (this.slow !== undefined && !options.validateOnly) await this.slow();
       this.log.push(`${options.validateOnly ? 'probe' : 'read'}:${ferret}:${String(options.from)}`);
       const refusal = this.refused.get(ferret);
       if (refusal !== undefined) return err({ code: refusal, message: refusal });
@@ -596,4 +599,227 @@ describe('session spend, peeked without a read', () => {
     expect(again).toMatchObject({ status: 'pending', note: expect.stringContaining('launched again') });
     expect(w.reader.busy).toBe(false);
   });
+});
+
+describe('an old figure of a running ferret is never passed off as a current one', () => {
+  test('a price list that cannot be read keeps the figure AND its old time, says why, and is asked again until it can', async () => {
+    const w = new World();
+    w.sizes.set('a', 4 * MiB);
+    w.reader.spend(['a']);
+    await w.settle();
+    const good = w.spendOf('a');
+    expect(good).toMatchObject({ status: 'read', readAtMs: T0 });
+    // Three minutes later the price list is gone: the same ask must not make the figure look fresh.
+    w.ratesFail = true;
+    w.now += 180_000;
+    w.reader.spend(['a']);
+    await w.settle();
+    const old = w.spendOf('a');
+    expect(old).toMatchObject({ status: 'read', readAtMs: T0, incompleteBecause: 'price-list' });
+    expect(old.status === 'read' ? old.cost : undefined).toEqual(good.status === 'read' ? good.cost : undefined);
+    // It is asked again by itself; when the price list is back the figure is current and the reason is gone.
+    w.now += 20_000;
+    w.ratesFail = false;
+    w.reader.spend(['a']);
+    await w.settle();
+    const back = w.spendOf('a');
+    expect(back).toMatchObject({ status: 'read', readAtMs: w.now });
+    expect(back).not.toHaveProperty('incompleteBecause');
+  });
+
+  test('a ferret that runs and is asked for while hundreds of stopped ones are queued is read within a few picks, and every one is read in the end', async () => {
+    const w = new World();
+    for (let n = 0; n < 300; n += 1) {
+      w.sizes.set(`stopped-${String(n)}`, 4 * MiB);
+      w.states.set(`stopped-${String(n)}`, 'stopped');
+    }
+    w.sizes.set('member', 4 * MiB);
+    w.reader.spend([...w.sizes.keys()].filter(name => name !== 'member'));
+    // The reader is partway through: the member is asked for NOW, behind the whole queue of the first call.
+    while (w.log.filter(line => line.startsWith('read:')).length < 5)
+      await new Promise(resolve => setImmediate(resolve));
+    const askedAfter = w.log.filter(line => line.startsWith('read:')).length;
+    w.reader.spend(['member']);
+    await w.settle();
+    const reads = w.log.filter(line => line.startsWith('read:'));
+    const at = reads.findIndex(line => line.startsWith('read:member:'));
+    expect(at).toBeGreaterThanOrEqual(0);
+    expect(at - askedAfter).toBeLessThanOrEqual(8);
+    for (let n = 0; n < 300; n += 1) expect(w.spendOf(`stopped-${String(n)}`).status).toBe('read');
+  });
+
+  test('a steady stream of running ferrets never starves a stopped one', async () => {
+    const w = new World();
+    w.sizes.set('stopped', 4 * MiB);
+    w.states.set('stopped', 'stopped');
+    for (let n = 0; n < 12; n += 1) w.sizes.set(`run-${String(n)}`, 4 * MiB);
+    w.reader.spend([...w.sizes.keys()]);
+    await w.settle();
+    expect(w.spendOf('stopped').status).toBe('read');
+    const first = w.log.findIndex(line => line.startsWith('read:stopped:'));
+    expect(first).toBeGreaterThanOrEqual(0);
+  });
+
+  test('an idle running ferret stays read and fresh for half an hour of asking every 15 seconds', async () => {
+    const w = new World();
+    w.sizes.set('idle', 4 * MiB);
+    w.reader.spend(['idle']);
+    await w.settle();
+    for (let look = 0; look < 120; look += 1) {
+      w.now += 15_000;
+      const asked = w.reader.spend(['idle']).get('idle');
+      expect(asked?.status).toBe('read');
+      expect(w.now - ((asked as { readAtMs?: number }).readAtMs ?? 0)).toBeLessThan(40_000);
+      await w.settle();
+    }
+  });
+});
+
+describe('the money look is read before every page and list', () => {
+  /** One read per three seconds (every read takes 3 s), a page asking for `others` every second, a loop's members asked for first. */
+  async function simulate(others: readonly string[], stopped: readonly string[], minutes: number) {
+    const w = new World();
+    const members = ['member-1', 'member-2', 'member-3', 'member-4'];
+    for (const name of [...members, ...others, ...stopped]) w.sizes.set(name, 4 * MiB);
+    for (const name of stopped) w.states.set(name, 'stopped');
+    const slots: (() => void)[] = [];
+    w.slow = async () => await new Promise<void>(resolve => slots.push(resolve));
+    const ageOf = (name: string): number | undefined => {
+      const answer = w.reader.peek([name]).get(name);
+      return answer !== undefined && 'readAtMs' in answer && answer.readAtMs !== undefined
+        ? w.now - answer.readAtMs
+        : undefined;
+    };
+    let memberAge = 0;
+    let otherAge = 0;
+    for (let second = 1; second <= minutes * 60; second += 1) {
+      w.now += 1000;
+      // A page asks for every running ferret and the stopped ones at the same moment, every second, and says nothing of "first".
+      w.reader.spend([...others, ...stopped]);
+      if (second % 15 === 0) for (const name of members) w.reader.spend([name], undefined, { first: true });
+      else if (second === 1) for (const name of members) w.reader.spend([name], undefined, { first: true });
+      if (second % 3 === 0) slots.shift()?.();
+      for (let hop = 0; hop < 4; hop += 1) await new Promise(resolve => setImmediate(resolve));
+      // The first minutes are start-up (nothing was read yet): the ages count from the first full minute.
+      if (second > 120) {
+        for (const name of members) memberAge = Math.max(memberAge, ageOf(name) ?? Number.POSITIVE_INFINITY);
+        for (const name of others) otherAge = Math.max(otherAge, ageOf(name) ?? 0);
+      }
+    }
+    // Nobody is left unread: every one of the others has been read at least once by the end.
+    const unread = others.filter(name => ageOf(name) === undefined).length;
+    w.slow = undefined;
+    for (const release of slots) release();
+    return { w, memberAge, otherAge, unread };
+  }
+
+  test('40 running ferrets asked for every second, 4 members of one loop, 15 minutes: no member is ever older than 75 s', async () => {
+    const others = Array.from({ length: 40 }, (_, n) => `running-${String(n)}`);
+    const { memberAge, otherAge, unread } = await simulate(others, [], 15);
+    expect(memberAge).toBeLessThan(75_000);
+    // The others are not starved: every one is read within the quarter hour (the age of the oldest is printed by the joined row in
+    // scripts/test/loop-money/old-figure.ts).
+    expect(unread).toBe(0);
+    expect(otherAge).toBeLessThan(15 * 60_000);
+  }, 120_000);
+
+  test('100 running and 300 stopped asked for every second: the same', async () => {
+    const others = Array.from({ length: 100 }, (_, n) => `running-${String(n)}`);
+    const stopped = Array.from({ length: 300 }, (_, n) => `stopped-${String(n)}`);
+    const { memberAge, otherAge, unread } = await simulate(others, stopped, 15);
+    expect(memberAge).toBeLessThan(75_000);
+    expect(unread).toBe(0);
+    expect(otherAge).toBeLessThan(15 * 60_000);
+  }, 120_000);
+
+  test('a member that started since the last roster read is read as a running ferret, never left for the five minutes of a stopped one', async () => {
+    const w = new World();
+    w.sizes.set('late', 4 * MiB);
+    // The roster the reader holds is older than the start: it still calls the member stopped.
+    w.states.set('late', 'stopped');
+    w.reader.spend(['late'], undefined, { first: true });
+    await w.settle();
+    for (let look = 1; look <= 6; look += 1) {
+      w.now += 15_000;
+      w.reader.spend(['late'], undefined, { first: true });
+      await w.settle();
+    }
+    // In 90 seconds it was read again and again (running: every 10 s), not once (stopped: every five minutes).
+    expect(w.log.filter(line => /^(read|probe):late:/u.test(line)).length).toBeGreaterThan(3);
+  });
+
+  test('a figure under 30 seconds old that is asked for first stands in the ordinary order; an older one goes ahead of the others', async () => {
+    const w = new World();
+    const others = Array.from({ length: 6 }, (_, n) => `other-${String(n)}`);
+    for (const name of ['a', ...others]) w.sizes.set(name, 4 * MiB);
+    w.reader.spend(['a']);
+    await w.settle();
+    for (const age of [11_000, 40_000]) {
+      w.now += age;
+      w.log.length = 0;
+      w.reader.spend(others);
+      w.reader.spend(['a'], undefined, { first: true });
+      await w.settle();
+      const reads = w.log.filter(line => line.startsWith('read:'));
+      const at = reads.findIndex(line => line.startsWith('read:a:'));
+      // Fresh: behind the ferrets nobody has read yet. Old: ahead of them.
+      if (age < 30_000) expect(at).toBe(reads.length - 1);
+      else expect(at).toBe(0);
+      w.now += 1_000;
+    }
+  });
+
+  test('a full queue of lists does not turn a member away: asked for first it pushes out the last one that is not, and is read within four picks', async () => {
+    const w = new World();
+    const lists = Array.from({ length: 2_049 }, (_, n) => `list-${String(n).padStart(4, '0')}`);
+    for (const name of [...lists, 'member']) w.sizes.set(name, 1 * MiB);
+    for (const name of lists) w.states.set(name, 'working');
+    // Nothing reads yet (the first read hangs), so the lists fill the queue to its limit.
+    const slots: (() => void)[] = [];
+    w.slow = async () => await new Promise<void>(resolve => slots.push(resolve));
+    w.reader.spend(lists);
+    // The first read has taken one off the queue: ask for the last list again, so 2,048 wait.
+    for (let hop = 0; hop < 6; hop += 1) await new Promise(resolve => setImmediate(resolve));
+    w.reader.spend([lists[2_048] ?? '']);
+    // A list asked for again is turned away like before; the member asked for first is not.
+    const turnedAway = w.reader.spend(['member']).get('member');
+    expect(turnedAway).toMatchObject({ status: 'pending', note: expect.stringContaining('full') });
+    const taken = w.reader.spend(['member'], undefined, { first: true }).get('member');
+    expect(taken).toMatchObject({ status: 'pending', note: expect.stringContaining('queued') });
+    w.log.length = 0;
+    w.slow = undefined;
+    for (const release of slots) release();
+    for (let hop = 0; hop < 60; hop += 1) await new Promise(resolve => setImmediate(resolve));
+    const reads = w.log.filter(line => line.startsWith('read:'));
+    expect(reads.findIndex(line => line.startsWith('read:member:'))).toBeLessThan(4);
+  });
+
+  test('a long conversation of a member is read bite after bite and stays first until it is whole: no figure of it is older than 75 s on the way', async () => {
+    const w = new World();
+    const others = Array.from({ length: 40 }, (_, n) => `running-${String(n)}`);
+    for (const name of others) w.sizes.set(name, 4 * MiB);
+    w.sizes.set('member', 250 * MiB);
+    const slots: (() => void)[] = [];
+    w.slow = async () => await new Promise<void>(resolve => slots.push(resolve));
+    let highest = 0;
+    let whole = false;
+    for (let second = 1; second <= 300 && !whole; second += 1) {
+      w.now += 1000;
+      w.reader.spend(others);
+      if (second === 1 || second % 15 === 0) w.reader.spend(['member'], undefined, { first: true });
+      // Each page read takes 3 s.
+      if (second % 3 === 0) slots.shift()?.();
+      for (let hop = 0; hop < 4; hop += 1) await new Promise(resolve => setImmediate(resolve));
+      const figure = w.reader.peek(['member']).get('member');
+      if (figure !== undefined && 'readAtMs' in figure && figure.readAtMs !== undefined && second > 20)
+        highest = Math.max(highest, w.now - figure.readAtMs);
+      whole = figure?.status === 'read';
+    }
+    w.slow = undefined;
+    for (const release of slots) release();
+    expect(highest).toBeLessThan(75_000);
+    // A figure that is only partial is unknown for the money, and the run stops after FIVE minutes: the 250 MB must be whole before 300 s
+    // (behind forty others each bite waits again, and they are not).
+    expect(whole).toBe(true);
+  }, 120_000);
 });

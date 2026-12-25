@@ -188,6 +188,8 @@ export const START_NEVER_RAN = 'start_never_ran';
 export type StartFailure =
   | { readonly code: 'refused' | 'unservable_model'; readonly reason: string; readonly money?: LoopMoneyRefusal } // a start.decide taker said no, or a test-mode runner refused a real harness (`real_harness`) (`unservable_model`: what the start asked of its model cannot be given)
   | { readonly code: 'folder'; readonly reason: string } // WorkFolders refused the folder
+  /** A loop member on a harness that cannot be trusted with a limit (`HarnessFacts.agentsInside` / `spendLive`): waiting never clears it. */
+  | { readonly code: 'harness_no_member'; readonly reason: string }
   | { readonly code: 'harness_unavailable' | 'runner_unavailable' | 'login_unavailable'; readonly reason: string }
   /** A well-shaped harness key that no installed plugin declares: the request is wrong, not the machine (a 4xx, never a 503). */
   | { readonly code: 'harness_not_installed'; readonly reason: string }

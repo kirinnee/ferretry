@@ -59,13 +59,13 @@ export const RoundRuntimesSchema = z
       context.addIssue({
         code: 'custom',
         path: ['verifier'],
-        message: 'a verifier may not run on the builder’s runtime: it would believe what the builder believed',
+        message: `verifier ${runtimes.verifier ?? runtimes.builder} is also the builder (${runtimes.builder}): give --verifier another runtime (\`fy recommend\` lists the usable ones by the name --verifier takes). Or leave it out: it then runs on the first reviewer's.`,
       });
     if (runtimes.reviewers.includes(runtimes.builder))
       context.addIssue({
         code: 'custom',
         path: ['reviewers'],
-        message: 'a reviewer may not run on the builder’s runtime: it would find what the builder did not',
+        message: `reviewer ${runtimes.builder} is also the builder (${runtimes.builder}): give --reviewer another runtime (\`fy recommend\` lists the usable ones by the name --reviewer takes). Only one here? The owner adds a second in Settings > Runtimes; until then this task cannot be reviewed.`,
       });
   });
 export type RoundRuntimes = z.infer<typeof RoundRuntimesSchema>;
@@ -119,6 +119,12 @@ export type RoundStopRequest = z.infer<typeof RoundStopRequestSchema>;
  * How long each step may take before the round counts as MISSED (a role never came back). These are the runner's own and the
  * project's `run.minutes` (loop limits) bounds a role too: the tighter of the two applies.
  */
+/** The reason of a run the runner ended because its lead no longer exists: ONE spelling for the runner, the store's search and the items. */
+export const leadGoneReason = (lead: string): string => `the lead \`${lead}\` no longer exists`;
+/** SQL LIKE pattern of {@link leadGoneReason}. */
+export const LEAD_GONE_REASON_LIKE = 'the lead % no longer exists';
+export const isLeadGoneReason = (reason: string | null | undefined): boolean =>
+  typeof reason === 'string' && /^the lead .+ no longer exists$/u.test(reason);
 export const ROUND_TIMES = {
   /** A builder or fixer that has not ended its work by then. */
   buildMs: 90 * 60_000,

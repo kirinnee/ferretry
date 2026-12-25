@@ -987,7 +987,8 @@ describe('a stream the rendezvous refuses for its ceiling is not walked onward (
     });
 
     expect(ended).toBe('session limit reached');
-    expect(hostsOf(r.network.dialled)).toEqual(onlyThisRelay);
+    // Every place of the machine is taken: told at once, not dialled again four times.
+    expect(hostsOf(r.network.dialled)).toEqual([RELAY_HOST]);
     r.fx.layer.close();
   });
 

@@ -9,6 +9,7 @@ import { type SessionId, tryParseSessionId } from '../../contract/index.ts';
 import { NOT_READY_SENTENCES, QuestionPending, UnreadableComposer } from '../../contract/lib/send/harness-seam.ts';
 import type { PaneNotReadyReason } from '@ferretry/core-ferrets/contract';
 import { SessionSendError } from '../lib/delivery/mounts/session-send.ts';
+import { speakerFlagsOf } from '../lib/ferretry-author.ts';
 
 /**
  * One delivery as the typing send takes it: the request the queue's message makes once its turn has come.
@@ -31,6 +32,7 @@ export interface QueuedSend {
   readonly warden?: true;
   readonly agenda?: true;
   readonly loops?: true;
+  readonly board?: true;
   readonly notice?: true;
   /** The session monitor's wake: a notice that never revives a stopped ferret. */
   readonly monitor?: true;
@@ -147,13 +149,7 @@ export function typedRequestOf(delivery: QueueDelivery): QueuedSend {
     ...(first?.sender === 'daemon'
       ? {
           ...(first.by === undefined ? {} : { by: first.by }),
-          ...(feature === 'Warden'
-            ? { warden: true as const }
-            : feature === 'Agenda'
-              ? { agenda: true as const }
-              : feature === 'Loops'
-                ? { loops: true as const }
-                : { notice: true as const }),
+          ...speakerFlagsOf(first.by),
           ...(feature === 'Monitor' ? { monitor: true as const } : {}),
         }
       : {}),

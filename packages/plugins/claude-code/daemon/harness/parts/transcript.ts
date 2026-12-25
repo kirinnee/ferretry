@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type {
+  HarnessInnerAgents,
   HarnessTranscriptBytes,
   HarnessTranscriptStamp,
   HarnessTranscriptTail,
@@ -9,9 +10,10 @@ import type {
 import { openTranscriptBytes } from '@ferretry/core-ferrets/contract';
 import { MAX_ROOT_WINDOW_BYTES } from '@ferretry/kernel/contract';
 import type { FencedPath, FerretId, RootHandle, RootStat } from '@ferretry/kernel/contract';
-import { milliseconds, type ReplyTurn, replyTurnOf } from '@ferretry/std';
+import { type Instant, milliseconds, type ReplyTurn, replyTurnOf } from '@ferretry/std';
 import { claudeTranscriptPath, isConversationId } from '../../lib/harness/claude-path.ts';
 import { HOME_FILES } from '../../lib/harness/launch.ts';
+import { type InnerFileMemo, readInnerAgents } from '../../lib/harness/inner-agents.ts';
 import { scratchFolderOf } from '../../lib/harness/scratch-folder.ts';
 import { parseEntries, parseReplyEntries } from '../../lib/harness/transcript.ts';
 import {
@@ -115,6 +117,60 @@ export async function projectsRoot(core: ClaudeCore, home: RootHandle): Promise<
   const projects = home.resolve('projects');
   const pooled = projects.ok && (await home.lstat(projects.value))?.kind === 'symlink';
   return pooled ? core.deps.roots.historyPool() : home;
+}
+
+/** The conversations the OTHER Claude ferrets of this machine are bound to (their homes name them), or none known. */
+async function heldByOthers(core: ClaudeCore, ferret: FerretId): Promise<ReadonlySet<string>> {
+  const held = new Set<string>();
+  try {
+    const homes = core.deps.roots.root('agent-homes');
+    const top = homes.resolve('.');
+    if (!top.ok) return held;
+    for (const name of await homes.list(top.value).catch(() => [] as readonly string[])) {
+      if (name === ferret) continue;
+      const named = await homeConversation(core.deps.roots.root('agent-homes', { subfolder: name })).catch(
+        () => undefined,
+      );
+      if (named !== undefined) held.add(named.id);
+    }
+  } catch {
+    // Nobody is known to hold anything: every other file counts (the careful side).
+  }
+  return held;
+}
+
+/**
+ * The conversations in this ferret's own conversation folder, other than the one it is bound to, written since `since` and held
+ * by no OTHER Claude ferret's home: after a `/clear` Claude writes the new conversation THERE, and the bound file never shows a
+ * message sent after it. ONE listing (names and times together; a thousand old files cost the same call). The homes of the other
+ * ferrets are read only when a newer file was found. A look that cannot be made THROWS (no home record, a folder that cannot be
+ * listed, a time that is not one): an empty answer is proof and a doubt is not.
+ *
+ * Any other ferret's home counts, running or not: a file an ENDED ferret's home still names (a `/resume` onto it) is left out
+ * as "held", which the caller reads as nothing newer. That is the known gap of this look; Ferrets alone knows who runs.
+ */
+async function newerConversations(core: ClaudeCore, ferret: FerretId, since: Instant): Promise<readonly string[]> {
+  const from = Date.parse(since);
+  if (!Number.isFinite(from)) throw new Error('the instant to look from is not a time');
+  const home = claudeHome(core, ferret);
+  const named = await homeConversation(home);
+  if (named === undefined) throw new Error('the ferret’s home names no conversation, so no other can be looked for');
+  const root = await projectsRoot(core, home);
+  const relative = claudeTranscriptPath(named.cwd, named.id, named.project);
+  const dir = root.resolve(relative.slice(0, relative.lastIndexOf('/')));
+  if (!dir.ok) throw new Error('the conversation folder is not inside the ferret’s project folder');
+  const newer: string[] = [];
+  for (const entry of await root.entries(dir.value, { strict: true })) {
+    if (!entry.name.endsWith('.jsonl') || entry.kind !== 'file') continue;
+    const id = entry.name.slice(0, -'.jsonl'.length);
+    if (!isConversationId(id) || id === named.id) continue;
+    const at = Date.parse(entry.modified);
+    if (!Number.isFinite(at)) throw new Error('the time of a conversation file cannot be read');
+    if (at >= from) newer.push(id);
+  }
+  if (newer.length === 0) return [];
+  const held = await heldByOthers(core, ferret);
+  return newer.filter(id => !held.has(id)).sort();
 }
 
 export async function resolveTranscriptFile(
@@ -269,9 +325,13 @@ const sha256Hex = (text: string): string => createHash('sha256').update(text, 'u
 
 export const transcriptPart = (
   core: ClaudeCore,
-): Serves<'scratchFolder' | 'transcript' | 'transcriptBytes' | 'transcriptStamp' | 'transcriptTail'> => {
+): Serves<
+  'scratchFolder' | 'transcript' | 'transcriptBytes' | 'transcriptStamp' | 'transcriptTail' | 'innerAgents'
+> => {
   /** One cursor per ferret, the newest looks only (a ferret that is gone is dropped when its transcript no longer resolves). */
   const cursors = new Map<FerretId, TailCursor>();
+  /** What each ferret's agent files showed at the last look, by file and size (see `readInnerAgents`). */
+  const innerMemo = new Map<FerretId, Map<string, InnerFileMemo>>();
   const remember = (ferret: FerretId, cursor: TailCursor): void => {
     cursors.delete(ferret);
     cursors.set(ferret, cursor);
@@ -297,6 +357,7 @@ export const transcriptPart = (
         covered: !read.cut || (first !== undefined && Date.parse(first.at) <= Date.parse(since)),
       };
     },
+    newerConversations: async (ferret, since) => await newerConversations(core, ferret, since),
     follow: (ferret, signal) => follow(core, ferret, signal),
     find: async (ferret, entry) => (await entries(core, ferret)).find(candidate => candidate.id === entry),
   };
@@ -330,6 +391,52 @@ export const transcriptPart = (
       const found = await transcriptFile(core, ferret);
       if (found === undefined) return undefined;
       return { file: found.file, size: found.stat.size, mtimeMs: Date.parse(found.stat.modified) };
+    },
+
+    /**
+     * The agents this ferret's Claude started inside itself (`Harness.innerAgents`): Claude writes each to
+     * `<conversation id>/subagents/agent-<id>.jsonl` beside the conversation. The folder alone proves nothing (half of them hold
+     * only compaction records), and neither does an empty file: only a file with a record that carries usage counts, and the time
+     * is the one written INSIDE it. One bounded look per call (`readInnerAgents`): files seen at the same size are not read again, and the look stops at the first file with usage newer than the membership.
+     */
+    async innerAgents(ferret: FerretId, sinceMs?: number): Promise<HarnessInnerAgents | undefined> {
+      try {
+        const home = claudeHome(core, ferret);
+        const named = await homeConversation(home);
+        if (named === undefined) return undefined;
+        const root = await projectsRoot(core, home);
+        const relative = `${claudeTranscriptPath(named.cwd, named.id, named.project).replace(/\.jsonl$/u, '')}/subagents`;
+        const folder = root.resolve(relative);
+        if (!folder.ok) return undefined;
+        const memo = innerMemo.get(ferret) ?? new Map<string, InnerFileMemo>();
+        innerMemo.delete(ferret);
+        innerMemo.set(ferret, memo);
+        for (const oldest of innerMemo.keys()) {
+          if (innerMemo.size <= MAX_CURSORS) break;
+          innerMemo.delete(oldest);
+        }
+        const file = (name: string) => root.resolve(`${relative}/${name}`);
+        return await readInnerAgents(
+          {
+            list: async () =>
+              (await root.stat(folder.value)) === undefined ? undefined : await root.list(folder.value),
+            size: async name => {
+              const path = file(name);
+              return path.ok ? (await root.stat(path.value))?.size : undefined;
+            },
+            tail: async (name, bytes) => {
+              const path = file(name);
+              if (!path.ok) return '';
+              return new TextDecoder().decode((await root.readTail(path.value, bytes)).bytes);
+            },
+            nowMs: () => core.deps.clock.nowMs(),
+          },
+          memo,
+          sinceMs,
+        );
+      } catch {
+        return { files: 0, unreadable: true };
+      }
     },
 
     /**

@@ -28,7 +28,7 @@ describe('AsksSpecAsks', () => {
   type Raised = { input: { agenda: Agenda }; meta: { raiseKey?: string; requestId: string } };
   const view = () => {
     const raised: Raised[] = [];
-    const closed: { id: string; reason: string }[] = [];
+    const closed: { id: string; reason: string; note?: string }[] = [];
     const queries: { key?: string; state?: string[] }[] = [];
     const asks = {
       // Asks answers a raise of the same key with the agenda the key made: a repeat is no second question.
@@ -40,7 +40,8 @@ describe('AsksSpecAsks', () => {
         queries.push(query);
         return { rows: query.key === 'board.spec:F1:v1' ? [{ id: 'A5' }] : [] };
       },
-      close: async (id: string, input: { reason: string }) => void closed.push({ id, reason: input.reason }),
+      close: async (id: string, input: { reason: string; note?: string }) =>
+        void closed.push({ id, reason: input.reason, ...(input.note === undefined ? {} : { note: input.note }) }),
     } as unknown as Pick<AsksApiV2, 'raiseAgenda' | 'find' | 'close'>;
     return { raised, closed, queries, adapter: new AsksSpecAsks(asks) };
   };
@@ -108,8 +109,30 @@ describe('AsksSpecAsks', () => {
     });
 
     const agenda = (raised[0] as Raised).input.agenda;
-    should(agenda.title).equal('Approve the spec of Two lines of words');
+    should(agenda.title).equal('Approve the plan: Two lines of words');
     should(agenda.context).containEql('The spec of &F2');
+  });
+
+  it('should name the yes by the first words of the plan’s goal while the task is still called "New work"', async () => {
+    const { raised, adapter } = view();
+
+    await adapter.approval({
+      task: { id: 'F2', title: 'New work' } as never,
+      topic: TOPIC,
+      version: 1,
+      intent: 'Give slugify a maximum length that never cuts a word in half.',
+      reasons: [],
+    });
+
+    should((raised[0] as Raised).input.agenda.title).equal('Approve the plan: Give Slugify a Maximum Length');
+  });
+
+  it('should close an ask with a sentence that says why when one is given, as withdrawn and never as a yes', async () => {
+    const { closed, adapter } = view();
+
+    await adapter.withdraw('spec:F1:v1', 'withdrawn', 'No longer asked here.');
+
+    should(closed).eql([{ id: 'A5', reason: 'withdrawn', note: 'No longer asked here.' }]);
   });
 
   it('should say the yes of a spec in words the owner reads, with the longest title and many reasons', async () => {

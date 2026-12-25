@@ -126,8 +126,12 @@ export interface RoundFerrets {
       StartedRole,
       | string
       | (LoopMoneyRefusal & { readonly sentence: string })
+      /** A refusal that cannot clear by waiting: no such harness, a model that cannot be served, the folder, the state home. */
+      | { readonly certain: true; readonly sentence: string }
       /** The request id was used by a launch that FAILED: it answers the same for ever, so the runner counts it and misses the round. */
       | { readonly over: true; readonly sentence: string }
+      /** Any other refusal of Ferrets, with its code: it may clear by waiting, and the lead is told once for each code. */
+      | { readonly code: string; readonly sentence: string }
     >
   >;
   standing(ferret: string): Promise<RoleStanding>;

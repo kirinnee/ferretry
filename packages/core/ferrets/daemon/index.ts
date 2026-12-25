@@ -213,6 +213,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   const tails = wireTails({
     kernel,
     registry,
+    loaded: async () => await ready(),
     harnessOf,
     processIdentityOf: async ferret => await late.processIdentity?.(ferret),
   });
@@ -222,6 +223,8 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   // Whether the lineage index was READ (the boot, or the background retry after one that could not): the archived list is unknown until it was.
   let lineageRead = false;
   let missingRecord = false;
+  // The ids whose RECORD could not be read at the boot load (known once `hydrated`): the roster is not whole only for them.
+  let unreadableIds: ReadonlySet<string> = new Set();
   // The pane each live record named WHEN THE DAEMON FOUND IT ON DISK: the only incarnations the boot re-attach may adopt.
   const persistedPanes = new Map<FerretId, string>();
   // Every ferret THIS daemon has opened a pane for since it booted. A pane id is not an incarnation: tmux hands the same
@@ -294,6 +297,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       });
     sessionStore.dropArchivedRows();
     if (roster.incomplete) missingRecord = true;
+    unreadableIds = roster.unreadableIds;
     for (const [ferret, pane] of roster.panes) persistedPanes.set(ferret, pane);
     const held = await kernel.state.read(FerretTokensFile);
     // An unreadable/missing token document beside existing records cannot prove no owner cut-off was held.
@@ -711,6 +715,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     // Every start asks it (secure-browser.ts), so no caller of `FerretsApi.start` can skip a project's secure default.
     projectSecureBrowser: async folder => await projectSecureBrowser(folder),
     wholeRoster: () => hydrated && !missingRecord,
+    unreadableRecords: () => (hydrated ? unreadableIds : undefined),
     archived: archivedSummaryReader(kernel.state, registry),
     archivedRecord: archivedRecordReader(kernel.state, registry),
     archivedAddress: reference => {

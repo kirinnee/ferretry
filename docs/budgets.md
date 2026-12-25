@@ -202,11 +202,11 @@ login and its limit, never the amount; the owner's notice keeps the amount.
 
 **How late.** Healthy, a hard limit acts within two checks (about two minutes) of the request that crossed it, plus the
 request in flight: each check judges what the check before it asked to be read. A busy reader can take longer (up to about
-100 minutes when 2,000 ferrets are queued); the amount is then partial and says so.
+100 minutes when 2,000 ferrets are queued); the amount is then partial and says so. The money look of Loops asks for its members first; that makes an ordinary running ferret’s figure older, only when a read takes 3 s: with 40 running ferrets 120 s before the money branch, 164 s now; with 100 running and 300 stopped 1,200 s before, 619 s now; quick reads make no difference, and it is dearer only from 12 members on.
 
 **What it does not count, declared:**
 
-- **Sub-agents are not counted yet.** A sub-agent's own transcript is not read; it was 3 to 7 percent of the cost in a sample
+- **Sub-agents are not counted yet for a login’s budget.** (A loop run holds them back and notices them: `docs/loops-money.md`.) A sub-agent's own transcript is not read; it was 3 to 7 percent of the cost in a sample
   of real conversations. The budget page says so.
 - **Other machines.** Each daemon meters and enforces only its own ferrets. The same login used on three machines can
   spend up to three times its budget. The app says so on every budget ("Spent on <machine>").

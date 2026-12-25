@@ -461,6 +461,52 @@ describe('the turn-end check', () => {
     const { turnEnded } = await world();
     await turnEnded(ended('f1'));
   });
+
+  describe('an answer that stands only in the chat', () => {
+    const QUESTION = 'why is the first page slow today?';
+    const ANSWER = 'It is slow because the cache is cold. Warm it first, then retry.';
+    /** A turn that the message opened, answered in chat only. */
+    const answered = (conversation: ReturnType<typeof fakeConversation>, ferret: string, opener: string) =>
+      conversation.setEvents(ferretId(ferret), [
+        { kind: 'message', role: 'user', text: opener },
+        { kind: 'message', role: 'assistant', text: ANSWER },
+      ] as never);
+
+    test('a message of the owner reaches the ledger as a human send, so the answer is nudged once', async () => {
+      // The owner wrote before the check ran, so the cap is not lifted by it.
+      const conversation = fakeConversation({ now: () => '2026-11-06T08:00:00.000Z' as never });
+      await conversation.send(ferretId('f1'), { kind: 'owner' }, { message: QUESTION, sendId: 'owner-q' });
+      answered(conversation, 'f1', QUESTION);
+      const { turnEnded } = await world({ conversation });
+      expect((await sentTo(conversation, 'f1')).map(send => send.senderKind)).toEqual(['human']);
+      await turnEnded(ended('f1'));
+      await turnEnded({ ...ended('f1'), turn: 't2' });
+      const sends = await sentTo(conversation, 'f1');
+      expect(sends.map(send => send.senderKind)).toEqual(['human', 'daemon']);
+      expect(sends[1]?.message).toContain('[attention check]');
+      expect(sends[1]?.message).toContain('stands only in this chat');
+    });
+
+    test('the same words from a ferret arrive as an agent send and are not nudged', async () => {
+      const conversation = fakeConversation();
+      await conversation.send(ferretId('f1'), { kind: 'ferret', ferret: ferretId('f2') }, { message: QUESTION });
+      answered(conversation, 'f1', QUESTION);
+      const { turnEnded } = await world({ conversation });
+      expect((await sentTo(conversation, 'f1')).map(send => send.senderKind)).toEqual(['agent']);
+      await turnEnded(ended('f1'));
+      expect((await sentTo(conversation, 'f1')).map(send => send.senderKind)).toEqual(['agent']);
+    });
+
+    test('a notice sent in the owner’s name (the board’s) is not the owner asking', async () => {
+      const conversation = fakeConversation();
+      const notice = '&F12 PR #3 CI is red, please look.';
+      await conversation.send(ferretId('f1'), { kind: 'owner' }, { message: notice, sendId: 'board-1' });
+      answered(conversation, 'f1', notice);
+      const { turnEnded } = await world({ conversation });
+      await turnEnded(ended('f1'));
+      expect((await sentTo(conversation, 'f1')).map(send => send.senderKind)).toEqual(['human']);
+    });
+  });
 });
 
 describe('the rest nudge job', () => {

@@ -11,7 +11,7 @@ import type {
 import type { LoginId } from './ids.ts';
 import type { LoginPause } from './pause.ts';
 import type { UsageFeedView } from './feed.ts';
-import type { SessionSpend } from './context.ts';
+import type { SessionSpend, SessionSpendOptions } from './context.ts';
 import type { SpentToday, SpentTodayRequest } from './spend.ts';
 import type { PerformanceProfileView } from './performance.ts';
 import type { BudgetsView } from './wire.ts';
@@ -91,7 +91,7 @@ export interface UsageApi {
    * or has grown is read afterwards by one bounded background reader (ferrets still running first), so the next call has it.
    * The caller has already checked who may see those sessions.
    */
-  sessionSpend(sessions: readonly string[]): Promise<ReadonlyMap<string, SessionSpend>>;
+  sessionSpend(sessions: readonly string[], options?: SessionSpendOptions): Promise<ReadonlyMap<string, SessionSpend>>;
   pricing(): Promise<AnalyticsPricingView>;
   patchPricing(patch: AnalyticsPricingPatch): Promise<AnalyticsPricingView>;
   previewPricing(request: AnalyticsPricingSyncPreviewRequest): Promise<AnalyticsPricingSyncPreview>;

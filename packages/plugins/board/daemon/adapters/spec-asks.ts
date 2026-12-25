@@ -9,6 +9,7 @@ import {
   type SpecAsks,
   type SpecClose,
 } from '../lib/work/spec-service.ts';
+import { deriveTaskTitle, NEW_WORK_TITLE } from '../lib/board/task-title.ts';
 import { boardKeyOf } from './asks.ts';
 
 /** The options of the owner's yes to a spec. A reply names an option by its id, and these ids are the one spelling. */
@@ -19,6 +20,10 @@ export const SPEC_NOT_NOW = 'not-now';
 export const AUTONOMY_OWN = 'own';
 export const AUTONOMY_ASK = 'ask';
 
+/** What the yes is about: the task's title, or, while it is still "New work", the first words of the plan's own goal. */
+const planName = (draft: SpecApprovalDraft): string =>
+  draft.task.title === NEW_WORK_TITLE ? (deriveTaskTitle(draft.intent) ?? draft.task.title) : draft.task.title;
+
 /** The same act is the same request id, so a retry is a replay and never a second agenda. */
 const requestIdOf = (verb: string, ...parts: readonly string[]): string =>
   `board.${verb}.${createHash('sha256').update(parts.join('\u0000')).digest('hex').slice(0, 40)}`;
@@ -26,8 +31,8 @@ const requestIdOf = (verb: string, ...parts: readonly string[]): string =>
 /** How much of the task's name the first line takes, so the line stays short. */
 const SPEC_NAME_LENGTH = 60;
 
-/** What the title takes of the task's own: "Approve the spec of " is 21 of the 50. */
-const APPROVAL_TITLE_TASK = 29;
+/** What the title takes of the task's own: "Approve the plan: " is 18 of the 50. */
+const APPROVAL_TITLE_TASK = 32;
 
 /**
  * The asks a spec raises, as AGENDAS on the task's topic (E7a's objects, written by Asks' `TopicsService`): the owner's yes to one
@@ -46,7 +51,7 @@ export class AsksSpecAsks implements SpecAsks {
     const because = draft.reasons.join('; ');
     await this.raise(specEntry(draft.task.id, draft.version), {
       agenda: {
-        title: `Approve the spec of ${clipAtWord(draft.task.title, APPROVAL_TITLE_TASK)}`,
+        title: `Approve the plan: ${clipAtWord(planName(draft), APPROVAL_TITLE_TASK)}`,
         topic: AskIdSchema.parse(draft.topic.id),
         premise: `${name} has a spec that needs your yes before it moves on.`,
         context: [
@@ -123,10 +128,21 @@ export class AsksSpecAsks implements SpecAsks {
    * The question of an entry ends with `reason`: an open one is closed with it; one the owner already ANSWERED (the agenda's own buttons)
    * keeps its answer and the time it ended and gains the reason, so the Log reads "approved", "changes asked" or "not now" and not "answered".
    */
-  async withdraw(entry: string, reason: SpecClose): Promise<void> {
+  async withdraw(entry: string, reason: SpecClose, note?: string): Promise<void> {
     const found = await this.asks.find({ key: boardKeyOf(entry), state: ['open', 'answered'] });
     for (const ask of found.rows)
-      await this.asks.close(ask.id, { reason }, { requestId: requestIdOf('spec-close', ask.id, reason) });
+      await this.asks.close(ask.id, note === undefined ? { reason } : { reason, note }, {
+        requestId: requestIdOf('spec-close', ask.id, reason),
+      });
+  }
+
+  async raised(entry: string): Promise<boolean> {
+    const found = await this.asks.find({
+      key: boardKeyOf(entry),
+      state: ['open', 'answered', 'dismissed', 'archived'],
+      limit: 1,
+    });
+    return found.rows.length > 0;
   }
 
   async open(entry: string): Promise<string | undefined> {

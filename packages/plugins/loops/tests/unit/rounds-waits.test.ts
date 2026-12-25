@@ -32,7 +32,7 @@ describe('the record', () => {
 
   test('a wait without an end is told: open-told and person rows never have told nobody', () => {
     for (const [key, row] of rows)
-      if (row.end === 'open-told' || row.end === 'person') {
+      if (row.end === 'open-told' || row.end === 'person' || row.end === 'midnight') {
         if (row.owed === undefined) expect(row.told, key).not.toBe('nobody');
       }
   });
@@ -115,4 +115,47 @@ describe('B4: a run the runner itself ended wakes the lead, once, with the reaso
     await r.ticks(3);
     expect(toLead(r).filter(message => message.includes('Rounds ended'))).toHaveLength(0);
   });
+});
+
+describe('e: the lead no longer exists', () => {
+  test('the run ends stopped with that reason, the store lists it, and the table has its row (told: the owner)', async () => {
+    const r = await rig();
+    await r.ticks(2);
+    r.fakes.leads.delete('fy-lead');
+    await r.ticks(3);
+    const run = await r.run();
+    expect(run?.state).toBe('stopped');
+    expect(run?.reason).toMatch(/no longer exists/u);
+    expect((await r.runs.leadGone()).map(each => each.task)).toEqual(['F12']);
+    const row = ROUND_WAITS['lead-gone'];
+    expect(row.told).toBe('owner');
+    expect(row.words.test('The rounds ended, because the ferret that led this task is gone.')).toBe(true);
+  });
+
+  test('a lead that is only not known yet (the roster is not whole) ends nothing', async () => {
+    const r = await rig();
+    await r.ticks(2);
+    r.fakes.leads.delete('fy-lead');
+    r.fakes.rosterComplete = false;
+    await r.ticks(3);
+    expect((await r.run())?.state).toBe('active');
+    expect(await r.runs.leadGone()).toEqual([]);
+  });
+});
+
+test('a: the words of a stop row are the words the program says (the table is not only judged by its own shape)', async () => {
+  const { moneyInnerAgentsSentence, moneyKeptSentence, moneyNearSentence, moneyClosedKeptSentence } = await import(
+    '../../contract/money-words.ts'
+  );
+  const { spendNeverReadWords, spendNotReadWords, spendStopWords } = await import('../../contract/ferret-words.ts');
+  expect(moneyNearSentence('run', 2.8, 3)).toMatch(ROUND_WAITS['too-little-left'].words);
+  expect(moneyClosedKeptSentence('task-day', 3.6, 5, 2)).toMatch(ROUND_WAITS['too-little-left'].words);
+  expect(moneyKeptSentence('project-day', 8.1, 10, { next: 'lead' })).toMatch(ROUND_WAITS['others-reserve'].words);
+  expect(`No new ferret may start until spend is known. ${spendNotReadWords(['peggie'])}`).toMatch(
+    ROUND_WAITS['other-unknown'].words,
+  );
+  expect(moneyInnerAgentsSentence(['peggie'])).toMatch(ROUND_WAITS['other-unknown'].words);
+  expect(spendNeverReadWords(['peggie'])).toMatch(ROUND_WAITS['left-unread'].words);
+  // Nobody is told of the run's own unread ferret: the words of that row are those of the stop that ends it.
+  expect(spendStopWords(['peggie'])).toMatch(ROUND_WAITS['spend-unknown'].words);
 });

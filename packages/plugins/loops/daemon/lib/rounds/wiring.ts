@@ -5,7 +5,7 @@
  */
 import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { BoardApi } from '@ferretry/plugin-board/contract';
-import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import { clipAtWord, NOTICE_LINE_LENGTH, type AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { PullsApi } from '@ferretry/plugin-pulls/contract';
 import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
@@ -47,6 +47,8 @@ import { endedLeads, leadNow } from './ended-leads.ts';
 import { moneyRecovery } from './money-recovery.ts';
 import { moneyJob } from './money-job.ts';
 import { bounded, oneAtATime } from '../bounded.ts';
+import { settingsItem } from '../items/settings-item.ts';
+import { settingsFileBroken, settingsProblemOf } from './settings-problem.ts';
 
 /** How often the runner looks at its runs. A step is one row; a kick (a start, a verdict) makes it look now. */
 const ROUNDS_TICK_SECONDS = 15;
@@ -117,6 +119,13 @@ export function buildRounds(input: {
     displayZone: () => input.usage?.()?.reportedTimeZone(),
     recoveryPending: key => recovery.pending(key),
     continuation: key => continuation(key),
+    // Keys that exist only in memory (a decided stop that cannot be written yet, a blind episode): their item stays open.
+    inMemory: () => money.memoryKeys(),
+  });
+  const settingsItemOnce = settingsItem({
+    asks: input.asks,
+    warn,
+    broken: file => settingsFileBroken(kernel.config, file),
   });
   const endedItems = leadEndedItems({
     asks: input.asks,
@@ -139,7 +148,35 @@ export function buildRounds(input: {
     after: (ms, fire) => kernel.clock.after(milliseconds(ms), fire),
     stopRun: async (run, sentence) => await runner.stopForMoney(run, sentence),
     tell: stops => items.reconcile(stops),
+    // A settings file that cannot be read and has no last good version makes the limits UNKNOWN, never the usual amounts.
+    settingsProblem: project => settingsProblemOf(kernel.config, project),
+    settingsProblems: projects => [
+      ...new Set(
+        [undefined, ...projects].flatMap(project => {
+          const file = settingsProblemOf(kernel.config, project);
+          return file === undefined ? [] : [file];
+        }),
+      ),
+    ],
+    settingsItem: files => settingsItemOnce(files),
     warn,
+    // Loops cannot save: the item is raised from memory under the key the stop will have (money-blind.ts).
+    raise: async item => {
+      const asks = input.asks();
+      if (asks === undefined) throw new Error('Asks is not available');
+      await asks.raise(
+        {
+          kind: 'reply',
+          title: item.title,
+          why: clipAtWord(item.why, NOTICE_LINE_LENGTH),
+          context: item.context,
+          urgency: 2,
+          ...(item.task === undefined ? {} : { about: { kind: 'task' as const, ref: item.task } }),
+          raisedBy: 'daemon',
+        },
+        { requestId: `money-item:${item.key}`, raiseKey: `loops.money:${item.key}` },
+      );
+    },
   });
   recovery = moneyRecovery({ money, store: moneyStore, runs, board, ferrets: input.ferrets });
   continuation = moneyContinuation({

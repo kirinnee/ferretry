@@ -564,11 +564,16 @@ describe('a push after the trigger voids the design review', () => {
 });
 
 describe('a design launch that cannot happen', () => {
-  test('a refused launch is counted apart from a wait for capacity and reaches the missed-round path', async () => {
+  test('a refusal that waiting never clears reaches the missed-round path after three looks; another refusal is tried on', async () => {
     const r = await toStepBack();
-    r.fakes.startRefusal = 'the runtime cannot launch';
+    r.fakes.startRefusal = 'the login is not available';
     await r.ticks(6);
-    expect((await r.rounds.designs.of('F12', 1))?.launchFailures).toBe(3);
+    expect((await r.round(3))?.missed).toBeFalsy();
+    r.fakes.startRefusal = { certain: true, sentence: 'the runtime cannot launch' };
+    for (let looks = 0; looks < 12; looks++) {
+      r.fakes.advance(15_000);
+      await r.ticks(1);
+    }
     expect((await r.round(3))?.missed).toBe(true);
     expect((await r.round(3))?.state).toBe('closed');
     expect(r.fakes.notes.some(note => note.includes('could not be started'))).toBe(true);

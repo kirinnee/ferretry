@@ -16,7 +16,7 @@ export interface FerretLife {
 
 export const ferretLife = (
   ferretTasks: Pick<FerretTasks, 'startOn' | 'takeOver' | 'open' | 'signalled'>,
-  ferrets: Pick<FerretsApi, 'stop'>,
+  ferrets: Pick<FerretsApi, 'stop' | 'get'>,
   log: { readonly info: (message: string) => void; readonly warn: (message: string) => void },
   tell?: (ferret: string, message: string, key: string) => Promise<void>,
 ): FerretLife => {

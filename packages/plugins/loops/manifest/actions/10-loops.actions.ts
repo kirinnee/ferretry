@@ -196,7 +196,7 @@ export default manifestFragment({
       args: [{ name: 'scope', help: 'a project id, `unfiled`, or `machine`' }],
       options: [
         { flag: '--set <key=value>', help: 'set a number, e.g. run.minutes=15 (repeatable)' },
-        { flag: '--unset <key>', help: 'drop an optional cap, e.g. usdPerDay (repeatable)' },
+        { flag: '--unset <key>', help: 'put a number back to its usual value, e.g. perLoop.maxRuns (repeatable)' },
         { flag: '--json', help: 'print the protocol payload' },
       ],
     }),

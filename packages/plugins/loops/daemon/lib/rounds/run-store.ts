@@ -5,6 +5,7 @@
  */
 import { SELF_CALLER, type WorkerDb } from '@ferretry/kernel/worker-db';
 import { runMoneyLimits, type MoneyRunLimits } from '../../../contract/effective.ts';
+import { LEAD_GONE_REASON_LIKE } from '../../../contract/round-run.ts';
 import {
   type RoundRunConfig,
   RoundRunConfigSchema,
@@ -86,6 +87,17 @@ export class RunStore {
       await this.db.page<Stored>(
         `SELECT ${COLUMNS} FROM round_runs WHERE state = 'tripped' ORDER BY ended_at DESC LIMIT ?`,
         [limit],
+      ),
+    );
+    return rows.map(rowOf);
+  }
+
+  /** The runs the runner ended because their lead no longer exists, the newest end first (bounded): the owner is told about each. */
+  async leadGone(limit = MAX_TRIPPED): Promise<readonly RoundRunRow[]> {
+    const rows = unwrap(
+      await this.db.page<Stored>(
+        `SELECT ${COLUMNS} FROM round_runs WHERE state = 'stopped' AND reason LIKE ? ORDER BY ended_at DESC LIMIT ?`,
+        [LEAD_GONE_REASON_LIKE, limit],
       ),
     );
     return rows.map(rowOf);

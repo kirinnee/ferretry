@@ -9,6 +9,7 @@ import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { RoundBoard, RoundFerrets } from '../rounds/ports.ts';
 import type { RunStore } from '../rounds/run-store.ts';
 import type { WatchService } from '../watch/service.ts';
+import { isLeadGoneReason } from '../../../contract/round-run.ts';
 import { WATCH_APPROVAL_ON_AGENDA } from '../../../contract/watch-approval.ts';
 import { OwnerItems } from './owner-items.ts';
 import { wakeAdapter } from '../rounds/adapters.ts';
@@ -25,7 +26,7 @@ export interface OwnerItemsWiring {
 export function buildOwnerItems(input: {
   readonly kernel: KernelPorts;
   readonly watches: Pick<WatchService, 'waiting' | 'facts'>;
-  readonly runs: Pick<RunStore, 'tripped' | 'get'>;
+  readonly runs: Pick<RunStore, 'tripped' | 'get'> & Partial<Pick<RunStore, 'leadGone'>>;
   readonly board: Pick<RoundBoard, 'hold'>;
   readonly ferrets: Pick<RoundFerrets, 'leadStanding'>;
   readonly asks: () => AsksApiV2 | undefined;
@@ -48,6 +49,18 @@ export function buildOwnerItems(input: {
         (await input.runs.tripped())
           .filter(run => !run.reason?.startsWith('budget-used:'))
           .map(run => ({ task: run.task, generation: run.generation, lead: run.lead })),
+      leadGone: async () =>
+        ((await input.runs.leadGone?.()) ?? []).map(run => ({
+          task: run.task,
+          generation: run.generation,
+          lead: run.lead,
+        })),
+      leadGoneOf: async (task, generation) => {
+        const run = await input.runs.get(task);
+        return (
+          run !== undefined && run.generation === generation && run.state === 'stopped' && isLeadGoneReason(run.reason)
+        );
+      },
       leadOf: async task => (await input.runs.get(task))?.lead,
     },
     board: input.board,

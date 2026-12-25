@@ -6,6 +6,7 @@ import {
   type AskedQuestionFile,
   type DeliveryOutcome,
   type FerretHarness,
+  type FerretReading,
   type FerretRecord,
   type FerretId,
   type FormKey,
@@ -125,7 +126,7 @@ function transcriptMembers(
   recordOf: () => FerretRecord | undefined,
   ports: Pick<FerretsPorts, 'harness'>,
   ferret: FerretId,
-): Pick<FerretHarness, 'transcript' | 'transcriptBytes'> {
+): Pick<FerretHarness, 'transcript' | 'transcriptBytes' | 'innerAgents'> {
   const harnessOf = (record: FerretRecord | undefined): Harness | undefined =>
     record === undefined ? undefined : ports.harness(record.harness);
   const reader = (): TranscriptReader => {
@@ -136,7 +137,18 @@ function transcriptMembers(
   };
   const opened = harnessOf(recordOf());
   const offersBytes = opened === undefined || opened.transcriptBytes !== undefined;
+  const offersInner = opened === undefined || opened.innerAgents !== undefined;
   return {
+    ...(offersInner
+      ? {
+          innerAgents: async (sinceMs?: number) => {
+            const harness = harnessOf(recordOf());
+            if (harness === undefined)
+              throw new ApiError(503, 'the harness that wrote this conversation is off', 'plugin_unavailable');
+            return await harness.innerAgents?.(ferret, sinceMs);
+          },
+        }
+      : {}),
     // Bound to the ferret this seam was opened for: there is no target to name, so it cannot read another ferret's.
     transcript: {
       read: async (after, limit) => await reader().read(ferret, after, limit),
@@ -146,6 +158,7 @@ function transcriptMembers(
           ? { entries: await current.read(ferret), covered: true }
           : await current.readCovering(ferret, since);
       },
+      newerConversations: async since => (await reader().newerConversations?.(ferret, since)) ?? [],
       follow: signal => reader().follow(ferret, signal),
       find: async entry => await reader().find(ferret, entry),
     },
@@ -196,7 +209,7 @@ export async function openReading(
   { registry, ports, requireMayTouch, archivedRecord }: ReadingDeps,
   ferret: FerretId,
   caller?: FerretId,
-): Promise<Pick<FerretHarness, 'transcript' | 'transcriptBytes'> | undefined> {
+): Promise<FerretReading | undefined> {
   await ports.ready?.();
   if (registry.get(ferret) === undefined) {
     if (!registry.lineage.isArchived(ferret) || registry.lineage.isPurged(ferret)) return undefined;

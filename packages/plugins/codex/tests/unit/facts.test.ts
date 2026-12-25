@@ -13,6 +13,8 @@ describe('Codex’s facts', () => {
       transcriptFormat: 'codex',
       catalogHalf: 'codex',
       historyPool: 'codex',
+      agentsInside: 'held',
+      spendLive: true,
       paneReportsBackgroundTerminals: true,
       protocol: {
         kind: 'app-server',

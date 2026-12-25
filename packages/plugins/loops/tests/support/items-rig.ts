@@ -75,6 +75,9 @@ export const itemsRig = (options: { readonly watchApprovalOnAgenda?: boolean } =
   const world = {
     watches: new Map<string, WatchFacts>(),
     tripped: [] as TrippedRun[],
+    leadGone: [] as TrippedRun[],
+    /** Overrides the answer about ONE run (the list above is bounded; this is not). */
+    leadGoneStanding: undefined as ((task: string, generation: number) => boolean) | undefined,
     holds: new Map<string, HoldFacts>(),
     leads: new Map<string, string>(),
     alive: new Set<string>(['fy-lead', 'fy-maker']),
@@ -98,7 +101,14 @@ export const itemsRig = (options: { readonly watchApprovalOnAgenda?: boolean } =
         ),
       read: async task => world.watches.get(task),
     },
-    runs: { tripped: async () => world.tripped, leadOf: async task => world.leads.get(task) },
+    runs: {
+      tripped: async () => world.tripped,
+      leadGone: async () => world.leadGone,
+      leadGoneOf: async (task, generation) =>
+        world.leadGoneStanding?.(task, generation) ??
+        world.leadGone.some(run => run.task === task && run.generation === generation),
+      leadOf: async task => world.leads.get(task),
+    },
     board: { hold: async task => world.holds.get(task) },
     tell: async (ferret, sendId, message) => {
       if (!world.tellOk) return false;

@@ -449,16 +449,13 @@ function MoneyBody({
                             run.limitUsd,
                             run.money?.refusal?.setBy,
                             run.money?.refusal?.passes,
+                            run.money?.refusal?.closed,
                           )
                         : moneyScopeLabel(scope, spec ? 'spec' : value.setBy)}
                     </p>
                   </>
                 ) : (
-                  <p className="fy-ask-card__line">
-                    {run.recovery === 'unknown'
-                      ? 'We could not read what this task spent, so it stopped. Open Usage to see why, then press Read again.'
-                      : run.sentence}
-                  </p>
+                  <p className="fy-ask-card__line">{run.sentence}</p>
                 )}
                 {run.lead?.ended === true && run.continuation?.kind === 'hold' ? (
                   <p className="fy-ask-card__line" data-money-lead-ended={run.lead.id}>
@@ -470,7 +467,10 @@ function MoneyBody({
                     {moneyDayRecovery(run.money?.refusal?.laterAtMs ?? value.resetsAtMs)}
                   </p>
                 ) : null}
-                {run.recovery === 'waiting-spec' || run.recovery === 'task' ? (
+                {(run.recovery === 'waiting-spec' || run.recovery === 'task') &&
+                run.state !== 'unreadable' &&
+                run.usedUsd !== undefined &&
+                run.limitUsd !== undefined ? (
                   <p className="fy-ask-card__line">{run.sentence}</p>
                 ) : null}
                 {unreadable ? (
@@ -563,12 +563,14 @@ function MoneyBody({
                 ) : null}
               </>
             )}
-            <details className="fy-money-card__folder">
-              <summary>
-                Work kept: <code>{run.folder.split('/').filter(Boolean).at(-1) ?? run.folder}</code>
-              </summary>
-              <code>{run.folder}</code>
-            </details>
+            {run.folder === '' ? null : (
+              <details className="fy-money-card__folder">
+                <summary>
+                  Work kept: <code>{run.folder.split('/').filter(Boolean).at(-1) ?? run.folder}</code>
+                </summary>
+                <code>{run.folder}</code>
+              </details>
+            )}
             {!done && run.money !== undefined && run.members.length > 0 ? (
               <details data-money-members="" className="fy-money-card__members">
                 <summary>Let one ferret work without this limit</summary>

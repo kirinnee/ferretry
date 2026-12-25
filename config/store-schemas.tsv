@@ -29,6 +29,7 @@ board:answers.json	json	1	0	95663b64bb5c6957b9ed0ee3723ed38b5cf93f5f611d874a68af
 board:board.sqlite	sqlite	1	42	43be1628a66d2f927996bbc4b856efa364f5c35ad287eadea45d7de73ee726c0	tail
 board:boards/*.json	json	1	0	952a604846e12c040cf871b2f08e7d14b52da38000eae29756344dc6aad0f07c	initial
 board:github.json	json	1	0	895f46aecee0238c286b551bb7262b1faebeac62f64826dc8285991928d60d8c	initial
+board:held-lines.json	json	1	0	be4fe9765c9561abfedb8edd7c80c79fb87ad02a4faa933609358004347d3113	initial
 board:sweep.json	json	1	0	1de34ad956874fcb9587c2f521e60ec564d2d0fd552d7ca146a74ceed4eb6ef8	initial
 browsers:captcha-spend.json	json	1	0	5053823045b4244f3682974418d6b22bb1d150173fee1e0dcdc9a4fead646733	initial
 browsers:data.json	uncovered	0	0	-	a json file with no zod schema on its def
@@ -75,7 +76,7 @@ ferrets:*/launch-basis.json	json	1	0	716f327034f51bbb6e480ffd2e429d2634ce2399eb1
 ferrets:*/launch-environment.json	json	1	0	39d54044f09b688c8008aa2acff76411b8815103de0fef929e17f4508c21803d	initial
 ferrets:*/launch-record.json	json	1	0	d0f1e11061bfab4cc923de1f7b23ef81c78f25bdd1a696213dcb1539a57fb884	initial
 ferrets:*/launch-references.json	json	1	0	e1685309752b1099b4ef7360133bb9ffb7d3c2faf816df3b53020c09509bf0d6	initial
-ferrets:*/loop-run.json	json	1	0	3a408ef42c8065ab08ebe02f6d384ad2b735080797f86d9717b28aaef7d98c7a	initial
+ferrets:*/loop-run.json	json	1	0	15ed755629234c103af36af9089e59e8bf3f43d925ebc8daba6250f96d89ca47	initial
 ferrets:*/owner-stop.json	json	1	0	e9eca9889b3f88b8442c616edd9740478fed48ca3a85c6651f29c56cdbdadc70	initial
 ferrets:*/pins.json	json	1	0	6f86fe1f2f41c6f6f1fc2dd752e43e343cba79e020506ae5ff75424b3738f6bd	initial
 ferrets:*/start-queue.json	json	1	0	251c9062e1a1f1741709052c8da01dcfb03fb688f31cd23aff88d4bc28b6de1d	initial
@@ -112,6 +113,7 @@ git-accounts:merge-grants/*.json	json	1	0	72b904dcc2a627375e36c3b1404b77a028ad99
 git-accounts:merge-requests/*.json	json	1	0	e88c3ef92218ffd832f3456291017820db022ec5386199c4d8e4ec882724d564	initial
 git-accounts:project-keys.json	json	1	0	258e8ff4b241d363d4eaa4cfcc8fc573200a4596083fb7a67936291d9dba71db	initial
 kernel:accepted-config/*.json	json	1	0	f872404e9aff4a37cc794b8efc6da417b2852647ec63fce4fae8283dab5373ed	initial
+kernel:config-first-look.json	json	1	0	521aeaba5a3c44b996f37963cd56ae8cf9e191c2069d786684c6d4913cb4aa41	initial
 kernel:config-write-set.json	json	1	0	a4432cc3351655f15461fd6884d35c1f21dabfaae9f5a4604c47357e3004b4ec	initial
 kernel:receipts.db	sqlite	1	0	fcc08f2ae18c03f6eb9b169372c78d05cf0322bc442c6eaf16eb6f229c7d4e2e	initial
 launch-ledger:launches.sqlite	sqlite	0	4	52d2766922ba18a61bf702f0e251434b1b9447441113954214ec9d3d941857b6	initial
@@ -128,7 +130,7 @@ logins:model-lists/*.json	json	1	0	bdcfff0c63f527f713a016c086811cae909914555dc8c
 logins:models.json	json	1	0	b77490e5cefd8d643ece9feb459c7019c057b7138b6eb64f27b72bf5a91e813d	initial
 logins:notices.json	json	1	0	c16a8e484be11a1c194bb2e371bead643008efe66fccf6f57ab75e49de722d2b	initial
 logins:passive-assignments.json	json	1	0	feed8d6d7749e96cb51aa3142bfc01a6b9f19dec26ea1c815df2721109e0fc6b	initial
-loops:loops.sqlite	sqlite	1	65	62b35289334fb67873347216fc2f184f82acd160769e46e0c762ee6ccdcc76e4	tail
+loops:loops.sqlite	sqlite	1	66	443019a621ab06572d9075f12d9f0b5885c91843221ea5aaca6d07c1b26a3b0c	tail
 mailbox:*/attempts.jsonl	jsonl	1	0	c72e7c0bed94ae1a902881e2c464644662f33a8b372b9a6504b11165abb74df5	initial
 mcp:catalog.json	json	1	0	0b14c946696f1fb66cccab72c316e82bcfd9222188f95b7b9527c9478442bdb0	initial
 mcp:evening.json	json	1	0	15d8febfbb0d14228ddd0f657b2eafc8cd80748dc9090230cfdbeaf54f5d5982	initial

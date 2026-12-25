@@ -128,7 +128,7 @@ describe('SpecService.write', () => {
     should(world.raised.autonomy).have.length(0);
   });
 
-  it('should ask the owner for an agent idea when the topic has no word yet, and raise the topic question once', async () => {
+  it('should ask the owner for an agent idea when the topic has no word yet, and raise NO topic question at the first plan', async () => {
     const record = triage();
     const world = workWorld([atSpec(record, { askedBy: 'agent' }, { topic: TOPIC })], {
       topics: { A7: { autonomy: undefined, pinned: [] } },
@@ -137,8 +137,7 @@ describe('SpecService.write', () => {
     const answer = await world.spec.write(F1, { markdown: spec(record) }, LEAD);
 
     should(answer.approval.reasons.map(reason => reason.code)).deepEqual(['topic-asks']);
-    should(world.raised.autonomy).have.length(1);
-    should(world.raised.autonomy[0]?.topic).deepEqual(TOPIC);
+    should(world.raised.autonomy).have.length(0);
     should(world.raised.approvals).have.length(1);
   });
 
@@ -443,21 +442,23 @@ describe('SpecService.write', () => {
 
     should(first.approval).containEql({ state: 'approved', approver: 'none' });
     should(stored(world, F1).work?.stage).equal('work');
-    should(world.raised.autonomy.map(draft => draft.topic)).deepEqual([TOPIC]);
+    should(world.raised.autonomy).have.length(0);
     should(world.raised.approvals).have.length(0);
   });
 
-  it('should leave a note, and still write the spec, when the topic’s question cannot be raised', async () => {
-    const record = triage({ kind: 'find-out', discovery: null });
-    const world = workWorld([atSpec(record, {}, { topic: TOPIC })], {
+  it('should leave a note, and still approve the plan, when the topic’s question cannot be raised after the second yes', async () => {
+    const record = triage();
+    const waitingOn = (over: Partial<Task> = {}) => atSpec(record, over, { spec: stored1(spec(record)), topic: TOPIC });
+    const world = workWorld([waitingOn(), waitingOn({ id: F2 })], {
       topics: { A7: { autonomy: undefined, pinned: [] } },
       autonomyFails: 'Asks is down',
     });
 
-    const written = await world.spec.write(F1, { markdown: spec(record, { Bound: 'Time: 2 hours' }) }, LEAD);
+    await world.spec.approve(F1, { version: 1 }, OWNER);
+    const approved = await world.spec.approve(F2, { version: 1 }, OWNER);
 
-    should(written.approval).containEql({ state: 'approved', approver: 'none' });
-    const note = stored(world, F1).history.at(-1);
+    should(approved.approval.state).equal('approved');
+    const note = stored(world, F2).history.at(-1);
     should(note).containEql({ type: 'note' });
     should((note as { text: string }).text).containEql('how this topic runs could not be raised: Asks is down');
   });
@@ -525,6 +526,168 @@ describe('SpecService.approve', () => {
     should(task.work?.spec?.approved).containEql({ via: 'owner', by: 'owner' });
     should(task.history.map(event => event.type).slice(-2)).deepEqual(['spec-approved', 'staged']);
     should(world.raised.withdrawn).deepEqual(['spec:F1:v1']);
+  });
+
+  describe('the topic’s own word ("keep going on its own / ask me every time")', () => {
+    const topicOf = (autonomy?: 'own' | 'ask') => ({ topics: { A7: { autonomy, pinned: [] } } });
+    const twoPlans = (autonomy?: 'own' | 'ask') => {
+      const record = triage();
+      return workWorld(
+        [waiting(record, {}, { topic: TOPIC }), { ...waiting(record, {}, { topic: TOPIC }), id: F2 }],
+        topicOf(autonomy),
+      );
+    };
+
+    it('should not be asked with the owner’s yes to the FIRST plan of a topic', async () => {
+      const record = triage();
+      const world = workWorld([waiting(record, {}, { topic: TOPIC })], topicOf());
+
+      await world.spec.approve(F1, { version: 1 }, OWNER);
+
+      should(world.raised.autonomy).have.length(0);
+    });
+
+    it('should be asked once, after the owner’s yes to the SECOND plan of the topic', async () => {
+      const world = twoPlans();
+
+      await world.spec.approve(F1, { version: 1 }, OWNER);
+      should(world.raised.autonomy).have.length(0);
+      await world.spec.approve(F2, { version: 1 }, OWNER);
+
+      should(world.raised.autonomy.map(each => each.topic.id)).deepEqual(['A7']);
+    });
+
+    it('should count the first plan whatever became of its task: finished long ago, its yes still makes the next one the second', async () => {
+      const record = triage();
+      const yes = { via: 'owner' as const, by: 'owner', at: '2026-12-01T00:00:00.000Z' };
+      const world = workWorld(
+        [
+          {
+            ...atSpec(record, {}, { topic: TOPIC, stage: 'done', spec: stored1(spec(record), 1, yes as never) }),
+            id: F1,
+          },
+          { ...waiting(record, {}, { topic: TOPIC }), id: F2 },
+        ],
+        topicOf(),
+      );
+
+      await world.spec.approve(F2, { version: 1 }, OWNER);
+
+      should(world.raised.autonomy.map(each => each.topic.id)).deepEqual(['A7']);
+    });
+
+    it('should count a plan that stands under a CHILD task: its top task holds the topic', async () => {
+      const record = triage();
+      const yes = { via: 'owner' as const, by: 'owner', at: '2026-12-01T00:00:00.000Z' };
+      const world = workWorld(
+        [
+          atSpec(record, {}, { topic: TOPIC }),
+          {
+            ...atSpec(
+              record,
+              {},
+              { stage: 'work', spec: stored1(spec(record), 1, yes as never), topic: undefined as never },
+            ),
+            id: F3,
+            parent: { id: F1 } as never,
+          },
+          { ...waiting(record, {}, { topic: TOPIC }), id: F2 },
+        ],
+        topicOf(),
+      );
+
+      await world.spec.approve(F2, { version: 1 }, OWNER);
+
+      should(world.raised.autonomy.map(each => each.topic.id)).deepEqual(['A7']);
+    });
+
+    it('should not count a plan whose parent cannot be found: it belongs to no topic', async () => {
+      const record = triage();
+      const yes = { via: 'owner' as const, by: 'owner', at: '2026-12-01T00:00:00.000Z' };
+      const world = workWorld(
+        [
+          {
+            ...atSpec(
+              record,
+              {},
+              { stage: 'work', spec: stored1(spec(record), 1, yes as never), topic: undefined as never },
+            ),
+            id: F3,
+            parent: { id: 'F99' } as never,
+          },
+          { ...waiting(record, {}, { topic: TOPIC }), id: F2 },
+        ],
+        topicOf(),
+      );
+
+      await world.spec.approve(F2, { version: 1 }, OWNER);
+
+      should(world.raised.autonomy).have.length(0);
+    });
+
+    it('should never be asked on the project’s standing approvals topic: a word there would hold for every plan of the project', async () => {
+      const record = triage();
+      const standing = { ferret: 'board', id: 'A900' } as const;
+      const world = workWorld(
+        [waiting(record, {}, { topic: standing }), { ...waiting(record, {}, { topic: standing }), id: F2 }],
+        { topics: { A900: { autonomy: undefined, pinned: [] } } },
+      );
+
+      await world.spec.approve(F1, { version: 1 }, OWNER);
+      await world.spec.approve(F2, { version: 1 }, OWNER);
+
+      should(world.raised.autonomy).have.length(0);
+    });
+
+    it('should read a word given on the standing topic before this rule as "ask", and close the question still open there', async () => {
+      const record = triage();
+      const standing = { ferret: 'board', id: 'A900' } as const;
+      const world = workWorld([atSpec(record, { askedBy: 'agent' }, { topic: standing })], {
+        topics: { A900: { autonomy: 'own', pinned: [] } },
+      });
+
+      // A ferret's plan on the standing topic still comes to the owner, though 'own' is stored there.
+      await world.spec.write(F1, { markdown: spec(record) }, LEAD);
+      should(world.raised.approvals).have.length(1);
+      await world.spec.approve(F1, { version: 1 }, OWNER);
+      should(world.raised.withdrawn).containEql('autonomy:A900');
+      // Closed WITH a sentence that says why, and as withdrawn: never counted as a yes.
+      const closed = world.raised.closed.find(each => each.entry === 'autonomy:A900');
+      should(closed?.reason).equal('withdrawn');
+      should(closed?.note).containEql('No longer asked here');
+    });
+
+    it('should not be asked again when its agenda was raised already, in any state', async () => {
+      const record = triage();
+      const world = workWorld(
+        [
+          waiting(record, {}, { topic: TOPIC }),
+          { ...waiting(record, {}, { topic: TOPIC }), id: F2 },
+          { ...waiting(record, {}, { topic: TOPIC }), id: F3 },
+        ],
+        topicOf(),
+      );
+      await world.spec.approve(F1, { version: 1 }, OWNER);
+      await world.spec.approve(F2, { version: 1 }, OWNER);
+      should(world.raised.autonomy).have.length(1);
+      // The owner closed it without a pick (the list of open ones is empty again, the raise is remembered): a later yes finds the
+      // old agenda and raises nothing. Without the keyed look the third yes would raise it a second time.
+      world.raised.autonomy.length = 0;
+
+      await world.spec.approve(F3, { version: 1 }, OWNER);
+
+      should(stored(world, F3).work?.stage).equal('work');
+      should(world.raised.autonomy).have.length(0);
+    });
+
+    it('should never be asked again once the topic has a word', async () => {
+      const world = twoPlans('own');
+
+      await world.spec.approve(F1, { version: 1 }, OWNER);
+      await world.spec.approve(F2, { version: 1 }, OWNER);
+
+      should(world.raised.autonomy).have.length(0);
+    });
   });
 
   it('should close the question as APPROVED, never as withdrawn: the Log names how the agenda ended', async () => {
@@ -1280,7 +1443,8 @@ describe('a task not started from a topic is put on its project’s one standing
       ['F1', 'A900'],
       ['F2', 'A900'],
     ]);
-    should(world.raised.autonomy.map(each => each.topic.id)).deepEqual(['A900']);
+    // The topic's word is not raised with the plans: it follows the owner's yes to the second one.
+    should(world.raised.autonomy).have.length(0);
   });
 
   it('should leave a task that already has its own topic on it, and note the failure only when no topic can be made at all', async () => {

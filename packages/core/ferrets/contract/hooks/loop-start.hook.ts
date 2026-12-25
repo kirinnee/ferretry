@@ -3,7 +3,8 @@ import { z } from 'zod';
 
 /** Daemon-owned membership. Not accepted from an HTTP start, options, config, or a transcript. */
 export const LoopRunMembershipSchema = z.strictObject({
-  task: z.string().regex(/^F[1-9][0-9]*$/u),
+  // Any board task: a feature, bug, infra task or chore. The same shape as FERRET_TASK_ID_PATTERN (ids.ts imports this file, so it cannot be imported back; a row pins that the two agree).
+  task: z.string().regex(/^[BFIC][1-9][0-9]{0,8}$/u),
   generation: z.number().int().positive(),
   /** The home that owns the run; supplied by Ferrets from its own stamp, never an HTTP request. */
   home: z.string().min(1).max(256).optional(),
