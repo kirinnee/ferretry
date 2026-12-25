@@ -158,7 +158,9 @@ export class RoundOutcomeService {
             ? { task: null, result: undefined }
             : { task: this.ports.valid({ ...current, laneId: next }), result: undefined };
         })
-        .catch(() => undefined);
+        .catch((error: unknown) => {
+          if (!(error instanceof BoardError)) throw error;
+        });
     }
   }
 
