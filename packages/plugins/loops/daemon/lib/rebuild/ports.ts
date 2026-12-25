@@ -3,7 +3,10 @@
  * these small interfaces, so it is tested with fakes and `wiring.ts` alone knows who answers. The Board, the lead's head, the clean
  * copy the checks run in and the start gate are today's own ports (`../rounds/ports.ts`) and are called as they are.
  */
+import type { FerretId } from '@ferretry/core-ferrets/contract';
+import type { Clock, RootHandle, SpawnPort } from '@ferretry/kernel/contract';
 import type { Result } from '@ferretry/std';
+import type { PlacementApi } from '@ferretry/plugin-terminals/contract';
 import type { Finding, OpenNeed, RedesignRequest, ReviewSeat, RoundRunRow } from '../../../contract/index.ts';
 import type { LeadStanding } from '../lead-standing.ts';
 import type { Ledger, PendingEntry } from '../rounds/ledger.ts';
@@ -98,6 +101,20 @@ export interface Tries {
    */
   close(run: TryRun): Promise<Result<{ readonly kept?: string | undefined }, string>>;
 }
+
+/** What a tries adapter stands on: the kernel's spawn and clock, the lead's work root, Ferretry's worktrees root, and the limits a tool runs inside. */
+export interface TriesHostPort {
+  readonly spawn: SpawnPort;
+  readonly clock: Clock;
+  readonly placement: () => PlacementApi | undefined;
+  /** The lead's own work folder, as a fenced root handle: the repository the worktree is cut from. */
+  readonly work: (ferret: FerretId) => RootHandle;
+  /** Ferretry's own worktrees root, where every folder of a loop lives. */
+  readonly worktrees: () => RootHandle;
+}
+
+/** Makes the tries over a host: `adapters/rebuild/tries-adapter.ts` answers it, and the daemon's entry hands it in. */
+export type TriesFor = (host: TriesHostPort) => Tries;
 
 // ── ferrets ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
