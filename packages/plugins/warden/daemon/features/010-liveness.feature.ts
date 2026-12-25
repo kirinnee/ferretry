@@ -96,17 +96,29 @@ function register({
   // no live lead, is not typed into: the old quiet flag stays the only voice there. Nothing here ends a program.
   const longProcess = new LongProcessService({
     tell: async ({ sessionId, driven, sentence, sendId }) => {
-      if (driven) return true;
+      // Every outcome is one journal line, so a walk that sees no word can see why.
+      const said = (outcome: 'sent' | 'driven ferret' | 'no live lead' | 'not delivered'): void =>
+        kernel.log.info('warden: long-process word', { ferret: sessionId, outcome });
+      if (driven) {
+        said('driven ferret');
+        return true;
+      }
       const fleet = await fleetNow();
       const lead = leadOf(sessionId, new Map(fleet.map(session => [session.config.id, session])));
-      if (lead === undefined) return true;
+      if (lead === undefined) {
+        said('no live lead');
+        return true;
+      }
       const sent = await conversation.send(
         lead as FerretId,
         { kind: 'warden', delivery: 'live-lead' },
         { message: `${sessionId}: ${sentence}`, sendId, label: 'action' },
       );
-      return sent.ok && sent.value.fate === 'delivered';
+      const delivered = sent.ok && sent.value.fate === 'delivered';
+      said(delivered ? 'sent' : 'not delivered');
+      return delivered;
     },
+    note: (what, detail) => kernel.log.info(what, detail),
     warn: (what, detail) => kernel.log.warn(what, detail),
   });
   const takeSample = async (
