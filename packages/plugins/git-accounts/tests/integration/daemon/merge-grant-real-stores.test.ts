@@ -292,6 +292,7 @@ describe('a ferret’s merge, decided over the real Board, Asks, Loops and state
           rounds: loops.rounds,
           board: boardAdapter(() => made.api),
           ledger: loops.ledger,
+          ci: loops.fakes.ci,
         }),
       }),
       api: async () => ({ status: 404, body: {}, headers: {} }),

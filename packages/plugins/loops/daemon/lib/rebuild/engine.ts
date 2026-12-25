@@ -53,6 +53,7 @@ import type {
   LoopParts,
   LoopResults,
   SeatFacts,
+  SeatStop,
   SeatWords,
   Tries,
   TryFolder,
@@ -61,6 +62,7 @@ import type {
 import type { SeatRow, SeatStore } from './seat-store.ts';
 import { checkpointStop, limitStop } from './stop-words.ts';
 import { type Seat, type SeatPlace, type SeatState, Seats } from './seats.ts';
+import { LOGIN_BACK_WORDS } from './words.ts';
 
 export interface EngineDeps {
   readonly rounds: RoundStore;
@@ -94,6 +96,10 @@ const BUILT_STAGES = ['built', 'proven', 'done'];
 const MAX_STEPS = 60;
 /** An error that waiting does not cure is tried again this long; then the loop stops and says it, so nothing stands still unseen. */
 const TROUBLE_MS = 10 * 60_000;
+/** A builder whose end could not be read is looked at again this long; then it counts as stopped by something else. */
+const UNREAD_MS = 10 * 60_000;
+/** A builder the login limit stopped is woken at most this many times in a row without one new change in its folder. */
+const WAKES_WITHOUT_CHANGE = 3;
 /** A run that ended this long ago has given its folder back. */
 const FOLDER_LOOK_MS = 24 * 60 * 60_000;
 /** A folder that could not be saved for a whole day is tried this seldom: each try reads the whole project. */
@@ -172,6 +178,11 @@ export class RebuildEngine {
    * without any ends them all, and the next run of the task has its own. Only clocks: after a restart they begin again.
    */
   private readonly troubles = new Map<string, Map<string, number>>();
+  /**
+   * What the login limit did to the builder of a turn: when it last ended, what stood in its folder then, how many ends in a row left it
+   * unchanged, and how long it really ran in all (the minutes of a turn count over all its wakes). Only clocks: after a restart they begin again.
+   */
+  private readonly limitStops = new Map<string, { endedAt: number; tree: string; same: number; ranMs: number }>();
   /** The runs whose last step met a trouble. */
   private readonly troubled = new Set<string>();
   /** Why a start is put off, as last heard; whoever shows where a loop is asks for it. */
@@ -360,6 +371,8 @@ export class RebuildEngine {
         step,
         `the builder was not finished after ${String(settings.minutes.builder)} minutes`,
       );
+    if (worked.stop !== undefined)
+      return await this.notFinished(step, stood.value, turn, rows, { ferret: worked.ferret, stop: worked.stop });
     // A helper it left running could still write into the folder while the commit is made.
     if ((await this.deps.ferrets.stopAll(worked.ferret, 'the builder has finished')) > 0)
       return await this.trouble(step, 'the end of the builder', 'a ferret it started still runs and cannot be stopped');
@@ -392,6 +405,68 @@ export class RebuildEngine {
       checkpoint,
       state: red.length > 0 ? 'judging' : 'reviewing',
     });
+  }
+
+  private stopKey(step: Pick<Step, 'run' | 'round'>, turn: number): string {
+    return `${keyOf(step.run)}:${String(step.round.n)}:${String(turn)}`;
+  }
+
+  /**
+   * A builder that ended without its own done (`completed`) built nothing: no commit, no review. The login limit is a pause: the SAME builder
+   * is woken in the same folder when its login may start. Any other stop (the owner, the lead, the Warden, a dead program) leaves the round
+   * unfinished with its true reason, and the loop never wakes that builder by itself.
+   */
+  private async notFinished(
+    step: Step,
+    { folder }: Standing,
+    turn: number,
+    rows: readonly SeatRow[],
+    ended: { readonly ferret: string; readonly stop: SeatStop },
+  ): Promise<Went> {
+    const { stop } = ended;
+    const unfinished = async (why: string): Promise<Went> =>
+      await this.unfinished(
+        step,
+        `the builder did not finish: ${why}. Nothing of it was committed and no review was spent on it; what it wrote stays in its folder`,
+      );
+    if (stop.by === 'unread') {
+      if (this.deps.nowMs() - stop.atMs < UNREAD_MS)
+        return await this.waitsFor(step, 'builder', 'the reason it ended has to be read first');
+      return await unfinished(stop.why);
+    }
+    if (stop.by === 'other') return await unfinished(stop.why);
+    const row = rows.find(each => each.slot === BUILDER_SEAT && each.visit === turn);
+    if (row === undefined) return 'waits';
+    const tree = await folder.snapshot();
+    if (!tree.ok) return await this.trouble(step, 'the work folder', tree.error);
+    const key = this.stopKey(step, turn);
+    let seen = this.limitStops.get(key);
+    if (seen?.endedAt !== stop.atMs) {
+      const since = Math.max(row.savedAt, row.startedAt ?? 0);
+      seen = {
+        endedAt: stop.atMs,
+        tree: tree.value,
+        same: seen !== undefined && seen.tree === tree.value ? seen.same + 1 : 0,
+        ranMs: (seen?.ranMs ?? 0) + Math.max(0, stop.atMs - since),
+      };
+      this.limitStops.set(key, seen);
+    }
+    if (seen.same >= WAKES_WITHOUT_CHANGE)
+      return await unfinished(
+        `its login limit stopped it ${String(seen.same)} times in a row and it changed nothing in between`,
+      );
+    if (seen.ranMs >= step.settings.minutes.builder * 60_000)
+      return await unfinished(
+        `it ran for ${String(step.settings.minutes.builder)} minutes in all and was not finished`,
+      );
+    if (!(await this.holds(step))) return 'waits';
+    const shut = await this.place(step, folder.path).shut();
+    if (shut !== undefined) return await this.waitsFor(step, 'builder', shut);
+    const woken = await this.deps.ferrets.wake(ended.ferret, LOGIN_BACK_WORDS);
+    if (!woken.ok) return await this.waitsFor(step, 'builder', `its login has to start again first (${woken.error})`);
+    if (!(await this.deps.seats.resumed(row, ended.ferret, this.deps.nowMs())))
+      await this.deps.ferrets.stopAll(ended.ferret, 'the loop ended while it was woken');
+    return 'waits';
   }
 
   /** The round's try: its base is written down once, after the folder stands there. `undefined`: that was just done. */
@@ -462,7 +537,7 @@ export class RebuildEngine {
         row.ferret,
         // A woken builder's clock began when it was woken; a fresh one's when it left the start line.
         Math.max(row.savedAt, row.startedAt ?? 0),
-        settings.minutes.builder,
+        settings.minutes.builder - (this.limitStops.get(this.stopKey(step, turn))?.ranMs ?? 0) / 60_000,
       );
     const before = mine.findLast(each => each.visit < turn && each.ferret !== null)?.ferret;
     if (before !== undefined && before !== null) {
@@ -470,7 +545,11 @@ export class RebuildEngine {
       if (words === undefined || !(await this.holds(step))) return { kind: 'moved' } as const;
       const woken = await this.deps.ferrets.wake(before, words);
       if (woken.ok) {
-        await this.deps.seats.woken(row, before, this.deps.nowMs());
+        // The run ended while it was woken: the builder runs on in a folder nobody looks after, so it is stopped here.
+        if (!(await this.deps.seats.woken(row, before, this.deps.nowMs()))) {
+          await this.deps.ferrets.stopAll(before, 'the loop ended while it was woken');
+          return { kind: 'moved' } as const;
+        }
         return { kind: 'runs', ferret: before } as const;
       }
       this.deps.warn('a builder could not be woken, a fresh one goes on', { task: run.task, why: woken.error });

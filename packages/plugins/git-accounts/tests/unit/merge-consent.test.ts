@@ -1161,6 +1161,14 @@ describe('Ferretry’s gh in front of a ferret’s merge', () => {
     expect(await gh.ferret(['pr', 'merge'])).toMatchObject({ refused: expect.stringContaining('gh pr merge 12') });
   });
 
+  test('the branch it goes into is asked about too: what it requires is part of the proof', async () => {
+    const w = world();
+    await w.grant();
+    const pull = { state: 'open', title: 't', head: { sha: HEAD }, base: { ref: 'release' } };
+    expect(await ferretRunner(w, { pull }).ferret(['pr', 'merge', '12'])).toMatchObject({ exitCode: 0 });
+    expect(w.asked.at(-1)).toMatchObject({ repo: 'acme/app', headSha: HEAD, base: 'release' });
+  });
+
   test('a pull request that is not open, or not there, is not merged', async () => {
     const w = world();
     await w.grant();

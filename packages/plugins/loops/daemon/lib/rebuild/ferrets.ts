@@ -1,7 +1,13 @@
 /** The engine's ferrets, over the Ferrets port. */
-import type { FerretId, FerretsApi, LaunchOrigin } from '@ferretry/core-ferrets/contract';
+import {
+  endedWhy,
+  type FerretEndCause,
+  type FerretId,
+  type FerretsApi,
+  type LaunchOrigin,
+} from '@ferretry/core-ferrets/contract';
 import { err, ok } from '@ferretry/std';
-import type { LoopFerrets, LoopParts, SeatLook } from './ports.ts';
+import type { LoopFerrets, LoopParts, SeatLook, SeatStop } from './ports.ts';
 import type { MissingRuntimes } from './runtimes-here.ts';
 
 const agent = (ferret: string): LaunchOrigin => ({ kind: 'agent', ferret: ferret as FerretId });
@@ -16,15 +22,42 @@ const WAITS: readonly string[] = ['refused', 'login_unavailable', 'runner_unavai
 const lineFor = (condition: string): string =>
   condition.replace(/^wait(?:s|ing) for /u, '').replace(/, starts by itself$/u, '');
 
-type Port = Pick<FerretsApi, 'start' | 'resume' | 'stop' | 'get' | 'children' | 'rosterComplete'>;
+type Port = Pick<FerretsApi, 'start' | 'resume' | 'stop' | 'get' | 'children' | 'rosterComplete' | 'causes'>;
 
 export function loopFerrets(ferrets: Port, today: LoopParts['ferrets'], missing: MissingRuntimes): LoopFerrets {
+  /** Who ended a ferret that did not say it was done: the newest cause line, read as facts only. */
+  const stopOf = async (ferret: string, cause: FerretEndCause, atMs: number): Promise<SeatStop> => {
+    const said = endedWhy(cause) ?? `it ended before it said it was done (${cause.kind})`;
+    const read = await ferrets.causes?.(ferret as FerretId).catch(() => undefined);
+    if (read?.kind !== 'read') return { by: 'unread', why: said, atMs };
+    const newest = read.causes.at(-1);
+    if (newest?.act !== 'stop') return { by: 'other', why: said, atMs };
+    const { actor } = newest;
+    if (actor.kind === 'plugin' && actor.id === 'usage')
+      return { by: 'limit', why: 'its login ran out of what it may spend', atMs };
+    const who =
+      actor.kind === 'owner'
+        ? 'the owner stopped it'
+        : actor.kind === 'warden'
+          ? 'the Warden stopped it'
+          : actor.kind === 'ferret'
+            ? 'its lead stopped it'
+            : actor.kind === 'plugin'
+              ? `the ${actor.id} plugin stopped it`
+              : said;
+    return { by: 'other', why: who, atMs };
+  };
   const look = async (ferret: string): Promise<SeatLook> => {
     // Asked first: a roster that is still loading after a restart does not know the ferret yet, which is no sign that it ended.
     const complete = (await ferrets.rosterComplete?.()) !== false;
     const seen = await ferrets.get(ferret as FerretId);
     if (seen === undefined) return { standing: complete ? 'gone' : 'live' };
-    if (seen.state === 'stopped') return { standing: await today.standing(ferret) };
+    if (seen.state === 'stopped') {
+      const standing = await today.standing(ferret);
+      // Only the ferret's own done is an end of work; a stop with no cause on record is read as it always was.
+      if (standing !== 'ended' || seen.cause === undefined || seen.cause.kind === 'completed') return { standing };
+      return { standing, stop: await stopOf(ferret, seen.cause, Date.parse(seen.stateAt)) };
+    }
     // Only a ferret that has not begun waits for the machine: one that runs may say "waiting" about its own work.
     return seen.state === 'starting' && seen.waiting?.condition !== undefined
       ? { standing: 'live', waitsFor: lineFor(seen.waiting.condition) }

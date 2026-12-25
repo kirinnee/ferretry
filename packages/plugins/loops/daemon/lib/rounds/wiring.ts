@@ -13,7 +13,7 @@ import type { PlacementApi } from '@ferretry/plugin-terminals/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import type { WorkerDb } from '@ferretry/kernel/worker-db';
 import { milliseconds, seconds } from '@ferretry/std';
-import { LOOP_CEILING_CONFIG, LOOP_PROJECTS_CONFIG, type RoundRunRow } from '../../../contract/index.ts';
+import { LOOP_CEILING_CONFIG, LOOP_PROJECTS_CONFIG, type LoopsApi, type RoundRunRow } from '../../../contract/index.ts';
 import type { Reconciler } from '../reconcile.ts';
 import type { RoundStore } from '../round-store.ts';
 import type { LoopsStore } from '../store.ts';
@@ -46,6 +46,7 @@ import { RunsService } from './runs-service.ts';
 import type { LoopReadService } from '../rebuild/loop-read-service.ts';
 import { buildLoopRead } from '../rebuild/loop-read-wiring.ts';
 import { ShortPlans } from '../rebuild/short-plan.ts';
+import type { TriesFor } from '../rebuild/ports.ts';
 import { besideWords } from '../rebuild/start.ts';
 import { todaysStandstills } from '../rebuild/todays-standstills.ts';
 import { type RebuildWiring, buildRebuild } from '../rebuild/wiring.ts';
@@ -62,7 +63,7 @@ export interface RoundsWiring {
   readonly runner: RoundRunner;
   readonly detail: RoundDetailService;
   /** Whether the judge passed a task on a commit, for the merge paths (`LoopsApi.judgePassed`). */
-  readonly judged: (task: string, head: string) => Promise<boolean>;
+  readonly judged: NonNullable<LoopsApi['judgePassed']>;
   /** The runs the runner keeps: read by the board's scheduler orders (`board.work-dispatch`). */
   readonly runs: RunStore;
   readonly rebuild: RebuildWiring;
@@ -85,6 +86,8 @@ export function buildRounds(input: {
   readonly store: LoopsStore;
   readonly rounds: RoundStore;
   readonly reconciler: Reconciler;
+  /** The tries in git (`adapters/rebuild/tries-adapter.ts`), handed in by the daemon's entry. */
+  readonly tries: TriesFor;
   readonly needs: { readonly ferrets: FerretsApi };
   readonly uses: {
     readonly board: Late<BoardApi>;
@@ -258,6 +261,6 @@ export function buildRounds(input: {
     loopRead,
     loopNow,
     placed,
-    judged: judgePassedOn({ runs, rounds: input.rounds, board, ledger }),
+    judged: judgePassedOn({ runs, rounds: input.rounds, board, ledger, ci }),
   };
 }

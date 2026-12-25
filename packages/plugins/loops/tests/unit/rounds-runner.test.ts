@@ -296,7 +296,7 @@ describe('missed rounds, the breaker and the end', () => {
     // nothing was judged, so nothing was told to the Board and the judge's proof is no
     expect(r.fakes.moved).toEqual([]);
     expect(
-      await judgePassedOn({ runs: r.runs, rounds: r.rounds, board: r.fakes.board, ledger: r.ledger })('F12', HEAD_A),
+      await judgePassedOn({ ...r, board: r.fakes.board, ci: r.fakes.ci })('F12', HEAD_A),
     ).toBe(false);
   });
 
