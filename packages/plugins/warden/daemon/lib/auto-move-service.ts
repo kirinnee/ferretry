@@ -153,11 +153,18 @@ const limitPassed = (subject: Pick<AutoMoveSubject, 'trigger' | 'resetAt'>, nowM
 const PLACED_KEPT_MS = 10 * 60_000;
 
 /**
- * A ferret the owner drives is gone on for only this long AFTER its limit reset: Claude goes on by itself some thirty seconds after
- * a reset (its own continuation clears the limit), and the Warden never types over that. A ferret that still reads `rate_limited`
- * after this was cut by the limit and did not go on.
+ * A ferret the owner drives is gone on for only this long AFTER its limit reset: Claude goes on by itself some time after a reset (often within
+ * thirty seconds, one real run still showed "Continuing shortly" at +62 s), and the Warden never types over that. Only a ferret that still
+ * reads `rate_limited` after this, and whose own Claude does not say it is waiting to go on (see {@link DRIVEN_GO_ON_OWN_WAIT_MS}), was cut
+ * by the limit and did not go on.
  */
 const DRIVEN_GO_ON_GRACE_MS = 60_000;
+/**
+ * How long a ferret whose own Claude still WAITS to go on by itself (its newest word is "set to continue automatically", written by the SAME
+ * launch) is given: it can still be waiting a minute after the reset, and a message then would come on top of its own going on. Five minutes
+ * after the reset, with no new turn, one message.
+ */
+const DRIVEN_GO_ON_OWN_WAIT_MS = 5 * 60_000;
 
 /** Whether the Warden may continue this ferret by itself at its reset: an automatic one, or a driven one the table lets run. */
 const goesOnAlone = (mode: string, config: WardenConfig): boolean =>
@@ -191,6 +198,8 @@ export class WardenAutoMoveService {
 
   /** The logins a driven ferret was gone on for in this look: one per login, the rest are told in the next look (never all in one second). */
   private readonly wentOn = new Set<string>();
+  /** The launch each ferret was on when its limit was first seen waiting for its reset (this run only: an unknown one is taken as the same launch). */
+  private readonly waitingLaunch = new Map<string, string>();
 
   /** The facts one look reads ONCE for every ferret at a usage limit, and how many of them each login was given so far. */
   private lookFacts: PackFleetFacts | undefined;
@@ -432,6 +441,10 @@ export class WardenAutoMoveService {
     const reset = isoFromMs(resetAt);
     if (resetAt > nowMs) {
       // Still waiting: remember for which reset, so the ferret is found again when Ferrets stops showing its limit.
+      if (driven && this.ports.launchKeyOf !== undefined && !this.waitingLaunch.has(subject.id)) {
+        const key = await this.ports.launchKeyOf(subject.id).catch(() => undefined);
+        if (key !== undefined) this.waitingLaunch.set(subject.id, key);
+      }
       if (sessionMemory(memory, subject.id).waiting === reset) return none;
       return { memory: withSession(memory, subject.id, entry => ({ ...entry, waiting: reset })), resumed: false };
     }
@@ -451,7 +464,16 @@ export class WardenAutoMoveService {
         // used. An end that cannot be read = nothing now, tried again at the next look.
         const seen = await this.ports.movedSince?.(subject.id, resetAt);
         if (seen === 'unread' || seen === undefined) return none;
-        if (seen === 'moved') return { memory: next, resumed: false };
+        // The person pressed Esc on "Continuing automatically": nothing is typed for this limit, ever; the reset counts as used.
+        if (seen === 'moved' || seen === 'cancelled') return { memory: next, resumed: false };
+        // Claude's own "set to continue automatically" still stands: it does it itself, so nothing is typed before five minutes after the reset, and
+        // then only if no new turn came (the next look reads `moved`). A ferret STARTED AGAIN since it was seen waiting (a restart while limited) has
+        // no wait of its own to give: as before, a minute after the reset. A launch not known is taken as the same one.
+        if (seen === 'waiting' && nowMs < resetAt + DRIVEN_GO_ON_OWN_WAIT_MS) {
+          const was = this.waitingLaunch.get(subject.id);
+          const now = await this.ports.launchKeyOf?.(subject.id).catch(() => undefined);
+          if (was === undefined || now === undefined || was === now) return none;
+        }
       }
       const base = {
         at: isoFromMs(nowMs),

@@ -60,7 +60,7 @@ export async function movedSinceReset(
   conversation: Pick<ConversationApi, 'transcriptEvents'>,
   ferret: string,
   resetMs: number,
-): Promise<'moved' | 'quiet' | 'unread'> {
+): Promise<'moved' | 'cancelled' | 'waiting' | 'quiet' | 'unread'> {
   const tail = await conversation.transcriptEvents(ferret as FerretId, { limit: 60 }).catch(() => undefined);
   return tail?.ok === true ? movedAfterReset(tail.value.events, resetMs) : 'unread';
 }

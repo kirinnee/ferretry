@@ -198,7 +198,9 @@ function subject(
     /** Mailbox refuses the message (text standing in the box): the call throws with this reason. */
     readonly sayRefused?: string;
     /** What the end of the transcript shows after the reset. Left out: nothing since before it. */
-    readonly movedSince?: () => 'moved' | 'quiet' | 'unread';
+    readonly movedSince?: () => 'moved' | 'cancelled' | 'waiting' | 'quiet' | 'unread';
+    /** The identity of the ferret's current launch; it changes when it is started again. Left out: not readable. */
+    readonly launchKeyOf?: () => string | undefined;
     /** What the lead's outbox answers each telling with (default: it is recorded, `pending`). */
     readonly leadOutcome?: (request: LeadRequest) => LeadOutcome;
     /** Called before the owner notice is recorded: a throw is a refused notice (Asks said no). */
@@ -298,6 +300,7 @@ function subject(
       ? {}
       : {
           movedSince: async () => options.movedSince?.() ?? 'quiet',
+          ...(options.launchKeyOf === undefined ? {} : { launchKeyOf: async () => options.launchKeyOf?.() }),
           say: async (sessionId: string, message: string, sendId: string) => {
             recorded.said.push({ sessionId, message, sendId });
             if (options.sayRefused !== undefined) throw new Error(options.sayRefused);
@@ -1845,6 +1848,83 @@ describe('WardenAutoMoveService: nowhere to go, so wait and resume at the reset'
       should(recorded.resumed).deepEqual([]);
       should(first.actions).deepEqual([]);
       should(ledger().sessions.s1?.resumed).equal(new Date(RESET).toISOString());
+    });
+
+    it('should type nothing, ever, for a limit whose automatic continue the person cancelled, and count the reset as used', async () => {
+      // Arrange: the person pressed Esc on "Continuing automatically": the transcript's newest word is the cancel
+      const { recorded, ledger, sweep } = subject({ facts: async () => spent, movedSince: () => 'cancelled' });
+      await sweep(NOW, config(), [driven(RESET)]);
+
+      // Act
+      const first = await sweep(RESET + MINUTE, config(), [driven(RESET)]);
+      await sweep(RESET + 5 * MINUTE, config(), [driven(RESET)]);
+
+      // Assert
+      should(recorded.said).deepEqual([]);
+      should(recorded.resumed).deepEqual([]);
+      should(first.actions).deepEqual([]);
+      should(ledger().sessions.s1?.resumed).equal(new Date(RESET).toISOString());
+    });
+
+    describe("while Claude's own wait to go on by itself still stands (its newest word is the waiting note)", () => {
+      it('should give it five minutes: nothing at one and three minutes after the reset, one message at five when no turn came', async () => {
+        // Arrange
+        const { recorded, sweep } = subject({
+          facts: async () => spent,
+          movedSince: () => 'waiting',
+          launchKeyOf: () => 'launch-1',
+        });
+        await sweep(NOW, config(), [driven(RESET)]);
+
+        // Act
+        await sweep(RESET + MINUTE, config(), [driven(RESET)]);
+        await sweep(RESET + 3 * MINUTE, config(), [driven(RESET)]);
+        const before = recorded.said.length;
+        await sweep(RESET + 5 * MINUTE, config(), [driven(RESET)]);
+
+        // Assert
+        should(before).equal(0);
+        should(recorded.said).have.length(1);
+      });
+
+      it('should type nothing for good when a new turn comes at two minutes (Claude went on by itself)', async () => {
+        // Arrange: still waiting at +1, a turn at +2
+        let seen: 'waiting' | 'moved' = 'waiting';
+        const { recorded, sweep } = subject({
+          facts: async () => spent,
+          movedSince: () => seen,
+          launchKeyOf: () => 'launch-1',
+        });
+        await sweep(NOW, config(), [driven(RESET)]);
+        await sweep(RESET + MINUTE, config(), [driven(RESET)]);
+
+        // Act
+        seen = 'moved';
+        await sweep(RESET + 2 * MINUTE, config(), [driven(RESET)]);
+        seen = 'waiting';
+        await sweep(RESET + 6 * MINUTE, config(), [driven(RESET)]);
+
+        // Assert
+        should(recorded.said).deepEqual([]);
+      });
+
+      it('should not wait for a ferret that was started again while it was limited: one message a minute after the reset, as before', async () => {
+        // Arrange: seen waiting on one launch, started again before the reset
+        let launch = 'launch-1';
+        const { recorded, sweep } = subject({
+          facts: async () => spent,
+          movedSince: () => 'waiting',
+          launchKeyOf: () => launch,
+        });
+        await sweep(NOW, config(), [driven(RESET)]);
+        launch = 'launch-2';
+
+        // Act
+        await sweep(RESET + MINUTE, config(), [driven(RESET)]);
+
+        // Assert
+        should(recorded.said).have.length(1);
+      });
     });
 
     it('should send nothing while the end of the transcript cannot be read, and go on at a later look when it can', async () => {

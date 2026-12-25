@@ -1,6 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { TranscriptEventTailSchema } from '@ferretry/plugin-conversation/contract';
+import { ClaudeTranscriptParser } from '../../../conversation/daemon/reader/lib/transcript/claude.ts';
 import { movedAfterReset } from '../../daemon/lib/moved-after-reset.ts';
 import { movedSinceReset } from '../../daemon/request-coach.ts';
 
@@ -77,5 +78,100 @@ describe('movedSinceReset, over the port the Warden reads', () => {
         RESET,
       ),
     ).equal('unread');
+  });
+});
+
+/** The records a real Claude 2.1.353 writes at a 5-hour limit, read by Conversation's own Claude reader (no hand-made event). */
+describe('the cancel of the automatic continue, over records through the real Claude reader', () => {
+  const RESET_AT = Date.parse('2026-12-25T16:27:17.000Z');
+  const at = (hms: string): string => `2026-12-25T${hms}Z`;
+  const user = (text: string, timestamp: string) => ({
+    type: 'user',
+    message: { role: 'user', content: text },
+    timestamp,
+    uuid: `u-${timestamp}`,
+  });
+  const limited = (timestamp: string) => ({
+    type: 'assistant',
+    message: {
+      role: 'assistant',
+      model: '<synthetic>',
+      content: [{ type: 'text', text: 'You have hit your 5-hour limit · resets 4:27pm (UTC)' }],
+    },
+    apiError: 'usage_limit_reached',
+    isApiErrorMessage: true,
+    timestamp,
+    uuid: `a-${timestamp}`,
+  });
+  const note = (content: string, timestamp: string) => ({
+    type: 'system',
+    subtype: 'informational',
+    content,
+    isMeta: false,
+    level: 'notice',
+    timestamp,
+    uuid: `s-${timestamp}`,
+  });
+  const WAITING = 'Usage limit reached · set to continue automatically at 4:27pm';
+  const CANCELLED = 'Automatic continue cancelled · /rate-limit-options to wait again';
+  /** What Warden's port hands over: the events the real reader makes of these records, oldest first. */
+  const read = (records: readonly object[]) => {
+    const parser = new ClaudeTranscriptParser();
+    return records.flatMap(record => parser.parseRecord(record).events);
+  };
+  const first = [user('go', at('16:22:19.939')), limited(at('16:22:19.980')), note(WAITING, at('16:22:19.981'))];
+
+  it('should keep the notes the real reader reads: a system message with its words and its time', () => {
+    // Act
+    const events = read([...first, note(CANCELLED, at('16:23:03.002'))]);
+
+    // Assert
+    const last = events.at(-1);
+    should(last).containEql({ kind: 'message', role: 'system', text: CANCELLED, timestamp: at('16:23:03.002') });
+  });
+
+  it('should type nothing for a limit the person cancelled (Esc on "Continuing automatically")', () => {
+    // Act / Assert: the reset passes, the cancel is the newest word of the transcript
+    should(movedAfterReset(read([...first, note(CANCELLED, at('16:23:03.002'))]), RESET_AT)).equal('cancelled');
+  });
+
+  it("should read Claude's own waiting when the person cancelled and then chose to wait again (the newest note decides)", () => {
+    // Arrange
+    const records = [...first, note(CANCELLED, at('16:23:03.002')), note(WAITING, at('16:23:40.000'))];
+
+    // Act / Assert
+    should(movedAfterReset(read(records), RESET_AT)).equal('waiting');
+  });
+
+  it("should read Claude's own waiting for a limit with no cancel line: it goes on by itself", () => {
+    // Act / Assert
+    should(movedAfterReset(read(first), RESET_AT)).equal('waiting');
+  });
+
+  it("should read quiet for a limit that has no note of Claude's own waiting at all (an older Claude)", () => {
+    // Act / Assert
+    should(movedAfterReset(read(first.slice(0, 2)), RESET_AT)).equal('quiet');
+  });
+
+  it('should not count a cancel of an EARLIER limit: a later limit with its waiting note stands after it (waiting, not cancelled)', () => {
+    // Arrange: cancelled once, the ferret worked on, hit the limit again and waits
+    const records = [
+      ...first,
+      note(CANCELLED, at('16:23:03.002')),
+      user('go on', at('16:24:00.000')),
+      limited(at('16:24:01.000')),
+      note(WAITING, at('16:24:01.001')),
+    ];
+
+    // Act / Assert
+    should(movedAfterReset(read(records), RESET_AT)).equal('waiting');
+  });
+
+  it('should read moved, not cancelled, when anything was written after the reset', () => {
+    // Arrange: cancelled, then the person wrote after the reset
+    const records = [...first, note(CANCELLED, at('16:23:03.002')), user('please go on', at('16:31:00.000'))];
+
+    // Act / Assert
+    should(movedAfterReset(read(records), RESET_AT)).equal('moved');
   });
 });

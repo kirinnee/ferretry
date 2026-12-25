@@ -95,7 +95,9 @@ export interface WardenAutoMovePorts {
    * Whether the ferret's transcript shows any message or tool call AFTER `resetMs` (`moved-after-reset.ts`): the proof taken right before
    * the one go-on message to a ferret the owner drives. `unread` when the end of the transcript cannot be read. Absent: nothing is sent.
    */
-  movedSince?(sessionId: string, resetMs: number): Promise<'moved' | 'quiet' | 'unread'>;
+  movedSince?(sessionId: string, resetMs: number): Promise<'moved' | 'cancelled' | 'waiting' | 'quiet' | 'unread'>;
+  /** The identity of the ferret's current launch (it changes when the ferret is started again); `undefined` when it cannot be read. */
+  launchKeyOf?(sessionId: string): Promise<string | undefined>;
   /**
    * The login the ferret is on NOW, read inside the mover's lock — a sweep and a budget stop may both have meant to
    * move it, and the second must see that the first already did. `undefined` when it cannot be read or is gone.

@@ -61,11 +61,15 @@ The tokens of a ferret that is no longer in the fleet are dropped with it.
 - **Going on at a limit's reset (`go-on-at-reset`, `runs`).** A ferret the owner drives is a person's own terminal, so the Warden never
   starts it and never presses a key: it sends ONE queued message (`nudgeReceipt`, so what Mailbox said of it comes back) and
   only under all of these: the owner lets the Warden resume alone (`mayActAlone.resume`); the ferret still reads
-  `rate_limited` a minute after the true reset (Claude goes on by itself about thirty seconds after a reset, with its own
+  `rate_limited` a minute after the true reset (Claude goes on by itself some time after a reset, often within thirty seconds but not always, with its own
   continuation line that clears the limit, so a ferret that did is never touched); nothing holds it (a question, a person
   typing); the internet is not down; and not for this reset before (the auto-move ledger remembers it across a restart). One
   ferret of a login per look, the next one the look after. A ferret stopped by a limit sits at its prompt with no turn running, so
-  an ordinary queued message is not held behind anything. Weekly and one-model limits follow the same rule; nothing here ever
+  an ordinary queued message is not held behind anything. **A person who pressed Esc on "Continuing automatically" is not gone on for:** a real Claude
+  (2.1.353) writes that into the transcript as a system record ("Automatic continue cancelled · /rate-limit-options to wait again"), and when
+  it is the newest word of the transcript nothing is typed for this limit, ever (the reset counts as used). A later "Usage limit reached · set to
+  continue automatically" (the person waited again, or the ferret was limited anew) stands after it and the rule is as before; a cancel of an earlier
+  limit never counts. Weekly and one-model limits follow the same rule; nothing here ever
   moves a ferret to another model. Codex without a reset time is not ours (no reset, no go-on).
 - **Going on after a sign-in is NOT built** (the row is `later`; the Warden types nothing there). The owner said yes, and what
   it needs first is proof that the ferret's NEWEST TURN was cut by the ended login: a turn that ended normally also ends on the

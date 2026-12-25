@@ -30,6 +30,7 @@ function register({
   configStore,
   remedies,
   ladderHeld,
+  launchKey,
   late,
 }: Pick<
   WardenContext,
@@ -45,6 +46,7 @@ function register({
   | 'configStore'
   | 'remedies'
   | 'ladderHeld'
+  | 'launchKey'
 > & { readonly late: Pick<WardenBindings, 'leadMemory' | 'leadTeller' | 'outage' | 'stopLadder'> }) {
   // ── auto-move: a ferret on a login that hit its limit goes to one with room (`auto-move-service.ts`) ────────────────
   // No Jev, no investigation, no spend: a rule over recorded facts and the owner's `autoMove` setting. The act is
@@ -209,6 +211,7 @@ function register({
       await remedies.resume(sessionId, message, WARDEN_SWEEP_ORIGIN);
     },
     // One queued message, with Mailbox's receipt: the way a driven ferret is gone on for (never a start of its pane).
+    launchKeyOf: async sessionId => await launchKey(sessionId),
     movedSince: async (sessionId, resetMs) => {
       return await movedSinceReset(conversation, sessionId, resetMs);
     },
