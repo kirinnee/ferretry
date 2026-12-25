@@ -21,6 +21,7 @@ import type { WardenSaveOptions } from './lib/save-options.ts';
 import type { WardenSweepService } from './lib/sweep.ts';
 import type { WardenReadScope } from './lib/ferret-view.ts';
 import type { WardenDecisions } from './lib/decisions.ts';
+import type { StopLadderService } from './lib/stop-ladder-service.ts';
 import type {
   WardenAgendaView,
   WardenInvestigateView,
@@ -126,5 +127,7 @@ export type WardenApi = WardenSubsystem & {
   /** A compaction start/done report updates its monotonic grace window. */
   compacted(ferret: string, phase: 'start' | 'done'): void;
   readonly dialogs: WardenDialogs;
+  /** Every stop needs somebody who takes it over: the open points, the ladder, `fy warden ack` (the port `openStops` is this). */
+  readonly stops: StopLadderService;
   takeBootRecovery(input: AutoResumeDecideInput): Promise<HookDecision>;
 };

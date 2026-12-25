@@ -259,9 +259,7 @@ describe('the start text, with the real CLI and a real daemon', () => {
     try {
       const ran = await quiet.fy('fx-new', ['topic', 'ls']);
       expect(ran.code).toBe(0);
-      expect(ran.out.trim()).toBe(
-        'Yours: none. (A lead makes one with `fy topic new --file t.yaml`; a helper tells its lead.)',
-      );
+      expect(ran.out.trim()).toBe('Yours: none. (A topic is made with `fy topic new --file t.yaml`.)');
     } finally {
       await quiet.dispose();
     }

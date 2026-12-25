@@ -255,6 +255,7 @@ describe('at work it is a case only when it is known that nobody looks', () => {
   test.each<[string, Partial<ReturnType<typeof world>['now']>]>([
     ['a round passed it', { standing: { kind: 'passed', specVersion: 1 } }],
     ['the marks cannot be read', { standing: { kind: 'unreadable' } }],
+    ['it was decided that no loop builds it', { standing: { kind: 'no-loop' } }],
     ['nobody can say whether one can run', { rounds: { kind: 'unknown', why: 'git is slow', later: true } }],
     ['rounds were started', { started: true }],
     ['nobody can say whether they were', { started: undefined }],
@@ -263,6 +264,24 @@ describe('at work it is a case only when it is known that nobody looks', () => {
     Object.assign(w.now, facts);
     expect(await w.service.turnEnded('f1')).toBe(true);
     expect(w.heard).toEqual(QUIET);
+  });
+
+  test('a built task decided no loop is told nothing: nobody has to start rounds', async () => {
+    const w = world(PLANNED);
+    w.now.standing = { kind: 'no-loop' };
+    expect(await w.service.turnEnded('f1')).toBe(true);
+    expect(w.heard).toEqual(QUIET);
+  });
+
+  test('a change with no plan decided no loop is still told: no loop is no way round the yes, and no round is started', async () => {
+    const w = world();
+    w.now.standing = { kind: 'no-loop' };
+    await w.service.turnEnded('f1');
+    const [said = ''] = w.heard.told;
+    expect(said).toContain('has no plan the owner said yes to');
+    expect(said).toContain('Then build it, run its checks');
+    expect(said).not.toContain('round start');
+    expect(said).not.toContain('No review can run here');
   });
 
   test('with rounds switched off a task with no plan is still told, in those words', async () => {
