@@ -1718,7 +1718,7 @@ holder in the list is running (a leaf or a parent, whatever its assignee's state
 (one fact, read by the plan, the stage label and the resume rule). **A holder of a closed or archived task counts** (placed in the project the hook's
 row names; fix-8: a live holder counts whatever state its project is in). **Capacity is UNKNOWN for the tick** (`problem`: nothing assigned,
 stalled or resumed; the weight never falls back to 1) only when a source throws or answers a row that is no `{task, ferret, project}`. Loops' own
-`concurrentRuns` stays an extra ceiling. Every end in `UNBUILT_ENDS` (failed, dropped, superseded) counts as finished, so an emergency flag on a
+`concurrentRuns` is not in effect yet ([the list](config-files.md#the-list)). Every end in `UNBUILT_ENDS` (failed, dropped, superseded) counts as finished, so an emergency flag on a
 failed ancestor lifts nothing. A stalled task that must STAY stalled (a spend limit applies, today's spend is unknown, and nobody works it) is read as
 absent before any task is assigned or paused for: it reserves no slot and nominates no victim.
 

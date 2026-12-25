@@ -371,7 +371,7 @@ export class RebuildEngine {
       await this.tell(
         step,
         `second-builder:${String(seat.round)}:${seat.ferret}`,
-        `The builder of round ${String(seat.round)} was started again while a newer one works in the same folder, so it was stopped; what it wrote is kept in its folder.`,
+        `The builder of round ${String(seat.round)} was started again while a newer one works in the same folder, so it was stopped. Anything it changed since then lies in that same folder: look at it before you take the result.`,
       );
     }
   }

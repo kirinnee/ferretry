@@ -1127,6 +1127,7 @@ The one place the keys are listed, one key a row, so that work which makes a set
 | `loops.yaml`                   | `runsPerDay`                                                                  | `packages/plugins/loops/contract/not-in-effect.ts` (MACHINE_DEAD_KEYS) |
 | `loops.yaml`                   | `startsPerMinute`                                                             | `packages/plugins/loops/contract/not-in-effect.ts` (MACHINE_DEAD_KEYS) |
 | `loops.yaml`                   | `queueMax`                                                                    | `packages/plugins/loops/contract/not-in-effect.ts` (MACHINE_DEAD_KEYS) |
+| `loops.yaml`                   | `concurrentRuns`                                                              | `packages/plugins/loops/contract/not-in-effect.ts` (MACHINE_DEAD_KEYS) |
 | `loop-projects/<project>.yaml` | `run.usd`                                                                     | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
 | `loop-projects/<project>.yaml` | `perLoop.usdPerDay`                                                           | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
 | `loop-projects/<project>.yaml` | `perLoop.runsPerDay`                                                          | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
@@ -1137,6 +1138,7 @@ The one place the keys are listed, one key a row, so that work which makes a set
 | `loop-projects/<project>.yaml` | `selfHalt`                                                                    | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
 | `loop-projects/<project>.yaml` | `usdPerDay`                                                                   | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
 | `loop-projects/<project>.yaml` | `runsPerDay`                                                                  | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
+| `loop-projects/<project>.yaml` | `concurrentRuns`                                                              | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
 | `packs.yaml`                   | `decision`                                                                    | `packages/plugins/packs/contract/config.ts:29-42`                      |
 | `packs.yaml`                   | `jev.usdPerDay`                                                               | `packages/plugins/packs/contract/config.ts:29-42`                      |
 | `warden.yaml`                  | `autoMove.waitMinutes`                                                        | `packages/plugins/warden/contract/wire.ts:291-302`                     |
