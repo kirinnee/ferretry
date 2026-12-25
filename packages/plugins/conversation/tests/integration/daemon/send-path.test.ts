@@ -81,6 +81,19 @@ class SendFerrets extends FakeFerrets {
   occupiedBy: string | undefined;
   /** The composer cannot be read: a send is KEPT untyped by the ledger until it reads clear. */
   unreadable = false;
+  /** Whether the roster is the WHOLE one (Ferrets' `rosterComplete`): only then is a ferret nobody knows called gone. */
+  rosterWhole = false;
+  /** Reading a ferret's record fails (an unreadable roster entry). */
+  getFails = false;
+
+  async rosterComplete(): Promise<boolean> {
+    return this.rosterWhole;
+  }
+
+  override async get(ferret: FerretId) {
+    if (this.getFails) throw new Error('the roster cannot be read');
+    return await super.get(ferret);
+  }
   /** What the harness plugin reads of the conversation. */
   transcript: TranscriptEntry[] = [];
   /** Whether Ferrets offers a writer at all, and whether a write fails. */
@@ -1976,6 +1989,114 @@ describe('an answer through the real mailbox is typed once, and only when it was
     expect(ferrets.resumed.length).toBe(before + 1);
     await host.stop();
   });
+
+  test('J8 the look before a try that may not start the ferret, through the real adapter: a stopped ferret waits (nothing started), an unreadable record refuses the try, an unknown one waits or is gone only with a whole roster', async () => {
+    const { host, ferrets, built } = await conversation(stopped);
+    const hook = hookOf(built);
+    const strict = { mayStart: false };
+    const errorOf = (ferret: string, options: { mayStart: boolean; answeredAt?: string }) =>
+      hook.send(ferret, 'FIXTURE answer', 'deliver:an_9', options).then(
+        () => 'ok',
+        (error: unknown) => (error instanceof Error ? error.name + ': ' + error.message : 'thrown'),
+      );
+
+    // A stopped ferret is never started by a waiting answer: the item says it waits, and nothing was resumed.
+    expect(await errorOf('f3', strict)).toContain('AskFerretStoppedError');
+    expect(ferrets.resumed).toEqual([]);
+
+    // An unknown ferret: while the roster is not whole the answer waits (it may still be loading); with a whole roster it is gone.
+    expect(await errorOf('nobody', strict)).toContain('not known yet');
+    ferrets.rosterWhole = true;
+    expect(await errorOf('nobody', strict)).toContain('AskFerretGoneError');
+    // A try that may start it meets the same: the send path says not found, and only a whole roster calls that gone.
+    expect(await errorOf('nobody', { mayStart: true })).toContain('AskFerretGoneError');
+
+    // The record cannot be read: nobody knows, so the try is refused with a plain error (never "stopped", never sent).
+    ferrets.getFails = true;
+    const unreadable = await errorOf('f3', strict);
+    expect(unreadable).toContain('could not be looked up');
+    expect(unreadable).not.toContain('AskFerretStoppedError');
+    ferrets.getFails = false;
+    expect(ferrets.resumed).toEqual([]);
+    await host.stop();
+  });
+
+  test('J9 somebody stopped the ferret AFTER the answer (a decision): no try starts it, even in the first ten; stopped BEFORE the answer, the answer wakes it', async () => {
+    const answeredAt = '2026-11-07T09:30:00.000Z';
+    const { host, ferrets, built } = await conversation(f => {
+      f.add({
+        id: F3,
+        state: 'stopped',
+        stateAt: '2026-11-07T09:45:00.000Z' as Instant,
+        cause: { kind: 'stopped' },
+      });
+    });
+    const hook = hookOf(built);
+
+    const failed = await hook.send('f3', 'FIXTURE answer', 'deliver:an_10', { mayStart: true, answeredAt }).then(
+      () => 'ok',
+      (error: unknown) => (error instanceof Error ? error.name : 'thrown'),
+    );
+    expect(failed).toBe('AskFerretStoppedError');
+    expect(ferrets.resumed).toEqual([]);
+
+    // The same ferret, stopped before the answer: the answer is what wakes it.
+    ferrets.add({
+      id: F3,
+      state: 'stopped',
+      stateAt: '2026-11-07T09:00:00.000Z' as Instant,
+      cause: { kind: 'stopped' },
+    });
+    await hook.send('f3', 'FIXTURE answer', 'deliver:an_10', { mayStart: true, answeredAt });
+    expect(ferrets.resumed).toHaveLength(1);
+    await host.stop();
+  });
+
+  for (const parent of [
+    {
+      name: 'unaccounted (forced)',
+      fate: 'unaccounted',
+      force: true,
+      extra: { unaccountedReason: 'transcript_unreadable' },
+    },
+    { name: 'timed_out (retryable)', fate: 'timed_out', force: false, extra: { retryable: true } },
+  ] as const)
+    test(`T3 an answer typed but not proven (a Tail row, ${parent.name}) that Kirin SENT AGAIN from the chat: the child is delivered, so the answer is: nothing is typed again and the receipt is delivered`, async () => {
+      const { host, ferrets, built, api, state, advance } = await conversation();
+      const hook = hookOf(built);
+      const ledger = new StateSendLedger(state, { now: () => START as Instant });
+      // The parent exactly as the Tail host leaves it: typed into an idle Claude, not proven in its window.
+      await ledger.accept(F1, {
+        sendId: 'deliver:an_11',
+        acceptedAt: START as Instant,
+        acceptedTurn: 0,
+        message: 'FIXTURE answer',
+        path: 'direct',
+        fate: parent.fate,
+        owner: 'tail',
+        senderKind: 'human',
+        ...parent.extra,
+      } as never);
+      expect(await hook.receipt('f1', 'deliver:an_11')).toEqual(
+        parent.fate === 'unaccounted' ? { state: 'pending' } : { state: 'failed', reason: 'timed_out' },
+      );
+
+      // Kirin presses "Send again": a CHILD with a new id, which the real door accepted and queued with retryOf.
+      expect(await api().retrySend(F1, 'deliver:an_11', parent.force)).toMatchObject({ ok: true });
+      const child = (await api().queue(F1)).messages.find(message => message.retryOf === 'deliver:an_11');
+      expect(child).toBeDefined();
+      // The Tail host proves the child (this rig has no Tail host: its proof is written to the real ledger as the host writes it).
+      await ledger.settle(F1, child?.id ?? '', { fate: 'delivered', fateAt: START as Instant } as never);
+      await advance(5_000, 1_000);
+
+      // The outbox row asks again: nothing is typed under any id, and the answer has arrived.
+      const typed = ferrets.typed.length;
+      await hook.send('f1', 'FIXTURE answer', 'deliver:an_11', { mayStart: true });
+      expect(ferrets.typed).toHaveLength(typed);
+      expect(await hook.receipt('f1', 'deliver:an_11')).toEqual({ state: 'delivered' });
+      expect((await api().sends(F1)).sends.map(row => row.sendId)).not.toContain('deliver:an_11~2');
+      await host.stop();
+    });
 
   test('J6 waits behind a dialog, then the ferret STOPS and the message fails, then it runs again: the answer is typed ONCE', async () => {
     const { host, ferrets, built, api, advance } = await conversation();
