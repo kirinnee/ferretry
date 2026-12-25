@@ -58,6 +58,9 @@ export class AsksSpecAsks implements SpecAsks {
           `Task: ${ref}`,
           draft.intent === '' ? `The spec of ${ref}, version ${String(draft.version)}.` : `Intent: ${draft.intent}`,
           ...(because === '' ? [] : [`Why it needs you: ${because}.`]),
+          // How the plan fits the open work and what the yes also does to other tasks (title only, no ids), after everything above: the
+          // owner reads it before he says yes, never learns it afterwards. The approve item draws it first on its first screen from here on.
+          ...(draft.fits === undefined || draft.fits === '' ? [] : ['', draft.fits]),
         ].join('\n'),
         whereWeAre: `${name} waits at spec version ${String(draft.version)}: it does not move on until you say yes.`,
         rounds: [

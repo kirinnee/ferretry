@@ -60,6 +60,9 @@ const spec = (): string =>
       name === 'Decisions' ? '- as it was [rule]' : 'said',
       '',
     ]),
+    '## Fits with the open work',
+    '- nothing fits: these tests are about something else',
+    '',
   ].join('\n');
 
 /** The board's own view of Asks, composed the way the daemon composes it (`core/asks/daemon/index.ts`). */

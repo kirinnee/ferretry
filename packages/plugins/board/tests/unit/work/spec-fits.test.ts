@@ -16,6 +16,7 @@ import {
 } from '../../../contract/index.ts';
 import { type BoardCaller, BoardError } from '../../../daemon/lib/board/index.ts';
 import { FitsGate } from '../../../daemon/lib/work/fits-gate.ts';
+import type { HisPress } from '../../../daemon/lib/work/his-press.ts';
 import { boardTask } from '../../support/board.ts';
 import { workWorld } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
@@ -71,8 +72,8 @@ describe('a make plan and the open work', () => {
 
   it('offers "nothing fits" first and "waits for" second only for a task that is really alike', async () => {
     const record = triage();
-    const subject = atSpec(record);
-    const world = workWorld([subject, other('F2', {}, { title: subject.title, summary: subject.summary })]);
+    const place = ['packages/plugins/board/daemon/lib/work/spec-service.ts'];
+    const world = workWorld([atSpec(record, { files: place }), other('F2', {}, { files: place })]);
     const said = await refusalOf(world.spec.write(F1, { markdown: plan(record) }, LEAD));
     should(said.indexOf('nothing fits')).be.below(said.indexOf('waits for &F2'));
   });
@@ -324,5 +325,48 @@ describe('a change of mind never leaves a task waiting for ever', () => {
     await world.spec.approve(F1, {}, OWNER, 'answer-8');
     should(stored(world, 'F9' as TaskId).dropped).not.equal(null);
     should(stored(world, F1).dependsOn.filter(dependency => dependency.freedAt === undefined)).have.length(0);
+  });
+});
+
+describe('his “Build it” on the ferret’s item and a plan that touches another task', () => {
+  const PRESS: HisPress = {
+    item: 'A9',
+    topic: 'A8',
+    names: [],
+    raisedAt: '2026-12-25T00:00:00.000Z',
+    words: 'Build it',
+    at: '2026-12-25T00:00:00.000Z',
+    shown: 'The colour is the new green.',
+    option: 'The colour is the new green.',
+    unchanged: true,
+  };
+
+  it('is taken for a plan that stands alone, and is NOT taken for one that replaces a task: he is asked about that', async () => {
+    const record = triage();
+    const alone = workWorld([atSpec(record), other('F9')], { hisPress: async () => PRESS });
+    await alone.spec.write(
+      F1,
+      { markdown: plan(record, ['- nothing fits: the other task is about something else']) },
+      LEAD,
+    );
+    should(stored(alone, F1).work?.spec?.approved?.via).equal('owner');
+
+    const touching = workWorld([atSpec(record), other('F9')], { hisPress: async () => PRESS });
+    await touching.spec.write(F1, { markdown: plan(record, ['- replaces &F9: the older try is wrong']) }, LEAD);
+    should(stored(touching, F1).work?.spec?.approved).equal(undefined);
+    should(stored(touching, 'F9' as TaskId).dropped).equal(null);
+    should(touching.raised.approvals).have.length(1);
+  });
+});
+
+describe('a change of mind with words only', () => {
+  it('keeps the waits the kept text made, and writes none of its own', async () => {
+    const record = triage();
+    const world = workWorld([atSpec(record), other('F2')]);
+    await world.spec.write(F1, { markdown: plan(record, ['- waits for &F2: it needs its types']) }, LEAD);
+    const OWNER: BoardCaller = { kind: 'owner' };
+    await world.spec.approve(F1, {}, OWNER, 'answer-9');
+    await world.spec.supersede(F1, { words: 'use a smaller button' }, OWNER, 'change-1');
+    should(stored(world, F1).dependsOn.map(dependency => dependency.task.id)).deepEqual(['F2']);
   });
 });

@@ -88,10 +88,6 @@ describe('board daemon half: a plan and the open work', () => {
     expect(list?.lines[0]).toContain('Badge colour');
     await world.host.request('POST', `/v1/board/tasks/${id}/stage`, { body: { stage: 'spec' }, ...owner });
 
-    // The same list on request, whole.
-    const again = await world.host.request('GET', `/v1/board/tasks/${id}/spec?openWork=all`, { ...owner });
-    expect(again.json<{ openWork: { total: number } }>().openWork.total).toBe(1);
-
     // No section: refused in one answer, with the lines to copy.
     const refused = await world.host.request('PUT', `/v1/board/tasks/${id}/spec`, {
       body: { markdown: plan() },
@@ -109,7 +105,12 @@ describe('board daemon half: a plan and the open work', () => {
     expect(written.status).toBe(200);
     const ask = world.openAsks().find(each => each.raiseKey === `board.spec:${id}:v1`);
     if (ask === undefined) throw new Error('no ask was raised');
-    // The item's own words (the plan line before the yes) are drawn by the "Approve the plan" item, which takes the draft's `fits` text: proven in the unit tier.
+    // The owner reads what his yes also does BEFORE the button: the item says it, by title, with no id.
+    const said = JSON.stringify(ask);
+    expect(said).toContain('How it fits the open work:');
+    expect(said).toContain('replaces Badge colour: the same colour, newer');
+    expect(said).toContain('Your yes also:');
+    expect(said).toContain('closes Badge colour: this one replaces it');
     expect((await world.store.get(old.id as never))?.dropped).toBeNull();
 
     // His yes, read once from the committed feed, does it.

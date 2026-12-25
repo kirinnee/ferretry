@@ -510,7 +510,10 @@ export class SpecService {
       const written = withEvent(
         withEvent(
           {
-            ...this.withFitsWaits(held, fitted?.lines ?? [], context, this.fitsLinesOf(held, old.markdown ?? '')),
+            // A change of mind with words only keeps the old text, so it keeps the waits that text made: they are touched only when new text is written.
+            ...(fitted === undefined
+              ? held
+              : this.withFitsWaits(held, fitted.lines, context, this.fitsLinesOf(held, old.markdown ?? ''))),
             work: next,
             laneId: lane,
           },
