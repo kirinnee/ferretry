@@ -31,7 +31,7 @@ import { type HisPress, hisPressFor, smallAndSafe } from './lib/work/his-press.t
 import { specEntry } from './lib/work/spec-service.ts';
 import type { WorkPorts } from './lib/work/stage-service.ts';
 import { type ResultNeeds, resultWiring } from './job-result-wiring.ts';
-import { inWords } from './unreviewed-wiring.ts';
+import { changeOf, inWords } from './unreviewed-wiring.ts';
 
 /** How much of a task's history is read to count in. */
 const HISTORY = 200;
@@ -69,6 +69,8 @@ export interface BuiltFirstNeeds {
     readonly rounds: (task: Task) => Promise<RoundsHere>;
     readonly beforeMove: (id: TaskId, request: WorkStageRequest, caller: BoardCaller) => Promise<void>;
   };
+  /** Moves a tiny task whose result he has to done. Absent: none ends by itself. */
+  readonly resultTold?: (id: TaskId) => Promise<void>;
   readonly note: (id: TaskId, text: string, requestId: string) => Promise<void>;
   readonly tell: (ferret: string, text: string, key: string, about: AlertAbout) => Promise<void>;
   readonly warn: (message: string) => void;
@@ -219,6 +221,16 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
     now: () => needs.kernel.clock.nowMs(),
     standing: needs.standing,
     find: needs.asks,
+    change: changeOf(needs.kernel, needs.ferrets),
+    ...(needs.resultTold === undefined
+      ? {}
+      : {
+          tinyDone: {
+            heldBy: needs.heldBy,
+            finish: needs.resultTold,
+            watched: async () => await needs.roundRoles()[0]?.watched?.(),
+          },
+        }),
     asks: needs.unreviewed.asks,
     topicOf: needs.unreviewed.topicOf,
     ...(needs.withoutLoop === undefined ? {} : { withoutLoop: needs.withoutLoop }),
