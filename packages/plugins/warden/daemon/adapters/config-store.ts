@@ -6,7 +6,15 @@ import {
   effectiveWardenConfig,
   type WardenFile,
 } from '../../contract/index.ts';
-import type { WardenConfig, WardenConfigPatch, WardenConfigStore, WardenSaveOptions } from '../lib/index.ts';
+import {
+  UNREADABLE_WARDEN_SENTENCE,
+  unreadableWardenConfig,
+  WAITING_WARDEN_SENTENCE,
+  type WardenConfig,
+  type WardenConfigPatch,
+  type WardenConfigStore,
+  type WardenSaveOptions,
+} from '../lib/index.ts';
 import { WARDEN_CONFIG_SECTIONS } from '../lib/protocol.ts';
 
 /** The kernel refused the edit of `warden.yaml` (its sentences never quote a value). */
@@ -67,7 +75,30 @@ export class ConfigWardenConfigStore implements WardenConfigStore {
   constructor(private readonly config: ConfigPort) {}
 
   async read(): Promise<unknown> {
-    return effectiveWardenConfig(this.config.file(WARDEN_CONFIG) ?? {});
+    const file = this.config.file(WARDEN_CONFIG);
+    if (file !== undefined) return effectiveWardenConfig(file);
+    // Nothing is in effect: no file at all keeps the defaults (nothing was set), but a file that is THERE and cannot be read, or that
+    // WAITS for the owner's yes, with no good older copy, must never run as the defaults (they are looser than what the owner may have
+    // set): every move is off.
+    return this.standing() !== 'unreadable' ? effectiveWardenConfig({}) : unreadableWardenConfig;
+  }
+
+  /** Why nothing of `warden.yaml` is in effect although the file is there: it does not check (no kept copy does either), or it waits for a yes. */
+  private standing(): 'unreadable' | 'waiting' | undefined {
+    const state = this.config.fileState(WARDEN_CONFIG);
+    if (state.inEffect) return undefined;
+    return state.state === 'invalid' ? 'unreadable' : state.state === 'held' ? 'waiting' : undefined;
+  }
+
+  /** Whether the file cannot be read and nothing is in effect (the notice is for this alone: a file waiting for a yes is already the owner's to answer). */
+  cannotRead(): boolean {
+    return this.standing() === 'unreadable';
+  }
+
+  /** The sentence for a surface while nothing of the file is in effect (see {@link unreadableWardenConfig}); `undefined` when something is, or there is no file. */
+  unread(): string | undefined {
+    const standing = this.standing();
+    return standing === undefined ? undefined : standing === 'unreadable' ? UNREADABLE_WARDEN_SENTENCE : WAITING_WARDEN_SENTENCE;
   }
 
   /** Whether the version in effect names the Jev key. A fact about a reference; the value is never read. */

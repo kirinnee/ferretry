@@ -43,6 +43,7 @@ function register({
   browsers,
   fleetNow,
   currentConfig,
+  configStore,
   late,
 }: Pick<
   WardenContext,
@@ -58,6 +59,7 @@ function register({
   | 'browsers'
   | 'fleetNow'
   | 'currentConfig'
+  | 'configStore'
 > & {
   readonly late: Pick<WardenBindings, 'service' | 'leadTeller' | 'dialogProposals' | 'dialogLearn' | 'outage'>;
 }) {
@@ -275,6 +277,7 @@ function register({
         if (dialogLooking || stopped()) return;
         dialogLooking = true;
         try {
+          // Every key the Warden presses is pressed in this look: with nothing of warden.yaml in effect it answers no prompt, as when it is off.
           await dialogWatch.look((await currentConfig()).enabled);
         } catch (error) {
           kernel.log.warn('warden: a dialog look failed', { error: String(error) });
