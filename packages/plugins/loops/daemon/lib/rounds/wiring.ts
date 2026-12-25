@@ -40,7 +40,9 @@ import { MoneyStore } from './money-store.ts';
 import { MoneyService } from './money-service.ts';
 import { moneyViews } from './money-view.ts';
 import { moneyContinuation } from '../items/money-continuation.ts';
+import { leadEndedItems } from '../items/lead-ended-items.ts';
 import { moneyItems } from '../items/money-items.ts';
+import { endedLeads } from './ended-leads.ts';
 import { moneyRecovery } from './money-recovery.ts';
 import { moneyJob } from './money-job.ts';
 import { bounded, oneAtATime } from '../bounded.ts';
@@ -115,6 +117,7 @@ export function buildRounds(input: {
     recoveryPending: key => recovery.pending(key),
     continuation: key => continuation(key),
   });
+  const endedItems = leadEndedItems({ asks: input.asks, warn });
   let runner: RoundRunner;
   const moneyStore = new MoneyStore(input.store, input.db);
   const money = new MoneyService({
@@ -185,6 +188,13 @@ export function buildRounds(input: {
         'the money items',
         async () => await itemsOnce(async () => await items.reconcile(await moneyStore.stops())),
       ).catch((error: unknown) => warn('the money items could not be updated', { error: String(error) }));
+      await bounded(
+        (ms, fire) => kernel.clock.after(milliseconds(ms), fire),
+        ITEMS_BOUND_MS,
+        'the ended-lead items',
+        async () =>
+          await itemsOnce(async () => await endedItems.reconcile(await endedLeads({ ledger, ferrets: input.ferrets }))),
+      ).catch((error: unknown) => warn('the ended-lead items could not be updated', { error: String(error) }));
     },
   });
   // The money look has its own job: the rounds job above awaits a task's commands (up to ten minutes each).
