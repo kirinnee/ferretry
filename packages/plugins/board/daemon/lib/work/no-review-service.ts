@@ -57,6 +57,10 @@ const ofTask = (id: TaskId): string => `${NO_REVIEW}${id}:`;
 const NO_COMMIT = 'none';
 const NO_LOG = 'unread';
 
+/** Git was silent twice in a row: not the same as a folder that has nothing to read. */
+const SILENT = 'git did not answer, twice';
+const silent = (change: RealChange): boolean => change.kind === 'unread' && change.why === SILENT;
+
 const newestOf = (change: RealChange): string => {
   if (change.kind !== 'read') return NO_LOG;
   const newest = change.commits.at(-1);
@@ -152,8 +156,13 @@ const said = (error: unknown): string => (error instanceof Error ? error.message
 export class NoReviewService {
   /** The tasks whose item was found open at their ferret's last word, with the reason in it. */
   private readonly open = new Map<TaskId, NoRoundsWhy>();
-  /** The tasks whose change could not be read at the last look: a second time in a row it is not "in a moment" any more. */
-  private readonly unanswered = new Set<TaskId>();
+  /**
+   * Whose change could not be read at the last look: a second time in a row it is not "in a moment" any more. The question and the owner's
+   * press count apart: a ferret's silent look must not make his FIRST press go through without the sentence.
+   */
+  private readonly unanswered = { question: new Set<TaskId>(), press: new Set<TaskId>() };
+  /** The tasks whose last yes was taken without a look for newer commits: the history says so. */
+  private readonly unlooked = new Set<TaskId>();
 
   constructor(private readonly ports: NoReviewPorts) {}
 
@@ -208,26 +217,42 @@ export class NoReviewService {
    * What was changed, for the owner's question and for the answer to it. Git that does not answer (none on this computer, a folder it needs
    * too long for) is asked again ONCE; then it counts as a change nobody can read, so the owner gets the item, which says so, and can answer it.
    */
-  private async changeOf(task: Task): Promise<RealChange> {
+  private async changeOf(task: Task, by: 'question' | 'press'): Promise<RealChange> {
     const change = await this.ports.change(task);
+    const unanswered = this.unanswered[by];
     if (change.kind !== 'later') {
-      this.unanswered.delete(task.id);
+      unanswered.delete(task.id);
       return change;
     }
-    if (!this.unanswered.has(task.id)) {
-      this.unanswered.add(task.id);
+    if (!unanswered.has(task.id)) {
+      unanswered.add(task.id);
       return change;
     }
     this.ports.warn(`what was changed for ${formatTaskRef(task)} could not be read twice: ${change.why}`);
-    return { kind: 'unread', lacks: 'log', why: 'git did not answer, twice' };
+    return { kind: 'unread', lacks: 'log', why: SILENT };
   }
 
   /** One of the four and nobody else has looked: the owner's alone to finish, whatever its size or kind. */
   private async unseen(task: Task): Promise<AskedWhy> {
-    const change = await this.changeOf(task);
+    const change = await this.changeOf(task, 'question');
     if (change.kind === 'later')
       throw this.notNow(task, `what was changed for it cannot be read right now (${change.why})`, change.why);
+    // The item he has names more than "it cannot be read": it stays, or he gets the same question again with every silence.
+    if (silent(change) && (await this.asksAlready(task))) return 'unseen';
     return await this.ask(task, 'unseen', change);
+  }
+
+  /** Whether an item about this task, with this plan, is open. One that cannot be looked up now is no reason to ask him twice. */
+  private async asksAlready(task: Task): Promise<boolean> {
+    try {
+      const open = await this.ports.items.openUnder(ofTask(task.id));
+      return open.some(item => {
+        const parsed = parseNoReviewEntry(item.entry);
+        return parsed?.why === 'unseen' && parsed.version === versionOf(task);
+      });
+    } catch (error) {
+      throw this.notNow(task, 'nobody else has looked at it yet, and the owner could not be asked about it', error);
+    }
   }
 
   /** The owner has one item about this case, raised here if need be. */
@@ -393,7 +418,8 @@ export class NoReviewService {
         : { refused: `${ref} cannot be ${endOf(task)} yet, so press again later: ${other.message}`, kind: 'final' };
     }
     if (waiting) {
-      const seen = asked.at === NO_COMMIT || asked.at === NO_LOG ? '' : `, at ${asked.at}`;
+      const at = asked.at === NO_COMMIT || asked.at === NO_LOG ? '' : `, at ${asked.at}`;
+      const seen = `${at}${this.unlooked.delete(id) ? '; git did not answer, so newer commits were not looked for' : ''}`;
       try {
         await this.ports.moveAsOwner(
           id,
@@ -502,14 +528,16 @@ export class NoReviewService {
 
   /** His yes is for the commit the item named: work made after it was never shown to him, so its ferret has to ask with the newer one. */
   private async asItWasShown(task: Task, asked: NoReviewCase): Promise<ItemApplied> {
-    const change = await this.changeOf(task);
+    const change = await this.changeOf(task, 'press');
     // The item said already that it could not be read, and it still cannot: there is nothing to hold his yes against.
     if (change.kind === 'later' && asked.at === NO_LOG) return 'applied';
     if (change.kind === 'later')
       return {
-        refused: `what was committed cannot be read right now (${change.why}): press again in a moment`,
+        refused: `what was committed cannot be read right now (${change.why}), so newer commits cannot be looked for. Press again to accept it without that look`,
         kind: 'final',
       };
+    if (silent(change) && asked.at !== NO_LOG) this.unlooked.add(task.id);
+    else this.unlooked.delete(task.id);
     const newest = newestOf(change);
     if (newest === asked.at || newest === NO_LOG) return 'applied';
     const ref = formatTaskRef(task);

@@ -450,7 +450,7 @@ describe('no review can run here: what the owner’s press does', () => {
     world.committed = { kind: 'later', why: 'git took too long' };
     should(await service.answered(CASE, ACCEPT, 'an1', false))
       .have.property('refused')
-      .which.containEql('press again in a moment');
+      .which.containEql('Press again to accept it without that look');
     // What nobody can read any more (the folder is gone) does not take his choice away: the reason names what he was shown.
     world.committed = NO_GIT;
     should(await service.answered(CASE, ACCEPT, 'an1', false)).equal('applied');
@@ -542,11 +542,28 @@ describe('one of the four, and nobody else has looked: the owner’s alone to fi
     world.committed = { kind: 'later', why: 'git took too long' } as RealChange;
     should(await service.answered(SEEN, ACCEPT, 'an1', false)).containEql({ kind: 'final' });
     should(await service.answered(SEEN, ACCEPT, 'an2', false)).equal('applied');
+    should(await service.answered(SEEN, ACCEPT, 'an2', true)).equal('applied');
+    should(JSON.stringify(world.moves)).containEql('newer commits were not looked for');
+    world.task = four().world.task;
     // Once it answers again, the next silence is a first one.
     world.committed = committed(SHA);
     should(await service.answered(SEEN, ACCEPT, 'an3', false)).equal('applied');
     world.committed = { kind: 'later', why: 'git took too long' } as RealChange;
     should(await service.answered(SEEN, ACCEPT, 'an4', false)).containEql({ kind: 'final' });
+  });
+
+  it('should keep the one item that names the commit while git is silent, and count his press apart', async () => {
+    const { world, service } = four();
+    await service.beforeRefusal(id);
+    world.committed = { kind: 'later', why: 'git took too long' } as RealChange;
+    await service.beforeRefusal(id).should.be.rejectedWith(/git took too long/u);
+    // The ferret's silent look is not his: his first press still says that newer commits cannot be looked for.
+    should(await service.answered(SEEN, ACCEPT, 'an1', false)).containEql({ kind: 'final' });
+    should(await service.beforeRefusal(id)).be.true();
+    world.committed = committed(SHA);
+    await service.beforeRefusal(id);
+    should(world.raised.map(each => each.entry)).deepEqual([ENTRY]);
+    should(world.closed).deepEqual([]);
   });
 
   it('should keep the owner’s item open on "Leave it open", and say it to the task and its ferret once', async () => {
