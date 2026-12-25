@@ -758,6 +758,9 @@ export class WardenAutoMoveService {
         },
         false,
         proposalKey(proposal),
+        undefined,
+        // The owner holds the question: this line is for the lead alone and never falls back to the owner's list.
+        true,
       );
       const raised = await this.resolveApproval(pending, sessionId, source.agent);
       if (raised !== undefined) await this.ports.ledger.write(raised);
@@ -1404,6 +1407,9 @@ export class WardenAutoMoveService {
       },
       false,
       proposalKey(proposal),
+      undefined,
+      // The owner holds the question: this line is for the lead alone, also after they answered it (a closed question is no item to point at).
+      true,
     );
     const told = this.hold(subject, memory, nowMs, 'proposed', proposedLine(proposal, because, reading));
     const remembered = withSession(told.memory, subject.id, entry => ({
@@ -1585,6 +1591,8 @@ export class WardenAutoMoveService {
       false,
       undefined,
       proposalKey(proposal),
+      // The owner gave this No themself: with no lead it is no "could not switch logins" on their list.
+      true,
     );
     return recorded !== 'unsent';
   }

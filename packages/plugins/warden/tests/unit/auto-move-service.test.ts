@@ -1281,6 +1281,24 @@ describe('the words of a proposal raised for a reason that is not an investigati
     should(recorded.leads).have.length(2);
   });
 
+  it('should tell the lead alone that the owner said No, and that a question stands: never the owner\u2019s list of ferrets that could not switch', async () => {
+    // Arrange: a ferret without a lead is asked
+    const { service, recorded } = subject();
+    await service.failover(
+      { sessionId: 's1', source: { agent: 'claude-a-wrapper', harness: 'claude' }, named: '' },
+      config(),
+      NOW,
+    );
+    const asked = recorded.proposed.at(-1) as (typeof recorded.proposed)[number];
+
+    // Act: the owner says No
+    await service.declined({ ...asked });
+
+    // Assert: every line to the lead about the question is for the lead alone
+    should(recorded.leads.length).be.above(1);
+    should(recorded.leads.every(lead => lead.leadOnly === true)).be.true();
+  });
+
   it('should still say investigation for a verdict that gave no reason of its own', async () => {
     // Arrange
     const { service, recorded } = subject();
