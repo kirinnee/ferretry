@@ -6,7 +6,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { ensureDom, installManualClock, interact, type Mounted, ShellContext } from '@ferretry/app/testing';
-import { ITEM_TOPIC_PAGE_SLOT } from '@ferretry/plugin-topics/contract';
+import { ITEM_TOPIC_PAGE_SLOT } from '../../../contract/index.ts';
 import type { ReactNode } from 'react';
 import { StandInItemTopicPage } from '../../support/app/topic-page-host.tsx';
 import { AskPage } from '../../../app/features/agenda/ask-page.tsx';

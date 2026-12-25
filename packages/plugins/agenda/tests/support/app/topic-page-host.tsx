@@ -1,21 +1,20 @@
 /**
  * THE AGENDA'S OWN STAND-IN FOR THE TOPIC PAGE. The page is Topics': it reads the topic and hands each slot's panel the props the public
- * contract declares (`@ferretry/plugin-topics/contract`). A suite of what the Agenda draws there needs only that: this stand-in reads the
+ * contract of the Agenda declares (`contract/topic-slots.ts`). A suite of what the Agenda draws there needs only that: this stand-in reads the
  * topic from the scripted machine (`topic-world.ts`), re-reads it when Asks says something moved, and gives the Agenda's two REAL panels
  * (Decisions in `topics.decisions`, Log in `topics.log`) exactly those props, under tabs that name them. Whatever only the real page does
  * (the head, the tabs' rules, the open items it pages on to, Back) is tested in Topics' own tests, with a stand-in panel there.
  */
 
 import { PanelSlot } from '@ferretry/app';
+import type { MoreOpen, TopicReadView } from '@ferretry/core-asks/contract/v2';
 import {
   ITEM_TOPIC_PAGE_SLOT,
-  type MoreOpen,
   TOPIC_DECISIONS_SLOT,
   TOPIC_LOG_SLOT,
   type TopicDecisionsSlotProps,
   type TopicLogSlotProps,
-  type TopicReadView,
-} from '@ferretry/plugin-topics/contract';
+} from '../../../contract/index.ts';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AgendaRuntime } from '../../../app/lib/agenda-runtime.ts';
 import { createTopicDecisionsPanel, createTopicLogPanel } from '../../../app/views/agenda-topic-panels.tsx';

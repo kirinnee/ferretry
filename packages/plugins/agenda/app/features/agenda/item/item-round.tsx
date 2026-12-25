@@ -5,18 +5,14 @@
  * The page draws this after the round's own words, so no part is drawn twice.
  */
 
-import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
-import {
-  ITEM_TOPIC_PAGE_SLOT,
-  type ItemTopicPageSlotProps,
-  readTopic,
-  type TopicReadView,
-} from '@ferretry/plugin-topics/contract';
+import { AsksChangedV2, type TopicReadView } from '@ferretry/core-asks/contract/v2';
+import { ITEM_TOPIC_PAGE_SLOT, type ItemTopicPageSlotProps } from '../../../../contract/index.ts';
 import { type ReactNode, useEffect, useRef } from 'react';
 import { TOPICS_OFF_PAGE_LINE, useTopicsOff } from '../../../hooks/use-topics-off.ts';
 import type { AgendaRound, AgendaRoundReply } from '../../../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../../../lib/agenda-runtime.ts';
 import { itemPageOf, tickItem, topicOf } from '../../../lib/item-page.ts';
+import { readTopic } from '../../../lib/topic-read.ts';
 import { Button, PanelSlot, useLiveRead, useSlotHasUsablePanels } from '../../../shell.ts';
 import { ItemParts } from './item-parts.tsx';
 

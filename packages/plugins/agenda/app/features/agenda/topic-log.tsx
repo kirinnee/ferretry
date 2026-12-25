@@ -10,8 +10,7 @@
  * not yet read, could still outrank. "Earlier" reads the next page of every source that has one.
  */
 
-import type { ClosedCursor } from '@ferretry/core-asks/contract/v2';
-import type { AgendaSummaryRead } from '@ferretry/plugin-topics/contract';
+import type { AgendaSummaryRead, ClosedCursor } from '@ferretry/core-asks/contract/v2';
 import type { ReactNode } from 'react';
 import { useClosedAgendas } from '../../hooks/use-closed-agendas.ts';
 import { useTaskHistory } from '../../hooks/use-places.ts';

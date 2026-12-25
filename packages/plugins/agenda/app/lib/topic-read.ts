@@ -1,17 +1,20 @@
 /**
  * THE READS AND THE ANSWER OF A TOPIC'S ITEMS (Work E16): the daemon's `GET /v1/agendas` and `GET|POST /v1/agendas/:id…`, each parsed at
- * the boundary. The topic itself is Topics' read (`@ferretry/plugin-topics/contract`); the Decisions and Log panels know no route beyond this file.
+ * the boundary, and the one read of a topic an item's page makes. The Decisions and Log panels know no route beyond this file.
  */
 
 import {
   AgendaActionSchema,
   type AgendaReplyInput,
+  AgendaSummaryReadSchema,
   AskIdSchema,
   ClosedCursorSchema,
+  TopicReadSchema,
+  type TopicReadView,
 } from '@ferretry/core-asks/contract/v2';
-import { AgendaSummaryReadSchema } from '@ferretry/plugin-topics/contract';
 import { z } from 'zod';
 import { agendaCall, type AgendaCall, requestIdHeaders } from './agenda-call.ts';
+import { TOPIC_ONE } from './agenda-wire.ts';
 
 const AGENDAS_OF = 'GET /v1/agendas';
 const AGENDA_ONE = 'GET /v1/agendas/:id';
@@ -55,6 +58,10 @@ export const readClosedAgendas = async (
   ClosedPageSchema.parse(
     await agendaCall(client, AGENDAS_OF, { query: { topic, state: 'closed', before, limit: String(limit) } }),
   );
+
+/** The topic an item is on, with its pages: what a `from-topic` tab of the item finds its page in. */
+export const readTopic = async (client: AgendaCall, id: string): Promise<TopicReadView> =>
+  TopicReadSchema.parse(await agendaCall(client, TOPIC_ONE, { params: { id } }));
 
 export const readOpenAgenda = async (client: AgendaCall, id: string): Promise<AgendaOpenRead> =>
   AgendaOpenReadSchema.parse(await agendaCall(client, AGENDA_ONE, { params: { id } }));

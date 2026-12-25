@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { isWaiting } from '@ferretry/plugin-topics/contract';
+import { isWaiting } from '@ferretry/core-asks/contract/v2';
 import { answerChoices, endedAgendas, rankedWaiting, waitingAgendas } from '../../../../app/lib/topic-model.ts';
 import { NO_RANKING } from '../../../../app/lib/topic-read.ts';
 import { summary } from '../../../support/app/topic-world.ts';

@@ -3,7 +3,7 @@
  * this plugin and the Agenda's item page (a `from-topic` tab) both read it, so its shape and the two reads are here, once. Pure over a
  * `call` by route key: no client, no React.
  */
-import { AskIdSchema, ClosedCursorSchema, TopicBodySchema, topicChanges } from '@ferretry/core-asks/contract/v2';
+import { TopicBodySchema, type TopicReadView, TopicReadSchema, topicChanges } from '@ferretry/core-asks/contract/v2';
 import { z } from 'zod';
 
 const TOPIC_ONE = 'GET /v1/topics/:id';
@@ -17,53 +17,18 @@ export interface TopicCall {
   ) => Promise<unknown>;
 }
 
-/** An item as a list of a topic's items gives it. */
-export const AgendaSummaryReadSchema = z.object({
-  id: AskIdSchema,
-  title: z.string(),
-  state: z.string(),
-  waiting: z.string(),
-  action: z.enum(['got-it', 'later', 'choice', 'form']),
-  urgency: z.number().int(),
-  at: z.string(),
-  /** When it ended; absent while it is open. */
-  closedAt: z.string().optional(),
-  /** Why it closed without an answer (approved, refused, withdrawn…); absent while open and for an answered one. */
-  closeReason: z.string().optional(),
-});
-export type AgendaSummaryRead = z.infer<typeof AgendaSummaryReadSchema>;
-
-const TopicReadSchema = z.object({
-  id: AskIdSchema,
-  etag: z.string(),
-  state: z.enum(['open', 'archived']),
-  lead: z.string().optional(),
-  topic: TopicBodySchema,
-  agendas: z.array(AgendaSummaryReadSchema),
-  /** When the topic last changed: its own write, or the last change of an item it lists (a rewrite, a new round, an answer). */
-  updatedAt: z.string(),
-  /** Where the closed items go on from (a place in the order the Log shows them: when it ended, then its id). */
-  moreClosed: ClosedCursorSchema.optional(),
-});
-export type TopicReadView = z.infer<typeof TopicReadSchema>;
-
-/** The part of a topic's page that is drawn: the daemon's own shape, nothing added. */
-export interface PageTab {
-  readonly id: string;
-  readonly title: string;
-  readonly type: string;
-  readonly body: string;
-}
-
 /**
- * Whether open items of the topic may be missing from what was read: `reading` while the rest comes, `cut` when it could not all be read,
- * `none` when every open one is there.
+ * The shapes of a topic and its items are Asks' (`@ferretry/core-asks/contract/v2`): the Agenda reads the same ones and neither plugin names
+ * the other. They are handed on here so the files of this plugin keep one place to import them from.
  */
-export type MoreOpen = 'none' | 'reading' | 'cut';
-
-/** An item waits on the owner while it is open and not parked (a Later reply snoozes it until its time). */
-export const isWaiting = (agenda: AgendaSummaryRead): boolean =>
-  agenda.state === 'open' && agenda.waiting !== 'snoozed';
+export {
+  AgendaSummaryReadSchema,
+  type AgendaSummaryRead,
+  isWaiting,
+  type MoreOpen,
+  type PageTab,
+  type TopicReadView,
+} from '@ferretry/core-asks/contract/v2';
 
 export const readTopic = async (client: TopicCall, id: string): Promise<TopicReadView> =>
   TopicReadSchema.parse(await client.call(TOPIC_ONE, { params: { id } }));

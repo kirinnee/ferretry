@@ -8,7 +8,7 @@ import { ShellContext } from '@ferretry/app/testing';
 import type { ReactNode } from 'react';
 
 /** One panel placed in a slot: the plugin and id it is declared under, and what it draws (the slot's props in). */
-export interface PlacedPanel {
+interface PlacedPanel {
   readonly plugin: string;
   readonly id: string;
   readonly view: (props: Record<string, unknown>) => ReactNode;

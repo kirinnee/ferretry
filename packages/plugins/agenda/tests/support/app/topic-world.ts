@@ -8,7 +8,7 @@ import { full } from './ask-world.ts';
 import type { AgendaRuntime } from '../../../app/lib/agenda-runtime.ts';
 import { closedPlace } from '../../../app/lib/topic-model.ts';
 import type { AgendaOpenRead } from '../../../app/lib/topic-read.ts';
-import type { AgendaSummaryRead, TopicReadView } from '@ferretry/plugin-topics/contract';
+import type { AgendaSummaryRead, TopicReadView } from '@ferretry/core-asks/contract/v2';
 
 export const summary = (n: number, over: Partial<AgendaSummaryRead> = {}): AgendaSummaryRead => ({
   id: `A${n}` as AgendaSummaryRead['id'],

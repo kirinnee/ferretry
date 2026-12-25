@@ -6,11 +6,12 @@
 import {
   type AgendaAction,
   type AgendaReplyInput,
+  type AgendaSummaryRead,
   type ClosedCursor,
   closedCursorBefore,
   closedCursorOf,
+  isWaiting,
 } from '@ferretry/core-asks/contract/v2';
-import { type AgendaSummaryRead, isWaiting } from '@ferretry/plugin-topics/contract';
 import type { DecisionRanking } from './topic-read.ts';
 
 const byTime = (left: AgendaSummaryRead, right: AgendaSummaryRead): number =>
