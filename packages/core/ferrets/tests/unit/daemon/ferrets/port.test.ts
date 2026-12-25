@@ -7,6 +7,15 @@ import { createCauseLedger } from '../../../../daemon/lib/ferrets/causes.ts';
 import { memoryCauses } from '../../../support/daemon/memory-cause-store.ts';
 import { T0 } from '../../../../contract/testing/index.ts';
 
+test('the conversation a ferret is bound to is read through the port, as a move reads it, and a ferret it does not know answers nothing', async () => {
+  const f = additivesFixture();
+  const port = ferretsPort(f.service, 'warden');
+  const read = await port.boundConversation?.(f.id);
+  expect(read).toBeDefined();
+  expect(Object.keys(read ?? {}).sort()).toEqual(['id', 'present']);
+  expect(await port.boundConversation?.('f-unknown' as typeof f.id)).toBeUndefined();
+});
+
 test('launch facts are a fresh session read through the port, never the registry summary', async () => {
   let model = 'pane-model';
   const f = additivesFixture({ session: { launchFacts: async () => ({ model, effort: 'high' }) } as never });
@@ -170,6 +179,7 @@ test('through the port, the service’s own members are not there: revokeToken, 
       'attach',
       'backgroundJobs',
       'bootId',
+      'boundConversation',
       'causes',
       'children',
       'compactAt',
