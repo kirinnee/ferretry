@@ -438,11 +438,21 @@ describe('no loop while its rounds run: whoever says it is told (dominik, 25 Dec
     should((await again.work.triage(F12, { triage: triage(), ...HIS_NO }, LEAD)).rounds).equal('running');
   });
 
-  it('should answer nothing when none runs, and not-known until Loops has said its runs', async () => {
+  it('should answer not-known for a task at work whose run the Board has not heard of, before and after Loops said its runs', async () => {
     const world = workWorld([atWork()], { loops: new MemoryLoopDecisions('on') });
     should((await world.work.triage(F12, HIS_NO, LEAD)).rounds).equal('not-known');
+    // Loops said "none runs"; then rounds start, and he says no before it says its runs again (15 s).
     await world.rounds.running([]);
-    should((await world.work.triage(F12, HIS_NO, LEAD)).rounds).be.undefined();
+    should((await world.work.triage(F12, HIS_NO, LEAD)).rounds).equal('not-known');
+    await world.rounds.running([F12]);
+    should((await world.work.triage(F12, HIS_NO, LEAD)).rounds).equal('running');
+  });
+
+  it('should answer nothing where no rounds can run: Loops is off, the task is not at work, or it is triaged for the first time', async () => {
+    const off = workWorld([atWork()], { loops: new MemoryLoopDecisions('off'), loopsOff: true });
+    should((await off.work.triage(F12, HIS_NO, LEAD)).rounds).be.undefined();
+    const planned = workWorld([fresh({ stage: 'spec', triage: triage() })], { loops: new MemoryLoopDecisions('on') });
+    should((await planned.work.triage(F12, HIS_NO, LEAD)).rounds).be.undefined();
 
     // A first triage meets no rounds, also in the first moment after a start.
     const early = workWorld([fresh()], { loops: new MemoryLoopDecisions('on') });

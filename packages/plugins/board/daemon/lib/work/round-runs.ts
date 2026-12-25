@@ -22,6 +22,11 @@ export class RoundRuns {
     return this.loopsOn() && this.tasks.has(id);
   }
 
+  /** Whether rounds can run at all now: Loops is live. */
+  live(): boolean {
+    return this.loopsOn();
+  }
+
   /** Whether a run was on `id` at any time since the boot (a run that ended before it is not remembered here). */
   ran(id: TaskId): boolean {
     return this.seen.has(id);
