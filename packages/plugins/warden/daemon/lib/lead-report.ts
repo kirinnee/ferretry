@@ -51,7 +51,8 @@ type MoveRejectedWhy =
   | { readonly code: 'no_fresh_reading'; readonly reading: string }
   | { readonly code: 'cap'; readonly moves: number; readonly max: number }
   /** `approved`: the owner's approval was being carried out (it stays open and needs a new click), not a scheduled move. */
-  | { readonly code: 'jobs'; readonly jobs: string; readonly approved?: true }
+  /** `waitedMinutes`: how long the Warden gave them to end by themselves first (a scheduled move only; an approval cannot wait). */
+  | { readonly code: 'jobs'; readonly jobs: string; readonly approved?: true; readonly waitedMinutes?: number }
   | { readonly code: 'survivors'; readonly jobs: string }
   | { readonly code: 'refused'; readonly reason: string; readonly approved?: true }
   | { readonly code: 'proposal_refused'; readonly reason: string };
@@ -419,7 +420,7 @@ const moveRejectedWhy = (cause: Extract<LeadCause, { kind: 'move_rejected' }>): 
     case 'jobs':
       return why.approved === true
         ? `Its background jobs are still running (${why.jobs}). The Warden does not stop a ferret's background jobs yet, so approving it did not move it: the owner must approve again once they have ended.`
-        : `Its background jobs are still running (${why.jobs}). The Warden does not stop a ferret's background jobs yet, so it left it where it is and will check again.`;
+        : `Its background jobs are still running (${why.jobs})${why.waitedMinutes === undefined ? '' : ` after the Warden waited ${why.waitedMinutes} minutes for them to end`}. The Warden does not stop a ferret's background jobs yet, so it left it where it is and will check again.`;
     case 'survivors':
       return `These background jobs were still running after the Warden stopped them: ${why.jobs}.`;
     case 'proposal_refused':
