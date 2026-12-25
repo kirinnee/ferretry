@@ -1,7 +1,7 @@
 /** The watches (E12): their routes, the `fy watch` verbs, the hook Asks reads before it archives a topic, and the event a started watch publishes. */
 import { TopicActivity } from '@ferretry/core-asks/contract/v2';
 import { manifestFragment, route, verb } from '@ferretry/kernel/manifest';
-import { LoopsWatchStartedV1 } from '../../contract/index.ts';
+import { TaskWorkStarted } from '@ferretry/plugin-board/contract';
 import { configure, configured, READ, STORED, TEXT, use, watched } from '../shared.ts';
 
 export default manifestFragment({
@@ -98,6 +98,6 @@ export default manifestFragment({
     // The watches that still run are asked of Loops when Asks decides whether to archive a topic (`topic.activity`, key `loops`).
     takes: [{ hook: TopicActivity, key: 'loops' }],
   },
-  // A watch that starts wakes the topic its task hangs on (Board takes it).
-  data: { publishes: [LoopsWatchStartedV1] },
+  // A watch that starts wakes the topic its task hangs on (the event is Board's own, and Board takes it).
+  data: { publishes: [TaskWorkStarted] },
 });

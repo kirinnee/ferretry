@@ -106,6 +106,18 @@ export class ConversationMessages implements FerretMessenger {
     return undefined;
   }
 
+  /**
+   * Who would NOT hear a message that hands work over, by the rule of {@link whenStopped}: the ferret it goes to is stopped and the Board may
+   * not start it. `undefined`: it is heard, or nobody can tell (the send then decides).
+   */
+  async deaf(ferret: string): Promise<string | undefined> {
+    const to = FerretIdSchema.safeParse(await nudgeTarget(this.helpers, ferret));
+    if (!to.success || this.stopped === undefined || !(await this.isStopped(to.data))) return undefined;
+    return (await this.stopped.refusal(to.data).catch(() => 'its cause cannot be read')) === undefined
+      ? undefined
+      : to.data;
+  }
+
   /** The words to a ferret as the Board, as ONE send named by its key; `undefined` when taken, else why not. */
   private async deliver(ferret: FerretId, message: string, key: string): Promise<string | undefined> {
     try {

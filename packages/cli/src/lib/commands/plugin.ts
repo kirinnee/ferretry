@@ -9,7 +9,6 @@ import {
   skeletonSentence,
   switchedPluginsText,
   waitingInTerminal,
-  WORK_PLUGINS,
 } from '@ferretry/kernel/contract';
 import { KERNEL, PutSchema, readFile, waitingSentences, writtenSentence } from './config.ts';
 import { daemonUrlPinned } from '../address.ts';
@@ -287,12 +286,12 @@ async function alreadyWritten(
  */
 async function writePlugins(
   ctx: ShellContext,
-  plan: { readonly ids: readonly string[]; readonly shown: readonly string[]; readonly together: boolean },
+  plan: { readonly ids: readonly string[]; readonly shown: readonly string[] },
   to: 'on' | 'off',
 ): Promise<number> {
   const { io, identity } = ctx.world;
-  // Turning one work plugin on turns Work on, so Board and Agenda both start; only `ids` are checked afterwards.
-  const { ids, shown, together } = plan;
+  // Turning one work plugin on turns Work on and keeps the other two off by their own lines: only `ids` start.
+  const { ids, shown } = plan;
   for (let attempt = 0; ; attempt += 1) {
     const file = await readFile(ctx, PLUGINS_FILE);
     const text = switchedText(ctx, file.text, ids, to);
@@ -321,9 +320,7 @@ async function writePlugins(
         io.out(`Turned ${titleList(ctx, ids)} ${to} in config/${PLUGINS_FILE}, but ${SIMPLE_MODE_ON_NOTE}.\n`);
         return EXIT.ok;
       }
-      io.out(
-        `Turned ${titleList(ctx, ids)} ${to}.${together ? ` ${titleList(ctx, WORK_PLUGINS)} come on together.` : ''}\n`,
-      );
+      io.out(`Turned ${titleList(ctx, ids)} ${to}.\n`);
       return restartOrSay(ctx, ids, to, shown, false);
     } catch (error) {
       if (!(error instanceof DaemonRefusal) || error.status !== 409) throw error;

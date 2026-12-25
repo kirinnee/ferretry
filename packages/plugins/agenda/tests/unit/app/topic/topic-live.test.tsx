@@ -8,7 +8,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { ensureDom, installManualClock, interact, type ManualClock, type Mounted, mount } from '@ferretry/app/testing';
 import { RouterProvider } from '@ferretry/app/testing/router';
 import { useState } from 'react';
-import { BoardChanged } from '@ferretry/plugin-board/contract';
 import { BoardMoved, RANKING_DEBOUNCE_MS } from '../../../../app/hooks/use-decision-ranking.ts';
 import { MAX_OPEN_PAGES } from '../../../../app/hooks/use-open-agendas.ts';
 import { TopicPage } from '../../../../app/features/agenda/topic-page.tsx';
@@ -187,8 +186,8 @@ const order = (root: HTMLElement): (string | null)[] =>
   [...root.querySelectorAll('[data-decisions] > [data-agenda]')].map(each => each.getAttribute('data-agenda'));
 
 describe('the board’s ranking is read again when the board moves', () => {
-  it('hears the event Board publishes, by its name', () => {
-    expect(BoardMoved.name).toBe(BoardChanged.name);
+  it('hears the event of a plugin with tasks by its name (scripts/gen/tests/plugins-that-pair.test.ts compares both sides)', () => {
+    expect(BoardMoved.name).toBe('board.changed');
   });
 
   const rankedWorld = () => {

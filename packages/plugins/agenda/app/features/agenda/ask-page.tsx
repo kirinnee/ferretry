@@ -31,6 +31,7 @@ import {
 import { flushSync } from 'react-dom';
 import { AGENDA_CONVERSATION_SLOT, type AgendaConversationSlotProps } from '../../../contract/index.ts';
 import { useAgendaReferenceFacts } from '../../hooks/use-agenda-reference-facts.ts';
+import { TOPICS_OFF_LINE, useTopicsOff } from '../../hooks/use-topics-off.ts';
 import { useAsk } from '../../hooks/use-ask.ts';
 import { useAskTabs } from '../../hooks/use-ask-tabs.ts';
 import { forgetKept, peekKept, useKept } from '../../hooks/use-kept.ts';
@@ -244,6 +245,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
   /** The field for a time of the owner's own is open. */
   const [own, setOwn] = useState(false);
   const daemon = runtime.connection.daemonId;
+  const topicsOff = useTopicsOff(daemon);
   const shown = read.kind === 'ready' ? read.ask : undefined;
   const subject = shown ?? row;
   const tabs = useAskTabs(runtime, id, shown === undefined || shown.type === 'input' ? undefined : shown.version);
@@ -624,6 +626,19 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
       </section>
     );
   }
+
+  // A topic opens here from an old link, the Log or the search: while topics are off it says that, and shows nothing of the topic.
+  if (topicsOff && subject.type === 'topic')
+    return (
+      <section aria-label="Open ask" className="fy-page-fill fy-ask-page" data-ask-page="" onKeyDown={onKeyDown}>
+        <article className="kt-panel fy-ask-sheet">
+          <AskHead closeLabel={closeLabel} onClose={onBack} title="Topics are off" />
+          <p className="fy-ask-page__line" data-topics-off="" role="status">
+            {TOPICS_OFF_LINE}
+          </p>
+        </article>
+      </section>
+    );
 
   const open = subject.state === 'open';
   if (open) sawItOpen.current = true;
