@@ -61,6 +61,9 @@ async function server() {
     ]);
     expect(created.code, `new-session: ${created.stderr}`).toBe(0);
     const [handle = '', pid = ''] = created.stdout.trim().split('|');
+    // The machine's tmux.conf may keep an empty server alive (`exit-empty off`); the rows need it to go when its last session does.
+    const empty = await tmux.execute(['set-option', '-s', 'exit-empty', 'on']);
+    expect(empty.code, `exit-empty: ${empty.stderr}`).toBe(0);
     const kept = await tmux.execute([...remainOnExitArguments(session)]);
     expect(kept.code, `remain-on-exit: ${kept.stderr}`).toBe(0);
     return { handle: handle as RunnerHandle, pid: Number(pid), session };
@@ -80,7 +83,7 @@ async function server() {
   /**
    * Ends a ferret's session AND waits for the server to be gone. These rows start a pane per round on the same socket, and a session
    * killed last leaves the server empty and exiting: a `new-session` sent while it is still going is answered "server exited
-   * unexpectedly" (seen on GitHub, tmux 3.7b, round 2 of the KILL row; plain tmux: 106 of 300). The server leaves its socket file
+   * unexpectedly" (seen on GitHub, tmux 3.7b, a later round of the KILL row; plain tmux: 106 of 300). The server leaves its socket file
    * behind, so "gone" is read from the server itself: `list-sessions` fails once nobody answers.
    */
   const closeSession = async (session: string) => {
