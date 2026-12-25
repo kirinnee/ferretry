@@ -4,16 +4,16 @@
  * that wrote plain prose, bold goal ids, check boxes or a command with words around it is not sent back four times for the form.
  *
  * It only ever adds the missing form around the lead's own words; it never changes a word, a meaning or an order. A check box (`[ ]`),
- * a bullet or the ticks around a command are form, not words:
+ * a bullet or the `run:` before a command are form, not words:
  *  - a top-level item under `Done when` without a goal id gets the next one (`G3: ...`); `**G1** ...` and `` `G1` ...`` become `G1: ...`;
- *  - a line under `Built check` that is a command in ticks becomes `- run: <command>`: the command alone in ticks, or ONE command in ticks
- *    with only words of a short closed list around it (the sentence stays under it as a detail line, no word lost); one code block of
- *    commands under it is one run line each. A line with no ticks and no `run:` is never a command, whatever it says;
+ *  - a line under `Built check` is a check ONLY when the lead wrote `run:` or `check:` before it (the bullet and a check box are form).
+ *    Ticks, a code block, a sentence or a comment never make a command: a shell runs what stands in ticks, and a plan that needs no yes
+ *    is not read by anyone before the rounds run it. Such a line is left as written and the reader refuses it with the form;
  *  - `proves G1, G2` written with a dash, a colon, an `and` or no brackets becomes `(proves G1, G2)`;
  *  - the same command (or check name) listed twice is ONE line naming the goals of both;
  *  - checks that name no goal at all prove every goal (the strict reading: a goal is proved when every check passed). A goal that no
  *    check names while another check names goals is NOT guessed: the reader refuses it, as it did.
- * What cannot be read without a guess (a sentence among the goals, a check that is prose with no command in it) is left as written and
+ * What cannot be read without a guess (a sentence among the goals, a check that is prose or ticks without `run:`) is left as written and
  * refused by the reader, every fault at once. The refusal then carries `copyBlock`: the two sections as the Board would write them with
  * the one guess it can make (a sentence among the goals is a goal), which the reader reads when copied over the two sections as they are.
  *
@@ -64,85 +64,7 @@ const splitProves = (rest: string): { readonly head: string; readonly goals: str
   }
   return null;
 };
-/** A line that is only a command the lead ran by hand: a known tool first, then words that look like arguments, nothing like a sentence. */
-const TOOL =
-  /^(?:bun|bunx|npm|npx|pnpm|yarn|node|deno|task|just|make|cargo|go|pytest|python|python3|uv|ruby|bundle|rake|mvn|gradle|dotnet|composer|nix|tsc|biome|knip|eslint|prettier|vitest|jest|ruff|mypy|\.\/\S+|scripts\/\S+)$/u;
-/** Words before a command in ticks that turn the sentence round: it says what NOT to run. */
-const SAYS_NO = /\b(?:not|never|without|fails?|failing|no|don't|doesn't|cannot|can't)\b/iu;
-/**
- * The only words a sentence may hold around ONE command in ticks for the command to be the check: it says the command passes, is green, runs
- * or ends with 0. Any other word (`never run by a ferret`, `Kirin runs it himself`, `must fail before`) leaves the line as written, so it is refused
- * and the lead names the command himself: a run line is run by the rounds, and for a plan that needs no yes nobody sees it first.
- */
-const AROUND_WORDS = new Set([
-  'passes',
-  'pass',
-  'passing',
-  'passed',
-  'is',
-  'are',
-  'be',
-  'green',
-  'ok',
-  'runs',
-  'run',
-  'works',
-  'work',
-  'succeeds',
-  'succeed',
-  'ends',
-  'with',
-  'exit',
-  'code',
-  'zero',
-  'all',
-  'every',
-  'tests',
-  'test',
-  'checks',
-  'check',
-  'suite',
-  'still',
-  'clean',
-  'without',
-  'errors',
-  'error',
-  'and',
-  'see',
-  'these',
-  'the',
-  'a',
-  'then',
-  'should',
-  'must',
-]);
-const aroundIsClosed = (words: string): boolean =>
-  /^[\p{L}\p{N}\s.,:;()'’–—-]*$/u.test(words) &&
-  (words.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).every(word => AROUND_WORDS.has(word) || word === '0');
-/** A path that is run itself, `./x.sh` or `scripts/x.sh`: a command with no arguments. */
-const RUN_PATH = /^(?:\.\/|scripts\/)\S+$/u;
-
 const tickedInside = (body: string): string => WHOLE_TICKS.exec(body)?.[1] ?? body;
-
-const wordsOfCommand = (text: string): string[] =>
-  text
-    .trim()
-    .replace(/^\$\s+/u, '')
-    .split(/\s+/u);
-
-/** A tool that does a job with no argument; every other tool alone only prints its help and ends with 0, which proves nothing. */
-const ALONE = new Set(['make', 'pytest', 'tsc', 'knip', 'vitest', 'jest']);
-
-/** What is written between ticks or in a code block is a command when a known tool (or a path that runs) comes first; its words are free. */
-const isMarkedCommand = (text: string): boolean => {
-  const [first, ...rest] = wordsOfCommand(text);
-  if (first === undefined || !TOOL.test(first)) return false;
-  return rest.length > 0 || ALONE.has(first) || RUN_PATH.test(first);
-};
-
-/** One command, or several joined by `&&` where every part is one. */
-const parts = (text: string): string[] => text.split(/[ \t]*&&[ \t]*/u);
-const isMarked = (text: string): boolean => parts(text).every(part => isMarkedCommand(part));
 
 interface Check {
   readonly word: string;
@@ -170,62 +92,9 @@ const checkOf = (line: SpecLocatedLine): Check | undefined => {
   const proves = proved === null ? [] : [...new Set(proved.goals.match(/G[0-9]+/gu) ?? [])];
   const loose = proved !== null && !STRICT_PROVES.test(rest);
   const base = { lead, index: line.index, proves, loose, details: [] as string[] };
-  if (written?.[1] !== undefined) {
-    // `run: <words> \`cmd\` <words>`: a shell RUNS what stands in ticks, so only the closed list of words may stand around ONE command.
-    if (written[1].toLowerCase() === 'run' && subject.includes('`') && !WHOLE_TICKS.test(subject))
-      return sentenceAround(subject, base, subject);
-    return { ...base, word: written[1], subject, touched: boxed || loose || line.kind === 'prose' };
-  }
-  // A line is a command only in ticks as a whole, or after `run:` (above): a sentence with a command in it, with no ticks, is never read as one.
-  if (subject !== '' && isMarked(WHOLE_TICKS.exec(subject)?.[1] ?? ''))
-    return { ...base, word: 'run', subject, touched: true };
-  // Exactly one command in ticks with words around it: the command is the check, the sentence stays under it, whole.
-  // A sentence that says no (`never run ... here`, `... without ...`) before the ticks is not a command: nobody can tell what it asks.
-  return sentenceAround(subject, base, body);
-};
-
-/** A line with exactly ONE command in ticks and nothing but the closed list of words around it: the command is the check, the sentence stays under it. */
-const sentenceAround = (
-  subject: string,
-  base: Omit<Check, 'word' | 'subject' | 'touched'>,
-  body: string,
-): Check | undefined => {
-  const spans = [...subject.matchAll(/`([^`]+)`/gu)];
-  const only = spans.length === 1 ? spans[0]?.[1] : undefined;
-  if (only === undefined || !isMarked(only)) return undefined;
-  const before = subject.slice(0, subject.indexOf(`\`${only}\``));
-  const after = subject.slice(before.length + only.length + 2);
-  if (SAYS_NO.test(before) || !aroundIsClosed(`${before} ${after}`)) return undefined;
-  return { ...base, word: 'run', subject: `\`${only}\``, touched: true, details: [body] };
-};
-
-/** One code block under `Built check` that is only commands, when the section holds no other check: a run line each. */
-const fencedChecks = (
-  markdown: string,
-  guess: boolean,
-): { readonly checks: Check[]; readonly drop: readonly number[] } | undefined => {
-  const scanned = specSectionScan(markdown, 'Built check') ?? [];
-  const delimiters = scanned.filter(line => line.delimiter);
-  const content = scanned.filter(line => line.fenced && !line.delimiter && line.text.trim() !== '');
-  if (delimiters.length !== 2 || content.length === 0) return undefined;
-  // A sentence in the section above or below the block ("Never run this:", "Kirin runs this on Friday:") may turn the block round: the block
-  // counts only when every such sentence is on the closed list ("these pass:", "all green:") or nothing else stands in the section.
-  const around = scanned.filter(line => !line.fenced && !line.delimiter && line.text.trim() !== '');
-  if (!around.every(line => aroundIsClosed(line.text.replace(/^\s*(?:[-*+]\s+)?/u, '')))) return undefined;
-  const commands = content.map(line => line.text.trim().replace(/^\$\s+/u, ''));
-  if (!commands.every(command => (guess ? true : isMarked(command)))) return undefined;
-  const checks: Check[] = content.map((line, at) => ({
-    word: 'run',
-    subject: commands[at] ?? '',
-    lead: '- ',
-    index: line.index,
-    // The sentence of the closed list beside the block ("these pass:") stays under the first run line, whole.
-    details: at === 0 ? around.map(sentence => sentence.text.trim()) : [],
-    proves: [],
-    touched: true,
-    loose: false,
-  }));
-  return { checks, drop: [...delimiters, ...around].map(line => line.index) };
+  // Only a line the lead wrote as `run:` or `check:` is a check; every other form (ticks, a code block, a sentence, a comment) is no command.
+  if (written?.[1] === undefined) return undefined;
+  return { ...base, word: written[1], subject, touched: boxed || loose || line.kind === 'prose' };
 };
 
 /** The plan with its goals numbered and its checks in the form; `markdown` unchanged when there was nothing to put right. */
@@ -358,16 +227,6 @@ export const shapeMakeSpec = (markdown: string, options: ShapeOptions = {}): Sha
       changes.push(`wrote \`run:\` before the command ${check.subject}`);
     else if (check.loose) changes.push(`wrote the goals of the check ${check.subject} as (proves ...)`);
   }
-  if (checks.length === 0) {
-    const fenced = fencedChecks(markdown, options.numberProse === true);
-    if (fenced !== undefined) {
-      checks.push(...fenced.checks);
-      for (const at of fenced.drop) edits.set(at, []);
-      changes.push(
-        `wrote the commands of the code block under \`Built check\` as run lines: ${fenced.checks.map(check => check.subject).join(', ')}`,
-      );
-    }
-  }
   const seen = new Map<string, Check>();
   const kept: Check[] = [];
   for (const check of checks) {
@@ -454,10 +313,7 @@ const fenceNote = (markdown: string): string => {
     .map(line => line.text.trim());
   return lines.length === 0
     ? ''
-    : `\nThe code block under \`Built check\` is an example and is never run; as run lines: ${lines
-        .slice(0, 5)
-        .map(command => `- run: ${command}`)
-        .join(' ')}`;
+    : `\nThe code block under \`Built check\` is an example and is never run: write the command that shows each goal as \`- run: <command>\`.`;
 };
 
 /** What the project can say about where CI runs: its GitHub repository (`owner/name`), `null` when it names none, `undefined` when it was not asked. */
@@ -501,15 +357,11 @@ export const readyForRounds = (markdown: string, options: ReadyOptions = {}): Re
   // The sentence about the command is said only when the checks are at fault; a tool the Board does not know, in a code block, is a guess.
   const read = readMakeSpec(shaped.markdown);
   const checksAtFault = !read.ok && read.error.some(problem => /Built check|no check proves/u.test(problem));
-  const guessedFence = fencedChecks(markdown, false) === undefined && fencedChecks(markdown, true) !== undefined;
-  const guess = guessedFence
-    ? '\nThe code block under `Built check` was taken as commands: if these are not commands, write the command that shows each goal.'
-    : '';
   return {
     ...shaped,
     refusal:
       block === undefined
         ? `${refusal}${checksAtFault ? `\nWrite each check as \`- run: <the command that shows it>\`: only you know the command. Leave the \`(proves ...)\` off and every check proves every goal.${fenceNote(markdown)}` : ''}`
-        : `${refusal}${guess}\n${COMMAND_STARTS_LINE}\nCopy these two sections over the ones in your plan (the rounds read them as they are):\n${block}`,
+        : `${refusal}\n${COMMAND_STARTS_LINE}\nCopy these two sections over the ones in your plan (the rounds read them as they are):\n${block}`,
   };
 };
