@@ -1369,6 +1369,18 @@ describe('instructions with one line a write rule refuses', () => {
     should(JSON.stringify(plan)).not.containEql(KEY);
   });
 
+  it('should say a whole ask list left out means the ferret no longer asks before any command in it', () => {
+    const settings = JSON.stringify({ permissions: { ask: ['-u', `acme:${KEY}`] } });
+    const plan = planImport([claude({ settings: text('/h/.claude/settings.json', settings) }), codex()], {
+      kits: IMPORT_KITS,
+      digest,
+      starters: TEST_STARTERS,
+    });
+    should(plan.notes.find(item => item.text.includes('permissions.ask.'))?.text).containEql(
+      'Ferrets no longer ask before any command in this list.',
+    );
+  });
+
   it('should import a text whose lines are only ordinary words, hotkeys and cache keys', () => {
     const fine = rules('# Rules', 'cache-key: node-modules-v2', 'hotkey: Ctrl+Shift+K', 'token: Sha256Digest');
     const plan = planImport([claude({ instructions: text('/h/.claude/CLAUDE.md', fine) }), codex()], {
