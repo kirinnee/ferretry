@@ -1275,7 +1275,9 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   and writes none; an answer kept from before says nothing; the plan item, the send-back lines and the result item name no loop, round or other ferret's check. A verb or an option that speaks of
   another plugin says so in the manifest (`withPlugin`): while that one is off `--help` does not list it, `fy task loop` answers that Loops is off, and `--loop` given all the
   same is left out with one line. Sign-in, money, deleting and going live keep their plan and the owner's yes. No ferret merges a pull request then (nothing passes its commit); the refusal says to ask the
-  owner. A switch restarts the daemon: the next answer of a command follows it, the start text of a running ferret changes at its next start.
+  owner. **Loops starts off** (`startsOff` in its manifest): `work: on` alone, also in a home from before, leaves it off until the owner's own line says `loops: on`
+  (`fy plugin on loops`, or Settings). Rounds that were running then stand still, with every row kept, and go on when it is switched on.
+  A switch restarts the daemon: the next answer of a command follows it, the start text of a running ferret changes at its next start.
 - **Loop or no loop (`daemon/lib/work/loop-decisions.ts`; owner, 24 Dec 10:35 PM: "if user say no loop then no loop. if user say loop then loop").** A make task is
   triaged with a second answer apart from its size: does a mistake here hurt? `fy task triage F12 --kind make --size small --risk low --loop yes|no --loop-why "<one line>"`
   (while Loops is live the triage is refused without it, and the refusal shows the words to add; `--loop-said "<his own words>"` when the owner said it). The answer is
