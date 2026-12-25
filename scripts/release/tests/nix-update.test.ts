@@ -136,16 +136,20 @@ const machine = (made: Machine = {}) => {
     esac`,
   );
   // A daemon in its first seconds: its program runs, and nothing is in `run/` yet. The first word names another folder it serves.
-  // It is a shell under the daemon's name that waits at an empty pipe, and ends by itself once this case's folder is gone.
+  // It is a shell under the daemon's name that waits at an empty pipe, and ends by itself once this case's folder is gone. The second
+  // word is the first word of its command line: a helper of a daemon runs the same program, as `fyd tails`.
   const daemon = join(root, 'fyd');
   const pipe = join(root, 'pipe');
   copyFileSync(BASH, daemon);
   chmodSync(daemon, 0o755);
   Bun.spawnSync(['mkfifo', pipe]);
+  for (const word of ['daemon', 'tails'])
+    writeFileSync(join(root, word), 'exec 3<>"$1"; while [ -e "$1" ]; do read -r -t 0.1 _ <&3; done');
   stub(
     'start-a-daemon',
     `[ -z "\${1:-}" ] || export FY_HOME="$1"
-    '${daemon}' -c 'exec 3<>"$0"; while [ -e "$0" ]; do read -r -t 0.1 _ <&3; done' '${pipe}' </dev/null >/dev/null 2>&1 &
+    cd '${root}'
+    '${daemon}' "\${2:-daemon}" '${pipe}' </dev/null >/dev/null 2>&1 &
     until [ "$(readlink "/proc/$!/exe")" = '${daemon}' ]; do :; done`,
   );
   if (made.freeKb !== undefined) stub('df', `printf 'h\\nd 1 1 ${String(made.freeKb)} 1%% /\\n'`);
@@ -347,6 +351,14 @@ describe('update', () => {
   test('a daemon of another folder that starts meanwhile does not stand in the way', () => {
     const it = machine({ before: { 'tar -C': 'start-a-daemon /somewhere/else' } });
     expect(it.run(['update']).code).toBe(0);
+    expect(it.program()).toBe('new');
+  });
+
+  test('a helper of a daemon that lives on, with no word of its folder: it is no daemon, and the update goes on', () => {
+    const it = machine({ before: { 'tar -C': "start-a-daemon '' tails" } });
+    const ran = it.run(['update']);
+    expect(ran.err).toBe('');
+    expect(ran.code).toBe(0);
     expect(it.program()).toBe('new');
   });
 
@@ -594,6 +606,14 @@ describe('back', () => {
     expect(it.data(it.beside().find(name => name.includes('-newer-')))).toBe('new data');
     expect(it.data(it.beside().find(name => /-before-.*\d$/u.test(name)))).toBe('old data');
     expect(touched(it.calls()).at(-1)).toBe('fy daemon restart');
+  });
+
+  test('a helper of a daemon that lives on, before and after the renames: you are back', () => {
+    const it = updated({ before: { 'nix profile rollback': "start-a-daemon '' tails" } });
+    const ran = it.run(['back'], '\n');
+    expect(ran.out).toContain('You are back.');
+    expect(ran.code).toBe(0);
+    expect(it.data()).toBe('old data');
   });
 
   test('a new home that appears between the two renames is never moved into, and nobody is told they are back', () => {

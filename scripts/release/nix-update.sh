@@ -152,8 +152,13 @@ stop_ferretry() {
 
 # A daemon of this folder that lives, also one that is only starting: it says so in `run/` once it is up, seconds after it began
 # to change other files. Known by its program and its folder, so one of another FY_HOME is not meant. Looked at, never ended.
+# A daemon's helpers run the same program with a word of their own, and may name no FY_HOME whatever folder they serve: they are
+# left out by that word. A word this list does not know counts as a daemon: that refuses, and lets nothing slip through.
 is_starting() {
   while IFS= read -r link; do
+    words=()
+    mapfile -d '' -t words 2>/dev/null <"${link%/exe}/cmdline" || true
+    case "${words[1]:-}" in tails | work | --plugin-child | --check | --print-config | --version | -v | --help | -h) continue ;; esac
     theirs="" their_user=""
     while IFS= read -r -d '' pair; do
       case "${pair}" in FY_HOME=*) theirs="${pair#FY_HOME=}" ;; HOME=*) their_user="${pair#HOME=}" ;; esac
