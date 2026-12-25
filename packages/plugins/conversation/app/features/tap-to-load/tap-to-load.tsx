@@ -16,6 +16,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
 } from 'react';
@@ -42,6 +43,8 @@ export const sizeHint = (bytes: number | undefined): string => {
  * its button to ask again stays.
  */
 const REMEMBERED_MAX = 300;
+/** A key remembered from an earlier mount whose content reports nothing within this time is not surely drawn: it is forgotten. */
+const FORGET_AFTER_MS = 1_000;
 const remember = (set: Set<string>, key: string): void => {
   if (set.has(key)) return;
   set.add(key);
@@ -87,8 +90,29 @@ export function TapToLoad({ what, bytes, memory, says, children }: TapToLoadProp
     };
   }, [keepAbove]);
   const here = useMemo(() => ({ keep, tapped }), [keep, tapped]);
+  // Whatever is not surely drawn NOW is forgotten. Drawn now: remembered. Drawn and then not any more (it failed, or was let go):
+  // forgotten at once, so its button to ask again stays. Remembered from an earlier mount but reporting nothing yet: it has a second
+  // to report (a picture far off the screen reports late), then it is forgotten too.
+  const wasDrawn = useRef(0);
+  const [, forgotten] = useState(0);
   useEffect(() => {
-    if (drawn > 0 && memory !== undefined) remember(drawnKeys, memory);
+    if (memory === undefined) return;
+    if (drawn > 0) {
+      wasDrawn.current = drawn;
+      remember(drawnKeys, memory);
+      return;
+    }
+    if (wasDrawn.current > 0) {
+      wasDrawn.current = 0;
+      drawnKeys.delete(memory);
+      return;
+    }
+    if (!drawnKeys.has(memory)) return;
+    const timer = window.setTimeout(() => {
+      drawnKeys.delete(memory);
+      forgotten(count => count + 1);
+    }, FORGET_AFTER_MS);
+    return () => window.clearTimeout(timer);
   }, [drawn, memory]);
   const loaded = mode === 'normal' || tapped || drawn > 0 || (memory !== undefined && drawnKeys.has(memory));
   if (loaded)

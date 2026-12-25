@@ -415,6 +415,28 @@ describe('heavy content on tap', () => {
     }
   });
 
+  it('what a new mount cannot show drawn within a second is forgotten, not kept: its button comes', async () => {
+    const mode = linkMode('normal');
+    const row = (key: string, drawn: boolean) => (
+      <TapToLoad key={key} memory="drawn-before" what="image">
+        <Part drawn={drawn} id="x" />
+      </TapToLoad>
+    );
+    const view = await mount(row('first', true));
+    try {
+      expect(view.container.querySelector('[data-body]')).not.toBeNull();
+      await interact(() => mode.set('saver'));
+      await view.render(row('second', false));
+      expect(view.container.querySelector('[data-body]')).not.toBeNull();
+      await interact(() => new Promise(resolve => setTimeout(resolve, 1_100)));
+      expect(view.container.querySelector('[data-body]')).toBeNull();
+      expect(view.container.querySelector('[data-tap-to-load]')).not.toBeNull();
+    } finally {
+      await view.unmount();
+      mode.withdraw();
+    }
+  });
+
   it('a tap on the message is remembered for the pictures inside it too, each with its own key', async () => {
     const mode = linkMode('saver');
     const message = (key: string) => (
