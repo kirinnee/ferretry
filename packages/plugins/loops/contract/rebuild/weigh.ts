@@ -48,10 +48,12 @@ export const WeighRequestSchema = z.strictObject({
 });
 export type WeighRequest = z.infer<typeof WeighRequestSchema>;
 
+/** About a goal, security or data, whoever proved it. */
+const aboutWhatMatters = (finding: Finding): boolean =>
+  finding.lens === 'security' || finding.lens === 'data' || proofOf(finding).some(each => each.kind === 'goal');
+
 /** Proved, and about a goal, security or data. */
-export const cannotBeLowered = (finding: Finding): boolean =>
-  proofOf(finding).length > 0 &&
-  (finding.lens === 'security' || finding.lens === 'data' || proofOf(finding).some(each => each.kind === 'goal'));
+export const cannotBeLowered = (finding: Finding): boolean => proofOf(finding).length > 0 && aboutWhatMatters(finding);
 
 export const weighingProblems = (input: {
   readonly weighing: WeighRequest;
@@ -81,7 +83,14 @@ export const weighingProblems = (input: {
         problems.push(
           `${id} is proved and about a goal, security or data: it cannot disappear into the small note ${place.into}`,
         );
+      // A tool's green run closes a mechanical need with everything merged into it, and no reviewer looks again.
+      else if (into.place === 'need' && into.mechanical === true && aboutWhatMatters(finding))
+        problems.push(
+          `${id} is about a goal, security or data: it cannot be merged into ${place.into}, which only tools put right`,
+        );
     }
+    if (place.place === 'need' && place.mechanical === true && aboutWhatMatters(finding))
+      problems.push(`${id} is about a goal, security or data: no tool alone puts it right, so it is not mechanical`);
     if (place.place === 'need' && place.proof === undefined && proofOf(finding).length === 0)
       problems.push(
         `${id} has no proof: add the failing test or the exact input as its \`proof\`, or place it as a small note`,

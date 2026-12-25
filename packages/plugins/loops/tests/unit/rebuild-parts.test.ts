@@ -9,6 +9,7 @@ import { loopFerrets } from '../../daemon/lib/rebuild/ferrets.ts';
 import { leadFolder } from '../../daemon/lib/rebuild/lead-folder.ts';
 import { needView, openNeeds, settledNeeds, unsettled, designOf } from '../../daemon/lib/rebuild/needs.ts';
 import { goalsShown, planOf, shownOnlyOnGitHub } from '../../daemon/lib/rebuild/plan.ts';
+import { missingRuntimes } from '../../daemon/lib/rebuild/runtimes-here.ts';
 import { passWords, RebuildStart } from '../../daemon/lib/rebuild/start.ts';
 import { stopWords } from '../../daemon/lib/rebuild/stop-words.ts';
 import { rig } from '../support/rounds-rig.ts';
@@ -88,6 +89,7 @@ describe('putting a task on the rebuild loop', () => {
     ['a plan that cannot be read', f => void (f.task = facts({ specMarkdown: '# nothing' })), 422, 'Done when'],
     ['a task that is not there', f => void (f.task = undefined), 404, 'no task'],
     ['a task the owner wants built without a loop', f => void (f.loop = 'no'), 409, 'without a loop'],
+    ['a runtime nobody made', f => void f.noRuntime.add('codex-review'), 422, 'there is no runtime codex-review'],
     ['the brake', f => void (f.gateRefusal = 'all loops are halted'), 409, 'all loops are halted'],
     ['a lead that is gone', f => void f.leads.clear(), 422, 'does not exist'],
     ['a task somebody else holds', f => void (f.task = facts({ holder: undefined })), 403, 'held by nobody'],
@@ -154,6 +156,27 @@ describe('the words of a pass', () => {
     expect(said).toContain('loop/F12 holds other work');
     expect(said).toContain(`refs/ferretry/loops/F12/g1/commit/${sha(1, 1)}`);
     expect(said).toContain('NOT moved to built (a wait is open)');
+  });
+
+  it('should name the ref, not the branch, when the branch has gone on past the commit', async () => {
+    const { r, words } = await passed();
+    r.fakes.landedElsewhere = true;
+
+    const said = await words(ENTRY, sha(1, 1), { moved: true });
+
+    expect(said).toContain('has gone on past it');
+    expect(said).toContain(`refs/ferretry/loops/F12/g1/commit/${sha(1, 1)}`);
+    expect(said).not.toContain('--ff-only');
+  });
+
+  it('should say that nothing was run when there was no check to run', async () => {
+    const without = await passed(fakes => {
+      fakes.task = facts({ size: 'tiny', specMarkdown: undefined, specDigest: undefined, specApproved: false });
+    });
+    expect(await without.words(ENTRY, sha(1, 1), { moved: false })).toContain('No check was run');
+
+    without.r.fakes.settings = { ...DEFAULT_REBUILD, checks: ['bun test'] };
+    expect(await without.words(ENTRY, sha(1, 1), { moved: false })).not.toContain('No check was run');
   });
 
   it('should not say "built" of a tiny task without a plan: the lead moves it', async () => {
@@ -234,8 +257,9 @@ describe('the engine’s ferrets', () => {
       },
       ...over,
     };
+    const missing = async (names: readonly string[]) => names.filter(name => name === 'gone');
     const today = { standing: async () => 'ended' as const, leadStanding: async () => 'live' as const };
-    return { calls, states, loop: loopFerrets(ferrets as never, today), withToday: (standing: 'ended' | 'live') => loopFerrets(ferrets as never, { ...today, standing: async () => standing }) };
+    return { calls, states, loop: loopFerrets(ferrets as never, today, missing), withToday: (standing: 'ended' | 'live') => loopFerrets(ferrets as never, { ...today, standing: async () => standing }, missing) };
   };
   const REQ = { requestId: 'x', lead: 'l', folder: '/f', runtime: 'r', title: 't', prompt: 'p' };
 
@@ -258,6 +282,12 @@ describe('the engine’s ferrets', () => {
     const { loop } = port({ start: async () => err(error) });
 
     expect(await loop.start(REQ)).toMatchObject({ ok: false, error: { kind } });
+  });
+
+  it('should not wait for a runtime that was taken away', async () => {
+    const { loop } = port({ start: async () => err({ code: 'refused', reason: 'no such runtime' }) });
+
+    expect(await loop.start({ ...REQ, runtime: 'gone' })).toMatchObject({ ok: false, error: { kind: 'error' } });
   });
 
   it('should see who waits in the line, who ended, who is gone and who is only not loaded yet', async () => {
@@ -284,12 +314,47 @@ describe('the engine’s ferrets', () => {
     expect(calls).toEqual(['stop a', 'stop b', 'stop c']);
   });
 
+  it('should go on with the helpers when a ferret’s terminal cannot be killed, and count it as running', async () => {
+    const asked: string[] = [];
+    const { states, loop } = port({
+      stop: async (id: string) => {
+        asked.push(id);
+        if (id === 'a') throw new Error('the terminal could not be killed');
+        states.set(id, { state: 'stopped' });
+      },
+    });
+    for (const id of ['a', 'b', 'c']) states.set(id, { state: 'working' });
+
+    expect(await loop.stopAll('a', 'over')).toBe(1);
+    expect(asked).toEqual(['a', 'b', 'c']);
+  });
+
   it('should wake a ferret with the words, or say why it cannot', async () => {
     const { calls, loop } = port();
     expect(await loop.wake('a', 'go on')).toEqual(ok(undefined));
     expect(calls).toEqual(['resume a go on']);
     expect(await port({ resume: async () => err({ code: 'refused', reason: 'cut off' }) }).loop.wake('a', 'x')).toEqual(err('cut off'));
     expect(await loop.leadStanding('l')).toBe('live');
+  });
+});
+
+describe('which runtimes exist', () => {
+  const api = {
+    resolve: async (id: string) =>
+      id === 'here' ? { ok: true } : { ok: false, refusal: id === 'off' ? 'disabled' : 'unknown', sentence: 'no' },
+    catalog: async () => [{ label: 'My Codex' }],
+  };
+
+  it('should name only those nothing on this computer has, by their own or by the owner’s name', async () => {
+    const missing = missingRuntimes(() => api as never);
+
+    expect(await missing(['here', 'off', 'My Codex', 'typo', 'typo'])).toEqual(['typo']);
+  });
+
+  it('should call nothing missing while nobody can say', async () => {
+    expect(await missingRuntimes(() => undefined)(['typo'])).toEqual([]);
+    const broken = { ...api, resolve: async () => await Promise.reject(new Error('off')) };
+    expect(await missingRuntimes(() => broken as never)(['typo'])).toEqual([]);
   });
 });
 

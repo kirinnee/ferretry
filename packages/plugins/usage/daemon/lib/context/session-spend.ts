@@ -270,6 +270,7 @@ export class SessionSpendReader {
         ...(fold.totals.inWrite === undefined ? {} : { cacheWriteInputTokens: fold.totals.inWrite }),
         outputTokens: fold.totals.out,
         cost: costOfFolds([fold]),
+        ...(fold.peak === null ? {} : { peak: { tokens: fold.peak.tokens, window: fold.peak.window } }),
       },
       checkedAt,
       recheckMs,

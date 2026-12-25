@@ -22,24 +22,21 @@ const tailOf = (stream: ReadableStream<Uint8Array>) => {
   const reader = stream.getReader();
   let kept = new Uint8Array(0);
   const done = (async () => {
-    try {
-      for (;;) {
-        const { done: finished, value } = await reader.read();
-        if (finished) return;
-        const joined = new Uint8Array(kept.length + value.length);
-        joined.set(kept);
-        joined.set(value, kept.length);
-        kept = joined.length > KEEP_TAIL_BYTES ? joined.subarray(joined.length - KEEP_TAIL_BYTES) : joined;
-      }
-    } catch {
-      // a stream that fails ends the reading: what was read is what there is
+    for (;;) {
+      const { done: finished, value } = await reader.read();
+      if (finished) return;
+      const joined = new Uint8Array(kept.length + value.length);
+      joined.set(kept);
+      joined.set(value, kept.length);
+      kept = joined.length > KEEP_TAIL_BYTES ? joined.subarray(joined.length - KEEP_TAIL_BYTES) : joined;
     }
-  })();
+    // a stream that fails ends the reading: what was read is what there is
+  })().catch(() => undefined);
   return { done, text: (): string => new TextDecoder().decode(kept) };
 };
 
 /** One tool as the lead: inside its limits, sealed, in its own process group so a stop reaches what the tool started. */
-const runTool = async (
+export const runTool = async (
   host: ToolHost,
   lead: string,
   cwd: string,
@@ -51,7 +48,12 @@ const runTool = async (
   const placed = await placement.place(lead as FerretId, ['sh', '-c', command]);
   if (!placed.ok || placed.value.length === 0) return err(placed.ok ? 'the tool could not be placed' : placed.error);
   const [program, ...args] = placed.value as readonly [string, ...string[]];
-  const handle = host.spawn.start(program, args, { cwd: cwd as never, sealed: true, forFerret: lead as FerretId, ownGroup: true });
+  const handle = host.spawn.start(program, args, {
+    cwd: cwd as never,
+    sealed: true,
+    forFerret: lead as FerretId,
+    ownGroup: true,
+  });
   const out = tailOf(handle.stdout);
   const errs = tailOf(handle.stderr);
   const kill = (signal: string): void => {
@@ -78,7 +80,9 @@ const runTool = async (
     kill('SIGKILL');
     if (code === 0 && !timedOut) return ok(undefined);
     const words = `${out.text()}\n${errs.text()}`.trim().slice(-2000);
-    return err(`“${command.slice(0, 120)}” ${timedOut ? 'ran out of time' : `ended with ${String(code)}`}${words === '' ? '' : `: ${words}`}`);
+    return err(
+      `“${command.slice(0, 120)}” ${timedOut ? 'ran out of time' : `ended with ${String(code)}`}${words === '' ? '' : `: ${words}`}`,
+    );
   } finally {
     for (const cancel of cancels) cancel();
   }
@@ -105,7 +109,11 @@ export const tidyFolder = async (input: {
   const standing = await snapshotTree(git, sha);
   if (!standing.ok) return standing;
   if (standing.value !== wanted.tree) {
-    const shelf = await writeCommit(git, host, { tree: standing.value, parents: wanted.parents, message: 'shelved before a tidy' });
+    const shelf = await writeCommit(git, host, {
+      tree: standing.value,
+      parents: wanted.parents,
+      message: 'shelved before a tidy',
+    });
     if (!shelf.ok) return shelf;
     const kept = await git.must(['update-ref', `${refRoot(run)}/shelf/${standing.value}`, shelf.value]);
     if (!kept.ok) return kept;

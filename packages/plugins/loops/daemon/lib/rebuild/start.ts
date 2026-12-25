@@ -24,7 +24,7 @@ export interface StartDeps {
   readonly runs: RunStore;
   readonly board: Pick<RoundBoard, 'facts'>;
   readonly choice: LoopChoice;
-  readonly ferrets: Pick<LoopFerrets, 'leadStanding'>;
+  readonly ferrets: Pick<LoopFerrets, 'leadStanding' | 'missing'>;
   readonly limits: Pick<RoundLimits, 'gate'>;
   readonly commands: Pick<RoundCommands, 'reaches'>;
   readonly settings: (project: string) => RebuildSettings;
@@ -78,6 +78,9 @@ export class RebuildStart {
     const problems = plan.ok ? [] : [...plan.error];
     if (!commands.reaches(lead, request.folder))
       problems.push(`${request.folder} is not ${lead}'s work folder or inside it`);
+    const { builder, reviewers, verifier } = request.runtimes;
+    const missing = await ferrets.missing([builder, ...reviewers, ...(verifier === undefined ? [] : [verifier])]);
+    if (missing.length > 0) problems.push(`there is no runtime ${missing.join(', ')} on this computer`);
     if (problems.length > 0) throw refused(422, 'invalid', `${task} cannot start its loop: ${problems.join('; ')}`);
     const gate = await limits.gate(project);
     if (!gate.open) throw refused(409, 'conflict', `no loop may start now: ${gate.reason}`);
@@ -129,14 +132,19 @@ export const passWords =
     );
     const facts = await deps.board.facts(entry.task);
     const plan = facts === undefined ? undefined : planOf(facts, deps.settings(facts.project));
-    const take = landed.ok
-      ? `It stands on the local branch ${landed.value.branch}: take it with \`git merge --ff-only ${landed.value.branch}\`, or \`git cherry-pick ${sha}\` when your branch has gone on.`
-      : `It could not be put on its own branch (${landed.error}). The commit is kept under \`${commitRef({ task: run.task, generation: entry.generation }, sha)}\`: take it with \`git cherry-pick ${sha}\`.`;
+    const kept = `\`${commitRef({ task: run.task, generation: entry.generation }, sha)}\`: take it with \`git cherry-pick ${sha}\`.`;
+    const take = !landed.ok
+      ? `It could not be put on its own branch (${landed.error}). The commit is kept under ${kept}`
+      : landed.value.elsewhere === true
+        ? `The branch ${landed.value.branch} has gone on past it already and is left as it is. The commit is kept under ${kept}`
+        : `It stands on the local branch ${landed.value.branch}: take it with \`git merge --ff-only ${landed.value.branch}\`, or \`git cherry-pick ${sha}\` when your branch has gone on.`;
+    // Only that somebody read it: whoever takes this commit must know that nothing ran on it.
+    const unchecked = plan?.ok === true && plan.value.checks.length === 0 ? ' No check was run on it: it was only read by a reviewer.' : '';
     const planless = plan?.ok === true && plan.value.markdown === undefined;
     const moved = board.moved
       ? `${entry.task} is moved to built.`
       : planless
         ? `${entry.task} has no plan, so the Board does not move it by itself: you move it on.`
         : `${entry.task} was NOT moved to built (${board.reason ?? 'the Board said no'}): move it yourself.`;
-    return `The loop passed in round ${String(entry.round)}: ${sha} is the whole work in ONE commit. ${take} Nothing is pushed: push ONCE, after the last plan of the task.${plan?.ok === true ? afterThePush(plan.value) : ''} ${moved}`;
+    return `The loop passed in round ${String(entry.round)}: ${sha} is the whole work in ONE commit.${unchecked} ${take} Nothing is pushed: push ONCE, after the last plan of the task.${plan?.ok === true ? afterThePush(plan.value) : ''} ${moved}`;
   };

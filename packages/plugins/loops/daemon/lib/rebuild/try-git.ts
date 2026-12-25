@@ -5,15 +5,7 @@
  */
 import { err, milliseconds, ok, type Result } from '@ferretry/std';
 import type { Clock, SpawnPort } from '@ferretry/kernel/contract';
-import {
-  CHECKS_EXCLUDE,
-  commitRef,
-  identityEnv,
-  parseCommit,
-  refRoot,
-  sameCommit,
-  type CommitFacts,
-} from './tries.ts';
+import { CHECKS_EXCLUDE, commitRef, identityEnv, parseCommit, refRoot, sameCommit, type CommitFacts } from './tries.ts';
 
 const SAFE = [
   '-c',
@@ -41,9 +33,15 @@ export interface TryGit {
   /** Where it runs. */
   readonly cwd: string;
   /** The raw answer: a non-zero code is an answer here, not a failure. */
-  call(args: readonly string[], more?: { readonly env?: Readonly<Record<string, string>>; readonly stdin?: string }): Promise<GitAnswer>;
+  call(
+    args: readonly string[],
+    more?: { readonly env?: Readonly<Record<string, string>>; readonly stdin?: string },
+  ): Promise<GitAnswer>;
   /** The output (trimmed), or the sentence git said. */
-  must(args: readonly string[], more?: { readonly env?: Readonly<Record<string, string>>; readonly stdin?: string }): Promise<Result<string, string>>;
+  must(
+    args: readonly string[],
+    more?: { readonly env?: Readonly<Record<string, string>>; readonly stdin?: string },
+  ): Promise<Result<string, string>>;
 }
 
 export type GitHost = { readonly spawn: SpawnPort; readonly clock: Clock };
@@ -107,11 +105,7 @@ const identityOf = async (git: TryGit): Promise<{ readonly name: string; readonl
 };
 
 /** Writes a commit object (no ref, no hook, no signature), as the lead's own identity at the injected time. */
-export const writeCommit = async (
-  git: TryGit,
-  host: GitHost,
-  facts: CommitFacts,
-): Promise<Result<string, string>> => {
+export const writeCommit = async (git: TryGit, host: GitHost, facts: CommitFacts): Promise<Result<string, string>> => {
   const env = identityEnv(await identityOf(git), host.clock.nowMs());
   const parents = facts.parents.flatMap(parent => ['-p', parent]);
   return await git.must(['commit-tree', facts.tree, ...parents, '-F', '-'], { env, stdin: `${facts.message}\n` });

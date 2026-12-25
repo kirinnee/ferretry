@@ -59,8 +59,15 @@ export class LoopFakes extends Fakes {
   loop: 'yes' | 'no' | undefined;
   /** Ferrets that do not stop when they are asked to. */
   stubborn = new Set<string>();
+  /** Runtime names nothing on this computer has. */
+  noRuntime = new Set<string>();
   folderError: string | undefined;
   landError: string | undefined;
+  /** `loop/<task>` has gone on past the passed commit. */
+  landedElsewhere = false;
+  closeError: string | undefined;
+  /** The ref the newest try of a run is saved under. */
+  kept: string | undefined;
   changesNothing = false;
   /** What the named tools change: a new commit, or nothing. */
   tidies = false;
@@ -124,6 +131,7 @@ export class LoopFakes extends Fakes {
       return this.after(0);
     },
     leadStanding: async lead => await this.ferrets.leadStanding(lead),
+    missing: async names => names.filter(name => this.noRuntime.has(name)),
   };
 
   of(ferret: string): Seated {
@@ -162,10 +170,12 @@ export class LoopFakes extends Fakes {
     land: async (run, commit) => {
       if (this.landError !== undefined) return err(this.landError);
       if (this.landed.at(-1) !== commit) this.landed.push(commit);
-      return this.after(ok({ branch: `loop/${run.task}` }));
+      return this.after(ok({ branch: `loop/${run.task}`, ...(this.landedElsewhere ? { elsewhere: true as const } : {}) }));
     },
     close: async run => {
+      if (this.closeError !== undefined) return err(this.closeError);
       this.closedFolders.push(`${run.task}-g${String(run.generation)}`);
+      return ok({ kept: this.kept });
     },
   };
 

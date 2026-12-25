@@ -3,11 +3,20 @@
  * what is kept when a try ends, what a hook or a signing setting of the lead's cannot do to it, and how a restart goes on.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { lstat, readdir, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { RootHandle } from '@ferretry/kernel/contract';
+import type { RootHandle, SpawnPort } from '@ferretry/kernel/contract';
 import { bunSpawn, systemClock } from '@ferretry/kernel/host';
 import { err, ok } from '@ferretry/std';
 import type { TryFolder, TryRun } from '../../daemon/lib/rebuild/ports.ts';
@@ -52,7 +61,10 @@ const rootOf = (folder: string): RootHandle =>
 
 const NOW = 1_800_000_000_000;
 
-function fixture(files: Record<string, string> = { 'a.txt': 'a\n', 'src/b.txt': 'b\n', '.gitignore': 'node_modules\n' }) {
+function fixture(
+  files: Record<string, string> = { 'a.txt': 'a\n', 'src/b.txt': 'b\n', '.gitignore': 'node_modules\n' },
+  broken?: { readonly worktrees?: RootHandle; readonly spawn?: SpawnPort },
+) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'fy-tries-')));
   cleanup.push(() => rmSync(home, { recursive: true, force: true }));
   const folder = join(home, 'lead');
@@ -70,10 +82,10 @@ function fixture(files: Record<string, string> = { 'a.txt': 'a\n', 'src/b.txt': 
   mkdirSync(wt);
   const worktrees = rootOf(wt);
   const tries = triesAdapter({
-    spawn: bunSpawn({ PATH, HOME: home }, () => undefined, {}, { PATH, HOME: home }),
+    spawn: broken?.spawn ?? bunSpawn({ PATH, HOME: home }, () => undefined, {}, { PATH, HOME: home }),
     clock: { ...systemClock(), nowMs: () => NOW },
     work: () => root,
-    worktrees: () => worktrees,
+    worktrees: () => broken?.worktrees ?? worktrees,
     placement: () => ({ place: async (_ferret: string, argv: readonly string[]) => ok(argv) }) as never,
   });
   const run: TryRun = { task: 'F12', generation: 1, lead: 'fy-lead', folder };
@@ -219,7 +231,7 @@ describe('a try', () => {
     // Other files under the same number are kept beside it, never over it.
     writeFileSync(join(folder.path, 'y.txt'), 'y\n');
     expect((await folder.reset(1)).ok).toBe(true);
-    expect(refs(f.folder, 'refs/ferretry/loops/F12/g1/try-').sort()).toEqual([
+    expect(refs(f.folder, 'refs/ferretry/loops/F12/g1/try-*').sort()).toEqual([
       'refs/ferretry/loops/F12/g1/try-1',
       'refs/ferretry/loops/F12/g1/try-1-2',
     ]);
@@ -364,5 +376,50 @@ describe('the branch of a run', () => {
     const refused = await f.tries.land(f.run, one);
     expect(refused.ok).toBe(false);
     expect(git(f.folder, 'rev-parse', 'loop/F12')).toBe(f.base);
+  });
+});
+
+describe('what goes wrong', () => {
+  test('a name that something else holds is refused, and what is there is left', async () => {
+    const f = fixture();
+    mkdirSync(join(f.wt, 'loops', 'F12-g1'), { recursive: true });
+    const taken = await f.tries.open(f.run, f.base);
+    expect(!taken.ok && taken.error).toContain('is not its folder');
+    expect(existsSync(join(f.wt, 'loops', 'F12-g1'))).toBe(true);
+  });
+
+  test('a worktrees root that refuses is a sentence on open and nothing at close', async () => {
+    const refusing = {
+      resolve: (name: string) => ok(join('/nowhere', name)),
+      lstat: async () => {
+        throw new Error('refused');
+      },
+      stat: async () => undefined,
+    } as unknown as RootHandle;
+    const f = fixture(undefined, { worktrees: refusing });
+    const opened = await f.tries.open(f.run, f.base);
+    expect(!opened.ok && opened.error).toContain('could not be made');
+    await expect(f.tries.close(f.run)).resolves.toBeUndefined();
+  });
+
+  test('a git that cannot start says so instead of throwing', async () => {
+    const f = fixture(undefined, {
+      spawn: {
+        run: async () => {
+          throw new Error('no git');
+        },
+      } as unknown as SpawnPort,
+    });
+    const opened = await f.tries.open(f.run, f.base);
+    expect(opened.ok).toBe(false);
+    expect((await f.tries.land(f.run, f.base)).ok).toBe(false);
+  });
+
+  test('a folder somebody deleted gives git’s own words at the reset', async () => {
+    const f = fixture();
+    const folder = await opened(f);
+    rmSync(folder.path, { recursive: true, force: true });
+    const reset = await folder.reset(1);
+    expect(!reset.ok && reset.error).toMatch(/^git \S+ failed/u);
   });
 });

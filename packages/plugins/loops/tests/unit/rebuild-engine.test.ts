@@ -350,6 +350,28 @@ describe('waiting', () => {
     expect(told.filter(text => text.includes('runs now'))).toHaveLength(1);
   });
 
+  it('should give a fresh builder of a later turn its whole time after the start line', async () => {
+    const r = await rebuildRig(fakes => {
+      fakes.red = () => true;
+      fakes.wakeRefused = 'its conversation is gone';
+    });
+    await r.tick();
+    await act(r, {});
+    r.fakes.line = 'waiting for memory';
+    await r.tick();
+    for (let minute = 0; minute < 200; minute += 5) {
+      r.fakes.advance(5 * MINUTE);
+      await r.tick();
+    }
+    const [fresh] = r.fakes.live('builder');
+    if (fresh !== undefined) fresh.waitsFor = undefined;
+    r.fakes.advance((DEFAULT_REBUILD.minutes.builder - 5) * MINUTE);
+    await r.tick();
+
+    expect((await r.round())?.n).toBe(1);
+    expect(fresh?.state).toBe('live');
+  });
+
   it('should wait for ever for room, and start then', async () => {
     const r = await rebuildRig(fakes => {
       fakes.refusal = { kind: 'waits', why: 'the login has nothing left' };
@@ -515,6 +537,131 @@ describe('an end from outside', () => {
     const builder = r.fakes.seated.find(each => each.round === 2 && each.slot === 'builder');
     expect(builder?.told[0]).toContain('gone: a blank name writes a row');
     expect((await r.run())?.state).toBe('passed');
+  });
+});
+
+describe('who still runs', () => {
+  const risky = (fakes: RebuildRig['fakes']): void => {
+    fakes.task = facts({ size: 'large', risk: 'high' });
+  };
+  /** The first review seat ends without a word every time; the other five go on reading. */
+  const loseOne = async (r: RebuildRig, until: () => boolean): Promise<void> => {
+    for (let look = 0; look < 12 && !until(); look += 1) {
+      await r.tick();
+      for (const seat of r.fakes.live('review:1:1')) seat.state = 'ended';
+      r.fakes.advance(15_000);
+    }
+  };
+
+  it('should stop everybody else of ended loops when one ferret cannot be stopped', async () => {
+    const r = await rebuildRig(fakes => {
+      risky(fakes);
+      const plain = fakes.loopFerrets.stopAll;
+      fakes.loopFerrets = {
+        ...fakes.loopFerrets,
+        stopAll: async (ferret, reason) => {
+          if (ferret.includes('review:1:1')) throw new Error('the terminal could not be killed');
+          return await plain(ferret, reason);
+        },
+      };
+    });
+    await r.tick();
+    await act(r, {});
+    await r.tick();
+
+    await r.stop('enough');
+    await r.tick();
+
+    expect(r.fakes.live().map(each => each.slot)).toEqual(['review:1:1']);
+    expect(r.fakes.closedFolders).toEqual([]);
+  });
+
+  it('should start no builder in the folder while ferrets of the round before still work in it', async () => {
+    let beside: string[] | undefined;
+    const r = await rebuildRig(fakes => {
+      risky(fakes);
+      const plain = fakes.loopFerrets.start;
+      fakes.loopFerrets = {
+        ...fakes.loopFerrets,
+        start: async request => {
+          if (request.requestId.includes(':2:builder:')) beside ??= fakes.live().map(each => each.slot);
+          return await plain(request);
+        },
+      };
+    });
+    await r.tick();
+    await act(r, {});
+
+    await loseOne(r, () => beside !== undefined);
+
+    expect(beside).toEqual([]);
+  });
+
+  it('should not touch the folder, and stop the loop, when one of them cannot be stopped', async () => {
+    const r = await rebuildRig(risky);
+    await r.tick();
+    await act(r, {});
+    await r.tick();
+    const stuck = r.fakes.live('review:2:2')[0]?.ferret ?? '';
+    r.fakes.stubborn.add(stuck);
+    await loseOne(r, () => r.fakes.seated.some(each => each.round === 2));
+
+    r.fakes.advance(11 * MINUTE);
+    await r.tick();
+
+    expect(r.fakes.resets).toEqual([1]);
+    expect(seatsOf(r).filter(each => each.startsWith('2'))).toEqual([]);
+    expect(await r.run()).toMatchObject({ state: 'stopped', reason: expect.stringContaining('cannot be stopped') });
+  });
+
+  it('should not pass a proved security fault because a formatter changed something else', async () => {
+    const r = await rebuildRig(fakes => {
+      fakes.tidies = true;
+    });
+
+    await playOut(r, {
+      review: seat => (seat.round === 1 ? { findings: [{ ...PROVED, lens: 'security' }] } : { closes: ['fnd-1'] }),
+    });
+
+    expect((await r.round())?.n).toBe(2);
+  });
+});
+
+describe('what an ended loop leaves', () => {
+  const KEPT = 'refs/ferretry/loops/F12/g1/try-1';
+
+  it('should tell the lead once where a stopped build is kept, also after a restart, and nothing of a pass', async () => {
+    const r = await rebuildRig(fakes => {
+      fakes.kept = KEPT;
+    });
+    await r.tick();
+    await r.stop('enough');
+    r.restart();
+    await r.tick();
+
+    expect((await r.told()).filter(text => text.includes(KEPT))).toEqual([`What was built so far is kept: ${KEPT}`]);
+
+    const passed = await rebuildRig(fakes => {
+      fakes.kept = KEPT;
+    });
+    await playOut(passed, {});
+    expect((await passed.told()).filter(text => text.includes(KEPT))).toEqual([]);
+  });
+
+  it('should say that the folder stays when its files cannot be saved, and take it away when they can', async () => {
+    const r = await rebuildRig(fakes => {
+      fakes.closeError = 'a lock is held';
+    });
+    await r.tick();
+    await r.stop('enough');
+    await r.tick();
+    expect((await r.told()).filter(text => text.includes('a lock is held'))).toHaveLength(1);
+    expect(r.fakes.closedFolders).toEqual([]);
+
+    r.fakes.closeError = undefined;
+    await r.tick();
+
+    expect(r.fakes.closedFolders).toEqual(['F12-g1']);
   });
 });
 

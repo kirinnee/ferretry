@@ -31,9 +31,6 @@ export interface TriesHost extends ToolHost {
 
 /** A tool may take this long (a formatter on a big tree), then it is ended. */
 const TOOL_MS = 10 * 60_000;
-/** A name that keeps other files already: `try-3-2`, `try-3-3` ... up to here. */
-const MOST_VARIANTS = 50;
-
 interface Reach {
   /** Git in the lead's folder: it is only the repository, never changed in its files, branch or index. */
   readonly git: TryGit;
@@ -90,7 +87,7 @@ export function triesAdapter(host: TriesHost): Tries {
     if (!baseTree.ok) return baseTree;
     // Nothing stands there that the base does not have: nothing to keep.
     if (tree.value === baseTree.value) return ok(undefined);
-    for (let variant = 1; variant <= MOST_VARIANTS; variant += 1) {
+    for (let variant = 1; ; variant += 1) {
       const ref = tryRef(run, n, variant);
       const held = await git.call(['rev-parse', '--verify', '--quiet', `${ref}^{tree}`]);
       if (held.code === 0 && held.out.trim() === tree.value) return ok(undefined);
@@ -104,7 +101,6 @@ export function triesAdapter(host: TriesHost): Tries {
       const kept = await git.must(['update-ref', ref, made.value, '']);
       return kept.ok ? ok(undefined) : kept;
     }
-    return err(`try ${String(n)} has been saved ${String(MOST_VARIANTS)} times with different files`);
   };
 
   const folderFor = (run: TryRun, base: string, git: TryGit): TryFolder => ({
@@ -119,7 +115,15 @@ export function triesAdapter(host: TriesHost): Tries {
       return clean.ok ? ok(undefined) : clean;
     },
     leftovers: async () => {
-      const status = await git.call(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', '.', CHECKS_EXCLUDE]);
+      const status = await git.call([
+        'status',
+        '--porcelain=v1',
+        '-z',
+        '--untracked-files=all',
+        '--',
+        '.',
+        CHECKS_EXCLUDE,
+      ]);
       return status.code === 0 ? parseStatus(status.out) : [];
     },
     squash: async message => {

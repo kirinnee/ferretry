@@ -14,7 +14,7 @@
  *
  * TODAY'S LOOP (`../rounds/`) shares the tables and the outbox and never drives a run marked `loop: 'rebuild'`; this engine drives no other.
  */
-import { ok, type Result } from '@ferretry/std';
+import { err, ok, type Result } from '@ferretry/std';
 import {
   type Book,
   type BreakerReason,
@@ -316,7 +316,8 @@ export class RebuildEngine {
     if (worked.overTime === true)
       return await this.unfinished(step, `the builder was not finished after ${String(settings.minutes.builder)} minutes`);
     // A helper it left running could still write into the folder while the commit is made.
-    if ((await this.deps.ferrets.stopAll(worked.ferret, 'the builder has finished')) > 0) return 'waits';
+    if ((await this.deps.ferrets.stopAll(worked.ferret, 'the builder has finished')) > 0)
+      return await this.trouble(step, 'the end of the builder', 'a ferret it started still runs and cannot be stopped');
 
     if (!(await this.holds(step))) return 'waits';
     const message = `${step.plan.title}\n\nBuilt for ${run.task} in round ${String(round.n)}.`;
@@ -357,6 +358,8 @@ export class RebuildEngine {
       return folder.ok ? ok({ attempt: held, folder: folder.value }) : folder;
     }
     if (!(await this.holds(step))) return ok(undefined);
+    // A reviewer of the round before may still test in this folder: nothing is put back, and nobody builds, under its feet.
+    if ((await this.stopLeft(run.task)).size > 0) return err('a ferret of the round before still works in it and cannot be stopped');
     // Every try of a run starts from the same commit: the one the lead's folder was on when the run began.
     const first = book.tries.find(each => each.generation === run.generation)?.base;
     const base = first === undefined ? await this.deps.git.head(run.lead, run.config.folder) : ok(first);
@@ -406,7 +409,8 @@ export class RebuildEngine {
       return await this.keeper.look(
         row,
         row.ferret,
-        turn === 1 ? (row.startedAt ?? row.savedAt) : row.savedAt,
+        // A woken builder's clock began when it was woken; a fresh one's when it left the start line.
+        Math.max(row.savedAt, row.startedAt ?? 0),
         settings.minutes.builder,
       );
     const before = mine.findLast(each => each.visit < turn && each.ferret !== null)?.ferret;
@@ -925,28 +929,50 @@ export class RebuildEngine {
   }
 
   /**
-   * Every ferret of a finished round, and the helpers it started, is asked to stop and then forgotten; when nobody of a finished run is
-   * left its folder goes too. The rows say who is left, so a restart finds them. The lead is no seat and is never touched.
+   * Every ferret of a finished round, and the helpers it started, is asked to stop and then forgotten. The rows say who is left, so a
+   * restart finds them. The lead is no seat and is never touched. Answers the tasks somebody still runs for.
    */
-  private async sweep(): Promise<void> {
-    const { seats, ferrets, runs, tries, nowMs } = this.deps;
+  private async stopLeft(only?: string): Promise<ReadonlySet<string>> {
+    const { seats, ferrets, nowMs } = this.deps;
     const still = new Set<string>();
     for (const seat of await seats.leftOver()) {
+      if (only !== undefined && seat.task !== only) continue;
       // One that does not answer never holds up the others.
       const left = await ferrets.stopAll(seat.ferret, 'its round of the loop is over').catch(() => 1);
       if (left > 0) still.add(seat.task);
       else await seats.ended(seat, nowMs());
     }
+    return still;
+  }
+
+  /** Whoever is left of a finished round is stopped; when nobody of a finished run is left its folder goes too. */
+  private async sweep(): Promise<void> {
+    const { seats, runs, nowMs } = this.deps;
+    const still = await this.stopLeft();
     // The first look of a daemon goes back to the beginning: it may have been off for days since the end it did not finish clearing.
     const since = this.lookedBack ? nowMs() - FOLDER_LOOK_MS : 0;
     for (const { task, generation } of await seats.endedSince(since)) {
       const key = `${task}:${String(generation)}`;
       if (still.has(task) || this.driving.has(task) || this.emptied.has(key)) continue;
       const run = await runs.get(task);
-      if (run?.generation === generation && run.state !== 'active' && RebuildEngine.owns(run)) await tries.close(tryRunOf(run));
-      this.emptied.add(key);
+      const ours = run?.generation === generation && run.state !== 'active' && RebuildEngine.owns(run);
+      if (!ours || (await this.givesBack(run))) this.emptied.add(key);
     }
     this.lookedBack = true;
+  }
+
+  /** The folder of a finished run is saved and removed, and the lead hears where a build that did not pass is kept. */
+  private async givesBack(run: RoundRunRow): Promise<boolean> {
+    const { tries, seats, nowMs, warn } = this.deps;
+    const closed = await tries.close(tryRunOf(run));
+    const isNews = run.state !== 'passed' && nowMs() - (run.endedAt ?? 0) <= FOLDER_LOOK_MS;
+    if (!closed.ok) {
+      warn('the folder of a finished loop still stands', { task: run.task, error: closed.error });
+      if (isNews)
+        await seats.tellAfter(run, 'stays', `What was built last could not be saved (${closed.error}), so the loop’s folder stays where it is.`, nowMs());
+    } else if (isNews && closed.value.kept !== undefined)
+      await seats.tellAfter(run, 'kept', `What was built so far is kept: ${closed.value.kept}`, nowMs());
+    return closed.ok;
   }
 }
 

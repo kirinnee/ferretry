@@ -2,6 +2,7 @@
 import type { FerretId, FerretsApi, LaunchOrigin } from '@ferretry/core-ferrets/contract';
 import { err, ok } from '@ferretry/std';
 import type { LoopFerrets, LoopParts, SeatLook } from './ports.ts';
+import type { MissingRuntimes } from './runtimes-here.ts';
 
 const agent = (ferret: string): LaunchOrigin => ({ kind: 'agent', ferret: ferret as FerretId });
 
@@ -10,7 +11,7 @@ const WAITS: readonly string[] = ['refused', 'login_unavailable', 'runner_unavai
 
 type Port = Pick<FerretsApi, 'start' | 'resume' | 'stop' | 'get' | 'children' | 'rosterComplete'>;
 
-export function loopFerrets(ferrets: Port, today: LoopParts['ferrets']): LoopFerrets {
+export function loopFerrets(ferrets: Port, today: LoopParts['ferrets'], missing: MissingRuntimes): LoopFerrets {
   const look = async (ferret: string): Promise<SeatLook> => {
     // Asked first: a roster that is still loading after a restart does not know the ferret yet, which is no sign that it ended.
     const complete = (await ferrets.rosterComplete?.()) !== false;
@@ -46,7 +47,9 @@ export function loopFerrets(ferrets: Port, today: LoopParts['ferrets']): LoopFer
       if (started.ok) return ok({ ferret: started.value });
       const { error } = started;
       if (error.code === 'failed' && error.over === true) return err({ why: error.reason, kind: 'over' });
-      return err({ why: error.reason, kind: WAITS.includes(error.code) ? 'waits' : 'error' });
+      // A runtime that was taken away is refused in the same way as one that is used up, and only the second comes back.
+      const waits = WAITS.includes(error.code) && (await missing([request.runtime])).length === 0;
+      return err({ why: error.reason, kind: waits ? 'waits' : 'error' });
     },
     look,
     wake: async (ferret, words) => {
@@ -56,12 +59,18 @@ export function loopFerrets(ferrets: Port, today: LoopParts['ferrets']): LoopFer
     stopAll: async (ferret, reason) => {
       let left = 0;
       for (const each of tree(ferret)) {
-        if ((await look(each)).standing !== 'live') continue;
-        await ferrets.stop(each as FerretId, 'polite', reason);
-        if ((await look(each)).standing === 'live') left += 1;
+        try {
+          if ((await look(each)).standing !== 'live') continue;
+          await ferrets.stop(each as FerretId, 'polite', reason);
+          if ((await look(each)).standing === 'live') left += 1;
+        } catch {
+          // A terminal that cannot be killed makes the stop throw: that one still runs, and the others are stopped all the same.
+          left += 1;
+        }
       }
       return left;
     },
     leadStanding: async lead => await today.leadStanding(lead),
+    missing,
   };
 }

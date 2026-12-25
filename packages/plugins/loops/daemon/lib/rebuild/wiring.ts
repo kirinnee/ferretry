@@ -4,6 +4,7 @@ import type { KernelPorts } from '@ferretry/kernel/contract';
 import type { WorkerDb } from '@ferretry/kernel/worker-db';
 import { seconds } from '@ferretry/std';
 import type { BoardApi } from '@ferretry/plugin-board/contract';
+import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
 import type { PlacementApi } from '@ferretry/plugin-terminals/contract';
 import {
   type Book,
@@ -24,6 +25,7 @@ import { History } from './history.ts';
 import { leadFolder } from './lead-folder.ts';
 import { NowSource } from './now.ts';
 import type { LoopChoice, LoopElsewhere, LoopParts } from './ports.ts';
+import { missingRuntimes } from './runtimes-here.ts';
 import { type SeatOfFerret, SeatStore } from './seat-store.ts';
 import { RebuildStart, passWords } from './start.ts';
 import { stopWords } from './stop-words.ts';
@@ -81,6 +83,7 @@ export function buildRebuild(input: {
   readonly uses: {
     readonly board: { current(): BoardApi | undefined };
     readonly placement: { current(): PlacementApi | undefined };
+    readonly runtimes: { current(): RuntimesApi | undefined };
   };
   readonly parts: LoopParts;
 }): RebuildWiring {
@@ -105,7 +108,7 @@ export function buildRebuild(input: {
   const kick = (): void => kernel.jobs.kick(REBUILD_JOB);
   const books = new BookStore(kernel.state);
   const seats = new SeatStore(input.store, input.db);
-  const ferrets = loopFerrets(input.needs.ferrets, parts.ferrets);
+  const ferrets = loopFerrets(input.needs.ferrets, parts.ferrets, missingRuntimes(() => uses.runtimes.current()));
   const history = new History(rounds, books);
   const shared = { ...parts, rounds, books, seats, ferrets, choice, settings, nowMs, warn };
   const now = new NowSource(shared);

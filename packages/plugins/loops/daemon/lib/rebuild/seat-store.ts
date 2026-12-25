@@ -154,6 +154,37 @@ export class SeatStore {
     return rows.length > 0;
   }
 
+  /** A line for the lead about a run that is over already (the ledger's own `enqueue` speaks only of running ones). Once per kind. */
+  async tellAfter(
+    run: { readonly task: string; readonly generation: number; readonly lead: string },
+    kind: string,
+    text: string,
+    at: number,
+  ): Promise<void> {
+    await this.store.writeSelf(
+      `after-end:${run.task}:${String(run.generation)}:${kind}`,
+      { task: run.task, generation: run.generation, kind },
+      [
+        {
+          sql: `INSERT INTO round_outbox (task, generation, round, visit, kind, terminal, recipient, message, created_at)
+                  SELECT ?, ?, COALESCE((SELECT MAX(n) FROM rounds WHERE task = ? AND generation = ?), 0), 0, ?, 1, ?, ?, ?
+                  WHERE 1 ON CONFLICT (task, generation, round, visit, kind) DO NOTHING`,
+          params: [
+            run.task,
+            run.generation,
+            run.task,
+            run.generation,
+            kind,
+            run.lead,
+            JSON.stringify({ type: 'text', text, note: true, wake: true }),
+            at,
+          ],
+        },
+      ],
+      { entity: 'round', id: run.task },
+    );
+  }
+
   /** The runs that ended after `since`, the newest first. */
   async endedSince(since: number): Promise<readonly { readonly task: string; readonly generation: number }[]> {
     return unwrap(
