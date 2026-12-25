@@ -26,10 +26,10 @@ nobody's turn. The summary is the whole notification; `--body` is the longer rea
 - `fy attention notify` is the same command under its old name (deprecated, like the rest of `fy attention`).
 - A notice's summary cannot be exactly `agenda`: `fy notify agenda` is the mode switch below.
 
-Every ferret is told this rule, whatever its mode (`NOTIFY_INSTRUCTION` in `@ferretry/fleet`, quoted
-verbatim; `fy` is the binary name):
+A lead is told this rule only while the Agenda plugin is off (`packages/core/asks/instructions/notify.md`, quoted verbatim). With the agenda on no notice is
+taught: only what stands on the agenda is guaranteed to reach the owner, so a result, a blocker and a decision made for them are items. `fy notify` still works there.
 
-> Notify: a notice is a tap on the shoulder, not the place where something stands. Every result, answer and question for the owner is an agenda item. Beside it, when they should look soon (a blocker, a decision you made for them): `fy notify "<summary>" [--body "<detail>"]`, a quiet notice. Add `--buzz` only when it must reach their phone now. Never notify progress or chatter.
+> Notify: a notice is a tap on the shoulder, beside what you wrote for the owner, never instead of it. When they should look soon (a blocker, a decision you made for them): `fy notify "<summary>" [--body "<detail>"]`. Add `--buzz` only when it must reach their phone now. Never notify progress.
 
 ## When the phone buzzes
 
@@ -47,6 +47,13 @@ is, a notice without `--ping`, the owner's own moves — moves the Inbox badge a
 A task ask is the task's one signal: it pushes when it is put on its agenda (row 5) and that agenda is left out
 of a stop only while its sole open items are task asks, so a ferret that stops with only such an agenda waiting makes
 no stop push, and a question it asked on the same agenda is counted. An internal task (a ferret's own errand) never asks, so it never buzzes.
+
+**A decision about a task** is such an ask too, with the Agenda on or off: a plan that waits for the yes, work nobody else has seen, a change that
+is not committed. It buzzes once, with its title alone; the tap opens its item on the Agenda, and with the Agenda off the chat of the task's
+ferret, where its buttons are. A result that only wants a Got it never buzzes. Neither does an item that was already open when the daemon
+started, so an update never sends a message about old ones (one raised in the last moment before a stop loses its message). A plan its ferret writes again while it waits is a new item in the place of the
+closed one, so it has its own message: the first one no longer leads to a button. Declared gaps: it comes also while the app is open; with
+the Agenda off nothing takes the line off another device once it is answered.
 
 An input always counts as inside the window (row 2), so it pushes once the moment it is raised, unless it is
 **quiet** (below). An

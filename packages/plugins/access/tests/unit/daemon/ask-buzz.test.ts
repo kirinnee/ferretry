@@ -5,7 +5,13 @@
  * ledger. Agenda sends no ask buzz (its own test), so with it on the phone still hears one.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { type AsksApiV2, AsksChangedV2, type RaiseInput } from '@ferretry/core-asks/contract/v2';
+import {
+  type AskFull,
+  type AsksApiV2,
+  AsksChangedV2,
+  type OwnerDecision,
+  type RaiseInput,
+} from '@ferretry/core-asks/contract/v2';
 import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { FULL_DEVICE_GRANTS } from '@ferretry/core-gate/contract';
 import { FakeGate } from '@ferretry/core-gate/contract/testing';
@@ -22,9 +28,9 @@ const DEVICE = `fy_device_id_${'p'.repeat(22)}`;
 const AT = '2026-11-10T09:00:00.000Z';
 
 /** Access alone on the kernel's test host (no Agenda), one paired device with ONE push enrolment, and a counting push service. */
-async function world(ledger?: string) {
+async function world(ledger?: string, change: (asks: AsksApiV2) => AsksApiV2 = asks => asks) {
   const store = new StubAsksV2Store();
-  const asks = store.view('plugin-a');
+  const asks = change(store.view('plugin-a'));
   const pushes: string[] = [];
   const host = await testHost({
     plugins: [daemon],
@@ -182,6 +188,46 @@ describe('the ask buzz, with the Agenda plugin off', () => {
     const again = await raise(second.asks, 'e1', { card: true });
     await announce(second.host, again, 2);
     expect(second.pushes).toHaveLength(0);
+  });
+
+  /** Asks with one item of a plugin's in it, raised at `at`, and what it says of the decision. */
+  const withItem = (
+    at: string,
+    decisionOf: (() => Promise<OwnerDecision | undefined>) | undefined,
+    extra: Partial<AskFull> = {},
+  ) => {
+    const item = { id: 'A1', type: 'agenda', state: 'open', waiting: 'owner', title: 'Approve the plan', urgency: 1 };
+    const full = { ...item, about: { kind: 'machine' }, raisedBy: 'daemon', at, ...extra } as unknown as AskFull;
+    return async () =>
+      await world(undefined, asks => Object.assign(asks, { show: async () => full, decisionOf }) as AsksApiV2);
+  };
+  const LATER = '2099-01-01T00:00:00.000Z';
+
+  test('a plan that waits for the yes buzzes once, though it is stored about the machine', async () => {
+    const { host, pushes } = await withItem(LATER, async () => ({ ferret: 'f1' }))();
+    await announce(host, 'A1', 3);
+    expect(pushes).toHaveLength(1);
+  });
+
+  test('an item that already waited when the daemon started buzzes nothing: an update says nothing of old ones', async () => {
+    const { host, pushes } = await withItem('2001-01-01T00:00:00.000Z', async () => ({ ferret: 'f1' }))();
+    await announce(host, 'A1', 2);
+    expect(pushes).toHaveLength(0);
+    expect(host.state('access').files.get('ask-buzzes.jsonl') ?? '').not.toContain('ask:A1');
+  });
+
+  test('no decision, no buzz: a result to read, one that cannot be read, a build that cannot say, a ferret’s own item', async () => {
+    const yes = async () => ({ ferret: 'f1' });
+    for (const make of [
+      withItem(LATER, async () => undefined),
+      withItem(LATER, async () => await Promise.reject(new Error('it cannot be read'))),
+      withItem(LATER, undefined),
+      withItem(LATER, yes, { raisedBy: 'agent', from: 'f1' } as Partial<AskFull>),
+    ]) {
+      const { host, pushes } = await make();
+      await announce(host, 'A1');
+      expect(pushes).toHaveLength(0);
+    }
   });
 
   test('an ask that is gone by the time it is read buzzes nothing, and says nothing', async () => {

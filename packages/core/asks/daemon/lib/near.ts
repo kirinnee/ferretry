@@ -22,7 +22,7 @@ export interface NearCandidate extends NearText {
   readonly from: string | undefined;
   /** The card it is about (`F12`), when it is about one. */
   readonly card: string | undefined;
-  /** An agenda written as an item (it has a page): its sentences name the `fy agenda` verbs, not `fy topic agenda`. */
+  /** An agenda written as an item (it has a page): its sentences name the `fy agenda` verbs, not `fy agenda doc`. */
   readonly page?: boolean;
 }
 
@@ -134,15 +134,15 @@ export function nearSentence(
 ): string {
   const id = ref.replace(/^\^/u, '');
   const what = `${ref} «${verdict.item.title}», which is open`;
-  const read = noun === 'topic' ? 'topic show' : noun === 'agenda' ? 'topic agenda show' : 'agenda show';
-  const write = noun === 'topic' ? 'topic put' : noun === 'agenda' ? 'topic agenda put' : 'agenda put';
+  const read = noun === 'topic' ? 'topic show' : noun === 'agenda' ? 'agenda doc show' : 'agenda show';
+  const write = noun === 'topic' ? 'topic put' : noun === 'agenda' ? 'agenda doc put' : 'agenda put';
   const again =
     door === 'item'
       ? 'add the item file again'
       : noun === 'topic'
         ? 'run topic new again'
         : noun === 'agenda'
-          ? 'run topic agenda new again'
+          ? 'run agenda doc new again'
           : 'add it again';
   const ontoIt =
     door === 'item' && noun === 'topic' && verdict.own

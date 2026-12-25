@@ -53,8 +53,12 @@ interface Call {
   readonly quiet: boolean | undefined;
 }
 
-export async function world(home?: string) {
-  const half = await asksHalf({}, home === undefined ? {} : { home });
+/** `topics`: whether the Topics plugin runs beside Asks. */
+export async function world(home?: string, topics = true) {
+  const half = await asksHalf(
+    topics ? { 'topics.live:topics': { live: true } } : {},
+    home === undefined ? {} : { home },
+  );
   const calls: Call[] = [];
   /** A read the next call refuses with this, once (a step-up the owner has not confirmed yet). */
   const refuse: { next: unknown } = { next: undefined };

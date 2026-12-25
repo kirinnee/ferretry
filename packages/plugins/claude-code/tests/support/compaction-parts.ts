@@ -2,7 +2,7 @@ import type { LaunchPart } from '@ferretry/core-ferrets/contract';
 import { compactionExtrasOf } from '@ferretry/core-ferrets/contract';
 import { claudeCompactionHooks } from '../../daemon/lib/harness/compaction.ts';
 
-/** What Agenda hands the launch of a lead, in the words Agenda owns (`plugins/agenda/daemon/lib/launch-parts.ts`). */
+/** What Agenda and Topics hand the launch of a lead, in the words each owns (`daemon/lib/launch-parts.ts` and `daemon/launch-parts.ts`). */
 export const AGENDA_ADDS: readonly LaunchPart[] = [
   {
     kind: 'compaction',
@@ -16,8 +16,7 @@ export const AGENDA_ADDS: readonly LaunchPart[] = [
   {
     kind: 'compaction',
     order: 51,
-    reabsorb:
-      'Your topics, if you have any: `fy topic ls` marks yours; `fy topic show <id>` for each of yours, `fy topic agenda show <id>` for each item.',
+    reabsorb: 'Your topics, if you have any: `fy topic ls` marks yours; `fy topic show <id>` for each of yours.',
     page: '',
     keep: 'your topic ids',
   },
@@ -25,7 +24,7 @@ export const AGENDA_ADDS: readonly LaunchPart[] = [
     kind: 'compaction',
     order: 52,
     reabsorb:
-      'Your other open agenda items: `fy agenda ls`, then `fy agenda show <id>` for each. `fy agenda all` prints everything you hold open on one page.',
+      'Your other open agenda items: `fy agenda all` prints everything you hold open on one page, then `fy agenda show <id>` for each.',
     page: 'Everything you hold open for the owner is printed there too; `fy agenda all` prints the page again.',
     keep: 'your open agenda item ids',
     reread: 'the agenda',

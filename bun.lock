@@ -283,8 +283,6 @@
         "zod": "4.4.3",
       },
       "devDependencies": {
-        "@ferretry/plugin-board": "workspace:*",
-        "@ferretry/plugin-loops": "workspace:*",
         "@happy-dom/global-registrator": "^20.11.1",
         "@types/react": "^19.0.0",
         "@types/react-dom": "^19.0.0",
@@ -321,7 +319,6 @@
         "@ferretry/core-gate": "workspace:*",
         "@ferretry/kernel": "workspace:*",
         "@ferretry/plugin-conversation": "workspace:*",
-        "@ferretry/plugin-loops": "workspace:*",
         "@ferretry/plugin-projects": "workspace:*",
         "@ferretry/plugin-usage": "workspace:*",
         "@ferretry/std": "workspace:*",
@@ -1215,6 +1212,15 @@
         "react-dom": "^19.0.0",
       },
     },
+    "packages/plugins/topics": {
+      "name": "@ferretry/plugin-topics",
+      "version": "5.0.0",
+      "dependencies": {
+        "@ferretry/core-asks": "workspace:*",
+        "@ferretry/core-ferrets": "workspace:*",
+        "@ferretry/kernel": "workspace:*",
+      },
+    },
     "packages/plugins/updates": {
       "name": "@ferretry/plugin-updates",
       "version": "5.0.0",
@@ -1559,6 +1565,8 @@
     "@ferretry/plugin-tidy": ["@ferretry/plugin-tidy@workspace:packages/plugins/tidy"],
 
     "@ferretry/plugin-tools": ["@ferretry/plugin-tools@workspace:packages/plugins/tools"],
+
+    "@ferretry/plugin-topics": ["@ferretry/plugin-topics@workspace:packages/plugins/topics"],
 
     "@ferretry/plugin-updates": ["@ferretry/plugin-updates@workspace:packages/plugins/updates"],
 

@@ -7,22 +7,36 @@
 import { useAskList } from '../../hooks/use-ask-list.ts';
 import { useAuditEntries, useTaskHistory } from '../../hooks/use-places.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
+import type { AskList } from '../../lib/ask-store.ts';
 import { ARCHIVED_QUERY, CLOSED_QUERY } from '../../lib/places.ts';
 import { archivedEntry, closedEntry, logHasMore, mergeLog } from '../../lib/places-log.ts';
 import { LogRow } from './log-row.tsx';
 import { PlaceStatus } from './place-status.tsx';
 
+/** A source that is not there: read to its end, with nothing in it. */
+const NO_LIST: Pick<AskList, 'rows' | 'next' | 'reading' | 'failed' | 'complete'> = {
+  rows: [],
+  next: null,
+  reading: false,
+  failed: false,
+  complete: true,
+};
+
 export function LogPlace({
   runtime,
   onOpen,
   onOpenCard,
+  topicsOff = false,
 }: {
   readonly runtime: AgendaRuntime;
   readonly onOpen: (ask: string, ferret: string) => void;
   readonly onOpenCard: (id: string) => void;
+  /** Topics are switched off on this machine: the Log does not tell of archived ones. */
+  readonly topicsOff?: boolean;
 }) {
   const closed = useAskList(runtime, CLOSED_QUERY, { names: false });
-  const archived = useAskList(runtime, ARCHIVED_QUERY, { names: false });
+  const topics = useAskList(runtime, ARCHIVED_QUERY, { names: false, enabled: !topicsOff });
+  const archived = { list: topicsOff ? NO_LIST : topics.list, more: topics.more };
   const audit = useAuditEntries(runtime.client);
   const tasks = useTaskHistory(runtime.client);
   const sources = [
