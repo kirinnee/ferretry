@@ -18,8 +18,9 @@ afterEach(async () => {
 const NOW = Date.parse('2026-08-01T12:00:00.000Z');
 const savedAt = NOW - 3_600_000;
 
-for (const phone of [false, true])
-  describe(`the board of a machine that is away (${phone ? 'phone' : 'desktop'})`, () => {
+const CASES = [false, true].flatMap(phone => [true, false].map(named => ({ phone, named })));
+for (const { phone, named } of CASES)
+  describe(`the board of a machine that is away (${phone ? 'phone' : 'desktop'}, ${named ? 'its names kept' : 'no name kept'})`, () => {
     it('shows the kept tasks at once, their age and why, and sends nothing', async () => {
       const silent = deferred<never>();
       let writes = 0;
@@ -29,6 +30,7 @@ for (const phone of [false, true])
           version: async () => await silent.promise,
           counts: async () => await silent.promise,
           find: async () => await silent.promise,
+          peekProjectNames: async () => (named ? [{ id: PROJECT as never, name: 'atlas' }] : []),
           peekCounts: async () => ({
             body: {
               counts: { ...COUNTS, closedHidden: 7 },
@@ -74,10 +76,13 @@ for (const phone of [false, true])
       await settleUntil(() => root.textContent?.includes('Paint the shed') === true, 'the kept task', interact);
       expect(root.textContent).not.toContain('Reading the board');
       expect(root.querySelector('[data-stale-mark]')?.textContent).toMatch(
-        /^As of .+\. What changed on Laptop since then is not here yet\. Project names are not kept on this device\.$/u,
+        named
+          ? /^As of .+\. What changed on Laptop since then is not here yet\.$/u
+          : /^As of .+\. What changed on Laptop since then is not here yet\. Some project names were not kept on this device\.$/u,
       );
       expect(root.textContent).toContain('7 done hidden');
-      expect(root.textContent).toContain('A project on Laptop');
+      expect(root.textContent?.includes('A project on Laptop')).toBe(!named);
+      expect(root.textContent?.includes('atlas')).toBe(named);
       expect(root.textContent).not.toContain(PROJECT.slice(0, 8));
 
       silent.reject(new Error('no connection'));
