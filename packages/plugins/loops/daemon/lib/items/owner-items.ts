@@ -223,12 +223,13 @@ export class OwnerItems {
           const known = await this.known(asks, key);
           if (known === 'open' || known === 'dismissed') return;
           if (known === 'none') {
+            const taskTitle = (await this.deps.board.hold(watch.task))?.title;
             await asks.raise(
               {
                 kind: 'reply',
-                title: watchItemTitle(watch.task),
+                title: watchItemTitle(taskTitle),
                 why: watchItemWhy(),
-                context: watchItemContext(watch),
+                context: watchItemContext({ lead: watch.lead, taskTitle }),
                 urgency: 2,
                 about: { kind: 'task', ref: watch.task },
                 raisedBy: 'daemon',
@@ -302,7 +303,7 @@ export class OwnerItems {
         const round = Number(parts[3]);
         const key = heldAskKey(run.task, run.generation, round);
         if ((await this.known(asks, key)) !== 'none') return;
-        const facts = { task: run.task, round, words: hold.words, taskTitle: board?.title };
+        const facts = { round, words: hold.words, taskTitle: board?.title };
         await asks.raise(
           {
             kind: 'reply',
