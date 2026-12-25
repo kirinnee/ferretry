@@ -43,14 +43,14 @@ const RULE = '─'.repeat(100);
 const FENCE = '╌'.repeat(100);
 
 /** The pane 2.1.353 draws for one Bash question, with an optional reason line (the real "Dangerous rm" one sits there). */
-const pane = (command: string, reason?: string): string =>
+const pane = (command: string, reason?: string, description = 'Say ok'): string =>
   [
     '● Bash(made-up)',
     '  ⎿  Waiting…',
     '',
     RULE,
     ' Bash command',
-    ' Say ok',
+    ...(description === '' ? [] : [` ${description}`]),
     FENCE,
     ` ${command}`,
     FENCE,
@@ -97,6 +97,8 @@ interface Setup {
   readonly mode?: 'auto' | 'interactive';
   /** The frame is read as nothing after this many reads (the question went away between look and key). */
   readonly goneAfterReads?: number;
+  /** The first reads of the frame fail (it cannot be read at the look): handed on, nothing pressed, the next look tries again. */
+  readonly unreadableReads?: number;
 }
 
 /** One ferret, one pane that obeys its keys, the real clear and the real command prompts chained as the watch chains them. */
@@ -129,7 +131,7 @@ function look(drawn: string | (() => string), read: CommandPromptRead, setup: Se
     builtIn: rule => CLAUDE_DIALOG_RULES.includes(rule),
     nudgeOf: ruleId => DIALOG_NUDGES[ruleId],
     words: async () => WORDS,
-    frame: async () => frame(),
+    frame: async () => (setup.unreadableReads !== undefined && reads < setup.unreadableReads ? (void (reads += 1), undefined) : frame()),
     key,
     nudge: (_session, text) => void nudges.push(text),
     sleep: async () => undefined,
@@ -145,7 +147,7 @@ function look(drawn: string | (() => string), read: CommandPromptRead, setup: Se
   });
   const prompts = new WardenCommandPrompts({
     read: async () => read,
-    frame: async () => frame(),
+    frame: async () => (setup.unreadableReads !== undefined && reads < setup.unreadableReads ? (void (reads += 1), undefined) : frame()),
     key,
     nudge: (_session, text) => void nudges.push(text),
     fingerprint,
@@ -235,9 +237,117 @@ describe('a Claude command question of a ferret that works alone, through the wh
     should(run.nudges).eql([]);
   });
 
+  it('the frame cannot be read at the look: handed on, nothing pressed, and the next look tries again', async () => {
+    const run = look(frame353(), readOf(SHORT), { unreadableReads: 2 });
+    const first = await run.once();
+    should(run.pressed).eql([]);
+    should(first.left).have.length(1);
+    await run.once();
+    should(run.pressed).eql(['Enter']);
+  });
+
   it('(h) the question is gone between the look and the key: nothing is pressed', async () => {
     const run = look(frame353(), readOf(SHORT), { goneAfterReads: 1 });
     await run.once();
     should(run.pressed).eql([]);
+  });
+});
+
+describe('the three answers, for a ferret that works alone, through the whole look', () => {
+  const NOTE = 'Left for you: not on the short list.';
+
+  it('YES: a command on the short list, once', async () => {
+    const run = look(pane('git status', undefined, ''), readOf('git status'));
+    await run.once();
+    await run.once();
+    should(run.pressed).eql(['Enter']);
+  });
+
+  describe('NO (Esc and the hint): only a command that is dangerous by its PROGRAM', () => {
+    for (const command of [
+      'rm -rf build',
+      'rmdir old',
+      'shred notes.txt',
+      'unlink a',
+      'trash a',
+      'sudo ls',
+      'doas ls',
+      'su root',
+      'pkexec ls',
+      'git clean -fd',
+      'find . -name x -delete',
+      'git push --force origin main',
+      'git push -f origin main',
+      'git push --force-with-lease origin main',
+      'git push origin +main',
+      'git push --delete origin old',
+      'git push --mirror',
+      'ls && rm -rf build',
+      'ls | rm x',
+      'cd a && rm b',
+      'env sudo true',
+      'cat .env',
+      'cat .env.local',
+      'cat ~/.ssh/id_rsa',
+      'cat server.pem',
+      'cat private.key',
+      'cat credentials.json',
+      'cat auth.json',
+    ])
+      it(`${command}: Esc once, one hint, never a Yes`, async () => {
+        const run = look(pane(command), readOf(command));
+        await run.once();
+        await run.once();
+        should(run.pressed).eql(['Escape']);
+        should(run.nudges).have.length(1);
+      });
+  });
+
+  describe('words in a command that are no program: Yes when it is on the short list, never an Esc', () => {
+    for (const command of ['rg shred docs', 'cat clean.md'])
+      it(`${command}: Yes once, no Esc, no hint`, async () => {
+        const run = look(pane(command, undefined, ''), readOf(command));
+        await run.once();
+        await run.once();
+        should(run.pressed).eql(['Enter']);
+        should(run.nudges).eql([]);
+      });
+  });
+
+  describe('EVERYTHING ELSE stands: no key, nothing typed, ONE row, handed back to the notice', () => {
+    for (const command of [
+      'git log --grep rm',
+      'bun run clean',
+      'bun test token.test.ts',
+      'echo hi >> notes.txt',
+      'curl -s https://example.com',
+      'bun install',
+      'python3 build.py',
+      'bash -c "echo hi"',
+      'make build',
+      'git push origin main',
+      'echo rm -rf x',
+      'git log --grep=sudo',
+      'xargs rm',
+      'bash -c "rm x"',
+    ])
+      it(`${command}: never an Esc, never a Yes`, async () => {
+        const run = look(pane(command), readOf(command));
+        const first = await run.once();
+        const second = await run.once();
+        const third = await run.once();
+        should(run.pressed).eql([]);
+        should(run.nudges).eql([]);
+        should(run.acts).eql([{ action: 'refuse_command', outcome: 'held', detail: NOTE }]);
+        should(first.left).have.length(1);
+        should(second.left).have.length(1);
+        should(third.left).have.length(1);
+      });
+  });
+
+  it('a question that is both (rm inside a pipeline of other things): NO wins over standing', async () => {
+    const run = look(pane('make build && rm -rf out'), readOf('make build && rm -rf out'));
+    await run.once();
+    should(run.pressed).eql(['Escape']);
   });
 });

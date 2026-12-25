@@ -61,8 +61,8 @@ import {
 } from '@ferretry/core-ferrets/contract';
 import {
   type CommandJudgement,
-  UNTRUSTED,
   type CommandProvenance,
+  answerOf,
   isPlainCommand,
   judgeCommand,
   type RefusalKind,
@@ -72,6 +72,7 @@ import {
 import type { ClearFrame } from './dialog-clear.ts';
 import type { WatchedDialog } from './dialog-watch.ts';
 import { isDriven, type ScreenState, stateAllows } from './interactive-gate.ts';
+import type { DeclineEnds } from './decline-ends.ts';
 import type { MachineMembersStore } from './machine-notices.ts';
 import { SerialQueue } from './serial-queue.ts';
 import type { GuardedKey } from './guarded-key.ts';
@@ -80,6 +81,12 @@ import { hasMaskMarker } from './command-overrules.ts';
 import { isRecordedBashPrompt } from './owner-prompt-frame.ts';
 import { readClaudeBashFrame } from './claude-dialog.ts';
 import { UNREAD_QUESTION_NOTE } from '../../contract/index.ts';
+
+/** The ONE row's words for a question left standing because it is not on the short list (the existing `refuse_command` row, outcome `held`). */
+const LEFT_FOR_YOU_NOTE = 'Left for you: not on the short list.';
+
+/** The ONE row's words for a dangerous question left standing because the Warden's No has reached one of its two ends. */
+const LEFT_AFTER_NOS_NOTE = 'Left for you: the Warden has said no to this ferret too often.';
 
 /** The key the unresolved episodes are kept under in the Warden's state file. */
 export const COMMAND_PROMPT_REF = 'warden:command-prompt';
@@ -192,6 +199,11 @@ export interface CommandPromptPorts {
   /** What can be proved of an interactive ferret's screen (`interactive-gate.ts`). Absent: nothing can, so it is never pressed. */
   screenState?(sessionId: string): Promise<ScreenState>;
   nowMs(): number;
+  /**
+   * The two ends of the Warden's No (3 in a row, 10 in 60 minutes), kept across restarts. Absent: no end, as before the ends existed.
+   * What is counted: a No sent by the command step, a Yes sent by it, and a person's answer to a question it left standing.
+   */
+  readonly ends?: DeclineEnds;
   /** `[episode, state, ...]` per ferret whose prompt is still unresolved. */
   readonly memory: MachineMembersStore;
   /**
@@ -543,6 +555,10 @@ export class WardenCommandPrompts {
         else if (said.absent + 1 >= ABSENT_LOOKS_TO_FORGET) this.said.delete(sessionId);
         else said.absent += 1;
       }
+      // A question left standing that is gone now was answered by a person (or the ferret ended): the Warden's No count starts from 0.
+      for (const [sessionId, entry] of Object.entries(memory))
+        if (entry[1] === OWNERS && !unreadable.includes(sessionId) && next[sessionId]?.[0] !== entry[0])
+          await this.ports.ends?.answered(sessionId);
       for (const [sessionId, entry] of Object.entries(memory)) {
         if (seen.has(sessionId) || entry[1] !== 'failed' || entry[0] === undefined) continue;
         if (unreadable.includes(sessionId)) next[sessionId] = entry;
@@ -673,6 +689,27 @@ export class WardenCommandPrompts {
       (!judged.safe || (owner === undefined && read.command !== undefined && fyRmPaths(read.command) !== undefined))
     )
       return this.theOwners(sessionId, episode, next);
+    // THE THREE ANSWERS for a ferret that works alone: Yes only on the short list, No (Esc and the hint) only on a command that is
+    // dangerous by its program, and everything else stands: no key, nothing typed to the ferret, ONE row, and the question stays the
+    // notice's (the lead is told after three looks and Kirin sees it), as a question of the owner's does.
+    const answerKind =
+      !driven && owner === undefined && !judged.safe
+        ? answerOf(read.command, judgedDetail(frame, read), read.provenance)
+        : undefined;
+    if (answerKind === 'stand') {
+      this.ports.acted(sessionId, 'refuse_command', 'held', LEFT_FOR_YOU_NOTE, judged.by === 'jev' ? 'jev' : undefined);
+      return this.theOwners(sessionId, episode, next);
+    }
+    // THE TWO ENDS OF THE NO, asked ONCE when a dangerous question is first judged (a later look of the same question is the kept
+    // episode's, so a question left standing stays standing after the 15 minutes pass, and across a restart: the episode is in the memory).
+    if (
+      answerKind === 'no' &&
+      kept?.[0] !== episode &&
+      (await this.ports.ends?.ended(sessionId, read.launch ?? 'unknown', this.ports.nowMs())) === true
+    ) {
+      this.ports.acted(sessionId, 'refuse_command', 'held', LEFT_AFTER_NOS_NOTE, judged.by === 'jev' ? 'jev' : undefined);
+      return this.theOwners(sessionId, episode, next);
+    }
     // Offered only for a refusal the replay can actually press: the very frame shown now is one of the recorded layouts.
     const offerable = ownerShape(frame, read);
     const hidden = marked(frame, read);
@@ -760,11 +797,11 @@ export class WardenCommandPrompts {
     if (judged.overrule !== undefined && result === 'unproven') return unresolved();
     // A command the rules judged safe, on a frame that fails only the Yes checks (a rule or a `Bash command` line in the
     // scrollback, a tall command): left alone it would be parked on in silence every look until Claude's timer refuses it.
-    // It is declined the gentle way instead (Esc and the `untrusted` hint), which blames nobody.
+    // Under the three answers a doubt about a Yes is never a No: the question is left standing, like anything not on the short list.
     if (result === 'unproven' && driven) return this.theOwners(sessionId, episode, next);
     if (result === 'unproven') {
-      judged = UNTRUSTED;
-      result = await this.press(sessionId, read, false);
+      this.ports.acted(sessionId, 'refuse_command', 'held', LEFT_FOR_YOU_NOTE, judged.by === 'jev' ? 'jev' : undefined);
+      return this.theOwners(sessionId, episode, next);
     }
     if (result === 'held' && !driven) {
       // A hold that lasts is handed to the watch (which tells the lead) after a few looks, with nothing pressed; each look asks again.
@@ -820,6 +857,10 @@ export class WardenCommandPrompts {
       sessionId,
       kind,
     });
+    // What the two ends count: this No, this Yes of the Warden's, or a person's own Yes (the owner's allowance answers the question).
+    if (!judged.safe) await this.ports.ends?.declined(sessionId, read.launch ?? 'unknown', this.ports.nowMs());
+    else if (judged.by === 'owner') await this.ports.ends?.answered(sessionId);
+    else await this.ports.ends?.approved(sessionId);
     return { tell: false, pressed: 1 };
   }
 
