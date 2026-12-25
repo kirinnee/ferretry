@@ -263,6 +263,28 @@ export const LoginsUsedBy = defineHook('logins.used-by', {
   takers: ['runtimes'],
 });
 
+/** What Logins asks the plugin that already reads the person's own Claude account file: the two ids of the terminal's own account. */
+export interface HostAccount {
+  /**
+   * The two ids (`oauthAccount.accountUuid`, `.organizationUuid`) of the terminal's own Claude account, both or `undefined`; each only
+   * when it has the shape of an id. No other value of the file is handed over. Asked only when a conversation is moved onto the
+   * terminal's own login; nothing is kept.
+   */
+  ids(): Promise<{ readonly accountUuid: string; readonly organizationUuid: string } | undefined>;
+}
+
+/**
+ * `logins.host-account:<key>`: offered by Logins, provided by Runtimes (which already opens the person's `~/.claude.json` for the one
+ * field of the Claude channel's default), so Logins' two pinned sign-in files stay two and the kernel grants nothing new. With no
+ * provider, or one that throws, the ids are not known and a move onto the terminal's login is refused as before.
+ */
+export const LoginsHostAccount = defineHook('logins.host-account', {
+  mode: 'provide',
+  key: z.literal('runtimes'),
+  value: z.custom<HostAccount>(),
+  takers: ['runtimes'],
+});
+
 /** What Logins asks the plugin that measures spend: where a login stands against its budget. */
 export interface LoginBudgets {
   /** The standing of one login, or `undefined` when it has no budget. Synchronous: Usage keeps it in memory. */

@@ -1,6 +1,6 @@
 import { readdirSync } from 'node:fs';
 import { describe, expect, test } from 'bun:test';
-import { LoginChangesPort, LoginsUsedBy } from '@ferretry/plugin-logins/contract';
+import { LoginChangesPort, LoginsHostAccount, LoginsUsedBy } from '@ferretry/plugin-logins/contract';
 import { AutoResumeDecide, LaunchParts, RuntimeStart, StartDecide } from '@ferretry/core-ferrets/contract';
 import { ProfileSecrets } from '@ferretry/core-vault/contract';
 import { ITEM_NAME_PATTERN as StdItemNamePattern } from '@ferretry/std';
@@ -165,6 +165,7 @@ describe('runtimes contract', () => {
   test('Runtimes answers which runtimes use a login (logins.used-by) and whether an auto-resume may spend and which login a runtime starts with, and is the only plugin that writes logins', () => {
     expect(manifest.hooks?.takes).toEqual([
       { hook: LoginsUsedBy, key: 'runtimes' },
+      { hook: LoginsHostAccount, key: 'runtimes' },
       { hook: AutoResumeDecide },
       { hook: StartDecide },
       { hook: RuntimeStart, key: 'runtimes' },
