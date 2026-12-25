@@ -608,6 +608,8 @@ describe('a ferret page at phone width, every side panel mounted and none on sho
       });
 
     test(`${panel.key} holds no event stream or socket open while it is not on show`, async () => {
+      // A stream counts as DIALS of this panel's own page in its 30 s (not streams still open), and one beyond the chat is red only when a fresh
+      // second page of the same panel dials it too: a panel that really holds one dials it every time, the chat's own late dial lands in one run only.
       const held = await holdsBeyondChat(
         panel,
         ran.get(panel.key) ?? { requests: [], sockets: [], eventStreams: 0, drawn: [] },
