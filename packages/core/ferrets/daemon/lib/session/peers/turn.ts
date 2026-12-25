@@ -121,7 +121,7 @@ export interface TurnObservation {
   /** The pane shows a `login-ended` dialog: a hint for Logins to read the login's file, never a state of the turn. */
   readonly loginEndedHint?: true;
   /** The usage limit of now this look saw at the transcript's end (its own time and reset): the look after it is not a new one. */
-  readonly limitKey?: string;
+  readonly limitKey?: string | undefined;
   /** The harness dialog behind a `needs-input`, when that is what it is. */
   readonly prompt?: string | undefined;
   /** The tool-permission prompt behind a `needs-input`, when that is what it is. */

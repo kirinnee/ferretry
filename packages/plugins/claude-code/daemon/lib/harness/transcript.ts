@@ -297,6 +297,9 @@ const WINDOW_WORDS: Readonly<Record<string, string>> = {
   seven_day_sonnet: 'its weekly Sonnet limit',
 };
 
+/** The second line of a limit's notice that carries the instant the limit ends (epoch milliseconds). */
+const RESET_LINE = 'until-ms: ';
+
 /**
  * What Claude Code 2.1.353 writes when the subscription is at a limit: a SYNTHETIC assistant record (model `<synthetic>`)
  * with the top-level field `apiError: "usage_limit_reached"`. Only that field counts, never the words of the message (a
@@ -309,9 +312,6 @@ const WINDOW_WORDS: Readonly<Record<string, string>> = {
  * `rateLimitType` `seven_day_opus` or `seven_day_sonnet` being one model's, every other window and none given the login's.
  * Declared GAP: a limit answered as `error: "rate_limit"` WITHOUT `apiError` is not read at all.
  */
-/** The second line of a limit's notice that carries the instant the limit ends (epoch milliseconds). */
-const RESET_LINE = 'until-ms: ';
-
 function loginLimitOf(
   record: Json,
   message: Json | undefined,
