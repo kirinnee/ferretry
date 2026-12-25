@@ -7,6 +7,7 @@ import {
   WARDEN_REMEMBERED,
   WARDEN_DIALOG_FRAMES,
   WARDEN_EPISODE_KEY,
+  WARDEN_STOPS,
 } from '../contract/index.ts';
 import { BoardPort } from '@ferretry/plugin-board/contract';
 import { TidyPort } from '@ferretry/plugin-tidy/contract';
@@ -67,6 +68,7 @@ export const state = [
   WARDEN_REMEMBERED,
   WARDEN_DIALOG_FRAMES,
   WARDEN_EPISODE_KEY,
+  WARDEN_STOPS,
 ];
 
 export const network = ['api.typesafe.ai', ...PROVIDER_HOSTS] as const;
