@@ -41,7 +41,7 @@ async function world() {
     calls: 0,
     resumes: 0,
     waits: [] as string[],
-    kirinStoppedAt: undefined as number | undefined,
+    ownerStoppedAt: undefined as number | undefined,
   };
   const typed: string[] = [];
   const delivery = {
@@ -49,11 +49,11 @@ async function world() {
       state.calls += 1;
       if (state.gone) throw new AskFerretGoneError('session not found: s1');
       if (state.stopped) {
-        // What Conversation's adapter does: a later try (mayStart false), and a try after Kirin's own stop, are refused with the send path untouched.
+        // What Conversation's adapter does: a later try (mayStart false), and a try after the owner's own stop, are refused with the send path untouched.
         const stoppedAfter =
-          state.kirinStoppedAt !== undefined &&
+          state.ownerStoppedAt !== undefined &&
           options?.answeredAt !== undefined &&
-          state.kirinStoppedAt > Date.parse(options.answeredAt);
+          state.ownerStoppedAt > Date.parse(options.answeredAt);
         if (options?.mayStart === false)
           throw new AskFerretStoppedError('the ferret is stopped, so the answer waits until it runs');
         if (stoppedAfter) throw new AskFerretStoppedError('the ferret is stopped, so the answer waits until it runs');
@@ -147,7 +147,7 @@ test('the start is refused for three days: the answer starts nothing, is still p
   expect(held[0]?.attempts).toBeGreaterThan(800);
   expect((await w.rig.service().view('s1').show(ref))?.state).toBe('answered');
   expect((await w.rig.service().view('plugin-a').show(stop))?.state).toBe('open');
-  // Kirin stops it by hand (or takes it out of its run): an hour later still no start.
+  // The owner stops it by hand (or takes it out of its run): an hour later still no start.
   await w.passes(60 * MINUTE);
   expect(w.state.resumes).toBe(10);
   // Go on: the ferret runs. The next try types the answer once, under the effect's own id.
@@ -305,10 +305,10 @@ test('"not found" while the roster is NOT whole (a damaged record: the ferret li
   expect(w.warned.filter(message => message.includes('failed'))).toHaveLength(1);
 }, 60_000);
 
-test('M1b: Kirin stops the ferret after the answer: not even the first tries start it; it runs again by another way and the answer arrives once', async () => {
+test('M1b: the owner stops the ferret after the answer: not even the first tries start it; it runs again by another way and the answer arrives once', async () => {
   const w = await world();
   await w.answered();
-  w.state.kirinStoppedAt = w.at() + 1_000;
+  w.state.ownerStoppedAt = w.at() + 1_000;
   await w.passes(30 * MINUTE, 30_000);
   expect(w.state.resumes).toBe(0);
   expect(w.state.calls).toBeGreaterThan(5);

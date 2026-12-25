@@ -29,9 +29,6 @@ const GONE_CODE = 'not_found';
 type Record_ = NonNullable<Awaited<ReturnType<ConversationApi['sendRecord']>>>;
 type Queued = Awaited<ReturnType<ConversationApi['queue']>>['messages'][number];
 
-/** The most ids one answer can have had (`<id>`, `<id>~2`, ...): a bound, so a damaged queue can never spin a try. */
-const MAX_IDS = 1_000;
-
 /** What the mailbox holds for one answer: the id it stands under NOW, its ledger row and its queued message. */
 interface Standing {
   readonly id: string;
@@ -66,7 +63,9 @@ async function standing(
 ): Promise<Standing> {
   const queued = (await api.queue(ferret as never)).messages;
   const byId = new Map(queued.map(message => [message.id, message] as const));
-  for (let k = 1; k <= MAX_IDS; k += 1) {
+  // The walk ends by itself: the queue AND the ledger are finite (every id is looked up exactly, and a never-typed end goes on without a message), so the
+  // first id with nothing under it, or with a message that is alive, stops it.
+  for (let k = 1; ; k += 1) {
     const id = k === 1 ? sendId : `${sendId}~${k}`;
     const record = await api.sendRecord(ferret as never, id);
     const message = byId.get(id);
@@ -93,7 +92,6 @@ async function standing(
     // Waiting, typing, delivered, read, unconfirmed, cancelled: the message is alive or ended by a person. Only `failed` leaves a new id.
     if (message.state !== 'failed') return here;
   }
-  throw new Error('the answer has too many failed tries in the queue, so it waits');
 }
 
 /** What the ledger and the queue prove about the answer as it stands now. */
