@@ -32,7 +32,7 @@ const PINNED_INTEGRITY =
 
 /** What the package installs for its other parts (a PDF reader with a native canvas, a video player, a graph and a maths engine …). None of it is ours to ship. */
 const NEVER_SHIPPED = [
-  ...['@napi-rs/canvas', 'pdfjs-dist', 'hls.js', 'lottie-web', 'cytoscape', 'katex', 'd3-sankey', 'three', 'diff'],
+  ...['@napi-rs/canvas', 'pdfjs-dist', 'hls.js', 'lottie-web', 'cytoscape', 'katex', 'd3-sankey', 'three'],
   ...['chart.js', 'dompurify', 'mermaid', 'leaflet', 'maplibre-gl', 'kokoro-js', '@googlemaps/js-api-loader'],
 ];
 
@@ -106,6 +106,8 @@ describe('one Vite build of the renderer entry', () => {
     expect(modules.some(path => path.includes('/durian-markdown/src/document.ts'))).toBe(true);
     const shipped = NEVER_SHIPPED.filter(name => modules.some(path => path.includes(`/node_modules/${name}/`)));
     expect(shipped).toEqual([]);
+    // Durian's own text diff (and its `diff` 9) is the diff part's; the older `diff` in the build is the code highlighter's, as always.
+    expect(modules.filter(path => path.endsWith('/durian-markdown/src/core/textdiff.ts'))).toEqual([]);
   });
 
   it('holds the chunk with Durian VERSION 0.12.0', () => {

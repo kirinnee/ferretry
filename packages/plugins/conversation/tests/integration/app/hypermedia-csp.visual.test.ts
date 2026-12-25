@@ -432,8 +432,11 @@ describe('a cited list of references, under the real policy', () => {
       expect(drawn.diff).toBe('- old line\n+ new line');
       await visit.page.locator('.dh-doc .cite-mark').first().tap();
       expect(await until(visit.page, "document.querySelector('.cite-card') !== null", 5_000)).toBe(true);
-      const card = await visit.page.evaluate(() => {
-        const box = (document.querySelector('.cite-card') as HTMLElement).getBoundingClientRect();
+      const card = await visit.page.evaluate(async () => {
+        const element = document.querySelector('.cite-card') as HTMLElement;
+        // Where it comes to rest, not a frame of the way in (it moves a few pixels as it appears).
+        await Promise.all(element.getAnimations().map(animation => animation.finished));
+        const box = element.getBoundingClientRect();
         return { left: box.left, right: box.right, top: box.top, bottom: box.bottom, high: window.innerHeight };
       });
       expect(card.left).toBeGreaterThanOrEqual(0);
