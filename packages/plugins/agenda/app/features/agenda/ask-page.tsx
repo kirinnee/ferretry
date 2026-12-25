@@ -66,6 +66,7 @@ import { laterUntil, useSortPreferences } from '../../lib/sort-preferences.ts';
 import {
   aboutOf,
   backgroundOf,
+  isLinksTab,
   isLong,
   isWhereTab,
   needOf,
@@ -693,7 +694,8 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
   const about = shown === undefined || readyRound !== undefined ? undefined : aboutOf(shown);
   const background = shown === undefined || owned || agenda ? undefined : backgroundOf(shown.context);
   const where = tabs.tabs.filter(isWhereTab);
-  const more = tabs.tabs.filter(tab => !isWhereTab(tab));
+  const more = tabs.tabs.filter(tab => !isWhereTab(tab) && !isLinksTab(tab));
+  const given = tabs.tabs.filter(isLinksTab);
   /** A notice is read, never put off; a plugin that takes the answer itself offers its own No (MCP's cards have none). */
   const putOff =
     open && shown !== undefined && shown.type !== 'notice' && (forms.planForm === undefined || shown.raiser === 'mcp');
@@ -1115,6 +1117,16 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
                 label="Where we are"
                 onAsk={onAsk}
                 part="where"
+                text={tab.body}
+              />
+            ))}
+            {given.map(tab => (
+              <AskSection
+                docKey={`agenda:${id}:tab:${tab.name}`}
+                key={tab.name}
+                label="Links"
+                onAsk={onAsk}
+                part="links"
                 text={tab.body}
               />
             ))}

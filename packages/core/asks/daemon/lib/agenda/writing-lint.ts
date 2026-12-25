@@ -23,6 +23,8 @@ export interface AgendaWriting extends AgendaBrief {
 const TICKET_ID = /\b[A-Z][A-Z0-9]{1,9}-\d+\b/gu;
 const NUMBERED_REFERENCE = /(?:^|[\s(])#[A-Za-z]?\d+\b/gu;
 const URL = /\bhttps?:\/\/\S+/giu;
+/** A link that says what it is: `[words](address)`. */
+const NAMED_LINK = /\[[^\]]*\]\(<?https?:\/\/[^\s>]+>?\)/giu;
 const FILE_PATH =
   /(?:^|[\s(`"'])(?:~|\.{1,2})?\/[\w.@-]+(?:\/[\w.@-]+)+|\b[\w.@-]+(?:\/[\w.@-]+)+\.(?:ts|tsx|js|jsx|json|md|ya?ml|sh|rs|go|toml|nix)\b/gu;
 const ACRONYM = /\b[A-Z]{2,6}\b/gu;
@@ -233,7 +235,9 @@ function isCoveredByTerm(word: string, defined: ReadonlySet<string>): boolean {
  */
 export function lintAgendaWriting(item: AgendaWriting): string[] {
   const warnings: string[] = [];
-  const fields = fieldsOf(item);
+  const written = fieldsOf(item);
+  // An address is where a link goes, not words: it is no id, no path and no capitals to explain.
+  const fields = written.map(field => ({ ...field, text: field.text.replaceAll(URL, ' ') }));
   const defined = definedTerms(item);
   const ask = item.subject.trim();
   const title = item.title?.trim() ?? '';
@@ -286,31 +290,32 @@ export function lintAgendaWriting(item: AgendaWriting): string[] {
     );
   }
 
-  const urls = collect(fields, URL);
-  if (urls.size > 0) {
+  const bare = collect(
+    written.map(field => ({ ...field, text: field.text.replaceAll(NAMED_LINK, ' ') })),
+    URL,
+  );
+  if (bare.size > 0) {
     warnings.push(
-      `links (${quoted([...urls.keys()])}) in ${whereFound(urls)}: put URLs in links and name them in words in the text`,
+      `addresses with no words (${quoted([...bare.keys()])}) in ${whereFound(bare)}: keep each link in its sentence and name it there — [what it is](address)`,
     );
   }
 
   const paths = collect(fields, FILE_PATH);
   if (paths.size > 0) {
-    warnings.push(
-      `file paths (${quoted([...paths.keys()])}) in ${whereFound(paths)}: say what the file does in words; put the path in links`,
-    );
+    warnings.push(`file paths (${quoted([...paths.keys()])}) in ${whereFound(paths)}: say what the file does in words`);
   }
 
   const unexplainedLinks = (item.links ?? []).filter(entry => isBlank(entry.meaning));
   if (unexplainedLinks.length > 0) {
     const names = unexplainedLinks.map(entry => entry.label ?? entry.target);
     warnings.push(
-      `links without a meaning (${quoted(names)}): say what ${names.length === 1 ? 'it is' : 'each is'}, in plain words — --link "label=target=meaning" — because the item's terms-and-references table shows the meaning, not the address`,
+      `links without a meaning (${quoted(names)}): say what ${names.length === 1 ? 'it is' : 'each is'}, in plain words — best inside the sentence it belongs to, [what it is](address), or as --link "label=target=meaning"`,
     );
   }
 
   const prose = fields.map(field => ({
     ...field,
-    text: field.text.replaceAll(TICKET_ID, ' ').replaceAll(URL, ' ').replaceAll(FILE_PATH, ' '),
+    text: field.text.replaceAll(TICKET_ID, ' ').replaceAll(FILE_PATH, ' '),
   }));
   const acronyms = collect(
     prose,
