@@ -111,3 +111,50 @@ test('pressure arising during a name collision holds the retry and the remaining
   expect(Object.keys(subject.state().assignments ?? {})).toEqual(['s1', 's2']);
   expect(subject.state().assignedQueue?.map(entry => entry.sessionId)).toEqual(['s3', 's4']);
 });
+
+test('a busy machine (load) still gets the one small question to Jev; no investigator is started', async () => {
+  const subject = harness({
+    config: enabled({ layers: { jev: true, llm: true } }),
+    fleet: [unattended('s1')],
+    investigationsHeld: () => true,
+    jevHeld: () => false,
+  });
+  await subject.service.run({ force: false });
+  expect(subject.guarded.length).toBeGreaterThan(0);
+  expect(subject.spawns).toHaveLength(0);
+});
+
+test('a forced investigation under load still starts nothing, and asks Jev nothing it was not asked to', async () => {
+  const subject = harness({
+    config: enabled({ layers: { jev: true, llm: true } }),
+    fleet: [unattended('s1')],
+    investigationsHeld: () => true,
+    jevHeld: () => false,
+  });
+  await subject.service.requestInvestigation('s1');
+  await subject.service.run({ force: true });
+  expect(subject.spawns).toHaveLength(0);
+  expect(subject.guarded).toHaveLength(0);
+});
+
+test('a late or out-of-memory daemon asks Jev nothing: one record and one log line per flag, nothing saved up, asked anew when it clears', async () => {
+  let held = true;
+  const subject = harness({
+    config: enabled({ layers: { jev: true, llm: true } }),
+    fleet: [unattended('s1')],
+    investigationsHeld: () => held,
+    jevHeld: () => held,
+  });
+  await subject.service.run({ force: false });
+  await subject.service.run({ force: false });
+  expect(subject.guarded).toHaveLength(0);
+  expect(subject.spawns).toHaveLength(0);
+  const records = Object.values(subject.state().jevBefore ?? {});
+  expect(records).toHaveLength(1);
+  expect(records[0]).toMatchObject({ verdict: 'not_asked', why: 'busy' });
+  expect(subject.journal.filter(entry => entry.type === 'fleet.warden_jev_held')).toHaveLength(1);
+  expect(subject.state().passedOn ?? []).toEqual([]);
+  held = false;
+  await subject.service.run({ force: false });
+  expect(subject.guarded.length).toBeGreaterThan(0);
+});
