@@ -2,15 +2,22 @@ import { LaunchRefusal, type LaunchSpec } from '@ferretry/core-ferrets/contract'
 import { MAX_ROOT_WINDOW_BYTES, type FencedPath, type RootHandle } from '@ferretry/kernel/contract';
 import { CLAUDE_CODE_LAUNCH_SETTINGS } from '../../../contract/index.ts';
 import { claudeProjectFolder, claudeTranscriptPath, isConversationId } from '../../lib/harness/claude-path.ts';
+import { isHelperFile, isHelperTranscript, MAX_HELPER_FILES, runningHelpers } from '../../lib/harness/helper-files.ts';
 import { ownedAs, ownerState, type OwnerState } from '../../lib/harness/session-owner.ts';
 import { type ClaudeCore, claudeHome } from './core.ts';
-import { asObject, includesSubagent, type Json, linesOf, MAX_FORK_BYTES, sourceBytes } from './fork.ts';
+import { asObject, type Json, linesOf, MAX_FORK_BYTES, sourceBytes } from './fork.ts';
 import { historyPart } from './history.ts';
 
 const UNREADABLE =
   "this conversation belongs to a Claude account, and the account of the login it moves onto could not be read, so Claude Code would stop at its 'belongs to another account' screen; start a new conversation on this login instead";
-const SUBAGENT =
-  "this conversation ran a subagent whose separate transcript cannot be copied to the other Claude account, so Claude Code would stop at its 'belongs to another account' screen; start a new conversation on this login instead";
+const HELPER_RUNNING = (count: number): string =>
+  `this conversation started ${String(count)} helper${count === 1 ? '' : 's'} that may still be running (no finished notice is in it yet), so it was not copied to the other Claude account; it can move when ${count === 1 ? 'it has' : 'they have'} finished (or stop ${count === 1 ? 'it' : 'them'}), so move it again then`;
+const HELPER_ODD =
+  "this conversation's helper folder holds a link or a file of an odd kind where Claude Code keeps a helper's transcript, so the conversation was not copied to the other Claude account; start a new conversation on this login instead";
+const HELPER_TOO_MANY =
+  "this conversation's helper folder holds more helper files than Claude Code writes, so the conversation was not copied to the other Claude account; start a new conversation on this login instead";
+const HELPER_CHANGED =
+  "a helper's transcript of this conversation changed or could not be read while it was being copied, so nothing was written; try the move again in a moment";
 const NOT_PROVEN =
   'the conversation copied for the new Claude account was written but Claude Code would not find it, so it was taken out again and nothing was started';
 const NOT_FOUND =
@@ -117,6 +124,87 @@ async function sourceOf(
   return 'absent';
 }
 
+/** One helper file of the conversation, read whole: a transcript's lines (rewritten like the main file's) or a meta file's bytes (kept). */
+interface HelperFile {
+  readonly name: string;
+  readonly lines?: ReturnType<typeof linesOf>;
+  readonly bytes: Uint8Array;
+}
+
+/** One file read whole through one no-link descriptor, bounded by what is left of the copy's size; `undefined` when it changed, vanished or could not be read. */
+async function readBounded(
+  pool: RootHandle,
+  file: FencedPath,
+  room: number,
+): Promise<{ readonly bytes: Uint8Array } | 'too_large' | undefined> {
+  try {
+    const opened = await pool.openBytes?.(file);
+    if (opened === undefined) return undefined;
+    try {
+      const { size } = await opened.stat();
+      if (size > room) return 'too_large';
+      const bytes = new Uint8Array(size);
+      let offset = 0;
+      while (offset < size) {
+        const chunk = await opened.read(offset, Math.min(MAX_ROOT_WINDOW_BYTES, size - offset));
+        if (chunk.length === 0) break;
+        bytes.set(chunk, offset);
+        offset += chunk.length;
+      }
+      // A file that got SHORTER while it was read (fewer bytes came than its size said) changed: not copied cut.
+      if (offset < size || !(await opened.stillNames())) return undefined;
+      return { bytes };
+    } finally {
+      await opened.close();
+    }
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The helper files a copy of this conversation carries: `agent-<id>.jsonl` and `agent-<id>.meta.json` of its `subagents` folder,
+ * read only. Everything else in there (a `model-calls` folder, other names) and beside it is left where it is, and a helper
+ * whose file is MISSING changes nothing: Claude Code goes on without it. Refused: a helper that still runs, a link or any
+ * file that is not a plain one under a helper name, too many files, more bytes than the copy may hold, a file that changes
+ * while it is read. `room` is what is left of the 256 MB for everything together.
+ */
+async function helperFilesOf(
+  pool: RootHandle,
+  relative: string,
+  mainLines: ReturnType<typeof linesOf>,
+  room: number,
+): Promise<{ readonly files: readonly HelperFile[] } | { readonly sentence: string }> {
+  const folder = pool.resolve(`${relative.slice(0, -'.jsonl'.length)}/subagents`);
+  if (!folder.ok) return { sentence: HELPER_ODD };
+  const kind = (await pool.lstat(folder.value))?.kind;
+  if (kind !== undefined && kind !== 'directory') return { sentence: HELPER_ODD };
+  const named = kind === undefined ? [] : (await pool.entries(folder.value)).filter(entry => isHelperFile(entry.name));
+  if (named.length > MAX_HELPER_FILES) return { sentence: HELPER_TOO_MANY };
+  if (named.some(entry => entry.kind !== 'file' || entry.links > 1)) return { sentence: HELPER_ODD };
+  if (named.reduce((total, entry) => total + entry.size, 0) > room) return { sentence: TOO_LARGE };
+  const files: HelperFile[] = [];
+  let left = room;
+  for (const entry of [...named].sort((one, other) => (one.name < other.name ? -1 : 1))) {
+    const path = pool.resolve(`${relative.slice(0, -'.jsonl'.length)}/subagents/${entry.name}`);
+    if (!path.ok) return { sentence: HELPER_ODD };
+    const read = await readBounded(pool, path.value, left);
+    if (read === 'too_large') return { sentence: TOO_LARGE };
+    if (read === undefined) return { sentence: HELPER_CHANGED };
+    left -= read.bytes.length;
+    files.push({
+      name: entry.name,
+      bytes: read.bytes,
+      ...(isHelperTranscript(entry.name) ? { lines: linesOf(read.bytes) } : {}),
+    });
+  }
+  const running = runningHelpers([
+    ...mainLines.map(line => line.record),
+    ...files.flatMap(file => (file.lines ?? []).map(line => line.record)),
+  ]);
+  return running.length > 0 ? { sentence: HELPER_RUNNING(running.length) } : { files };
+}
+
 /** What judging a resume found: it goes as it is (maybe under another project folder), it needs a COPY owned by the target account, or it is refused. */
 type Judged =
   | { readonly kind: 'resume'; readonly resumed: Resumed }
@@ -126,6 +214,7 @@ type Judged =
       readonly pool: RootHandle;
       readonly found: { readonly relative: string; readonly file: FencedPath };
       readonly lines: ReturnType<typeof linesOf>;
+      readonly helpers: readonly HelperFile[];
       readonly account: NonNullable<LaunchSpec['account']>;
     };
 
@@ -175,8 +264,10 @@ async function judgeResume(core: ClaudeCore, spec: LaunchSpec, conversation: str
   }
   if (size > MAX_FORK_BYTES) return { kind: 'refuse', sentence: TOO_LARGE };
   const lines = linesOf(await sourceBytes(pool, found.file, 'copy'));
-  if (includesSubagent(lines)) return { kind: 'refuse', sentence: SUBAGENT };
-  return { kind: 'copy', pool, found, lines, account: spec.account };
+  // A conversation that ran helpers carries their transcripts into the copy; one that ran none (and has no folder of them) reads nothing more.
+  const helped = await helperFilesOf(pool, found.relative, lines, MAX_FORK_BYTES - size);
+  if ('sentence' in helped) return { kind: 'refuse', sentence: helped.sentence };
+  return { kind: 'copy', pool, found, lines, helpers: helped.files, account: spec.account };
 }
 
 /**
@@ -192,29 +283,37 @@ async function judgeResume(core: ClaudeCore, spec: LaunchSpec, conversation: str
  * Answers the id to resume: `conversation` itself unless a copy was made, and the project folder Claude keeps it in when that is
  * not the spelling of the launch folder (the launch record keeps it, so Ferretry's own reader opens the same file). Refuses (a {@link LaunchRefusal}, one plain
  * sentence, nothing started) when the owner is another account's but the target's ids cannot be read (unless this is the same
- * login as the last launch), when the conversation ran a subagent or is too large to copy, when it cannot be found, or when
+ * login as the last launch), when a helper it started may still run, a helper file is a link or an odd kind, or the conversation is too large to copy (helpers' files included), when it cannot be found, or when
  * the copy would not be found.
  */
 export async function resumableAs(core: ClaudeCore, spec: LaunchSpec, conversation: string): Promise<Resumed> {
   const judged = await judgeResume(core, spec, conversation);
   if (judged.kind === 'refuse') throw new LaunchRefusal(judged.sentence);
   if (judged.kind === 'resume') return judged.resumed;
-  const { pool, found, lines, account } = judged;
+  const { pool, found, lines, helpers, account } = judged;
   const keptIn = keptInOf(found.relative, spec.folder);
   const resumed = (id: string): Resumed => (keptIn === undefined ? { id } : { id, project: keptIn });
   const id = core.deps.newConversationId();
   if (!isConversationId(id) || id === conversation)
     throw new LaunchRefusal('a fresh conversation id could not be made');
-  const body = new TextEncoder().encode(
-    lines
-      .map(({ bytes, record }) =>
-        record === undefined
-          ? new TextDecoder().decode(bytes)
-          : `${JSON.stringify(ownedAs(record, account, conversation, id))}\n`,
-      )
-      .join(''),
-  );
-  if (body.length > MAX_FORK_BYTES) throw new LaunchRefusal(TOO_LARGE);
+  const rewritten = (all: ReturnType<typeof linesOf>): Uint8Array =>
+    new TextEncoder().encode(
+      all
+        .map(({ bytes, record }) =>
+          record === undefined
+            ? new TextDecoder().decode(bytes)
+            : `${JSON.stringify(ownedAs(record, account, conversation, id))}\n`,
+        )
+        .join(''),
+    );
+  const body = rewritten(lines);
+  // Each helper's transcript is renamed like the main one (its lines name the PARENT conversation); a meta file is kept as it is.
+  const carried = helpers.map(file => ({
+    name: file.name,
+    bytes: file.lines === undefined ? file.bytes : rewritten(file.lines),
+  }));
+  if (body.length + carried.reduce((total, file) => total + file.bytes.length, 0) > MAX_FORK_BYTES)
+    throw new LaunchRefusal(TOO_LARGE);
   // The copy sits beside the source: Claude looks for it in the folder it keyed this one by.
   const relative = `${found.relative.slice(0, found.relative.lastIndexOf('/'))}/${id}.jsonl`;
   const file = pool.resolve(relative);
@@ -223,17 +322,47 @@ export async function resumableAs(core: ClaudeCore, spec: LaunchSpec, conversati
   if (!file.ok || !folder.ok || !partial.ok)
     throw new LaunchRefusal('the copied conversation would be outside the folders Ferretry may use');
   await pool.makeDirectory(folder.value, { mode: 0o700 });
-  // Written whole under a name no resume looks for, then renamed: a crash leaves a stray `.part`, never a half conversation.
-  await pool.writeBytes(partial.value, body, { exclusive: true });
+  // The helpers' files stand there BEFORE the main copy gets its name: a crash leaves strays under an id nothing resumes, never a half conversation.
+  const standing: FencedPath[] = [];
+  const takeBack = async (): Promise<void> => {
+    for (const path of standing) await pool.remove(path).catch(() => undefined);
+  };
   try {
-    await pool.rename(partial.value, file.value);
+    if (carried.length > 0) {
+      const helperFolder = pool.resolve(`${relative.slice(0, -'.jsonl'.length)}/subagents`);
+      if (!helperFolder.ok) throw new LaunchRefusal('the copied helpers would be outside the folders Ferretry may use');
+      await pool.makeDirectory(helperFolder.value, { mode: 0o700 });
+      for (const helper of carried) {
+        const target = pool.resolve(`${relative.slice(0, -'.jsonl'.length)}/subagents/${helper.name}`);
+        const temporary = pool.resolve(`${relative.slice(0, -'.jsonl'.length)}/subagents/${helper.name}.part`);
+        if (!target.ok || !temporary.ok)
+          throw new LaunchRefusal('the copied helpers would be outside the folders Ferretry may use');
+        await pool.writeBytes(temporary.value, helper.bytes, { exclusive: true });
+        try {
+          await pool.rename(temporary.value, target.value);
+        } catch (error) {
+          await pool.remove(temporary.value).catch(() => undefined);
+          throw error;
+        }
+        standing.push(target.value);
+      }
+    }
+    // Written whole under a name no resume looks for, then renamed: a crash leaves a stray `.part`, never a half conversation.
+    await pool.writeBytes(partial.value, body, { exclusive: true });
+    try {
+      await pool.rename(partial.value, file.value);
+    } catch (error) {
+      await pool.remove(partial.value).catch(() => undefined);
+      throw error;
+    }
   } catch (error) {
-    await pool.remove(partial.value).catch(() => undefined);
+    await takeBack();
     throw error;
   }
   // Only a proof that the id is in no project folder at all takes the copy back: found elsewhere is Claude's to resume.
   if ((await historyPart(core).hasConversation(spec, id)) === false) {
     await pool.remove(file.value).catch(() => undefined);
+    await takeBack();
     throw new LaunchRefusal(NOT_PROVEN);
   }
   return resumed(id);

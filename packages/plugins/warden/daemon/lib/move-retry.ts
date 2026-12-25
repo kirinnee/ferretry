@@ -28,16 +28,25 @@ const UNRESUMABLE = 'unresumable';
  */
 const COULD_NOT_CHECK = 'Ferretry could not check';
 
+/**
+ * A refusal of the Claude harness that passes with time: a helper (a background Agent) the conversation started may still be running,
+ * or a helper's transcript changed while it was read. The same move works once the helper has finished (or the file is still), so it
+ * is NOT for good: the command and the retry stay. A copy of the harness's two phrases (`claude-code` account.ts), until the code says it.
+ */
+const PASSES_WITH_TIME = /may still be running|changed or could not be read while it was being copied/u;
+
 /** A move refused for good: trying it again, or a command that is the same request, is refused again. */
 export const moveNeverSucceeds = (error: unknown): boolean =>
   error instanceof MovePreflightRefusal &&
   error.refusal.code === UNRESUMABLE &&
-  !error.refusal.reason.startsWith(COULD_NOT_CHECK);
+  !error.refusal.reason.startsWith(COULD_NOT_CHECK) &&
+  !PASSES_WITH_TIME.test(error.refusal.reason);
 
 /** These refusals can clear on a later look without changing the request. Unknown crashes remain failures. */
 export const retryableMoveRefusal = (error: unknown): boolean =>
   error instanceof MovePreflightRefusal &&
-  ['keep_changed', 'unusable', 'refused', 'unavailable', 'unknown_agent'].includes(error.refusal.code);
+  (['keep_changed', 'unusable', 'refused', 'unavailable', 'unknown_agent'].includes(error.refusal.code) ||
+    (error.refusal.code === UNRESUMABLE && PASSES_WITH_TIME.test(error.refusal.reason)));
 
 /** The typed refusals that are about the login the move was going to. Every other one keeps its own rule. */
 const ABOUT_THE_TARGET = ['failed', 'unavailable', 'unknown_agent', 'keep_changed'];
