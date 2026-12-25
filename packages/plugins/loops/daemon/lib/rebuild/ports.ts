@@ -97,7 +97,7 @@ export interface Tries {
 }
 
 /** What a tries adapter stands on: the kernel's spawn and clock, the lead's work root, Ferretry's worktrees root, and the limits a tool runs inside. */
-export interface TriesHostPort {
+interface TriesHostPort {
   readonly spawn: SpawnPort;
   readonly clock: Clock;
   readonly placement: () => PlacementApi | undefined;
