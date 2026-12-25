@@ -58,6 +58,7 @@ describe('warden manifest', () => {
     expect(Object.keys(manifest.uses)).toEqual([
       'usage',
       'logins',
+      'loginChanges',
       'accounts',
       'board',
       'projects',
