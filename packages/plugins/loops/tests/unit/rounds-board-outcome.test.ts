@@ -205,7 +205,8 @@ describe('a breaker trip is applied to the Board once, whatever is delivered aga
     // Two moves, never three: the trip stalled it once, the owner freed it, and the late delivery did not stall it again.
     const moves = world.store.cards.get('F12' as never)?.history.filter(event => event.type === 'staged') ?? [];
     expect(moves.map(event => ('to' in event ? event.to : undefined))).toEqual(['stalled', 'work']);
-    expect(run.fakes.sent.filter(each => each.sendId.endsWith(':trip'))).toHaveLength(1);
+    // R2-1b: the owner had already answered (the hold is gone) when the lead came back, so "wait for his answer" is no longer told.
+    expect(run.fakes.sent.filter(each => each.sendId.endsWith(':trip'))).toHaveLength(0);
   });
 
   test('a trip refused after the task reached Built tells the lead the Board refusal, and no hold is claimed', async () => {
