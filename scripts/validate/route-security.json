@@ -5799,6 +5799,22 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/warden/stops",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "warden",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "secrets",
+      "demand": {
+        "capability": "warden",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "GET /v1/warden/verdicts",
       "minimum": "authenticated",
       "caller": "any",
@@ -11667,6 +11683,22 @@
       "table": "route",
       "key": "POST /v1/warden/run",
       "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "warden",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "secrets",
+      "demand": {
+        "capability": "warden",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/warden/stops/ack",
+      "minimum": "authenticated",
       "caller": "any",
       "capability": {
         "capability": "warden",

@@ -12,6 +12,7 @@ const runtime = (name: string, extra: { disabled?: boolean } = {}): Catalog[numb
     id: `${name}-id`,
     name,
     wrapper: name,
+    credential: { id: `${name}-sign-in`, store: 'host' },
     ...(extra.disabled === true ? { disabled: { by: 'runtime', reason: 'off' } } : {}),
   }) as unknown as Catalog[number];
 
@@ -84,6 +85,12 @@ describe('the logins the Warden offers for an investigation', () => {
     const resolved = resolveWardenLogin({ ...DEFAULT_WARDEN_CONFIG, accounts: [] }, [], await agents.defaultRuntime());
     should(resolved.login.source).equal('not_set');
     should(resolved.usable).be.false();
+  });
+
+  it('should tell which sign-in a runtime runs on, so two runtimes on one login are told apart from two logins', async () => {
+    const agents = runtimesWardenAgents(() => api(CATALOG, undefined));
+    should(await agents.loginOf?.('claude-default')).equal('claude-default-sign-in');
+    should(await agents.loginOf?.('not-on-this-machine')).be.undefined();
   });
 
   it('should offer no default that is switched off, or unknown to the catalog', async () => {
