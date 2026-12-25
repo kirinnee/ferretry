@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import {
   installManualClock,
@@ -12,6 +14,7 @@ import type { PluginClient } from '@ferretry/kernel/manifest';
 import type { ComponentType } from 'react';
 import { InstalledPage } from '../../../app/features/onboarding/installed-page.tsx';
 import { createSettings } from '../../../app/views/claude-code-settings.tsx';
+import { SEVERAL_LINES } from '@ferretry/core-ferrets/contract';
 import { noteBlocks } from '../../../app/lib/permission-requests.ts';
 import { DialogCard, PermissionCard } from '../../../app/views/prompt-cards.tsx';
 import { HarnessCliViewSchema, type HarnessDialog, type PermissionRequest } from '../../../contract/index.ts';
@@ -470,6 +473,39 @@ describe('Claude Code: the permission card says only what was read', () => {
     // The forged sentence is not found as a Claude element: exactly one element speaks as Claude, and it is the real one.
     expect(view.container.querySelectorAll('[data-permission-claude-says]')).toHaveLength(1);
     expect(view.container.textContent).toContain('Allow once');
+  });
+
+  it('a value of several rows: the true reason is its own paragraph OUTSIDE the box of rows, with no second reason beside it, and no row is hidden', async () => {
+    const rows = Array.from({ length: 14 }, (_, index) => `row ${index + 1}`);
+    const view = await render({
+      ...REQUEST,
+      action: 'use',
+      tool: 'MCP',
+      what: undefined,
+      detail: [SEVERAL_LINES, ...rows].join('\n'),
+      options: OPTIONS,
+    });
+    expect(view.container.querySelector('[data-permission-reason]')?.textContent).toBe(SEVERAL_LINES);
+    const raw = view.container.querySelector('[data-permission-raw]');
+    expect(raw?.textContent).toBe(rows.join('\n'));
+    expect(raw?.contains(view.container.querySelector('[data-permission-reason]'))).toBe(false);
+    expect(view.container.querySelector('[data-permission-deny-only]')).toBeNull();
+    expect(view.container.textContent).not.toContain('could not be read whole');
+    expect(view.container.textContent).not.toContain('Allow once');
+    // The box of rows has no height limit: a card that offers Allow never hides a part of what it asks for.
+    const css = readFileSync(join(import.meta.dir, '../../../app/views/prompt-cards.css'), 'utf8');
+    expect(css).not.toMatch(/max-height/u);
+    // The reason alone (no rows) draws no box at all.
+    const alone = await render({
+      ...REQUEST,
+      action: 'use',
+      tool: 'MCP',
+      what: undefined,
+      detail: SEVERAL_LINES,
+      options: OPTIONS,
+    });
+    expect(alone.container.querySelector('[data-permission-reason]')?.textContent).toBe(SEVERAL_LINES);
+    expect(alone.container.querySelector('[data-permission-raw]')).toBeNull();
   });
 
   it('a note part with neither lead is drawn as it is, and a note with neither lead is one plain line', async () => {

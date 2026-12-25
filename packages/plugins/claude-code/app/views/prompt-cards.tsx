@@ -29,6 +29,7 @@ import {
   offeredOptions,
   permissionWords,
   requestOptionWords,
+  severalLinesReason,
 } from '../lib/permission-requests.ts';
 
 type Phase = 'idle' | 'sending' | 'answered' | 'gone' | 'stuck' | { readonly refused: string };
@@ -149,7 +150,7 @@ export function PermissionCard({
       {words.note === undefined ? null : <PermissionNote note={words.note} />}
       {words.reason === undefined ? null : <p data-permission-reason="">{words.reason}</p>}
       {words.raw === undefined ? null : <pre data-permission-raw="">{words.raw}</pre>}
-      {denyOnly ? (
+      {denyOnly && !severalLinesReason(request) ? (
         <p data-permission-deny-only="">
           {noAllowRow ? request.question : request.action === 'other' ? DENY_ONLY_QUESTION : DENY_ONLY_SENTENCE}
         </p>
