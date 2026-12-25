@@ -113,13 +113,16 @@ describe('q: through the REAL adapter, the code of Ferrets’ refusal and its `o
     });
   });
 
-  test('a certain code is certain; the others (and an unknown code) are plain sentences', async () => {
+  test('a certain code is certain; the others (and an unknown code) keep their code', async () => {
     for (const code of ['harness_not_installed', 'unservable_model', 'folder', 'state_home', 'state_home_unresolved'])
       expect(await failing({ code, reason: 'no' }).start(request), code).toEqual({
         ok: false,
         error: { certain: true, sentence: 'no' },
       });
     for (const code of ['login_unavailable', 'runner_unavailable', 'harness_unavailable', 'refused', 'a_new_code'])
-      expect(await failing({ code, reason: 'later' }).start(request), code).toEqual({ ok: false, error: 'later' });
+      expect(await failing({ code, reason: 'later' }).start(request), code).toEqual({
+        ok: false,
+        error: { code, sentence: 'later' },
+      });
   });
 });

@@ -200,7 +200,7 @@ export function ferretsAdapter(ferrets: FerretsApi, nowMs: () => number): RoundF
                 ? { over: true as const, sentence: started.error.reason }
                 : CERTAIN_REFUSALS.has(started.error.code)
                   ? { certain: true as const, sentence: started.error.reason }
-                  : started.error.reason,
+                  : { code: started.error.code, sentence: started.error.reason },
           );
     },
     standing: async (ferret): Promise<RoleStanding> => {

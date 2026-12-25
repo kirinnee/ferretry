@@ -1496,12 +1496,19 @@ export class RoundRunner {
 function refusedKind(
   error:
     | string
-    | { readonly kind?: string; readonly scope?: string | undefined; readonly over?: true; readonly certain?: true },
+    | {
+        readonly kind?: string;
+        readonly scope?: string | undefined;
+        readonly over?: true;
+        readonly certain?: true;
+        readonly code?: string;
+      },
 ): string {
   // The money door's refusal says its own kind and scope; the words never decide (two different reasons can share most of a sentence).
   if (typeof error === 'string') return 'other';
   if (error.over === true) return 'over';
   if (error.certain === true) return 'certain';
-  if (error.kind === undefined) return 'other';
+  // One message for each code: a busy computer after a login that was away is another reason, and the lead reads it.
+  if (error.kind === undefined) return error.code === undefined ? 'other' : `other:${error.code}`;
   return error.scope === undefined ? error.kind : `${error.kind}:${error.scope}`;
 }
