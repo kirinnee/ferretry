@@ -348,7 +348,10 @@ export class LongProcessService {
     if (sample.subprocessKey === undefined && sample.treeCpuMs === undefined && sample.subprocessAlive !== false) {
       const kept = this.kept.get(target.id);
       if (kept !== undefined && nowMs - kept.atMs <= KEPT_ANSWER_MS) return kept.hold;
-      this.forget(target.id);
+      // The answer ran out: it holds nothing any more, but the command is NOT forgotten (a busy machine can leave a gap between whole
+      // looks; forgetting there restarted the 15 minutes every time and look 2 never came). A whole look that says no command runs, or
+      // another command's key, ends it.
+      this.kept.delete(target.id);
       return false;
     }
     const hold = await this.lookWhole(target, sample, nowMs, declared);
@@ -423,11 +426,5 @@ export class LongProcessService {
       this.ports.warn?.('warden: the long-process look failed', { ferret: target.id, error: String(error) });
       return false;
     }
-  }
-
-  forget(id: string): void {
-    this.states.delete(id);
-    this.activity.delete(id);
-    this.kept.delete(id);
   }
 }
