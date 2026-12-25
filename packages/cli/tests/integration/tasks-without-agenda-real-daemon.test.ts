@@ -17,7 +17,8 @@ let daemon: RealDaemon;
 let dir: string;
 beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), 'fy-apart-'));
-  daemon = await bootRealDaemon([{ id: 'f1', mode: 'auto' }], {}, { restartable: true });
+  const workOn = 'work: on\nplugins:\n  agenda: off\n';
+  daemon = await bootRealDaemon([{ id: 'f1', mode: 'auto' }], {}, { workOn, restartable: true });
 });
 afterAll(async () => {
   await daemon?.dispose();
@@ -87,8 +88,6 @@ describe('tasks and the agenda, each without the other, on a real daemon', () =>
   let later = '';
 
   it('agenda off: the plan waits where the owner finds it, and his press is the yes', async () => {
-    await owner(['plugin', 'on', 'board', '--no-restart']);
-    await owner(['plugin', 'off', 'agenda']);
     const id = await planned('Warm the porch lamp');
     expect(await stageOf(id)).toBe('spec');
 
