@@ -77,21 +77,21 @@ describe('what is watched', () => {
 
   it('should tell a card made from a GitHub issue by its ask source', () => {
     const from = (source: string) => boardTask({ ask: { text: 'look at it', source } });
-    should(isIssueCard(from('https://github.com/o/argon/issues/40'))).be.true();
-    should(isIssueCard(from('https://github.com/o/argon/pull/40'))).be.false();
-    should(isIssueCard(from('https://github.com/o/argon/issues/40/extra'))).be.false();
+    should(isIssueCard(from('https://github.com/o/xenon/issues/40'))).be.true();
+    should(isIssueCard(from('https://github.com/o/xenon/pull/40'))).be.false();
+    should(isIssueCard(from('https://github.com/o/xenon/issues/40/extra'))).be.false();
     should(isIssueCard(from('session mxr8'))).be.false();
   });
 
   it('should tell an issue card from a GitHub Enterprise Server by the same shape, and nothing else', () => {
     const from = (source: string) => boardTask({ ask: { text: 'look at it', source } });
-    should(isIssueCard(from('https://ghe.example.com/o/argon/issues/40'))).be.true();
-    should(isIssueCard(from('https://git.corp.example.net:8443/o/argon/issues/7'))).be.true();
-    should(isIssueCard(from('https://ghe.example.com/o/argon/pull/40'))).be.false();
-    should(isIssueCard(from('http://ghe.example.com/o/argon/issues/40'))).be.false();
-    should(isIssueCard(from('https://ghe.example.com/o/argon/issues/0'))).be.false();
-    should(isIssueCard(from('https://ghe.example.com/argon/issues/40'))).be.false();
-    should(isIssueCard(from('https://-bad.example.com/o/argon/issues/40'))).be.false();
+    should(isIssueCard(from('https://ghe.example.com/o/xenon/issues/40'))).be.true();
+    should(isIssueCard(from('https://git.corp.example.net:8443/o/xenon/issues/7'))).be.true();
+    should(isIssueCard(from('https://ghe.example.com/o/xenon/pull/40'))).be.false();
+    should(isIssueCard(from('http://ghe.example.com/o/xenon/issues/40'))).be.false();
+    should(isIssueCard(from('https://ghe.example.com/o/xenon/issues/0'))).be.false();
+    should(isIssueCard(from('https://ghe.example.com/xenon/issues/40'))).be.false();
+    should(isIssueCard(from('https://-bad.example.com/o/xenon/issues/40'))).be.false();
   });
 
   it('should settle a to-test card once every PR it links is final, and never one still waiting on its release', () => {

@@ -1519,12 +1519,12 @@ describe('WardenAutoMoveService: the owner’s targets are a hard list', () => {
       runtimes: [
         runtime('codex-a', { harness: 'codex' }),
         runtime('codex-personal', { harness: 'codex' }),
-        runtime('codex-loai', { harness: 'codex' }),
+        runtime('codex-lena', { harness: 'codex' }),
       ],
       credentials: [
         credential('codex-a-login', { harness: 'codex' }),
         credential('codex-personal-login', { harness: 'codex', ...left(97) }),
-        credential('codex-loai-login', { harness: 'codex', ...left(1) }),
+        credential('codex-lena-login', { harness: 'codex', ...left(1) }),
       ],
       tools: [tool('codex', true)],
     });

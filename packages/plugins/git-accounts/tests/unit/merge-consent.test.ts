@@ -915,7 +915,7 @@ describe('Ferretry’s gh in front of a ferret’s merge', () => {
         return {
           kind: 'held',
           words:
-            'Not yet: this pull request ships after acme/argon#12 (the project’s repo order). Merge that one first.',
+            'Not yet: this pull request ships after acme/xenon#12 (the project’s repo order). Merge that one first.',
         };
       },
     });
@@ -924,7 +924,7 @@ describe('Ferretry’s gh in front of a ferret’s merge', () => {
       ['pr', 'merge', 'feature', '--squash'],
     ]) {
       expect(await gh.ferret(argv)).toEqual({
-        refused: expect.stringContaining('acme/argon#12'),
+        refused: expect.stringContaining('acme/xenon#12'),
       });
     }
     expect(asked[0]).toEqual([{ owner: 'acme', name: 'app' }, 12]);

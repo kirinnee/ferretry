@@ -180,13 +180,13 @@ describe('ProjectRegistry recordRepos keeps where every clone is', () => {
     if (!added.ok) throw new Error('setup');
     const changed: number[] = [];
     const say = () => changed.push(changed.length);
-    const two = { path: 'argon', checkouts: 2, checkoutPaths: ['argon', 'argon-2'] };
+    const two = { path: 'xenon', checkouts: 2, checkoutPaths: ['xenon', 'xenon-2'] };
     await projects.recordRepos(added.value.id, [two], true, say);
     const file = store.file;
     await projects.recordRepos(added.value.id, [two], true, say);
     expect(store.file).toBe(file);
     expect(changed).toHaveLength(1);
-    const three = { path: 'argon', checkouts: 3, checkoutPaths: ['argon', 'argon-2', 'argon-3'] };
+    const three = { path: 'xenon', checkouts: 3, checkoutPaths: ['xenon', 'xenon-2', 'xenon-3'] };
     const kept = await projects.recordRepos(added.value.id, [three], true, say);
     expect(kept.ok && kept.value.repos).toEqual([three]);
     expect(changed).toHaveLength(2);

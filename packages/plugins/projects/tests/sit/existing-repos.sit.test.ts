@@ -29,7 +29,7 @@ beforeAll(async () => {
   temp = await mkdtemp(path.join(tmpdir(), 'projects-existing-repos-sit-'));
   const home = path.join(temp, 'fy-home');
   const folder = path.join(temp, 'user-home', 'Workspace', 'lantern');
-  for (const name of ['argon', 'helium']) {
+  for (const name of ['xenon', 'radium']) {
     await mkdir(path.join(folder, name), { recursive: true });
     await git(path.join(folder, name), 'init', '--quiet');
   }
@@ -129,8 +129,8 @@ describe('an existing project over a folder of two git repos, through the real d
       job = ProjectJobSchema.parse(await (await asHost('GET', `/v1/projects/jobs/${job.id}`)).json());
     }
     expect(job.phase).toBe('done');
-    expect(job.repos?.repos.map(repo => repo.path).sort()).toEqual(['argon', 'helium']);
+    expect(job.repos?.repos.map(repo => repo.path).sort()).toEqual(['xenon', 'radium']);
 
-    expect((await record()).repos?.map(repo => repo.path).sort()).toEqual(['argon', 'helium']);
+    expect((await record()).repos?.map(repo => repo.path).sort()).toEqual(['xenon', 'radium']);
   }, 30_000);
 });

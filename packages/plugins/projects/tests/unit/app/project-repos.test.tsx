@@ -96,11 +96,11 @@ describe('the project page: Repositories (F-101)', () => {
   it('a record with no repos is scanned when the page opens, shows the scan, then the repos the daemon kept', async () => {
     const calls: Call[] = [];
     let held: ProjectInfo = PROJECT;
-    const found = withRepos('argon', 'helium').repos ?? [];
+    const found = withRepos('xenon', 'radium').repos ?? [];
     const client = page(
       {
         'POST /v1/projects/:id/repos/scan': () => {
-          held = withRepos('argon', 'helium');
+          held = withRepos('xenon', 'radium');
           return {
             id: '44444444-4444-4444-8444-444444444444',
             kind: 'scan',

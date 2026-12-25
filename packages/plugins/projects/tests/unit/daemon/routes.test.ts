@@ -118,7 +118,7 @@ describe('POST /v1/projects with kind clone', () => {
 });
 
 describe('POST /v1/projects with kind clone, into a folder inside a project (B5-19 S2 + S3)', () => {
-  const INSIDE = { kind: 'clone', url: 'https://github.com/o/zinc.git', path: '/work/lantern/zinc' };
+  const INSIDE = { kind: 'clone', url: 'https://github.com/o/iron.git', path: '/work/lantern/iron' };
 
   test('is refused BEFORE a job starts: the same 422 inside_project naming the project, no job, no clone, no second project', async () => {
     const { registry, machine, store } = over(['/work', '/work/lantern']);
@@ -136,7 +136,7 @@ describe('POST /v1/projects with kind clone, into a folder inside a project (B5-
     expect(refused).toMatchObject({
       status: 422,
       code: 'inside_project',
-      message: 'zinc is inside Lantern, which is already a project.',
+      message: 'iron is inside Lantern, which is already a project.',
     });
     expect(refused.extra).toEqual({ project: { id: lantern.value.id, name: 'Lantern' } });
     expect(machine.calls.some(call => call.startsWith('git clone'))).toBe(false);
@@ -149,7 +149,7 @@ describe('POST /v1/projects with kind clone, into a folder inside a project (B5-
     const started = jobs.startClone(async report => {
       await registry.register({ kind: 'existing-folder', path: '/work/lantern', name: 'Lantern' });
       return await registry.register(
-        { kind: 'clone', url: 'https://github.com/o/zinc.git', path: '/work/lantern/zinc' },
+        { kind: 'clone', url: 'https://github.com/o/iron.git', path: '/work/lantern/iron' },
         report,
       );
     });

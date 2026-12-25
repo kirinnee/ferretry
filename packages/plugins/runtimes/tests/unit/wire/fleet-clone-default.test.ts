@@ -12,7 +12,7 @@ import { INSTANT } from './fixtures.ts';
 const bundleWith = (runtimes: CloneBundle['runtimes']): CloneBundle => ({
   format: 'ferretry-clone',
   version: 1,
-  machine: 'ip-172-27-76-90',
+  machine: 'ip-198-51-17-44',
   daemon: 'daemon-source',
   exportedAt: INSTANT,
   credentials: [

@@ -3,13 +3,13 @@ import { ProjectRefusalSchema, ProjectRegistrationSchema } from '../../../contra
 import { noteStartedFolder } from '../../../daemon/lib/discover.ts';
 import { fakeMachine, registryOver } from './support.ts';
 
-/** `/work/lantern` is a project; `zinc` and `helium` are repositories inside it; `/work/lantern-old` only SHARES its name prefix. */
+/** `/work/lantern` is a project; `iron` and `radium` are repositories inside it; `/work/lantern-old` only SHARES its name prefix. */
 const machine = () =>
   fakeMachine(
-    ['/work', '/work/lantern', '/work/lantern/zinc', '/work/lantern/helium', '/work/lantern-old', '/work/other'],
+    ['/work', '/work/lantern', '/work/lantern/iron', '/work/lantern/radium', '/work/lantern-old', '/work/other'],
     {
-      '/work/lantern/zinc': '/work/lantern/zinc/.git',
-      '/work/lantern/helium': '/work/lantern/helium/.git',
+      '/work/lantern/iron': '/work/lantern/iron/.git',
+      '/work/lantern/radium': '/work/lantern/radium/.git',
       '/work/lantern-old': '/work/lantern-old/.git',
     },
   );
@@ -22,13 +22,13 @@ describe('a folder inside a registered project is not a second project', () => {
     const before = structuredClone(over.store.file);
     const said = over.said.length;
 
-    const refused = await over.registry.register({ kind: 'existing-folder', path: '/work/lantern/zinc' });
+    const refused = await over.registry.register({ kind: 'existing-folder', path: '/work/lantern/iron' });
 
     expect(refused).toEqual({
       ok: false,
       error: {
         code: 'inside_project',
-        message: 'zinc is inside Lantern, which is already a project.',
+        message: 'iron is inside Lantern, which is already a project.',
         project: { id: lantern.value.id, name: 'Lantern' },
       },
     });
@@ -39,7 +39,7 @@ describe('a folder inside a registered project is not a second project', () => {
   test('a confirmed discovery is held to the same rule', async () => {
     const over = registryOver(machine());
     await over.registry.register({ kind: 'existing-folder', path: '/work/lantern' });
-    const refused = await over.registry.register({ kind: 'confirmed-discovery', path: '/work/lantern/helium' });
+    const refused = await over.registry.register({ kind: 'confirmed-discovery', path: '/work/lantern/radium' });
     expect(!refused.ok && refused.error.code).toBe('inside_project');
   });
   test('a new folder or a clone inside a project is refused BEFORE anything is made', async () => {
@@ -103,19 +103,19 @@ describe('a folder inside a registered project is not a second project', () => {
 describe('a folder that contains registered projects lists them', () => {
   test('registering the parent answers `contains`; the list is not stored', async () => {
     const over = registryOver(machine());
-    const zinc = await over.registry.register({ kind: 'existing-folder', path: '/work/lantern/zinc', name: 'zinc' });
-    const helium = await over.registry.register({
+    const iron = await over.registry.register({ kind: 'existing-folder', path: '/work/lantern/iron', name: 'iron' });
+    const radium = await over.registry.register({
       kind: 'existing-folder',
-      path: '/work/lantern/helium',
-      name: 'helium',
+      path: '/work/lantern/radium',
+      name: 'radium',
     });
-    if (!zinc.ok || !helium.ok) throw new Error('setup');
+    if (!iron.ok || !radium.ok) throw new Error('setup');
 
     const parent = await over.registry.register({ kind: 'existing-folder', path: '/work/lantern' });
 
     expect(parent.ok && parent.value.contains).toEqual([
-      { id: zinc.value.id, name: 'zinc' },
-      { id: helium.value.id, name: 'helium' },
+      { id: iron.value.id, name: 'iron' },
+      { id: radium.value.id, name: 'radium' },
     ]);
     expect(parent.ok && ProjectRegistrationSchema.safeParse(parent.value).success).toBe(true);
     const stored = over.store.file.projects.find(project => project.path === '/work/lantern');
@@ -124,7 +124,7 @@ describe('a folder that contains registered projects lists them', () => {
   });
   test('registering it again still answers them; a folder holding none answers no `contains`', async () => {
     const over = registryOver(machine());
-    await over.registry.register({ kind: 'existing-folder', path: '/work/lantern/zinc' });
+    await over.registry.register({ kind: 'existing-folder', path: '/work/lantern/iron' });
     await over.registry.register({ kind: 'existing-folder', path: '/work/lantern' });
     const again = await over.registry.register({ kind: 'existing-folder', path: '/work/lantern' });
     const none = await over.registry.register({ kind: 'existing-folder', path: '/work/other' });
@@ -141,8 +141,8 @@ describe('a ferret started inside a project suggests no second one', () => {
     const marked: string[] = [];
     const seen = { markSeen: async (root: string) => void marked.push(root) };
 
-    await noteStartedFolder({ folder: '/work/lantern/zinc' }, over.machine, over.registry, seen);
-    await noteStartedFolder({ folder: '/work/lantern/helium' }, over.machine, over.registry, seen);
+    await noteStartedFolder({ folder: '/work/lantern/iron' }, over.machine, over.registry, seen);
+    await noteStartedFolder({ folder: '/work/lantern/radium' }, over.machine, over.registry, seen);
     expect(marked).toEqual([]);
 
     await noteStartedFolder({ folder: '/work/lantern-old' }, over.machine, over.registry, seen);

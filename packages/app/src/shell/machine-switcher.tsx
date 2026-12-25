@@ -14,7 +14,7 @@ import { hostFileIsNamed, readHostFile } from './name-machine.tsx';
  * ONE row, in its own words, the one on screen marked "this one"; "All daemons" leads, marked the same way when the
  * list is what is showing.
  *
- * A machine nobody has named goes by its host name (`ip-172-27-76-90`), and that is correct, so the switcher says so
+ * A machine nobody has named goes by its host name (`ip-198-51-17-44`), and that is correct, so the switcher says so
  * quietly with a "Name this machine" beside it, which offers the same short step a pairing does. No new screen.
  */
 

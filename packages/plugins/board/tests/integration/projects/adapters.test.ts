@@ -168,8 +168,8 @@ describe('UsedProjects repo order', () => {
   const withRepos = {
     ...found,
     repos: [
-      { path: 'a', remote: 'https://github.com/o/argon' },
-      { path: 'z', remote: 'https://github.com/o/zinc' },
+      { path: 'a', remote: 'https://github.com/o/xenon' },
+      { path: 'z', remote: 'https://github.com/o/iron' },
     ],
   };
   const api = (settings: unknown) =>
@@ -179,13 +179,13 @@ describe('UsedProjects repo order', () => {
     }) as unknown as ProjectsApi;
 
   it('should read the saved order first, then the repos a scan found', async () => {
-    const used = new UsedProjects(() => api({ repos: { order: ['o/zinc'] } }));
-    should(await used.repoOrder(FERRETRY_ID)).eql(['o/zinc', 'o/argon']);
+    const used = new UsedProjects(() => api({ repos: { order: ['o/iron'] } }));
+    should(await used.repoOrder(FERRETRY_ID)).eql(['o/iron', 'o/xenon']);
   });
 
   it('should read the found order when nothing is saved, and nothing for a project Projects does not know', async () => {
     const used = new UsedProjects(() => api(undefined));
-    should(await used.repoOrder(FERRETRY_ID)).eql(['o/argon', 'o/zinc']);
+    should(await used.repoOrder(FERRETRY_ID)).eql(['o/xenon', 'o/iron']);
     should(await used.repoOrder(DOCS_ID)).eql([]);
   });
 });

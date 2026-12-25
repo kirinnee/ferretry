@@ -364,7 +364,7 @@ describe('a real Go file with a CamelCase organisation stays readable (Files vie
     '\t"github.com/AcmeHarbor/lantern-tin/lib/encryptor"',
     '\t"github.com/AcmeHarbor/lantern-tin/lib/enricher"',
     '\t"github.com/AcmeHarbor/lantern-tin/lib/otelredis"',
-    '\t"github.com/AcmeHarbor/lantern-tin/lib/zinc"',
+    '\t"github.com/AcmeHarbor/lantern-tin/lib/iron"',
     '\t"github.com/AcmeHarbor/lantern-tin/system/config"',
     '\t"github.com/AcmeHarbor/lantern-tin/system/telemetry"',
     '\t"github.com/google/uuid"',
@@ -417,9 +417,9 @@ describe('long code identifiers stay readable in the Files view (round 3)', () =
   const GO_LINE_227 = [
     'package main',
     '',
-    'func call(ctx context.Context, client *zinc.Client, id string, body io.Reader) error {',
+    'func call(ctx context.Context, client *iron.Client, id string, body io.Reader) error {',
     '\tresp, err := client.PostApiVVersionBookingCompleteIdWithBody(ctx, id, "application/json", body)',
-    '\tr, err := zinc.PostApiVVersionBookingCompleteIdWithResponse(ctx, &zinc.PostApiVVersionBookingCompleteIdParams{})',
+    '\tr, err := iron.PostApiVVersionBookingCompleteIdWithResponse(ctx, &iron.PostApiVVersionBookingCompleteIdParams{})',
     '\treturn err',
     '}',
   ].join('\n');

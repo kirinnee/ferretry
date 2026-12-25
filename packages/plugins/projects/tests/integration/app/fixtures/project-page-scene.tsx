@@ -39,8 +39,8 @@ const PROJECT = ProjectInfoSchema.parse({
   lastActivity: new Date(Date.now() - 40_000).toISOString(),
   accounts: ['github-fake-octo'],
   repos: [
-    { path: '.', remote: 'https://github.com/fake-org/zinc', provider: 'github' },
-    { path: 'argon', remote: 'https://github.com/fake-org/argon', provider: 'github' },
+    { path: '.', remote: 'https://github.com/fake-org/iron', provider: 'github' },
+    { path: 'xenon', remote: 'https://github.com/fake-org/xenon', provider: 'github' },
   ],
 });
 

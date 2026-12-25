@@ -57,7 +57,7 @@ function repoSentence(listed: readonly string[], total: number, more: number): s
 
 /**
  * What a merge says when the project's repo order holds it back: one sentence that names each earlier PR it waits on
- * (`merge AcmeHarbor/argon#12 first`), so a ferret or the owner knows what to do. `undefined` when nothing is held.
+ * (`merge AcmeHarbor/xenon#12 first`), so a ferret or the owner knows what to do. `undefined` when nothing is held.
  * One place, so the ferret's `gh` and the owner's Merge bar say it the same way.
  */
 export function repoWaitWords(waits: readonly Pick<BoardRepoWait, 'first'>[]): string | undefined {

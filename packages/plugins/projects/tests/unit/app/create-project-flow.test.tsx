@@ -29,8 +29,8 @@ const scanned = (answer: unknown) => ({
 const LANTERN = {
   repos: [
     {
-      path: 'zinc',
-      remote: 'https://github.com/AcmeHarbor/lantern.zinc',
+      path: 'iron',
+      remote: 'https://github.com/AcmeHarbor/lantern.iron',
       provider: 'github',
       via: 'github-acorn',
       checkouts: 2,
@@ -314,7 +314,7 @@ describe('the broad-root warning on the folder step (F6061 U4)', () => {
 describe('the Repos step and the waits around it (B5-19 S8)', () => {
   const REPO_ANSWER = {
     repos: [
-      { path: 'zinc', remote: 'https://github.com/AcmeHarbor/lantern.zinc', provider: 'github', checkouts: 2 },
+      { path: 'iron', remote: 'https://github.com/AcmeHarbor/lantern.iron', provider: 'github', checkouts: 2 },
       { path: 'local' },
     ],
     truncated: true,
@@ -452,13 +452,13 @@ describe('the Repos step and the waits around it (B5-19 S8)', () => {
           status={null}
           onRegister={async () => true}
           onClose={() => {}}
-          existing={{ ...ANSWERED, contains: [ProjectRefSchema.parse({ id: PROJECT_ID, name: 'zinc' })] }}
+          existing={{ ...ANSWERED, contains: [ProjectRefSchema.parse({ id: PROJECT_ID, name: 'iron' })] }}
         />
       </RouterProvider>,
     );
     await settled(mounted, c => c.querySelector('[data-repos="ready"]') !== null, 'the repos');
     expect(must(mounted.container.querySelector('h1'), 'title').textContent).toBe('Repos in scratch');
-    expect(mounted.container.querySelector('[data-repos-contains]')?.textContent).toContain('zinc');
+    expect(mounted.container.querySelector('[data-repos-contains]')?.textContent).toContain('iron');
     expect(calls.map(call => call.route)).toContain(REPOS);
     expect(mounted.container.querySelector('[data-step-back]')).toBeNull();
     await mounted.unmount();

@@ -8,9 +8,9 @@ import {
   truncationNote,
 } from '../../../app/features/project-setup/repos-model.ts';
 
-const zinc = {
-  path: 'zinc',
-  remote: 'https://github.com/AcmeHarbor/lantern.zinc',
+const iron = {
+  path: 'iron',
+  remote: 'https://github.com/AcmeHarbor/lantern.iron',
   provider: 'github',
   checkouts: 2,
 } as const;
@@ -18,18 +18,18 @@ const zinc = {
 describe('repos model', () => {
   it('reads GitHub repos as Owner/name, one row per repo, and says what hosts them', () => {
     expect(
-      repoRows([zinc, { path: 'gl', remote: 'https://gitlab.com/a/b' }, { path: 'local' }]).map(
+      repoRows([iron, { path: 'gl', remote: 'https://gitlab.com/a/b' }, { path: 'local' }]).map(
         ({ address, detail }) => [address, detail],
       ),
     ).toEqual([
-      ['AcmeHarbor/lantern.zinc', '2 checkouts · GitHub'],
+      ['AcmeHarbor/lantern.iron', '2 checkouts · GitHub'],
       ['a/b', 'not on GitHub'],
       ['local', 'local only'],
     ]);
   });
 
   it('counts repos and, only when they differ, checkouts', () => {
-    expect(reposSummary([zinc, { path: 'a', checkouts: 7 }])).toBe('2 repos, 9 checkouts.');
+    expect(reposSummary([iron, { path: 'a', checkouts: 7 }])).toBe('2 repos, 9 checkouts.');
     expect(reposSummary([{ path: 'a' }])).toBe('1 repo.');
     expect(reposSummary([])).toBe('0 repos.');
   });
@@ -44,8 +44,8 @@ describe('repos model', () => {
     expect(truncationNote('repos')).toContain('first 50');
     expect(truncationNote('refused')).toContain('could not be read');
     expect(truncationNote(undefined)).toBeUndefined();
-    expect(containedNote(ProjectRefSchema.parse({ id: '99999999-9999-4999-8999-999999999999', name: 'zinc' }))).toBe(
-      'zinc is also its own project. It stays separate for now.',
+    expect(containedNote(ProjectRefSchema.parse({ id: '99999999-9999-4999-8999-999999999999', name: 'iron' }))).toBe(
+      'iron is also its own project. It stays separate for now.',
     );
   });
 });

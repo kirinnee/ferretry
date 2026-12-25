@@ -224,13 +224,13 @@ describe('an id names its item whatever its age, in each store', () => {
   });
 
   test('an ask answered 60 days ago is found by A1, ^A1 and !A1, even though it was raised longer ago', async () => {
-    const [ref] = await seed(rig, 1, () => ({ title: 'Old decision about the zinc rollout' }));
+    const [ref] = await seed(rig, 1, () => ({ title: 'Old decision about the iron rollout' }));
     await close(ref as string, 200, 60);
     const service = serviceOf(boardDb());
     for (const q of [ref as string, `^${String(ref)}`, `!${String(ref)}`])
       expect((await service.search(query(q))).hits.map(hit => hit.id)).toEqual([ref as string]);
-    expect((await service.search(query('zinc'))).hits).toEqual([]);
-    expect((await service.search(query('zinc', { all: true }))).hits.map(hit => hit.id)).toEqual([ref as string]);
+    expect((await service.search(query('iron'))).hits).toEqual([]);
+    expect((await service.search(query('iron', { all: true }))).hits.map(hit => hit.id)).toEqual([ref as string]);
   });
 
   test('an id still honours the filters: it names the item, not a state', async () => {

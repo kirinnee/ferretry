@@ -22,7 +22,7 @@ const project = (): ProjectInfo =>
 const SHOWN = { id: 'github-4242', login: 'octo-fake' };
 const SHA = 'd'.repeat(40);
 const BASE = `/v1/pulls/${P1}/octo~demo/7`;
-const FIRST = 'https://github.com/octo/argon/pull/12';
+const FIRST = 'https://github.com/octo/xenon/pull/12';
 const answered = (status: number, body: unknown = {}): GitApiAnswer => ({ status, body, headers: {} });
 
 /** A gate answer: PR octo/demo#7 waits on each `first`. */
@@ -124,12 +124,12 @@ describe('the project’s repo order holds a merge back (#3576)', () => {
     const answer = await w.send('merge');
     expect(answer.status).toBe(409);
     expect(answer.json()).toMatchObject({ code: MERGE_CODES.repoOrder });
-    expect(answer.body).toContain('octo/argon#12');
+    expect(answer.body).toContain('octo/xenon#12');
     expect(w.merges).toEqual([]);
     expect(w.asked).toEqual(['https://github.com/octo/demo/pull/7']);
     // Refused before it was sent: no intent line, one refused line that says why.
     expect(audits(w)).toEqual([['pulls.merge.merged', 'refused']]);
-    expect(w.gate.audits[0]?.detail).toMatchObject({ reason: 'repo-order', waitsOn: 'octo/argon#12' });
+    expect(w.gate.audits[0]?.detail).toMatchObject({ reason: 'repo-order', waitsOn: 'octo/xenon#12' });
   });
 
   test('joining the merge queue is held back the same way', async () => {
@@ -185,10 +185,10 @@ describe('the project’s repo order holds a merge back (#3576)', () => {
   });
 
   test('merge-state carries what holds it back, so the bar can say it and ask', async () => {
-    const w = await boot({ gate: async () => gateWaiting(FIRST, FIRST, 'https://github.com/octo/zinc/pull/3') });
+    const w = await boot({ gate: async () => gateWaiting(FIRST, FIRST, 'https://github.com/octo/iron/pull/3') });
     const body = MergeStateSchema.parse((await w.state()).json());
-    expect(body.order?.waitsOn).toEqual(['octo/argon#12', 'octo/zinc#3']);
-    expect(body.order?.words).toContain('octo/argon#12, octo/zinc#3');
+    expect(body.order?.waitsOn).toEqual(['octo/xenon#12', 'octo/iron#3']);
+    expect(body.order?.words).toContain('octo/xenon#12, octo/iron#3');
   });
 
   test('merge-state has no order when nothing holds it, no board is there, or the board cannot be read', async () => {
@@ -222,7 +222,7 @@ describe('readMergeOrder', () => {
       7,
     );
     expect(asked).toEqual(['https://github.com/octo/demo/pull/7']);
-    expect(read?.waitsOn).toEqual(['octo/argon#12']);
+    expect(read?.waitsOn).toEqual(['octo/xenon#12']);
   });
 
   test('holds a pull request for a task wait the board stores, naming the task, with no repo wait at all', async () => {
@@ -240,7 +240,7 @@ describe('readMergeOrder', () => {
       repo,
       7,
     );
-    expect(both?.waitsOn).toEqual(['F1', 'octo/argon#12']);
+    expect(both?.waitsOn).toEqual(['F1', 'octo/xenon#12']);
   });
 
   test('keeps a link that is not a PR address as written, and says nothing without waits or without a gate', async () => {
@@ -289,7 +289,7 @@ describe('the port a ferret’s gh asks (PullsApi.mergeOrder)', () => {
     const held = await boot({ gate: async () => gateWaiting(FIRST) });
     expect(await held.host.provided(PullsPort).mergeOrder(repo, 7)).toMatchObject({
       kind: 'held',
-      words: expect.stringContaining('octo/argon#12'),
+      words: expect.stringContaining('octo/xenon#12'),
     });
     const free = await boot({ gate: async () => gateWaiting() });
     expect(await free.host.provided(PullsPort).mergeOrder(repo, 7)).toEqual({ kind: 'free' });

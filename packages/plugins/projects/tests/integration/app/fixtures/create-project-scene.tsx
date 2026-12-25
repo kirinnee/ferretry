@@ -114,15 +114,15 @@ const connectProvider = {
 const REPOS = {
   repos: [
     {
-      path: 'zinc',
-      remote: 'https://github.com/AcmeHarbor/lantern.zinc',
+      path: 'iron',
+      remote: 'https://github.com/AcmeHarbor/lantern.iron',
       provider: 'github',
       via: 'github-acorn',
       checkouts: 4,
     },
     {
-      path: 'helium',
-      remote: 'https://github.com/AcmeHarbor/lantern.helium.with-a-very-long-name-that-has-to-wrap',
+      path: 'radium',
+      remote: 'https://github.com/AcmeHarbor/lantern.radium.with-a-very-long-name-that-has-to-wrap',
       provider: 'github',
       via: 'github-acorn',
       checkouts: 2,
@@ -250,7 +250,7 @@ function Flow() {
             existing: {
               ...project,
               name: 'lantern',
-              contains: [ProjectRefSchema.parse({ id: '99999999-9999-4999-8999-999999999999', name: 'zinc' })],
+              contains: [ProjectRefSchema.parse({ id: '99999999-9999-4999-8999-999999999999', name: 'iron' })],
             },
           }
         : {})}
@@ -306,9 +306,9 @@ function CloneProgressScene() {
     ...emptyCreateDraft,
     source: 'clone' as const,
     folder: `${HOME}/work`,
-    url: 'https://github.com/AcmeHarbor/lantern.zinc.git',
+    url: 'https://github.com/AcmeHarbor/lantern.iron.git',
   };
-  const request = { kind: 'clone' as const, url: draft.url, path: `${HOME}/work/lantern.zinc` };
+  const request = { kind: 'clone' as const, url: draft.url, path: `${HOME}/work/lantern.iron` };
   const job = ProjectJobSchema.parse({
     id: '66666666-6666-4666-8666-666666666666',
     kind: 'clone',

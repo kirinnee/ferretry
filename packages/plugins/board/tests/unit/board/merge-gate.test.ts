@@ -29,56 +29,56 @@ const gate = (tasks: readonly Task[], unreadable: readonly string[] = []) =>
   mergeGateOf(PR, { index: new BoardIndex(tasks, MACHINE), unreadable });
 
 describe('mergeGateOf across repos', () => {
-  const ZINC = 'https://github.com/AcmeHarbor/zinc/pull/42';
-  const ARGON = 'https://github.com/AcmeHarbor/argon/pull/7';
-  const orders = new Map([[PROJECT as string, ['acmeharbor/zinc', 'acmeharbor/argon']]]);
-  const zinc = (extra: Partial<PrLink> = {}): PrLink => ({ ...prLink(42, 'AcmeHarbor/zinc'), ...extra });
-  const argon = (extra: Partial<PrLink> = {}): PrLink => ({ ...prLink(7, 'AcmeHarbor/argon'), ...extra });
+  const IRON = 'https://github.com/AcmeHarbor/iron/pull/42';
+  const XENON = 'https://github.com/AcmeHarbor/xenon/pull/7';
+  const orders = new Map([[PROJECT as string, ['acmeharbor/iron', 'acmeharbor/xenon']]]);
+  const iron = (extra: Partial<PrLink> = {}): PrLink => ({ ...prLink(42, 'AcmeHarbor/iron'), ...extra });
+  const xenon = (extra: Partial<PrLink> = {}): PrLink => ({ ...prLink(7, 'AcmeHarbor/xenon'), ...extra });
   const across = (url: string, tasks: readonly Task[], repoOrders: ReadonlyMap<string, readonly string[]> = orders) =>
     mergeGateOf(url, { index: new BoardIndex(tasks, MACHINE), unreadable: [], repoOrders });
   const card = (...prs: PrLink[]) => [boardTask({ id: 'F20', ...linking(...prs) })];
 
   it('should make a later repo PR wait on the earlier repo PR while that one is open, naming it', () => {
-    const answer = across(ARGON, card(zinc(), argon()));
-    should(answer?.repoWaits).eql([{ card: { id: 'F20' }, pr: ARGON, first: ZINC }]);
+    const answer = across(XENON, card(iron(), xenon()));
+    should(answer?.repoWaits).eql([{ card: { id: 'F20' }, pr: XENON, first: IRON }]);
     should(answer?.waits).eql([]);
   });
 
   it('should leave the earlier repo PR free to merge first', () => {
-    should(across(ZINC, card(zinc(), argon()))?.repoWaits).eql([]);
+    should(across(IRON, card(iron(), xenon()))?.repoWaits).eql([]);
   });
 
   it('should never wait on an earlier PR GitHub has not answered for, so a mistyped link cannot hold a PR forever', () => {
-    const stuck = zinc({ state: 'unknown', polledAt: null });
-    should(across(ARGON, card(stuck, argon()))?.repoWaits).eql([]);
-    should(across(ARGON, card(zinc({ state: 'unknown' }), argon()))?.repoWaits).eql([]);
+    const stuck = iron({ state: 'unknown', polledAt: null });
+    should(across(XENON, card(stuck, xenon()))?.repoWaits).eql([]);
+    should(across(XENON, card(iron({ state: 'unknown' }), xenon()))?.repoWaits).eql([]);
   });
 
   it('should not wait on an earlier PR that merged or was closed', () => {
-    const merged = zinc({ state: 'merged', mergedAt: NOW, mergeSha: 'a'.repeat(40) });
-    should(across(ARGON, card(merged, argon()))?.repoWaits).eql([]);
-    should(across(ARGON, card(zinc({ state: 'closed' }), argon()))?.repoWaits).eql([]);
+    const merged = iron({ state: 'merged', mergedAt: NOW, mergeSha: 'a'.repeat(40) });
+    should(across(XENON, card(merged, xenon()))?.repoWaits).eql([]);
+    should(across(XENON, card(iron({ state: 'closed' }), xenon()))?.repoWaits).eql([]);
   });
 
   it('should never wait on a PR of the same repo, and not at all when the card has one PR', () => {
-    should(across(ARGON, card(argon(), prLink(8, 'AcmeHarbor/argon')))?.repoWaits).eql([]);
-    should(across(ARGON, card(argon()))?.repoWaits).eql([]);
+    should(across(XENON, card(xenon(), prLink(8, 'AcmeHarbor/xenon')))?.repoWaits).eql([]);
+    should(across(XENON, card(xenon()))?.repoWaits).eql([]);
   });
 
   it('should tell repos the order does not name apart by name, so the answer is total', () => {
     const none = new Map<string, readonly string[]>();
-    // argon < zinc by name, so zinc waits on argon and argon waits on nothing.
-    should(across(ZINC, card(zinc(), argon()), none)?.repoWaits.length).equal(1);
-    should(across(ARGON, card(zinc(), argon()), none)?.repoWaits).eql([]);
+    // xenon < iron by name, so iron waits on xenon and xenon waits on nothing.
+    should(across(IRON, card(iron(), xenon()), none)?.repoWaits.length).equal(1);
+    should(across(XENON, card(iron(), xenon()), none)?.repoWaits).eql([]);
     // A gate asked with no orders at all reads the same way.
     should(
-      mergeGateOf(ZINC, { index: new BoardIndex(card(zinc(), argon()), MACHINE), unreadable: [] })?.repoWaits.length,
+      mergeGateOf(IRON, { index: new BoardIndex(card(iron(), xenon()), MACHINE), unreadable: [] })?.repoWaits.length,
     ).equal(1);
   });
 
   it('should leave a dropped card out of it', () => {
-    const dropped = [boardTask({ id: 'F20', dropped: { reason: 'gone', at: NOW }, ...linking(zinc(), argon()) })];
-    should(across(ARGON, dropped)?.repoWaits).eql([]);
+    const dropped = [boardTask({ id: 'F20', dropped: { reason: 'gone', at: NOW }, ...linking(iron(), xenon()) })];
+    should(across(XENON, dropped)?.repoWaits).eql([]);
   });
 });
 

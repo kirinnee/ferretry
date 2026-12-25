@@ -12,9 +12,9 @@ import { boot } from '../../integration/daemon/harness.ts';
 describe('BoardApi.mergeGate', () => {
   test('answers for a pull request no task links: nothing to wait on', async () => {
     const board = (await boot()).host.provided(BoardPort);
-    const answer = await board.mergeGate?.('https://github.com/octo/argon/pull/12');
+    const answer = await board.mergeGate?.('https://github.com/octo/xenon/pull/12');
     expect(answer).toEqual({
-      pr: 'https://github.com/octo/argon/pull/12',
+      pr: 'https://github.com/octo/xenon/pull/12',
       unit: [],
       linking: [],
       waits: [],
@@ -33,20 +33,20 @@ describe('repoWaitWords', () => {
   const wait = (first: string) => ({ first });
 
   test('names the one earlier pull request, as owner/name#number', () => {
-    expect(repoWaitWords([wait('https://github.com/octo/argon/pull/12')])).toBe(
-      "Not yet: this pull request ships after octo/argon#12 (the project's repo order). Merge that one first.",
+    expect(repoWaitWords([wait('https://github.com/octo/xenon/pull/12')])).toBe(
+      "Not yet: this pull request ships after octo/xenon#12 (the project's repo order). Merge that one first.",
     );
   });
 
   test('names each earlier pull request once, in the order given', () => {
     expect(
       repoWaitWords([
-        wait('https://github.com/octo/argon/pull/12'),
-        wait('https://github.com/octo/zinc/pull/3'),
-        wait('https://github.com/octo/argon/pull/12'),
+        wait('https://github.com/octo/xenon/pull/12'),
+        wait('https://github.com/octo/iron/pull/3'),
+        wait('https://github.com/octo/xenon/pull/12'),
       ]),
     ).toBe(
-      "Not yet: this pull request ships after octo/argon#12, octo/zinc#3 (the project's repo order). Merge those first.",
+      "Not yet: this pull request ships after octo/xenon#12, octo/iron#3 (the project's repo order). Merge those first.",
     );
   });
 
@@ -62,7 +62,7 @@ describe('taskWaitWords and mergeHoldWords', () => {
   const repo = {
     card: { id: 'F2' },
     pr: 'https://github.com/octo/demo/pull/7',
-    first: 'https://github.com/octo/argon/pull/12',
+    first: 'https://github.com/octo/xenon/pull/12',
   };
 
   test('names the held task, the task it waits on and the kind of wait', () => {
@@ -81,7 +81,7 @@ describe('taskWaitWords and mergeHoldWords', () => {
   test('says the task waits and the repo waits together, and nothing when neither holds', () => {
     const both = mergeHoldWords({ waits: [stack], repoWaits: [repo] });
     expect(both).toContain('&F2 waits on &F1 (stack-after)');
-    expect(both).toContain('octo/argon#12');
+    expect(both).toContain('octo/xenon#12');
     expect(mergeHoldWords({ waits: [stack], repoWaits: [] })).toBe(taskWaitWords([stack]));
     expect(mergeHoldWords({ waits: [], repoWaits: [repo] })).toBe(repoWaitWords([repo]));
     expect(mergeHoldWords({ waits: [], repoWaits: [] })).toBeUndefined();
@@ -99,9 +99,9 @@ describe('taskWaitWords and mergeHoldWords', () => {
     expect(said.match(/&F2 waits on/gu)).toHaveLength(1);
     expect(said).not.toContain('&F20');
     const prs = Array.from({ length: 11 }, (_, index) => ({
-      first: `https://github.com/octo/argon/pull/${String(index + 1)}`,
+      first: `https://github.com/octo/xenon/pull/${String(index + 1)}`,
     }));
-    expect(repoWaitWords(prs)).toContain('octo/argon#10 and 1 more (the project');
+    expect(repoWaitWords(prs)).toContain('octo/xenon#10 and 1 more (the project');
     // Both lists full: the ten waits are all tasks, the repo waits are counted in `and K more`, and the sentence stays inside its limit.
     const long = Array.from({ length: 10 }, (_, index) => ({
       first: `https://github.com/some-organisation/a-very-long-repository-name-${'x'.repeat(60)}/pull/${String(index + 1)}`,
@@ -120,19 +120,19 @@ describe('taskWaitWords and mergeHoldWords', () => {
       until: 'build-after',
     })) as never;
     const said =
-      mergeHoldWords({ waits, repoWaits: [{ first: 'https://github.com/octo/argon/pull/12' }] as never }) ?? '';
+      mergeHoldWords({ waits, repoWaits: [{ first: 'https://github.com/octo/xenon/pull/12' }] as never }) ?? '';
     expect(said).toContain('&F19 (build-after) and 1 more.');
-    expect(said).not.toContain('octo/argon#12');
+    expect(said).not.toContain('octo/xenon#12');
     expect(said).toContain('fy task merge-gate');
     // Task waits fill the cap first; repo waits take what is left, and the count covers both kinds.
     const mixed = mergeHoldWords({
       waits: (waits as unknown as unknown[]).slice(0, 8) as never,
       repoWaits: Array.from({ length: 4 }, (_, index) => ({
-        first: `https://github.com/octo/argon/pull/${String(index + 1)}`,
+        first: `https://github.com/octo/xenon/pull/${String(index + 1)}`,
       })) as never,
     });
     expect(mixed).toContain('&F17 (build-after).');
-    expect(mixed).toContain('octo/argon#1, octo/argon#2 and 2 more (the project');
+    expect(mixed).toContain('octo/xenon#1, octo/xenon#2 and 2 more (the project');
     expect(mixed).toContain('fy task merge-gate');
   });
 
@@ -152,7 +152,7 @@ describe('taskWaitWords and mergeHoldWords', () => {
       until: 'stack-after',
     })) as never;
     const cut =
-      mergeHoldWords({ waits: absurd, repoWaits: [{ first: 'https://github.com/octo/argon/pull/12' }] as never }) ?? '';
+      mergeHoldWords({ waits: absurd, repoWaits: [{ first: 'https://github.com/octo/xenon/pull/12' }] as never }) ?? '';
     expect(cut.length).toBeLessThanOrEqual(1000);
     expect(cut).toContain(' and 1 more…');
     expect(cut.endsWith('lists every wait.')).toBe(true);

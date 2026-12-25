@@ -32,7 +32,7 @@ import access from '../../../../daemon/index.ts';
  *  - a name the owner already holds survives: the answer and the labels carry it, never the typed one.
  */
 
-const HOSTNAME = 'ip-172-27-76-90';
+const HOSTNAME = 'ip-198-51-17-44';
 
 const gate = definePlugin({
   id: 'gate',

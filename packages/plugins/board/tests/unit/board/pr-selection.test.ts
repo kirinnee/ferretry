@@ -63,9 +63,9 @@ describe('livePrs and prHistory', () => {
 });
 
 describe('the merge gate reads only live PRs', () => {
-  const ZINC = 'https://github.com/AcmeHarbor/zinc/pull/42';
-  const ARGON = 'https://github.com/AcmeHarbor/argon/pull/7';
-  const orders = new Map([[PROJECT as string, ['acmeharbor/zinc', 'acmeharbor/argon']]]);
+  const IRON = 'https://github.com/AcmeHarbor/iron/pull/42';
+  const XENON = 'https://github.com/AcmeHarbor/xenon/pull/7';
+  const orders = new Map([[PROJECT as string, ['acmeharbor/iron', 'acmeharbor/xenon']]]);
 
   it('should not hold a v2 task’s PR on a v1 PR of an earlier repo that is still open (a false hold)', () => {
     const task = workTask(
@@ -73,12 +73,12 @@ describe('the merge gate reads only live PRs', () => {
       {
         id: 'F20',
         ...links(
-          prLink(42, 'AcmeHarbor/zinc', { specVersion: 1 } as never),
-          prLink(7, 'AcmeHarbor/argon', { specVersion: 2 } as never),
+          prLink(42, 'AcmeHarbor/iron', { specVersion: 1 } as never),
+          prLink(7, 'AcmeHarbor/xenon', { specVersion: 2 } as never),
         ),
       },
     );
-    const answer = mergeGateOf(ARGON, {
+    const answer = mergeGateOf(XENON, {
       index: new BoardIndex([task], MACHINE),
       unreadable: [],
       repoOrders: orders,
@@ -90,14 +90,14 @@ describe('the merge gate reads only live PRs', () => {
       {
         id: 'F20',
         ...links(
-          prLink(42, 'AcmeHarbor/zinc', { specVersion: 2 } as never),
-          prLink(7, 'AcmeHarbor/argon', { specVersion: 2 } as never),
+          prLink(42, 'AcmeHarbor/iron', { specVersion: 2 } as never),
+          prLink(7, 'AcmeHarbor/xenon', { specVersion: 2 } as never),
         ),
       },
     );
     expect(
-      mergeGateOf(ARGON, { index: new BoardIndex([both], MACHINE), unreadable: [], repoOrders: orders })?.repoWaits,
-    ).toEqual([{ card: { id: 'F20' }, pr: ARGON, first: ZINC }]);
+      mergeGateOf(XENON, { index: new BoardIndex([both], MACHINE), unreadable: [], repoOrders: orders })?.repoWaits,
+    ).toEqual([{ card: { id: 'F20' }, pr: XENON, first: IRON }]);
   });
 
   it('should keep a v2 child’s wait on its lead’s unit when only its old v1 PR merged (a missing hold)', () => {

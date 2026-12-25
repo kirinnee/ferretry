@@ -11,7 +11,7 @@ export { hostFileIsNamed, readHostFile } from './machine-name-file.ts';
 /**
  * "NAME THIS MACHINE": the short step a pairing offers when the machine it paired with has no name of the owner's.
  *
- * Without one a machine goes by its host name (`ip-172-27-76-90`), and that is what every list and the machine picker
+ * Without one a machine goes by its host name (`ip-198-51-17-44`), and that is what every list and the machine picker
  * would show. The step asks what to call it, prefilled with the host name, and may be skipped. It writes through the
  * EXISTING name route (`PUT /v1/config/file` on `host.yaml`, the file Settings › General › Name edits), so the daemon
  * governs it exactly as it governs that tab: a device without the configure grant is refused, the step says so in the

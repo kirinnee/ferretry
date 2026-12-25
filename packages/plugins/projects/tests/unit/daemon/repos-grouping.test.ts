@@ -70,12 +70,12 @@ const hostOf = async (alias: string) => NICKNAMES[alias] ?? null;
 
 describe('a nickname host reads as GitHub', () => {
   test('every SSH spelling carries its nickname; a plain https remote does not', () => {
-    expect(parseGitRemote('github-acorn:AcmeHarbor/lantern.zinc.git')).toEqual({
+    expect(parseGitRemote('github-acorn:AcmeHarbor/lantern.iron.git')).toEqual({
       host: 'github-acorn',
-      repo: 'AcmeHarbor/lantern.zinc',
+      repo: 'AcmeHarbor/lantern.iron',
       ssh: true,
     });
-    expect(parseGitRemote('git@github-acorn:AcmeHarbor/lantern.zinc.git')?.host).toBe('github-acorn');
+    expect(parseGitRemote('git@github-acorn:AcmeHarbor/lantern.iron.git')?.host).toBe('github-acorn');
     expect(parseGitRemote('ssh://git@github-durian/ProtoDurian/app')).toEqual({
       host: 'github-durian',
       repo: 'ProtoDurian/app',
@@ -167,11 +167,11 @@ describe('a nickname host reads as GitHub', () => {
 describe('checkouts of one repository are one repository', () => {
   test('a fixture shaped like lantern: 4 repos in 9 checkouts, nicknames read as GitHub', async () => {
     const origins: Record<string, string> = {
-      zinc: 'git@github-acorn:AcmeHarbor/lantern.zinc.git',
-      'zinc-2': 'git@github-acorn:AcmeHarbor/lantern.zinc.git',
-      'zinc-3': 'https://github.com/acmeharbor/LANTERN.zinc',
-      helium: 'git@github-acorn:AcmeHarbor/lantern.helium.git',
-      'helium-2': 'git@github-acorn:AcmeHarbor/lantern.helium.git',
+      iron: 'git@github-acorn:AcmeHarbor/lantern.iron.git',
+      'iron-2': 'git@github-acorn:AcmeHarbor/lantern.iron.git',
+      'iron-3': 'https://github.com/acmeharbor/LANTERN.iron',
+      radium: 'git@github-acorn:AcmeHarbor/lantern.radium.git',
+      'radium-2': 'git@github-acorn:AcmeHarbor/lantern.radium.git',
       tin: 'git@github-acorn:AcmeHarbor/lantern.tin.git',
       'tin-2': 'git@github-acorn:AcmeHarbor/lantern.tin.git',
       'tin-3': 'git@github-acorn:AcmeHarbor/lantern.tin.git',
@@ -184,12 +184,12 @@ describe('checkouts of one repository are one repository', () => {
     expect(found.repos).toEqual([
       { path: 'durian', remote: 'https://github.com/ProtoDurian/app', provider: 'github', via: 'github-durian' },
       {
-        path: 'helium',
-        remote: 'https://github.com/AcmeHarbor/lantern.helium',
+        path: 'radium',
+        remote: 'https://github.com/AcmeHarbor/lantern.radium',
         provider: 'github',
         via: 'github-acorn',
         checkouts: 2,
-        checkoutPaths: ['helium', 'helium-2'],
+        checkoutPaths: ['radium', 'radium-2'],
       },
       {
         path: 'tin',
@@ -200,12 +200,12 @@ describe('checkouts of one repository are one repository', () => {
         checkoutPaths: ['tin', 'tin-2', 'tin-3'],
       },
       {
-        path: 'zinc',
-        remote: 'https://github.com/AcmeHarbor/lantern.zinc',
+        path: 'iron',
+        remote: 'https://github.com/AcmeHarbor/lantern.iron',
         provider: 'github',
         via: 'github-acorn',
         checkouts: 3,
-        checkoutPaths: ['zinc', 'zinc-2', 'zinc-3'],
+        checkoutPaths: ['iron', 'iron-2', 'iron-3'],
       },
     ]);
     expect(found.checkoutPaths).toHaveLength(9);
@@ -218,25 +218,25 @@ describe('checkouts of one repository are one repository', () => {
     ]);
   });
   test('a group shows the remote of its first checkout by path, even when the disk lists a later one first', async () => {
-    // The disk lists `zinc-2` (plain https) before `zinc` (a nickname), so zinc-2 is taken in first. The listed spelling is still zinc's.
+    // The disk lists `iron-2` (plain https) before `iron` (a nickname), so iron-2 is taken in first. The listed spelling is still iron's.
     const origins: Record<string, string> = {
-      zinc: 'git@github-acorn:AcmeHarbor/lantern.zinc.git',
-      'zinc-2': 'https://github.com/acmeharbor/lantern.zinc',
-      'zinc-3': 'git@github-acorn:AcmeHarbor/lantern.zinc.git',
+      iron: 'git@github-acorn:AcmeHarbor/lantern.iron.git',
+      'iron-2': 'https://github.com/acmeharbor/lantern.iron',
+      'iron-3': 'git@github-acorn:AcmeHarbor/lantern.iron.git',
     };
-    const { tree, checkouts } = flat(['zinc-2', 'zinc', 'zinc-3'], name => origins[name]);
+    const { tree, checkouts } = flat(['iron-2', 'iron', 'iron-3'], name => origins[name]);
     const found = await scanRepos(P, {
       browser: world(tree, checkouts),
       hostOf: async alias => NICKNAMES[alias] ?? null,
     });
     expect(found.repos).toEqual([
       {
-        path: 'zinc',
-        remote: 'https://github.com/AcmeHarbor/lantern.zinc',
+        path: 'iron',
+        remote: 'https://github.com/AcmeHarbor/lantern.iron',
         provider: 'github',
         via: 'github-acorn',
         checkouts: 3,
-        checkoutPaths: ['zinc', 'zinc-2', 'zinc-3'],
+        checkoutPaths: ['iron', 'iron-2', 'iron-3'],
       },
     ]);
   });

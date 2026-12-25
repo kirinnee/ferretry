@@ -43,8 +43,8 @@ async function world() {
   const bin = join(parent, 'bin');
   const log = join(parent, 'ssh.log');
   for (const folder of [
-    join(project, 'zinc', '.git'),
-    join(project, 'zinc-2', '.git'),
+    join(project, 'iron', '.git'),
+    join(project, 'iron-2', '.git'),
     join(project, 'durian', '.git'),
     join(project, 'durian-2', '.git'),
     join(project, 'durian-wt'),
@@ -53,8 +53,8 @@ async function world() {
     bin,
   ])
     await mkdir(folder, { recursive: true });
-  await writeFile(join(project, 'zinc', '.git', 'config'), CONFIG('git@github-acorn:AcmeHarbor/lantern.zinc.git'));
-  await writeFile(join(project, 'zinc-2', '.git', 'config'), CONFIG('https://github.com/acmeharbor/lantern.zinc'));
+  await writeFile(join(project, 'iron', '.git', 'config'), CONFIG('git@github-acorn:AcmeHarbor/lantern.iron.git'));
+  await writeFile(join(project, 'iron-2', '.git', 'config'), CONFIG('https://github.com/acmeharbor/lantern.iron'));
   await writeFile(join(project, 'durian', '.git', 'config'), CONFIG('ssh://git@github-durian/ProtoDurian/app'));
   await writeFile(join(project, 'durian-2', '.git', 'config'), CONFIG('git@github-durian:ProtoDurian/app.git'));
   await writeFile(
@@ -111,12 +111,12 @@ describe('nicknames and grouped checkouts over the real imports root', () => {
       },
       { path: 'misc/tool', remote: 'https://work-git/team/tool' },
       {
-        path: 'zinc',
-        remote: 'https://github.com/AcmeHarbor/lantern.zinc',
+        path: 'iron',
+        remote: 'https://github.com/AcmeHarbor/lantern.iron',
         provider: 'github',
         via: 'github-acorn',
         checkouts: 2,
-        checkoutPaths: ['zinc', 'zinc-2'],
+        checkoutPaths: ['iron', 'iron-2'],
       },
     ]);
     expect(found.checkoutPaths).toHaveLength(6);
@@ -135,7 +135,7 @@ describe('nicknames and grouped checkouts over the real imports root', () => {
     });
     // the https checkout is GitHub by its own spelling; the nickname ones are not recognised, and nothing threw
     expect(found.truncated).toBe(false);
-    expect(found.repos.find(repo => repo.path === 'zinc')?.provider).toBeUndefined();
-    expect(found.repos.find(repo => repo.path === 'zinc-2')?.provider).toBe('github');
+    expect(found.repos.find(repo => repo.path === 'iron')?.provider).toBeUndefined();
+    expect(found.repos.find(repo => repo.path === 'iron-2')?.provider).toBe('github');
   });
 });

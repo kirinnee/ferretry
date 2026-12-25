@@ -594,7 +594,7 @@ describe('the board service queues clashing claims', () => {
   });
 
   it('should read the project repo order for a card across repos, and make the later repo PR wait', async () => {
-    // Arrange — one card, PRs in two repos; the project merges zinc before argon.
+    // Arrange — one card, PRs in two repos; the project merges iron before xenon.
     const link = (repo: string, number: number): PrLink =>
       PrLinkSchema.parse({
         url: `https://github.com/${repo}/pull/${String(number)}`,
@@ -610,19 +610,19 @@ describe('the board service queues clashing claims', () => {
       });
     const card = boardTask({
       id: 'F20',
-      links: { prs: [link('o/argon', 7), link('o/zinc', 42)], branch: null, commits: [], docs: [] },
+      links: { prs: [link('o/xenon', 7), link('o/iron', 42)], branch: null, commits: [], docs: [] },
     });
     const ports = world({
       store: new MemoryBoardStore([card, boardTask({ id: 'F21', laneId: 'todo' })]),
-      projects: new FakeProjects(undefined, new Map([[PROJECT, ['o/zinc', 'o/argon']]])),
+      projects: new FakeProjects(undefined, new Map([[PROJECT, ['o/iron', 'o/xenon']]])),
     });
 
     // Act
-    const answer = await new BoardService(ports).mergeGate('https://github.com/o/argon/pull/7');
+    const answer = await new BoardService(ports).mergeGate('https://github.com/o/xenon/pull/7');
 
     // Assert
     should(answer.repoWaits).eql([
-      { card: { id: 'F20' }, pr: 'https://github.com/o/argon/pull/7', first: 'https://github.com/o/zinc/pull/42' },
+      { card: { id: 'F20' }, pr: 'https://github.com/o/xenon/pull/7', first: 'https://github.com/o/iron/pull/42' },
     ]);
   });
 

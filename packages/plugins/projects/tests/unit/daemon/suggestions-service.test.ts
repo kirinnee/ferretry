@@ -146,7 +146,7 @@ describe('ProjectSuggestions', () => {
       repositories: { [`${HOME}/deep/er/than/the/scan/repo`]: `${HOME}/deep/er/than/the/scan/repo/.git` },
     });
     await service.runScan();
-    await service.markSeen(`${HOME}/ws/lantern/zinc`);
+    await service.markSeen(`${HOME}/ws/lantern/iron`);
     await service.markSeen(`${HOME}/deep/er/than/the/scan/repo`);
     const answer = await service.answer();
     expect(answer.suggestions.map(s => [s.path, s.ferretsRan])).toEqual([

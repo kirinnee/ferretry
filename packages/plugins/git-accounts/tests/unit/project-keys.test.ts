@@ -404,12 +404,12 @@ describe('a project that changes account', () => {
 describe('a scan that drops a repository’s own account', () => {
   test('ProjectChanged retires the key of the account only that repository named, and keeps the project’s own', async () => {
     const github = new KeyGithub();
-    const pinned = { path: 'zinc', provider: 'github' as const, account: B };
+    const pinned = { path: 'iron', provider: 'github' as const, account: B };
     const world = await boot(github, [app({ accounts: [A], repos: [pinned] })]);
     await world.connect({ id: 4242, login: 'octo-fake' });
     await world.connect({ id: 77, login: 'hubot' });
     await world.until(each => each.keys.length === 2);
-    world.projects.list = [app({ accounts: [A], repos: [{ path: 'zinc', provider: 'github' as const }] })];
+    world.projects.list = [app({ accounts: [A], repos: [{ path: 'iron', provider: 'github' as const }] })];
     world.host.emit(ProjectChanged, { id: P1 as never });
     const answer = await world.until(each => each.keys.length === 1);
     expect(answer.keys[0]?.accountId).toBe(A);

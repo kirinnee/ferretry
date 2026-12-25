@@ -331,7 +331,7 @@ describe('a clone is followed to its end (B5-19 S3)', () => {
   const LANTERN_INSIDE = { id: '44444444-4444-4444-8444-444444444444' as ProjectId, name: 'lantern' };
 
   test('a clone into a folder inside a project is refused up front, and insideProjectOf still names that project', async () => {
-    const refusal = Object.assign(new Error('zinc is inside lantern, which is already a project.'), {
+    const refusal = Object.assign(new Error('iron is inside lantern, which is already a project.'), {
       status: 422,
       code: 'inside_project',
       body: { error: 'x', code: 'inside_project', project: LANTERN_INSIDE },
@@ -386,7 +386,7 @@ describe('what a registration says about the folders around it (B5-19 S2)', () =
   });
 
   test('insideProjectOf reads the project a 422 inside_project names, and nothing else', () => {
-    const refusal = Object.assign(new Error('zinc is inside lantern, which is already a project.'), {
+    const refusal = Object.assign(new Error('iron is inside lantern, which is already a project.'), {
       status: 422,
       code: 'inside_project',
       body: { error: 'x', code: 'inside_project', project: LANTERN },

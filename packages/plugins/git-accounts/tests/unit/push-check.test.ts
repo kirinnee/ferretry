@@ -170,10 +170,10 @@ describe('a write goes out as the TARGET repository’s account (pin, else the p
     ],
     extraRepos: [
       {
-        path: '/srv/zinc',
-        commonDirectory: '/srv/zinc/.git',
+        path: '/srv/iron',
+        commonDirectory: '/srv/iron/.git',
         addedAt: account.createdAt,
-        remote: 'https://github.com/acme/zinc',
+        remote: 'https://github.com/acme/iron',
       },
     ],
   } as ProjectInfo;
@@ -183,8 +183,8 @@ describe('a write goes out as the TARGET repository’s account (pin, else the p
     expect(projectWriteRefusal('acme/app', sibling, account, [account, other])).toBeUndefined();
   });
   test('an unpinned attached repository refuses it too', () => {
-    expect(projectWriteRefusal('acme/zinc', sibling, other, [account, other])).toBe(expected('acme/zinc'));
-    expect(projectWriteRefusal('acme/zinc', sibling, account, [account, other])).toBeUndefined();
+    expect(projectWriteRefusal('acme/iron', sibling, other, [account, other])).toBe(expected('acme/iron'));
+    expect(projectWriteRefusal('acme/iron', sibling, account, [account, other])).toBeUndefined();
   });
   test('the sibling’s own pinned repository takes its own account, and refuses the default one', () => {
     expect(projectWriteRefusal('acme/sib', sibling, other, [account, other])).toBeUndefined();
@@ -197,8 +197,8 @@ describe('a write goes out as the TARGET repository’s account (pin, else the p
     expect(ghWriteRefusal(write, undefined, sibling, other, [account, other])).toBe(expected('acme/app'));
     expect(ghWriteRefusal(write, undefined, sibling, account, [account, other])).toBeUndefined();
     expect(
-      ghWriteRefusal(['api', 'repos/acme/zinc/issues', '-X', 'POST'], undefined, sibling, other, [account, other]),
-    ).toBe(expected('acme/zinc'));
+      ghWriteRefusal(['api', 'repos/acme/iron/issues', '-X', 'POST'], undefined, sibling, other, [account, other]),
+    ).toBe(expected('acme/iron'));
   });
   test('a managed push as the wrong account is refused before any key is asked for', async () => {
     const asked: string[] = [];
@@ -747,23 +747,23 @@ describe('a repository added from elsewhere', () => {
     ...project,
     extraRepos: [
       {
-        path: '/srv/zinc',
-        commonDirectory: '/srv/zinc/.git',
+        path: '/srv/iron',
+        commonDirectory: '/srv/iron/.git',
         addedAt: account.createdAt,
-        remote: 'https://github.com/acme/zinc',
+        remote: 'https://github.com/acme/iron',
       },
       { path: '/srv/bare', commonDirectory: '/srv/bare/.git', addedAt: account.createdAt },
     ],
   } as ProjectInfo;
   test('pushes under the project’s account, and the policy allows it', async () => {
-    expect(projectWriteRefusal('acme/zinc', withExtra, account, [account])).toBeUndefined();
+    expect(projectWriteRefusal('acme/iron', withExtra, account, [account])).toBeUndefined();
     expect(
-      await check([withExtra]).check('mine', { argv: ['git@github.com', "git-receive-pack 'acme/zinc'"] }),
+      await check([withExtra]).check('mine', { argv: ['git@github.com', "git-receive-pack 'acme/iron'"] }),
     ).toHaveProperty('argv');
   });
   test('a gh write to it is allowed too', () => {
     expect(
-      ghWriteRefusal(['api', 'repos/acme/zinc/issues', '-X', 'POST'], undefined, withExtra, account, [account]),
+      ghWriteRefusal(['api', 'repos/acme/iron/issues', '-X', 'POST'], undefined, withExtra, account, [account]),
     ).toBeUndefined();
   });
   test('another remote is still refused, and so is one whose own remote was never read', async () => {

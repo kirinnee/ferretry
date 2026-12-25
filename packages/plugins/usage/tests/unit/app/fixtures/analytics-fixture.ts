@@ -1,6 +1,6 @@
 /**
  * A realistic two-machine analytics fleet for review captures: 30 days of sessions ending 16 Oct 2026
- * on `AMER-D22HXVF42W` and `studio-box`, across four runtimes, five models and four projects, with
+ * on `WORK-K7M2P9X4QZ` and `studio-box`, across four runtimes, five models and four projects, with
  * cache reads and writes, active and wall time, a few empty days, some session trees with children, and
  * a model no catalog prices — so the unpriced gap is on screen.
  *
@@ -24,7 +24,7 @@ export const ANALYTICS_FIXTURE_NOW = new Date('2026-10-16T15:00:00Z');
 
 /** The two machines, by the harness daemon ids. */
 export const ANALYTICS_FIXTURE_MACHINES = [
-  { daemonId: 'harness-daemon', name: 'AMER-D22HXVF42W' },
+  { daemonId: 'harness-daemon', name: 'WORK-K7M2P9X4QZ' },
   { daemonId: 'harness-other-daemon', name: 'studio-box' },
 ] as const;
 

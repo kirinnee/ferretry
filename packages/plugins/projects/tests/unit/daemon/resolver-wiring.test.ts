@@ -18,8 +18,8 @@ const project = (extra: Partial<ProjectInfo> = {}): ProjectInfo => ({
   createdAt: AT,
   git: { commonDirectory: '/work/lantern/.git' },
   repos: [
-    { path: 'argon', checkouts: 2, checkoutPaths: ['argon', 'argon-2'] },
-    { path: 'zinc', commonDirectories: ['/main/zinc/.git'] },
+    { path: 'xenon', checkouts: 2, checkoutPaths: ['xenon', 'xenon-2'] },
+    { path: 'iron', commonDirectories: ['/main/iron/.git'] },
   ],
   extraRepos: [{ path: '/elsewhere/tool', commonDirectory: '/real/tool/.git', addedAt: AT }],
   ...extra,
@@ -45,22 +45,22 @@ describe('the repository launch hook', () => {
     expect(launchRepository(found, '/elsewhere/tool/.git')).toBeUndefined();
   });
   test('a SECOND clone of a grouped repository gets its own folder, so a managed work tree is made from it', () => {
-    expect(launchRepository(found, '/work/lantern/argon-2/.git')).toEqual({
-      folder: '/work/lantern/argon-2',
-      commonDirectory: '/work/lantern/argon-2/.git',
+    expect(launchRepository(found, '/work/lantern/xenon-2/.git')).toEqual({
+      folder: '/work/lantern/xenon-2',
+      commonDirectory: '/work/lantern/xenon-2/.git',
       worktreeGroup: ID,
     });
-    expect(launchRepository(found, '/work/lantern/argon/.git/')?.folder).toBe('/work/lantern/argon');
+    expect(launchRepository(found, '/work/lantern/xenon/.git/')?.folder).toBe('/work/lantern/xenon');
   });
   test('a work tree whose main checkout is outside the folder falls back to the row’s first checkout', () => {
-    expect(launchRepository(found, '/main/zinc/.git')).toEqual({
-      folder: '/main/zinc',
-      commonDirectory: '/main/zinc/.git',
+    expect(launchRepository(found, '/main/iron/.git')).toEqual({
+      folder: '/main/iron',
+      commonDirectory: '/main/iron/.git',
       worktreeGroup: ID,
     });
     expect(launchRepository(found, '/nowhere/.git')).toBeUndefined();
-    const odd = project({ repos: [{ path: 'zinc', commonDirectories: ['/main/zinc/gitdir'] }] });
-    expect(launchRepository(odd, '/main/zinc/gitdir')?.folder).toBe('/work/lantern/zinc');
+    const odd = project({ repos: [{ path: 'iron', commonDirectories: ['/main/iron/gitdir'] }] });
+    expect(launchRepository(odd, '/main/iron/gitdir')?.folder).toBe('/work/lantern/iron');
   });
 });
 
@@ -69,29 +69,29 @@ describe('suggestions and the clash check read the real common directories', () 
     const commons = registeredCommons([project()]);
     for (const dir of [
       '/work/lantern/.git',
-      '/work/lantern/argon/.git',
-      '/work/lantern/argon-2/.git',
-      '/main/zinc/.git',
+      '/work/lantern/xenon/.git',
+      '/work/lantern/xenon-2/.git',
+      '/main/iron/.git',
       '/real/tool/.git',
       '/elsewhere/tool/.git',
     ])
       expect(commons.has(dir)).toBe(true);
     const held = heldRepositories([project()]);
-    expect(held.filter(each => each.path === '/work/lantern/argon').map(each => each.commonDirectory)).toEqual([
-      '/work/lantern/argon/.git',
-      '/work/lantern/argon-2/.git',
+    expect(held.filter(each => each.path === '/work/lantern/xenon').map(each => each.commonDirectory)).toEqual([
+      '/work/lantern/xenon/.git',
+      '/work/lantern/xenon-2/.git',
     ]);
-    expect(held.filter(each => each.path === '/work/lantern/zinc').map(each => each.commonDirectory)).toEqual([
-      '/work/lantern/zinc/.git',
-      '/main/zinc/.git',
+    expect(held.filter(each => each.path === '/work/lantern/iron').map(each => each.commonDirectory)).toEqual([
+      '/work/lantern/iron/.git',
+      '/main/iron/.git',
     ]);
   });
 
   test('a second project cannot claim a repository whose only checkout in the first is a work tree of it', async () => {
-    const machine = fakeMachine(['/work/a', '/work/b', '/srv/zinc'], {
+    const machine = fakeMachine(['/work/a', '/work/b', '/srv/iron'], {
       '/work/a': '/work/a/.git',
       '/work/b': '/work/b/.git',
-      '/srv/zinc': '/main/zinc/.git',
+      '/srv/iron': '/main/iron/.git',
     });
     const { registry } = registryOver(machine);
     const add = (id: string, path: string) =>
@@ -106,9 +106,9 @@ describe('suggestions and the clash check read the real common directories', () 
     const a = await registry.register({ kind: 'existing-folder', path: '/work/a' });
     const b = await registry.register({ kind: 'existing-folder', path: '/work/b' });
     if (!a.ok || !b.ok) throw new Error('setup');
-    // The first project's row is a linked work tree whose main checkout is /main/zinc: only the recorded directory says so.
-    await registry.recordRepos(a.value.id, [{ path: 'zinc', commonDirectories: ['/main/zinc/.git'] }], true);
-    const refused = await add(b.value.id, '/srv/zinc').catch((error: unknown) => error);
+    // The first project's row is a linked work tree whose main checkout is /main/iron: only the recorded directory says so.
+    await registry.recordRepos(a.value.id, [{ path: 'iron', commonDirectories: ['/main/iron/.git'] }], true);
+    const refused = await add(b.value.id, '/srv/iron').catch((error: unknown) => error);
     expect(refused).toMatchObject({ status: 422, code: 'repo_clash' });
     expect((refused as Error).message).toContain(a.value.name);
     // A folder of its own, or one the machine cannot read, is the registry's to judge: the pre-check says nothing.
@@ -126,10 +126,10 @@ describe('one owner for a repository, whatever its checkouts', () => {
   };
 
   test('a directory a scan recorded for another project clashes, naming that project; the project’s own does not', () => {
-    const clash = commonClash([owner, other], other.id, '/main/zinc/.git/', '/srv/zinc', '/home/owner');
+    const clash = commonClash([owner, other], other.id, '/main/iron/.git/', '/srv/iron', '/home/owner');
     expect(clash).toMatchObject({ code: 'repo_clash', project: { id: owner.id, name: 'lantern' } });
-    expect(clash?.message).toContain('zinc already belongs to the project lantern');
-    expect(commonClash([owner], owner.id, '/main/zinc/.git', '/srv/zinc', '/home/owner')).toBeUndefined();
+    expect(clash?.message).toContain('iron already belongs to the project lantern');
+    expect(commonClash([owner], owner.id, '/main/iron/.git', '/srv/iron', '/home/owner')).toBeUndefined();
     expect(commonClash([owner], other.id, '/nobody/.git', '/srv/x', '/home/owner')).toBeUndefined();
   });
 
@@ -137,9 +137,9 @@ describe('one owner for a repository, whatever its checkouts', () => {
     const folders = {
       canonical: async (path: string) => path,
       home: async () => '/home/owner',
-      gitCommonDirectory: async (root: string) => (root === '/srv/zinc' ? '/main/zinc/.git' : undefined),
+      gitCommonDirectory: async (root: string) => (root === '/srv/iron' ? '/main/iron/.git' : undefined),
     };
-    expect(await folderClash([owner], other.id, folders, '/srv/zinc')).toMatchObject({ code: 'repo_clash' });
+    expect(await folderClash([owner], other.id, folders, '/srv/iron')).toMatchObject({ code: 'repo_clash' });
     expect(await folderClash([owner], other.id, folders, '/srv/plain')).toBeUndefined();
     const broken = {
       canonical: async (): Promise<string> => {
@@ -148,24 +148,24 @@ describe('one owner for a repository, whatever its checkouts', () => {
       home: folders.home,
       gitCommonDirectory: folders.gitCommonDirectory,
     };
-    expect(await folderClash([owner], other.id, broken, '/srv/zinc')).toBeUndefined();
+    expect(await folderClash([owner], other.id, broken, '/srv/iron')).toBeUndefined();
   });
 
   test('a move into a folder whose repository another project owns is refused, even when the person confirmed a different one', async () => {
-    const machine = fakeMachine(['/work/a', '/work/b', '/srv/zinc'], {
+    const machine = fakeMachine(['/work/a', '/work/b', '/srv/iron'], {
       '/work/a': '/work/a/.git',
       '/work/b': '/work/b/.git',
-      '/srv/zinc': '/main/zinc/.git',
+      '/srv/iron': '/main/iron/.git',
     });
     const { registry } = registryOver(machine);
     const a = await registry.register({ kind: 'existing-folder', path: '/work/a' });
     const b = await registry.register({ kind: 'existing-folder', path: '/work/b' });
     if (!a.ok || !b.ok) throw new Error('setup');
-    await registry.recordRepos(a.value.id, [{ path: 'zinc', commonDirectories: ['/main/zinc/.git'] }], true);
+    await registry.recordRepos(a.value.id, [{ path: 'iron', commonDirectories: ['/main/iron/.git'] }], true);
     const asked = moveRoute(registry, { browser: { home: async () => '/home/owner' } } as never, {
       repairWorktrees: async () => ({ repaired: 0, left: 0 }),
     })({
-      request: { text: async () => JSON.stringify({ folder: '/srv/zinc', confirmDifferent: true }) },
+      request: { text: async () => JSON.stringify({ folder: '/srv/iron', confirmDifferent: true }) },
       params: new Map([['id', b.value.id]]),
     } as never);
     expect(await asked.catch((error: unknown) => error)).toMatchObject({ status: 422, code: 'repo_clash' });

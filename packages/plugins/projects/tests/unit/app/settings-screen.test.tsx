@@ -496,13 +496,13 @@ describe('ProjectSettings (B5-19 S11)', () => {
   it('a project whose record holds no repos is scanned when Settings opens, and the registry keeps what was found', async () => {
     const calls: Call[] = [];
     const found = [
-      { path: 'argon', remote: 'https://github.com/o/argon', provider: 'github' },
-      { path: 'helium', remote: 'https://github.com/o/helium', provider: 'github' },
+      { path: 'xenon', remote: 'https://github.com/o/xenon', provider: 'github' },
+      { path: 'radium', remote: 'https://github.com/o/radium', provider: 'github' },
     ];
     const { client } = scanning(found, calls);
     const mounted = await mount(screen(client));
     const c = mounted.container;
-    await settleUntil(() => (c.textContent ?? '').includes('o/helium'), 'the scanned repos', interact);
+    await settleUntil(() => (c.textContent ?? '').includes('o/radium'), 'the scanned repos', interact);
     expect(sent(calls, 'POST /v1/projects/:id/repos/scan')).toHaveLength(1);
     expect(c.querySelector('[data-repos-summary]')?.textContent).toBe('2 repos.');
     expect(c.textContent ?? '').not.toContain('No repos found in this folder.');
@@ -537,7 +537,7 @@ describe('ProjectSettings (B5-19 S11)', () => {
       phase: 'done',
       startedAt: '2026-12-12T10:00:00.000Z',
       endedAt: '2026-12-12T10:00:01.000Z',
-      repos: { repos: [{ path: 'zinc', remote: 'https://github.com/o/zinc', provider: 'github' }], truncated: false },
+      repos: { repos: [{ path: 'iron', remote: 'https://github.com/o/iron', provider: 'github' }], truncated: false },
     };
     const known = { ...PROJECT, repos: [{ path: 'old', remote: 'https://github.com/o/old', provider: 'github' }] };
     const { client } = daemon({ [LIST]: () => [known], 'POST /v1/projects/:id/repos/scan': job }, calls);
@@ -548,7 +548,7 @@ describe('ProjectSettings (B5-19 S11)', () => {
     await settleUntil(() => c.querySelector('[data-repos="ready"]') !== null, 'the saved list', interact);
     expect(sent(calls, 'POST /v1/projects/:id/repos/scan')).toHaveLength(0);
     await press(must(c.querySelector('[data-repos-rescan]'), 'Scan again'));
-    await settleUntil(() => (c.textContent ?? '').includes('o/zinc'), 'the scan answer', interact);
+    await settleUntil(() => (c.textContent ?? '').includes('o/iron'), 'the scan answer', interact);
     expect(sent(calls, 'POST /v1/projects/:id/repos/scan')).toHaveLength(1);
     await press(
       must(

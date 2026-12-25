@@ -505,7 +505,7 @@ describe('StepUpService', () => {
       const bytes = (text: string) => new TextEncoder().encode(text).length;
       const { service } = fixture({
         deviceName: 'Samir’s very long iPhone 17 Pro Max with a story',
-        machineName: 'AMER-D22HXVF42W',
+        machineName: 'WORK-K7M2P9X4QZ',
       });
 
       // Act
@@ -513,8 +513,8 @@ describe('StepUpService', () => {
 
       // Assert
       if (!options.ok) throw new Error(options.refusal);
-      should(options.value.user.name).equal('Samir’s very long iPhone 17 Pro Max wit… → AMER-D22HXVF42W');
-      should(options.value.user.displayName).equal('Ferretry: Samir’s very long iPhone 17 P… → AMER-D22HXVF42W');
+      should(options.value.user.name).equal('Samir’s very long iPhone 17 Pro Max wit… → WORK-K7M2P9X4QZ');
+      should(options.value.user.displayName).equal('Ferretry: Samir’s very long iPhone 17 P… → WORK-K7M2P9X4QZ');
       should(bytes(options.value.user.name)).belowOrEqual(64);
       should(bytes(options.value.user.displayName)).belowOrEqual(64);
     });

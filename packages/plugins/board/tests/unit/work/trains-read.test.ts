@@ -156,12 +156,12 @@ describe('r2 probe 1: the gate is asked for each PR, never for the group', () =>
     expect(heldWhy(report).map(([pr, why]) => [pr, why.kind])).toEqual([['o/r#1', 'waits']]);
   });
 
-  test('a card whose PRs are stored [argon#2, zinc#1] with the project order [zinc, argon] merges zinc first', async () => {
+  test('a card whose PRs are stored [xenon#2, iron#1] with the project order [iron, xenon] merges iron first', async () => {
     const both = ready('F1', 2, {
-      links: links(null, link(2, {}, 'o/argon'), link(1, {}, 'o/zinc')),
+      links: links(null, link(2, {}, 'o/xenon'), link(1, {}, 'o/iron')),
     });
-    const report = await read([both], { orders: new Map([[PROJECT, ['o/zinc', 'o/argon']]]) });
-    expect(prsOn(report)).toEqual([['o/zinc#1', 'o/argon#2']]);
+    const report = await read([both], { orders: new Map([[PROJECT, ['o/iron', 'o/xenon']]]) });
+    expect(prsOn(report)).toEqual([['o/iron#1', 'o/xenon#2']]);
     const none = await read([both]);
     expect(none.trains[0]?.prs).toHaveLength(2);
   });

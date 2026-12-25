@@ -60,7 +60,7 @@ describe('a scan that was refused, on a project outside the home folder', () => 
   });
 
   it('scans again after the unlock lets the folder through', async () => {
-    const r = rig([refused(), { repos: [{ path: 'zinc' }], truncated: false }], {});
+    const r = rig([refused(), { repos: [{ path: 'iron' }], truncated: false }], {});
     const m = await mount(<ReposSection read={r.read} {...(r.outside ? { outside: r.outside } : {})} />);
     await settleUntil(() => text(m).includes(OUTSIDE_HOME_NOTE), 'the outside sentence', interact);
     await interact(() => button(m).dispatchEvent(clickEvent()));
@@ -183,7 +183,7 @@ describe('a scan that was refused, but not for the outside-home reason', () => {
   });
 
   it('still lists the repos it has beside the sentence, and keeps the other reasons and the real "none" in their own words', async () => {
-    const some = rig([refused([{ path: 'zinc' }])], { outside: () => Promise.resolve(false) });
+    const some = rig([refused([{ path: 'iron' }])], { outside: () => Promise.resolve(false) });
     const a = await mount(<ReposSection read={some.read} {...(some.outside ? { outside: some.outside } : {})} />);
     await settleUntil(() => text(a).includes(COULD_NOT_READ), 'the old sentence', interact);
     expect(a.container.querySelector('[data-repos-summary]')?.textContent).toBe('1 repo.');

@@ -424,8 +424,8 @@ describe('the method remembered per repository', () => {
 });
 
 const ORDER = {
-  waitsOn: ['octo/argon#12'],
-  words: "Not yet: this pull request ships after octo/argon#12 (the project's repo order). Merge that one first.",
+  waitsOn: ['octo/xenon#12'],
+  words: "Not yet: this pull request ships after octo/xenon#12 (the project's repo order). Merge that one first.",
 };
 const HELD_STATE = { ...PLAIN_STATE, order: ORDER };
 const orderNote = (mounted: Mounted) => mounted.container.querySelector('[data-merge-order]');
@@ -436,7 +436,7 @@ describe('the project’s repo order (#3576)', () => {
     const { client, calls } = scripted(() => ({ kind: 'merged', replayed: false }), 'octo-fake', HELD_STATE);
     const mounted = await open(client);
     await ready(mounted);
-    expect(orderNote(mounted)?.textContent).toContain('octo/argon#12');
+    expect(orderNote(mounted)?.textContent).toContain('octo/xenon#12');
     expect(button(mounted).textContent).toContain('Merge anyway as @octo-fake…');
     expect(button(mounted).getAttribute('data-variant')).toBeNull();
     expect(calls).toHaveLength(0);
@@ -508,7 +508,7 @@ describe('the project’s repo order (#3576)', () => {
     await tap(mounted);
     await tap(mounted);
     await settleUntil(() => phase(mounted) === 'failed', 'failed', interact);
-    expect(mounted.container.querySelector('[data-merge-result="failed"]')?.textContent).toContain('octo/argon#12');
+    expect(mounted.container.querySelector('[data-merge-result="failed"]')?.textContent).toContain('octo/xenon#12');
     await mounted.unmount();
   });
 });

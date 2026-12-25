@@ -212,7 +212,7 @@ describe('the First ferret step', () => {
   });
 
   it('a chosen folder inside a project starts the ferret there, in that project, and makes no new project (B5-19 S2)', async () => {
-    const inside = refusal(422, 'zinc is inside lantern, which is already a project.', 'inside_project');
+    const inside = refusal(422, 'iron is inside lantern, which is already a project.', 'inside_project');
     Object.assign(inside, { body: { code: 'inside_project', project: { id: PROJECT.id, name: PROJECT.name } } });
     const { recorder, calls } = await open({ [LIST]: [PROJECT], [REGISTER]: inside });
     await start(recorder);

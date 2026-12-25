@@ -178,7 +178,7 @@ export const machineNameOf = (daemons: readonly PairedDaemon[], daemon: string |
 
 /**
  * `agenda.banner` › the same line under the Agenda header, naming the machine as v4's Inbox banner did ("Notifications
- * are off for ip-172-27-76-90 on every device"). The machine home keeps "This machine": there it is the page's own.
+ * are off for ip-198-51-17-44 on every device"). The machine home keeps "This machine": there it is the page's own.
  */
 export function agendaNotificationsOffPanel(client: PluginClient) {
   return function AgendaNotificationsOff() {

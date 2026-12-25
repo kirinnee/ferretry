@@ -12,7 +12,7 @@ describe('ProjectBoardService', () => {
   const service = new ProjectBoardService(
     {
       projects: async () => [project(FERRETRY_ID, '/work/ferretry'), project(DOCS_ID, '/work/docs')],
-      repoOrder: async id => (id === FERRETRY_ID ? ['acme/zinc', 'acme/argon'] : []),
+      repoOrder: async id => (id === FERRETRY_ID ? ['acme/iron', 'acme/xenon'] : []),
     },
     {
       projectOf: async ferret => (ferret === 'worker' ? (FERRETRY_ID as BoardProjectId) : (DOCS_ID as BoardProjectId)),
@@ -24,7 +24,7 @@ describe('ProjectBoardService', () => {
   });
 
   it('should give the order a project’s repos merge in, first merging first', async () => {
-    should(await service.repoOrder(FERRETRY_ID as BoardProjectId)).eql(['acme/zinc', 'acme/argon']);
+    should(await service.repoOrder(FERRETRY_ID as BoardProjectId)).eql(['acme/iron', 'acme/xenon']);
     should(await service.repoOrder(DOCS_ID as BoardProjectId)).eql([]);
   });
 });

@@ -45,7 +45,7 @@ const withDeleted = async (remotes: Record<string, string> = {}, folder = '/work
   const over = registryOver(fakeMachine([folder, '/work/other'], {}, [], { remotes }));
   const added = await over.registry.register(existing(folder));
   if (!added.ok) throw new Error('not registered');
-  await over.registry.recordRepos(added.value.id, [{ path: '.', remote: 'https://github.com/AcmeHarbor/zinc' }], true);
+  await over.registry.recordRepos(added.value.id, [{ path: '.', remote: 'https://github.com/AcmeHarbor/iron' }], true);
   await over.registry.remove(added.value.id);
   return { ...over, id: added.value.id };
 };
@@ -134,7 +134,7 @@ describe('a deleted project leaves a tombstone', () => {
         name: 'alpha',
         handle: 'alpha',
         folder: '/work/alpha',
-        repos: ['https://github.com/AcmeHarbor/zinc'],
+        repos: ['https://github.com/AcmeHarbor/iron'],
         deletedAt: NOW,
       },
     ]);
@@ -207,17 +207,17 @@ describe('adding what a deleted project had', () => {
   });
 
   test('a clone address or the remote of the folder matches the repositories it knew, however it is spelled', async () => {
-    const { registry } = await withDeleted({ '/work/other': 'git@GitHub.com:acmeharbor/zinc.git' });
+    const { registry } = await withDeleted({ '/work/other': 'git@GitHub.com:acmeharbor/iron.git' });
     expect(
       await registry.restoreOffer({
         kind: 'clone',
-        url: 'https://github.com/acmeharbor/zinc.git',
+        url: 'https://github.com/acmeharbor/iron.git',
         path: '/work/fresh',
       }),
     ).toMatchObject({ name: 'alpha' });
     expect(await registry.restoreOffer(existing('/work/other'))).toMatchObject({ name: 'alpha' });
     expect(
-      await registry.restoreOffer({ kind: 'clone', url: 'https://github.com/acmeharbor/argon', path: '/work/fresh' }),
+      await registry.restoreOffer({ kind: 'clone', url: 'https://github.com/acmeharbor/xenon', path: '/work/fresh' }),
     ).toBeUndefined();
   });
 
@@ -346,7 +346,7 @@ describe('POST /v1/projects offers a deleted board back', () => {
       registerRoute(
         registry,
         testJobs(),
-      )(callWith({ kind: 'clone', url: 'https://github.com/AcmeHarbor/zinc', path: '/work/zinc' }, {}, person)),
+      )(callWith({ kind: 'clone', url: 'https://github.com/AcmeHarbor/iron', path: '/work/iron' }, {}, person)),
     );
     expect(refusal).toMatchObject({ status: 409, code: 'tombstone_match' });
   });
@@ -365,14 +365,14 @@ describe('POST /v1/projects offers a deleted board back', () => {
       deps,
     )(
       callWith(
-        { kind: 'clone', url: 'https://github.com/AcmeHarbor/zinc', path: '/work/zinc', restore: id },
+        { kind: 'clone', url: 'https://github.com/AcmeHarbor/iron', path: '/work/iron', restore: id },
         {},
         person,
       ),
     );
     expect(started.status).toBe(202);
     await new Promise(resolve => setTimeout(resolve, 20));
-    expect((await registry.find(id))?.path).toBe('/work/zinc');
+    expect((await registry.find(id))?.path).toBe('/work/iron');
     expect(lines).toHaveLength(1);
   });
 });

@@ -15,7 +15,7 @@ const gatewayAnswering = (answer: unknown) =>
 
 describe('fy project add (the CLI gateway)', () => {
   it('accepts the registration answer that names the projects the folder contains (B5-19 S2)', async () => {
-    const contains = [{ id: '22222222-2222-4222-8222-222222222222', name: 'zinc' }];
+    const contains = [{ id: '22222222-2222-4222-8222-222222222222', name: 'iron' }];
     const answer = await gatewayAnswering({ ...RECORD, contains }).register({
       kind: 'existing-folder',
       path: '/work/lantern',

@@ -321,18 +321,18 @@ describe('LinksSection of a card across several repos', () => {
   const task = () =>
     boardTask('F1', {
       links: links({
-        prs: [across('acme/argon', 4), across('acme/zinc', 3, { state: 'closed' }), across('acme/argon', 2)],
+        prs: [across('acme/xenon', 4), across('acme/iron', 3, { state: 'closed' }), across('acme/xenon', 2)],
       }),
     });
 
   it('lists the PRs in the project repo order, with how many merged above them', async () => {
-    const root = await show(<LinksSection repoOrder={['acme/zinc', 'acme/argon']} runningOn={[]} task={task()} />);
+    const root = await show(<LinksSection repoOrder={['acme/iron', 'acme/xenon']} runningOn={[]} task={task()} />);
     const rows = [...root.querySelectorAll('li')].map(item => item.textContent?.replace(/\s+/gu, ' ').trim());
     expect(rows).toEqual([
       '0 of 2 merged · merge top to bottom',
-      'acme/zinc#3 · Closed',
-      'acme/argon#2 · Open',
-      'acme/argon#4 · Open',
+      'acme/iron#3 · Closed',
+      'acme/xenon#2 · Open',
+      'acme/xenon#4 · Open',
     ]);
   });
 

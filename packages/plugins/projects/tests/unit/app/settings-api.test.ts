@@ -236,11 +236,11 @@ describe('the settings file through the config routes', () => {
 });
 
 describe('the repo order in the settings text', () => {
-  const TEXT = '# mine\nrepos:\n  order:\n    - o/zinc\n    - "o/argon"  # then this\ndefaults:\n  runtime: x\n';
+  const TEXT = '# mine\nrepos:\n  order:\n    - o/iron\n    - "o/xenon"  # then this\ndefaults:\n  runtime: x\n';
 
   test('reads the list under a key, and refuses a list item with nothing to belong to or an empty one', () => {
     expect(parseSettingsText(TEXT).settings).toEqual({
-      repos: { order: ['o/zinc', 'o/argon'] },
+      repos: { order: ['o/iron', 'o/xenon'] },
       defaults: { runtime: 'x' },
     });
     for (const odd of ['repos:\n  - o/a\n', '- o/a\n', 'repos:\n  order:\n    -\n'])

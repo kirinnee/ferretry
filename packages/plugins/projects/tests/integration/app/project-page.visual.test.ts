@@ -119,7 +119,7 @@ describe('the project page', () => {
         expect(m.scrollWidth).toBeLessThanOrEqual(PHONE.width);
         expect(m.smallTargets).toEqual([]);
         expect(m.facts).toContain('@fake-octo');
-        expect(m.facts).toContain('zinc');
+        expect(m.facts).toContain('iron');
         expect(m.facts).toContain('active');
         if (name === 'board') {
           expect(m.tabs).toEqual(['Board', 'PRs', 'Ferrets', 'Files', 'Runs', 'More']);

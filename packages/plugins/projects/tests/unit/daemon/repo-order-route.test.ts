@@ -33,10 +33,10 @@ const setup = async (outcome: ConfigWriteOutcome = WRITTEN) => {
 describe('PUT /v1/projects/:id/repo-order', () => {
   test('saves the order in lower case, once each, and answers the order now in force', async () => {
     const { route, id, writes } = await setup();
-    const response = await route(callWith({ order: ['O/Zinc', 'o/zinc', 'o/argon'] }, { id }));
+    const response = await route(callWith({ order: ['O/Iron', 'o/iron', 'o/xenon'] }, { id }));
     expect(response.status).toBe(200);
-    expect(JSON.parse(String(response.body))).toEqual({ order: ['o/zinc', 'o/argon'] });
-    expect(writes).toEqual([[id, { order: ['o/zinc', 'o/argon'] }]]);
+    expect(JSON.parse(String(response.body))).toEqual({ order: ['o/iron', 'o/xenon'] });
+    expect(writes).toEqual([[id, { order: ['o/iron', 'o/xenon'] }]]);
   });
 
   test('an empty list removes the saved order', async () => {

@@ -104,8 +104,8 @@ describe('resolveFerretProject: a folder belongs to its project the same way on 
   const owned = {
     ...project(FERRETRY_ID, '/work/ferretry', '/work/ferretry/.git'),
     repos: [
-      { path: 'argon', checkouts: 2, checkoutPaths: ['argon', 'argon-2'] },
-      { path: 'zinc', commonDirectories: ['/main/zinc/.git'] },
+      { path: 'xenon', checkouts: 2, checkoutPaths: ['xenon', 'xenon-2'] },
+      { path: 'iron', commonDirectories: ['/main/iron/.git'] },
     ],
     extraRepos: [{ path: '/srv/tool', commonDirectory: '/srv/tool/.git', addedAt: '2026-12-19T00:00:00.000Z' }],
   };
@@ -124,12 +124,12 @@ describe('resolveFerretProject: a folder belongs to its project the same way on 
   });
   it('a ferret in a second clone of a grouped repository, or a work tree of a nested repository, files under the project', () => {
     should(
-      resolve({ folder: '/home/me/s/a2', commonDirectory: '/work/ferretry/argon-2/.git', projects: both }),
+      resolve({ folder: '/home/me/s/a2', commonDirectory: '/work/ferretry/xenon-2/.git', projects: both }),
     ).deepEqual({
       projectId: FERRETRY_ID,
       via: 'repository',
     });
-    should(resolve({ folder: '/home/me/s/z', commonDirectory: '/main/zinc/.git', projects: both })).deepEqual({
+    should(resolve({ folder: '/home/me/s/z', commonDirectory: '/main/iron/.git', projects: both })).deepEqual({
       projectId: FERRETRY_ID,
       via: 'repository',
     });

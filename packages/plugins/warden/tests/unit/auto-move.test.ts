@@ -389,12 +389,12 @@ describe('chooseMoveTarget', () => {
       runtimes: [
         runtime('codex-a', { harness: 'codex' }),
         runtime('codex-personal', { harness: 'codex' }),
-        runtime('codex-loai', { harness: 'codex' }),
+        runtime('codex-lena', { harness: 'codex' }),
       ],
       credentials: [
         credential('codex-a-login', { harness: 'codex' }),
         credential('codex-personal-login', { harness: 'codex', ...tight }),
-        credential('codex-loai-login', { harness: 'codex', ...empty }),
+        credential('codex-lena-login', { harness: 'codex', ...empty }),
       ],
       tools: [tool('codex', true)],
     });

@@ -86,17 +86,17 @@ describe('scopeOfFolder: which project, repository and account a folder is', () 
       accounts: [FAKE_ACCOUNT],
       repos: [
         {
-          path: 'argon',
-          remote: 'https://github.com/octo/argon',
+          path: 'xenon',
+          remote: 'https://github.com/octo/xenon',
           provider: 'github',
           checkouts: 2,
-          checkoutPaths: ['argon', 'argon-2'],
+          checkoutPaths: ['xenon', 'xenon-2'],
         },
         {
-          path: 'zinc',
-          remote: 'https://github.com/octo/zinc',
+          path: 'iron',
+          remote: 'https://github.com/octo/iron',
           provider: 'github',
-          commonDirectories: ['/main/zinc/.git'],
+          commonDirectories: ['/main/iron/.git'],
         },
       ],
       extraRepos: [extra],
@@ -118,10 +118,10 @@ describe('scopeOfFolder: which project, repository and account a folder is', () 
     });
 
     test('a managed work tree of a clone, or of a nested repository whose main sits elsewhere, finds its own repository', () => {
-      const second = scope('/wt/a2', '/work/demo/argon-2/.git');
-      expect(second.ok && second.scope.repo.name).toBe('argon');
-      const nested = scope('/wt/z', '/main/zinc/.git');
-      expect(nested.ok && nested.scope.repo.name).toBe('zinc');
+      const second = scope('/wt/a2', '/work/demo/xenon-2/.git');
+      expect(second.ok && second.scope.repo.name).toBe('xenon');
+      const nested = scope('/wt/z', '/main/iron/.git');
+      expect(nested.ok && nested.scope.repo.name).toBe('iron');
     });
 
     test('a repository from elsewhere with no readable remote is no-repo, and a work tree of an unknown repository is no-project', () => {

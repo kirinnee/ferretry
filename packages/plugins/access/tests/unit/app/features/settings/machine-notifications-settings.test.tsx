@@ -48,10 +48,10 @@ const BANNER = `Notifications are off for ${THIS_MACHINE} on every device — tu
 describe('the banner under the Agenda header', () => {
   it('names the machine as v4 did, by the host name its pairing recorded', () => {
     const paired = [
-      { daemon: 'daemon-a', machine: 'ip-172-27-76-90' },
+      { daemon: 'daemon-a', machine: 'ip-198-51-17-44' },
       { daemon: 'daemon-b', machine: '' },
     ] as never;
-    expect(machineNameOf(paired, 'daemon-a')).toBe('ip-172-27-76-90');
+    expect(machineNameOf(paired, 'daemon-a')).toBe('ip-198-51-17-44');
     // An unnamed or unlisted machine falls back to "This machine" (no label is passed).
     expect(machineNameOf(paired, 'daemon-b')).toBeUndefined();
     expect(machineNameOf(paired, 'daemon-c')).toBeUndefined();
