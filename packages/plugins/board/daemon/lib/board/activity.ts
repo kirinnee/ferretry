@@ -20,7 +20,7 @@ import {
   type TaskId,
   type TaskActivity,
   type TaskRef,
-  type LaneCategory,
+  STALE_AFTER_MINUTES,
   waitsOnWorld,
 } from '../../../contract/index.ts';
 import { effectiveAssignee } from './authority.ts';
@@ -43,18 +43,6 @@ const isTerminalStatus = (status: FerretStatus): boolean => status === 'stopped'
 
 /** A strong signal this recent makes its task `active` even between turns. */
 export const ACTIVE_WINDOW_MS = 2 * 60_000;
-
-/**
- * How long (in minutes) a lane's tasks may sit untouched. `null` is never: a `verify` lane is the owner's clock and a
- * `closed` one is finished.
- */
-const STALE_AFTER_MINUTES: Readonly<Record<LaneCategory, number | null>> = {
-  backlog: 3 * 24 * 60,
-  active: 2 * 60,
-  shipped: 3 * 24 * 60,
-  verify: null,
-  closed: null,
-};
 
 /** One session as the board reads it. Every instant is the later of its documents and the Warden's ledger. */
 export interface FerretLiveness {
