@@ -61,17 +61,17 @@ export const ALLOWED: ReadonlyMap<string, string> = new Map([
   [
     'packages/plugins/board/daemon/lib/work/tiny-limits.ts#NEVER_TINY#migration',
     'a word looked for in the paths and lines of the project a ferret works on, where such a folder is stored data; ' +
-      'Ferretry itself moves nothing; lead decision 2026-12-24 (maleigha)',
+      'Ferretry itself moves nothing; lizzette, Dec 24',
   ],
   [
     'packages/plugins/board/daemon/lib/work/tiny-limits.ts#NEVER_TINY#migrations',
     'a word looked for in the paths and lines of the project a ferret works on, where such a folder is stored data; ' +
-      'Ferretry itself moves nothing; lead decision 2026-12-24 (maleigha)',
+      'Ferretry itself moves nothing; lizzette, Dec 24',
   ],
   [
     'packages/plugins/board/daemon/lib/work/tiny-limits.ts#NEVER_TINY#migrate',
     'a word looked for in the paths and lines of the project a ferret works on, where such a folder is stored data; ' +
-      'Ferretry itself moves nothing; lead decision 2026-12-24 (maleigha)',
+      'Ferretry itself moves nothing; lizzette, Dec 24',
   ],
 ]);
 
