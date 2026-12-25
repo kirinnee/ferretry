@@ -32,5 +32,7 @@ export type LoopResultHanded = { readonly raised: true } | { readonly raised: fa
 /** What the press "Repair them all" came to, as the repairer answers it. */
 export type RepairPressed =
   | { readonly kind: 'started'; readonly ferret: string }
+  /** Taken, but nothing may start now (`why`: all loops are stopped, no room): it starts by itself. */
+  | { readonly kind: 'waits'; readonly why: string }
   | { readonly kind: 'nothing'; readonly why: string }
   | { readonly kind: 'refused'; readonly why: string };
