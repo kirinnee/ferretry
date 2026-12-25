@@ -191,6 +191,16 @@ export default implementCli(manifest, {
             emergency: on(invocation, 'emergency'),
             perf: list(invocation, 'perf'),
             perfMode: text(invocation, 'perfMode'),
+            loop: text(invocation, 'loop'),
+            loopWhy: text(invocation, 'loopWhy'),
+            loopSaid: text(invocation, 'loopSaid'),
+          });
+        }),
+        'task loop': verb(async invocation => {
+          await work.loop(first(invocation), invocation.args[1] ?? '', {
+            json: json(invocation),
+            why: text(invocation, 'why'),
+            said: text(invocation, 'said'),
           });
         }),
         'task stage': verb(async invocation => {

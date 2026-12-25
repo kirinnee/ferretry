@@ -60,6 +60,7 @@ import {
   DECISION_ACTION_SLOT,
   HeldLinesFileSchema,
 } from './contract/index.ts';
+import { LOOPS } from './contract/loops-file.ts';
 import { REVIEWS } from './contract/reviews-file.ts';
 
 // state/board/ (§9.2). A task is one file; a collection path holds one `*`. The cards, their events, links and the id counter are ONE sqlite file on a worker thread (`workers: ['board-db']`).
@@ -707,6 +708,29 @@ export default definePlugin({
             help: 'a performance parameter, most important first (repeatable) (default: [])',
           },
           { flag: '--perf-mode <mode>', help: 'absolute (a number) or felt (how it feels); default absolute' },
+          {
+            flag: '--loop <yes|no>',
+            help: 'a make task: does a mistake here hurt? yes = rounds build and review it; no = you build it, run its checks and report',
+          },
+          { flag: '--loop-why <text>', help: 'one line: why that answer (with --loop)' },
+          {
+            flag: '--loop-said <text>',
+            help: "the owner's own words, when he said it: from then on only new words of his turn it round (with --loop)",
+          },
+        ],
+      }),
+      verb('task loop', {
+        summary:
+          'loop or no loop for a make task that is past triage: yes = rounds build it, no = its ferret builds it and reports',
+        args: [
+          { name: 'id', help: 'the task id: &F21 (or F21)' },
+          { name: 'answer', help: 'yes or no' },
+        ],
+        options: [
+          { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
+          { flag: '--json', help: 'print the daemon response as JSON' },
+          { flag: '--why <text>', help: 'one line: why that answer' },
+          { flag: '--said <text>', help: "the owner's own words, when he said it: his word wins from then on" },
         ],
       }),
       verb('task stage', {
@@ -1069,7 +1093,7 @@ export default definePlugin({
   },
 
   data: {
-    state: [CARDS, BOARDS, SWEEP, HELD_LINES, ANSWERS, REVIEWS, GITHUB, PLANNING_SKILL],
+    state: [CARDS, BOARDS, SWEEP, HELD_LINES, ANSWERS, REVIEWS, LOOPS, GITHUB, PLANNING_SKILL],
     config: [BOARD_CONFIG],
     readModels: ['tasks', 'progress', 'lanes'],
     publishes: [CardMoved, BoardChanged],
