@@ -80,6 +80,23 @@ describe('--new and --reason, on the three verbs that make a topic, an agenda or
   }
 });
 
+describe('a put from a file made by hand, with no etag', () => {
+  for (const { verb, file, show } of [
+    { verb: 'agenda put <id>', file: ITEM_FILE, show: 'fy agenda show A13 --yaml > item.yaml' },
+    { verb: 'topic agenda put <id>', file: AGENDA_FILE, show: 'fy topic agenda show A13 --yaml > item.yaml' },
+  ])
+    test(`${verb}: sends nothing and names the commands that work`, async () => {
+      const t = rig(file);
+      expect(await t.verb(verb, ['A13'], { file: 'f.yaml' })).toBe(1);
+      const said = t.err.join('');
+      expect(said).toContain('nothing was written: the file has no `etag`');
+      expect(said).toContain(show);
+      expect(said).toContain(`${verb.replace('<id>', 'A13')} --file item.yaml`);
+      expect(said).not.toContain('expected string');
+      expect(t.calls).toEqual([]);
+    });
+});
+
 describe('agenda put, when the daemon refuses', () => {
   test('an item that is not there is told as a wrong number, with the way to add one', async () => {
     const t = rig(`etag: A13.v1\n${ITEM_FILE}`, () => new Error('item A13 not found'));

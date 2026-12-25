@@ -7,7 +7,7 @@
  *
  * The pure rules live here; {@link RecordedDones} is the workflow the board service calls after every write.
  */
-import type { Task } from '../../../contract/index.ts';
+import type { Task, TaskId } from '../../../contract/index.ts';
 import { isArchivedBoard } from '../board/archived.ts';
 import { blockedBy, targetEvents } from '../board/graph.ts';
 import type { BoardDiagnostics } from '../board/ports.ts';
@@ -74,42 +74,53 @@ export class RecordedDones {
     try {
       const watching = this.ports.githubWatching?.() ?? true;
       const around = await this.ports.store.neighbourhood(settled.id);
-      for (const owing of quickDoneAwaiting(settled, around)) {
-        let before: Task | undefined;
-        const finished = await heldThenFollowed(this.ports.serial, DEPENDENCY_SECTION, async follow => {
-          await this.host.settlePending(follow);
-          return await this.host.write<Task | null>(
-            owing.id,
-            async current => {
-              before = current;
-              if (current === undefined || (await isArchivedBoard(this.ports.archived, current.projectId)))
-                return { task: null, result: null };
-              const now = this.ports.clock.now();
-              const steps = quickFinish(current, now, watching, await waitingOn(current, this.ports));
-              if (steps === null) return { task: null, result: null };
-              let next = current;
-              for (const step of steps)
-                next = withEvent(
-                  { ...next, work: step.work, laneId: step.lane },
-                  { type: 'staged', from: step.from, to: step.to, reason: step.reason, lane: step.lane },
-                  { now, actor: { kind: 'daemon' } },
-                );
-              const stored = requireValidTask(next);
-              return { task: stored, result: stored };
-            },
-            undefined,
-            { archived: 'maintain' },
-            true,
-          );
-        });
-        if (finished === null) continue;
-        if (queueMoved(before, finished)) await this.host.settleAfterWrite();
-        await this.host.afterWrite({ kind: 'daemon' }, finished, [finished.projectId]);
-      }
+      for (const owing of quickDoneAwaiting(settled, around)) await this.finish(owing.id, watching);
     } catch (error) {
       this.warn(
         `could not finish the recorded done of a task waiting on &${settled.id}: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
+  }
+
+  /** The owner has the result of the quick task `id` and its ferret said no done: it ends as with one (an open pull request or dependency records it there). */
+  async told(id: TaskId): Promise<void> {
+    await this.finish(id, this.ports.githubWatching?.() ?? true, 'the owner has the result');
+  }
+
+  /** One quick task judged and moved inside its own write; `told`: why it ends without its ferret's word; a done that something holds is recorded on it then. */
+  private async finish(id: TaskId, watching: boolean, told?: string): Promise<void> {
+    let before: Task | undefined;
+    const finished = await heldThenFollowed(this.ports.serial, DEPENDENCY_SECTION, async follow => {
+      await this.host.settlePending(follow);
+      return await this.host.write<Task | null>(
+        id,
+        async current => {
+          before = current;
+          if (current === undefined || (await isArchivedBoard(this.ports.archived, current.projectId)))
+            return { task: null, result: null };
+          const now = this.ports.clock.now();
+          const waiting = await waitingOn(current, this.ports);
+          const steps = quickFinish(current, now, watching, waiting);
+          const recorded =
+            steps === null && told !== undefined ? quickRecordDone(current, now, watching, waiting) : null;
+          if (steps === null && recorded === null) return { task: null, result: null };
+          let next = recorded === null ? current : { ...current, work: recorded };
+          for (const step of steps ?? [])
+            next = withEvent(
+              { ...next, work: step.work, laneId: step.lane },
+              { type: 'staged', from: step.from, to: step.to, reason: told ?? step.reason, lane: step.lane },
+              { now, actor: { kind: 'daemon' } },
+            );
+          const stored = requireValidTask(next);
+          return { task: stored, result: stored };
+        },
+        undefined,
+        { archived: 'maintain' },
+        true,
+      );
+    });
+    if (finished === null) return;
+    if (queueMoved(before, finished)) await this.host.settleAfterWrite();
+    await this.host.afterWrite({ kind: 'daemon' }, finished, [finished.projectId]);
   }
 }
