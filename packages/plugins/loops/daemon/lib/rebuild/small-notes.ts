@@ -18,6 +18,10 @@ export const smallNotes = (book: Book, generation: number): readonly string[] =>
 export const passedAt = (book: Book, generation: number): number | undefined =>
   ofGeneration(book.weighings, generation).at(-1)?.at ?? ofGeneration(book.tries, generation).at(-1)?.at;
 
+/** The program judged this run's build good: its pass is certain, whether or not the run has been ended yet. */
+export const judgedGood = (book: Book, generation: number): boolean =>
+  ofGeneration(book.tries, generation).some(row => row.passed === true);
+
 /** The commit the pass stands on: the last try that was finished. */
 export const passedSha = (book: Book, generation: number): string | undefined =>
   ofGeneration(book.tries, generation).findLast(row => row.sha !== null)?.sha ?? undefined;

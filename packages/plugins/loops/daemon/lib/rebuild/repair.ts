@@ -22,7 +22,7 @@ import { runCheckpoint } from '../rounds/checkpoint.ts';
 import type { BookStore } from './book-store.ts';
 import type { LoopFerrets, SeatStart, Tries, TryRun } from './ports.ts';
 import { type ResultFacts, type ResultRecordOut, handedIn } from './results.ts';
-import { passedAt, passedSha, smallNotes } from './small-notes.ts';
+import { judgedGood, passedAt, passedSha, smallNotes } from './small-notes.ts';
 import { branchOf } from './tries.ts';
 
 export interface RepairFacts {
@@ -62,7 +62,9 @@ export interface RepairDeps {
   readonly ferrets: Pick<LoopFerrets, 'start' | 'look' | 'stopAll' | 'leadStanding'>;
   /** The same clean-copy runner the engine's checks use. */
   readonly commands: RoundCommands;
-  /** Hands a result to the Board; it THROWS while the Board cannot take it, and the next look tells it again. */
+  /** Why nothing new may start now (the owner stopped all loops, a broken settings file); `undefined`: it may. As the engine asks. */
+  readonly shut: (run: RoundRunRow) => Promise<string | undefined>;
+  /** Hands a result to the Board; it THROWS while the Board cannot take it or has none, and the next look tells it again. */
   readonly board: { loopResult(task: string, record: ResultRecordOut): Promise<void> };
   /** A line for the lead, once per `kind` (the outbox's own key). */
   readonly tellLead: (run: RoundRunRow, kind: string, text: string) => Promise<void>;
@@ -92,8 +94,12 @@ export class RepairAll {
   /** The tasks that may have a repair under way: pressed here, or found once after a start. A task with none is let go. */
   private readonly watch = new Set<string>();
   private seeded = false;
-  /** What goes wrong for a repair right now, and since when. Only a clock: after a restart it begins again. */
-  private readonly troubles = new Map<string, { readonly what: string; readonly since: number }>();
+  /** What goes wrong for a repair, and since when, one clock for each kind of trouble: errors that take turns do not wipe each other's. */
+  private readonly troubles = new Map<string, Map<string, number>>();
+  /** Repairs that met trouble in the step now under way: a step without any lets its clocks go. */
+  private readonly troubled = new Set<string>();
+  /** Repairs whose ferret and helpers were asked to stop once (a restart asks again). */
+  private readonly quiet = new Set<string>();
   private readonly reasons = new Map<string, string>();
 
   constructor(private readonly deps: RepairDeps) {}
@@ -101,8 +107,10 @@ export class RepairAll {
   /** The owner pressed "Repair them all" on the item of the pass made at `at`. */
   async press(task: string, at: number): Promise<Pressed> {
     const run = await this.deps.run(task);
-    if (run === undefined || run.state !== 'passed') return nothing('the loop has not passed');
+    if (run === undefined) return nothing('the loop has not passed');
     const book = await this.deps.books.read(task);
+    // The item is shown as soon as the program judged the build good, while the loop may still wait for its branch: that press counts.
+    if (run.state !== 'passed' && !(run.state === 'active' && judgedGood(book, run.generation))) return nothing('the loop has not passed');
     if (passedAt(book, run.generation) !== at) return nothing('a newer result has replaced this one');
     if (smallNotes(book, run.generation).length === 0) return nothing('there are no small notes');
     const sha = passedSha(book, run.generation);
@@ -121,7 +129,7 @@ export class RepairAll {
     if (row.state !== 'starting') return nothing('this result was repaired already');
     const pressed = await this.start(run, row, book);
     return pressed.kind === 'waiting'
-      ? nothing('it waits for room and starts by itself')
+      ? nothing(pressed.why)
       : pressed.kind === 'trouble'
         ? {
             kind: 'refused',
@@ -179,14 +187,21 @@ export class RepairAll {
       if (lead === 'unknown') return;
       if (lead === 'gone') return await this.giveUp(run, row, `the lead ${run.lead} no longer exists`);
     }
-    switch (row.state) {
-      case 'starting':
-        await this.start(run, row, book);
-        return;
-      case 'working':
-        return await this.working(run, row);
-      default:
-        return await this.report(run, row);
+    const key = keyOf(run.task, row);
+    this.troubled.delete(key);
+    try {
+      switch (row.state) {
+        case 'starting':
+          await this.start(run, row, book);
+          return;
+        case 'working':
+          return await this.working(run, row);
+        default:
+          return await this.report(run, row);
+      }
+    } finally {
+      // Only a step that went through lets go of its clocks: a thing that works again has a new clock when it breaks again.
+      if (!this.troubled.has(key)) this.troubles.delete(key);
     }
   }
 
@@ -198,10 +213,13 @@ export class RepairAll {
     book: Book,
   ): Promise<
     | { readonly kind: 'started'; readonly ferret: string }
-    | { readonly kind: 'waiting' }
+    | { readonly kind: 'waiting'; readonly why: string }
     | { readonly kind: 'trouble'; readonly why: string; readonly again: boolean }
   > {
     const { tries, ferrets } = this.deps;
+    // No new ferret while the owner has stopped all loops: it waits without a clock and goes by itself when they run again.
+    const shut = await this.deps.shut(run);
+    if (shut !== undefined) return { kind: 'waiting', why: `it waits and starts by itself: ${shut}` };
     const folder = await tries.open(tryRunOf(run, row), row.sha);
     if (!folder.ok) return await this.trouble(run, row, 'its folder could not be made', folder.error);
     const facts = await this.deps.facts(run, row.sha);
@@ -216,7 +234,7 @@ export class RepairAll {
     const started = await ferrets.start(request);
     if (!started.ok) {
       // No room or no login just now: it goes by itself and no clock runs. Its own ferret failed: only a new request could help.
-      if (started.error.kind === 'waits') return { kind: 'waiting' };
+      if (started.error.kind === 'waits') return { kind: 'waiting', why: 'it waits for room and starts by itself' };
       if (started.error.kind === 'over') {
         await this.settled(run, row, 'stuck', `its ferret failed at its start (${started.error.why})`);
         return { kind: 'trouble', why: started.error.why, again: false };
@@ -259,8 +277,18 @@ export class RepairAll {
 
   /** The ferret has ended: its work is committed, checked by the program and, only when green, put on the loop's branch. */
   private async ended(run: RoundRunRow, row: Repair): Promise<void> {
-    const { tries } = this.deps;
+    const { tries, ferrets } = this.deps;
     const at = tryRunOf(run, row);
+    // Its helpers may still write in the folder: they stop BEFORE the work is committed, and a folder with one that will not stop is left alone.
+    const key = keyOf(run.task, row);
+    if (row.ferret !== null && !this.quiet.has(key)) {
+      const left = await ferrets.stopAll(row.ferret, 'its repair is over');
+      if (left > 0) {
+        await this.trouble(run, row, 'its helpers could not be stopped', `${String(left)} still run`);
+        return;
+      }
+      this.quiet.add(key);
+    }
     const folder = await tries.open(at, row.sha);
     if (!folder.ok) {
       await this.trouble(run, row, 'its folder could not be opened', folder.error);
@@ -275,28 +303,46 @@ export class RepairAll {
     const made = squashed.value.sha;
     // A newer run of the task began meanwhile: it owns the branch, and a commit put there now would turn its own landing away.
     if (run.generation !== row.generation) return await this.settled(run, row, 'elsewhere', undefined, made);
-    const checks = await this.deps.checks(run);
-    if (checks === undefined) {
-      await this.trouble(run, row, 'the plan cannot be read', 'so the checks are not known');
-      return;
+    // A green answer on this very commit is kept in the row: a branch that cannot be moved does not run them all again.
+    if (row.green !== true || row.made !== made) {
+      const checks = await this.deps.checks(run);
+      if (checks === undefined) {
+        await this.trouble(run, row, 'the plan cannot be read', 'so the checks are not known');
+        return;
+      }
+      const ran = await runCheckpoint({
+        checks,
+        lead: run.lead,
+        folder: folder.value.path,
+        head: made,
+        commands: this.deps.commands,
+        nowMs: this.deps.nowMs,
+        visit: 1,
+        commandMs: ROUND_TIMES.commandMs,
+        mayRun: async () => true,
+        openIssues: [],
+      });
+      if (ran === undefined) {
+        await this.trouble(run, row, 'its checks did not run', 'they were refused');
+        return;
+      }
+      // A check that never started (no clean copy, Terminals not ready) says nothing about the work: red is only what ran and failed.
+      const unstarted = (command: { readonly exitCode: number | null; readonly timedOut: boolean }): boolean =>
+        command.exitCode === null && !command.timedOut;
+      if (ran.commands.some(command => command.status !== 'pass' && !unstarted(command)))
+        return await this.settled(run, row, 'red', undefined, made);
+      const none = ran.commands.find(unstarted);
+      if (none !== undefined) {
+        await this.trouble(run, row, 'its checks could not be run', none.tail.slice(0, 200));
+        return;
+      }
+      await this.deps.books.changeRepair(run.task, row, { made, green: true });
     }
-    const ran = await runCheckpoint({
-      checks,
-      lead: run.lead,
-      folder: folder.value.path,
-      head: made,
-      commands: this.deps.commands,
-      nowMs: this.deps.nowMs,
-      visit: 1,
-      commandMs: ROUND_TIMES.commandMs,
-      mayRun: async () => true,
-      openIssues: [],
-    });
-    if (ran === undefined) {
-      await this.trouble(run, row, 'its checks did not run', 'they were refused');
-      return;
-    }
-    if (ran.commands.some(command => command.status !== 'pass')) return await this.settled(run, row, 'red', undefined, made);
+    // A newer run may have begun while the checks ran (they take minutes): then the branch is not ours to move.
+    const current = await this.deps.run(run.task);
+    if (current?.generation !== row.generation) return await this.settled(run, row, 'elsewhere', undefined, made);
+    // The loop's own pass has not reached its branch yet: the repair goes on top of it, so it waits (the engine ends that wait itself).
+    if (current.state === 'active') return;
     const landed = await tries.land(at, made);
     if (!landed.ok) {
       await this.trouble(run, row, 'its commit could not be put on the loop’s branch', landed.error);
@@ -324,12 +370,15 @@ export class RepairAll {
     why: string,
   ): Promise<{ readonly kind: 'trouble'; readonly why: string; readonly again: boolean }> {
     const key = keyOf(run.task, row);
-    const held = this.troubles.get(key);
+    const clocks = this.troubles.get(key) ?? new Map<string, number>();
+    const since = clocks.get(what);
     const text = `${what}: ${why}`;
-    if (held?.what !== what) {
-      this.troubles.set(key, { what, since: this.deps.nowMs() });
+    this.troubled.add(key);
+    this.troubles.set(key, clocks);
+    if (since === undefined) {
+      clocks.set(what, this.deps.nowMs());
       this.deps.warn(`a repair of small notes: ${what}`, { task: run.task, error: why });
-    } else if (this.deps.nowMs() - held.since >= REPAIR_TROUBLE_MS) await this.giveUp(run, row, text);
+    } else if (this.deps.nowMs() - since >= REPAIR_TROUBLE_MS) await this.giveUp(run, row, text);
     return { kind: 'trouble', why: text, again: true };
   }
 
@@ -380,8 +429,12 @@ export class RepairAll {
         `repair:${String(row.at)}`,
         `A repair of the small notes of ${run.task} put one more commit on ${branch}, on top of the one that passed: ${row.made ?? ''}. It passed the project’s checks and no review read it. Take it as before: \`git merge --ff-only ${branch}\` while your branch still ends at the first commit, or \`git cherry-pick ${row.made ?? ''}\` when you already took the first one. Nothing is pushed.`,
       );
-    await board.loopResult(run.task, handedIn(row.at + 1, { words, checks }, []));
+    // Its own time (never the pass's: the Board keeps one item for a time, and a repair's must be a new one), the same on every telling.
+    await board.loopResult(run.task, handedIn(row.at + 1, { words, checks }, [], row.state === 'landed' ? 'landed' : 'not-landed'));
     await this.deps.books.changeRepair(run.task, row, { state: 'done' });
     this.reasons.delete(key);
+    this.quiet.delete(key);
+    this.troubles.delete(key);
+    this.troubled.delete(key);
   }
 }

@@ -182,6 +182,7 @@ describe('"Repair them all"', () => {
       land: { branch: 'loop/F1' } as { branch: string; standsElsewhere?: { ref: string } },
       lead: 'live' as 'live' | 'gone' | 'unknown',
       stopLeft: 0,
+      shut: undefined as string | undefined,
     };
     const deps: RepairDeps = {
       run: async () => world.run,
@@ -189,6 +190,7 @@ describe('"Repair them all"', () => {
       facts: async () => ({ title: 'Add the switch', words: '', checks: ['unit'] }),
       checks: async () => [{ kind: 'run', command: 'unit', proves: [] }],
       minutes: () => 90,
+      shut: async () => world.shut,
       tries: {
         open: async (tryRun, base) => {
           seen.opened.push({ generation: tryRun.generation, repair: tryRun.repair, base });
@@ -506,7 +508,8 @@ describe('"Repair them all"', () => {
     expect(seen.handed).toEqual([]);
     world.now += 2;
     await repair.settle();
-    expect(seen.stopped).toEqual(['f-fix']);
+    // Once when its work was looked at, and once more for the give-up.
+    expect(seen.stopped).toEqual(['f-fix', 'f-fix']);
     expect(seen.handed).toHaveLength(1);
     expect(seen.handed[0]?.record.words).toContain('could not be finished: its folder could not be opened');
     expect(seen.landed).toEqual([]);
@@ -520,7 +523,6 @@ describe('"Repair them all"', () => {
     world.squashError = false;
     world.redChecks = true;
     await repair.settle();
-    expect(seen.stopped).toEqual([]);
     expect(seen.handed[0]?.record.words).toContain('checks failed');
   });
 
