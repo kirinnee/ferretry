@@ -10,6 +10,7 @@
  */
 import type { StartChoice, StartChooseInput } from '@ferretry/core-ferrets/contract';
 import type { PackModelOption, PromptBans } from '../../contract/index.ts';
+import { MAX_ROUTING_PROMPT_CHARS } from '../../contract/index.ts';
 import { automaticOrder } from './recommend.ts';
 
 const same = (left: string, right: string): boolean => left.trim().toLowerCase() === right.trim().toLowerCase();
@@ -22,6 +23,17 @@ function offersFor(available: readonly PackModelOption[], input: StartChooseInpu
       (input.harness === undefined || same(option.harness, input.harness)) &&
       (input.effort === undefined || option.efforts.length === 0 || option.efforts.includes(input.effort)),
   );
+}
+
+const count = (value: number): string => value.toLocaleString('en-US');
+
+/**
+ * Not read = no start: a prompt longer than the number it is read to (an old or hand-made text; a saved one cannot be) has bans
+ * Auto never saw, so Auto starts nothing and says so. A start that NAMES a model is not touched. `undefined`: the prompt was read whole.
+ */
+export function unreadSentence(bans: PromptBans, input: StartChooseInput): string | undefined {
+  if (!bans.cut || input.model !== undefined) return undefined;
+  return `The prompt is longer than ${count(MAX_ROUTING_PROMPT_CHARS)} characters, so Auto cannot read all of it. Shorten it, or name a model.`;
 }
 
 /** The sentence for "nothing could be chosen": why, from the rows, and the way on by hand. */
@@ -65,6 +77,8 @@ export function autoSentence(
   input: StartChooseInput,
   bans: PromptBans,
 ): { readonly ready: boolean; readonly sentence: string } {
+  const unread = unreadSentence(bans, input);
+  if (unread !== undefined) return { ready: false, sentence: unread };
   const { order } = readAuto(offersFor(available, input));
   // Every ban the prompt holds, whole: the names, the families (also one no model here has), and what was not understood.
   const banned = [
@@ -72,15 +86,22 @@ export function autoSentence(
     ...bans.families.map(family => `the ${family.slice(0, 1).toLocaleUpperCase()}${family.slice(1)} family`),
   ];
   const never = banned.length === 0 ? '' : ` Never: ${banned.join(', ')}.`;
+  // A model or family the prompt ties to the owner's yes is never taken by Auto, and the line says why. A person who names it starts it as before.
+  const yes = [
+    ...bans.askFirst.filter(model => !bans.models.some(known => known.id === model.id)).map(model => model.label),
+    ...bans.askFirstFamilies.map(family => `the ${family.slice(0, 1).toLocaleUpperCase()}${family.slice(1)} family`),
+  ]
+    .map(name => ` ${name}: the prompt asks for your yes first, so Auto does not take it.`)
+    .join('');
   const lost =
     bans.unknown.length === 0
       ? ''
       : ` Not understood: ${bans.unknown.map(name => `"${name}"`).join(', ')} (no such model here).`;
-  const cut = bans.cut ? ' Only the first 1,200 characters of the prompt are read for bans.' : '';
-  if (order.length === 0) return { ready: false, sentence: `Auto finds no ready model.${never}${lost}${cut}` };
+  const cut = bans.cut ? ` Only the first ${count(MAX_ROUTING_PROMPT_CHARS)} characters of the prompt are read.` : '';
+  if (order.length === 0) return { ready: false, sentence: `Auto finds no ready model.${never}${yes}${lost}${cut}` };
   return {
     ready: true,
-    sentence: `Auto will use ${order.map(option => option.modelLabel).join(', then ')}.${never}${lost}${cut}`,
+    sentence: `Auto will use ${order.map(option => option.modelLabel).join(', then ')}.${never}${yes}${lost}${cut}`,
   };
 }
 

@@ -234,3 +234,114 @@ describe('which names a routing prompt forbids', () => {
     expect(named.filter(entry => entry.forbidden === true).map(entry => entry.model.id)).toEqual(['nova-6-mini']);
   });
 });
+
+describe('a condition Auto cannot meet by itself ties a model to the owner’s yes', () => {
+  const vocabulary = modelVocabulary(FLEET);
+  const run = (prompt: string) => {
+    const named = namedModels(prompt, vocabulary);
+    const bans = promptBans(prompt, vocabulary);
+    return {
+      allowed: named.filter(entry => entry.forbidden !== true).map(entry => entry.model.id),
+      askFirst: bans.askFirst.map(entry => entry.id),
+      families: bans.askFirstFamilies,
+      never: bans.models.map(entry => entry.id),
+    };
+  };
+
+  test.each([
+    ['only with my yes, after the model', 'Chores: model-a. model-b only with my yes.', ['model-a'], ['model-b']],
+    ['ask me first, after the model', 'Chores: model-a. model-b: ask me first.', ['model-a'], ['model-b']],
+    ['only if I say so', 'Chores: model-a, model-b only if I say so.', ['model-a'], ['model-b']],
+    ['only when I ask', 'Chores: model-a. model-c only when I ask for it.', ['model-a'], ['model-c']],
+    ['before the model', 'model-a first; ask me first before model-b.', ['model-a'], ['model-b']],
+    ['two names joined', 'Chores: model-a. Ask me first before model-b or model-c.', ['model-a'], ['model-b', 'model-c']],
+    ['a long ask by name', 'Use model-a. Ask me first before gpt-6.2-sol.', ['model-a'], ['gpt-6.2-sol']],
+  ])('%s', (_what, prompt, allowed, askFirst) => {
+    expect(run(prompt)).toEqual({ allowed, askFirst, families: [], never: [] });
+  });
+
+  test('"Ask me anything. Use model-a" is no condition and bans nothing', () => {
+    expect(run('Ask me anything. Use model-a.')).toEqual({ allowed: ['model-a'], askFirst: [], families: [], never: [] });
+  });
+
+  test('a family: before the words, or after them, with no model named in the clause', () => {
+    expect(run('Chores: nova-astra-1, model-a. Astra models only with my yes.')).toEqual({
+      allowed: ['model-a'],
+      askFirst: ['nova-astra-1'],
+      families: ['astra'],
+      never: [],
+    });
+    expect(run('Chores: nova-astra-2, model-a. Ask me first before any Astra model.')).toEqual({
+      allowed: ['model-a'],
+      askFirst: ['nova-astra-2'],
+      families: ['astra'],
+      never: [],
+    });
+  });
+
+  test('a name no model here has is told as not understood, and bans nothing else', () => {
+    expect(promptBans('Chores: model-a. old-y-9 only with my yes.', vocabulary).unknown).toEqual(['old-y-9']);
+  });
+
+  test('a never and a yes on the same model: it is in both lists, Auto never takes it', () => {
+    const prompt = 'Chores: model-a. Never model-b. model-b: ask me first.';
+    expect(run(prompt).allowed).toEqual(['model-a']);
+  });
+});
+
+describe('a dashed word that is no family word names only the models that carry ALL its parts', () => {
+  // The parts are looked up in the words of ONE model: they are never spread over several models of a maker.
+  const fleet = [
+    model('nova-6.2-sol', 'Nova 6.2 Sol'),
+    model('nova-6', 'Nova 6'),
+    model('nova-astra-1', 'Nova Astra 1'),
+    model('opal-5-pro', 'Opal 5 Pro'),
+  ];
+  const vocabulary = modelVocabulary(fleet);
+  const run = (prompt: string) => {
+    const named = namedModels(prompt, vocabulary);
+    const bans = promptBans(prompt, vocabulary);
+    return {
+      allowed: named.filter(entry => entry.forbidden !== true).map(entry => entry.model.id),
+      forbidden: named.filter(entry => entry.forbidden === true).map(entry => entry.model.id),
+      unknown: bans.unknown,
+    };
+  };
+
+  test.each([
+    [
+      'a banned name this machine does not have bans nothing else',
+      'Review: nova-6.2-sol. Never nova-9-old.',
+      { allowed: ['nova-6.2-sol'], forbidden: [], unknown: ['nova-9-old'] },
+    ],
+    [
+      'a banned half-name of a model that is here is told too, and the whole family stays',
+      'Review: nova-6.2-sol, then nova-6; never any Astra model or nova-6-tiny.',
+      { allowed: ['nova-6.2-sol', 'nova-6'], forbidden: [], unknown: ['nova-6-tiny'] },
+    ],
+    [
+      'an old name of a maker the prompt otherwise wants takes nothing out',
+      'No opal-3-mini. Planning: opal-5-pro.',
+      { allowed: ['opal-5-pro'], forbidden: [], unknown: ['opal-3-mini'] },
+    ],
+    [
+      'Nova-Astra is nova-astra-1 only, and nova-6 stays',
+      'Never Nova-Astra. Review: nova-6, nova-astra-1.',
+      { allowed: ['nova-6'], forbidden: ['nova-astra-1'], unknown: [] },
+    ],
+  ])('%s', (_what, prompt, expected) => {
+    expect(run(prompt)).toEqual(expected);
+  });
+
+  test('a prompt of ordinary dashed words says nothing about models', () => {
+    expect(run('Review: nova-6. Never a well-known tool, never a half-baked plan.')).toEqual({
+      allowed: ['nova-6'],
+      forbidden: [],
+      unknown: [],
+    });
+  });
+
+  test('the family a dashed word names is shown as written', () => {
+    expect(promptBans('Never Nova-Astra. Review: nova-6.', vocabulary).families).toEqual(['nova-astra']);
+  });
+});
