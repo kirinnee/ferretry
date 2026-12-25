@@ -309,9 +309,17 @@ export class WorkService {
       if (prior === undefined && loops.asked()) throw new BoardError('invalid', LOOP_ASKED_WORDS);
       return prior === undefined ? undefined : ({ ok: true, decision: prior, changed: false } as const);
     }
-    const change = loopChange(prior, answer, caller.kind === 'owner' ? 'owner' : 'ferret', this.ports.clock.now());
+    const change = this.loopChanged(await this.requireTask(id), prior, answer, caller);
     if (!change.ok) throw new BoardError('forbidden', change.words);
     return change;
+  }
+
+  /** {@link loopChange} for `task`. A run the breaker stopped is on the task itself; any other is known since the boot. */
+  private loopChanged(task: Task, prior: LoopDecision | undefined, answer: LoopAnswer, caller: BoardCaller) {
+    const rounds = this.ports.rounds;
+    const known = (task.work.roundTrips?.length ?? 0) > 0 || rounds?.ran(task.id) === true;
+    const ran = !known && rounds?.settling() === true ? 'not-known' : known;
+    return loopChange(prior, answer, caller.kind === 'owner' ? 'owner' : 'ferret', this.ports.clock.now(), ran);
   }
 
   /**
@@ -345,7 +353,7 @@ export class WorkService {
         'invalid',
         'the board file of the loop answers cannot be read, so nothing is written: ask the owner to look at state/board/loops.json',
       );
-    const change = loopChange(prior, answer, caller.kind === 'owner' ? 'owner' : 'ferret', this.ports.clock.now());
+    const change = this.loopChanged(task, prior, answer, caller);
     if (!change.ok) throw new BoardError('forbidden', change.words);
     if (change.changed) {
       await loops.decide(id, change.decision);
