@@ -89,7 +89,7 @@ import {
   wardenInvestigatorSequence,
 } from './protocol.ts';
 import { displayAgentName } from './foreign.ts';
-import type { JevJudgement, JevQuestionSet, TriageGuardPort } from './jev.ts';
+import { type JevJudgement, type JevQuestionSet, judgeAskChars, type TriageGuardPort } from './jev.ts';
 import { sumActionTallies, sumReviveResults } from './action-tally.ts';
 import { type AgendaBoardInput, buildWardenAgendaView } from './agenda.ts';
 import { moveTriggers, subjectOf } from './auto-move.ts';
@@ -279,6 +279,7 @@ import {
 } from './sweep-words.ts';
 import {
   effectiveLayers,
+  estimateAskUsd,
   forgetPassedOn,
   guardBackingOff,
   guardHealthAfter,
@@ -2066,11 +2067,23 @@ export class WardenSweepService {
       };
     }
     // ONE call per flag: every judgement still open after the facts, each its own yes/no question.
-    const asked = await this.judge(config, {
+    const request = {
       snapshot,
       questions: plan.judgements.map(id => ({ id, ...JEV_JUDGEMENT_QUESTIONS[id] })),
       ...(plan.nudgeMessages === undefined || !offered.includes('nudge') ? {} : { nudgeMessages: plan.nudgeMessages }),
-    });
+    };
+    // This ask's own estimate must fit the day and the hour with what is spent (the first ask is no exception to the stop): one that
+    // does not is not sent, and is said once on the page like any flag Jev's cap kept from being asked.
+    if (
+      !jevWithinBudget(
+        today,
+        config.caps,
+        nowMs,
+        estimateAskUsd(judgeAskChars(request, config.guard.model), config.guard.usdPerMillionInputTokens),
+      )
+    )
+      return { state: await this.noteCapSkip(state, anomaly, config, investigating, nowMs) };
+    const asked = await this.judge(config, request);
     // The provider was never called: nothing is recorded (no failure, no backoff, no spend) and the flag is asked again later.
     if (asked === undefined) return { state, offline: true };
     const judgement: JevJudgement = asked;

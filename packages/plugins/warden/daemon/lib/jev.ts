@@ -451,6 +451,11 @@ const JUDGE_NUDGE_KEY = 'nudge_message';
  * The request for one judging call. Each question is its own `choice` between `yes` and `no` with its own
  * instructions, so each is answered on its own: one request, as many independent answers as questions.
  */
+/** How many characters {@link JevTriageGuard.judge} will send for this set: what an ask is estimated by, before it is sent. */
+export function judgeAskChars(set: JevQuestionSet, model: string): number {
+  return JSON.stringify(buildJevJudgeBody(set, model)).length;
+}
+
 function buildJevJudgeBody(set: JevQuestionSet, model: string): Record<string, unknown> {
   const questions: Record<string, unknown> = Object.fromEntries(
     set.questions.map(question => [
