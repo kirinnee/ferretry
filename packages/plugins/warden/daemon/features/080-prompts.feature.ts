@@ -8,6 +8,7 @@ import { watchableDialogs } from '../login-ended-dialog.ts';
 import { ferretCommandPrompt } from '../command-prompt.ts';
 import { dialogRuleSource, ferretClearPane, type SayHint } from '../dialog-clear.ts';
 import { hintSay } from '../hint-say.ts';
+import { isTerminalStatus } from '../lib/types.ts';
 import { ferretScreenState } from '../screen-state.ts';
 import { dialogRulesView } from '../dialog-learn.ts';
 import { builtInDialogRules } from '../dialog-rules-source.ts';
@@ -162,6 +163,10 @@ function register({
     ...ferretClearPane(ferrets, mayNudge, sayHint),
     sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
     nowMs,
+    alive: async id => {
+      const session = (await fleetNow()).find(each => each.config.id === id);
+      return session === undefined ? undefined : !isTerminalStatus(session.state.status);
+    },
     fingerprint,
     deleteHint: async (sessionId, command) => await trashHints.hint(sessionId, command),
     ends: new DeclineEnds(new StateMachineMembers(kernel.state, DECLINE_ENDS_REF)),
