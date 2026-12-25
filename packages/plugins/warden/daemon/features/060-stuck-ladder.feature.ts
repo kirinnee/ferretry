@@ -1,6 +1,7 @@
 import { kernelSecretSender, StateWardenStateStore } from '../adapters/index.ts';
 import { maskedRedactor } from '../lib/masked-redactor.ts';
 import { type StuckAskerPorts, WardenStuckAsker } from '../lib/stuck-asker.ts';
+import { CallBudget } from '../lib/decisions.ts';
 import { JevTriageGuard } from '../lib/jev.ts';
 import { daemonBusy } from '../lib/jev-memory.ts';
 import { type WardenContext, type WardenBindings, scalars, stopwatch } from './shared.ts';
@@ -23,6 +24,7 @@ function register({
   const stuckPorts: StuckAskerPorts = {
     investigationsHeld,
     jevHeld,
+    stuckBudget: new CallBudget(nowMs),
     guard: () => new JevTriageGuard(kernelSecretSender(kernel.secrets), stopwatch),
     redactor: maskedRedactor(kernel.redaction),
     state: new StateWardenStateStore(kernel.state, late.leadMemory),
