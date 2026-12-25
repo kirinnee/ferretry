@@ -213,7 +213,10 @@ export interface CommandPromptPorts {
    */
   later?(input: CommandPromptInput): Promise<(RefusedJudgement & { readonly by?: 'jev' }) | undefined>;
   frame(sessionId: string): Promise<ClearFrame | undefined>;
-  /** Presses one key only if `stillOn` accepts the pane read immediately before it; `false` when nothing was pressed. */
+  /**
+   * Presses one key only if `stillOn` accepts the pane read immediately before it. `false` ONLY when nothing was typed for certain (a
+   * guard, a hold, a closed refusal); `true` when the key was typed OR MAY HAVE BEEN (a rejected write, an unconfirmed one): it is never sent again.
+   */
   key(sessionId: string, key: FormKey, stillOn: (frame: ClearFrame) => boolean, only?: GuardedKey): Promise<boolean>;
   /** Types a message to the ferret as its next turn. Never awaited, never fails the look. */
   nudge(sessionId: string, text: string): void;

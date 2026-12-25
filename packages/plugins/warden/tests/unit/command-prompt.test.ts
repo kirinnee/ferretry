@@ -26,6 +26,7 @@ import {
   yesIsSelected,
 } from '../../daemon/lib/index.ts';
 import { recordedCommandPrompt, ferretCommandPrompt } from '../../daemon/command-prompt.ts';
+import { ferretClearPane } from '../../daemon/dialog-clear.ts';
 import { testFingerprint as fingerprint } from '../support/fingerprint.ts';
 import { state } from '@ferretry/kernel/host';
 import { episodeFingerprint } from '../../daemon/adapters/index.ts';
@@ -2741,4 +2742,41 @@ describe('ONE key per question: a key that was written is never typed again, a l
       'refuse_command/done',
     ]);
   });
+});
+
+describe('the real key port: a key that MAY have been typed is never sent again, also after a restart', () => {
+  const sharedStore = (): MachineMembersStore => {
+    let kept: Record<string, readonly string[]> = {};
+    return {
+      read: async () => kept,
+      write: async next => {
+        kept = next;
+      },
+    };
+  };
+  for (const [name, how, calls] of [
+    ['a write that rejected after the key went out', async (): Promise<unknown> => Promise.reject(new Error('send-keys timed out')), 1],
+    ['an unconfirmed write', async (): Promise<unknown> => ({ ok: false, error: { unconfirmed: true, stranded: false } }), 1],
+    ['a proved refusal (nothing typed): tried again, a bounded number of times', async (): Promise<unknown> => ({ ok: false, error: { refused: 'held' } }), MAX_KEY_TRIES],
+  ] as const)
+    it(`${name}: ${calls} key(s) over four looks and a restart`, async () => {
+      const memory = sharedStore();
+      let typed = 0;
+      const form = {
+        capture: async () => ({ ok: true, value: shown('ls') }),
+        key: async () => {
+          typed += 1;
+          return await how();
+        },
+      };
+      const pane = ferretClearPane({ harness: async () => ({ form }) } as never);
+      const make = () => stand({}, { memory, key: pane.key, frame: pane.frame });
+      const first = make();
+      await first.prompts.handle([watched()]);
+      await first.prompts.handle([watched()]);
+      const second = make();
+      await second.prompts.handle([watched()]);
+      await second.prompts.handle([watched()]);
+      should(typed).equal(calls);
+    });
 });
