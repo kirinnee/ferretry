@@ -10,7 +10,7 @@
  *    waiting; the stored day takes the sum when the section is free, and the sum is KEPT until a write succeeds;
  *  - a day that cannot be read is no stop: `claim` throws and the caller answers "not sure" without asking (fail closed).
  */
-import { HOURLY_CAP_SHARE } from './triage.ts';
+import { estimateAskUsd, jevAskFits } from './triage.ts';
 import type { DecisionSpend, SpendTicket } from './decisions.ts';
 
 export interface SpendStopDay {
@@ -42,9 +42,10 @@ export class SpendStop implements DecisionSpend {
     const day = await this.deps.day();
     // What a write finished while the day was being read may or may not be in it: counting it twice only errs toward closed.
     const taken = this.#pending + this.#inflight + (this.#written - writtenBefore);
-    if (!(day.usd + taken < day.capUsd) || !(day.hourUsd + taken < day.capUsd * HOURLY_CAP_SHARE)) return undefined;
     const price = day.usdPerMillionInputTokens;
-    const estimate = (Math.ceil(estimatedChars / 3) / 1_000_000) * price;
+    const estimate = estimateAskUsd(estimatedChars, price);
+    // This ask's own estimate is part of the question: the first ask is no exception to the stop.
+    if (!jevAskFits({ dayUsd: day.usd + taken, hourUsd: day.hourUsd + taken }, day.capUsd, estimate)) return undefined;
     this.#inflight += estimate;
     let settled = false;
     return {
