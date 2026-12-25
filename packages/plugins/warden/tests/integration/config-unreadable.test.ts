@@ -11,7 +11,7 @@ import { config, state } from '@ferretry/kernel/host';
 import { fixedClock } from '@ferretry/kernel/testing';
 import { DEFAULT_WARDEN_CONFIG, WARDEN_CONFIG } from '../../contract/index.ts';
 import { ConfigWardenConfigStore } from '../../daemon/adapters/config-store.ts';
-import { UNREADABLE_WARDEN_SENTENCE } from '../../daemon/lib/index.ts';
+import { UNREADABLE_WARDEN_SENTENCE, WAITING_WARDEN_SENTENCE } from '../../daemon/lib/index.ts';
 import { parseStoredWardenConfig } from '../../daemon/lib/config.ts';
 
 const HOME = '/home/fy';
@@ -81,6 +81,7 @@ describe('warden.yaml that cannot be read, with no good copy in effect', () => {
     should(effective.caps.jevUsdPerDay).be.below(DEFAULT_WARDEN_CONFIG.caps.jevUsdPerDay);
     should(effective.caps.investigationUsdPerDay).be.below(DEFAULT_WARDEN_CONFIG.caps.investigationUsdPerDay);
     should(store.unread()).equal(UNREADABLE_WARDEN_SENTENCE);
+    should(store.cannotRead()).equal(true);
   });
 
   it('should do the same with no kept copy at all (a file that never checked)', async () => {
@@ -118,6 +119,35 @@ describe('warden.yaml when something of it is in effect, or nothing was ever set
     const effective = await read(store);
 
     should(effective.enabled).equal(false);
+    should(store.unread()).equal(undefined);
+  });
+});
+
+describe('warden.yaml that WAITS for the owner\'s yes with nothing in effect', () => {
+  /** A first file that loosens what the defaults hold (a stop alone): the judge never lets it in, so it waits and nothing is in effect. */
+  const LOOSER = 'mayActAlone:\n  stop: true\n';
+
+  it('should run with every move off, say its own sentence, and raise no notice of a file that cannot be read', async () => {
+    const { store, port } = await home({ text: LOOSER });
+
+    const effective = await read(store);
+
+    should(port.fileState(WARDEN_CONFIG)).containDeep({ state: 'held', inEffect: false });
+    should(effective.autoMove.enabled).equal(false);
+    should(Object.values(effective.mayActAlone).filter(Boolean)).eql([]);
+    should(effective.layers).eql({ jev: false, llm: false });
+    should(store.unread()).equal(WAITING_WARDEN_SENTENCE);
+    should(store.cannotRead()).equal(false);
+  });
+
+  it('should keep the owner\'s tighter settings when a looser edit waits beside a copy that is in effect', async () => {
+    const { store, port } = await home({ text: 'enabled: false\n' });
+    await port.write(WARDEN_CONFIG, undefined, 'enabled: false\nmayActAlone:\n  stop: true\n');
+
+    const effective = await read(store);
+
+    should(effective.enabled).equal(false);
+    should(effective.mayActAlone.stop).equal(false);
     should(store.unread()).equal(undefined);
   });
 });

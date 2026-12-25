@@ -85,9 +85,13 @@ export const unreadableWardenConfig: WardenConfig = {
   jevActs: { nudge: 1, resume: 1, restart: 1, stop: 1 },
 };
 
-/** The one sentence the page and the notice say while {@link unreadableWardenConfig} is what runs. */
+/** The sentence the page says while {@link unreadableWardenConfig} runs because `warden.yaml` cannot be read. */
 export const UNREADABLE_WARDEN_SENTENCE =
-  'warden.yaml cannot be read, so the Warden moves, restarts and stops nobody by itself and starts no paid check; it only looks and tells until it is fixed (fy config check says what is wrong).';
+  'Ferretry cannot read warden.yaml, so your Warden settings do not count right now. Until it is fixed the Warden moves, restarts, stops and nudges no ferret, answers no prompt and starts no paid check. It still watches and tells the leads. Settings › Files shows what is wrong.';
+
+/** The sentence while a first `warden.yaml` (or one whose kept copy is lost) WAITS for the owner's yes: nothing is in effect, so the same state runs. */
+export const WAITING_WARDEN_SENTENCE =
+  'warden.yaml waits for your yes, and no earlier settings are kept. Until you answer, the Warden moves, restarts, stops and nudges no ferret, answers no prompt and starts no paid check.';
 
 export interface StoredWardenConfig {
   readonly config: WardenConfig;
