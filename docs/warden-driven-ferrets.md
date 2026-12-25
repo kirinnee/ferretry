@@ -25,7 +25,9 @@ built yet, so it runs for nobody driven: the table never says yes where the code
 
 1. **The screen proof** (`ferretScreenState`) reads `idle` right before the key. A side terminal, the app's Console or a
    `tmux attach` on its own pane, a browser page, an Accounts hold, or typing in the pane = nothing is pressed and **nothing
-   is said**. After a key a look saw, the screen reads as a person's for 60 seconds (`PERSON_KEY_QUIET_MS`, one constant).
+   is said**. One exception, for **answering a safe command question only**: a side terminal is another pane, shown or not,
+   and is no hold there (`sideTerminalsHold: false`); the count must still be read, and the own pane, typing, Accounts, a page and
+   any unreadable fact hold as before. A stop, a move, Escape, a restart or a nudge keep the side terminal as a hold. After a key a look saw, the screen reads as a person's for 60 seconds (`PERSON_KEY_QUIET_MS`, one constant).
    A screen that cannot be read = nothing pressed, **said once** per episode (`fleet.warden_driven_unreadable`).
 2. **One key per message, written before the key** (`warden:driven-keys` in the Warden's state file). The token is claimed
    first and settled after, so a daemon that dies between them, a screen that flaps, or the second check (own text, then the

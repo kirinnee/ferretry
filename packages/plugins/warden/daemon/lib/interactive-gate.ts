@@ -271,10 +271,17 @@ export interface ScreenFacts {
  * be read. `idle` only when every fact is read and clear — the same checks the stuck ladder makes before it types Escape
  * (`ladderHeld`), plus the runner's typing reading.
  */
-export function screenState(facts: ScreenFacts): ScreenState {
+export function screenState(
+  facts: ScreenFacts,
+  /**
+   * `sideTerminalsHold: false` is the one reader that answers a safe command question: a SIDE terminal is another pane, shown or not, not a
+   * person at the ferret's own. The count must still be READ (an unread one is `unknown`); every other act keeps it as a hold.
+   */
+  options: { readonly sideTerminalsHold?: boolean } = {},
+): ScreenState {
   if (
     facts.accountsHold === true ||
-    (facts.viewers ?? 0) > 0 ||
+    (options.sideTerminalsHold !== false && (facts.viewers ?? 0) > 0) ||
     (facts.pages ?? 0) > 0 ||
     facts.watchers === undefined ||
     facts.watchers > 0
