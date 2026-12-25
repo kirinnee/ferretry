@@ -3,7 +3,7 @@ import { AskAnsweredV2 } from '@ferretry/core-asks/contract/v2';
 import { StubAsksV2Store, withAgendas } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
-import { RoundRoles } from '../../../contract/index.ts';
+import { MAX_TASK_NOTE_LENGTH, RoundRoles } from '../../../contract/index.ts';
 import { APPROVED_SPEC } from '../../support/work.ts';
 import { triage } from '../../unit/work/fixtures.ts';
 import { as, boot, makeTask } from './harness.ts';
@@ -48,6 +48,8 @@ const world = async () => {
   const ferrets = new FakeFerrets();
   ferrets.add({ id: ferretId('f1'), folder: '/work/f1' });
   const head = { sha: 'a'.repeat(40) };
+  /** What git says changed. */
+  const changed = { files: ['src/badge.ts'] };
   const base = await boot({
     store: new StubAsksV2Store(),
     through: withAgendas,
@@ -63,7 +65,7 @@ const world = async () => {
       }
       if (args.includes('for-each-ref')) return said('refs/heads/main\n');
       if (args.includes('rev-list')) return said(`${head.sha}\n`);
-      if (args.includes('diff')) return said('3\t1\tsrc/badge.ts\0');
+      if (args.includes('diff')) return said(changed.files.map(file => `3\t1\t${file}\0`).join(''));
       return said(args.includes('HEAD') ? `${head.sha}\n` : '');
     },
   });
@@ -93,7 +95,7 @@ const world = async () => {
     }
   };
   const task = async () => await base.store.get(made.id as never);
-  return { ...base, id: made.id, machine, head, build, items, press, task };
+  return { ...base, id: made.id, machine, head, changed, build, items, press, task };
 };
 
 describe('a task no review can run for', () => {
@@ -110,7 +112,12 @@ describe('a task no review can run for', () => {
     // Each fact on a line of its own.
     expect(item?.context).toMatch(/^- Committed in its folder since the task began/mu);
     expect(item?.why).toContain('nobody else has looked. No review can run here: only one runtime is set up');
-    expect(item?.context).toContain('4 lines in 1 file (`src/badge.ts`), commit `aaaaaaaaaa`');
+    // The item counts; the names stand in the task's history.
+    expect(item?.context).toContain('4 lines in 1 file. The names are on the task.');
+    const names = (await w.task())?.history.flatMap(event => (event.type === 'note' ? [event.text] : [])) ?? [];
+    expect(names.filter(text => text.startsWith('what the owner is asked about'))).toEqual([
+      'what the owner is asked about: files: src/badge.ts; commits: aaaaaaaaaa',
+    ]);
     expect(item?.context).toContain('add a second runtime in Settings');
 
     await w.press('accept', 'click-1');
@@ -123,6 +130,33 @@ describe('a task no review can run for', () => {
       reason: 'the owner accepted it without a review, at aaaaaaaaaa',
     });
     await w.host.stop();
+  });
+
+  test('the owner has the item also when the names are too long for a note, or the note cannot be written', async () => {
+    const long = await world();
+    long.changed.files = Array.from({ length: 16 }, (_, at) => `src/${String(at)}/${'long-folder/'.repeat(22)}a.ts`);
+    expect((await long.build()).body).toContain('raise none');
+    expect(long.items()).toHaveLength(1);
+    const notes = (await long.task())?.history.flatMap(event => (event.type === 'note' ? [event.text] : [])) ?? [];
+    const [names] = notes.filter(text => text.startsWith('what the owner is asked about: files: src/0/'));
+    expect(names?.length).toBe(MAX_TASK_NOTE_LENGTH);
+    await long.host.stop();
+
+    const broken = await world();
+    const refusing = await broken.db.mutate({
+      request: { caller: 'test', requestId: 'no-names', digest: 'x', result: '{}' },
+      statements: [
+        {
+          sql: `CREATE TRIGGER no_names BEFORE INSERT ON card_events WHEN NEW.text LIKE 'what the owner is asked about%' OR NEW.data LIKE '%what the owner is asked about%' BEGIN SELECT RAISE(ABORT, 'no'); END`,
+          params: [],
+        },
+      ],
+    });
+    expect(refusing.ok).toBe(true);
+    expect((await broken.build()).body).toContain('raise none');
+    expect(broken.items()).toHaveLength(1);
+    expect(JSON.stringify((await broken.task())?.history)).not.toContain('what the owner is asked about');
+    await broken.host.stop();
   });
 
   test('Leave it open keeps it at work and says why on the task; a new commit asks again, once', async () => {

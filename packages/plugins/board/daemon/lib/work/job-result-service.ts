@@ -1,0 +1,185 @@
+/**
+ * WHO RAISES THE RESULT OF A JOB, AND WHEN (`job-result.ts` is the rule). A move of a task to its end puts it on a short list; once
+ * its ferret is through (its turn ended, it was stopped, or it has had long enough) the Board looks whether the ferret told the owner, and
+ * tells him if not.
+ *
+ * Nothing is stored: the item's raise key says which finish it is about, so a repeat, a retry or a restart ends in the same one item.
+ */
+import { formatTaskRef, type LoopResult, type LoopResultHanded, type RepairPressed, type Task, type TaskId } from '../../../contract/index.ts';
+import { effectiveAssignee } from '../board/index.ts';
+import {
+  closingWords,
+  type Finish,
+  finishOf,
+  isHisJob,
+  isTiny,
+  type OwnItem,
+  passEntry,
+  resultEntry,
+  resultPrefix,
+  type ResultRecord,
+  tellsResult,
+} from './job-result.ts';
+
+export interface ResultPorts {
+  readonly get: (id: TaskId) => Promise<Task | undefined>;
+  /** Every task that is finished; read once after a start, for what ended just before it. */
+  readonly finished: () => Promise<readonly Task[]>;
+  readonly now: () => number;
+  /** Whether it was decided that this task needs no loop. */
+  readonly withoutLoop: (task: Task) => Promise<boolean>;
+  /** Whether a round passed it, for the plan that stands. */
+  readonly reviewed: (task: Task) => Promise<boolean>;
+  readonly nameOf: (ferret: string) => Promise<string>;
+  /** Whether the ferret is in the middle of a turn. */
+  readonly working: (ferret: string) => Promise<boolean>;
+  /** The last thing the ferret wrote in its chat. */
+  readonly lastWords: (ferret: string) => Promise<string | undefined>;
+  readonly items: {
+    /** The items this ferret raised itself, newest first. */
+    own(ferret: string, task: TaskId): Promise<readonly OwnItem[]>;
+    raise(entry: string, record: ResultRecord, task: Task): Promise<void>;
+    known(entry: string): Promise<boolean>;
+    /** Whether any result item whose entry starts with `prefix` was raised at or after `since` (an instant), in any state. */
+    raisedSince(prefix: string, since: string): Promise<boolean>;
+  };
+  /** Starts the one repair of the small notes of the pass made at `at` (idempotent: a second ask starts nothing). */
+  readonly repair: (task: TaskId, at: number) => Promise<RepairPressed>;
+  /** A note on the task's own page; the same request id is the same note. */
+  readonly note: (task: TaskId, text: string, requestId: string) => Promise<void>;
+  readonly tell: (task: Task, text: string, key: string) => Promise<void>;
+  readonly warn: (message: string) => void;
+}
+
+/** A turn that goes on so long after the job was finished is about something else: the owner waits no longer. */
+const LONG_ENOUGH_MS = 5 * 60_000;
+/** After a start only what ended this recently is looked at: older results were told, or are no news. */
+const RECENT_MS = 60 * 60_000;
+
+const said = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+export class ResultService {
+  private readonly waiting = new Set<TaskId>();
+  private started = false;
+
+  constructor(private readonly ports: ResultPorts) {}
+
+  /** A task changed its lane: it may have ended. */
+  moved(id: TaskId): void {
+    this.waiting.add(id);
+  }
+
+  /** A ferret's turn ended: what it finished in it is told now. Never rejects. */
+  async turnEnded(ferret: string): Promise<void> {
+    for (const id of [...this.waiting]) await this.look(id, ferret);
+  }
+
+  /** On the Board's clock. Never rejects. */
+  async tidy(): Promise<void> {
+    if (!this.started) {
+      try {
+        const since = this.ports.now() - RECENT_MS;
+        for (const task of await this.ports.finished())
+          if (Date.parse(finishOf(task)?.at ?? '') >= since) this.waiting.add(task.id);
+        this.started = true;
+      } catch (error) {
+        this.ports.warn(`the jobs that ended before the start were not looked at: ${said(error)}`);
+      }
+    }
+    for (const id of [...this.waiting]) await this.look(id);
+  }
+
+  /** `over`: the ferret whose turn just ended; the tasks of others are left to the clock. */
+  private async look(id: TaskId, over?: string): Promise<void> {
+    try {
+      const task = await this.ports.get(id);
+      const finish = task === undefined ? undefined : finishOf(task);
+      if (task === undefined || finish === undefined || !(await this.serves(task))) {
+        this.waiting.delete(id);
+        return;
+      }
+      const ferret = effectiveAssignee(task);
+      if (over !== undefined && over !== ferret) return;
+      const late = this.ports.now() - Date.parse(finish.at) >= LONG_ENOUGH_MS;
+      if (over === undefined && !late && (await this.ports.working(ferret))) return;
+      await this.tellOnce(task, finish, ferret);
+      this.waiting.delete(id);
+    } catch (error) {
+      // It stays on the list: the clock tries again.
+      this.ports.warn(`the result of ${formatTaskRef({ id })} was not told yet: ${said(error)}`);
+    }
+  }
+
+  private async serves(task: Task): Promise<boolean> {
+    return isHisJob(task) && (isTiny(task) || (await this.ports.withoutLoop(task)));
+  }
+
+  private async tellOnce(task: Task, finish: Finish, ferret: string): Promise<void> {
+    const entry = resultEntry(task.id, finish);
+    if (await this.ports.items.known(entry)) return;
+    // A loop that passed the task handed its result in before the task was built: that item is this one.
+    if (await this.ports.items.raisedSince(resultPrefix(task.id), finish.begunAt)) return;
+    if ((await this.ports.items.own(ferret, task.id)).some(item => tellsResult(task.id, finish, item))) return;
+    const words = closingWords(task, finish, await this.ports.lastWords(ferret));
+    const by = await this.ports.nameOf(ferret);
+    await this.ports.items.raise(
+      entry,
+      { task, by, words, reviewed: await this.ports.reviewed(task), notes: [], checks: [], byLoop: false },
+      task,
+    );
+  }
+
+  /**
+   * The loop passed the task and hands in what the owner reads: raised AT ONCE, under the time of the pass, so the same pass told again
+   * (a restart, a retry) is the one item, and `tellOnce` finds it and raises nothing when the task is built after. A task that is not the
+   * owner's own ask has no item: its lead tells them.
+   */
+  async handIn(id: TaskId, result: LoopResult): Promise<LoopResultHanded> {
+    const task = await this.ports.get(id);
+    if (task === undefined) return { raised: false, why: `there is no task ${formatTaskRef({ id })}` };
+    if (!isHisJob(task)) return { raised: false, why: 'it is not an ask of the owner, so its lead tells the result' };
+    const entry = passEntry(id, result.at);
+    if (!(await this.ports.items.known(entry)))
+      await this.ports.items.raise(
+        entry,
+        {
+          task,
+          by: '',
+          words: result.words,
+          // A round of other ferrets passed a pass; nobody reviewed a repair.
+          reviewed: result.repair === undefined,
+          notes: result.notes,
+          checks: result.checks,
+          byLoop: true,
+          ...(result.repair === undefined ? {} : { repair: result.repair }),
+        },
+        task,
+      );
+    return { raised: true };
+  }
+
+  /**
+   * The owner pressed "Repair them all" on the item of the pass made at `at`: ONE ferret repairs every note. Asked again it starts
+   * nothing: the repairer's request is the pass's own. A press that came to nothing says why on the task, once per answer.
+   */
+  async repair(id: TaskId, at: number, answerId: string): Promise<RepairPressed> {
+    const pressed = await this.ports.repair(id, at);
+    if (pressed.kind === 'started') return pressed;
+    const said = `"Repair them all" ${pressed.kind === 'nothing' ? 'did nothing' : 'could not start'}: ${pressed.why}`;
+    await this.ports.note(id, said, `repair-${answerId}`).catch((error: unknown) => {
+      this.ports.warn(`the answer to a press on ${id} could not be written: ${String(error)}`);
+    });
+    return pressed;
+  }
+
+  /** The owner wrote something instead of pressing Got it: his words reach its ferret. */
+  async wrote(id: TaskId, words: string, answerId: string): Promise<void> {
+    const task = await this.ports.get(id);
+    if (task !== undefined)
+      await this.ports.tell(
+        task,
+        `The owner wrote about ${formatTaskRef(task)}, which you finished: ${words}`,
+        `result-${answerId}`,
+      );
+  }
+}
