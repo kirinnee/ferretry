@@ -1,0 +1,138 @@
+/**
+ * Only the ferret's own done (`completed`) is an end of work. A builder the login limit stopped goes on in the same turn and the same
+ * folder; one that anything else stopped leaves the round unfinished with the true reason and is never woken by the loop.
+ */
+import { describe, expect, it } from 'bun:test';
+import type { SeatStop } from '../../daemon/lib/rebuild/ports.ts';
+import { playOut, rebuildRig, type RebuildRig } from '../support/rebuild-rig.ts';
+
+const MINUTE = 60_000;
+const LIMIT: Omit<SeatStop, 'atMs'> = { by: 'limit', why: 'its login ran out of what it may spend' };
+
+/** The builder ends half way, from outside. */
+const stopBuilder = (r: RebuildRig, stop: Omit<SeatStop, 'atMs'>) => {
+  const builder = r.fakes.live('builder')[0];
+  if (builder === undefined) throw new Error('nobody builds');
+  r.fakes.endedBy.set(builder.ferret, { ...stop, atMs: r.fakes.now });
+  builder.state = 'ended';
+  return builder;
+};
+
+describe('a builder the login limit stopped', () => {
+  it('should be woken, the same one in the same folder, when its login may start; nothing is committed or reviewed before', async () => {
+    const r = await rebuildRig();
+    await r.tick();
+    const builder = stopBuilder(r, LIMIT);
+    r.fakes.wakeRefused = 'the login has nothing left';
+
+    await r.tick();
+
+    expect(r.fakes.seated).toHaveLength(1);
+    expect(builder.state).toBe('ended');
+    expect((await r.told()).some(line => line.includes('waits: its login has to start again first'))).toBe(true);
+    r.fakes.wakeRefused = undefined;
+    r.fakes.advance(15_000);
+    await r.tick();
+
+    expect(builder.state).toBe('live');
+    expect(r.fakes.seated).toHaveLength(1);
+    expect((await r.round())?.n).toBe(1);
+    await playOut(r, {});
+    expect((await r.run())?.state).toBe('passed');
+    expect(r.fakes.seated.filter(each => each.slot === 'builder')).toHaveLength(1);
+  });
+
+  it('should not be woken under a halt of all loops', async () => {
+    const r = await rebuildRig();
+    await r.tick();
+    const builder = stopBuilder(r, LIMIT);
+    r.fakes.gateRefusal = 'all loops are halted';
+
+    await r.tick();
+
+    expect(builder.told).toHaveLength(1);
+    expect(builder.state).toBe('ended');
+  });
+
+  it('should leave the round unfinished after three wakes in a row that changed nothing', async () => {
+    const r = await rebuildRig();
+    await r.tick();
+    const builder = r.fakes.live('builder')[0];
+    for (let cycle = 0; cycle < 4; cycle += 1) {
+      stopBuilder(r, LIMIT);
+      await r.tick();
+      r.fakes.advance(MINUTE);
+    }
+
+    expect(builder?.told).toHaveLength(4);
+    expect((await r.rounds.round('F12', 1))?.missed).toBe(true);
+    expect((await r.told()).some(line => line.includes('3 times in a row'))).toBe(true);
+  });
+
+  it('should be woken again and again while each time it changed something', async () => {
+    const r = await rebuildRig();
+    await r.tick();
+    for (let cycle = 0; cycle < 5; cycle += 1) {
+      r.fakes.folderNow = `tree-${String(cycle)}`;
+      stopBuilder(r, LIMIT);
+      await r.tick();
+      r.fakes.advance(MINUTE);
+    }
+
+    expect((await r.rounds.round('F12', 1))?.missed).not.toBe(true);
+    expect(r.fakes.live('builder')).toHaveLength(1);
+  });
+
+  it('should count only the time it ran, over all its wakes, against its minutes', async () => {
+    const r = await rebuildRig();
+    await r.tick();
+    r.fakes.advance(60 * MINUTE);
+    stopBuilder(r, LIMIT);
+    r.fakes.advance(5 * 60 * MINUTE);
+    await r.tick();
+    expect(r.fakes.live('builder')).toHaveLength(1);
+    r.fakes.advance(20 * MINUTE);
+    await r.tick();
+    expect((await r.rounds.round('F12', 1))?.missed).not.toBe(true);
+
+    r.fakes.advance(15 * MINUTE);
+    await r.tick();
+
+    expect((await r.rounds.round('F12', 1))?.missed).toBe(true);
+    expect((await r.told()).some(line => line.includes('was not finished after'))).toBe(true);
+  });
+});
+
+describe('a builder anything else stopped', () => {
+  it.each([
+    ['the owner', 'the owner stopped it'],
+    ['the Warden', 'the Warden stopped it'],
+    ['a dead program', 'the agent exited with code 1'],
+  ])('should leave the round unfinished with the true reason, and never be woken (%s)', async (_who, why) => {
+    const r = await rebuildRig();
+    await r.tick();
+    const builder = stopBuilder(r, { by: 'other', why });
+
+    await r.tick();
+
+    expect((await r.rounds.round('F12', 1))?.missed).toBe(true);
+    expect((await r.told()).some(line => line.includes(why) && line.includes('Nothing of it was committed'))).toBe(
+      true,
+    );
+    expect(builder.told).toHaveLength(1);
+    expect(r.fakes.seated.filter(each => each.round === 1)).toHaveLength(1);
+  });
+
+  it('should be looked at again for ten minutes while its end cannot be read, then count as stopped by something else', async () => {
+    const r = await rebuildRig();
+    await r.tick();
+    stopBuilder(r, { by: 'unread', why: 'its terminal ended and how it ended was not recorded' });
+
+    await r.tick();
+    expect((await r.rounds.round('F12', 1))?.missed).not.toBe(true);
+    r.fakes.advance(11 * MINUTE);
+    await r.tick();
+
+    expect((await r.rounds.round('F12', 1))?.missed).toBe(true);
+  });
+});

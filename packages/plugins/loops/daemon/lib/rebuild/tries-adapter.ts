@@ -193,6 +193,10 @@ export function triesAdapter(host: TriesHost): Tries {
       ]);
       return status.code === 0 ? parseStatus(status.out) : [];
     },
+    snapshot: async () => {
+      const standing = await snapshotTree(git, base);
+      return standing.ok ? ok(standing.value.tree) : standing;
+    },
     squash: async message => {
       // Off any branch the builder switched to, so nothing later can move it; the commit is made without touching a ref.
       await git.call(['checkout', '--detach']);
