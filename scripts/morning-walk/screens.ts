@@ -12703,12 +12703,12 @@ async function s109(rig: Rig, w: World): Promise<void> {
       const names =
         mode === 'only' || mode === 'cap' || mode === 'hour'
           ? ['la']
-          : mode === 'same'
+          : mode === 'price' || mode === 'same'
             ? ['la', 'lb']
             : ['la', 'lb', 'lc'];
       const models: Record<string, string> = {
         la: 'claude-haiku-5-5',
-        lb: 'claude-haiku-5-5',
+        lb: mode === 'price' ? 'walk-unpriced-1' : 'claude-haiku-5-5',
         lc: 'claude-sonnet-5-5',
       };
       // mode 'same': two runtimes on ONE sign-in (one login file): they count as one login
@@ -12745,15 +12745,121 @@ async function s109(rig: Rig, w: World): Promise<void> {
         60_000,
         1000,
       );
-      const accounts = names.map(n => `  - agent: claude-${n}\n    model: ${models[n]}\n`).join('');
-      const wst = await putFile(
-        'warden.yaml',
-        `enabled: true\nlayers: { jev: false, llm: true }\ncaps: { investigationUsdPerDay: ${mode === 'cap' ? (process.env.MW_CAP_USD ?? '0.0002') : mode === 'hour' ? '100' : '5'}, maxInvestigationsPerHour: ${mode === 'hour' ? '6' : '20'} }\nmaxAssignedWardens: ${mode === 'hour' ? '8' : '1'}\n${mode === 'hour' ? 'intervalMinutes: 1\nminSpawnGapMinutes: 0\nassignedCooldownMinutes: 0\n' : ''}failover: { policy: round_robin }\naccounts:\n${accounts}`,
-      );
+      const accountsOf = (list: string[]): string =>
+        list.map(n => `  - agent: claude-${n}\n    model: ${models[n]}\n`).join('');
+      const accounts = accountsOf(mode === 'price' ? ['la'] : names);
+      const wardenYaml = (accs: string): string =>
+        `enabled: true\nlayers: { jev: false, llm: true }\ncaps: { investigationUsdPerDay: ${mode === 'cap' ? (process.env.MW_CAP_USD ?? '0.0002') : mode === 'hour' ? '100' : mode === 'price' ? '2' : '5'}, maxInvestigationsPerHour: ${mode === 'hour' ? '6' : '20'} }\nmaxAssignedWardens: ${mode === 'hour' ? '8' : mode === 'price' ? '4' : '1'}\n${mode === 'hour' || mode === 'price' ? 'intervalMinutes: 1\nminSpawnGapMinutes: 0\nassignedCooldownMinutes: 0\n' : ''}failover: { policy: round_robin }\naccounts:\n${accs}`;
+      const wst = await putFile('warden.yaml', wardenYaml(accounts));
       await confirmHeld();
       api.seen(
         `warden.yaml written: ${String(wst)}; in effect: ${flat((await rig.api(m, 'GET', '/v1/warden/config')).text).slice(0, 260)}`,
       );
+      if (mode === 'price') {
+        // the price rows (umar): a look whose price has not landed holds the next one of that hour; its price lands = the stop opens by itself; a running look is never touched
+        const ids: string[] = [];
+        for (let i = 1; i <= 4; i += 1) {
+          const r4 = await rig.fy(m, [
+            'new',
+            '--runtime',
+            'claude-la',
+            '--cwd',
+            PROJECT,
+            '--name',
+            `Flagged ${String(i)}`,
+            'SAY: working on it',
+          ]);
+          const got = /\b([a-z0-9]{8}-[0-9a-f]{8})\b/u.exec(r4.out + r4.err)?.[1];
+          if (got === undefined) api.broken(`fy new ${String(i)} failed: ${flat(r4.out + r4.err).slice(0, 160)}`);
+          else ids.push(got);
+        }
+        api.seen(`flagged ferrets started: ${String(ids.length)}`);
+        await sleep(30_000);
+        const ask = async (which: number, tag: string): Promise<{ status: number; text: string }> => {
+          const a = await rig.api(m, 'POST', '/v1/warden/investigate', {
+            ferret: ids[which],
+            note: `walk price ${tag}`,
+          });
+          api.seen(
+            `${tag}: ask on flagged ${String(which + 1)}: HTTP ${String(a.status)} ${flat(a.text).slice(0, 230)}`,
+          );
+          return a;
+        };
+        const spend = async (): Promise<string> => {
+          const stt = await rig.api(m, 'GET', '/v1/warden/status');
+          return (
+            /"investigationUsd":[^,]*,"investigationCapUsd":[^,]*,"pendingInvestigations":[^,]*,"capsHit":\[[^\]]*\]/u.exec(
+              stt.text,
+            )?.[0] ?? flat(stt.text).slice(0, 120)
+          );
+        };
+        // A: priced model. look 1 starts; while it runs look 2 is refused; the look ends; the price lands; look 2 is taken
+        let first = await ask(0, 'A look 1');
+        for (let q = 0; q < 45 && !/"warden":"/u.test(first.text); q += 1) {
+          await sleep(20_000);
+          first = await rig.api(m, 'POST', '/v1/warden/investigate', {
+            ferret: ids[0],
+            note: 'walk price look 1 again',
+          });
+        }
+        const wardenA = /"warden":"([^"]+)"/u.exec(first.text)?.[1];
+        api.seen(`A look 1 is running: investigator ${wardenA ?? '(none)'}; spend: ${await spend()}`);
+        await ask(1, 'A look 2 while look 1 runs');
+        const still = await rig.fy(m, ['status', '--json']).catch(() => undefined);
+        api.seen(
+          `A look 1 still running after the refusal (investigator not stopped by the Warden): ${wardenA !== undefined && (still?.out ?? '').includes(wardenA) ? 'yes' : 'not shown in fy status'}`,
+        );
+        if (wardenA !== undefined) {
+          const st = await rig.fy(m, ['stop', wardenA, '-r', 'the walk ends the look']);
+          const tEnd = Date.now();
+          api.seen(`A look 1 ended by the walk: exit ${String(st.code)}`);
+          let landed = -1;
+          for (let p = 0; p < 120; p += 1) {
+            const sp = await spend();
+            if (/"investigationUsd":0\.0*[1-9]|"investigationUsd":[1-9]/u.test(sp)) {
+              landed = Math.round((Date.now() - tEnd) / 1000);
+              api.seen(`A price landed ${String(landed)} s after the look ended: ${sp}`);
+              break;
+            }
+            await sleep(5000);
+          }
+          if (landed < 0) api.seen(`A price did not land in 10 min: ${await spend()}`);
+        }
+        await ask(1, 'A look 2 after the price landed');
+        // B: a model with no price row (made up). look 3 on it never gets a price: the next look in that hour is refused, also after a restart
+        const wst2 = await putFile('warden.yaml', wardenYaml(accountsOf(['lb'])));
+        await confirmHeld();
+        api.seen(`B warden.yaml now names the model walk-unpriced-1: ${String(wst2)}`);
+        let third = await ask(2, 'B look 3 (unpriced model)');
+        for (let q = 0; q < 45 && !/"warden":"/u.test(third.text); q += 1) {
+          await sleep(20_000);
+          third = await rig.api(m, 'POST', '/v1/warden/investigate', {
+            ferret: ids[2],
+            note: 'walk price look 3 again',
+          });
+        }
+        const wardenB = /"warden":"([^"]+)"/u.exec(third.text)?.[1];
+        api.seen(`B look 3 running: investigator ${wardenB ?? '(none)'}`);
+        if (wardenB !== undefined) {
+          await rig.fy(m, ['stop', wardenB, '-r', 'the walk ends the look']);
+          const tB = Date.now();
+          await sleep(150_000);
+          api.seen(
+            `B 150 s after the look ended (${String(Math.round((Date.now() - tB) / 1000))} s): spend ${await spend()}`,
+          );
+        }
+        await ask(3, 'B look 4 while the price of look 3 never landed');
+        await rig.restartMachine(m);
+        await rig.waitFor(
+          'the daemon answers again',
+          async () => (await rig.api(m, 'GET', '/v1/warden/status')).status === 200,
+          120_000,
+          2000,
+        );
+        api.seen(`B after the restart: spend ${await spend()}`);
+        await ask(3, 'B look 4 after a daemon restart');
+        return;
+      }
       if (mode === 'hour') {
         // the hourly limit: eight flagged ferrets are asked about; six investigators may start, the seventh and eighth are held, also after a restart
         const ids: string[] = [];
