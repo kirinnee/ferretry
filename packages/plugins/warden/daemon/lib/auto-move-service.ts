@@ -758,6 +758,9 @@ export class WardenAutoMoveService {
         },
         false,
         proposalKey(proposal),
+        undefined,
+        // The owner holds the question: this line is for the lead alone and never falls back to the owner's list.
+        true,
       );
       const raised = await this.resolveApproval(pending, sessionId, source.agent);
       if (raised !== undefined) await this.ports.ledger.write(raised);
@@ -1404,6 +1407,9 @@ export class WardenAutoMoveService {
       },
       false,
       proposalKey(proposal),
+      undefined,
+      // The owner holds the question: this line is for the lead alone, also after they answered it (a closed question is no item to point at).
+      true,
     );
     const told = this.hold(subject, memory, nowMs, 'proposed', proposedLine(proposal, because, reading));
     const remembered = withSession(told.memory, subject.id, entry => ({
@@ -1585,6 +1591,8 @@ export class WardenAutoMoveService {
       false,
       undefined,
       proposalKey(proposal),
+      // The owner gave this No themself: with no lead it is no "could not switch logins" on their list.
+      true,
     );
     return recorded !== 'unsent';
   }
@@ -1664,7 +1672,11 @@ export class WardenAutoMoveService {
       // The owner already holds the one question (or said No): a ferret that waits behind it is no second notice to them.
       true,
     );
-    return { memory, moved: false };
+    // The ferret's own Activity says why it stands, once per episode: a ferret without a lead has nowhere else to show it. (A ferret on an
+    // ended login is parked, which its page and the login's one item already show.)
+    return subject.trigger === 'login_ended'
+      ? { memory, moved: false }
+      : this.hold(subject, memory, nowMs, `waits-${why}`, `Waits where it is: ${reason}.`);
   }
 
   /** The one live authorization gate, inside the mover lock, immediately before every move. */
