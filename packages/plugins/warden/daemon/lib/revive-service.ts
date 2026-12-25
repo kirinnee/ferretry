@@ -57,6 +57,7 @@ import {
   REVIVE_BATCH_LIMIT,
   REVIVE_CAP_WINDOW_MS,
   REVIVE_HOURLY_CAP,
+  revivesAfter,
   revivesInCapWindow,
   type ReviveCause,
   type ReviveEvent,
@@ -871,7 +872,7 @@ export class WardenReviveService {
           [planned.id]: {
             revivedAt: at,
             attempts: (previous?.attempts ?? 0) + 1,
-            recent: [...revivesInCapWindow(previous, nowMs), at],
+            recent: revivesAfter(previous, planned, nowMs, at),
             crashRevives: previous?.crashRevives ?? 0,
             ...streakAfter(previous, planned, at),
             ...(previous?.capNoticedAt === undefined ? {} : { capNoticedAt: previous.capNoticedAt }),
@@ -950,7 +951,7 @@ export class WardenReviveService {
           [planned.id]: {
             revivedAt: at,
             attempts,
-            recent: [...revivesInCapWindow(previous, nowMs), at],
+            recent: revivesAfter(previous, planned, nowMs, at),
             ...streakAfter(previous, planned, at),
             crashRevives: (previous?.crashRevives ?? 0) + (planned.cause.kind === 'agent_crashed' ? 1 : 0),
             // The cap notice is once per ferret per hour: a revive that rolls the cap window forward must not forget it.

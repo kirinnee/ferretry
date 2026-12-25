@@ -15,6 +15,9 @@ import {
   type ReviveState,
   type ReviveSubject,
   reviveMessage,
+  revivesAfter,
+  revivesInCapWindow,
+  REVIVE_HOURLY_CAP,
   signalName,
 } from '../../daemon/lib/index.ts';
 import { taskView } from './board-fixtures.ts';
@@ -724,6 +727,74 @@ describe('the circuit breaker and a computer restart', () => {
 
     // Assert
     should(verdict).deepEqual({ kind: 'leave', why: 'stopped' });
+  });
+});
+
+describe('the hourly cap and a computer restart', () => {
+  const at = (secondsAgo: number): string => ago(secondsAgo);
+  /** What a ferret's record says after a revive at `revivedAt`, with the revives `recent` still in the hour. */
+  const recordOf = (revivedAt: string, recent: readonly string[]): ReviveState['sessions'][string] => ({
+    revivedAt,
+    attempts: recent.length,
+    crashRevives: 0,
+    recent,
+  });
+
+  it('should not count a revive after a restart that came later than two minutes after the last revive', () => {
+    // Arrange
+    const record = recordOf(at(600), [at(600)]);
+
+    // Act
+    const recent = revivesAfter(record, subject('a', { cause: { kind: 'reboot' }, diedAt: at(60) }), NOW, at(0));
+
+    // Assert
+    should(recent).deepEqual([at(600)]);
+  });
+
+  it('should count a revive after a restart within two minutes of the last revive, as the ferret taking the machine down', () => {
+    // Arrange
+    const record = recordOf(at(100), [at(100)]);
+
+    // Act
+    const recent = revivesAfter(record, subject('a', { cause: { kind: 'reboot' }, diedAt: at(30) }), NOW, at(0));
+
+    // Assert
+    should(recent).deepEqual([at(100), at(0)]);
+  });
+
+  it('should count every crash, and the first revive of a ferret that was never revived', () => {
+    // Act / Assert
+    should(revivesAfter(recordOf(at(600), [at(600)]), subject('a', { diedAt: at(60) }), NOW, at(0))).deepEqual([
+      at(600),
+      at(0),
+    ]);
+    should(revivesAfter(undefined, subject('a', { cause: { kind: 'reboot' }, diedAt: at(60) }), NOW, at(0))).deepEqual(
+      [],
+    );
+    should(revivesAfter(undefined, subject('a', { diedAt: at(60) }), NOW, at(0))).deepEqual([at(0)]);
+  });
+
+  it('should bring everybody back for five restarts in an hour, while a real crash loop still ends at the cap', () => {
+    // Arrange: five restarts, ten minutes apart, each ending the ferret well after its last revive
+    let restarts: ReviveState['sessions'][string] | undefined;
+    let crashes: ReviveState['sessions'][string] | undefined;
+    for (let step = 0; step < 5; step++) {
+      const now = NOW - (4 - step) * 600_000;
+      const nowIso = new Date(now).toISOString();
+      const diedAt = new Date(now - 60_000).toISOString();
+      const next = revivesAfter(restarts, subject('a', { cause: { kind: 'reboot' }, diedAt }), now, nowIso);
+      restarts = recordOf(nowIso, next);
+      const crashed = revivesAfter(crashes, subject('b', { diedAt }), now, nowIso);
+      crashes = recordOf(nowIso, crashed);
+    }
+
+    // Act
+    const restartsInHour = revivesInCapWindow(restarts, NOW).length;
+    const crashesInHour = revivesInCapWindow(crashes, NOW).length;
+
+    // Assert: the restarts never reach the cap; the crashes reach it
+    should(restartsInHour).equal(0);
+    should(crashesInHour).be.aboveOrEqual(REVIVE_HOURLY_CAP);
   });
 });
 

@@ -359,6 +359,30 @@ export function revivesInCapWindow(record: ReviveSessionRecord | undefined, nowM
   return (record.recent ?? [record.revivedAt]).filter(at => nowMs - (instantMs(at) ?? 0) < REVIVE_CAP_WINDOW_MS);
 }
 
+/**
+ * The revives that count toward the hourly cap after a revive at `at`: the ones still in the window, and this one, EXCEPT that
+ * a revive after a computer restart counts only when the ferret died within {@link REVIVE_QUICK_DEATH_MS} of its last revive
+ * (a ferret that takes the computer down right after it is brought back is the ferret's own loop). A restart any later is the
+ * machine's: five restarts in an hour bring everybody back each time, while a real crash loop still ends at the cap.
+ */
+export function revivesAfter(
+  record: ReviveSessionRecord | undefined,
+  subject: ReviveSubject,
+  nowMs: number,
+  at: string,
+): readonly string[] {
+  const kept = revivesInCapWindow(record, nowMs);
+  if (!byRestart(subject)) return [...kept, at];
+  const revivedMs = record === undefined ? undefined : instantMs(record.revivedAt);
+  const diedMs = instantMs(subject.diedAt);
+  const quick =
+    revivedMs !== undefined &&
+    diedMs !== undefined &&
+    diedMs > revivedMs &&
+    diedMs - revivedMs <= REVIVE_QUICK_DEATH_MS;
+  return quick ? [...kept, at] : kept;
+}
+
 /** The key a death is remembered under once it has been explained. */
 export const deathKey = (subject: Pick<ReviveSubject, 'id' | 'diedAt'>): string => `${subject.id}@${subject.diedAt}`;
 
