@@ -70,7 +70,14 @@ import { isBeingBuilt, isFinished } from './fits-judge.ts';
 import { decidedOnTheWay, type HisPress, pressNote, pressReason, smallAndSafe, takesHisPress } from './his-press.ts';
 import { waitingOn } from './dependencies.ts';
 import type { LoopDecision } from '../../../contract/loops-file.ts';
-import { CHANGE_FOR_LOOP, DONE_BY_MERGE, LOOP_BUT_MERGE, loopLine, OWNER_WANTS_LOOP } from './loop-decisions.ts';
+import {
+  CHANGE_FOR_LOOP,
+  DONE_BY_MERGE,
+  LOOP_BUT_MERGE,
+  loopLine,
+  MERGED_GREEN,
+  OWNER_WANTS_LOOP,
+} from './loop-decisions.ts';
 import { asksMergedGreen, builtByMerge } from './github-moves.ts';
 import {
   approvalAnswer,
@@ -114,6 +121,8 @@ export interface SpecApprovalDraft {
   readonly noLoop?: true;
   /** The merge builds it (`Built check: merged green`): no round reads such a plan, so nothing may promise another ferret's check here either. */
   readonly byMerge?: true;
+  /** Loops is off: the item says no word of a loop, of rounds or of another ferret's check. */
+  readonly loopsOff?: true;
   /** The item of this same version that was taken back because the loop answer turned: this one takes its place. */
   readonly after?: string;
 }
@@ -121,6 +130,8 @@ export interface SpecApprovalDraft {
 /** The once-per-topic word: its words are the topic's alone and name no task, so every task that needs it raises the same agenda. */
 export interface AutonomyDraft {
   readonly topic: AskRef;
+  /** Loops is off: the item says no word of rounds. */
+  readonly loopsOff?: true;
 }
 
 /**
@@ -1113,6 +1124,7 @@ export class SpecService {
               }),
           ...(loop?.loop === 'no' ? { noLoop: true as const } : {}),
           ...(byMerge ? { byMerge: true as const } : {}),
+          ...this.loopsOff(),
           ...(again === undefined ? {} : { after: again.after }),
           ...(await this.fitsText(task, spec.markdown ?? '')),
         });
@@ -1207,7 +1219,12 @@ export class SpecService {
     if (!waits) return [];
     const loop = await this.loopDecisionOf(task.id);
     if (loop?.loop === 'no') return [{ code: NO_LOOP_REASON, text: loopLine(loop) }];
-    return builtByMerge(task) ? [{ code: NO_LOOP_REASON, text: DONE_BY_MERGE }] : [];
+    if (!builtByMerge(task)) return [];
+    return [{ code: NO_LOOP_REASON, text: this.effects.rounds?.inUse() === false ? MERGED_GREEN : DONE_BY_MERGE }];
+  }
+
+  private loopsOff(): { readonly loopsOff?: true } {
+    return this.effects.rounds?.inUse() === false ? { loopsOff: true } : {};
   }
 
   /** Whether the loop decision of `id` says yes (none, or a file that cannot be read, is not yes). */
@@ -1298,7 +1315,7 @@ export class SpecService {
         .map(card => ({ task: card.id as string, ownerSaidYes: card.work?.spec?.approved?.via === 'owner' }));
       if (!topicWordDue({ wordKnown: false, standing: false, needsYes: true, task: task.id as string, onTopic }))
         return;
-      await this.asks.autonomy({ topic });
+      await this.asks.autonomy({ topic, ...this.loopsOff() });
     } catch (error) {
       await this.noteFailure(
         task.id,

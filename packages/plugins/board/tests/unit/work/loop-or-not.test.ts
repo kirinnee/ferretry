@@ -15,6 +15,7 @@ import {
   DONE_BY_MERGE,
   LOOP_ASKED_WORDS,
   LOOP_BUT_MERGE,
+  LOOPS_OFF_WORDS,
   loopChange,
   loopLine,
   OWNER_WANTS_LOOP,
@@ -192,6 +193,14 @@ describe('fy task triage: the loop answer of a make task', () => {
     const off = workWorld([fresh()], { loops: new MemoryLoopDecisions('off') });
     await off.work.triage(F12, { triage: triage() }, LEAD);
     should(off.store.cards.get(F12)?.work.triage).not.be.undefined();
+
+    // An answer given all the same is no failure, and nothing is kept of it.
+    const loops = new MemoryLoopDecisions('off');
+    const given = workWorld([fresh()], { loops });
+    await given.work.triage(F12, { triage: triage(), loop: { answer: 'yes', why: 'it hurts' } }, LEAD);
+    should(given.store.cards.get(F12)?.work.triage).not.be.undefined();
+    should(loops.rows.size).equal(0);
+    should(given.loopNotes).eql([]);
 
     const plain = workWorld([fresh()]);
     await plain.work.triage(F12, { triage: triage() }, LEAD);
@@ -790,7 +799,7 @@ describe('no loop while its rounds run: whoever says it is told (dominik, 25 Dec
 
   it('should answer nothing where no rounds can run: Loops is off, the task is not at work, or it is triaged for the first time', async () => {
     const off = workWorld([atWork()], { loops: new MemoryLoopDecisions('off'), loopsOff: true });
-    should((await off.work.triage(F12, HIS_NO, LEAD)).rounds).be.undefined();
+    should((await refusalOf(off.work.triage(F12, HIS_NO, LEAD))).message).equal(LOOPS_OFF_WORDS);
     const planned = workWorld([fresh({ stage: 'spec', triage: triage() })], { loops: new MemoryLoopDecisions('on') });
     should((await planned.work.triage(F12, HIS_NO, LEAD)).rounds).be.undefined();
 

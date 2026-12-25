@@ -59,6 +59,10 @@ export interface VerbOptionDecl {
    * option the verb's code reads is declared — listed, or hidden.
    */
   readonly hidden?: boolean;
+  /** It speaks of this plugin: while that is off `--help` does not list it, and a value given all the same is left out with one line. */
+  readonly withPlugin?: string;
+  /** Only its sentence speaks of `withPlugin`: the option stays while that is off, and `--help` says this instead. */
+  readonly helpWithout?: string;
 }
 
 /** One positional argument a verb takes, as `fy <verb> --help` lists it under Arguments. */
@@ -88,6 +92,8 @@ export interface VerbDecl<Verb extends string = string> {
    * through, where a group without one refuses with "needs a sub-verb". At most one per group, and only a direct child.
    */
   readonly default?: boolean;
+  /** It speaks of this OTHER plugin: while that is off no help lists it and it answers that the plugin is off. */
+  readonly withPlugin?: string;
 }
 
 /** A button or menu item on a thing, naming the route it calls; hidden when Gate would refuse this device. */
