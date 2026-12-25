@@ -7,7 +7,13 @@
  */
 
 import { clipAtWord, clipText, MAX_ITEM_TAB_BODY } from '@ferretry/core-asks/contract/v2';
-import { type ApprovalReason, newDecisionsIn, type RiskTag, specSectionList } from '../../../contract/index.ts';
+import {
+  type ApprovalReason,
+  newDecisionsIn,
+  type RiskTag,
+  specSectionList,
+  undecidedIn,
+} from '../../../contract/index.ts';
 
 export interface PlanItemInput {
   /** The task's name, in one line. */
@@ -108,12 +114,20 @@ const reasonLines = (input: PlanItemInput, named: boolean): readonly string[] =>
 const listed = (text: string): string =>
   `- ${asWritten(clipAtWord(text, GOAL_LENGTH)).replace(/^(\d*)([-+>#.)])/u, '$1\\$2')}`;
 
+/** What the item says when the plan calls every decision the owner's own or a rule's. */
+const CLAIMED = 'The plan says its decisions are yours already, or follow a rule: check them in the tab Plan.';
+
 /** Why to look before the yes, and WHICH decisions are new, in the plan's own words: "a decision you have not made" alone says nothing. */
 const beforeYouSayYes = (input: PlanItemInput): readonly string[] => {
-  const decided = input.reasons.includes('new-decision')
-    ? newDecisionsIn(input.markdown).filter(words => words.trim() !== '')
-    : [];
-  const reasons = reasonLines(input, decided.length > 0);
+  const asked = input.reasons.includes('new-decision');
+  const undecided = asked ? undecidedIn(input.markdown) : [];
+  const decided = undecided.filter(words => words.trim() !== '');
+  // Rows that say, at their front, they are the owner's or a rule's. The approval does not read that, and nobody checked it: they are counted.
+  const claimed = asked ? newDecisionsIn(input.markdown).length - undecided.length : 0;
+  const reasons = [
+    ...reasonLines(input, claimed + decided.length > 0),
+    ...(claimed > 0 && decided.length === 0 ? [CLAIMED] : []),
+  ];
   if (reasons.length + decided.length === 0) return [];
   const more = decided.length - DECISIONS_SHOWN;
   const which =
@@ -132,6 +146,11 @@ const beforeYouSayYes = (input: PlanItemInput): readonly string[] => {
           [
             ...decided.slice(0, DECISIONS_SHOWN).map(listed),
             ...(more > 0 ? [`- and ${String(more)} more, in the tab Plan`] : []),
+            ...(claimed > 0
+              ? [
+                  `- and ${String(claimed)} that the plan calls yours already, or a rule: check ${claimed === 1 ? 'it' : 'them'} in the tab Plan`,
+                ]
+              : []),
           ].join('\n'),
         ]),
   ];
