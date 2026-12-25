@@ -129,7 +129,7 @@ const redBlock = (red: readonly RedCheck[]): string =>
   red.map(check => section(`RED: ${check.name} (the end of what it said)`, quote(check.tail))).join('\n\n');
 
 const COMMIT_RULE =
-  'Commit your work in your folder, small commits are fine; the program takes what you commit as ONE build. Stay on the commit your folder is on: make no branch and do not switch to one. Do not push, do not merge, do not move the task and do not start other ferrets.';
+  'Commit your work in your folder, small commits are fine; the program takes what you commit as ONE build. Stay on the commit your folder is on: make no branch and do not switch to one. Leave no second copy of the project (a worktree, a clone) in it: it would become part of the build. Do not push, do not merge, do not move the task and do not start other ferrets.';
 
 /** One weighing, filled in: the words show it and the tests parse it, so the example can never be one the program refuses. */
 export const weighExample = (head: string): WeighRequest => ({
