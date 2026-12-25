@@ -123,7 +123,17 @@ function register({
       });
     },
     journal: { record: (type, data) => kernel.log.info(type, scalars(data)) },
-    lead: async request => await late.leadTeller.tell(request),
+    lead: async request => {
+      // A ferret that died and was NOT started again is a stop that needs somebody to take it over (once per death, however often it is told).
+      if (request.cause.kind === 'died' && request.cause.outcome.status === 'left')
+        await recordOwnStop(ownStops, {
+          ferret: request.sessionId,
+          kind: 'died',
+          reason: request.cause.dying,
+          onceKey: request.causeKey,
+        });
+      return await late.leadTeller.tell(request);
+    },
   });
 
   return { bindings: { revive } };
