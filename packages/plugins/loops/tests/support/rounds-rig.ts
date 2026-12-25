@@ -17,7 +17,13 @@ import type {
   RoundWake,
   TaskFacts,
 } from '../../daemon/lib/rounds/ports.ts';
+<<<<<<< 310927496c605cbc03fcd7fe9ebec4496d80770a
 import type { LoopElsewhere } from '../../daemon/lib/rebuild/ports.ts';
+=======
+import type { OwnerWords } from '../../daemon/lib/rounds/owner-words.ts';
+import { EndedRuns } from '../../daemon/lib/rounds/ended-runs.ts';
+import { type LastStart, type RoundFamily, RunFamily } from '../../daemon/lib/rounds/run-family.ts';
+>>>>>>> 9a6ba4d56571c8da5466792f4225892cc4cec86a
 import { RunStore } from '../../daemon/lib/rounds/run-store.ts';
 import { RoundRunner } from '../../daemon/lib/rounds/runner.ts';
 import { RunsService } from '../../daemon/lib/rounds/runs-service.ts';
@@ -29,6 +35,8 @@ import { world } from './world.ts';
 export class Fakes {
   now = 1_000_000;
   task: TaskFacts | undefined = facts();
+  /** The owner's words the Board says the task comes from. */
+  words: OwnerWords = { wish: undefined, part: undefined, unread: undefined };
   head: Result<string, string> = ok(HEAD_0);
   moved: { task: string; sha: string }[] = [];
   moveResult: { moved: true } | { moved: false; reason: string } = { moved: true };
@@ -65,6 +73,7 @@ export class Fakes {
 
   board: RoundBoard = {
     facts: async () => this.task,
+    words: async () => this.words,
     built: async (task, sha) => {
       this.moved.push({ task, sha });
       return this.moveResult;
@@ -101,6 +110,32 @@ export class Fakes {
     },
     leadStanding: async lead => (this.leads.has(lead) ? 'live' : this.rosterComplete ? 'gone' : 'unknown'),
   };
+  /** Who started whom, for the end of a run (a role's own parent, the lead, is not needed here). */
+  parents = new Map<string, string>();
+  /** Ferrets a person started. */
+  persons = new Set<string>();
+  /** Who started or revived a ferret last, when it is not the loop itself at the very beginning. */
+  starts = new Map<string, LastStart>();
+  /** Runs in a stop's own queue, right before the ferret is asked whether it still goes. */
+  beforeStop: (ferret: string) => Promise<void> = async () => {};
+  family: RoundFamily = {
+    living: async () =>
+      [...this.standings]
+        .filter(([, standing]) => standing === 'live')
+        .map(([id]) => ({ id, name: id, folder: `/work/${id}`, person: this.persons.has(id) })),
+    below: (root, ferret) => {
+      for (let at: string | undefined = ferret; at !== undefined; at = this.parents.get(at))
+        if (at === root) return true;
+      return false;
+    },
+    lastStart: async ferret => this.starts.get(ferret) ?? { kind: 'known', at: 0, by: 'machine' },
+    stop: async (ferret, reason, still) => {
+      await this.beforeStop(ferret);
+      if (await still()) await this.ferrets.stop(ferret, reason);
+    },
+  };
+  /** The timers a look waits by; a test fires them by hand. */
+  timers = new Set<() => void>();
   git: RoundGit = { head: async () => this.head };
   ci: RoundCi = {
     checksOn: async () => this.checks,
@@ -177,7 +212,12 @@ export async function rig(config: RoundRunConfig = CONFIG, setup?: (fakes: Fakes
   const loops = new LoopsStore(w.db);
   const rounds = new RoundStore(loops, w.db);
   const runs = new RunStore(loops, w.db);
+<<<<<<< 310927496c605cbc03fcd7fe9ebec4496d80770a
   const build = (elsewhere?: LoopElsewhere) =>
+=======
+  const warn = (what: string, detail: object) => fakes.warnings.push(`${what} ${JSON.stringify(detail)}`);
+  const build = () =>
+>>>>>>> 9a6ba4d56571c8da5466792f4225892cc4cec86a
     new RoundRunner({
       elsewhere,
       rounds,
@@ -190,8 +230,19 @@ export async function rig(config: RoundRunConfig = CONFIG, setup?: (fakes: Fakes
       commands: fakes.commands,
       wake: fakes.wake,
       limits: fakes.limits,
+      family: new RunFamily({
+        ended: new EndedRuns(w.db),
+        active: async () => await runs.active(),
+        family: fakes.family,
+        nowMs: () => fakes.now,
+        after: (_ms, fire) => {
+          fakes.timers.add(fire);
+          return () => fakes.timers.delete(fire);
+        },
+        warn,
+      }),
       nowMs: () => fakes.now,
-      warn: (what, detail) => fakes.warnings.push(`${what} ${JSON.stringify(detail)}`),
+      warn,
     });
   const ledger = new Ledger(loops, w.db);
   const runner = build();
