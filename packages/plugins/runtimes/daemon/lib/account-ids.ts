@@ -1,7 +1,7 @@
 /**
  * The two ids a Claude account file records for its account (`oauthAccount.accountUuid` and `oauthAccount.organizationUuid`), from the
  * file's text: the terminal's own sign-in has no account file of Logins' to read, and Claude Code compares a conversation's owner records
- * with these two when a ferret is moved onto it. Both or nothing, and each only when it has the shape of an id (letters, digits and
+ * with these two when a ferret resumes on it (a move onto it, a restart of its CLI, a return after a computer restart). Both or nothing, and each only when it has the shape of an id (letters, digits and
  * dashes, 8 to 64 of them): a value that has not is never handed on. The document is parsed only to find the two and dropped; no other
  * key is looked at, nothing is kept, and nothing of the text reaches an answer, a log or an error.
  */

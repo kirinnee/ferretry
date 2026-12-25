@@ -267,8 +267,8 @@ export const LoginsUsedBy = defineHook('logins.used-by', {
 export interface HostAccount {
   /**
    * The two ids (`oauthAccount.accountUuid`, `.organizationUuid`) of the terminal's own Claude account, both or `undefined`; each only
-   * when it has the shape of an id. No other value of the file is handed over. Asked only when a conversation is moved onto the
-   * terminal's own login; nothing is kept.
+   * when it has the shape of an id. No other value of the file is handed over. Asked at EVERY resume of a ferret on the terminal's
+   * own login (a move onto it, a restart of its CLI, a return after a computer restart), never in a list, a look or a start; nothing is kept.
    */
   ids(): Promise<{ readonly accountUuid: string; readonly organizationUuid: string } | undefined>;
 }

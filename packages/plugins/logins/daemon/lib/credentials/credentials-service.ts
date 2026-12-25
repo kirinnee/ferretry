@@ -818,12 +818,14 @@ export class FleetCredentialsService {
     id: string,
   ): Promise<{ readonly accountUuid: string; readonly organizationUuid: string } | undefined> {
     const entry = await this.deps.catalog.entry(id);
-    const source = this.deps.catalog.emailSource(entry);
     // The terminal's own Claude login: its account file lies outside Logins' own folder, so Runtimes (which opens it already) names the ids.
+    // Asked at every resume of a ferret on this login, as for any other login (Ferrets asks only then).
+    // It is judged from the login itself, not from an account file's place: a daemon that cannot name the person's home has no such place.
     if (entry.credential.store === 'host')
-      return source !== undefined && isHarness(source, 'claude')
+      return entry.credential.harness === 'claude'
         ? await this.deps.hostAccountIds?.().catch(() => undefined)
         : undefined;
+    const source = this.deps.catalog.emailSource(entry);
     return source === undefined || this.deps.accountIds === undefined
       ? undefined
       : await this.deps.accountIds(source).catch(() => undefined);
