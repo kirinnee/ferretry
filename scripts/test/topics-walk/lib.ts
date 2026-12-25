@@ -55,7 +55,8 @@ export const rigOf = (root: string): Rig => {
       FY_LOCAL_MODELS: 'off',
       FY_RELAY_DIRECTORY_ORIGIN: 'off',
       FY_UPDATE_CHECK: 'off',
-      FYD_BACKGROUND_DELAY_SECONDS: '3600',
+      // background jobs (retention, the archive check) wait this long after boot; the fill keeps them away (3600), the walks let them run (TW_BG_DELAY=10)
+      FYD_BACKGROUND_DELAY_SECONDS: process.env.TW_BG_DELAY ?? '3600',
     },
   };
 };

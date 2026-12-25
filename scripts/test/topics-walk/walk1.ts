@@ -74,7 +74,7 @@ const probe = async (d: Running): Promise<Record<string, string>> => {
 /** What the DAEMON says is running (never what the file says). */
 const pluginsOn = async (d: Running): Promise<string> => {
   const r = await call(d, 'GET', '/v1/plugins');
-  const running = [...r.text.matchAll(/"id":"([a-z0-9-]+)"[^{}]*?"running":true/gu)].map(m => m[1]);
+  const running = [...r.text.matchAll(/"id":"([a-z0-9-]+)","on":true/gu)].map(m => m[1]);
   return `${String(r.status)} running=${running.length > 0 ? running.join(',') : r.text.slice(0, 500)}`;
 };
 const startedFerrets = async (): Promise<number> =>

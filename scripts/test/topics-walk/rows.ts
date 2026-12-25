@@ -36,7 +36,7 @@ const say = (text: string): void => {
 };
 const plugins = async (d: Running): Promise<string> => {
   const r = await call(d, 'GET', '/v1/plugins');
-  const running = [...r.text.matchAll(/"id":"([a-z0-9-]+)"[^{}]*?"running":true/gu)].map(m => m[1]);
+  const running = [...r.text.matchAll(/"id":"([a-z0-9-]+)","on":true/gu)].map(m => m[1]);
   return `${String(r.status)} running=${running.length > 0 ? running.join(',') : r.text.slice(0, 400)}`;
 };
 const copyOf = async (name: string): Promise<Rig> => {
@@ -161,7 +161,7 @@ const row = {
     const cols: Counts[] = [countHome(rig.home, '0 copy, stranding line written by hand')];
     const d = await boot(rig, NEW);
     note.daemonSays = await plugins(d);
-    const topic = await call(d, 'GET', `/v1/topics/${'A3'}`);
+    const topic = await call(d, 'GET', `/v1/topics/A1`);
     note.topicRead = `${String(topic.status)} ${topic.text.slice(0, 120)}`;
     await Bun.sleep(30_000);
     const held = await call(d, 'GET', '/v1/agendas?topic=A1&limit=5');

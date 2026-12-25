@@ -22,7 +22,7 @@ code=$?
 echo "fill exit: $code"
 if [ "${SKIP_AGE:-0}" != 1 ]; then
   T2=$(grep '"T2":' "$OUT/fill-ids.json" | head -1 | sed 's/.*: "\(A[0-9]*\)".*/\1/')
-  CI=true bun scripts/test/topics-walk/age-and-archive.ts "$OLD" "$OUT/gen" "$T2" --wait-seconds "${AGE_WAIT:-1200}" | tee "$OUT/age.log"
+  CI=true TW_BG_DELAY=10 bun scripts/test/topics-walk/age-and-archive.ts "$OLD" "$OUT/gen" "$T2" --wait-seconds "${AGE_WAIT:-1200}" | tee "$OUT/age.log"
 fi
 tar -C "$OUT/gen" -cf "$OUT/filled-$OLDSHA.tar" fy-home user-home && echo "TAR: $OUT/filled-$OLDSHA.tar $(sha256sum "$OUT/filled-$OLDSHA.tar" | cut -c1-16)"
 CI=true bun scripts/test/topics-walk/counts.ts "$OUT/gen/fy-home" "0 as filled" >"$OUT/counts-0.json" 2>&1

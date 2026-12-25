@@ -29,7 +29,7 @@ tar -C "$OUT/src" -xf "$TAR" || {
   echo "UNTAR FAILED"
   exit 7
 }
-CI=true bun scripts/test/topics-walk/walk1.ts --old "$OLD" --new "$NEW" --home "$OUT/src/fy-home" --out "$OUT" "${@:5}"
+CI=true TW_BG_DELAY=10 bun scripts/test/topics-walk/walk1.ts --old "$OLD" --new "$NEW" --home "$OUT/src/fy-home" --out "$OUT" "${@:5}"
 code=$?
 echo "walk exit: $code"
 exit "$code"

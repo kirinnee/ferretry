@@ -21,7 +21,7 @@ const rig = rigOf(GEN);
 const say = (text: string): void => console.log(text);
 
 const shift = (iso: string): string => new Date(Date.parse(iso) - 10 * 24 * 3600_000).toISOString();
-{
+if (!process.argv.includes('--no-shift')) {
   const db = new Database(join(rig.home, 'state/asks/asks.sqlite'));
   const t2 = Number(T2.replace(/^A/u, ''));
   const items = (db.query('SELECT ask_id FROM ask_objects WHERE topic_id = ?').all(t2) as { ask_id: number }[]).map(

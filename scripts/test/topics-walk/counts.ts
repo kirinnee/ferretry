@@ -82,6 +82,9 @@ export const countHome = (home: string, label: string): Counts => {
             "SELECT o.ask_id, o.body_json FROM ask_objects o JOIN asks a ON a.id = o.ask_id WHERE a.kind = 'topic' ORDER BY o.ask_id",
           )
           .all();
+        values['asks.config-held'] = (
+          db.query("SELECT COUNT(*) AS n FROM asks WHERE raise_key LIKE 'config-held:%'").get() as { n: number }
+        ).n;
         values['topic.bodies.hash'] = sha(JSON.stringify(topics));
         values['topic.bodies.rows'] = topics.length;
       }

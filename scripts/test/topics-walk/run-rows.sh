@@ -29,7 +29,7 @@ tar -C "$OUT/src" -xf "$TAR" || {
   exit 7
 }
 cp "$(dirname "$TAR")/fill-ids.json" "$OUT/fill-ids.json" 2>/dev/null
-CI=true bun scripts/test/topics-walk/rows.ts --old "$OLD" --new "$NEW" --home "$OUT/src/fy-home" --out "$OUT" "${@:5}"
+CI=true TW_BG_DELAY=10 bun scripts/test/topics-walk/rows.ts --old "$OLD" --new "$NEW" --home "$OUT/src/fy-home" --out "$OUT" "${@:5}"
 code=$?
 echo "rows exit: $code"
 exit "$code"
