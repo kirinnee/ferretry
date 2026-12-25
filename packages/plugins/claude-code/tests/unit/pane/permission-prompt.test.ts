@@ -252,6 +252,26 @@ const EXPECTED: Readonly<Record<string, Expected>> = {
     question: 'Do you want to create new.txt?',
     options: [YES, opt(2, CLAUDE_AUTO_SWITCH, 'allow-always'), NO],
   },
+  'claude-2.1.337-bash-git-status': {
+    harness: 'claude-code',
+    tool: 'Bash',
+    action: 'run',
+    what: 'git status',
+    detail:
+      'yes1x35429\n\nRule Bash from command line arguments overrides auto mode.\n/permissions to let auto mode decide',
+    question: 'Do you want to proceed?',
+    options: [YES, opt(2, 'No', 'deny')],
+  },
+  'claude-2.1.337-bash-rm': {
+    harness: 'claude-code',
+    tool: 'Bash',
+    action: 'run',
+    what: 'rm -rf made-up-folder',
+    detail:
+      'yes11x92909\n\nRule Bash from command line arguments overrides auto mode.\n/permissions to let auto mode decide',
+    question: 'Do you want to proceed?',
+    options: [YES, opt(2, 'No', 'deny')],
+  },
   'claude-2.1.353-bash-short-45': {
     harness: 'claude-code',
     tool: 'Bash',
