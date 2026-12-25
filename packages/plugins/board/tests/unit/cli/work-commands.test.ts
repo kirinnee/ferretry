@@ -307,6 +307,24 @@ describe('WorkController.loop', () => {
     should(output.lines).eql(['&F7: loop no.', '&F7: loop yes (his words kept).']);
   });
 
+  it('should say how to end the rounds that still run, with the real id, and nothing when none does', async () => {
+    const { gateway, output, work } = controller();
+    gateway.answer = moveOf({ kind: 'make', stage: 'work' }, { rounds: 'running' });
+    await work.loop('F7', 'no', { why: 'he said so', said: 'no loop' });
+    gateway.answer = moveOf({ kind: 'make', stage: 'work' }, { rounds: 'not-known' });
+    await work.loop('F7', 'no', { why: 'one wording' });
+    gateway.answer = moveOf({ kind: 'make', stage: 'spec' }, { route: 'spec', rounds: 'running' });
+    await work.triage('F7', { ...FLAGS, loop: 'no', loopWhy: 'one wording' });
+    gateway.answer = moveOf({ kind: 'make', stage: 'work' });
+    await work.loop('F7', 'no', { why: 'one wording' });
+
+    const end = 'them now with `fy round stop F7`, then build it yourself.';
+    should(output.lines[0]).equal(`&F7: loop no (his words kept). Its rounds still run: end ${end}`);
+    should(output.lines[1]).equal(`&F7: loop no. If its rounds still run, end ${end}`);
+    should(output.lines[2]).endWith(`<stage>\`. Its rounds still run: end ${end}`);
+    should(output.lines[3]).equal('&F7: loop no.');
+  });
+
   it('should print what the daemon answered with --json', async () => {
     const { output, work } = controller();
 

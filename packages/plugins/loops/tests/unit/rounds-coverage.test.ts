@@ -323,6 +323,14 @@ describe('the adapters over the plugins', () => {
     await adapter.note('F12', 'fy-lead', 'x'.repeat(3000));
     expect((acted[0] as unknown[])[0]).toBe('fy-lead');
     expect(((acted[0] as unknown[])[2] as { text: string }).text.length).toBe(2000);
+    // Loop or no loop is the Board's answer; a Board without it says nothing, and rounds start as ever.
+    const answers = boardAdapter(
+      () => ({ work: { loopOf: async (id: string) => (id === 'F12' ? 'no' : undefined) } }) as never,
+    );
+    expect(await answers.loopOf('F12')).toBe('no');
+    expect(await answers.loopOf('F13')).toBeUndefined();
+    expect(await adapter.loopOf('F12')).toBeUndefined();
+    expect(await boardAdapter(() => undefined).loopOf('F12')).toBeUndefined();
     await expect(boardAdapter(() => undefined).facts('F12')).rejects.toThrow('not running');
     await boardAdapter(() => undefined).note('F12', 'fy-lead', 'x');
   });
