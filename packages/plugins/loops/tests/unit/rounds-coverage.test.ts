@@ -276,14 +276,22 @@ async function toReviewing(r: Rig): Promise<string> {
 }
 
 describe('the wiring', () => {
-  test('the job ticks the runner, and a run that cannot be stepped is warned about and left alone', async () => {
+  test('the job ends a run of the loop that is gone, and leaves a run of this loop to its own job', async () => {
     const w = await world();
-    w.db.exec(
-      "INSERT INTO round_runs (task, project, lead, state, reason, config, started_at) VALUES ('F12', 'unfiled', 'fy-lead', 'active', NULL, ?, 1)",
-      [JSON.stringify(CONFIG)],
-    );
+    const add = (task: string, config: object) =>
+      w.db.exec(
+        "INSERT INTO round_runs (task, project, lead, state, reason, config, started_at) VALUES (?, 'unfiled', 'fy-lead', 'active', NULL, ?, 1)",
+        [task, JSON.stringify(config)],
+      );
+    add('F12', CONFIG);
+    add('F13', { ...CONFIG, loop: 'rebuild' });
     await w.host.runJob('loops-rounds');
-    expect(w.db.rows<{ state: string }>('SELECT state FROM round_runs')[0]?.state).toBe('active');
+    const [old, ours] = w.db.rows<{ state: string; reason: string | null }>(
+      'SELECT state, reason FROM round_runs ORDER BY task',
+    );
+    expect(old?.state).toBe('stopped');
+    expect(old?.reason).toStartWith('an update took this older kind of loop away');
+    expect(ours).toEqual({ state: 'active', reason: null });
     await w.host.stop();
   });
 });
