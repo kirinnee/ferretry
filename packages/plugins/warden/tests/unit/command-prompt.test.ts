@@ -173,6 +173,7 @@ function stand(over: Partial<Setup> = {}, extra: Partial<ConstructorParameters<t
   const tried: FormKey[] = [];
   const conditional: string[] = [];
   const nudges: { sessionId: string; text: string }[] = [];
+  const nudgeKeys: (string | undefined)[] = [];
   const acts: { action: string; outcome: string; detail: string; by?: string }[] = [];
   const events: { type: string; data: Readonly<Record<string, string>> }[] = [];
   const currentFrame = (): ClearFrame | undefined => {
@@ -230,7 +231,8 @@ function stand(over: Partial<Setup> = {}, extra: Partial<ConstructorParameters<t
       if (!setup.stuck) setup.gone = true;
       return true;
     },
-    nudge: (sessionId, text) => {
+    nudge: (sessionId, text, key) => {
+      nudgeKeys.push(key);
       nudges.push({ sessionId, text });
     },
     fingerprint,
@@ -261,6 +263,7 @@ function stand(over: Partial<Setup> = {}, extra: Partial<ConstructorParameters<t
     keys,
     conditional,
     nudges,
+    nudgeKeys,
     acts,
     events,
     memory: () => memory,
@@ -2849,5 +2852,25 @@ describe('a LATE No types nothing while the dangerous question may still stand',
     await second.prompts.handle([]);
     should(second.nudges).have.length(1);
     should(second.tried).eql([]);
+  });
+});
+
+describe('a hint is said through the verified send under ONE key per question', () => {
+  it('an immediate No names its hint by the question\u2019s episode', async () => {
+    const run = stand({ command: 'rm -rf x' });
+    await run.prompts.handle([watched()]);
+    should(run.nudges).have.length(1);
+    should(run.nudgeKeys).have.length(1);
+    should(run.nudgeKeys[0]).match(/^hint-.+/u);
+  });
+
+  it('a LATE No names its owed hint the same way, once the question is gone', async () => {
+    const run = stand({ stuck: true, command: 'rm -rf x' });
+    await run.prompts.handle([watched()]);
+    run.setup.gone = true;
+    await run.prompts.handle([]);
+    await run.prompts.handle([]);
+    should(run.nudgeKeys).have.length(1);
+    should(run.nudgeKeys[0]).match(/^hint-.+/u);
   });
 });

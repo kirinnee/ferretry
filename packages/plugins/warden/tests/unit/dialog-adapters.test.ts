@@ -97,40 +97,63 @@ describe('a ferret’s own pane', () => {
     should(await open.frame('f1')).eql({ visible: 'prompt', blocking: false });
   });
 
-  it('should type the nudge, else queue it, and never reject', async () => {
+  it('should say a hint ONCE through the verified send, never type or queue it itself, and never reject', async () => {
     // Arrange
-    const typed: string[] = [];
-    const queued: string[] = [];
-    const seam = (deliverOk: boolean) =>
-      ({
-        harness: async () => ({
-          deliver: async ({ text }: { text: string }) => {
-            typed.push(text);
-            return { ok: deliverOk };
-          },
-          queue: async (text: string) => {
-            queued.push(text);
-            return { ok: true };
-          },
-        }),
-      }) as unknown as Pick<FerretsApi, 'harness'>;
+    const said: { sessionId: string; text: string; sendId: string }[] = [];
+    const harness = async (): Promise<never> => Promise.reject(new Error('the pane is not the hint\u2019s to touch'));
+    const ferrets = { harness } as unknown as Pick<FerretsApi, 'harness'>;
     const settle = async () => await new Promise(resolve => setTimeout(resolve, 5));
+    const say = async (sessionId: string, text: string, sendId: string) => {
+      said.push({ sessionId, text, sendId });
+    };
 
     // Act
-    ferretClearPane(seam(true)).nudge('f1', 'one');
-    await settle();
-    ferretClearPane(seam(false)).nudge('f1', 'two');
-    await settle();
-    const rejects = { harness: async () => Promise.reject(new Error('gone')) } as unknown as Pick<
-      FerretsApi,
-      'harness'
-    >;
-    ferretClearPane(rejects).nudge('f1', 'three');
+    const pane = ferretClearPane(ferrets, undefined, say);
+    pane.nudge('f1', 'one', 'q1');
+    pane.nudge('f1', 'one', 'q1');
+    pane.nudge('f1', 'two', 'q2');
     await settle();
 
-    // Assert
-    should(typed).eql(['one', 'two']);
-    should(queued).eql(['two']);
+    // Assert: the same question is the same send id (the ledger drops the repeat), another question another id
+    should(said.map(each => each.sendId)).eql(['warden-hint-f1-q1', 'warden-hint-f1-q1', 'warden-hint-f1-q2']);
+    should(said.map(each => each.text)).eql(['one', 'one', 'two']);
+  });
+
+  it('should never say a second copy after the first was not confirmed, and never reject for a dead ferret', async () => {
+    // Arrange
+    const calls: string[] = [];
+    const settle = async () => await new Promise(resolve => setTimeout(resolve, 5));
+    const ferrets = {} as unknown as Pick<FerretsApi, 'harness'>;
+    const unconfirmed = async (_id: string, text: string) => {
+      calls.push(text);
+      return { ok: false, error: { unconfirmed: true, stranded: true } };
+    };
+    const dead = async (_id: string, text: string) => {
+      calls.push(`${text}-dead`);
+      return Promise.reject(new Error('no such ferret'));
+    };
+    const absent = ferretClearPane(ferrets, undefined);
+
+    // Act
+    ferretClearPane(ferrets, undefined, unconfirmed).nudge('f1', 'a', 'k');
+    ferretClearPane(ferrets, undefined, dead).nudge('f1', 'b', 'k');
+    absent.nudge('f1', 'c', 'k');
+    await settle();
+
+    // Assert: ONE call each; with no verified send wired nothing is typed at all
+    should(calls).eql(['a', 'b-dead']);
+  });
+
+  it('should give a hint with no key one send id of its own, so two hints are two messages and neither is a repeat', async () => {
+    const ids: string[] = [];
+    const pane = ferretClearPane({} as unknown as Pick<FerretsApi, 'harness'>, undefined, async (_id, _text, sendId) => {
+      ids.push(sendId);
+    });
+    pane.nudge('f1', 'x');
+    pane.nudge('f1', 'x');
+    await new Promise(resolve => setTimeout(resolve, 5));
+    should(ids).have.length(2);
+    should(new Set(ids).size).equal(2);
   });
 
   it('should answer nothing for a refused or failed read, and for a ferret with no harness seam', async () => {
