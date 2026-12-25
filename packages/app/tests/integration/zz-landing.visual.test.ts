@@ -149,7 +149,8 @@ const showTerminal = async (page: Page, run: VisualRun, mode: Mode, shape: Shape
   console.log(`TERMINAL ${shape}: ${JSON.stringify(size)}`);
   await page.waitForSelector('.xterm', { timeout: 20_000 }).catch(() => undefined);
   await page.waitForTimeout(1_500);
-  await page.evaluate(id => (window as unknown as { __fy: Drive }).__fy.devServerLog(id), DEV_SERVER_ID);
+  const logText = await page.evaluate(id => (window as unknown as { __fy: { devServerLog: (id: string) => string } }).__fy.devServerLog(id), DEV_SERVER_ID);
+  console.log("TERMWRITE " + (await page.evaluate(([id, text]) => (window as unknown as { __fy: { terminalWrite: (id: string, text: string) => string } }).__fy.terminalWrite(id as string, text as string), [DEV_SERVER_ID, logText])));
   // The terminal draws its rows on its own clock; give it a moment to put the log on screen.
   await page.waitForTimeout(1_200);
 };
