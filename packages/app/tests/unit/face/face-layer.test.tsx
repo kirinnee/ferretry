@@ -251,6 +251,20 @@ describe('with no face chosen', () => {
     expect(document.querySelector('[data-testid="real-chat"]')).not.toBeNull();
   }, 30_000);
 
+  test('drawn and go() right behind it, in ONE turn: the cover of the window is up afterwards (the look was the screen first, then the page changed)', async () => {
+    seen.holdReady = true;
+    lookStore.choose(FACE);
+    await open();
+    await pass(300);
+    expect(document.querySelector('[data-fy-face-cover][data-scope="window"]')).toBeNull();
+    await interact(() => {
+      seen.props?.onReady?.();
+      frame().onGo('home');
+    });
+    expect(document.querySelector('[data-fy-face-cover][data-scope="window"]')).not.toBeNull();
+    await pass(ARM_MS + 200);
+  }, 30_000);
+
   test('the late work of React still gets its turn beside the look: a part that suspends is drawn within 1 s, with a feed panel that says the same rows at every draw (old code: "Loading Conversation" stands for ever)', async () => {
     loopFeed = true;
     lateOn = true;

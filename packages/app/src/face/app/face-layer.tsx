@@ -339,9 +339,11 @@ function FaceStage({
   // A ref too, so that a press right after the first picture is not lost to a draw that has not happened yet. Until then a look that is not yet
   // drawn may not move the app under the finger (open, close, go): nobody sees it, and no wait would go up.
   const readyNow = useRef(false);
+  // The look is drawn as the screen FIRST (flushSync: the layout effect puts the wait up in that turn), and only THEN may a go() or open() that
+  // comes right behind 'drawn' be taken: it is then face -> app, with its own wait, never app -> app.
   const onReady = useCallback(() => {
+    flushSync(() => setReady(true));
     readyNow.current = true;
-    setReady(true);
   }, []);
   const [shown, setShown] = useState<ChatShown>(undefined);
   // The look goes ONLY (1) while a window of the app asks on this device (approval, sign-in, passkey, a held change), or (2) while the chat
@@ -635,7 +637,7 @@ function FaceStage({
     [],
   );
   const onEscape = useCallback(() => {
-    if (!busyNow()) setOpenKey(undefined);
+    if (readyNow.current && !busyNow()) setOpenKey(undefined);
   }, [busyNow]);
   const onEnded = useCallback((why: FaceEnd, problem?: FaceProblem) => {
     lookStore.markEnded();
