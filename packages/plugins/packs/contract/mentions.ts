@@ -255,8 +255,7 @@ const LEAD =
 const leadLength = (words: string): number => LEAD.exec(words)?.[0].length ?? 0;
 /** A bare "use X" right after the words, with a name already before them, is a new permission and leads to nothing: "kite-4 only with my yes use nova-6". */
 /** The turned order: "Before you use X, ask me" holds X for the owner's yes. The words that start it, and what ends it. */
-const BEFORE_USING =
-  /(?<![\p{L}\p{N}-])before\s+(?:(?:you|we|i)\s+)?(?:use|using|start|starting|take|taking|pick|picking|run|running|try|trying|switching\s+to|switch\s+to)\s+/giu;
+const BEFORE_USING = /(?<![\p{L}\p{N}-])before\s+/giu;
 const ASK_AFTER =
   /(?<![\p{L}\p{N}-])(?:ask\s+me|check\s+with\s+me|i\s+(?:want\s+to\s+)?say\s+yes|get\s+my\s+(?:yes|approval|ok|okay|permission)|wait\s+for\s+my\s+(?:yes|approval|ok|okay|permission))(?![\p{L}\p{N}-])/iu;
 const BARE_PERMISSION = /^\s*(?:use|take|try|pick|run|start|switch\s+to)\s/iu;
@@ -623,7 +622,11 @@ function readBans(
       if (asking === null) continue;
       here2 ??= elementsOf(clauseStart, clauseEnd);
       const named = here2.filter(element => element.start >= begin && element.end <= begin + asking.index);
-      if (named.length > 0) tieAhead(named);
+      // Only the words that lead to a name may stand before it ("you use", "starting", nothing): "Before lunch use X, ask me if stuck" is about lunch.
+      const first = named[0];
+      if (first === undefined) continue;
+      const gap = text.slice(begin, first.start);
+      if (leadLength(gap) === gap.length) tieAhead(named);
     }
     for (const condition of clauseText.matchAll(NEEDS_YES)) {
       const from = clauseStart + (condition.index ?? 0);
@@ -635,6 +638,8 @@ function readBans(
         condition.groups?.ahead === undefined && before.length > 0 && BARE_PERMISSION.test(text.slice(to, clauseEnd));
       const scanFrom = bare ? to : to + leadLength(text.slice(to, clauseEnd));
       const stop = (() => {
+        // With no comma, semicolon or full stop after the words nobody can tell whether the name after "use" is the one held or the one allowed: both are held.
+        if (bare) return clauseEnd;
         for (const permission of text.slice(scanFrom, clauseEnd).matchAll(PERMISSION))
           return scanFrom + (permission.index ?? 0);
         return clauseEnd;
@@ -650,6 +655,7 @@ function readBans(
       }
       if (before.length > 0) {
         tieBack(before);
+        if (bare && after.length > 0) tieAhead(after);
         continue;
       }
       if (after.length > 0) {
