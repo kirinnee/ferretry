@@ -349,6 +349,8 @@ if (ROWS.includes('e30') && PROG === 'cc') {
   for (const w of [15, 70, 100]) { await sleep(Math.max(0, w * 1000 - (Date.now() - t2))); await look('Help2', h, t2, 'helper waiting'); }
 }
 if (ROWS.includes('e33') && PROG === 'cc') {
+  const tmx = (sock: string, a: string[]): string => Bun.spawnSync(['tmux', '-S', sock, ...a], { stdout: 'pipe', stderr: 'pipe' }).stdout.toString();
+  const paneC = (id: string): { sock: string; target: string } | undefined => { const socks = Bun.spawnSync(['find', HOME, '-maxdepth', '5', '-name', '*.sock', '-not', '-name', 'fyd*.sock'], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString().split('\n').filter(l => l !== ''); for (const sock of socks) for (const line of tmx(sock, ['list-panes', '-a', '-F', '#{session_name}:#{window_index}.#{pane_index} #{pane_pid}']).split('\n').filter(l => l !== '')) { const [target, pid] = line.split(' '); try { if (readFileSync('/proc/' + pid + '/environ', 'utf8').split('\0').includes('FY_SESSION_ID=' + id)) return { sock, target: target as string }; } catch { /* next */ } } return undefined; };
   const WAIT3 = Number(process.env.UT_WAIT ?? '1500'); const only3 = (process.env.UT_ONLY ?? '').split(',').filter(x => x !== '');
   out('--- Warden 15 s look rows (heavenly): real Claude + honest model, real times, wait ' + WAIT3 + ' s');
   const cases3: [string, string][] = [['hang', 'W33HANG'], ['tick', 'WALKRUN[[for i in $(seq 1 130); do echo tick $i; sleep 10; done]]'], ['spin', 'WALKRUN[[timeout 1300 bun -e "for(;;){}"]]'], ['sleep', 'WALKRUN[[sleep 1250]]']];
@@ -362,20 +364,20 @@ if (ROWS.includes('e33') && PROG === 'cc') {
     const el = Math.round((Date.now() - t3) / 1000);
     const parts: string[] = [];
     for (const [nm, id] of Object.entries(ids3)) { const tx = paneTxt(id); const nudged = /Liveness check|looks stuck|are you alive|If you are alive/i.test(tx); if (nudged && firstNudge[nm] === undefined) { firstNudge[nm] = el; out('  [+' + el + 's] ' + nm + ': NUDGE TEXT in the pane: ' + (tx.split('\n').filter(l => /Liveness|alive|stuck/i.test(l))[0] ?? '').slice(0, 220)); } if (!nm.startsWith('idle')) parts.push(nm + '=' + (nudged ? 'NUDGED' : 'quiet')); }
-    for (const [nm, id] of Object.entries(ids3)) { if (nm.startsWith('idle')) continue; const st = (fy(TREE, ['status', id]).split('\n').slice(0, 3).join(' / ')).slice(0, 220); if (lastSt[nm] !== st) { lastSt[nm] = st; out('  [+' + el + 's ' + new Date().toISOString().slice(11, 19) + 'Z] ' + nm + ' status: ' + st); } }
+    for (const [nm, id] of Object.entries(ids3)) { if (nm.startsWith('idle')) continue; const st = (fy(TREE, ['status', id]).out.split('\n').slice(0, 3).join(' / ')).slice(0, 220); if (lastSt[nm] !== st) { lastSt[nm] = st; out('  [+' + el + 's ' + new Date().toISOString().slice(11, 19) + 'Z] ' + nm + ' status: ' + st); } }
     if (lead3 !== '') { const g = Bun.spawnSync(['grep', '-rhaiE', 'warden|liveness|stuck|restart', join(HOME, 'state/conversation', lead3)], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString().split('\n').filter(l => l.trim() !== ''); for (const l of g) if (!lastSt['L:' + l]) { lastSt['L:' + l] = '1'; out('  [+' + el + 's] LEAD INBOX: ' + l.slice(0, 300)); } }
     if (el % 120 < 15) out('  [+' + el + 's] ' + parts.join(' ') + ' | idle ferrets nudged: ' + Object.keys(firstNudge).filter(k => k.startsWith('idle')).length + '/20');
   }
   try { const dir = join(HOME, 'logs'); for (const fl of readdirSync(dir)) if (/fyd/.test(fl)) { const t = readFileSync(join(dir, fl), 'utf8').split('\n').filter(l => /liveness|nudge|escape|restart|jev|warden/i.test(l)); out('  daemon log ' + fl + ': ' + t.length + ' warden lines; first 60:'); for (const l of t.slice(0, 60)) out('    ' + l.slice(0, 260)); } } catch (e) { out('  log read failed ' + String(e)); }
   out('  summary first-nudge seconds: ' + JSON.stringify(firstNudge));
-  for (const nm of ['hang', 'tick', 'spin', 'sleep']) if (ids3[nm]) out('  final status ' + nm + ': ' + (fy(TREE, ['status', ids3[nm] as string]).split('\n')[0] ?? '').slice(0, 160));
+  for (const nm of ['hang', 'tick', 'spin', 'sleep']) if (ids3[nm]) out('  final status ' + nm + ': ' + (fy(TREE, ['status', ids3[nm] as string]).out.split('\n')[0] ?? '').slice(0, 160));
 }
 if (ROWS.includes('e32') && PROG === 'cc') {
   out('--- Warden long-process row (zaniyah): real Claude runs a Bash that is REAL (cpu spin) or BROKEN (retry loop / dead sleep); who tells the lead? wait ' + (process.env.UT_WAIT ?? '2400') + ' s');
   const WAIT = Number(process.env.UT_WAIT ?? '2400');
   const lead = await call('POST', '/v1/ferrets', { folder: PROJ, harness, mode: 'auto', runtime, name: 'Leadw', prompt: 'MK-WLEAD wait for helpers' });
   const leadId = String(lead.json?.id ?? ''); out('  lead ' + leadId + ' HTTP ' + lead.status); await sleep(15000);
-  const cmds: [string, string][] = [['loop', 'while true; do echo retry $RANDOM; sleep 20; done'], ['dead', 'sleep 3000'], ['spin', 'bun -e "for(;;){}"'], ['quiet', 'sleep 3000']];
+  const cmds: [string, string][] = [['loop', 'while true; do echo retry $RANDOM; sleep 20; done'], ['dead', 'sleep 3000'], ['spin', 'bun -e "for(;;){}"'], ['quiet', 'sleep 3000'], ['shorts', 'while true; do (sleep 1; echo ran $RANDOM) >> /tmp/walk-shorts-$$.log; sleep 4; done']];
   const kids: Record<string, string> = {};
   for (const [nm, cmd] of cmds.filter(c => (process.env.UT_ONLY ?? '') === '' || (process.env.UT_ONLY ?? '').split(',').includes(c[0]))) {
     const r = await call('POST', '/v1/ferrets', { folder: PROJ, harness, mode: 'auto', runtime, name: 'Kid' + nm, parent: leadId, prompt: 'WALKRUN[[' + cmd + ']]' });
@@ -386,7 +388,7 @@ if (ROWS.includes('e32') && PROG === 'cc') {
     await sleep(60000);
     const g = Bun.spawnSync(['grep', '-rhaE', 'looks broken|has run for|warden', join(HOME, 'state/conversation', leadId)], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString().split('\n').filter(l => l.trim() !== '');
     for (const l of g) if (!seenLines.has(l)) { seenLines.add(l); out('  [+' + Math.round((Date.now() - t0) / 1000) + 's] lead inbox: ' + l.slice(0, 400)); }
-    const st = Object.entries(kids).map(([nm, id]) => nm + '=' + (fy(TREE, ['status', id]).split('\n')[0] ?? '').slice(0, 80)).join(' | ');
+    const st = Object.entries(kids).map(([nm, id]) => nm + '=' + (fy(TREE, ['status', id]).out.split('\n')[0] ?? '').slice(0, 80)).join(' | ');
     out('  [+' + Math.round((Date.now() - t0) / 1000) + 's] ' + st);
   }
   out('  done: ' + seenLines.size + ' warden line(s) in the lead inbox');
