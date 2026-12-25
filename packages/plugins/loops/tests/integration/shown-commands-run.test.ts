@@ -9,6 +9,7 @@
  * Board's tasks are made and moved by the Board's own owner commands (new, triage, spec, approve, stage) on the same daemon. Nothing of
  * another package's tests is imported. Invented words only.
  */
+import { Database } from 'bun:sqlite';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -112,7 +113,7 @@ async function plant(): Promise<void> {
   );
   await writeFile(path.join(home, 'config/limits.yaml'), 'enabled: false\n');
   // Work is NOT written here: turning it on is a loosening that the daemon holds for a person unless the host's admin token asks through the
-  // config route (`turnWorkOn`), the way cli/tests/integration/support/real-daemon.ts does.
+  // config route (`restartWith`), the way cli/tests/integration/support/real-daemon.ts does.
   await writeFile(path.join(home, 'config/runtimes.yaml'), `defaultRuntime: ${RUNTIME}\nautoResume: false\n`);
   await writeFile(path.join(home, 'config/harness-claude-code.yaml'), 'permissionMode: auto\nchannels: false\n');
   await mkdir(path.join(home, 'state/ferrets'), { recursive: true });
@@ -209,16 +210,34 @@ async function bootOn(port: number): Promise<void> {
   }
 }
 
-/** `work: on` through the config route as the host's admin token (the person at the machine), then a restart: the plugins are chosen at boot. */
-async function turnWorkOn(): Promise<void> {
+const LOOPS_ON = 'work: on\nplugins:\n  loops: on\n';
+
+/** `plugins.yaml` through the config route as the host's admin token (the person at the machine), then a restart: the plugins are chosen at boot. */
+async function restartWith(text: string, whileDown: () => void = () => undefined): Promise<void> {
   const put = await fetch(`${env.FY_URL}/v1/config/file`, {
     method: 'PUT',
     headers: { authorization: `Bearer ${admin}`, 'x-ferretry-client': 'cli', 'content-type': 'application/json' },
-    body: JSON.stringify({ path: 'plugins.yaml', text: 'work: on\n' }),
+    body: JSON.stringify({ path: 'plugins.yaml', text }),
   });
-  if (!put.ok) throw new Error(`turning work on failed (${String(put.status)}): ${await put.text()}`);
+  if (!put.ok) throw new Error(`writing plugins.yaml failed (${String(put.status)}): ${await put.text()}`);
   await stop();
+  whileDown();
   await boot();
+}
+
+/** Every row Loops keeps, table by table, read while no daemon runs. */
+function loopRows(): Record<string, unknown[]> {
+  const db = new Database(path.join(home, 'state/loops/loops.sqlite'));
+  try {
+    const tables = db
+      .query("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+      .all() as {
+      name: string;
+    }[];
+    return Object.fromEntries(tables.map(({ name }) => [name, db.query(`SELECT * FROM "${name}"`).all()]));
+  } finally {
+    db.close();
+  }
 }
 
 async function stop(): Promise<void> {
@@ -346,7 +365,7 @@ beforeAll(async () => {
   await mkdir(path.join(temp, 'user-home'), { recursive: true });
   await plant();
   await boot();
-  await turnWorkOn();
+  await restartWith(LOOPS_ON);
   // A ferret's task lands only on a board that is ON (the Board is opt-in): the owner switches it on, as he does at the machine.
   const on = await fy(['board', 'on', '--project', 'Unfiled']);
   if (on.code !== 0) throw new Error(`fy board on answered ${String(on.code)}: ${on.err}${on.out}`);
@@ -465,6 +484,29 @@ describe('every command Loops shows runs against a real daemon', () => {
   test('round rule: the lead rules on an issue (syntax proved, success not)', async () => {
     await type('roundRule', ids.round, { refusal: /iss-1|issue/iu });
   }, 90_000);
+
+  test('a home that never said yes to Loops has it off after the update, and a loop that was running is all there when it is switched on', async () => {
+    const running = await fy(['round', 'status', ids.round, '--json']);
+    expect(JSON.parse(running.out).state).toBe('active');
+    // What a home from before the switch says: work is on, and no line for Loops.
+    let before: Record<string, unknown[]> = {};
+    await restartWith('work: on\n', () => {
+      before = loopRows();
+    });
+    expect(Object.values(before).flat().length).toBeGreaterThan(0);
+    const off = await fy(['round', 'status', ids.round]);
+    expect(off.code).not.toBe(0);
+    expect(`${off.err}${off.out}`).toContain('Loops is turned off');
+
+    // The owner's own yes stays a yes, and what ran goes on from its rows.
+    let after: Record<string, unknown[]> = {};
+    await restartWith(LOOPS_ON, () => {
+      after = loopRows();
+    });
+    expect(after).toEqual(before);
+    const again = await fy(['round', 'status', ids.round, '--json']);
+    expect(JSON.parse(again.out).state).toBe('active');
+  }, 120_000);
 
   // The Board's own line (its `fy task loop`), so not in this table: typed here because its command is Loops'.
   test('round stop: "no loop" while rounds run names the command that ends them, and it does', async () => {
