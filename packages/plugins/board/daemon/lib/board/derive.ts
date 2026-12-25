@@ -37,7 +37,7 @@ export interface DerivationInputs {
   /** The built tasks nobody else looked at (`review-words.ts`); absent: the review marks were not asked. */
   readonly review?: ReadonlyMap<TaskId, ReviewWords>;
   /** Which tasks have a round run now: at work they stand under Doing and count as held. Absent: none is known. */
-  readonly rounds?: { has(id: TaskId): boolean };
+  readonly rounds?: { has(id: TaskId): boolean; settling?(): boolean };
 }
 
 /** A task the deriver said nothing about has had no activity anyone measured. */
@@ -156,7 +156,7 @@ export const gatherDerivation = async (
     /** Which rounds passed a task: absent, the views say nothing of review. */
     readonly reviews?: Pick<ReviewMarks, 'standing'>;
     /** Which tasks have a round run now (`round-runs.ts`). */
-    readonly rounds?: { has(id: TaskId): boolean };
+    readonly rounds?: { has(id: TaskId): boolean; settling?(): boolean };
     readonly clock: BoardClock;
   },
   signal?: AbortSignal,

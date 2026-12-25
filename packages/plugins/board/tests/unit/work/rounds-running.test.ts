@@ -7,19 +7,22 @@ import {
   type WorkBlock,
   workLaneOf,
   workLaneOfTask,
+  workSpecOf,
 } from '../../../contract/index.ts';
 import { BoardIndex } from '../../../daemon/lib/board/graph.ts';
+import { deriveActivities } from '../../../daemon/lib/board/index.ts';
+import { rosterOf } from '../board/support.ts';
 import { RoundRuns } from '../../../daemon/lib/work/round-runs.ts';
 import { workViewFacts } from '../../../daemon/lib/work/view-facts.ts';
 import { boardTask, NOW } from '../../support/board.ts';
 import { workWorld } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
 
-const approved = {
+const approved = workSpecOf({
   version: 1,
   markdown: '## Goal\n\nit is said\n',
-  approved: { via: 'owner' as const, at: NOW, by: 'owner' },
-};
+  approved: { via: 'owner', at: NOW, by: 'owner' },
+});
 
 /** F12, a make task at work that nobody is assigned to (the lead holds it only as owner). */
 const atWork = (over: Partial<Task> = {}, work: Partial<WorkBlock> = {}): Task =>
@@ -27,7 +30,7 @@ const atWork = (over: Partial<Task> = {}, work: Partial<WorkBlock> = {}): Task =
     id: 'F12',
     owner: 'lead',
     assignee: null,
-    work: { kind: 'make', stage: 'work', triage: triage({ size: 'small' }), spec: approved as never, ...work },
+    work: { kind: 'make', stage: 'work', triage: triage({ size: 'small' }), spec: approved, ...work },
     ...over,
   });
 
@@ -89,5 +92,47 @@ describe('a task whose rounds run stands under Doing', () => {
     };
     should(workViewFacts(task, { ...base, onRounds: true }).lane).equal('doing');
     should(workViewFacts(task, base).lane).equal('ready');
+  });
+
+  describe('a restart of the Board with a run under way', () => {
+    // The assignee is gone from the roster: told no run is on it, the Board would call it orphaned (as it does today).
+    const abandoned = () => atWork({ assignee: 'ghost' });
+    const read = (runs: RoundRuns) => {
+      const task = abandoned();
+      const inputs = { cards: [task], index: new BoardIndex([task], 'm'), asks: new Map(), rounds: runs };
+      return deriveActivities(inputs, rosterOf([]), Date.parse(NOW)).get(task.id)?.activity;
+    };
+
+    it('should call nothing orphaned while it waits for Loops to say which runs there are, and judge again once it has said', () => {
+      const runs = new RoundRuns(() => true);
+      should(runs.settling()).be.true();
+      should(read(runs)).equal('idle');
+
+      runs.replace([]);
+      should(runs.settling()).be.false();
+      should(read(runs)).equal('orphaned');
+    });
+
+    it('should hold the task while its run is said: never orphaned, never stale', () => {
+      const runs = new RoundRuns(() => true);
+      runs.replace(['F12' as TaskId]);
+      should(read(runs)).equal('active');
+    });
+
+    it('should never wait when Loops is off: nothing is judged by guess either way', () => {
+      should(new RoundRuns(() => false).settling()).be.false();
+    });
+
+    it('should write nothing of its own: no history line, no ask, no write before the first set is said', async () => {
+      const world = workWorld([atWork()]);
+      const before = world.store.writes.length;
+      should(world.store.writes.length).equal(before);
+      should(world.raised.approvals).eql([]);
+
+      await world.rounds.running(['F12' as TaskId]);
+      const stored = world.store.cards.get('F12' as TaskId) as Task;
+      should(stored.history.length).equal(atWork().history.length);
+      should(world.raised.approvals).eql([]);
+    });
   });
 });

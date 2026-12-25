@@ -330,7 +330,7 @@ export interface ActivityInputs {
   readonly index: BoardIndex;
   readonly asks: ReadonlyMap<TaskId, TaskAsks>;
   /** Which tasks have a round run now: a run holds its task, so it is never orphaned or stale while it runs. Absent: none is known. */
-  readonly rounds?: { has(id: TaskId): boolean };
+  readonly rounds?: { has(id: TaskId): boolean; settling?(): boolean };
 }
 
 /** Liveness, from session state (`LivenessActivityDeriver`). */

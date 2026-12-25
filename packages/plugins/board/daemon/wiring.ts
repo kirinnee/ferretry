@@ -246,7 +246,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
 
   const projectBoards = new ProjectBoardService(registry, ferretProjects);
   // Which tasks have a round run now, as Loops last said: a task at work with one stands under Doing (`round-runs.ts`).
-  const rounds = new RoundRuns();
+  const rounds = new RoundRuns(needs.rounds);
   const store = new SqliteTaskStore({
     db: cardsDb,
     serial,

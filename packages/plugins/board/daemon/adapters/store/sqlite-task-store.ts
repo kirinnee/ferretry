@@ -170,7 +170,7 @@ export interface SqliteTaskStoreOptions {
   /** A write changed what makes a card run on a topic: that topic's ask id, before and after (`topic-wake.ts`); called AFTER the write committed. */
   readonly attached?: (topicAskId: string) => Promise<void>;
   /** Which tasks have a round run now: a task at work with one is written under Doing (`round-runs.ts`). Absent: none is known. */
-  readonly rounds?: { has(id: TaskId): boolean };
+  readonly rounds?: { has(id: TaskId): boolean; settling?(): boolean };
 }
 
 interface Loaded {
