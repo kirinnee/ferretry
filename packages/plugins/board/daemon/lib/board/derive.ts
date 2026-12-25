@@ -22,6 +22,8 @@ import type {
 } from './ports.ts';
 import { isOpenOnBoard } from './query.ts';
 import { taskVisibility } from './visibility.ts';
+import { type ReviewWords, reviewWordsOf } from '../work/review-words.ts';
+import type { ReviewMarks } from '../work/review-marks.ts';
 import { workViewFacts } from '../work/view-facts.ts';
 
 export interface DerivationInputs {
@@ -32,6 +34,10 @@ export interface DerivationInputs {
   readonly now: string;
   /** Which sessions a ferret started; absent, every session reads as the owner's. */
   readonly origins?: OriginFacts;
+  /** The built tasks nobody else looked at (`review-words.ts`); absent: the review marks were not asked. */
+  readonly review?: ReadonlyMap<TaskId, ReviewWords>;
+  /** Which tasks have a round run now: at work they stand under Doing and count as held. Absent: none is known. */
+  readonly rounds?: { has(id: TaskId): boolean; settling?(): boolean };
 }
 
 /** A task the deriver said nothing about has had no activity anyone measured. */
@@ -72,7 +78,7 @@ export const rollupOf = (task: Task, inputs: DerivationInputs): Rollup => {
   let children = 0;
   let active = 0;
   for (const child of liveChildren(task, inputs.index)) {
-    const category = taskCategory(child);
+    const category = taskCategory(child, inputs.rounds?.has(child.id) === true);
     children += 1;
     byCategory[category] += 1;
     if ((inputs.activity.get(child.id) ?? UNOBSERVED).activity === 'active') active += 1;
@@ -108,6 +114,8 @@ export const deriveView = (task: Task, inputs: DerivationInputs): TaskView => {
       blockedBy: blocked,
       dangling: danglingBy(task, inputs.index).length > 0,
       openAsks: [...asks.open],
+      review: inputs.review?.get(task.id),
+      onRounds: inputs.rounds?.has(task.id) === true,
     }),
   };
 };
@@ -145,15 +153,33 @@ export const gatherDerivation = async (
     readonly activity: ActivityDeriver;
     readonly asks: TaskAskLinkSource;
     readonly parents?: FerretParents;
+    /** Which rounds passed a task: absent, the views say nothing of review. */
+    readonly reviews?: Pick<ReviewMarks, 'standing' | 'snapshot'>;
+    /** Which tasks have a round run now (`round-runs.ts`). */
+    readonly rounds?: { has(id: TaskId): boolean; settling?(): boolean };
     readonly clock: BoardClock;
   },
   signal?: AbortSignal,
 ): Promise<DerivationInputs> => {
   const asks = await ports.asks.asksFor(tasks, signal);
-  const activity = await ports.activity.derive({ cards: tasks, index, asks });
+  const activity = await ports.activity.derive({
+    cards: tasks,
+    index,
+    asks,
+    ...(ports.rounds === undefined ? {} : { rounds: ports.rounds }),
+  });
   const now = ports.clock.now();
-  if (ports.parents === undefined) return { index, activity, asks, now };
-  return { index, activity, asks, now, origins: await originFacts(tasks, ports.parents) };
+  const review = ports.reviews === undefined ? undefined : await reviewWordsOf(tasks, ports.reviews);
+  const base = {
+    index,
+    activity,
+    asks,
+    now,
+    ...(review === undefined ? {} : { review }),
+    ...(ports.rounds === undefined ? {} : { rounds: ports.rounds }),
+  };
+  if (ports.parents === undefined) return base;
+  return { ...base, origins: await originFacts(tasks, ports.parents) };
 };
 
 /**

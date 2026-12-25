@@ -229,6 +229,13 @@ describe('what runs now', () => {
     expect(gone.running).toEqual([]);
   });
 
+  test('a task whose rounds go on is running also when none of its ferrets is live', () => {
+    const going = new Set(['F1', 'F2']);
+    const result = input([make('F1'), make('F2', { stage: 'stalled', resumeTo: 'work' }), make('F3')], { going });
+    expect(result.cards.map(card => card.state)).toEqual(['running', 'running', 'ready']);
+    expect(result.running).toEqual([]);
+  });
+
   test('a task with a round is held by each of its round ferrets, one entry each', () => {
     const tasks = [
       make('F1', {}, { assignee: 'a' }),

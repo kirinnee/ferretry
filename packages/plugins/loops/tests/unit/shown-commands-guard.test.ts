@@ -51,14 +51,14 @@ describe('the instruction file shows only the table’s commands', () => {
 });
 
 describe('the text Loops produces shows only the table’s commands', () => {
-  test('the owner item of a watch', () => {
-    const found = expectShown(watchItemContext({ task: TASK, digest: '<digest>', lead: 'maple' }));
-    expect(found.length).toBe(3);
+  test('the owner item of a watch shows none: he presses', () => {
+    const found = expectShown(watchItemContext({ lead: 'maple', taskTitle: 'The site is up' }));
+    expect(found.length).toBe(0);
   });
 
-  test('the owner item of a stopped loop', () => {
-    const found = expectShown(heldItemContext({ task: TASK, round: 3, words: 'three rounds ended on one finding.' }));
-    expect(found.length).toBe(4);
+  test('the owner item of a stopped loop shows none: he presses', () => {
+    const found = expectShown(heldItemContext({ round: 3, words: 'three rounds ended on one finding.' }));
+    expect(found.length).toBe(0);
   });
 
   test('what a lead is told when the item of a stopped loop closes, for every stage and mover', () => {

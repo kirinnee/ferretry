@@ -30,6 +30,31 @@ export function coverageProblem(
   return undefined;
 }
 
+/** The parts that raise items ABOUT A TASK, by where their files stand: what they say is held to {@link itemProblems}. */
+const TASK_ITEMS = /^packages\/(?:plugins\/(?:board|loops)|core\/asks)\//u;
+
+/** A test holds every item it raises to the owner's words when it raises through the agenda stand-in or runs the item checker itself. */
+const ITEM_CHECKER = /withAgendas|checkItemWords/u;
+
+/**
+ * Everything wrong with the items about tasks, one sentence each: a raiser of the Board, Loops or Asks whose tests do not run
+ * `checkItemWords` on what it raises. A new raiser is found by what a raise looks like, so it cannot be left out by forgetting it.
+ */
+export function itemProblems(raisers: readonly string[], root = REPOSITORY): readonly string[] {
+  return raisers
+    .filter(raiser => TASK_ITEMS.test(raiser) && !(raiser in NOT_RAISERS) && !(raiser in DELEGATES))
+    .filter(raiser => {
+      const tests = COVERED[raiser]?.tests ?? [];
+      return !tests.some(
+        test => existsSync(join(root, test)) && ITEM_CHECKER.test(readFileSync(join(root, test), 'utf8')),
+      );
+    })
+    .map(
+      raiser =>
+        `${raiser} raises an item about a task, but no test of its row in notice-raisers.table.ts holds its words to checkItemWords (no id, no command, no path): raise it through withAgendas, or call checkItemWords on it`,
+    );
+}
+
 /** Everything wrong with the table against the files found, one sentence each. */
 export function tableProblems(raisers: readonly string[], root = REPOSITORY): readonly string[] {
   const problems: string[] = [];
