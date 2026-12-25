@@ -3428,7 +3428,11 @@ export class WardenSweepService {
         await this.ports.artifacts.readReport(record.reportPath).catch(() => undefined);
       const costUsd = worthAsking ? await this.ports.costs.costUsd(record.id).catch(() => undefined) : undefined;
       if (costUsd !== undefined && Number.isFinite(costUsd) && costUsd >= 0)
-        average = { count: average.count + 1, totalUsd: average.totalUsd + costUsd };
+        average = {
+          count: average.count + 1,
+          totalUsd: average.totalUsd + costUsd,
+          maxUsd: Math.max(average.maxUsd ?? 0, costUsd),
+        };
       priced.push({
         ...record,
         ...(finished === undefined ? {} : { finishedAt: finished }),
