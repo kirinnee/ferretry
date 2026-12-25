@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import type { LeasedEffect, WorkerDb } from '@ferretry/kernel/worker-db';
 import { err, ok } from '@ferretry/std';
-import { AskNotTypedError } from '../../../../contract/v2/index.ts';
-import { LEASE_MS, OutboxDrainer, retryAfterMs } from '../../../../daemon/lib/drainer.ts';
+import { AskFerretGoneError, AskNotTypedError } from '../../../../contract/v2/index.ts';
+import { GONE_LOOKS, LEASE_MS, OutboxDrainer, retryAfterMs, WARN_EVERY_MS } from '../../../../daemon/lib/drainer.ts';
 import type { AsksStorePort as AsksStore } from '../../../../daemon/lib/store/ports.ts';
 
 const effect = (n: number, attempts = 1, payload?: string): LeasedEffect => ({
@@ -78,12 +78,160 @@ describe('draining the asks outbox', () => {
     expect(warned).toEqual(['asks: delivering deliver:an_2 failed: Error: boom']);
   });
 
-  test('a payload nobody can read is released at once, never sent', async () => {
-    const { calls, store } = world([[effect(1, 1, 'not json')]]);
-    const sent: string[] = [];
-    expect(await drainer(store, async (_f, _t, id) => void sent.push(id)).drain()).toBe(0);
-    expect(sent).toEqual([]);
-    expect(calls[1]).toBe('release deliver:an_1 1 1000');
+  test('a payload nobody can read is never sent: it is ended with ONE warning, not retried (with no limit of tries it would spin)', async () => {
+    const warned: string[] = [];
+    for (const payload of ['not json', 'null', JSON.stringify({ ferret: 'f1' }), JSON.stringify({ ferret: 1, text: 'x' })]) {
+      const { calls, store } = world([[effect(1, 1, payload)]]);
+      const sent: string[] = [];
+      expect(await drainer(store, async (_f, _t, id) => void sent.push(id), warned).drain()).toBe(0);
+      expect(sent).toEqual([]);
+      expect(calls[1]).toBe('complete deliver:an_1 1');
+      expect(calls.filter(call => call.startsWith('release'))).toEqual([]);
+    }
+    expect(warned).toHaveLength(4);
+    expect(warned[0]).toContain('deliver:an_1');
+  });
+
+  test('a ferret that is gone is ended only after three looks in a row AND a minute; the item is told first, then the row ends, nothing is delivered', async () => {
+    const told: string[] = [];
+    const warned: string[] = [];
+    // ONE drainer is driven three times, 30 s apart: it keeps its count of looks and the first look's time in memory.
+    let now = 1_000;
+    const calls: string[] = [];
+    let claims = 0;
+    const db = {
+      claim: async () => ({ ok: true as const, value: { effects: claims++ < GONE_LOOKS ? [effect(1)] : [], dead: 0 } }),
+      complete: async (id: string, token: number) => (calls.push(`complete ${id} ${token}`), { ok: true as const, value: null }),
+      release: async (id: string, token: number, at: number) => (
+        calls.push(`release ${id} ${token} ${at}`), { ok: true as const, value: { dead: false, deadTotal: 0 } }
+      ),
+    };
+    const one = new OutboxDrainer({
+      store: { db } as unknown as AsksStore,
+      nowMs: () => now,
+      warn: message => void warned.push(message),
+      delivery: () => ({ send: async () => Promise.reject(new AskFerretGoneError('session not found: f1')) }),
+      gone: async ({ effectId, ferret }) => void told.push(`${effectId}|${ferret}`),
+    });
+    for (let look = 1; look <= GONE_LOOKS; look += 1) {
+      await one.drain();
+      now += 30_000;
+    }
+    expect(calls).toEqual([
+      `release deliver:an_1 1 ${1_000 + retryAfterMs(1)}`,
+      `release deliver:an_1 1 ${31_000 + retryAfterMs(1)}`,
+      'complete deliver:an_1 1',
+    ]);
+    expect(told).toEqual(['deliver:an_1|f1']);
+    expect(warned).toHaveLength(1);
+    expect(warned[0]).toContain('gone');
+  });
+
+  test('a ferret reported gone and then found again is never ended: the count starts over', async () => {
+    const calls: string[] = [];
+    let step = 0;
+    const db = {
+      claim: async () => ({ ok: true as const, value: { effects: [effect(1)], dead: 0 } }),
+      complete: async (id: string, token: number) => (calls.push(`complete ${id} ${token}`), { ok: true as const, value: null }),
+      release: async (id: string, token: number, at: number) => (
+        calls.push(`release ${id} ${token} ${at}`), { ok: true as const, value: { dead: false, deadTotal: 0 } }
+      ),
+    };
+    const told: string[] = [];
+    const one = new OutboxDrainer({
+      store: { db } as unknown as AsksStore,
+      nowMs: () => 1_000,
+      warn: () => undefined,
+      delivery: () => ({
+        // gone, gone, found (the send goes through), gone, gone: never three in a row.
+        send: async () => {
+          step += 1;
+          if (step === 3) return;
+          throw new AskFerretGoneError('session not found: f1');
+        },
+      }),
+      gone: async ({ effectId }) => void told.push(effectId),
+    });
+    for (let look = 0; look < 5; look += 1) await one.drain();
+    expect(told).toEqual([]);
+    expect(calls.filter(call => call.startsWith('complete'))).toEqual(['complete deliver:an_1 1']);
+  });
+
+  test('when the item cannot be told, the row stays and the ferret is looked at again: the sentence is never lost', async () => {
+    const calls: string[] = [];
+    const db = {
+      claim: async () => ({ ok: true as const, value: { effects: [effect(1)], dead: 0 } }),
+      complete: async (id: string, token: number) => (calls.push(`complete ${id} ${token}`), { ok: true as const, value: null }),
+      release: async (id: string, token: number, at: number) => (
+        calls.push(`release ${id} ${token} ${at}`), { ok: true as const, value: { dead: false, deadTotal: 0 } }
+      ),
+    };
+    const warned: string[] = [];
+    let now = 1_000;
+    const one = new OutboxDrainer({
+      store: { db } as unknown as AsksStore,
+      nowMs: () => now,
+      warn: message => void warned.push(message),
+      delivery: () => ({ send: async () => Promise.reject(new AskFerretGoneError('session not found: f1')) }),
+      gone: async () => Promise.reject(new Error('asks database busy')),
+    });
+    for (let look = 0; look < GONE_LOOKS + 1; look += 1) {
+      await one.drain();
+      now += 30_000;
+    }
+    expect(calls.filter(call => call.startsWith('complete'))).toEqual([]);
+    expect(warned.some(message => message.includes('could not be marked as not delivered'))).toBe(true);
+  });
+
+  test('a stopped ferret warns at the first try and then once a day per effect, not every retry', async () => {
+    const db = {
+      claim: async () => ({ ok: true as const, value: { effects: [effect(1, 1)], dead: 0 } }),
+      complete: async () => ({ ok: true as const, value: null }),
+      release: async () => ({ ok: true as const, value: { dead: false, deadTotal: 0 } }),
+    };
+    const warned: string[] = [];
+    let now = 1_000;
+    const one = new OutboxDrainer({
+      store: { db } as unknown as AsksStore,
+      nowMs: () => now,
+      warn: message => void warned.push(message),
+      delivery: () => ({ send: async () => Promise.reject(new Error('the ferret could not be revived: a money limit')) }),
+    });
+    for (let look = 0; look < 50; look += 1) {
+      await one.drain();
+      now += 5 * 60_000;
+    }
+    expect(warned).toHaveLength(1);
+    now += WARN_EVERY_MS;
+    await one.drain();
+    expect(warned).toHaveLength(2);
+    for (let look = 0; look < 20; look += 1) {
+      now += 5 * 60_000;
+      await one.drain();
+    }
+    expect(warned).toHaveLength(2);
+  });
+
+  test('any other refusal (a stopped ferret, a refused start) is retried with a warning and never ended, however many times', async () => {
+    const calls: string[] = [];
+    const db = {
+      claim: async () => ({ ok: true as const, value: { effects: [effect(1, 500)], dead: 0 } }),
+      complete: async (id: string, token: number) => (calls.push(`complete ${id} ${token}`), { ok: true as const, value: null }),
+      release: async (id: string, token: number, at: number) => (
+        calls.push(`release ${id} ${token} ${at}`), { ok: true as const, value: { dead: false, deadTotal: 0 } }
+      ),
+    };
+    const warned: string[] = [];
+    const one = new OutboxDrainer({
+      store: { db } as unknown as AsksStore,
+      nowMs: () => 1_000,
+      warn: message => void warned.push(message),
+      delivery: () => ({ send: async () => Promise.reject(new Error('the ferret could not be revived: a money limit')) }),
+      gone: async () => Promise.reject(new Error('never asked')),
+    });
+    await one.drain();
+    expect(calls).toEqual([`release deliver:an_1 500 ${1_000 + 300_000}`]);
+    expect(warned).toHaveLength(1);
   });
 
   test('an effect whose lease another holder took is not counted: its send carried the same id', async () => {
@@ -104,5 +252,119 @@ describe('draining the asks outbox', () => {
   test('the retry backoff starts at five seconds, doubles, and stops at five minutes', () => {
     expect([1, 2, 3, 4, 20].map(retryAfterMs)).toEqual([5_000, 10_000, 20_000, 40_000, 300_000]);
     expect(retryAfterMs(0)).toBe(5_000);
+    // With no limit of tries the count grows without end: the wait is still the five minutes, never NaN or Infinity.
+    expect(retryAfterMs(1_000_000)).toBe(300_000);
+    expect(retryAfterMs(Number.MAX_SAFE_INTEGER)).toBe(300_000);
+  });
+});
+
+describe('a waiting answer starts a ferret only in its first tries; a refusal in between says the ferret is there', () => {
+  test('a held notice (hold: true) never starts a ferret, from the very first try; it says nothing on an item, even when its ferret is gone', async () => {
+    const seen: unknown[] = [];
+    const told: string[] = [];
+    const calls: string[] = [];
+    let now = 1_000;
+    const db = {
+      claim: async () => ({
+        ok: true as const,
+        value: { effects: [{ ...effect(1, 1), payload: JSON.stringify({ ferret: 'f1', text: 'hi', hold: true }) }], dead: 0 },
+      }),
+      complete: async (id: string) => (calls.push(`complete ${id}`), { ok: true as const, value: null }),
+      release: async () => ({ ok: true as const, value: { dead: false, deadTotal: 0 } }),
+    };
+    const one = new OutboxDrainer({
+      store: { db } as unknown as AsksStore,
+      nowMs: () => now,
+      warn: () => undefined,
+      delivery: () => ({
+        send: async (_f, _t, _id, options) => {
+          seen.push(options);
+          throw new AskFerretGoneError('session not found');
+        },
+      }),
+      gone: async ({ effectId }) => void told.push(effectId),
+    });
+    for (let look = 0; look < 4; look += 1) {
+      await one.drain();
+      now += 30_000;
+    }
+    expect(seen[0]).toEqual({ mayStart: false });
+    expect(told).toEqual([]);
+    expect(calls).toEqual(['complete deliver:an_1']);
+  });
+
+  const dbOf = (attempts: () => number) => ({
+    claim: async () => ({ ok: true as const, value: { effects: [effect(1, attempts())], dead: 0 } }),
+    complete: async () => ({ ok: true as const, value: null }),
+    release: async () => ({ ok: true as const, value: { dead: false, deadTotal: 0 } }),
+  });
+
+  test('mayStart is true for tries 1 to 10 and false from the 11th (a revived row comes back at 10, so its first try is the 11th)', async () => {
+    let attempts = 1;
+    const seen: boolean[] = [];
+    const one = new OutboxDrainer({
+      store: { db: dbOf(() => attempts) } as unknown as AsksStore,
+      nowMs: () => 1_000,
+      warn: () => undefined,
+      delivery: () => ({
+        send: async (_f, _t, _id, options) => {
+          seen.push(options?.mayStart === true);
+          throw new Error('stopped');
+        },
+      }),
+    });
+    for (attempts = 1; attempts <= 12; attempts += 1) await one.drain();
+    expect(seen).toEqual([true, true, true, true, true, true, true, true, true, true, false, false]);
+  });
+
+  test("M1b: the answer's own time (ask_acts.at) goes to the delivery with the first ten tries, and with none after", async () => {
+    let attempts = 1;
+    const seen: unknown[] = [];
+    const store = {
+      db: dbOf(() => attempts),
+      one: async () => ({ at: '2026-12-24T12:00:00.000Z' }),
+    } as unknown as AsksStore;
+    const one = new OutboxDrainer({
+      store,
+      nowMs: () => 1_000,
+      warn: () => undefined,
+      delivery: () => ({
+        send: async (_f, _t, _id, options) => {
+          seen.push(options);
+          throw new Error('stopped');
+        },
+      }),
+    });
+    for (attempts = 1; attempts <= 11; attempts += 10) await one.drain();
+    expect(seen).toEqual([{ mayStart: true, answeredAt: '2026-12-24T12:00:00.000Z' }, { mayStart: false }]);
+  });
+
+  test('looks at a gone ferret must be in a row: any other refusal in between starts the count over', async () => {
+    let now = 1_000;
+    let step = 0;
+    const calls: string[] = [];
+    const db = {
+      claim: async () => ({ ok: true as const, value: { effects: [effect(1)], dead: 0 } }),
+      complete: async (id: string) => (calls.push(`complete ${id}`), { ok: true as const, value: null }),
+      release: async () => ({ ok: true as const, value: { dead: false, deadTotal: 0 } }),
+    };
+    const one = new OutboxDrainer({
+      store: { db } as unknown as AsksStore,
+      nowMs: () => now,
+      warn: () => undefined,
+      delivery: () => ({
+        // gone, gone, another refusal (the ferret is there), gone, gone: never three in a row, however much time passes.
+        send: async () => {
+          step += 1;
+          throw step === 3 ? new Error('the ferret is stopped') : new AskFerretGoneError('session not found');
+        },
+      }),
+      gone: async () => undefined,
+    });
+    for (let look = 0; look < 5; look += 1) {
+      await one.drain();
+      now += 60_000;
+    }
+    expect(calls).toEqual([]);
   });
 });

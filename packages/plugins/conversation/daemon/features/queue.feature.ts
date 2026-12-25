@@ -1,4 +1,6 @@
 import {
+  statusOf,
+  TERMINAL_SEND_STATUSES,
   type MailboxHost,
   type MailboxRefusal,
   type QueueRefusal,
@@ -194,7 +196,19 @@ export default {
           clearSentDraft: sentDraftClearer(built(f.late.drafts, 'shared draft')),
         };
         return {
-          'ask.delivery:ferret': askDeliveryOf(api),
+          'ask.delivery:ferret': askDeliveryOf(
+            api,
+            async () => (await ferrets.rosterComplete?.()) === true,
+            async ferret => {
+              const id = tryParseSessionId(ferret);
+              const summary = id === undefined ? undefined : await ferrets.get(id);
+              if (summary === undefined) return { state: 'unknown' as const };
+              return {
+                state: TERMINAL_SEND_STATUSES.has(statusOf(summary)) ? ('stopped' as const) : ('running' as const),
+                since: summary.stateAt,
+              };
+            },
+          ),
           // Where the Mailbox keeps a ferret's queue and send ledger: the files stay in this plugin's folder.
           'mailbox.host:ferret': mailboxHost,
           'sitrep.lines': () => [{ id: 'conversation', item: sitrep }],

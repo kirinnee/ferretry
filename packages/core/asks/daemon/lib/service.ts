@@ -1076,6 +1076,44 @@ export class AsksService {
     return woken;
   }
 
+  /**
+   * The owner's answer can never reach its ferret, which is gone for good: the item says so, in one message of its own. Only an
+   * answer (`deliver:<answerId>`) has an item; a `tell` has none, and this does nothing for it. Said once per answer (the request
+   * id is the effect's), so a retry of the drainer after a failed `complete` adds no second line.
+   */
+  async answerNeverArrived(effectId: string, ferret: string): Promise<void> {
+    const prefix = 'deliver:';
+    if (!effectId.startsWith(prefix)) return;
+    const { store, clock } = this.#deps;
+    const act = await store.one<{ ask_id: number }>({
+      sql: 'SELECT ask_id FROM ask_acts WHERE answer_id = ? LIMIT 1',
+      params: [effectId.slice(prefix.length)],
+    });
+    if (act === undefined) return;
+    const done = await this.#single(act.ask_id, async () =>
+      unwrap(
+        await store.commit({
+          request: {
+            caller: 'self',
+            requestId: `never-arrived:${effectId}`,
+            digest: digestOf('never-arrived', effectId),
+            result: '{}',
+          },
+          statements: [
+            insertMessage(
+              act.ask_id,
+              'asks',
+              clipText(`${ferret} is gone, so your answer did not arrive.`, MAX_MESSAGE),
+              clock.now(),
+            ),
+          ],
+          changes: [mark(act.ask_id)],
+        }),
+      ),
+    );
+    if (!done.replayed) this.#deps.publish.changed({ ask: idText(act.ask_id) });
+  }
+
   // ─── the act machinery ────────────────────────────────────────────────────────────────────────────────────────
 
   /** Runs `act` once per `(actor, requestId)`: concurrent copies share one run, a different payload is a conflict. */
