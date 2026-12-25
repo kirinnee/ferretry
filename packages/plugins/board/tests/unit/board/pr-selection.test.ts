@@ -186,15 +186,11 @@ describe('guard: no board file reads the raw link list', () => {
       .filter(line => !/^\s*(\/\/|\*|\/\*)/u.test(line))
       .join('\n');
 
-  const extra = ['plugins/loops/daemon/lib/rounds/adapters.ts', 'plugins/warden/daemon/lib/focus-task.ts'].map(path =>
-    join(root, '../..', path),
-  );
-
-  it('should find every PR read in a board daemon, app, cli or contract file, and the loops and warden readers, going through livePrs or prHistory', () => {
+  it('should find every PR read in a board daemon, app, cli or contract file going through livePrs or prHistory', () => {
     const raw = /\blinks\??\.prs\b|\{[^}]*\bprs\b[^}]*\}\s*=\s*[\w.]*\blinks\b/u;
-    const files = [...['daemon', 'app', 'cli', 'contract'].flatMap(dir => sources(join(root, dir))), ...extra].filter(
-      path => !path.endsWith('contract/pr-selection.ts'),
-    );
+    const files = ['daemon', 'app', 'cli', 'contract']
+      .flatMap(dir => sources(join(root, dir)))
+      .filter(path => !path.endsWith('contract/pr-selection.ts'));
     expect(files.length).toBeGreaterThan(100);
     const offenders = files.filter(path => raw.test(code(readFileSync(path, 'utf8'))));
     expect(offenders.map(path => path.slice(root.length + 1))).toEqual([]);

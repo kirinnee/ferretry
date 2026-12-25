@@ -431,12 +431,8 @@ describe('fy agenda doc', () => {
     expect(old.err.join('\n')).toContain('fy topic agenda show A2 --yaml');
   });
 
-  test('ls and answer ask for what they need by the home name', async () => {
+  test('answer asks for what it needs by the home name', async () => {
     const r = run();
-    expect(await r.verb('agenda doc ls', [], {})).toBe(1);
-    expect(r.err[0]).toContain('fy agenda doc ls --topic A12');
-    expect(await r.verb('agenda doc ls', [], { topic: 'A1', state: 'open' })).toBe(0);
-    expect(r.out[0]).toBe('A2  [open, got-it]  Spec');
     expect(await r.verb('agenda doc answer <id>', ['A2'], { reply: 'got-it' })).toBe(1);
     expect(r.err.at(-1)).toContain('the one `fy agenda doc show` printed');
     expect(await r.verb('agenda doc answer <id>', ['A2'], { reply: 'got-it', etag: 'A2.v1' })).toBe(0);
@@ -461,20 +457,25 @@ describe('the verbs of the two objects and the plugins that own them', () => {
       expect(named(line)?.withPlugin, line).toBe('topics');
   });
 
-  test('an agenda verb belongs to Agenda under both names, and is the same verb', () => {
-    for (const rest of ['new', 'show <id>', 'put <id>', 'ls', 'answer <id>']) {
+  test('both names belong to Agenda and are the same verb; the list by topic has no home', () => {
+    for (const rest of ['new', 'show <id>', 'put <id>', 'answer <id>']) {
       const old = named(`topic agenda ${rest}`);
       const home = named(`agenda doc ${rest}`);
+      // with the Agenda off both names say so and raise nothing, whatever Topics does (a verb names ONE plugin: Agenda is the worse one to lose)
       expect(old?.withPlugin, rest).toBe('agenda');
       expect(home?.withPlugin, rest).toBe('agenda');
-      expect(home?.options, rest).toEqual(old?.options);
-      expect(home?.summary, rest).toBe(old?.summary);
+      expect(
+        home?.options?.map(option => option.flag),
+        rest,
+      ).toEqual(old?.options?.map(option => option.flag));
+      // the home speaks of no topic and does not name the other spelling
+      expect(JSON.stringify(home), rest).not.toMatch(/topic/iu);
     }
   });
 
-  test('the topic option of ls is Topics\u2019, so it is gone with it', () => {
-    const ls = named('agenda doc ls');
-    expect(ls?.options?.find(option => option.flag === '--topic <id>')?.withPlugin).toBe('topics');
+  test('a list goes by topic: it has no home under fy agenda doc', () => {
+    expect(named('agenda doc ls')).toBeUndefined();
+    expect(named('topic agenda ls')?.withPlugin).toBe('agenda');
   });
 });
 

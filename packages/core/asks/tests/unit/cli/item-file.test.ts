@@ -66,9 +66,24 @@ describe('fy agenda add --file (one door)', () => {
     const t = rig({ file: 'title: x\n' });
     expect(await t.verb('agenda add [ask...]', [], { file: 'f.yaml' })).toBe(1);
     expect(t.err.join('')).toContain('needs `type:`');
-    expect(t.err.join('')).toContain('newTopic:');
+    // An item names no topic of necessity (with topics off there is none): the refusal sends no ferret after one.
+    expect(t.err.join('')).not.toContain('newTopic');
+    expect(t.err.join('')).not.toContain('topic: A12');
     expect(t.err.join('')).toContain('under 45 characters');
     expect(t.calls).toEqual([]);
+  });
+
+  test('an item made with no topic says only that it is created, never "on its topic"', async () => {
+    const t = rig({ file: FILE, reply: () => ({ id: 'A13', etag: 'A13.v1', changed: true }) });
+    expect(await t.verb('agenda add [ask...]', [], { file: 'f.yaml' })).toBe(0);
+    expect(t.out.join('')).toContain('item A13 created (A13.v1)');
+    expect(t.out.join('')).not.toContain('its topic');
+    const own = rig({ file: FILE, reply: () => ({ id: 'A13', topic: 'A13', etag: 'A13.v1', changed: true }) });
+    await own.verb('agenda add [ask...]', [], { file: 'f.yaml' });
+    expect(own.out.join('')).toContain('item A13 created (A13.v1)');
+    const named = rig({ file: FILE });
+    await named.verb('agenda add [ask...]', [], { file: 'f.yaml' });
+    expect(named.out.join('')).toContain('item A13 created on A12 (A13.v1)');
   });
 
   test('a daemon from before items answers a plain sentence, never a raw schema error', async () => {
