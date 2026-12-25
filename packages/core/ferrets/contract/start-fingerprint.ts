@@ -7,8 +7,8 @@
 export function startFingerprintText(text: string): string {
   try {
     const body: unknown = JSON.parse(text);
-    if (typeof body !== 'object' || body === null || Array.isArray(body) || !('allowScratch' in body)) return text;
-    const { allowScratch: _override, ...rest } = body as Record<string, unknown>;
+    if (typeof body !== 'object' || body === null || Array.isArray(body) || !('allowScratch' in body || 'bypass' in body)) return text;
+    const { allowScratch: _override, bypass: _reason, ...rest } = body as Record<string, unknown>;
     return JSON.stringify(rest);
   } catch {
     return text;

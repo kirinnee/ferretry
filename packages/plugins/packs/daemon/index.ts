@@ -442,6 +442,7 @@ export default implementDaemon(manifest, {
         'start.choose:packs': {
           choose: async input => await service.choose(input),
           preview: async input => await service.preview(input),
+          check: async input => await service.check(input),
         },
         // Admission (RULING #43): Packs' OWN yes here is the only thing that admits a helper; Ferrets refuses a child
         // Packs did not answer for. A started child's depth and how many its parent may have, whichever command started

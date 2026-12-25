@@ -69,6 +69,8 @@ export interface StartFlags extends StartNumericFlags {
   readonly auto?: boolean;
   /** `fy new`'s temporary-folder check: `false` asks it, `true` is `--allow-scratch`; absent asks none. */
   readonly allowScratch?: boolean;
+  /** `--bypass "<reason>"`: the words as typed (a blank one is sent too, and asked again by the daemon). */
+  readonly bypass?: string;
   readonly harness?: string;
   readonly login?: string;
   readonly pack?: string;
@@ -191,6 +193,7 @@ export function buildStartRequest(flags: StartFlags, environment: SessionEnviron
     ...(flags.secureBrowser === true ? { secureBrowser: true } : {}),
     ...(flags.auto === true ? { auto: true } : {}),
     ...(flags.allowScratch === undefined ? {} : { allowScratch: flags.allowScratch }),
+    ...(flags.bypass === undefined ? {} : { bypass: flags.bypass }),
     ...(flags.harnessFlags === undefined || flags.harnessFlags.length === 0
       ? {}
       : { harnessFlags: [...flags.harnessFlags] }),
