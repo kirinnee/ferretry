@@ -140,6 +140,63 @@ describe('FsForms.look — forms from outside, changing nothing', () => {
     const result = await new FsForms(PLACE).look(root);
     expect(result.ok && Object.keys(result.look.entries)).toEqual([]);
   });
+
+  test('a state folder that cannot be read fails the whole look and says why', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'fy-forms-nostate-'));
+    homes.push(root);
+    await writeFile(join(root, 'home.json'), '{"format":1}');
+    await writeFile(join(root, 'state'), 'not a folder');
+    const result = await new FsForms(PLACE).look(root);
+    expect(result).toEqual({ ok: false, why: 'state cannot be read (ENOTDIR)' });
+  });
+});
+
+describe('FsForms.holders — who still has a database open', () => {
+  /** A real process that keeps files open until it is ended; `ready` is printed once they are open. */
+  async function holding(root: string, files: string[]) {
+    const opens = files.map((file, index) => `exec ${String(index + 3)}<'${join(root, 'state', file)}'`).join('; ');
+    const child = Bun.spawn(['sh', '-c', `${opens}; echo ready; exec sleep 120`], { stdout: 'pipe', stderr: 'ignore' });
+    const reader = child.stdout.getReader();
+    await reader.read();
+    reader.releaseLock();
+    return child;
+  }
+
+  test('names the program and the database it holds, the write-ahead file included', async () => {
+    const root = await home();
+    await mkdir(join(root, 'state/conversation'), { recursive: true });
+    await writeFile(join(root, 'state/conversation/index.sqlite'), '');
+    await writeFile(join(root, 'state/conversation/index.sqlite-wal'), '');
+    const child = await holding(root, ['conversation/index.sqlite-wal']);
+    try {
+      const said = await new FsForms(PLACE).holders(root);
+      expect(said).toMatch(/^\S+ \(process \d+\) still has conversation\/index\.sqlite-wal open$/u);
+    } finally {
+      child.kill();
+      await child.exited;
+    }
+  });
+
+  test('a program holding a file that is not a database, or one in the update’s own folder, is no reason to wait', async () => {
+    const root = await home();
+    await mkdir(join(root, 'state/ferrets'), { recursive: true });
+    await mkdir(join(root, `state/${PLACE.folder}/update`), { recursive: true });
+    await writeFile(join(root, 'state/ferrets/registry.json'), '{"format":2}');
+    await writeFile(join(root, `state/${PLACE.folder}/own.sqlite`), '');
+    const child = await holding(root, ['ferrets/registry.json', `${PLACE.folder}/own.sqlite`]);
+    try {
+      expect(await new FsForms(PLACE).holders(root)).toBeUndefined();
+    } finally {
+      child.kill();
+      await child.exited;
+    }
+  });
+
+  test('a home with no state folder has nothing held', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'fy-forms-nostate-'));
+    homes.push(root);
+    expect(await new FsForms(PLACE).holders(root)).toBeUndefined();
+  });
 });
 
 describe('FsForms — the update’s own file', () => {

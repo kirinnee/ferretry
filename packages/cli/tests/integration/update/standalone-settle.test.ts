@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { link, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { link, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { StandaloneRelease } from '../../../src/adapters/update/standalone-release.ts';
 import { StandaloneTransaction } from '../../../src/adapters/update/standalone-transaction.ts';
 
 const dirs: string[] = [];
@@ -74,5 +75,25 @@ describe('StandaloneTransaction.settle — the new set stays, never a mixed one'
     const none = await mkdtemp(join(tmpdir(), 'fy-settle-none-'));
     dirs.push(none);
     expect(await new StandaloneTransaction().settle(none)).toEqual({ ok: true });
+  });
+});
+
+describe('StandaloneRelease.settle — the same finish, under the install folder’s lock', () => {
+  test('finishes a half-swapped set forward and lets go of the lock', async () => {
+    const directory = await mixed();
+    const release = new StandaloneRelease({
+      clientName: 'fy',
+      platform: 'linux',
+      arch: 'x64',
+      binaries: ['fy', 'fyd'],
+      alongside: [],
+      keys: [],
+      rename,
+      run: async () => ({ code: 0, stdout: '', stderr: '' }),
+    });
+    expect(await release.settle(directory)).toEqual({ ok: true });
+    expect(await readFile(join(directory, 'fyd'), 'utf8')).toBe('new fyd');
+    // The lock was released: the next holder gets it at once.
+    (await release.lock(directory))();
   });
 });

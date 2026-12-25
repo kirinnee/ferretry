@@ -89,11 +89,12 @@ function harness(kind: 'standalone' | 'nix-profile' | 'nix-shell' | 'homebrew' =
     daemonName: 'fyd',
     homeDirectory: USER_HOME,
   });
+  const latest = new FakeLatest();
   const updater = new DaemonUpdater({
     home: USER_HOME,
     lifecycleForHome: () => lifecycle,
     facts,
-    latest: new FakeLatest(),
+    latest,
     packages,
     standalone,
     lifecycle,
@@ -126,7 +127,7 @@ function harness(kind: 'standalone' | 'nix-profile' | 'nix-shell' | 'homebrew' =
   const newBuildChanges = (change: (entries: Record<string, FormEntry>) => void) => {
     host.onBringUp = () => change(forms.disk.entries);
   };
-  return { host, packages, standalone, lifecycle, forms, out, run, report, newBuildChanges, clock };
+  return { host, packages, standalone, lifecycle, forms, latest, out, run, report, newBuildChanges, clock };
 }
 
 const STAYED = /already changed how your data is stored/u;
@@ -528,6 +529,78 @@ describe('the updater guard — a way back only when no stored form changed', ()
         .match(/a mix of old and new/u)
         .and.match(/staged fyd is gone/u);
       should(message).containEql('curl -fsSL').and.containEql('install.sh');
+    });
+
+    it('a half-swapped set when the newest release cannot be found names where to find the installer', async () => {
+      const h = await cutShort({ changed: true, file: 'kept' });
+      h.standalone.settleAnswer = { ok: false, why: 'the staged fyd is gone and fyd is still the old one' };
+      h.latest.latest = () => Promise.reject(new Error('offline'));
+      await h.run();
+      should(h.report().message).match(/the installer from https:\/\/github\.com\/.+\/releases/u);
+    });
+
+    it('the daemon stopped to look is told when it will not start again, and the new programs still stay', async () => {
+      const h = await cutShort({ changed: true, file: 'kept' });
+      h.lifecycle.restart = () => Promise.reject(new Error('it would not start'));
+      await h.run();
+      should(h.report().outcome).equal('failed');
+      should(h.report().message)
+        .match(/earlier update/u)
+        .and.containEql('It did not start again: it would not start');
+      should(h.standalone.calls).not.containEql('recover:/opt/fy');
+    });
+  });
+
+  describe('records the guard keeps beside an update', () => {
+    it('a record of the looks that cannot be removed after an update that worked does not change the answer', async () => {
+      const h = harness();
+      h.forms.clear = () => Promise.reject(new Error('read-only file system'));
+      await h.run();
+      should(h.report().outcome).equal('succeeded');
+    });
+
+    it('a record of the first look that is gone when the old daemon is stopped is never taken for a clean one: it stays', async () => {
+      const h = harness();
+      h.forms.read = () => Promise.resolve(undefined);
+      h.host.restartFailures = 1;
+      await h.run();
+      should(h.report().outcome).equal('failed');
+      should(h.report().message).match(/could not check/u);
+      should(h.host.trail).not.containEql('rollback:/opt/fy');
+    });
+
+    it('the new daemon that changed data and will not start again says so, and stays', async () => {
+      const h = harness();
+      h.host.lateProbes = 100_000;
+      const stop = h.lifecycle.stopNew.bind(h.lifecycle);
+      h.lifecycle.stopNew = () => {
+        h.forms.disk.entries['conversation/index.sqlite'] = database(4, 'schema-b');
+        return stop();
+      };
+      const restart = h.lifecycle.restart.bind(h.lifecycle);
+      let starts = 0;
+      h.lifecycle.restart = options => {
+        starts += 1;
+        return starts > 1 ? Promise.reject(new Error('it would not start')) : restart(options);
+      };
+      await h.run();
+      should(h.report().outcome).equal('failed');
+      should(h.report().message).match(STAYED).and.containEql('It did not start again: it would not start');
+      should(h.host.trail).not.containEql('rollback:/opt/fy');
+    });
+
+    it('when it cannot be written down that the new version stays, it says that too', async () => {
+      const h = harness();
+      h.newBuildChanges(entries => {
+        entries['ferrets/registry.json'] = doc(3);
+      });
+      h.host.restartFailures = 1;
+      h.standalone.commit = () => Promise.reject(new Error('disk full'));
+      await h.run();
+      should(h.report().outcome).equal('failed');
+      should(h.report().message)
+        .match(STAYED)
+        .and.containEql('It could not be written down that the new version stays: disk full');
     });
   });
 });

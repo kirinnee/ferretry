@@ -36,6 +36,11 @@ interface HarnessOptions {
   readonly inactiveWhenDown?: boolean;
   /** launchd: the job stays loaded and reports a crash between two starts (`waiting`, killed by a signal) once its daemon is down. */
   readonly crashLoop?: boolean;
+  /**
+   * launchd: what `bootout` does when the job is asked to stop. `vanishes`: the job had unloaded itself in between and
+   * nothing answers any more; `vanishes-answering`: it unloaded but a daemon still answers; `refuses`: it stays loaded.
+   */
+  readonly bootout?: 'vanishes' | 'vanishes-answering' | 'refuses';
 }
 
 function harness(platform: 'linux' | 'darwin', options: HarnessOptions = {}) {
@@ -73,6 +78,13 @@ function harness(platform: 'linux' | 'darwin', options: HarnessOptions = {}) {
             : { code: 113, stdout: '', stderr: 'Could not find service' };
         }
         if (argv.includes('bootout')) {
+          if (options.bootout === 'refuses')
+            return { code: 5, stdout: '', stderr: 'Boot-out failed: Input/output error' };
+          if (options.bootout === 'vanishes' || options.bootout === 'vanishes-answering') {
+            launchdRunning = false;
+            if (options.bootout === 'vanishes') current = undefined;
+            return { code: 113, stdout: '', stderr: 'Boot-out failed: No such process' };
+          }
           if (!launchdRunning) return { code: 113, stdout: '', stderr: 'Boot-out failed: No such process' };
           launchdRunning = false;
         }
@@ -766,4 +778,26 @@ test('a direct daemon that answers is stopped by the pid it reports, even when t
   const answer = await h.lifecycle.stopNew({ pid: 4999 });
   expect(answer.stopped).toBe(true);
   expect(h.signals).toEqual([4321]);
+});
+
+test('launchd: a job that unloaded itself between the look and the stop is stopped when nothing answers any more', async () => {
+  const h = harness('darwin', { bootout: 'vanishes' });
+  await h.service.install('/fake/bin/old-fyd');
+  expect(await h.lifecycle.stopNew()).toEqual({ stopped: true });
+});
+
+test('launchd: a job that unloaded itself while a daemon still answers is not proved stopped', async () => {
+  const h = harness('darwin', { bootout: 'vanishes-answering' });
+  await h.service.install('/fake/bin/old-fyd');
+  const answer = await h.lifecycle.stopNew();
+  expect(answer.stopped).toBe(false);
+  expect(answer).toMatchObject({ why: expect.any(String) });
+});
+
+test('launchd: a job that stays loaded when it is asked to stop is not proved stopped, and the reason is said', async () => {
+  const h = harness('darwin', { bootout: 'refuses' });
+  await h.service.install('/fake/bin/old-fyd');
+  const answer = await h.lifecycle.stopNew();
+  expect(answer.stopped).toBe(false);
+  expect(answer).toMatchObject({ why: expect.stringContaining('Input/output error') });
 });
