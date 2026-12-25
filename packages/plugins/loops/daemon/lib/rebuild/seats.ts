@@ -134,10 +134,8 @@ export class Seats {
   /** Starts a saved ferret. A ferret nothing could record (the run ended meanwhile) is stopped again: nobody else knows it. */
   async launch(at: SeatPlace, row: SeatRow): Promise<SeatState> {
     const prompt = await this.deps.ledger.promptOf(row);
-    const counted = this.counting.then(
-      async () => await this.counted(at, prompt),
-      async () => await this.counted(at, prompt),
-    );
+    const counted = this.counting.then(async () => await this.counted(at, prompt));
+    // The line never fails itself: a count that failed is this start's own error, and the next start still gets its turn.
     this.counting = counted.then(
       () => undefined,
       () => undefined,
