@@ -44,7 +44,7 @@ import { dayAggregate, rawResponse, rawRow } from '../support/analytics-rows.ts'
 
 const NOW = new Date('2026-10-16T23:30:00Z');
 const HERE: OverviewMachine = { daemonId: 'daemon-a', name: 'studio-mac' };
-const THERE: OverviewMachine = { daemonId: 'daemon-b', name: 'kirin-box' };
+const THERE: OverviewMachine = { daemonId: 'daemon-b', name: 'studio-box' };
 const row = (overrides: Parameters<typeof rawRow>[0], machine: OverviewMachine = HERE) =>
   overviewRow(rawRow(overrides), machine);
 
@@ -83,7 +83,7 @@ describe('overviewRow', () => {
       id: 'a',
       agent: 'claude-auto-loge',
       machine: 'hostname-the-daemon-stamped',
-      cwd: '/home/kirin/Workspace/ferretry/',
+      cwd: '/home/sam/Workspace/ferretry/',
       inputTokens: 300,
       cachedInputTokens: 600,
       cacheWriteInputTokens: 100,
@@ -116,8 +116,8 @@ describe('overviewRow', () => {
   });
 
   it('names a project by its last path segment', () => {
-    expect(projectName('/home/kirin/Workspace/ferretry/')).toBe('ferretry');
-    expect(projectName('C:\\work\\atomi')).toBe('atomi');
+    expect(projectName('/home/sam/Workspace/ferretry/')).toBe('ferretry');
+    expect(projectName('C:\\work\\acorn')).toBe('acorn');
     expect(projectName('/')).toBeNull();
     expect(projectName(null)).toBeNull();
   });
@@ -186,7 +186,7 @@ describe('analyticsOverview', () => {
       row({ id: 'same', day: '2026-10-15' }, THERE),
     ]);
     expect(overview.rows).toHaveLength(2);
-    expect(overview.topSessions.map(session => session.machine)).toEqual(['studio-mac', 'kirin-box']);
+    expect(overview.topSessions.map(session => session.machine)).toEqual(['studio-mac', 'studio-box']);
   });
 
   it('counts a partly listed day from each machine’s own count and marks it', () => {
@@ -235,7 +235,7 @@ describe('splits and top sessions', () => {
   it('groups by each label, largest first, an unknown group named and a fully unknown one last', () => {
     expect(overviewGroups(rows, 'model', 'cost').map(group => group.key)).toEqual(['opus', 'unknown model', 'astra']);
     expect(overviewGroups(rows, 'runtime', 'cost').map(group => group.key)).toEqual(['unknown runtime', 'Marin']);
-    expect(overviewGroups(rows, 'machine', 'turns').map(group => group.key)).toEqual(['studio-mac', 'kirin-box']);
+    expect(overviewGroups(rows, 'machine', 'turns').map(group => group.key)).toEqual(['studio-mac', 'studio-box']);
     expect(overviewGroups(rows, 'project', 'cost').map(group => group.key)).toEqual(['ferretry', 'no project']);
     // What a ferret was started for splits too: a session that named none is Unlabelled, and the groups hold every session.
     const purposed = [
@@ -471,7 +471,7 @@ describe('readMachineWindow', () => {
       ['2026-10-16'],
       THERE,
     );
-    expect(read.rows.map(entry => [entry.id, entry.machine])).toEqual([['a', 'kirin-box']]);
+    expect(read.rows.map(entry => [entry.id, entry.machine])).toEqual([['a', 'studio-box']]);
     expect(read.partial).toEqual([{ day: '2026-10-16', daemonId: 'daemon-b', sessions: 9, unpriced: 0 }]);
   });
 });

@@ -12,9 +12,9 @@ interface TestOption extends PickerOption {
 const accounts: readonly TestOption[] = [
   { value: 'claude-auto-loge', label: 'claude-auto-loge', search: 'claude-auto-loge claude', detail: '5h 12%' },
   {
-    value: 'codex-auto-atomi',
-    label: 'codex-auto-atomi',
-    search: 'codex-auto-atomi codex',
+    value: 'codex-auto-acorn',
+    label: 'codex-auto-acorn',
+    search: 'codex-auto-acorn codex',
     detail: 'account default',
     badge: 'quota',
   },
@@ -169,7 +169,7 @@ describe('the offered list', () => {
     await type('codex');
 
     expect(rowIds().length).toBe(1);
-    expect(document.querySelector('[role="option"]')?.textContent).toContain('codex-auto-atomi');
+    expect(document.querySelector('[role="option"]')?.textContent).toContain('codex-auto-acorn');
   });
 });
 
@@ -234,8 +234,8 @@ describe('the pointer', () => {
 
     await pressRow(1);
 
-    expect(harness.values).toEqual(['codex-auto-atomi']);
-    expect(harness.selected.map(option => option.value)).toEqual(['codex-auto-atomi']);
+    expect(harness.values).toEqual(['codex-auto-acorn']);
+    expect(harness.selected.map(option => option.value)).toEqual(['codex-auto-acorn']);
   });
 
   it('does nothing at all for an unavailable row, not even closing the list', async () => {
@@ -379,7 +379,7 @@ describe('row rendering', () => {
     });
     const options = [...document.querySelectorAll('[role="option"]')];
 
-    expect(options[1]?.textContent).toBe('codex-auto-atomi · quota');
+    expect(options[1]?.textContent).toBe('codex-auto-acorn · quota');
     expect(options[0]?.querySelector('[data-row-active="true"]')).not.toBeNull();
     expect(options[1]?.querySelector('[data-row-active="false"]')).not.toBeNull();
   });
@@ -387,7 +387,7 @@ describe('row rendering', () => {
   it('tells a row whether the box already holds its value, separately from the cursor', async () => {
     // The cursor is on row one; the committed value is row two's.
     await open({
-      initialValue: 'codex-auto-atomi',
+      initialValue: 'codex-auto-acorn',
       renderOption: (option, state) => <span data-row-current={state.selected ? 'true' : 'false'}>{option.label}</span>,
     });
     const row = must(document.querySelector('[role="option"]'), 'the only matching row');

@@ -387,7 +387,7 @@ describe('browser pointer acts', () => {
       act({
         action: 'fill-form',
         fields: [
-          { ref: 'e1', text: 'Ernest' },
+          { ref: 'e1', text: 'Sam' },
           { ref: 'e2', text: 'e@x.com' },
         ],
       }),

@@ -116,12 +116,12 @@ describe('the account the composer’s tools are given', () => {
     draw({ session: ferretView('shared', { config, state } as never) }).root.findByType(Composer).props.account;
 
   test('is the ferret’s LOGIN (the name Usage’s feed is keyed by), never its runtime’s name', () => {
-    expect(accountOf({ login: 'llm1', runtime: 'claude-llm1' })).toEqual({ agent: 'llm1' });
+    expect(accountOf({ login: 'team1', runtime: 'claude-team1' })).toEqual({ agent: 'team1' });
   });
 
   test('carries the usage the ferret’s own monitor stamped, with or without a login', () => {
-    expect(accountOf({ login: 'llm1' }, { usage5hPercent: 12, usageWeeklyPercent: 38 })).toEqual({
-      agent: 'llm1',
+    expect(accountOf({ login: 'team1' }, { usage5hPercent: 12, usageWeeklyPercent: 38 })).toEqual({
+      agent: 'team1',
       usage: { usage5hPercent: 12, usageWeeklyPercent: 38 },
     });
     expect(accountOf({}, { usage5hPercent: 12 })).toEqual({ usage: { usage5hPercent: 12 } });

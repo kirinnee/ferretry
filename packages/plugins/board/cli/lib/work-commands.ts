@@ -241,7 +241,7 @@ export class WorkController {
     const response = await explainingRefusals(async () => await this.deps.gateway.triage(ref.id, request));
     if (flags.json === true) return this.deps.output.success(asJson(workWire(response)));
     this.deps.output.success(
-      `${formatTaskRef(response.card)}: loop ${answerText}${flags.said === undefined ? '' : ' (his words kept)'}.${endRoundsLine(response)}`,
+      `${formatTaskRef(response.card)}: loop ${answerText}${flags.said === undefined ? '' : ' (his words kept)'}.${endRoundsLine(response)}${response.next === undefined ? '' : ` ${response.next}`}`,
     );
   }
 

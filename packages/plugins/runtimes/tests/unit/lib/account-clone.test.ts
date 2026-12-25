@@ -1599,7 +1599,7 @@ describe('planClone default runtime for new agents', () => {
       ],
       runtimes: {
         'claude-default': { credential: 'claude-you', profile: 'default' },
-        'claude-liftoff': { credential: 'claude-you', profile: 'default' },
+        'claude-office': { credential: 'claude-you', profile: 'default' },
         'codex-work': { credential: 'codex-work', profile: 'default' },
         helper: { credential: 'claude-you', profile: 'default' },
       },
@@ -1607,24 +1607,24 @@ describe('planClone default runtime for new agents', () => {
     });
 
   /** A target whose own default names a runtime Replace removes, which is the owner's failure. */
-  const targetWithDefault = (name = 'claude-kirin'): AccountModel =>
+  const targetWithDefault = (name = 'claude-sam'): AccountModel =>
     parseAccountModel({
       version: 1,
       machine: { defaultRuntime: name },
-      credentials: { 'claude-kirin': { harness: 'claude', store: 'host' } },
+      credentials: { 'claude-sam': { harness: 'claude', store: 'host' } },
       profiles: { base: { layers: [] } },
-      runtimes: { [name]: { credential: 'claude-kirin', profile: 'base' } },
+      runtimes: { [name]: { credential: 'claude-sam', profile: 'base' } },
     });
 
   it('should repair a replace whose target default is removed, to claude-default, and say so', () => {
     // Act
-    const plan = planClone(targetWithDefault(), agentBundle(), options({ mode: 'replace', sourceName: 'Liftoff EC2' }));
+    const plan = planClone(targetWithDefault(), agentBundle(), options({ mode: 'replace', sourceName: 'Office EC2' }));
 
     // Assert
     should(plan.model.machine.defaultRuntime).equal('claude-default');
-    should(plan.defaultRuntime).deepEqual({ kind: 'repaired', was: 'claude-kirin', now: 'claude-default' });
-    should(describeClone(plan, agentBundle(), 'Liftoff MBP', 'Liftoff EC2')).containEql(
-      "Liftoff MBP's default runtime for new agents (claude-kirin) is replaced by this copy, so new agents start on claude-default instead. Change it in the preview if you want another.",
+    should(plan.defaultRuntime).deepEqual({ kind: 'repaired', was: 'claude-sam', now: 'claude-default' });
+    should(describeClone(plan, agentBundle(), 'Office MBP', 'Office EC2')).containEql(
+      "Office MBP's default runtime for new agents (claude-sam) is replaced by this copy, so new agents start on claude-default instead. Change it in the preview if you want another.",
     );
   });
 
@@ -1632,7 +1632,7 @@ describe('planClone default runtime for new agents', () => {
     // Arrange
     const bundle = agentBundle({
       runtimes: {
-        'claude-liftoff': { credential: 'claude-you', profile: 'default' },
+        'claude-office': { credential: 'claude-you', profile: 'default' },
         'codex-work': { credential: 'codex-work', profile: 'default' },
       },
     });
@@ -1641,7 +1641,7 @@ describe('planClone default runtime for new agents', () => {
     const plan = planClone(targetWithDefault(), bundle, options({ mode: 'replace' }));
 
     // Assert
-    should(plan.model.machine.defaultRuntime).equal('claude-liftoff');
+    should(plan.model.machine.defaultRuntime).equal('claude-office');
   });
 
   it('should keep the target default on a plain copy because its runtime stays', () => {
@@ -1649,8 +1649,8 @@ describe('planClone default runtime for new agents', () => {
     const plan = planClone(targetWithDefault(), agentBundle(), options());
 
     // Assert
-    should(plan.model.machine.defaultRuntime).equal('claude-kirin');
-    should(plan.defaultRuntime).deepEqual({ kind: 'kept', runtime: 'claude-kirin' });
+    should(plan.model.machine.defaultRuntime).equal('claude-sam');
+    should(plan.defaultRuntime).deepEqual({ kind: 'kept', runtime: 'claude-sam' });
   });
 
   it('should apply the runtime the person chose, under the name it lands with on an alongside copy', () => {
@@ -1659,15 +1659,15 @@ describe('planClone default runtime for new agents', () => {
       version: 1,
       credentials: { 'claude-you': { harness: 'claude', store: 'host' } },
       profiles: { default: { layers: [] } },
-      runtimes: { 'claude-liftoff': { credential: 'claude-you', profile: 'default' } },
+      runtimes: { 'claude-office': { credential: 'claude-you', profile: 'default' } },
     });
 
     // Act
-    const plan = planClone(target, agentBundle(), options({ defaultRuntime: 'claude-liftoff' }));
+    const plan = planClone(target, agentBundle(), options({ defaultRuntime: 'claude-office' }));
 
     // Assert
-    should(plan.model.machine.defaultRuntime).equal('claude-liftoff-2');
-    should(plan.defaultRuntime).deepEqual({ kind: 'chosen', runtime: 'claude-liftoff-2' });
+    should(plan.model.machine.defaultRuntime).equal('claude-office-2');
+    should(plan.defaultRuntime).deepEqual({ kind: 'chosen', runtime: 'claude-office-2' });
   });
 
   it('should refuse a default the copy does not bring', () => {
@@ -1681,11 +1681,11 @@ describe('planClone default runtime for new agents', () => {
   it('should say a replaced default is left unset when the copy brings no runtime to take its place', () => {
     // Act
     const bundle = agentBundle({ runtimes: {} });
-    const plan = planClone(targetWithDefault(), bundle, options({ mode: 'replace', sourceName: 'Liftoff EC2' }));
+    const plan = planClone(targetWithDefault(), bundle, options({ mode: 'replace', sourceName: 'Office EC2' }));
 
     // Assert
-    should(plan.defaultRuntime).deepEqual({ kind: 'repaired', was: 'claude-kirin' });
-    should(describeClone(plan, bundle, 'Liftoff MBP', 'Liftoff EC2').join('\n')).containEql('so it is left unset');
+    should(plan.defaultRuntime).deepEqual({ kind: 'repaired', was: 'claude-sam' });
+    should(describeClone(plan, bundle, 'Office MBP', 'Office EC2').join('\n')).containEql('so it is left unset');
   });
 
   it('should leave the default unset when the person asks for none', () => {
@@ -1702,14 +1702,14 @@ describe('planClone default runtime for new agents', () => {
     const plan = planClone(
       targetWithDefault(),
       agentBundle(),
-      options({ mode: 'replace', defaultRuntime: 'claude-liftoff' }),
+      options({ mode: 'replace', defaultRuntime: 'claude-office' }),
     );
 
     // Act
-    const lines = describeClone(plan, agentBundle(), 'Liftoff MBP', 'Liftoff EC2');
+    const lines = describeClone(plan, agentBundle(), 'Office MBP', 'Office EC2');
 
     // Assert
-    should(lines).containEql('Default runtime for new agents on Liftoff MBP: claude-liftoff.');
+    should(lines).containEql('Default runtime for new agents on Office MBP: claude-office.');
   });
 
   it('should say the default is unset, and what to do, when the person asked for none', () => {
@@ -1717,11 +1717,11 @@ describe('planClone default runtime for new agents', () => {
     const plan = planClone(targetWithDefault(), agentBundle(), options({ mode: 'replace', defaultRuntime: null }));
 
     // Act
-    const lines = describeClone(plan, agentBundle(), 'Liftoff MBP', 'Liftoff EC2');
+    const lines = describeClone(plan, agentBundle(), 'Office MBP', 'Office EC2');
 
     // Assert
     should(lines).containEql(
-      'Default runtime for new agents on Liftoff MBP: none. Pick one in Settings › Machine before starting an agent without naming a runtime.',
+      'Default runtime for new agents on Office MBP: none. Pick one in Settings › Machine before starting an agent without naming a runtime.',
     );
   });
 
@@ -1730,10 +1730,10 @@ describe('planClone default runtime for new agents', () => {
     const bundle = bundleWith({ runtimes: { 'claude-default': { credential: 'missing', profile: 'default' } } });
 
     // Act
-    const refusal = refusalOf(() => planClone(emptyTarget(), bundle, options({ sourceName: 'Liftoff EC2' })));
+    const refusal = refusalOf(() => planClone(emptyTarget(), bundle, options({ sourceName: 'Office EC2' })));
 
     // Assert
-    should(refusal.message).containEql('Liftoff EC2');
+    should(refusal.message).containEql('Office EC2');
     should(refusal.message).not.containEql('studio-mac');
   });
 });
@@ -1743,17 +1743,17 @@ describe('planClone reuses a login the target already has (L2)', () => {
     parseAccountModel({
       version: 1,
       credentials: {
-        'claude-kirin': { harness: 'claude', store: 'host', label: 'kirin' },
-        'codex-kirin': { harness: 'codex', store: 'ferretry', label: 'kirin' },
+        'claude-sam': { harness: 'claude', store: 'host', label: 'sam' },
+        'codex-sam': { harness: 'codex', store: 'ferretry', label: 'sam' },
       },
     });
-  const emails = { 'claude-kirin': 'kirin@example.test', 'codex-kirin': 'kirin@example.test' };
+  const emails = { 'claude-sam': 'sam@example.test', 'codex-sam': 'sam@example.test' };
   const claudeBundle = (credential: Record<string, unknown>): CloneBundle =>
     bundleWith({ credentials: [{ id: 'claude-you', harness: 'claude-code', ...credential }] });
 
   it('should match by email, case-insensitively, create no slot and point the runtimes at the login here', () => {
     // Arrange
-    const bundle = claudeBundle({ label: 'you', email: 'Kirin@Example.TEST' });
+    const bundle = claudeBundle({ label: 'you', email: 'Sam@Example.TEST' });
 
     // Act
     const plan = planClone(signedIn(), bundle, options({ targetEmails: emails }));
@@ -1763,7 +1763,7 @@ describe('planClone reuses a login the target already has (L2)', () => {
     should(plan.renamed).deepEqual([]);
     should(plan.model.credentials).deepEqual(signedIn().credentials);
     should(plan.model.runtimes['claude-default']).deepEqual({
-      credential: 'claude-kirin',
+      credential: 'claude-sam',
       profile: 'default',
     });
     should(plan.logins).deepEqual([
@@ -1771,8 +1771,8 @@ describe('planClone reuses a login the target already has (L2)', () => {
         sourceId: 'claude-you',
         outcome: 'matched',
         harness: 'claude',
-        target: 'claude-kirin',
-        name: 'kirin@example.test',
+        target: 'claude-sam',
+        name: 'sam@example.test',
         runtimes: ['claude-default'],
       },
     ]);
@@ -1780,12 +1780,12 @@ describe('planClone reuses a login the target already has (L2)', () => {
 
   it('should fall back to the label, exactly, when neither side has an email', () => {
     // Act
-    const matched = planClone(signedIn(), claudeBundle({ label: 'kirin' }), options());
-    const other = planClone(signedIn(), claudeBundle({ label: 'Kirin' }), options());
+    const matched = planClone(signedIn(), claudeBundle({ label: 'sam' }), options());
+    const other = planClone(signedIn(), claudeBundle({ label: 'Sam' }), options());
 
     // Assert
     should(matched.logins.map(login => [login.outcome, login.target, login.name])).deepEqual([
-      ['matched', 'claude-kirin', 'kirin'],
+      ['matched', 'claude-sam', 'sam'],
     ]);
     should(matched.slots).deepEqual([]);
     should(other.logins.map(login => login.outcome)).deepEqual(['slot']);
@@ -1795,35 +1795,35 @@ describe('planClone reuses a login the target already has (L2)', () => {
     // Act
     const sourceHasEmail = planClone(
       signedIn(),
-      claudeBundle({ label: 'kirin', email: 'other@example.test' }),
+      claudeBundle({ label: 'sam', email: 'other@example.test' }),
       options(),
     );
-    const targetHasEmail = planClone(signedIn(), claudeBundle({ label: 'kirin' }), options({ targetEmails: emails }));
+    const targetHasEmail = planClone(signedIn(), claudeBundle({ label: 'sam' }), options({ targetEmails: emails }));
     const emailWins = planClone(
       signedIn(),
-      claudeBundle({ label: 'different', email: 'kirin@example.test' }),
+      claudeBundle({ label: 'different', email: 'sam@example.test' }),
       options({ targetEmails: emails }),
     );
 
     // Assert
     should(sourceHasEmail.logins.map(login => login.outcome)).deepEqual(['slot']);
     should(targetHasEmail.logins.map(login => login.outcome)).deepEqual(['slot']);
-    should(emailWins.logins.map(login => [login.outcome, login.target])).deepEqual([['matched', 'claude-kirin']]);
+    should(emailWins.logins.map(login => [login.outcome, login.target])).deepEqual([['matched', 'claude-sam']]);
   });
 
   it('should never match a login of another harness, even with the same email', () => {
     // Arrange
     const bundle = bundleWith({
-      credentials: [{ id: 'codex-you', harness: 'codex', email: 'kirin@example.test' }],
+      credentials: [{ id: 'codex-you', harness: 'codex', email: 'sam@example.test' }],
       runtimes: { 'codex-default': { credential: 'codex-you', profile: 'default' } },
     });
     const target = parseAccountModel({
       version: 1,
-      credentials: { 'claude-kirin': { harness: 'claude', store: 'host' } },
+      credentials: { 'claude-sam': { harness: 'claude', store: 'host' } },
     });
 
     // Act
-    const plan = planClone(target, bundle, options({ targetEmails: { 'claude-kirin': 'kirin@example.test' } }));
+    const plan = planClone(target, bundle, options({ targetEmails: { 'claude-sam': 'sam@example.test' } }));
 
     // Assert
     should(plan.logins.map(login => [login.outcome, login.harness, login.target])).deepEqual([
@@ -1841,13 +1841,13 @@ describe('planClone reuses a login the target already has (L2)', () => {
         'claude-b': { harness: 'claude', store: 'ferretry', label: 'b' },
       },
     });
-    const bundle = claudeBundle({ email: 'kirin@example.test' });
+    const bundle = claudeBundle({ email: 'sam@example.test' });
 
     // Act
     const plan = planClone(
       target,
       bundle,
-      options({ targetEmails: { 'claude-a': 'kirin@example.test', 'claude-b': 'KIRIN@example.test' } }),
+      options({ targetEmails: { 'claude-a': 'sam@example.test', 'claude-b': 'SAM@example.test' } }),
     );
     const lines = describeClone(plan, bundle, 'work-linux');
 
@@ -1858,14 +1858,14 @@ describe('planClone reuses a login the target already has (L2)', () => {
         outcome: 'ask',
         harness: 'claude',
         target: 'claude-you',
-        name: 'kirin@example.test',
+        name: 'sam@example.test',
         candidates: ['claude-a', 'claude-b'],
         runtimes: ['claude-default'],
       },
     ]);
     should(plan.slots.map(slot => slot.id)).deepEqual(['claude-you']);
     should(lines).containEql(
-      'Login kirin@example.test could be any of claude-a, claude-b on work-linux, so it is not matched to one: it is added as an empty slot that needs sign-in.',
+      'Login sam@example.test could be any of claude-a, claude-b on work-linux, so it is not matched to one: it is added as an empty slot that needs sign-in.',
     );
   });
 
@@ -1874,18 +1874,18 @@ describe('planClone reuses a login the target already has (L2)', () => {
     const target = parseAccountModel({
       version: 1,
       credentials: {
-        'claude-kirin': { harness: 'claude', store: 'host', label: 'kirin', clonedFrom: 'older-mac' },
-        'codex-kirin': { harness: 'codex', store: 'ferretry', label: 'kirin' },
+        'claude-sam': { harness: 'claude', store: 'host', label: 'sam', clonedFrom: 'older-mac' },
+        'codex-sam': { harness: 'codex', store: 'ferretry', label: 'sam' },
       },
       components: { instructions: { main: { file: 'components/instructions/main.md' } } },
       profiles: { default: { layers: ['instructions/main'] } },
-      runtimes: { 'claude-default': { credential: 'claude-kirin', profile: 'default' } },
+      runtimes: { 'claude-default': { credential: 'claude-sam', profile: 'default' } },
     });
 
     // Act
     const plan = planClone(
       target,
-      claudeBundle({ email: 'kirin@example.test' }),
+      claudeBundle({ email: 'sam@example.test' }),
       options({ mode: 'replace', targetEmails: emails }),
     );
 
@@ -1894,7 +1894,7 @@ describe('planClone reuses a login the target already has (L2)', () => {
     should(plan.slots).deepEqual([]);
     should(plan.renamed).deepEqual([]);
     should(plan.removed.runtimes).equal(1);
-    should(plan.model.runtimes['claude-default']?.credential).equal('claude-kirin');
+    should(plan.model.runtimes['claude-default']?.credential).equal('claude-sam');
   });
 
   it('should not sign-in match an environment login: it is config and copies as it always did', () => {
@@ -1904,8 +1904,8 @@ describe('planClone reuses a login the target already has (L2)', () => {
         {
           id: 'claude-you',
           harness: 'claude-code',
-          label: 'kirin',
-          email: 'kirin@example.test',
+          label: 'sam',
+          email: 'sam@example.test',
           store: 'environment',
           env: { ANTHROPIC_BASE_URL: 'https://gateway.example.test' },
         },
@@ -1929,14 +1929,14 @@ describe('planClone reuses a login the target already has (L2)', () => {
         'claude-keys': {
           harness: 'claude',
           store: 'environment',
-          label: 'kirin',
+          label: 'sam',
           env: { ANTHROPIC_BASE_URL: 'https://gateway.example.test' },
         },
       },
     });
 
     // Act
-    const plan = planClone(target, claudeBundle({ label: 'kirin' }), options());
+    const plan = planClone(target, claudeBundle({ label: 'sam' }), options());
 
     // Assert
     should(plan.logins.map(login => login.outcome)).deepEqual(['slot']);
@@ -1946,7 +1946,7 @@ describe('planClone reuses a login the target already has (L2)', () => {
     // Arrange
     const bundle = bundleWith({
       credentials: [
-        { id: 'claude-you', harness: 'claude-code', email: 'kirin@example.test' },
+        { id: 'claude-you', harness: 'claude-code', email: 'sam@example.test' },
         { id: 'claude-spare', harness: 'claude-code', label: 'spare' },
       ],
       runtimes: {
@@ -1960,7 +1960,7 @@ describe('planClone reuses a login the target already has (L2)', () => {
     const lines = describeClone(plan, bundle, 'work-linux');
 
     // Assert
-    should(lines).containEql('Login kirin@example.test — already here, no new sign-in (used by 1 runtime).');
+    should(lines).containEql('Login sam@example.test — already here, no new sign-in (used by 1 runtime).');
     should(lines.find(line => line.startsWith("Doesn't copy"))).startWith("Doesn't copy 1 login:");
     should(plan.slots.map(slot => slot.id)).deepEqual(['claude-spare']);
   });
@@ -1969,8 +1969,8 @@ describe('planClone reuses a login the target already has (L2)', () => {
     // Arrange
     const bundle = bundleWith({
       credentials: [
-        { id: 'claude-you', harness: 'claude-code', label: 'one', email: 'kirin@example.test' },
-        { id: 'claude-two', harness: 'claude-code', label: 'two', email: 'kirin@example.test' },
+        { id: 'claude-you', harness: 'claude-code', label: 'one', email: 'sam@example.test' },
+        { id: 'claude-two', harness: 'claude-code', label: 'two', email: 'sam@example.test' },
       ],
       runtimes: {
         'claude-default': { credential: 'claude-you', profile: 'default' },
@@ -1983,8 +1983,8 @@ describe('planClone reuses a login the target already has (L2)', () => {
 
     // Assert
     should(plan.logins.map(login => [login.sourceId, login.target, login.runtimes])).deepEqual([
-      ['claude-you', 'claude-kirin', ['claude-default']],
-      ['claude-two', 'claude-kirin', ['claude-other']],
+      ['claude-you', 'claude-sam', ['claude-default']],
+      ['claude-two', 'claude-sam', ['claude-other']],
     ]);
     should(plan.slots).deepEqual([]);
   });
