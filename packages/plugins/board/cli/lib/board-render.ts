@@ -14,6 +14,9 @@ import {
   WORK_LANES,
   workLaneName,
   writtenProgressParts,
+  snoozeEndWords,
+  snoozeWhy,
+  type WorkSnooze,
 } from '../../contract/index.ts';
 import { livePrs, prHistory } from '../../contract/pr-selection.ts';
 
@@ -238,6 +241,7 @@ export function renderTask(task: TaskView, children: readonly TaskView[], names:
   if (task.parent !== null) lines.push(`parent    ${refOf(task.parent)}`);
   if (task.shippedIn !== null) lines.push(`shipped   ${task.shippedIn.version}`);
   if (task.blocked !== null) lines.push(`blocked   ${task.blocked.reason}`);
+  if (task.work.snooze !== undefined) lines.push(`snoozed   ${snoozeText(task.work.snooze)}`);
   if (task.dropped !== null) lines.push(`dropped   ${task.dropped.reason}`);
 
   const progress = writtenProgressParts(task.progress);
@@ -296,6 +300,8 @@ export type BoardVerb =
   | 'focus'
   | 'block'
   | 'unblock'
+  | 'snooze'
+  | 'wake'
   | 'depend'
   | 'undepend'
   | 'drop'
@@ -319,6 +325,8 @@ const PAST: Readonly<Record<BoardVerb, string>> = {
   focus: 'is now your focus',
   block: 'blocked',
   unblock: 'unblocked',
+  snooze: 'snoozed',
+  wake: 'awake',
   depend: 'dependency recorded',
   undepend: 'dependency removed',
   drop: 'dropped',
@@ -338,7 +346,16 @@ const PAST: Readonly<Record<BoardVerb, string>> = {
   visibility: 'visibility changed',
 };
 
+/** Everything a snooze waits for, who set it and why. */
+const snoozeText = (snooze: WorkSnooze): string => {
+  const ends = snooze.ends.map(end => snoozeEndWords(end));
+  const until = ends.length === 1 ? `Waits until ${ends.join('')}` : `Waits until the first of these: ${ends.join('; ')}`;
+  return `${until}. ${snoozeWhy(snooze)}`;
+};
+
 /** One line that says what the verb did and where the task stands now. */
 export function renderActed(verb: BoardVerb, task: TaskView, names: FerretNames): string {
-  return `${formatTaskRef(task)} ${PAST[verb]} — ${laneName(task.laneId)}, ${whoLabel(task, names)}, ${activityLabel(task)}`;
+  const line = `${formatTaskRef(task)} ${PAST[verb]} — ${laneName(task.laneId)}, ${whoLabel(task, names)}, ${activityLabel(task)}`;
+  // The time in full: a day that was read wrong is seen at once.
+  return verb === 'snooze' && task.work.snooze !== undefined ? `${line}\n${snoozeText(task.work.snooze)}` : line;
 }

@@ -24,6 +24,10 @@ import {
   type TaskEvent,
   type TaskId,
   EXTERNAL_WAIT_KIND,
+  MAX_BOARD_REASON_LENGTH,
+  SNOOZE_KIND,
+  snoozeLine,
+  snoozeWhy,
   formatTaskRef,
   isShipWait,
   isStoredUntil,
@@ -64,6 +68,7 @@ import {
   requireEventPossible,
   waitsOnExternal,
 } from '../work/blocks-service.ts';
+import { awake, snoozeFor } from '../work/snooze-service.ts';
 import { taskVisibility, visibilityChosen, visibilityVerdict, withDefaultVisibility } from './visibility.ts';
 import { prHistory, reassociation } from '../../../contract/pr-selection.ts';
 
@@ -659,6 +664,29 @@ export const applyAction = (
     : { ...outcome, task: settleClashes(outcome.task, context) };
 };
 
+/** The task with this work, in the lane it gives, and one more line of history. */
+export const movedLane = (
+  task: Task,
+  work: Task['work'],
+  event: NewEvent,
+  context: Pick<TaskContext, 'now' | 'actor'>,
+): Task => ({
+  ...withEvent(task, event, context),
+  work,
+  laneId: workLaneOfTask({ work, assignee: task.assignee }),
+});
+
+const putToSleep = (
+  task: Task,
+  action: Extract<TaskActionRequest, { action: 'snooze' }>,
+  context: TaskContext,
+): TaskOutcome => {
+  const hasTask = (id: string): boolean => context.index.get({ id: id as Task['id'] }) !== undefined;
+  const snooze = snoozeFor(task, action, { now: context.now, actor: context.actor, hasTask });
+  const reason = `${snoozeLine(snooze)}. ${snoozeWhy(snooze)}`.slice(0, MAX_BOARD_REASON_LENGTH);
+  return { task: movedLane(task, { ...task.work, snooze }, { type: 'blocked', kind: SNOOZE_KIND, reason }, context) };
+};
+
 const applyOne = (
   task: Task,
   action: TaskActionRequest,
@@ -693,6 +721,13 @@ const applyOne = (
             : { worldBlocks: task.worldBlocks.filter(block => block.kind !== EXTERNAL_WAIT_KIND) }),
         },
       };
+    case 'snooze':
+      requireStanding('block', context.standing, task);
+      requireOpen(task, 'snooz');
+      return putToSleep(task, action, context);
+    case 'wake':
+      requireStanding('unblock', context.standing, task);
+      return { task: movedLane(task, awake(task), { type: 'unblocked', kind: SNOOZE_KIND, reason: action.reason ?? null }, context) };
     case 'depend':
       return depend(task, action, context);
     case 'undepend':

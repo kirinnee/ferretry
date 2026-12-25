@@ -28,6 +28,7 @@ import {
   toBullets,
   AskIdTextSchema,
 } from '../../contract/index.ts';
+import { parseSnoozeTime } from './snooze-time.ts';
 import { taskTitleIssue } from './task-title.ts';
 import { refuse } from './errors.ts';
 
@@ -266,6 +267,50 @@ export const buildUnblockAction = (
     'cannot unblock',
   );
 };
+
+/** What `fy task snooze` takes: when it wakes (the first of them), why, and the owner's words behind it. */
+export interface SnoozeOptions {
+  readonly until?: string;
+  readonly untilMerged?: string;
+  readonly untilDone?: string;
+  readonly untilRelease?: string;
+  readonly why?: string;
+  readonly asked?: string;
+}
+
+const mergedEnd = (url: string) => {
+  const parts = prUrlParts(url);
+  return parts === null
+    ? refuse(`--until-merged must be a GitHub pull request address, got "${url}"`)
+    : { kind: 'merged' as const, ...parts };
+};
+
+const releaseEnd = (version: string) =>
+  version.toLowerCase() === 'next' ? { kind: 'release' as const } : { kind: 'release' as const, version };
+
+export const buildSnoozeAction = (options: SnoozeOptions, nowMs: number): TaskActionRequest => {
+  const [until, merged, done, release] = [
+    present(options.until),
+    present(options.untilMerged),
+    present(options.untilDone),
+    present(options.untilRelease),
+  ];
+  const ends = [
+    ...(until === undefined ? [] : [{ kind: 'time' as const, at: parseSnoozeTime(until, nowMs) }]),
+    ...(merged === undefined ? [] : [mergedEnd(merged)]),
+    ...(done === undefined ? [] : [{ kind: 'done' as const, task: requireTaskRef(done, '--until-done').id }]),
+    ...(release === undefined ? [] : [releaseEnd(release)]),
+  ];
+  if (ends.length === 0) refuse('say until when: --until <time>, --until-merged <address>, --until-done <task> or --until-release next');
+  const asked = present(options.asked);
+  return action(
+    { action: 'snooze', ends, why: present(options.why) ?? '', ...(asked === undefined ? {} : { asked }) },
+    'cannot snooze (--why is required)',
+  );
+};
+
+export const buildWakeAction = (reason: string | undefined): TaskActionRequest =>
+  action({ action: 'wake', ...(present(reason) === undefined ? {} : { reason: present(reason) }) }, 'cannot wake');
 
 export function buildDependAction(
   dependency: string,

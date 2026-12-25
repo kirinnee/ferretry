@@ -33,8 +33,8 @@ import { taskVisibility } from './visibility.ts';
 export interface BoardAlertPorts {
   /** How the session takes messages, as the send path reads it; `undefined` when it cannot be read. */
   mode(ferret: string): Promise<InteractionMode | undefined>;
-  /** Sends the alert to the session through the ordinary send path, as the board's. */
-  send(ferret: string, message: string): Promise<void>;
+  /** Sends the alert to the session through the ordinary send path, as the board's. One send id is delivered once, however often it is sent. */
+  send(ferret: string, message: string, sendId?: string): Promise<void>;
   /**
    * Sends a task's REMINDER: as {@link send}, but one key per task, so it replaces the one still waiting in the same
    * queue instead of piling up behind it.
@@ -59,14 +59,14 @@ export class BoardAlerts {
    * is sent to: the send path refuses one it cannot read, exactly as before. `about` names the task whose
    * actionable alert this is, so a held-back one can be surfaced on the board.
    */
-  async send(ferret: string, message: string, about?: TaskId): Promise<BoardAlertOutcome> {
+  async send(ferret: string, message: string, about?: TaskId, sendId?: string): Promise<BoardAlertOutcome> {
     const mode = await this.ports.mode(ferret).catch(() => undefined);
     if (mode !== undefined && boardOnly(mode)) {
       await this.ports.withheld(ferret, message);
       if (about !== undefined) await this.ports.surface(about, message);
       return 'withheld';
     }
-    await this.ports.send(ferret, message);
+    await this.ports.send(ferret, message, sendId);
     return 'sent';
   }
 

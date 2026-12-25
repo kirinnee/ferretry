@@ -43,6 +43,8 @@ const SUB_FERRET_DOING: Readonly<Record<TaskActionRequest['action'], string>> = 
   unblock: 'unblock tasks',
   depend: 'add dependencies to tasks',
   undepend: 'remove dependencies from tasks',
+  snooze: 'put tasks to sleep',
+  wake: 'wake tasks',
   drop: 'drop a task outside your own subtree',
   clarify: 'clarify tasks',
   link: 'link a commit or doc to tasks',

@@ -12,6 +12,7 @@
  */
 import { z } from 'zod';
 import { BoardInstantSchema } from './refs.ts';
+import { snoozeLine, type WorkSnooze } from './work-snooze.ts';
 
 /** A kind or an event: a lowercase word with dashes (`build-after`, `legal-review`). */
 export const BlockWordSchema = z
@@ -58,6 +59,9 @@ export const BY_HAND_EVENT = 'by-hand';
 export const EXTERNAL_WAIT_KIND = 'someone-else';
 export const EXTERNAL_WAIT_EVENT = 'outside-reply';
 
+/** The kind a snooze reads as, so every reader of blocks holds a sleeping task back with no rule of its own. */
+export const SNOOZE_KIND = 'snoozed';
+
 export const MAX_BLOCK_NOTE_LENGTH = 500;
 export const MAX_NON_CARD_BLOCKS = 64;
 
@@ -103,20 +107,35 @@ export const externalWaitBlock = (task: {
         note: task.blocked.reason.slice(0, MAX_BLOCK_NOTE_LENGTH),
       };
 
-/** The blocks of a task that wait on the world and are still open: the old external wait reads as `someone-else`. */
-export const openNonCardBlocks = (task: {
+/** What a task carries that may wait on the world. */
+interface WorldWaits {
   readonly blocked?: { readonly reason: string; readonly since: string } | null | undefined;
   readonly worldBlocks?: readonly NonCardBlock[] | undefined;
-}): readonly NonCardBlock[] => {
+  readonly work?: { readonly snooze?: WorkSnooze | undefined } | undefined;
+}
+
+/** A snooze as a block (a read map: it is stored on the work block, never in `worldBlocks`). */
+const snoozeBlock = (snooze: WorkSnooze): NonCardBlock => ({
+  kind: SNOOZE_KIND,
+  on: null,
+  freedBy: BY_HAND_EVENT,
+  since: snooze.since,
+  note: snoozeLine(snooze).slice(0, MAX_BLOCK_NOTE_LENGTH),
+});
+
+/** The blocks of a task that wait on the world and are still open: the old external wait reads as `someone-else`, a snooze as `snoozed`. */
+export const openNonCardBlocks = (task: WorldWaits): readonly NonCardBlock[] => {
   const external = externalWaitBlock(task);
-  return [...(external === undefined ? [] : [external]), ...(task.worldBlocks ?? []).filter(isNonCardOpen)];
+  return [
+    ...(external === undefined ? [] : [external]),
+    ...(task.worldBlocks ?? []).filter(isNonCardOpen),
+    ...(task.work?.snooze === undefined ? [] : [snoozeBlock(task.work.snooze)]),
+  ];
 };
 
-/** Whether a task waits on the world: the old external wait, or any open non-card block. */
-export const waitsOnWorld = (task: {
-  readonly blocked?: { readonly reason: string; readonly since: string } | null | undefined;
-  readonly worldBlocks?: readonly NonCardBlock[] | undefined;
-}): boolean => (task.blocked !== null && task.blocked !== undefined) || openNonCardBlocks(task).length > 0;
+/** Whether a task waits on the world: the old external wait, a snooze, or any open non-card block. */
+export const waitsOnWorld = (task: WorldWaits): boolean =>
+  (task.blocked !== null && task.blocked !== undefined) || openNonCardBlocks(task).length > 0;
 
 /** Whether a stored `until` is the older spelling (`shipped`, `released`) rather than a block kind. */
 export const isStoredUntil = (until: string): boolean => Object.hasOwn(STORED_UNTIL, until);

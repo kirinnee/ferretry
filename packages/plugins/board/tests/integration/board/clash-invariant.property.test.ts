@@ -139,6 +139,12 @@ const STEPS_OF: Record<ActionName, Maker> = {
     task: task.dependsOn.length > 0 ? random.pick(task.dependsOn).task : on,
     reason: 'go',
   }),
+  snooze: ({ random, on }) => ({
+    ends: [random.pick([{ kind: 'done', task: on.id }, { kind: 'release' }, { kind: 'merged', repo: 'o/r', number: 7 }])],
+    why: 'not yet',
+    asked: 'it can wait',
+  }),
+  wake: () => ({ reason: 'now' }),
   drop: () => ({ reason: 'not needed' }),
   clarify: () => ({ text: 'more words', source: 'owner' }),
   link: ({ random, id }) =>

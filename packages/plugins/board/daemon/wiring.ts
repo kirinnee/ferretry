@@ -86,6 +86,8 @@ import { workLaneName } from '../contract/index.ts';
 import { prOf } from './lib/board/task-pr.ts';
 import { WorkOutcomes } from './lib/work/work-outcomes.ts';
 import { StackKeeper } from './lib/work/index.ts';
+import { SnoozeKeeper, taskStandings } from './lib/work/snooze-keeper.ts';
+import { presenceOf } from './lib/board/activity.ts';
 import { WorkService } from './lib/work/stage-service.ts';
 import { specWiring } from './spec-wiring.ts';
 import { githubWatchJob, type GithubWatch } from './lib/github/index.ts';
@@ -454,8 +456,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const watch = githubWatchJob({
     alerts: {
       mode: async ferret => await messages.mode(ferret),
-      send: async (ferret, message) => {
-        await messages.send(ferret, message, `board-alert-${kernel.ids.mint('alert')}`);
+      send: async (ferret, message, sendId) => {
+        await messages.send(ferret, message, sendId ?? `board-alert-${kernel.ids.mint('alert')}`);
       },
       remind: async (ferret, message, task) => {
         await messages.remind(ferret, message, task, kernel.ids.mint('reminder'));
@@ -521,11 +523,29 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     diagnostics,
   });
 
+  const snoozes = new SnoozeKeeper({
+    candidates: async () => (await store.read('open')).cards,
+    write: async (id, decide) => await store.write(id, decide),
+    changed: tasks => {
+      for (const task of tasks) kernel.events.publish(BoardChanged, { projectId: task.projectId, taskIds: [task.id] });
+    },
+    now: () => clock.now(),
+    factsFor: async task => ({
+      ...watch.watcher.snoozes.factsFor(task),
+      task: await taskStandings(task, async id => await store.get(id)),
+    }),
+    alive: async ferret => presenceOf(await roster(), ferret) === 'alive',
+    say: async (ferret, line, sendId) => {
+      await watch.alerts.send(ferret, line, undefined, sendId);
+    },
+    diagnostics,
+  });
   const sweep = new BoardSweep({
     board: service,
     sessions: liveness,
     guard: liveness,
     stack,
+    snoozes,
     memory: sweepMemory,
     nudges: {
       // A stale task's nudge is a reminder (one per task, replacing the one still waiting); a go-ahead is said once.

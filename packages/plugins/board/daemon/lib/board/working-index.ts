@@ -212,6 +212,8 @@ export const namedByAction = (request: TaskActionRequest): readonly TaskId[] => 
     case 'block':
     case 'unblock':
       return request.on === undefined ? [] : [request.on.id];
+    case 'snooze':
+      return request.ends.flatMap(end => (end.kind === 'done' ? [end.task] : []));
     case 'reparent':
       return request.parent === null ? [] : [request.parent.id];
     default:
