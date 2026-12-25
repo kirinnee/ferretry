@@ -181,8 +181,10 @@ export class SpendMeter {
    * that never answers does not leave the meter blind until a restart.
    */
   async #wait<T>(key: string, make: () => Promise<T>): Promise<T | typeof NO_ANSWER> {
-    if (this.#reads === undefined) return await make().catch(() => NO_ANSWER);
-    const answer = await this.#reads.read(key, make, this.timing?.waitMs ?? METER_WAIT_MS).catch(() => NO_ANSWER);
+    if (this.#reads === undefined) return await make().catch((): typeof NO_ANSWER => NO_ANSWER);
+    const answer = await this.#reads
+      .read(key, make, this.timing?.waitMs ?? METER_WAIT_MS)
+      .catch((): typeof NO_ANSWER => NO_ANSWER);
     return answer === LATE || answer === BUSY ? NO_ANSWER : answer;
   }
 
@@ -321,7 +323,7 @@ export class SpendMeter {
   async #consider(
     ferret: MeteredFerret,
     budgeted: ReadonlySet<string>,
-    asked?: ReadonlyMap<string, readonly string[] | undefined | typeof NO_ANSWER>,
+    asked: ReadonlyMap<string, readonly string[] | undefined | typeof NO_ANSWER>,
   ): Promise<boolean> {
     let track = this.#tracks.get(ferret.id);
     if (track === undefined) {
@@ -351,9 +353,8 @@ export class SpendMeter {
     const key = ferret.changedAtMs ?? -1;
     if (track.historyKey === undefined || track.historyKey !== key || track.running) {
       const before = track.history;
-      const answer = asked?.has(ferret.id)
-        ? asked.get(ferret.id)
-        : await this.#wait(`history:${ferret.id}`, async () => await this.ports.history?.(ferret.id));
+      // Asked beside each other before (the same rule says who needs one); one that was not asked reads as no answer.
+      const answer = asked.has(ferret.id) ? asked.get(ferret.id) : NO_ANSWER;
       // A history that did not come in time leaves what was known (or nothing known, which reads "at least") and is asked again next time.
       if (answer !== NO_ANSWER) {
         track.history = answer ?? undefined;
