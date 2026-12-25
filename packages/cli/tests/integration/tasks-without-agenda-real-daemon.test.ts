@@ -8,7 +8,7 @@ import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
 /**
  * TASKS AND THE AGENDA, EACH WITHOUT THE OTHER, on a real daemon with the real `fy`. Tasks on and the agenda off: a plan still waits for the
  * owner's yes, he finds it, and his press is the yes. The way back: what waits is on the agenda once it is on. Tasks off: an item is
- * raised and answered as before.
+ * raised and found as before.
  */
 
 setDefaultTimeout(240_000);
@@ -67,6 +67,7 @@ const planned = async (title: string): Promise<string> => {
   );
   const { id } = (made.json as { task: { id: string } }).task;
   await f1(['task', 'triage', id, '--kind', 'make', '--size', 'small', '--risk', 'medium']);
+  await f1(['task', 'stage', id, 'spec', '--reason', 'triaged']);
   const file = join(dir, `${id}.md`);
   // The kind's own template, so every heading a plan needs is there; the words under each are ours.
   const template = (await owner(['task', 'spec', '--template', 'make'])).out;
@@ -113,8 +114,9 @@ describe('tasks and the agenda, each without the other, on a real daemon', () =>
     expect(before).toBeDefined();
 
     await owner(['plugin', 'on', 'agenda']);
-    const shown = await owner(['agenda', 'show', before?.read.id ?? '']);
-    expect(shown.out).toContain('Oil the garden gate');
+    const shown = await daemon.call('GET', `/v1/agendas/${before?.read.id ?? ''}`);
+    expect(shown.status, shown.text).toBe(200);
+    expect(shown.text).toContain('Oil the garden gate');
     const [after] = await waiting(later);
     expect(after?.read.id).toBe(before?.read.id as never);
     expect(await stageOf(later)).toBe('spec');
@@ -122,9 +124,9 @@ describe('tasks and the agenda, each without the other, on a real daemon', () =>
     expect(await stageOf(later)).toBe('work');
   });
 
-  it('tasks off: a ferret raises an item and the owner answers it, and no task is spoken of', async () => {
+  it('tasks off: a ferret raises an item and the owner finds it, and no task is spoken of', async () => {
     await owner(['plugin', 'off', 'board']);
-    const file = join(dir, 'item.md');
+    const file = join(dir, 'item.yaml');
     await writeFile(
       file,
       [
@@ -143,9 +145,14 @@ describe('tasks and the agenda, each without the other, on a real daemon', () =>
       ].join('\n'),
     );
     const added = await f1(['agenda', 'add', '--file', file]);
-    const listed = await owner(['agenda', 'ls']);
-    expect(listed.out).toContain('Three jobs on the frame');
-    expect(`${added.out}${listed.out}`).not.toMatch(/\btask\b|\bboard\b/iu);
+    expect(`${added.out}${added.err}`).not.toMatch(/\btask\b|\bboard\b/iu);
+    // It is among what waits for the owner, on no task.
+    const read = await daemon.call('GET', '/v1/questions');
+    expect(read.status, read.text).toBe(200);
+    const item = (JSON.parse(read.text) as OpenQuestions).questions.find(
+      each => each.read.agenda.title === 'Three jobs on the frame',
+    );
+    expect(item?.read.agenda.links.tasks).toEqual([]);
   });
 
   it('both on again: the task is where it was', async () => {
