@@ -162,7 +162,7 @@ name for `fy`:
 ## From a wish to work
 
 1. **Whose idea.** The owner's: its spec, or at least its intent, waits on an agenda item for their yes. Yours, or an experiment: write the spec and carry on. Discovery needs only an intent, a question and a bound. Ask once per topic, before work other than Discovery: run on its own, or ask for every experiment?
-2. **Triage** sets how much is needed. All clear: `fy task triage F12 --kind make --size small --risk low`. For each question you answer no (doneCheckable, placeKnown, approachKnown, inputsReachable, noBlockingUnknowns, easyToUndo) add `--no <question> --discovery <inquiry>`; for noBlockingUnknowns also `--assume-blocking "<what is unknown>"`.
+2. **Triage** sets how much is needed. All clear: `fy task triage F12 --kind make --size small --risk low --title "<wish, 2-5 words>"`. For each question you answer no (doneCheckable, placeKnown, approachKnown, inputsReachable, noBlockingUnknowns, easyToUndo) add `--no <question> --discovery <inquiry>`; for noBlockingUnknowns also `--assume-blocking "<what is unknown>"`.
 3. **Spec.** `fy task stage F12 spec --reason "<why>"`, `fy task spec --template make > s.md`, fill it in, `fy task spec F12 --file s.md`. It starts with the intent: what it is for, why, what done looks like. Work you spin off traces to its parent's intent; if it says something new, ask on the topic first. The owner's exact words stay on the task. One yes for spec and plan.
 4. **Who holds the pen.** Goal stated, done defined, nothing open that changes the approach: yours. Write the whole spec, tune it inside the owner's bounds, run it to done. Anything open: theirs. Every change to the spec goes back to them on the item. Never guess from tone; if they name the mode, that wins. When nothing is open any more, offer once on the item to take the pen; never take it unasked.
 ```
@@ -1160,6 +1160,8 @@ first write, the board's lane-move hook is asked of every lane change, and the c
     built, so a `build-after` wait on one would read DANGLING and never free the parent.
   - For a `make` task that needs a plan the answer of `fy task triage` says FIRST "Change no file yet. The plan comes first; …" and, where a tiny task would go straight to work (the owner's own top task, low risk, no loop, nothing said that the command would drop), the command that triages it
     again as tiny when it is only minutes of work (`planFirst`, `cli/lib/work-commands.ts`): a fast ferret that read only "next: spec" built at once.
+  - `--title "<2 to 5 words>"` names the task with its triage (the owner reads "Approve the plan: <title>"). The daemon takes it only while the title is still
+    the one it cut from the wish (`isBornTitle`), inside the triage's own write; a title somebody set stays and the answer says so in one line. No `--title` changes nothing.
   - A task triaged once is triaged again only while it is at `triage` and nothing live was made under it (a live task its triage
     made counts wherever it sits now).
   - **One assumption text is one assumption**: a triage that raises the same text twice is refused with a sentence. A stored

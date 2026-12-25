@@ -81,8 +81,11 @@ export async function boardSteps(daemon: RealDaemon, scratch: string): Promise<s
     'no',
     '--loop-why',
     'easy to see and to undo',
+    '--title',
+    'Another name',
   ]);
   expect(clear.code, clear.err).toBe(0);
+  expect(clear.out).toContain('The title stays "Badge colour"');
 
   // Spec: move the task to the spec stage, print the template, fill it in, write it.
   const staged = await fy('owner', ['task', 'stage', id, 'spec', '--reason', 'triaged']);
@@ -99,6 +102,32 @@ export async function boardSteps(daemon: RealDaemon, scratch: string): Promise<s
   );
   const spec = await fy('owner', ['task', 'spec', id, '--file', file]);
   expect(spec.code, spec.err).toBe(0);
+
+  // A wish whose title the Board cut from its first words: the lead names it with the triage, and the owner's item says that name.
+  const wish = await fy('owner', [
+    'task',
+    'new',
+    'I Would Like to Type',
+    '--kind',
+    'feature',
+    '--ask',
+    'I would like to type pebble count into the search box and find that note.',
+    '--ask-source',
+    'https://example.test/chat/4',
+    '--assignee',
+    'fx-lead',
+    '--json',
+  ]);
+  expect(wish.code, wish.err).toBe(0);
+  const wishId = (wish.json as { task: { id: string } }).task.id;
+  const sized = ['--kind', 'make', '--size', 'small', '--risk', 'low', '--loop', 'no', '--loop-why', 'easy to see'];
+  const named = await fy('fx-lead', ['task', 'triage', wishId, ...sized, '--title', 'Search finds counts']);
+  expect(named.code, named.err).toBe(0);
+  expect(named.out).not.toContain('The title stays');
+  expect((await fy('fx-lead', ['task', 'stage', wishId, 'spec', '--reason', 'triaged'])).code).toBe(0);
+  const planned = await fy('fx-lead', ['task', 'spec', wishId, '--file', file]);
+  expect(planned.code, planned.err).toBe(0);
+  expect((await fy('fx-lead', ['agenda', 'all'])).out).toContain('Approve the plan: Search finds counts');
 
   // The rest of the words the text gives a lead (`## Board: the work behind the agenda`): read the board, read the task whole, rewrite its
   // stale parts and write the document back, wait on another task, block one, make a child under your own task, ask on the owner's yes, keep a
