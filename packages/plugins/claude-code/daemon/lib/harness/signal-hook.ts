@@ -31,7 +31,7 @@
  * from the credential and WHEN from its own clock, and refuses a body that says anything more.
  */
 
-import type { FerretSignalKind } from '@ferretry/core-ferrets/contract';
+import { OWN_KILL_ENV, type FerretSignalKind } from '@ferretry/core-ferrets/contract';
 
 /** The route the report goes to: a ferret's own, whatever its id (`POST /v1/ferrets/hook-event`). */
 const REPORT_URL = 'http://localhost/v1/ferrets/hook-event';
@@ -121,8 +121,49 @@ export const claudeConversationCommand = (): string =>
     'exit 0',
   ].join('\n');
 
+/**
+ * THE CALL RECORD HOOK: a hook on the Bash tool that does NOTHING, only so that Claude writes the call into its own file at once.
+ *
+ * WHY. The Warden's Yes needs the call in Claude's own file (`transcriptCommandPrompt`). A real Claude 2.1.353 keeps a shell call OUT
+ * of that file while its question stands (seen with a real model: no Bash call for 101 s), so every plain read was left standing. With a
+ * hook on the tool, the same Claude writes the call into its file about 0.2 s after the message ended (measured on 2.1.353, two of two
+ * questions answered by today's Warden, `rm -rf` refused one of one; without the hook, three of three left standing). This rests on
+ * BEHAVIOUR OF CLAUDE THAT IS NOT PROMISED: if a version stops doing it, the question stands as it always did (the safe side), and the
+ * walk with the real program, repeated for every new Claude version, turns red.
+ *
+ * WHAT THE HOOK IS. It answers NOTHING, always: no output, exit 0, also when it breaks. It decides nothing, so it can never answer or
+ * silence a question, and it is no right and no route. It reads no input, writes no file, speaks to no daemon and leaves NOTHING running
+ * beside a ferret: the command is one `exit 0`. It has its own short limit, and stands BESIDE a
+ * person's own hooks for the same event, never in place of them.
+ */
+export const CLAUDE_CALL_RECORD_EVENT = 'PreToolUse';
+export const CLAUDE_CALL_RECORD_TIMEOUT_SECONDS = 2;
+export const claudeCallRecordCommand = (): string => 'exit 0';
+
 const hook = (kind: FerretSignalKind) => ({ type: 'command', command: claudeSignalCommand(kind) }) as const;
 const conversationHook = () => ({ type: 'command', command: claudeConversationCommand() }) as const;
+
+/**
+ * Ferretry's own pkill and killall in Claude's own shell (docs/ferret-limits.md, "pkill and killall"): a SessionStart hook that
+ * appends two shell FUNCTIONS to the environment file Claude names (`CLAUDE_ENV_FILE`, a file of this session's own) and
+ * changes no PATH, because a person's own direnv helper compares PATH with its cache and would reload before every command.
+ * The functions call our files by absolute path. They are read after the snapshot Claude took, so they also replace Claude's
+ * own pkill guard function. Written as `function pkill { …; }`, never `pkill() {`: an alias of the person's makes the second
+ * form a parse error in zsh and bash.
+ *
+ * The hook prints nothing, never fails a start, does nothing without `CLAUDE_ENV_FILE` and the folder our launch part named
+ * ({@link OWN_KILL_ENV}), quotes the folder for a path with a space or a quote, and writes nothing but that one file.
+ */
+export const claudeOwnKillCommand = (): string =>
+  [
+    `( [ -n "$CLAUDE_ENV_FILE" ] && d="$${OWN_KILL_ENV}" && [ -n "$d" ] || exit 0`,
+    'case $d in /*) ;; *) exit 0 ;; esac',
+    'case $d in *[![:print:]]*) exit 0 ;; esac',
+    `e=$(printf '%s' "$d" | sed "s/'/'\\\\\\\\''/g")`,
+    `Q="'"`,
+    `{ printf 'function pkill { %s%s/pkill%s "$@"; }\\n' "$Q" "$e" "$Q"; printf 'function killall { %s%s/killall%s "$@"; }\\n' "$Q" "$e" "$Q"; } >> "$CLAUDE_ENV_FILE"`,
+    ') 2>/dev/null; exit 0',
+  ].join('\n');
 
 /** The matcher a `Notification` hook takes: Claude's own `notification_type`. */
 export const CLAUDE_PERMISSION_MATCHER = 'permission_prompt';
@@ -137,8 +178,26 @@ export const CLAUDE_SIGNAL_HOOKS = {
   ],
   PreCompact: [{ hooks: [hook('compaction-start')] }],
   // Every source (startup, resume, clear, compact) tells which conversation Claude is in; the `compact` group is the report above.
-  SessionStart: [{ matcher: 'compact', hooks: [hook('compaction-done')] }, { hooks: [conversationHook()] }],
+  // The last group (every source) puts Ferretry's own pkill and killall in Claude's shell: see {@link claudeOwnKillCommand}.
+  SessionStart: [
+    { matcher: 'compact', hooks: [hook('compaction-done')] },
+    { hooks: [conversationHook()] },
+    { hooks: [{ type: 'command', command: claudeOwnKillCommand() }] },
+  ],
   UserPromptSubmit: [{ hooks: [conversationHook()] }],
+} as const;
+
+/**
+ * The one hook that does nothing (see {@link claudeCallRecordCommand}), on the Bash tool only. Only in a launch that can be asked at all
+ * (not bypass mode): a bypass ferret is never asked, so it gets no process spawned for every call.
+ */
+const CLAUDE_CALL_RECORD_HOOKS = {
+  [CLAUDE_CALL_RECORD_EVENT]: [
+    {
+      matcher: 'Bash',
+      hooks: [{ type: 'command', command: claudeCallRecordCommand(), timeout: CLAUDE_CALL_RECORD_TIMEOUT_SECONDS }],
+    },
+  ],
 } as const;
 
 /** What a launch's hooks are: a list of matcher groups per Claude event. */
@@ -148,9 +207,8 @@ type Hooks = Readonly<Record<string, readonly unknown[]>>;
  * The compaction print hooks and the report hooks together, event by event: a shared event (`PreCompact`,
  * `SessionStart`) keeps the print group first and adds the report group after it, so the order of the text a ferret reads is unchanged.
  */
-export function withSignalHooks<Printed extends Hooks>(printed: Printed): Hooks {
-  const events = new Set([...Object.keys(printed), ...Object.keys(CLAUDE_SIGNAL_HOOKS)]);
-  return Object.fromEntries(
-    [...events].map(event => [event, [...(printed[event] ?? []), ...((CLAUDE_SIGNAL_HOOKS as Hooks)[event] ?? [])]]),
-  );
+export function withSignalHooks<Printed extends Hooks>(printed: Printed, askable = false): Hooks {
+  const added: Hooks = askable ? { ...CLAUDE_SIGNAL_HOOKS, ...CLAUDE_CALL_RECORD_HOOKS } : CLAUDE_SIGNAL_HOOKS;
+  const events = new Set([...Object.keys(printed), ...Object.keys(added)]);
+  return Object.fromEntries([...events].map(event => [event, [...(printed[event] ?? []), ...(added[event] ?? [])]]));
 }

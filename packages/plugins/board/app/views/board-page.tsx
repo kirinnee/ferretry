@@ -8,7 +8,7 @@
  * drawn is `BoardTask`, `BoardLane`, `BoardCountsBar` and `BoardFilterBar`, which the phone and the side pane reuse.
  */
 
-import { type BoardActivityFilter, type BoardProjectId, UNFILED_PROJECT_ID, WORK_LANES } from '../../contract/index.ts';
+import { type BoardActivityFilter, type BoardProjectId, UNFILED_PROJECT_ID } from '../../contract/index.ts';
 import { NEWER_FILE_WORDS } from '@ferretry/kernel/contract';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { EmptyFerret, Loading, StaleMark } from '@ferretry/app/ui';
@@ -25,7 +25,9 @@ import {
   showsAgents,
 } from '../lib/board-model.ts';
 import { ferretNamer } from '../lib/board-present.ts';
+import { withKnownProjects } from '../lib/board-known-projects.ts';
 import { mayClaimNoPublicTasks } from '../lib/private-offer.ts';
+import { readableLane } from '../lib/board-phone.ts';
 import {
   archivePage,
   archiveRows,
@@ -193,7 +195,7 @@ export function BoardPage({
     [archive, filters],
   );
   // A page at a time: a phone reads the one lane under its strip (25 tasks), a desktop each lane that holds any (50).
-  const atLane = params.get('at');
+  const atLane = readableLane(params.get('at'), openFilters.state);
   const pageScope = useMemo(
     () => ({
       limit: phone ? PHONE_PAGE : DESKTOP_PAGE,
@@ -216,16 +218,30 @@ export function BoardPage({
   const now = useNow(fixedNow);
   const names = useMemo(() => ferretNamer(callsigns), [callsigns]);
 
+  const model = board.model;
+  // Every project the machines are known to have keeps its place, also with no task in what was read.
+  const kanbanModel = useMemo(() => {
+    if (view !== 'kanban') return model;
+    const known = board.machines.map(read => ({
+      daemonId: read.daemonId,
+      name: read.machine,
+      // A machine that has not answered holds tasks the page cannot see: no row for it, never "0 tasks".
+      listed: read.status === 'ready' ? (projects.get(read.daemonId)?.projects ?? []).map(project => project.id) : null,
+      lanes: read.lanes,
+    }));
+    return withKnownProjects(model, known, openFilters, phone);
+  }, [phone, view, model, board.machines, openFilters, projects]);
+
   const unnamed = useMemo(
     () =>
       unnamedProjects(
-        [...board.model.groups, ...closed.model.groups, ...dropped.model.groups],
+        [...kanbanModel.groups, ...closed.model.groups, ...dropped.model.groups],
         (daemonId, projectId) => {
           const state = projects.get(daemonId);
           return state?.projects != null || state?.keptNames.some(kept => kept.id === projectId) === true;
         },
       ),
-    [board.model, closed.model, dropped.model, projects],
+    [kanbanModel, closed.model, dropped.model, projects],
   );
   const projectNames = useMemo(() => {
     const byId = new Map<string, string>([[UNFILED_PROJECT_ID, 'Unfiled'], ...unnamed]);
@@ -238,29 +254,6 @@ export function BoardPage({
     [projectNames],
   );
 
-  const model = board.model;
-  // Empty desktop projects keep their fixed headings; phone lane selection remains the board model's.
-  const kanbanModel = useMemo(() => {
-    if (phone || view !== 'kanban') return model;
-    const groups = [...model.groups];
-    for (const { connection, name } of machines) {
-      if (filters.machine !== null && filters.machine !== connection.daemonId) continue;
-      // A machine that has not answered holds tasks the page cannot see: no row for it, never "0 tasks".
-      if (board.machines.find(read => read.daemonId === connection.daemonId)?.status !== 'ready') continue;
-      for (const project of projects.get(connection.daemonId)?.projects ?? []) {
-        if (filters.project !== null && filters.project !== project.id) continue;
-        if (groups.some(group => group.daemonId === connection.daemonId && group.projectId === project.id)) continue;
-        groups.push({
-          key: JSON.stringify([connection.daemonId, project.id]),
-          daemonId: connection.daemonId,
-          machine: name,
-          projectId: project.id,
-          lanes: WORK_LANES.map(lane => ({ ...lane, cards: [], total: 0, more: false })),
-        });
-      }
-    }
-    return { ...model, groups };
-  }, [phone, view, model, machines, board.machines, filters.machine, filters.project, projects]);
   // Each view's own reads: the Archive reads closed and dropped, the List adds closed, the rest read the board.
   const claimNoPublic = mayClaimNoPublicTasks({
     privateShown: showsAgents(filters),
@@ -428,6 +421,8 @@ export function BoardPage({
   const finished = 'done';
   const reading = board.status === 'loading' || board.status === 'idle';
   const failed = board.status === 'error';
+  // A phone's strip stands whatever the read of its one lane came to: it is the way to the other lanes.
+  const stripStands = phone && view === 'kanban' && kanbanModel.groups.length > 0;
   // A file another version of Ferretry wrote is not damaged: the daemon says so, and so does the page, instead of "try again".
   const newerFile = failed && board.machines.some(machine => machine.error === NEWER_FILE_WORDS);
 
@@ -528,16 +523,17 @@ export function BoardPage({
             </BoardNotice>
           );
         })}
-      {reading && model.cards.length === 0 ? (
-        <Loading kind="page" label="Reading the board…" />
-      ) : failed ? (
+      {failed ? (
         <p className="fy-board__empty" role="alert">
           {newerFile ? NEWER_FILE_WORDS : 'The board could not be read.'}{' '}
           <button className="fy-board__retry" onClick={board.refresh} type="button">
             Try again
           </button>
         </p>
-      ) : view === 'kanban' ? (
+      ) : null}
+      {reading && model.cards.length === 0 && !stripStands ? (
+        <Loading kind="page" label="Reading the board…" />
+      ) : failed && (newerFile || !stripStands) ? null : view === 'kanban' ? (
         kanbanModel.groups.length === 0 ? (
           filters.project === null ? (
             <div className="fy-board__empty-state">
@@ -560,15 +556,21 @@ export function BoardPage({
             </div>
           )
         ) : phone ? (
-          <PhoneKanban
-            at={params.get('at')}
-            env={env}
-            hideClosed={hideClosed}
-            model={model}
-            onLane={setLane}
-            projectName={projectName}
-            focus={projectFocus}
-          />
+          <>
+            {/* On one lane the lane says it is empty; only a read of every lane can say so of the board. */}
+            {model.cards.length === 0 && atLane === null && !reading && !failed ? (
+              <p className="fy-board__empty">{env.emptyState ?? 'No tasks match.'}</p>
+            ) : null}
+            <PhoneKanban
+              at={atLane}
+              env={env}
+              hideClosed={hideClosed}
+              model={kanbanModel}
+              onLane={setLane}
+              projectName={projectName}
+              focus={projectFocus}
+            />
+          </>
         ) : (
           <>
             {model.cards.length === 0 ? <p className="fy-board__empty">{env.emptyState ?? 'No tasks match.'}</p> : null}

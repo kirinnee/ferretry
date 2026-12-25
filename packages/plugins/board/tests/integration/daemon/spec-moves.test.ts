@@ -31,6 +31,9 @@ const SPEC = [
     name === 'Decisions' ? '- as it was [rule]' : 'said',
     '',
   ]),
+  '## Fits with the open work',
+  '- nothing fits: these tests are about something else',
+  '',
 ].join('\n');
 const owner = { headers: as('owner') };
 

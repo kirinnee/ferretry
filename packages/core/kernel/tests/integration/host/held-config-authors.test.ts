@@ -155,6 +155,12 @@ function admission(): Admission {
 /** Callsigns are NOT ids: the Request must carry the callsign, which is what `:callsign` proves. */
 const CALLSIGNS: Readonly<Record<string, string>> = { wren: 'wren-7', mallory: 'mallory-9' };
 
+/** An optional plugin the switch can name; it is off until `work: on`. */
+const board = implementDaemon(
+  definePlugin({ id: 'board', title: 'Board', version: '5.0.0', api: 5, core: false, kinds: [] }),
+  { build: () => ({}) },
+);
+
 async function boot() {
   const parent = await mkdtemp(`${tmpdir()}/fy-held-authors-`);
   homes.push(parent);
@@ -167,6 +173,7 @@ async function boot() {
     implementations: [
       implementDaemon(gate, { build: () => ({ provides: { admission: admission() } }) }),
       implementDaemon(asksPlugin, { build: () => ({ provides: { asksV2: asks.api } }) }),
+      board,
       implementDaemon(ferrets, {
         build: () => ({
           provides: {
@@ -291,6 +298,38 @@ describe('who made it (blocker 2): the real order, the write fires the state cha
     );
     expect(asks.asks).toHaveLength(2);
     for (const ask of asks.asks) expect(ask.input.context).not.toContain('your own save');
+  });
+});
+
+describe('a press in Settings › Plugins', () => {
+  const press = async (host: RunningHost, id: string) =>
+    json(await host.dispatch(call('POST', '/v1/plugins/switch', { id, to: 'on' }, 'owner')));
+
+  test('is the person’s own when it has to wait', async () => {
+    const { host, asks } = await boot();
+    expect((await press(host, 'board')).outcome).toBe('pending');
+    await settle();
+    expect((await pending(host))[0]?.madeByLine).toBe('Made by your own save.');
+    expect(asks.asks[0]?.input.context).toContain('Made by your own save.');
+  });
+
+  test('over a hand edit that already waits it says so, lists that edit, and puts neither into effect', async () => {
+    const { host, home } = await boot();
+    expect((await ownerSaves(host, 'plugins.yaml', 'plugins:\n  voice: off\n')).outcome).toBe('applied');
+    await writeFile(`${home}/config/plugins.yaml`, 'plugins:\n  voice: on\n');
+    for (let turn = 0; turn < 100 && (await pending(host)).length === 0; turn += 1) await Bun.sleep(50);
+    expect((await pending(host))[0]?.madeByLine).toContain('Who made it is not known');
+    const pressed = await press(host, 'board');
+    expect(pressed).toMatchObject({
+      outcome: 'pending',
+      changes: ['turns work on (Board and Agenda start)', 'turns voice on'],
+    });
+    await settle();
+    const [held] = await pending(host);
+    expect(held?.etag).toBe(String(pressed.etag));
+    expect(held?.madeByLine).toBe(
+      "Made by your own save, together with an earlier change whose maker is not known (a hand edit, or a write outside Ferretry's agent door). Waiting before your save: “turns voice on”.",
+    );
   });
 });
 

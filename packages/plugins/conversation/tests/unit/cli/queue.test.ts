@@ -49,6 +49,61 @@ describe('fy queue', () => {
     expect(renderQueue([])).toEqual(['Nothing queued.']);
   });
 
+  test('says the start line’s own reason for a ferret that has not started, and "still starting" when it has none', async () => {
+    const startWait =
+      'it has not started yet: it waits because this computer is overloaded, and starts by itself when the load falls';
+    const lines = renderQueue(
+      [
+        message({ id: 'q-1', state: 'queued', waitReason: 'launching' }),
+        message({ id: 'q-2', state: 'queued', waitReason: 'busy' }),
+      ],
+      startWait,
+    );
+    expect(lines[0]).toBe(`✓  q-1  you: ship it — waiting: ${startWait}`);
+    expect(lines[1]).toBe('✓  q-2  you: ship it — waiting: the ferret is busy');
+    expect(renderQueue([message({ id: 'q-1', state: 'queued', waitReason: 'launching' })])[0]).toBe(
+      '✓  q-1  you: ship it — waiting: the ferret is still starting',
+    );
+  });
+
+  test('asks the start line only while a message waits for a start, and an answer of nothing is today’s words', async () => {
+    const asked: string[] = [];
+    const gateway = (held: readonly QueuedMessage[], note?: string) =>
+      Object.assign(new Gateway(held), {
+        startWait: async (ferret: string) => {
+          asked.push(ferret);
+          return note;
+        },
+      });
+    const out: string[] = [];
+    const report = { report: (line: string) => out.push(line) };
+    const waiting = [message({ state: 'queued', waitReason: 'launching' })];
+    await queueVerb({
+      gateway: gateway(
+        waiting,
+        'it has not started yet: it waits because this computer is overloaded, and starts by itself when the load falls',
+      ),
+      out: report,
+    })({ args: ['hadi'], options: {} });
+    expect(out[0]).toContain(
+      'it has not started yet: it waits because this computer is overloaded, and starts by itself when the load falls',
+    );
+    await queueVerb({ gateway: gateway(waiting), out: report })({ args: ['hadi'], options: {} });
+    expect(out[1]).toContain('the ferret is still starting');
+    expect(asked).toEqual(['hadi', 'hadi']);
+    await queueVerb({
+      gateway: gateway(
+        [message({ state: 'queued', waitReason: 'busy' })],
+        'it has not started yet: it waits because this computer is overloaded, and starts by itself when the load falls',
+      ),
+      out: report,
+    })({
+      args: ['hadi'],
+      options: {},
+    });
+    expect(asked).toEqual(['hadi', 'hadi']);
+  });
+
   test('prints the queue, as JSON on request, and edits and cancels by id', async () => {
     const out: string[] = [];
     const gateway = new Gateway([message()]);
