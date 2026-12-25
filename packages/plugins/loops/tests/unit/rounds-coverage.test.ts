@@ -276,14 +276,22 @@ async function toReviewing(r: Rig): Promise<string> {
 }
 
 describe('the wiring', () => {
-  test('the job ticks the runner, and a run that cannot be stepped is warned about and left alone', async () => {
+  test('the job ends a run of the loop that is gone, and leaves a run of this loop to its own job', async () => {
     const w = await world();
-    w.db.exec(
-      "INSERT INTO round_runs (task, project, lead, state, reason, config, started_at) VALUES ('F12', 'unfiled', 'fy-lead', 'active', NULL, ?, 1)",
-      [JSON.stringify(CONFIG)],
-    );
+    const add = (task: string, config: object) =>
+      w.db.exec(
+        "INSERT INTO round_runs (task, project, lead, state, reason, config, started_at) VALUES (?, 'unfiled', 'fy-lead', 'active', NULL, ?, 1)",
+        [task, JSON.stringify(config)],
+      );
+    add('F12', CONFIG);
+    add('F13', { ...CONFIG, loop: 'rebuild' });
     await w.host.runJob('loops-rounds');
-    expect(w.db.rows<{ state: string }>('SELECT state FROM round_runs')[0]?.state).toBe('active');
+    const [old, ours] = w.db.rows<{ state: string; reason: string | null }>(
+      'SELECT state, reason FROM round_runs ORDER BY task',
+    );
+    expect(old?.state).toBe('stopped');
+    expect(old?.reason).toStartWith('an update took this older kind of loop away');
+    expect(ours).toEqual({ state: 'active', reason: null });
     await w.host.stop();
   });
 });
@@ -323,14 +331,6 @@ describe('the adapters over the plugins', () => {
     await adapter.note('F12', 'fy-lead', 'x'.repeat(3000));
     expect((acted[0] as unknown[])[0]).toBe('fy-lead');
     expect(((acted[0] as unknown[])[2] as { text: string }).text.length).toBe(2000);
-    // Loop or no loop is the Board's answer; a Board without it says nothing, and rounds start as ever.
-    const answers = boardAdapter(
-      () => ({ work: { loopOf: async (id: string) => (id === 'F12' ? 'no' : undefined) } }) as never,
-    );
-    expect(await answers.loopOf('F12')).toBe('no');
-    expect(await answers.loopOf('F13')).toBeUndefined();
-    expect(await adapter.loopOf('F12')).toBeUndefined();
-    expect(await boardAdapter(() => undefined).loopOf('F12')).toBeUndefined();
     await expect(boardAdapter(() => undefined).facts('F12')).rejects.toThrow('not running');
     await boardAdapter(() => undefined).note('F12', 'fy-lead', 'x');
   });

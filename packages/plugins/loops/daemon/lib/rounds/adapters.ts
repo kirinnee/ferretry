@@ -28,9 +28,9 @@ import {
 } from '../../../contract/index.ts';
 import type { Reconciler } from '../reconcile.ts';
 import { leadStandingOf } from '../lead-standing.ts';
-import type { RoundFamily } from './run-family.ts';
 import { standingAfterRestart } from './restart-wait.ts';
 import { ownerWordsOf } from './owner-words.ts';
+import type { RoundFamily } from './run-family.ts';
 import type {
   CommandResult,
   CommandSnapshot,
@@ -111,7 +111,6 @@ export function boardAdapter(board: () => BoardApi | undefined): RoundBoard {
       const view = await present('the Board', board()).card(task as never);
       return view === undefined ? undefined : factsOf(view);
     },
-    loopOf: async task => await board()?.work?.loopOf(task as never),
     words: async task => {
       const api = present('the Board', board());
       const view = await api.card(task as never);

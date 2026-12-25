@@ -37,6 +37,22 @@ const RUNTIME = 'claude-default';
 /** A reviewer may not run on the builder's runtime. */
 const RUNTIME2 = 'claude-second';
 
+/** The three parts a tiny task with a loop writes for itself. */
+const TINY_PLAN = `# Tiny make spec
+
+## Goal
+
+Polish the cedar bench.
+
+## Done when
+
+- G1: the bench shines
+
+## Built check
+
+- run: true (proves G1)
+`;
+
 const SPEC = `# Make spec
 
 ## Goal
@@ -214,7 +230,7 @@ async function turnWorkOn(): Promise<void> {
   const put = await fetch(`${env.FY_URL}/v1/config/file`, {
     method: 'PUT',
     headers: { authorization: `Bearer ${admin}`, 'x-ferretry-client': 'cli', 'content-type': 'application/json' },
-    body: JSON.stringify({ path: 'plugins.yaml', text: 'work: on\n' }),
+    body: JSON.stringify({ path: 'plugins.yaml', text: 'work: on\nplugins:\n  loops: on\n' }),
   });
   if (!put.ok) throw new Error(`turning work on failed (${String(put.status)}): ${await put.text()}`);
   await stop();
@@ -255,9 +271,9 @@ const words = (line: string): string[] =>
   [...line.matchAll(/"([^"]*)"|(\S+)/gu)].map(found => found[1] ?? (found[2] as string));
 
 /** The shown line for `key` and the task, its placeholders filled with real values; nothing may stay in angle brackets. */
-const filled = (key: ShownCommand, task: string, digest?: string): string => {
+const filled = (key: ShownCommand, task: string, digest?: string, at?: string): string => {
   const line = SHOWN_COMMANDS[key](task)
-    .replaceAll('<path>', leadFolder)
+    .replaceAll('<path>', at ?? leadFolder)
     .replaceAll('<builder-runtime>', RUNTIME)
     .replaceAll('<reviewer-runtime>', RUNTIME2)
     .replaceAll('<command>', 'true')
@@ -278,10 +294,10 @@ const filled = (key: ShownCommand, task: string, digest?: string): string => {
 async function type(
   key: ShownCommand,
   task: string,
-  options: { digest?: string; refusal?: RegExp; also?: string } = {},
+  options: { digest?: string; refusal?: RegExp; also?: string; path?: string } = {},
 ) {
   RAN.add(key);
-  const line = `${filled(key, task, options.digest)}${options.also ?? ''}`;
+  const line = `${filled(key, task, options.digest, options.path)}${options.also ?? ''}`;
   const answer = await fy(words(line).slice(1), ACTOR_OF[SHOWN_FOR[key]]);
   const said = `${line} (as ${SHOWN_FOR[key]}) exited ${String(answer.code)}: ${answer.err}${answer.out}`;
   if (options.refusal !== undefined && answer.code !== 0) {
@@ -417,35 +433,15 @@ describe('every command Loops shows runs against a real daemon', () => {
     expect(JSON.parse(after.out).state).not.toBe('active');
   }, 90_000);
 
-  test('task loop: a task decided to go without a loop is not put on rounds until its holder turns that round', async () => {
-    // The owner approved its plan, so the answer is the owner's from then on: the holder alone is refused, with the owner's words it is taken.
-    const no1 = ['task', 'loop', ids.round, 'no', '--why', 'one wording, easy to undo'];
-    const alone = await fy(no1, 'lead');
-    expect(alone.code, `${alone.err}${alone.out}`).toBe(1);
-    expect(`${alone.err}${alone.out}`).toContain('it is not yours to change now');
-    const say = async () => await fy([...no1, '--said', 'no loop for this one'], 'lead');
-    let no = await say();
-    // Just after a start the Board does not know the runs yet and says so: the ferret asks again, as told.
-    for (
-      const until = Date.now() + 40_000;
-      no.err.includes('ask again in a minute') && Date.now() < until;
-      no = await say()
-    )
-      await Bun.sleep(1_000);
-    expect(no.code, `${no.err}${no.out}`).toBe(0);
-    const refused = await fy(words(filled('roundStart', ids.round)).slice(1), 'lead');
-    expect(refused.code).toBe(1);
-    expect(`${refused.err}${refused.out}`).toContain(SHOWN_COMMANDS.taskLoop(ids.round));
-    await type('taskLoop', ids.round, { also: ' --said "loop it after all"' });
-  }, 90_000);
-
   test('round start: the lead puts the task at work on rounds', async () => {
     const started = await type('roundStart', ids.round);
     expect(started.out).toContain(ids.round);
   }, 90_000);
 
-  test('round show: reads the round', async () => {
+  test('round show and round status: read the round and its run', async () => {
     await type('roundShow', ids.round);
+    const status = await type('roundStatus', ids.round);
+    expect(status.out).toContain('active');
   }, 90_000);
 
   test('task stage work: the owner’s More rounds on a task the rounds stopped', async () => {
@@ -474,15 +470,46 @@ describe('every command Loops shows runs against a real daemon', () => {
     );
     expect(no.code, `${no.err}${no.out}`).toBe(0);
     const end = /`(fy round stop [^`]+)`/u.exec(no.out)?.[1] ?? '';
-    expect(end, no.out).toBe(`fy round stop ${ids.round}`);
-    const stopped = await fy(words(end).slice(1), 'lead');
-    expect(stopped.code, `${stopped.err}${stopped.out}`).toBe(0);
+    expect(end, no.out).toBe(SHOWN_COMMANDS.roundStop(ids.round));
+    const stopped = await type('roundStop', ids.round);
+    expect(stopped.out).toContain('stopped');
   }, 90_000);
 
   test('loop halt --clear: the owner halts every loop with the real verb, then lifts it', async () => {
     const halted = await fy(['loop', 'halt', '--all']);
     expect(halted.code, `fy loop halt --all: ${halted.err}${halted.out}`).toBe(0);
     await type('loopHalt', ids.round);
+  }, 90_000);
+
+  test('task spec: a tiny task at work gets its short plan after all, by the very steps a loop without a plan names', async () => {
+    // The owner's own small ask (its source names the owner): a tiny, clear triage puts it straight to work, with no plan.
+    const ask = [
+      '--title',
+      'Tidy the oak list',
+      '--ask',
+      'Please tidy the oak list by name.',
+      '--ask-source',
+      'the owner, in chat',
+    ];
+    const made = await fy(['task', 'new', '--kind', 'feature', ...ask, '--assignee', LEAD_NAME, '--json']);
+    expect(made.code, `${made.err}${made.out}`).toBe(0);
+    const id = /"id"\s*:\s*"(F\d+)"/u.exec(made.out)?.[1] ?? '';
+    const tiny = ['--kind', 'make', '--size', 'tiny', '--risk', 'low', '--loop', 'no', '--loop-why', 'minutes of work'];
+    const triaged = await fy(['task', 'triage', id, ...tiny], 'lead');
+    expect(triaged.code, `${triaged.err}${triaged.out}`).toBe(0);
+    const stage = async () => stageOf((await fy(['task', 'show', id, '--json'])).out);
+    expect(await stage()).toBe('work');
+    const yes = await fy(['task', 'loop', id, 'yes', '--why', 'a wrong order is hard to see'], 'lead');
+    expect(yes.code, `${yes.err}${yes.out}`).toBe(0);
+
+    await type('taskToSpec', id);
+    expect(await stage()).toBe('spec');
+    expect((await type('taskTemplate', id)).out).toContain('## Approach');
+    expect((await type('taskTinyTemplate', id)).out).toContain('## Built check');
+    await type('taskSpec', id, { path: await file('tiny-plan.md', TINY_PLAN) });
+
+    // Tiny, clear and "loop: yes": the Board takes the short plan by itself, and the loop can start.
+    expect(await stage()).toBe('work');
   }, 90_000);
 
   test('task supersede: the holder (the lead) is refused, then the task’s owner ferret writes the new spec', async () => {

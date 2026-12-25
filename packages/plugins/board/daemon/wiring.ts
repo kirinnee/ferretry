@@ -18,6 +18,7 @@ import {
   BoardChanged,
   type TaskId,
   type TaskView,
+  type ResultRepairTaker,
   type RoundRolesSource,
   type FocusTask,
   type OrphanedTasks,
@@ -135,6 +136,7 @@ export interface BoardWiringNeeds {
   readonly product: string;
   /** Whoever runs the rounds (Loops); empty while it is off. */
   readonly roundRoles: () => readonly RoundRolesSource[];
+  readonly resultRepairs: () => readonly ResultRepairTaker[]; // Loops repairs small notes; empty while it is off
   readonly defs: BoardDefs;
   /** Told after every board write that published `board.changed`: the planner is kicked to look again. */
   readonly onChanged?: () => void;
@@ -449,16 +451,14 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     change: changeOf(kernel, ferrets),
     roundRoles: needs.roundRoles,
     standing: async task => await reviewStandingOf(task, reviews),
-    asks,
-    projectName,
+    ...{ asks, projectName, note },
     otherwiseRefused: async task => await work.otherwiseRefused(task),
     move: async (id, request, caller, requestId) => await work.move(id, request, caller, requestId),
-    note,
     send: tellFerret,
     warn: diagnostics.warn,
   });
   // E14: what a watch window's end does to a task (the loops plugin tells it through the board port).
-  const outcomes = new WorkOutcomes(workPorts, service);
+  const outcomes = new WorkOutcomes(workPorts, service, async (id, result) => await builtFirst.handIn(id, result));
 
   // ── starting a ferret on a task ───────────────────────────────────────────────────────────────────────────────
   const stack = new StackKeeper({
@@ -618,6 +618,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     },
     unreviewed,
     standing: async task => await reviewStandingOf(task, reviews),
+    repairer: () => needs.resultRepairs()[0],
     resultTold: async id => await service.resultTold(id),
     // The result item also comes for a bigger task decided no loop (`loops.json`): nobody else will look at it, so the item is the report.
     withoutLoop: async task => await loops.withoutLoop(task.id),

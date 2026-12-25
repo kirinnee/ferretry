@@ -55,7 +55,8 @@ export async function world(
       return half;
     },
   } as typeof daemon;
-  const host = await testHost({ plugins: [capturing], gate, fakes: { ferrets }, uses: optionalPorts, config });
+  const { board = {}, ...optional } = optionalPorts;
+  const host = await testHost({ plugins: [capturing], gate, fakes: { ferrets, board }, uses: optional, config });
   /** What one of the half's contribute hooks answers. */
   const contribution = (hook: string): unknown => (taken.half?.hooks?.[hook] as (() => unknown) | undefined)?.();
   const as = (standing: typeof who) => {

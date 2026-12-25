@@ -13,6 +13,8 @@ import { LoopsStore } from '../../daemon/lib/store.ts';
 import { world } from '../support/world.ts';
 
 const SHA = '3c9d7e5a1b2f4096a8d7c6b5e4f3a2910b8c7d6e';
+/** A plugin that is switched off. */
+const OFF = { current: () => undefined };
 
 describe('a read of where the work lives that cannot be made says nothing and never throws', () => {
   test('the run store that fails is no placement, not a failure of the pass', async () => {
@@ -51,14 +53,10 @@ describe('the wiring answers where a PASSED run lives, and nothing for any other
       db: w.db,
       store,
       rounds,
-      ferrets: { rosterComplete: async () => true, get: async () => undefined } as never,
       reconciler: {} as never,
-      board: () => undefined,
-      asks: (() => undefined) as never,
-      pulls: () => undefined,
-      conversation: () => undefined,
-      placement: () => undefined,
-      runtimes: () => undefined,
+      tries: () => ({}) as never,
+      needs: { ferrets: { rosterComplete: async () => true, get: async () => undefined } as never },
+      uses: { board: OFF, asks: OFF, pulls: OFF, conversation: OFF, placement: OFF, runtimes: OFF, usage: OFF },
     });
   };
   const run = (state: string, branch: string | undefined) =>
@@ -77,6 +75,23 @@ describe('the wiring answers where a PASSED run lives, and nothing for any other
       expect(await wiring.placed('F12', SHA)).toBeUndefined();
       spy.mockResolvedValue(run('passed', 'cache-warmup-reader'));
       expect(await wiring.placed('F12', SHA)).toBe('On branch cache-warmup-reader.');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test('a passed run of the REBUILD loop is never said to be on the branch of the lead: its commit is not there until the lead takes it', async () => {
+    const wiring = await wire();
+    const passed = {
+      state: 'passed',
+      lead: 'fy-lead',
+      config: { folder: '/work/lead', branch: 'cache-warmup-reader', loop: 'rebuild' },
+    } as never;
+    const spy = spyOn(RunStore.prototype, 'get').mockResolvedValue(passed);
+    try {
+      expect(await wiring.placed('F12', SHA)).toBe(
+        'Beside your branch, not on it, until you take it: `git cherry-pick 3c9d7e5a1b2f`.',
+      );
     } finally {
       spy.mockRestore();
     }

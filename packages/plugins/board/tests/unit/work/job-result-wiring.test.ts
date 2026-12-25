@@ -50,6 +50,7 @@ const raised = async (
     find: { find: async () => ({ rows: [], nextCursor: null }), readAgenda: async () => undefined },
     asks: {
       state: async () => 'none',
+      raisedSince: async () => false,
       raise: async (_entry: string, item: { premise: string }) => void items.push(item),
     },
     topicOf: async () => 'A7',

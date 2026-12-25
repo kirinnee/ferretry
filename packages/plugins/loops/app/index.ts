@@ -43,6 +43,10 @@ export default implementApp(manifest, {
           const view = await import('./views/round-detail.tsx');
           return view.createRoundsPanel(client);
         }),
+        loop: lazyComponent<PanelProps>(async () => {
+          const view = await import('./views/loop-part.tsx');
+          return view.createLoopPanel(client);
+        }),
         'ask-to-merged': lazyComponent<PanelProps>(async () => {
           const view = await import('./features/ask-to-merged/view.tsx');
           return view.createAskToMergedPanel(client);

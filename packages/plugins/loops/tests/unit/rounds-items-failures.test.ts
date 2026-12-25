@@ -117,22 +117,27 @@ describe('the job of the rounds: the owner items never stand in the way', () => 
       roots: {},
       spawn: () => undefined,
     };
+    const off = { current: () => undefined };
     buildRounds({
       kernel: kernel as never,
       watch: { show: async () => undefined } as never,
       db: w.db,
       store,
       rounds,
-      ferrets: { rosterComplete: async () => true, get: async () => undefined } as never,
+      needs: { ferrets: { rosterComplete: async () => true, get: async () => undefined } as never },
       reconciler: {} as never,
-      board: () => undefined,
-      asks: asks as never,
-      pulls: () => undefined,
-      conversation: () => undefined,
-      placement: () => undefined,
-      runtimes: () => undefined,
+      tries: () => ({}) as never,
+      uses: {
+        board: off,
+        asks: { current: asks },
+        pulls: off,
+        conversation: off,
+        placement: off,
+        runtimes: off,
+        usage: off,
+      },
     });
-    const job = jobs[0];
+    const job = jobs.find(each => each.id === 'loops-rounds');
     if (job === undefined) throw new Error('the rounds registered no job');
     return { warns, run: job.run, db: w.db };
   };

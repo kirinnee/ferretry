@@ -1,5 +1,5 @@
 /** The round store and the round runner (E9, E10): a make task's rounds, their routes and the `fy round` verbs, and the hooks Board declares for them. */
-import { LoopNowSources, RoundRoles, WorkDispatch } from '@ferretry/plugin-board/contract';
+import { LoopNowSources, ResultRepair, RoundRoles, WorkDispatch } from '@ferretry/plugin-board/contract';
 import { manifestFragment, route, verb } from '@ferretry/kernel/manifest';
 import { configure, configured, READ, reviewed, STORED, TEXT, use } from '../shared.ts';
 
@@ -7,6 +7,14 @@ export default manifestFragment({
   routes: [
     // E9: the round store. A reviewer ferret's words arrive here (the daemon checks it was started for the round); anyone reads.
     route('GET /v1/rounds/:task/detail', {
+      minimum: 'operator',
+      caller: 'any',
+      capability: use,
+      noStore: true,
+      audit: READ,
+      guard: TEXT,
+    }),
+    route('GET /v1/rounds/:task/loop', {
       minimum: 'operator',
       caller: 'any',
       capability: use,
@@ -208,7 +216,8 @@ export default manifestFragment({
   ],
   hooks: {
     // The live ferrets of every round, for the board's capacity plan (Board declares `board.round-roles`; it never imports Loops)
-    // the scheduler's orders for a make task's rounds (`board.work-dispatch`), and where each loop is now, for the cards (`board.loop-now`).
-    takes: [{ hook: RoundRoles }, { hook: WorkDispatch }, { hook: LoopNowSources }],
+    // the scheduler's orders for a make task's rounds (`board.work-dispatch`), where each loop is now, for the cards (`board.loop-now`), and
+    // who repairs the small notes of a loop's result (`board.result-repair`).
+    takes: [{ hook: RoundRoles }, { hook: WorkDispatch }, { hook: LoopNowSources }, { hook: ResultRepair }],
   },
 });

@@ -103,6 +103,7 @@ describe('board manifest', () => {
       'board.round-roles',
       'board.work-dispatch',
       'board.loop-now',
+      'board.result-repair',
     ]);
     expect(Object.keys(manifest.uses ?? {})).toEqual(['projects', 'conversation', 'usage']);
   });

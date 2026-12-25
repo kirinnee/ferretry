@@ -48,6 +48,7 @@ import {
   TaskProgressToolInputSchema,
   CardMoved,
   CardMoving,
+  ResultRepair,
   RoundRoles,
   LoopNowSources,
   WorkDispatch,
@@ -1146,6 +1147,7 @@ export default definePlugin({
       { hook: RoundRoles },
       { hook: WorkDispatch },
       { hook: LoopNowSources },
+      { hook: ResultRepair },
     ],
   },
 

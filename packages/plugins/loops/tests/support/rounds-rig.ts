@@ -18,9 +18,10 @@ import type {
   StartRefusal,
   TaskFacts,
 } from '../../daemon/lib/rounds/ports.ts';
+import type { LoopElsewhere } from '../../daemon/lib/rebuild/ports.ts';
+import type { OwnerWords } from '../../daemon/lib/rounds/owner-words.ts';
 import { EndedRuns } from '../../daemon/lib/rounds/ended-runs.ts';
 import { type LastStart, type RoundFamily, RunFamily } from '../../daemon/lib/rounds/run-family.ts';
-import type { OwnerWords } from '../../daemon/lib/rounds/owner-words.ts';
 import { RunStore } from '../../daemon/lib/rounds/run-store.ts';
 import { RoundRunner } from '../../daemon/lib/rounds/runner.ts';
 import { RunsService } from '../../daemon/lib/rounds/runs-service.ts';
@@ -71,15 +72,8 @@ export class Fakes {
   /** The log lines that are no warning. */
   said: string[] = [];
 
-  /** Loop or no loop, as the Board answers it. */
-  loop: 'yes' | 'no' | 'throws' | undefined;
-
   board: RoundBoard = {
     facts: async () => this.task,
-    loopOf: async () => {
-      if (this.loop === 'throws') throw new Error('the Board is off');
-      return this.loop;
-    },
     words: async () => this.words,
     built: async (task, sha) => {
       this.moved.push({ task, sha });
@@ -222,8 +216,9 @@ export async function rig(config: RoundRunConfig = CONFIG, setup?: (fakes: Fakes
   const rounds = new RoundStore(loops, w.db);
   const runs = new RunStore(loops, w.db);
   const warn = (what: string, detail: object) => fakes.warnings.push(`${what} ${JSON.stringify(detail)}`);
-  const build = () =>
+  const build = (elsewhere?: LoopElsewhere) =>
     new RoundRunner({
+      elsewhere,
       rounds,
       runs,
       ledger,

@@ -94,6 +94,8 @@ export const RoundRunConfigSchema = z.strictObject({
   branch: z.string().min(1).max(255).optional(),
   repo: RoundRepoSchema.optional(),
   runtimes: RoundRuntimesSchema,
+  /** Which loop drives the run; absent: today's. Decided once, at its start, so a changed setting never swaps a run's driver. */
+  loop: z.literal('rebuild').optional(),
 });
 export type RoundRunConfig = z.infer<typeof RoundRunConfigSchema>;
 

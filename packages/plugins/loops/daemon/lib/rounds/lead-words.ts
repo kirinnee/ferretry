@@ -149,7 +149,7 @@ export const tripWords = (input: {
   readonly moved: boolean;
   readonly reason?: string;
 }): string => {
-  const head = `Rounds stopped ${input.when}: ${clip(input.text, 80)}.`;
+  const head = `Rounds stopped ${input.when}: ${clip(input.text, 80).replace(/\.$/u, '')}.`;
   if (!input.moved)
     return `${head} ${input.task} was NOT moved to ${input.stage} (${clip(input.reason ?? 'the Board said no', 50)}): move it yourself. Nobody was asked: tell the owner what you need.`;
   if (input.stage === 'stalled')

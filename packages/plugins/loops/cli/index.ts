@@ -1,6 +1,7 @@
 import { implementCli } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
 import { buildLoopVerbs } from './lib/commands.ts';
+import { buildRebuildVerbs } from './lib/rebuild-commands.ts';
 import { buildRoundVerbs } from './lib/round-commands.ts';
 import { buildRunVerbs } from './lib/run-commands.ts';
 import { buildWatchVerbs } from './lib/watch-commands.ts';
@@ -11,12 +12,16 @@ import { buildWatchVerbs } from './lib/watch-commands.ts';
  * puts a make task on rounds and reads where they stand (E10); and the watch verbs.
  */
 export default implementCli(manifest, {
-  build: ({ client, io }) => ({
-    verbs: {
-      ...buildLoopVerbs(client, io),
-      ...buildRoundVerbs(client, io),
-      ...buildRunVerbs(client, io),
-      ...buildWatchVerbs(client, io),
-    },
-  }),
+  build: context => {
+    const { client, io } = context;
+    return {
+      verbs: {
+        ...buildLoopVerbs(client, io),
+        ...buildRoundVerbs(client, io),
+        ...buildRebuildVerbs(client, io, context.readText?.bind(context)),
+        ...buildRunVerbs(client, io),
+        ...buildWatchVerbs(client, io),
+      },
+    };
+  },
 });

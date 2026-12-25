@@ -1,0 +1,118 @@
+/** The engine's ferrets, over the Ferrets port. */
+import {
+  endedWhy,
+  type FerretEndCause,
+  type FerretId,
+  type FerretsApi,
+  type LaunchOrigin,
+} from '@ferretry/core-ferrets/contract';
+import { err, ok } from '@ferretry/std';
+import type { LoopFerrets, LoopParts, SeatLook, SeatStop } from './ports.ts';
+import type { MissingRuntimes } from './runtimes-here.ts';
+
+const agent = (ferret: string): LaunchOrigin => ({ kind: 'agent', ferret: ferret as FerretId });
+
+/** Refusals that go by themselves: the start rules said not now, the login has nothing left, the machine is full and so is its line. */
+const WAITS: readonly string[] = ['refused', 'login_unavailable', 'runner_unavailable'];
+
+/**
+ * The start line speaks in a whole phrase ("waits for memory, 2 ahead of it, starts by itself"); what is waited for stands between. Every
+ * place that shows it says "waits for" itself, so the phrase whole would say it twice.
+ */
+const lineFor = (condition: string): string =>
+  condition.replace(/^wait(?:s|ing) for /u, '').replace(/, starts by itself$/u, '');
+
+type Port = Pick<FerretsApi, 'start' | 'resume' | 'stop' | 'get' | 'children' | 'rosterComplete' | 'causes'>;
+
+export function loopFerrets(ferrets: Port, today: LoopParts['ferrets'], missing: MissingRuntimes): LoopFerrets {
+  /** Who ended a ferret that did not say it was done: the newest cause line, read as facts only. */
+  const stopOf = async (ferret: string, cause: FerretEndCause, atMs: number): Promise<SeatStop> => {
+    const said = endedWhy(cause) ?? `it ended before it said it was done (${cause.kind})`;
+    const read = await ferrets.causes?.(ferret as FerretId).catch(() => undefined);
+    if (read?.kind !== 'read') return { by: 'unread', why: said, atMs };
+    const newest = read.causes.at(-1);
+    if (newest?.act !== 'stop') return { by: 'other', why: said, atMs };
+    const { actor } = newest;
+    if (actor.kind === 'plugin' && actor.id === 'usage')
+      return { by: 'limit', why: 'its login ran out of what it may spend', atMs };
+    const who =
+      actor.kind === 'owner'
+        ? 'the owner stopped it'
+        : actor.kind === 'warden'
+          ? 'the Warden stopped it'
+          : actor.kind === 'ferret'
+            ? 'its lead stopped it'
+            : actor.kind === 'plugin'
+              ? `the ${actor.id} plugin stopped it`
+              : said;
+    return { by: 'other', why: who, atMs };
+  };
+  const look = async (ferret: string): Promise<SeatLook> => {
+    // Asked first: a roster that is still loading after a restart does not know the ferret yet, which is no sign that it ended.
+    const complete = (await ferrets.rosterComplete?.()) !== false;
+    const seen = await ferrets.get(ferret as FerretId);
+    if (seen === undefined) return { standing: complete ? 'gone' : 'live' };
+    if (seen.state === 'stopped') {
+      const standing = await today.standing(ferret);
+      // Only the ferret's own done is an end of work; a stop with no cause on record is read as it always was.
+      if (standing !== 'ended' || seen.cause === undefined || seen.cause.kind === 'completed') return { standing };
+      return { standing, stop: await stopOf(ferret, seen.cause, Date.parse(seen.stateAt)) };
+    }
+    // Only a ferret that has not begun waits for the machine: one that runs may say "waiting" about its own work.
+    return seen.state === 'starting' && seen.waiting?.condition !== undefined
+      ? { standing: 'live', waitsFor: lineFor(seen.waiting.condition) }
+      : { standing: 'live' };
+  };
+  /** The ferret and everybody below it, the ferret first: a lead that runs could start another helper. */
+  const tree = (ferret: string): readonly string[] => [
+    ferret,
+    ...ferrets.children(ferret as FerretId).flatMap(child => tree(child)),
+  ];
+  const lives = async (ferret: string): Promise<boolean> => (await look(ferret)).standing === 'live';
+  return {
+    start: async request => {
+      const started = await ferrets.start(
+        {
+          parent: request.lead as FerretId,
+          role: 'helper',
+          runtime: request.runtime,
+          folder: request.folder,
+          prompt: request.prompt,
+          by: 'loop',
+          mayWait: true,
+          options: { mode: 'auto', title: request.title },
+        },
+        agent(request.lead),
+        { requestId: request.requestId },
+      );
+      if (started.ok) return ok({ ferret: started.value });
+      const { error } = started;
+      if (error.code === 'failed' && error.over === true) return err({ why: error.reason, kind: 'over' });
+      // A runtime that was taken away is refused in the same way as one that is used up, and only the second comes back.
+      const waits = WAITS.includes(error.code) && (await missing([request.runtime])).length === 0;
+      return err({ why: error.reason, kind: waits ? 'waits' : 'error' });
+    },
+    look,
+    wake: async (ferret, words) => {
+      const woken = await ferrets.resume(ferret as FerretId, words, { origin: agent(ferret), automatic: true });
+      return woken.ok ? ok(undefined) : err(woken.error.reason);
+    },
+    stopAll: async (ferret, reason) => {
+      let left = 0;
+      for (const each of tree(ferret)) {
+        try {
+          if (!(await lives(each))) continue;
+          await ferrets.stop(each as FerretId, 'polite', reason);
+          if (await lives(each)) left += 1;
+        } catch {
+          // A terminal that cannot be killed makes the stop throw: that one still runs, and the others are stopped all the same.
+          left += 1;
+        }
+      }
+      return left;
+    },
+    living: async ferret => (await Promise.all(tree(ferret).map(lives))).filter(Boolean).length,
+    leadStanding: async lead => await today.leadStanding(lead),
+    missing,
+  };
+}

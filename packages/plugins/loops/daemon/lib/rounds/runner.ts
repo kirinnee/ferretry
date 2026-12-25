@@ -104,6 +104,7 @@ import { type DesignDecision, isAnswered, MAX_LAUNCH_FAILURES } from './design-s
 import { firstLaunchId, idOfNextLaunch, launchNumber } from './start-again.ts';
 import type { RunFamily } from './run-family.ts';
 import type { RunStore } from './run-store.ts';
+import type { LoopElsewhere } from '../rebuild/ports.ts';
 import { type StepOutcome, type WaitReason, waits } from './step-outcome.ts';
 
 export interface RunnerDeps {
@@ -117,6 +118,7 @@ export interface RunnerDeps {
   readonly commands: RoundCommands;
   readonly wake: RoundWake;
   readonly limits: RoundLimits;
+  readonly elsewhere?: LoopElsewhere | undefined; // the rebuild loop: it steps and stops the runs it owns
   /** Stops what an ended run leaves behind: its roles and everybody started below them (`run-family.ts`). */
   readonly family: Pick<RunFamily, 'look' | 'helpersOf'>;
   readonly nowMs: () => number;
@@ -350,9 +352,10 @@ export class RoundRunner {
 
   /** One pass over every active run, then the outbox, beside a look at the ferrets of the runs that ended. A run that fails is warned about and left for the next tick; the others still move. */
   async tick(): Promise<void> {
-    for (const run of await this.deps.runs.active()) {
+    const { elsewhere, runs } = this.deps;
+    for (const run of (await runs.active()).filter(each => elsewhere?.owns(each) !== true)) {
       try {
-        await this.#failing.looked(run, await this.step(run));
+        await this.#failing.looked(run, await (elsewhere ? this.end(run, 'stopped', elsewhere.gone) : this.step(run)));
       } catch (error) {
         this.deps.warn('a round step failed', { task: run.task, error: String(error) });
         await this.#failing.failed(run);
@@ -580,11 +583,12 @@ export class RoundRunner {
         await ledger.progress(entry, { built });
         current = { ...entry, built };
       }
-      // The small notes are counted from the ledger at the moment of telling: the stored message never carries them (an older build refuses a row with a key it does not know).
-      const small = smallNotesOf((await readRoundLedger(this.deps.rounds, entry, undefined)).rounds).length;
-      // Where the work lives is read from git at the moment of telling, and never stored: a stored row carries no key an older build does not know.
-      const placed = await readPlacement(this.deps, entry.task, message.sha);
-      text = this.passText(entry, JSON.parse(built) as { moved: boolean; reason?: string }, message, small, placed);
+      const move = JSON.parse(built) as { moved: boolean; reason?: string };
+      // Read at the moment of telling, never stored (an older build refuses a row with a key it does not know): the small notes from the ledger, where the work lives from git.
+      const small = async () => smallNotesOf((await readRoundLedger(this.deps.rounds, entry, undefined)).rounds).length;
+      const told = await this.deps.elsewhere?.passWords(entry, message.sha, move);
+      const placed = async () => await readPlacement(this.deps, entry.task, message.sha);
+      text = told ?? this.passText(entry, move, message, await small(), await placed());
     }
     if (message.type === 'trip') {
       // The Board moves first, and what it answered is KEPT at once (its own part of the row): a retry then never asks the Board
@@ -1498,6 +1502,7 @@ export class RoundRunner {
     trip?: BreakerTrip,
   ): Promise<StepOutcome> {
     const before = await this.deps.rounds.latestRoundMeta(run.task);
+    const wake = reason === this.deps.elsewhere?.gone; // nobody asked for the end of an old loop: its lead is woken
     const at = (before: RoundMeta | undefined): Pick<OutboxEntry, 'round' | 'visit' | 'terminal' | 'recipient'> => ({
       round: before?.n ?? 0,
       visit: before?.visit ?? 0,
@@ -1510,7 +1515,7 @@ export class RoundRunner {
             {
               ...at(before),
               kind: `end:${state}`,
-              message: { type: 'text', text: `Rounds ended (${state}): ${reason}.`, note: true, wake: false },
+              message: { type: 'text', text: `Rounds ended (${state}): ${reason}.`, note: true, wake },
             },
           ]
         : [tripLine(at(before), trip)];
@@ -1521,6 +1526,7 @@ export class RoundRunner {
 
   /** The lead's own stop (`fy round stop`): the run ends `stopped` and its ferrets are asked to stop now, not at the next tick. */
   async stopRun(run: RoundRunRow, reason: string): Promise<void> {
+    if (this.deps.elsewhere?.owns(run) === true) return await this.deps.elsewhere.stop(run, reason);
     await this.end(run, 'stopped', reason);
     await this.deps.family.look();
   }
