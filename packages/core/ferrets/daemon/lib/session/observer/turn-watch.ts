@@ -261,7 +261,7 @@ export class PacedTurnWatcher implements SessionTurnWatcher {
         this.ports.pane(session.id),
         this.questionOpen(session.id),
       ]);
-      look = { transcript, pane, questionOpen };
+      look = { transcript, pane, questionOpen, nowMs };
     }
     const before = this.previous.get(session.id);
     const lookedBeforeMs = this.lookedAt.get(session.id);
@@ -295,8 +295,13 @@ export class PacedTurnWatcher implements SessionTurnWatcher {
     }
     const recorded = await this.ports.record(session.id, change, this.ports.clock.now());
     // A write that missed (the turn moved under the lock) never sent the hint: forget its bit, so the next look raises it again.
-    if (!recorded && change.loginEndedHint === true && step.observation !== undefined)
-      this.previous.set(session.id, { ...step.observation, loginEndedHint: undefined });
+    // The same for the limit mark: a limit that was not written must be seen as new by the next look.
+    if (!recorded && step.observation !== undefined && (change.loginEndedHint === true || change.limit !== undefined))
+      this.previous.set(session.id, {
+        ...step.observation,
+        ...(change.loginEndedHint === true ? { loginEndedHint: undefined } : {}),
+        limitKey: undefined,
+      });
     // The writer read the document under its lock and did not throw: whatever was wrong with it has been mended.
     this.told.delete(session.id);
     return recorded ? change : undefined;

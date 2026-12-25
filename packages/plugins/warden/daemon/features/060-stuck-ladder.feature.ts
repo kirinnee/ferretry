@@ -1,6 +1,7 @@
 import { kernelSecretSender, StateWardenStateStore } from '../adapters/index.ts';
 import { maskedRedactor } from '../lib/masked-redactor.ts';
 import { type StuckAskerPorts, WardenStuckAsker } from '../lib/stuck-asker.ts';
+import { CallBudget } from '../lib/decisions.ts';
 import { JevTriageGuard } from '../lib/jev.ts';
 import { daemonBusy } from '../lib/jev-memory.ts';
 import { type WardenContext, type WardenBindings, scalars, stopwatch } from './shared.ts';
@@ -23,7 +24,14 @@ function register({
   const stuckPorts: StuckAskerPorts = {
     investigationsHeld,
     jevHeld,
-    guard: () => new JevTriageGuard(kernelSecretSender(kernel.secrets), stopwatch),
+    stuckBudget: new CallBudget(nowMs),
+    // Only the PRICE in effect reaches the guard: without it no call is ever charged and the dollar cap never bites. The ENDPOINT and
+    // the MODEL are NOT passed on: a changed `guard.endpoint` or `guard.model` is not held for the owner, so neither may decide where the
+    // key goes or what a call costs (a dearer model at the old price would make the cap count too little).
+    guard: settings =>
+      new JevTriageGuard(kernelSecretSender(kernel.secrets), stopwatch, {
+        usdPerMillionInputTokens: settings.usdPerMillionInputTokens,
+      }),
     redactor: maskedRedactor(kernel.redaction),
     state: new StateWardenStateStore(kernel.state, late.leadMemory),
     config: configStore,
