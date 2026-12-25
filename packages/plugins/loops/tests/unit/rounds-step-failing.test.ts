@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import { notMovingLine, NOT_MOVING, STEP_FAILING_AFTER_MS, StepFailing } from '../../daemon/lib/rounds/step-failing.ts';
+import {
+  isBusyRefusal,
+  notMovingLine,
+  NOT_MOVING,
+  STEP_FAILING_AFTER_MS,
+  StepFailing,
+} from '../../daemon/lib/rounds/step-failing.ts';
 import { waits } from '../../daemon/lib/rounds/round-waits.ts';
 
 const MIN = 60_000;
@@ -117,6 +123,26 @@ describe('a step that fails every time says so on the run after five minutes', (
     await r.failing.failed(run, 'a step of the run', new Error('x'));
     await r.failing.looked(run, { did: true });
     expect(r.warnings.length).toBeGreaterThan(0);
+  });
+
+  test('a busy computer: after five minutes "Waits: this computer is busy (since ...)", not cleared by the refused start itself, gone when a step works', async () => {
+    const r = rig();
+    await r.failing.busy(run);
+    r.advance(STEP_FAILING_AFTER_MS - 1);
+    await r.failing.busy(run);
+    expect(r.writes).toEqual([]);
+    r.advance(1);
+    await r.failing.busy(run);
+    expect(r.writes).toEqual(['Waits: this computer is busy (since 4:05 PM). It tries again by itself: do nothing.']);
+    await r.failing.looked(run, waits('start-refused'));
+    expect(r.writes).toHaveLength(1);
+    await r.failing.looked(run, { did: true });
+    expect(r.writes.at(-1)).toBeNull();
+  });
+
+  test('only a refusal that says the computer has no room is busy', () => {
+    expect(isBusyRefusal('The machine is overloaded; try again in a few minutes')).toBe(true);
+    expect(isBusyRefusal('no such runtime: claude-x')).toBe(false);
   });
 
   test('the words are in Pacific time and carry the step and the error', () => {

@@ -13,6 +13,12 @@ import { pacificTime } from '../watch/wake.ts';
 import type { StepOutcome } from './round-waits.ts';
 
 export const NOT_MOVING = 'Not moving since';
+/** The line of a start the computer had no room for: it goes on by itself, so it says to do nothing. */
+const BUSY = 'Waits: this computer is busy';
+
+/** A refusal that only says the computer has no room now (never a failed launch, never counted toward a missed round). */
+export const isBusyRefusal = (refusal: string): boolean =>
+  /overloaded|too busy|machine is busy|try again in a few minutes/iu.test(refusal);
 export const STEP_FAILING_AFTER_MS = 5 * 60_000;
 /** How much of the error the line carries. */
 const SHOWN = 160;
@@ -26,6 +32,10 @@ export interface StepFailingDeps {
   readonly warn: (what: string, detail: Readonly<Record<string, string>>) => void;
 }
 
+/** What the owner reads for a busy computer. */
+const busyLine = (sinceMs: number): string =>
+  `${BUSY} (since ${pacificTime(instantFromEpochMs(sinceMs))}). It tries again by itself: do nothing.`;
+
 /** What the owner reads: which step, since when, and what happens next. */
 export const notMovingLine = (sinceMs: number, step: string, error: string): string =>
   `${NOT_MOVING} ${pacificTime(instantFromEpochMs(sinceMs))}: ${step}: ${error.replace(/\s+/gu, ' ').slice(0, SHOWN)}. It is tried again at every look; this line goes when a step works.`;
@@ -34,6 +44,7 @@ export const notMovingLine = (sinceMs: number, step: string, error: string): str
 const keyOf = (step: string, error: string): string => `${step}\u0000${error.replace(/\d+/gu, '#').slice(0, SHOWN)}`;
 
 interface Open {
+  readonly kind: 'failing' | 'busy';
   readonly key: string;
   readonly since: number;
   readonly step: string;
@@ -54,11 +65,18 @@ export class StepFailing {
   async looked(run: Run, outcome: StepOutcome): Promise<void> {
     if ('waits' in outcome && outcome.waits === 'lead-unknown')
       return await this.failed(run, 'the look at the lead', 'the lead’s record cannot be read');
+    // A refused start is its own call (`busy`): it neither says "worked" nor clears what it wrote.
+    if ('waits' in outcome && outcome.waits === 'start-refused') return;
     await this.worked(run);
   }
 
+  /** A start was refused because the computer is busy: after five minutes the run says so, and it goes when a step works. */
+  async busy(run: Run): Promise<void> {
+    await this.failed(run, 'the start of a role', 'busy', 'busy');
+  }
+
   /** A step threw. Never throws itself. */
-  async failed(run: Run, step: string, error: unknown): Promise<void> {
+  async failed(run: Run, step: string, error: unknown, kind: 'failing' | 'busy' = 'failing'): Promise<void> {
     try {
       const text = error instanceof Error ? error.message : String(error);
       const key = keyOf(step, text);
@@ -66,12 +84,13 @@ export class StepFailing {
       const before = this.#open.get(run.task);
       const current: Open =
         before === undefined || before.key !== key
-          ? { key, since: now, step, error: text, wrote: before?.wrote }
+          ? { kind, key, since: now, step, error: text, wrote: before?.wrote }
           : before;
       this.#open.set(run.task, current);
       this.#cleared.delete(run.task);
       if (now - current.since < STEP_FAILING_AFTER_MS || current.wrote === key) return;
-      await this.deps.setReason(run, notMovingLine(current.since, step, text), this.requestId(run, now));
+      const line = kind === 'busy' ? busyLine(current.since) : notMovingLine(current.since, step, text);
+      await this.deps.setReason(run, line, this.requestId(run, now));
       this.#open.set(run.task, { ...current, wrote: key });
     } catch (problem) {
       this.deps.warn('the line of a run that does not move could not be written', { error: String(problem) });

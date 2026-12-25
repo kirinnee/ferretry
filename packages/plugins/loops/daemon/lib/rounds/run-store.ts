@@ -60,7 +60,7 @@ export class RunStore {
       { caller: SELF_CALLER, requestId, payload: { task: run.task, reason } },
       [
         {
-          sql: `UPDATE round_runs SET reason = ? WHERE task = ? AND generation = ? AND state = 'active' AND (reason IS NULL OR reason LIKE 'Not moving since%')`,
+          sql: `UPDATE round_runs SET reason = ? WHERE task = ? AND generation = ? AND state = 'active' AND (reason IS NULL OR reason LIKE 'Not moving since%' OR reason LIKE 'Waits: this computer is busy%')`,
           params: [reason, run.task, run.generation],
         },
       ],

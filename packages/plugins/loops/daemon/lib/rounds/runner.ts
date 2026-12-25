@@ -58,7 +58,7 @@ import {
   stepBackLine,
 } from '../../../contract/index.ts';
 import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
-import { StepFailing } from './step-failing.ts';
+import { isBusyRefusal, StepFailing } from './step-failing.ts';
 import type { RoleRecord, RoundMeta, RoundPatch, RoundRecord, RoundStore } from '../round-store.ts';
 import {
   type ChecksVerdict,
@@ -685,8 +685,11 @@ export class RoundRunner {
       });
       // A REFUSAL is counted apart from a wait for capacity (which said so above and counts nothing): a seat that cannot start
       // reaches the missed-round path after `MAX_LAUNCH_FAILURES` of them, instead of waiting for ever.
-      if (intent.role === 'design-reviewer' && typeof started.error === 'string')
+      // A computer that has no room now is not a failed launch: it never counts toward a missed round.
+      const busy = isBusyRefusal(refusal);
+      if (intent.role === 'design-reviewer' && typeof started.error === 'string' && !busy)
         await this.deps.rounds.designs.launchFailed(run);
+      if (busy) await this.#failing.busy(run);
       // A start that ran never and burnt its request id answers the same for ever: three looks of it and the round is missed, never a wait.
       const burnt = typeof started.error !== 'string' && 'over' in started.error && started.error.over === true;
       if (burnt) {
@@ -703,7 +706,9 @@ export class RoundRunner {
         step,
         step.round.visit,
         `refused:${intent.slot}:v${String(intent.visit)}:${refusedKind(started.error)}`,
-        `Round ${String(step.round.n)}: the ${intent.role} could not start: ${refusal}`,
+        busy
+          ? `Round ${String(step.round.n)}: the ${intent.role} waits for this computer and tries again by itself: do nothing.`
+          : `Round ${String(step.round.n)}: the ${intent.role} could not start: ${refusal}`,
       );
       return waits(burnt ? 'launch-burnt' : 'start-refused');
     }

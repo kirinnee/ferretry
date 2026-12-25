@@ -51,6 +51,22 @@ describe('B1: a start whose request id a failed launch burnt', () => {
   });
 });
 
+describe('a computer with no room: a wait, never a missed round', () => {
+  test('the lead is told once and told to do nothing; many refusals miss nothing; the start goes on when there is room', async () => {
+    const r = await rig();
+    r.fakes.startRefusal = 'The machine is overloaded; try again in a few minutes';
+    await r.ticks(8);
+    expect((await r.round(1))?.missed).toBeFalsy();
+    const told = toLead(r).filter(message => message.includes('waits for this computer'));
+    expect(told).toHaveLength(1);
+    expect(told[0]).toContain('tries again by itself: do nothing');
+    expect(toLead(r).some(message => message.includes('could not start'))).toBe(false);
+    r.fakes.startRefusal = undefined;
+    await r.ticks(2);
+    expect((await r.round(1))?.missed).toBeFalsy();
+  });
+});
+
 describe('B3: the head cannot be read when a worker should start', () => {
   test('the lead is told once, and the start goes on when the head can be read', async () => {
     const r = await rig();
