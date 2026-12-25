@@ -286,6 +286,13 @@ describe('login_ended moves', () => {
     });
     return { r, asked };
   };
+  /** The ended login and the two marked targets only: the other two logins of the world have no reading and would be a question of their own. */
+  const trioOf = (base: ReturnType<typeof world>): ReturnType<typeof world> =>
+    ({
+      ...base,
+      runtimes: base.runtimes.filter(each => three.includes(each.credential.id)),
+      credentials: base.credentials.filter(each => three.includes(each.id)),
+    }) as ReturnType<typeof world>;
   const fleetOf = (names: readonly string[]) => names.map(name => ferret(name, 'claude-4-wrapper'));
   const three = ['claude-4-login', 'claude-2-login', 'claude-3-login'];
 
@@ -448,7 +455,7 @@ describe('login_ended moves', () => {
 
   it('should tell the lead ONE line per ferret when no login has room, however the words of the numbers change from look to look', async () => {
     const names = ids(2);
-    const base = world();
+    const base = trioOf(world());
     let look = 0;
     let room = false;
     const used = [97, 98, 96, 97, 98];
@@ -483,7 +490,7 @@ describe('login_ended moves', () => {
 
   it('should tell the lead nothing new after a restart of the Warden in between, for a ferret that cannot go anywhere', async () => {
     const names = ids(2);
-    const base = world();
+    const base = trioOf(world());
     const full = {
       ...base,
       credentials: base.credentials.map(each =>
@@ -506,7 +513,13 @@ describe('login_ended moves', () => {
       credentials: [
         login('claude-4-login', { ended: ENDED }),
         login('claude-5-login', { ended: ENDED }),
-        login('claude-2-login', { usage: { ...measured(97).usage, at: new Date(NOW - 5 * 60_000).toISOString() } }),
+        login('claude-2-login', {
+          usage: {
+            fiveHour: { usedPercent: 97 },
+            weekly: { usedPercent: 97 },
+            at: new Date(NOW - 5 * 60_000).toISOString(),
+          },
+        }),
       ],
       tools: [tool('claude', true)],
     });
