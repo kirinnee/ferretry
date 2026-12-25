@@ -49,7 +49,12 @@ export function PlacesPage({ runtime, place, onPlace, banner, onOpen, onOpenCard
   // The topics only add chips and counts: they are read once the first screen has its rows (or at once when they ARE the screen).
   const firstScreenDrawn = open.list.next !== undefined && !open.list.held;
   const topics = useAskList(runtime, TOPICS_QUERY, { names: false, enabled: place === 'topics' || firstScreenDrawn });
-  const { snapshot: facts, drop } = useTopicFacts(runtime.client, topics.list.rows, open.list.rows);
+  const { snapshot: facts, drop } = useTopicFacts(
+    runtime.client,
+    topics.list.rows,
+    open.list.rows,
+    topics.list.failed || (topics.list.next !== undefined && !topics.list.held),
+  );
   const seen = useTopicSeen(daemon);
   const [filter, setFilter] = useState<InboxFilter>('needs');
   /** The card deck, when one is open: the rows it sorts, taken once, and the place it covers. */
