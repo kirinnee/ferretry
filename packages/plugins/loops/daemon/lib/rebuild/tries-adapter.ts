@@ -16,6 +16,7 @@ import {
   snapshotTree,
   treeOf,
   tryGit,
+  withInside,
   writeCommit,
   type TryGit,
 } from './try-git.ts';
@@ -81,18 +82,19 @@ export function triesAdapter(host: TriesHost): Tries {
     refFor: (variant: number) => string,
     message: string,
   ): Promise<Result<string | undefined, string>> => {
-    const tree = await snapshotTree(git);
-    if (!tree.ok) return tree;
+    const standing = await snapshotTree(git, base);
+    if (!standing.ok) return standing;
+    const { tree, inside } = standing.value;
     const baseTree = await treeOf(git, base);
     if (!baseTree.ok) return baseTree;
     // Nothing stands there that the base does not have: nothing to keep.
-    if (tree.value === baseTree.value) return ok(undefined);
+    if (tree === baseTree.value) return ok(undefined);
     for (let variant = 1; ; variant += 1) {
       const ref = refFor(variant);
       const held = await git.call(['rev-parse', '--verify', '--quiet', `${ref}^{tree}`]);
-      if (held.code === 0 && held.out.trim() === tree.value) return ok(ref);
+      if (held.code === 0 && held.out.trim() === tree) return ok(ref);
       if (held.code === 0) continue;
-      const made = await writeCommit(git, host, { tree: tree.value, parents: [base], message });
+      const made = await writeCommit(git, host, { tree, parents: [base], message: withInside(message, inside) });
       if (!made.ok) return made;
       const kept = await git.must(['update-ref', ref, made.value, '']);
       return kept.ok ? ok(ref) : kept;
@@ -194,12 +196,13 @@ export function triesAdapter(host: TriesHost): Tries {
     squash: async message => {
       // Off any branch the builder switched to, so nothing later can move it; the commit is made without touching a ref.
       await git.call(['checkout', '--detach']);
-      const tree = await snapshotTree(git);
-      if (!tree.ok) return tree;
+      const standing = await snapshotTree(git, base);
+      if (!standing.ok) return standing;
+      const { tree, inside } = standing.value;
       const baseTree = await treeOf(git, base);
       if (!baseTree.ok) return baseTree;
-      if (tree.value === baseTree.value) return ok<Squashed>({ kind: 'nothing-changed' });
-      const made = await keepCommit(git, host, run, { tree: tree.value, parents: [base], message });
+      if (tree === baseTree.value) return ok<Squashed>({ kind: 'nothing-changed' });
+      const made = await keepCommit(git, host, run, { tree, parents: [base], message: withInside(message, inside) });
       return made.ok ? ok<Squashed>({ kind: 'commit', sha: made.value }) : made;
     },
     tidy: async (sha, commands, message) =>
