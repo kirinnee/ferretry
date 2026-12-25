@@ -11,7 +11,14 @@
  * stored here: said again, the same case finds its item. "Leave it open" is an answer to that case only: a new commit or another
  * reason brings the question back, once. For one of the four that nobody else has looked at (`unseen`) it leaves the item open. When a review has become possible meanwhile, the open item closes itself.
  */
-import { formatTaskRef, type Task, type TaskId, tinyAndClear, type WorkStageRequest } from '../../../contract/index.ts';
+import {
+  formatTaskRef,
+  MAX_TASK_NOTE_LENGTH,
+  type Task,
+  type TaskId,
+  tinyAndClear,
+  type WorkStageRequest,
+} from '../../../contract/index.ts';
 import { type BoardCaller, BoardError, BoardUnavailableError } from '../board/index.ts';
 import type { RoundsHere } from './no-rounds.ts';
 import { type RealChange, shortSha } from './real-change.ts';
@@ -126,6 +133,16 @@ export interface NoReviewPorts {
   readonly tell: (task: Task, text: string, key: string, start: boolean) => Promise<void>;
   readonly warn: (message: string) => void;
 }
+
+/** The owner's words as notes on the task, each as long as a note may be. */
+const noted = (words: string): readonly string[] => {
+  const before = 'the owner wrote: ';
+  const room = MAX_TASK_NOTE_LENGTH - before.length;
+  return Array.from(
+    { length: Math.ceil(words.length / room) },
+    (_, at) => before + words.slice(at * room, (at + 1) * room),
+  );
+};
 
 /** Whether the task still stands where the question about this version of its plan was asked. */
 const waits = (task: Task, version: number): boolean =>
@@ -322,13 +339,19 @@ export class NoReviewService {
   }
 
   /** The owner pressed. `committed` says Asks has recorded it: only then is anything written. */
-  async answered(asked: NoReviewCase, choice: string, answerId: string, committed: boolean): Promise<ItemApplied> {
+  async answered(
+    asked: NoReviewCase,
+    choice: string,
+    answerId: string,
+    committed: boolean,
+    words?: string,
+  ): Promise<ItemApplied> {
     const { id } = asked;
     const task = await this.ports.get(id);
     if (task === undefined || task.dropped !== null) return { refused: 'that task is gone', kind: 'gone' };
     const waiting = waits(task, asked.version);
     if (choice === LEAVE_OPEN && asked.why === 'unseen' && waiting && !committed)
-      return await this.staysOpen(task, asked);
+      return await this.staysOpen(task, asked, { answerId, words });
     if (choice === LEAVE_OPEN) {
       if (committed && waiting) await this.leftOpen(task, asked, answerId);
       return 'applied';
@@ -399,7 +422,11 @@ export class NoReviewService {
    * the press is recorded, it keeps the same item (no second one, no notice), and Accept can be pressed on it later. The task and its ferret
    * hear of it once per case.
    */
-  private async staysOpen(task: Task, asked: NoReviewCase): Promise<ItemApplied> {
+  private async staysOpen(
+    task: Task,
+    asked: NoReviewCase,
+    pressed: { readonly answerId: string; readonly words: string | undefined },
+  ): Promise<ItemApplied> {
     const once = `${task.id}-v${String(asked.version)}-${asked.at}`;
     await this.ports
       .note(
@@ -417,6 +444,20 @@ export class NoReviewService {
           ),
       )
       .catch((error: unknown) => this.ports.warn(said(error)));
+    // This press is never recorded, so what he wrote with it goes to the lead here, or he hears that it did not.
+    if (pressed.words !== undefined)
+      try {
+        // First on the task: a message the lead's box refuses is only logged. Long words take two notes; nothing is cut.
+        for (const [index, part] of noted(pressed.words).entries())
+          await this.ports.note(task.id, part, `board.no-review-words.${pressed.answerId}.${String(index)}`);
+        await this.wrote(asked, pressed.words, pressed.answerId);
+      } catch (error) {
+        this.ports.warn(said(error));
+        return {
+          refused: 'It stays open, but your words did not reach its ferret. Send them again in a moment.',
+          kind: 'final',
+        };
+      }
     return {
       refused: 'It stays open, and this stays here. Press Accept it when you have looked.',
       kind: 'final',

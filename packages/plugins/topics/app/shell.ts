@@ -1,0 +1,13 @@
+/** THE ONE SEAM to the app shell: every file of this half takes what the shell owns (its UI kit, the router, the prose kit, slot mounts) from here. */
+export { Button } from '@ferretry/app/ui';
+export {
+  ChangesSince,
+  changeReads,
+  daemonHomeHref,
+  PanelSlot,
+  usePluginOff,
+  useRouter,
+  useScreenHref,
+  useSlotHasUsablePanels,
+  WorkProse,
+} from '@ferretry/app';

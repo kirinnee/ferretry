@@ -22,9 +22,9 @@ import {
   lineLayout,
   MAX_MARKS,
   W,
-} from '../../lib/topic-chart-layout.ts';
-import type { DataTable, ViewSpec } from '../../lib/topic-data.ts';
-import { type ChartModel, chartOf, withUnit } from '../../lib/topic-data-models.ts';
+} from '../lib/topic-chart-layout.ts';
+import type { DataTable, ViewSpec } from '../lib/topic-data.ts';
+import { type ChartModel, chartOf, withUnit } from '../lib/topic-data-models.ts';
 
 type ChartView = Extract<ViewSpec, { as: 'chart' }>;
 

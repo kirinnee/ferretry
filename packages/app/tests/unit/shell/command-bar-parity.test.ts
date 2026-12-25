@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { generated } from '../../../src/generated/surfaces.ts';
 import { DEFAULT_LAYOUT } from '../../../src/layout/layout.ts';
-import { planFrame, viewsOf } from '../../../src/layout/engine.ts';
+import { isPlaceOf, planFrame, viewsOf } from '../../../src/layout/engine.ts';
 import { resolveLayout } from '../../../src/layout/layout.ts';
 import { routeTable } from '../../../src/router/routes.ts';
 import { screenHref } from '../../../src/router/screen-href.ts';
@@ -63,10 +63,14 @@ const client = {
 const went: string[] = [];
 const settle = () => new Promise<void>(resolve => setTimeout(resolve, 0));
 
-const sourcesOn = (ferret?: string): { readonly sources: CommandBarSource[]; readonly changed: () => number } => {
+/** `off`: the plugins this machine has switched off (none: everything on). */
+const sourcesOn = (
+  ferret?: string,
+  off: readonly string[] = [],
+): { readonly sources: CommandBarSource[]; readonly changed: () => number } => {
   let changes = 0;
   const plugins = buildPluginCommandSources({
-    surfaces: generated.surfaces,
+    surfaces: generated.surfaces.filter(entry => !off.includes(entry.id)),
     daemon: 'dm1',
     clientOf: () => client,
     navigate: href => went.push(href),
@@ -81,7 +85,8 @@ const sourcesOn = (ferret?: string): { readonly sources: CommandBarSource[]; rea
       placeSource({
         daemons: [],
         daemon: 'dm1',
-        screens,
+        // The frame's own rule for which screens are places of this machine.
+        screens: screens.filter(screen => isPlaceOf(screen, 'dm1', (_, plugin) => !off.includes(plugin))),
         routes,
         navigate: href => went.push(href),
       }),
@@ -123,6 +128,21 @@ describe('Ctrl+K at rest', () => {
     expect(places.find(entry => entry.label === 'Board')?.description).toBe(
       'Every task on every machine as lanes: what is moving, stuck or waiting on you',
     );
+  });
+
+  it('offers the list of topics only on a machine whose Agenda is off', async () => {
+    const labels = async (off: readonly string[]) => {
+      const { sources } = sourcesOn(undefined, off);
+      commandBarResults(sources, '');
+      await settle();
+      const found = commandBarResults(sources, '');
+      return (found.groups.find(group => group.heading === 'Go to')?.entries ?? []).map(entry => entry.label);
+    };
+    expect(await labels([])).not.toContain('Topics');
+    const without = await labels(['agenda', 'board']);
+    expect(without).toContain('Topics');
+    expect(without).not.toContain('Agenda');
+    expect(await labels(['agenda', 'topics'])).not.toContain('Topics');
   });
 
   it('S-0553 S-0554 opens each place at its own address, the Sharing tabs (Subscriptions, Publish skills…) included', async () => {
