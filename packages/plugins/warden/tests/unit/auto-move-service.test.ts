@@ -1,6 +1,6 @@
 import { MovePreflightRefusal } from '../../daemon/lib/move-retry.ts';
 import { describe, it } from 'bun:test';
-import { DEFAULT_WARDEN_CONFIG, type WardenConfig } from '../../daemon/lib/protocol.ts';
+import { DEFAULT_WARDEN_CONFIG, type WardenAction, type WardenConfig } from '../../daemon/lib/protocol.ts';
 import should from 'should';
 import type { AgentJob } from '../../daemon/lib/foreign.ts';
 import {
@@ -76,12 +76,20 @@ describe('investigation refusal wording', () => {
           throw new Error('preflight refused');
         },
       });
+      const settings = config({ forceStopBackground: refusal === 'survivors' });
       await service.approve(
         { sessionId: 's1', from: 'claude-a-wrapper', to: 'claude-b-wrapper', trigger: 'verdict', episode: 'v1' },
-        config({ forceStopBackground: refusal === 'survivors' }),
+        settings,
         NOW,
         'A1',
       );
+      // Jobs in the way are waited for first; the lead hears the refusal when the wait has run out.
+      if (refusal !== 'preflight')
+        await service.run({
+          fleet: [limited('s1', 'rate_limited', 'claude-a-wrapper')],
+          config: settings,
+          nowMs: NOW + 10 * MINUTE,
+        });
       should(recorded.leads).have.length(1);
       const cause = recorded.leads[0]!.cause;
       should(cause.kind).not.equal('died');
@@ -152,6 +160,8 @@ interface Recorded {
   readonly notices: { sessionId: string; title: string; subject: string; key?: string }[];
   readonly events: { sessionId: string; type: string; data: Readonly<Record<string, unknown>> }[];
   readonly journal: string[];
+  /** The Activity rows written with the ledger, in order. */
+  readonly rows: WardenAction[];
   /** The ledger as the mover last wrote it. */
   ledger: unknown;
   /** The login each ferret is on now: a move changes it, as the real move restamps the session. */
@@ -219,6 +229,7 @@ function subject(
     notices: [],
     events: [],
     journal: [],
+    rows: [],
     ledger: options.ledger,
     agents: new Map([['s1', 'claude-a-wrapper']]),
   };
@@ -273,8 +284,9 @@ function subject(
     },
     ledger: {
       read: async () => (options.readLedger === undefined ? recorded.ledger : options.readLedger()),
-      write: async memory => {
+      write: async (memory, actions) => {
         recorded.ledger = memory;
+        recorded.rows.push(...(actions ?? []));
       },
     },
     notifyOwner: async notice => {
@@ -320,7 +332,7 @@ function subject(
     const { because: _because, reading: _reading, ...asked } = proposal;
     const row = raised.find(entry => entry.from === asked.from);
     const result = await service.approve(asked, settings, nowMs, row?.askId ?? 'A1');
-    if (result === 'moved' && row !== undefined) raised.splice(raised.indexOf(row), 1);
+    if ((result === 'moved' || result === 'waiting') && row !== undefined) raised.splice(raised.indexOf(row), 1);
     return result;
   };
   /** The login the move in flight was asked to go to. */
@@ -603,7 +615,7 @@ describe('WardenAutoMoveService.run', () => {
     should(result.actions[0]?.outcome).equal('held');
   });
 
-  it('should not stop a ferret’s jobs on its own, and not wait for them: an approved move that finds jobs running is refused', async () => {
+  it('should not stop a ferret’s jobs on its own: an approved move that finds jobs running waits for them', async () => {
     // Arrange
     const { recorded, sweep, approve } = subject({ jobs: () => [job] });
     const asked = await sweep();
@@ -611,13 +623,11 @@ describe('WardenAutoMoveService.run', () => {
     // Act
     const outcome = await approve();
 
-    // Assert: proposing touched nothing; the approved move reads the jobs and stays put.
+    // Assert: proposing touched nothing; the approved move reads the jobs, stays put and waits for them.
     should(asked.actions.map(action => action.outcome)).deepEqual(['held']);
     should(recorded.stoppedFor).deepEqual([]);
     should(recorded.moves).deepEqual([]);
-    should((outcome as { refused: string }).refused).match(
-      /its background jobs are still running \(pid 4242 \(bun\)\)/,
-    );
+    should(outcome).equal('waiting');
   });
 
   it('should journal an unreadable job read and carry on to the move: nothing held, nobody told', async () => {
@@ -645,14 +655,16 @@ describe('WardenAutoMoveService.run', () => {
     const settings = config({ forceStopBackground: true });
     await sweep(NOW, settings);
 
-    // Act
+    // Act: the approval waits for the jobs; when the wait has run out it is held for them
     const outcome = await approve(settings);
+    await sweep(NOW + 10 * MINUTE, settings);
 
     // Assert: held exactly as when stopping is not allowed.
+    should(outcome).equal('waiting');
     should(recorded.stoppedFor).deepEqual([]);
     should(recorded.moves).deepEqual([]);
-    should((outcome as { refused: string }).refused).match(
-      /its background jobs are still running \(pid 4242 \(bun\)\)\. The Warden does not stop a ferret's background jobs yet\. Approve it again once they have ended\./,
+    should(recorded.rows.map(row => row.detail).join('\n')).match(
+      /its background jobs are still running \(pid 4242 \(bun\)\) after waiting 10 minutes for them to end\. The Warden does not stop a ferret's background jobs yet\. The approval is over: move it yourself once they have ended\./,
     );
   });
 
@@ -662,12 +674,14 @@ describe('WardenAutoMoveService.run', () => {
     const settings = config({ forceStopBackground: true });
     await sweep(NOW, settings);
 
-    // Act
+    // Act: the approval waits for the jobs; when the wait has run out they are stopped and it is moved, with no second approval
     const outcome = await approve(settings);
+    await sweep(NOW + 10 * MINUTE, settings);
 
     // Assert
-    should(outcome).equal('moved');
+    should(outcome).equal('waiting');
     should(recorded.stoppedFor).deepEqual(['s1']);
+    should(recorded.moves).have.length(1);
   });
 
   it('should stop the ferret’s own jobs itself when force-stop is on, then move it WITHOUT forcing the safety check', async () => {
@@ -679,9 +693,11 @@ describe('WardenAutoMoveService.run', () => {
     // Act
     const outcome = await approve(settings);
 
-    // Assert: nothing was stopped when the move was only proposed.
+    // Assert: nothing was stopped when the move was only proposed, nor while it waited for the jobs.
     should(proposed.actions.map(action => action.outcome)).deepEqual(['held']);
-    should(outcome).equal('moved');
+    should(outcome).equal('waiting');
+    should(recorded.stoppedFor).deepEqual([]);
+    await sweep(NOW + 10 * MINUTE, settings);
     should(recorded.stoppedFor).deepEqual(['s1']);
     should(recorded.moves).deepEqual([
       {
@@ -708,13 +724,16 @@ describe('WardenAutoMoveService.run', () => {
     await sweep(NOW, settings);
     open = false;
 
-    // Act
+    // Act: the approval waits for the jobs; the card is opened again while they are being read at the end of the wait
     const outcome = await approve(settings);
+    open = false;
+    await sweep(NOW + 10 * MINUTE, settings);
 
     // Assert
+    should(outcome).equal('waiting');
     should(recorded.stoppedFor).deepEqual([]);
     should(recorded.moves).deepEqual([]);
-    should((outcome as { refused: string }).refused).containEql('it has an input card open');
+    should(recorded.rows.map(row => row.detail).join('\n')).containEql('it has an input card open');
   });
 
   it('should stop nothing and force nothing when force-stop is on but no job is in the way, and stay put on a refusal', async () => {
@@ -745,12 +764,14 @@ describe('WardenAutoMoveService.run', () => {
     const settings = config({ forceStopBackground: true });
     await sweep(NOW, settings);
 
-    // Act
+    // Act: the approval waits for the jobs, then they are stopped and one survives
     const outcome = await approve(settings);
+    await sweep(NOW + 10 * MINUTE, settings);
 
     // Assert
+    should(outcome).equal('waiting');
     should(recorded.moves).deepEqual([]);
-    should((outcome as { refused: string }).refused).match(/still running after the Warden stopped them: pid 4242/);
+    should(recorded.rows.map(row => row.detail).join('\n')).match(/still running after the Warden stopped them: pid 4242/);
     should(recorded.notices).have.length(1);
   });
 
@@ -969,13 +990,17 @@ describe('WardenAutoMoveService: what the owner’s words carry about a job', ()
     const proposed = await refused.sweep();
     const stayedPut = await refused.approve();
     await forced.sweep(NOW, settings);
-    const moved = await forced.approve(settings);
+    await forced.approve(settings);
+    const after = await forced.sweep(NOW + 10 * MINUTE, settings);
 
     // Assert
-    should(moved).equal('moved');
+    should(forced.recorded.moves).have.length(1);
     const ownerFacing = JSON.stringify([
       proposed.actions,
       stayedPut,
+      after.actions,
+      refused.recorded.rows,
+      forced.recorded.rows,
       refused.recorded.notices,
       forced.recorded.notices,
       refused.recorded.events,
@@ -2160,19 +2185,22 @@ describe('WardenAutoMoveService: respect the No — an owner who was asked is ne
     });
   }
 
-  it('should never move it by itself after a refused approval left it held for its background jobs', async () => {
-    // Arrange: asked; the owner says yes but a job is running, so the approval is refused and the hold becomes jobs.
+  it('should never move it by itself while an approval waits for its background jobs, nor after the wait ran out', async () => {
+    // Arrange: asked; the owner says yes but a job is running, so the approval waits for the jobs.
     const it_ = asked({ jobs: () => [job] });
     await it_.sweep();
-    const refused = await it_.approve();
+    const waiting = await it_.approve();
     it_.world.marked = [...both];
 
     // Act
     await it_.sweep(NOW + 2 * MINUTE);
+    const inside = it_.ledger().sessions.s1?.approvedWait;
+    await it_.sweep(NOW + 10 * MINUTE);
 
     // Assert
-    should((refused as { refused: string }).refused).match(/background jobs are still running/);
-    should(it_.ledger().sessions.s1?.held).equal('rate_limited|claude-a-wrapper|jobs');
+    should(waiting).equal('waiting');
+    should(inside).not.equal(undefined);
+    should(it_.ledger().sessions.s1?.approvedWait).equal(undefined);
     should(it_.recorded.moves).deepEqual([]);
     should(it_.recorded.proposed).have.length(1);
   });
@@ -2751,44 +2779,58 @@ describe('effort eligibility and recoverable move refusals', () => {
 
   it('pauses an approved retry before touching jobs, then retries that same approval', async () => {
     let attempts = 0;
+    const running = { current: [job] };
     const settings = config({ forceStopBackground: true });
     const it_ = subject({
       facts: async () => eligible(false),
-      jobs: () => [job],
+      jobs: () => running.current,
+      stop: () => {
+        running.current = [];
+        return { stopped: [job], survivors: [] };
+      },
       move: () => {
         if (++attempts === 1)
           throw new MovePreflightRefusal({ code: 'keep_changed', reason: 'pane changed after the gate' });
       },
     });
     await it_.sweep(NOW, settings);
-    should(await it_.approve(settings, NOW)).have.property('refused');
+    // The approval waits for the jobs; when the wait has run out they are stopped and the move is refused once.
+    should(await it_.approve(settings, NOW)).equal('waiting');
+    await it_.sweep(NOW + 10 * MINUTE, settings);
     should(it_.recorded.stoppedFor).have.length(1);
-    should(await it_.approve(settings, NOW + 1)).have.property('refused');
+    should(attempts).equal(1);
+    should(await it_.approve(settings, NOW + 10 * MINUTE + 1)).have.property('refused');
     should(attempts).equal(1);
     should(it_.recorded.stoppedFor).have.length(1);
-    should(await it_.approve(settings, NOW + 10 * MINUTE)).equal('moved');
+    should(await it_.approve(settings, NOW + 20 * MINUTE)).equal('moved');
     should(attempts).equal(2);
   });
 
   it('keeps the pause of an approved retry over a sweep that finds nothing to move', async () => {
     let attempts = 0;
+    const running = { current: [job] };
     const settings = config({ forceStopBackground: true });
     const it_ = subject({
       facts: async () => eligible(false),
-      jobs: () => [job],
+      jobs: () => running.current,
+      stop: () => {
+        running.current = [];
+        return { stopped: [job], survivors: [] };
+      },
       move: () => {
         if (++attempts === 1)
           throw new MovePreflightRefusal({ code: 'unusable', reason: 'its documents cannot be read' });
       },
     });
     await it_.sweep(NOW, settings);
-    should(await it_.approve(settings, NOW)).have.property('refused');
+    should(await it_.approve(settings, NOW)).equal('waiting');
+    await it_.sweep(NOW + 10 * MINUTE, settings);
     // Still there on the same login, but no longer on its limit: the sweep has nothing to move.
-    await it_.sweep(NOW + 1, settings, [limited('s1', 'idle')]);
-    should(await it_.approve(settings, NOW + 2)).have.property('refused');
+    await it_.sweep(NOW + 10 * MINUTE + 1, settings, [limited('s1', 'idle')]);
+    should(await it_.approve(settings, NOW + 10 * MINUTE + 2)).have.property('refused');
     should(attempts).equal(1);
     should(it_.recorded.stoppedFor).have.length(1);
-    should(await it_.approve(settings, NOW + 10 * MINUTE)).equal('moved');
+    should(await it_.approve(settings, NOW + 20 * MINUTE)).equal('moved');
   });
 
   it('remembers a ferret for its running retry pause alone, and forgets it once the pause is over', () => {
@@ -3448,26 +3490,191 @@ describe('autoMove.forceStopBackground changes nothing while the wiring cannot s
   });
 });
 
-describe('autoMove.waitMinutes: an approved move never waits', () => {
-  it('should refuse, move and stop the same whatever wait the file names (one click cannot wait)', async () => {
-    // WITH a job that blocks the move (the wiring cannot stop jobs): the move is refused whatever the wait says.
-    const run = async (waitMinutes: number) => {
-      const { recorded, sweep, approve } = subject({ jobs: () => [job], stopsJobs: false });
-      const settings = config({ waitMinutes });
-      await sweep(NOW, settings);
-      const outcome = await approve(settings);
-      return {
-        outcome,
-        moves: recorded.moves,
-        stopped: recorded.stoppedFor,
-        events: recorded.events.map(event => event.type),
-      };
-    };
-    const shortest = await run(1);
-    should((shortest.outcome as { refused: string }).refused).containEql('its background jobs are still running');
-    should(shortest.moves).deepEqual([]);
-    should(shortest.stopped).deepEqual([]);
-    should(await run(60)).deepEqual(shortest);
+describe('autoMove.waitMinutes: an approved move waits for its ferret’s jobs, then is made without a second approval', () => {
+  const at = (minutes: number) => NOW + minutes * MINUTE;
+  const HOURS = 60 * MINUTE;
+  /** The lead is also told of the proposal ("not allowed"); what these rows are about is the lead told of the JOBS. */
+  const jobsLeads = (w: ReturnType<typeof world>) =>
+    w.recorded.leads.filter(request => (request.cause as { why?: { code?: string } }).why?.code === 'jobs');
+  const free = (status: string) => [limited('s1', status, 'claude-a-wrapper')];
+  const world = (running: { current: readonly AgentJob[] }, extra: Parameters<typeof subject>[0] = {}) =>
+    subject({ jobs: () => running.current, stopsJobs: false, ...extra });
+  /** The sweep raises the proposal, the owner approves it, with the jobs running. */
+  const approved = async (w: ReturnType<typeof world>, settings: WardenConfig = config()) => {
+    await w.sweep(NOW, settings);
+    return await w.approve(settings, NOW);
+  };
+
+  it('should answer "waiting", move nothing, tell nobody, and show the owner a row with the masked jobs at once', async () => {
+    const w = world({ current: [job] });
+
+    const answer = await approved(w);
+
+    should(answer).equal('waiting');
+    should(w.recorded.moves).deepEqual([]);
+    should(w.recorded.stoppedFor).deepEqual([]);
+    should(jobsLeads(w)).deepEqual([]);
+    should(w.ledger().sessions.s1?.approvedWait).deepEqual({
+      at: '2026-11-01T12:00:00.000Z',
+      askId: 'A1',
+      from: 'claude-a-wrapper',
+      to: 'claude-b-wrapper',
+      trigger: 'rate_limited',
+      episode: EPISODE,
+    });
+    const detail = w.recorded.rows.at(-1)?.detail ?? '';
+    should(detail)
+      .containEql('Approved')
+      .and.containEql('waits up to 10 minutes')
+      .and.containEql('pid 4242 (bun)')
+      .and.containEql('without a second approval');
+    should(detail).not.containEql('bun run dev');
+  });
+
+  it('should stay silent inside the wait: no row, no move, no new proposal', async () => {
+    const w = world({ current: [job] });
+    await approved(w);
+    const rows = w.recorded.rows.length;
+
+    const inside = await w.sweep(at(5), config());
+
+    should(inside.actions).deepEqual([]);
+    should(w.recorded.rows).have.length(rows);
+    should(w.recorded.moves).deepEqual([]);
+    should(w.recorded.proposed).have.length(1);
+  });
+
+  it('should make the move at once, with no second approval, when the jobs end by themselves', async () => {
+    const running = { current: [job] };
+    const w = world(running);
+    await approved(w);
+
+    running.current = [];
+    const result = await w.sweep(at(3), config());
+
+    should(w.recorded.moves).have.length(1);
+    should(w.recorded.moves[0]).containEql({ sessionId: 's1', agent: 'claude-b-wrapper' });
+    should([...result.moved]).eql(['s1']);
+    should(w.ledger().sessions.s1?.approvedWait).equal(undefined);
+    should(jobsLeads(w)).deepEqual([]);
+  });
+
+  it('should end the approval and tell the lead ONCE with the jobs when the wait has run out', async () => {
+    const w = world({ current: [job] });
+    await approved(w);
+
+    await w.sweep(at(10), config());
+    await w.sweep(at(20), config());
+
+    should(w.recorded.moves).deepEqual([]);
+    should(w.ledger().sessions.s1?.approvedWait).equal(undefined);
+    should(new Set(jobsLeads(w).map(request => request.causeKey)).size).equal(1);
+    should(jobsLeads(w)[0]?.cause).containEql({
+      why: { code: 'jobs', jobs: 'pid 4242 (bun)', approved: true, waitedMinutes: 10 },
+    });
+    should(w.recorded.rows.map(row => row.detail).join('\n')).containEql('The approval is over');
+  });
+
+  it('should read waitMinutes again at every sweep, and not double the wait when it is approved twice', async () => {
+    const w = world({ current: [job] });
+    await approved(w, config({ waitMinutes: 30 }));
+    should(await w.approve(config({ waitMinutes: 30 }), at(5))).equal('waiting');
+    should(w.ledger().sessions.s1?.approvedWait?.at).equal('2026-11-01T12:00:00.000Z');
+
+    await w.sweep(at(10), config({ waitMinutes: 30 }));
+    should(jobsLeads(w)).deepEqual([]);
+    await w.sweep(at(11), config({ waitMinutes: 5 }));
+
+    should(jobsLeads(w)).have.length(1);
+  });
+
+  it('should end the wait, with the reason in a row, when a hold is set meanwhile', async () => {
+    let held: string | undefined;
+    const w = world({ current: [job] }, { holdNow: () => held });
+    await approved(w);
+
+    held = 'a person is typing to it';
+    await w.sweep(at(3), config());
+
+    should(w.recorded.moves).deepEqual([]);
+    should(w.ledger().sessions.s1?.approvedWait).equal(undefined);
+    should(w.recorded.rows.map(row => row.detail).join('\n'))
+      .containEql('a person is typing to it')
+      .and.containEql('The approval is over');
+  });
+
+  it('should end the wait when someone moved the ferret to another login meanwhile', async () => {
+    const w = world({ current: [job] });
+    await approved(w);
+
+    w.recorded.agents.set('s1', 'claude-c-wrapper');
+    await w.sweep(at(3), config());
+
+    should(w.recorded.moves).deepEqual([]);
+    should(w.ledger().sessions.s1?.approvedWait).equal(undefined);
+    should(w.recorded.rows.map(row => row.detail).join('\n')).containEql('no longer on claude-a-wrapper');
+  });
+
+  it('should end the wait when the login it was approved to cannot take it any more', async () => {
+    let current = fleetFacts;
+    const w = world({ current: [job] }, { facts: async () => current });
+    await approved(w);
+
+    current = facts({
+      runtimes: [runtime('claude-a'), runtime('claude-c')],
+      credentials: [credential('claude-a-login'), credential('claude-c-login')],
+      tools: [tool('claude', true)],
+    });
+    await w.sweep(at(3), config());
+
+    should(w.recorded.moves).deepEqual([]);
+    should(w.ledger().sessions.s1?.approvedWait).equal(undefined);
+    should(w.recorded.rows.map(row => row.detail).join('\n')).containEql('claude-b-wrapper cannot take it now');
+  });
+
+  it.each(['running', 'stopped'])(
+    'should end the wait, and tell nobody it moved, when the ferret is %s: it left its limit (a new turn, a Stop, a restart)',
+    async status => {
+      const w = world({ current: [job] });
+      await approved(w);
+
+      await w.sweep(at(3), config(), [limited('s1', status, 'claude-a-wrapper')]);
+
+      should(w.recorded.moves).deepEqual([]);
+      should(w.ledger().sessions.s1?.approvedWait).equal(undefined);
+      should(w.recorded.rows.map(row => row.detail).join('\n')).containEql('no longer waiting on its limit');
+    },
+  );
+
+  it('should carry on after a daemon restart: the wait is in the ledger, and the jobs ending moves it', async () => {
+    const before = world({ current: [job] });
+    await approved(before);
+
+    const after = subject({ ledger: before.recorded.ledger, jobs: () => [], stopsJobs: false });
+    await after.sweep(at(3), config());
+
+    should(after.recorded.moves).have.length(1);
+    should(after.recorded.moves[0]).containEql({ agent: 'claude-b-wrapper' });
+  });
+
+  it('should wait in full again for the next limit hours later, after a limit that went away or a Stop', async () => {
+    const w = world({ current: [job] });
+    await approved(w);
+    // The limit goes away (a Stop meanwhile): the approval is over, and its wait with it.
+    await w.sweep(at(2), config(), free('stopped'));
+    should(w.ledger().sessions.s1?.approvedWait).equal(undefined);
+
+    // The next limit, three hours later, is a new proposal; its approval waits in full, not for what is left of the first wait.
+    await w.sweep(NOW + 3 * HOURS, config());
+    const again = await w.approve(config(), NOW + 3 * HOURS);
+
+    should(again).equal('waiting');
+    should(w.ledger().sessions.s1?.approvedWait?.at).equal(new Date(NOW + 3 * HOURS).toISOString());
+    should(jobsLeads(w)).deepEqual([]);
+    await w.sweep(NOW + 3 * HOURS + 9 * MINUTE, config());
+    should(jobsLeads(w)).deepEqual([]);
+    await w.sweep(NOW + 3 * HOURS + 10 * MINUTE, config());
+    should(jobsLeads(w)).have.length(1);
   });
 });
 
@@ -3548,6 +3755,20 @@ describe('autoMove.waitMinutes: a move by itself waits for the ferret’s jobs',
     should(recorded.moves).have.length(1);
     should(recorded.leads).deepEqual([]);
     should(ledger().sessions.s1?.asked).equal(undefined);
+  });
+
+  it('should wait in full again for the next limit hours later, after a limit that went away or a Stop', async () => {
+    const running = { current: [job] };
+    const { recorded, ledger, sweep } = world(running);
+    await sweep(NOW, config());
+    await sweep(at(2), config(), [limited('s1', 'stopped', 'claude-a-wrapper')]);
+    should(ledger().sessions.s1?.asked).equal(undefined);
+
+    const again = await sweep(NOW + 3 * 60 * MINUTE, config());
+
+    should(again.actions[0]?.detail).containEql('waits up to 10 minutes');
+    should(ledger().sessions.s1?.asked?.at).equal(new Date(NOW + 3 * 60 * MINUTE).toISOString());
+    should(recorded.leads).deepEqual([]);
   });
 
   it('should start a new wait for jobs that come back after one ended', async () => {

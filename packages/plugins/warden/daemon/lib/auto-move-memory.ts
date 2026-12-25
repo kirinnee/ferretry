@@ -81,6 +81,8 @@ export function settle(
       ...(entry.stay === undefined ? {} : { stay: entry.stay }),
       ...(entry.vetoTold === undefined ? {} : { vetoTold: entry.vetoTold }),
       ...(askedStill && entry.asked !== undefined ? { asked: entry.asked } : {}),
+      // An approved wait is ended by the sweep that finds why (and says so), never silently by this clean-up.
+      ...(entry.approvedWait === undefined ? {} : { approvedWait: entry.approvedWait }),
       ...(heldStill && entry.held !== undefined ? { held: entry.held } : {}),
       ...(failedStill && entry.failedMoves !== undefined ? { failedMoves: entry.failedMoves } : {}),
       ...(proposedStill && entry.proposed !== undefined ? { proposed: entry.proposed } : {}),
