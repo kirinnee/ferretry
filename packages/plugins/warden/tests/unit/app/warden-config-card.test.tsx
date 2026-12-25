@@ -1050,7 +1050,7 @@ describe('c58-22 the Jev key warden.yaml does or does not name', () => {
 
 describe('the Warden save bar, when a change waits for the owner', () => {
   const WAITS = 'Saved for your approval, not applied.';
-  const LINE = 'A change to these settings waits for your yes. Until then the previous settings stay in effect.';
+  const LINE = 'A change to these settings waits for your yes. Until then the old settings stay in effect.';
   const NOW = 'Saved — in effect now.';
   const LOOSEN = 'Turns on: the Warden may stop background jobs by itself.';
 
