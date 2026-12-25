@@ -19,7 +19,7 @@ import {
 } from './fixed-layer.ts';
 import { deepMergeSettings, pinnedOverlay } from './settings.ts';
 import { startupModelArguments } from './startup.ts';
-import { ownStatusLineCommand, USAGE_STAMP_FILE, usageStatusLine } from './statusline.ts';
+import { ownStatusLine, USAGE_STAMP_FILE, usageStatusLine } from './statusline.ts';
 import { SEND_NOW_KEYBINDINGS } from './send-now.ts';
 
 /**
@@ -199,9 +199,9 @@ export function homeText(inputs: HomeInputs): HomeText {
   // keys, so a pinned launch reads the project's settings from nowhere else.
   const pin = projectPinOf(inputs.parts);
   // The person's own status line (their settings, else the approved project's last one) is chained, never replaced.
-  const ownLine = (pin?.documents ?? []).reduce<string | undefined>(
-    (found, document) => ownStatusLineCommand(document) ?? found,
-    ownStatusLineCommand(own),
+  const ownLine = (pin?.documents ?? []).reduce<ReturnType<typeof ownStatusLine>>(
+    (found, document) => ownStatusLine(document) ?? found,
+    ownStatusLine(own),
   );
   const withUsage =
     inputs.login === undefined || inputs.login === '' || inputs.home === undefined || inputs.home === ''
@@ -212,7 +212,8 @@ export function homeText(inputs: HomeInputs): HomeText {
             fyCommand: inputs.fyCommand ?? 'fy',
             login: inputs.login,
             stamp: `${inputs.home}/${USAGE_STAMP_FILE}`,
-            own: ownLine,
+            own: ownLine?.command,
+            extra: ownLine?.extra,
           }),
         };
   const overlay = pin === undefined ? withUsage : pinnedOverlay(pin.documents, withUsage);

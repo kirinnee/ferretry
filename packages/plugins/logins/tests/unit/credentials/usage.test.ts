@@ -3,6 +3,7 @@ import should from 'should';
 import {
   claudeStatuslineCommand,
   clampUsagePercent,
+  growingPassiveUsage,
   isAtLimit,
   normalizeResetAt,
   PassiveUsageRecordSchema,
@@ -97,5 +98,63 @@ describe('PassiveUsageRecordSchema', () => {
     });
     should(PassiveUsageRecordSchema.safeParse({ version: 2, source: 'codex-rollout', at: 5 }).success).be.false();
     should(PassiveUsageRecordSchema.safeParse({ version: 1, source: 'guess', at: 5 }).success).be.false();
+  });
+});
+
+describe('growingPassiveUsage (inside one window usage only grows)', () => {
+  const MIN = 60_000;
+  const HOUR = 60 * MIN;
+  const reading = (
+    at: number,
+    five?: { usedPercent: number; resetAt: number },
+    week?: { usedPercent: number; resetAt: number },
+  ) => ({
+    version: 1 as const,
+    source: 'claude-statusline' as const,
+    at,
+    ...(five === undefined ? {} : { fiveHour: five }),
+    ...(week === undefined ? {} : { weekly: week }),
+  });
+
+  it('keeps the stored window for the same reset and a lower percent, so an idle ferret cannot make an old number fresh', () => {
+    const kept = reading(1_000, { usedPercent: 96, resetAt: 5 * HOUR });
+
+    should(growingPassiveUsage(kept, reading(2_000, { usedPercent: 40, resetAt: 5 * HOUR + 20_000 }))).equal(undefined);
+  });
+
+  it('takes a later reset (the new window) and a higher percent of the same window', () => {
+    const kept = reading(1_000, { usedPercent: 96, resetAt: 5 * HOUR });
+
+    should(growingPassiveUsage(kept, reading(2_000, { usedPercent: 3, resetAt: 10 * HOUR }))?.fiveHour).eql({
+      usedPercent: 3,
+      resetAt: 10 * HOUR,
+    });
+    should(growingPassiveUsage(kept, reading(2_000, { usedPercent: 97, resetAt: 5 * HOUR }))?.fiveHour?.usedPercent).equal(97);
+  });
+
+  it('drops a window with an earlier reset than the stored one', () => {
+    const kept = reading(1_000, { usedPercent: 96, resetAt: 5 * HOUR });
+
+    should(growingPassiveUsage(kept, reading(2_000, { usedPercent: 40, resetAt: 5 * HOUR - 2 * MIN }))).equal(undefined);
+  });
+
+  it('decides each window on its own and renews the time only when something was taken', () => {
+    const kept = reading(1_000, { usedPercent: 96, resetAt: 5 * HOUR }, { usedPercent: 10, resetAt: 100 * HOUR });
+
+    const merged = growingPassiveUsage(
+      kept,
+      reading(2_000, { usedPercent: 40, resetAt: 5 * HOUR }, { usedPercent: 12, resetAt: 100 * HOUR }),
+    );
+
+    should(merged?.at).equal(2_000);
+    should(merged?.fiveHour).eql({ usedPercent: 96, resetAt: 5 * HOUR });
+    should(merged?.weekly).eql({ usedPercent: 12, resetAt: 100 * HOUR });
+  });
+
+  it('takes a reading as it comes when nothing is stored, and leaves a stored one that is not older', () => {
+    const next = reading(2_000, { usedPercent: 40, resetAt: 5 * HOUR });
+
+    should(growingPassiveUsage(undefined, next)).equal(next);
+    should(growingPassiveUsage(reading(2_000, { usedPercent: 1, resetAt: HOUR }), next)).equal(undefined);
   });
 });

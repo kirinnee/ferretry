@@ -34,7 +34,7 @@ import {
 } from '../../lib/credentials/credential-folder.ts';
 import { isHarness, isKind } from '../../lib/shared/harness.ts';
 import type { FleetTokenRefreshPort } from '../../lib/credentials/token-refresh.ts';
-import { PassiveUsageRecordSchema, type PassiveUsageRecord } from '../../lib/credentials/usage.ts';
+import { growingPassiveUsage, PassiveUsageRecordSchema, type PassiveUsageRecord } from '../../lib/credentials/usage.ts';
 import { classifyCredential, type CredentialMaterial } from '../../lib/shared/identity.ts';
 import { readClaudeAuthFacts } from '../../lib/credentials/credential-status.ts';
 import type { CredentialStoreCheck, CredentialStoreInspection } from '../../lib/shared/store-inspection.ts';
@@ -395,8 +395,10 @@ export class OwnedLoginStore {
     const turn = before.then(async () => {
       // An older reading never replaces a newer persisted one (an exhausted login must not read as free after a restart).
       const kept = await this.#readPassive(`${folder}/usage.json`);
-      if (kept !== undefined && kept.at >= record.at) return;
-      await this.root.writeText(path, `${JSON.stringify(record)}\n`);
+      // Inside one window usage only grows: an older time, an older window or a lower figure of the same window never replaces it.
+      const next = growingPassiveUsage(kept, record);
+      if (next === undefined) return;
+      await this.root.writeText(path, `${JSON.stringify(next)}\n`);
     });
     const settled = turn.catch(() => undefined);
     this.#passiveWrites.set(path, settled);

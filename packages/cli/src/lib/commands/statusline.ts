@@ -67,6 +67,49 @@ function resetAt(value: unknown): number | undefined {
   return Math.trunc(milliseconds);
 }
 
+
+/** Two resets this close (one minute) are the same window: the provider's own stamp moves by a little between calls. */
+const SAME_WINDOW_MS = 60_000;
+
+/**
+ * INSIDE ONE WINDOW USAGE ONLY GROWS. A ferret that has been idle redraws its status line (a resize, a mode change, a restart)
+ * and hands over its LAST answer's number under a NEW time, which would read as fresh over what a working ferret on the same
+ * login wrote a minute ago. So, each window on its own: the same reset and a LOWER percent keeps what is stored; an EARLIER
+ * reset is an old window and is dropped; a LATER reset is the new window and is taken. A window with no reset or no stored
+ * counterpart is taken as it comes.
+ */
+function growingWindow(kept: StatuslineWindow | undefined, next: StatuslineWindow | undefined): { readonly window: StatuslineWindow | undefined; readonly taken: boolean } {
+  if (next === undefined) return { window: undefined, taken: false };
+  if (kept?.resetAt === undefined || next.resetAt === undefined) return { window: next, taken: true };
+  if (next.resetAt < kept.resetAt - SAME_WINDOW_MS) return { window: kept, taken: false };
+  const same = Math.abs(next.resetAt - kept.resetAt) <= SAME_WINDOW_MS;
+  if (same && kept.usedPercent !== undefined && (next.usedPercent === undefined || next.usedPercent < kept.usedPercent))
+    return { window: kept, taken: false };
+  return { window: next, taken: true };
+}
+
+/**
+ * What to store when `next` arrives over `kept`: each window decided alone ({@link growingWindow}). `undefined`: nothing of
+ * `next` is taken, so the file stays as it is and its time is not renewed. A window `next` does not carry is not carried.
+ */
+export function growingUsage(
+  kept: StatuslineUsageRecord | undefined,
+  next: StatuslineUsageRecord,
+): StatuslineUsageRecord | undefined {
+  if (kept === undefined) return next;
+  if (kept.at >= next.at) return undefined;
+  const short = growingWindow(kept.fiveHour, next.fiveHour);
+  const long = growingWindow(kept.weekly, next.weekly);
+  if (!short.taken && !long.taken) return undefined;
+  return {
+    version: 1,
+    source: 'claude-statusline',
+    at: next.at,
+    ...(short.window === undefined ? {} : { fiveHour: short.window }),
+    ...(long.window === undefined ? {} : { weekly: long.window }),
+  };
+}
+
 function windowOf(raw: unknown, at: number): { readonly window?: StatuslineWindow; readonly measured: boolean } {
   const record = asRecord(raw);
   const usedPercent = percent(record.used_percentage);
