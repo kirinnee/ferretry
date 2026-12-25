@@ -49,8 +49,6 @@ export interface DeviceCodeAskCard {
   readonly agentName: string;
   readonly context: string;
   readonly howToResolve: string;
-  /** What its agenda says: that page shows no code, so it names where the code is. */
-  readonly agendaContext: string;
 }
 
 interface DeviceCodeAsksPort {
@@ -172,7 +170,6 @@ export class DeviceCodeService {
       id: request.id,
       ...deviceCodeAskWords(request, reading.label),
       agentName: request.agentName,
-      agendaContext: `${request.agentName} started ${request.program ?? 'a program that is not proved'} in its terminal ${request.terminal}, and it printed a device code. The code is in the window that opens by itself, and here under Updates. Check it before you approve anything on your phone.`,
     });
     if (!raised.ok) return stopped(call.tool, 'The owner could not be asked right now; try again later.');
     this.#held.set(request.id, { request, askId: raised.id, digest, tool: call.tool });

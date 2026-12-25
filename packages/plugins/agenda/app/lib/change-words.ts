@@ -5,6 +5,7 @@
  * ordinary one-press option; another raiser with the same need is a decision for later, not for this rule.
  */
 
+import { REQUEST_ENDED } from '@ferretry/core-asks/contract/v2';
 import type { AgendaRound } from './agenda-round.ts';
 
 /** The plugin whose question this is. */
@@ -65,15 +66,21 @@ export const alreadyAnswered = (round: Pick<AgendaRound, 'agenda'>, thisDevice =
   return thisDevice ? `Already answered: ${label}.` : `Already answered on another device: ${label}.`;
 };
 
-/** The words for a refusal with code `closed`, from the round read again: answered, or closed without an answer (withdrawn, replaced), or not read. */
+/**
+ * The words for a refusal with code `closed`, from the round read again: answered, a Request that ran out of time, closed without an answer
+ * (withdrawn, replaced), or not read. A ferret's item whose time ran out went to the Inbox (`place`) and was closed by something else.
+ */
 export const closedSentence = (
-  round: (Pick<AgendaRound, 'agenda'> & { readonly state?: string }) | undefined,
+  round:
+    | (Pick<AgendaRound, 'agenda'> & Partial<Pick<AgendaRound, 'request'>> & { readonly state?: string })
+    | undefined,
   thisDevice: boolean,
 ): string => {
   // No round read (a bad line again): nothing is known about whose answer closed it, so nothing is said about the owner's.
   if (round === undefined) return 'This question is already closed.';
-  return round.state === 'answered'
-    ? alreadyAnswered(round, thisDevice)
+  if (round.state === 'answered') return alreadyAnswered(round, thisDevice);
+  return round.request?.expired !== undefined && round.request.place === 'request'
+    ? REQUEST_ENDED
     : 'This question was closed before your answer arrived.';
 };
 

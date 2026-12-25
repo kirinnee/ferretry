@@ -1,5 +1,6 @@
 import { HELD_ANSWER_REFUSED, isHeldChangeRow } from './held-change.ts';
 import {
+  REQUEST_ENDED,
   type AgendaReplyInput,
   AgendaReplyInputSchema,
   type AgendaRound,
@@ -46,7 +47,8 @@ export async function answerAgenda(
   // Run inside the ask's queue, on the row as it stands: a retry of a reply already recorded never gets here (its request id answers
   // from the stamp), so every reply that does is to the CURRENT round of an agenda that is still open, at the version it was read at.
   const check = async (row: AskDb): Promise<void> => {
-    if (row.state !== 'open') throw new AskRefusedError('that ask is closed', 'closed');
+    if (row.state !== 'open')
+      throw new AskRefusedError(row.close_reason === 'expired' ? REQUEST_ENDED : 'that ask is closed', 'closed');
     // A held change is opened, never answered: only a Later (it stays open) is taken.
     if (parsed.reply.type !== 'later' && isHeldChangeRow(row))
       throw new AskRefusedError(HELD_ANSWER_REFUSED, 'invalid');

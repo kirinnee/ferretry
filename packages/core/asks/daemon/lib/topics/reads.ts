@@ -276,7 +276,7 @@ function listedAgendas(
   };
 }
 
-/** The topics, as Find rows (one page): the same summary rows every ask list is. */
+/** The topics, as Find rows (one page): the same summary rows every ask list is. One an older build made beside a Request is no topic of his. */
 export function topics(
   ctx: TopicsContext,
   caller: string,
@@ -284,6 +284,7 @@ export function topics(
 ) {
   return ctx.deps.asks.find(caller, {
     type: ['topic'],
+    requests: 'none',
     state: query.state ?? ['open'],
     ...(query.limit === undefined ? {} : { limit: query.limit }),
     ...(query.cursor === undefined ? {} : { cursor: query.cursor }),

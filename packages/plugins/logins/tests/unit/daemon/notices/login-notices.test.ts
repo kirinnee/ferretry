@@ -372,13 +372,15 @@ describe('review 1 fixes', () => {
     await w.notices.reconcile();
     await w.notices.reconcile();
     expect(queries.length).toBeGreaterThan(0);
-    // one row by one key, or (the sweep of its one-off requests) the start of a key of its own: twice a pass, however many logins there are
+    // one row by one key (its own, or its twin's), or (the sweep of its one-off requests) the start of a key of its own: twice a pass, however many logins there are
     const own = (key: string | undefined): boolean => key?.startsWith('logins.') === true;
     const swept = queries.filter(query => query.keyPrefix !== undefined);
     expect(swept).toHaveLength(4);
     expect(swept.every(query => own(query.keyPrefix?.replace(/^oneoff:/u, '')))).toBe(true);
     expect(
-      queries.filter(query => query.keyPrefix === undefined).every(query => query.limit === 1 && own(query.key)),
+      queries
+        .filter(query => query.keyPrefix === undefined)
+        .every(query => query.limit === 1 && own(query.key?.replace(/^oneoff:/u, ''))),
     ).toBe(true);
   });
 

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { testDaemon } from '../../../../core/kernel/testing/test-daemon.ts';
 import { AskRowsPageSchema } from '../../contract/index.ts';
 import { closedEntry } from '../../app/lib/places-log.ts';
-import { requestsOf } from '../../app/lib/places.ts';
+import { inboxRows, requestsOf } from '../../app/lib/places.ts';
 
 setDefaultTimeout(120_000);
 
@@ -155,9 +155,12 @@ describe('the four places over a real daemon (SIT)', () => {
     expect(made.status, `${made.text}\n${logs.slice(-1500)}`).toBe(200);
     const agendaId = (made.json().id ?? (made.json().agenda as { id?: string } | undefined)?.id) as string;
 
-    // It is in Requests: an open row on the owner's turn at interrupt-now urgency, by the app's own rule.
+    // It is an item in the Inbox: however urgent, only what the machine marks is a Request.
     const open = await list('state=open&sort=-urgency&limit=25');
-    expect(requestsOf(open).map(row => String(row.id))).toContain(agendaId);
+    expect(inboxRows(open, 'needs').map(row => String(row.id))).toContain(agendaId);
+    expect(requestsOf(open).map(row => String(row.id))).not.toContain(agendaId);
+    expect((await list('state=open&requests=none&limit=25')).map(row => String(row.id))).toContain(agendaId);
+    expect((await list('state=open&requests=only&limit=25')).map(row => String(row.id))).not.toContain(agendaId);
 
     // The owner answers it (the one exactly-once answer path).
     const read = await call('GET', `/v1/agendas/${agendaId}`);
@@ -168,10 +171,10 @@ describe('the four places over a real daemon (SIT)', () => {
     });
     expect(answered.status, `${answered.text}\n${logs.slice(-1500)}`).toBe(200);
 
-    // It left Requests and is in the Log.
-    expect(requestsOf(await list('state=open&sort=-urgency&limit=25')).map(row => String(row.id))).not.toContain(
-      agendaId,
-    );
+    // It left the Inbox and is in the Log.
+    expect(
+      inboxRows(await list('state=open&sort=-urgency&limit=25'), 'needs').map(row => String(row.id)),
+    ).not.toContain(agendaId);
     const closed = await list('state=answered,dismissed&sort=-at&limit=25');
     const entry = closed.filter(row => row.id === agendaId).map(closedEntry)[0];
     expect(entry?.detail).toBe('Answered');

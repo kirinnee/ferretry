@@ -3,12 +3,10 @@
  * Find page holds. Nothing here reads, sends or draws: `features/places` draws them, `ask-answer.ts` still decides what an
  * answer is, and the daemon still stores every row once. The Log is a VIEW (`places-log.ts`), never a second store.
  *
- * What counts as a Request: a row on the owner's turn that stops work and cannot wait for the next look at the Inbox. Today a
- * row says so in two ways: a secure entry (`input`, which only the shared Requests modal may take) and an interrupt-now
- * urgency (3). The ask fields that will say it outright (expiry, default, place) are not stored yet; when they are, THIS file is
- * the one place that changes.
+ * What counts as a Request is the MACHINE's word, never this file's: a row carries `request` when it is one (`requestMark`, Asks).
  */
 
+import { withoutTwins } from '@ferretry/core-asks/contract/v2';
 import { AGENDA_FIRST_PAGE, type AskRow } from '../../contract/index.ts';
 import { type AskAnswer, askAnswers } from './ask-answer.ts';
 import { AGENDA_QUERY, type AskQuery } from './ask-find.ts';
@@ -44,35 +42,40 @@ export const placeHref = (agendaHref: string, place: Place): string =>
 
 /** Requests and the Inbox are ONE read: every open ask, urgent first. */
 export const OPEN_QUERY: AskQuery = AGENDA_QUERY;
-/** The topics you follow. */
-export const TOPICS_QUERY: AskQuery = { state: ['open'], type: ['topic'], sort: '-at', limit: AGENDA_FIRST_PAGE };
+/** The topics you follow. Never the topic an older build made beside a Request: that belongs to the Requests. */
+export const TOPICS_QUERY: AskQuery = {
+  state: ['open'],
+  type: ['topic'],
+  requests: 'none',
+  sort: '-at',
+  limit: AGENDA_FIRST_PAGE,
+};
 /** Closed agendas, newest first: the Inbox's Done filter and the Log's first source. */
 export const CLOSED_QUERY: AskQuery = { state: ['answered', 'dismissed'], sort: '-at', limit: AGENDA_FIRST_PAGE };
-/** Archived topics, newest first: the Log's second source. */
+/** Archived topics, newest first: the Log's second source. Without those of Requests, as {@link TOPICS_QUERY}. */
 export const ARCHIVED_QUERY: AskQuery = {
   state: ['archived'],
   type: ['topic'],
+  requests: 'none',
   sort: '-at',
   limit: AGENDA_FIRST_PAGE,
 };
 
 // ─── requests ───────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** Whether a row is a Request: open, on the owner's turn, and either a secure entry or interrupt-now. */
+/**
+ * Whether a row stands under Requests: open, on the owner's turn, and marked by the machine as one (`request-rows.ts`: an approval, a code, a
+ * sign-in, a held setting). How urgent an item is makes no Request of it.
+ */
 export const isRequest = (row: AskRow): boolean =>
-  row.state === 'open' &&
-  row.waiting === 'owner' &&
-  row.type !== 'topic' &&
-  row.type !== 'notice' &&
-  (row.type === 'input' || row.urgency === 3);
+  row.state === 'open' && row.waiting === 'owner' && row.type !== 'topic' && row.request !== undefined;
 
 /** Whether a Request opens the shared Requests modal (a secure entry); any other opens its own page. */
 export const opensRequestModal = (row: AskRow): boolean => row.type === 'input';
 
-/** The open Requests, most urgent first and, among equals, the one waiting longest (closest to its expiry) first. */
+/** The open Requests, each once (`withoutTwins`), most urgent first and, among equals, the one waiting longest (closest to its expiry) first. */
 export const requestsOf = (rows: readonly AskRow[]): readonly AskRow[] =>
-  rows
-    .filter(isRequest)
+  withoutTwins(rows.filter(isRequest))
     .map((row, index) => ({ row, index }))
     .sort((a, b) => b.row.urgency - a.row.urgency || Date.parse(a.row.at) - Date.parse(b.row.at) || a.index - b.index)
     .map(({ row }) => row);

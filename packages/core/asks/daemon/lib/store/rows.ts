@@ -1,5 +1,5 @@
 import type { AskAbout, AskFull, AskId, AskRow } from '../../../contract/v2/index.ts';
-import { clipAtWord, fitRow, harnessPromptFlag, NOTICE_LINE_LENGTH } from '../../../contract/v2/index.ts';
+import { clipAtWord, fitRow, harnessPromptFlag, NOTICE_LINE_LENGTH, requestFlag } from '../../../contract/v2/index.ts';
 
 /** One row of `asks`, as SQLite hands it back (snake_case, `null` for absent). */
 export interface AskDb {
@@ -107,6 +107,7 @@ export function toRow(row: AskListDb, now: string): AskRow {
     at: row.raised_at,
     ...(summary === '' ? {} : { summary }),
     ...harnessPromptFlag(row.raised_by, row.raise_key),
+    ...requestFlag({ type: row.kind, raisedBy: row.raised_by, raiser: row.raiser, raiseKey: row.raise_key }),
   });
 }
 
