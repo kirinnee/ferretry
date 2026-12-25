@@ -33,6 +33,7 @@ import { createHash } from 'node:crypto';
 import { hiddenValue, rawTextHoldsSecret } from '@ferretry/std/credential-words';
 import { definePort } from '../../contract/define.ts';
 import type { HeldConfig as HeldConfigEdit, Log } from '../../contract/ports.ts';
+import { cannotBeAllowed } from './held-for-agents.ts';
 import type { ConfigFileMove } from './state-change.ts';
 
 /** What one Request line says of an option of the choice. */
@@ -303,7 +304,15 @@ export function heldRequestOf(
       action: {
         type: 'choice',
         options: [
-          { id: 'allow', label: 'Allow', detail: 'Put the change into effect.' },
+          // Asks takes a choice only with two options and a yes that is one of them, so the option stays when the change cannot be
+          // allowed here; its words say so (an answer here changes nothing, and the card has no Allow button).
+          edit.sentences.some(cannotBeAllowed)
+            ? {
+                id: 'allow',
+                label: 'Allow (not possible here)',
+                detail: 'It holds something that cannot be shown: open the file and add it yourself.',
+              }
+            : { id: 'allow', label: 'Allow', detail: 'Put the change into effect.' },
           { id: 'refuse', label: 'Refuse', detail: 'Drop the change; the earlier version stays.' },
         ],
         recommended: 'refuse',
