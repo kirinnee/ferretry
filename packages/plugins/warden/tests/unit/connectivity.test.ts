@@ -2,7 +2,8 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import type { Outage } from '../../contract/outages.ts';
 import { Connectivity, type OutageStore } from '../../daemon/lib/connectivity.ts';
-import { type Reach, TEST_FRESH_MS, VERDICT_BOUND_MS } from '../../daemon/lib/outage.ts';
+import { gated, OfflineRefusedError } from '../../daemon/lib/offline-guard.ts';
+import { type Reach, SILENT_CONFIRM_MS, TEST_FRESH_MS, VERDICT_BOUND_MS } from '../../daemon/lib/outage.ts';
 
 const HOSTS = ['anthropic', 'openai'];
 
@@ -543,5 +544,115 @@ describe('a test run after something failed that the cache cannot explain (reche
     should(await early).equal('unknown');
     should(await later).equal('offline');
     should(w.probed).have.length(4);
+  });
+});
+
+describe('a network that swallows packets (every probe times out)', () => {
+  it('should read ONE silent test as unknown, store no outage, and make a due act WAIT for the second test', async () => {
+    const w = world({ anthropic: 'silent', openai: 'silent' });
+    should(await w.connectivity.check()).equal('unknown');
+    should(w.saved()).eql([]);
+    should(w.journal).eql([]);
+    // The act is held (kept open for the next sweep), not run on a network that may be dead: a restart 30 s later costs nothing.
+    should(await w.connectivity.offlineNow()).be.true();
+    should(w.connectivity.offlineKnown()).be.true();
+    let done = false;
+    await should(
+      gated(w.connectivity, async () => {
+        done = true;
+      }),
+    ).rejectedWith(OfflineRefusedError);
+    should(done).be.false();
+  });
+
+  it('should let the act run again once the held test turns out to be one slow provider', async () => {
+    const w = world({ anthropic: 'silent', openai: 'silent' });
+    await w.connectivity.check();
+    should(await w.connectivity.offlineNow()).be.true();
+    w.advance(TEST_FRESH_MS + 1);
+    w.answers.openai = 'answered';
+    should(await w.connectivity.offlineNow()).be.false();
+    should(w.connectivity.offlineKnown()).be.false();
+  });
+
+  it('should read the SECOND silent test in a row as offline, open the outage, and refuse a gated act', async () => {
+    const w = world({ anthropic: 'silent', openai: 'silent' });
+    await w.connectivity.check();
+    w.advance(TEST_FRESH_MS + 1);
+    should(await w.connectivity.check()).equal('offline');
+    should(w.connectivity.offlineKnown()).be.true();
+    should(w.saved()).eql([{ since: 1_000 + TEST_FRESH_MS + 1 }]);
+    should(w.journal).eql(['warden.outage_began']);
+    let done = false;
+    await should(
+      gated(w.connectivity, async () => {
+        done = true;
+      }),
+    ).rejectedWith(OfflineRefusedError);
+    should(done).be.false();
+  });
+
+  it('should not count two silent tests that came back to back (a recheck) as a streak', async () => {
+    const w = world({ anthropic: 'silent', openai: 'silent' });
+    await w.connectivity.check();
+    w.advance(SILENT_CONFIRM_MS - 1);
+    should(await w.connectivity.recheck()).equal('unknown');
+    should(w.saved()).eql([]);
+    // Still held, not yet an outage: the second test has to be a real second one.
+    should(w.connectivity.offlineKnown()).be.true();
+  });
+
+  it('should count a host that timed out beside one that was refused as silent too', async () => {
+    const w = world({ anthropic: 'silent', openai: 'failed' });
+    await w.connectivity.check();
+    w.advance(TEST_FRESH_MS + 1);
+    should(await w.connectivity.check()).equal('offline');
+  });
+
+  it('should NOT call it offline when one host stays silent and the other proves nothing (unclear), however often', async () => {
+    const w = world({ anthropic: 'silent', openai: 'unclear' });
+    for (let round = 0; round < 4; round += 1) {
+      should(await w.connectivity.check()).equal('unknown');
+      should(await w.connectivity.offlineNow()).be.false();
+      w.advance(TEST_FRESH_MS + 1);
+    }
+    should(w.saved()).eql([]);
+  });
+
+  it('should start the count again after a test that was not silent: one slow provider is never an outage', async () => {
+    const w = world({ anthropic: 'silent', openai: 'silent' });
+    await w.connectivity.check();
+    w.advance(TEST_FRESH_MS + 1);
+    w.answers.openai = 'answered';
+    should(await w.connectivity.check()).equal('online');
+    w.advance(TEST_FRESH_MS + 1);
+    w.answers.openai = 'silent';
+    should(await w.connectivity.check()).equal('unknown');
+    should(w.saved()).eql([]);
+    // This silent test is the first of a new count, so the act is held again; the count did not carry over.
+    should(w.connectivity.offlineKnown()).be.true();
+    w.advance(TEST_FRESH_MS + 1);
+    w.answers.openai = 'answered';
+    should(await w.connectivity.check()).equal('online');
+  });
+
+  it('should end the outage at the first reply, as a refused network does', async () => {
+    const w = world({ anthropic: 'silent', openai: 'silent' });
+    await w.connectivity.check();
+    w.advance(TEST_FRESH_MS + 1);
+    await w.connectivity.check();
+    w.advance(TEST_FRESH_MS + 1);
+    w.answers.anthropic = 'answered';
+    should(await w.connectivity.retest()).equal('online');
+    should(w.connectivity.inOutage()).be.false();
+    should(w.saved()).eql([{ since: 1_000 + TEST_FRESH_MS + 1, until: 1_000 + 2 * (TEST_FRESH_MS + 1) }]);
+  });
+
+  it('should forget the count when the feature is retired', async () => {
+    const w = world({ anthropic: 'silent', openai: 'silent' });
+    await w.connectivity.check();
+    w.connectivity.retire();
+    w.advance(TEST_FRESH_MS + 1);
+    should(await w.connectivity.check()).equal('unknown');
   });
 });

@@ -16,8 +16,15 @@ export const PROBE_TIMEOUT_MS = 5_000;
 /** The most one test may take, whatever its probes do: after this the answer is `unknown`. */
 export const VERDICT_BOUND_MS = 6_000;
 
-/** What one probe of one host found: it replied with anything, it failed at the connection (refused, no such name), or it proved nothing. */
-export type Reach = 'answered' | 'failed' | 'unclear';
+/** How long a first silent test has to be old before a second one confirms it (two probe deadlines and a margin). */
+export const SILENT_CONFIRM_MS = 20_000;
+
+/**
+ * What one probe of one host found: it replied with anything, it failed at the connection (refused, no such name), it got NO
+ * ANSWER in time (`silent`: what a network that swallows packets does, and also what one slow provider does), or it proved
+ * nothing (a reset, a host the manifest refuses, any other error).
+ */
+export type Reach = 'answered' | 'failed' | 'silent' | 'unclear';
 
 export type Online = 'online' | 'offline' | 'unknown';
 
@@ -28,6 +35,14 @@ export const verdictOf = (answers: readonly Reach[]): Online =>
     : answers.length > 0 && answers.every(a => a === 'failed')
       ? 'offline'
       : 'unknown';
+
+/**
+ * Whether one test looks like a network that swallows packets: more than one host was asked, none answered, each of them failed
+ * or got no answer in time, and at least one got no answer. One such test proves nothing (a slow provider does the same); a
+ * second one a while later is the outage. A host that proved nothing (`unclear`) breaks it. Pure.
+ */
+export const silenceOf = (answers: readonly Reach[]): boolean =>
+  answers.length > 1 && answers.every(a => a === 'failed' || a === 'silent') && answers.includes('silent');
 
 /** The outage still open (no good test since it began), if any. */
 export const openOutage = (outages: readonly Outage[]): Outage | undefined =>
