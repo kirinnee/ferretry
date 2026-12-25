@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { ConfigWriteOutcome } from '@ferretry/kernel/contract';
 import { err, ok } from '@ferretry/std';
-import { SHELL_CODES, ShellItemSchema, ShellLockSchema } from '../../contract/index.ts';
+import { SHELL_CODES, SHELLS_CONFIG, ShellItemSchema, ShellLockSchema } from '../../contract/index.ts';
 import { buildKey, cacheName } from '../../daemon/lib/source.ts';
 import { flakeFacts, HASH_A, HASH_B, REV_A, REV_B, shellsHarness } from './support.ts';
 
@@ -300,6 +300,24 @@ describe('launch parts (Q18: a ferret enters a shell only when its runtime names
       // with no shell on the machine at all, none was meant: nothing is said
       const none = withWeb({ runtimeShellFails: true });
       expect(await none.service.launchParts('night-owl')).toEqual([]);
+    });
+
+    test('Runtimes hanging never holds a start: after two seconds on the clock the same path as a failed answer is taken', async () => {
+      const h = withWeb({ runtimeShellHangs: true });
+      await h.service.add({ name: 'web', item: ShellItemSchema.parse(webItem) });
+      const asked = h.service.launchParts('night-owl');
+      // nothing has answered and no time has passed: the start is still waiting, on a timer of two seconds
+      const waiting = h.timers.filter(timer => !timer.cancelled);
+      expect(waiting.map(timer => timer.delayMs)).toEqual([2000]);
+      waiting[0]?.fire();
+      const parts = await asked;
+      expect(parts).toHaveLength(1);
+      expect(parts[0]).toMatchObject({ kind: 'instruction', id: 'shell-lookup' });
+      expect(h.warned.map(each => each.message)).toContain('shells: which shell a runtime names could not be read');
+    });
+
+    test('the folder Runtimes asks about to hold a file back (a shell of the runtime\'s own name) is the folder the shells live in', () => {
+      expect(SHELLS_CONFIG.collection).toBe('shells');
     });
 
     test('a shell the file names that does not exist (removed, or never added) is said in words, never silently without it', async () => {

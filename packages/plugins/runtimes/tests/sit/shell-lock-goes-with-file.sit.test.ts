@@ -300,3 +300,40 @@ describe("a runtime file's own shell field names the shell it enters (SIT)", () 
     expect((await shellOf('toolbox')).summary.build, daemon.logs().slice(-2000)).not.toBe('not-built');
   });
 });
+
+describe('a ferret changing a runtime\'s shell waits for the owner, and a start in between enters the one in effect (SIT)', () => {
+  it('shell: alpha -> shell: beta is held: a start before the owner\'s yes still enters alpha, after the yes beta', async () => {
+    await addAndLock('alpha', ['jq']);
+    await addAndLock('beta', ['jq']);
+    await apply({
+      kind: 'runtime.put',
+      name: 'swap-claude',
+      credential: 'claude-you',
+      profile: 'claude-starter',
+      create: true,
+      addAnother: true,
+    });
+    const file = path.join(daemon.home, 'config/runtimes/swap-claude.yaml');
+    const plain = (await readFile(file, 'utf8')).trimEnd();
+    await writeFile(file, `${plain}\nshell: alpha\n`);
+    await waitFor('the first edit to wait for the owner', () => allowHeldUnder('runtimes'), held => held > 0);
+    // the change a ferret would make: alpha -> beta, with the real config port. It is held for the owner.
+    await writeFile(file, `${plain}\nshell: beta\n`);
+    await waitFor(
+      'the change to wait for the owner',
+      async () =>
+        (((await daemon.call('GET', '/v1/config/status')).json?.pending ?? []) as { path: string }[]).some(item =>
+          item.path.startsWith('runtimes'),
+        ),
+      waiting => waiting,
+    );
+    // a start before the yes enters the shell IN EFFECT (alpha), never the one that waits
+    await startFerret('swap-claude');
+    expect((await shellOf('alpha')).summary.build, daemon.logs().slice(-2000)).not.toBe('not-built');
+    expect((await shellOf('beta')).summary.build, 'the shell that waits for the owner was entered').toBe('not-built');
+    // after the yes, beta
+    await waitFor('the yes', () => allowHeldUnder('runtimes'), held => held > 0);
+    await startFerret('swap-claude');
+    expect((await shellOf('beta')).summary.build, daemon.logs().slice(-2000)).not.toBe('not-built');
+  });
+});

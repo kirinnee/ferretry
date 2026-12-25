@@ -14,7 +14,7 @@ import type {
   StatePort,
 } from '@ferretry/kernel/contract';
 import type { LaunchPart } from '@ferretry/core-ferrets/contract';
-import type { Instant, Result } from '@ferretry/std';
+import { seconds, type Duration, type Instant, type Result } from '@ferretry/std';
 import type { NixTool } from './nix-tool.ts';
 import {
   type NarHash,
@@ -82,7 +82,7 @@ export interface ShellsDeps {
   readonly runtimeShell?: (runtime: string) => Promise<string | undefined>;
   readonly state: StatePort;
   readonly nix: NixTool;
-  readonly clock: Pick<Clock, 'now'>;
+  readonly clock: Pick<Clock, 'now' | 'after'>;
   readonly events: EventsPort;
   readonly log: Log;
   /** The zone a ferret's start text names a moment in; the machine's own when unbound. */
@@ -130,6 +130,9 @@ export interface ShellsService {
  * one runtime `claude-default` enters (Q18, option b: only when a runtime names one). A runtime file's own `shell` field wins
  * over this (`ShellsDeps.runtimeShell`); this stays for a runtime that has none, so what worked before still does.
  */
+/** How long a start waits for Runtimes to say which shell a runtime names before it goes on as if the answer had failed. */
+const RUNTIME_SHELL_WAIT: Duration = seconds(2);
+
 const shellNamedBy = (runtime: string | undefined, names: ReadonlySet<string>): string | undefined =>
   runtime !== undefined && names.has(runtime) ? runtime : undefined;
 
@@ -148,6 +151,20 @@ const unreached = (what: string, error: string, onGitHub: boolean): string =>
 
 export function createShellsService(deps: ShellsDeps): ShellsService {
   const { config, state, nix, clock, events, log, client, zone } = deps;
+  /** The answer of `work`, or a thrown refusal if it has not come after `wait` on the clock: a start is never held by a slow neighbour. */
+  const within = async <T>(wait: Duration, work: Promise<T> | undefined): Promise<T | undefined> => {
+    if (work === undefined) return undefined;
+    let cancel: () => void = () => undefined;
+    const late = new Promise<never>((_, reject) => {
+      cancel = clock.after(wait, () => reject(new Error('no answer in time')));
+    });
+    try {
+      return await Promise.race([work, late]);
+    } finally {
+      cancel();
+      late.catch(() => undefined);
+    }
+  };
   const building = new Map<string, Promise<Result<Readonly<Record<string, string>>, string>>>();
   /** The build that failed, by the lock's build key: a failure belongs to THAT lock, so it goes when the lock goes or becomes another. */
   const failed = new Map<string, NarHash>();
@@ -499,7 +516,7 @@ export function createShellsService(deps: ShellsDeps): ShellsService {
       let named: string | undefined;
       let unasked = false;
       try {
-        named = runtime === undefined ? undefined : await deps.runtimeShell?.(runtime);
+        named = runtime === undefined ? undefined : await within(RUNTIME_SHELL_WAIT, deps.runtimeShell?.(runtime));
       } catch (error) {
         unasked = true;
         log.warn('shells: which shell a runtime names could not be read', { runtime, error: String(error) });
