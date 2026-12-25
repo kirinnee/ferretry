@@ -8,6 +8,7 @@ import type { Finding, OpenNeed, RedesignRequest, ReviewSeat, RoundRunRow } from
 import type { LeadStanding } from '../lead-standing.ts';
 import type { Ledger, PendingEntry } from '../rounds/ledger.ts';
 import type { RoundBoard, RoundCommands, RoundFerrets, RoundGit, RoundLimits } from '../rounds/ports.ts';
+import type { RunFamily } from '../rounds/run-family.ts';
 import type { RunStore } from '../rounds/run-store.ts';
 
 // ── the seam with today's loop ──────────────────────────────────────────────────────────────────────────────────────────
@@ -34,6 +35,8 @@ export interface LoopParts {
   readonly limits: RoundLimits;
   /** Asked whether a ferret still runs: the one place that knows a restart's ferret on its way back is not dead. */
   readonly ferrets: Pick<RoundFerrets, 'standing' | 'leadStanding'>;
+  /** Stops what an ENDED run leaves behind, its seats and their helpers; this loop stops only what a finished round of a running one left. */
+  readonly family: Pick<RunFamily, 'look' | 'helpersOf'>;
 }
 
 // ── tries in git (`tries.ts`) ───────────────────────────────────────────────────────────────────────────────────────────
@@ -105,7 +108,7 @@ export interface SeatStart {
 
 export interface SeatLook {
   readonly standing: 'live' | 'ended' | 'gone';
-  /** It stands in the machine's start line and does not run yet: what it waits for, in a person's words. */
+  /** It stands in the machine's start line and does not run yet: what it waits for, so "waits for <this>" can be said ("memory, 2 ahead of it"). */
   readonly waitsFor?: string | undefined;
 }
 
@@ -235,33 +238,6 @@ export const LOOP_NOW_ROLES = [
   'redesign',
 ] as const;
 export type LoopNowRole = (typeof LOOP_NOW_ROLES)[number];
-
-/** The present state of one task's loop, in the words the Board declares (`board.loop-now`): always whole, never a difference. */
-export type LoopNowState =
-  | { readonly kind: 'began' }
-  | {
-      readonly kind: 'working';
-      readonly round: number;
-      readonly of: number;
-      readonly role: LoopNowRole;
-      readonly ferrets: string[];
-      readonly waitsFor?: string;
-    }
-  | { readonly kind: 'ended'; readonly how: 'passed' | 'stopped' | 'asked'; readonly words: string };
-
-export interface LoopNow {
-  readonly task: string;
-  readonly generation: number;
-  readonly loop: 'today' | 'rebuild';
-  readonly at: string;
-  readonly now: LoopNowState;
-}
-
-/** What Loops contributes to the Board: every running or just ended loop, computed from the rows, and each change as it happens. */
-export interface LoopNowSource {
-  all(): Promise<readonly LoopNow[]>;
-  subscribe(listener: (now: LoopNow) => void): () => void;
-}
 
 /** Is a loop used for this task? `undefined`: the Board does not say, as today. */
 export interface LoopChoice {

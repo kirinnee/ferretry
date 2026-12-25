@@ -58,6 +58,8 @@ export type SeatState =
 /** The builder's turn, as its row says it. */
 export type TurnState = SeatState | { readonly kind: 'ended'; readonly ferret: string; readonly overTime?: true };
 
+const inLine = (waitsFor: string): string => `it stands in line for ${waitsFor}`;
+
 export class Seats {
   constructor(private readonly deps: SeatDeps) {}
 
@@ -143,7 +145,7 @@ export class Seats {
       return { kind: 'moved' };
     }
     const { waitsFor } = await ferrets.look(ferret);
-    return waitsFor === undefined ? { kind: 'runs', ferret } : { kind: 'waits', why: waitsFor, ferret };
+    return waitsFor === undefined ? { kind: 'runs', ferret } : { kind: 'waits', why: inLine(waitsFor), ferret };
   }
 
   /** Where a started ferret stands; one past its time is asked to stop, with its helpers, and counts as ended. */
@@ -153,7 +155,7 @@ export class Seats {
     if (seen.standing !== 'live') return { kind: 'ended', ferret };
     if (seen.waitsFor !== undefined) {
       if (nowMs() - since >= WAIT_NOTED_MS) await seats.stillWaits(row, ferret, nowMs());
-      return { kind: 'waits', why: seen.waitsFor, ferret };
+      return { kind: 'waits', why: inLine(seen.waitsFor), ferret };
     }
     if (nowMs() - since <= minutes * 60_000) return { kind: 'runs', ferret };
     await ferrets.stopAll(ferret, `its ${String(minutes)} minutes are over`);

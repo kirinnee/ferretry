@@ -9,6 +9,13 @@ const agent = (ferret: string): LaunchOrigin => ({ kind: 'agent', ferret: ferret
 /** Refusals that go by themselves: the start rules said not now, the login has nothing left, the machine is full and so is its line. */
 const WAITS: readonly string[] = ['refused', 'login_unavailable', 'runner_unavailable'];
 
+/**
+ * The start line speaks in a whole phrase ("waits for memory, 2 ahead of it, starts by itself"); what is waited for stands between. Every
+ * place that shows it says "waits for" itself, so the phrase whole would say it twice.
+ */
+const lineFor = (condition: string): string =>
+  condition.replace(/^wait(?:s|ing) for /u, '').replace(/, starts by itself$/u, '');
+
 type Port = Pick<FerretsApi, 'start' | 'resume' | 'stop' | 'get' | 'children' | 'rosterComplete'>;
 
 export function loopFerrets(ferrets: Port, today: LoopParts['ferrets'], missing: MissingRuntimes): LoopFerrets {
@@ -20,7 +27,7 @@ export function loopFerrets(ferrets: Port, today: LoopParts['ferrets'], missing:
     if (seen.state === 'stopped') return { standing: await today.standing(ferret) };
     // Only a ferret that has not begun waits for the machine: one that runs may say "waiting" about its own work.
     return seen.state === 'starting' && seen.waiting?.condition !== undefined
-      ? { standing: 'live', waitsFor: seen.waiting.condition }
+      ? { standing: 'live', waitsFor: lineFor(seen.waiting.condition) }
       : { standing: 'live' };
   };
   /** The ferret and everybody below it, the ferret first: a lead that runs could start another helper. */

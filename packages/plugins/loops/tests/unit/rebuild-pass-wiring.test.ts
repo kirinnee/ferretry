@@ -76,10 +76,10 @@ describe('the result wiring of the rebuild loop', () => {
     await expect(notReady.wiring.results.passed(run, SHA)).rejects.toThrow('not ready');
   });
 
-  it('registers one small job that finishes repairs, and answers a press it cannot start in words', async () => {
+  it('registers one small job that finishes repairs, answers an old press in words, and lets one that breaks be heard, so the Board asks again', async () => {
     const { wiring, jobs } = rig({});
     expect(jobs.map(job => job.id)).toEqual(['loops-repair-results']);
     expect(await wiring.repair.repair('F1', 1)).toMatchObject({ kind: 'nothing', why: 'a newer result has replaced this one' });
-    expect(await wiring.repair.repair('F1', 4_500)).toMatchObject({ kind: 'refused' });
+    await expect(wiring.repair.repair('F1', 4_500)).rejects.toThrow();
   });
 });

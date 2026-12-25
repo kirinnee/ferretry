@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { DEFAULT_REBUILD, REBUILD_BOOKS } from '../../contract/index.ts';
+import { LEAD_MESSAGE_MAX } from '../../daemon/lib/rounds/lead-words.ts';
 import { digestOf, facts, HEAD_0, SPEC } from '../support/rounds-facts.ts';
 import { PROVED, type Play, playOut, act, type RebuildRig, rebuildRig, sha } from '../support/rebuild-rig.ts';
 
@@ -346,7 +347,7 @@ describe('waiting', () => {
 
     expect(builder?.state).toBe('live');
     const told = await r.told();
-    expect(told.filter(text => text.includes('waits: memory'))).toHaveLength(1);
+    expect(told.filter(text => text.includes('waits: it stands in line for memory'))).toHaveLength(1);
     expect(told.filter(text => text.includes('runs now'))).toHaveLength(1);
   });
 
@@ -357,7 +358,7 @@ describe('waiting', () => {
     });
     await r.tick();
     await act(r, {});
-    r.fakes.line = 'waiting for memory';
+    r.fakes.line = 'memory, it is next';
     await r.tick();
     for (let minute = 0; minute < 200; minute += 5) {
       r.fakes.advance(5 * MINUTE);
@@ -697,12 +698,12 @@ describe('who still runs', () => {
   it('should stop everybody else of ended loops when one ferret cannot be stopped', async () => {
     const r = await rebuildRig(fakes => {
       risky(fakes);
-      const plain = fakes.loopFerrets.stopAll;
-      fakes.loopFerrets = {
-        ...fakes.loopFerrets,
-        stopAll: async (ferret, reason) => {
+      const plain = fakes.family.stop;
+      fakes.family = {
+        ...fakes.family,
+        stop: async (ferret, reason, still) => {
           if (ferret.includes('review:1:1')) throw new Error('the terminal could not be killed');
-          return await plain(ferret, reason);
+          return await plain(ferret, reason, still);
         },
       };
     });
@@ -777,6 +778,35 @@ describe('what an ended loop leaves', () => {
     expect((await passed.told()).filter(text => text.includes(KEPT))).toEqual([]);
   });
 
+  it('should stop each helper once and name it, and leave the one the owner woke, with the folder it works in', async () => {
+    const r = await rebuildRig();
+    await r.tick();
+    const builder = r.fakes.seated[0]?.ferret ?? '';
+    r.fakes.helpers.set('fy-helps', { parent: builder, state: 'live' });
+    r.fakes.helpers.set('fy-woken', { parent: builder, state: 'live' });
+    r.fakes.starts.set('fy-woken', { kind: 'known', at: r.fakes.now, by: 'owner' });
+
+    await r.stop('enough');
+    await r.tick();
+    await r.tick();
+
+    expect(r.fakes.stopped.toSorted()).toEqual([builder, 'fy-helps'].toSorted());
+    const told = await r.told();
+    const [line, ...more] = told.filter(text => text.includes('its workers started stop too'));
+    expect(more).toEqual([]);
+    expect(line).toContain('fy-helps');
+    // The message is short (a tall one is never sent); the folders stand in the task's note.
+    expect(`F12: ${line ?? ''}`.length).toBeLessThanOrEqual(LEAD_MESSAGE_MAX);
+    expect(told.filter(text => text.includes('fy-helps (/work/fy-helps)'))).toHaveLength(1);
+    expect(told.join()).not.toContain('fy-woken');
+    expect(r.fakes.closedFolders).toEqual([]);
+
+    const woken = r.fakes.helpers.get('fy-woken');
+    if (woken !== undefined) woken.state = 'ended';
+    await r.tick();
+    expect(r.fakes.closedFolders).toEqual(['F12-g1']);
+  });
+
   it('should leave the folder to a ferret somebody woke after the end, and take it when that one is done', async () => {
     const r = await rebuildRig(fakes => {
       fakes.closeError = 'not yet';
@@ -786,6 +816,7 @@ describe('what an ended loop leaves', () => {
     const [builder] = r.fakes.seated;
     if (builder === undefined) throw new Error('nobody was started');
     builder.state = 'live';
+    r.fakes.starts.set(builder.ferret, { kind: 'known', at: r.fakes.now, by: 'owner' });
     r.fakes.closeError = undefined;
     await r.tick();
     expect(r.fakes.closedFolders).toEqual([]);
@@ -806,6 +837,7 @@ describe('what an ended loop leaves', () => {
     const [builder] = r.fakes.seated;
     if (builder === undefined) throw new Error('nobody was started');
     builder.state = 'live';
+    r.fakes.starts.set(builder.ferret, { kind: 'known', at: r.fakes.now, by: 'owner' });
     r.fakes.closeError = undefined;
     r.fakes.kept = KEPT;
 
@@ -833,6 +865,7 @@ describe('what an ended loop leaves', () => {
     const [builder] = r.fakes.seated;
     if (builder === undefined) throw new Error('nobody was started');
     builder.state = 'live';
+    r.fakes.starts.set(builder.ferret, { kind: 'known', at: r.fakes.now, by: 'owner' });
     [r.fakes.closeError, r.fakes.kept] = [undefined, KEPT];
     await r.tick();
     r.fakes.advance(25 * 60 * MINUTE);
@@ -922,7 +955,8 @@ describe('a daemon that dies', () => {
     });
     await playOut(r, {});
     expect(r.fakes.closedFolders).toEqual([]);
-    r.fakes.stubborn.clear();
+    // It ended by itself meanwhile: nobody looks at the ferrets of a run that ended days ago.
+    for (const seat of r.fakes.live()) seat.state = "ended";
     r.fakes.advance(3 * 24 * 60 * MINUTE);
 
     r.restart();

@@ -461,6 +461,21 @@ describe('"Repair them all"', () => {
     expect(held().repairs[0]?.state).toBe('done');
   });
 
+  it('knows its ferret while it is at work, also after a restart, so one the computer took down is waited for', async () => {
+    const { world, make } = rig();
+    const repair = make();
+    await repair.press('F1', 2_000);
+    expect(await repair.holds('f-fix')).toBe(true);
+    expect(await repair.holds('f-other')).toBe(false);
+
+    const again = make();
+    await again.settle();
+    expect(await again.holds('f-fix')).toBe(true);
+    world.standing = 'ended';
+    await again.settle();
+    expect(await again.holds('f-fix')).toBe(false);
+  });
+
   it('stops a ferret that runs longer than its minutes, counted from when it RUNS, and says so', async () => {
     const { seen, world, held, make } = rig();
     const repair = make();

@@ -1207,6 +1207,12 @@ defined with `--term`, never a secret value. The daemon lints for this and answe
 refusal — with one exception below. Agents close their own items as soon as the reason is gone: an open item
 whose blocker has cleared is a bug.
 
+**What the program itself raises about a task** (a plan that waits, work nobody looked at, a stopped loop, a watch) names the task by its
+title and holds no id, no command, no path and no file name: the item links the task, the names of files and commits are in the task's
+history, and what to type where a surface has no buttons is on the task's own page and in `fy task --help`. `checkItemWords`
+(`packages/core/asks/contract/testing/notice-words.ts`) runs on every such item in the tests, and `notice-raisers.test.ts` refuses a raiser of the
+Board, Loops or Asks that is not held to it. What a person or a ferret wrote (a title, a plan's goal) is shown as written.
+
 **Every link says what it is.** A link is a label, a target and a plain `meaning` (`AgendaLink`, at most
 `MAX_AGENDA_TERM_MEANING_LENGTH` characters, the bound a term's meaning has), because the item is
 self-contained: its terms-and-references table lists every term and every PR, task or link with a plain meaning,

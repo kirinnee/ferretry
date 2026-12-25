@@ -64,19 +64,13 @@ export interface RebuildWiring {
   readonly now: NowSource;
   /** Takes "Repair them all" from the Board (`board.result-repair`). */
   readonly repair: RepairTaker;
+  /** Whether this ferret is at work on a repair: no row of a run names it. */
+  readonly repairs: (ferret: string) => Promise<boolean>;
   /** Something was said or somebody ended: look now. Never throws, never waits. */
   readonly kick: () => void;
   /** Every look under way is over. */
   readonly idle: () => Promise<void>;
 }
-
-/** The Board's own answer to "with or without a loop"; a Board that cannot say leaves it open, as today. */
-const choiceOf = (board: () => BoardApi | undefined): LoopChoice => ({
-  loopOf: async task => {
-    const work = board()?.work as { loopOf?(task: string): Promise<'yes' | 'no' | undefined> } | undefined;
-    return await work?.loopOf?.(task);
-  },
-});
 
 export function buildRebuild(input: {
   readonly kernel: KernelPorts;
@@ -104,7 +98,8 @@ export function buildRebuild(input: {
       kernel.config.file(LOOP_CEILING_CONFIG),
       kernel.config.collection(LOOP_PROJECTS_CONFIG).get(project),
     );
-  const choice = choiceOf(() => uses.board.current());
+  // With or without a loop is the Board's own answer; a Board that cannot say leaves it open.
+  const choice: LoopChoice = parts.board;
   const tries = triesAdapter(host);
   const nowMs = (): number => kernel.clock.nowMs();
   const warn = (what: string, detail: Readonly<Record<string, string | number | boolean | null | undefined>>): void =>
@@ -117,7 +112,7 @@ export function buildRebuild(input: {
   const shared = { ...parts, rounds, books, seats, ferrets, choice, settings, nowMs, warn };
   const now = new NowSource({ ...shared, whyWaits: run => engine.whyWaits(run) });
   const commands = checksIn(host);
-  const { results, repair } = resultsWiring({
+  const { results, repair, repairs } = resultsWiring({
     kernel,
     board: () => uses.board.current(),
     parts,
@@ -175,6 +170,7 @@ export function buildRebuild(input: {
     waitsFor: async ferret => (await ferrets.look(ferret)).waitsFor,
     now,
     repair,
+    repairs,
     kick,
     idle: async () => await engine.idle(),
   };

@@ -59,13 +59,13 @@ export const RoundRuntimesSchema = z
       context.addIssue({
         code: 'custom',
         path: ['verifier'],
-        message: `verifier ${runtimes.verifier ?? runtimes.builder} is also the builder (${runtimes.builder}): give --verifier another runtime (\`fy recommend\` lists the usable ones by the name --verifier takes). Or leave it out: it then runs on the first reviewer's.`,
+        message: `verifier ${runtimes.verifier ?? runtimes.builder} is also the builder (${runtimes.builder}): give --verifier another runtime. \`fy runtime ls\` shows every runtime that is set up here: take one that is ready (\`fy recommend\` may leave one out). Or leave it out: it then runs on the first reviewer's.`,
       });
     if (runtimes.reviewers.includes(runtimes.builder))
       context.addIssue({
         code: 'custom',
         path: ['reviewers'],
-        message: `reviewer ${runtimes.builder} is also the builder (${runtimes.builder}): give --reviewer another runtime (\`fy recommend\` lists the usable ones by the name --reviewer takes). Only one here? The owner adds a second in Settings > Runtimes; until then this task cannot be reviewed.`,
+        message: `reviewer ${runtimes.builder} is also the builder (${runtimes.builder}): give --reviewer another runtime. \`fy runtime ls\` shows every runtime that is set up here: take one that is ready (\`fy recommend\` may leave one out). Only if that list has a single one, the owner adds a second in Settings > Runtimes.`,
       });
   });
 export type RoundRuntimes = z.infer<typeof RoundRuntimesSchema>;
@@ -119,7 +119,8 @@ export type RoundStopRequest = z.infer<typeof RoundStopRequestSchema>;
 
 /**
  * How long each step may take before the round counts as MISSED (a role never came back). These are the runner's own and the
- * project's `run.minutes` (loop limits) bounds a role too: the tighter of the two applies.
+ * project's `run.minutes` (loop limits) bounds a role too WHEN ITS FILE NAMES ONE: then the tighter of the two applies; a file that does not
+ * name it bounds nothing, so a builder has its 90 minutes and a reviewer 45.
  */
 export const ROUND_TIMES = {
   /** A builder or fixer that has not ended its work by then. */

@@ -165,6 +165,13 @@ export class RepairAll {
     }
   }
 
+  /** Whether this ferret is at work on a repair: one whose terminal went with the computer may be on its way back, like a seat of a run. */
+  async holds(ferret: string): Promise<boolean> {
+    for (const task of this.watch)
+      if ((await this.deps.books.read(task)).repairs.some(row => row.ferret === ferret && row.state === 'working')) return true;
+    return false;
+  }
+
   private async look(task: string): Promise<void> {
     const book = await this.deps.books.read(task);
     const open = book.repairs.filter(row => row.state !== 'done');
@@ -429,7 +436,7 @@ export class RepairAll {
       await this.deps.tellLead(
         run,
         `repair:${String(row.at)}`,
-        `A repair of the small notes of ${run.task} put one more commit on ${branch}, on top of the one that passed: ${row.made ?? ''}. It passed the project’s checks and no review read it. Take it as before: \`git merge --ff-only ${branch}\` while your branch still ends at the first commit, or \`git cherry-pick ${row.made ?? ''}\` when you already took the first one. Nothing is pushed.`,
+        `The small notes are repaired: one more commit on ${branch}. Take it: \`git merge --ff-only ${branch}\`, or \`git cherry-pick ${row.made ?? ''}\` when you already took the first one. ${checks.length === 0 ? 'No check was run on it' : 'Its checks passed'}, no review read it. Nothing is pushed.`,
       );
     // Its own time (never the pass's: the Board keeps one item for a time, and a repair's must be a new one), the same on every telling.
     await board.loopResult(run.task, handedIn(row.at + 1, { words, checks }, [], row.state === 'landed' ? 'landed' : 'not-landed'));

@@ -22,6 +22,7 @@ import type { WardenFleetFacts } from '../adapters/fleet-facts.ts';
 import { readFleet, statusOf, TurnOrdinals } from '../fleet.ts';
 import { maskedSummary } from '../lib/masked-summary.ts';
 import { createWardenRemedies } from '../remedies.ts';
+import { endOwnStop, recordOwnStop, type OwnStopKind, type OwnStopPorts } from '../lib/stop-acts.ts';
 import { LadderLaunches } from '../lib/fix-ladder-launch.ts';
 import { ownerFacingDialog } from '../login-ended-dialog.ts';
 import type { dialogLearnService } from '../dialog-learn.ts';
@@ -41,6 +42,7 @@ import type { WardenSweepLoop } from '../lib/runtime.ts';
 import type { StuckAskerPorts, WardenStuckAsker } from '../lib/stuck-asker.ts';
 import type { WardenStuckLadder } from '../lib/stuck-ladder.ts';
 import type { WardenStopCheck } from '../lib/stop-check.ts';
+import type { StopLadderService } from '../lib/stop-ladder-service.ts';
 import type { WardenStrayLogins } from '../lib/stray-logins.ts';
 import { ownPaneViewers, sideTerminalViewers } from '../lib/terminal-holds.ts';
 import { SweepPulse } from '../lib/sweep-watch.ts';
@@ -51,8 +53,34 @@ import type { WardenHost } from '../subsystem-types.ts';
 /** A turn's wall-clock is the kernel's: monotonic time for the guard's latency. */
 export const stopwatch = { monotonicMs: (): number => performance.now() };
 
-/** How often the liveness monitor looks at every working ferret: kteam's own tick (today's). */
-export const WARDEN_LIVENESS_TICK_SECONDS = 30;
+/**
+ * How often the liveness monitor looks at every running ferret. Every wait it judges is counted in SECONDS
+ * ({@link WARDEN_LIVENESS_JUDGING_SECONDS}), never in looks, so this value can change without moving one of them.
+ */
+export const WARDEN_LIVENESS_TICK_SECONDS = 15;
+
+/**
+ * The unit the monitor's short windows are measured in (a command "running" = seen within two of them, a frozen verdict =
+ * two of them apart, a late look = a gap of two of them, the quiet time after a start). It is the old look of 30 s and
+ * stays 30 whatever the look is: a window in looks would be halved by every faster look.
+ */
+export const WARDEN_LIVENESS_JUDGING_SECONDS = 30;
+
+/**
+ * How often a ferret that waits on its owner (its turn is over) is looked at. Equal to the look = every ferret every look.
+ * Measured by umar (100 ferrets, a busy server): a full round at 15 s is about 40 percent of one core, so the idle ones are looked at
+ * every second look (30 s); 15 here would look at all of them every look.
+ */
+export const WARDEN_IDLE_LOOK_SECONDS = 30;
+
+/** The full look (process tree, transcript) of every ferret: every 30 s; the 15 s looks between take the screen alone. */
+export const WARDEN_FULL_LOOK_SECONDS = 30;
+
+/** The same for a ferret at rest (its turn is over and no program ran at the last full look): the 100 idle ones are where the cost is. */
+export const WARDEN_REST_FULL_LOOK_SECONDS = 60;
+
+/** How often the loop detector runs: its own clock, not the look's (it reads 200 events per ferret in the Warden's one queue). */
+export const WARDEN_LOOP_DETECTOR_TICK_SECONDS = 30;
 
 /** How often the stop check looks for a stop whose grace has run out. */
 export const STOP_CHECK_TICK_SECONDS = 5;
@@ -104,6 +132,7 @@ export interface WardenBindings {
   moveList: AutoMoveFailures;
   inboxFix: WardenInboxFix;
   investigationsHeld: () => boolean;
+  jevHeld: () => boolean;
   stuckPorts: StuckAskerPorts;
   stuckAsker: WardenStuckAsker;
   stuckLadder: WardenStuckLadder;
@@ -118,6 +147,8 @@ export interface WardenBindings {
   /** The silence watch, read by the status and the doctor (`225-sweep-silence.feature.ts`). */
   selfWatch: SweepSilence;
   stopCheck: WardenStopCheck;
+  /** Every stop needs somebody who takes it over (`056-stops.feature.ts`): the open points and the ladder. */
+  stopLadder: StopLadderService;
   strayLogins: WardenStrayLogins;
   syncMachineReading: () => Promise<void>;
   /** The one question of every act, asked right before it acts: is the internet definitely down? (`190-offline.feature.ts`) */
@@ -189,9 +220,9 @@ export function createWardenShared(host: WardenHost) {
   const launches = new LadderLaunches();
   const launchKey = async (id: string) => await launches.capture(id, async () => await ferrets.handle(id as FerretId));
   const {
-    remedies,
+    remedies: plainRemedies,
     resume: automaticResume,
-    stopIf,
+    stopIf: plainStopIf,
     startStopped,
   } = createWardenRemedies({
     ferrets,
@@ -206,6 +237,53 @@ export function createWardenShared(host: WardenHost) {
     // Every outward call a remedy makes asks the outage gate (bound late, by 190-offline) right before it is made.
     gate: () => late.outage,
   });
+  // ── every stop needs somebody who takes it over: the Warden's OWN stops write their open point BEFORE the act (`lib/stop-acts.ts`) ──
+  const ownStops: OwnStopPorts = {
+    report: async stop => {
+      if (late.stopLadder === undefined) throw new Error('the stop ladder is not there');
+      return await late.stopLadder.report(stop);
+    },
+    settle: async (key, why) => await late.stopLadder?.settle(key, why),
+    nameOf: async ferret => (await ferrets.get(ferret as FerretId))?.name,
+    nowMs,
+  };
+  /** A stop of the Warden's own, recorded first: no point written, no stop; a stop that did not take settles its point. */
+  const stopIf = async (
+    ferret: string,
+    launch: string,
+    reason: string,
+    confirm: () => Promise<boolean>,
+    kind?: Extract<OwnStopKind, 'stuck' | 'finished'>,
+  ): Promise<'stopped' | 'moved' | 'declined'> => {
+    if (kind === undefined) return await plainStopIf(ferret, launch, reason, confirm);
+    const key = await recordOwnStop(ownStops, { ferret, kind, reason, launch });
+    if (key === undefined) return 'declined';
+    try {
+      // "stopped" without the confirmation ever passing is a ferret that had ended before the stop entered the queue: the Warden stopped
+      // nothing, so its point must not stand (the ladder would tell a lead "the Warden stopped it").
+      let confirmed = false;
+      const outcome = await plainStopIf(ferret, launch, reason, async () => (confirmed = await confirm()));
+      if (outcome !== 'stopped' || !confirmed) await endOwnStop(ownStops, key);
+      return outcome;
+    } catch (error) {
+      await endOwnStop(ownStops, key);
+      throw error;
+    }
+  };
+  /** The judge's stop (a verdict's STOP) is recorded first too. */
+  const remedies: typeof plainRemedies = {
+    ...plainRemedies,
+    stop: async (ferret, reason) => {
+      const key = await recordOwnStop(ownStops, { ferret, kind: 'judge', reason });
+      if (key === undefined) throw new Error('the stop could not be written down first, so the ferret was not stopped');
+      try {
+        await plainRemedies.stop(ferret, reason);
+      } catch (error) {
+        await endOwnStop(ownStops, key);
+        throw error;
+      }
+    },
+  };
   const fleetNow = async () => {
     const fleet = await readFleet(ferrets, conversation, asks, turns, ferret => `ferrets/${ferret}`);
     launches.retain(fleet.map(row => row.config.id));
@@ -307,6 +385,7 @@ export function createWardenShared(host: WardenHost) {
     remedies,
     automaticResume,
     stopIf,
+    ownStops,
     startStopped,
     launches,
     launchKey,

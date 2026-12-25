@@ -51,6 +51,10 @@ Sort the pine ledger.
 
 - run: true (proves G1)
 
+## Fits with the open work
+
+nothing fits: a ledger of its own
+
 ## Approach
 
 Sort the ledger by hand.
@@ -258,9 +262,13 @@ const filled = (key: ShownCommand, task: string, digest?: string): string => {
  * Types the shown line for `key` as the one the table says it is FOR (`SHOWN_FOR`), records that it ran, and answers what the CLI said.
  * `refusal` names a sentence that is itself the right answer (exit 1) for a state that cannot be seeded; none is the default.
  */
-async function type(key: ShownCommand, task: string, options: { digest?: string; refusal?: RegExp } = {}) {
+async function type(
+  key: ShownCommand,
+  task: string,
+  options: { digest?: string; refusal?: RegExp; also?: string } = {},
+) {
   RAN.add(key);
-  const line = filled(key, task, options.digest);
+  const line = `${filled(key, task, options.digest)}${options.also ?? ''}`;
   const answer = await fy(words(line).slice(1), ACTOR_OF[SHOWN_FOR[key]]);
   const said = `${line} (as ${SHOWN_FOR[key]}) exited ${String(answer.code)}: ${answer.err}${answer.out}`;
   if (options.refusal !== undefined && answer.code !== 0) {
@@ -291,9 +299,23 @@ async function owner(args: readonly string[]): Promise<void> {
  */
 async function advance(): Promise<void> {
   const spec = await file('pine-spec.md', SPEC);
-  const triage = ['--kind', 'make', '--size', 'small', '--risk', 'low'];
+  const triage = [
+    '--kind',
+    'make',
+    '--size',
+    'small',
+    '--risk',
+    'low',
+    '--loop',
+    'yes',
+    '--loop-why',
+    'a wrong order is hard to see',
+  ];
   for (const id of [ids.round, ids.stage, ids.supersede]) {
-    await owner(['task', 'triage', id, ...triage]);
+    // The holder decides loop or no loop of its own task here: a word of the owner's it could not turn round later.
+    const triaged = await fy(['task', 'triage', id, ...triage], id === ids.round ? 'lead' : 'owner');
+    if (triaged.code !== 0)
+      throw new Error(`fy task triage answered ${String(triaged.code)}: ${triaged.err}${triaged.out}`);
     await owner(['task', 'stage', id, 'spec', '--reason', 'triaged, the spec is next']);
     await owner(['task', 'spec', id, '--file', spec]);
     await owner(['task', 'approve', id]);
@@ -382,6 +404,28 @@ describe('every command Loops shows runs against a real daemon', () => {
     expect(JSON.parse(after.out).state).not.toBe('active');
   }, 90_000);
 
+  test('task loop: a task decided to go without a loop is not put on rounds until its holder turns that round', async () => {
+    // The owner approved its plan, so the answer is the owner's from then on: the holder alone is refused, with the owner's words it is taken.
+    const no1 = ['task', 'loop', ids.round, 'no', '--why', 'one wording, easy to undo'];
+    const alone = await fy(no1, 'lead');
+    expect(alone.code, `${alone.err}${alone.out}`).toBe(1);
+    expect(`${alone.err}${alone.out}`).toContain('it is not yours to change now');
+    const say = async () => await fy([...no1, '--said', 'no loop for this one'], 'lead');
+    let no = await say();
+    // Just after a start the Board does not know the runs yet and says so: the ferret asks again, as told.
+    for (
+      const until = Date.now() + 40_000;
+      no.err.includes('ask again in a minute') && Date.now() < until;
+      no = await say()
+    )
+      await Bun.sleep(1_000);
+    expect(no.code, `${no.err}${no.out}`).toBe(0);
+    const refused = await fy(words(filled('roundStart', ids.round)).slice(1), 'lead');
+    expect(refused.code).toBe(1);
+    expect(`${refused.err}${refused.out}`).toContain(SHOWN_COMMANDS.taskLoop(ids.round));
+    await type('taskLoop', ids.round, { also: ' --said "loop it after all"' });
+  }, 90_000);
+
   test('round start: the lead puts the task at work on rounds', async () => {
     const started = await type('roundStart', ids.round);
     expect(started.out).toContain(ids.round);
@@ -409,6 +453,19 @@ describe('every command Loops shows runs against a real daemon', () => {
     await type('roundRule', ids.round, { refusal: /iss-1|issue/iu });
   }, 90_000);
 
+  // The Board's own line (its `fy task loop`), so not in this table: typed here because its command is Loops'.
+  test('round stop: "no loop" while rounds run names the command that ends them, and it does', async () => {
+    const no = await fy(
+      ['task', 'loop', ids.round, 'no', '--why', 'he said so', '--said', 'no loop for this one'],
+      'lead',
+    );
+    expect(no.code, `${no.err}${no.out}`).toBe(0);
+    const end = /`(fy round stop [^`]+)`/u.exec(no.out)?.[1] ?? '';
+    expect(end, no.out).toBe(`fy round stop ${ids.round}`);
+    const stopped = await fy(words(end).slice(1), 'lead');
+    expect(stopped.code, `${stopped.err}${stopped.out}`).toBe(0);
+  }, 90_000);
+
   test('loop halt --clear: the owner halts every loop with the real verb, then lifts it', async () => {
     const halted = await fy(['loop', 'halt', '--all']);
     expect(halted.code, `fy loop halt --all: ${halted.err}${halted.out}`).toBe(0);
@@ -423,6 +480,10 @@ describe('every command Loops shows runs against a real daemon', () => {
     await type('taskSupersede', ids.supersede);
     const after = await fy(['task', 'show', ids.supersede, '--json']);
     expect(stageOf(after.out)).toBe('spec');
+  }, 90_000);
+
+  test('resume: the lead names a ferret and the daemon takes it up (its login is not signed in here, so the launch itself is refused)', async () => {
+    await type('ferretResume', ids.round, { refusal: /was not started: Login claude-you needs sign-in/u });
   }, 90_000);
 
   test('every key of the table was run, as the one it is for', () => {

@@ -27,6 +27,8 @@ export interface RepairTaker {
 export interface ResultsWiring {
   readonly results: LoopResults;
   readonly repair: RepairTaker;
+  /** Whether this ferret is at work on a repair. */
+  readonly repairs: (ferret: string) => Promise<boolean>;
 }
 
 /** The Board's own hand-in, if this Board has one. A Board that is off or has no such call: nothing is handed, nothing is thrown. */
@@ -113,11 +115,8 @@ export function resultsWiring(input: {
   });
   return {
     results: new RebuildResults({ book: async task => await books.read(task), facts, board }),
-    repair: {
-      repair: async (task, at) =>
-        await repairs.press(task, at).catch(
-          (error: unknown): Pressed => ({ kind: 'refused', why: `it could not be started: ${String(error)}` }),
-        ),
-    },
+    // A press that throws was not taken: the Board hears it and asks again, so it is not turned into an answer here.
+    repair: { repair: async (task, at) => await repairs.press(task, at) },
+    repairs: async ferret => await repairs.holds(ferret),
   };
 }

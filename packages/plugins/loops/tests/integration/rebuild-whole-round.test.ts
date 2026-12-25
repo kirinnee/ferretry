@@ -167,6 +167,7 @@ async function whole() {
         results.push(result);
         return ok({});
       },
+      loopOf: async () => undefined,
     },
   };
   const store = new LoopsStore(db);
@@ -304,7 +305,10 @@ describe('a whole loop with its real parts', () => {
     expect(told).toContain('1 file in your folder is not committed');
     expect(told).toContain(commit);
     expect(told).toContain('loop/F12');
-    expect(told).toContain('Must be green on GitHub after the push: publish. Only they can show G2');
+    // Cut at 300 letters (a taller message is never sent), so what the lead must do stands first.
+    expect(told).toContain('git merge --ff-only loop/F12');
+    expect(told).toContain('push ONCE');
+    expect(told).toContain('Must be green on GitHub after the push: publish');
   });
 
   it('should fail a round, build everything again from the base with one review, and pass', async () => {

@@ -11,9 +11,11 @@ import {
   RoundStartRequestSchema,
   RoundTaskSchema,
 } from '../../../contract/index.ts';
+import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
 import { type LoopCaller, callerKey } from '../caller.ts';
 import type { RoundBoard, RoundCommands, RoundLimits, TaskFacts } from '../rounds/ports.ts';
 import type { RunStore } from '../rounds/run-store.ts';
+import { clip } from '../rounds/lead-words.ts';
 import { LoopsStoreError } from '../store.ts';
 import type { BookStore } from './book-store.ts';
 import { type ReadPlan, planOf, shownOnlyOnGitHub } from './plan.ts';
@@ -72,8 +74,16 @@ export class RebuildStart {
       throw refused(422, 'invalid', `${task} is a ${facts.kind ?? 'task the board’s work lanes do not know'}: a loop builds make tasks`);
     if (facts.stage !== 'work')
       throw refused(422, 'invalid', `${task} is in ${facts.stage ?? 'no stage'}: a loop runs in the work stage`);
-    if ((await choice.loopOf(task)) === 'no')
-      throw refused(409, 'conflict', `${task} is to be built without a loop: build it, run its checks and give the result`);
+    // Asked also for a run that goes on: a no ends that one at its next look, so to answer "it runs" would be untrue.
+    const loop = await choice.loopOf(task).catch((error: unknown) => {
+      throw refused(503, 'unavailable', `the Board could not be read: ${String(error)}`);
+    });
+    if (loop === 'no')
+      throw refused(
+        422,
+        'invalid',
+        `${task} is to be built without a loop: build it, run its checks and give the result. If it shall have a loop after all: ${SHOWN_COMMANDS.taskLoop(task)} (if the owner had said no, or read or approved its plan: ask the owner first, then add --said "<the owner's exact words>")`,
+      );
     const plan = planOf(facts, settings(project));
     const problems = plan.ok ? [] : [...plan.error];
     if (!commands.reaches(lead, request.folder))
@@ -118,7 +128,10 @@ export const afterThePush = (plan: Pick<ReadPlan, 'goals' | 'checks' | 'onGitHub
   return ` Must be green on GitHub after the push: ${plan.onGitHub.map(check => check.name).join(', ')}.${goals}`;
 };
 
-/** What the lead is told of a pass: THE commit, where it stands and what is still theirs to do. `undefined`: not a pass of this loop. */
+/**
+ * What the lead is told of a pass: THE commit, where it stands and what is still theirs to do. `undefined`: not a pass of this loop.
+ * The task's note keeps all of it; the message is cut at 300 letters (`forLead`), so what the lead must DO stands first.
+ */
 export const passWords =
   (deps: PassDeps): LoopElsewhere['passWords'] =>
   async (entry, sha, board) => {
@@ -132,19 +145,19 @@ export const passWords =
     );
     const facts = await deps.board.facts(entry.task);
     const plan = facts === undefined ? undefined : planOf(facts, deps.settings(facts.project));
-    const kept = (ref: string): string => `The commit is kept under \`${ref}\`: take it with \`git cherry-pick ${sha}\`.`;
-    const take = !landed.ok
-      ? `It could not be put on its own branch (${landed.error}). ${kept(commitRef({ task: run.task, generation: entry.generation }, sha))}`
+    const pick = `\`git cherry-pick ${sha}\``;
+    const [take, where] = !landed.ok
+      ? [pick, ` It could not be put on its own branch (${landed.error}): it is kept under \`${commitRef({ task: run.task, generation: entry.generation }, sha)}\`.`]
       : landed.value.standsElsewhere !== undefined
-        ? `The branch ${landed.value.branch} has gone on past it already and is left as it is. ${kept(landed.value.standsElsewhere.ref)}`
-        : `It stands on the local branch ${landed.value.branch}: take it with \`git merge --ff-only ${landed.value.branch}\`, or \`git cherry-pick ${sha}\` when your branch has gone on.`;
+        ? [pick, ` The branch ${landed.value.branch} has gone on past it already and is left as it is: it is kept under \`${landed.value.standsElsewhere.ref}\`.`]
+        : [`\`git merge --ff-only ${landed.value.branch}\` or ${pick}`, ''];
     // Only that somebody read it: whoever takes this commit must know that nothing ran on it.
-    const unchecked = plan?.ok === true && plan.value.checks.length === 0 ? ' No check was run on it: it was only read by a reviewer.' : '';
+    const unchecked = plan?.ok === true && plan.value.checks.length === 0 ? ' No check was run on it, a reviewer only read it.' : '';
     const planless = plan?.ok === true && plan.value.markdown === undefined;
     const moved = board.moved
-      ? `${entry.task} is moved to built.`
+      ? 'The task is built.'
       : planless
-        ? `${entry.task} has no plan, so the Board does not move it by itself: you move it on.`
-        : `${entry.task} was NOT moved to built (${board.reason ?? 'the Board said no'}): move it yourself.`;
-    return `The loop passed in round ${String(entry.round)}: ${sha} is the whole work in ONE commit.${unchecked} ${take} Nothing is pushed: push ONCE, after the last plan of the task.${plan?.ok === true ? afterThePush(plan.value) : ''} ${moved}`;
+        ? 'It has no plan, so you move it on.'
+        : `NOT built (${clip(board.reason ?? 'the Board said no', 50)}): move it yourself.`;
+    return `The loop passed (round ${String(entry.round)}). Take its ONE commit: ${take}.${unchecked} ${moved} Nothing is pushed: push ONCE, after the last plan.${plan?.ok === true ? afterThePush(plan.value) : ''}${where}`;
   };

@@ -37,7 +37,10 @@ import {
 import type { RoundRecord, RoundStore } from '../round-store.ts';
 import { reviewPlanOf } from '../rounds/assess.ts';
 import { type Checkpoint, runCheckpoint } from '../rounds/checkpoint.ts';
+import { HELPERS_LINE } from '../rounds/ended-leads.ts';
+import { clip } from '../rounds/lead-words.ts';
 import type { Epoch, Ledger, OutboxEntry } from '../rounds/ledger.ts';
+import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
 import type { RoundBoard, RoundCommands, RoundGit, RoundLimits, TaskFacts } from '../rounds/ports.ts';
 import type { RunStore } from '../rounds/run-store.ts';
 import type { BookStore } from './book-store.ts';
@@ -48,6 +51,7 @@ import type {
   LeadFolder,
   LoopChoice,
   LoopFerrets,
+  LoopParts,
   LoopResults,
   SeatFacts,
   SeatWords,
@@ -76,6 +80,7 @@ export interface EngineDeps {
   readonly tries: Tries;
   readonly words: SeatWords;
   readonly results: LoopResults;
+  readonly family: LoopParts['family'];
   readonly settings: (project: string) => RebuildSettings;
   /** A run changed: whoever shows where it stands reads it afresh. */
   readonly changed: (task: string) => void;
@@ -685,13 +690,15 @@ export class RebuildEngine {
     const told = { round: round.n, visit: round.visit, terminal: true, recipient: run.lead } as const;
     const missing: OutboxEntry[] = [];
     if (unshown !== undefined) {
-      const text = `The loop passed, but the result item could not be shown to the owner (${unshown}): tell them yourself.`;
+      const text = `The loop passed, but the result item could not be shown to the owner: tell them yourself. ${unshown}`;
       missing.push({ ...told, kind: 'no-result', message: { type: 'text', text, note: true, wake: true } });
     }
     await ledger.decide(run, epoch, { state: 'passed', reason: `passed on ${sha}`, at: nowMs() }, [
       { ...told, kind: 'pass', message: { type: 'pass', sha, spec, unverified: 0, pr: null } },
       ...missing,
+      ...(await this.helpersLine(run, { round: round.n, visit: round.visit })),
     ]);
+    await this.deps.family.look();
     await this.clear();
     this.deps.changed(run.task);
     return 'on';
@@ -885,7 +892,7 @@ export class RebuildEngine {
     await this.tell(
       at,
       `trouble:${what}`,
-      `Round ${String(at.round.n)}: ${what}: ${why}. It is tried again for ${String(TROUBLE_MS / 60_000)} minutes, then ${then}.`,
+      `Round ${String(at.round.n)}: trouble with ${what}. It is tried again for ${String(TROUBLE_MS / 60_000)} minutes, then ${then}: ${why}`,
     );
     return 'waits';
   }
@@ -980,12 +987,34 @@ export class RebuildEngine {
     entry: OutboxEntry,
   ): Promise<Went> {
     const epoch = step === undefined ? undefined : epochOf(step);
-    await this.deps.ledger.decide(run, epoch, { ...outcome, at: this.deps.nowMs() }, [entry]);
+    await this.deps.ledger.decide(run, epoch, { ...outcome, at: this.deps.nowMs() }, [
+      entry,
+      ...(await this.helpersLine(run, entry)),
+    ]);
+    await this.deps.family.look();
     await this.clear();
     this.troubles.delete(keyOf(run));
     this.putOff.delete(keyOf(run));
     this.deps.changed(run.task);
     return 'on';
+  }
+
+  /** Which helpers stop with the run, told in the same write as its end. Nobody to stop: no line. */
+  private async helpersLine(
+    run: RoundRunRow,
+    { round, visit }: Pick<OutboxEntry, 'round' | 'visit'>,
+  ): Promise<readonly OutboxEntry[]> {
+    const helpers = await this.deps.family.helpersOf(run);
+    if (helpers.length === 0) return [];
+    const line = { round, visit, terminal: true, recipient: run.lead } as const;
+    const names = helpers.map(each => each.name).join(', ');
+    const text = `The loop is over, so the ferrets its workers started stop too: ${clip(names, 80)}. What they wrote is kept: see the notes of ${run.task}. To go on with one: ${SHOWN_COMMANDS.ferretResume()} (a message does not start it).`;
+    const named = helpers.map(each => (each.folder === undefined ? each.name : `${each.name} (${each.folder})`)).join(', ');
+    const all = `The ferrets that stopped with the loop, and their folders: ${named}. What they wrote in the loop’s own folder is kept with the build; a folder of their own stays.`;
+    return [
+      { ...line, kind: HELPERS_LINE, message: { type: 'text', text, note: false, wake: true } },
+      { ...line, kind: 'helpers-note', message: { type: 'text', text: all, note: true, wake: false } },
+    ];
   }
 
   /** The lead's or the owner's stop. The lead who asked is not woken about it. */
@@ -1006,7 +1035,7 @@ export class RebuildEngine {
   }
 
   /**
-   * Every ferret of a finished round, and the helpers it started, is asked to stop and then forgotten. The rows say who is left, so a
+   * Every ferret a finished round of a running loop left, and the helpers it started, is asked to stop and then forgotten. The rows say who is left, so a
    * restart finds them. The lead is no seat and is never touched. Answers whether everybody did.
    */
   private async stopLeft(only?: string): Promise<boolean> {
@@ -1064,7 +1093,7 @@ export class RebuildEngine {
       if (stuck === undefined) warn('the folder of a finished loop still stands', { task: run.task, error: closed.error });
       this.stays.set(key, { since: stuck?.since ?? nowMs(), tried: nowMs() });
       if (isNews)
-        await seats.tellAfter(run, 'stays', `${whose}What was built last could not be saved (${closed.error}), so the loop’s folder stays where it is.`, nowMs());
+        await seats.tellAfter(run, 'stays', `${whose}What was built last could not be saved, so the loop’s folder stays where it is: ${closed.error}`, nowMs());
     } else if (isNews && closed.value.kept !== undefined)
       await seats.tellAfter(run, 'kept', `${whose}What was built so far is kept: ${closed.value.kept}`, nowMs());
     return closed.ok;

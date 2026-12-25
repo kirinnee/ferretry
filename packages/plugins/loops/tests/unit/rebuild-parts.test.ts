@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { RootHandle } from '@ferretry/kernel/contract';
 import { ApiError } from '@ferretry/kernel/contract';
+import { LoopNowSchema, type ResultRepairTaker } from '@ferretry/plugin-board/contract';
 import { err, ok } from '@ferretry/std';
 import { DEFAULT_REBUILD, EMPTY_BOOK, type RoundRunConfig } from '../../contract/index.ts';
 import { BookStore } from '../../daemon/lib/rebuild/book-store.ts';
@@ -12,8 +13,10 @@ import { goalsShown, planOf, shownOnlyOnGitHub } from '../../daemon/lib/rebuild/
 import { missingRuntimes } from '../../daemon/lib/rebuild/runtimes-here.ts';
 import { passWords, RebuildStart } from '../../daemon/lib/rebuild/start.ts';
 import { stopWords } from '../../daemon/lib/rebuild/stop-words.ts';
+import { forLead } from '../../daemon/lib/rounds/lead-words.ts';
 import { rig } from '../support/rounds-rig.ts';
 import { act, playOut, PROVED, REBUILD_CONFIG, rebuildRig, sha } from '../support/rebuild-rig.ts';
+import { world } from '../support/world.ts';
 import { facts, HEAD_A, SPEC } from '../support/rounds-facts.ts';
 
 const REQUEST = { folder: '/work/lead', runtimes: REBUILD_CONFIG.runtimes };
@@ -28,14 +31,14 @@ const refusal = async (work: Promise<unknown>): Promise<ApiError> => {
   throw new Error(`expected a refusal, got ${String(error)}`);
 };
 
-const starting = async (setup?: Parameters<typeof rebuildRig>[0]) => {
+const starting = async (setup?: Parameters<typeof rebuildRig>[0], loopOf?: () => Promise<'yes' | 'no' | undefined>) => {
   const r = await rebuildRig(setup);
   r.w.db.exec('DELETE FROM round_runs');
   const kicks: string[] = [];
   const start = new RebuildStart({
     runs: r.runs,
     board: r.fakes.board,
-    choice: { loopOf: async () => r.fakes.loop },
+    choice: { loopOf: loopOf ?? (async () => r.fakes.loop) },
     ferrets: r.fakes.loopFerrets,
     limits: r.fakes.limits,
     commands: { reaches: (_lead, folder) => folder.startsWith('/work/lead') },
@@ -88,7 +91,7 @@ describe('putting a task on the rebuild loop', () => {
     ['a task with no plan', f => void (f.task = facts({ specMarkdown: undefined, specDigest: undefined })), 422, 'no plan'],
     ['a plan that cannot be read', f => void (f.task = facts({ specMarkdown: '# nothing' })), 422, 'Done when'],
     ['a task that is not there', f => void (f.task = undefined), 404, 'no task'],
-    ['a task the owner wants built without a loop', f => void (f.loop = 'no'), 409, 'without a loop'],
+    ['a task the owner wants built without a loop', f => void (f.loop = 'no'), 422, 'fy task loop F12 yes'],
     ['a runtime nobody made', f => void f.noRuntime.add('codex-review'), 422, 'there is no runtime codex-review'],
     ['the brake', f => void (f.gateRefusal = 'all loops are halted'), 409, 'all loops are halted'],
     ['a lead that is gone', f => void f.leads.clear(), 422, 'does not exist'],
@@ -113,6 +116,13 @@ describe('putting a task on the rebuild loop', () => {
     expect((await refusal(start.start({ kind: 'owner' }, 'd', 'F12', REQUEST))).message).toContain('--lead');
     r.fakes.board.facts = async () => await Promise.reject(new Error('off'));
     expect((await refusal(start.start(LEAD, 'e', 'F12', REQUEST))).status).toBe(503);
+  });
+
+  it('should say that the Board cannot be read when it cannot say whether a loop is wanted', async () => {
+    const { start, kicks } = await starting(undefined, async () => await Promise.reject(new Error('off')));
+
+    expect((await refusal(start.start(LEAD, 'a', 'F12', REQUEST))).status).toBe(503);
+    expect(kicks).toEqual([]);
   });
 
   it('should answer the run that goes on already, and refuse it to another lead and to a used request id', async () => {
@@ -144,7 +154,20 @@ describe('the words of a pass', () => {
     expect(said).toContain('loop/F12');
     expect(said).toContain('push ONCE');
     expect(said).toContain('Must be green on GitHub after the push: lint. Only they can show G2');
-    expect(said).toContain('F12 is moved to built');
+    expect(said).toContain('The task is built');
+  });
+
+  it('should say what the lead must do in the part of it that is sent, whatever else there is to say', async () => {
+    const { r, words } = await passed();
+    const typed = async (moved: Parameters<typeof words>[2]) => forLead('F12', (await words(ENTRY, sha(1, 1), moved)) ?? '');
+
+    const said = await typed({ moved: true });
+    for (const needed of ['git merge --ff-only loop/F12', `git cherry-pick ${sha(1, 1)}`, 'The task is built', 'push ONCE', 'on GitHub after the push: lint'])
+      expect(said).toContain(needed);
+
+    r.fakes.landError = 'a long error of git '.repeat(20);
+    const kept = await typed({ moved: false, reason: 'a wait is open' });
+    for (const needed of [`git cherry-pick ${sha(1, 1)}`, 'NOT built (a wait is open): move it yourself', 'push ONCE']) expect(kept).toContain(needed);
   });
 
   it('should name where the commit is kept when it could not be put on its branch', async () => {
@@ -155,7 +178,7 @@ describe('the words of a pass', () => {
 
     expect(said).toContain('loop/F12 holds other work');
     expect(said).toContain(`refs/ferretry/loops/F12/g1/commit/${sha(1, 1)}`);
-    expect(said).toContain('NOT moved to built (a wait is open)');
+    expect(said).toContain('NOT built (a wait is open)');
   });
 
   it('should name the ref, not the branch, when the branch has gone on past the commit', async () => {
@@ -292,11 +315,11 @@ describe('the engine’s ferrets', () => {
 
   it('should see who waits in the line, who ended, who is gone and who is only not loaded yet', async () => {
     const { states, loop, withToday } = port();
-    states.set('waits', { state: 'starting', waiting: { condition: 'waiting for memory: you are next' } });
+    states.set('waits', { state: 'starting', waiting: { condition: 'waits for memory, 2 ahead of it, starts by itself' } });
     states.set('runs', { state: 'working', waiting: { condition: 'its own CI' } });
     states.set('over', { state: 'stopped' });
 
-    expect(await loop.look('waits')).toEqual({ standing: 'live', waitsFor: 'waiting for memory: you are next' });
+    expect(await loop.look('waits')).toEqual({ standing: 'live', waitsFor: 'memory, 2 ahead of it' });
     expect(await loop.look('runs')).toEqual({ standing: 'live' });
     expect(await loop.look('over')).toEqual({ standing: 'ended' });
     expect(await loop.look('nobody')).toEqual({ standing: 'gone' });
@@ -438,7 +461,7 @@ describe('why a run is over', () => {
 describe('what the Board shows', () => {
   it('should name the round, who works and what is waited for, and go silent for nobody it does not know', async () => {
     const r = await rebuildRig(fakes => {
-      fakes.line = 'waiting for memory: you are next';
+      fakes.line = 'memory, it is next';
     });
     const heard: string[] = [];
     const off = r.now.subscribe(now => void heard.push(now.now.kind));
@@ -449,7 +472,7 @@ describe('what the Board shows', () => {
     expect((await r.now.all())[0]).toMatchObject({
       task: 'F12',
       loop: 'rebuild',
-      now: { kind: 'working', round: 1, of: 6, role: 'builder', ferrets: [], waitsFor: 'memory: you are next' },
+      now: { kind: 'working', round: 1, of: 6, role: 'builder', ferrets: [], waitsFor: 'memory, it is next' },
     });
     if (builder !== undefined) builder.waitsFor = undefined;
     r.fakes.line = undefined;
@@ -510,7 +533,8 @@ describe('what the Board shows', () => {
     if (how === 'deadline') r.fakes.task = facts({ deadlineMs: 1 });
     await r.tick();
 
-    expect((await r.now.all())[0]?.now).toEqual(now as never);
+    const [row] = await r.now.all();
+    expect(LoopNowSchema.parse(row).now).toEqual(now as never);
   });
 });
 
@@ -628,5 +652,16 @@ describe('the book', () => {
     expect(held.current.tries).toHaveLength(200);
     expect(held.current.tries.every(each => each.generation === 2)).toBe(true);
     expect(await books.putTry('F12', { generation: 2, round: 300 }, { sha: HEAD_A }, 1).catch(String)).toContain('no try to change');
+  });
+});
+
+describe('who takes the press', () => {
+  it('should be Loops: the daemon half answers the Board’s hook, and a task without a pass has nothing to repair', async () => {
+    const w = await world();
+    const taken = w.contribution('board.result-repair') as { id: string; item: ResultRepairTaker }[];
+
+    expect(taken.map(each => each.id)).toEqual(['loops']);
+    expect((await taken[0]?.item.repair('F12', 5))?.kind).toBe('nothing');
+    await w.host.stop();
   });
 });

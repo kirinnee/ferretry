@@ -2,6 +2,7 @@
  * WHERE EACH REBUILD LOOP IS NOW, for the Board's own line (`board.loop-now`). Always computed from the rows and the book, so what is
  * said after a restart is right by itself; a change only says "read this task again". The other loop has a source of its own.
  */
+import type { LoopNow, LoopNowSource, LoopNowState } from '@ferretry/plugin-board/contract';
 import { instantFromEpochMs } from '@ferretry/std';
 import {
   BREAKER_MESSAGES,
@@ -15,7 +16,7 @@ import type { RoundStore } from '../round-store.ts';
 import type { RunStore } from '../rounds/run-store.ts';
 import type { BookStore } from './book-store.ts';
 import { History } from './history.ts';
-import type { LoopFerrets, LoopNow, LoopNowRole, LoopNowSource, LoopNowState } from './ports.ts';
+import type { LoopFerrets, LoopNowRole } from './ports.ts';
 import type { SeatStore } from './seat-store.ts';
 import { stopWords } from './stop-words.ts';
 
@@ -97,7 +98,7 @@ export class NowSource implements LoopNowSource {
   }
 
   private async of(run: RoundRunRow, at: string): Promise<LoopNow> {
-    return { task: run.task, generation: run.generation, loop: 'rebuild', at, now: await this.state(run) };
+    return { task: run.task as LoopNow['task'], generation: run.generation, loop: 'rebuild', at, now: await this.state(run) };
   }
 
   private async state(run: RoundRunRow): Promise<LoopNowState> {
@@ -137,7 +138,7 @@ export class NowSource implements LoopNowSource {
     const here = live(role);
     // One in the start line does not work yet: it is told as a wait, not as a worker. The card says "Waits for <these words>".
     const works = here.filter(seat => seat.look?.waitsFor === undefined);
-    const inLine = here.find(seat => seat.look?.waitsFor !== undefined)?.look?.waitsFor?.replace(/^waiting for /u, '');
+    const inLine = here.find(seat => seat.look?.waitsFor !== undefined)?.look?.waitsFor;
     const putOff = seated.some(seat => seat.role === role && seat.ferret === null) ? this.deps.whyWaits(run) : undefined;
     const waitsFor = inLine ?? (putOff === undefined ? undefined : `its start (${putOff})`);
     // This run's own count: a restart counts from 1 again, and a round somebody never came back from costs none.

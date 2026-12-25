@@ -3,6 +3,7 @@ import type { Task, TaskId } from '../../../contract/index.ts';
 import type { ReviewMark, ReviewsFile } from '../../../contract/reviews-file.ts';
 import type { ReviewMarks } from '../../lib/work/review-marks.ts';
 import type { ReviewStanding, WhyNoRounds } from '../../lib/work/review-gate.ts';
+import type { KernelLoopDecisions } from './loop-decisions.ts';
 
 const EMPTY: ReviewsFile = { format: 1, tasks: {} };
 
@@ -22,18 +23,38 @@ export class KernelReviewMarks implements ReviewMarks {
     private readonly diagnostics: { readonly warn: (message: string) => void },
     /** Why no review can run for a task here (one runtime, no git, an empty part): absent or `undefined` = rounds are possible. */
     private readonly whyNoRounds?: WhyNoRounds,
+    /** The decisions "loop or no loop" (`loops.json`): a task decided `no` is held back by nothing. Absent: every make task asks for a review. */
+    private readonly decisions?: Pick<KernelLoopDecisions, 'snapshot'>,
   ) {}
 
   async standing(task: TaskId, stands?: number): Promise<ReviewStanding> {
-    if (!this.loopsOn()) return { kind: 'off' };
+    const look = await this.look("a ferret's move to built is refused until they can");
+    return await look.standing(task, stands);
+  }
+
+  /**
+   * Each file read ONCE, then asked as many times as there are tasks: a page of built tasks costs one read, not one each, and an unreadable
+   * file warns once. Same answers as `standing`.
+   */
+  async snapshot(): Promise<Pick<ReviewMarks, 'standing'>> {
+    return await this.look("a task's review is not said until they can");
+  }
+
+  private async look(meanwhile: string): Promise<Pick<ReviewMarks, 'standing'>> {
+    if (!this.loopsOn()) return { standing: async () => ({ kind: 'off' }) };
+    const decided = await this.decisions?.snapshot();
     const read = await this.state.read(this.file);
-    if (!read.ok) {
-      this.diagnostics.warn(
-        "the board review marks cannot be read; a ferret's move to built is refused until they can",
-      );
-      return { kind: 'unreadable' };
-    }
-    const row = read.value?.tasks[task];
+    if (!read.ok) this.diagnostics.warn(`the board review marks cannot be read; ${meanwhile}`);
+    return {
+      standing: async (task, stands) => {
+        // An unreadable or absent decision is no "no loop": a review is asked for as before.
+        if (typeof decided === 'function' && decided(task)?.loop === 'no') return { kind: 'no-loop' };
+        return read.ok ? await this.judge(task, read.value?.tasks[task], stands) : { kind: 'unreadable' };
+      },
+    };
+  }
+
+  private async judge(task: TaskId, row: ReviewMark | undefined, stands?: number): Promise<ReviewStanding> {
     // Asked whenever no round passed the spec version that STANDS (a pass for an older version is no pass).
     if (row !== undefined && (stands === undefined || row.specVersion === stands))
       return { kind: 'passed', specVersion: row.specVersion };

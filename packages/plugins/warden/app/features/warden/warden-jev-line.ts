@@ -69,6 +69,8 @@ const notAskedCause = (jev: WardenJevBefore): string => {
       return 'not asked — a forced run';
     case 'not_judgeable':
       return 'not asked — it does not judge this kind of flag';
+    case 'busy':
+      return 'not asked — Ferretry itself was busy; it is asked again at the next look';
     case 'backoff':
       return 'not asked — backing off after a rate limit';
     case 'unredacted':
