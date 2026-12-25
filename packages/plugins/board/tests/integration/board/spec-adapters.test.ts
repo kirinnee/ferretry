@@ -119,6 +119,26 @@ describe('AsksSpecAsks', () => {
       should(JSON.stringify(each.input).replaceAll(ROUNDS_STOPS, '')).not.match(/money|cost/iu);
   });
 
+  it('should promise no other ferret’s check and no stop of rounds for a plan with no loop', async () => {
+    const { raised, adapter } = view();
+    await adapter.approval({
+      task: { id: 'F2', title: 'Build it', work: { kind: 'make' } } as never,
+      topic: TOPIC,
+      version: 1,
+      markdown: PLAN,
+      reasons: [],
+      loop: 'Loop: no. A mistake here is easy to see and to undo.',
+      noLoop: true,
+    });
+
+    const agenda = (raised[0] as Raised).input.agenda;
+    should(agenda.whereWeAre).containEql('Loop: no.');
+    should(agenda.rounds[0]?.action.options[0]?.detail).equal(
+      'Work starts. No other ferret checks it: the plan says no loop.',
+    );
+    should(JSON.stringify(agenda)).not.match(/another ferret checks|Rounds stop after/u);
+  });
+
   it('should say so when a plan names nothing, and keep the title one line', async () => {
     const { raised, adapter } = view();
 

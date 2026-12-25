@@ -27,6 +27,7 @@ import { OwnerAnswers } from '../../../daemon/adapters/owner-answers.ts';
 import { hisPressFor } from '../../../daemon/lib/work/his-press.ts';
 import { specWiring } from '../../../daemon/spec-wiring.ts';
 import { boardTask, PROJECT } from '../../support/board.ts';
+import { MemoryLoopDecisions } from '../../support/loop-decisions.ts';
 import { workTask, workWorld } from '../../support/work.ts';
 import { triage } from '../../unit/work/fixtures.ts';
 
@@ -124,6 +125,8 @@ const rigged = async (
     readonly dispatching?: boolean;
     readonly tellFails?: { left: number };
     readonly rounds?: boolean;
+    /** What was decided: loop or no loop. */
+    readonly loops?: MemoryLoopDecisions;
     /** How every ferret of these tasks stands; it runs when a test says nothing. */
     ferret?: Extract<LineFacts['lead'], object> | 'running';
     /** The records of the ferrets are not all read yet: nobody is found. */
@@ -206,6 +209,7 @@ const rigged = async (
       valid: (task: never) => task,
       actorOf: async () => ({ kind: 'owner' }) as never,
       reviews: world.reviews,
+      ...(options.loops === undefined ? {} : { loops: options.loops }),
     } as never,
     host: world.board,
     asks: view,
@@ -988,6 +992,46 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
     expect(told?.text).toStartWith(
       'The owner approved the spec of &F332 (version 1): it still waits for &F333. When it is free, start the rounds of &F332',
     );
+  });
+
+  test('a plan approved with "no loop" never orders rounds: its ferret builds it, also when the task still waits', async () => {
+    const decided = (task: TaskId, loop: 'yes' | 'no', mode: 'on' | 'unreadable' = 'on') => {
+      const loops = new MemoryLoopDecisions(mode);
+      loops.rows.set(task, { loop, why: 'easy to see', by: 'ferret', at: NOW });
+      return loops;
+    };
+    const lineOf = async (task: TaskId, loops: MemoryLoopDecisions, waitsOn: readonly TaskId[] = []) => {
+      const owner = `lead-${task.slice(1)}`;
+      const set = await rigged(
+        [
+          { id: task, askedBy: 'person', owner, waitsOn },
+          ...waitsOn.map(on => ({ id: on, askedBy: 'person' as const })),
+        ],
+        { rounds: true, loops },
+      );
+      await set.wiring.service.write(task, { markdown: roundsSpec() }, OWNER);
+      await set.reply(await set.agendaOf(`board.spec:${task}:v1`), 'approve');
+      await set.drain();
+      const lines = await toldAbout(task);
+      expect(lines).toHaveLength(1);
+      return lines[0]?.text ?? '';
+    };
+    expect(await lineOf(id(370), decided(id(370), 'no'))).toBe(
+      'The owner approved the spec of &F370 (version 1), with no loop: now build it yourself, run its checks and report.',
+    );
+    const waits = await lineOf(id(371), decided(id(371), 'no'), [id(372)]);
+    expect(waits).toStartWith(
+      'The owner approved the spec of &F371 (version 1), with no loop: it still waits for &F372. When it is free, build it yourself, run its checks and report.',
+    );
+    expect(waits).not.toContain('round');
+    // "Loop: yes", and a decision that cannot be read: the order is as before.
+    for (const [task, loops] of [
+      [id(373), decided(id(373), 'yes')],
+      [id(374), decided(id(374), 'no', 'unreadable')],
+    ] as const)
+      expect(await lineOf(task, loops)).toStartWith(
+        `The owner approved the spec of &${task} (version 1): now start the rounds of &${task} and build nothing yourself`,
+      );
   });
 
   test('the question shows the way by its page, starts nothing and does not come back after "Got it"; a second stop is a new one', async () => {
