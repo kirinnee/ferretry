@@ -432,8 +432,10 @@ const live = (base: ReturnType<typeof timeAnalysis>) => {
 };
 
 describe('the flame chart on its page, second look: a way back is always there', () => {
-  it('after a jump from any of the longest waits, All is there and Escape goes one step back', async () => {
-    for (const at of [0, 1, 2]) {
+  // One case per wait, each drawing the page once: all three in one case took 6.4 s on a full server, past the 5 s a case
+  // may take, and a case killed there takes the whole group with it ("pageClock().wait ran outside a test").
+  for (const at of [0, 1, 2]) {
+    it(`after a jump from the longest wait number ${at + 1}, All is there and Escape goes one step back`, async () => {
       const { view, container } = await open(() => timeAnalysis());
       const wait = [...container.querySelectorAll('[data-time-waits] button')][at] as HTMLElement;
       await tap(wait);
@@ -445,8 +447,8 @@ describe('the flame chart on its page, second look: a way back is always there',
       expect(after.bars > 0 || (after.empty ?? '') !== '').toBe(true);
       expect(after.crumbs.length === 0 || after.crumbs[0] === 'All').toBe(true);
       await view.unmount();
-    }
-  });
+    });
+  }
 
   it('in order, ticking off the kind you are zoomed to keeps All, and says only this part is left out', async () => {
     timeHow.write('order');
