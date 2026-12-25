@@ -1289,7 +1289,7 @@ export class RoundRunner {
 
   // ── how a round ends ────────────────────────────────────────────────────────────────────────────────────────────────────
 
-  private async passed(step: Step, visit: number, head: string, unverified: number): Promise<void> {
+  private async passed(step: Step, visit: number, head: string, unverified: number): Promise<StepOutcome> {
     const epoch = epochOf(step);
     // The guard, then the ONE transaction: the run's pass, the round's close and the outbox row that tells it (the Board's move
     // included, which is made from the outbox, after the spec is read once more).
