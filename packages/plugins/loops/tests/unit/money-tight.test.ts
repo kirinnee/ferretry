@@ -149,12 +149,11 @@ describe('g1: this run’s own members that hold a reserve fill the limit too', 
     expect(result.refusal).toMatchObject({ passes: true });
   });
 
-  test('$2.50 with a member the owner took out while its spend was read only in part: stop after the role time', () => {
+  test('$2.50 with a member that left with a partial figure: nobody works for the run, so the stop is made at once (no 45 minutes for nobody)', () => {
     const sessions = [ended(2.5, { finalPartial: true })];
     const first = decideMoney(input({ sessions }));
     if (first.kind === 'allow') throw new Error('expected a refusal');
-    expect(first.kind).toBe('refuse');
-    expect(first.tightWaits).toBe(true);
-    expect(decideMoney(input({ sessions, liveWaitedOut: true })).kind).toBe('stop');
+    expect(first.kind).toBe('stop');
+    expect(first.tightWaits).toBeUndefined();
   });
 });

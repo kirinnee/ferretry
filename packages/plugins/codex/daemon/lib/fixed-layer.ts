@@ -107,6 +107,18 @@ export const CODEX_QUESTIONS_FEATURE = 'default_mode_request_user_input';
 export const CODEX_QUESTIONS_OFF: readonly string[] = ['-c', `features.${CODEX_QUESTIONS_FEATURE}=false`];
 
 /**
+ * The features that let a Codex agent start agents of its own (Codex 0.170.0: `multi_agent`, deprecated and on by default, and
+ * `multi_agent_v2`), switched OFF for a member of a loop run, whose money counts only the ferrets Ferretry starts. The same
+ * spelling as {@link CODEX_QUESTIONS_OFF}; the names are those of `codex features list`, and a realworld row on a test server
+ * reads the tool list Codex sends to find out that no tool that starts an agent is left.
+ */
+const CODEX_AGENT_FEATURES: readonly string[] = ['multi_agent', 'multi_agent_v2'];
+export const CODEX_AGENTS_OFF: readonly string[] = CODEX_AGENT_FEATURES.flatMap(name => [
+  '-c',
+  `features.${name}=false`,
+]);
+
+/**
  * Ferretry's own tools server (`fy mcp serve`) as the reserved `mcp_servers.ferretry` table, on EVERY launch: without it a
  * Codex ferret has no Ferretry tools at all. The FULL table is pinned (command, args, env_vars and `enabled`): a `-c`
  * override beats `config.toml`, but it MERGES into a table of the same name rather than replacing it (measured on Codex

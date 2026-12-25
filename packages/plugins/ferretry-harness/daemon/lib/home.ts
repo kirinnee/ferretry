@@ -25,6 +25,9 @@ export const FERRETRY_FACTS: Readonly<Record<AgentMode, HarnessFacts>> = {
 function facts(displayName: string): HarnessFacts {
   return {
     displayName,
+    // It has no tool that starts agents (`agent/modes/strict/tools.ts` leaves subagents out).
+    agentsInside: 'none',
+    // NOT live: it writes its usage only when a whole prompt ends (runner.ts, acp/session.ts), so a loop's limit would see $0 meanwhile.
     instructionFile: 'AGENTS.md',
     skillsDir: 'skills',
     // The agent takes MCP servers on `session/new` and `session/resume`, never from a file; `file` is the contract's required

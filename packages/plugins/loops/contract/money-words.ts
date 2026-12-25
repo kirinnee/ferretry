@@ -1,5 +1,6 @@
 /** The same measured amount and limit in a stop, its item, the card and a refused start. */
 export { MONEY_CHANGE_USUAL } from '@ferretry/plugin-board/contract';
+import { nameList, spendNotReadWords, spendStopWords } from './ferret-words.ts';
 export const specMoneySteps = [
   'Press New spec.',
   'Approve it with a higher amount.',
@@ -76,6 +77,14 @@ export function moneyKeptSentence(
   return `${usedLine(scope, usedUsd, limitUsd)} ${rest}${next}`;
 }
 
+/**
+ * Below the limit, with room for one more ferret, but the last costs of ferrets that LEFT could not be read: each keeps its reserve until the
+ * day turns, so nothing passes by itself. Said only when closed ferrets (not living ones) are what fills the rest.
+ */
+export function moneyClosedKeptSentence(scope: Scope, usedUsd: number, limitUsd: number, closed: number): string {
+  return `${usedLine(scope, usedUsd, limitUsd)} The rest is set aside, because the last costs of ${String(closed)} ferret${closed === 1 ? '' : 's'} could not be read.`;
+}
+
 /** The words of a stop that holds a measured amount: the reached limit, or (used below it) the near one or the one that is set aside. */
 export function moneyStopSentence(
   scope: Scope,
@@ -84,8 +93,12 @@ export function moneyStopSentence(
   setBy?: string,
   /** The door's own word that ONE reserve still fits: then only money set aside for ferrets that started fills the limit. */
   passes?: boolean,
+  /** How many ferrets LEFT with a partial figure inside this limit: their reserve cannot go before the day turns (one builder of the words for item, page and card). */
+  closed?: number,
 ): string {
   if (usedUsd >= limitUsd) return moneyLimitSentence(scope, usedUsd, limitUsd, setBy);
+  if (closed !== undefined && closed > 0 && passes !== true && limitUsd - usedUsd >= reserveFor(limitUsd))
+    return moneyClosedKeptSentence(scope, usedUsd, limitUsd, closed);
   if (passes === true) return moneyKeptSentence(scope, usedUsd, limitUsd, { next: 'card' });
   // Not passing: either not even one reserve fits ("too little"), or one fits and this task's own ferrets fill the rest.
   return limitUsd - usedUsd >= reserveFor(limitUsd)
@@ -96,6 +109,22 @@ export function moneyStopSentence(
 /** The lead has ended: a message from Loops never starts a stopped ferret, so only a person writing to it does. Said before and after the press. */
 export const moneyLeadEndedSentence = (name: string): string =>
   `${name} led this task and has ended. Send ${name} a message: that starts it again.`;
+
+/** A figure of a running ferret is OLD (not read for 75 seconds): it still counts as a floor, but what it spent now is not known. */
+export const moneyOldSpendSentence = spendNotReadWords;
+export const moneyOldSpendStopSentence = spendStopWords;
+/** The price list is why the figure is old: say that, so the way on (Usage's price list) is the right one. */
+export const moneyPriceListStopSentence = (names: readonly string[]): string =>
+  `Stopped: the price list could not be read, so we cannot say what ${nameList(names)} ${names.length > 1 ? 'have' : 'has'} spent.`;
+
+/**
+ * A member started agents inside its own harness: what they spent is not in any transcript Ferretry reads. The way on is named: take
+ * the ferret out of the run, or press Go on.
+ */
+export const moneyInnerAgentsStopSentence = (names: readonly string[]): string =>
+  `Stopped: ${nameList(names)} started agents of its own, and we cannot see what they spent. Take ${names.length > 1 ? 'them' : 'it'} out of the run, or press Go on.`;
+export const moneyInnerAgentsSentence = (names: readonly string[]): string =>
+  `${nameList(names)} started agents of its own, and we cannot see what they spent. No new ferret may start until that is settled.`;
 
 export const MONEY_RAISE_LIMIT = 'Or ask a ferret to raise the limit: you confirm it here in the app.';
 

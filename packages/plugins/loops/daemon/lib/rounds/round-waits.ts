@@ -106,13 +106,24 @@ export const ROUND_WAITS = {
     end: 'open-told',
     proof: 'runner',
   },
+  // A refusal that may clear (a login or runner away, a pack limit, a timed-out money check): told once, tried on every look.
   'start-refused': {
     where: 'runner',
     told: 'lead',
     words: /could not start/iu,
     wakes: 'the same request id is accepted',
     withinLooks: 1,
-    end: 'open-told',
+    end: { afterMs: 45 * MIN, becomes: 'missed' },
+    proof: 'runner',
+  },
+  // A refusal that waiting never clears (no such harness, a model that cannot be served, the folder, the state home).
+  'start-refused-certain': {
+    where: 'runner',
+    told: 'lead',
+    words: /could not start/iu,
+    wakes: 'nothing: the same refusal comes again',
+    withinLooks: 1,
+    end: { afterMs: 3 * LOOK, becomes: 'missed' },
     proof: 'runner',
   },
   'launch-burnt': {
@@ -130,15 +141,6 @@ export const ROUND_WAITS = {
     words: /head/iu,
     wakes: 'the folder’s head can be read',
     withinLooks: 1,
-    end: 'open-told',
-    proof: 'runner',
-  },
-  'prompt-missing': {
-    where: 'runner',
-    told: 'lead',
-    words: /start text is missing/iu,
-    wakes: 'nothing: the saved start has no text',
-    withinLooks: 0,
     end: 'open-told',
     proof: 'runner',
   },
@@ -184,7 +186,7 @@ export const ROUND_WAITS = {
   'too-little-left': {
     where: 'stop',
     told: 'owner',
-    words: /too little is left/iu,
+    words: /too little to start the next ferret|set aside/iu,
     wakes: 'the owner’s choice',
     withinLooks: 0,
     end: { afterMs: 0, becomes: 'stop+item' },

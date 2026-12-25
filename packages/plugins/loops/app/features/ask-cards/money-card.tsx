@@ -449,6 +449,7 @@ function MoneyBody({
                             run.limitUsd,
                             run.money?.refusal?.setBy,
                             run.money?.refusal?.passes,
+                            run.money?.refusal?.closed,
                           )
                         : moneyScopeLabel(scope, spec ? 'spec' : value.setBy)}
                     </p>
