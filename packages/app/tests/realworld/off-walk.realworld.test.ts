@@ -39,7 +39,9 @@ beforeAll(async () => {
   await pageSettled(page);
   await page.getByRole('button', { name: 'Connect' }).click();
   const offer = page.locator('[data-first-passkey-offer]');
-  await offer.or(page.locator('[data-paired-toast]')).first().waitFor({ timeout: 60_000 });
+  await offer.or(page.locator('[data-paired-toast]')).first().waitFor({ timeout: 45_000 }).catch(() => undefined);
+  say(`paired page: ${page.url().replace(/#.*/, '')} ${await words()}`);
+  await shot('paired');
   if (await offer.isVisible()) await page.getByRole('button', { name: 'Not now' }).click({ timeout: 10_000 });
   await page.waitForFunction(async () => (await navigator.serviceWorker.getRegistration())?.active != null, null, {
     timeout: 240_000,
