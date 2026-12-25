@@ -37,7 +37,6 @@ const RUNTIME = 'claude-default';
 /** A reviewer may not run on the builder's runtime. */
 const RUNTIME2 = 'claude-second';
 
-const TINY = ['--kind', 'make', '--size', 'tiny', '--risk', 'low'];
 /** The three parts a tiny task with a loop writes for itself. */
 const TINY_PLAN = `# Tiny make spec
 
@@ -503,11 +502,9 @@ describe('every command Loops shows runs against a real daemon', () => {
   }, 90_000);
 
   test('task spec: a tiny task at work gets its short plan after all, by the very steps a loop without a plan names', async () => {
-    const triaged = await fy(
-      ['task', 'triage', ids.watch, ...TINY, '--loop', 'no', '--loop-why', 'minutes of work'],
-      'lead',
-    );
-    expect(triaged.code, `${triaged.err}${triaged.out}`).toBe(0);
+    // A holder that begins without a triage: the Board writes "tiny" for it and puts it at work, with no plan.
+    const claimed = await fy(['task', 'claim', ids.watch], 'lead');
+    expect(claimed.code, `${claimed.err}${claimed.out}`).toBe(0);
     const stage = async () => stageOf((await fy(['task', 'show', ids.watch, '--json'])).out);
     expect(await stage()).toBe('work');
     const yes = await fy(['task', 'loop', ids.watch, 'yes', '--why', 'a wrong order is hard to see'], 'lead');

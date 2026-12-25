@@ -139,8 +139,7 @@ const afterThePush = (plan: Pick<ReadPlan, 'goals' | 'checks' | 'onGitHub'>): st
 const pickOf = (sha: string): string => `\`git cherry-pick ${sha.slice(0, 12)}\``;
 
 /** Where a pass of this loop lives, read at any later time: never on the lead's own branch by itself, and always kept under its own ref. */
-export const besideWords = (sha: string): string =>
-  `Beside your branch, not on it, until you take it: ${pickOf(sha)}.`;
+export const besideWords = (sha: string): string => `Beside your branch, not on it, until you take it: ${pickOf(sha)}.`;
 
 /**
  * What the lead is told of a pass: THE commit, where it stands and what is still theirs to do. `undefined`: not a pass of this loop.
