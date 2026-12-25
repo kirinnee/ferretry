@@ -39,8 +39,7 @@ function register({
   const ladder = new StopLadderService({
     // The same fleet the sweep reads: a ferret parked on a usage limit reads `rate_limited` (Ferrets' own summary has no such state),
     // so a limited parent is passed over, and a limited ferret is SEEN stopped and its limit ending is its going on again.
-    fleet: async () =>
-      withRateLimited(await fleetNow(), await limitedFerrets(ferrets, await late.waitingForReset(), true)),
+    fleet: async () => withRateLimited(await fleetNow(), await limitedFerrets(ferrets, await late.waitingForReset(), true)),
     ask: async (parent, message, sendId) => {
       // The same holds as the lead teller: a surface a person holds is theirs, and an unreadable hold is a hold.
       if (host.accounts?.()?.ownerHold?.(parent) !== false)
@@ -58,6 +57,7 @@ function register({
         throw new StopQuestionKept('the question is kept in its queue, not delivered yet');
       throw new Error('the question has no confirmed delivery');
     },
+    offline: () => late.outage?.offlineKnown() === true,
     mask: async text => await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(text)),
     wardenOn: async () => (await currentConfig()).enabled,
     ownerList: async stops => {
