@@ -1,3 +1,4 @@
+import { FaceLayer } from '../face/app/face-layer.tsx';
 import { PluginLayoutHost } from '../hooks/layout-host.tsx';
 import { OverlayLayer } from '../hooks/overlay-layer.tsx';
 import { BackgroundViews } from './background.tsx';
@@ -247,6 +248,8 @@ export function Frame() {
           <PasskeyMount onScreen={runtime.passkeyOnScreen.chosen() ?? daemon ?? runtime.daemons.snapshot().selected} />
           {/* What came of an act whose menu, drawer or popover may be shut by now. */}
           <PageLines whereIs={whereIs} />
+          {/* A face the person chose fills the window over everything above (piece 7): none on a chrome-less screen. */}
+          {bare ? null : <FaceLayer onFind={openBar} />}
           {/* A plain click on a link of the app is a router step, never a reload: a call goes on across it. */}
           <InAppLinks />
         </div>
