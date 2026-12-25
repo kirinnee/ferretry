@@ -1,6 +1,6 @@
 import type { AgendaContextSession, AgendaFerretsContext } from '@ferretry/core-asks/contract/v2';
 import type { FerretId, FerretSummary } from '../../contract/index.ts';
-import type { FerretRegistry } from '../lib/registry/registry.ts';
+import { effectiveMode, type FerretRegistry } from '../lib/registry/registry.ts';
 
 /**
  * Ferrets' half of `agenda.context` (key `ferrets`): which ferrets exist and who started whom, read from the registry
@@ -24,6 +24,7 @@ export function ferretsAgendaContext(
     readonly parent?: FerretId;
     readonly provenance?: { readonly origin?: string };
     readonly mode?: 'auto' | 'interactive';
+    readonly birth?: string;
     readonly projectId?: string;
     readonly stateAt: string;
     readonly state: string;
@@ -31,7 +32,9 @@ export function ferretsAgendaContext(
     id: record.id,
     ...(record.parent === undefined ? {} : { parent: record.parent }),
     ...(record.provenance === undefined ? {} : { origin: record.provenance.origin as never }),
-    mode: record.mode ?? 'auto',
+    // The ONE rule for a ferret's mode (a converted ferret's mode sits in its start options), then `auto` when nothing says: a doubt refuses.
+    mode: effectiveMode(record as never, registry.detailsOf(record.id)) ?? 'auto',
+    ...(record.birth === undefined ? {} : { birth: record.birth }),
     ...(record.projectId === undefined ? {} : { projectId: record.projectId as never }),
     updatedAt: record.stateAt,
     live: record.state !== 'stopped',

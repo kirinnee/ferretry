@@ -60,3 +60,19 @@ test('M3 every answer waits for the registry to load first (a read before then w
   await ctx.has('lead');
   expect(loaded).toBe(true);
 });
+
+test('get reads the mode by the ONE rule (a converted ferret keeps it in its start options) and passes the birth on', async () => {
+  const converted = record('converted');
+  const registry = new FerretRegistry([
+    converted,
+    { ...record('started'), mode: 'interactive', birth: 'agent' } as FerretRecord,
+  ]);
+  registry.putDetails(converted.id, { options: { mode: 'interactive' } } as never);
+  const ctx = ferretsAgendaContext(registry, async () => undefined);
+  expect(await ctx.get('converted')).toMatchObject({ id: 'converted', mode: 'interactive' });
+  expect(await ctx.get('started')).toMatchObject({ mode: 'interactive', birth: 'agent' });
+  // nothing says: a doubt is `auto`, and no birth key is invented
+  const bare = await context([record('bare')]).get('bare');
+  expect(bare?.mode).toBe('auto');
+  expect(bare).not.toHaveProperty('birth');
+});
