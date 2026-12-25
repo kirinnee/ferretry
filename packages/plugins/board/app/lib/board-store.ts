@@ -624,7 +624,11 @@ export class DaemonBoardStore {
       }),
     );
     const held = peeks.flatMap(({ page }) => (page === undefined ? [] : page.tasks));
-    if (held.length === 0 || !this.#publishes(view, daemonId, generation)) return false;
+    // A phone on a lane with no kept task still draws the numbers: they are its way to the lanes that hold some.
+    const numbers =
+      view.query.laneIds !== null &&
+      Object.values(counts?.lanes ?? {}).some(lanes => Object.values(lanes).some(count => count > 0));
+    if ((held.length === 0 && !numbers) || !this.#publishes(view, daemonId, generation)) return false;
     const units = new Map(view.units.get(daemonId) ?? []);
     for (const { unit, page } of peeks) {
       if (page === undefined || units.has(unitKey(unit))) continue;
