@@ -53,16 +53,6 @@ const agendaVerbs = (prefix: 'topic agenda' | 'agenda doc') => {
         { flag: '--still-true <fields>', help: 'premise, context or whereWeAre left as they were (comma list)' },
       ],
     }),
-    verb(`${prefix} ls`, {
-      withPlugin: 'agenda',
-      summary: 'list the agendas on a topic, newest first',
-      args: [],
-      options: [
-        { flag: '--topic <id>', help: 'the topic, like A12' },
-        { flag: '--state <state>', help: 'only this state, like open or closed' },
-        { flag: '--before <id>', help: 'the next page of the closed ones: the id the last page ended with' },
-      ],
-    }),
     verb(`${prefix} answer <id>`, {
       withPlugin: 'agenda',
       summary: 'reply to the current round (owner): the reply must fit the round’s action',
@@ -77,7 +67,7 @@ const agendaVerbs = (prefix: 'topic agenda' | 'agenda doc') => {
         { flag: '--later [instant]', help: 'put it away until then; with no time, 14 days (a later round)' },
       ],
     }),
-  ].filter(entry => prefix === 'topic agenda' || entry.verb !== `${prefix} ls`);
+  ];
 };
 
 export default manifestFragment({
@@ -130,6 +120,16 @@ export default manifestFragment({
       options: [],
     }),
     ...agendaVerbs('topic agenda'),
+    verb('topic agenda ls', {
+      withPlugin: 'agenda',
+      summary: 'list the agendas on a topic, newest first',
+      args: [],
+      options: [
+        { flag: '--topic <id>', help: 'the topic, like A12' },
+        { flag: '--state <state>', help: 'only this state, like open or closed' },
+        { flag: '--before <id>', help: 'the next page of the closed ones: the id the last page ended with' },
+      ],
+    }),
     ...agendaVerbs('agenda doc'),
     // Requests (Work wiring E24b): the owner's stack, and the end of one whose cause ended.
     verb('request ls', { summary: 'list the open Requests, soonest expiry first (owner)', args: [], options: [] }),
