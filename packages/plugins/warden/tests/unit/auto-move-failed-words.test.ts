@@ -70,7 +70,7 @@ describe('the one notice of ferrets that wait for a login', () => {
     should(request.title).equal('Willow is waiting for its login');
     should(request.why).equal('Nothing to do. It goes on Thu, Dec 24, 10:00 AM PST.');
     should(request.context).containEql(
-      'Willow on `claude-a`: its login hit its usage limit and no other login is free.',
+      'Willow on `claude-a`: its login hit its usage limit and the Warden did not move it.',
     );
     should(request.context).containEql('No other login is set up.');
   });
@@ -86,7 +86,7 @@ describe('the one notice of ferrets that wait for a login', () => {
     should(request.why).equal('Nothing to do. It goes on Thu, Dec 24, 10:00 AM PST.');
     should(request.context).not.containEql('goes on');
     should(request.context).not.containEql('10:00');
-    should(request.context).containEql('its login hit its usage limit and no other login is free.');
+    should(request.context).containEql('its login hit its usage limit and the Warden did not move it.');
     const sentences = `${request.why}\n${request.context}`.split(/(?<=\.)\s+/u).map(each => each.trim());
     should(new Set(sentences).size).equal(sentences.length);
   });
@@ -128,7 +128,7 @@ describe('the one notice of ferrets that wait for a login', () => {
   it('should say a spend budget is what it waits on, when that is the matter', async () => {
     const { failures, raised } = list({ a: { agent: 'claude-a', name: 'willow' } });
     await failures.note('a', 'x', false, waiting({ trigger: 'budget_exceeded' }));
-    should(raised.at(-1)!.request.context).containEql('its login passed its spend budget and no other login is free.');
+    should(raised.at(-1)!.request.context).containEql('its login passed its spend budget and the Warden did not move it.');
   });
 
   it('should say a ferret in a turn stays until the turn ends, and offer the command for several at once', async () => {
