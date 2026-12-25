@@ -31,6 +31,9 @@ export const COVERED: Readonly<Record<string, Covered>> = {
     via: 'stopBuzzWords',
   },
   [`${P}plugins/agenda/daemon/lib/buzz-service.ts`]: { tests: [`${P}plugins/agenda/tests/unit/daemon/buzz.test.ts`] },
+  [`${P}plugins/board/daemon/adapters/line-asks.ts`]: {
+    tests: [`${P}plugins/board/tests/unit/work/line-asks.test.ts`],
+  },
   [`${P}plugins/board/daemon/adapters/spec-asks.ts`]: {
     tests: [`${P}plugins/board/tests/integration/board/spec-adapters.test.ts`],
   },

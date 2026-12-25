@@ -23,6 +23,7 @@ import {
   BoardQuerySchema,
   type SweepFile,
   type AnswersFile,
+  type HeldLinesFile,
 } from '../contract/index.ts';
 import { milliseconds } from '@ferretry/std';
 import type { z } from 'zod';
@@ -86,6 +87,8 @@ import { sitrepLines } from './lib/board/sitrep-lines.ts';
 import { WorkOutcomes } from './lib/work/work-outcomes.ts';
 import { StackKeeper } from './lib/work/index.ts';
 import { WorkService } from './lib/work/stage-service.ts';
+import { isLineEntry } from './adapters/line-asks.ts';
+import { type LeadLinesWiring, leadLinesWiring } from './lead-lines-wiring.ts';
 import { specWiring } from './spec-wiring.ts';
 import { startWiring } from './start-wiring.ts';
 import { reviewStandingOf } from './lib/work/review-marks.ts';
@@ -108,6 +111,7 @@ export interface BoardDefs {
   readonly boards: StateFileDef<string, z.infer<typeof BoardFileSchema>>;
   readonly sweep: StateFileDef<string, SweepFile>;
   readonly answers: StateFileDef<string, AnswersFile>;
+  readonly heldLines: StateFileDef<string, HeldLinesFile>;
   readonly reviews: StateFileDef<string, ReviewsFile>;
   readonly config: ConfigFileDef<BoardConfig>;
 }
@@ -144,6 +148,8 @@ export interface BoardWorld {
   readonly work: WorkService;
   /** A Work task's spec, its yes and a change of mind (E3'). */
   readonly spec: ReturnType<typeof specWiring>['service'];
+  /** What the owner decided while a task's ferret was stopped. */
+  readonly leadLines: Pick<LeadLinesWiring, 'look'>;
   /** What the end of a watch window (E14) and of a round run does to a task. */
   readonly outcomes: WorkOutcomes;
   /** The board's Find (pages, deltas, history) and its counts: what the app paints from. */
@@ -372,6 +378,18 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const note = async (task: TaskId, text: string, requestId: string): Promise<void> => {
     await service.act(task, { action: 'note', text }, { kind: 'daemon' }, requestId);
   };
+  const leadLines = leadLinesWiring({
+    kernel,
+    file: defs.heldLines,
+    asks,
+    ferrets,
+    store,
+    names,
+    machineId,
+    serial,
+    diagnostics,
+    note,
+  });
   // The spec (E3'): its three writes, the asks they raise and what the owner's answer to them comes to.
   const specs = specWiring({
     ports: workPorts,
@@ -381,6 +399,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     dispatching: () => kernel.config.file(defs.config)?.work.dispatch === 'on',
     ...(needs.rounds === undefined ? {} : { rounds: needs.rounds }),
     effects: { hisPress: async (task, ferret) => await builtFirst.hisPress(task, ferret) },
+    tell: leadLines.tell,
+    lines: leadLines.lines,
   });
   const work = new WorkService(
     workPorts,
@@ -618,6 +638,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       const applied = await part.apply(entry, answer, committed);
       if (applied !== undefined) return applied;
     }
+    if (isLineEntry(entry)) return 'applied';
     // Any other question under the board's key is not one it answers: nothing to apply.
     return refusal('that question is not one the board answers, so nothing was moved', 'final');
   };
@@ -697,6 +718,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     store,
     work,
     spec: specs.service,
+    leadLines,
     outcomes,
     find,
     counts,

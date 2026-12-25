@@ -1272,11 +1272,30 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   Asks recorded it; never the hook before it) or `fy task approve` is typed at the machine, the task's owner ferret gets one line through
   Asks' own `tell` (the Board is one of the plugins whose Asks view has it): "The owner approved the spec of &F12 (version 2): go on with
   it." / "…wants changes to …: <the owner's words, whole>. Write a new version." / "The owner parked &F12 for now: do not go on with it until the
-  owner asks for it." (with `work.dispatch` on, an approval says "the board starts it"). The send id is made from the answer's id (a typed approval: task,
+  owner asks for it." (with `work.dispatch` on, an approval says "the board starts it").
+  With Loops on, the yes to a make task names the next step instead of "go on with it": start its rounds, with the command as Loops shows it, and build nothing yourself (`lib/work/rounds-by-hand.ts`).
+  A quick task keeps "go on with it", and so does a task that another ferret holds, since only the holder may start its rounds. The send id is made from the answer's id (a typed approval: task,
   version and verb), so a replay, a retry or a restart is the same line; it is sent BEFORE the feed moves past the answer, a line that could not
-  be written for now keeps the answer owed, and Asks' outbox carries it until the ferret takes it (a sleeping or ended one included; after ten
+  be written for now keeps the answer owed, and Asks' outbox carries it until the ferret takes it (after ten
   failed tries, about half an hour, it is given up, as for every answer). A lead that cannot be named, or an Asks that cannot tell, is never
   silent: the line is written as a note on the task. An answer refused as stale tells nobody.
+- **An answer does not start a ferret somebody stopped** (`lib/work/line-rule.ts`, `lead-stop.ts`). A line through `tell` speaks as the owner, and that starts a stopped ferret and lifts
+  any stop. So the board looks first whether it runs:
+
+  | The owner's answer                      | It runs | It ended by itself       | Stopped by the owner or the Warden, or nobody can tell |
+  | --------------------------------------- | ------- | ------------------------ | ------------------------------------------------------ |
+  | yes, and the ferret goes on; or changes | told    | told, and that starts it | the words wait, a note on the task, ONE question       |
+  | yes, and the board starts the work      | told    | a note on the task       | a note on the task                                     |
+  | not now                                 | told    | a note on the task       | a note on the task                                     |
+
+  The words that wait (`state/board/held-lines.json`, `lib/work/lead-lines.ts`) go out once, as soon as the ferret runs again by whatever way; a newer plan, a newer answer or a task that is over
+  drops them. The question starts nothing: it shows the way by the ferret's own page. One the owner closed does not come back for the same stop; another answer of theirs asks again. While the
+  ferrets are not all read yet (right after a start, or with a damaged record) nobody is called gone: the words wait, with the note on the task. If the file itself is damaged it stays as it is and nothing is kept: the
+  answer still counts, the note and the question say that it could not be kept, and the owner writes the ferret a line. GAP: such a wait has no question, however long it lasts;
+  a ferret stopped between the look and the send (about a
+  second), or while Asks tries a send again, is started all the same; and the board's other messages (reminders, notices) still speak as the owner. Both need a kind of caller of the board's own
+  in Mailbox.
+
 - **A spec is written while the task stands at `spec`**, whole, and every write is the next version. It is refused naming each
   section the triage depth asks for that is missing (`validateSpec`). The text that stands lives in `work_specs`, and EVERY version is
   also kept, once and never replaced, in `work_spec_versions` (written with the task, so a change of mind loses nothing; a spec stored
