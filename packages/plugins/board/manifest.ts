@@ -828,7 +828,7 @@ export default definePlugin({
           { flag: '--until-merged <url>', help: 'a GitHub pull request is merged' },
           { flag: '--until-done <task>', help: 'another task is done' },
           { flag: '--until-release <version>', help: 'the project releases this version or a higher one, or "next"' },
-          { flag: '--asked <words>', help: "the owner's own words that put it off, and where they said them" },
+          { flag: '--asked <words>', help: "the owner's own words that put it off, exactly as they wrote them to you or your lead" },
         ],
       }),
       verb('task wake', {

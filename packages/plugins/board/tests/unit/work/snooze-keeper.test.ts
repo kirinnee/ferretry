@@ -37,7 +37,10 @@ const world = (task: Task, over: Partial<SnoozeKeeperPorts> = {}) => {
     alive: async () => true,
     say: async (ferret, line, id) => {
       if (!said.some(each => each.id === id)) said.push({ ferret, line, id });
+      return true;
     },
+    ask: async () => false,
+    settle: async () => undefined,
     diagnostics: { warn: text => void warned.push(text) },
     ...over,
   });
@@ -92,6 +95,7 @@ describe('waking', () => {
           ...other,
           work: { ...other.work, snooze: { since: '2026-10-31T00:00:00.000Z', by, why: 'again', ends: [PR] } },
         });
+        return true;
       },
     });
     w.clock.now = '2026-11-03T00:00:00.000Z';
@@ -153,17 +157,32 @@ describe('when nothing can wake it any more', () => {
     expect((await w.keeper.tick()).woke).toEqual(['F1']);
   });
 
-  test('with no live ferret the owner is asked; when nobody can be asked it is not marked as told', async () => {
-    const asked: string[] = [];
-    const alive = async () => false;
-    const w = world(asleep([PR]), { alive, ask: async task => void asked.push(task.id) });
+  test('with no live ferret, or one whose chat is the owner’s own, the owner is asked once; the question closes when the task wakes', async () => {
+    for (const nobody of [{ alive: async () => false }, { say: async () => false }]) {
+      const asked: string[] = [];
+      const settled: string[] = [];
+      const w = world(asleep([PR]), {
+        ...nobody,
+        ask: async task => asked.push(task.id) > 0,
+        settle: async id => void settled.push(id),
+      });
+      w.seen.learn('o/r', answer('closed'));
+      await w.keeper.tick();
+      await w.keeper.tick();
+      expect(asked).toEqual(['F1']);
+      expect(settled).toEqual([]);
+      w.seen.learn('o/r', answer('merged'));
+      await w.keeper.tick();
+      await w.keeper.tick();
+      await w.keeper.tick();
+      expect(settled).toEqual(['F1']);
+    }
+  });
+
+  test('when nobody can be asked either it is not marked as told, and is tried again', async () => {
+    const w = world(asleep([PR]), { alive: async () => false });
     w.seen.learn('o/r', answer('closed'));
-    await w.keeper.tick();
-    await w.keeper.tick();
-    expect(asked).toEqual(['F1']);
-    const mute = world(asleep([PR]), { alive });
-    mute.seen.learn('o/r', answer('closed'));
-    expect((await mute.keeper.tick()).never).toEqual([]);
-    expect((await mute.stored()).work.snooze?.toldAt).toBeUndefined();
+    expect((await w.keeper.tick()).never).toEqual([]);
+    expect((await w.stored()).work.snooze?.toldAt).toBeUndefined();
   });
 });

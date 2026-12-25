@@ -12,7 +12,17 @@
  */
 
 import { livePrs } from '../../contract/pr-selection.ts';
-import { type TaskView, formatTaskRef, type LaneCategory, type PrLink, type WorkBadge } from '../../contract/index.ts';
+import {
+  type TaskView,
+  formatTaskRef,
+  type LaneCategory,
+  openNonCardBlocks,
+  type PrLink,
+  SNOOZE_KIND,
+  snoozeLine,
+  snoozeWhy,
+  type WorkBadge,
+} from '../../contract/index.ts';
 import { displayCallsign } from './callsign.ts';
 import { BADGE_TEXT, STAGE_LABEL, WORK_KIND_HINT, WORK_KIND_LABEL } from './board-work-lanes.ts';
 
@@ -47,6 +57,7 @@ export interface BoardSegment {
     | 'activity'
     | 'test'
     | 'pr'
+    | 'snooze'
     | 'blocked'
     | 'subs'
     | 'shipped'
@@ -267,6 +278,19 @@ export const taskSegments = (task: TaskView, context: SegmentContext): readonly 
   segments.splice(1, 0, ...worn);
   const pr = prSegment(livePrs(task));
   if (pr !== null) segments.push(pr);
+  const snooze = task.work.snooze;
+  if (snooze !== undefined) {
+    segments.push({
+      key: 'snooze',
+      text: snoozeLine(snooze),
+      icon: 'waiting',
+      tone: 'quiet',
+      title: snoozeWhy(snooze),
+      optional: false,
+    });
+  }
+  // The snooze has said its own line: "blocked" is only for what holds the task back besides it.
+  const heldOtherwise = snooze === undefined || openNonCardBlocks(task).some(block => block.kind !== SNOOZE_KIND);
   if (task.blockedBy.length > 0) {
     segments.push({
       key: 'blocked',
@@ -276,7 +300,7 @@ export const taskSegments = (task: TaskView, context: SegmentContext): readonly 
       title: `Blocked by ${task.blockedBy.map(ref => formatTaskRef(ref)).join(', ')}`,
       optional: false,
     });
-  } else if (task.badges?.includes('blocked') === true) {
+  } else if (heldOtherwise && task.badges?.includes('blocked') === true) {
     // Held back by something that is not a task (an external wait): the badge says so, without a count.
     segments.push({
       key: 'blocked',

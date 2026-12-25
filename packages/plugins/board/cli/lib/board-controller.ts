@@ -402,7 +402,7 @@ export class BoardController {
   }
 
   async snooze(idText: string, options: BoardCommonOptions & SnoozeOptions) {
-    await this.perform('snooze', requireTaskRef(idText), options, buildSnoozeAction(options, this.nowMs()));
+    await this.perform('snooze', requireTaskRef(idText), options, buildSnoozeAction(options, () => this.nowMs()));
   }
 
   async wake(idText: string, options: BoardCommonOptions & { readonly reason?: string }) {
