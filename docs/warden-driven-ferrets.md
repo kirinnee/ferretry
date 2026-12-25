@@ -14,12 +14,13 @@ decision of 16 Dec ("only a fixed list of screens").
 date. Every place that used to read `mode === 'interactive'` asks `drivenMayRun(id, mode)`. A `later` row is a yes that is not
 built yet, so it runs for nobody driven: the table never says yes where the code says no.
 
-| Check                                                                                                                                                                        | A driven ferret  |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
-| Move off a login at its limit or signed out; known dialogs with one safe answer; a safe command question; start a dead ferret again                                          | runs             |
-| Ferretry's own message typed and not sent; messages stuck in Ferretry's queue                                                                                                | runs (this page) |
-| Going on at a limit's reset or after a sign-in; "Trust this folder?"; "Press Enter to continue"; dead monitors, waits, wreckage; no sign of life; circles and a cut internet | later            |
-| Idle, "are you done?", coaching, an overdue report, an unanswered question as "nobody looks", leftover browsers                                                              | never            |
+| Check                                                                                                                                                       | A driven ferret  |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
+| Move off a login at its limit or signed out; known dialogs with one safe answer; a safe command question; start a dead ferret again                         | runs             |
+| Ferretry's own message typed and not sent; messages stuck in Ferretry's queue                                                                               | runs (this page) |
+| No sign of life in the middle of a turn: SEEN and TOLD to the owner, nothing typed, pressed, started or stopped (see below)                                 | runs             |
+| Going on at a limit's reset or after a sign-in; "Trust this folder?"; "Press Enter to continue"; dead monitors, waits, wreckage; circles and a cut internet | later            |
+| Idle, "are you done?", coaching, an overdue report, an unanswered question as "nobody looks", leftover browsers                                             | never            |
 
 ## What every key in a driven ferret must pass
 
@@ -68,6 +69,15 @@ The tokens of a ferret that is no longer in the fleet are dropped with it.
   a go-on at the reset must first look whether Claude already did it (a new turn since the reset); its use is an older
   Claude, a restarted ferret or Codex. The sign-in half is built first when it comes; the reset half only once a case is
   shown where Claude does not go on.
+- **No sign of life (`no-sign-of-life`, `runs`) is SEEN and TOLD, and nothing else.** The liveness monitor keeps judging a ferret the owner
+  drives in the middle of a turn (never one at its prompt, on a question, or on a wait it declared) with the machine's frozen time
+  (15 minutes unless the ferret's settings say another), but it never nudges it: no message, no Escape, no restart, no stop. The
+  verdict is a frozen mark, and `driven-sightings.ts` turns it into one owner notice that says since when nothing of its own
+  moved; the notice leaves by itself the moment the ferret moves. **The ferret's own work is the clock, never the owner's
+  typing:** for such a ferret the transcript counts only through its newest MODEL line (a message or tool call it wrote), so a
+  person who writes every few minutes to a first turn that never answers does not keep it "alive" (seen in a real daemon run,
+  where no word ever came in four hours). A rising token or elapsed counter, a program of its own and the model's lines are life, as
+  for any ferret. A message into a hanging turn would be held behind it and help nobody, so it is not sent: only the line.
 - **No line in the ferret's own chat yet.** Every key is in Activity; the chat line is its own piece, for everything the Warden
   types, driven or not.
 - **No per-ferret switch yet** ("I drive this one alone"); it needs a contract and comes with that piece.
