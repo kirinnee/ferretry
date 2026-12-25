@@ -11186,10 +11186,23 @@ async function s105(rig: Rig, w: World): Promise<void> {
         } catch {
           wardenLines.push('(no logs folder)');
         }
-        const results = convo
-          .split('\n')
-          .filter(l => l.includes('"tool_result"'))
-          .map(l => l.slice(l.indexOf('"tool_result"'), l.indexOf('"tool_result"') + 260));
+        // the outcome is read from the model's own request log too: the real program's NEXT request carries the tool result (a run, or its refusal)
+        const modelLog = ((): string[] => {
+          try {
+            return readFileSync('/tmp/mw-real-model.log', 'utf8')
+              .split('\n')
+              .filter(l => l.includes(tag) && / k=[1-9]/u.test(l) && !l.includes('result=-'));
+          } catch {
+            return [];
+          }
+        })();
+        const results = [
+          ...convo
+            .split('\n')
+            .filter(l => l.includes('"tool_result"'))
+            .map(l => l.slice(l.indexOf('"tool_result"'), l.indexOf('"tool_result"') + 260)),
+          ...modelLog.map(l => l.slice(l.indexOf('result='))),
+        ];
         const declined = results.some(r => /doesn't want to proceed|rejected|denied|interrupted/iu.test(r));
         const ranByProgram = results.length > 0 && !declined;
         const fileRan = q.file === undefined ? 'n/a' : String(existsSync(join(PROJECT, q.file)));

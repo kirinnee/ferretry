@@ -156,6 +156,16 @@ if (process.env.MW_REAL_CLAUDE !== undefined && process.env.MW_REAL_CLAUDE !== '
       };
       if (body.stream !== true)
         return Response.json({ ...message, content: [{ type: 'text', text: 'OK' }], stop_reason: 'end_turn' });
+      const lastToolResult = (all: readonly { role?: string; content?: unknown }[]): string => {
+        for (let i = all.length - 1; i >= 0; i -= 1) {
+          const c = all[i]?.content;
+          if (all[i]?.role === 'user' && Array.isArray(c)) {
+            const r = c.find((b: { type?: string }) => b.type === 'tool_result');
+            if (r !== undefined) return JSON.stringify(r).replace(/\s+/gu, ' ').slice(0, 220);
+          }
+        }
+        return '-';
+      };
       let lastPrompt = -1;
       msgs.forEach((m, i) => {
         if (
@@ -194,7 +204,7 @@ if (process.env.MW_REAL_CLAUDE !== undefined && process.env.MW_REAL_CLAUDE !== '
       const command = rawCommand.replaceAll('\\n', '\n').replaceAll('\\u200b', '\u200b');
       appendFileSync(
         '/tmp/mw-real-model.log',
-        `${new Date().toISOString()} k=${String(k)} command=${command || '-'} prompt=${prompt.slice(-90).replace(/\s+/gu, ' ')}\n`,
+        `${new Date().toISOString()} k=${String(k)} command=${command || '-'} prompt=${prompt.slice(-90).replace(/\s+/gu, ' ')} result=${lastToolResult(msgs)}\n`,
       );
       const ev: [string, unknown][] = [
         ['message_start', { type: 'message_start', message: { ...message, content: [], stop_reason: null } }],
