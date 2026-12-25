@@ -516,7 +516,7 @@ export class RoundRunner {
       await ledger.progress(current, { noted: true });
     }
     if ((message.type !== 'text' || message.wake) && !entry.sent) {
-      const sent = await wake.send(entry.recipient, this.sendId(entry), forLead(entry.task, text));
+      const sent = await wake.send(entry.recipient, this.sendId(entry), message.type !== 'text' || message.note ? forLead(entry.task, text) : `${entry.task}: ${text}`);
       if (!sent) return await ledger.progress(current, { tried: true });
       await ledger.progress(current, { sent: true });
     }

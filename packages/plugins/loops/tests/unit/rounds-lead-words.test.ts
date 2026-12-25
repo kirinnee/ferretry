@@ -34,6 +34,33 @@ describe('the words to a lead are short', () => {
     expect(text).toContain('Merge only this commit');
   });
 
+  test('a pull request address is never cut: the notes go first, then the address becomes a pointer', () => {
+    const pr = 'https://github.com/an-organisation-with-a-long-name/a-repository-with-an-even-longer-name/pull/12345';
+    const base = { task: 'F1', sha: SHA, moved: true, pr, prLinks: 1 } as const;
+    const withNotes = passWords({ ...base, notes: 2 });
+    expect(withNotes).toContain(pr);
+    expect(forLead('F1', withNotes).length).toBeLessThanOrEqual(LEAD_MESSAGE_MAX);
+    const tight = passWords({ ...base, task: 'F123456789', moved: false, reason: LONG, notes: 2 });
+    expect(tight.includes(pr) || tight.includes('fy round show F123456789')).toBe(true);
+    expect(forLead('F123456789', tight)).toBe(`F123456789: ${tight}`);
+    const absurd = passWords({ ...base, pr: `${pr}/${'1'.repeat(300)}`, notes: 2 });
+    expect(absurd).not.toContain('github.com');
+    expect(absurd).toContain('fy round show F1');
+    expect(forLead('F1', absurd).length).toBeLessThanOrEqual(LEAD_MESSAGE_MAX);
+  });
+
+  test('forLead never cuts inside an address', () => {
+    const url = 'https://github.com/kirinnee/ferretry/pull/4928';
+    const text = forLead('F1', `${'word '.repeat(54)}${url} and more words after it`);
+    expect(text.length).toBeLessThanOrEqual(LEAD_MESSAGE_MAX);
+    expect(text.includes('github.com') ? text.includes(url) : true).toBe(true);
+  });
+
+  test('the owner is never called "he" in the stopped words', () => {
+    for (const stage of ['stalled', 'failed'])
+      expect(tripWords({ task: 'F1', when: 'after round 2', text: 'x', stage, moved: true })).not.toMatch(/\b(he|his|him)\b/iu);
+  });
+
   test('every stopped message is at most 300 characters, whatever the reason and the Board said', () => {
     const cases = [
       { stage: 'stalled', moved: true },
@@ -45,12 +72,6 @@ describe('the words to a lead are short', () => {
       expect(text.length).toBeLessThanOrEqual(LEAD_MESSAGE_MAX);
       expect(text).toContain('Rounds stopped after round 12');
     }
-  });
-
-  test('any other long line fits', () => {
-    const cut = forLead('F1', LONG);
-    expect(cut.length).toBeLessThanOrEqual(LEAD_MESSAGE_MAX);
-    expect(cut.endsWith('fy round show F1')).toBe(true);
   });
 
   test('clip cuts at a word and never makes a part longer', () => {
