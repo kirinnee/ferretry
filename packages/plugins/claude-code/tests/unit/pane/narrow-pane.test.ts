@@ -147,6 +147,44 @@ describe('a question broken over rows by a narrow pane', () => {
     }
   });
 
+  it('the countdown is folded only in the question row: the same words in a command, a path or a description stand whole, in the id', () => {
+    const prompt = (name: string): string =>
+      readFileSync(join(import.meta.dir, '../../fixtures/permission-prompts', `claude-2.1.353-${name}.txt`), 'utf8');
+    const plain = prompt('bash-short-100');
+    const COUNTDOWN = '(auto-refuse in 0:01)';
+    // 1. a command that ENDS in those very words
+    // (the command stands twice in the pane: in the chat above, and in the dialog's own rows; only the dialog's row is changed)
+    const ROW = '\n echo made-up-text >> notes.txt\n';
+    const ending = plain.replace(ROW, `\n echo made-up-text >> notes.txt # ${COUNTDOWN}\n`);
+    should(ending).not.equal(plain);
+    const endRequest = parsePermissionPrompt(ending);
+    should(endRequest?.what?.includes(COUNTDOWN) || endRequest?.detail?.includes(COUNTDOWN)).be.true();
+    should(endRequest?.id).not.equal(parsePermissionPrompt(plain)?.id);
+    // 2. a line of its own in the command that reads like the question with a countdown
+    const own = plain.replace(ROW, `\n echo made-up-text\n Do you want to proceed? ${COUNTDOWN}\n`);
+    const ownRequest = parsePermissionPrompt(own);
+    should(
+      ownRequest?.what?.includes(`Do you want to proceed? ${COUNTDOWN}`) || ownRequest?.detail?.includes(COUNTDOWN),
+    ).be.true();
+    should(ownRequest?.id).not.equal(endRequest?.id);
+    should(ownRequest?.id).not.equal(parsePermissionPrompt(plain)?.id);
+    // 3. two commands that differ only in such a text are TWO ids; the countdown beside the real question still folds
+    const other = plain.replace(ROW, '\n echo made-up-text >> notes.txt # (auto-refuse in 0:02)\n');
+    should(parsePermissionPrompt(other)?.id).not.equal(endRequest?.id);
+    const both = ending.replace('Do you want to proceed?', 'Do you want to proceed? (auto-refuse in 1:52)');
+    should(parsePermissionPrompt(both)?.id).equal(endRequest?.id);
+    // 4. a path that ends in those words stands whole
+    const path = real('overwrite-120x24').replace(' permit-over.txt\n', ` permit-over.txt ${COUNTDOWN}\n`);
+    should(path).not.equal(real('overwrite-120x24'));
+    const pathRequest = parsePermissionPrompt(path);
+    should(pathRequest?.what).equal(`permit-over.txt ${COUNTDOWN}`);
+    should(pathRequest?.id).not.equal(parsePermissionPrompt(real('overwrite-120x24'))?.id);
+    // 5. the same in a description the model wrote about it (the rows between the title and the first dashed rule)
+    const described = plain.replace(' rig work\n', ` rig work ${COUNTDOWN}\n`);
+    should(described).not.equal(plain);
+    should(parsePermissionPrompt(described)?.id).not.equal(parsePermissionPrompt(plain)?.id);
+  });
+
   it('a list with neither a dashed rule nor "tab to amend" is still not a permission question', () => {
     const list = ['● Pick one', ' ❯ 1. A', '   2. B', '', ' enter to confirm · esc to cancel'].join('\n');
     should(parsePermissionPrompt(list)).be.undefined();

@@ -58,7 +58,9 @@ const QUESTION_ROWS = 3;
 
 /**
  * The countdown Claude prints INSIDE its question row ("(auto-refuse in 1:52)"): it changes every second and is no part of what a person
- * decides on, so it is folded out before anything is read or digested; the dialog then reads like any other, with the same id each second.
+ * decides on, so it is folded out of the QUESTION row(s) (the one nearest the choices, joined ones too) before the question is read and
+ * digested; the dialog then reads like any other, with the same id each second. Never anywhere else: the same words in a command, a
+ * path or the model's description are part of what is asked and stand whole, in the id.
  */
 const AUTO_REFUSE = /\s*\(auto-refuse in \d+:\d+\)/giu;
 
@@ -360,6 +362,8 @@ function findQuestion(
       readonly anchored: boolean;
       /** No question was read, yet the frame is a tool dialog (a dashed rule above, "tab to amend" below): only Deny. */
       readonly unread?: true;
+      /** For an unread frame: the rows from here to the choices are the question's, so the countdown is folded out of them. */
+      readonly foldFrom?: number;
     }
   | undefined {
   const reach = codex ? CODEX_QUESTION_REACH_LINES : QUESTION_REACH_LINES;
@@ -370,6 +374,11 @@ function findQuestion(
     const row = bare(lines[index] as string);
     let text = QUESTION.test(row) ? row : undefined;
     let start = index;
+    if (text === undefined && !codex && found === undefined) {
+      // Claude's countdown, in the question row NEAREST the choices only (a row above that reads like one is the command's).
+      const folded = row.replace(AUTO_REFUSE, '');
+      if (QUESTION.test(folded)) text = folded;
+    }
     if (text === undefined && codex && row !== '') {
       let before = index - 1;
       while (before >= 0 && bare(lines[before] as string) === '') before -= 1;
@@ -384,8 +393,8 @@ function findQuestion(
         const earlier = bare(lines[before] as string);
         if (earlier === '') break;
         parts.unshift(earlier);
-        // (A countdown broken over two rows is folded out of the joined question as well.)
-        const joined = parts.join(' ').replace(AUTO_REFUSE, '');
+        // (A countdown broken over two rows is folded out of the NEAREST joined question as well.)
+        const joined = found === undefined ? parts.join(' ').replace(AUTO_REFUSE, '') : parts.join(' ');
         if (QUESTION.test(joined)) {
           text = joined;
           start = before;
@@ -406,6 +415,10 @@ function findQuestion(
   return { ...found, count, top, anchored };
 }
 
+/** The rows with the countdown folded out from `from` on (the unread question's rows). */
+const foldedFrom = (lines: readonly string[], from: number): string[] =>
+  lines.map((row, index) => (index >= from ? row.replace(AUTO_REFUSE, '') : row));
+
 /**
  * A Claude frame whose question was NOT read, though it is a tool dialog all the same: a dashed rule over the choices, or "tab to
  * amend" under them. Never a general dialog (its rows would run together and "Yes" be offered): the rows above the choices stand as
@@ -424,7 +437,8 @@ function unreadFrame(lines: readonly string[], first: number): ReturnType<typeof
   return {
     at: first,
     start: first,
-    text: rows.join(' ') || 'Do you want to proceed?',
+    text: rows.join(' ').replace(AUTO_REFUSE, '') || 'Do you want to proceed?',
+    foldFrom: first - rows.length,
     count: 1,
     top: first,
     anchored: true,
@@ -487,11 +501,7 @@ function codexSubject(
  * changed on screen — another command, another file, other choices — is a different id.
  */
 export function parsePermissionPrompt(pane: string): PermissionRequest | undefined {
-  const lines = pane
-    .replaceAll('\r\n', '\n')
-    .trimEnd()
-    .split('\n')
-    .map(row => row.replace(AUTO_REFUSE, ''));
+  const lines = pane.replaceAll('\r\n', '\n').trimEnd().split('\n');
   const rows = choiceRows(lines, Math.max(0, lines.length - OPTION_WINDOW_LINES));
   if (rows === undefined) return undefined;
   const first = (rows[0] as Row).index;
@@ -534,7 +544,7 @@ export function parsePermissionPrompt(pane: string): PermissionRequest | undefin
             readCodexCommand(rawBelow),
           ),
     claude: () => {
-      if (found.unread === true) return unreadSubject(lines, qTop);
+      if (found.unread === true) return unreadSubject(foldedFrom(lines, found.foldFrom ?? first), qTop);
       const bash = bashSubject(lines, qTop);
       if (bash !== undefined) return bash;
       let rule = ruleAbove(lines, questionAt, true);
