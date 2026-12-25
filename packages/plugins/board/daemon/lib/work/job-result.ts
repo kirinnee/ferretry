@@ -19,6 +19,14 @@ export interface ResultRecord {
   readonly words: string;
   /** Whether a round passed it: the Board's own mark, never the ferret's word. */
   readonly reviewed: boolean;
+  /** The small notes of a loop's pass, one line each; none for any other result. With notes the item has a second press. */
+  readonly notes: readonly string[];
+  /** The checks that were green on a loop's passed commit; none for any other result. */
+  readonly checks: readonly string[];
+  /** The loop handed it in: the words are the loop's own, not a ferret's closing words. */
+  readonly byLoop: boolean;
+  /** The result of a repair of a pass's small notes, and whether its commit was added; absent: a pass or another result. */
+  readonly repair?: 'landed' | 'not-landed';
   /** Loops is off: the item says no word of a loop or a review. */
   readonly loopsOff?: true;
   /** Set when the OWNER said loop and none could run here: why (the reason the gate gives); the item then says so instead of only "Finished without a loop.". */
@@ -47,23 +55,69 @@ export const isTiny = (task: Pick<Task, 'work'>): boolean => task.work.triage?.s
 
 /** How much of the ferret's words stands on the item: a last line can be a whole report, which stays in the chat. */
 const MAX_WORDS = 1_200;
+/** The small notes the item lists: the rest are counted, and the press repairs every one of them all the same. */
+const MAX_NOTES_SHOWN = 15;
+
+const clipped = (words: string): string => (words.length > MAX_WORDS ? clipAtWord(words, MAX_WORDS) : words);
+
+/** The first line: what happened, and never a review that did not take place. */
+const premiseOf = (record: ResultRecord): string => {
+  if (record.loopsOff === true) return 'It is finished.';
+  if (record.repair === 'landed')
+    return 'The loop passed it. Then one ferret went through the small notes. No other ferret reviewed the repair.';
+  if (record.repair === 'not-landed')
+    return 'The loop passed it. The repair of the small notes added nothing. No other ferret reviewed it.';
+  if (record.byLoop) return 'The loop passed it: other ferrets reviewed it.';
+  if (record.reviewed) return 'One other ferret reviewed it.';
+  return record.askedLoopNone === undefined
+    ? 'Finished without a loop.'
+    : `You asked for a loop. None could run: ${NO_LOOP_WHY[record.askedLoopNone]}.`;
+};
+
 /** What the owner reads under the title. */
-export const resultWords = (record: ResultRecord): { readonly premise: string; readonly context: string } => ({
-  premise: [
-    ...(record.notCommitted === true ? [NOT_COMMITTED] : []),
-    record.loopsOff === true
-      ? 'It is finished.'
-      : record.reviewed
-        ? 'One other ferret reviewed it.'
-        : record.askedLoopNone === undefined
-          ? 'Finished without a loop.'
-          : `You asked for a loop. None could run: ${NO_LOOP_WHY[record.askedLoopNone]}.`,
-  ].join(' '),
-  context:
-    record.words === ''
+export const resultWords = (record: ResultRecord): { readonly premise: string; readonly context: string } => {
+  const said =
+    record.words === '' ? '' : record.byLoop ? clipped(record.words) : `${record.by} says: ${clipped(record.words)}`;
+  // Only the count: the names of the checks are commands and files, and they stay on the task.
+  const count = record.checks.length;
+  const checks = count === 0 ? '' : `Its ${count === 1 ? 'check' : `${String(count)} checks`} passed.`;
+  const shown = record.notes.slice(0, MAX_NOTES_SHOWN).map(note => `- ${note}`);
+  const more = record.notes.length - shown.length;
+  const notes =
+    record.notes.length === 0
       ? ''
-      : `${record.by} says: ${record.words.length > MAX_WORDS ? clipAtWord(record.words, MAX_WORDS) : record.words}`,
-});
+      : [
+          `Small notes (${String(record.notes.length)}):`,
+          ...shown,
+          ...(more > 0 ? [`...and ${String(more)} more.`] : []),
+        ].join('\n');
+  return {
+    premise: [...(record.notCommitted === true ? [NOT_COMMITTED] : []), premiseOf(record)].join(' '),
+    context: [said, checks, notes].filter(part => part !== '').join('\n\n'),
+  };
+};
+
+/**
+ * The presses of a result item: "Got it", and "Repair them all" only when there are small notes and somebody here repairs them. A press
+ * nobody takes would still count as the answer, and the notes would be gone.
+ */
+export const GOT_IT = 'got-it';
+export const REPAIR_ALL = 'repair-all';
+export const resultPresses = (
+  record: Pick<ResultRecord, 'notes'>,
+  canRepair: boolean,
+): readonly { readonly id: string; readonly label: string; readonly detail: string }[] => [
+  { id: GOT_IT, label: 'Got it', detail: 'You have read it.' },
+  ...(record.notes.length === 0 || !canRepair
+    ? []
+    : [
+        {
+          id: REPAIR_ALL,
+          label: 'Repair them all',
+          detail: 'One ferret fixes every small note, with no loop, and you are shown a new result.',
+        },
+      ]),
+];
 
 /** When its last work began and when that was finished; `undefined` while it is not. */
 export interface Finish {
@@ -96,8 +150,16 @@ export const toldEarlier = (id: TaskId, room: string, item: OwnItem): boolean =>
 const RESULT = 'result:';
 /** One item per finish: a job that was opened again and finished again has a new result. */
 export const resultEntry = (id: TaskId, finish: Finish): string => `${RESULT}${id}:${String(Date.parse(finish.at))}`;
-export const parseResultEntry = (entry: string): TaskId | undefined =>
-  /^result:([A-Za-z0-9]+):[0-9]+$/u.exec(entry)?.[1] as TaskId | undefined;
+/** One item per pass of a loop, by the time of the pass. */
+export const passEntry = (id: TaskId, at: number): string => `${RESULT}${id}:${String(at)}`;
+/** Every result item of the task: what the loop handed in and what the finish raised. */
+export const resultPrefix = (id: TaskId): string => `${RESULT}${id}:`;
+/** The task and the time of the pass an item is about; `undefined` when the entry is another's. */
+export const parsePassEntry = (entry: string): { readonly task: TaskId; readonly at: number } | undefined => {
+  const found = /^result:([A-Za-z0-9]+):([0-9]+)$/u.exec(entry);
+  return found === null ? undefined : { task: found[1] as TaskId, at: Number(found[2]) };
+};
+export const parseResultEntry = (entry: string): TaskId | undefined => parsePassEntry(entry)?.task;
 
 /** What the ferret said last: with its done, else in the chat (`last`), else as the reason of its move. */
 export const closingWords = (task: Pick<Task, 'history'>, finish: Finish, last: string | undefined): string => {

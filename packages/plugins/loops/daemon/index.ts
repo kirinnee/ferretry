@@ -9,7 +9,7 @@ import { buildHooks } from './lib/hooks.ts';
 import { lazyDb } from './lib/lazy-db.ts';
 import { buildRoundRecords } from './lib/round-records.ts';
 import { boardAdapter, ferretsAdapter, runtimesHere } from './lib/rounds/adapters.ts';
-import { buildRounds } from './lib/rounds/wiring.ts';
+import { buildRounds } from './rebuild-tries.ts';
 import { buildOwnerItems } from './lib/items/wiring.ts';
 import { buildRunsOn } from './lib/rounds/runs-on.ts';
 import { buildWatches } from './lib/watch/wiring.ts';
@@ -30,7 +30,9 @@ const LOOPS_DB_WORKER_URL = new URL('./worker/loops-db.worker.ts', import.meta.u
 export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) =>
   implementDaemon(manifest, {
     workers: { 'loops-db': LOOPS_DB_WORKER_URL },
-    build: ({ needs, uses, kernel }) => {
+    build: ({ needs, uses: optional, kernel }) => {
+      // Needed, so always there while Loops runs; the parts below ask for it the way they ask for an optional one.
+      const uses = { ...optional, board: { current: () => needs.board } };
       const opening = openDb(kernel);
       // A damaged file is told once, here; every call after it answers `damaged` through the lazy handle.
       opening.catch((error: unknown) => kernel.log.error('loops.sqlite could not be opened', { error: String(error) }));
@@ -39,8 +41,7 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
       const { store, reconciler, nowMs } = definitions;
       const records = buildRoundRecords({ db, store, ferrets: needs.ferrets, nowMs });
 
-      // The owner's items (a watch waiting for him, a stopped loop held for him) are built after the runs they read; a watch change
-      // before that only waits for the next 15 s pass.
+      // The owner's items are built after the runs they read; a watch change before that only waits for the next 15 s pass.
       let kickItems = (): void => undefined;
       const watches = buildWatches({
         kernel,
@@ -54,37 +55,24 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
         board: () => uses.board.current(),
       });
 
-      // E10: the round runner. A plugin that is off answers its port with a throw, so a tick leaves a run where it is.
-      const runner = buildRounds({
-        watch: watches.service,
-        kernel,
-        db,
-        store,
-        rounds: records.rounds,
-        ferrets: needs.ferrets,
-        reconciler,
-        board: () => uses.board.current(),
-        asks: () => uses.asks.current(),
-        pulls: () => uses.pulls.current(),
-        conversation: () => uses.conversation.current(),
-        placement: () => uses.placement.current(),
-        runtimes: () => uses.runtimes.current(),
-      });
+      // The loop and what surrounds it. A plugin that is off answers its port with a throw, so a look leaves a run where it is.
+      const { rounds } = records;
+      const loop = buildRounds({ watch: watches.service, kernel, db, store, rounds, reconciler, needs, uses });
 
       const ownerItems = buildOwnerItems({
         kernel,
         watches: watches.service,
-        runs: runner.runs,
+        runs: loop.runs,
         board: boardAdapter(() => uses.board.current()),
         ferrets: ferretsAdapter(needs.ferrets),
         asks: () => uses.asks.current(),
         conversation: () => uses.conversation.current(),
       });
       kickItems = ownerItems.kick;
-      records.service.bindPlaced(runner.placed);
-      buildRunsOn({ kernel, runs: runner.runs, board: () => uses.board.current() });
+      records.service.bindPlaced(loop.placed);
+      buildRunsOn({ kernel, runs: loop.runs, board: () => uses.board.current() });
 
-      const api = createLoopsApi(definitions.service, store, nowMs, runner.judged);
+      const api = createLoopsApi(definitions.service, store, nowMs, loop.judged);
       return {
         routes: loopRoutes({
           service: definitions.service,
@@ -92,14 +80,16 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
           brake: definitions.brake,
           runs: async (id, cursor, limit) => await api.runs(id, { cursor, limit }),
           rounds: records.service,
-          roundRuns: runner.service,
-          detail: runner.detail,
+          roundRuns: loop.service,
+          detail: loop.detail,
+          loopRead: loop.loopRead,
           watches: watches.service,
+          rebuild: loop.rebuild,
         }),
         provides: { loops: api },
         hooks: buildHooks({
           rounds: records.rounds,
-          ...runner,
+          ...loop,
           activeWatches: watches.active,
           runtimes: async () => await runtimesHere(() => uses.runtimes.current()),
         }),

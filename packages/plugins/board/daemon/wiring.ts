@@ -7,6 +7,7 @@ import {
 } from '@ferretry/core-ferrets/contract';
 import { ferretLife, type FerretLife } from './ferret-tasks-wiring.ts';
 import { LoopNowBoard } from './lib/work/loop-now.ts';
+import { sayLoopsStand } from './lib/work/loop-stands.ts';
 import { type ProjectId, resolvedHome } from '@ferretry/plugin-projects/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { Archivable, ConfigFileDef, HookDecision, KernelPorts, StateFileDef } from '@ferretry/kernel/contract';
@@ -18,6 +19,7 @@ import {
   BoardChanged,
   type TaskId,
   type TaskView,
+  type ResultRepairTaker,
   type RoundRolesSource,
   type TaskCourse,
   type FocusTask,
@@ -138,6 +140,7 @@ export interface BoardWiringNeeds {
   readonly product: string;
   /** Whoever runs the rounds (Loops); empty while it is off. */
   readonly roundRoles: () => readonly RoundRolesSource[];
+  readonly resultRepairs: () => readonly ResultRepairTaker[]; // Loops repairs small notes; empty while it is off
   /** Whoever takes part in a task beside its own ferret (`board.course`); empty: nobody. */
   readonly course: () => readonly TaskCourse[];
   readonly defs: BoardDefs;
@@ -204,6 +207,8 @@ export interface BoardWorld {
   readonly applyAnswer: (answer: ApplyingAnswer) => Promise<'applied' | { readonly refused: string }>;
   /** Reads the owner's answers after the durable cursor and applies each once; run at boot, on `asks.v2.answered` and in each sweep. */
   readonly drainAnswers: (signal?: AbortSignal) => Promise<void>;
+  /** Once after a start: a task whose loop stands still (Loops is off), or goes on again, says so, and its holder is told. */
+  readonly loopsStand: () => Promise<void>;
   readonly sweepTick: (signal?: AbortSignal) => Promise<void>;
   /** What the board offers retention for the `task` kind (`Archivable`): `build` offers it to the kernel, and CORE-20's runner takes it from there. */
   readonly archivable: Archivable;
@@ -334,6 +339,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const optIn = new AsksOptIn(asks).with({
     isOn: async project => await switches.isOn(project),
     nameOf: async project => (await projectBoards.project(project))?.name ?? project,
+    agendaOn: () => kernel.plugins.inventory().some(plugin => plugin.id === 'agenda' && plugin.on),
   });
   // the stack keeper writes through the service, so the service reaches it late (the merge gate asks it before it answers).
   let stackKeeper: StackKeeper | undefined;
@@ -467,16 +473,14 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     change: changeOf(kernel, ferrets),
     roundRoles: needs.roundRoles,
     standing: async task => await reviewStandingOf(task, reviews),
-    asks,
-    projectName,
+    ...{ asks, projectName, note },
     otherwiseRefused: async task => await work.otherwiseRefused(task),
     move: async (id, request, caller, requestId) => await work.move(id, request, caller, requestId),
-    note,
     send: tellFerret,
     warn: diagnostics.warn,
   });
   // E14: what a watch window's end does to a task (the loops plugin tells it through the board port).
-  const outcomes = new WorkOutcomes(workPorts, service);
+  const outcomes = new WorkOutcomes(workPorts, service, async (id, result) => await builtFirst.handIn(id, result));
 
   // ── starting a ferret on a task ───────────────────────────────────────────────────────────────────────────────
   const stack = new StackKeeper({
@@ -637,6 +641,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     },
     unreviewed,
     standing: async task => await reviewStandingOf(task, reviews),
+    repairer: () => needs.resultRepairs()[0],
     resultTold: async id => {
       if (!(await unreviewed.askedInstead(id))) await service.resultTold(id);
     },
@@ -815,6 +820,12 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     watchEnabled: () => kernel.config.file(defs.config)?.github.watch ?? true,
     applyAnswer,
     drainAnswers: async signal => await drainWithoutHalting(signal),
+    loopsStand: async () =>
+      await sayLoopsStand({
+        ...{ loopsOn, decisions: loops, note, tell: tellFerret, warn: diagnostics.warn },
+        atWork: async () => await store.workAt(['work']),
+        get: async (id, options) => await store.get(id, options),
+      }),
     archivable: kickingAfterArchive(
       boardTaskArchivable(retention, () => kernel.clock.now() as string),
       indexed,

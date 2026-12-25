@@ -249,7 +249,7 @@ describe('what the loops plugin reads: board.work.loopOf and withoutLoop', () =>
     const settle = async <T>(work: () => Promise<T>) => ({ ok: true as const, value: await work() });
     // The ports of the world's work service are the ones WorkOutcomes reads.
     const ports = { loops } as unknown as ConstructorParameters<typeof WorkOutcomes>[0];
-    return new WorkOutcomes(ports, world.board as never).port(settle as never);
+    return new WorkOutcomes(ports, world.board as never, async () => ({ raised: true })).port(settle as never);
   };
 
   it('should answer the decision, and undefined when none was made or the file cannot be read', async () => {
@@ -489,7 +489,9 @@ describe('once the plan is before the owner, a ferret turns the loop answer roun
       should(world.raised.approvals[0]?.loop).startWith(`Loop: ${loop}.`);
       const open = await refusalOf(turn());
       should(open.code).equal('forbidden');
-      should(open.message).containEql(`says "loop: ${loop}"`).and.containEql('--said').and.containEql('agenda');
+      should(open.message).containEql(`says "loop: ${loop}"`).and.containEql('--said');
+      // True with the agenda off too.
+      should(open.message).not.match(/agenda/iu);
 
       await world.spec.approve(F12, { version: 1 }, OWNER);
       should(world.store.cards.get(F12)?.work?.stage).equal('work');

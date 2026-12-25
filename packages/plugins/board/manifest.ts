@@ -49,6 +49,7 @@ import {
   CardMoved,
   CardMoving,
   Course,
+  ResultRepair,
   RoundRoles,
   LoopNowSources,
   WorkDispatch,
@@ -630,10 +631,12 @@ export default definePlugin({
           {
             flag: '--approval <id>',
             help: `where the board is off: your answered "Track this on the board?" item (${askReference('A12')}) the owner said Yes to`,
+            withPlugin: 'agenda',
           },
           {
             flag: '--thread <id>',
             help: `the open thread on your agenda (${askReference('A12')}) this task carries out; the owner is already asked there, so the task is your own errand`,
+            withPlugin: 'agenda',
           },
           { flag: '--assignee <who>', help: 'the ferret doing it: a callsign or a session id' },
           { flag: '--project <name>', help: 'the board to create it on; default: the board of the calling session' },
@@ -1151,6 +1154,7 @@ export default definePlugin({
       { hook: RoundRoles },
       { hook: WorkDispatch },
       { hook: LoopNowSources },
+      { hook: ResultRepair },
     ],
   },
 
@@ -1160,6 +1164,7 @@ export default definePlugin({
     // Tasks only: no word of a loop, an item or a topic; a text about two is given only where both run.
     { id: 'board', text: 'instructions/board.md', when: { role: 'lead' } },
     { id: 'tasks-agenda', text: 'instructions/tasks-agenda.md', when: { role: 'lead', withPlugin: 'agenda' } },
+    { id: 'tasks-chat', text: 'instructions/tasks-chat.md', when: { role: 'lead', withoutPlugin: 'agenda' } },
     { id: 'tasks-topics', text: 'instructions/tasks-topics.md', when: { role: 'lead' } },
     { id: 'board', text: 'instructions/board-helper.md', when: { role: 'helper' } },
   ],

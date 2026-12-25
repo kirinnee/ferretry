@@ -106,6 +106,10 @@ describe('GET /v1/ferrets/:ferretId/context over the real index', () => {
       inputTokens: view.kpis.tokensIn,
       outputTokens: view.kpis.tokensOut,
     });
+    // The fullest context is the Context view's own peak (the Loop part shows it per ferret), or absent when no request was read.
+    expect(spend?.status === 'read' ? (spend.peak ?? null) : 'not read').toEqual(
+      view.kpis.peak === null ? null : { tokens: view.kpis.peak.tokens, window: view.kpis.peak.window },
+    );
     // A missing ferret is explicitly unavailable once its read says gone, and never a zero.
     expect(later.get('ghost')).toMatchObject({ status: 'unreadable' });
     await h.stop();

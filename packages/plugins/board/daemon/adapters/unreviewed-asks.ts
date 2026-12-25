@@ -89,6 +89,15 @@ export class UnreviewedAsks {
     return settled ? 'answered' : 'again';
   }
 
+  /** Whether an item whose entry starts with `prefix` was raised at or after `since` (an instant), whatever became of it. */
+  async raisedSince(prefix: string, since: string): Promise<boolean> {
+    const from = Date.parse(since);
+    for (const row of await allRows(this.asks, { keyPrefix: boardKeyOf(prefix), state: [...ASK_STATES] }))
+      if (Date.parse(row.at) >= from && entryOfKey((await this.asks.show(row.id))?.raiseKey ?? '').startsWith(prefix))
+        return true;
+    return false;
+  }
+
   /** The open items whose entry starts with `prefix`, each with its close. */
   async openUnder(prefix: string): Promise<readonly OpenItem[]> {
     const open: OpenItem[] = [];

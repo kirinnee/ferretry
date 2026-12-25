@@ -12,12 +12,11 @@ import {
   LoopTightenRequestSchema,
   LoopWriteAnswerSchema,
 } from './requests.ts';
+import { LoopReadSchema } from './loop-read.ts';
 import { RoundRunRowSchema, RoundStartRequestSchema, RoundStopRequestSchema } from './round-run.ts';
 import { RoundDetailSchema } from './round-detail.ts';
 import { RulingSchema } from './round/ruling.ts';
 import {
-  DesignAnswerSchema,
-  DesignRequestSchema,
   FindingsAnswerSchema,
   FindingsRequestSchema,
   RoundsAnswerSchema,
@@ -25,6 +24,7 @@ import {
   VerdictAnswerSchema,
   VerdictRequestSchema,
 } from './rounds.ts';
+import { rebuildEndpoints } from './rebuild-endpoints.ts';
 import { LoopRowSchema } from './wire.ts';
 import {
   WatchApproveRequestSchema,
@@ -85,11 +85,6 @@ export const LoopsEndpoints = endpoints({
     response: VerdictAnswerSchema,
     names: task,
   }),
-  submitDesign: endpoint('POST /v1/rounds/:task/design', {
-    ...text(DesignRequestSchema),
-    response: DesignAnswerSchema,
-    names: task,
-  }),
   /** The lead rules that a disputed need does not block. */
   rule: endpoint('POST /v1/rounds/:task/rule', { ...text(RuleRequestSchema), response: RulingSchema, names: task }),
   startRounds: endpoint('POST /v1/rounds/:task/start', {
@@ -105,6 +100,11 @@ export const LoopsEndpoints = endpoints({
   roundRun: endpoint('GET /v1/rounds/:task/run', { response: RoundRunRowSchema, names: task }),
   /** What the task's detail view draws: the run, the round, the judge and the watch. */
   roundDetail: endpoint('GET /v1/rounds/:task/detail', { response: RoundDetailSchema, names: task }),
+  /** What the Loop part of the task page draws: the rebuild loop's rounds, its seats, what each decided and the small notes. */
+  roundLoop: endpoint('GET /v1/rounds/:task/loop', { response: LoopReadSchema, names: task }),
+
+  // ─── the rebuild loop's three answers (rebuild-endpoints.ts) ──────────────────────────────────────────────────
+  ...rebuildEndpoints,
 
   // ─── a task's watch ───────────────────────────────────────────────────────────────────────────────────────────
   watch: endpoint('GET /v1/watches/:task', { response: WatchRowSchema, names: task }),

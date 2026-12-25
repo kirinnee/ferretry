@@ -21,6 +21,7 @@ const WORK_PARTS = [
   'notify',
   'board',
   'tasks-agenda',
+  'tasks-chat',
   'tasks-topics',
   'loops',
 ];

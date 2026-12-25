@@ -165,7 +165,7 @@ describe('SpecService.write', () => {
     const { approval } = await old.spec.write(F1, { markdown: steps }, LEAD);
     should(approval).containEql({ state: 'waiting-owner', approver: 'owner' });
     should(approval.reasons.map(reason => reason.text)).deepEqual([
-      'it is about deleting something: such an act always comes to the owner',
+      'it is about deleting something: such a task always comes to the owner',
     ]);
     should(old.raised.approvals[0]?.loop).equal('This is about deleting something, so I show you the plan first.');
 
@@ -177,6 +177,61 @@ describe('SpecService.write', () => {
     const sorted = workWorld([atSpec(record, { askedBy: 'agent', title: 'Sort the old accounts' })], own);
     const free = await sorted.spec.write(F1, { markdown: steps }, LEAD);
     should(free.approval).containEql({ state: 'approved', approver: 'none' });
+  });
+
+  it('should bring a make task of the four to the owner on such a topic too, whoever had the idea, and leave any other alone', async () => {
+    const record = triage({ size: 'small', risk: { level: 'medium', tags: [] } });
+    const planOf = async (title: string) => {
+      const world = workWorld([atSpec(record, { askedBy: 'agent', title }, { topic: TOPIC })], {
+        topics: { A7: { autonomy: 'own', pinned: [] } },
+      });
+      const { approval } = await world.spec.write(F1, { markdown: spec(record) }, LEAD);
+      return { state: approval.state, reasons: approval.reasons.map(reason => reason.text), task: stored(world, F1) };
+    };
+    const old = await planOf('Delete the old accounts');
+    should(old.state).equal('waiting-owner');
+    should(old.reasons).deepEqual(['it is about deleting something: such a task always comes to the owner']);
+    should(old.task.work?.stage).equal('spec');
+
+    const free = await planOf('Sort the old accounts');
+    should(free.state).equal('approved');
+    should(free.task.work?.stage).equal('work');
+  });
+
+  it('should not ask twice: a part of a task of the four waits for the owner only until the whole has the owner’s yes', async () => {
+    const record = triage({ size: 'small', risk: { level: 'medium', tags: [] } });
+    const approvedBy = (via: 'owner' | 'none') =>
+      stored1(spec(record), 1, { via, at: NOW, ...(via === 'owner' ? { by: 'owner' } : {}) } as WorkApproval);
+    const partUnder = async (kind: 'make' | 'act', whole: Partial<WorkBlock>, title = 'Delete the empty accounts') => {
+      const its = triage({ kind, size: 'small', risk: { level: 'medium', tags: [] } });
+      const above = atSpec(record, { id: F2, askedBy: 'person', title: 'Delete the old accounts' }, whole);
+      const part = atSpec(its, { askedBy: 'agent', title, parent: { id: F2 } });
+      const world = workWorld([above, part], { topics: { A7: { autonomy: 'own', pinned: [] } } });
+      const steps = { Steps: '1. Move them out.\n   Undo: Move them back.' };
+      const { approval } = await world.spec.write(F1, { markdown: spec(its, kind === 'act' ? steps : {}) }, LEAD);
+      return approval.state;
+    };
+    for (const kind of ['make', 'act'] as const) {
+      should(await partUnder(kind, { topic: TOPIC })).equal('waiting-owner');
+      should(await partUnder(kind, { topic: TOPIC, stage: 'work', spec: approvedBy('none') })).equal('waiting-owner');
+      should(await partUnder(kind, { topic: TOPIC, stage: 'work', spec: approvedBy('owner') })).equal('approved');
+      // A yes to deleting is no yes to money.
+      const money = 'Charge the guests';
+      should(await partUnder(kind, { topic: TOPIC, stage: 'work', spec: approvedBy('owner') }, money)).equal(
+        'waiting-owner',
+      );
+    }
+  });
+
+  it('should not hold what stops the harm of an emergency for a yes, whatever it deletes', async () => {
+    const record = triage({ kind: 'act', size: 'small', risk: { level: 'medium', tags: [] } });
+    const task = atSpec(record, { askedBy: 'agent', title: 'Delete the broken accounts' }, {
+      topic: TOPIC,
+      origin: { kind: 'mitigation', of: 'F9' },
+    } as Partial<WorkBlock>);
+    const world = workWorld([task], { topics: { A7: { autonomy: 'own', pinned: [] } } });
+    const steps = spec(record, { Steps: '1. Move them out.\n   Undo: Move them back.' });
+    should((await world.spec.write(F1, { markdown: steps }, LEAD)).approval.state).equal('approved');
   });
 
   it('should ask the owner for an agent idea when the topic has no word yet, and raise NO topic question at the first plan', async () => {
