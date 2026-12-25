@@ -1225,8 +1225,8 @@ LOWER `budget`**. Switching a login off is not harmless either (the saved defaul
 taken out and a deleted file wait too, and an unknown key waits. While it waits the OLD text stays in effect, so a new ferret, a
 restart and a renewal keep the old address; the Request names the file and shows each changed key with its whole old and new value,
 a value that looks like a key having no Allow. The owner's own ways in are never held: the app, `fy` as a person, a sign-in (the
-code arrives after its request has ended, so the flow keeps the call that started it), an import, a clone, adding a login. Not
-closed by this: a settings file's `env` and a profile can still change what a ferret starts with (the second hold).
+code arrives after its request has ended, so the flow keeps the call that started it), an import, a clone, adding a login. Settings
+files and profiles are not part of this rule; they follow in a separate one.
 
 `agenda.yaml` also holds `deadlineWarnHours`, which before 5.0 lived in `daemon.json`, out of an agent's reach. It
 only moves when a deadline warning buzzes: no spend and no authority, so an agent may change it.

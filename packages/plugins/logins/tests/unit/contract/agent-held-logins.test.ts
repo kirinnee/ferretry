@@ -113,4 +113,30 @@ describe("a ferret's change of a login", () => {
     expect(sentence).not.toContain(FAKE);
     // The kernel alone judges "no Allow" for a sentence that hides a value (jenica's rule of 4663, merged at its final sha).
   });
+
+  // A word-like value (no look of a key) under a key-like NAME: the name decides, so the value is on no card, as the NEW value and
+  // as the OLD one (a ferret that changes one letter of such a variable must not get the owner's old value back in its answer).
+  const WORD = 'kettle-sofa';
+  for (const [where, make] of [
+    ['env', (value: string) => env({ ANTHROPIC_BASE_URL: OLD, MY_TOKEN: value })],
+    ['env of a half', (value: string) => login({ claude: { env: { MY_API_KEY: value } } as LoginFile['claude'] })],
+    [
+      'a query parameter of the Codex provider',
+      (value: string) => login({ codexProvider: { id: 'made-up', baseUrl: OLD, queryParams: { api_key: value } } }),
+    ],
+  ] as const) {
+    test(`a word-like value under a key-like name in ${where} is on no card, new or old`, () => {
+      const sentences = [
+        ...card(make(WORD), make('other-word')),
+        ...card(make('other-word'), make(WORD)),
+        ...card(make(WORD), undefined),
+        ...card(undefined, make(WORD)),
+      ];
+      expect(sentences.length).toBeGreaterThan(0);
+      for (const sentence of sentences) {
+        expect(sentence).not.toContain(WORD);
+        expect(sentence).not.toContain('other-word');
+      }
+    });
+  }
 });

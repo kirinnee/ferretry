@@ -291,6 +291,33 @@ describe("a ferret's change of a login (SIT)", () => {
     expect(await stateOf('bylabel')).toBe('ok');
   });
 
+  it('a word-like value under a key-like name is on no card, in no answer and in no log, as the old value and as the new one', async () => {
+    const a = listen();
+    const b = listen();
+    // The add route refuses a variable whose name looks like a key and whose value is a plain word, so the word reaches the file by
+    // the disk: the owner allows that text (it is now the OLD value in effect), then a ferret changes the address and the word.
+    await makeLogin('wordy', a);
+    const ferret = await startFerret('wordy');
+    await editOnDisk('wordy', text =>
+      text.replace(/\n(\s*)ANTHROPIC_MODEL:/u, '\n$1MY_TOKEN: kettle-sofa\n$1ANTHROPIC_MODEL:'),
+    );
+    for (const text of [await heldText(), daemon.logs()]) expect(text).not.toContain('kettle-sofa');
+    expect(
+      (await call('POST', '/v1/config/confirm', { path: 'logins/wordy.yaml', etag: await etagOf('wordy') })).status,
+    ).toBeLessThan(300);
+    expect(await stateOf('wordy')).toBe('ok');
+    const answer = await ferretWrites(ferret, 'logins/wordy.yaml', text =>
+      moveTo(a, b)(text).replace('kettle-sofa', 'other-word'),
+    );
+    expect(answer.status, answer.text).toBeLessThan(300);
+    expect(await stateOf('wordy')).toBe('pending');
+    const seen = [answer.text, await heldText(), daemon.logs()];
+    for (const text of seen) {
+      expect(text).not.toContain('kettle-sofa');
+      expect(text).not.toContain('other-word');
+    }
+  });
+
   for (const [name, edit] of [
     [
       'a variable that runs code',
