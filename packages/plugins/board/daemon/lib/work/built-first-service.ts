@@ -10,10 +10,11 @@
  * NEVER for a helper or a round role: they have a lead, and their work is looked at there. Silence when unsure: whatever cannot be
  * read says nothing.
  */
+import { createHash } from 'node:crypto';
 import { formatTaskRef, type Task, type TaskId } from '../../../contract/index.ts';
 import type { TranscriptEvent } from '../board/transcript-events.ts';
 import { BOARD_CHECK_TAIL, lastTurn, type Turn } from '../board/turn-check.ts';
-import { claimedGo, meansGo, messageWith, notHisWords } from './owner-go.ts';
+import { claimedGo, leaveIn, notHisWords } from './owner-go.ts';
 import {
   type BuiltFirst,
   builtFirstMessage,
@@ -83,6 +84,9 @@ export interface BuiltFirstPorts {
   readonly warn: (message: string) => void;
 }
 
+/** How much of his sentence the history shows. */
+const MAX_LEAVE = 1_000;
+
 const said = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 export class BuiltFirstService {
@@ -144,8 +148,14 @@ export class BuiltFirstService {
         `what the owner wrote to you cannot be read right now (${said(error)}), so ${formatTaskRef(task)} is not moved on his word: try again, or write the plan`,
       );
     }
-    if (!messages.some(message => messageWith(quote, [message]) !== undefined && meansGo(quote, message)))
-      throw new BoardError('blocked-by', notHisWords(task, quote));
+    const [leave] = messages.flatMap(message => leaveIn(quote, message) ?? []);
+    if (leave === undefined) throw new BoardError('blocked-by', notHisWords(task, quote));
+    // His sentence as he wrote it, so he can see in the history what was taken for his leave.
+    await this.ports.note(
+      task.id,
+      `the owner's own words, taken as his leave to begin without a plan: "${leave.slice(0, MAX_LEAVE)}"`,
+      `board.leave-${task.id}-${createHash('sha256').update(leave).digest('hex').slice(0, 24)}`,
+    );
     return true;
   }
 
