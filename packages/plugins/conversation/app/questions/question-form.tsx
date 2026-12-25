@@ -499,6 +499,10 @@ export function QuestionForm({
     <section
       aria-label="Answer the ferret's questions"
       className="fy-question-form"
+      // An answer chosen and not sent: a face that hides behind the chat must not move it (read by the face's own typing check).
+      data-fy-busy={
+        answers.picks.some(chosen => chosen.length > 0) || answers.otherSelected.some(Boolean) ? '' : undefined
+      }
       data-daemon-id={daemon}
       data-stepper={stepped ? '' : undefined}
     >
