@@ -65,6 +65,7 @@ import { viewsOf } from '../layout/engine.ts';
 import { startNoWaitSync } from '../release/no-wait-sync.ts';
 import { HandOffs } from './hand-off.ts';
 import type { NotificationOpenInbox } from '../worker/notification-open.ts';
+import type { LaunchInbox } from './launch-links.ts';
 import type { LinkProvision } from '../ui/external-link.tsx';
 import type { View } from '../surfaces/halves.ts';
 import { bundledHashes, isSecurityPath, PluginListChanged, takenNames } from '../loading/claims.ts';
@@ -154,6 +155,8 @@ export interface ShellRuntimeOptions {
   readonly now?: () => number;
   /** The notification-tap inbox the entry point made before React mounted (S6); absent, no tap is routed. */
   readonly notificationOpens?: NotificationOpenInbox;
+  /** The links the browser handed the open app (`launchQueue`), made before React mounted; absent, none is opened. */
+  readonly launchLinks?: LaunchInbox;
   /**
    * What this device remembers of each machine's shape (plugin list and grants), so a reload draws at once and refreshes
    * behind (`shell/shape-memory.ts` says what is and is never kept). Absent, it lives in the daemon list's own store.
@@ -240,6 +243,8 @@ export class ShellRuntime {
   readonly indicators: readonly RegisteredIndicator[];
   /** Taps the worker asked this page to open, held until the router is up and routed in the app (S6). */
   readonly notificationOpens: NotificationOpenInbox | undefined;
+  /** Links tapped with the installed app open, held until the router is up and opened in the app (S3). */
+  readonly launchLinks: LaunchInbox | undefined;
   /** Every plugin's background views, mounted once per paired daemon where the plugin may run (S5). */
   readonly backgroundViews: readonly RegisteredBackgroundView[];
   /** The device-level panels (`device.settings`, `nav`) the halves gave views for (S4). */
@@ -322,6 +327,7 @@ export class ShellRuntime {
     const screenOf = (plugin: string, screen: string) => screens.get(`${plugin}.${screen}`);
     this.#addressBrowser = options.address;
     this.notificationOpens = options.notificationOpens;
+    this.launchLinks = options.launchLinks;
     this.address = new AddressTaker(registeredFragments(options.surfaces, screenOf), options.address, options.clock);
     this.handOffs = new HandOffs(screenOf, options.clock ?? REAL_CLOCK);
     this.deviceViews = registeredDeviceViews(options.surfaces);
