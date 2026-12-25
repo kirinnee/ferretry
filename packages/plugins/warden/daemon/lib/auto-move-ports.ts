@@ -48,6 +48,22 @@ export interface WardenAutoMovePorts {
    * the owner, a prompt waiting on them — or `undefined`. Total: a check that cannot be made is a reason.
    */
   ownerHold(sessionId: string, kind?: WardenOwnerHoldKind): Promise<string | undefined>;
+  /**
+   * Why a ferret the OWNER drives is not at a quiet moment (text in its box, a screen that cannot be read), or `undefined` when it is.
+   * Absent: a driven ferret is never moved before its limit (`auto-move-near.ts`).
+   */
+  drivenQuiet?(sessionId: string): Promise<string | undefined>;
+  /**
+   * Ask for a fresh usage number of these logins, because a ferret stands near its limit and the number of its targets is too old
+   * to move on. On demand, just before a move, never by a timer; Logins reads at most once a minute for each login and keeps
+   * only the number. Never rejects; absent: the numbers stay as they were and a target without a fresh one is not moved to.
+   */
+  refreshNumbers?(loginIds: readonly string[]): Promise<void>;
+  /**
+   * The kernel's clock: run `action` once after `delayMs`, and return the way to cancel it. It bounds the wait for `refreshNumbers`
+   * (10 s), so a slow login never holds the one move lock. Absent: the wait is not bounded.
+   */
+  after?(delayMs: number, action: () => void): () => void;
   /** The ferret's own background jobs that keep the move's safety check from passing. Throws when it cannot look. */
   blockingJobs(sessionId: string): Promise<readonly AgentJob[]>;
   /** Stop the ferret's own jobs under its own pane, and nothing else. */
@@ -58,10 +74,10 @@ export interface WardenAutoMovePorts {
    * {@link stopJobs} is never called.
    */
   stopsJobs?(): boolean;
-  /** Move the ferret — same session — to `agent`. `note` opens the turn it is handed. Throws when it did not move. */
+  /** Move the ferret — same session — to `agent`. `note` opens the turn it is handed (a move made before the cut sends none: its turn is over). Throws when it did not move. */
   move(
     sessionId: string,
-    request: { readonly agent: string; readonly from: string; readonly note: string; readonly keep: MoveKeep },
+    request: { readonly agent: string; readonly from: string; readonly note?: string; readonly keep: MoveKeep },
   ): Promise<void>;
   /**
    * Resume the ferret in place — the guarded resume every Warden act shares, as the Warden's own origin — when the
@@ -161,7 +177,9 @@ export interface WardenAutoMoveResult {
  * ferrets each login has been given so far, which is what spreads them.
  */
 export interface Wave {
-  readonly facts: PackFleetFacts;
+  /** The look's facts: replaced when a ferret's ask brought fresher numbers, so every later ferret of the look judges on them. */
+  facts: PackFleetFacts;
+  /** The look's counts of ferrets sent to each login (the ten minutes before it included): ONE map for every trigger. */
   readonly placed: Map<string, number>;
 }
 
