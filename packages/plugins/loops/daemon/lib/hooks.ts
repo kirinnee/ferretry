@@ -15,6 +15,8 @@ export function buildHooks(input: {
   readonly runs: { get(task: string): Promise<RoundRunRow | undefined> };
   readonly runner: { stopRun(run: RoundRunRow, reason: string): Promise<void> };
   readonly loopNow: LoopNowSource;
+  /** The same for the runs of the rebuild loop, which the source above does not name. */
+  readonly rebuild: { readonly now: LoopNowSource };
   /** The ids of the tasks whose watch is active. */
   readonly activeWatches: () => Promise<readonly string[]>;
   /** The machine's runtimes; it throws when they cannot be read. */
@@ -31,7 +33,10 @@ export function buildHooks(input: {
         }),
       },
     ],
-    'board.loop-now': () => [{ id: 'loops', item: input.loopNow }],
+    'board.loop-now': () => [
+      { id: 'loops', item: input.loopNow },
+      { id: 'rebuild', item: input.rebuild.now },
+    ],
     // What still runs on a topic, from Loops' side: the tasks whose watch is active (Asks reads it before archiving a topic).
     'topic.activity:loops': { active: input.activeWatches },
   };

@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { type LoopNow as LoopNowRow, LoopNowSchema } from '@ferretry/plugin-board/contract';
-import { DEFAULT_ROUND_CAP } from '../../contract/index.ts';
+import { DEFAULT_ROUND_CAP, type RoundRunConfig } from '../../contract/index.ts';
 import { endedNow, LoopNow } from '../../daemon/lib/rounds/loop-now.ts';
+import { RunStore } from '../../daemon/lib/rounds/run-store.ts';
+import { LoopsStore } from '../../daemon/lib/store.ts';
 import { HEAD_A } from '../support/rounds-facts.ts';
 import { CONFIG, NEED, type Rig, review, rig, toReviewing } from '../support/rounds-rig.ts';
 import { world } from '../support/world.ts';
@@ -253,11 +255,23 @@ describe('telling the Board at once', () => {
     await expect(down.all()).rejects.toThrow('db down');
   });
 
-  test('the daemon half answers board.loop-now with one source, “loops”', async () => {
+  test('the daemon half answers board.loop-now with a source for each loop, and a run is named by its own alone', async () => {
     const w = await world();
-    const [contribution] = w.contribution('board.loop-now') as { id: string; item: LoopNow }[];
-    expect(contribution?.id).toBe('loops');
-    expect(await contribution?.item.all()).toEqual([]);
+    const sources = w.contribution('board.loop-now') as { id: string; item: LoopNow }[];
+    const named = async () => await Promise.all(sources.map(async ({ id, item }) => [id, (await item.all()).map(row => `${row.task} ${row.loop}`)]));
+    expect(await named()).toEqual([
+      ['loops', []],
+      ['rebuild', []],
+    ]);
+    const runs = new RunStore(new LoopsStore(w.db), w.db);
+    const start = async (task: string, config: RoundRunConfig) =>
+      await runs.start('fy-lead', task, { task, project: 'unfiled', lead: 'fy-lead', config, at: Date.now() });
+    await start('F1', CONFIG);
+    await start('F2', { ...CONFIG, loop: 'rebuild' });
+    expect(await named()).toEqual([
+      ['loops', ['F1 today']],
+      ['rebuild', ['F2 rebuild']],
+    ]);
     await w.host.stop();
   });
 });
