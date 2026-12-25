@@ -31,6 +31,8 @@ import {
 } from './lib/work/no-review-service.ts';
 import { roundsHere } from './lib/work/no-rounds.ts';
 import { named, plural, type RealChange, shortSha } from './lib/work/real-change.ts';
+import { neverTiny } from './lib/work/never-tiny.ts';
+import { quickDoneOwed } from './lib/work/quick-path.ts';
 import { NO_ROUNDS_REASON, type NoRoundsWhy, type ReviewStanding } from './lib/work/review-gate.ts';
 
 type Ferrets = Pick<FerretsApi, 'get' | 'workFolder'>;
@@ -128,6 +130,7 @@ export interface UnreviewedNeeds {
     readonly store: {
       get(id: TaskId): Promise<Task | undefined>;
       childrenOf(ids: readonly TaskId[]): Promise<readonly Task[]>;
+      workAt(stages: readonly ['work']): Promise<readonly Task[]>;
     };
     readonly clock: { now(): string };
   };
@@ -175,6 +178,34 @@ export function unreviewedWiring(needs: UnreviewedNeeds) {
           .catch((error: unknown) =>
             needs.warn(`the names of what changed are not in the history of ${formatTaskRef(task)}: ${String(error)}`),
           );
+      if (why === 'unseen') {
+        const four = neverTiny(task);
+        // The sentence is the owner's to read first, and it is the same for each of the four.
+        return await asks.raise(entry, {
+          task,
+          topic: await topicOf(task),
+          about: 'Needs your look',
+          premise: 'Nobody else has looked at this yet.',
+          context: [
+            four === undefined ? '' : `It is about ${four.what}.`,
+            // An act changes no code: "no commit" and "no git" would say nothing of it.
+            task.work.kind === 'make' || found.length > 0 ? changeWords(change) : '',
+            linked,
+            riskWords(task),
+          ]
+            .filter(line => line !== '')
+            .join('\n')
+            .replaceAll(/^/gmu, '- '),
+          whereWeAre: `${inWords(task)} waits at work until you accept it.`,
+          presses: [
+            { id: ACCEPT, label: 'Accept it', detail: 'It counts as finished on your word.' },
+            { id: LEAVE_OPEN, label: 'Leave it open', detail: `It stays at work, and ${again}.` },
+          ],
+          recommended: LEAVE_OPEN,
+          why: 'Only the ferret that did it has seen it, so look at it yourself before you accept it.',
+          after: 'Accept finishes the task and tells its ferret. Leave it open changes nothing.',
+        });
+      }
       await asks.raise(entry, {
         task,
         topic: await topicOf(task),
@@ -252,7 +283,18 @@ export function unreviewedWiring(needs: UnreviewedNeeds) {
         return { key, words: error instanceof Error ? error.message : String(error) };
       }
     },
-    tidy: async (): Promise<void> => await service.tidy(),
+    /** The Board is about to end a tiny task by itself: whether the owner is asked about it instead. */
+    askedInstead: async (id: TaskId): Promise<boolean> => await service.askedInstead(id),
+    tidy: async (): Promise<void> => {
+      await service.tidy();
+      // A done kept while something held the task (a pull request, another task): once that is over nothing finishes one of the four, so he is asked.
+      try {
+        for (const task of await needs.ports.store.workAt(['work']))
+          if (quickDoneOwed(task)) await service.askedInstead(task.id);
+      } catch (error) {
+        needs.warn(`whether the owner has to look at a finished task was not looked at: ${String(error)}`);
+      }
+    },
     /** An answer to one of these items; `undefined` when the entry is another's. Before it is recorded it is only checked. */
     apply: async (entry: string, answer: ApplyingAnswer, committed: boolean): Promise<ItemApplied | undefined> => {
       const item = parseNoReviewEntry(entry);
@@ -260,8 +302,7 @@ export function unreviewedWiring(needs: UnreviewedNeeds) {
       const { effect, text } = answer.answer;
       if (effect !== 'choose') {
         // Written instead of pressed: it settles nothing, and it reaches the task's lead.
-        if (committed && effect !== 'dismiss' && text !== undefined)
-          await service.wrote(item.id, text, answer.answerId);
+        if (committed && effect !== 'dismiss' && text !== undefined) await service.wrote(item, text, answer.answerId);
         return 'applied';
       }
       if (!isOwner(answer.by)) return { refused: 'only the owner accepts work without a review', kind: 'final' };

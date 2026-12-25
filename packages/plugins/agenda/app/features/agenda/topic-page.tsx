@@ -12,29 +12,24 @@
  *   Log        what happened, newest first: the agendas that ended and what the tasks did (card history, Board's one history read),
  *              then the checks of the topic's watches (Loops' panel in `agenda.topic-checks`)
  *
+ * (The tabs are a table of places, `topic-tab-places.tsx`: this page draws the table and knows nothing of what a tab holds.)
  * Tasks and watches are another plugin's: this page offers the slots and draws nothing of theirs. With neither installed those
  * two tabs say so. The tab is in the address (`?tab=`) so a link and a reload keep it: a built-in tab by its name, a page as
  * `page:<id>` (a page may be called `log`; the two never share a spelling), the phone's list as `pages`.
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import {
-  AGENDA_TOPIC_CHECKS_SLOT,
-  AGENDA_TOPIC_TASKS_SLOT,
-  AGENDA_TOPIC_HEALTH_SLOT,
-  AGENDA_TOPIC_WATCHES_SLOT,
-} from '../../../contract/slots.ts';
+import { AGENDA_TOPIC_HEALTH_SLOT } from '../../../contract/slots.ts';
 import { useOpenAgendas } from '../../hooks/use-open-agendas.ts';
 import { useTopic } from '../../hooks/use-topic.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
-import { TOPIC_TAB_LABEL, TOPIC_TABS, updatedAgo, waitingAgendas } from '../../lib/topic-model.ts';
+import { TOPIC_TABS, updatedAgo } from '../../lib/topic-model.ts';
 import { pageAddress, PAGES_ADDRESS, readTabAddress, type TopicTabKey, tabAddress } from '../../lib/topic-pages.ts';
 import type { TopicReadView } from '../../lib/topic-read.ts';
-import { Button, PanelSlot, useSlotHasUsablePanels, WorkProse } from '../../shell.ts';
+import { Button, PanelSlot } from '../../shell.ts';
 import { WhatChanged } from '../changes/what-changed.tsx';
-import { TopicDecisions } from './topic-decisions.tsx';
-import { TopicLog } from './topic-log.tsx';
 import { TopicTabBody } from './topic-tab-body.tsx';
+import { TOPIC_TAB_PLACES, type TopicTabPlaceProps } from './topic-tab-places.tsx';
 
 export interface TopicPageProps {
   readonly runtime: AgendaRuntime;
@@ -47,61 +42,6 @@ export interface TopicPageProps {
   readonly onTab?: (tab: string) => void;
   /** A fixed clock for "updated N ago". */
   readonly now?: number;
-}
-
-/** A tab whose panel another plugin contributes: the slot, or a plain line when nothing is installed. */
-function SlotTab({
-  daemon,
-  slot,
-  topic,
-  empty,
-}: {
-  readonly daemon: string;
-  readonly slot: string;
-  readonly topic: string;
-  readonly empty: string;
-}) {
-  const usable = useSlotHasUsablePanels(daemon, slot);
-  return usable ? (
-    <PanelSlot daemon={daemon} props={{ topic }} slot={slot} subject={topic} />
-  ) : (
-    <p className="fy-topic__muted" data-empty={slot} role="status">
-      {empty}
-    </p>
-  );
-}
-
-/** A line another plugin may add to a tab: its slot when a panel fills it, else nothing. */
-function OptionalSlot({
-  daemon,
-  slot,
-  topic,
-}: {
-  readonly daemon: string;
-  readonly slot: string;
-  readonly topic: string;
-}) {
-  return useSlotHasUsablePanels(daemon, slot) ? (
-    <PanelSlot daemon={daemon} props={{ topic }} slot={slot} subject={topic} />
-  ) : null;
-}
-
-function Now({ read }: { readonly read: TopicReadView }) {
-  const { topic } = read;
-  return (
-    <div className="fy-topic__now" data-now="">
-      <section className="fy-topic__section">
-        <h2 className="fy-topic__label">What is wanted</h2>
-        <WorkProse docKey={`topic:${read.id}:premise`} text={topic.premise} />
-      </section>
-      {topic.context === '' ? null : (
-        <section className="fy-topic__section">
-          <h2 className="fy-topic__label">Context</h2>
-          <WorkProse docKey={`topic:${read.id}:context`} text={topic.context} />
-        </section>
-      )}
-    </div>
-  );
 }
 
 export function TopicPage({ runtime, topic: id, onBack, tab: wanted = null, onTab, now }: TopicPageProps) {
@@ -172,7 +112,6 @@ function ReadyTopic({
   // Changes whenever the topic read moved (an answer, a rewrite, a new round): what each decision draws is read again on it.
   const stamp = `${topic.etag}|${topic.updatedAt}`;
   const open = useOpenAgendas(runtime, id, topic, stamp);
-  const waiting = waitingAgendas(open.agendas).length;
   const updated = updatedAgo([topic.updatedAt], now ?? Date.now());
   const pages = topic.topic.tabs;
   const key: TopicTabKey = readTabAddress(chosen, pages);
@@ -192,15 +131,12 @@ function ReadyTopic({
       role="tab"
       type="button"
     >
-      {TOPIC_TAB_LABEL[each]}
-      {each === 'decisions' && waiting > 0 ? (
-        <span className="kt-badge" data-count="">
-          {waiting}
-          {open.more === 'none' ? '' : '+'}
-        </span>
-      ) : null}
+      {TOPIC_TAB_PLACES[each].label}
+      {TOPIC_TAB_PLACES[each].badge?.(place)}
     </button>
   );
+  const place: TopicTabPlaceProps = { runtime, daemon, id, read: topic, open, stamp, reload };
+  const Body = builtIn === null ? undefined : TOPIC_TAB_PLACES[builtIn].Body;
   const panelId = key.kind === 'built-in' ? `fy-topic-panel-${key.id}` : `fy-topic-panel-${tabAddress(key)}`;
   return (
     <main className="fy-topic" data-topic={id} data-state={topic.state}>
@@ -275,43 +211,7 @@ function ReadyTopic({
             pages={pages}
           />
         ) : null}
-        {builtIn === 'now' ? <Now read={topic} /> : null}
-        {builtIn === 'tasks' ? (
-          <SlotTab
-            daemon={daemon}
-            empty="This machine has no board, so there are no tasks to show."
-            slot={AGENDA_TOPIC_TASKS_SLOT}
-            topic={id}
-          />
-        ) : null}
-        {builtIn === 'decisions' ? (
-          <TopicDecisions
-            agendas={open.agendas}
-            lead={topic.lead}
-            more={open.more}
-            onAnswered={reload}
-            runtime={runtime}
-            stamp={stamp}
-            topic={id}
-          />
-        ) : null}
-        {builtIn === 'watches' ? (
-          <SlotTab
-            daemon={daemon}
-            empty="No watch is running on this topic."
-            slot={AGENDA_TOPIC_WATCHES_SLOT}
-            topic={id}
-          />
-        ) : null}
-        {builtIn === 'log' ? (
-          <TopicLog
-            agendas={topic.agendas}
-            checks={<OptionalSlot daemon={daemon} slot={AGENDA_TOPIC_CHECKS_SLOT} topic={id} />}
-            moreClosed={topic.moreClosed}
-            runtime={runtime}
-            topic={id}
-          />
-        ) : null}
+        {Body === undefined ? null : <Body key={builtIn} {...place} />}
       </section>
       {/* The one shared control (also on the ask page), after everything above it so its arrival moves nothing. Keyed on the topic's
           etag: it moves on EVERY rewrite (a status tab alone too), so the control looks again and a diff already open closes. */}

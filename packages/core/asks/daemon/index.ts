@@ -11,7 +11,7 @@
 import { implementDaemon, perNeeder } from '@ferretry/kernel/manifest';
 import { openWorkerDb } from '@ferretry/kernel/worker-db';
 import { milliseconds } from '@ferretry/std';
-import { AgendaContext, AskDeliveries } from '../contract/index.ts';
+import { AgendaContext, AskDeliveries, Places } from '../contract/index.ts';
 import { agendaContext } from './adapters/agenda-context.ts';
 import manifest from '../manifest.ts';
 import {
@@ -34,6 +34,7 @@ import { TopicsService, type TopicsServiceDeps } from './lib/topics/service.ts';
 import { ownerAnswerReadsOf, ownerTypedAnswers } from './lib/rules/owner-answers.ts';
 import { RulesService } from './lib/rules/service.ts';
 import { ruleRoutes } from './lib/routes/rule-routes.ts';
+import { questionRoutes } from './lib/routes/question-routes.ts';
 import { requestRoutes } from './lib/routes/request-routes.ts';
 import { topicRoutes } from './lib/routes/topic-routes.ts';
 import { AsksService } from './lib/service.ts';
@@ -42,7 +43,9 @@ import { lazyDb } from './adapters/store/lazy-db.ts';
 import { AsksRetentionDb } from './adapters/store/retention-db.ts';
 import { AsksSummaryDb } from './adapters/store/summary-db.ts';
 import { AgendaSummarySource } from './lib/sync/agenda-summary.ts';
+import { PlacesReader } from './lib/places-reader.ts';
 import { askRoutes } from './lib/routes/ask-routes.ts';
+import { placeRoutes } from './lib/routes/place-routes.ts';
 import { isAncestorOf } from './lib/sub-ferret/index.ts';
 
 /** The asks database's worker program: `fyd --check` starts it, and a compiled binary embeds it beside the entry. */
@@ -234,6 +237,47 @@ export default implementDaemon(manifest, {
       ),
     );
 
+    const places = new PlacesReader({
+      sources: () => hooks.contributions(Places),
+      after: (ms, fire) => clock.after(milliseconds(ms), fire),
+      warn,
+    });
+
+    const rules = new RulesService({
+      state: kernel.state,
+      now,
+      warn,
+      // A rule that would write a saved secret's value into the owner's page is refused: the vault's redaction says whether the words change when masked.
+      holdsSecret: async (words: string) => await kernel.redaction.read(async scope => scope.text(words) !== words),
+      // What the owner said to a ferret: their typed chat messages (Conversation, read late so it turned on or off later is followed) and
+      // what they typed in an answer on one of its items (Asks' own store). Either read failing throws: nothing is then confirmed.
+      ownerSaid: () => {
+        const found = hooks.provider(OwnerWordsReads, OWNER_WORDS_KEY);
+        const asked = ownerAnswerReadsOf(v2.view('asks'));
+        return async (ferret: string) => [
+          ...(found === 'unavailable' ? [] : await found.said(ferret)),
+          ...(await ownerTypedAnswers(ferret, asked)),
+        ];
+      },
+      notices: {
+        // A notice about a rule is not an act of the owner's: it never starts a stopped ferret (it is typed once the ferret runs).
+        toFerret: async (ferret, text, sendId) => void (await v2.tell('asks', ferret, text, sendId, { hold: true })),
+        toOwner: async notice =>
+          void (await v2.raise(
+            'asks',
+            {
+              kind: 'notice',
+              title: notice.title,
+              why: notice.body,
+              howToResolve: 'Read it in the agenda; opening it clears it.',
+              urgency: 1,
+              about: { kind: 'ferret', ref: notice.ferret },
+              raisedBy: 'daemon',
+            },
+            { requestId: `rule-notice:${notice.key}` },
+          )),
+      },
+    });
     return {
       hooks: { 'sync.objects': () => [{ id: 'agenda', item: summary }] },
       routes: {
@@ -255,53 +299,24 @@ export default implementDaemon(manifest, {
           context.subFerrets,
         ),
         ...requestRoutes(requests),
-        ...ruleRoutes(
-          new RulesService({
-            state: kernel.state,
-            now,
-            warn,
-            // A rule that would write a saved secret's value into the owner's page is refused: the vault's redaction says whether the words change when masked.
-            holdsSecret: async (words: string) =>
-              await kernel.redaction.read(async scope => scope.text(words) !== words),
-            // What the owner said to a ferret: their typed chat messages (Conversation, read late so it turned on or off later is followed) and
-            // what they typed in an answer on one of its items (Asks' own store). Either read failing throws: nothing is then confirmed.
-            ownerSaid: () => {
-              const found = hooks.provider(OwnerWordsReads, OWNER_WORDS_KEY);
-              const asked = ownerAnswerReadsOf(v2.view('asks'));
-              return async (ferret: string) => [
-                ...(found === 'unavailable' ? [] : await found.said(ferret)),
-                ...(await ownerTypedAnswers(ferret, asked)),
-              ];
-            },
-            notices: {
-              // A notice about a rule is not an act of the owner's: it never starts a stopped ferret (it is typed once the ferret runs).
-              toFerret: async (ferret, text, sendId) =>
-                void (await v2.tell('asks', ferret, text, sendId, { hold: true })),
-              toOwner: async notice =>
-                void (await v2.raise(
-                  'asks',
-                  {
-                    kind: 'notice',
-                    title: notice.title,
-                    why: notice.body,
-                    howToResolve: 'Read it in the agenda; opening it clears it.',
-                    urgency: 1,
-                    about: { kind: 'ferret', ref: notice.ferret },
-                    raisedBy: 'daemon',
-                  },
-                  { requestId: `rule-notice:${notice.key}` },
-                )),
-            },
-          }),
-        ),
+        ...questionRoutes({
+          find: (query, raiser = 'asks') => v2.find(raiser, query),
+          show: ref => v2.show(ref),
+          readAgenda: (ref, options) => topics.readAgenda(ref, options),
+          ferretsOf: context.ferretsOf,
+        }),
+        ...ruleRoutes(rules),
+        ...placeRoutes(places),
       },
       provides: {
+        places,
         // Typing into a ferret is not for every plugin that holds Asks: `tell` is on the view of the plugins that owe a
         // ferret something (Vault, when its request ends; Accounts, when the owner says "Not me" to a phone approval).
         // A one-off request's own small topic and agenda (D19): the view of every plugin that raises asks.
         asksV2: perNeeder(needer => ({
           ...v2.view(needer.id),
           oneOff: input => topics.oneOff(needer.id, input),
+          rulesOf: ferret => rules.read(ferret, false),
           standingTopic: input => topics.standingTopic(needer.id, input),
           raiseAgenda: (agenda, meta) => topics.raiseAgenda(needer.id, agenda, meta),
           touchTopic: topic => topics.touch(topic),

@@ -48,7 +48,6 @@ const world = async (
             {
               id: 'rounds',
               item: {
-                liveRoles: async () => [],
                 oneRuntime: async () => machine.oneRuntime,
                 runtimes: async () => ['haiku-one', 'sonnet-two'],
                 started: async () => machine.started,

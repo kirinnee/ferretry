@@ -24,6 +24,8 @@ export interface ManifestFacts {
   readonly core: boolean;
   /** In the fixed chat set simple mode keeps (`chatSet: true` in the manifest). */
   readonly chatSet?: true;
+  /** Off until the owner's own line turns it on (`startsOff: true` in the manifest). */
+  readonly startsOff?: true;
   readonly kinds: readonly Manifest['kinds'][number][];
   readonly words?: NonNullable<Manifest['words']>;
   /** The verb lines its `cli` half implements, with their help. */
@@ -52,6 +54,7 @@ export function factsOf(manifest: Manifest): ManifestFacts {
     version: manifest.version,
     core: manifest.core,
     ...(manifest.chatSet === true ? { chatSet: true as const } : {}),
+    ...(manifest.startsOff === true ? { startsOff: true as const } : {}),
     kinds: [...manifest.kinds],
     ...(manifest.words === undefined ? {} : { words: manifest.words }),
     cli: actions?.cli ?? [],

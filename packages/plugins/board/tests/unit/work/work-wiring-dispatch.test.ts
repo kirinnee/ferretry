@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { BoardConfigSchema, type RoundRolesSource, type Task, type WorkBlock } from '../../../contract/index.ts';
+import { BoardConfigSchema, type TaskCourse, type Task, type WorkBlock } from '../../../contract/index.ts';
 import { boardTell, workPlanner, type WorkDispatchNeeds, type WorkPlannerNeeds } from '../../../daemon/work-wiring.ts';
 import { MemoryBoardStore, MACHINE } from '../../support/board.ts';
 import { TOPIC, workTask } from '../../support/work.ts';
@@ -17,7 +17,7 @@ const world = (
     live?: string[];
     projects?: WorkPlannerNeeds['projects'];
     takers?: WorkDispatchNeeds['takers'];
-    roles?: readonly RoundRolesSource[];
+    roles?: readonly TaskCourse[];
     config?: unknown;
   } = {},
 ) => {
@@ -41,7 +41,7 @@ const world = (
     config: () => BoardConfigSchema.parse({ work: { dispatch: 'on', ...(extra.config as object | undefined) } }),
     usage: () => undefined,
     projects: extra.projects ?? (() => ({ find: async () => ({ path: '/work/p' }) }) as never),
-    roundRoles: () => extra.roles ?? [],
+    course: () => extra.roles ?? [],
     zone: 'UTC',
   };
   /** The start reservations Ferrets keeps for the board: a request id is one ferret, and a live roster says whether it still runs. */
@@ -94,7 +94,13 @@ test('the wired job starts a helper under the lead of the topic its TOP task car
   const out = await r.job.tick();
   expect(out.dispatch?.started).toEqual([{ task: 'F2', ferret: 'h-1' }]);
   const [request, origin, call] = r.said.starts[0] as [Record<string, unknown>, unknown, unknown];
-  expect(request).toMatchObject({ folder: '/work/p', parent: 'lead', role: 'helper', by: 'board' });
+  expect(request).toMatchObject({
+    folder: '/work/p',
+    parent: 'lead',
+    role: 'helper',
+    by: 'board',
+    options: { card: 'F2' },
+  });
   expect(origin).toEqual({ kind: 'agent', ferret: 'lead' });
   expect(call).toEqual({ requestId: 'work:F2:1' });
   expect(r.store.cards.get('F2')?.assignee).toBe('h-1');

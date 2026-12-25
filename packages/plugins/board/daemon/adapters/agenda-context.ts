@@ -1,13 +1,21 @@
 import type { AgendaBoardContext } from '@ferretry/core-asks/contract/v2';
+import type { Task } from '../../contract/index.ts';
 import type { TaskRef } from '../../contract/refs.ts';
 
 /** What Board's half of the agenda context reads, from the world Board already built. */
 export interface BoardAgendaContextSources {
   /** The task a ferret works on (`config.focusTask`); `null` for none. */
   readonly focusOf: (ferret: string) => Promise<TaskRef | null>;
+  readonly task: (id: string) => Promise<Pick<Task, 'owner' | 'assignee'> | undefined>;
 }
 
-/** Board's half of `agenda.context:board`: the agenda's focus task (docs/agenda.md). */
+/** Board's half of `agenda.context:board`: the agenda's focus task (docs/agenda.md), and whose chats a question about a task shows in. */
 export function boardAgendaContext(sources: BoardAgendaContextSources): AgendaBoardContext {
-  return { focusOf: async ferret => await sources.focusOf(ferret) };
+  return {
+    focusOf: async ferret => await sources.focusOf(ferret),
+    ferretsOf: async id => {
+      const task = await sources.task(id);
+      return task === undefined ? [] : [task.owner, ...(task.assignee === null ? [] : [task.assignee])];
+    },
+  };
 }

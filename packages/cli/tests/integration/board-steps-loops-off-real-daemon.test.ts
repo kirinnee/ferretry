@@ -23,11 +23,8 @@ afterAll(async () => {
 
 describe('the Loops words of the Board instruction, Loops off, with the real CLI and a real daemon', () => {
   it('the Loops commands say it is off, and nothing else says a word of it', async () => {
-    const daemon = await bootRealDaemon(
-      [{ id: 'fx-lead', mode: 'auto' }],
-      {},
-      { workOn: 'work: on\nplugins:\n  loops: off\n' },
-    );
+    // No line for it: Loops starts off, so a home that only says `work: on` has no loop.
+    const daemon = await bootRealDaemon([{ id: 'fx-lead', mode: 'auto' }], {}, { workOn: true });
     try {
       console.log((await loopSteps(daemon, false, scratch)).join('\n\n'));
       await noWordOfLoops(daemon, scratch);

@@ -9,6 +9,7 @@ import {
   BoardProjectIdSchema,
   CardMoved,
   CardMoving,
+  Course,
   LoopNowSources,
   RoundRoles,
   WorkDispatch,
@@ -30,7 +31,9 @@ import { assemble, type BoardDefs, machineIdOf } from './wiring.ts';
 import { type BoardCaller, BoardError, BOARD_SWEEP_INTERVAL_MS, cardWaits } from './lib/board/index.ts';
 import { boardRoutes } from './routes/board.ts';
 import { topicRoutes } from './routes/topics.ts';
-import { workRoutes, workSubsystem } from './routes/work.ts';
+import { StartingTasks } from './lib/work/borders.ts';
+import { boardPlaces } from './places.ts';
+import { withPlaces, workRoutes, workSubsystem } from './routes/work.ts';
 import { findRoutes } from './routes/find.ts';
 import { workPlanRoutes } from './routes/work-plan.ts';
 import { workUnitsRoutes } from './routes/work-units.ts';
@@ -97,9 +100,12 @@ export default implementDaemon(manifest, {
     };
     // The planner is built after the world (it reads its store); a write before then has nothing to wake.
     let kickPlanner = (): void => undefined;
+    const starting = new StartingTasks();
+    const places = boardPlaces(() => ctx.uses.places.current());
     const world = assemble({
       kernel,
       asks: ctx.needs.asks,
+      places,
       ferrets: ctx.needs.ferrets,
       projects: () => ctx.uses.projects.current(),
       conversation: () => ctx.uses.conversation.current(),
@@ -109,6 +115,7 @@ export default implementDaemon(manifest, {
       moved: ({ card: task, ...rest }) => kernel.events.publish(CardMoved, { task: task, ...rest }),
       product: 'ferretry',
       roundRoles: () => ctx.hooks.contributions(RoundRoles).map(contribution => contribution.item),
+      course: () => ctx.hooks.contributions(Course).map(contribution => contribution.item),
       defs,
       // Any board write wakes the planner: a freed block or a new task may let something start.
       onChanged: () => kickPlanner(),
@@ -178,8 +185,7 @@ export default implementDaemon(manifest, {
         config: () => kernel.config.file(defs.config),
         usage: () => ctx.uses.usage.current(),
         projects: () => ctx.uses.projects.current(),
-        // Loops (the round runner) contributes the live round ferrets through Board's own hook `board.round-roles`; Board never imports it.
-        roundRoles: () => ctx.hooks.contributions(RoundRoles).map(contribution => contribution.item),
+        course: () => ctx.hooks.contributions(Course).map(contribution => contribution.item),
         zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       },
       {
@@ -232,7 +238,7 @@ export default implementDaemon(manifest, {
       now: () => kernel.clock.now() as string,
     });
     const join = workJoinRead({
-      roundRoles: () => ctx.hooks.contributions(RoundRoles).map(contribution => contribution.item),
+      course: () => ctx.hooks.contributions(Course).map(contribution => contribution.item),
       standing: (caller, task) => world.service.standing(caller, task),
       store: world.store,
       projects: world.projectBoards,
@@ -266,6 +272,13 @@ export default implementDaemon(manifest, {
       schedule: { onceAfterStart: true },
       run: async () => {
         await loopNowFeed.refresh();
+      },
+    });
+    kernel.jobs.add({
+      id: 'board-loops-stand',
+      schedule: { onceAfterStart: true },
+      run: async () => {
+        await world.loopsStand();
       },
     });
     kernel.jobs.add({
@@ -332,7 +345,7 @@ export default implementDaemon(manifest, {
     return {
       routes: {
         ...boardRoutes(acting),
-        ...workRoutes(workSubsystem(world.work, world.spec)),
+        ...workRoutes(withPlaces(workSubsystem(world.work, world.spec), places)),
         ...findRoutes({
           page: query => world.find.page(query),
           delta: query => world.find.delta(query),
@@ -352,8 +365,14 @@ export default implementDaemon(manifest, {
       },
       provides: { board: api },
       hooks: {
-        'start.decide': async input => await world.startDecide(input),
-        'agenda.context:board': boardAgendaContext({ focusOf: async ferret => await world.focus.focusOf(ferret) }),
+        'start.decide': async input => {
+          starting.note(input);
+          return await world.startDecide(input);
+        },
+        'agenda.context:board': boardAgendaContext({
+          focusOf: async ferret => await world.focus.focusOf(ferret),
+          task: async id => await world.store.get(id as TaskId),
+        }),
         // What still runs on a topic, asked of Board when Asks decides whether to archive it (`topic.activity`).
         'topic.activity:board': world.topicHooks.activity,
         'sitrep.lines': () => [{ id: 'board', order: 50, item: { lines: async ferret => await world.lines(ferret) } }],
@@ -366,7 +385,13 @@ export default implementDaemon(manifest, {
         // Off until the owner names an age; a read that fails keeps every ferret live.
         'session.archive-keeps': () => [{ id: 'board', item: boardArchiveKeeps(service) }],
         // What a launch's compaction texts say of the ferret's task (core's frame, Board's words), only while Board is on.
-        'launch.parts': () => boardLaunchParts(kernel, stateOf('planning-skill')),
+        'launch.parts': () =>
+          boardLaunchParts(kernel, stateOf('planning-skill'), {
+            focusOf: async ferret => await world.focus.focusOf(ferret),
+            startingOn: ferret => starting.of(ferret),
+            get: async id => await world.store.get(id),
+            places,
+          }),
         // A turn ended (Conversation): the turn-end check.
         'turn.ended': async payload => {
           await world.turnEnded(payload.ferret);

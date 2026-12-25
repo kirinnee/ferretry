@@ -11,6 +11,7 @@ import {
   tool,
   verb,
 } from '@ferretry/kernel/manifest';
+import { PlacesPort } from '@ferretry/core-asks/contract';
 import {
   AgendaContext,
   AskAnsweredV2,
@@ -48,6 +49,7 @@ import {
   TaskProgressToolInputSchema,
   CardMoved,
   CardMoving,
+  Course,
   RoundRoles,
   LoopNowSources,
   WorkDispatch,
@@ -147,7 +149,8 @@ export default definePlugin({
 
   needs: { asks: AsksPortV2, ferrets: FerretsPort },
   // Conversation (optional, D2 #12): nudges, alerts and the transcript tail. Off: held with a warning. Usage (optional): today's spend, read only for a scope that has a spend limit (`work.capacity`). Off: no spend is read.
-  uses: { projects: ProjectsPort, conversation: ConversationPort, usage: UsagePort },
+  // Places (core Asks): what other plugins add to a task and its plan. Absent: nobody adds.
+  uses: { projects: ProjectsPort, conversation: ConversationPort, usage: UsagePort, places: PlacesPort },
   provides: { board: BoardPort },
 
   actions: {
@@ -629,10 +632,12 @@ export default definePlugin({
           {
             flag: '--approval <id>',
             help: `where the board is off: your answered "Track this on the board?" item (${askReference('A12')}) the owner said Yes to`,
+            withPlugin: 'agenda',
           },
           {
             flag: '--thread <id>',
             help: `the open thread on your agenda (${askReference('A12')}) this task carries out; the owner is already asked there, so the task is your own errand`,
+            withPlugin: 'agenda',
           },
           { flag: '--assignee <who>', help: 'the ferret doing it: a callsign or a session id' },
           { flag: '--project <name>', help: 'the board to create it on; default: the board of the calling session' },
@@ -1143,6 +1148,7 @@ export default definePlugin({
     // ferret holds (a make task's rounds, a watch's timer): Board DECLARES both and Loops contributes them.
     offers: [
       { hook: CardMoving, timeoutMs: 200 },
+      { hook: Course },
       { hook: RoundRoles },
       { hook: WorkDispatch },
       { hook: LoopNowSources },
@@ -1152,9 +1158,11 @@ export default definePlugin({
   // A lead reads the whole rule; a helper (a sub-ferret) reads only its task lines. Both are Board's words, so with
   // Board off (the `work` switch) a ferret is told nothing of tasks. The roles are exclusive, so one id serves both.
   instructions: [
-    // One text with Loops and one without (docs/board.md § Loops switched off); a test holds them equal but for the loop's own words.
-    { id: 'board', text: 'instructions/board.md', when: { role: 'lead', withPlugin: 'loops' } },
-    { id: 'board', text: 'instructions/board-no-loops.md', when: { role: 'lead', withoutPlugin: 'loops' } },
+    // Tasks only: no word of a loop, an item or a topic; a text about two is given only where both run.
+    { id: 'board', text: 'instructions/board.md', when: { role: 'lead' } },
+    { id: 'tasks-agenda', text: 'instructions/tasks-agenda.md', when: { role: 'lead', withPlugin: 'agenda' } },
+    { id: 'tasks-chat', text: 'instructions/tasks-chat.md', when: { role: 'lead', withoutPlugin: 'agenda' } },
+    { id: 'tasks-topics', text: 'instructions/tasks-topics.md', when: { role: 'lead' } },
     { id: 'board', text: 'instructions/board-helper.md', when: { role: 'helper' } },
   ],
   doctor: ['board-store'],

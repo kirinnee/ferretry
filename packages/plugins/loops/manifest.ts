@@ -36,6 +36,8 @@ export default definePlugin({
   version: '5.0.0',
   api: 5,
   core: false,
+  // A loop starts many ferrets, so the owner turns it on; until then nothing speaks of it.
+  startsOff: true,
   kinds: ['command', 'view'],
 
   needs: { ferrets: FerretsPort },

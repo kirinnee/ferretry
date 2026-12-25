@@ -164,6 +164,14 @@ function subverbRefusal(world: CliWorld, resolved: Subverb): number {
   return EXIT.usage;
 }
 
+/** The plugin the words in a help request name a verb of, when they do (the list left it out because that plugin is off). */
+function whatIsOffAmong(table: VerbTable, words: readonly string[]): string | undefined {
+  const typed = words.filter(word => !word.startsWith('-'));
+  if (typed.length === 0) return undefined;
+  const hit = table.entries.find(entry => typed.every((word, at) => entry.words[at] === word));
+  return hit === undefined ? undefined : (hit.withPlugin ?? hit.owner);
+}
+
 function unknownVerb(world: CliWorld, resolved: Unknown): number {
   const { io, identity } = world;
   const renamed = renamedPointer(identity.binary, resolved.typed);
@@ -234,7 +242,14 @@ async function dispatch(argv: readonly string[], world: CliWorld): Promise<numbe
       kind: 'unknown',
       resolution: { kind: 'unknown', typed: leading.rest.filter(word => !word.startsWith('-')), nearby: [] },
     };
-    if (asked.kind === 'unknown') return unknownVerb(world, asked.resolution);
+    if (asked.kind === 'unknown') {
+      const gone = whatIsOffAmong(table, leading.rest);
+      if (gone !== undefined) {
+        io.err(`${offSentence(world, surfaces, gone)}\n`);
+        return EXIT.unavailable;
+      }
+      return unknownVerb(world, asked.resolution);
+    }
     io.out(
       `${asked.kind === 'root' ? renderRootHelp(identity.binary, listed, { ...surfaces.titles }) : asked.text(identity.binary)}\n`,
     );
@@ -262,7 +277,19 @@ async function dispatch(argv: readonly string[], world: CliWorld): Promise<numbe
   }
   if (resolved.kind === 'unknown') return unknownVerb(world, resolved);
 
-  if (resolved.kind === 'subverb') return subverbRefusal(world, resolved);
+  if (resolved.kind === 'subverb') {
+    // A group whose every sub-verb belongs to a plugin that is off is off, not a list to choose from.
+    const listed = await helpTable(table, world, leading.asOwner);
+    const shown = resolved.subverbs.filter(sub =>
+      listed.entries.some(each => each.line === sub.line && each.owner === sub.owner),
+    );
+    const [first] = resolved.subverbs;
+    if (shown.length === 0 && first !== undefined) {
+      io.err(`${offSentence(world, surfaces, first.withPlugin ?? first.owner)}\n`);
+      return EXIT.unavailable;
+    }
+    return subverbRefusal(world, { ...resolved, subverbs: shown });
+  }
 
   const { entry } = resolved;
   if (asksForHelp(resolved.rest)) {

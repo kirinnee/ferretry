@@ -363,7 +363,7 @@ describe('the owner’s answer', () => {
     const w = world();
     expect(await w.service.answered(asked, LEAVE_OPEN, 'a1', true)).toBe('applied');
     expect(w.heard.notes).toEqual(['the owner leaves it as it is: nobody else has looked at it']);
-    expect(w.heard.told).toEqual(['The owner leaves &F1 as it is. Raise no item about it.']);
+    expect(w.heard.told).toEqual(['The owner leaves &F1 as it is. Ask nothing about it yourself.']);
     // A word, no work: a lead that ended is not started for it.
     expect(w.starts).toEqual([false]);
   });

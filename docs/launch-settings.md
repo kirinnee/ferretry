@@ -305,6 +305,10 @@ snapshot reads the words through `instructionText`, and `fyd` answers it from `p
 words. A declaration without that map reaches no ferret, and a file the map cannot read is left out rather than guessed.
 `scripts/gen/tests/instruction-texts.test.ts` pins it over the real workspace.
 
+- **Texts stack.** A plugin's text speaks of its own thing only: it says "ask the owner", never where. Where the owner reads is said by one text, `agenda.md` (the agenda on) or `chat.md` (off).
+  A rule about two plugins is a few lines of their own, given only while both run (`when.withPlugin`): `agenda-topics.md`, `tasks-agenda.md` (`tasks-chat.md` with the agenda off), `tasks-topics.md`. The loop's text (`loops.md`) alone says when a loop is worth it.
+  `scripts/gen/tests/ferret-texts.test.ts` puts the texts together for each combination and holds three things: no word of what is off, nothing twice, at most 10,118 characters for all of them.
+
 ### Ferretry's own rules
 
 The words Ferretry itself tells every ferret stand as `instruction` launch parts, written into every harness home like a plugin's
@@ -325,7 +329,7 @@ switches (`LaunchPartSource.after`, Ferrets), and reads them as the wrapper did:
 
 - **Agenda mode has no text at launch.** Its old words taught verbs and an item shape 5.0 does not have. `FY_AGENDA` is not a
   permission and withholds no instruction: the chat draws the ferret's agenda line, and the reminder at the end of a turn says to raise
-  an item (on) or send a notice (off). The rules for asking are the Asks instructions (`asks.md`, `notify.md`), which reach a lead
+  an item (on) or send a notice (off). The rules for asking are the Asks instructions (`agenda.md`, or `chat.md` with the agenda off, and `notify.md`), which reach a lead
   whatever the switch says. `fy instructions` says this on the Agenda line, and tells a helper (`FY_SUB_FERRET=1`): "not for a helper;
   report to your lead". A new section added to the wrapper's lists must be said here or named in
   `NOT_SAID_AT_LAUNCH`: the launch test walks both lists.
@@ -616,12 +620,11 @@ A compaction keeps a summary and drops the rest, so a ferret can lose its assign
 items and the messages it still owes a reply to. The **fixed layer** puts two more hooks into the `--settings` overlay
 (`daemon/lib/harness/compaction.ts` in the Claude Code plugin), and never in a settings entry:
 
-- `PreCompact` (manual and auto) prints what the summary must keep — assignment, topic ids, agenda item ids, owed
-  messages, PR links;
+- `PreCompact` (manual and auto) prints what the summary must keep: the assignment, owed messages, PR links, and what each plugin adds;
 - `SessionStart` with the matcher `compact` prints, once the compaction is done, what to read again (and a second group, matcher `clear`, below):
-  the file `<session folder>/turns/turn-001.md` (the first turn; `fy logs --turn` does not find it), `fy topic ls`, `fy topic show <id>`, `fy topic agenda show <id>`, `fy agenda ls` and
-  `fy agenda show <id>`, `fy transcript <session> --tail` and `fy reply <id> <text>`. The only value it reads is
-  `FY_SESSION_ID`; it prints no credential and always exits 0. Core's own words name no Board verb: the work switch (`work:` in `config/plugins.yaml`) can turn Board off. While Board is on it hands every launch (a lead's and a sub-ferret's) a `compaction` launch part in its own words (`plugins/board/daemon/lib/compaction.ts`), and the payloads then carry the task lines too: the task id and status to keep, the re-read step (`fy task show <task id>`, the editable form, `fy board status`) numbered after the assignment, and the word "task" in the re-read sentence. With Board on the payload is word for word the one before the switch; with Board off it is core's alone. The task is also in Board's own instruction (`board.md`, and `board-helper.md` for a sub-ferret) in the system prompt.
+  the file `<session folder>/turns/turn-001.md` (the first turn; `fy logs --turn` does not find it), then what each plugin adds, then
+  `fy transcript <session> --tail` and `fy reply <id> <text>`. The only value it reads is
+  `FY_SESSION_ID`; it prints no credential and always exits 0. **Core names no plugin.** Each plugin that is on hands in its own lines as `compaction` launch parts (`CompactionExtras`), as many as it has things to read again, each with its place in the list; a plugin that is off says nothing. Board adds the task (a lead and a sub-ferret alike), Agenda the owner's rules (both) and the topics and open items (a lead whose agenda mode is on). While Agenda is on the hook also asks `fy agenda all` and prints that page in place of those lines; with it off no page is asked for.
 
 - `SessionStart` with the matcher `clear` prints the same page after a `/clear` (which keeps nothing, not even a summary), opening
   with "Your context was cleared…" instead of "You were just compacted…". It is a second group beside the `compact` one and nothing
@@ -631,7 +634,7 @@ items and the messages it still owes a reply to. The **fixed layer** puts two mo
   ([session-compaction.md](session-compaction.md)).
 
 Both are in the `fixed-layer` fingerprint, so a ferret launched before them reads as **Restart needed**. A Codex ferret
-gets the same two texts (written once, in `compaction-text.ts` of the Ferrets contract, with Board's lines added the same way) through Codex's own
+gets the same two texts (written once, in `compaction-text.ts` of the Ferrets contract, with each plugin's lines added the same way) through Codex's own
 compaction prompt, which replaces Codex's summary prompt: it asks for the summary, asks it to keep the same things
 and ends it with the same re-read instructions. No hook is involved, so no `hooks.state` trust entry is needed. The
 text is a file in the ferret's own Codex home (`fy-compact-prompt.md`, written before every launch; `daemon/lib/compact-prompt.ts` in the
