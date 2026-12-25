@@ -34,6 +34,7 @@
 import { inWardenLineage, type WardenAnomaly } from './detect.ts';
 import { wardenTeammateToken } from './prompt.ts';
 import { isoFromMs, latestInstantMs } from './time.ts';
+import { drivenMayRun } from './interactive-gate.ts';
 import { isTerminalStatus, type WardenSessionView } from './types.ts';
 
 /** How long a sub-ferret's turn may have ended, its parent's last message unanswered, before it is overdue. */
@@ -147,7 +148,8 @@ export function overdueCandidates(
   const candidates: { child: WardenSessionView; parent: WardenSessionView }[] = [];
   for (const child of fleet) {
     const { config, state } = child;
-    if (config.mode !== 'auto' || config.parent === undefined || config.parent === config.id) continue;
+    if (!drivenMayRun('overdue-report', config.mode) || config.parent === undefined || config.parent === config.id)
+      continue;
     if (!ENDED_STATUSES.has(state.status) || state.turnState !== 'your-turn') continue;
     if (state.waiting !== undefined || child.hasDoneMarker === true) continue;
     const ended = latestInstantMs(state.turnStateAt);
