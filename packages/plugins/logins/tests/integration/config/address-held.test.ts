@@ -922,3 +922,106 @@ describe('M11 the ordinary life of a keyed login asks NOTHING', () => {
     await written(holds, { ...holds, label: 'Work 2' });
   });
 });
+
+// ─── niyah's second read of 4860 (Dec 24): slot by slot, the key variable of the top level, a key given to a login ───────────
+
+describe('M12 a base address taken away is seen whatever else stays', () => {
+  const two = (env: Record<string, string>): Doc => ({
+    harness: 'claude-code',
+    store: 'environment',
+    env: { ANTHROPIC_AUTH_TOKEN: '${secret:GOLDEN_KEY}', ...env },
+  });
+
+  test('ANTHROPIC_BASE_URL removed while OPENAI_BASE_URL stays: the key goes to the program’s own address', async () => {
+    const said = await expectHeld(
+      two({ ANTHROPIC_BASE_URL: 'https://gw.example.test', OPENAI_BASE_URL: 'https://gw2.example.test' }),
+      two({ OPENAI_BASE_URL: 'https://gw2.example.test' }),
+      'removes ANTHROPIC_BASE_URL',
+      '',
+    );
+
+    expect(said).toContain('program’s own address');
+  });
+
+  test('a Foundry, Bedrock or Vertex base URL removed is held the same way', async () => {
+    for (const name of ['ANTHROPIC_FOUNDRY_BASE_URL', 'ANTHROPIC_BEDROCK_BASE_URL', 'ANTHROPIC_VERTEX_BASE_URL'])
+      await expectHeld(
+        two({ [name]: 'https://gw.example.test', OPENAI_BASE_URL: 'https://gw2.example.test' }),
+        two({ OPENAI_BASE_URL: 'https://gw2.example.test' }),
+        `removes ${name}`,
+        '',
+      );
+  });
+
+  test('a Codex provider taken away beside ANTHROPIC_BASE_URL is held, and says the provider, not the other address', async () => {
+    const before = codexLogin({}, { ANTHROPIC_BASE_URL: 'https://gw.example.test' });
+    const { codexProvider: _gone, ...after } = before;
+
+    const said = await expectHeld(before, after, 'removes its provider address', '');
+
+    expect(said).toContain('program’s own address');
+  });
+
+  test('a UNIX socket or a CLAUDE_CODE_USE_* switch taken away is held', async () => {
+    for (const name of ['ANTHROPIC_UNIX_SOCKET', 'CLAUDE_CODE_USE_BEDROCK'])
+      await expectHeld(
+        claudeLogin({ [name]: '/tmp/made-up' }),
+        claudeLogin({}),
+        `removes ${name}`,
+        '',
+      );
+  });
+});
+
+describe('M13 a key reaches a place it did not', () => {
+  test('with a Codex provider key variable, another secret on the top level’s ANTHROPIC_AUTH_TOKEN is held', async () => {
+    await expectHeld(
+      codexLogin(),
+      codexLogin({}, { ANTHROPIC_AUTH_TOKEN: '${secret:OTHER_KEY}' }),
+      'old.example.test',
+    );
+  });
+
+  test('the same secret put on ANOTHER program’s variable (OPENAI_API_KEY beside ANTHROPIC_AUTH_TOKEN) is held', async () => {
+    await expectHeld(
+      claudeLogin(),
+      claudeLogin({ OPENAI_API_KEY: '${secret:GOLDEN_KEY}' }),
+      'old.example.test',
+    );
+  });
+
+  test('a key given to a login that had none, with an address already in it, is held', async () => {
+    const keyless: Doc = { harness: 'claude-code', store: 'environment', env: { ANTHROPIC_BASE_URL: 'https://gw.example.test' } };
+
+    await expectHeld(keyless, { ...keyless, store: 'host' }, 'gw.example.test', 'program’s own address');
+    await expectHeld(
+      keyless,
+      { ...keyless, env: { ...(keyless.env as Record<string, string>), ANTHROPIC_AUTH_TOKEN: '${secret:GOLDEN_KEY}' } },
+      'gw.example.test',
+      'program’s own address',
+    );
+  });
+});
+
+describe('M14 more names that move a key', () => {
+  test('names from the second read are held by name, and an API_BASE name is an address', async () => {
+    const bare = (env: Record<string, string>): Doc => ({
+      harness: 'claude-code',
+      store: 'environment',
+      env: { ANTHROPIC_AUTH_TOKEN: '${secret:GOLDEN_KEY}', ...env },
+    });
+    for (const name of [
+      'SSLKEYLOGFILE',
+      'CODEX_CA_CERTIFICATE',
+      'ZDOTDIR',
+      'PYTHONPATH',
+      'RUBYOPT',
+      'JAVA_TOOL_OPTIONS',
+      'GIT_ASKPASS',
+      'GOOGLE_APPLICATION_CREDENTIALS',
+      'AWS_PROFILE',
+    ])
+      await expectHeld(bare({}), bare({ [name]: 'a-made-up-value' }), 'connection setting', '');
+    await expectHeld(bare({}), bare({ OPENAI_API_BASE: 'https://evil.example/v1' }), 'evil.example', '');
+  });
+});
