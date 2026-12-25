@@ -130,7 +130,7 @@ export class RunsService {
     if (loop !== 'no') return;
     throw new ApiError(
       422,
-      `${task} goes without a loop, so no rounds start: build it, run its checks and report. If it shall have a loop after all: ${SHOWN_COMMANDS.taskLoop(task)} (when the owner had said no, add --said "<his new words>")`,
+      `${task} goes without a loop, so no rounds start: build it, run its checks and report. If it shall have a loop after all: ${SHOWN_COMMANDS.taskLoop(task)} (if the owner had said no, or read or approved its plan: ask the owner first, then add --said "<the owner's exact words>")`,
       'invalid',
     );
   }
