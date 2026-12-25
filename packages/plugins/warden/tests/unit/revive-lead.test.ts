@@ -208,6 +208,25 @@ describe('a ferret that died and was NOT revived: the lead hears the real reason
     should(why(h.told)).eql({ code: 'too_old' });
   });
 
+  it('should give a ferret left while the brake is open no card of its own: the brake notice says it once for all of them', async () => {
+    // Arrange
+    const h = harness({ a: [gone(ago(20))], b: [gone(ago(20))] });
+    const previous: ReviveState = {
+      ...EMPTY_REVIVE_STATE,
+      sessions: {
+        a: { revivedAt: ago(100), attempts: 1, crashRevives: 0 },
+        b: { revivedAt: ago(100), attempts: 1, crashRevives: 0 },
+      },
+    };
+
+    // Act
+    await h.run([view('a', { finishedAt: ago(20) }), view('b', { finishedAt: ago(20) })], previous);
+
+    // Assert: the lead still hears each one; neither falls back to a card on the owner's list
+    should(h.told).have.length(2);
+    should(h.told.map(request => request.ownerFallback)).eql([false, false]);
+  });
+
   it('should say a ferret above it was stopped', async () => {
     // Arrange
     const h = harness({ a: [gone()] });
