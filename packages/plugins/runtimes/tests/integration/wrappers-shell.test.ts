@@ -494,7 +494,7 @@ describe('the appended system prompt of a real agent runtime, for every combinat
     // Pack 1,046 → 1,106: a lead is told that done ends its helper and how to go on with it (`fy resume`), or it writes to an ended one.
     should(sizes.pack).be.below(1_110);
     should(sizes.tools).be.below(1_530);
-    should(sizes.hypermedia).be.below(1_550);
+    should(sizes.hypermedia).be.below(1_620); // 1,550 -> 1,620: the `render guide face` sentence (1,606 measured)
     should(sizes.settings).be.below(600);
     should(sizes.agenda).be.below(1_390);
   });
