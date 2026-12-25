@@ -105,6 +105,7 @@ if (process.env.MW_REAL_CLAUDE !== undefined && process.env.MW_REAL_CLAUDE !== '
   // which window is spent: five_hour (default), seven_day, seven_day_opus, seven_day_sonnet (MW_LIMIT_KIND)
   const limitKind = process.env.MW_LIMIT_KIND ?? 'five_hour';
   let authCalls = 0;
+  let errorNowFired = false;
   const limitAbbrev =
     limitKind === 'five_hour'
       ? '5h'
@@ -137,6 +138,24 @@ if (process.env.MW_REAL_CLAUDE !== undefined && process.env.MW_REAL_CLAUDE !== '
             { status: 401, headers: { 'content-type': 'application/json' } },
           );
         }
+      }
+      // ERROR-NOW (in the ferret's brief or a message to it): the ONE next message is refused like an ended login (a turn that ends in an error);
+      // ERROR-ALWAYS: every message from then on is refused (a push that wakes nothing). Made-up words only.
+      if (
+        url.pathname.endsWith('/messages') &&
+        ((!errorNowFired && text.includes('ERROR-NOW')) || text.includes('ERROR-ALWAYS'))
+      ) {
+        errorNowFired = true;
+        return new Response(
+          JSON.stringify({
+            type: 'error',
+            error: {
+              type: 'authentication_error',
+              message: 'OAuth token has been revoked. Please obtain a new token or refresh your existing token.',
+            },
+          }),
+          { status: 401, headers: { 'content-type': 'application/json' } },
+        );
       }
       // MW_LIMIT=1: this login is "at its limit": every message the program sends is refused the way Anthropic refuses a subscription at its limit
       // (429 + the unified rate-limit headers; the reset is MW_LIMIT_RESET_S seconds from now, one hour by default). Made-up words only.

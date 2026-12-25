@@ -12786,6 +12786,136 @@ async function s109(rig: Rig, w: World): Promise<void> {
   );
 }
 
+async function s110(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S110',
+    'WARDEN IDLE ALONE (4941): a ferret that works alone, turn over, never said done: one push after 5 min, a lead told once 10 min later, an answered one never pushed (MODEL: made up)',
+    async api => {
+      const { m } = w;
+      api.seen(
+        `${STAND_IN}; build ${rig.build}; sha ${rig.sha}; MODEL: made up; the 'error of the service' is the made-up 401 of ERROR-NOW (a turn that ends in an error)`,
+      );
+      const fileEtag = async (path: string): Promise<string> => {
+        const cur = await rig.api(m, 'GET', `/v1/config/file?path=${path}`);
+        try {
+          return (JSON.parse(cur.text) as { etag?: string }).etag ?? '';
+        } catch {
+          return '';
+        }
+      };
+      const wst = (
+        await rig.api(m, 'PUT', '/v1/config/file', {
+          path: 'warden.yaml',
+          text: 'enabled: true\nlayers: { jev: false, llm: false }\nmayActAlone: { nudge: true }\n',
+          etag: await fileEtag('warden.yaml'),
+        })
+      ).status;
+      const status = await rig.api(m, 'GET', '/v1/config/status');
+      const pending = (JSON.parse(status.text) as { pending?: { path: string; etag: string }[] }).pending ?? [];
+      for (const held of pending) await rig.api(m, 'POST', '/v1/config/confirm', { path: held.path, etag: held.etag });
+      api.seen(
+        `warden.yaml (nudge alone on) written: ${String(wst)}; in effect: ${flat((await rig.api(m, 'GET', '/v1/warden/config')).text).slice(0, 240)}`,
+      );
+      await sleep(20_000);
+      const lead = await newFerret(rig, m, 'IdleLead', 'SAY: lead standing by');
+      await rig.waitFor('the lead is listed', async () => (await rig.ferrets(m)).some(f => f.id === lead), 60_000);
+      await sleep(8000);
+      const made: Record<string, { id: string; what: string }> = {};
+      const make = async (key: string, what: string, brief: string): Promise<void> => {
+        const known = new Set((await rig.ferrets(m)).map(x => x.id));
+        await rig.sayAs(m, lead, `RUN: fy new --runtime claude-default --cwd ${PROJECT} --name ${key} "${brief}"`);
+        let fresh: string | undefined;
+        await rig.waitFor(
+          `${key} listed`,
+          async () => {
+            fresh = (await rig.ferrets(m)).find(x => !known.has(x.id))?.id;
+            return fresh !== undefined;
+          },
+          90_000,
+          2000,
+        );
+        if (fresh !== undefined) made[key] = { id: fresh, what };
+        else api.broken(`helper ${key} did not start`);
+      };
+      const t0 = Date.now();
+      await make(
+        'h-err',
+        'turn ended in an error, sent nothing: ONE push with the error named, then (it answers) nothing more',
+        'ERROR-NOW',
+      );
+      await make(
+        'h-dead',
+        'turn ended in an error and every push is refused too: ONE push, then 10 min later its LEAD told once',
+        'ERROR-NOW ERROR-ALWAYS',
+      );
+      await make('h-silent', 'stopped with nothing sent: ONE push (no error words)', 'SAY: finished, nothing to send');
+      await make(
+        'h-quiet',
+        'sent its lead a report after its last input, then rests: NEVER a word',
+        `RUN: fy send ${lead} 'report: my part is done' ; SAY: waiting`,
+      );
+      api.seen(
+        `helpers: ${JSON.stringify(made)}; lead ${lead}; started at +${String(Math.round((Date.now() - t0) / 1000))} s`,
+      );
+      const secs = Number(process.env.MW_IA_SECS ?? '1380');
+      const count = (text: string, re: RegExp): number => (text.match(re) ?? []).length;
+      const logLines = (): string[] => {
+        const out: string[] = [];
+        try {
+          for (const lf of readdirSync(join(m.home, 'logs'))) {
+            for (const l of readFileSync(join(m.home, 'logs', lf), 'utf8').split('\n')) {
+              if (l.includes('"scope":"warden"') && /idle_alone|idle-alone/u.test(l)) out.push(flat(l.slice(0, 380)));
+            }
+          }
+        } catch {
+          out.push('(no logs folder)');
+        }
+        return out;
+      };
+      const last: Record<string, string> = {};
+      const started = Date.now();
+      let lastLog = 0;
+      while (Date.now() - started < secs * 1000) {
+        await sleep(30_000);
+        const minute = Math.round((Date.now() - started) / 60_000);
+        for (const [key, h] of Object.entries(made)) {
+          const chat = (await rig.api(m, 'GET', `/v1/${chatPath(h.id)}`)).text;
+          const pushes = count(chat, /The Warden checked on you/giu);
+          const said = `pushes ${String(pushes)} | error words '${/cut off by an error of the service/iu.test(chat) ? 'yes' : 'no'}'`;
+          if (last[key] !== said) {
+            api.seen(`+${String(minute)} min ${key}: ${said}`);
+            last[key] = said;
+          }
+        }
+        const leadChat = (await rig.api(m, 'GET', `/v1/${chatPath(lead)}`)).text;
+        const told = `lead got ${String(count(leadChat, /Warden/giu))} Warden words, 'checked on'/choices: ${String(count(leadChat, /did not (wake|answer)|three|choose|go on|stop it/giu))}`;
+        if (last.lead !== told) {
+          api.seen(`+${String(minute)} min IDLE LEAD: ${told}`);
+          last.lead = told;
+        }
+        const lines = logLines();
+        if (lines.length !== lastLog) {
+          lastLog = lines.length;
+          api.seen(`+${String(minute)} min warden idle-alone log lines: ${String(lines.length)}`);
+        }
+      }
+      for (const l of logLines().slice(0, 16)) api.seen(`  ${l}`);
+      for (const [key, h] of Object.entries(made)) {
+        const chat = flat((await rig.api(m, 'GET', `/v1/${chatPath(h.id)}`)).text);
+        const at = chat.indexOf('The Warden checked on you');
+        api.seen(
+          `FINAL ${key} (${h.what}): ${last[key] ?? '?'} | first push text: ${at < 0 ? '(none)' : chat.slice(at, at + 240)}`,
+        );
+      }
+      const leadChat = flat((await rig.api(m, 'GET', `/v1/${chatPath(lead)}`)).text);
+      const wi = leadChat.search(/Warden/iu);
+      api.seen(
+        `FINAL lead's chat, the Warden words: ${wi < 0 ? '(none)' : leadChat.slice(Math.max(0, wi - 60), wi + 420)}`,
+      );
+    },
+  );
+}
+
 async function s104(rig: Rig, w: World): Promise<void> {
   await rig.step(
     'S104',
@@ -14224,6 +14354,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S107')) await s107(rig, w);
     if (only?.includes('S108')) await s108(rig, w);
     if (only?.includes('S109')) await s109(rig, w);
+    if (only?.includes('S110')) await s110(rig, w);
     if (only?.includes('S105')) await s105(rig, w);
     if (only?.includes('S103')) await s103(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
@@ -14304,6 +14435,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S107')) await s107(rig, w);
     if (only?.includes('S108')) await s108(rig, w);
     if (only?.includes('S109')) await s109(rig, w);
+    if (only?.includes('S110')) await s110(rig, w);
     if (only?.includes('S105')) await s105(rig, w);
     if (only?.includes('S103')) await s103(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
