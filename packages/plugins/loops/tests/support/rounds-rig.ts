@@ -17,13 +17,10 @@ import type {
   RoundWake,
   TaskFacts,
 } from '../../daemon/lib/rounds/ports.ts';
-<<<<<<< ddacd6b1e758788143774a9a566dbebcaa8b5bba
 import type { LoopElsewhere } from '../../daemon/lib/rebuild/ports.ts';
-=======
 import type { OwnerWords } from '../../daemon/lib/rounds/owner-words.ts';
 import { EndedRuns } from '../../daemon/lib/rounds/ended-runs.ts';
 import { type LastStart, type RoundFamily, RunFamily } from '../../daemon/lib/rounds/run-family.ts';
->>>>>>> f8622e60b1fdb8b4d01cfbd426f77bbdeffd2282
 import { RunStore } from '../../daemon/lib/rounds/run-store.ts';
 import { RoundRunner } from '../../daemon/lib/rounds/runner.ts';
 import { RunsService } from '../../daemon/lib/rounds/runs-service.ts';
@@ -216,12 +213,8 @@ export async function rig(config: RoundRunConfig = CONFIG, setup?: (fakes: Fakes
   const loops = new LoopsStore(w.db);
   const rounds = new RoundStore(loops, w.db);
   const runs = new RunStore(loops, w.db);
-<<<<<<< ddacd6b1e758788143774a9a566dbebcaa8b5bba
-  const build = (elsewhere?: LoopElsewhere) =>
-=======
   const warn = (what: string, detail: object) => fakes.warnings.push(`${what} ${JSON.stringify(detail)}`);
-  const build = () =>
->>>>>>> f8622e60b1fdb8b4d01cfbd426f77bbdeffd2282
+  const build = (elsewhere?: LoopElsewhere) =>
     new RoundRunner({
       elsewhere,
       rounds,
