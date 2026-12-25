@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@ferretry/core-asks": "workspace:*",
+    "@ferretry/core-ferrets": "workspace:*",
     "@ferretry/kernel": "workspace:*"
   },
   "sideEffects": false

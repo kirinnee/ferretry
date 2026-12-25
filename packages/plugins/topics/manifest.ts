@@ -1,4 +1,5 @@
 import { AsksPortV2, TopicsLive } from '@ferretry/core-asks/contract/v2';
+import { LaunchParts } from '@ferretry/core-ferrets/contract';
 import { definePlugin, route } from '@ferretry/kernel/manifest';
 import { TOPICS } from './contract/index.ts';
 
@@ -26,7 +27,13 @@ export default definePlugin({
   needs: { asks: AsksPortV2 },
 
   // While this plugin runs, Asks reads and applies a topic's stored permission; off, a stored `own` counts as `ask` (the gate).
-  hooks: { takes: [{ hook: TopicsLive, key: 'topics' }] },
+  hooks: { takes: [{ hook: TopicsLive, key: 'topics' }, { hook: LaunchParts }] },
+
+  instructions: [
+    // An item and its topic together: only where both run. How a task and a topic meet is the Board's (`tasks-topics.md`).
+    { id: 'agenda-topics', text: 'instructions/agenda-topics.md', when: { role: 'lead', withPlugin: 'agenda' } },
+    { id: 'topics', text: 'instructions/topics.md', when: { role: 'lead' } },
+  ],
 
   actions: {
     routes: [

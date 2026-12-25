@@ -3,16 +3,14 @@ import { describe, expect, test } from 'bun:test';
 import manifest from '../../manifest.ts';
 
 /**
- * THE WORDS ASKS GIVES A LEAD FERRET (`instructions/*.md`): one text for the agenda, one for topics, one for how the owner is
- * written to, and one for an item and its topic together. Each speaks of its own thing only. What a ferret gets of them in each
+ * THE WORDS ASKS GIVES A LEAD FERRET (`instructions/*.md`): one text for the agenda, one for
+ * the chat where the agenda is off, one for how the owner is written to, one for a notice. Each speaks of its own thing only. What a ferret gets of them in each
  * combination of plugins, and how long all of it is, is held in `scripts/gen/tests/ferret-texts.test.ts`.
  */
 const textOf = (name: string): string =>
   readFileSync(new URL(`../../instructions/${name}.md`, import.meta.url), 'utf8');
 const AGENDA = textOf('agenda');
 const CHAT = textOf('chat');
-const TOPICS = textOf('topics');
-const TOGETHER = textOf('agenda-topics');
 const WRITING = textOf('writing');
 
 describe('the Asks instructions', () => {
@@ -22,8 +20,6 @@ describe('the Asks instructions', () => {
     ).toEqual([
       ['asks', 'agenda.md', { role: 'lead', withPlugin: 'agenda' }],
       ['asks', 'chat.md', { role: 'lead', withoutPlugin: 'agenda' }],
-      ['agenda-topics', 'agenda-topics.md', { role: 'lead', withPlugin: 'agenda' }],
-      ['topics', 'topics.md', { role: 'lead' }],
       ['writing', 'writing.md', { role: 'lead' }],
       ['notify', 'notify.md', { role: 'lead' }],
     ]);
@@ -67,20 +63,7 @@ describe('the Asks instructions', () => {
     expect(CHAT).not.toMatch(/agenda|\bitem|\bfy\b/iu);
   });
 
-  test('a topic keeps what stays true, its headers are one short line, and it is split only on a yes', () => {
-    for (const word of [
-      'facts, decisions and open questions',
-      '`premise` and `context` are headers: one short line each, never the news.',
-      '`fy topic new --file t.yaml`',
-      '`fy topic put A12 --file t.yaml`',
-      "only on the owner's yes",
-    ])
-      expect(TOPICS).toContain(word);
-  });
-
-  test('only the text for both says that an item names its topic', () => {
-    for (const word of ['`topic: A12`', '`newTopic: "<title>"`', '`newTopic: "Small questions"`'])
-      expect(TOGETHER).toContain(word);
+  test("none of them speaks of a topic: those words are the Topics plugin's", () => {
     for (const text of [AGENDA, CHAT, WRITING]) expect(text).not.toMatch(/topic/iu);
   });
 
@@ -97,9 +80,7 @@ describe('the Asks instructions', () => {
         for (const match of readFileSync(new URL(name, at), 'utf8').matchAll(/verb\('([a-z]+ [a-z-]+)/gu))
           verbs.add(match[1] as string);
     }
-    const named = [...`${AGENDA}${TOPICS}${TOGETHER}`.matchAll(/`fy ([a-z]+ [a-z-]+)/gu)].map(
-      match => match[1] as string,
-    );
+    const named = [...AGENDA.matchAll(/`fy ([a-z]+ [a-z-]+)/gu)].map(match => match[1] as string);
     expect(named.length).toBeGreaterThan(8);
     expect(named.filter(command => !verbs.has(command))).toEqual([]);
   });
