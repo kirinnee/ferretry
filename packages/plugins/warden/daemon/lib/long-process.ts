@@ -126,6 +126,12 @@ export function screenKeys(screen: string): {
   return { rawKey: keyOf(lines.join('\n')), shapeKey: keyOf(lines.map(lineShape).join('\n')), progress };
 }
 
+/** The screen facts a look read, short enough for one journal line: the same keys the reading compares, never the text. */
+function why(screen: string): { screenKey: string; shapeKey: string; progress: number } {
+  const keys = screenKeys(screen);
+  return { screenKey: keys.rawKey.slice(0, 8), shapeKey: keys.shapeKey.slice(0, 8), progress: keys.progress };
+}
+
 /** Whether the command's name says it is meant to run long: a build, a test run, a server, a watcher. */
 function knownLong(argv: string | undefined): boolean {
   if (argv === undefined) return false;
@@ -286,6 +292,11 @@ interface LongProcessPorts {
       readonly command: string;
       readonly reading: LongReading | 'sure-loop' | 'sure-dead';
       readonly holdsOldFlag: boolean;
+      /** Why it read what it read: the command tree's processor activity added up so far (s), the screen's two keys and its progress count. */
+      readonly activitySeconds?: number;
+      readonly screenKey?: string;
+      readonly shapeKey?: string;
+      readonly progress?: number;
     },
   ): void;
 }
@@ -372,6 +383,8 @@ export class LongProcessService {
           command: sample.subprocessName ?? '',
           reading: step.kind === 'sure' ? (step.reading === 'loop' ? 'sure-loop' : 'sure-dead') : step.reading,
           holdsOldFlag: step.kind === 'looked' ? step.hold : false,
+          ...(sample.treeCpuMs === undefined ? {} : { activitySeconds: Math.round(activity.seconds * 10) / 10 }),
+          ...(sample.pane === undefined ? {} : why(meaningfulPaneText(sample.pane))),
         });
       if (step.kind !== 'sure') {
         this.states.set(target.id, step.state);
