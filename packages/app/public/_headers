@@ -85,6 +85,21 @@
   X-Content-Type-Options: nosniff
   Cache-Control: no-cache
 
+# The face shell, where a face (the front of the app, written by the person's ferret) is drawn (docs/fy-face.md). The same two
+# lines for the same reasons. Its content policy is stricter than the shells above: its one script is ours and pinned by hash, and a
+# face's code runs only in a Worker the shell starts from its own memory. Both paths.
+/fy-face.html
+  ! Content-Security-Policy
+  Content-Security-Policy: frame-ancestors 'self'; sandbox allow-scripts
+  X-Content-Type-Options: nosniff
+  Cache-Control: no-cache
+
+/fy-face
+  ! Content-Security-Policy
+  Content-Security-Policy: frame-ancestors 'self'; sandbox allow-scripts
+  X-Content-Type-Options: nosniff
+  Cache-Control: no-cache
+
 # The two trusted library bundles the PARENT fetches and transfers over the
 # capability port; the frame never requests them itself.
 #
