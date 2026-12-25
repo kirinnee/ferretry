@@ -117,7 +117,7 @@ it('a file copied in while the daemon was down waits after the start too; with t
       changes: [
         "runtime 'amber' would run on login 'birch' instead of 'amber'",
         "limits set on 'amber' would no longer stop it",
-        'until you say yes, this file is not used',
+        "until you say yes, or login 'amber' is removed, this file is not used",
       ],
     },
   ]);

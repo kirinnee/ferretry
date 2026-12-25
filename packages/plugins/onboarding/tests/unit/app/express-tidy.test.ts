@@ -98,6 +98,25 @@ describe('a login the machine only takes away with a passkey', () => {
     expect([fake.logins.size, fake.secrets.size, kept()]).toEqual([1, 1, []]);
     expect([said, removals.count]).toEqual([[...fake.logins], 1]);
   });
+
+  it('is not said to be there when only its key asked for a passkey: the key is taken away the next time', async () => {
+    const fake = expressMachine('ok');
+    startTry('d', { id: 't' });
+    await takeKey(fake.client, deepseek, 'claude-code', KEY, names => noteTry('d', { id: 't', ...names }));
+    leaveTry('t');
+    const said: string[] = [];
+    const client: Client = {
+      call: (async (route: string, init: never) => {
+        if (route === 'DELETE /v1/secrets/:name')
+          throw Object.assign(new Error('confirm with a passkey'), { code: 'grant_step_up_required', status: 403 });
+        return await fake.client.call(route as never, init);
+      }) as unknown as Client['call'],
+    };
+    await tidyUp(client, 'd', login => said.push(login));
+    expect([said, fake.logins.size, fake.secrets.size, kept().length]).toEqual([[], 0, 1, 1]);
+    await tidyUp(fake.client, 'd', login => said.push(login));
+    expect([said, fake.secrets.size, kept()]).toEqual([[], 0, []]);
+  });
 });
 
 describe('an open sign-in', () => {

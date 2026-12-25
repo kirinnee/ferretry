@@ -78,7 +78,7 @@ const path = (name: string): string => `${HOME}/config/runtimes/${name}.yaml`;
 const WORDS = [
   'runtime "amber" would run on login "birch" instead of "amber"',
   'limits set on "amber" would no longer stop it',
-  'until you say yes, this file is not used',
+  'until you say yes, or login "amber" is removed, this file is not used',
 ];
 
 describe('a first runtime file under another login’s name waits for the owner', () => {
@@ -186,6 +186,31 @@ describe('a login’s own file', () => {
     await m.files.reload();
     expect(m.held().toSorted()).toEqual(['logins/amber.yaml', 'runtimes/amber.yaml']);
     expect(m.loginOf('amber')).toBeUndefined();
+  });
+
+  it('with the owner’s yes to the removal alone the name is nobody’s, so the runtime file that waited is used, as its sentence says', async () => {
+    const m = await machine();
+    await m.fs.remove(`${HOME}/config/logins/amber.yaml`);
+    m.fs.seed(path('amber'), on('birch'));
+    await m.files.reload();
+    expect(m.held().toSorted()).toEqual(['logins/amber.yaml', 'runtimes/amber.yaml']);
+    const removal = m.files.held().find(edit => edit.path === 'logins/amber.yaml');
+    expect(await m.files.confirm(removal?.id ?? '')).toBe(true);
+    expect(m.held()).toEqual([]);
+    expect(m.loginOf('amber')).toBe('birch');
+  });
+
+  it('with the owner’s no to the removal the file is back on the disk and nothing waits', async () => {
+    const m = await machine();
+    const file = `${HOME}/config/logins/amber.yaml`;
+    const text = await m.fs.readText(file);
+    await m.fs.remove(file);
+    await m.files.reload();
+    expect(await m.files.discard(m.files.held()[0]?.id ?? '')).toBe(true);
+    expect(await m.fs.readText(file)).toEqual(text);
+    await m.files.reload();
+    expect(m.held()).toEqual([]);
+    expect(m.files.port('logins').collection(loginItems).has('amber')).toBe(true);
   });
 
   it('removed while the daemon was down waits at the start; with the owner’s yes it is gone', async () => {

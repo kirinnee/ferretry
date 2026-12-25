@@ -41,13 +41,14 @@ export default {
       // put through later by a path that does not ask what uses it.
       // Taking back one's own fresh add asks nobody; the config layer checks that the file is still that one.
       remove: async (id, ifMatch, takenBackBy) => {
-        if (takenBackBy !== undefined)
-          log.info(`logins/${id}.yaml: taken back by ${takenBackBy}, who had just added it`);
-        return await config.remove(LOGINS_CONFIG, id, {
+        const outcome = await config.remove(LOGINS_CONFIG, id, {
           ifMatch,
           refuseIfHeld: true,
           ...(takenBackBy === undefined ? {} : { takesBack: true }),
         });
+        if (takenBackBy !== undefined && outcome.kind === 'written')
+          log.info(`logins/${id}.yaml: taken back by ${takenBackBy}, who had just added it`);
+        return outcome;
       },
       absent: id => config.fileState(LOGINS_CONFIG, id).state === 'absent',
       // Fails closed: a budget Usage cannot answer for, and ferrets nobody can list, count.

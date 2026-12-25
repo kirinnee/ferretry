@@ -234,13 +234,19 @@ export async function undo(client: Client, made: Made, own: readonly string[] = 
       if (others.length > 0) return true;
       // The key goes only once its login is gone: a login left without its key could not even say why.
       if ((await loginsOf(client)).some(login => login.id === made.login))
-        await changeLogin(client, { kind: 'login.remove', id: made.login });
+        try {
+          await changeLogin(client, { kind: 'login.remove', id: made.login });
+        } catch (cause) {
+          // Only this passkey: one that is asked for the key below finds the login already gone.
+          if (codeOf(cause) === 'grant_step_up_required') return 'stays';
+          throw cause;
+        }
     }
     if (made.secret !== undefined && (await secretsOf(client)).includes(made.secret))
       await client.call('DELETE /v1/secrets/:name', { params: { name: made.secret } });
     return true;
-  } catch (cause) {
-    return codeOf(cause) === 'grant_step_up_required' ? 'stays' : false;
+  } catch {
+    return false;
   }
 }
 
