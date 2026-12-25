@@ -163,6 +163,8 @@ export default definePlugin({
     readOnlySpawn: WORKTREE_GIT_READS,
     // `fy history claim` names the runtime it is claiming for in the refusal another claimant reads (FY_RUNTIME).
     cliEnvReads: ['FY_RUNTIME'],
+    // Which package manager is there, by name (nothing is run): a git-less `fy worktree fork` says the line that gets git.
+    which: true,
     hostFacts: true,
     checkDirectory: true,
   },
