@@ -79,6 +79,12 @@ export interface QuestionWatchDeps {
   paneForm?(ferret: string): Promise<{ readonly form?: OpenForm; readonly ownsPane: boolean } | 'unreadable'>;
 }
 
+/** What the first half of a look decided, and the transcript's events it read (for the pane half, so they are read once). */
+interface CodexLook {
+  readonly done: 'handled' | 'skip';
+  readonly events?: readonly TranscriptEvent[] | 'unreadable';
+}
+
 /** The id of a question read from the pane: Claude writes its tool call only once the form is answered, so there is none to read. */
 const PANE_ID = 'pane:';
 export const isPaneQuestionId = (toolUseId: string): boolean => toolUseId.startsWith(PANE_ID);
@@ -215,11 +221,13 @@ export class QuestionWatch {
     family ??= (await this.deps.roster()).find(known => known.id === ferret)?.harness;
     if (family !== CLAUDE_CODE && family !== CODEX) return;
     const claude = family === CLAUDE_CODE;
-    if ((await this.#codex(ferret, claude)) === 'handled') return;
+    // The transcript's events are read ONCE per look (by the first half) and handed on to the pane half.
+    const first = await this.#codex(ferret, claude);
+    if (first.done === 'handled') return;
     const harness = await this.deps.harness(ferret);
     if (harness === undefined) return;
     await this.#hookFile(ferret, harness);
-    if (claude && this.deps.paneForm !== undefined) await this.#pane(ferret, working);
+    if (claude && this.deps.paneForm !== undefined) await this.#pane(ferret, working, first.events);
   }
 
   /** The question Claude's hook recorded, for a ferret launched with the hook (older launches; a new one writes none). */
@@ -286,13 +294,14 @@ export class QuestionWatch {
    * an open call back in the long run (the call lands with its result), so for Claude an open question is never retired
    * for the call's absence: only by its result, its answered stamp, or a different pending call.
    */
-  async #codex(ferret: string, claude = false): Promise<'handled' | 'skip'> {
+  async #codex(ferret: string, claude = false): Promise<CodexLook> {
     const read = this.deps.transcriptEvents;
     const write = this.deps.writeProjected;
-    if (read === undefined || write === undefined) return 'skip';
+    if (read === undefined || write === undefined) return { done: 'skip' };
     const events = await read(ferret);
-    if (events === undefined) return 'skip';
-    if (events === 'unreadable') return claude ? 'skip' : 'handled';
+    if (events === undefined) return { done: 'skip' };
+    const out = (done: CodexLook['done']): CodexLook => ({ done, events });
+    if (events === 'unreadable') return out(claude ? 'skip' : 'handled');
     const open = await this.deps.current(ferret);
     const stamped = await this.deps.lastAnswered(ferret);
     const projection = projectStructuredQuestion(events);
@@ -322,13 +331,13 @@ export class QuestionWatch {
         const stored = await write(ferret, upgrade, open.askedAt, open.conversation);
         if (stored !== undefined) await this.deps.asked(ferret, stored.toolUseId);
       }
-      return 'skip';
+      return out('skip');
     }
-    if (pending === undefined) return claude ? 'skip' : 'handled';
-    if (pending.toolUseId === stamped) return 'handled';
-    if (!over && open?.toolUseId === pending.toolUseId) return 'handled';
+    if (pending === undefined) return out(claude ? 'skip' : 'handled');
+    if (pending.toolUseId === stamped) return out('handled');
+    if (!over && open?.toolUseId === pending.toolUseId) return out('handled');
     const key = `codex:${pending.toolUseId}`;
-    if (this.#seen.get(ferret) === key) return 'handled';
+    if (this.#seen.get(ferret) === key) return out('handled');
     try {
       // The conversation is stored WITH the question the first time it is seen, so a later watcher (after a restart) can tell a switch.
       const conversation = claude ? undefined : await this.deps.conversation?.(ferret).catch(() => undefined);
@@ -346,7 +355,7 @@ export class QuestionWatch {
       } else this.#failed.set(ferret, { payload: key, attempts });
       throw error;
     }
-    return 'handled';
+    return out('handled');
   }
 
   /**
@@ -359,10 +368,13 @@ export class QuestionWatch {
    * pane, or {@link PANE_GONE_LOOKS} looks of a readable pane that holds no numbered surface at all. A question the hook (or a
    * real transcript call) stored is left to its own retirement. Reads only.
    */
-  async #pane(ferret: string, working: boolean): Promise<void> {
+  async #pane(
+    ferret: string,
+    working: boolean,
+    events: readonly TranscriptEvent[] | 'unreadable' | undefined,
+  ): Promise<void> {
     const read = this.deps.paneForm;
     const write = this.deps.writeProjected;
-    const events = await this.deps.transcriptEvents?.(ferret);
     if (read === undefined || write === undefined || events === undefined || events === 'unreadable') return;
     const open = await this.deps.current(ferret);
     const mine = open !== undefined && isPaneQuestionId(open.toolUseId);
