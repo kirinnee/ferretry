@@ -73,6 +73,35 @@ describe('merge consent, wired', () => {
     expect(world.store.asks.size).toBe(0);
   });
 
+  test('with Loops off every refusal stands, sends the lead to the owner, and says no word of rounds or a judge', async () => {
+    const card = {
+      id: 'F1',
+      work: { kind: 'make', stage: 'work' },
+      links: { prs: [{ url: 'https://github.com/acme/app/pull/12', mergedAt: null }] },
+      effectiveTopic: null,
+      owner: 'lead-1',
+      assignee: null,
+      parent: null,
+    };
+    const gate = async () => ({ unit: [{ id: 'F1' }], linking: [{ id: 'F1' }], unreadable: [] });
+    const failing = async () => {
+      throw new Error('disk');
+    };
+    const boards = {
+      'only the owner merges on this machine': { card: async () => card, mergeGate: gate },
+      'could not be read': { card: async () => card, mergeGate: failing },
+      'there is no board here': undefined,
+    };
+    for (const [why, board] of Object.entries(boards)) {
+      const world = boot({ board: () => board as never });
+      const verdict = await mergeWiring(world.ports).consent.decide(TARGET);
+      expect(verdict).toMatchObject({ allowed: false, reason: 'unreviewed', sentence: expect.stringContaining(why) });
+      expect(verdict).toMatchObject({ sentence: expect.stringContaining('Ask the owner to merge it on GitHub.') });
+      expect(JSON.stringify(verdict)).not.toMatch(/loop|round|judge/iu);
+      expect(world.store.asks.size).toBe(0);
+    }
+  });
+
   test('passed but on no topic: the owner is asked, after the wait, with a deadline armed', async () => {
     const card = {
       id: 'F1',
