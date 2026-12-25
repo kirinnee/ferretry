@@ -100,12 +100,15 @@ export function buildRounds(input: {
   const ledger = new Ledger(input.store, input.db);
   const git = gitAdapter(host);
   const ci = ciAdapter(input.pulls);
+  // The item's title names the task by its own title (the owner reads only the agenda); a Board that is off leaves the plain sentence.
+  const titleOf = async (task: string): Promise<string | undefined> => (await board.facts(task))?.title;
   const endedItems = leadEndedItems({
     asks: input.asks,
+    titleOf,
     leadNow: async lead => await leadNow(input.ferrets, lead),
     warn,
   });
-  const stuckItems = stuckRunItems({ asks: input.asks, warn });
+  const stuckItems = stuckRunItems({ asks: input.asks, warn, titleOf });
   const runner = new RoundRunner({
     rounds: input.rounds,
     runs,

@@ -300,3 +300,47 @@ describe('one item for each END of a lead', () => {
     expect([...a.rows.keys()].sort()).toEqual(['loops.lead-ended:lead-1:1000:1', 'loops.lead-ended:lead-2:7:1']);
   });
 });
+
+describe('the ended-lead item names its one task by its own title', () => {
+  const raisedFor = async (lead: EndedLead, titleOf?: (task: string) => Promise<string | undefined>) => {
+    const a = agenda();
+    await leadEndedItems({
+      asks: () => a.asks as never,
+      leadNow: async () => ({ state: 'stopped', stop: '1000' }),
+      ...(titleOf === undefined ? {} : { titleOf }),
+    }).reconcile({ leads: [lead] });
+    return [...a.rows.values()][0]?.raised as { title: string; why: string; context: string };
+  };
+  const one: EndedLead = { lead: 'lead-1', name: 'Nova', tasks: ['F1'], stop: '1000' };
+
+  test('one task: its title first, then that its lead ended; several tasks are counted as before', async () => {
+    const raised = await raisedFor(one, async () => 'Tidy the sign-in page');
+    expect(raised.title).toBe('Tidy the sign-in page waits: Nova has ended');
+    checkItemWords({ title: raised.title, why: raised.why, context: raised.context });
+    checkNoticeWords({ title: raised.title, why: raised.why, context: raised.context });
+    expect((await raisedFor({ ...one, tasks: ['F1', 'F2'] }, async () => 'Tidy the sign-in page')).title).toBe(
+      'Nova has ended, and 2 tasks are waiting for it',
+    );
+  });
+
+  test('a long title and a long callsign still make a title of at most 50 characters the owner can read', async () => {
+    const lead: EndedLead = { ...one, name: 'A-very-long-callsign-that-goes-on-and-on-and-on', tasks: ['F123456789'] };
+    const raised = await raisedFor(lead, async () => 'Rework the whole sign-in page for a guest with a pass');
+    expect(raised.title.length).toBeLessThanOrEqual(50);
+    expect(raised.title).not.toContain('F123456789');
+    checkItemWords({ title: raised.title, why: raised.why, context: raised.context });
+    checkNoticeWords({ title: raised.title, why: raised.why, context: raised.context });
+  });
+
+  test('no title (none, blank, a Board that is off or throws) leaves the plain sentence', async () => {
+    for (const titleOf of [
+      undefined,
+      async () => undefined,
+      async () => '  ',
+      async () => {
+        throw new Error('the Board is off');
+      },
+    ])
+      expect((await raisedFor(one, titleOf)).title).toBe('Nova has ended, and its task is waiting for it');
+  });
+});
