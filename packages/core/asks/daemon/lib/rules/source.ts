@@ -18,6 +18,10 @@
  * - At least {@link MIN_RULE_WORDS} words, after folding spaces, capitals, quote marks and the punctuation at a word's edge; a rule that leaves
  *   words out (`...`, `…`) or joins two messages (` / `) never matches; a paraphrase does not match.
  *
+ * A message of more than {@link MAX_MESSAGE_LETTERS} letters is not read at all (a pasted log is not a sentence of the owner's), and every step
+ * here takes time in proportion to the text, never its square. A colon label holds for every paragraph under it until a list, a heading, a
+ * quotation or the next colon label; an open quote mark holds over line breaks.
+ *
  * Pure: the messages come in.
  */
 
@@ -31,7 +35,7 @@ const JOINS = /\.{2,}|…|\s\/\s/u;
 const QUOTES = /["'`´‘’‚‛“”„‟«»‹›]/gu;
 
 /** A mark that may end a sentence, with the closing quote or bracket after it, when a space or the end of the text follows it. */
-const END_MARKS = /[.!?]+["'”’)\]]*(?=\s|$)/gu;
+const END_MARKS = /(?<![.!?])[.!?]+["'”’)\]]*(?=\s|$)/gu;
 
 /** Words an abbreviation ends in a `.` that is not a sentence end (matched after the punctuation at its edges is off). */
 const ABBREVIATIONS: ReadonlySet<string> = new Set([
@@ -90,14 +94,32 @@ const LABEL_WORDS: ReadonlySet<string> = new Set([
   'today',
 ]);
 
+const ALNUM = /[\p{L}\p{N}]/u;
+
+/** A word without the punctuation at its edges, in one pass (a regex over a long run of marks takes the square of its length). */
+function trimEdges(word: string): string {
+  const chars = [...word];
+  let from = 0;
+  let to = chars.length;
+  while (from < to && !ALNUM.test(chars[from] ?? '')) from++;
+  while (to > from && !ALNUM.test(chars[to - 1] ?? '')) to--;
+  return chars.slice(from, to).join('');
+}
+
 /** The words of a text: lower case, no quote marks, no punctuation at a word's edge ("fixes." is "fixes"). */
 const wordsOf = (text: string): string[] =>
   text
     .replaceAll(QUOTES, '')
     .toLowerCase()
     .split(/\s+/u)
-    .map(word => word.replaceAll(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''))
+    .map(trimEdges)
     .filter(word => word !== '');
+
+/** A label is a dozen words at most: a longer run of text is no plain label and is not read to find out. */
+const MAX_LABEL_CHARS = 200;
+
+/** A message longer than this is not read at all: its words stay a note (a pasted log is not a sentence of the owner's). */
+const MAX_MESSAGE_LETTERS = 50_000;
 
 /** Whether a label (the words before a colon) is one that may be left off. */
 const plainLabel = (label: readonly string[]): boolean =>
@@ -111,6 +133,7 @@ interface Sentence {
 
 /** Whether a word (or the last word of a line) is an abbreviation, whatever punctuation stands at its edges ("(e.g." is "e.g"). */
 const isAbbreviation = (word: string): boolean =>
+  word.length <= 12 &&
   ABBREVIATIONS.has(
     word
       .toLowerCase()
@@ -118,13 +141,15 @@ const isAbbreviation = (word: string): boolean =>
       .replace(/[.!?"'”’)\]]+$/u, ''),
   );
 
-const lastWord = (text: string): string => /(\S+)$/u.exec(text)?.[1] ?? '';
+/** The word that ends at `to` in `text`: from the last space (not before `floor`) to `to`; found by index, never by a regex over the text. */
+const wordBefore = (text: string, to: number, floor = 0): string =>
+  text.slice(Math.max(text.lastIndexOf(' ', to - 1), text.lastIndexOf('\t', to - 1), floor - 1) + 1, to);
 
 /** The sentences of ONE run of text. */
-function sentencesOf(text: string): Sentence[] {
+function sentencesOf(text: string, open: { quoted: boolean } = { quoted: false }): Sentence[] {
   const found: Sentence[] = [];
   let start = 0;
-  let quoted = false;
+  let quoted = open.quoted;
   let bracketed = 0;
   const push = (part: string, asks: boolean): void => {
     if (wordsOf(part).length > 0) {
@@ -142,40 +167,61 @@ function sentencesOf(text: string): Sentence[] {
   for (const match of text.matchAll(END_MARKS)) {
     const at = match.index;
     if (match[0].includes('..')) continue;
-    if (match[0] === '.' && isAbbreviation(lastWord(text.slice(start, at)))) continue;
+    if (match[0] === '.' && isAbbreviation(wordBefore(text, at, start))) continue;
     push(text.slice(start, at + match[0].length), match[0].includes('?'));
     start = at + match[0].length;
   }
   push(text.slice(start), false);
+  open.quoted = quoted;
   return found;
 }
 
 /** Whether a line closes a sentence: ends in a mark that is not an abbreviation's or a pause's. */
 const endsSentence = (line: string): boolean =>
-  /[.!?]["'”’)\]]*$/u.test(line) && !/\.\.["'”’)\]]*$/u.test(line) && !isAbbreviation(lastWord(line));
+  /[.!?]["'”’)\]]*$/u.test(line) && !/\.\.["'”’)\]]*$/u.test(line) && !isAbbreviation(wordBefore(line, line.length));
 
 /** A line that opens a section: a `#` heading, or a line that is only bold. */
 const isHeading = (line: string): boolean => line.startsWith('#') || /^(\*\*|__)(.+)\1$/u.test(line);
 
+/** A run of lines being read as one piece of text: its lines are joined once, when it ends. */
+interface Carry {
+  readonly parts: string[];
+  length: number;
+  readonly counts: boolean;
+  readonly item: boolean;
+}
+
+/** Whether a short text is a plain label; a long one is not, and is not read. */
+const labelPlain = (text: string): boolean => text.length <= MAX_LABEL_CHARS && plainLabel(wordsOf(text));
+
+const carryPlain = (carry: Carry): boolean => carry.length <= MAX_LABEL_CHARS && labelPlain(carry.parts.join(' '));
+
 /** The sentences of a whole message that may count, in order. See the header for what is left out. */
 function countingSentences(message: string): Sentence[] {
   const out: Sentence[] = [];
-  /** The text being read, and whether it counts; `item` for a list item (a following line that does not end it belongs to it). */
-  let carry: { text: string; counts: boolean; item: boolean } | undefined;
+  /** An open quote mark is carried from line to line. */
+  const quote = { quoted: false };
+  let carry: Carry | undefined;
   /** Whether the last heading is a plain label. */
   let headingPlain = true;
   /** Whether any line of text came before, and whether the last one is a plain label. */
   let seenText = false;
   let lastTextPlain = false;
-  /** Whether the colon label on the line before, if any, is plain: it gates the paragraph that follows (blank lines make no difference). */
+  /**
+   * Whether the last colon label is plain: it holds for every paragraph under it until a list, a heading, a quotation, a code block or
+   * the next colon label.
+   */
   let pending: boolean | undefined;
-  /** The lists that are open, outermost first, by indent; and the words of the item before. */
+  /** The lists that are open, outermost first, by indent; and whether the item before is a plain label. */
   let lists: { indent: number; ok: boolean }[] = [];
-  let itemWords: string[] = [];
+  let itemPlain = false;
   let inCode = false;
   let ended = true;
   const flush = (): void => {
-    if (carry?.counts === true) out.push(...sentencesOf(carry.text));
+    if (carry !== undefined) {
+      const said = sentencesOf(carry.parts.join(' '), quote);
+      if (carry.counts) for (const sentence of said) out.push(sentence);
+    }
     carry = undefined;
   };
   const text = (plain: boolean): void => {
@@ -206,7 +252,7 @@ function countingSentences(message: string): Sentence[] {
     }
     if (isHeading(line)) {
       flush();
-      headingPlain = plainLabel(wordsOf(line));
+      headingPlain = labelPlain(line);
       text(headingPlain);
       continue;
     }
@@ -217,27 +263,29 @@ function countingSentences(message: string): Sentence[] {
       while (lists.length > 0 && (lists.at(-1)?.indent ?? 0) > indent) lists.pop();
       const top = lists.at(-1);
       if (top === undefined) lists.push({ indent, ok: !seenText || lastTextPlain });
-      else if (indent > top.indent) lists.push({ indent, ok: top.ok && plainLabel(itemWords) });
+      else if (indent > top.indent) lists.push({ indent, ok: top.ok && itemPlain });
       const body = line.slice(item[0].length);
-      carry = { text: body, counts: (lists.at(-1)?.ok ?? false) && headingPlain, item: true };
-      itemWords = wordsOf(body);
+      carry = { parts: [body], length: body.length, counts: (lists.at(-1)?.ok ?? false) && headingPlain, item: true };
+      itemPlain = labelPlain(body);
       ended = endsSentence(body);
       pending = undefined;
       continue;
     }
     if (carry !== undefined && !ended) {
-      carry.text = `${carry.text} ${line}`;
-      if (carry.item) itemWords = wordsOf(carry.text);
-      else lastTextPlain = plainLabel(wordsOf(carry.text));
-      pending = undefined;
+      carry.parts.push(line);
+      carry.length += line.length + 1;
+      if (carry.item) itemPlain = carryPlain(carry);
+      else {
+        lastTextPlain = carryPlain(carry);
+        if (ENDS_IN_COLON.test(line)) pending = lastTextPlain;
+      }
     } else {
       flush();
       lists = [];
-      const counts = (pending ?? true) && headingPlain;
-      carry = { text: line, counts, item: false };
+      carry = { parts: [line], length: line.length, counts: (pending ?? true) && headingPlain, item: false };
       seenText = true;
-      lastTextPlain = plainLabel(wordsOf(line));
-      pending = ENDS_IN_COLON.test(line) ? lastTextPlain : undefined;
+      lastTextPlain = labelPlain(line);
+      if (ENDS_IN_COLON.test(line)) pending = lastTextPlain;
     }
     ended = endsSentence(line);
   }
@@ -263,13 +311,15 @@ export function ownerSaidIt(words: string, messages: readonly string[]): boolean
   const only = rule[0];
   const ruleWords = only === undefined ? [] : wordsOf(only.text);
   if (rule.length !== 1 || only === undefined || only.doubtful || ruleWords.length < MIN_RULE_WORDS) return false;
-  return messages.some(message =>
-    countingSentences(message).some(
-      sentence =>
-        !sentence.doubtful &&
-        readingsOf(sentence.text).some(
-          reading => reading.length === ruleWords.length && reading.every((word, at) => word === ruleWords[at]),
-        ),
-    ),
+  return messages.some(
+    message =>
+      message.length <= MAX_MESSAGE_LETTERS &&
+      countingSentences(message).some(
+        sentence =>
+          !sentence.doubtful &&
+          readingsOf(sentence.text).some(
+            reading => reading.length === ruleWords.length && reading.every((word, at) => word === ruleWords[at]),
+          ),
+      ),
   );
 }

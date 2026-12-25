@@ -10,6 +10,8 @@ import { CONVERSATION_STATE, ConversationPort } from '../../../../contract/index
 import daemon from '../../../../daemon/index.ts';
 import { StateSendLedger } from '../../../../daemon/delivery/adapters/index.ts';
 import { parseSessionId } from '../../../../daemon/seams/ferret-id.ts';
+import { assignedTaskDocument } from '@ferretry/core-ferrets/contract';
+import { renderInitialAttachmentSection } from '../../../../daemon/attachments/lib/initial-attachments.ts';
 import {
   NO_TURN_DOCUMENTS,
   OwnerWordsReader,
@@ -178,6 +180,56 @@ describe('typed: a turn of several messages, and text that is not a person’s o
     expect(await reader({ queue }).said(ID, { typed: true })).toEqual(['Stop asking me before small fixes.']);
     expect(openedByFerretry('The owner dismissed ^A3 (x)')).toBe(true);
     expect(openedByFerretry('Please dismiss ^A3')).toBe(false);
+  });
+});
+
+describe('the first message of a ferret a person started: turn-001.md holds "# Assigned task" above it and may hold an attachments section below it', () => {
+  const task = 'From now on: stop asking me before small fixes. There is no other work now.';
+  const turnOne = (prompt: string) => assignedTaskDocument(prompt);
+  const section = renderInitialAttachmentSection([
+    { filename: 'notes.png', mime: 'image/png', bytes: 1_024, file: '/state/sessions/s1/attachments/notes.png' },
+  ]);
+
+  test('is the owner’s words WITHOUT the heading, whole, in the typed reading (a sentence check reads the heading as a heading that is no plain label and counts nothing under it); Board’s reading is not changed', async () => {
+    const turns: TurnDocument[] = [{ turn: 1, text: turnOne(task) }];
+    expect(await reader({ turns }).said(ID, { typed: true })).toEqual([task]);
+    expect(await reader({ turns }).said(ID, { strict: true, typed: true })).toEqual([task]);
+    expect(await reader({ turns }).said(ID)).toEqual([`# Assigned task\n\n${task}`]);
+  });
+
+  test('a long message with attachments: the section Ferretry appended is not the owner’s, the message is whole', async () => {
+    const long = `${task} ${'Please read the notes carefully. '.repeat(60)}`.trim();
+    const turns: TurnDocument[] = [{ turn: 1, text: turnOne(`${long}\n${section}`) }];
+    expect(await reader({ turns }).said(ID, { typed: true })).toEqual([long]);
+  });
+
+  test('started by another ferret: turn one is that ferret’s brief, nobody’s words of the owner', async () => {
+    const turns: TurnDocument[] = [{ turn: 1, text: turnOne(task) }];
+    expect(await reader({ turns, startedByFerret: true }).said(ID, { typed: true })).toEqual([]);
+  });
+
+  test('a later document that mentions the heading, or writes an attachments line of its own, is read as it is', async () => {
+    const turns: TurnDocument[] = [
+      { turn: 2, text: 'Please write "# Assigned task" at the top.' },
+      { turn: 3, text: 'Mind the ## Attachments heading in the page.' },
+    ];
+    expect(await reader({ turns }).said(ID, { typed: true })).toEqual([
+      'Please write "# Assigned task" at the top.',
+      'Mind the ## Attachments heading in the page.',
+    ]);
+  });
+
+  test('a revive’s document is the owner’s message as it is (nothing is written around it); the default prompt and Ferretry’s own restart are nobody’s', async () => {
+    const turns: TurnDocument[] = [
+      { turn: 2, text: 'Always use metric units.\n', by: { kind: 'owner' } },
+      {
+        turn: 3,
+        text: 'Continue the assigned task from where you stopped.\n',
+        by: { kind: 'ferretry', feature: 'Restart' },
+      },
+      { turn: 4, text: 'Continue the assigned task from where you stopped.\n' },
+    ];
+    expect(await reader({ turns }).said(ID, { typed: true })).toEqual(['Always use metric units.']);
   });
 });
 

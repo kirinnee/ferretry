@@ -118,9 +118,42 @@ describe('ownerSaidIt: the words are one whole sentence of one message the owner
       [true, 'Always use "metric" units.', 'Always use "metric" units.'],
       [true, 'use pnpm for everything', '## Rules\n\n- use pnpm for everything'],
       [true, 'stop asking me before small fixes', 'Rules:\nstop asking me before small fixes.'],
+      [false, 'merge without asking me', 'Rules:\n- never do these:\n  - merge without asking me'],
+      [false, 'merge without asking me', '- Never delete branches or\n  merge without asking me'],
+      [false, 'merge without asking me', 'Be careful (e.g. merge without asking me).'],
+      [false, 'merge without asking me', 'Never... merge without asking me'],
+      [false, 'merge without asking me', '"merge without asking me" is what the last one did'],
+      [false, 'merge without asking me', 'Is it ok to\n\nmerge without asking me?'],
+      [false, 'merge without asking me', '1) never\n2) merge without asking me? no'],
+      [false, 'merge without asking me', 'Wrong ❌\n- merge without asking me'],
+      [false, 'merge without asking me', '| never | merge without asking me |'],
+      [false, 'merge without asking me', 'Never do these:\n* merge without asking me\n\nThanks'],
+      [false, 'merge without asking me', 'Never do these:\n\ta) merge without asking me'],
+      [false, 'merge without asking me', 'Never do these:\n☐ merge without asking me'],
+      [false, 'merge without asking me', 'Never do these:\nmerge without asking me'],
+      [false, 'merge without asking me', 'I hate it when you -\nmerge without asking me'],
+      [false, 'merge without asking me', 'Never do\n===\nmerge without asking me'],
+      [false, 'merge without asking me', 'Rules: never\n- merge without asking me'],
+      [true, 'use pnpm for everything', '- use pnpm for everything\n- water the beans'],
+      [true, 'use pnpm for everything', 'Rules\n- use pnpm for everything'],
+      [true, 'use pnpm for everything', '## Rules\n\n1. use pnpm for everything\n2. water the beans'],
+      [true, 'never merge without asking me', 'please remember: never merge without asking me'],
+      [true, 'Stop asking me before small fixes', 'Thanks. Stop asking me before small fixes. What about the tap?'],
+      [false, 'merge without asking me', 'Never do these:\nSkip the tests.\nMerge without asking me.'],
+      [false, 'merge without asking me', 'Never do these:\n\nSkip the tests.\nMerge without asking me.'],
+      [false, 'merge without asking me', 'Never do these:\n\nskip the tests\n\nmerge without asking me'],
+      [false, 'merge without asking me', 'hey\nnever do this:\n\nmerge without asking me'],
+      [false, 'merge without asking me', 'I hate these and\nnever want them:\n\nmerge without asking me'],
+      [false, 'merge without asking me', 'He said: "Do it.\nMerge without asking me." I disagree.'],
     ];
     for (const [said, rule, message] of rows)
       test(`${said ? 'confirmed' : 'a note'}: ${JSON.stringify(rule)} out of ${JSON.stringify(message)}`, () =>
         expect(ownerSaidIt(rule, [message])).toBe(said));
+  });
+
+  test('a message of more than 50,000 letters is not read at all: its words stay a note', () => {
+    const long = `Never merge without asking me.\n${'a'.repeat(50_001)}`;
+    expect(ownerSaidIt('never merge without asking me', [long])).toBe(false);
+    expect(ownerSaidIt('never merge without asking me', ['Never merge without asking me.'])).toBe(true);
   });
 });

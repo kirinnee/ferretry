@@ -58,6 +58,7 @@ export * from './fork.ts';
 export * from './move.ts';
 export * from './move-effort.ts';
 export * from './sessions-root.ts';
+export * from './assigned-task.ts';
 
 /**
  * The ferret view (today's session view, moved here whole): what `GET /v1/ferrets/:ferretId` describes for a reader,

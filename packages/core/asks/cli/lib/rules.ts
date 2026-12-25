@@ -36,7 +36,7 @@ const COMPARE =
   'Same subject as an older one? `fy agenda rule replace <id> "<words>"`; two that clash and it is not clear which wins: ask on the agenda.';
 const HOLDS = 'It holds for this session; your helpers do not see it: tell them.';
 const NOTE_ONLY =
-  'Kept as your own note, NOT confirmed by the owner: these words are not one whole sentence the owner sent you. If the owner said it, write their sentence exactly, whole; an own note allows nothing.';
+  'Kept as your own note, NOT confirmed by the owner: these words are not one whole sentence the owner sent you (a message of more than 50,000 letters is not read at all). If the owner said it, write their sentence exactly, whole; an own note allows nothing.';
 
 /** `fy agenda rule add|replace|drop` and `fy agenda rules`: what the daemon decided, said back in plain words. */
 export class RulesController {

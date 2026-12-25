@@ -1,5 +1,7 @@
+import { promptOfAssignedTask } from '@ferretry/core-ferrets/contract';
 import type { QueueAuthor, QueuedMessage } from '@ferretry/core-mailbox/contract';
 import { readVoiceMessage } from '../../../contract/voice-markers.ts';
+import { withoutAttachmentSection } from '../../attachments/lib/initial-attachments.ts';
 import type { SessionId } from '../../seams/ferret-id.ts';
 import type { SendRecord } from '../../seams/ledger-types.ts';
 
@@ -104,6 +106,17 @@ const ownerPart = (by: QueueAuthor | undefined, text: string, typed = false): st
   return by.feature === 'Asks' ? ownerPartOf(text) : null;
 };
 
+/**
+ * A turn DOCUMENT's text as the owner's words. The first message of a ferret is stored as the turn-one document (`assignedTaskDocument`: a
+ * heading of Ferretry's above the message) with the section of its attachments, also Ferretry's, below it; both come off, so the sentence
+ * check of the rules reads only the message (left on, the heading is read as a heading that is no plain label and nothing under it counts).
+ * Every other document (a send's, a revive's) is read as it is; a message in the queue never goes through here.
+ */
+const documentWords = (text: string): string => {
+  const prompt = promptOfAssignedTask(text);
+  return prompt === undefined ? text : withoutAttachmentSection(prompt);
+};
+
 /** A person's message in the queue (one a ferret or Ferretry sent says so), as far as it is the owner's. */
 const queuedByOwner = (message: QueuedMessage, typed = false): string | null =>
   message.sender === 'human' ? ownerPart(message.by, message.text, typed) : null;
@@ -185,7 +198,7 @@ export class OwnerWordsReader {
       const documents = [...(await this.sources.turns.list(id, { strict }))].sort((a, b) => a.turn - b.turn);
       for (const document of documents) {
         if (accounted.has(document.turn) || (document.turn === 1 && fromFerret)) continue;
-        const part = ownerPart(document.by, document.text.trimEnd(), typed);
+        const part = ownerPart(document.by, (typed ? documentWords(document.text) : document.text).trimEnd(), typed);
         if (part !== null) words.push(part);
       }
     } catch (error) {
