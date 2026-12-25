@@ -3878,6 +3878,98 @@ describe('the fresh number a move to a marked login is judged on', () => {
     should(rig.recorded.moves).have.length(0);
   });
 
+  /** Two marked free logins whose numbers are read at `readAt`, judged at `now`; `used` and `resetsAt` are what they say. */
+  const aging = (now: number, readAt: number, used: number, resetsAt?: number) =>
+    facts({
+      runtimes: [runtime('claude-a'), runtime('claude-b'), runtime('claude-c')],
+      credentials: [
+        marked('claude-a', new Date(now - 5_000)),
+        ...['claude-b', 'claude-c'].map(name =>
+          credential(`${name}-login`, {
+            allowAutoMove: true,
+            usage: {
+              at: new Date(readAt).toISOString(),
+              fiveHour: {
+                usedPercent: used,
+                ...(resetsAt === undefined ? {} : { resetsAt: new Date(resetsAt).toISOString() }),
+              },
+              weekly: {},
+            },
+          }),
+        ),
+      ],
+      tools: [tool('claude', true)],
+      now: new Date(now).toISOString(),
+    });
+
+  it('should move eight ferrets between two marked logins with no question although the ask is paused for a minute', async () => {
+    let t = NOW;
+    let readAt = NOW - 5 * MINUTE;
+    const rig = subject({
+      facts: async () => aging(t, readAt, 10),
+      refresh: () => {
+        readAt = t;
+      },
+    });
+    const ids = Array.from({ length: 8 }, (_, index) => `f${String(index + 1)}`);
+    for (const id of ids) rig.recorded.agents.set(id, 'claude-a-wrapper');
+    for (const seconds of [0, 15, 30, 45, 60, 75]) {
+      t = NOW + seconds * 1000;
+      const waiting = ids.filter(id => rig.recorded.agents.get(id) === 'claude-a-wrapper');
+      await rig.sweep(
+        t,
+        config(),
+        waiting.map(id => limited(id, 'rate_limited', 'claude-a-wrapper')),
+      );
+    }
+    should(rig.recorded.moves).have.length(8);
+    should(rig.recorded.proposed).have.length(0);
+  });
+
+  it('should ask no question in two hours at a limit when the numbers said none has room, and ask at most three times', async () => {
+    let t = NOW;
+    let readAt = NOW - 5 * MINUTE;
+    let asked = 0;
+    const rig = subject({
+      facts: async () => aging(t, readAt, readAt === NOW - 5 * MINUTE ? 10 : 98),
+      refresh: () => {
+        asked += 1;
+        readAt = t;
+      },
+    });
+    rig.recorded.agents.set('f1', 'claude-a-wrapper');
+    for (let look = 0; look <= 480; look += 1) {
+      t = NOW + look * 15_000;
+      await rig.sweep(t, config(), [limited('f1', 'rate_limited', 'claude-a-wrapper')]);
+    }
+    should(asked).be.belowOrEqual(3);
+    should(rig.recorded.moves).have.length(0);
+    should(rig.recorded.proposed).have.length(0);
+  });
+
+  it('should ask again, and move, when the reset of a target has passed although the hour has not', async () => {
+    let t = NOW;
+    let readAt = NOW - 5 * MINUTE;
+    let asked = 0;
+    const resetsAt = NOW + 20 * MINUTE;
+    const rig = subject({
+      // Old, the number looks roomy; read fresh, it is full until the target's window resets, then roomy again.
+      facts: async () => aging(t, readAt, readAt === NOW - 5 * MINUTE || t >= resetsAt ? 10 : 98, resetsAt),
+      refresh: () => {
+        asked += 1;
+        readAt = t;
+      },
+    });
+    rig.recorded.agents.set('f1', 'claude-a-wrapper');
+    for (const minutes of [0, 5, 21]) {
+      t = NOW + minutes * MINUTE;
+      await rig.sweep(t, config(), [limited('f1', 'rate_limited', 'claude-a-wrapper')]);
+    }
+    should(asked).equal(2);
+    should(rig.recorded.moves).have.length(1);
+    should(rig.recorded.proposed).have.length(0);
+  });
+
   it('should ask nothing when every number is already fresh', async () => {
     const asked: (readonly string[])[] = [];
     const rig = subject({ facts: async () => world(new Date(NOW - 5_000)), refresh: ids => void asked.push(ids) });

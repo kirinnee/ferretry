@@ -144,7 +144,7 @@ export class WardenAutoMoveService {
   private readonly nearTold = new Set<string>();
   /** When Logins was last asked for a number (the whole Warden: once a minute), and when a login's ask found no room (once an hour). */
   private lastNumbersMs = 0;
-  private readonly numbersFoundNone = new Map<string, number>();
+  private readonly numbersFoundNone = new Map<string, { readonly at: number; readonly reset: number | undefined }>();
 
   /** The logins a near-limit ferret was already moved to in this look: one per login, the rest wait for the next look's fresh reading. */
   private readonly nearPlaced = { has: (wrapper: string): boolean => this.limiter.placed(wrapper) >= 1 };
@@ -852,11 +852,11 @@ export class WardenAutoMoveService {
           minHeadroomPercent: settings.minHeadroomPercent,
         });
       let ranked = rank(facts);
-      const refreshed = await this.freshNumbers(subject, ranked.ready, facts, config, nowMs);
-      if (refreshed !== undefined) {
-        facts = refreshed;
+      const asked = await this.freshNumbers(subject, ranked.ready, facts, config, nowMs);
+      if (asked.facts !== undefined) {
+        facts = asked.facts;
         ranked = rank(facts);
-        if (wave === undefined) this.lookFacts = refreshed;
+        if (wave === undefined) this.lookFacts = asked.facts;
       }
       const ready =
         subject.near === undefined ? ranked.ready : nearTargets(ranked.ready, facts, subject, config, this.nearPlaced);
@@ -877,6 +877,26 @@ export class WardenAutoMoveService {
           );
           return await this.nearNoRoom(subject, memory, nowMs, config, terminal?.credential.id);
         }
+        const detail = `Not moved although ${because}: no login could take it. ${triedLine(ranked.tried)} ${stayPutWords(subject, config, nowMs)}`;
+        const cause: LeadCause = {
+          kind: 'cannot_move',
+          from: subject.agent,
+          because,
+          why: { code: 'no_login', tried: triedLine(ranked.tried) },
+          ...resetFacts(subject, config, nowMs),
+        };
+        return await this.holdNoTarget(subject, memory, nowMs, detail, cause, config);
+      }
+      // A pause of the ASK (the minute, the hour) must never turn a move between two MARKED logins into a question for the owner:
+      // the number is only too old because nobody may ask for it just now. In the minute nothing is said and nothing changes (the
+      // next look asks again); in the hour it is "no login could take it" (the lead once, resumed at the reset), no question.
+      if (
+        subject.near === undefined &&
+        asked.paused !== undefined &&
+        noFreshReading(first, facts) !== undefined &&
+        allowedMove(facts, subject.agent, first) !== undefined
+      ) {
+        if (asked.paused === 'minute') return { memory, moved: false };
         const detail = `Not moved although ${because}: no login could take it. ${triedLine(ranked.tried)} ${stayPutWords(subject, config, nowMs)}`;
         const cause: LeadCause = {
           kind: 'cannot_move',
@@ -944,8 +964,10 @@ export class WardenAutoMoveService {
    * sign-in is NEVER named: the owner allowed that read for a person's add, sign-in and Check now only. At most once a minute
    * for the whole Warden, and when the numbers then said none has room, not again for this login and window for an hour. The ask
    * waits at most {@link NUMBERS_READ_BOUND_MS} (a slow login must not hold the one lock every other ferret's move runs under);
-   * an ask that has not answered by then is no number. Each ask is written in the journal (ids only). Returns the facts read
-   * again, or `undefined` when nothing was asked.
+   * an ask that has not answered by then is no number. Each ask is written in the journal (ids only). The hour after "none has
+   * room" ends early when the reset of one of the logins it asked about has passed. Returns the facts read again (when it asked),
+   * and `paused` when it did NOT ask only because a pause holds (the minute, or the hour): a number that is too old for that reason
+   * must never turn a move between two marked logins into a question for the owner.
    */
   private async freshNumbers(
     subject: AutoMoveSubject,
@@ -953,9 +975,9 @@ export class WardenAutoMoveService {
     facts: PackFleetFacts,
     config: WardenConfig,
     nowMs: number,
-  ): Promise<PackFleetFacts | undefined> {
+  ): Promise<{ readonly facts?: PackFleetFacts; readonly paused?: 'minute' | 'hour' }> {
     const { refreshNumbers } = this.ports;
-    if (refreshNumbers === undefined) return undefined;
+    if (refreshNumbers === undefined) return {};
     // The terminal's own sign-in is never named: the owner allowed that read for a person's add, sign-in and Check now only.
     const ids = [
       ...new Set(
@@ -970,14 +992,19 @@ export class WardenAutoMoveService {
           .map(runtime => runtime.credential.id),
       ),
     ];
-    if (ids.length === 0) return undefined;
+    if (ids.length === 0) return {};
     const key =
       subject.near === undefined
         ? `${subject.agent}|${subject.trigger}|${subject.resetAt ?? ''}`
         : `${subject.agent}|${subject.near.window}|${subject.near.resetsAt}`;
     const none = this.numbersFoundNone.get(key);
-    if (none !== undefined && nowMs - none < NUMBERS_NONE_AGAIN_MS) return undefined;
-    if (nowMs - this.lastNumbersMs < NUMBERS_MIN_GAP_MS) return undefined;
+    if (
+      none !== undefined &&
+      nowMs - none.at < NUMBERS_NONE_AGAIN_MS &&
+      (none.reset === undefined || nowMs < none.reset)
+    )
+      return { paused: 'hour' };
+    if (nowMs - this.lastNumbersMs < NUMBERS_MIN_GAP_MS) return { paused: 'minute' };
     this.lastNumbersMs = nowMs;
     await this.askNumbers(ids);
     this.ports.journal.record('fleet.warden_move_number_read', {
@@ -989,7 +1016,7 @@ export class WardenAutoMoveService {
     try {
       fresh = await this.ports.facts();
     } catch {
-      return undefined;
+      return {};
     }
     const rankedAgain = rankMoveTargets({
       source: subject,
@@ -1001,8 +1028,16 @@ export class WardenAutoMoveService {
       subject.near === undefined
         ? rankedAgain.filter(runtime => noFreshReading(runtime, fresh) === undefined)
         : nearTargets(rankedAgain, fresh, subject, config, new Set());
-    if (placeable.length === 0) this.numbersFoundNone.set(key, nowMs);
-    return fresh;
+    if (placeable.length === 0) {
+      // The hour ends early when one of these logins' windows resets: its number says nothing after that.
+      const resets = fresh.credentials
+        .filter(row => ids.includes(row.id))
+        .flatMap(row => [row.usage.fiveHour, row.usage.weekly, ...(row.usage.provider?.windows ?? [])])
+        .map(window => instantMs(window.resetsAt))
+        .filter((reset): reset is number => reset !== undefined && reset > nowMs);
+      this.numbersFoundNone.set(key, { at: nowMs, reset: resets.length === 0 ? undefined : Math.min(...resets) });
+    }
+    return { facts: fresh };
   }
 
   /**
