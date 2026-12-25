@@ -13,7 +13,7 @@ import { as, boot, makeTask } from './harness.ts';
 const TOPIC = { ferret: 'f1', id: 'A7' };
 const TINY = { triage: triage({ size: 'tiny', quick: true }), spec: undefined };
 
-const world = async (work: Record<string, unknown> = {}, title = 'Change the price of the paint') => {
+const world = async (work: Record<string, unknown> = {}, title = 'Change the paint price') => {
   const base = await boot({
     store: new StubAsksV2Store(),
     through: withAgendas,
@@ -60,7 +60,7 @@ describe('a task about one of the four, with Loops switched off', () => {
     await w.move('built');
     expect(w.items()).toHaveLength(1);
     const [item] = w.items();
-    expect(item?.title).toBe('Needs your look: Change the price of the paint');
+    expect(item?.title).toBe('Needs your look: Change the paint price');
     expect(item?.why).toBe('Nobody else has looked at this yet.');
     expect(item?.context).toContain('It is about money.');
     expect(JSON.stringify(item)).not.toMatch(/\b(?:loop|round)s?\b/iu);
@@ -72,7 +72,7 @@ describe('a task about one of the four, with Loops switched off', () => {
   });
 
   test('an act goes straight to done, so done is held, and Accept makes it done', async () => {
-    const w = await world({ kind: 'act' }, 'Delete the old backups');
+    const w = await world({ kind: 'act', triage: triage({ kind: 'act' }) }, 'Delete the old backups');
     expect((await w.move('done')).status).toBe(409);
     expect(w.items()).toHaveLength(1);
     expect(w.items()[0]?.context).toContain('It is about deleting something.');
@@ -104,11 +104,11 @@ describe('a task about one of the four, with Loops switched off', () => {
 
   test('its ferret says done: nothing moves, and the owner is asked', async () => {
     const w = await world(TINY);
-    // A stage move that is refused still says which task the ferret works on.
-    await w.host.request('POST', `/v1/board/tasks/${w.id}/actions`, {
+    const focused = await w.host.request('POST', `/v1/board/tasks/${w.id}`, {
       body: { action: 'focus' },
       headers: as('ferret:f1'),
     });
+    expect(focused.status).toBe(200);
     await w.observe('ferret.done', { ferret: 'f1', message: 'the price is changed' });
     expect(await w.stage()).toBe('work');
     expect(w.items()).toHaveLength(1);
