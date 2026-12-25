@@ -1157,3 +1157,18 @@ footer {
     }
   }
 }
+
+/* A tablet: the swarm story gets the whole width, so its bubbles do not collide, and the voice row gives its text room. */
+@media (min-width: 761px) and (max-width: 1020px) {
+  .swarm {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 28px;
+  }
+  .swarm .say p {
+    max-width: 34em;
+  }
+  .voice {
+    grid-template-columns: 0.75fr 1fr 230px;
+    gap: 18px;
+  }
+}
