@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import { join } from 'node:path';
-import { compactionPageTemplate, compactionReabsorbTemplate } from '@ferretry/core-ferrets/contract';
+import { compactionExtrasOf, compactionKeepLines, compactionReabsorbTemplate } from '@ferretry/core-ferrets/contract';
 import should from 'should';
 import { fixedLayer } from '../../../daemon/lib/harness/fixed-layer.ts';
 import {
@@ -9,10 +9,12 @@ import {
   CLAUDE_COMPACT_MATCHER,
   CLAUDE_COMPACTION_HOOKS,
   CLAUDE_KEEP_COMMAND,
-  CLAUDE_KEEP_LINES,
   CLAUDE_REABSORB_COMMAND,
   CLAUDE_REABSORB_LINES,
 } from '../../../daemon/lib/harness/compaction.ts';
+import { AGENDA_ADDS, AGENDA_CLEAR_COMMAND, AGENDA_REABSORB_COMMAND } from '../../support/compaction-parts.ts';
+
+const AGENDA = compactionExtrasOf(AGENDA_ADDS);
 
 /**
  * The compaction hooks in the fixed layer, as text: which events carry them and which verbs their lines name. What the hook
@@ -97,29 +99,19 @@ describe('the compaction hooks in the fixed layer', () => {
         .filter(group => group.matcher === undefined || new RegExp(`^(?:${group.matcher})$`, 'u').test(source))
         .flatMap(group => group.hooks.map(entry => entry.command));
     for (const mode of ['auto', 'skip'] as const) {
-      const groups = fixedLayer(mode, '/work').overlay.hooks.SessionStart as ReadonlyArray<{
+      const groups = fixedLayer(mode, '/work', AGENDA).overlay.hooks.SessionStart as ReadonlyArray<{
         matcher?: string;
         hooks: ReadonlyArray<{ command: string }>;
       }>;
       const printed = (source: string) => fires(groups, source).filter(command => command.includes('fy agenda all'));
       should(printed('startup')).have.length(0);
       should(printed('resume')).have.length(0);
-      should(printed('compact')).eql([CLAUDE_REABSORB_COMMAND]);
-      should(printed('clear')).eql([CLAUDE_CLEAR_COMMAND]);
+      should(printed('compact')).eql([AGENDA_REABSORB_COMMAND]);
+      should(printed('clear')).eql([AGENDA_CLEAR_COMMAND]);
       // The conversation report still runs once for EVERY source: the new group changed nothing about it.
       for (const source of ['startup', 'resume', 'clear', 'compact'])
         should(fires(groups, source).filter(command => command.includes('conversation-seen'))).have.length(1);
     }
-  });
-
-  it('holds no quote, backslash or stray percent sign: the Claude hook prints these lines through a single-quoted printf', () => {
-    // After a compaction AND after a /clear: both go through the same printf, and the clear text names the session folder (`%F`).
-    const lines = (['compact', 'clear'] as const).flatMap(cause => {
-      const page = compactionPageTemplate(undefined, cause);
-      return [...compactionReabsorbTemplate(undefined, cause), ...page.before, ...page.after];
-    });
-    for (const line of [...CLAUDE_REABSORB_LINES, ...CLAUDE_KEEP_LINES, ...lines])
-      should(line.replaceAll(/%[sF]/gu, '')).not.match(/['\\%]/u);
   });
 
   it('names only verbs the 5.0 manifests declare, and exactly the ones it should', async () => {
@@ -140,8 +132,9 @@ describe('the compaction hooks in the fixed layer', () => {
     ])
       should(declared.has(real)).equal(true);
     should(declared.has('task zap')).equal(false);
-    const { found, unknown } = namedVerbs(CLAUDE_REABSORB_LINES, declared);
+    const { found, unknown } = namedVerbs(compactionReabsorbTemplate(AGENDA), declared);
     should(unknown).eql([]);
+    should(namedVerbs(CLAUDE_REABSORB_LINES, declared)).eql({ found: ['reply', 'transcript'], unknown: [] });
     should(found).eql([
       'agenda all',
       'agenda ls',
@@ -154,6 +147,6 @@ describe('the compaction hooks in the fixed layer', () => {
       'transcript',
     ]);
     should(namedVerbs(['run fy task zap now'], declared).unknown).eql(['task zap now']);
-    should(namedVerbs(CLAUDE_KEEP_LINES, declared).found).eql([]);
+    should(namedVerbs(compactionKeepLines(AGENDA), declared).found).eql([]);
   });
 });

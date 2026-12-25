@@ -77,7 +77,7 @@ function WithTopic({ topic, ...props }: ItemRoundProps & { readonly topic: strin
         if (state.kind === 'gone')
           return (
             <p className="fy-item__line" role="status">
-              This topic is not on this machine any more.
+              This topic can’t be shown here: it is gone, or topics are switched off on this machine.
             </p>
           );
         if (state.kind === 'failed')

@@ -383,6 +383,8 @@ export interface LooseningPlace {
   readonly name?: string;
   /** The names of the files in a collection under `config/`, whichever plugin owns it: on the disk, or in effect. */
   names(collection: string): readonly string[];
+  /** Whether a plugin says of itself that it is off without a line (`Manifest.startsOff`); absent, none is. */
+  startsOff?(plugin: string): boolean;
 }
 
 /**

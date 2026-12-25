@@ -43,7 +43,9 @@ import { taskCategory } from './graph.ts';
 import type { BoardDiagnostics, ProjectBoards, ProjectAdopter, FerretFocus } from './ports.ts';
 import type { BoardService, TaskHolders, SignalDoneOutcome } from './service.ts';
 import { clip } from './signal-done.ts';
+import { doneButAtWork } from '../work/finish-line.ts';
 import { roundStartLine, standingKey, unreviewedDoneWords } from '../work/review-gate.ts';
+import { type CourseRead, courseUnreadWords } from '../work/course.ts';
 import { type ReviewMarks, reviewStandingOf } from '../work/review-marks.ts';
 
 /** The longest ask a task keeps; a longer brief is cut, and the brief field says so. */
@@ -100,7 +102,9 @@ export interface FerretTasksPorts {
   /** Whether Loops is on: the way on after a plan names rounds only then. Absent: on. */
   readonly loopsOn?: () => boolean;
   /** Which tasks a round passed: a done at work with no pass is told the one next step (absent: nothing is asked). */
-  readonly reviews?: Pick<ReviewMarks, 'standing'>;
+  readonly reviews?: Pick<ReviewMarks, 'standing' | 'unseen'>;
+  /** Whoever takes part in a task beside its own ferret: a done says what still holds it at work. Absent: nobody. */
+  readonly course?: Pick<CourseRead, 'hold'>;
   /** Asks the owner about a task no review can run for, BEFORE the gate is read; `words` when the gate's own sentence would not be true. */
   readonly unreviewed?: (task: TaskId) => Promise<{ readonly words?: string; readonly key?: string }>;
 }
@@ -649,14 +653,15 @@ export class FerretTasks {
 
   /**
    * A done on a make task at work that no round passed moves nothing: say so to the ferret that signalled it or, for a helper's task,
-   * to its owner, with the one next step (the rounds), so it is never silent. Never rejects.
+   * to its owner, with the one next step (the rounds, or the command that finishes it where none run), so it is never silent. What somebody still holds comes first: a held task is not the ferret's to finish. Never rejects.
    */
   private async stillUnreviewed(ferret: string, task: Task): Promise<void> {
     try {
       if (this.ports.reviews === undefined || this.ports.tell === undefined) return;
+      if (await this.stillHeld(ferret, task)) return;
       const asked = await this.ports.unreviewed?.(task.id);
       const standing = await reviewStandingOf(task, this.ports.reviews);
-      const words = unreviewedDoneWords(task, standing);
+      const words = unreviewedDoneWords(task, standing) ?? doneButAtWork(task, standing);
       if (words === null) return;
       const to = task.owner === ferret ? ferret : task.owner;
       await this.ports.tell(
@@ -665,11 +670,34 @@ export class FerretTasks {
         `unreviewed-done-${task.id}-v${String(task.work.spec?.version ?? 0)}-${asked?.key ?? standingKey(standing)}`,
         // As `stillInNew`: the done itself ended it, so the next step starts it again. Where the owner is asked instead, it waits for him.
         // A tiny, clear task is no case for the owner (nothing is asked): its ferret ended with its done, so the next step starts it.
-        { task: task.id, start: asked?.key === undefined || tinyAndClear(task.work.triage) },
+        {
+          task: task.id,
+          start:
+            asked?.key === undefined || (tinyAndClear(task.work.triage) && standingKey(standing) !== 'none-unseen'),
+        },
       );
     } catch (error) {
       this.ports.diagnostics.warn(`could not say that ${formatTaskRef(task)} was not reviewed: ${said(error)}`);
     }
+  }
+
+  /** The same for what a source of `board.course` holds back: its own words, once per hold. A task that is not at work is held by nothing. */
+  private async stillHeld(ferret: string, task: Task): Promise<boolean> {
+    if (task.work.stage !== 'work' || this.ports.course === undefined || this.ports.tell === undefined) return false;
+    const hold = await this.ports.course
+      .hold(task)
+      .catch(() => ({ why: courseUnreadWords(task.id), asksOwner: undefined, key: undefined }));
+    if (hold === undefined) return false;
+    await this.ports.tell(
+      task.owner === ferret ? ferret : task.owner,
+      `${ferret}'s done leaves ${formatTaskRef(task)} at work: ${hold.why}`,
+      `held-done-${task.id}-${new Bun.CryptoHasher('sha256')
+        .update(`${hold.key ?? ''}\n${hold.why}`)
+        .digest('hex')
+        .slice(0, 16)}`,
+      { task: task.id, start: hold.asksOwner !== true },
+    );
+    return true;
   }
 
   /** The repository's board for a session on the Unfiled board; `null` when it stays where it is. */

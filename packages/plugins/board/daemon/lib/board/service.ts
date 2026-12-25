@@ -132,6 +132,8 @@ export interface BoardServiceDependencies {
   readonly asks: TaskAskLinkSource;
   /** Which rounds passed a task, so the views can say a built task nobody else looked at. Absent: they say nothing of it. */
   readonly reviews?: Pick<ReviewMarks, 'standing' | 'snapshot'>;
+  /** One of the four that nobody else has looked at (`unseen.ts`): no done finishes it, only the owner's answer. Absent: none is. */
+  readonly unseen?: (task: Task) => Promise<boolean>;
   /** Whether Loops is on: a sentence names a loop only then. Absent: on. */
   readonly loopsOn?: () => boolean;
   /** Which tasks have a round run now (`round-runs.ts`), so the views read them under Doing. Absent: none is known. */
@@ -668,7 +670,8 @@ export class BoardService {
         const noted = applyAction(current, { action: 'note', text: doneNote(message) }, context).task as Task;
         // A quick task (a ferret started it without triage) has no spec to finish by: its helper's done builds and finishes it when
         // nothing holds it, and is recorded while a PR or a dependency does (`recorded-done.ts`).
-        const finished = doneSignalled(noted, context, this.ports.githubWatching?.() ?? true);
+        const unseen = (await this.ports.unseen?.(noted)) === true;
+        const finished = unseen ? noted : doneSignalled(noted, context, this.ports.githubWatching?.() ?? true);
         return { task: requireValidTask(finished), result: { task: finished } };
       });
       // A done may close the task: its claims stop holding merges (the same trigger as every write: what it changed).
