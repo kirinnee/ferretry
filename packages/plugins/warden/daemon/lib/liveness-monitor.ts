@@ -44,6 +44,7 @@ import {
 import type { StuckVerdict } from './stuck-judge.ts';
 import { waitingOnOwner } from './sus.ts';
 import type { InterruptPhase } from './state.ts';
+import { growingBlessingMs } from './bless.ts';
 import { instantMs } from './time.ts';
 import type { WardenLivenessLedger, WardenSessionStatus } from './types.ts';
 
@@ -153,6 +154,18 @@ const LIVENESS_LAG_MS = 30_000;
 /** How long on-time looks in a row may see nothing of a ferret before it counts as unwatched (three looks at 30 s, six at 15 s). */
 const MISSED_LOOKS_SECONDS = 90;
 
+/** A ferret whose signals are mixed is asked about (when there is a model to ask) after this long quiet, not only at the nudge. */
+const JUDGE_AFTER_QUIET_SECONDS = 120;
+
+/** An `unsure` answer (or a failed call) is asked again after this long. */
+const JUDGE_UNSURE_AGAIN_SECONDS = 300;
+
+/** A `working` answer leaves the ferret alone this many minutes; each repeat doubles it, up to four hours (growingBlessingMs). */
+const JUDGE_WORKING_BASE_MINUTES = 15;
+
+/** When no model answers (`unavailable`), the quiet question is not tried again for this long: asking costs a read of the Warden's state. */
+const JUDGE_UNAVAILABLE_AGAIN_SECONDS = 300;
+
 /** How long no look that saw anything may have finished before the monitor itself counts as stalled. */
 const STALLED_SECONDS = 300;
 
@@ -194,6 +207,9 @@ export class WardenLivenessMonitor {
 
   /** Looks made so far: the idle ones are looked at every Nth. */
   private looks = 0;
+
+  /** Until when no quiet question is asked about a ferret, because no model answered the last one. */
+  private readonly judgeUnavailableUntil = new Map<string, number>();
 
   /**
    * `tickSeconds` is how often a look runs; `judgingSeconds` the unit every short window is measured in (default: the look);
@@ -372,6 +388,7 @@ export class WardenLivenessMonitor {
       ...this.marks.keys(),
       ...this.paces.keys(),
       ...this.watchedEpisodes.keys(),
+      ...this.judgeUnavailableUntil.keys(),
     ])) {
       if (present.has(id) || starting.has(id)) continue;
       this.tracks.delete(id);
@@ -381,6 +398,7 @@ export class WardenLivenessMonitor {
       this.paces.delete(id);
       this.marks.delete(id);
       this.watchedEpisodes.delete(id);
+      this.judgeUnavailableUntil.delete(id);
     }
     // Reflex messages/frozen marks are the parent's. Holds protect only open ladder episodes.
     const episodeSteps = new Map<string, () => void>();
@@ -495,7 +513,19 @@ export class WardenLivenessMonitor {
       // read is exactly the one nothing is watching.
       if (sample.paneHash !== undefined || sample.transcriptHash !== undefined) this.missedLooks.delete(target.id);
       else blind.push(target.id);
-      const judged = step.nudge ? await this.judged(target, step, anchored, sample, nowMs) : step;
+      // The model step: at the nudge as before, and now also after two quiet minutes of a ferret whose signals are mixed. Time with a
+      // hold of the owner, a declared wait, grace after a start or a compaction, a late look or a lost connection counts for no question
+      // (the same `suspended` test as every other verdict), and nothing is asked when nothing could be done with the answer.
+      const quietQuestion =
+        !suspended &&
+        options.nudgeAllowed &&
+        !step.nudge &&
+        step.track.nudgedAt === undefined &&
+        step.assessment.quietSeconds >= JUDGE_AFTER_QUIET_SECONDS &&
+        (this.judgeUnavailableUntil.get(target.id) ?? 0) <= nowMs &&
+        !(await this.held(target.id));
+      const judged =
+        step.nudge || quietQuestion ? await this.judged(target, step, anchored, sample, nowMs, step.nudge) : step;
       const modelAt = instantMs(sample.model?.at);
       const lastAct = instantMs(watch?.lastActAt ?? watch?.pressedAt ?? watch?.nudge?.at ?? watch?.at);
       const progressAfter =
@@ -643,36 +673,66 @@ export class WardenLivenessMonitor {
     before: LivenessTrack,
     sample: LivenessSample,
     nowMs: number,
+    atNudge: boolean,
   ): Promise<ReflexStep> {
     const ports = this.ports;
     if (ports.judge === undefined || !workCountersMoved(step.track.ledger)) return step;
     const settings = this.settings(target);
     /** No nudge, nothing frozen on a guess: the track as it was, minus the nudge, with the question's time. */
-    const hold = (judgedAt: string | undefined): ReflexStep => {
+    const hold = (judgedAt: string | undefined, streak: number): ReflexStep => {
       const { nudgedAt: _nudged, judgedUnsure: _unsure, ...rest } = step.track;
       return {
         ...step,
         nudge: false,
-        track: { ...rest, ...(judgedAt === undefined ? {} : { judgedAt }), frozenTicks: 0 },
+        track: {
+          ...rest,
+          ...(judgedAt === undefined ? {} : { judgedAt }),
+          ...(streak > 0 ? { judgedStreak: streak } : {}),
+          frozenTicks: 0,
+        },
       };
     };
     /** No nudge, but `frozenTicks` keep counting so the frozen step still fires; `judgedAt` throttles the next ask. */
-    const frozenOnly = (judgedAt: string | undefined): ReflexStep => {
+    const frozenOnly = (judgedAt: string | undefined, unsure = false): ReflexStep => {
       const quiet = reflexStep(before, nowMs, settings, { nudgeAllowed: false, suspended: false });
-      return judgedAt === undefined ? quiet : { ...quiet, track: { ...quiet.track, judgedAt } };
+      // An unsure answer stays unsure for its whole window: a sign-of-life test inside the step can strip it from a ferret asked early.
+      return judgedAt === undefined
+        ? quiet
+        : { ...quiet, track: { ...quiet.track, judgedAt, ...(unsure ? { judgedUnsure: true } : {}) } };
     };
     const asked = before.judgedAt === undefined ? Number.NaN : Date.parse(before.judgedAt);
-    if (Number.isFinite(asked) && nowMs - asked < settings.nudgeAfterSeconds * 1000) {
+    const streak = before.judgedStreak ?? 0;
+    // Left alone after `working` for 15 min, then 30, 60 .. four hours (the answers in a row); asked again after `unsure` in five minutes.
+    const leftAloneMs =
+      before.judgedUnsure === true
+        ? JUDGE_UNSURE_AGAIN_SECONDS * 1000
+        : growingBlessingMs(JUDGE_WORKING_BASE_MINUTES, Math.max(0, streak - 1));
+    if (Number.isFinite(asked) && nowMs - asked < leftAloneMs) {
       // `unsure` keeps the frozen backstop; `working` holds (the track records which).
-      return before.judgedUnsure === true ? frozenOnly(before.judgedAt) : hold(before.judgedAt);
+      return before.judgedUnsure === true ? frozenOnly(before.judgedAt, true) : hold(before.judgedAt, streak);
     }
+    // No model answered a moment ago: not asked again before the pause is over (each question reads the Warden's settings and state).
+    if ((this.judgeUnavailableUntil.get(target.id) ?? 0) > nowMs) return atNudge ? frozenOnly(undefined) : step;
     const verdict = await ports
       .judge(target, { assessment: step.assessment, ledger: step.track.ledger, sample, nowMs })
       .catch((): StuckVerdict => 'unsure');
     const at = new Date(nowMs).toISOString();
-    if (verdict === 'stuck') return step;
-    if (verdict === 'unavailable') return frozenOnly(undefined);
-    if (verdict === 'working') return hold(at);
+    if (verdict === 'stuck') {
+      if (atNudge) return step;
+      // Asked before the nudge was due: a stuck answer nudges at once, as the reflex would have at five minutes.
+      const { frozenAt: _earlier, ...fresh } = step.track;
+      return {
+        track: { ...fresh, nudgedAt: at, frozenTicks: 0 },
+        nudge: true,
+        frozen: false,
+        assessment: step.assessment,
+      };
+    }
+    if (verdict === 'unavailable') {
+      this.judgeUnavailableUntil.set(target.id, nowMs + JUDGE_UNAVAILABLE_AGAIN_SECONDS * 1000);
+      return atNudge ? frozenOnly(undefined) : step;
+    }
+    if (verdict === 'working') return hold(at, streak + 1);
     const quiet = frozenOnly(at);
     return { ...quiet, track: { ...quiet.track, judgedUnsure: true } };
   }

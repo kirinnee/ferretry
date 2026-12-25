@@ -167,6 +167,11 @@ export interface LivenessTrack {
   readonly judgedAt?: string;
   /** The last answer was `unsure` (or the call failed): the frozen backstop keeps counting inside the re-ask window. */
   readonly judgedUnsure?: boolean;
+  /**
+   * How many answers in a row said `working`: each one leaves the ferret alone longer (15 min, then 30, 60, up to four hours).
+   * Ended by a new turn (a new track) or by a sign of life (the ferret is revived).
+   */
+  readonly judgedStreak?: number;
   /** When it was judged frozen. Cleared when any strong life-sign returns. */
   readonly frozenAt?: string;
   /** Consecutive ticks whose verdict was frozen: two are needed before it is believed. */
@@ -383,8 +388,20 @@ export function reflexStep(
   const assessment = reflexAssess(track, nowMs, settings, options.nudgeAllowed);
   const verdict = options.suspended ? 'alive' : assessment.verdict;
   if (verdict === 'alive') {
-    const revived = assessment.strongQuietSeconds < settings.nudgeAfterSeconds;
-    const { nudgedAt: _nudged, frozenAt: _frozen, judgedAt: _judged, judgedUnsure: _unsure, ...rest } = track;
+    // A sign of life ends the episode: one that came AFTER the nudge (a nudge asked for at the model's word may come before the five
+    // quiet minutes, so the plain five minutes would read every such nudge as already answered), else the plain five minutes.
+    const nudgedAtMs = track.nudgedAt === undefined ? Number.NaN : Date.parse(track.nudgedAt);
+    const revived = Number.isFinite(nudgedAtMs)
+      ? assessment.strongQuietSeconds < Math.max(0, nowMs - nudgedAtMs) / 1000
+      : assessment.strongQuietSeconds < settings.nudgeAfterSeconds;
+    const {
+      nudgedAt: _nudged,
+      frozenAt: _frozen,
+      judgedAt: _judged,
+      judgedUnsure: _unsure,
+      judgedStreak: _streak,
+      ...rest
+    } = track;
     return {
       track: revived ? { ...rest, frozenTicks: 0 } : { ...track, frozenTicks: 0 },
       nudge: false,
