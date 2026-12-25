@@ -493,7 +493,7 @@ function withoutReplies(document: unknown): unknown {
 
 /** What a ferret reads when its file has no `type`: the one sentence of how an item is written. */
 const ITEM_HELP =
-  'say every part every time (about, where, need, tabs: 1 to 3 sentences, or the word not-needed); the first sentence of need is always in view, keep it under 45 characters.';
+  'say every part every time (about, where, need, tabs: 1 to 3 sentences, or the word not-needed); the first sentence of need is always in view, keep it under 45 characters; a link goes into its sentence: [what it is](address).';
 
 /** His ticks as comment lines: which steps are done and which are open, in the round they belong to. */
 export function ticksComment(page: ItemPage): readonly string[] {

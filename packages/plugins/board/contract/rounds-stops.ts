@@ -9,9 +9,10 @@ export const ROUNDS_STOPS = 'Rounds stop after 6 rounds, or after 2 that did not
 /** The code of the line that no rounds build a waiting plan ("Loop: no …", or built by its merge): nothing beside its Approve names their stops. */
 export const NO_LOOP_REASON = 'no-loop';
 
-/** What stands beside the Approve of a plan: {@link ROUNDS_STOPS} for a make task that rounds build. */
+/** What stands beside the Approve of a plan: {@link ROUNDS_STOPS} for a make task that rounds build, where Loops is on. */
 export const stopsBesideApprove = (
   kind: string | undefined,
   reasons: readonly { readonly code: string }[],
+  loopsOn: boolean,
 ): string | undefined =>
-  kind === 'make' && !reasons.some(reason => reason.code === NO_LOOP_REASON) ? ROUNDS_STOPS : undefined;
+  loopsOn && kind === 'make' && !reasons.some(reason => reason.code === NO_LOOP_REASON) ? ROUNDS_STOPS : undefined;

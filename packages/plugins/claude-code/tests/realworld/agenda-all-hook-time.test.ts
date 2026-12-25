@@ -46,7 +46,7 @@ describe('the after-compaction hook when fy hangs', () => {
       try {
         const result = await run([bin].join(delimiter));
         expect(result.code).toBe(0);
-        expect(result.out).toContain('Your topics, if you have any');
+        expect(result.out).toContain('Your rules and topics, if you have any');
         expect(result.ms).toBeGreaterThan(3_500);
         expect(result.ms).toBeLessThan(6_000);
       } finally {

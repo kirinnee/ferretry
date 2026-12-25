@@ -128,7 +128,8 @@ function receiptOf(now: Standing | undefined, nowMs: number): AskReceipt {
  * (a money stop, a refused start) types nothing and keeps its id for ever, so a repeat under that id would be answered "ok" and typed never: the
  * answer goes again under the next id of the mailbox's own record.
  *
- * The caller is the owner: an agenda answer is the owner's own words.
+ * The caller is the owner, named Asks: the words are the delivery's ("[answer to ^A5 …]", the item's own texts), which a reader of what the owner
+ * said must tell from what the owner typed. What the owner typed is read from Asks' own store.
  */
 export function askDeliveryOf(
   api: Pick<ConversationApi, 'send' | 'sendRecord' | 'queue'>,
@@ -180,7 +181,7 @@ export function askDeliveryOf(
           if (look.cause === 'stopped' && stoppedAt > answered) throw new AskFerretStoppedError(STOPPED_WAITS);
         }
       }
-      const sent = await api.send(ferret as never, { kind: 'owner' }, { message, sendId: id });
+      const sent = await api.send(ferret as never, { kind: 'owner', feature: 'Asks' }, { message, sendId: id });
       if (sent.ok) return;
       if (NOT_TYPED_CODES.has(sent.error.code)) throw new AskNotTypedError(sent.error.message);
       // `not_found` alone proves nothing: a ferret whose record is damaged is missing from the roster while it LIVES, and the answer of the
