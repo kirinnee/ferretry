@@ -921,3 +921,32 @@ describe('an open slash menu: Enter only for the command that was written', () =
     should(slashMenuOtherCommand('no composer at all', '/cl')).be.undefined();
   });
 });
+
+/** The corners of the menu reader and of the composer-above-the-rule walk that the slash-menu rows did not reach. */
+describe('slash menu reader: frames without the usual shape', () => {
+  const RULE = '─'.repeat(40);
+
+  it('should read no lit row when the composer has no closing rule under it (Codex)', () => {
+    should(litSlashMenuRow(['› /cl', '', '  gpt-5 default'].join('\n'))).be.undefined();
+    should(slashMenuOtherCommand(['› /cl', '', '  gpt-5 default'].join('\n'), '/cl')).be.undefined();
+  });
+
+  it('should keep the row it found when a menu row sits under a rule and the rows above are not a composer', () => {
+    // A rule with nothing above it, then a blank row above it, then an answer row above that: none of these is a
+    // flush-left prompt between two rules, so the indented prompt-shaped row stays what it was read as before.
+    const nothingAbove = [RULE, '  ❯ /compact  Free up context'].join('\n');
+    const blankAbove = ['top', '', RULE, '  ❯ /compact  Free up context'].join('\n');
+    const answerAbove = ['top', '● an answer', RULE, '  ❯ /compact  Free up context'].join('\n');
+    for (const frame of [nothingAbove, blankAbove, answerAbove]) {
+      should(composerRows(frame)).deepEqual({
+        first: frame.split('\n').length - 1,
+        last: frame.split('\n').length - 1,
+      });
+    }
+  });
+
+  it('should not take a flush prompt with no rule above it for the composer under a rule', () => {
+    const frame = ['● an answer', '❯ typed', RULE, '  ❯ /compact  Free up context'].join('\n');
+    should(composerRows(frame)).deepEqual({ first: 3, last: 3 });
+  });
+});
