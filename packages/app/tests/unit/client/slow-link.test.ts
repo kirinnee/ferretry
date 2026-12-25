@@ -105,7 +105,15 @@ describe('an unreadable list is asked again at once', () => {
 });
 
 describe('one session answers in the order it was asked', () => {
-  const NOTES = surface('notes', { routes: ['GET /v1/notes/badge', 'GET /v1/notes/kinds', 'GET /v1/notes'] });
+  const NOTES = surface('notes', {
+    routes: [
+      'GET /v1/notes/badge',
+      'GET /v1/notes/kinds',
+      'GET /v1/notes',
+      'POST /v1/notes/kept',
+      'POST /v1/notes/stop',
+    ],
+  });
   const surfaces = [...CORE, NOTES];
   /** Every read of the page waits for the plugin list; `list` answers it. */
   function opening(entries: unknown) {
@@ -138,6 +146,20 @@ describe('one session answers in the order it was asked', () => {
     await answer();
     await Promise.all(reads);
     expect(sent()).toEqual(['/v1/notes', '/v1/notes/badge', '/v1/notes/kinds']);
+    client.stop();
+  });
+
+  test('a message kept from before keeps its place before a later press; only the background read steps back', async () => {
+    const { client, sent, answer } = opening(inventoryOf(surfaces));
+    const behind = client.forPackage('notes', { origin: 'background' });
+    const calls = [
+      behind.call('GET /v1/notes/badge'),
+      behind.call('POST /v1/notes/kept', { body: {} }),
+      client.forPackage('notes').call('POST /v1/notes/stop', { body: {} }),
+    ];
+    await answer();
+    await Promise.all(calls);
+    expect(sent()).toEqual(['/v1/notes/kept', '/v1/notes/stop', '/v1/notes/badge']);
     client.stop();
   });
 
