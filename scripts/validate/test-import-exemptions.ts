@@ -52,6 +52,21 @@ const FLOW_DRIVING_TESTS: ReadonlySet<string> = new Set([
 const inside = (edge: ImportEdge): string => edge.from.slice(edge.fromPkg.dir.length + 1);
 
 const ROWS: readonly Row[] = [
+  // Autonomous ferrets never reach the owner themselves: ONE named test follows a wish through the REAL path, rule -> Terminals' door -> the
+  // Vault's view of Asks -> the Vault's input service -> the nearest live lead's queue. A stand-in for any of those halves could not show that
+  // the words one half writes are the words the next half reads. Only this one test may, and only these exact files.
+  ({ edge, from, to, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/core-vault' &&
+    inside(edge) === 'tests/integration/daemon/quiet-chain.test.ts' &&
+    ((toPkg.name === '@ferretry/core-asks' &&
+      to === 'tests' &&
+      resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, 'tests/support/daemon/asks-half.ts')) ||
+      (toPkg.name === '@ferretry/plugin-terminals' &&
+        to === 'daemon' &&
+        ['daemon/lib/agent-tools/control.ts', 'daemon/lib/agent-tools/service.ts'].some(
+          file => resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, file),
+        ))),
   // Piece 20: only the named Warden proof and its child launcher may compose MCP's real wrapper.
   // A contract fake cannot prove that a real wrapper keeps serving after the provider expires its token.
   ({ edge, from, to, toPkg }) =>
