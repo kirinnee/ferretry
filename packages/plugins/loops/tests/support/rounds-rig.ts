@@ -292,7 +292,7 @@ export async function rig(config: RoundRunConfig = CONFIG, setup?: (fakes: Fakes
 export type Rig = Awaited<ReturnType<typeof rig>>;
 
 /** One step of the open round, as the loop writes it: only while the round is where it was read. */
-export const step = async (r: Rig, kind: string, patch: Parameters<Ledger['step']>[2], outbox: readonly OutboxEntry[] = []): Promise<void> => {
+const step = async (r: Rig, kind: string, patch: Parameters<Ledger['step']>[2], outbox: readonly OutboxEntry[] = []): Promise<void> => {
   const round = await r.round();
   if (round === undefined) throw new Error('no round is open');
   const epoch = { task: 'F12', generation: round.generation, n: round.n, rev: round.rev, spec: round.specDigest ?? '' };

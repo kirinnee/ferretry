@@ -20,7 +20,7 @@ export const RUN: RoundRunRow = {
   endedAt: null,
   generation: 1,
 };
-export const CHECKPOINT = {
+const CHECKPOINT = {
   head: HEAD_A,
   at: 1,
   visit: 3,
