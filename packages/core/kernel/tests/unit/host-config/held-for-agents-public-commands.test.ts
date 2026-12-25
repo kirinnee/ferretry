@@ -6,6 +6,8 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { cannotBeAllowed, heldForAgentsSentences } from '../../../host/config/held-for-agents.ts';
+import { mcpItemAgentHeld } from '../../../../../plugins/mcp/contract/agent-hold.ts';
+import type { McpItem } from '../../../../../plugins/mcp/contract/wire.ts';
 
 const SHA40 = ['3f2a9c1d8e', '7b6a5f4e3d', '2c1b0a9f8e', '7d6c5b4a39'].join('');
 const DIGEST = ['9a8b7c6d5e4f3a2b', '1c0d9e8f7a6b5c4d', '3e2f1a0b9c8d7e6f', '5a4b3c2d1e0f9a8b'].join('');
@@ -96,5 +98,56 @@ describe('the usual public commands keep their Allow', () => {
     const lost = [...USUAL, ...KNOWN_LOST].filter(command => cannotBeAllowed(sentenceOf(command)));
     expect(lost).toEqual([...KNOWN_LOST]);
     expect(USUAL.length + KNOWN_LOST.length).toBeGreaterThanOrEqual(40);
+  });
+});
+
+/**
+ * The same, with the ENVIRONMENT and the ADDRESS a real server carries (yasmina): an ordinary server that sets `NODE_ENV=production`,
+ * a region, a log level or a `${secret:NAME}` keeps its Allow, and an ordinary address (path, query, port) is shown whole with one.
+ * Made-up hosts and ids. These go through the real MCP words, not a sentence written here.
+ */
+const ENV_SERVERS: readonly { readonly command: string; readonly args: readonly string[]; readonly env: Readonly<Record<string, string>> }[] = [
+  { command: 'npx', args: ['-y', '@modelcontextprotocol/server-github'], env: { GITHUB_PERSONAL_ACCESS_TOKEN: '${secret:GITHUB}' } },
+  { command: 'npx', args: ['-y', '@notionhq/notion-mcp-server'], env: { NODE_ENV: 'production' } },
+  { command: 'npx', args: ['-y', 'notes-helper'], env: { LOG_LEVEL: 'debug', NODE_ENV: 'production', TZ: 'America/Los_Angeles' } },
+  { command: 'uvx', args: ['mcp-server-fetch'], env: { NOTES_REGION: 'eu-west-1' } },
+  { command: 'uvx', args: ['--python', '3.12', 'mcp-server-git'], env: { PYTHONUNBUFFERED: '1' } },
+  { command: 'npx', args: ['-y', '@modelcontextprotocol/server-brave-search'], env: { BRAVE_API_KEY: '${secret:BRAVE}' } },
+  { command: 'node', args: ['/Users/name/tools/server.js'], env: { HOME: '/Users/name', DEBUG: 'mcp:*' } },
+  { command: 'npx', args: ['-y', 'notes-helper'], env: { npm_config_registry: 'https://registry.npmjs.org/' } },
+  { command: 'docker', args: ['run', '-i', '--rm', `ghcr.io/example/mcp@sha256:${DIGEST}`], env: { TZ: 'UTC' } },
+  { command: 'bun', args: ['x', 'notes-helper'], env: { PATH: '/usr/local/bin:/usr/bin:/bin' } },
+];
+const ADDRESSES: readonly string[] = [
+  'https://mcp.example.com/sse',
+  'https://api.example.com/v1/mcp',
+  'http://localhost:3000/mcp',
+  `https://mcp.example.com/v1/${UUID}/sse`,
+  'https://example.com/mcp?tools=files,search',
+  'https://mcp.example.com:8443/mcp',
+];
+const mcpWords = (item: McpItem): string => {
+  const [sentence] = heldForAgentsSentences({ heldForAgents: () => mcpItemAgentHeld(undefined, item) }, 'mcp/x.yaml', undefined, {});
+  return sentence ?? '';
+};
+
+describe('ordinary servers keep their Allow with their environment and their address', () => {
+  for (const server of ENV_SERVERS) {
+    test(`allowed, environment shown whole: ${server.command} ${server.args.join(' ').slice(0, 50)} ${Object.keys(server.env).join(',')}`, () => {
+      const sentence = mcpWords(server);
+      expect(cannotBeAllowed(sentence)).toBe(false);
+      for (const [name, value] of Object.entries(server.env)) expect(sentence).toContain(`${name}=${value}`);
+    });
+  }
+  for (const url of ADDRESSES) {
+    test(`allowed, address shown whole: ${url}`, () => {
+      const sentence = mcpWords({ url });
+      expect(cannotBeAllowed(sentence)).toBe(false);
+      expect(sentence).toContain(url);
+    });
+  }
+  test(`the count with environment and address: ${String(ENV_SERVERS.length)} servers and ${String(ADDRESSES.length)} addresses, none lost`, () => {
+    const lost = [...ENV_SERVERS.map(server => mcpWords(server)), ...ADDRESSES.map(url => mcpWords({ url }))].filter(cannotBeAllowed);
+    expect(lost).toEqual([]);
   });
 });
