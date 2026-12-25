@@ -27,8 +27,11 @@ export const folderName = (run: { readonly task: string; readonly generation: nu
 export const refRoot = (run: { readonly task: string; readonly generation: number }): string =>
   `refs/ferretry/loops/${run.task}/g${String(run.generation)}`;
 /** The ref of try `n`; `variant` 1 is the plain name, more are used when the name already keeps other files. */
-export const tryRef = (run: { readonly task: string; readonly generation: number }, n: number, variant: number): string =>
-  `${refRoot(run)}/try-${String(n)}${variant > 1 ? `-${String(variant)}` : ''}`;
+export const tryRef = (
+  run: { readonly task: string; readonly generation: number },
+  n: number,
+  variant: number,
+): string => `${refRoot(run)}/try-${String(n)}${variant > 1 ? `-${String(variant)}` : ''}`;
 export const commitRef = (run: { readonly task: string; readonly generation: number }, sha: string): string =>
   `${refRoot(run)}/commit/${sha}`;
 export const branchOf = (task: string): string => `loop/${task}`;
