@@ -222,7 +222,6 @@ function SpecTab({
       {!newer && view.canApprove && view.version === shown.version ? (
         settled ? (
           <ApproveSpec
-            daemon={String(THIS_MACHINE.daemonId)}
             note={task.work?.kind === 'make' ? ROUNDS_STOPS : undefined}
             onApprove={approve}
             version={shown.version}

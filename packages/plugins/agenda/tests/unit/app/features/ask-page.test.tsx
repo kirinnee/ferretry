@@ -511,6 +511,30 @@ describe('Loops’ cards on the page', () => {
     return { root: mounted.container, drawn };
   };
 
+  it('on a LIMITED device draws no live card of another plugin (More rounds, Drop it, Approve, Reject): the words stay, one line says why', async () => {
+    const world = askWorld();
+    world.daemon.asks.A1 = loopsAsk();
+    world.daemon.routes = {
+      'GET /v1/grants': () => ({ capabilities: [{ capability: 'fleet', configure: false, configureRefusal: 'device-not-granted' }] }),
+    };
+    const table = tableOf(world);
+    const drawn: Record<string, unknown>[] = [];
+    mounted = await mount(
+      <ShellContext.Provider value={shellWithInputOwner(drawn, 'loops', 'ask:loops')}>
+        <RouterProvider>
+          <AskPage ask="A1" onBack={() => {}} runtime={table.runtime} />
+        </RouterProvider>
+      </ShellContext.Provider>,
+    );
+    await spin();
+    expect(mounted.container.querySelector('[data-probe-input-form]')).toBeNull();
+    expect(drawn).toEqual([]);
+    expect(mounted.container.querySelector('[data-ask-limited]')?.textContent).toBe(
+      'This device can read and chat. Answer on another one, or at the computer.',
+    );
+    expect(posts(table)).toEqual([]);
+  });
+
   it('draws the card for an item that names no ferret (Loops raises as the daemon), with the raise key', async () => {
     const { root, drawn } = await drawLoops(loopsAsk());
     expect(root.querySelector('[data-probe-input-form]')).not.toBeNull();

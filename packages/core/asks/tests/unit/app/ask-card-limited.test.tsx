@@ -20,7 +20,7 @@ const settle = async (): Promise<void> => {
   });
 };
 
-const LINE = 'This device can read and chat. Answer on another one.';
+const LINE = 'This device can read and chat. Answer on another one, or at the computer.';
 const grants = (configure: boolean) => ({
   capabilities: [{ capability: 'fleet', configure, configureRefusal: configure ? 'granted' : 'device-not-granted' }],
 });

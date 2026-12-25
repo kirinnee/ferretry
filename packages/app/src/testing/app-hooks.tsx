@@ -1,9 +1,6 @@
 import type { ReactNode } from 'react';
 import { ShellContext, type ShellModel } from '../shell/context.tsx';
 import type { DeviceSync } from '../shell/device-sync.ts';
-import type { Authority } from '../shell/view-place.tsx';
-
-const UNKNOWN: Authority = Object.freeze({ kind: 'unknown' });
 
 /**
  * A shell that gives app hooks and nothing else, for a suite that mounts a plugin's REAL screen or panel to prove it is
@@ -15,7 +12,6 @@ export function WithAppHooks({
   provided,
   onDaemon = {},
   sync,
-  authority,
   children,
 }: {
   readonly provided: Readonly<Record<string, unknown>>;
@@ -23,8 +19,6 @@ export function WithAppHooks({
   readonly onDaemon?: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
   /** The Device Sync a machine has (none by default: a screen then asks the way it always did). */
   readonly sync?: (daemon: string) => DeviceSync | undefined;
-  /** What this browser may do on every machine, for every capability (the shell's grants cache): none given reads as unknown, as before. */
-  readonly authority?: Authority;
   readonly children: ReactNode;
 }) {
   const shell = {
@@ -33,7 +27,6 @@ export function WithAppHooks({
         onDaemon[daemon] !== undefined && name in onDaemon[daemon] ? onDaemon[daemon][name] : provided[name],
       deviceSync: (daemon: string): DeviceSync | undefined => sync?.(daemon),
       subscribe: () => () => undefined,
-      authority: (): Authority => authority ?? UNKNOWN,
       version: () => 0,
       // No plugin registers a surface here, so no one provides the shell's prose view and the Markdown fallback draws.
       surfaces: [],

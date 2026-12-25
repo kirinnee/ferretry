@@ -196,3 +196,31 @@ export function AskNeed({
     </section>
   );
 }
+
+/**
+ * The options of a question as plain words, for a device that reads and chats and answers nothing: each label with what picking it means, which
+ * one is the pick, and why. No button, nothing to press.
+ */
+export function LimitedOptions({
+  choices,
+  why,
+}: {
+  readonly choices: readonly Pick<AskChoice, 'key' | 'label' | 'detail' | 'recommended'>[];
+  readonly why: string | undefined;
+}) {
+  if (choices.length === 0) return null;
+  return (
+    <div className="fy-ask-page__options" data-ask-options-read="">
+      <ul className="fy-ask-page__optionList">
+        {choices.map(choice => (
+          <li data-option={choice.key} key={choice.key}>
+            <strong>{choice.label}</strong>
+            {choice.recommended === true ? ' (my pick)' : ''}
+            {choice.detail === undefined ? null : <span className="fy-ask-page__optionDetail"> {choice.detail}</span>}
+          </li>
+        ))}
+      </ul>
+      {why === undefined || why === '' ? null : <p className="fy-ask-page__line">Why: {why}</p>}
+    </div>
+  );
+}

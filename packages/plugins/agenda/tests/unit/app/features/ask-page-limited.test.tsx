@@ -19,7 +19,7 @@ afterEach(async () => {
   globalThis.localStorage.clear();
 });
 
-const LINE = 'This device can read and chat. Answer on another one.';
+const LINE = 'This device can read and chat. Answer on another one, or at the computer.';
 const OPTIONS = [
   { id: 'approve', label: 'Approve' },
   { id: 'change', label: 'Change' },
@@ -100,14 +100,32 @@ describe('the item page on a limited device', () => {
     expect(root.textContent).toContain('needs your yes');
   });
 
-  it('reads an item page whole: its needs and its tabs stay, its steps, fields and buttons go', async () => {
+  it('reads an item page whole: its needs, its tabs and every step with its tick stay as words; nothing can be pressed', async () => {
     const { root, world } = await open(false, paged);
     expect(root.textContent).toContain('Read the notes and say yes.');
     await click(root, '[data-item-tab="notes"]');
     expect(root.textContent).toContain('The kettle has a steel lid.');
-    expect(root.querySelector('[data-item-steps], [data-item-finish], input[type="checkbox"]')).toBeNull();
-    expect(root.querySelector('[data-item-words], [data-item-count]')).toBeNull();
+    // The steps are read whole, with their ticks, as plain words: no box, no button, no field.
+    expect(root.querySelector('[data-item-steps-read] [data-step="read"]')?.textContent).toContain('Read the notes');
+    expect(root.querySelector('[data-item-read-here]')?.textContent).toBe('You can read this here.');
+    expect(root.querySelector('[data-item-steps-read] input, [data-item-steps-read] button')).toBeNull();
+    expect(root.querySelector('[data-item-steps], [data-item-finish], input[type="checkbox"], [data-item-words]')).toBeNull();
     expect(root.querySelectorAll('[data-ask-limited]')).toHaveLength(1);
+    expect(sent(world)).toEqual([]);
+  });
+
+  it('reads the options of a question with what each means, my pick and why, as plain lines with nothing to press', async () => {
+    const withDetails = {
+      ...round,
+      action: { ...ACTION, options: OPTIONS.map(each => ({ ...each, detail: `${each.label} means this.` })) },
+    };
+    const { root, world } = await open(false, withDetails as never);
+    const read = root.querySelector('[data-ask-options-read]');
+    expect(read?.textContent).toContain('Approve (my pick)');
+    expect(read?.textContent).toContain('Change means this.');
+    expect(read?.textContent).toContain('Why: Approve starts the work.');
+    expect(read?.querySelector('button, input, a')).toBeNull();
+    expect(answerButtons(root)).toHaveLength(0);
     expect(sent(world)).toEqual([]);
   });
 

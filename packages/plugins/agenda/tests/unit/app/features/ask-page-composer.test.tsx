@@ -246,6 +246,20 @@ describe('the composer under an open ask', () => {
     expect(box.draft).toBe('start tonight');
   });
 
+  it('on a LIMITED device the composer’s Send is a message, never the answer: no answer form, no "stays open until you answer" line', async () => {
+    const { root, box, posts } = await open({ type: 'reply' }, undefined, {
+      before: table => {
+        table.world.daemon.routes = { 'GET /v1/grants': () => ({ capabilities: [{ capability: 'fleet', configure: false, configureRefusal: 'device-not-granted' }] }) };
+      },
+    });
+    expect(box.props.answerForm).toBeUndefined();
+    expect(root.querySelector('[data-ask-limited]')?.textContent).toBe(
+      'This device can read and chat. Answer on another one, or at the computer.',
+    );
+    expect(root.querySelector('[data-agenda-after]')).toBeNull();
+    expect(posts().filter(each => each.route.includes('answer'))).toEqual([]);
+  });
+
   it('answers a question with the composer’s own Send, once, and refuses an empty one', async () => {
     const { root, box, posts } = await open({ type: 'reply' });
     expect(root.querySelectorAll('[data-answer]')).toHaveLength(0);
