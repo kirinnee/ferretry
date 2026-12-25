@@ -13,9 +13,8 @@ import { workDispatchTaker } from './rounds/work-dispatch-taker.ts';
 export function buildHooks(input: {
   readonly rounds: Pick<RoundStore, 'unendedRoles' | 'latestRoundMeta'>;
   readonly runs: { get(task: string): Promise<RoundRunRow | undefined> };
-  readonly runner: { stopRun(run: RoundRunRow, reason: string): Promise<void> };
-  readonly loopNow: LoopNowSource;
-  /** The same for the runs of the rebuild loop, which the source above does not name, and who takes "Repair them all" on its results. */
+  readonly stopRun: (run: RoundRunRow, reason: string) => Promise<void>;
+  /** Where each task's loop is now, and who takes "Repair them all" on its results. */
   readonly rebuild: { readonly now: LoopNowSource; readonly repair: ResultRepairTaker };
   /** The ids of the tasks whose watch is active. */
   readonly activeWatches: () => Promise<readonly string[]>;
@@ -31,14 +30,11 @@ export function buildHooks(input: {
         id: 'loops',
         item: workDispatchTaker({
           get: async task => await input.runs.get(task),
-          stopRun: async (run, reason) => await input.runner.stopRun(run, reason),
+          stopRun: input.stopRun,
         }),
       },
     ],
-    'board.loop-now': () => [
-      { id: 'loops', item: input.loopNow },
-      { id: 'rebuild', item: input.rebuild.now },
-    ],
+    'board.loop-now': () => [{ id: 'loops', item: input.rebuild.now }],
     'board.result-repair': () => [{ id: 'loops', item: input.rebuild.repair }],
     // What still runs on a topic, from Loops' side: the tasks whose watch is active (Asks reads it before archiving a topic).
     'topic.activity:loops': { active: input.activeWatches },

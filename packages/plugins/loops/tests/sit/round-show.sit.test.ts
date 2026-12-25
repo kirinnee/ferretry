@@ -49,7 +49,8 @@ beforeAll(async () => {
   await boot(home);
   // Loops starts off and needs the Board. A line written by hand waits for the owner's yes, so the owner's own command turns both on.
   const turned = await fy(['plugin', 'on', 'loops', '--with-needs', '--no-restart']);
-  if (turned.code !== 0) throw new Error(`turning loops on answered ${String(turned.code)}: ${turned.err}${turned.out}`);
+  if (turned.code !== 0)
+    throw new Error(`turning loops on answered ${String(turned.code)}: ${turned.err}${turned.out}`);
   await stop();
   await boot(home);
 }, 100_000);
@@ -62,7 +63,12 @@ afterAll(async () => {
 async function boot(home: string): Promise<void> {
   const launch = testDaemon(path.join(ROOT, 'packages/core/kernel/host/fyd.ts'));
   logs = '';
-  const started = Bun.spawn([...launch.cmd], { cwd: ROOT, env: { ...env, ...launch.env }, stdout: 'pipe', stderr: 'pipe' });
+  const started = Bun.spawn([...launch.cmd], {
+    cwd: ROOT,
+    env: { ...env, ...launch.env },
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
   let ready = false;
   const pump = async (stream: ReadableStream<Uint8Array>) => {
     for await (const chunk of stream) {
@@ -144,24 +150,5 @@ describe('fy round over the real daemon', () => {
     const verdict = await fy(['round', 'verdict', 'F12', '--ready', '--sha', HEAD]);
     expect(verdict.code).toBe(1);
     expect(verdict.err).not.toBe('');
-  }, 60_000);
-
-  test('the design verb is on the real manifest: a bad answer is a usage sentence, and the owner is not the design reviewer', async () => {
-    const bare = await fy(['round', 'design', 'F12', '--decision', 'patch']);
-    expect(bare.code).not.toBe(0);
-    expect(bare.err).toContain('--invariant');
-    const answer = await fy([
-      'round',
-      'design',
-      'F12',
-      '--decision',
-      'redesign',
-      '--invariant',
-      'one owner per row',
-      '--why',
-      'three doors',
-    ]);
-    expect(answer.code).toBe(1);
-    expect(answer.err).not.toBe('');
   }, 60_000);
 });

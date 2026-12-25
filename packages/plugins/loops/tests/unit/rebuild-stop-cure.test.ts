@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'bun:test';
 import type { SeatStop } from '../../daemon/lib/rebuild/ports.ts';
-import { playOut, rebuildRig, type RebuildRig } from '../support/rebuild-rig.ts';
+import { act, playOut, rebuildRig, type RebuildRig } from '../support/rebuild-rig.ts';
 
 const MINUTE = 60_000;
 const LIMIT: Omit<SeatStop, 'atMs'> = { by: 'limit', why: 'its login ran out of what it may spend' };
@@ -100,6 +100,79 @@ describe('a builder the login limit stopped', () => {
 
     expect((await r.rounds.round('F12', 1))?.missed).toBe(true);
     expect((await r.told()).some(line => line.includes('was not finished after'))).toBe(true);
+  });
+});
+
+describe('a builder somebody else brought back', () => {
+  it('should have its clock begin when it was brought back, not at its first start', async () => {
+    const r = await rebuildRig();
+    await r.tick();
+    r.fakes.advance(60 * MINUTE);
+    const builder = stopBuilder(r, LIMIT);
+    r.fakes.advance(3 * 60 * MINUTE);
+    // The owner raised the limit and pressed resume before the loop looked.
+    builder.state = 'live';
+    r.fakes.endedBy.delete(builder.ferret);
+    r.fakes.lastStarts.set(builder.ferret, r.fakes.now);
+    r.fakes.advance(30 * MINUTE);
+
+    await r.tick();
+
+    expect((await r.rounds.round('F12', 1))?.missed).not.toBe(true);
+    expect(builder.state).toBe('live');
+  });
+
+  it('should be stopped with whole minutes in the reason when its own are over', async () => {
+    const r = await rebuildRig();
+    await r.tick();
+    const reasons: string[] = [];
+    const stopAll = r.fakes.loopFerrets.stopAll;
+    r.fakes.loopFerrets.stopAll = async (ferret, why) => {
+      reasons.push(why);
+      return await stopAll(ferret, why);
+    };
+    r.fakes.advance(60 * MINUTE + 16_000);
+    stopBuilder(r, LIMIT);
+    await r.tick();
+    r.fakes.advance(31 * MINUTE);
+
+    await r.tick();
+
+    expect(reasons.filter(why => why.includes('minutes are over'))).toEqual(['its 30 minutes are over']);
+  });
+});
+
+describe('a limit that waits', () => {
+  it('should read the folder once for the stop, not at every look', async () => {
+    const r = await rebuildRig();
+    await r.tick();
+    stopBuilder(r, LIMIT);
+    r.fakes.wakeRefused = 'the login has nothing left';
+
+    for (let look = 0; look < 20; look += 1) {
+      await r.tick();
+      r.fakes.advance(15_000);
+    }
+
+    expect(r.fakes.folderReads).toBe(1);
+  });
+});
+
+describe('a reviewer that ended', () => {
+  it('should be judged by its answer, not by how it ended: it is replaced as before', async () => {
+    const r = await rebuildRig();
+    await r.tick();
+    await act(r, {});
+    await r.tick();
+    const reviewer = r.fakes.live('review:')[0];
+    if (reviewer === undefined) throw new Error('nobody reviews');
+    r.fakes.endedBy.set(reviewer.ferret, { by: 'other', why: 'the owner stopped it', atMs: r.fakes.now });
+    reviewer.state = 'ended';
+
+    await r.tick();
+
+    expect(r.fakes.seated.filter(each => each.slot.startsWith('review:'))).toHaveLength(2);
+    expect((await r.rounds.round('F12', 1))?.missed).not.toBe(true);
   });
 });
 

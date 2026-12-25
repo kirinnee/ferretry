@@ -1,4 +1,4 @@
-/** Builds the rebuild loop over the rows both loops share: the one place that knows who answers which of its ports. */
+/** Builds the loop over the stored rows: the one place that knows who answers which of its ports. */
 import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import type { WorkerDb } from '@ferretry/kernel/worker-db';
@@ -26,7 +26,7 @@ import { History } from './history.ts';
 import { leadFolder } from './lead-folder.ts';
 import { NowSource } from './now.ts';
 import { type RepairTaker, resultsWiring } from './pass-results-wiring.ts';
-import type { LoopElsewhere, LoopParts, TriesFor } from './ports.ts';
+import type { LoopParts, PassWords, TriesFor } from './ports.ts';
 import { missingRuntimes } from './runtimes-here.ts';
 import { type SeatOfFerret, SeatStore } from './seat-store.ts';
 import type { ShortPlans } from './short-plan.ts';
@@ -37,13 +37,6 @@ import { createSeatWords } from './words.ts';
 /** How often every run is looked at. An answer, a start and an ended ferret make it look at once. */
 const REBUILD_TICK_SECONDS = 15;
 const REBUILD_JOB = 'loops-rebuild';
-
-/**
- * Said to the lead of a run that an older program started with the loop that is gone, once, at the first look of this one. The run is ended
- * as stopped (its ferrets are stopped as at every end) and stays readable; nothing is started in its place.
- */
-const OLD_LOOP_GONE =
-  'an update took this older kind of loop away. Its ferrets are stopped and its work is still in the folder. Start the loop again if the task still needs one';
 
 /** Who sits where, what a weighing is about, and the one write of an answer (which makes the engine look at once). */
 interface LoopAnswers {
@@ -58,8 +51,10 @@ interface LoopAnswers {
 }
 
 export interface RebuildWiring {
-  /** What today's runner leaves to this loop. */
-  readonly elsewhere: LoopElsewhere;
+  /** Ends a run: the lead's stop, and the Board's for a task that failed. */
+  readonly stop: (run: RoundRunRow, reason: string) => Promise<void>;
+  /** What the lead is told of a pass. */
+  readonly passWords: PassWords;
   readonly start: RebuildStart;
   /** What the dampener's, the checkpointer's and the redesign check's answers are held against. */
   readonly answers: LoopAnswers;
@@ -154,12 +149,8 @@ export function buildRebuild(input: {
     },
   });
   return {
-    elsewhere: {
-      gone: OLD_LOOP_GONE,
-      owns: run => RebuildEngine.owns(run),
-      stop: async (run, reason) => await engine.stop(run, reason),
-      passWords: passWords({ runs: parts.runs, books, board: parts.board, tries }),
-    },
+    stop: async (run, reason) => await engine.stop(run, reason),
+    passWords: passWords({ runs: parts.runs, books, board: parts.board, tries }),
     start: new RebuildStart({ ...shared, plans: input.plans, kick }),
     answers: {
       seatOf: async (task, ferret) => await seats.seatOf(task, ferret),

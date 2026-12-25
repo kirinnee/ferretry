@@ -11,6 +11,7 @@ import {
   tinyPlanForm,
 } from '../../contract/index.ts';
 import { buildRunVerbs } from '../../cli/lib/run-commands.ts';
+import { factsOf } from '../../daemon/lib/rounds/adapters.ts';
 import { ShortPlans, TINY_MOVES, boardHasPlan, isTiny } from '../../daemon/lib/rebuild/short-plan.ts';
 import { RebuildStart, passWords } from '../../daemon/lib/rebuild/start.ts';
 import type { RoundBoard } from '../../daemon/lib/rounds/ports.ts';
@@ -36,6 +37,7 @@ const THREE_LINES = [
 const NO_PLAN = {
   size: 'tiny',
   risk: 'low',
+  judgedTiny: true,
   specMarkdown: undefined,
   specDigest: undefined,
   specApproved: false,
@@ -146,7 +148,7 @@ describe('a tiny task starts a loop from three lines', () => {
     );
 
     const boarded = await starting(fakes => {
-      fakes.task = facts({ size: 'tiny' });
+      fakes.task = facts({ size: 'tiny', judgedTiny: true });
     });
     const wins = await refusal(boarded.start.start(LEAD, 'a', 'F12', { ...REQUEST, plan: THREE_LINES }));
     expect(wins.message).toContain('has a plan on the Board, and that one wins');
@@ -168,6 +170,62 @@ describe('a tiny task starts a loop from three lines', () => {
     await refusal(start.start(LEAD, 'a', 'F12', { ...REQUEST, plan: THREE_LINES }));
 
     expect(await plans.read('F12')).toBeUndefined();
+  });
+});
+
+describe('who judged a task tiny', () => {
+  const view = (history: readonly { type: string }[], tags: readonly string[] = []) =>
+    ({
+      id: 'F12',
+      projectId: 'unfiled',
+      assignee: null,
+      owner: 'fy-lead',
+      links: { prs: [] },
+      history,
+      work: {
+        kind: 'make',
+        stage: 'work',
+        triage: {
+          size: 'tiny',
+          risk: { level: 'low', tags },
+          emergency: false,
+          discovery: null,
+          assumptions: [],
+        },
+      },
+    }) as never;
+
+  it('should call a task tiny only when the Board’s own test holds and a person’s triage stands in its history', () => {
+    expect(factsOf(view([{ type: 'created' }, { type: 'triaged' }])).judgedTiny).toBe(true);
+  });
+
+  it('should not call a task tiny that a ferret started or claimed without anybody judging it', () => {
+    expect(factsOf(view([{ type: 'created' }, { type: 'started' }])).judgedTiny).toBe(false);
+  });
+
+  it('should not call a task tiny whose risk carries a tag the review tags do not know', () => {
+    expect(factsOf(view([{ type: 'triaged' }], ['prod'])).judgedTiny).toBe(false);
+  });
+
+  it('should refuse the three lines of a task nobody judged, name the next step, and add no plan when a file is there', async () => {
+    const { start, plans } = await starting(fakes => {
+      fakes.task = facts({ ...NO_PLAN, judgedTiny: false });
+    });
+
+    const refused = await refusal(start.start(LEAD, 'a', 'F12', { ...REQUEST, plan: THREE_LINES }));
+
+    expect(refused.message).toContain('nobody triaged it');
+    expect(refused.message).toContain('triage it first');
+    await plans.put('F12', { text: THREE_LINES.trim(), by: 'owner', at: 1 });
+    expect((await refusal(start.start(LEAD, 'b', 'F12', REQUEST))).message).toContain('nobody has judged it tiny');
+    expect((await plans.over({ facts: async () => facts({ ...NO_PLAN, judgedTiny: false }) } as never).facts('F12'))?.specMarkdown)
+      .toBeUndefined();
+  });
+
+  it('should take the same task once it was judged', async () => {
+    const { start } = await starting();
+
+    expect((await start.start(LEAD, 'a', 'F12', { ...REQUEST, plan: THREE_LINES })).state).toBe('active');
   });
 });
 
@@ -194,10 +252,8 @@ describe('the door the short plan comes in by', () => {
 
   it.each([
     ['the Board has a plan', { specMarkdown: SPEC, specApproved: true }],
-    ['it is no longer tiny', { size: 'small' as const }],
-    ['its risk is higher', { risk: 'medium' as const }],
-    ['its risk is not known', { risk: undefined }],
-    ['it has a review tag', { reviewTags: ['security'] as never }],
+    ['it is no longer judged tiny', { size: 'small' as const, judgedTiny: false }],
+    ['it is only marked tiny, and nobody judged it', { judgedTiny: false }],
   ])('should add nothing when %s', async (_name, over) => {
     const { plans } = plansOf();
     await put(plans);
@@ -229,7 +285,7 @@ describe('the door the short plan comes in by', () => {
 
   it('should tell tiny from the rest', () => {
     expect(isTiny(facts(NO_PLAN))).toBe(true);
-    expect(isTiny(facts({ ...NO_PLAN, size: 'small' }))).toBe(false);
+    expect(isTiny(facts({ ...NO_PLAN, judgedTiny: false }))).toBe(false);
   });
 });
 
@@ -265,7 +321,7 @@ describe('a whole loop on three lines', () => {
   it('should stop with today’s sentence when the task has become larger', async () => {
     const { r } = await tiny();
     await r.tick();
-    r.fakes.task = facts({ ...NO_PLAN, size: 'small' });
+    r.fakes.task = facts({ ...NO_PLAN, size: 'small', judgedTiny: false });
 
     await r.tick();
 

@@ -10,12 +10,11 @@
  * WHO RUNS THE COMMANDS. A command is text a ferret wrote into a spec. It runs ONLY when the spec carries an approval, and then
  * as the LEAD (`RoundCommands`: the lead's limits slice, a sealed environment with no secret, killed at a timeout), never with the
  * daemon's own reach: the same rule the watch probes keep. A task whose spec is not approved is refused before this is called.
- * Before EVERY command the runner's guard is asked (`mayRun`): a stop, a restart or a re-versioned spec launches no further one.
+ * Before EVERY command the loop's guard is asked (`mayRun`): a stop, a restart or a re-versioned spec launches no further one.
  */
 import { z } from 'zod';
 import { type BuiltCheck, ROUND_TIMES, checkName } from '../../../contract/index.ts';
 import { MAX_CHECKPOINT_BYTES } from '../round-store.ts';
-import type { CheckResult } from './assess.ts';
 import type { RoundCommands } from './ports.ts';
 
 /** What one command left: kept so the lead (and the next fixer) can read why a check failed. */
@@ -143,6 +142,3 @@ export async function runCheckpoint(input: {
   });
 }
 
-/** The commands' results as the judge's check list: each about the commit it ran on (only the head's are counted). */
-export const localChecks = (checkpoint: Checkpoint): readonly CheckResult[] =>
-  checkpoint.commands.map(command => ({ name: command.name, sha: command.sha, status: command.status }));

@@ -1,6 +1,6 @@
 /**
- * PUTTING A TASK ON THE REBUILD LOOP, and the words of its pass. Who may start it and what the task must be are today's rules
- * (`../rounds/runs-service.ts`); what is NOT refused here is anything the owner already said yes to: a check that only GitHub runs is
+ * PUTTING A TASK ON THE LOOP, and the words of its pass. Only its holder or the owner may start it, and
+ * only for a make task in the work stage. What is NOT refused here is anything the owner already said yes to: a check that only GitHub runs is
  * named with the pass, and with fewer reviewer runtimes than wanted each area is read by those that are there.
  */
 import { ApiError } from '@ferretry/kernel/contract';
@@ -22,7 +22,7 @@ import type { BookStore } from './book-store.ts';
 import { type ReadPlan, planOf, shownOnlyOnGitHub } from './plan.ts';
 import { type ShortPlans, TINY_MOVES, boardHasPlan, isTiny, withShortPlan } from './short-plan.ts';
 import { commitRef } from './tries.ts';
-import type { LoopElsewhere, LoopFerrets, Tries } from './ports.ts';
+import type { LoopFerrets, PassWords, Tries } from './ports.ts';
 
 export interface StartDeps {
   readonly runs: RunStore;
@@ -104,7 +104,7 @@ export class RebuildStart {
         throw refused(
           422,
           'invalid',
-          `${task} is not a tiny task (tiny, low risk, no review tag), so it takes its plan from the Board: leave --plan out`,
+          `${task} is not judged a tiny task (nobody triaged it as tiny, low risk, no review tag), so it takes its plan from the Board: triage it first, or write a plan the usual way, and leave --plan out`,
         );
       if (boardHasPlan(seen))
         throw refused(422, 'invalid', `${task} has a plan on the Board, and that one wins: leave --plan out`);
@@ -120,6 +120,9 @@ export class RebuildStart {
     const facts = given === undefined || running ? seen : withShortPlan(seen, given);
     const plan = planOf(facts);
     const problems = plan.ok ? [] : tiny && facts.specMarkdown === undefined ? [noPlanWords(task)] : [...plan.error];
+    // Marked tiny but never judged: the way to a loop is a judgement, or a plan.
+    if (!plan.ok && !tiny && seen.size === 'tiny')
+      problems.push('nobody has judged it tiny: triage it (size tiny, risk low), or write a plan the usual way');
     if (!commands.reaches(lead, request.folder))
       problems.push(`${request.folder} is not ${lead}'s work folder or inside it`);
     const { builder, reviewers, verifier } = request.runtimes;
@@ -174,7 +177,7 @@ export const besideWords = (sha: string): string => `Beside your branch, not on 
  * The task's note keeps all of it; the message is cut at 300 letters (`forLead`), so what the lead must DO stands first.
  */
 export const passWords =
-  (deps: PassDeps): LoopElsewhere['passWords'] =>
+  (deps: PassDeps): PassWords =>
   async (entry, sha, board) => {
     const book = await deps.books.read(entry.task);
     const ours = book.tries.some(each => each.generation === entry.generation && each.sha === sha);

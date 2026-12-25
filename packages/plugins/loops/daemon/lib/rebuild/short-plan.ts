@@ -15,9 +15,12 @@ export const TINY_MOVES = 'a tiny task moves by itself when you finish it';
 
 const isShortDigest = (digest: string | undefined): boolean => digest?.startsWith(SHORT_DIGEST) === true;
 
-/** Tiny, low in risk and with no review tag: the only task that may be built by three lines nobody was asked about. */
-export const isTiny = (facts: Pick<TaskFacts, 'size' | 'risk' | 'reviewTags'>): boolean =>
-  facts.size === 'tiny' && facts.risk === 'low' && facts.reviewTags.length === 0;
+/**
+ * Judged tiny by somebody (`TaskFacts.judgedTiny`): the only task that may be built by three lines nobody was asked about. A task
+ * the Board merely marked tiny when a ferret started or claimed it does not count, and neither does one whose `triaged` event has
+ * left the window of history it is read from: that is the safe side, and the lead gets the ordinary refusal.
+ */
+export const isTiny = (facts: Pick<TaskFacts, 'judgedTiny'>): boolean => facts.judgedTiny;
 
 /** The plan stands on the Board itself (a short plan put in by this door does not count). */
 export const boardHasPlan = (facts: Pick<TaskFacts, 'specMarkdown' | 'specDigest'>): boolean =>

@@ -7,6 +7,7 @@
 import type { LoopRole } from '../../../contract/index.ts';
 import { STORED_ROLE } from '../../../contract/index.ts';
 import type { Epoch, Ledger } from '../rounds/ledger.ts';
+import { inLine } from './line-words.ts';
 import type { LoopFerrets, SeatStop } from './ports.ts';
 import type { SeatRow, SeatStore } from './seat-store.ts';
 
@@ -59,8 +60,6 @@ export type SeatState =
 export type TurnState =
   | SeatState
   | { readonly kind: 'ended'; readonly ferret: string; readonly overTime?: true; readonly stop?: SeatStop };
-
-const inLine = (waitsFor: string): string => `it stands in line for ${waitsFor}`;
 
 export class Seats {
   constructor(private readonly deps: SeatDeps) {}
@@ -161,7 +160,7 @@ export class Seats {
       return { kind: 'waits', why: inLine(seen.waitsFor), ferret };
     }
     if (nowMs() - since <= minutes * 60_000) return { kind: 'runs', ferret };
-    await ferrets.stopAll(ferret, `its ${String(minutes)} minutes are over`);
+    await ferrets.stopAll(ferret, `its ${String(Math.round(minutes))} minutes are over`);
     return { kind: 'ended', ferret, overTime: true };
   }
 }
