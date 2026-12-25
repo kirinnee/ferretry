@@ -18,7 +18,7 @@ import type {
 } from '../../lib/secrets/limits.ts';
 
 /** The slice of the kernel's config service this adapter uses. */
-export type LimitsConfig = Pick<ConfigPort, 'collection' | 'fileState' | 'write'>;
+export type LimitsConfig = Pick<ConfigPort, 'collection' | 'fileState' | 'writeAsOwner'>;
 
 /**
  * A secret's limits as `config/vault-limits/<NAME>.yaml`, read live and written through the config service, so the
@@ -75,7 +75,7 @@ export class ConfigSecretLimits implements SecretLimitsSource, SecretLimitsAdmin
       programs: body.programs ?? answer.limits.programs,
     };
     // Only the list the person named is sent, a file that is not there yet included.
-    const outcome = await this.config.write(VaultLimitsFile, file, {
+    const outcome = await this.config.writeAsOwner(VaultLimitsFile, file, {
       patch: {
         ...(body.hosts === undefined ? {} : { hosts: [...next.hosts] }),
         ...(body.programs === undefined ? {} : { programs: [...next.programs] }),

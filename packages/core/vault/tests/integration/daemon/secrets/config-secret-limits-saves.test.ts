@@ -55,13 +55,13 @@ function parkedFirstWrite(port: ConfigPort) {
   let parked = false;
   const gated = {
     ...port,
-    write: async (...args: Parameters<ConfigPort['write']>) => {
+    writeAsOwner: async (...args: Parameters<ConfigPort['writeAsOwner']>) => {
       if (!parked) {
         parked = true;
         reached.resolve(undefined);
         await gate.promise;
       }
-      return await port.write(...args);
+      return await port.writeAsOwner(...args);
     },
   } as ConfigPort;
   return { gated, reached: reached.promise, release: () => gate.resolve(undefined) };

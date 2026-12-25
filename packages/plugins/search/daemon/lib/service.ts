@@ -224,6 +224,13 @@ export class SearchService {
     };
   }
 
+  /** Whether a setup loosens: it names the key of a provider not in effect, or raises the cap. */
+  loosens(request: SearchSetupRequest): boolean {
+    const now = this.config();
+    const added = (request.providers ?? []).some(provider => !now.providers.some(entry => entry.provider === provider));
+    return added || (request.dailyCap !== undefined && request.dailyCap > now.dailyCap);
+  }
+
   /**
    * The caller's own setup: the whole ordered provider list, each naming its key (`key: ${secret:NAME}`), and/or the
    * cap, as ONE write of the file. In effect when the caller is the owner; otherwise held for the owner and answered as sentences.

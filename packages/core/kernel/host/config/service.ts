@@ -53,6 +53,7 @@ import { StoreDamagedError } from '../state/errors.ts';
 import type { HostFs } from '../state/host-fs.ts';
 import { createStatePort } from '../state/state-port.ts';
 import { acceptedConfigFile, acceptedName, pathOfAcceptedName } from './accepted.ts';
+import { PasskeyAsked } from './own-save.ts';
 import {
   type AnyConfigDef as ConfigDef,
   assertNoSharedPaths,
@@ -233,6 +234,8 @@ export interface ConfigFilesOptions {
     readonly removal: boolean;
     readonly sentences: readonly string[];
     readonly secretAdd?: true;
+    /** The person's own save (`ConfigPort.writeAsOwner`): the judge may throw {@link PasskeyAsked} instead of holding it. */
+    readonly ownSave?: true;
   }) => boolean;
 }
 
@@ -892,7 +895,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
         writeOutcome(
           await writeAsOwner(pluginId, def as ConfigDef, name, edit, {
             byPlugin: true,
-            judge: ownJudge(pluginId, () => pathOf(pluginId, def as ConfigDef, name)),
+            judge: ownJudge(pluginId, () => pathOf(pluginId, def as ConfigDef, name), true),
             ...(writeOptions.ifMatch === undefined ? {} : { ifMatch: writeOptions.ifMatch }),
           }),
         ),
@@ -973,7 +976,9 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
   const askJudge = (writeOptions: ConfigWriteOptions, sentences: readonly string[], removal: boolean): boolean => {
     try {
       return writeOptions.judge?.(sentences, removal) === true;
-    } catch {
+    } catch (error) {
+      // The passkey is asked for before anything is written, never swallowed into a hold.
+      if (error instanceof PasskeyAsked) throw error;
       return false;
     }
   };
@@ -1005,9 +1010,10 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
 
   /** A plugin's own write: Gate's judge, never a confirmation of its own. */
   const ownJudge =
-    (plugin: string, path: () => string) =>
+    (plugin: string, path: () => string, ownSave = false) =>
     (sentences: readonly string[], removal: boolean): boolean =>
-      options.judge?.({ plugin, path: path(), removal, sentences }) === true;
+      options.judge?.({ plugin, path: path(), removal, sentences, ...(ownSave ? { ownSave: true as const } : {}) }) ===
+      true;
 
   /**
    * The refusal of a target that cannot be read — the one check every writer makes (`writeLocked`, the owner's write

@@ -231,7 +231,7 @@ describe('a write the kernel refuses or finds changed under it', () => {
       collection: () => new Map(),
       fileState: () => ({ state: 'absent', inEffect: false, sentences: [] }),
       etag: async () => 'absent',
-      write: async () => ({ kind: 'conflict' }),
+      writeAsOwner: async () => ({ kind: 'conflict' }),
     };
     const settings = new LoopSettings(config as never, allowAll);
     const failure = await thrown(() => settings.write(owner, 'machine', { set: { usdPerDay: 1 }, unset: [] }));

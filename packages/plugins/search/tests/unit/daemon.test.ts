@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'bun:test';
+import { governedDeviceStanding } from '@ferretry/core-gate/contract/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import { MAX_TEXT_BODY_BYTES, type Log, type OutboundSecretOutcome } from '@ferretry/kernel/contract';
 import { config as hostConfig, state as hostState } from '@ferretry/kernel/host';
 import type { DaemonImplementation, Manifest } from '@ferretry/kernel/manifest';
-import { type DrivenClock, ferret, fixedClock, owner, testHost } from '@ferretry/kernel/testing';
+import { type DrivenClock, ferret, fixedClock, owner, standInAdmission, testHost } from '@ferretry/kernel/testing';
 import {
   SEARCH_CONFIG,
   SEARCH_LEDGER_STATE,
@@ -91,6 +92,7 @@ async function hostFor(
     readonly real?: ReturnType<typeof realConfig>;
     readonly plugin?: DaemonImplementation<Manifest>;
     readonly clock?: DrivenClock;
+    readonly gate?: ReturnType<typeof standInAdmission>;
   } = {},
 ) {
   const world = servers(options.answer);
@@ -101,6 +103,7 @@ async function hostFor(
     // Search needs the Vault only for the Settings screen's key paste; the key it SPENDS is `vault` above, the kernel's.
     fakes: { vault: new FakeVault() },
     ...(options.clock === undefined ? {} : { clock: options.clock }),
+    ...(options.gate === undefined ? {} : { gate: options.gate }),
     fetch: world.fetch,
   });
   return { host, seen: world.seen };
@@ -484,6 +487,40 @@ describe('Settings › Web search routes', () => {
     expect(view.held).toEqual([expect.stringContaining('BRAVE_API_KEY')]);
     expect((await host.tool('web_search', { query: 'q' }, asFerret)).text).toBe(OFF);
     expect(seen).toEqual([]);
+    await host.stop();
+  });
+
+  test('from a paired device a setup that loosens asks for the passkey first and writes nothing; with it, one passkey covers key and cap', async () => {
+    let proofs = 0;
+    let claimed = 0;
+    const base = standInAdmission(() => owner());
+    const phone = governedDeviceStanding('phone');
+    const gate = {
+      ...base,
+      admit: (input: Parameters<typeof base.admit>[0]) => {
+        const decision = base.admit(input);
+        if (decision.outcome !== 'admitted') return decision;
+        const claimFreshStepUp = () => proofs > 0 && (proofs--, claimed++, true);
+        return { ...decision, standing: { ...phone, claimFreshStepUp } };
+      },
+    } as unknown as typeof base;
+    const { host } = await hostFor(undefined, { vault: stored('brave'), real: realConfig(true), gate });
+    const setup = async (body: unknown) => await host.request('PUT', '/v1/web-search/setup', { as: owner(), body });
+    const view = async () =>
+      SearchViewSchema.parse((await host.request('GET', '/v1/web-search', { as: owner() })).json());
+
+    const asked = await setup({ providers: ['brave'], dailyCap: 500 });
+    expect(asked.status).toBe(403);
+    expect(asked.json()).toMatchObject({ code: 'grant_step_up_required', demand: { act: 'loosen-config' } });
+    expect((await view()).providers).toEqual([]);
+
+    proofs = 1;
+    expect((await setup({ providers: ['brave'], dailyCap: 500 })).json()).toEqual({ outcome: 'applied', held: [] });
+    expect(claimed).toBe(1);
+    expect(await view()).toMatchObject({ providers: [{ provider: 'brave' }], dailyCap: 500 });
+
+    // Lowering the cap, or listing what is listed already, loosens nothing and asks nothing.
+    expect((await setup({ providers: ['brave'], dailyCap: 5 })).status).toBe(200);
     await host.stop();
   });
 

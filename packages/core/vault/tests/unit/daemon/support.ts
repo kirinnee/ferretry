@@ -148,22 +148,9 @@ export function fakeLimitsConfig(initial: Record<string, SecretLimits> = {}, bro
       inEffect: inEffect.has(name),
       sentences: held.get(name) ?? [],
     }),
-    write: async (_def, name = '', edit) => {
+    writeAsOwner: async (_def, name = '', edit) => {
       const before = inEffect.get(name);
-      const parsed =
-        typeof edit === 'string'
-          ? SecretLimitsSchema.parse(
-              Object.fromEntries(
-                edit
-                  .split('\n')
-                  .filter(Boolean)
-                  .map(line => {
-                    const [key, ...rest] = line.split(': ');
-                    return [key, JSON.parse(rest.join(': '))];
-                  }),
-              ),
-            )
-          : SecretLimitsSchema.parse({ ...before, ...edit.patch });
+      const parsed = SecretLimitsSchema.parse({ ...before, ...edit.patch });
       written.push(name);
       const widened = limitsLoosen(name, before, parsed);
       if (widened.length > 0) {
