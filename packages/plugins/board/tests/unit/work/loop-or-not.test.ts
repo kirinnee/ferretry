@@ -1,25 +1,8 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import {
-  requiredSections,
-  type Task,
-  type TaskId,
-  triageDepth,
-  type WorkBlock,
-  workSpecOf,
-} from '../../../contract/index.ts';
+import { type Task, type TaskId, type WorkBlock, workSpecOf } from '../../../contract/index.ts';
 import type { LoopDecision } from '../../../contract/loops-file.ts';
-import { BoardError } from '../../../daemon/lib/board/index.ts';
-import {
-  CHANGE_FOR_LOOP,
-  DONE_BY_MERGE,
-  LOOP_ASKED_WORDS,
-  LOOP_BUT_MERGE,
-  LOOPS_OFF_WORDS,
-  loopChange,
-  loopLine,
-  OWNER_WANTS_LOOP,
-} from '../../../daemon/lib/work/loop-decisions.ts';
+import { loopLine } from '../../../daemon/lib/work/loop-decisions.ts';
 import {
   type ReviewStanding,
   reviewRefusal,
@@ -28,13 +11,11 @@ import {
 } from '../../../daemon/lib/work/review-gate.ts';
 import { boardTask, NOW } from '../../support/board.ts';
 import { MemoryLoopDecisions } from '../../support/loop-decisions.ts';
-import { WorkOutcomes } from '../../../daemon/lib/work/work-outcomes.ts';
 import { reviewStandingOf } from '../../../daemon/lib/work/review-marks.ts';
 import { workWorld } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
 
 const LEAD = { kind: 'ferret', ferret: 'lead' } as const;
-const OWNER = { kind: 'owner' } as const;
 const F12 = 'F12' as TaskId;
 const approvedMergedGreen = () =>
   workSpecOf({
@@ -47,16 +28,6 @@ const approvedMergedGreen = () =>
 const fresh = (work: Partial<WorkBlock> = {}, over: Partial<Task> = {}): Task =>
   boardTask({ id: 'F12', owner: 'lead', assignee: 'lead', work: { kind: 'make', stage: 'triage', ...work }, ...over });
 
-const refusalOf = async (work: Promise<unknown>): Promise<BoardError> => {
-  try {
-    await work;
-  } catch (error) {
-    if (error instanceof BoardError) return error;
-    throw error;
-  }
-  throw new Error('expected a refusal');
-};
-
 const ferretSaid = (loop: 'yes' | 'no', at = NOW): LoopDecision => ({ loop, why: 'easy to see', by: 'ferret', at });
 const ownerSaid = (loop: 'yes' | 'no', words = 'no loop for this', at = NOW): LoopDecision => ({
   loop,
@@ -64,66 +35,6 @@ const ownerSaid = (loop: 'yes' | 'no', words = 'no loop for this', at = NOW): Lo
   by: 'owner',
   words,
   at,
-});
-
-describe('loopChange: what an answer does to the decision already there', () => {
-  it('should record a first answer by the ferret, with its why', () => {
-    const change = loopChange(undefined, { answer: 'no', why: 'a typo' }, 'ferret', NOW);
-    should(change).eql({ ok: true, changed: true, decision: { loop: 'no', why: 'a typo', by: 'ferret', at: NOW } });
-  });
-
-  it('should take the owner’s own words and mark the decision his', () => {
-    const change = loopChange(undefined, { answer: 'yes', why: 'it matters', said: 'loop it' }, 'ferret', NOW);
-    should(change).eql({
-      ok: true,
-      changed: true,
-      decision: { loop: 'yes', why: 'it matters', by: 'owner', words: 'loop it', at: NOW },
-    });
-  });
-
-  it('should take the owner’s answer as his words when he gives it himself', () => {
-    const change = loopChange(undefined, { answer: 'no', why: 'no loop please' }, 'owner', NOW);
-    should(change).eql({
-      ok: true,
-      changed: true,
-      decision: { loop: 'no', why: 'no loop please', by: 'owner', words: 'no loop please', at: NOW },
-    });
-  });
-
-  it('should leave the same answer as it was: the first row and its words stay', () => {
-    const prior = ownerSaid('no');
-    should(loopChange(prior, { answer: 'no', why: 'again' }, 'ferret', NOW)).eql({
-      ok: true,
-      changed: false,
-      decision: prior,
-    });
-    const ferret = ferretSaid('yes');
-    should(loopChange(ferret, { answer: 'yes', why: 'again' }, 'ferret', NOW)).eql({
-      ok: true,
-      changed: false,
-      decision: ferret,
-    });
-  });
-
-  it('should let a ferret turn round its own answer, and the owner turn round anyone’s', () => {
-    const turned = loopChange(ferretSaid('no'), { answer: 'yes', why: 'it hurts' }, 'ferret', NOW);
-    should(turned.ok && turned.decision.loop).equal('yes');
-    const byOwner = loopChange(ownerSaid('no'), { answer: 'yes', why: 'now loop', said: 'loop it now' }, 'ferret', NOW);
-    should(byOwner.ok && byOwner.decision).containEql({ loop: 'yes', by: 'owner', words: 'loop it now' });
-  });
-
-  it('should refuse a ferret that turns the owner’s word round without new words of his', () => {
-    const change = loopChange(
-      ownerSaid('no', 'no loop, just a quick check'),
-      { answer: 'yes', why: 'I think so' },
-      'ferret',
-      NOW,
-    );
-    should(change.ok).be.false();
-    should(change.ok ? '' : change.words)
-      .containEql('no loop, just a quick check')
-      .and.containEql('--loop-said');
-  });
 });
 
 describe('loopLine: the one line the plan item and the task show', () => {
@@ -161,109 +72,7 @@ describe('a no-loop standing holds nothing back and says nothing', () => {
   });
 });
 
-describe('fy task triage: the loop answer of a make task', () => {
-  it('should refuse a make task triaged without the answer while Loops is live, and show the words to add', async () => {
-    const loops = new MemoryLoopDecisions('on');
-    const world = workWorld([fresh()], { loops });
-
-    const refused = await refusalOf(world.work.triage(F12, { triage: triage() }, LEAD));
-
-    should(refused.message).equal(LOOP_ASKED_WORDS);
-    should(world.store.cards.get(F12)?.work.stage).equal('triage');
-    should(loops.rows.size).equal(0);
-  });
-
-  it('should write the decision and a history line when the answer comes with the triage', async () => {
-    const loops = new MemoryLoopDecisions('on');
-    const world = workWorld([fresh()], { loops });
-
-    await world.work.triage(F12, { triage: triage(), loop: { answer: 'no', why: 'easy to see and undo' } }, LEAD);
-
-    should(loops.rows.get('F12')).containEql({ loop: 'no', why: 'easy to see and undo', by: 'ferret' });
-    should(world.loopNotes).have.length(1);
-    should(world.loopNotes[0]).match(/^Loop: no \(.*: easy to see and undo\)$/u);
-    should(world.store.cards.get(F12)?.work.triage).not.be.undefined();
-  });
-
-  it('should ask nothing of a task that is not a make task, or while Loops is off, or without the port', async () => {
-    const findOut = workWorld([fresh({ kind: 'find-out' })], { loops: new MemoryLoopDecisions('on') });
-    await findOut.work.triage(F12, { triage: triage({ kind: 'find-out' }) }, LEAD);
-    should(findOut.store.cards.get(F12)?.work.triage?.kind).equal('find-out');
-
-    const off = workWorld([fresh()], { loops: new MemoryLoopDecisions('off') });
-    await off.work.triage(F12, { triage: triage() }, LEAD);
-    should(off.store.cards.get(F12)?.work.triage).not.be.undefined();
-
-    // An answer given all the same is no failure, and nothing is kept of it.
-    const loops = new MemoryLoopDecisions('off');
-    const given = workWorld([fresh()], { loops });
-    await given.work.triage(F12, { triage: triage(), loop: { answer: 'yes', why: 'it hurts' } }, LEAD);
-    should(given.store.cards.get(F12)?.work.triage).not.be.undefined();
-    should(loops.rows.size).equal(0);
-    should(given.loopNotes).eql([]);
-
-    const plain = workWorld([fresh()]);
-    await plain.work.triage(F12, { triage: triage() }, LEAD);
-    should(plain.store.cards.get(F12)?.work.triage).not.be.undefined();
-  });
-
-  it('should keep the owner’s word: a ferret cannot turn it round, and new words of his can', async () => {
-    const loops = new MemoryLoopDecisions('on');
-    loops.rows.set('F12', ownerSaid('no', 'no loop, just a quick check'));
-    const world = workWorld([fresh()], { loops });
-
-    const refused = await refusalOf(
-      world.work.triage(F12, { triage: triage(), loop: { answer: 'yes', why: 'I think it hurts' } }, LEAD),
-    );
-    should(refused.code).equal('forbidden');
-    should(loops.rows.get('F12')?.loop).equal('no');
-
-    await world.work.triage(
-      F12,
-      { triage: triage(), loop: { answer: 'yes', why: 'he asked for a loop', said: 'loop it' } },
-      LEAD,
-    );
-    should(loops.rows.get('F12')).containEql({ loop: 'yes', by: 'owner', words: 'loop it' });
-  });
-
-  it('should not ask again when the task already has its answer (a re-triage), nor treat an unreadable file as one', async () => {
-    const loops = new MemoryLoopDecisions('on');
-    loops.rows.set('F12', ferretSaid('yes'));
-    const world = workWorld([fresh()], { loops });
-    await world.work.triage(F12, { triage: triage() }, LEAD);
-    should(loops.rows.get('F12')?.loop).equal('yes');
-
-    // A file that cannot be read asks nothing and writes nothing: a review is asked for as before.
-    const unreadable = new MemoryLoopDecisions('unreadable');
-    const damaged = workWorld([fresh()], { loops: unreadable });
-    await damaged.work.triage(F12, { triage: triage(), loop: { answer: 'no', why: 'easy' } }, LEAD);
-    await damaged.work.triage(F12, { triage: triage() }, LEAD);
-    should(unreadable.rows.size).equal(0);
-    should(damaged.store.cards.get(F12)?.work.triage).not.be.undefined();
-  });
-});
-
-describe('what the loops plugin reads: board.work.loopOf and withoutLoop', () => {
-  const portOf = (loops: MemoryLoopDecisions) => {
-    const world = workWorld([fresh()], { loops });
-    const settle = async <T>(work: () => Promise<T>) => ({ ok: true as const, value: await work() });
-    // The ports of the world's work service are the ones WorkOutcomes reads.
-    const ports = { loops } as unknown as ConstructorParameters<typeof WorkOutcomes>[0];
-    return new WorkOutcomes(ports, world.board as never).port(settle as never);
-  };
-
-  it('should answer the decision, and undefined when none was made or the file cannot be read', async () => {
-    const loops = new MemoryLoopDecisions('on');
-    loops.rows.set('F12', ferretSaid('no'));
-    loops.rows.set('F13', ferretSaid('yes'));
-    const port = portOf(loops);
-    should(await port.loopOf(F12)).equal('no');
-    should(await port.loopOf('F13' as TaskId)).equal('yes');
-    should(await port.loopOf('F14' as TaskId)).be.undefined();
-    loops.mode = 'unreadable';
-    should(await port.loopOf(F12)).be.undefined();
-  });
-
+describe('an answer an older build kept', () => {
   it('should say "without a loop" only for a decision no', async () => {
     const loops = new MemoryLoopDecisions('on');
     loops.rows.set('F12', ownerSaid('no'));
@@ -273,63 +82,6 @@ describe('what the loops plugin reads: board.work.loopOf and withoutLoop', () =>
     should(await loops.withoutLoop('F14' as TaskId)).be.false();
     loops.mode = 'unreadable';
     should(await loops.withoutLoop(F12)).be.false();
-  });
-});
-
-describe('his word through the service (lazaro, 24 Dec)', () => {
-  it('should keep his word on an answer the ferret already gave: ferret yes, his yes, then a ferret no is refused', async () => {
-    const loops = new MemoryLoopDecisions('on');
-    const world = workWorld([fresh()], { loops });
-    await world.work.triage(F12, { triage: triage(), loop: { answer: 'yes', why: 'it hurts' } }, LEAD);
-    should(loops.rows.get('F12')?.by).equal('ferret');
-
-    await world.work.triage(F12, { loop: { answer: 'yes', why: 'he asked', said: 'yes, loop it' } }, LEAD);
-    should(loops.rows.get('F12')).containEql({ loop: 'yes', by: 'owner', words: 'yes, loop it' });
-    should(world.loopNotes.at(-1)).containEql('says the owner said: "yes, loop it"');
-
-    const refused = await refusalOf(world.work.triage(F12, { loop: { answer: 'no', why: 'I think not' } }, LEAD));
-    should(refused.code).equal('forbidden');
-    should(loops.rows.get('F12')?.loop).equal('yes');
-  });
-});
-
-describe('fy task loop: the answer alone, after the triage', () => {
-  const at = (stage: WorkBlock['stage']) => fresh({ stage, triage: triage({ size: 'small' }) });
-
-  it('should write the file and a note at spec and at work, and never touch the task itself', async () => {
-    for (const stage of ['spec', 'work'] as const) {
-      const loops = new MemoryLoopDecisions('on');
-      const world = workWorld([at(stage)], { loops });
-      const before = world.store.cards.get(F12);
-
-      await world.work.triage(F12, { loop: { answer: 'no', why: 'he said no loop', said: 'no loop' } }, OWNER);
-
-      should(loops.rows.get('F12')).containEql({ loop: 'no', by: 'owner', words: 'no loop' });
-      should(world.loopNotes[0]).containEql('the owner: "no loop"');
-      should(world.store.cards.get(F12)).equal(before);
-    }
-  });
-
-  it('should refuse a task that is not a make task before built, a helper, an unreadable file, and a ferret over his word', async () => {
-    const loops = new MemoryLoopDecisions('on');
-    const done = workWorld([fresh({ stage: 'built' })], { loops });
-    should((await refusalOf(done.work.triage(F12, { loop: { answer: 'no', why: 'x' } }, LEAD))).code).equal('invalid');
-    const findOut = workWorld([fresh({ kind: 'find-out', stage: 'work' })], { loops });
-    should((await refusalOf(findOut.work.triage(F12, { loop: { answer: 'no', why: 'x' } }, LEAD))).code).equal(
-      'invalid',
-    );
-
-    const damaged = workWorld([at('work')], { loops: new MemoryLoopDecisions('unreadable') });
-    should((await refusalOf(damaged.work.triage(F12, { loop: { answer: 'no', why: 'x' } }, LEAD))).message).containEql(
-      'cannot be read',
-    );
-
-    const kept = new MemoryLoopDecisions('on');
-    kept.rows.set('F12', ownerSaid('yes', 'loop it'));
-    const held = workWorld([at('work')], { loops: kept });
-    should((await refusalOf(held.work.triage(F12, { loop: { answer: 'no', why: 'x' } }, LEAD))).code).equal(
-      'forbidden',
-    );
   });
 });
 
@@ -347,9 +99,16 @@ describe('a plan that says merged green keeps that check with no loop', () => {
   });
 });
 
-describe('a tiny ask decided loop yes is not quick', () => {
-  const his = (): Task => boardTask({ id: 'F12', assignee: 'lead' });
+describe('fy task triage asks nothing about a loop', () => {
+  it('should take a make task without an answer, note none, and send a tiny one to work, whatever an older build kept', async () => {
+    const loops = new MemoryLoopDecisions('on');
+    loops.rows.set(F12, ferretSaid('yes'));
+    const tiny = workWorld([boardTask({ id: 'F12', assignee: 'lead' })], { loops });
+    await tiny.work.triage(F12, { triage: triage({ size: 'tiny' }) }, { kind: 'owner' });
+    should(tiny.store.cards.get(F12)?.work.stage).equal('work');
+    should(tiny.store.cards.get(F12)?.work.triage?.quick).equal(true);
 
+<<<<<<< dd1966d85b993373c2ad2b685b4080c9c89fada8
   it('should stay in New for its plan, where a tiny with no loop goes to work at once', async () => {
     const loopsNo = new MemoryLoopDecisions('on');
     const quick = workWorld([his()], { loops: loopsNo });
@@ -849,5 +608,11 @@ describe('where a loop stopped, the answer can still be asked', () => {
       OWNER,
     );
     should((await loops.of(F12)) as { loop: string }).containEql({ loop: 'no' });
+=======
+    const small = workWorld([fresh()], { loops: new MemoryLoopDecisions('on') });
+    const answer = await small.work.triage(F12, { triage: triage() }, LEAD);
+    should(answer.route).equal('spec');
+    should(JSON.stringify(small.store.cards.get(F12)?.history)).not.match(/loop/iu);
+>>>>>>> 7ad23c5d9852e81352e5244d847f6a7081d3cf5a
   });
 });
