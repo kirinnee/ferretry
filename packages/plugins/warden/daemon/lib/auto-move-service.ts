@@ -111,6 +111,11 @@ export { moveNote } from './auto-move-words.ts';
 /** No login could take the ferret: a DEFINITE answer, reached only after every guard of `failover` (identity, hold, open approval). */
 export class NoMoveTargetError extends Error {}
 
+/** Whether this runtime's login is the terminal's own sign-in (`store: host`), by the runtime's word or the login row's: nothing ever reads it for a move. */
+const isTerminalLogin = (runtime: FleetRuntimeView, facts: PackFleetFacts): boolean =>
+  runtime.credential.store === 'host' ||
+  facts.credentials.find(row => row.id === runtime.credential.id)?.store === 'host';
+
 /** Logins is asked for a fresh number at most once a minute for the whole Warden, and once an hour for a login whose numbers said none has room. */
 const NUMBERS_MIN_GAP_MS = 60_000;
 const NUMBERS_NONE_AGAIN_MS = 60 * 60_000;
@@ -776,31 +781,9 @@ export class WardenAutoMoveService {
 
   /** The facts every ferret at a usage limit of ONE look is judged from: read once, by the first of them. */
   private async factsOfThisLook(): Promise<PackFleetFacts> {
-    if (this.lookFacts !== undefined) return this.lookFacts;
-    let facts = await this.ports.facts();
-    // Nobody reads the number of a resting login, so a marked target's number is nearly always older than the rule and it would only be
-    // ASKED about, never moved to. Ask Logins for a fresh one of each marked, own-store login whose number is too old, ONCE per look and
-    // just before anything is chosen (a read Logins gives at most once a minute per login; the terminal's own sign-in is never named).
-    const { refreshNumbers } = this.ports;
-    const old = [
-      ...new Set(
-        facts.runtimes
-          .filter(runtime => {
-            const login = facts.credentials.find(credential => credential.id === runtime.credential.id);
-            return (
-              login?.allowAutoMove === true && login.store !== 'host' && noFreshReading(runtime, facts) !== undefined
-            );
-          })
-          .map(runtime => runtime.credential.id),
-      ),
-    ];
-    if (refreshNumbers !== undefined && old.length > 0) {
-      await this.askNumbers(old);
-      this.ports.journal.record('fleet.warden_move_number_read', { logins: old });
-      facts = await this.ports.facts().catch(() => facts);
-    }
-    this.lookFacts = facts;
-    return facts;
+    // ONE read per look. A fresh number of a marked login is asked for in {@link freshNumbers}, the one way to ask, with its bounds.
+    this.lookFacts ??= await this.ports.facts();
+    return this.lookFacts;
   }
 
   private async consider(
@@ -869,12 +852,11 @@ export class WardenAutoMoveService {
           minHeadroomPercent: settings.minHeadroomPercent,
         });
       let ranked = rank(facts);
-      if (subject.near !== undefined) {
-        const refreshed = await this.freshNumbers(subject, ranked.ready, facts, config, nowMs);
-        if (refreshed !== undefined) {
-          facts = refreshed;
-          ranked = rank(facts);
-        }
+      const refreshed = await this.freshNumbers(subject, ranked.ready, facts, config, nowMs);
+      if (refreshed !== undefined) {
+        facts = refreshed;
+        ranked = rank(facts);
+        if (wave === undefined) this.lookFacts = refreshed;
       }
       const ready =
         subject.near === undefined ? ranked.ready : nearTargets(ranked.ready, facts, subject, config, this.nearPlaced);
@@ -891,7 +873,7 @@ export class WardenAutoMoveService {
           // The terminal's own sign-in is never read before a move, so without a number that is there it is no target: no move, and
           // ONE line to the lead (no question to the owner) that says why.
           const terminal = ranked.ready.find(
-            runtime => runtime.credential.store === 'host' && nearNumberOld(runtime, facts) === true,
+            runtime => isTerminalLogin(runtime, facts) && nearNumberOld(runtime, facts) === true,
           );
           return await this.nearNoRoom(subject, memory, nowMs, config, terminal?.credential.id);
         }
@@ -957,7 +939,8 @@ export class WardenAutoMoveService {
   }
 
   /**
-   * Just before a near-limit move: ask Logins for a fresh number of the candidates whose own is too old. The terminal's own
+   * Just before a move at a usage limit or near it: ask Logins for a fresh number of the MARKED candidates whose own is too old
+   * (a resting login's number is nearly always older than the rule, so it would only be asked about, never moved to). The terminal's own
    * sign-in is NEVER named: the owner allowed that read for a person's add, sign-in and Check now only. At most once a minute
    * for the whole Warden, and when the numbers then said none has room, not again for this login and window for an hour. The ask
    * waits at most {@link NUMBERS_READ_BOUND_MS} (a slow login must not hold the one lock every other ferret's move runs under);
@@ -977,12 +960,21 @@ export class WardenAutoMoveService {
     const ids = [
       ...new Set(
         ready
-          .filter(runtime => runtime.credential.store !== 'host' && nearNumberOld(runtime, facts) === true)
+          .filter(runtime => {
+            if (isTerminalLogin(runtime, facts)) return false;
+            if (facts.credentials.find(row => row.id === runtime.credential.id)?.allowAutoMove !== true) return false;
+            return subject.near === undefined
+              ? noFreshReading(runtime, facts) !== undefined
+              : nearNumberOld(runtime, facts) === true;
+          })
           .map(runtime => runtime.credential.id),
       ),
     ];
     if (ids.length === 0) return undefined;
-    const key = `${subject.agent}|${subject.near?.window ?? ''}|${subject.near?.resetsAt ?? ''}`;
+    const key =
+      subject.near === undefined
+        ? `${subject.agent}|${subject.trigger}|${subject.resetAt ?? ''}`
+        : `${subject.agent}|${subject.near.window}|${subject.near.resetsAt}`;
     const none = this.numbersFoundNone.get(key);
     if (none !== undefined && nowMs - none < NUMBERS_NONE_AGAIN_MS) return undefined;
     if (nowMs - this.lastNumbersMs < NUMBERS_MIN_GAP_MS) return undefined;
@@ -999,18 +991,16 @@ export class WardenAutoMoveService {
     } catch {
       return undefined;
     }
-    const placeable = nearTargets(
-      rankMoveTargets({
-        source: subject,
-        facts: fresh,
-        targets: config.autoMove.targets,
-        minHeadroomPercent: config.autoMove.minHeadroomPercent,
-      }).ready,
-      fresh,
-      subject,
-      config,
-      new Set(),
-    );
+    const rankedAgain = rankMoveTargets({
+      source: subject,
+      facts: fresh,
+      targets: config.autoMove.targets,
+      minHeadroomPercent: config.autoMove.minHeadroomPercent,
+    }).ready;
+    const placeable =
+      subject.near === undefined
+        ? rankedAgain.filter(runtime => noFreshReading(runtime, fresh) === undefined)
+        : nearTargets(rankedAgain, fresh, subject, config, new Set());
     if (placeable.length === 0) this.numbersFoundNone.set(key, nowMs);
     return fresh;
   }

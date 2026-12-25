@@ -241,7 +241,7 @@ export function nearTargets(
   facts: PackFleetFacts,
   subject: AutoMoveSubject,
   config: WardenConfig,
-  placed: ReadonlySet<string>,
+  placed: { has(wrapper: string): boolean },
 ): readonly FleetRuntimeView[] {
   const percent = nearLimitPercentOf(config.autoMove);
   const from = subject.near?.usedPercent ?? 100;

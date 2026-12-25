@@ -182,6 +182,8 @@ function subject(
     readonly facts?: () => Promise<typeof fleetFacts>;
     /** The call that asks Logins for a fresh number of these logins. Left out: the port is absent. */
     readonly refresh?: (loginIds: readonly string[]) => Promise<void> | void;
+    /** The kernel's clock for the bound on the ask: `expire` runs the action at once, as a clock whose ten seconds are over. */
+    readonly expireAsk?: boolean;
     readonly launchOf?: () => Promise<{ readonly model: string; readonly effort?: string } | undefined>;
     readonly ledger?: unknown;
     /** What the mover is told when the facts cannot be read, for a provider outage a test can end. */
@@ -231,6 +233,14 @@ function subject(
     },
     ...(options.mask === undefined ? {} : { mask: options.mask }),
     facts: options.facts ?? (async () => fleetFacts),
+    ...(options.expireAsk === true
+      ? {
+          after: (_delayMs: number, action: () => void) => {
+            action();
+            return () => undefined;
+          },
+        }
+      : {}),
     ...(options.refresh === undefined
       ? {}
       : {
@@ -3844,6 +3854,28 @@ describe('the fresh number a move to a marked login is judged on', () => {
     should(asked[0]).not.containEql('claude-c-login');
     should(rig.recorded.moves.length).be.above(0);
     should(rig.recorded.journal).containEql('fleet.warden_move_number_read');
+  });
+
+  it('should ask at most three times in two hours at a limit when no marked login ever has room, and write three journal lines', async () => {
+    const asked: (readonly string[])[] = [];
+    const rig = subject({ facts: async () => world(new Date(NOW - 5 * MINUTE)), refresh: ids => void asked.push(ids) });
+    rig.recorded.agents.set('f1', 'claude-a-wrapper');
+    for (let look = 0; look <= 480; look += 1)
+      await rig.sweep(NOW + look * 15_000, config(), [limited('f1', 'rate_limited', 'claude-a-wrapper')]);
+    should(asked.length).be.belowOrEqual(3);
+    should(asked.length).be.aboveOrEqual(1);
+    should(rig.recorded.journal.filter(kind => kind === 'fleet.warden_move_number_read')).have.length(asked.length);
+  });
+
+  it('should go on after the bound when a login reads too slowly: no number, nobody kept waiting', async () => {
+    const rig = subject({
+      facts: async () => world(new Date(NOW - 5 * MINUTE)),
+      refresh: async () => await new Promise<void>(() => undefined),
+      expireAsk: true,
+    });
+    rig.recorded.agents.set('f1', 'claude-a-wrapper');
+    await rig.sweep(NOW, config(), [limited('f1', 'rate_limited', 'claude-a-wrapper')]);
+    should(rig.recorded.moves).have.length(0);
   });
 
   it('should ask nothing when every number is already fresh', async () => {
