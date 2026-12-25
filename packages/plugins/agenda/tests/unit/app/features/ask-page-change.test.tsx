@@ -498,7 +498,7 @@ describe('Change on the Board’s plan and spec question', () => {
   });
 });
 
-describe('a list row never sends Change without the box', () => {
+describe('a list row never answers a choice of the Board', () => {
   const row = (raiser: string) =>
     ({
       type: 'agenda',
@@ -507,11 +507,14 @@ describe('a list row never sends Change without the box', () => {
       raiser,
       raisedBy: raiser === 'board' ? 'person' : 'agent',
     }) as never;
-  it('offers no one-tap default when the Board’s recommended answer is Change; any other default stays', () => {
-    const shown = { type: 'choice', etag: 'e', recommended: 'change' } as const;
-    expect(agendaInPlace(row('board'), shown)).toBeUndefined();
-    expect(agendaInPlace(row('mcp'), shown)).toEqual({ label: 'Use default' });
-    expect(agendaInPlace(row('board'), { type: 'choice', etag: 'e', recommended: 'approve' })).toEqual({
+  it('offers no one-tap answer to a plan or to how a topic runs, whatever is recommended', () => {
+    // The plan's three options, and the two of "How should this topic run?".
+    for (const recommended of ['approve', 'change', 'not-now', 'own', 'ask'])
+      expect(agendaInPlace(row('board'), { type: 'choice', etag: 'e', recommended })).toBeUndefined();
+  });
+  it('keeps the one-tap answer of a Got it of the Board and of a choice of a ferret', () => {
+    expect(agendaInPlace(row('board'), { type: 'got-it', etag: 'e' })).toEqual({ label: 'Got it' });
+    expect(agendaInPlace(row('mcp'), { type: 'choice', etag: 'e', recommended: 'approve' })).toEqual({
       label: 'Use default',
     });
   });
