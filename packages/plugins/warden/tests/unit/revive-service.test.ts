@@ -1402,7 +1402,12 @@ it('a persisted hourly cap and breaker hold the obligation until the limit frees
     const before: ReviveState = {
       ...EMPTY_REVIVE_STATE,
       sessions: {
-        a: { revivedAt: ago(3600), attempts: 3, crashRevives: 0, recent: [ago(3500), ago(3400), ago(3300)] },
+        a: {
+          revivedAt: ago(3600),
+          attempts: 6,
+          crashRevives: 0,
+          restarts: [ago(3500), ago(3400), ago(3300), ago(3200), ago(3100), ago(3000)],
+        },
       },
       ...(breaker ? { breaker: { openedAt: ago(20), until: new Date(NOW + 30_000).toISOString(), why: 'pause' } } : {}),
     };
