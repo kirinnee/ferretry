@@ -351,22 +351,22 @@ describe('the program never passes through the daemon', () => {
     if (!place.ok) throw new Error('unplaceable');
     const env = { PATH: process.env.PATH ?? '/usr/bin:/bin' };
     const spawn = bunSpawn(env, () => undefined, {}, env);
-    const exitCodes: (number | null)[] = [];
+    const ends: unknown[] = [];
     const done = await installPinnedArchive(w.kernel, {
       ...(await w.options()),
       candidate: {
         path: place.value,
         refusal: 'refused',
         accept: async path => {
-          const { exitCode } = await spawn.run(path, ['--version'], { timeout: milliseconds(300) });
-          exitCodes.push(exitCode);
+          const { exitCode, signal } = await spawn.run(path, ['--version'], { timeout: milliseconds(300) });
+          ends.push({ exitCode, signal });
           return exitCode === 0;
         },
       },
     });
     expect(done).toEqual({ installed: false, sentence: 'refused' });
-    // 128 + SIGKILL: it was running, and the time limit ended it.
-    expect(exitCodes).toEqual([137]);
+    // No exit code of its own: it was running, and the time limit ended it by a signal.
+    expect(ends).toEqual([{ exitCode: null, signal: expect.stringMatching(/^SIG(?:TERM|KILL)$/u) }]);
     expect(await readFile(w.path, 'utf8')).toBe('the existing install');
     expect(await left(w)).toEqual(['tool']);
     expect(await stat(place.value).catch(() => undefined)).toBeUndefined();
