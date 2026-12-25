@@ -16,6 +16,7 @@ const FILES: readonly (readonly [string, string])[] = [
   // Logins' REAL change service and its port: the mark is written the way Logins writes it, by the caller's own act.
   ['@ferretry/plugin-logins', 'daemon/lib/changes/port.ts'],
   ['@ferretry/plugin-logins', 'daemon/lib/changes/service.ts'],
+  ['@ferretry/plugin-logins', 'contract/index.ts'],
 ];
 
 /**
