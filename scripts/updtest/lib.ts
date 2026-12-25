@@ -160,7 +160,17 @@ export async function startDaemon(tag: string, tree: TreeKey): Promise<Started> 
   say(`started ${tree} fyd as pid ${child.pid}; log ${log}`);
   for (;;) {
     const text = existsSync(log) ? readFileSync(log, 'utf8') : '';
-    if (/\bfyd \S+ ready \(/u.test(text)) return { pid: child.pid, ready: true, exited: false, log, ms: Date.now() - started };
+    if (/\bfyd \S+ ready \(/u.test(text)) {
+      // relay off in the FILE as well as in the environment (a home must not hold a config/ folder before its first boot): write it now, live, then read the log back
+      mkdirSync(join(HOME, 'config'), { recursive: true });
+      writeFileSync(join(HOME, 'config/connections.yaml'), `direct:\n  host: 127.0.0.1\n  port: ${PORT}\nrelay:\n  - source: discovery\n    enabled: false\ntunnel:\n  enabled: false\nwebrtc:\n  enabled: false\n`);
+      await sleep(5000);
+      const after = readFileSync(log, 'utf8');
+      const dialled = /dialling the relay/iu.test(after);
+      say(`relay check: switched-off line ${/discovery relay entry is switched off/iu.test(after) ? 'SEEN' : 'NOT seen'}; dialling-the-relay line ${dialled ? 'SEEN (stopping)' : 'not seen'}`);
+      if (dialled) { process.kill(child.pid, 'SIGTERM'); throw new Error('the daemon dialled the relay: stopped'); }
+      return { pid: child.pid, ready: true, exited: false, log, ms: Date.now() - started };
+    }
     if (!alive(child.pid) || child.exitCode !== null) return { pid: child.pid, ready: false, exited: true, log, ms: Date.now() - started };
     if (Date.now() - started > 180_000) return { pid: child.pid, ready: false, exited: false, log, ms: Date.now() - started };
     await sleep(300);
