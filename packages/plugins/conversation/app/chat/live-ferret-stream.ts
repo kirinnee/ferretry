@@ -149,6 +149,7 @@ export function openLiveFerretStream(
       EVENTS_SOCKET,
       {},
       {
+        extra: 'wait',
         onFrame: data => {
           if (stopped) return;
           const at = Date.now();

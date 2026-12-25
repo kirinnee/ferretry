@@ -19,7 +19,7 @@
  * Pure: the caller reads the file and the accepted record, and stores the next record.
  */
 import type { AnyConfigDef as ConfigDef } from './claims.ts';
-import { judgeLoosening } from '../../contract/define.ts';
+import { judgeLoosening, type LooseningPlace } from '../../contract/define.ts';
 import { addedSecretReferenceSentences } from '../secrets.ts';
 import { type ConfigIssue, checkConfigText, keyBesideWordRefusal } from './check.ts';
 
@@ -79,6 +79,8 @@ export interface EvaluateInput {
   /** The etag of a text: the service's keyed digest of its UTF-8 bytes (`./etag.ts`); a caller with no key may use a plain sha256. */
   digest(text: string): string;
   readonly binary: string;
+  /** The file's name and which other files there are, for a def that judges a first file by what stood without one. */
+  readonly place?: LooseningPlace;
   /** How a text of this file is checked, when the caller keeps checks it already made; else {@link checkConfigText}. */
   check?(text: string): ReturnType<typeof checkConfigText>;
 }
@@ -161,7 +163,7 @@ export function evaluateConfig(input: EvaluateInput): EvaluatedConfig {
     // A file that was in effect and is gone: a deletion, which is an edit to the defaults.
     const defaults = defaultsOf(def);
     // judged even with no defaults: `after` is `undefined`, so a deletion can be a loosening (K5)
-    const sentences = judgeLoosening(def, previous.value, defaults);
+    const sentences = judgeLoosening(def, previous.value, defaults, input.place);
     if (sentences.length > 0)
       return kept('pending', previous, [], {
         etag: heldRemovalEtag(text => input.digest(text), previous.text, sentences),
@@ -191,7 +193,7 @@ export function evaluateConfig(input: EvaluateInput): EvaluatedConfig {
     // A file changed on disk that nobody acknowledged (a plugin's own write, a hand edit) and that adds a secret
     // reference waits for the owner: only an owner-written reference may be resolved by `kernel.secrets` (NN2).
     const sentences = [
-      ...judgeLoosening(def, previous?.value, checked.value),
+      ...judgeLoosening(def, previous?.value, checked.value, input.place),
       ...addedSecretReferenceSentences(previous?.value, checked.value),
     ];
     if (sentences.length > 0) {

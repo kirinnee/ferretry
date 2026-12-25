@@ -53,6 +53,7 @@ function mover(
   const ledger = options.ledger ?? { current: undefined };
   const asks = options.asks ?? { open: 0 };
   const proposals: unknown[] = [];
+  const moves: unknown[] = [];
   const because: string[] = [];
   const service = new WardenAutoMoveService({
     facts: async () => options.facts ?? fleet,
@@ -60,7 +61,9 @@ function mover(
     ownerHold: async () => options.hold,
     blockingJobs: async () => [],
     stopJobs: async () => ({ stopped: [], survivors: [] }),
-    move: async () => undefined,
+    move: async (...args) => {
+      moves.push(args);
+    },
     propose: async (proposal, why) => {
       proposals.push(proposal);
       because.push(why);
@@ -93,7 +96,7 @@ function mover(
           }),
     }),
   });
-  return { service, proposals, because, ledger, asks };
+  return { service, proposals, moves, because, ledger, asks };
 }
 
 const moveLogin = (m: Pick<ReturnType<typeof mover>, 'service'>) =>
@@ -119,6 +122,9 @@ describe('the revive asking for another login, through the real mover', () => {
     // Assert
     should(attempt).deepEqual({ kind: 'proposed', agent: 'claude-b-wrapper' });
     should(m.proposals).have.length(1);
+    // `config` has the automatic moves ON: the third death in a row still only PROPOSES, no login is changed by itself
+    should(config.autoMove.enabled).be.true();
+    should(m.moves).eql([]);
     should(m.because).deepEqual(['it died 3 times in a row on claude-a-wrapper']);
   });
 

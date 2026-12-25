@@ -446,6 +446,31 @@ describe('the start check and the fleet facts, from the Runtimes provider', () =
     ]);
   });
 
+  it('should keep the live ferrets’ limit, with its start, and let a row of the Usage feed neither replace nor bring it back', async () => {
+    const since = Date.parse('2026-10-18T07:00:00Z');
+    const facts = await new FleetFacts(
+      () => withRegistry(runtimes(), [{ ...(view('claude-main') as object), credential: { id: 'claude-login' } }]),
+      () => undefined,
+      () => ({
+        // The feed knows the same limit with no start (so it would HOLD) — and a limit of a login the ferrets did not name.
+        paneLimits: async () =>
+          [
+            { login: 'claude-login', notice: 'feed says so', spend: false },
+            { login: 'other-login', notice: 'feed only', spend: false },
+          ] as never,
+      }),
+      () => '2026-10-18T08:00:00Z',
+      () => ({
+        paneLimits: async () => new Map([['claude-login', { notice: 'ferret says so', spend: false, since }]]),
+      }),
+    ).facts();
+
+    should([...(facts.paneLimits?.entries() ?? [])]).deepEqual([
+      ['claude-login', { notice: 'ferret says so', spend: false, since }],
+      ['other-login', { notice: 'feed only', spend: false }],
+    ]);
+  });
+
   it('should carry the zone a device really reported, and none from Usage off or a Usage without it', async () => {
     const read = async (usage: (() => unknown) | undefined) =>
       (
