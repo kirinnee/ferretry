@@ -5,28 +5,49 @@
     display: flex;
     flex-direction: column;
     height: 100%;
+    box-sizing: border-box;
+    padding-top: 60px;
     background: var(--bg);
     color: var(--fg);
   }
-  header {
-    display: flex;
-    gap: 12px;
-    align-items: baseline;
-    padding: 12px 16px;
+  .bar {
+    padding: 8px 16px;
+    font-weight: 600;
+    color: var(--warn);
+    background: var(--surface);
     border-bottom: 1px solid var(--border);
   }
-  header strong {
-    font-size: 1.2em;
-  }
-  header span {
-    color: var(--fg-soft);
-  }
-  .urgent {
-    color: var(--warn);
+  .bar button {
+    margin-right: 12px;
   }
   fy-part {
     flex: 1;
-    min-height: 360px;
+    min-height: 0;
+  }
+  h1 {
+    margin: 0;
+    padding: 16px 16px 8px;
+    font-size: 18px;
+  }
+  .list {
+    overflow: auto;
+    padding: 0 16px 16px;
+  }
+  .row {
+    display: block;
+    width: 100%;
+    min-height: 44px;
+    margin-top: 8px;
+    padding: 8px 14px;
+    font: inherit;
+    text-align: left;
+    color: var(--fg);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+  }
+  .row.needs-you {
+    border-color: var(--warn);
   }
   p {
     padding: 24px;
@@ -34,14 +55,28 @@
   }
 </style>
 <script type="fy/face">
-  // One chat, nothing else. The ferret that needs you comes first; if none does, the first one.
-  face(({ ferrets, needsYou }) => {
-    const next = ferrets.find(f => f.state === 'needs-you') ?? ferrets[0];
-    if (!next) return `<main><p>No ferrets yet.</p></main>`;
-    const others = needsYou > 1 ? `<span class="urgent">${needsYou - 1} more need you</span>` : '';
-    return `<main>
-      <header><strong>${next.name}</strong>${others}</header>
-      <fy-part name="chat" ferret="${next.id}"></fy-part>
-    </main>`;
+  // One chat at a time, filling the window with its own name on top and its message box at the bottom. Which one: the one you
+  // chose here, else the one that is open, else the one that needs you. With none of them you get the list, never an empty box.
+  const ORDER = ['needs-you', 'working', 'starting', 'waits', 'idle', 'stopped'];
+  const [, choose] = state('chosen', 0);
+  tap('pick', ({ value }) => choose(Number(value)));
+  tap('list', () => choose(0));
+  const MAX = 30; // at most this many rows when none is open
+
+  face(({ ferrets, needsYou, open }) => {
+    const [chosen] = state('chosen', 0);
+    if (ferrets.length === 0) return `<main><p>No ferrets yet. Start one and it shows up here.</p></main>`;
+    const next = ferrets.find(f => f.id === chosen) ?? ferrets.find(f => f.id === open) ?? ferrets.find(f => f.state === 'needs-you');
+    if (next) {
+      const others = needsYou - (next.state === 'needs-you' ? 1 : 0);
+      const more = others > 0 ? `${others} more ${others === 1 ? 'needs' : 'need'} you` : '';
+      return `<main><div class="bar"><button data-tap="list">All ferrets</button>${more}</div><fy-part name="chat" ferret="${next.id}"></fy-part></main>`;
+    }
+    const rows = [...ferrets]
+      .sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || a.id - b.id)
+      .slice(0, MAX)
+      .map(f => `<button class="row ${f.state}" data-tap="pick:${f.id}">${f.name}: ${f.state}, ${f.minutes} min</button>`)
+      .join('');
+    return `<main><h1>Pick a ferret to talk to</h1><div class="list">${rows}</div></main>`;
   });
 </script>
