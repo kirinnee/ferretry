@@ -1,6 +1,7 @@
 import { route, type RouteDecl } from '@ferretry/kernel/manifest';
 import { cap } from '../contract/index.ts';
 import { WARDEN_OVERRULED_AUDIT } from '../contract/command-overrule.ts';
+import { WARDEN_STOP_ACKED_AUDIT } from '../contract/stops.ts';
 
 const warden = cap('use');
 const wardenConfigure = cap('configure');
@@ -23,5 +24,23 @@ export const extraRoutes = [
     audit: { record: WARDEN_OVERRULED_AUDIT },
     guard: { none: 'one immutable refusal id only' },
     idempotent: { via: 'kernel', reconcile: 'GET /v1/warden/command-refusals' },
+  }),
+  // A ferret (or the owner) takes a stop over; a ferret answers only what was asked of it, from its own login, never from its words.
+  route('POST /v1/warden/stops/ack', {
+    minimum: 'authenticated',
+    caller: 'any',
+    capability: warden,
+    noStore: true,
+    audit: { record: WARDEN_STOP_ACKED_AUDIT },
+    guard: 'secrets',
+    naturallyIdempotent: 'a stop already taken is refused with its taker, so the same answer twice changes nothing',
+  }),
+  route('GET /v1/warden/stops', {
+    minimum: 'operator',
+    caller: 'person',
+    capability: warden,
+    noStore: true,
+    audit: { skip: 'a read of the open points: names and masked sentences' },
+    guard: 'secrets',
   }),
 ] as const satisfies readonly RouteDecl[];
