@@ -1,0 +1,240 @@
+import { afterEach, expect, test } from 'bun:test';
+import { SELF_CALLER, requestDigest } from '@ferretry/kernel/worker-db';
+import { AskFerretGoneError, type AskRef } from '../../../../contract/v2/index.ts';
+import { OutboxDrainer } from '../../../../daemon/lib/drainer.ts';
+import { REVIVE_WINDOW_MS } from '../../../../daemon/lib/store/outbox-tries.ts';
+import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
+
+/**
+ * AN ANSWER OF THE OWNER IS NEVER GIVEN UP. The real asks.sqlite on its worker, the real drainer and the real service, with a clock the
+ * test moves. A ferret that cannot be started (a money limit has stopped it, a person did) refuses every send the way the send path does
+ * ("the ferret could not be revived: …"); the answer must still be there when it runs again, however long that is, and then arrive ONCE.
+ * Before the cure the database gave up an effect after ten tries (about twenty minutes), moved it to `dead`, and nobody read it again.
+ */
+const T0 = Date.parse('2026-12-24T12:00:00.000Z');
+const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
+const REFUSAL = 'the ferret could not be revived: the loop is over its money limit';
+
+const rigs: AsksRig[] = [];
+afterEach(async () => {
+  for (const rig of rigs.splice(0)) await rig.dispose();
+});
+
+async function world() {
+  let t = T0;
+  const warned: string[] = [];
+  const rig = await asksRig({ nowMs: () => t, now: () => new Date(t).toISOString(), warn: message => void warned.push(message) });
+  rigs.push(rig);
+  const state = { stopped: true, gone: false, calls: 0 };
+  const typed: string[] = [];
+  const delivery = {
+    send: async (_ferret: string, _text: string, sendId: string): Promise<void> => {
+      state.calls += 1;
+      if (state.gone) throw new AskFerretGoneError('session not found: s1');
+      if (state.stopped) throw new Error(REFUSAL);
+      typed.push(sendId);
+    },
+  };
+  const drain = async (): Promise<number> =>
+    await new OutboxDrainer({
+      store: rig.store(),
+      nowMs: () => t,
+      warn: message => void warned.push(message),
+      delivery: () => delivery,
+      gone: async ({ effectId, ferret }) => await rig.service().answerNeverArrived(effectId, ferret),
+    }).drain();
+  /** Moves the clock in steps of `step` and drains at each, `ms` in all: the daemon's drain job as the days go by. */
+  const passes = async (ms: number, step = 5 * MINUTE): Promise<void> => {
+    for (let spent = 0; spent < ms; spent += step) {
+      t += step;
+      await drain();
+    }
+  };
+  const rows = async <Row>(sql: string): Promise<readonly Row[]> => {
+    const read = await rig.db().read<Row>(sql);
+    if (!read.ok) throw new Error(`read failed: ${read.error.kind}`);
+    return read.value;
+  };
+  const outbox = async () =>
+    await rows<{ effect_id: string; state: string; attempts: number }>(
+      'SELECT effect_id, state, attempts FROM outbox ORDER BY effect_id',
+    );
+  /** The ferret's ask, answered by the owner: one outbox row for the answer. */
+  const answered = async (n = 1): Promise<AskRef> => {
+    const ref = await rig
+      .service()
+      .view('s1')
+      .raise({ kind: 'yesno', title: `Ask ${n}`, why: 'why', raisedBy: 'agent', from: 's1' }, { requestId: `r${n}` });
+    await rig.service().view('agenda').answer(ref, { effect: 'approve' }, { requestId: `a${n}`, by: 'host' });
+    return ref;
+  };
+  /** The item the loop raised when the money limit stopped the ferret: it stays open whatever happens to the answer. */
+  const stopItem = async (): Promise<AskRef> =>
+    await rig
+      .service()
+      .view('plugin-a')
+      .raise({ kind: 'yesno', title: 's1 was stopped: over its limit', why: 'why', raisedBy: 'daemon' }, { requestId: 'stop1' });
+  return {
+    rig,
+    state,
+    typed,
+    warned,
+    drain,
+    passes,
+    rows,
+    outbox,
+    answered,
+    stopItem,
+    at: () => t,
+    to: (next: number) => void (t = next),
+  };
+}
+
+test('the start is refused for three days: the answer starts nothing, is still pending, the stop and its item stay, and after Go on it arrives ONCE', async () => {
+  const w = await world();
+  const stop = await w.stopItem();
+  const ref = await w.answered();
+  await w.passes(3 * DAY);
+  // Three days of refusals (a try every five minutes): nothing typed, nothing started, and the row is NOT dead.
+  expect(w.typed).toEqual([]);
+  expect(w.state.calls).toBeGreaterThan(800);
+  const held = await w.outbox();
+  expect(held).toHaveLength(1);
+  expect(held[0]?.state).toBe('pending');
+  expect(held[0]?.attempts).toBeGreaterThan(800);
+  expect((await w.rig.service().view('s1').show(ref))?.state).toBe('answered');
+  expect((await w.rig.service().view('plugin-a').show(stop))?.state).toBe('open');
+  // Go on: the ferret runs. The next try types the answer once, under the effect's own id.
+  w.state.stopped = false;
+  await w.passes(10 * MINUTE);
+  await w.passes(10 * MINUTE);
+  expect(w.typed).toHaveLength(1);
+  expect(w.typed[0]).toMatch(/^deliver:an_/u);
+  expect(await w.outbox()).toEqual([]);
+  expect((await w.rig.service().view('plugin-a').show(stop))?.state).toBe('open');
+}, 180_000);
+
+test('a restart of the daemon in between loses nothing: the same row, the same tries, one arrival after Go on', async () => {
+  const w = await world();
+  await w.answered();
+  await w.passes(DAY);
+  const before = await w.outbox();
+  expect(before[0]?.state).toBe('pending');
+  await w.rig.restart();
+  const after = await w.outbox();
+  expect(after).toEqual(before);
+  await w.passes(2 * DAY);
+  const later = await w.outbox();
+  expect(later[0]?.state).toBe('pending');
+  expect(later[0]?.attempts).toBeGreaterThan(before[0]?.attempts ?? Number.POSITIVE_INFINITY);
+  expect(w.typed).toEqual([]);
+  w.state.stopped = false;
+  await w.passes(10 * MINUTE);
+  await w.passes(10 * MINUTE);
+  expect(w.typed).toHaveLength(1);
+  expect(await w.outbox()).toEqual([]);
+}, 180_000);
+
+test('an ordinary answer to a ferret that runs: delivered once, the row gone, nothing said on the item', async () => {
+  const w = await world();
+  w.state.stopped = false;
+  const ref = await w.answered();
+  await w.passes(15 * MINUTE);
+  expect(w.typed).toHaveLength(1);
+  expect(w.state.calls).toBe(1);
+  expect(await w.outbox()).toEqual([]);
+  expect(await w.rows('SELECT text FROM ask_messages')).toEqual([]);
+  expect((await w.rig.service().view('s1').show(ref))?.state).toBe('answered');
+});
+
+test('an unreadable payload is ended with ONE warning and never retried (no spin)', async () => {
+  const w = await world();
+  w.state.stopped = false;
+  const made = await w.rig.db().mutate({
+    request: { caller: SELF_CALLER, requestId: 'junk-1', digest: requestDigest('junk-1'), result: '{}' },
+    statements: [],
+    outbox: [
+      { effectId: 'deliver:junk', kind: 'deliver', payload: 'not json at all' },
+      { effectId: 'deliver:shape', kind: 'deliver', payload: JSON.stringify({ ferret: 's1' }) },
+    ],
+  });
+  expect(made.ok).toBe(true);
+  await w.passes(30 * MINUTE, 5_000);
+  expect(w.state.calls).toBe(0);
+  expect(await w.outbox()).toEqual([]);
+  expect(w.warned.filter(message => message.includes('nobody can read'))).toHaveLength(2);
+}, 60_000);
+
+test('a ferret that is gone: the send says so, the answer ends after three looks, the item says it did not arrive, said once', async () => {
+  const w = await world();
+  w.state.gone = true;
+  const ref = await w.answered();
+  await w.passes(60_000, 10_000);
+  expect(w.typed).toEqual([]);
+  expect(await w.outbox()).toEqual([]);
+  const said = await w.rows<{ who: string; text: string }>('SELECT who, text FROM ask_messages');
+  expect(said).toHaveLength(1);
+  expect(said[0]?.text).toBe('s1 is gone, so your answer did not arrive.');
+  await w.passes(10 * MINUTE);
+  expect(await w.rows('SELECT text FROM ask_messages')).toHaveLength(1);
+  expect((await w.rig.service().view('s1').show(ref))?.state).toBe('answered');
+  expect(w.warned.some(message => message.includes('is gone'))).toBe(true);
+}, 60_000);
+
+test('a ferret reported gone twice and then found is never ended: it is stopped, not gone', async () => {
+  const w = await world();
+  w.state.gone = true;
+  await w.answered();
+  await w.passes(20_000, 10_000);
+  expect(await w.outbox()).toHaveLength(1);
+  w.state.gone = false;
+  await w.passes(10 * MINUTE);
+  await w.passes(10 * MINUTE);
+  expect(w.typed).toHaveLength(1);
+  expect(await w.rows('SELECT text FROM ask_messages')).toEqual([]);
+}, 60_000);
+
+test('answers given up under the old limit come back ONCE: a recent readable answer yes; an old one, an unreadable one and a tell no; a restart runs it no more', async () => {
+  const w = await world();
+  w.state.stopped = false;
+  // An answer made ten days ago, one made now, an unreadable row and a tell (no act): all four are `dead`, as the old limit left them.
+  w.to(T0 - 10 * DAY);
+  await w.answered(1);
+  w.to(T0);
+  await w.answered(2);
+  const added = await w.rig.db().mutate({
+    request: { caller: SELF_CALLER, requestId: 'junk-2', digest: requestDigest('junk-2'), result: '{}' },
+    statements: [],
+    outbox: [
+      { effectId: 'deliver:an_unreadable', kind: 'deliver', payload: 'nope' },
+      { effectId: 'tell:vault:s1', kind: 'deliver', payload: JSON.stringify({ ferret: 's1', text: 'hello' }) },
+    ],
+  });
+  expect(added.ok).toBe(true);
+  const killed = await w.rig.db().mutate({
+    request: { caller: SELF_CALLER, requestId: 'kill-1', digest: requestDigest('kill-1'), result: '{}' },
+    statements: [{ sql: "UPDATE outbox SET state = 'dead', attempts = 10" }],
+  });
+  expect(killed.ok).toBe(true);
+  // The two real answers by the time of their act: the old one first.
+  const [oldRow, recentRow] = await w.rows<{ effect_id: string }>(
+    "SELECT 'deliver:' || answer_id AS effect_id FROM ask_acts ORDER BY at",
+  );
+  expect(w.typed).toEqual([]);
+  const cutoff = new Date(w.at() - REVIVE_WINDOW_MS).toISOString();
+  expect(await w.rig.store().reviveLostAnswers(cutoff)).toBe(1);
+  const states = Object.fromEntries((await w.outbox()).map(row => [row.effect_id, `${row.state}/${row.attempts}`]));
+  expect(states[recentRow?.effect_id ?? '']).toBe('pending/0');
+  expect(states[oldRow?.effect_id ?? '']).toBe('dead/10');
+  expect(states['deliver:an_unreadable']).toBe('dead/10');
+  expect(states['tell:vault:s1']).toBe('dead/10');
+  // Once: a second call, and a call after a restart, bring nothing back and change nothing.
+  expect(await w.rig.store().reviveLostAnswers(cutoff)).toBe(0);
+  await w.rig.restart();
+  expect(await w.rig.store().reviveLostAnswers(cutoff)).toBe(0);
+  // The one that came back is delivered once.
+  await w.passes(10 * MINUTE);
+  await w.passes(10 * MINUTE);
+  expect(w.typed).toEqual([recentRow?.effect_id ?? '']);
+}, 60_000);

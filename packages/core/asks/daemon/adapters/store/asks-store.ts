@@ -103,6 +103,29 @@ export class AsksStore implements AsksStorePort {
     return unwrap(await this.db.readTx(plans.map(plan => ({ sql: plan.sql, params: plan.params, shape: 'point' }))));
   }
 
+  /** See {@link AsksStorePort.reviveLostAnswers}: one guarded UPDATE of the outbox, no schema change, recorded as the store's own write. */
+  async reviveLostAnswers(notBefore: string): Promise<number> {
+    const key = 'revive-lost-answers:1';
+    const done = unwrap(
+      await this.db.mutate({
+        request: { caller: SELF_CALLER, requestId: key, digest: requestDigest(key), result: '{}' },
+        statements: [
+          {
+            // `json_type` throws on text that is not JSON, so the CASE looks at `json_valid` first: an unreadable payload is left dead.
+            sql: `UPDATE outbox SET state = 'pending', attempts = 0, lease_until = 0
+                  WHERE state = 'dead' AND kind = 'deliver'
+                    AND CASE WHEN json_valid(payload)
+                         THEN json_type(payload, '$.ferret') = 'text' AND json_type(payload, '$.text') = 'text'
+                         ELSE 0 END
+                    AND effect_id IN (SELECT 'deliver:' || answer_id FROM ask_acts WHERE at >= ?)`,
+            params: [notBefore],
+          },
+        ],
+      }),
+    );
+    return done.replayed ? 0 : (done.statements[0]?.changes ?? 0);
+  }
+
   /** One short transaction of the search index's job: the store's own write, stamped as such, whose failure is `unavailable`. */
   async writeIndex(
     statements: readonly { readonly sql: string; readonly params: readonly unknown[] }[],
