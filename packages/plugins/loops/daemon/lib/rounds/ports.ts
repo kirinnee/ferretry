@@ -7,6 +7,7 @@ import type { ReviewTag } from '../../../contract/index.ts';
 import type { Result } from '@ferretry/std';
 import type { MovedBy } from '../items/texts.ts';
 import type { LeadStanding } from '../lead-standing.ts';
+import type { OwnerWords } from './owner-words.ts';
 import type { ChecksRead, RequiredChecks } from '@ferretry/plugin-pulls/contract';
 
 /** One live pull request of a task, as far as picking the run's own takes it (see `pull.ts`). */
@@ -50,6 +51,8 @@ export interface TaskFacts {
 export interface RoundBoard {
   /** The task, or `undefined` when there is none. */
   facts(task: string): Promise<TaskFacts | undefined>;
+  /** The owner's own words the task comes from, as the Board says whose they are. A Board that is off, or a task that is gone, THROWS: no role starts without them. */
+  words(task: string): Promise<OwnerWords>;
   /**
    * The JUDGE passed `sha`: the Board moves the task to built through its own stage rules (waits, deadline, spec). `moved: false`
    * says why not (the Board refused, in words) and the lead is told to make the move; it is never a failed judgement. A port that

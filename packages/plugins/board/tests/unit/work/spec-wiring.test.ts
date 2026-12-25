@@ -50,6 +50,7 @@ const rig = (setAutonomy?: (...args: unknown[]) => Promise<void>) => {
       serial: world.ports.serial,
       valid: (task: never) => task,
       actorOf: async () => ({ kind: 'owner' }) as never,
+      reviews: world.reviews,
     } as never,
     host: world.board,
     asks: {

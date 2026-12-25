@@ -72,6 +72,8 @@ export interface LaneFacts {
   readonly working: boolean;
   /** A proof is live (`work.proof`: a watch window or a stage run): it splits Built from Proving. */
   readonly proving: boolean;
+  /** A round run is on it now (Loops says so): a task at `work` with a run stands under Doing, with or without an assignee. Absent: no run is known. */
+  readonly onRounds?: boolean | undefined;
 }
 
 /** No ferret on it and no proof running. */
@@ -91,7 +93,7 @@ export const workLaneOf = (stage: CardStage, facts: LaneFacts): WorkLaneId => {
     case 'plans':
       return 'spec';
     case 'work':
-      return facts.working ? 'doing' : 'ready';
+      return facts.working || facts.onRounds === true ? 'doing' : 'ready';
     case 'built':
       return facts.proving ? 'proving' : 'built';
     case 'proven':
@@ -167,6 +169,7 @@ export const WORK_BADGES = [
   'stalled',
   'needs-you',
   'deadline',
+  'not-reviewed',
   'failed',
   'superseded',
   'dropped',
@@ -185,6 +188,11 @@ export interface BadgeFacts {
   readonly dangling: boolean;
   /** An open ask on it waits for the owner. */
   readonly asksOwner: boolean;
+  /**
+   * Built, proven or done with nobody else having looked: `not-reviewed` (a make task no round passed). A quick task wears no such word (owner, 24 Dec 9:47 PM: a task that is tiny IS tiny).
+   * Absent when it was reviewed, when it is not built, or when whether it was cannot be told (Loops off, the marks unreadable).
+   */
+  readonly review?: 'not-reviewed' | undefined;
 }
 
 /** The badges a task wears, in `WORK_BADGES` order. A finished task wears no deadline, blocked or needs-you badge. */
@@ -196,6 +204,7 @@ export const workBadges = (facts: BadgeFacts): readonly WorkBadge[] => {
     stalled: facts.stage === 'stalled',
     'needs-you': !finished && facts.asksOwner,
     deadline: !finished && facts.hasDeadline,
+    'not-reviewed': facts.review === 'not-reviewed',
     failed: facts.stage === 'failed',
     superseded: facts.stage === 'superseded',
     dropped: facts.dropped || facts.stage === 'dropped',
@@ -207,8 +216,16 @@ export const workBadges = (facts: BadgeFacts): readonly WorkBadge[] => {
  * A task's lane. "Working" is "a ferret is assigned" (`assignee`), "proving"
  * is a live proof on the block (`work.proof`): the lane follows them with the same row write.
  */
-export const workLaneOfTask = (task: { readonly work: WorkBlock; readonly assignee: string | null }): WorkLaneId =>
-  workLaneOf(task.work.stage, { working: task.assignee !== null, proving: task.work.proof !== undefined });
+export const workLaneOfTask = (task: {
+  readonly work: WorkBlock;
+  readonly assignee: string | null;
+  readonly onRounds?: boolean | undefined;
+}): WorkLaneId =>
+  workLaneOf(task.work.stage, {
+    working: task.assignee !== null,
+    proving: task.work.proof !== undefined,
+    onRounds: task.onRounds,
+  });
 
 /** The spec version a PR linked NOW is linked under: the stored spec's, none for a task with no spec. */
 export const linkedUnder = (work: WorkBlock): { readonly specVersion?: number } =>
