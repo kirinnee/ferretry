@@ -42,6 +42,14 @@ const ITEMS_PER_TOPIC = 6;
 /** Answered items listed under a topic that also has open ones: the rest are counted, so the open ones stay on the page. */
 const ANSWERED_PER_TOPIC = 4;
 const OLD_ITEMS = 12;
+/** What the page says when the list of questions was cut, so that nothing is asked twice for a question it could not look at. */
+const MORE_QUESTIONS_SENTENCE =
+  'The owner has more open questions than this page could look through, so one about your task may be missing here. Before you raise something about a task, read the task first: fy task show <id> (the lines under "For the owner" say what waits).';
+const NO_QUESTIONS: { readonly questions: readonly AskedQuestion[]; readonly more: boolean } = {
+  questions: [],
+  more: false,
+};
+
 /** Questions the owner was asked about this ferret's tasks that the page lists; the rest are counted. */
 const ASKED_LISTED = 5;
 const OLD_ANSWERED = 5;
@@ -420,8 +428,11 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
   }
   const asked = client
     .call('GET /v1/questions', { query: { ferret }, signal })
-    .then(answer => (answer as { questions?: readonly AskedQuestion[] }).questions ?? [])
-    .catch(() => [] as readonly AskedQuestion[]);
+    .then(answer => {
+      const read = answer as { questions?: readonly AskedQuestion[]; more?: boolean };
+      return { questions: read.questions ?? [], more: read.more === true };
+    })
+    .catch(() => NO_QUESTIONS);
   asked.catch(() => undefined);
   if (ownList.topics === undefined) {
     topicsFailure = new Error(ownList.topicsState === 'off' ? 'topics are off' : 'the daemon gave no topics');
@@ -600,9 +611,8 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
 
   // What stands on the owner's list for this ferret's tasks and is not its own item: one line each, nothing to press or close.
   const own = new Set(topics.flatMap(view => view.items.map(item => item.id)));
-  const questions = (await Promise.race([asked, aborted.then(() => [] as readonly AskedQuestion[])])).filter(
-    question => !own.has(question.id) && question.tasks.length > 0,
-  );
+  const read = await Promise.race([asked, aborted.then(() => NO_QUESTIONS)]);
+  const questions = read.questions.filter(question => !own.has(question.id) && question.tasks.length > 0);
   const ruleLines = rulePage(await ruleRows);
   const lines: string[] = [head, RECORD_SENTENCE, ...ruleLines, ...(signal.aborted ? [TIME_SENTENCE] : [])];
   let used = Buffer.byteLength(lines.join('\n')) + FOOTER_BYTES;
@@ -634,6 +644,8 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
     ]);
   if (questions.length > ASKED_LISTED)
     fit([`…and ${questions.length - ASKED_LISTED} more the owner was asked about your tasks.`]);
+  // The machine's list was cut: a question of this ferret's may stand beyond it, and saying nothing would make it ask the same thing again.
+  if (read.more) fit([MORE_QUESTIONS_SENTENCE]);
 
   // What he answered on the old board stands before the topics: it is what a ferret most needs to see.
   let oldAnsweredShown = 0;

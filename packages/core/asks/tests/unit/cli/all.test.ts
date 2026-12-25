@@ -70,6 +70,8 @@ function world(
   extra: { own?: Own[]; topicsOff?: boolean } = {},
   /** What the owner was asked about this ferret's tasks (`GET /v1/questions?ferret=`); absent: the daemon has no such route. */
   questions?: { id: string; title: string; tasks: string[] }[],
+  /** The machine's list of questions was cut at its hundred: the answer says there are more. */
+  cut = false,
 ): { client: AllClient; calls: string[] } {
   const calls: string[] = [];
   const client: AllClient = {
@@ -78,7 +80,7 @@ function world(
       if (route === 'GET /v1/questions' && questions !== undefined)
         return {
           questions: questions.map(each => ({ id: each.id, title: each.title, tasks: each.tasks })),
-          more: false,
+          more: cut,
         };
       if (route === 'GET /v1/agendas') {
         if (request?.query?.ferret !== ME) throw new Error(`unexpected ${route}`);
@@ -261,6 +263,17 @@ describe('fy agenda all', () => {
     for (const id of ['A311', 'A312', 'A313', 'A314', 'A315', 'A9']) expect(both).toContain(id);
     expect(both.indexOf('A315')).toBeLessThan(both.indexOf('Old-kind items (no topic):'));
     expect(both.indexOf('A9  approve')).toBeGreaterThan(both.indexOf('Old-kind items (no topic):'));
+  });
+
+  test('says so when the machine\u2019s list of questions was cut, and says nothing when it was not', async () => {
+    const sentence = 'The owner has more open questions than this page could look through';
+    const cutPage = await agendaAll(world([], snapshot([], { sessionId: ME }), {}, [], true).client, options());
+    expect(cutPage).toContain(sentence);
+    expect(cutPage).toContain('read the task first: fy task show <id>');
+    const whole = await agendaAll(world([], snapshot([], { sessionId: ME }), {}, []).client, options());
+    expect(whole).not.toContain(sentence);
+    const noRoute = await agendaAll(world([], snapshot([], { sessionId: ME })).client, options());
+    expect(noRoute).not.toContain(sentence);
   });
 
   test('a question the owner was asked about the ferret’s task stands on the page, once, with nothing to press', async () => {
