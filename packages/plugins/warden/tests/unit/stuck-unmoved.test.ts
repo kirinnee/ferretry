@@ -20,7 +20,6 @@ const card = (over: Parameters<typeof taskView>[1] = {}, at: string = before) =>
 describe('a remembered card that has not moved', () => {
   it('should be unmoved while it is open, in its lane, unblocked and with no event after it was first seen stuck', () => {
     should(cardUnmoved(card(), { since: SINCE })).be.true();
-    should(cardUnmoved(card(), { since: SINCE })).be.true();
   });
 
   it('should have moved when it is dropped, or in a lane that is never stale (closed)', () => {

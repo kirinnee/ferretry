@@ -230,7 +230,7 @@ const rowOf = (
   const facts =
     thing.kind === 'task'
       ? ended
-        ? `${who} has ended, and nobody has worked on it ${taskSince(thing, seen)} (in ${thing.laneName}).`
+        ? `${who} has ended, and nobody has worked on it since ${when(thing.idleSince)} (in ${thing.laneName}).`
         : `${who} has not moved it ${taskSince(thing, seen)} (in ${thing.laneName}).`
       : ended
         ? `you replied, but ${who} has ended.`
