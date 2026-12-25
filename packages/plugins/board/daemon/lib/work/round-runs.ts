@@ -12,11 +12,12 @@ export class RoundRuns {
   private tasks: ReadonlySet<TaskId> = new Set();
   private told = false;
 
-  /** `loopsOn`: whether Loops is live (the board's own `rounds` port); without it the Board never waits to be told. */
-  constructor(private readonly loopsOn: () => boolean = () => false) {}
+  /** `loopsOn`: whether Loops is live (the board's own `rounds` port); without it the Board takes it as live. */
+  constructor(private readonly loopsOn: () => boolean = () => true) {}
 
+  /** Whether a run is on `id`: only while Loops is live (switched off, the set is no longer true, so nothing reads Doing by it). */
   has(id: TaskId): boolean {
-    return this.tasks.has(id);
+    return this.loopsOn() && this.tasks.has(id);
   }
 
   /** True while Loops is live and has not yet said which runs there are since the boot. */

@@ -11,6 +11,8 @@ import type { ReviewStanding } from './review-gate.ts';
 export interface ReviewMarks {
   /** What the file says of `task`: a pass for a spec version, none, unreadable, or `off` when Loops is not live. `stands` is the spec version that stands now. */
   standing(task: TaskId, stands?: number): Promise<ReviewStanding>;
+  /** The same answers from ONE read of the file, for a look at many tasks at once (absent: ask `standing` for each). */
+  snapshot?(): Promise<Pick<ReviewMarks, 'standing'>>;
   /** Records a pass (idempotent: a newer spec version replaces an older one, the same version keeps the first). */
   mark(task: TaskId, mark: ReviewMark): Promise<void>;
 }

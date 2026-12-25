@@ -119,6 +119,15 @@ describe('a task whose rounds run stands under Doing', () => {
       should(read(runs)).equal('active');
     });
 
+    it('should hold no run once Loops is switched off while the daemon runs: nothing reads Doing by a stale set', () => {
+      let on = true;
+      const runs = new RoundRuns(() => on);
+      runs.replace(['F12' as TaskId]);
+      should(runs.has('F12' as TaskId)).be.true();
+      on = false;
+      should(runs.has('F12' as TaskId)).be.false();
+    });
+
     it('should never wait when Loops is off: nothing is judged by guess either way', () => {
       should(new RoundRuns(() => false).settling()).be.false();
     });

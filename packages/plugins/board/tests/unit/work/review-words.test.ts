@@ -43,6 +43,21 @@ describe('what the pages say of a built task nobody else looked at', () => {
     should(words.has('F5' as TaskId)).be.false();
   });
 
+  it('should read the marks once for a whole look, however many built tasks it has', async () => {
+    let reads = 0;
+    const marks = new MemoryReviewMarks('on');
+    const counted = {
+      standing: marks.standing.bind(marks),
+      snapshot: async () => {
+        reads += 1;
+        return marks;
+      },
+    };
+    const words = await reviewWordsOf([task('F1', {}), task('F2', {}), task('F6', {})], counted);
+    should(words.size).equal(3);
+    should(reads).equal(1);
+  });
+
   it('should say nothing when Loops is off or the marks cannot be read: not looked at is never a guess', async () => {
     for (const mode of ['off', 'unreadable'] as const) {
       const words = await reviewWordsOf([task('F1', {})], new MemoryReviewMarks(mode));

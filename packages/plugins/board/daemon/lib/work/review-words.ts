@@ -19,9 +19,11 @@ const isBuilt = (task: Task): boolean => task.dropped === null && BUILT_STAGES.h
  */
 export const reviewWordsOf = async (
   tasks: readonly Task[],
-  reviews: Pick<ReviewMarks, 'standing'>,
+  reviews: Pick<ReviewMarks, 'standing' | 'snapshot'>,
 ): Promise<ReadonlyMap<TaskId, ReviewWords>> => {
   const words = new Map<TaskId, ReviewWords>();
+  // One read of the marks for the whole look, asked once only if some task needs it.
+  let marks: Pick<ReviewMarks, 'standing'> | undefined;
   for (const task of tasks) {
     if (!isBuilt(task) || task.work?.kind !== 'make') continue;
     if (isQuick(task)) {
@@ -29,7 +31,8 @@ export const reviewWordsOf = async (
       continue;
     }
     if (!needsRounds(task)) continue;
-    const standing = await reviewStandingOf(task, reviews).catch(() => undefined);
+    marks ??= (await reviews.snapshot?.().catch(() => undefined)) ?? reviews;
+    const standing = await reviewStandingOf(task, marks).catch(() => undefined);
     if (standing?.kind === 'none' || standing?.kind === 'merge-built') words.set(task.id, 'not-reviewed');
   }
   return words;

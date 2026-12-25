@@ -154,7 +154,7 @@ export const gatherDerivation = async (
     readonly asks: TaskAskLinkSource;
     readonly parents?: FerretParents;
     /** Which rounds passed a task: absent, the views say nothing of review. */
-    readonly reviews?: Pick<ReviewMarks, 'standing'>;
+    readonly reviews?: Pick<ReviewMarks, 'standing' | 'snapshot'>;
     /** Which tasks have a round run now (`round-runs.ts`). */
     readonly rounds?: { has(id: TaskId): boolean; settling?(): boolean };
     readonly clock: BoardClock;
