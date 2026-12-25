@@ -961,6 +961,8 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     await spin();
 
     expect(drawn.map(value => value.id)).toContain('F1');
+    // By its title: the row at the foot of an item names the task, never its code.
+    expect(drawn.every(value => value.as === 'title')).toBe(true);
     expect(mounted.container.querySelector('[data-agenda-tasks] [data-probe-input-form]')).not.toBeNull();
   });
 
