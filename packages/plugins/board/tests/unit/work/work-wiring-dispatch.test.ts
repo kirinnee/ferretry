@@ -94,7 +94,13 @@ test('the wired job starts a helper under the lead of the topic its TOP task car
   const out = await r.job.tick();
   expect(out.dispatch?.started).toEqual([{ task: 'F2', ferret: 'h-1' }]);
   const [request, origin, call] = r.said.starts[0] as [Record<string, unknown>, unknown, unknown];
-  expect(request).toMatchObject({ folder: '/work/p', parent: 'lead', role: 'helper', by: 'board' });
+  expect(request).toMatchObject({
+    folder: '/work/p',
+    parent: 'lead',
+    role: 'helper',
+    by: 'board',
+    options: { card: 'F2' },
+  });
   expect(origin).toEqual({ kind: 'agent', ferret: 'lead' });
   expect(call).toEqual({ requestId: 'work:F2:1' });
   expect(r.store.cards.get('F2')?.assignee).toBe('h-1');

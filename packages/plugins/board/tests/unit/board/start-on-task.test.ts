@@ -731,7 +731,7 @@ describe('what the board asks Ferrets for when he starts a ferret on a task', ()
 
   for (const title of TITLES) {
     it(`should ask for no name, and a title the schema takes: ${Array.from(title).slice(0, 24).join('')}`, () => {
-      const request = ferretStartOf({ folder: '/work', prompt: 'do it', title });
+      const request = ferretStartOf({ folder: '/work', prompt: 'do it', title, task: 'F1' as TaskId });
 
       should(request).not.have.property('name');
       should(request.by).equal('board');
@@ -742,9 +742,9 @@ describe('what the board asks Ferrets for when he starts a ferret on a task', ()
   }
 
   it('should ask for no title at all when nothing is left of it', () => {
-    const request = ferretStartOf({ folder: '/work', prompt: 'do it', title: '   ' });
+    const request = ferretStartOf({ folder: '/work', prompt: 'do it', title: '   ', task: 'F1' as TaskId });
 
     should(request).not.have.property('name');
-    should(request).not.have.property('options');
+    should(request.options).eql({ card: 'F1' });
   });
 });

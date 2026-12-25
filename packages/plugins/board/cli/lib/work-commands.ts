@@ -18,6 +18,7 @@ import {
   WorkStageRequestSchema,
   WorkTriageRequestSchema,
   workWire,
+  saysLines,
 } from '../../contract/index.ts';
 import { explainingRefusals } from './board-refusal.ts';
 import { requireTaskRef } from './board-request.ts';
@@ -246,10 +247,10 @@ export class WorkController {
         ? `finish it with \`${this.deps.binary} task stage ${response.card.id} done --reason "<the result in one line>"\` and say the result in your last message, in plain words: the owner gets it from there. If the change is not committed, say that too`
         : `put the result on ONE item (\`${this.deps.binary} agenda add --file f\`). The item says whether the change is committed; if not: "It lies in the folder, not committed", with the choice "Commit it"`;
       return this.deps.output.success(
-        `${formatTaskRef(response.card)} triaged — tiny, low risk and clear: it is at work (lane ${response.card.lane}), no spec; do it, check it yourself, then ${result}. Commit it yourself only where the project's or the owner's rules allow it${made}.${titleStays(response, title)}`,
+        `${formatTaskRef(response.card)} triaged — tiny, low risk and clear: it is at work (lane ${response.card.lane}), no spec; do it, check it yourself, then ${result}. Commit it yourself only where the project's or the owner's rules allow it${made}.${titleStays(response, title)}${saysLines(response)}`,
       );
     }
-    const moveLine = `${planFirst(response, this.deps.binary)}${formatTaskRef(response.card)} triaged — next: ${response.route ?? 'spec'}${made}. Move it with \`${this.deps.binary} task stage ${response.card.id} <stage>\`${titleStays(response, title)}`;
+    const moveLine = `${planFirst(response, this.deps.binary)}${formatTaskRef(response.card)} triaged — next: ${response.route ?? 'spec'}${made}. Move it with \`${this.deps.binary} task stage ${response.card.id} <stage>\`${titleStays(response, title)}${saysLines(response)}`;
     // A make task going to its spec is handed the open work its plan must say how it fits (`## Fits with the open work`).
     this.deps.output.success(
       response.openWork === undefined
@@ -268,7 +269,7 @@ export class WorkController {
     }).catch((error: unknown) => withNextCommand(error, ref.id, this.deps.binary));
     if (flags.json === true) return this.deps.output.success(asJson(workWire(response)));
     this.deps.output.success(
-      `${formatTaskRef(response.card)} is at ${response.card.work.stage} (lane ${response.card.lane})`,
+      `${formatTaskRef(response.card)} is at ${response.card.work.stage} (lane ${response.card.lane})${saysLines(response)}`,
     );
   }
 }

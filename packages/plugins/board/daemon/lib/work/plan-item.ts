@@ -8,6 +8,7 @@
 
 import { clipAtWord, clipText, MAX_ITEM_TAB_BODY } from '@ferretry/core-asks/contract/v2';
 import {
+  addedIn,
   type ApprovalReason,
   newDecisionsIn,
   type RiskTag,
@@ -243,6 +244,12 @@ const planTabs = (markdown: string): PlanItemWords['tabs'] => {
   }));
 };
 
+/** What other plugins added to the plan, one line each, but for its decisions: those are read under "Before you say yes". */
+const addedLines = (markdown: string): readonly string[] => {
+  const lines = addedIn(markdown).filter(line => line.decision !== true);
+  return lines.length === 0 ? [] : [lines.map(line => asWritten(line.text)).join('\n\n')];
+};
+
 export const planItemWords = (input: PlanItemInput): PlanItemWords => {
   const name = `“${clipAtWord(input.name, NAME_LENGTH)}”`;
   const lead = `The plan for ${name}: `;
@@ -255,6 +262,7 @@ export const planItemWords = (input: PlanItemInput): PlanItemWords => {
       ...(input.fits === undefined ? [] : [asWritten(input.fits)]),
       whatWillBeDone(input.markdown),
       ...(input.loop === undefined ? [] : [asWritten(input.loop)]),
+      ...addedLines(input.markdown),
       ...beforeYouSayYes(input),
     ].join('\n\n'),
     context: `Say whether this is what you want. The whole plan is in ${where}.`,

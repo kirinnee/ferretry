@@ -10,6 +10,7 @@
  */
 import { type FerretsApi, AGENT_ORIGIN, FerretIdSchema } from '@ferretry/core-ferrets/contract';
 import { err, ok, type Result } from '@ferretry/std';
+import type { TaskId } from '../../contract/index.ts';
 import type { HolderEnd } from '../lib/work/holder-action.ts';
 
 /** What one helper start asks for. */
@@ -17,6 +18,8 @@ export interface HelperStart {
   readonly folder: string;
   readonly title: string;
   readonly prompt: string;
+  /** The task it is started on, named to Ferrets so that the launch knows it. */
+  readonly task: TaskId;
   /** The topic's lead: the helper's parent. */
   readonly lead: string;
   /** The start's name (`work:<task>:<starts>`): the same key twice is one ferret. */
@@ -40,7 +43,7 @@ export class ScheduledFerrets {
           role: 'helper',
           by: 'board',
           prompt: job.prompt,
-          options: { title: job.title, mode: 'auto' },
+          options: { title: job.title, mode: 'auto', card: job.task },
         },
         { kind: 'agent', ferret: lead.data },
         { requestId: job.key },

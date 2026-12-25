@@ -11,7 +11,7 @@
 import { implementDaemon, perNeeder } from '@ferretry/kernel/manifest';
 import { openWorkerDb } from '@ferretry/kernel/worker-db';
 import { milliseconds } from '@ferretry/std';
-import { AgendaContext, AskDeliveries } from '../contract/index.ts';
+import { AgendaContext, AskDeliveries, Places } from '../contract/index.ts';
 import { agendaContext } from './adapters/agenda-context.ts';
 import manifest from '../manifest.ts';
 import {
@@ -43,7 +43,9 @@ import { lazyDb } from './adapters/store/lazy-db.ts';
 import { AsksRetentionDb } from './adapters/store/retention-db.ts';
 import { AsksSummaryDb } from './adapters/store/summary-db.ts';
 import { AgendaSummarySource } from './lib/sync/agenda-summary.ts';
+import { PlacesReader } from './lib/places-reader.ts';
 import { askRoutes } from './lib/routes/ask-routes.ts';
+import { placeRoutes } from './lib/routes/place-routes.ts';
 import { isAncestorOf } from './lib/sub-ferret/index.ts';
 
 /** The asks database's worker program: `fyd --check` starts it, and a compiled binary embeds it beside the entry. */
@@ -235,6 +237,12 @@ export default implementDaemon(manifest, {
       ),
     );
 
+    const places = new PlacesReader({
+      sources: () => hooks.contributions(Places),
+      after: (ms, fire) => clock.after(milliseconds(ms), fire),
+      warn,
+    });
+
     const rules = new RulesService({
       state: kernel.state,
       now,
@@ -298,8 +306,10 @@ export default implementDaemon(manifest, {
           ferretsOf: context.ferretsOf,
         }),
         ...ruleRoutes(rules),
+        ...placeRoutes(places),
       },
       provides: {
+        places,
         // Typing into a ferret is not for every plugin that holds Asks: `tell` is on the view of the plugins that owe a
         // ferret something (Vault, when its request ends; Accounts, when the owner says "Not me" to a phone approval).
         // A one-off request's own small topic and agenda (D19): the view of every plugin that raises asks.

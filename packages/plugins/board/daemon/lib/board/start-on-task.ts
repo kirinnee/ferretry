@@ -61,13 +61,19 @@ export function sessionTitleOf(title: string): string | undefined {
  * What the board asks Ferrets for when he starts a ferret on a task: no `name` (the ferret gets a free callsign like any other
  * start; a title is never a callsign), and the task's title as the session's TITLE when one is left after the cut.
  */
-export function ferretStartOf(input: { readonly folder: string; readonly prompt: string; readonly title: string }) {
+export function ferretStartOf(input: {
+  readonly folder: string;
+  readonly prompt: string;
+  readonly title: string;
+  /** The task it is started on, named to Ferrets so that the launch knows it. */
+  readonly task: TaskId;
+}) {
   const title = sessionTitleOf(input.title);
   return {
     folder: input.folder,
     prompt: input.prompt,
     by: 'board' as const,
-    ...(title === undefined ? {} : { options: { title } }),
+    options: { card: input.task, ...(title === undefined ? {} : { title }) },
   };
 }
 

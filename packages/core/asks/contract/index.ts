@@ -8,6 +8,7 @@
 export * from './buzz-words.ts';
 export * from './context.ts';
 export * from './ferret-notice.ts';
+export * from './places.ts';
 export * from './snapshot/account-ids.ts';
 export * from './snapshot/agenda.ts';
 export * from './snapshot/agenda-task-asks.ts';
