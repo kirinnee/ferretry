@@ -1,0 +1,155 @@
+import { execSync } from "node:child_process";
+import { execSync } from "node:child_process";
+// PR 4804 walk (rows 1-8 by command). Made-up sign-ins only; the company is company.ts in this network space.
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { join } from 'node:path';
+import { HOME, USER_HOME, PROJ, U, call, fy, prepWorld, run, say, sleep, startDaemon, stopDaemon, envFor } from './lib.ts';
+
+const TREE = process.env.UT_TREE_KEY as string;
+const out = (s: string): void => console.log(s);
+const LOG = join(U, 'company.log');
+const lines = (): string[] => (existsSync(LOG) ? readFileSync(LOG, 'utf8').split('\n').filter(l => l !== '') : []);
+const count = (): { claude: number; codex: number; other: number; auth: string } => {
+  const l = lines();
+  const claude = l.filter(x => x.includes(' GET /api/oauth/usage ')).length;
+  const codex = l.filter(x => x.includes(' GET /backend-api/wham/usage ')).length;
+  return { claude, codex, other: l.length - claude - codex, auth: `${l.filter(x => x.includes('authorization=yes')).length}/${l.length} with an Authorization header` };
+};
+let last = count();
+const delta = (label: string): string => { const c = count(); const d = `${label}: server saw claude-usage +${c.claude - last.claude}, codex-usage +${c.codex - last.codex}, other +${c.other - last.other} (total ${c.claude}/${c.codex}/${c.other}; ${c.auth})`; last = c; return d; };
+const setNum = (five: number, seven: number, cx: number, resetMin = 180): void => { writeFileSync(join(U, 'company.num'), `${five}:${seven}:${cx}`); writeFileSync(join(U, 'company.reset'), String(resetMin)); };
+const mode = (m: string): void => writeFileSync(join(U, 'company.mode'), m);
+const fyOut = (args: string[]): string => { const r = fy(TREE, args); return `rc=${r.code} ${(r.out + r.err).replace(/\s+/g, ' ').trim().slice(0, 700)}`; };
+const sha = (p: string): string => createHash('sha256').update(readFileSync(p)).digest('hex').slice(0, 12);
+const b64 = (o: unknown): string => Buffer.from(JSON.stringify(o)).toString('base64url');
+const claudeFile = join(USER_HOME, '.claude', '.credentials.json');
+const codexFile = join(USER_HOME, '.codex', 'auth.json');
+const writeClaude = (expiresAt: number): void => { mkdirSync(join(USER_HOME, '.claude'), { recursive: true, mode: 0o700 }); writeFileSync(claudeFile, JSON.stringify({ claudeAiOauth: { accessToken: 'made-up-access', refreshToken: 'made-up-refresh', expiresAt } }), { mode: 0o600 }); chmodSync(claudeFile, 0o600); };
+const writeCodex = (): void => { mkdirSync(join(USER_HOME, '.codex'), { recursive: true, mode: 0o700 }); writeFileSync(codexFile, JSON.stringify({ tokens: { access_token: `x.${b64({ exp: Math.floor(Date.now() / 1000) + 8 * 3600 })}.x`, refresh_token: 'made-up', account_id: 'made-up' } }), { mode: 0o600 }); chmodSync(codexFile, 0o600); };
+const loginDir = join(HOME, 'config', 'logins');
+const writeLogin = (id: string, harness: string): void => { mkdirSync(loginDir, { recursive: true }); writeFileSync(join(loginDir, `${id}.yaml`), `harness: ${harness}\nstore: host\n`); };
+const logins = async (): Promise<string> => { const r = await call('GET', '/v1/logins'); const arr = (r.json?.logins ?? r.json ?? []) as any[]; return Array.isArray(arr) ? arr.map(l => `${l.id}: ${JSON.stringify(l.status ?? {}).slice(0, 200)} usage=${JSON.stringify(l.usage ?? l.quota ?? l.checkNow ?? '').slice(0, 200)}`).join('\n    ') : r.text.slice(0, 500); };
+
+prepWorld();
+import { spawn } from 'node:child_process';
+const { chromium } = await import('playwright-core');
+const APP = 'https://ferretry-v5.pages.dev';
+const FYV = (args: string[], input?: string): { code: number; text: string } => { const r = fy(TREE, args, input); return { code: r.code, text: (r.out + r.err).replace(/\s+/g, ' ').trim() }; };
+const step = (label: string, args: string[], max = 400, input?: string): string => { const r = FYV(args, input); out(`  ${label}: rc=${r.code} ${r.text.slice(0, max)}`); return r.text; };
+const up = await startDaemon('k1', TREE); out(`daemon ready=${up.ready}`); if (!up.ready) process.exit(2);
+step('secret set', ['secret', 'set', 'CC_MADE_UP_KEY'], 200, 'sk-example-not-a-key\n');
+const OLD = 'https://old.example.test'; const NEW = 'https://new.example.test';
+step('login add kx', ['login', 'add', 'claude-code', '--id', 'kx', '--preset', 'custom-gateway', '--no-sign-in', '--yes', '--env', 'ANTHROPIC_AUTH_TOKEN=${secret:CC_MADE_UP_KEY}', '--env', `ANTHROPIC_BASE_URL=${OLD}`], 400);
+out('  the login file: ' + readFileSync(join(HOME, 'config', 'logins', 'kx.yaml'), 'utf8').replace(/\n/g, ' ⏎ ').slice(0, 500));
+// the app, served at its real address
+const rootD = U; const portFile = join(rootD, 'site-port.txt'); const childTest = join(rootD, 'site-child.test.ts');
+writeFileSync(childTest, "import { test, setDefaultTimeout } from 'bun:test'; import { writeFileSync } from 'node:fs'; import { buildSite, serveSite } from '/home/kirin/updtest/wt-" + TREE + "/packages/app/tests/realworld/bad-network/site.ts'; setDefaultTimeout(2_400_000); test('serve', async () => { const b = await buildSite('off'); const s = serveSite(b.files); writeFileSync('" + portFile + "', String(s.port)); await Bun.sleep(2_000_000); });\n");
+const child = spawn('bash', ['-c', `cd /home/kirin/updtest/wt-${TREE} && direnv exec . bun test --timeout 2300000 ${childTest} > ${rootD}/site-child.log 2>&1`], { stdio: 'ignore' });
+for (let i = 0; i < 180 && !existsSync(portFile); i++) await sleep(2000);
+if (!existsSync(portFile)) { out('SITE BUILD FAILED'); process.exit(3); }
+const local = 'http://127.0.0.1:' + readFileSync(portFile, 'utf8');
+const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
+const W = Number(process.env.UT_JW ?? '1280');
+const ctx = await browser.newContext({ viewport: { width: W, height: W < 500 ? 844 : 900 }, deviceScaleFactor: W < 500 ? 2 : 1, isMobile: W < 500, hasTouch: W < 500, serviceWorkers: 'block' });
+for (const perm of ['local-network-access', 'loopback-network', 'local-network']) await ctx.grantPermissions([perm], { origin: APP }).catch(() => undefined);
+await ctx.route(u => u.origin === APP, async route => { const u = new URL(route.request().url()); try { const r = await fetch(local + u.pathname + u.search, { method: route.request().method() }); const body = Buffer.from(await r.arrayBuffer()); const headers: Record<string, string> = {}; r.headers.forEach((v, k) => { if (!/^(content-encoding|content-length|transfer-encoding)$/i.test(k)) headers[k] = v; }); await route.fulfill({ status: r.status, headers, body }); } catch { await route.abort(); } });
+const page = await ctx.newPage();
+const cdp = await ctx.newCDPSession(page); await cdp.send('WebAuthn.enable');
+const auth = await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
+let asserted = 0, registered = 0; cdp.on('WebAuthn.credentialAsserted', () => { asserted++; }); cdp.on('WebAuthn.credentialAdded', () => { registered++; });
+const clean = (s: string): string => s.replace(/\s+/g, ' ').trim();
+const ui = async (label: string, max = 700): Promise<void> => { const body = clean(await page.locator('body').innerText().catch(() => '')); const btns = await page.evaluate(() => [...document.querySelectorAll('button,a[href],input,textarea,select,[role=switch],[role=checkbox]')].filter(e => (e as HTMLElement).getClientRects().length > 0).map(e => { const h = e as HTMLInputElement; return `${e.tagName.toLowerCase()}[${h.type ?? ''}]:${(h.innerText || h.value || h.getAttribute('aria-label') || h.name || h.placeholder || '').toString().replace(/\s+/g, ' ').slice(0, 50) + (h.tagName === 'INPUT' ? '=' + h.value.slice(0, 40) : '')}`; }).slice(0, 120)).catch(() => [] as string[]); out(`  [${label}] text: ${body.slice(0, max)}\n      controls: ${btns.join(' | ')}`); };
+// pair
+{ const mint = await call('POST', '/v1/pair/code', { form: 'phone' }); const pu = String((mint.json as { pairUrl?: string })?.pairUrl ?? ''); const code = String((mint.json as { code?: string })?.code ?? '');
+  const fp = new Map(new URL(pu).hash.slice(1).split(';').slice(1).map(p => [p.slice(0, p.indexOf('=')), p.slice(p.indexOf('=') + 1)])).get('fp') ?? '';
+  await page.goto(APP + '/pair'); await page.evaluate(h => { window.location.hash = h; }, 'v1;url=' + encodeURIComponent('http://127.0.0.1:' + process.env.UT_PORT) + ';code=' + code + ';fp=' + fp);
+  await page.getByRole('button', { name: 'Connect', exact: true }).waitFor({ timeout: 30000 }); await sleep(1500); await page.getByRole('button', { name: 'Connect', exact: true }).click(); await sleep(6000); await ui('after Connect', 500); }
+for (let i = 0; i < 3; i++) { const add = page.getByRole('button', { name: /Add a passkey|Create a passkey|Set up a passkey|Add passkey|Use a passkey|Register/i }).first(); if (await add.isVisible().catch(() => false)) { out('  pressing: ' + (await add.innerText())); await add.click(); await sleep(4000); } }
+await ui('after passkey offer', 500); out(`  passkeys registered by the virtual authenticator: ${registered}`);
+{ const un = page.getByRole('button', { name: 'Unlock this device' }); if (await un.isVisible().catch(() => false)) { await un.click(); await sleep(4000); out(`  unlock pressed; asserted ${asserted}`); } const co = page.getByRole('button', { name: 'Continue' }); if (await co.isVisible().catch(() => false)) { await co.click(); await sleep(2000); } }
+const skip = page.getByRole('button', { name: 'Skip for now' }); if (await skip.isVisible().catch(() => false)) await skip.click(); await sleep(1500);
+const daemonId = String(((await call('GET', '/v1/pair/identity')).json as { daemonId?: string })?.daemonId ?? '');
+const loginUrl = `${APP}/d/${encodeURIComponent(daemonId)}/settings/logins/logins#machines/${encodeURIComponent(daemonId)}/sign-ins/kx`;
+void loginUrl;
+await page.screenshot({ path: join(U, 'w60-login-' + W + '.png') });
+const ROWS = (process.env.UT_ROWS ?? 'R1,R2,R3,R4,R6,R8,R9,R10').split(',');
+const enc = encodeURIComponent;
+const lf = (id: string): string => join(HOME, 'config', 'logins', `${id}.yaml`);
+const addrOf = (id: string): string => (readFileSync(lf(id), 'utf8').match(/ANTHROPIC_BASE_URL:\s*"?([^"\n]*)/) ?? [])[1] ?? '(no address)';
+const urlOf = (id: string): string => `${APP}/d/${enc(daemonId)}/settings/logins/logins#machines/${enc(daemonId)}/sign-ins/${id}`;
+const waiting = (): string => (FYV(['config', 'status']).text.match(/\d+ waiting for confirmation/) ?? ['?'])[0];
+const mkLogin = (id: string, base?: string, extra: string[] = []): void => { const r = FYV(['login', 'add', 'claude-code', '--id', id, '--preset', 'custom-gateway', '--no-sign-in', '--yes', '--env', 'ANTHROPIC_AUTH_TOKEN=${secret:CC_MADE_UP_KEY}', ...(base === undefined ? [] : ['--env', `ANTHROPIC_BASE_URL=${base}`]), ...extra.flatMap(e => ['--env', e])]); out(`  login add ${id}: rc=${r.code}; address now ${base === undefined ? '(none asked)' : addrOf(id)}`); };
+const sim = async (on: boolean): Promise<void> => { await cdp.send('WebAuthn.setAutomaticPresenceSimulation', { authenticatorId: (auth as { authenticatorId: string }).authenticatorId, enabled: on }); };
+const goLogin = async (id: string): Promise<void> => { await page.goto(urlOf(id)); await sleep(7000); const nn = page.getByRole('button', { name: 'Not now' }); if (await nn.isVisible().catch(() => false)) { await nn.click(); await sleep(1200); } };
+const edit = async (id: string, v: string): Promise<void> => { await goLogin(id); const ev = page.getByRole('button', { name: 'Edit variables' }); if (!(await ev.isVisible().catch(() => false))) { out(`  (Edit variables not visible for ${id}; page: ${await near(/./, 500)}; dialog: ${await dlgText()})`); await sleep(5000); } await ev.click({ timeout: 15000 }); await sleep(1500); await page.getByLabel('ANTHROPIC_BASE_URL value').fill(v); };
+const save = async (): Promise<void> => { await page.getByRole('button', { name: 'Save variables' }).click(); };
+const near = async (re: RegExp, n = 500): Promise<string> => { const body = clean(await page.locator('body').innerText().catch(() => '')); const i = body.search(re); return i < 0 ? '(no such words on the page)' : body.slice(Math.max(0, i - 120), i + n); };
+const dlgText = async (): Promise<string> => { for (const sel of ['[data-step-up-dialog]', '[role=dialog]', 'dialog']) { const d = page.locator(sel).first(); if (await d.isVisible().catch(() => false)) return `${sel}: ` + clean(await d.innerText()).slice(0, 700) + ' || buttons: ' + (await d.locator('button').allInnerTexts()).map(clean).join(' / '); } return '(no dialog visible)'; };
+const OWNER_SCRIPT = (cmd: string): string => { const r = Bun.spawnSync(['script', '-qec', `${join(process.env.UT_CBIN as string, 'fy')} ${cmd}`, '/dev/null'], { env: { ...process.env, ...envFor(), PATH: process.env.PATH ?? '' }, cwd: U, stdin: new TextEncoder().encode('y\n'), stdout: 'pipe', stderr: 'pipe', timeout: 40000 }); return clean(r.stdout.toString() + r.stderr.toString()).slice(0, 400); };
+// the machine must be unlocked for this device at the start
+out(`  start: asserted ${asserted}, registered ${registered}`);
+if (ROWS.includes('R1')) {
+  out('\n=== ROW 1: change ONLY the address, Save (one passkey question bound to the change)');
+  mkLogin('k1', OLD); const a0 = asserted; await edit('k1', NEW); await save(); await sleep(4000);
+  out(`  R1 the question: ${await dlgText()}`); out(`  R1 the page text around it: ${await near(/Confirm it/i, 900)}`); await page.screenshot({ path: join(U, `w60-R1-ask-${W}.png`) });
+  out(`  R1 before any press: assertions +${asserted - a0}; file ${addrOf('k1')}; ${waiting()}`); await sleep(6000);
+  out(`  R1 after 6 more s: assertions +${asserted - a0}; file ${addrOf('k1')}; ${waiting()}; all buttons: ${(await page.locator('button').allInnerTexts()).map(clean).filter(x => x !== '').join(' | ').slice(0, 500)}`);
+  const ok1 = page.getByRole('button', { name: /confirm|use (my )?passkey|continue|approve/i }).last(); if (await ok1.isVisible().catch(() => false)) { out('  R1 pressing: ' + clean(await ok1.innerText())); await ok1.click(); await sleep(8000); }
+  out(`  R1 after confirm: assertions +${asserted - a0}; the file now holds ${addrOf('k1')}; ${waiting()}; page: ${await near(/new\.example|saved|Saved|Variables/i, 300)}`);
+  out(`  R1 agenda/needs you: ${FYV(['agenda']).text.slice(0, 160)}`);
+}
+if (ROWS.includes('R2')) {
+  out('\n=== ROW 2: the same, Cancel in the passkey window, then press again');
+  mkLogin('k2', OLD); await sim(false); const a0 = asserted; await edit('k2', NEW); await save(); await sleep(4000);
+  out(`  R2 the question while pending: ${await dlgText()}`); await page.screenshot({ path: join(U, `w60-R2-ask-${W}.png`) });
+  const d = page.locator('[data-step-up-dialog], [role=dialog], dialog').first(); const cancel = d.getByRole('button', { name: /cancel|not now|close|dismiss/i }).first();
+  if (await cancel.count() > 0) { await cancel.click(); out('  R2 pressed Cancel in the dialog'); } else out('  R2 NO cancel button in a dialog; page buttons: ' + (await page.locator('button').allInnerTexts()).map(clean).filter(x => x !== '').join(' | ').slice(0, 300));
+  await sleep(3500);
+  out(`  R2 after cancel: file ${addrOf('k2')} (old=${OLD}); asserted +${asserted - a0}; the input still holds: ${await page.getByLabel('ANTHROPIC_BASE_URL value').inputValue().catch(() => '(form gone)')}; page says: ${await near(/passkey|cancel|not saved|did not|nothing/i, 260)}`);
+  await sim(true); const a1 = asserted; if (await page.getByRole('button', { name: 'Save variables' }).isVisible().catch(() => false)) { await save(); await sleep(9000); }
+  out(`  R2/R7 press again: assertions +${asserted - a1} (the question comes again); file ${addrOf('k2')}; ${waiting()}; page: ${await near(/new\.example|saved|Saved/i, 200)}`);
+}
+if (ROWS.includes('R3')) {
+  out('\n=== ROW 3: "Ask for every act" ON at the machine: still ONE question');
+  step('daemon security set stepUpOnActions true', ['daemon', 'security', 'set', 'stepUpOnActions', 'true'], 300);
+  mkLogin('k3', OLD); const a0 = asserted; await edit('k3', NEW); await save(); await sleep(10_000);
+  out(`  R3: passkey assertions +${asserted - a0} (expect 1); file ${addrOf('k3')}; ${waiting()}; page: ${await near(/passkey|saved|Saved|unlock/i, 260)}`);
+  step('daemon security set stepUpOnActions false', ['daemon', 'security', 'set', 'stepUpOnActions', 'false'], 200);
+}
+if (ROWS.includes('R4')) {
+  out('\n=== ROW 4: change only the label / on-off: no address question');
+  mkLogin('k4', OLD); await goLogin('k4'); const a0 = asserted;
+  const lab = page.getByPlaceholder('e.g. studio laptop').first(); await lab.fill('made up label'); await lab.press('Tab'); await sleep(2000); const saveL = page.getByRole('button', { name: /^Save( label| name)?$/ }).first(); if (await saveL.isVisible().catch(() => false)) { await saveL.click(); await sleep(3000); }
+  out(`  R4 label: assertions +${asserted - a0}; file ${addrOf('k4')} (unchanged=${addrOf('k4') === OLD}); label saved? ${(readFileSync(lf('k4'), 'utf8').match(/label:.*/) ?? ['(no label line)'])[0]}`);
+  const off = page.getByRole('radio').first(); out('  R4 on/off radios: ' + (await page.getByRole('radio').evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value + ':' + (e as HTMLInputElement).checked))).join(' | '));
+  void off;
+}
+if (ROWS.includes('R6')) {
+  out('\n=== ROW 6: edit the address in the file by hand (as a ferret would)');
+  mkLogin('k6', OLD); await sleep(2000); writeFileSync(lf('k6'), readFileSync(lf('k6'), 'utf8').replace(OLD, NEW)); await sleep(6000);
+  out(`  R6 ${waiting()}; the OLD address in effect: ${FYV(['config', 'show', 'logins/k6.yaml']).text.slice(0, 500)}`);
+  const cs = FYV(['config', 'status']).text; out(`  R6 status text: ${cs.slice(0, 600)}; mentions secret name or value: ${/CC_MADE_UP_KEY|sk-example/.test(cs)}`);
+  await page.goto(`${APP}/d/${enc(daemonId)}`); await sleep(5000); const wl = page.getByRole('link', { name: /Waiting on you/ }).first(); if (await wl.count() > 0) { await wl.click(); await sleep(4000); }
+  out(`  R6 card on the page: ${await near(/new\.example|old\.example|address|host/i, 500)}; mentions the secret: ${/CC_MADE_UP_KEY|sk-example/.test(clean(await page.locator('body').innerText()))}`);
+  out(`  R6 YES by command (terminal, y): ${OWNER_SCRIPT('config confirm logins/k6.yaml')}; ${waiting()}; file ${addrOf('k6')}`);
+  writeFileSync(lf('k6'), readFileSync(lf('k6'), 'utf8').replace(NEW, 'https://third.example.test')); await sleep(6000);
+  out(`  R6 another try: ${waiting()}; now NO: ${FYV(['config', 'discard', 'logins/k6.yaml']).text.slice(0, 200)}; file ${addrOf('k6')} (should be ${NEW}); ${waiting()}`);
+}
+if (ROWS.includes('R8')) {
+  out('\n=== ROW 8: a first login with an address (CLI set-up path; the page set-up/Express not walked)');
+  const a0 = asserted; mkLogin('k8', OLD); await sleep(3000); out(`  R8: assertions +${asserted - a0}; ${waiting()}; address ${addrOf('k8')}`);
+}
+if (ROWS.includes('R9')) {
+  out('\n=== ROW 9: a ferret writes https://evil.example/${x} into a login WITHOUT an address');
+  mkLogin('k9'); await sleep(2000); writeFileSync(lf('k9'), readFileSync(lf('k9'), 'utf8').replace(/ANTHROPIC_API_KEY: ""/, 'ANTHROPIC_API_KEY: ""\n  ANTHROPIC_BASE_URL: https://evil.example/${x}')); await sleep(6000);
+  const cs = FYV(['config', 'status']).text; out(`  R9 ${waiting()}; status: ${cs.slice(0, 500)}; names evil.example: ${/evil\.example/.test(cs)}; show: ${FYV(['config', 'show', 'logins/k9.yaml']).text.slice(0, 300)}`);
+}
+if (ROWS.includes('R10')) {
+  out('\n=== ROW 10: a ferret writes HTTPS_PROXY=evil:3128 into a key login');
+  mkLogin('k10', OLD); await sleep(2000); writeFileSync(lf('k10'), readFileSync(lf('k10'), 'utf8').replace(/ANTHROPIC_API_KEY: ""/, 'ANTHROPIC_API_KEY: ""\n  HTTPS_PROXY: evil:3128')); await sleep(6000);
+  const cs = FYV(['config', 'status']).text; out(`  R10 ${waiting()}; status: ${cs.slice(0, 500)}; names evil: ${/evil/.test(cs)}`);
+}
+out(`  total passkey assertions ${asserted}, registered ${registered}`);
+await browser.close(); child.kill('SIGTERM');
+out('W60 DONE');
