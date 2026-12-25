@@ -138,7 +138,8 @@ export class LoopNow implements LoopNowSource {
     return {
       kind: 'working',
       round: count,
-      of: Math.max(DEFAULT_ROUND_CAP, count),
+      // Past the limit (the owner allowed more rounds) nobody knows the last one: "Round 7", never "7 of 7".
+      ...(count > DEFAULT_ROUND_CAP ? {} : { of: DEFAULT_ROUND_CAP }),
       ...seat,
       ...(waitsFor === undefined ? {} : { waitsFor }),
     };

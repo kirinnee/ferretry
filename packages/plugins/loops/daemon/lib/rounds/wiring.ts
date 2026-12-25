@@ -37,6 +37,8 @@ import { stuckRunItems } from '../items/stuck-run-items.ts';
 import { endedLeads, leadNow } from './ended-leads.ts';
 import { RoundDetailService } from './detail-service.ts';
 import { RunFamily } from './run-family.ts';
+import { placementWords } from './lead-words.ts';
+import { readPlacement } from './placement.ts';
 import { LoopNow } from './loop-now.ts';
 import { RunStore } from './run-store.ts';
 import { RoundRunner } from './runner.ts';
@@ -58,6 +60,8 @@ export interface RoundsWiring {
   readonly runs: RunStore;
   /** Where each task's loop is now, for the Board's cards (`board.loop-now`). */
   readonly loopNow: LoopNow;
+  /** Where a PASSED run's work lives, in words (`fy round show`): its branch, whether it is pushed, whether main has it. Undefined when the run did not pass or nothing is known. */
+  readonly placed: (task: string, sha: string) => Promise<string | undefined>;
 }
 
 export function buildRounds(input: {
@@ -99,12 +103,15 @@ export function buildRounds(input: {
   const ledger = new Ledger(input.store, input.db);
   const git = gitAdapter(host);
   const ci = ciAdapter(input.pulls);
+  // The item's title names the task by its own title (the owner reads only the agenda); a Board that is off leaves the plain sentence.
+  const titleOf = async (task: string): Promise<string | undefined> => (await board.facts(task))?.title;
   const endedItems = leadEndedItems({
     asks: input.asks,
+    titleOf,
     leadNow: async lead => await leadNow(input.ferrets, lead),
     warn,
   });
-  const stuckItems = stuckRunItems({ asks: input.asks, warn });
+  const stuckItems = stuckRunItems({ asks: input.asks, warn, titleOf });
   const runner = new RoundRunner({
     rounds: input.rounds,
     runs,
@@ -195,12 +202,18 @@ export function buildRounds(input: {
       (await input.asks()?.find({ key, state: ['open', 'answered', 'dismissed', 'archived'], limit: 1 }))?.rows[0]
         ?.ref ?? null,
   });
+  const placed = async (task: string, sha: string): Promise<string | undefined> => {
+    if ((await runs.get(task))?.state !== 'passed') return undefined;
+    const words = placementWords(await readPlacement({ runs, board, git }, task, sha, false));
+    return words === '' ? undefined : words;
+  };
   return {
     service,
     runner,
     detail,
     runs,
     loopNow,
+    placed,
     judged: judgePassedOn({ runs, rounds: input.rounds, board, ledger }),
   };
 }
