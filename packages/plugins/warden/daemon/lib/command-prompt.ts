@@ -63,6 +63,7 @@ import {
   type CommandJudgement,
   UNTRUSTED,
   type CommandProvenance,
+  answerOf,
   isPlainCommand,
   judgeCommand,
   type RefusalKind,
@@ -80,6 +81,9 @@ import { hasMaskMarker } from './command-overrules.ts';
 import { isRecordedBashPrompt } from './owner-prompt-frame.ts';
 import { readClaudeBashFrame } from './claude-dialog.ts';
 import { UNREAD_QUESTION_NOTE } from '../../contract/index.ts';
+
+/** The ONE row's words for a question left standing because it is not on the short list (the existing `refuse_command` row, outcome `held`). */
+const LEFT_FOR_YOU_NOTE = 'Left for you: not on the short list.';
 
 /** The key the unresolved episodes are kept under in the Warden's state file. */
 export const COMMAND_PROMPT_REF = 'warden:command-prompt';
@@ -673,6 +677,18 @@ export class WardenCommandPrompts {
       (!judged.safe || (owner === undefined && read.command !== undefined && fyRmPaths(read.command) !== undefined))
     )
       return this.theOwners(sessionId, episode, next);
+    // THE THREE ANSWERS for a ferret that works alone: Yes only on the short list, No (Esc and the hint) only on a command that is
+    // dangerous by its program, and everything else stands: no key, nothing typed to the ferret, ONE row, and the question stays the
+    // notice's (the lead is told after three looks and Kirin sees it), as a question of the owner's does.
+    if (
+      !driven &&
+      owner === undefined &&
+      !judged.safe &&
+      answerOf(read.command, judgedDetail(frame, read), read.provenance) === 'stand'
+    ) {
+      this.ports.acted(sessionId, 'refuse_command', 'held', LEFT_FOR_YOU_NOTE, judged.by === 'jev' ? 'jev' : undefined);
+      return this.theOwners(sessionId, episode, next);
+    }
     // Offered only for a refusal the replay can actually press: the very frame shown now is one of the recorded layouts.
     const offerable = ownerShape(frame, read);
     const hidden = marked(frame, read);

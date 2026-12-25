@@ -232,17 +232,17 @@ describe('the transcript says one thing and the screen another', () => {
   });
 });
 
-describe('an unclear transcript falls back to refuse', () => {
+describe('an unclear transcript is never a Yes: the question is left standing', () => {
   const refused = async (run: ReturnType<typeof stand>) => {
     // Look 1: a command the rules would approve waits ONE look for its transcript call (nothing pressed, nothing said).
     await run.prompts.handle([run.watched]);
     should(run.pressed).eql([]);
     should(run.nudges).eql([]);
-    // Look 2: the transcript still does not vouch for it. Declined, gently.
+    // Look 2: the transcript still does not vouch for it. Never a Yes; not dangerous, so it is left standing: no key, no words.
     await run.prompts.handle([run.watched]);
-    should(run.pressed).eql(['Escape']);
-    should(run.nudges[0]).match(/can't approve this one yet/u);
-    should(run.acts).eql(['refuse_command:done']);
+    should(run.pressed).eql([]);
+    should(run.nudges).eql([]);
+    should(run.acts).eql(['refuse_command:held']);
   };
 
   it('two shell calls waiting: which one is asked about cannot be told', async () => {
@@ -340,7 +340,7 @@ describe('an unclear transcript falls back to refuse', () => {
     should(without).not.have.property('toolUseId');
   });
 
-  it('a ferret with no Conversation port is a pane read: Esc and the gentle hint, never Yes', async () => {
+  it('a ferret with no Conversation port is a pane read: left standing, never Yes', async () => {
     await refused(stand({ blind: true }));
   });
 });
