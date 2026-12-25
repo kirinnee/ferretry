@@ -342,7 +342,7 @@ function FaceStage({
   // The look is drawn as the screen FIRST (flushSync: the layout effect puts the wait up in that turn), and only THEN may a go() or open() that
   // comes right behind 'drawn' be taken: it is then face -> app, with its own wait, never app -> app.
   const onReady = useCallback(() => {
-    flushSync(() => setReady(true));
+    setReady(true);
     readyNow.current = true;
   }, []);
   const [shown, setShown] = useState<ChatShown>(undefined);
