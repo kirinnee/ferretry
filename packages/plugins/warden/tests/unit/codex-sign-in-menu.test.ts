@@ -141,12 +141,24 @@ describe('a Codex ferret on its ended login, standing on the sign-in menu, the w
       tools: [tool('codex', true)],
     });
 
-  const rig = (ports: WardenOwnerHoldPorts) => {
+  const rig = (ports: WardenOwnerHoldPorts, asked: readonly MoveProposal[] = []) => {
     const proposed: MoveProposal[] = [];
     const moved: { sessionId: string; agent: string }[] = [];
     let agent = 'codex-a-wrapper';
     const service = new WardenAutoMoveService({
-      approvals: async () => ({ open: 0, rejected: false }),
+      // The owner's open approval for a proposal this rig (or an earlier one) raised: what `approve` checks before it moves anything.
+      approvals: async (id, from, _since, askId) => {
+        const known = [...asked, ...proposed].find(entry => entry.sessionId === id && entry.from === from);
+        const row =
+          known === undefined
+            ? undefined
+            : { at: new Date(NOW).toISOString(), askId: 'A1', from, trigger: known.trigger };
+        return {
+          open: row === undefined ? 0 : 1,
+          rejected: false,
+          ...(row === undefined || (askId !== undefined && askId !== row.askId) ? {} : { approval: row }),
+        };
+      },
       facts: async () => world(),
       lead: async () => 'pending',
       ownerHold: async (sessionId, opts) => await ownerHoldReason(ports, sessionId, opts),
@@ -204,7 +216,7 @@ describe('a Codex ferret on its ended login, standing on the sign-in menu, the w
     const first = rig(onScreen(signInMenu));
     await first.service.run({ fleet, config: config(), nowMs: NOW });
     const proposal = first.proposed[0] as MoveProposal;
-    const held = rig(onScreen(signInMenu, { inputCardOpen: () => true }));
+    const held = rig(onScreen(signInMenu, { inputCardOpen: () => true }), [proposal]);
 
     // Act
     const outcome = await held.service.approve(proposal, config(), NOW + 60_000, 'A1');
