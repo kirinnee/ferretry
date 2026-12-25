@@ -122,6 +122,15 @@ describe('the owner’s yes on a spec', () => {
     const other = await open(specTask({}, { kind: 'find-out' }));
     expect(approveButtons(other)).toHaveLength(1);
     expect(other.querySelector('.fy-work-approve__note')).toBeNull();
+    await view?.unmount();
+    // Decided no loop: no rounds build it, so no stop of rounds is named; the line itself stands under the version.
+    const line = 'Loop: no. A mistake here is easy to see.';
+    const alone = await open(specTask(), {
+      specState: async () => specState({ reasons: [{ code: 'no-loop', text: line }] }),
+    });
+    expect(approveButtons(alone)).toHaveLength(1);
+    expect(alone.querySelector('.fy-work-approve__note')).toBeNull();
+    expect(alone.querySelector('[data-section="spec"]')?.textContent).toContain(line);
   });
 
   it('is offered from the daemon’s answer, and posts that version', async () => {

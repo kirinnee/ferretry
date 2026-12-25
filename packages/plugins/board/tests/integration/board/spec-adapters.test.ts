@@ -45,7 +45,7 @@ describe('AsksSpecAsks', () => {
         if (!raised.some(each => each.meta.raiseKey === meta.raiseKey)) raised.push({ input, meta });
         return 'A9';
       },
-      find: async (query: { key?: string; state?: string[] }) => {
+      find: async (query: { key?: string; keyPrefix?: string; state?: string[] }) => {
         queries.push(query);
         return { rows: query.key === 'board.spec:F1:v1' ? [{ id: 'A5' }] : [] };
       },
@@ -237,6 +237,7 @@ describe('AsksSpecAsks', () => {
   it('should raise nothing on a build with no topics', async () => {
     const adapter = new AsksSpecAsks({ find: async () => ({ rows: [] }), close: async () => undefined } as never);
 
+    should(await adapter.takeBack('spec:F1:v1', 'it changed')).be.undefined();
     await adapter.approval({ task: TASK, topic: TOPIC, version: 1, markdown: '', reasons: [] });
     await adapter.autonomy({ topic: TOPIC });
   });
