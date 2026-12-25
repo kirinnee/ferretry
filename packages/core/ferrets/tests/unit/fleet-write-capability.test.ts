@@ -98,7 +98,7 @@ const OUTSIDE_FERRETS: Readonly<Record<string, { readonly capability: string; re
  * table does not name (a new door) and an entry whose file no longer calls one (so the table cannot rot).
  */
 const STARTERS: Readonly<Record<string, readonly string[]>> = {
-  'packages/plugins/board/daemon/wiring.ts': ['POST /v1/board/cards/:cardId/start'],
+  'packages/plugins/board/daemon/start-wiring.ts': ['POST /v1/board/cards/:cardId/start'],
   // E6's dispatcher (the planning tick) starts and resumes helpers. No route reaches it: a tick acts on its plan only while
   // work.dispatch is on in config/board.yaml, OFF by default, and turning it on is a loosening HELD for the owner's
   // confirmation (docs/board.md#dispatch-the-board-acts-on-its-plan-work-wiring-e6). The door is that owner-held switch.
@@ -124,6 +124,7 @@ const UNGOVERNED: Readonly<Record<string, string>> = {
   'PATCH /v1/ferrets/:ferretId/agenda-mode': AGENDA,
   'POST /v1/ferrets/:ferretId/agenda': AGENDA,
   'PUT /v1/ferrets/:ferretId/agenda/:id': AGENDA,
+  'POST /v1/ferrets/:ferretId/agenda-rules': AGENDA,
   'PATCH /v1/ferrets/:ferretId/compact-at': GAP('fleet.use'),
   'PATCH /v1/ferrets/:ferretId/hypermedia': GAP('fleet.use'),
   'POST /v1/ferrets/:ferretId/attachments': GAP('fleet.use (an attachment is part of a send)'),

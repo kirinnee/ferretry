@@ -6,7 +6,7 @@ import {
   textResponse,
 } from '@ferretry/kernel/contract';
 import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
-import { ferretOf, isFerretCall, OWNER_ONLY_CODE } from '@ferretry/core-gate/contract';
+import { ferretOf, isFerretCall, openLooseningAct, OWNER_ONLY_CODE } from '@ferretry/core-gate/contract';
 import {
   DialogLearnRequestSchema,
   WardenSettingsSaveSchema,
@@ -54,6 +54,21 @@ function refuse(error: unknown): never {
   if (error instanceof WardenConfigHeld) throw new ApiError(409, error.message, 'config_held');
   if (error instanceof WardenConfigMoved) throw new ApiError(409, error.message, 'conflict');
   throw error;
+}
+
+/**
+ * Naming the stored key always loosens, and the save that names it may loosen more (the Warden's first setup turns it on): ONE
+ * passkey covers all of it, asked for before anything is written. A ferret names nothing: its save stays held.
+ */
+async function namingTheKey(call: CallContext, save: () => Promise<unknown>): Promise<PlainApiResponse> {
+  if (isFerretCall(call)) return jsonResponse(await save());
+  const act = openLooseningAct(call, "name the Warden's key");
+  if ('refused' in act) return act.refused;
+  try {
+    return jsonResponse(await save());
+  } finally {
+    act.end();
+  }
 }
 
 /** Wraps a handler so every refusal the sweep can raise leaves as an `ApiError`. */
@@ -151,10 +166,13 @@ export function wardenRoutes(
     'PATCH /v1/warden/config': guarded(async call => {
       // The held sentences come back with THIS change's view, so two changes in flight never answer each other's.
       const { nameJevKey, ...patch } = await parseBody(call.request, WardenSettingsSaveSchema);
-      return jsonResponse(await subsystem.updateConfig(patch, { nameJevKey: nameJevKey === true }));
+      if (nameJevKey !== true) return jsonResponse(await subsystem.updateConfig(patch, { nameJevKey: false }));
+      return await namingTheKey(call, async () => await subsystem.updateConfig(patch, { nameJevKey: true }));
     }),
     // Names the one reference `warden.yaml` needs before the kernel spends the stored Jev key. No body: nothing a caller
     // sends is read, and the answer is the settings view, which says whether it is named — never the key.
-    'POST /v1/warden/jev-key': guarded(async () => jsonResponse(await subsystem.nameJevKey())),
+    'POST /v1/warden/jev-key': guarded(
+      async call => await namingTheKey(call, async () => await subsystem.nameJevKey()),
+    ),
   };
 }

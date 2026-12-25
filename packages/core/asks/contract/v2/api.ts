@@ -14,11 +14,11 @@ import type { AnswersScope, AskAnswerV2 } from './answers.ts';
 import type { Deadline } from '@ferretry/std';
 import type { AskSearchAnswer, AskSearchQuery } from './search.ts';
 import type { AskId, AskRef, RaiseMeta, RequestMeta } from './ids.ts';
+import type { AgendaRaise } from './item-page.ts';
 import type { AskSourceV2 } from './sources.ts';
 import type { AnswerInput, CloseInput, OwnerAction, RaiseInput, SnoozeInput } from './input.ts';
 import type { EndReason, RequestEnded } from './requests.ts';
 import type {
-  AgendaCreate,
   AgendaRead,
   OneOffInput,
   OneOffRef,
@@ -158,7 +158,7 @@ export interface AsksApiV2 {
    * Vault's, Accounts' and Board's views have this (Board tells a task's lead what the owner decided about its plan); every
    * other caller's view has no `tell`. The text is the caller's and never a secret.
    */
-  tell?(ferret: string, text: string, sendId: string): Promise<'queued' | 'known'>;
+  tell?(ferret: string, text: string, sendId: string, options?: { readonly hold?: true }): Promise<'queued' | 'known'>;
   /**
    * A one-off request's own small topic and its agenda (a code, a sign-in, a full disk), made once per `key` (a repeat answers the same
    * two ids). The agenda is found again by `find({ key: oneOffKey(key) })` and closed with `close` when the request ends.
@@ -189,9 +189,10 @@ export interface AsksApiV2 {
   /**
    * An AGENDA on a topic (a question for the owner with its options, linked to the tasks it is about), raised ONCE per `meta.raiseKey`:
    * a second raise under the same key answers the agenda the first made, so the same question is never asked twice. The owner's reply
-   * reaches this caller's `apply` and `answers` like any ask's. Absent on a build with no topics.
+   * reaches this caller's `apply` and `answers` like any ask's. `tabs` hold the long words (a whole plan) as pages of the item, and its
+   * `context` is then what the item needs from the owner. Absent on a build with no topics.
    */
-  raiseAgenda?(agenda: AgendaCreate, meta: RaiseMeta): Promise<AskId>;
+  raiseAgenda?(agenda: AgendaRaise, meta: RaiseMeta): Promise<AskId>;
   /**
    * A task, a watch or an agenda has been put on this topic: a topic that was archived is open again (nothing was deleted), and any
    * other topic, or an id that is no topic, is left as it is. Owners of work call it AFTER the thing is stored. Absent on a build with no topics.

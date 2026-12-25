@@ -21,14 +21,20 @@ import {
   AskRefusedError,
   AsksChangedV2,
   AsksDbFile,
+  OWNER_WORDS_KEY,
+  OwnerWordsReads,
   TopicActivity,
 } from '../contract/v2/index.ts';
 import { OutboxDrainer } from './lib/drainer.ts';
+import { OUTBOX_TRIES, REVIVE_WINDOW_MS } from './lib/store/outbox-tries.ts';
 import { asksArchivable } from './lib/retention/index.ts';
 import { withTopics } from './lib/retention/topics-archivable.ts';
 import { RequestsService } from './lib/requests/service.ts';
 import { TopicFieldsService } from './lib/topics/fields.ts';
 import { TopicsService, type TopicsServiceDeps } from './lib/topics/service.ts';
+import { ownerAnswerReadsOf, ownerTypedAnswers } from './lib/rules/owner-answers.ts';
+import { RulesService } from './lib/rules/service.ts';
+import { ruleRoutes } from './lib/routes/rule-routes.ts';
 import { requestRoutes } from './lib/routes/request-routes.ts';
 import { topicRoutes } from './lib/routes/topic-routes.ts';
 import { AsksService } from './lib/service.ts';
@@ -72,7 +78,14 @@ export default implementDaemon(manifest, {
 
     // The machine's one agenda in asks.sqlite, on a worker thread of its own. A damaged file is told once
     // here and answered to every call as a typed failure; it is never read as empty.
-    const opening = openWorkerDb({ workers: kernel.workers, url: ASKS_DB_WORKER_URL, def: AsksDbFile, clock });
+    const opening = openWorkerDb({
+      workers: kernel.workers,
+      url: ASKS_DB_WORKER_URL,
+      def: AsksDbFile,
+      clock,
+      // An answer of the owner is never given up: a stopped ferret keeps it until it runs (see `OUTBOX_TRIES`).
+      maxAttempts: OUTBOX_TRIES,
+    });
     opening.catch((error: unknown) => kernel.log.error('asks.sqlite could not be opened', { error: String(error) }));
     const store = new AsksStore(lazyDb(opening));
     // The agenda summary a device follows (Device Sync): reloaded after every change the store announces.
@@ -135,6 +148,15 @@ export default implementDaemon(manifest, {
       clock: { now },
       publish: { changed: payload => v2.changed(payload) },
     });
+    /** The ferret's CALL NAME for a sentence on an item, never its session id: no name (Ferrets off, a throw, the id back, empty) = `undefined`, and the sentence says "The ferret". */
+    const callName = async (ferret: string): Promise<string | undefined> => {
+      try {
+        const name = await context.subFerrets.addressOf(ferret);
+        return name === '' || name === ferret ? undefined : name;
+      } catch {
+        return undefined;
+      }
+    };
     const drainer = new OutboxDrainer({
       store,
       delivery: () => {
@@ -143,6 +165,12 @@ export default implementDaemon(manifest, {
       },
       nowMs: () => clock.nowMs(),
       warn,
+      // A ferret that is gone for good: the item says its answer did not arrive, then the row ends (never before).
+      gone: async ({ effectId, ferret }) => await v2.answerNeverArrived(effectId, await callName(ferret)),
+      // The item says its answer waits (a stopped ferret) at the first such refusal, and that it arrived when it did.
+      waits: async ({ effectId, ferret }) => await v2.answerWaits(effectId, await callName(ferret)),
+      arrived: async ({ effectId, ferret }) => await v2.answerArrived(effectId, await callName(ferret)),
+      lost: async ({ effectId, ferret }) => await v2.answerNotConfirmed(effectId, await callName(ferret)),
     });
     // The marks left from before a restart (a crash, the last writes before a stop) are taken with no write and no search.
     kernel.jobs.add({
@@ -157,6 +185,17 @@ export default implementDaemon(manifest, {
       id: 'asks-sync-summary',
       schedule: { onceAfterStart: true },
       run: async () => await summary.load(),
+    });
+    // Answers the old limit of ten tries gave up come back at EVERY start, when the act is at most seven days old and the payload is readable
+    // (no schema change): an older build that ran in between gives them up again. A ferret that is gone is then said so by the drain.
+    kernel.jobs.add({
+      id: 'asks-revive-lost-answers',
+      schedule: { onceAfterStart: true },
+      run: async () => {
+        const back = await store.reviveLostAnswers(new Date(clock.nowMs() - REVIVE_WINDOW_MS).toISOString());
+        if (back > 0)
+          warn(`asks: ${back} answer(s) given up under the old limit of tries were put back to be delivered`);
+      },
     });
     kernel.jobs.add({
       id: 'asks-drain',
@@ -228,6 +267,45 @@ export default implementDaemon(manifest, {
           requests,
           context.subFerrets,
           async (ferret, question) => await v2.passToOwner(ferret, question, await describeFerret(ferret)),
+        ),
+        ...ruleRoutes(
+          new RulesService({
+            state: kernel.state,
+            now,
+            warn,
+            // A rule that would write a saved secret's value into the owner's page is refused: the vault's redaction says whether the words change when masked.
+            holdsSecret: async (words: string) =>
+              await kernel.redaction.read(async scope => scope.text(words) !== words),
+            // What the owner said to a ferret: their typed chat messages (Conversation, read late so it turned on or off later is followed) and
+            // what they typed in an answer on one of its items (Asks' own store). Either read failing throws: nothing is then confirmed.
+            ownerSaid: () => {
+              const found = hooks.provider(OwnerWordsReads, OWNER_WORDS_KEY);
+              const asked = ownerAnswerReadsOf(v2.view('asks'));
+              return async (ferret: string) => [
+                ...(found === 'unavailable' ? [] : await found.said(ferret)),
+                ...(await ownerTypedAnswers(ferret, asked)),
+              ];
+            },
+            notices: {
+              // A notice about a rule is not an act of the owner's: it never starts a stopped ferret (it is typed once the ferret runs).
+              toFerret: async (ferret, text, sendId) =>
+                void (await v2.tell('asks', ferret, text, sendId, { hold: true })),
+              toOwner: async notice =>
+                void (await v2.raise(
+                  'asks',
+                  {
+                    kind: 'notice',
+                    title: notice.title,
+                    why: notice.body,
+                    howToResolve: 'Read it in the agenda; opening it clears it.',
+                    urgency: 1,
+                    about: { kind: 'ferret', ref: notice.ferret },
+                    raisedBy: 'daemon',
+                  },
+                  { requestId: `rule-notice:${notice.key}` },
+                )),
+            },
+          }),
         ),
       },
       provides: {

@@ -34,8 +34,8 @@ const shown = async (id: string): Promise<Shown['task']> => {
   return (read.json as Shown).task;
 };
 
-/** A task the owner made, said in the owner's own words. */
-const newTask = async (title: string, ask: string): Promise<string> => {
+/** A task the owner made, said in the owner's own words. With `the owner` as its source it is the owner's own ask; a bare address is not. */
+const newTask = async (title: string, ask: string, source = 'https://example.test/chat/1'): Promise<string> => {
   const made = await daemon.fy('owner', [
     'task',
     'new',
@@ -45,7 +45,7 @@ const newTask = async (title: string, ask: string): Promise<string> => {
     '--ask',
     ask,
     '--ask-source',
-    'https://example.test/chat/1',
+    source,
     '--assignee',
     'f1',
     '--json',
@@ -54,7 +54,25 @@ const newTask = async (title: string, ask: string): Promise<string> => {
   return (made.json as Shown).task.id;
 };
 
-const FLAGS = ['--kind', 'make', '--size', 'small', '--risk', 'low'];
+const FLAGS = [
+  '--kind',
+  'make',
+  '--size',
+  'small',
+  '--risk',
+  'low',
+  '--loop',
+  'no',
+  '--loop-why',
+  'easy to see and to undo',
+];
+
+/** The two sections the rounds read, in the form they read: a goal with its number, and a command that proves it. */
+const FORMED: Readonly<Record<string, string>> = {
+  '## Done when': '- G1: the badge is green',
+  '## Built check': '- run: bun test (proves G1)',
+  '## Fits with the open work': 'nothing fits: a badge of its own',
+};
 
 /** The spec a task needs to leave spec: the kind's own template written as the spec, then the owner's yes (which moves the task to work). */
 const approved = async (id: string): Promise<void> => {
@@ -67,7 +85,7 @@ const approved = async (id: string): Promise<void> => {
     file,
     template.out
       .split('\n')
-      .flatMap(line => (line.startsWith('## ') ? [line, 'said', ''] : [line]))
+      .flatMap(line => (line.startsWith('## ') ? [line, FORMED[line] ?? 'said', ''] : [line]))
       .join('\n'),
   );
   const written = await daemon.fy('owner', ['task', 'spec', id, '--file', file]);
@@ -99,6 +117,22 @@ describe('fy task triage and fy task stage', () => {
     const task = await shown(id);
     should(task.work?.stage).equal('built');
     should(task.lane).equal('built');
+  });
+
+  it('should say first that no file changes yet, and take the command it prints for work of minutes', async () => {
+    const id = await newTask('Porch lamp', 'Make the porch lamp warmer.', 'the owner');
+
+    const triaged = await daemon.fy('owner', ['task', 'triage', id, ...FLAGS]);
+    expect(triaged.code, triaged.err).toBe(0);
+    should(triaged.out).startWith('Change no file yet. The plan comes first; ');
+    const again = /triage it again as tiny: `fy ([^`]+)`/u.exec(triaged.out)?.[1] ?? '';
+    should(again).equal(`task triage ${id} --kind make --size tiny --risk low`);
+
+    // The command as it is printed: from small to tiny, still at triage, and it goes straight to work.
+    const tiny = await daemon.fy('owner', again.split(' '));
+    expect(tiny.code, tiny.err).toBe(0);
+    should(tiny.out).containEql(`&${id} triaged — tiny, low risk and clear: it is at work`);
+    should((await shown(id)).work).containEql({ kind: 'make', stage: 'work' });
   });
 
   it('should refuse what the rules refuse, in a sentence with its code, and leave the task where it was', async () => {

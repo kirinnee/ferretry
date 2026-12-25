@@ -13,6 +13,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { startOnFreePort } from '../../../../core/kernel/testing/free-port.ts';
 import { testDaemon } from '../../../../core/kernel/testing/test-daemon.ts';
 import { SHOWN_COMMANDS, SHOWN_FOR, type ShownCommand } from '../../contract/shown-commands.ts';
 
@@ -49,6 +50,10 @@ Sort the pine ledger.
 ## Built check
 
 - run: true (proves G1)
+
+## Fits with the open work
+
+nothing fits: a ledger of its own
 
 ## Approach
 
@@ -144,11 +149,11 @@ async function plant(): Promise<void> {
   }
 }
 
-async function boot(): Promise<void> {
+/** Another program can take the picked port before fyd binds it: then once more on a fresh one. Any other failure is red at once. */
+const boot = (): Promise<void> => startOnFreePort(bootOn);
+
+async function bootOn(port: number): Promise<void> {
   logs = '';
-  const probe = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('') });
-  const port = probe.port;
-  await probe.stop(true);
   env = {
     PATH: process.env.PATH ?? '',
     HOME: path.join(temp, 'user-home'),
@@ -178,15 +183,30 @@ async function boot(): Promise<void> {
       if (/\bfyd \S+ ready \(/u.test(logs)) ready = true;
     }
   };
-  void pump(started.stdout as ReadableStream<Uint8Array>);
-  void pump(started.stderr as ReadableStream<Uint8Array>);
+  const said = [pump(started.stdout as ReadableStream<Uint8Array>), pump(started.stderr as ReadableStream<Uint8Array>)];
   const until = Date.now() + 90_000;
   while (!ready && Date.now() < until) {
-    if (started.exitCode !== null) throw new Error(`fyd exited early:\n${logs.slice(-3000)}`);
+    if (started.exitCode !== null) {
+      await Promise.allSettled(said); // its last words say whether the port was taken
+      throw new Error(`fyd exited early:\n${logs.slice(-3000)}`);
+    }
     await Bun.sleep(200);
   }
   if (!ready) throw new Error(`fyd never became ready:\n${logs.slice(-3000)}`);
   admin = (await readFile(path.join(home, 'state/gate/admin-token'), 'utf8')).trim();
+  // A profile or a runtime found on the disk waits for the owner: these are the owner's own.
+  const asOwner = { authorization: `Bearer ${admin}`, 'x-ferretry-client': 'cli', 'content-type': 'application/json' };
+  const status = (await (await fetch(`${env.FY_URL}/v1/config/status`, { headers: asOwner })).json()) as {
+    pending: { path: string; etag: string }[];
+  };
+  for (const { path: file, etag } of status.pending) {
+    const answer = await fetch(`${env.FY_URL}/v1/config/confirm`, {
+      method: 'POST',
+      headers: asOwner,
+      body: JSON.stringify({ path: file, etag }),
+    });
+    if (!answer.ok) throw new Error(`confirming ${file} answered ${String(answer.status)}`);
+  }
 }
 
 /** `work: on` through the config route as the host's admin token (the person at the machine), then a restart: the plugins are chosen at boot. */
@@ -255,9 +275,13 @@ const filled = (key: ShownCommand, task: string, digest?: string): string => {
  * Types the shown line for `key` as the one the table says it is FOR (`SHOWN_FOR`), records that it ran, and answers what the CLI said.
  * `refusal` names a sentence that is itself the right answer (exit 1) for a state that cannot be seeded; none is the default.
  */
-async function type(key: ShownCommand, task: string, options: { digest?: string; refusal?: RegExp } = {}) {
+async function type(
+  key: ShownCommand,
+  task: string,
+  options: { digest?: string; refusal?: RegExp; also?: string } = {},
+) {
   RAN.add(key);
-  const line = filled(key, task, options.digest);
+  const line = `${filled(key, task, options.digest)}${options.also ?? ''}`;
   const answer = await fy(words(line).slice(1), ACTOR_OF[SHOWN_FOR[key]]);
   const said = `${line} (as ${SHOWN_FOR[key]}) exited ${String(answer.code)}: ${answer.err}${answer.out}`;
   if (options.refusal !== undefined && answer.code !== 0) {
@@ -288,9 +312,23 @@ async function owner(args: readonly string[]): Promise<void> {
  */
 async function advance(): Promise<void> {
   const spec = await file('pine-spec.md', SPEC);
-  const triage = ['--kind', 'make', '--size', 'small', '--risk', 'low'];
+  const triage = [
+    '--kind',
+    'make',
+    '--size',
+    'small',
+    '--risk',
+    'low',
+    '--loop',
+    'yes',
+    '--loop-why',
+    'a wrong order is hard to see',
+  ];
   for (const id of [ids.round, ids.stage, ids.supersede]) {
-    await owner(['task', 'triage', id, ...triage]);
+    // The holder decides loop or no loop of its own task here: a word of the owner's it could not turn round later.
+    const triaged = await fy(['task', 'triage', id, ...triage], id === ids.round ? 'lead' : 'owner');
+    if (triaged.code !== 0)
+      throw new Error(`fy task triage answered ${String(triaged.code)}: ${triaged.err}${triaged.out}`);
     await owner(['task', 'stage', id, 'spec', '--reason', 'triaged, the spec is next']);
     await owner(['task', 'spec', id, '--file', spec]);
     await owner(['task', 'approve', id]);
@@ -379,6 +417,28 @@ describe('every command Loops shows runs against a real daemon', () => {
     expect(JSON.parse(after.out).state).not.toBe('active');
   }, 90_000);
 
+  test('task loop: a task decided to go without a loop is not put on rounds until its holder turns that round', async () => {
+    // The owner approved its plan, so the answer is the owner's from then on: the holder alone is refused, with the owner's words it is taken.
+    const no1 = ['task', 'loop', ids.round, 'no', '--why', 'one wording, easy to undo'];
+    const alone = await fy(no1, 'lead');
+    expect(alone.code, `${alone.err}${alone.out}`).toBe(1);
+    expect(`${alone.err}${alone.out}`).toContain('it is not yours to change now');
+    const say = async () => await fy([...no1, '--said', 'no loop for this one'], 'lead');
+    let no = await say();
+    // Just after a start the Board does not know the runs yet and says so: the ferret asks again, as told.
+    for (
+      const until = Date.now() + 40_000;
+      no.err.includes('ask again in a minute') && Date.now() < until;
+      no = await say()
+    )
+      await Bun.sleep(1_000);
+    expect(no.code, `${no.err}${no.out}`).toBe(0);
+    const refused = await fy(words(filled('roundStart', ids.round)).slice(1), 'lead');
+    expect(refused.code).toBe(1);
+    expect(`${refused.err}${refused.out}`).toContain(SHOWN_COMMANDS.taskLoop(ids.round));
+    await type('taskLoop', ids.round, { also: ' --said "loop it after all"' });
+  }, 90_000);
+
   test('round start: the lead puts the task at work on rounds', async () => {
     const started = await type('roundStart', ids.round);
     expect(started.out).toContain(ids.round);
@@ -404,6 +464,19 @@ describe('every command Loops shows runs against a real daemon', () => {
   // on the started round and must be refused with a sentence naming the issue (exit 1), never a usage error.
   test('round rule: the lead rules on an issue (syntax proved, success not)', async () => {
     await type('roundRule', ids.round, { refusal: /iss-1|issue/iu });
+  }, 90_000);
+
+  // The Board's own line (its `fy task loop`), so not in this table: typed here because its command is Loops'.
+  test('round stop: "no loop" while rounds run names the command that ends them, and it does', async () => {
+    const no = await fy(
+      ['task', 'loop', ids.round, 'no', '--why', 'he said so', '--said', 'no loop for this one'],
+      'lead',
+    );
+    expect(no.code, `${no.err}${no.out}`).toBe(0);
+    const end = /`(fy round stop [^`]+)`/u.exec(no.out)?.[1] ?? '';
+    expect(end, no.out).toBe(`fy round stop ${ids.round}`);
+    const stopped = await fy(words(end).slice(1), 'lead');
+    expect(stopped.code, `${stopped.err}${stopped.out}`).toBe(0);
   }, 90_000);
 
   test('loop halt --clear: the owner halts every loop with the real verb, then lifts it', async () => {

@@ -49,10 +49,12 @@ import type {
   StatePort,
 } from '../../contract/index.ts';
 import { judgeLoosening, type LooseningPlace } from '../../contract/define.ts';
+import { cannotBeAllowed, heldForAgentsSentences } from './held-for-agents.ts';
 import { StoreDamagedError } from '../state/errors.ts';
 import type { HostFs } from '../state/host-fs.ts';
 import { createStatePort } from '../state/state-port.ts';
 import { acceptedConfigFile, acceptedName, pathOfAcceptedName } from './accepted.ts';
+import { PasskeyAsked } from './own-save.ts';
 import {
   type AnyConfigDef as ConfigDef,
   assertNoSharedPaths,
@@ -138,6 +140,18 @@ export interface ConfigWriteOptions {
    */
   readonly judgeSecretAdds?: (sentences: readonly string[]) => boolean;
   /**
+   * Set by `ConfigPort.writeAsCaller` ONLY, as `judgeSecretAdds` is: answers whether the ambient call is a PERSON. Asked
+   * only when the def holds something for agents (`heldForAgents`) in this edit; anything but a clear yes (a ferret's
+   * credential, a job, a standing that is gone) is an agent, so the edit is held.
+   */
+  readonly judgeCallerIsPerson?: () => boolean;
+  /**
+   * Set by the kernel's OWN owner routes only (`PUT /v1/config/file`, the plugin switch) after Gate admitted the call as a
+   * person: Gate never admits a ferret to a route that changes a file. It is what `heldForAgents` takes as proof of a person
+   * where the write carries no `judgeCallerIsPerson`. A write with neither is not proved, so it counts as a ferret's.
+   */
+  readonly byPerson?: true;
+  /**
    * The plugin's OWN write (`kernel.config.write`): an edit that adds a `${secret:NAME}` reference is held for the
    * owner, and neither Gate's judge nor anything else confirms it (NN2). The owner's writer never sets it.
    */
@@ -149,9 +163,14 @@ export interface ConfigWriteOptions {
   readonly byAgent?: true;
   /** A removal, or a write of `ConfigFilesWriter`: one that would be held is refused `would_hold`, with the file untouched and nothing held. */
   readonly refuseIfHeld?: true;
+  /** A removal by the file's own plugin only (`ConfigPort.remove`): the caller made this very version itself a moment ago. */
+  readonly takesBack?: true;
 }
 
 /** A write whose `${secret:NAME}` additions only the owner may make: a plugin's own, or an agent's. */
+/** The part of a write's options that says who is calling: all `heldForAgents` reads. */
+type CallerProof = Pick<ConfigWriteOptions, 'byAgent' | 'byPerson' | 'judgeCallerIsPerson'>;
+
 const untrustedWrite = (writeOptions: Pick<ConfigWriteOptions, 'byPlugin' | 'byAgent'>): boolean =>
   writeOptions.byPlugin === true || writeOptions.byAgent === true;
 
@@ -234,6 +253,9 @@ export interface ConfigFilesOptions {
     readonly removal: boolean;
     readonly sentences: readonly string[];
     readonly secretAdd?: true;
+    /** The person's own save (`ConfigPort.writeAsOwner`): the judge may throw {@link PasskeyAsked} instead of holding it. */
+    readonly ownSave?: true;
+    readonly agentCall?: true;
   }) => boolean;
 }
 
@@ -532,6 +554,13 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     }
   };
 
+  /**
+   * The hold on programs has NO first-start rule: the build before wrote an accepted record for every file it had in effect
+   * (at every load, whoever wrote the file), so after an update every program in use still has a record with its own etag and
+   * stays in effect with no press. A file with NO record (written while no daemon ran, or the records are gone) is judged as
+   * new and waits, with its sentence, whoever wrote it. The names are said once in the log, as a record of what waited.
+   */
+  const lostRecordSaid = new Set<string>();
   const readDisk = async (path: string): Promise<DiskState> => await readConfigDisk(fs, `${root}/${path}`);
 
   /** Every slot there is: each declared file, each collection item on disk, and each accepted item whose file is gone. */
@@ -709,6 +738,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     await recoverWriteSet();
     const extra: ConfigIssue[] = [];
     const slots = await gatherSlots(extra);
+    const unrecorded = new Map<string, string[]>();
     const paths = slots.map(slot => slot.path);
     const now = options.clock.nowMs();
     const next = new Map<string, Settled>();
@@ -716,9 +746,11 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     /** An earlier build's silent yes to a first file (`./first-look.ts`). */
     const unasked = (slot: Slot, disk: DiskState, text: string): boolean => {
       const { def } = slot.declaration;
-      const was = checkInLoad(def, slot.path, text);
-      if (!was.ok || !takenUnasked(def, was.value, placeOf(slot, paths))) return false;
-      return firstLook.drops(disk, text, now => checkInLoad(def, slot.path, now).ok);
+      const asked = (each: string): boolean | undefined => {
+        const read = checkInLoad(def, slot.path, each);
+        return read.ok ? takenUnasked(def, read.value, placeOf(slot, paths)) : undefined;
+      };
+      return asked(text) === true && firstLook.drops(disk, asked);
     };
     for (const slot of slots) {
       const disk = await readDisk(slot.path);
@@ -750,6 +782,16 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
         place: placeOf(slot, paths),
         check: text => checkInLoad(slot.declaration.def, slot.path, text),
       });
+      if (
+        mine === undefined &&
+        disk.kind === 'text' &&
+        evaluated.state === 'pending' &&
+        (slot.declaration.def as { heldForAgents?: unknown }).heldForAgents !== undefined
+      )
+        unrecorded.set(claimOf(slot.declaration.def), [
+          ...(unrecorded.get(claimOf(slot.declaration.def)) ?? []),
+          slot.path,
+        ]);
       // Compared with this plugin's own record, so another plugin's record is never removed by a load that accepts nothing.
       if (JSON.stringify(evaluated.accepted) !== JSON.stringify(mine))
         await writeAccepted(plugin, slot.path, evaluated.accepted);
@@ -760,6 +802,14 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
         diskText,
         diskEtag: diskText === undefined ? ABSENT_CONFIG_ETAG : digest(diskText),
       });
+    }
+    for (const [claim, names] of unrecorded) {
+      const said = `${claim}:${names.join(',')}`;
+      if (lostRecordSaid.has(said)) continue;
+      lostRecordSaid.add(said);
+      log.warn(
+        `config: ${String(names.length)} file(s) for ${claim} have no accepted record (new since the daemon last accepted anything, or the record store was lost or cleared), so they wait for the owner: ${names.join(', ')}`,
+      );
     }
     if (looking) await firstLook.ends();
     const previous = settled;
@@ -897,6 +947,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
           await write(pluginId, def as ConfigDef, name, edit, {
             byPlugin: true,
             judge: ownJudge(pluginId, () => pathOf(pluginId, def as ConfigDef, name)),
+            judgeCallerIsPerson: personJudge(pluginId, () => pathOf(pluginId, def as ConfigDef, name)),
             ...(writeOptions.ifMatch === undefined ? {} : { ifMatch: writeOptions.ifMatch }),
           }),
         ),
@@ -909,6 +960,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
           byPlugin: true,
           judge: ownJudge(pluginId, () => pathOf(pluginId, def as ConfigDef, name)),
           judgeSecretAdds: ownerJudge(pluginId, () => pathOf(pluginId, def as ConfigDef, name)),
+          judgeCallerIsPerson: personJudge(pluginId, () => pathOf(pluginId, def as ConfigDef, name)),
           ...(writeOptions.ifMatch === undefined ? {} : { ifMatch: writeOptions.ifMatch }),
         };
         return writeOutcome(
@@ -921,20 +973,26 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
         writeOutcome(
           await writeAsOwner(pluginId, def as ConfigDef, name, edit, {
             byPlugin: true,
-            judge: ownJudge(pluginId, () => pathOf(pluginId, def as ConfigDef, name)),
+            judge: ownJudge(pluginId, () => pathOf(pluginId, def as ConfigDef, name), true),
+            judgeCallerIsPerson: personJudge(pluginId, () => pathOf(pluginId, def as ConfigDef, name)),
             ...(writeOptions.ifMatch === undefined ? {} : { ifMatch: writeOptions.ifMatch }),
           }),
         ),
       remove: async (def, name, writeOptions = {}): Promise<ConfigWriteOutcome> =>
         await removeOutcome(pluginId, def as ConfigDef, name, {
           judge: ownJudge(pluginId, () => pathOf(pluginId, def as ConfigDef, name)),
+          judgeCallerIsPerson: personJudge(pluginId, () => pathOf(pluginId, def as ConfigDef, name)),
           ...(writeOptions.ifMatch === undefined ? {} : { ifMatch: writeOptions.ifMatch }),
           ...(writeOptions.refuseIfHeld === true ? { refuseIfHeld: true as const } : {}),
+          ...(writeOptions.takesBack === true ? { takesBack: true as const } : {}),
         }),
       // The same judge as a single write, asked per document with that document's own path.
       writeAll: async documents =>
         await writeAll(pluginId, documents, {
           byPlugin: true,
+          judgeCallerIsPerson: personJudge(pluginId, () =>
+            documents.map(item => claimOf(item.def as ConfigDef)).join(','),
+          ),
           judge: (path, sentences, removal) => ownJudge(pluginId, () => path)(sentences, removal),
         }),
     };
@@ -1002,7 +1060,9 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
   const askJudge = (writeOptions: ConfigWriteOptions, sentences: readonly string[], removal: boolean): boolean => {
     try {
       return writeOptions.judge?.(sentences, removal) === true;
-    } catch {
+    } catch (error) {
+      // The passkey is asked for before anything is written, never swallowed into a hold.
+      if (error instanceof PasskeyAsked) throw error;
       return false;
     }
   };
@@ -1032,11 +1092,44 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     return read.ok ? [read.value, text] : [text];
   };
 
+  /** The judge of who calls, for a def's `heldForAgents`: no passkey, only whether the ambient call is a person. */
+  const personJudge = (plugin: string, path: () => string) => (): boolean =>
+    options.judge?.({ plugin, path: path(), removal: false, sentences: [], agentCall: true }) === true;
+
+  /**
+   * What a def holds for an AGENT (`heldForAgents`) in this edit. Asked, always, of a write by an agent's credential
+   * (`byAgent`) and of a whole text over a file with something waiting (`always`); of a plugin's `writeAsCaller` only when
+   * the ambient call is not a person (a ferret's own credential through the plugin's route, a job, anything undetermined).
+   * Never of the owner's own write or of a plugin's write that carries no caller. The caller is asked only when the def has
+   * something to say, so every other def is judged as before.
+   */
+  const heldForAgentsOf = (
+    def: ConfigDef,
+    path: string,
+    before: unknown,
+    after: unknown,
+    writeOptions: CallerProof,
+    always: boolean,
+  ): readonly string[] => {
+    const sentences = heldForAgentsSentences(def, path, before, after);
+    if (sentences.length === 0) return [];
+    if (always || writeOptions.byAgent === true) return sentences;
+    if (writeOptions.byPerson === true) return [];
+    // A caller that is not PROVED to be a person counts as a ferret: no proof, no pass.
+    if (writeOptions.judgeCallerIsPerson === undefined) return sentences;
+    try {
+      return writeOptions.judgeCallerIsPerson() === true ? [] : sentences;
+    } catch {
+      return sentences;
+    }
+  };
+
   /** A plugin's own write: Gate's judge, never a confirmation of its own. */
   const ownJudge =
-    (plugin: string, path: () => string) =>
+    (plugin: string, path: () => string, ownSave = false) =>
     (sentences: readonly string[], removal: boolean): boolean =>
-      options.judge?.({ plugin, path: path(), removal, sentences }) === true;
+      options.judge?.({ plugin, path: path(), removal, sentences, ...(ownSave ? { ownSave: true as const } : {}) }) ===
+      true;
 
   /**
    * The refusal of a target that cannot be read — the one check every writer makes (`writeLocked`, the owner's write
@@ -1121,7 +1214,13 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
       unchanged || !(untrustedWrite(writeOptions) || wholeOverWaiting)
         ? []
         : addedSecretReferenceSentences(before, checked.value);
-    const other = unchanged ? [] : judgeLoosening(def, before, checked.value, placeNow(slot));
+    // What a def holds for an AGENT (`heldForAgents`: a program that would start in every new ferret) is asked of an agent's
+    // write, and of a whole text over a file with something waiting, as the references above are: the owner's own write and
+    // a plugin's own write on the owner's behalf are never asked it, so their paths need no passkey they did not need.
+    const program = unchanged
+      ? []
+      : heldForAgentsOf(def, slot.path, before, checked.value, writeOptions, wholeOverWaiting);
+    const other = unchanged ? [] : [...judgeLoosening(def, before, checked.value, placeNow(slot)), ...program];
     const loosens = [...other, ...added];
     // The caller's own write only (`judgeSecretAdds`): a secret reference goes into effect when the ambient call is the
     // owner, and the owner's yes covers ONLY a reference the caller's edit introduces. A reference that is in neither the
@@ -1143,8 +1242,11 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     // loosens in it confirms once more.
     const overHeld = wholeOverWaiting && !unchanged && loosens.length > 0;
     const ownerAdds = !overHeld && byCaller.length > 0 && !fromHeld && askSecretAdds(writeOptions, byCaller);
+    // What a def holds for an agent is its OWN decision: neither `confirmedLoosening` nor the ordinary judge clears it. A
+    // caller that is a proved person has no such sentence to begin with; the owner's own yes is `confirm`, by etag.
     const confirmed =
       !overHeld &&
+      program.length === 0 &&
       (added.length === 0 || ownerAdds) &&
       (writeOptions.confirmedLoosening === true ||
         (loosens.length > 0 && (other.length === 0 || askJudge(writeOptions, other, false))));
@@ -1356,7 +1458,8 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     const unchanged = digest(effectiveText) === inEffect?.etag;
     const added =
       unchanged || !untrustedWrite(writeOptions) ? [] : addedSecretReferenceSentences(before, effective.value);
-    const other = unchanged ? [] : judgeLoosening(def, before, effective.value, placeNow(slot));
+    const program = unchanged ? [] : heldForAgentsOf(def, slot.path, before, effective.value, writeOptions, false);
+    const other = unchanged ? [] : [...judgeLoosening(def, before, effective.value, placeNow(slot)), ...program];
     const loosens = [...other, ...added];
     // The owner's yes to a secret reference covers ONLY a reference the patch itself introduces: one the held version
     // already names (a ferret's) is not the caller's to confirm, and keeps the whole patch waiting with the held edit.
@@ -1365,6 +1468,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     const fromHeld = added.length > byCaller.length;
     const ownerAdds = asCaller && byCaller.length > 0 && !fromHeld && askSecretAdds(writeOptions, byCaller);
     const confirmed =
+      program.length === 0 &&
       (added.length === 0 || ownerAdds) &&
       (writeOptions.confirmedLoosening === true ||
         (loosens.length > 0 && (other.length === 0 || askJudge(writeOptions, other, false))));
@@ -1434,12 +1538,21 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
       const current = settled.get(slot.path);
       const defaults = defaultsOf(def);
       // A deletion is judged even with no defaults: `after` is then `undefined` (K5).
-      const sentences =
-        current?.evaluated.inEffect === undefined
+      // Taken back: the version the caller named is the one on the disk AND the one in effect, so nothing else goes with it:
+      // no loosening is judged, and a program a ferret's file runs is not asked about either (a login just made and taken back
+      // asks nobody).
+      const takenBack = writeOptions.takesBack === true && writeOptions.ifMatch === current?.evaluated.inEffect?.etag;
+      const program =
+        current?.evaluated.inEffect === undefined || takenBack
           ? []
-          : judgeLoosening(def, current.evaluated.value, defaults, placeNow(slot));
+          : heldForAgentsOf(def, slot.path, current.evaluated.value, undefined, writeOptions, false);
+      const sentences =
+        current?.evaluated.inEffect === undefined || takenBack
+          ? []
+          : [...judgeLoosening(def, current.evaluated.value, defaults, placeNow(slot)), ...program];
       const confirmed =
-        writeOptions.confirmedLoosening === true || (sentences.length > 0 && askJudge(writeOptions, sentences, true));
+        program.length === 0 &&
+        (writeOptions.confirmedLoosening === true || (sentences.length > 0 && askJudge(writeOptions, sentences, true)));
       // Asked to refuse rather than hold: decided by this one judgement, before the disk is touched.
       if (sentences.length > 0 && !confirmed && writeOptions.refuseIfHeld === true)
         return { kind: 'refused', reason: 'would_hold', sentences };
@@ -1492,6 +1605,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     slot: Slot,
     document: ConfigWriteAllDocument,
     untrusted: boolean,
+    writeOptions: CallerProof,
   ): Promise<{ readonly verdict: DocumentVerdict; readonly planned?: Planned }> => {
     const { def } = slot.declaration;
     const ref = { path: slot.path, ...(slot.name === undefined ? {} : { name: slot.name }) };
@@ -1518,10 +1632,16 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     const { edit } = document;
     if (typeof edit === 'object' && 'remove' in edit) {
       // A removal is judged against the defaults, as `remove` judges it (K5).
+      const program =
+        entry?.evaluated.inEffect === undefined
+          ? []
+          : heldForAgentsOf(def, slot.path, before, undefined, writeOptions, false);
       const loosens =
-        entry?.evaluated.inEffect === undefined ? [] : judgeLoosening(def, before, defaultsOf(def), placeNow(slot));
+        entry?.evaluated.inEffect === undefined
+          ? []
+          : [...judgeLoosening(def, before, defaultsOf(def), placeNow(slot)), ...program];
       return {
-        verdict: { kind: 'ready', document: ref, removal: true, loosens, added: [] },
+        verdict: { kind: 'ready', document: ref, removal: true, loosens, added: [], program: program.length > 0 },
         planned: { slot, text: undefined, checked: undefined, prior, stored },
       };
     }
@@ -1535,14 +1655,16 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     const unchanged = digest(text) === entry?.evaluated.inEffect?.etag;
     const references = unchanged ? [] : addedSecretReferenceSentences(before, checked.value);
     const added = untrusted ? references : [];
-    const widened = unchanged ? [] : judgeLoosening(def, before, checked.value, placeNow(slot));
+    // What the def holds for an agent, asked of this set's caller as a single write's is (a caller not proved a person is held).
+    const program = unchanged ? [] : heldForAgentsOf(def, slot.path, before, checked.value, writeOptions, false);
+    const widened = unchanged ? [] : [...judgeLoosening(def, before, checked.value, placeNow(slot)), ...program];
     // Made over a text that does not check: what still loosens may be a line of that text nobody was shown. A held set is
     // written nowhere, so there would be nothing to confirm: it is refused until the file is settled, as over a held edit.
     if (prior !== undefined && entry?.evaluated.state === 'invalid' && widened.length + references.length > 0)
       return { verdict: refusedDocument('already_held', ref, [BROKEN_UNDER_SET_ISSUE(slot.path)]) };
     const loosens = [...widened, ...added];
     return {
-      verdict: { kind: 'ready', document: ref, removal: false, loosens, added },
+      verdict: { kind: 'ready', document: ref, removal: false, loosens, added, program: program.length > 0 },
       planned: { slot, text, checked, prior, stored },
     };
   };
@@ -1568,7 +1690,14 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
       // Every document checked before ANY is written: the first one refused or stale is the set's answer.
       const plans: { readonly verdict: DocumentVerdict; readonly planned?: Planned }[] = [];
       for (const [index, slot] of slots.entries())
-        plans.push(await planDocument(slot, documents[index] as ConfigWriteAllDocument, untrustedWrite(writeOptions)));
+        plans.push(
+          await planDocument(
+            slot,
+            documents[index] as ConfigWriteAllDocument,
+            untrustedWrite(writeOptions),
+            writeOptions,
+          ),
+        );
       const stop = firstStop(plans.map(plan => plan.verdict));
       if (stop !== undefined) return stop;
       const ready = plans.map(plan => plan.verdict as Extract<DocumentVerdict, { kind: 'ready' }>);
@@ -1643,6 +1772,8 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
       await load();
       const held = heldOf(settled).find(item => item.id === id);
       if (held === undefined) return false;
+      // A hold that says it cannot be allowed here has no Allow: the owner reads the file and adds it themselves.
+      if (held.sentences.some(cannotBeAllowed)) return false;
       const found = settled.get(held.path);
       await writeAccepted(
         held.plugin,

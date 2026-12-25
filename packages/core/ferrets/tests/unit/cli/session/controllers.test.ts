@@ -406,16 +406,41 @@ describe('fy start', () => {
     expect(await run({ mode: 'interactive', byPerson: true })).toEqual([]);
   });
 
-  test('a start that is waiting for the machine says where it stands, how to wait for it and how to cancel it', async () => {
-    const waiting = { since: '2026-12-22T10:00:00.000Z', condition: 'waiting for memory: 2 ahead of you' } as never;
-    const api = new RecordingApi({ get: { ...fleet[0]!, state: 'starting', waiting } });
+  test('a start that is waiting for the machine says where it stands, that it starts by itself and that its lead is told, how to wait for it and how to cancel it', async () => {
+    const waiting = {
+      since: '2026-12-22T10:00:00.000Z',
+      condition: 'waits for memory, 2 ahead of it, starts by itself',
+    } as never;
+    const api = new RecordingApi({ get: { ...fleet[1]!, state: 'starting', waiting } });
     const { io, presenter } = capturedPresenter();
     await new StartSessionController(api, presenter, { cwd: '/w' }, 'fy').execute({ mode: 'auto', prompt: 'go' });
     expect(io.err).toEqual([
-      `queued ${fleet[0]!.name} (lead): waiting for memory: 2 ahead of you.\n  fy wait lead   returns its result once it has run\n  fy stop lead   cancels it; nothing has started`,
+      `${fleet[1]!.name} waits for memory, 2 ahead of it. It starts by itself, and you are told when it does.\n  fy wait mid   returns its result once it has run\n  fy stop mid   cancels it; nothing has started`,
     ]);
     // never the "still starting" note: it is not slow, it is in line
     expect(io.err.join('')).not.toContain('still starting');
+    // the words speak about the ferret, never to the reader
+    expect(io.err.join('')).not.toMatch(/ahead of you|you are next/u);
+  });
+
+  test('a start in line that has NO lead does not promise to tell anybody: the sentence ends after "starts by itself"', async () => {
+    const waiting = {
+      since: '2026-12-22T10:00:00.000Z',
+      condition: 'waits for memory, it is next, starts by itself',
+    } as never;
+    const api = new RecordingApi({ get: { ...fleet[0]!, state: 'starting', waiting } });
+    const { io, presenter } = capturedPresenter();
+    await new StartSessionController(api, presenter, { cwd: '/w' }, 'fy').execute({ mode: 'auto', prompt: 'go' });
+    expect(io.err[0]?.split('\n')[0]).toBe(`${fleet[0]!.name} waits for memory, it is next. It starts by itself.`);
+    expect(io.err.join('')).not.toContain('you are told');
+  });
+
+  test("a form that is not the line's own short form is said as it is", async () => {
+    const waiting = { since: '2026-12-22T10:00:00.000Z', condition: 'something else' } as never;
+    const api = new RecordingApi({ get: { ...fleet[1]!, state: 'starting', waiting } });
+    const { io, presenter } = capturedPresenter();
+    await new StartSessionController(api, presenter, { cwd: '/w' }, 'fy').execute({ mode: 'auto', prompt: 'go' });
+    expect(io.err[0]?.split('\n')[0]).toBe(`${fleet[1]!.name}: something else.`);
   });
 
   test('E-266 prints the daemon’s "Started without Fast" sentence on its own line after the ferret, and stays quiet without one', async () => {

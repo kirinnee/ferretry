@@ -25,10 +25,14 @@ agenda:nudges.json	json	1	0	c08e4d145d733e62e7ba14a7224dcb7f1842b3dfddce9a7644d6
 agenda:rest-nudges.json	json	1	0	b08ec641ae8370009a01c8154e97c3a38123cec287bb1c64c52f34f90b54ce04	initial
 agenda:seen.json	json	1	0	16f320c853bb853835f02703df91f6b41b8a186f044edc3ffd64e7fa1a7a9f24	initial
 asks:asks.sqlite	sqlite	1	39	f3f25a8419af4bd0f4be18c79f12085cbcad5bf24b3bcb2fbb35cd6d432db713	initial
+asks:rules/*.json	json	1	0	0723b5b2ccc35b356459292fd4aa82dae3daa2973fdf20717e0ef0f0af3fe600	initial
 board:answers.json	json	1	0	95663b64bb5c6957b9ed0ee3723ed38b5cf93f5f611d874a68afa68d17b59e23	initial
 board:board.sqlite	sqlite	1	41	dcbc3b33036ed0ec01056e350ce843ab91948d0f4321264bca782a3071ed68ca	initial
 board:boards/*.json	json	1	0	952a604846e12c040cf871b2f08e7d14b52da38000eae29756344dc6aad0f07c	initial
 board:github.json	json	1	0	895f46aecee0238c286b551bb7262b1faebeac62f64826dc8285991928d60d8c	initial
+board:held-lines.json	json	1	0	be4fe9765c9561abfedb8edd7c80c79fb87ad02a4faa933609358004347d3113	initial
+board:loops.json	json	1	0	ace27de0e689efccf8779cd00c9ec6c6ffa1ebf06284061fa2bc0e6369caf4b6	initial
+board:reviews.json	json	1	0	e55c8550b6fb57f75930397609b7cda58da3e3f883669bc79747938fe302600c	initial
 board:sweep.json	json	1	0	1de34ad956874fcb9587c2f521e60ec564d2d0fd552d7ca146a74ceed4eb6ef8	initial
 browsers:captcha-spend.json	json	1	0	5053823045b4244f3682974418d6b22bb1d150173fee1e0dcdc9a4fead646733	initial
 browsers:data.json	uncovered	0	0	-	a json file with no zod schema on its def
@@ -198,3 +202,5 @@ warden:jev-checks/*.json	json	1	0	d109f9ba4c6104f7b7ceaa8068cd041680735a07b8bd47
 warden:outages.json	json	1	0	007e263db880efab88c93ab15adf97c6cd6ea4d657d0e4eeb433cf4075376dae	initial
 warden:remembered.json	json	1	0	4efcc4a3831888709a07a5b8cb29446d3c12dd55250b3e1d064740bd46177e5e	initial
 warden:state.json	json	1	0	69014cdd8aef207438e238fe9a159020199308e39273f01e4084d007780547d0	initial
+warden:stuck-work.json	json	1	0	727d18b7e4c30a9c03a8034d714911ac37439a53e380f97b77188a6a51f6652a	initial
+warden:stops.json	json	1	0	e4b8eeb0b28f02f50aebdc6c4dd89ef35514b2ff5fac40aa0bdc8f253ffc582a	initial

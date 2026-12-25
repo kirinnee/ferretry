@@ -195,9 +195,12 @@ function dockerWith(rig: Rig, options: DockerOptions = {}): { readonly docker: n
   return { docker: child.pid, got: new Response(child.stdout).text() };
 }
 
-/** A docker stand-in that stays alive, named as the parent; the test then connects as something that is not its child. */
+/**
+ * A docker stand-in that stays alive, named as the parent; the test then connects as something that is not its child. `exec` makes the
+ * `sleep` THE process: where `sh` is dash (Ubuntu) `sh -c 'sleep 30'` forks it, and ending the `sh` left the `sleep` running for 30 s.
+ */
 function idleDocker(channel: HelperChannel): () => void {
-  const child = Bun.spawn(['/bin/sh', '-c', 'sleep 30'], { stdout: 'ignore', stderr: 'ignore' });
+  const child = Bun.spawn(['/bin/sh', '-c', 'exec sleep 30'], { stdout: 'ignore', stderr: 'ignore' });
   channel.parent({ pid: child.pid });
   return () => child.kill();
 }

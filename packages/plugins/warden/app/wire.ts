@@ -265,6 +265,7 @@ export interface WardenJevBefore {
     | 'owner_request'
     | 'forced'
     | 'not_judgeable'
+    | 'busy'
     | 'backoff'
     | 'unredacted'
     | 'no_record';

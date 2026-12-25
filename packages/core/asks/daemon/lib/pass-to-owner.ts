@@ -53,13 +53,19 @@ export const passTitle = (name: string, job: string | undefined): string =>
 /** The line the ferret's words stand under, so what a ferret wrote is never read as Ferretry's own voice. */
 export const passHeader = (name: string): string => `${name} asks:`;
 
-/** The ferret's words, every line quoted ("> "), so nothing it writes can read as Ferretry's own word. */
-export const passQuoted = (question: string): string =>
-  question
-    .trim()
-    .split(/\r\n?|\n/u)
-    .map(line => `> ${line}`.trimEnd())
+/**
+ * The ferret's words, every line quoted ("> "), so nothing it writes can read as Ferretry's own word. A line with words that another line
+ * follows ends with two spaces (a hard break), because Markdown joins soft line ends and the question would run together on the page.
+ */
+export const passQuoted = (question: string): string => {
+  const lines = question.trim().split(/\r\n?|\n/u);
+  return lines
+    .map((line, index) => {
+      const words = line.trimEnd();
+      return words.trim() === '' ? '>' : `> ${words}${index < lines.length - 1 ? '  ' : ''}`;
+    })
     .join('\n');
+};
 
 /** The most characters of a question the item can carry beside its header: the item's words are `MAX_WHY` at most. */
 export const passRoom = (name: string): number => MAX_WHY - passHeader(name).length - 1;

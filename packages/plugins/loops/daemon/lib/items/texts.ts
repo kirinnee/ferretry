@@ -1,35 +1,38 @@
 /**
  * THE WORDS OF LOOPS' OWNER ITEMS (pure). An item is a PICTURE of a waiting watch or a stopped loop: the card the app draws reads the
- * live state, and these words are what an app without the card (or with Loops blocked) shows. They say what is asked and the commands
- * to type; the title goes on a lock screen, so it never holds a command or any text a ferret wrote.
+ * live state, and these words are what an app without the card (or with Loops blocked) shows. They say what is asked, and no command and no
+ * id: the task is named by its title, and the card itself shows what to type where its buttons cannot be used.
  */
 import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
-import { clipAtWord, NOTICE_LINE_LENGTH } from '@ferretry/core-asks/contract/v2';
+import { clipAtWord, NOTICE_LINE_LENGTH, NOTICE_TITLE_LENGTH } from '@ferretry/core-asks/contract/v2';
 import { tripTitle } from '../rounds/breaker.ts';
 
 export interface WatchItemFacts {
-  readonly task: string;
-  readonly digest: string;
   readonly lead: string;
+  /** The task's own title, when the Board gave it. */
+  readonly taskTitle?: string | undefined;
 }
 
-/** "F12: a watch waits for your approval": who and what, no command and nothing a ferret wrote. */
-export const watchItemTitle = (task: string): string => `${task}: a watch waits for your approval`;
+/** "Approve a watch: <task title>", the title cut at a word; the plain sentence when there is none. */
+export const watchItemTitle = (taskTitle: string | undefined): string => {
+  const head = 'Approve a watch: ';
+  return taskTitle === undefined || taskTitle.trim() === ''
+    ? 'A watch waits for your approval'
+    : `${head}${clipAtWord(taskTitle, NOTICE_TITLE_LENGTH - head.length)}`;
+};
 
 /** The first line: what is asked. */
 export const watchItemWhy = (): string =>
   'A ferret asks to run a check on this machine. Nothing runs until you approve it.';
 
-/** The details: the buttons, then the commands that answer without them. */
+/** The details: which task, as whom it runs, and the buttons. */
 export const watchItemContext = (facts: WatchItemFacts): string =>
   [
-    `Task: ${facts.task}. It runs as \`${facts.lead}\`.`,
-    'Use the buttons on the item.',
-    `Without them, type \`${SHOWN_COMMANDS.watchShow(facts.task)}\`, read the command, then \`${SHOWN_COMMANDS.watchApprove(facts.task, facts.digest)}\`; or \`${SHOWN_COMMANDS.watchStop(facts.task)}\` to refuse.`,
+    `${facts.taskTitle === undefined ? '' : `It is for “${facts.taskTitle}”. `}It runs as \`${facts.lead}\`.`,
+    'Read the command on the item before you approve it, and use its buttons.',
   ].join('\n');
 
 export interface HeldItemFacts {
-  readonly task: string;
   readonly round: number;
   /** The Board hold's own words (the trip's reasons). */
   readonly words: string;
@@ -37,8 +40,8 @@ export interface HeldItemFacts {
   readonly taskTitle?: string | undefined;
 }
 
-/** "<task title> stopped after round 3", the title cut at a word; the ref when there is none. */
-export const heldItemTitle = (facts: HeldItemFacts): string => tripTitle(facts.taskTitle, facts.task, facts.round);
+/** "<task title> stopped after round 3", the title cut at a word; "A task" when there is none. */
+export const heldItemTitle = (facts: HeldItemFacts): string => tripTitle(facts.taskTitle, 'A task', facts.round);
 
 /** The first line: the first reason, then that nothing goes on until he chooses. */
 export const heldItemWhy = (facts: HeldItemFacts): string => {
@@ -46,15 +49,12 @@ export const heldItemWhy = (facts: HeldItemFacts): string => {
   return clipAtWord(`${first} Nothing goes on until you choose.`, NOTICE_LINE_LENGTH);
 };
 
-/** The details: every reason, the buttons, and the commands that answer without them. */
+/** The details: every reason, and the buttons. */
 export const heldItemContext = (facts: HeldItemFacts): string =>
   [
-    `Task: ${facts.task}`,
     facts.words,
     'It needs your choice: use the buttons on the item (More rounds, New spec, Drop it).',
-    `Without them, type \`${SHOWN_COMMANDS.taskStageWork(facts.task)}\` for more rounds, or \`${SHOWN_COMMANDS.taskDrop(facts.task)}\` to drop it.`,
-    `New spec parks the task; its owner writes the new spec: type \`${SHOWN_COMMANDS.taskSupersede(facts.task)}\` yourself, or its owner ferret does.`,
-    `Read the rounds with \`${SHOWN_COMMANDS.roundShow(facts.task)}\`.`,
+    'New spec parks the task until its ferret has written the new one.',
   ].join('\n');
 
 /** What a lead is told when its watch's item closes, by how it ended. */
@@ -156,4 +156,20 @@ export const heldClosedMessages = (input: {
 
 /** Said to the owner when something answers an item through the generic path: the item stays, and what he typed is kept in the sentence. */
 export const refusedAnswerWords = (typed: string | undefined, sentTo: string | undefined): string =>
-  `${typed === undefined ? '' : `Your words${sentTo === undefined ? '' : ` were sent to ${sentTo}`}: “${typed}”. `}This item is answered with its own buttons, or with the commands it names; nothing was approved or changed.`;
+  `${typed === undefined ? '' : `Your words${sentTo === undefined ? '' : ` were sent to ${sentTo}`}: “${typed}”. `}This item is answered with its own buttons; nothing was approved or changed.`;
+
+/** The fewest characters of the task's own title worth telling (an ellipsis and a word or two). */
+const MIN_TITLE_ROOM = 12;
+
+/**
+ * "<task title><tail>": the task named by its own title (never its id), cut at a word so the whole is at most a title's length; `plain`
+ * (the sentence that names no task) when the Board gave no title. An owner who reads only the agenda cannot tell "A task has stopped
+ * moving" from the next one; the title tells him which.
+ */
+export const titledItem = (taskTitle: string | undefined, tail: string, plain: string): string => {
+  // A tail that leaves almost no room (a long callsign in it) would leave a title that names nothing: the plain sentence then.
+  const room = NOTICE_TITLE_LENGTH - tail.length;
+  return taskTitle === undefined || taskTitle.trim() === '' || room < MIN_TITLE_ROOM
+    ? plain
+    : `${clipAtWord(taskTitle, room)}${tail}`;
+};

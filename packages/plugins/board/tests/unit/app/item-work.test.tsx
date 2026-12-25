@@ -155,9 +155,10 @@ describe('the spec tab', () => {
     expect(w.approvals).toEqual([{ id: 'F1', version: 2 }]);
   });
 
-  it('says beside Approve, for a make task only, that rounds have no money limit yet (as the task page and the agenda ask do)', async () => {
+  it('says beside Approve, for a make task only, the real stops of rounds and nothing about money (as the task page and the agenda ask do)', async () => {
     const make = await show(world([withSpec(2, V2)]), { task: 'F1', kind: 'spec' });
     expect(make.querySelector('.fy-work-approve__note')?.textContent).toBe(ROUNDS_STOPS);
+    expect(make.querySelector('.fy-work-approve__note')?.textContent).not.toMatch(/money/u);
     await view?.unmount();
     const findOut = specTask(
       { id: 'F1', lastTouchedAt: '2026-08-01T09:02:00.000Z' },
@@ -166,6 +167,13 @@ describe('the spec tab', () => {
     const other = await show(world([findOut]), { task: 'F1', kind: 'spec' });
     expect(approve(other)).not.toBeNull();
     expect(other.querySelector('.fy-work-approve__note')).toBeNull();
+    await view?.unmount();
+    // Decided no loop: no rounds build it, so no stop of rounds is named.
+    const w = world([withSpec(2, V2)]);
+    w.state.current = specState({ reasons: [{ code: 'no-loop', text: 'Loop: no. A mistake here is easy to see.' }] });
+    const alone = await show(w, { task: 'F1', kind: 'spec' });
+    expect(approve(alone)).not.toBeNull();
+    expect(alone.querySelector('.fy-work-approve__note')).toBeNull();
   });
 
   it('draws no Approve when the daemon says this caller’s yes would not be taken', async () => {

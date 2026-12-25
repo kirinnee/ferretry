@@ -49,7 +49,7 @@ export interface RuntimeStartAnswerDeps {
 }
 
 /** Said after why a runtime cannot start: the way out may be the owner's answer. */
-const WAITS = 'A change to this runtime waits for your yes under Needs you.';
+export const WAITS = 'A change to this runtime waits for your yes under Needs you.';
 const REMEDY = 'run `fy runtimes` to see what can start, or fix it in Settings';
 
 /** Why `login` cannot be spent now, in one sentence; `undefined` when it can. */
