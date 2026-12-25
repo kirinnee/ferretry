@@ -18,7 +18,7 @@ Built (D1 (a) only, plus one signal of D3 that the owner re-opened on 2026-12-22
   callsign, `fy new` answers at once (exit 0) with its place and what it waits for, `fy stop` cancels it;
 - the line is **first come, first served**; the ferret is recorded `starting` with no pane, its request is
   `start-queue.json` beside its record (`packages/core/ferrets/contract/state/start-queue.state.ts`), and its words
-  (`waiting for memory: 2 ahead of you`) are shown through the summary's `waiting` (never a declared wait, so the wait
+  (`waits for memory, 2 ahead of it, starts by itself`) are shown through the summary's `waiting` (never a declared wait, so the wait
   monitor and the Warden's stall rules never read it as a park);
 - the machine's own hold (`machineHold`) now also stands on **pressure stalls** (`/proc/pressure/{cpu,memory,io}`, cached,
   read off the main thread every 5 s; a missing file is that signal off), with §3.1's two lines each (CPU 50 / 25 %, memory
@@ -67,7 +67,7 @@ else is an estimate and says so.
 7. **The queue survives a daemon restart.** A queued ferret is a session record in a new `queued` state,
    with its whole brief.
 8. **Everyone can see it**, in plain words: `fy new`, `fy status`, `fy daemon status`, the app's session
-   list and the child's board card: _"waiting for memory: 2 ahead of you"_.
+   list and the child's board card: _"waits for memory, 2 ahead of it, starts by itself"_.
 9. **A queued ferret never looks stalled.** The Warden skips it, `fy wait` does not count its queue
    time, its board card says _"Waiting for room"_ with the staleness clock paused (§6.1).
 10. **When the machine is too small, the owner is told once**, on the agenda, with numbers and options —
@@ -189,7 +189,7 @@ fy new / fy start / app Start
 
 ```text
 $ fy new --runtime claude-llm2 --model claude-sonnet-5-5 --name "Port Board Tests" "…"
-queued nova (mx81k2qd-5c0e11aa): waiting for memory — 2 ahead of you.
+nova waits for memory, 2 ahead of it. It starts by itself, and you are told when it does.
   fy wait mx81k2qd-5c0e11aa   returns its result once it has run
   fy stop mx81k2qd-5c0e11aa   cancels it; nothing has started
 ```
@@ -395,7 +395,7 @@ child (`docs/pack-mode.md` › Limits), and children are classes 2–4.
 
 ## 6. Where waiting shows
 
-Plain words everywhere, from one sentence the daemon writes: _"waiting for memory: 2 ahead of you"_,
+Plain words everywhere, from one sentence the daemon writes: _"waits for memory, 2 ahead of it, starts by itself"_,
 _"waiting for a slot under rhett (15 running)"_, _"waiting for quota: claude-llm1 resets at 14:00"_.
 
 | Surface                  | What it shows                                                                                           |
@@ -529,7 +529,7 @@ weighs 200 against the fleet's 100). So:
   1.5 GiB and 4 cores held.
 - **Ceiling** = floor((40.8 − 4 − 1.5) / 1.25) = **28** live ferrets.
 - **Ferrets 1–28** start as they are asked for, one at a time, each as soon as the previous is running.
-- **Ferret 29 onwards** queue as `ferret_slots`: _"waiting for a free ferret slot: 3 ahead of you"_.
+- **Ferret 29 onwards** queue as `ferret_slots`: _"waits for a free ferret slot, 3 ahead of it, starts by itself"_.
   Each lead's `fy new` returns at once and the lead carries on.
 - **If the 28 run builds** and load passes 42 (1.5 per usable core; voice holds 4 of the 32 cores),
   the CPU row closes too and stays closed until load is back under 28 (1.0 per usable core) for 30 s.

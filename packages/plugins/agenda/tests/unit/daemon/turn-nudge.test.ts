@@ -40,7 +40,7 @@ const agendaReMessage = (items: ReadonlyArray<{ id: string; quote: string }>, me
 const agendaDoneMessage = (item: { id: string; quote: string }): string =>
   `${headed('done', [item])} The owner marked this done.`;
 
-const said = (role: 'user' | 'assistant', text: string, inputSource?: 'harness'): TranscriptEvent =>
+const said = (role: 'user' | 'assistant', text: string, inputSource?: 'harness' | 'native-queue'): TranscriptEvent =>
   ({ kind: 'message', role, text, ...(inputSource === undefined ? {} : { inputSource }) }) as TranscriptEvent;
 const call = (name: string, input: unknown, id = 'c1'): TranscriptEvent =>
   ({ kind: 'tool-call', role: 'assistant', call: { id, name, input } }) as TranscriptEvent;
@@ -178,6 +178,34 @@ describe('the last finished turn of a transcript tail', () => {
       finishedTurn([said('user', agendaDoneMessage({ id: 'A5', quote: 'Region' })), said('assistant', answered)])
         ?.discussed,
     ).toEqual([]);
+  });
+
+  test('a notice Ferretry queues in the middle of the turn does not become its opener (wish 02: the Board’s triage line hid the owner’s first prompt)', () => {
+    const NOTICE =
+      '&F2 is the owner’s own ask, so it is triaged before a helper starts on it: run `fy task triage &F2 --kind make --size tiny --risk low`.';
+    const POINTER = 'Read the file /x/turns/turn-001.md now, then carefully follow every instruction inside it.';
+    const turn = finishedTurn([
+      said('user', POINTER),
+      call('Bash', { command: 'fy task show F2' }, 'c1'),
+      result('c1'),
+      said('user', NOTICE, 'native-queue'),
+      call('Bash', { command: 'fy agenda all' }, 'c2'),
+      result('c2'),
+      said('assistant', 'Fixed. I did not add an agenda item.'),
+    ]);
+    expect(turn?.opener).toBe(POINTER);
+    expect(turn?.wrote).toBe(0);
+  });
+
+  test('an owner’s own words queued in the middle of a turn are still its opener', () => {
+    const turn = finishedTurn([
+      said('user', 'go'),
+      call('Bash', {}, 'c1'),
+      result('c1'),
+      said('user', 'why is the page slow?', 'native-queue'),
+      said('assistant', 'Because the cache is cold.'),
+    ]);
+    expect(turn?.opener).toBe('why is the page slow?');
   });
 
   test('is nothing when the turn ended on a tool call or said nothing', () => {

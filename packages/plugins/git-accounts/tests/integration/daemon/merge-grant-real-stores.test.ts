@@ -198,6 +198,10 @@ async function stack() {
     ...requiredSections(record.kind, triageDepth(record))
       .filter(name => !SPEC.includes(`## ${name}`))
       .flatMap(name => [`## ${name}`, name === 'Decisions' ? '- as it was [rule]' : 'said', '']),
+    // An earlier task of the topic stands open, so the plan says how it fits (its own reader asks for it, not the list above).
+    '## Fits with the open work',
+    '- nothing fits: another place, with words of its own',
+    '',
   ].join('\n');
   // The topic's word is asked after the owner's yes to a SECOND plan of the topic ("ask me every time" is the default and needs no
   // question at the first): an earlier plan of the same topic, already approved by the owner, makes the approve below that second plan.
