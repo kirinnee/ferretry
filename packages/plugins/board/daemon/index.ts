@@ -9,6 +9,7 @@ import {
   BoardProjectIdSchema,
   CardMoved,
   CardMoving,
+  ResultRepair,
   RoundRoles,
   WorkDispatch,
   type TaskRef,
@@ -103,6 +104,7 @@ export default implementDaemon(manifest, {
       moved: ({ card: task, ...rest }) => kernel.events.publish(CardMoved, { task: task, ...rest }),
       product: 'ferretry',
       roundRoles: () => ctx.hooks.contributions(RoundRoles).map(contribution => contribution.item),
+      resultRepairs: () => ctx.hooks.contributions(ResultRepair).map(contribution => contribution.item),
       defs,
       // Any board write wakes the planner: a freed block or a new task may let something start.
       onChanged: () => kickPlanner(),

@@ -8,6 +8,7 @@ import type { KernelPorts } from '@ferretry/kernel/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import {
   formatTaskRef,
+  type RepairPressed,
   type RoundRolesSource,
   type Task,
   type TaskId,
@@ -60,12 +61,14 @@ export interface BuiltFirstNeeds {
   readonly roundRoles: () => readonly RoundRolesSource[];
   /** The other rule about work nobody looked at: its item, its topic, its look at the rounds, and its step before a move. */
   readonly unreviewed: {
-    readonly asks: Pick<UnreviewedAsks, 'raise' | 'state' | 'openUnder'>;
+    readonly asks: Pick<UnreviewedAsks, 'raise' | 'state' | 'openUnder' | 'raisedSince'>;
     readonly topicOf: (task: Task) => Promise<string>;
     readonly rounds: (task: Task) => Promise<RoundsHere>;
     readonly beforeMove: (id: TaskId, request: WorkStageRequest, caller: BoardCaller) => Promise<void>;
   };
   readonly note: (id: TaskId, text: string, requestId: string) => Promise<void>;
+  /** Whoever repairs the small notes of a loop's result: the first taker of `board.result-repair`. */
+  readonly repair?: (task: TaskId) => Promise<RepairPressed | undefined>;
   readonly tell: (ferret: string, text: string, key: string, about: AlertAbout) => Promise<void>;
   readonly warn: (message: string) => void;
 }
@@ -217,6 +220,7 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
     find: needs.asks,
     asks: needs.unreviewed.asks,
     topicOf: needs.unreviewed.topicOf,
+    ...(needs.repair === undefined ? {} : { repair: needs.repair }),
   });
 
   return {
@@ -225,6 +229,8 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
       results.moved(move.card);
       publish(move);
     },
+    /** A loop passed a task and hands in its result: the one item, at once (`work.loopResult`). */
+    handIn: results.handIn,
     /** Whether this rule judged the turn (see {@link BuiltFirstService.turnEnded}); one turn end of a ferret at a time. */
     turnEnded: async (ferret: string): Promise<boolean> =>
       await serial.run(ferret, async () => {

@@ -17,6 +17,7 @@ import {
   BoardChanged,
   type TaskId,
   type TaskView,
+  type ResultRepairTaker,
   type RoundRolesSource,
   type FocusTask,
   type OrphanedTasks,
@@ -126,6 +127,8 @@ export interface BoardWiringNeeds {
   readonly product: string;
   /** Whoever runs the rounds (Loops); empty while it is off. */
   readonly roundRoles: () => readonly RoundRolesSource[];
+  /** Whoever repairs the small notes of a loop's result (Loops); empty while it is off. */
+  readonly resultRepairs: () => readonly ResultRepairTaker[];
   readonly defs: BoardDefs;
   /** Told after every board write that published `board.changed`: the planner is kicked to look again. */
   readonly onChanged?: () => void;
@@ -566,7 +569,9 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     },
     unreviewed,
     standing: async task => await reviewStandingOf(task, reviews),
+    repair: async task => await needs.resultRepairs()[0]?.repair(task),
   });
+  outcomes.onLoopResult(builtFirst.handIn);
   const turnEnded = async (ferret: string): Promise<void> => {
     await builtFirst
       .turnEnded(ferret)

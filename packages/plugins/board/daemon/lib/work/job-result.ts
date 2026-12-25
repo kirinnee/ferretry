@@ -17,6 +17,12 @@ export interface ResultRecord {
   readonly words: string;
   /** Whether a round passed it: the Board's own mark, never the ferret's word. */
   readonly reviewed: boolean;
+  /** The small notes of a loop's pass, one line each; none for any other result. With notes the item has a second press. */
+  readonly notes: readonly string[];
+  /** The checks that were green on a loop's passed commit; none for any other result. */
+  readonly checks: readonly string[];
+  /** The loop handed it in: the words are the loop's own, not a ferret's closing words. */
+  readonly byLoop: boolean;
 }
 
 /** The owner's own ask that was triaged. A helper's task, and one a ferret began for itself, end with their lead. */
@@ -31,14 +37,42 @@ export const isTiny = (task: Pick<Task, 'work'>): boolean => task.work.triage?.s
 
 /** How much of the ferret's words stands on the item: a last line can be a whole report, which stays in the chat. */
 const MAX_WORDS = 1_200;
+/** The small notes the item lists: the rest are counted, and the press repairs every one of them all the same. */
+const MAX_NOTES_SHOWN = 15;
+
+const clipped = (words: string): string => (words.length > MAX_WORDS ? clipAtWord(words, MAX_WORDS) : words);
+
 /** What the owner reads under the title. */
-export const resultWords = (record: ResultRecord): { readonly premise: string; readonly context: string } => ({
-  premise: record.reviewed ? 'One other ferret reviewed it.' : 'Finished without a loop.',
-  context:
-    record.words === ''
+export const resultWords = (record: ResultRecord): { readonly premise: string; readonly context: string } => {
+  const said = record.words === '' ? '' : record.byLoop ? clipped(record.words) : `${record.by} says: ${clipped(record.words)}`;
+  const checks = record.checks.length === 0 ? '' : `Checks that passed: ${record.checks.join(', ')}.`;
+  const shown = record.notes.slice(0, MAX_NOTES_SHOWN).map(note => `- ${note}`);
+  const more = record.notes.length - shown.length;
+  const notes =
+    record.notes.length === 0
       ? ''
-      : `${record.by} says: ${record.words.length > MAX_WORDS ? clipAtWord(record.words, MAX_WORDS) : record.words}`,
-});
+      : [`Small notes (${String(record.notes.length)}):`, ...shown, ...(more > 0 ? [`...and ${String(more)} more.`] : [])].join('\n');
+  return {
+    premise: record.byLoop
+      ? 'The loop passed it: other ferrets reviewed it.'
+      : record.reviewed
+        ? 'One other ferret reviewed it.'
+        : 'Finished without a loop.',
+    context: [said, checks, notes].filter(part => part !== '').join('\n\n'),
+  };
+};
+
+/** The presses of a result item: "Got it", and "Repair them all" only when there are small notes to repair. */
+export const GOT_IT = 'got-it';
+export const REPAIR_ALL = 'repair-all';
+export const resultPresses = (
+  record: Pick<ResultRecord, 'notes'>,
+): readonly { readonly id: string; readonly label: string; readonly detail: string }[] => [
+  { id: GOT_IT, label: 'Got it', detail: 'You have read it.' },
+  ...(record.notes.length === 0
+    ? []
+    : [{ id: REPAIR_ALL, label: 'Repair them all', detail: 'One ferret fixes every small note, with no loop, and you are shown a new result.' }]),
+];
 
 /** When its last work began and when that was finished; `undefined` while it is not. */
 export interface Finish {
@@ -57,6 +91,10 @@ export const finishOf = (task: Pick<Task, 'work' | 'history' | 'createdAt'>): Fi
 const RESULT = 'result:';
 /** One item per finish: a job that was opened again and finished again has a new result. */
 export const resultEntry = (id: TaskId, finish: Finish): string => `${RESULT}${id}:${String(Date.parse(finish.at))}`;
+/** One item per pass of a loop, by the time of the pass. */
+export const passEntry = (id: TaskId, at: number): string => `${RESULT}${id}:${String(at)}`;
+/** Every result item of the task: what the loop handed in and what the finish raised. */
+export const resultPrefix = (id: TaskId): string => `${RESULT}${id}:`;
 export const parseResultEntry = (entry: string): TaskId | undefined =>
   /^result:([A-Za-z0-9]+):[0-9]+$/u.exec(entry)?.[1] as TaskId | undefined;
 

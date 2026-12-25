@@ -12,6 +12,7 @@ import type {
   TaskView,
   Progress,
 } from './wire.ts';
+import type { LoopResult, LoopResultHanded } from './work-result.ts';
 import type { RoundMoved, RoundPass, RoundTrip } from './work-round.ts';
 import type { WindowEnd, WindowEnded } from './work-window.ts';
 
@@ -107,6 +108,12 @@ export interface BoardApi {
      * clears (a free slot or a new round start does not). Same answer and throw rules as {@link roundPassed}.
      */
     roundTripped(task: TaskId, trip: RoundTrip): Promise<Result<RoundMoved, BoardRefusal>>;
+    /**
+     * Work (the loop's result): the loop passed a task and hands in what the owner is to read. The board raises its one result item AT
+     * ONCE, before the task is built, under the time of the pass: told twice, it is one item, and the item the built task would get is
+     * not raised again. Same answer and throw rules as {@link roundPassed}. Optional like the rest of `work`.
+     */
+    loopResult?(task: TaskId, result: LoopResult): Promise<Result<LoopResultHanded, BoardRefusal>>;
   };
 }
 export const BoardPort = definePort<BoardApi>('board');

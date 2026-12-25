@@ -5,7 +5,7 @@
  *
  * Nothing is stored: the item's raise key says which finish it is about, so a repeat, a retry or a restart ends in the same one item.
  */
-import { formatTaskRef, type Task, type TaskId } from '../../../contract/index.ts';
+import { formatTaskRef, type LoopResult, type LoopResultHanded, type RepairPressed, type Task, type TaskId } from '../../../contract/index.ts';
 import { effectiveAssignee } from '../board/index.ts';
 import {
   closingWords,
@@ -14,7 +14,9 @@ import {
   isHisJob,
   isTiny,
   type OwnItem,
+  passEntry,
   resultEntry,
+  resultPrefix,
   type ResultRecord,
   tellsResult,
 } from './job-result.ts';
@@ -38,7 +40,11 @@ export interface ResultPorts {
     own(ferret: string, task: TaskId): Promise<readonly OwnItem[]>;
     raise(entry: string, record: ResultRecord, task: Task): Promise<void>;
     known(entry: string): Promise<boolean>;
+    /** Whether any result item whose entry starts with `prefix` was raised at or after `since` (an instant), in any state. */
+    raisedSince(prefix: string, since: string): Promise<boolean>;
   };
+  /** Starts the one repair of a loop's small notes (idempotent for the same pass: a second ask starts nothing). */
+  readonly repair: (task: TaskId) => Promise<RepairPressed>;
   readonly tell: (task: Task, text: string, key: string) => Promise<void>;
   readonly warn: (message: string) => void;
 }
@@ -109,10 +115,40 @@ export class ResultService {
   private async tellOnce(task: Task, finish: Finish, ferret: string): Promise<void> {
     const entry = resultEntry(task.id, finish);
     if (await this.ports.items.known(entry)) return;
+    // A loop that passed the task handed its result in before the task was built: that item is this one.
+    if (await this.ports.items.raisedSince(resultPrefix(task.id), finish.begunAt)) return;
     if ((await this.ports.items.own(ferret, task.id)).some(item => tellsResult(task.id, finish, item))) return;
     const words = closingWords(task, finish, await this.ports.lastWords(ferret));
     const by = await this.ports.nameOf(ferret);
-    await this.ports.items.raise(entry, { task, by, words, reviewed: await this.ports.reviewed(task) }, task);
+    await this.ports.items.raise(
+      entry,
+      { task, by, words, reviewed: await this.ports.reviewed(task), notes: [], checks: [], byLoop: false },
+      task,
+    );
+  }
+
+  /**
+   * The loop passed the task and hands in what the owner reads: raised AT ONCE, under the time of the pass, so the same pass told again
+   * (a restart, a retry) is the one item, and `tellOnce` finds it and raises nothing when the task is built after. A task that is not the
+   * owner's own ask has no item: its lead tells them.
+   */
+  async handIn(id: TaskId, result: LoopResult): Promise<LoopResultHanded> {
+    const task = await this.ports.get(id);
+    if (task === undefined) return { raised: false, why: `there is no task ${formatTaskRef({ id })}` };
+    if (!isHisJob(task)) return { raised: false, why: 'it is not an ask of the owner, so its lead tells the result' };
+    const entry = passEntry(id, result.at);
+    if (!(await this.ports.items.known(entry)))
+      await this.ports.items.raise(
+        entry,
+        { task, by: '', words: result.words, reviewed: true, notes: result.notes, checks: result.checks, byLoop: true },
+        task,
+      );
+    return { raised: true };
+  }
+
+  /** The owner pressed "Repair them all": ONE ferret repairs every note. Asked again it starts nothing: the repairer's request is the pass's own. */
+  async repair(id: TaskId): Promise<RepairPressed> {
+    return await this.ports.repair(id);
   }
 
   /** The owner wrote something instead of pressing Got it: his words reach its ferret. */
