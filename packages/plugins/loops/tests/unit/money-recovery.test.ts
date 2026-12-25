@@ -65,6 +65,8 @@ test('R19: allowance alone stays recoverable; accepted More rounds settles the i
     money: { allowAvailable: true },
   });
   w.board('work', false, 'more rounds: keep the tests');
+  // The lead is alive: it takes the message and starts the rounds again, so nothing is left for the owner.
+  w.records.set(w.run.lead, { id: w.run.lead, name: 'Invented lead', state: 'working' } as never);
   expect(await w.recovery.pending(w.stop.key)).toBe(false);
   expect((await w.recovery.read(w.stop.key)).runs[0]?.state).toBe('answered');
 });
@@ -272,5 +274,77 @@ test('W-2: the recovery says whether the lead has ended, so the card can say who
   expect((await w.recovery.read(w.stop.key)).runs[0]?.lead).toMatchObject({ ended: true });
   expect(moneyLeadEndedSentence('Invented lead')).toBe(
     'Invented lead led this task and has ended. Send Invented lead a message: that starts it again.',
+  );
+});
+
+// MUST 4: after Go on the item is answered ONLY when somebody can start the rounds again.
+const afterGoOn = async (w: Awaited<ReturnType<typeof world>>) => {
+  await w.money.allow('F12', await w.money.snapshot('F12'));
+  w.board('work', false, 'more rounds: keep the tests');
+};
+const leadRecord = (w: Awaited<ReturnType<typeof world>>, state: string) =>
+  w.records.set(w.run.lead, { id: w.run.lead, name: 'Invented lead', state } as never);
+
+test('MUST 4: Go on with an ENDED lead and no newer run names the lead, never "Nothing is waiting", and the item stays open', async () => {
+  const w = await world();
+  await afterGoOn(w);
+  leadRecord(w, 'stopped');
+  const run = (await w.recovery.read(w.stop.key)).runs[0];
+  expect(run?.state).not.toBe('answered');
+  expect(run?.sentence).toBe(moneyLeadEndedSentence('Invented lead'));
+  expect(run?.sentence).not.toContain('Nothing is waiting');
+  expect(run?.lead).toMatchObject({ ended: true, name: 'Invented lead' });
+  expect(run?.continuation, 'no Go on button: the money is allowed, the lead is what is missing').toBeUndefined();
+  expect(await w.recovery.pending(w.stop.key)).toBe(true);
+});
+
+test('MUST 4: the lead wakes and starts the rounds (a newer run) = answered; a lead that is alive = answered', async () => {
+  const w = await world();
+  await afterGoOn(w);
+  leadRecord(w, 'stopped');
+  expect((await w.recovery.read(w.stop.key)).runs[0]?.state).not.toBe('answered');
+  leadRecord(w, 'working');
+  expect((await w.recovery.read(w.stop.key)).runs[0]?.state, 'a living lead takes the message').toBe('answered');
+  expect(await w.recovery.pending(w.stop.key)).toBe(false);
+  leadRecord(w, 'stopped');
+  const before = w.r.runs.get.bind(w.r.runs);
+  w.r.runs.get = async task => {
+    const run = await before(task);
+    return run === undefined ? undefined : { ...run, state: 'active', generation: run.generation + 1 };
+  };
+  expect((await w.recovery.read(w.stop.key)).runs[0]?.state, 'a newer run exists: whoever started it did').toBe(
+    'answered',
+  );
+  expect(await w.recovery.pending(w.stop.key)).toBe(false);
+});
+
+test('MUST 4: a lead that is gone says so and what to do; a lead that cannot be read says that, never "all is well"', async () => {
+  const w = await world();
+  await afterGoOn(w);
+  w.records.delete(w.run.lead);
+  const gone = (await w.recovery.read(w.stop.key)).runs[0];
+  expect(gone?.state).not.toBe('answered');
+  expect(gone?.sentence).toBe('The ferret that led this task is gone. Give the task to another ferret.');
+  expect(await w.recovery.pending(w.stop.key)).toBe(true);
+  w.ferrets.get = async () => {
+    throw new Error('the roster is not readable');
+  };
+  const unread = (await w.recovery.read(w.stop.key)).runs[0];
+  expect(unread?.state).not.toBe('answered');
+  expect(unread?.sentence).toBe('We could not read whether the ferret that leads this task still runs.');
+  expect(await w.recovery.pending(w.stop.key)).toBe(true);
+});
+
+test('u1: no record is "gone" only in a whole roster; while the roster is not whole it is "could not read"', async () => {
+  const w = await world();
+  await afterGoOn(w);
+  w.records.delete(w.run.lead);
+  w.ferrets.rosterComplete = async () => false;
+  const unknown = (await w.recovery.read(w.stop.key)).runs[0];
+  expect(unknown?.sentence).toBe('We could not read whether the ferret that leads this task still runs.');
+  expect(unknown?.sentence).not.toContain('is gone');
+  w.ferrets.rosterComplete = async () => true;
+  expect((await w.recovery.read(w.stop.key)).runs[0]?.sentence).toBe(
+    'The ferret that led this task is gone. Give the task to another ferret.',
   );
 });

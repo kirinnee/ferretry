@@ -321,6 +321,7 @@ test('a ferret that cannot be ended: the card says so instead of "Stopping", als
   const get = w.ferrets.get.bind(w.ferrets);
   w.ferrets.get = async id => (id === 'wren' ? undefined : await get(id));
   (w.ferrets as { rosterComplete: unknown }).rosterComplete = async () => false;
+  (w.ferrets as { unreadableRecords: unknown }).unreadableRecords = async () => new Set(['wren']);
   await elapse(w, 12 * 60_000, async () => await w.money.tick());
   await w.money.tick();
   expect(await w.store.stops()).toHaveLength(1);
@@ -632,6 +633,7 @@ describe('a ferret whose record is damaged (Ferrets leaves it out and its list i
     const get = w.ferrets.get.bind(w.ferrets);
     w.ferrets.get = async id => (id === 'wren' ? undefined : await get(id));
     (w.ferrets as { rosterComplete: unknown }).rosterComplete = async () => false;
+    (w.ferrets as { unreadableRecords: unknown }).unreadableRecords = async () => new Set(['wren']);
     await elapse(w, 12 * 60_000, async () => await w.money.tick());
     await w.money.tick();
     return w;

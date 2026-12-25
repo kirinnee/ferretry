@@ -186,6 +186,7 @@ const composedIsTheBaseInterface: Equal<
     | 'setLoopRun'
     | 'refreshLoopRun'
     | 'neverLaunched'
+    | 'unreadableRecords'
   >
 > = true;
 

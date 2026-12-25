@@ -216,6 +216,8 @@ describe('the boot reads only the ferrets that are live', () => {
       log: { warn: (message, fields) => void warned.push(`${message} ${JSON.stringify(fields)}`) },
     });
     expect(roster.incomplete).toBe(true);
+    // Only the ids whose RECORD cannot be read are named: a document that cannot be read leaves its ferret (half) in the roster.
+    expect([...roster.unreadableIds].sort()).toEqual(['bad', 'gone']);
     expect(registry.list().map(each => each.id)).toEqual([id('half')]);
     expect(warned).toEqual([
       'a ferret record could not be read {"file":"ferrets/bad/ferret.json"}',
