@@ -151,7 +151,7 @@ describe('the move on his word', () => {
     expect(begun.ok && begun.value.work.spec).toEqual(waiting);
   });
 
-  test('through the door: it begins without his yes, he is asked about the waiting plan no more, and what follows is told once', async () => {
+  test('through the door: it begins without his yes, the waiting plan stays without a yes, and what follows is told once', async () => {
     const { approved: _yes, ...waiting } = APPROVED_SPEC;
     const begun: string[] = [];
     const id = 'F1' as TaskId;
@@ -163,7 +163,6 @@ describe('the move on his word', () => {
     const task = world.store.cards.get(id);
     expect(task?.work.stage).toBe('work');
     expect(task?.work.spec?.approved).toBeUndefined();
-    expect(world.raised.withdrawn).toEqual(['spec:F1:v1']);
     expect(begun).toEqual(['F1 work']);
   });
 

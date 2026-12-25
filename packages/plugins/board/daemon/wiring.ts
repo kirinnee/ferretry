@@ -549,7 +549,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     (await service.board(BoardQuerySchema.parse({ ferret, state: 'open', limit: 100 }))).cards;
   // A lead that builds before its task is at work, or with no rounds; it says first whether the check above has anything to add.
   const builtFirst = builtFirstWiring({
-    ...{ kernel, ferrets, store, machineId, focus, heldBy, boardOn, note },
+    ...{ kernel, asks, ferrets, store, machineId, focus, heldBy, boardOn, note },
     ...{
       conversation: needs.conversation,
       tail: tailEvents,
