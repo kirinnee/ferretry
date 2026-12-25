@@ -16,6 +16,7 @@ import type { ShellWindow } from '../../../src/shell/context.tsx';
 import { ShellRuntime } from '../../../src/shell/runtime.ts';
 import { memoryStore } from '../../../src/storage/records.ts';
 import type { SurfaceEntry } from '../../../src/surfaces/registry.ts';
+import { settleUntil } from '../../../src/testing/settle.ts';
 import { ThemePreferenceStore } from '../../../src/theme/preferences.ts';
 import { interact, mount } from '../../support/dom.ts';
 import { CORE, FakeTransport, inventoryOf, json } from '../client/fixtures.ts';
@@ -82,6 +83,8 @@ test('a computer that did not answer and comes back: a place that failed reads a
     for (let i = 0; i < 10; i += 1) await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
   };
   const text = () => view.container.querySelector('.fy-home')?.textContent ?? '';
+  // The place itself is waited for (a busy machine needs more than a fixed count of turns); the turns after it would show one read too many.
+  await settleUntil(() => text().includes('Could not check'), 'the place that could not be read', interact);
   await settle();
   expect(reads).toBe(1);
   expect(text()).toContain('Could not check');
@@ -90,6 +93,7 @@ test('a computer that did not answer and comes back: a place that failed reads a
     runtime.retryReads();
     transport.openFeed();
   });
+  await settleUntil(() => text().includes('85% left'), 'the place read again', interact);
   await settle();
   expect(text()).toContain('85% left');
   expect(text()).not.toContain('Could not check');
