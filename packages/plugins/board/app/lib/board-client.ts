@@ -78,6 +78,12 @@ export interface BoardWriteError {
   readonly boardCode: BoardErrorCode | null;
 }
 
+/** An answer this device kept, and when the machine last said it (epoch ms). */
+interface KeptAnswer<Body> {
+  readonly body: Body;
+  readonly savedAt: number;
+}
+
 /** The daemon reads and writes the board needs, injected rather than imported. */
 export interface BoardPort {
   /** One page of `unit` (a lane, a task's children, some ferrets' tasks); `cursor` continues the one before. A held read. */
@@ -94,13 +100,13 @@ export interface BoardPort {
     query: BoardServerQuery,
     unit: BoardUnit,
     cursor?: string,
-  ): Promise<FindPage | undefined>;
+  ): Promise<KeptAnswer<FindPage> | undefined>;
   /** What changed after change `since` in the view's scope: the tasks as they are now, and the ids that are gone. */
   changes(daemon: DaemonConnection, query: BoardServerQuery, since: number): Promise<FindDelta>;
   /** The header's counts and each lane's count. A held read. */
   counts(daemon: DaemonConnection, query: BoardServerQuery, press?: ReadPress): Promise<BoardCountsResponse>;
   /** The counts this device holds, with no request. */
-  peekCounts(daemon: DaemonConnection, query: BoardServerQuery): Promise<BoardCountsResponse | undefined>;
+  peekCounts(daemon: DaemonConnection, query: BoardServerQuery): Promise<KeptAnswer<BoardCountsResponse> | undefined>;
   /** A task's history behind its window, newest first; `before` is the cursor a page named. */
   history(daemon: DaemonConnection, id: TaskId, before?: number): Promise<HistoryPage>;
   /** One task in full, or `null` when the daemon has no such task. */
@@ -220,11 +226,9 @@ export const clientBoardPort = (client: BoardClient): BoardPort => ({
   find: async (_daemon, query, unit, cursor, press) =>
     FindPageSchema.parse(await held<unknown>(client, FIND, queryRecord(findParams(query, unit, cursor)), press)),
   peekFind: async (_daemon, query, unit, cursor) => {
-    const body = (
-      await peekHeld(client as HeldReadClient, FIND, { query: queryRecord(findParams(query, unit, cursor)) })
-    )?.body;
-    const parsed = body === undefined ? undefined : FindPageSchema.safeParse(body);
-    return parsed?.success === true ? parsed.data : undefined;
+    const kept = await peekHeld(client as HeldReadClient, FIND, { query: queryRecord(findParams(query, unit, cursor)) });
+    const parsed = FindPageSchema.safeParse(kept?.body);
+    return kept !== undefined && parsed.success ? { body: parsed.data, savedAt: kept.savedAt } : undefined;
   },
   changes: async (_daemon, query, since) =>
     FindDeltaSchema.parse(
@@ -233,9 +237,9 @@ export const clientBoardPort = (client: BoardClient): BoardPort => ({
   counts: async (_daemon, query, press) =>
     BoardCountsResponseSchema.parse(await held<unknown>(client, COUNTS, queryRecord(countsParams(query)), press)),
   peekCounts: async (_daemon, query) => {
-    const body = (await peekHeld(client as HeldReadClient, COUNTS, { query: queryRecord(countsParams(query)) }))?.body;
-    const parsed = body === undefined ? undefined : BoardCountsResponseSchema.safeParse(body);
-    return parsed?.success === true ? parsed.data : undefined;
+    const kept = await peekHeld(client as HeldReadClient, COUNTS, { query: queryRecord(countsParams(query)) });
+    const parsed = BoardCountsResponseSchema.safeParse(kept?.body);
+    return kept !== undefined && parsed.success ? { body: parsed.data, savedAt: kept.savedAt } : undefined;
   },
   history: async (_daemon, id, before) =>
     HistoryPageSchema.parse(

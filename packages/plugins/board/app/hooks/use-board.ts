@@ -54,6 +54,8 @@ interface BoardMachineStatus {
   readonly error: string | null;
   /** The machine has more tasks than were read; its counts still cover all of it. */
   readonly truncated: boolean;
+  /** While its tasks are the ones the device kept: when the machine last said the oldest of them; else `null`. */
+  readonly heldAt: number | null;
 }
 
 export interface BoardView {
@@ -135,6 +137,7 @@ export const useBoard = (
         status: slice?.status ?? 'loading',
         error: slice?.error ?? null,
         truncated: slice?.truncated ?? false,
+        heldAt: slice?.heldAt ?? null,
       });
       if (slice === undefined) continue;
       data.push({
