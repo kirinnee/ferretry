@@ -98,3 +98,4 @@ packages/plugins/usage/tests/unit/contract/budget-every-harness.test.ts
 packages/plugins/usage/tests/unit/rows-secrets.test.ts
 packages/plugins/voice/tests/unit/contract/stream-version-guard.test.ts
 packages/plugins/warden/tests/unit/lead-report.test.ts
+packages/std/tests/unit/own-property-restore.test.ts
