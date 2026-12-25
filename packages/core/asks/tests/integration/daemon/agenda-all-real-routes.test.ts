@@ -391,4 +391,44 @@ describe('fy agenda all over the real routes', () => {
     expect(Object.keys(after.page?.ticks?.done ?? {}).sort()).toEqual(['posts', 'rails']);
     // done --result on an object is the Topics service's own door: finish-agenda.test.ts runs it over the same routes' store.
   });
+
+  test('a FERRET reads its own open items with their topics, never another ferret’s, and the page goes on when the topic list says off', async () => {
+    const lead = ferretStanding(LEAD);
+    const mine = await call('GET', '/v1/agendas', lead, undefined, { ferret: LEAD });
+    expect(mine.status).toBe(200);
+    const own = (
+      json(mine) as { agendas: { id: string; state: string; waiting: string; at: string; topic?: string }[] }
+    ).agendas;
+    expect(own.length).toBeGreaterThanOrEqual(9);
+    expect(own.every(item => item.state === 'open' && item.topic !== undefined && item.at !== '')).toBe(true);
+    // another ferret's id is refused for a ferret; the owner may read any
+    expect((await call('GET', '/v1/agendas', lead, undefined, { ferret: OTHER })).status).toBe(403);
+    expect((await call('GET', '/v1/agendas', ferretStanding(OTHER), undefined, { ferret: LEAD })).status).toBe(403);
+    const others = (
+      json(await call('GET', '/v1/agendas', OWNER, undefined, { ferret: OTHER })) as { agendas: { title: string }[] }
+    ).agendas;
+    expect(others.map(item => item.title)).toEqual(['Foreign question']);
+    // with no topic and no ferret it is the refusal it always was
+    expect((await call('GET', '/v1/agendas', lead)).status).toBe(400);
+
+    // the topic list answers "off": the page still lists every open item of the lead, and says so
+    const real = clientFor(lead);
+    const off = {
+      call: async (route: string, request?: { params?: Record<string, string>; query?: Record<string, string> }) => {
+        if (route === 'GET /v1/topics' || route === 'GET /v1/topics/:id')
+          throw new Error('409 topics are off on this machine');
+        return await real.call(route, request);
+      },
+    };
+    const page = await agendaAll(off, {
+      ferret: LEAD,
+      helper: false,
+      nowMs: Date.now(),
+      signal: new AbortController().signal,
+    });
+    expect(page).toContain('Open items on no topic:');
+    expect(page).toContain('Topics are off on this machine');
+    expect(page).toContain('Release day');
+    expect(page).not.toContain('Foreign question');
+  });
 });
