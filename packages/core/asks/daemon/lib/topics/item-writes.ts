@@ -45,14 +45,15 @@ import {
   toCompared,
 } from './item.ts';
 import { clipAtWord } from './clip-at-word.ts';
-import { idText } from '../store/rows.ts';
-import { clipText, storableText, UNSTORABLE_TEXT_MESSAGE } from '../../../contract/v2/text.ts';
+import { idNumber, idText } from '../store/rows.ts';
+import { storableText, UNSTORABLE_TEXT_MESSAGE } from '../../../contract/v2/text.ts';
 import { MAX_OPEN_PER_FERRET } from '../store/statements.ts';
-import { type ObjectWrite, tickPage, wordingOfObject } from './statements.ts';
+import { type ObjectDb, type ObjectWrite, planObject, tickPage, wordingOfObject } from './statements.ts';
 import {
   reused,
   FINISHED_LEAD,
   UNANSWERED_LEAD,
+  RESULT_TAIL,
   mark,
   numberOf,
   type Who,
@@ -63,12 +64,22 @@ import { topicRowOf, fitsOrRefuse, objectOf, createdOf, replacedOf } from './wri
 import { createTopic, nearTopics, nearOpen } from './topic-writes.ts';
 import { madeItsTopic, hasAgendas, projectedOf } from './agenda-writes.ts';
 import { readAgenda } from './reads.ts';
-import type { TopicsContext } from './context.ts';
+import { type TopicsContext, topicsOff } from './context.ts';
+import {
+  NAME_THE_ITEMS_TOPIC,
+  NO_TOPIC,
+  type NewObjectWrite,
+  requireNoneAllowed,
+  requireSameTopic,
+} from './no-topic.ts';
 
 /**
  * Creates an item: a topic when it names `newTopic` (one request makes both: the topic under an id derived from the request id, so a repeat
  * after a stop between the two finds the topic and makes only the item), then an agenda on it whose plain version is the projection and
  * whose `page` carries the rest. The writer is the owner, the topic's lead or its own raiser, as for any agenda.
+ *
+ * While topics are off no topic is made: `newTopic` (a file in the old words) is taken and left out, an item that names none is on none
+ * (`no-topic.ts`), and one that names a topic that exists keeps that link. `topic` of the answer is then the item's own id.
  */
 export async function createItem(
   ctx: TopicsContext,
@@ -84,10 +95,13 @@ export async function createItem(
   const who = whoOf(by, caller);
   checkRaiseAuthority(who, by, caller);
   const near = (options.near ?? true) && who.raisedBy === 'agent' && !isOwner(by);
+  // Asked once: one write never sees topics both on and off.
+  const off = topicsOff(ctx);
+  const newTopic = off ? undefined : parsed.item.newTopic;
   const make = async (queued: boolean) =>
-    await itemCreatedOf(ctx, caller, parsed, requestId, by, who, meta, near, queued);
+    await itemCreatedOf(ctx, caller, parsed, newTopic, off, requestId, by, who, meta, near, queued);
   // A new topic is compared with the ferret's own topics, made, and given its item in ONE turn of the ferret's queue: two equal adds at once make one.
-  return parsed.item.newTopic !== undefined && near
+  return newTopic !== undefined && near
     ? await ctx.creates.run(`ferret:${by}`, async () => await make(true))
     : await make(false);
 }
@@ -96,6 +110,8 @@ async function itemCreatedOf(
   ctx: TopicsContext,
   caller: string,
   parsed: ItemCreate,
+  newTopic: string | undefined,
+  off: boolean,
   requestId: string,
   by: string,
   who: Who,
@@ -106,7 +122,18 @@ async function itemCreatedOf(
   const { item } = parsed;
   const writer = meta.by === undefined ? {} : { by: meta.by };
   const ask = item.about !== NOT_NEEDED ? item.about : item.need !== NOT_NEEDED ? item.need : item.title;
-  if (item.newTopic !== undefined && (await ctx.deps.store.seen(by, requestId)) === undefined) {
+  const digest = digestOf('item.create', parsed);
+  // A repeat of a request that made its item is answered from its stamp, before anything reads the switch: an item made while topics were off is
+  // found again after they are on, and no topic is made for it.
+  const seen = await ctx.deps.store.seen(by, requestId);
+  if (seen !== undefined) {
+    if (seen.digest !== digest) throw reused(requestId);
+    const made = JSON.parse(seen.result) as { readonly id: AskId; readonly etag: string };
+    const stored = await ctx.deps.store.one<ObjectDb>(planObject(idNumber(made.id)));
+    return { ...made, topic: stored?.topic_id == null ? made.id : idText(stored.topic_id) };
+  }
+  if (newTopic === undefined && item.topic === undefined) requireNoneAllowed(off, who, NAME_THE_ITEMS_TOPIC);
+  if (newTopic !== undefined) {
     // Before the topic exists: the ferret's cap of open asks and the stored size are checked, so a refusal never leaves an empty topic behind.
     const counted = await ctx.deps.store.rows<{ n: number }>({
       sql: "SELECT count(*) AS n FROM asks WHERE from_ferret = ? AND state = 'open' AND kind <> 'topic' LIMIT 1",
@@ -134,7 +161,7 @@ async function itemCreatedOf(
     });
     // The new topic compared with the ferret's own open topics (a repeat of this request finds its own topic and is never refused here).
     if (near && parsed.newItem === undefined && !(await madeItsTopic(ctx, by, requestId))) {
-      const verdict = nearItem({ title: item.newTopic, ask, from: by, card: undefined }, await nearTopics(ctx, by));
+      const verdict = nearItem({ title: newTopic, ask, from: by, card: undefined }, await nearTopics(ctx, by));
       if (verdict === undefined) {
         // The same question under a NEW topic title is still the same question: felipe's rule compares the ferret's open agendas of every topic.
         const same = nearItem(
@@ -158,16 +185,16 @@ async function itemCreatedOf(
       }
     }
   }
-  const topic: AskId =
-    item.newTopic === undefined
-      ? (item.topic as AskId)
+  const topic: AskId | undefined =
+    newTopic === undefined
+      ? item.topic
       : (
           await createTopic(
             ctx,
             caller,
             {
               topic: {
-                title: item.newTopic,
+                title: newTopic,
                 // A topic's premise may not be empty: the item's own words, else the title.
                 premise: ask,
                 context: '',
@@ -181,11 +208,11 @@ async function itemCreatedOf(
             { near: false },
           )
         ).id;
-  const topicRow = await topicRowOf(ctx, topic);
-  if (!(isOwner(by) || topicRow.raiser === by || topicRow.from_ferret === by))
+  const topicRow = topic === undefined ? undefined : await topicRowOf(ctx, topic);
+  if (topicRow !== undefined && !(isOwner(by) || topicRow.raiser === by || topicRow.from_ferret === by))
     throw new AskForbiddenError(`"${by}" is neither the owner nor the lead of ${topic}`);
-  const projection = await projectedOf(ctx, item, topic, topicRow.id);
-  const write: ObjectWrite = {
+  const projection = await projectedOf(ctx, item, topic);
+  const write: NewObjectWrite = {
     kind: 'agenda',
     title: item.title,
     premise: projection.premise,
@@ -196,20 +223,20 @@ async function itemCreatedOf(
       links: projection.links,
       page: pageOf(projection, { round: 1, done: {} }),
     },
-    topicId: topicRow.id,
+    topicId: topicRow?.id ?? NO_TOPIC,
     urgency: item.urgency ?? 1,
   };
   fitsOrRefuse(ctx, write);
   // On a new topic there is nothing open on it to be near: the reason of --new is still written on the item.
   const compared = near && !queued;
   const reasoned = queued && near && parsed.newItem !== undefined;
-  const made = await createdOf(ctx, by, requestId, digestOf('item.create', parsed), write, who, {
-    wake: topicRow.kind === 'topic' ? topicRow.id : undefined,
+  const made = await createdOf(ctx, by, requestId, digest, write, who, {
+    wake: topicRow?.kind === 'topic' ? topicRow.id : undefined,
     ...(compared || reasoned
       ? {
           near: {
             reason: parsed.newItem?.reason,
-            ...(queued ? {} : { scope: topic }),
+            ...(queued || topic === undefined ? {} : { scope: topic }),
             sentence: async () => {
               const verdict = nearItem(
                 { title: item.title, ask, from: by, card: topic },
@@ -230,7 +257,7 @@ async function itemCreatedOf(
       : {}),
     ...(queued ? { queued: true } : {}),
   });
-  return { ...made, topic };
+  return { ...made, topic: topic ?? made.id };
 }
 
 /**
@@ -326,12 +353,9 @@ export async function replaceItem(
   const { requestId } = RequestMetaSchema.parse(meta);
   const by = actorOf(caller, meta.by, 'patch');
   const { item } = parsed;
-  if (item.newTopic !== undefined || item.topic === undefined)
-    throw new AskRefusedError(
-      'a rewrite names the topic it is on (`topic: A12`); an item never moves to another',
-      'invalid',
-    );
-  const topic = item.topic;
+  // Asked once, as for a create. While topics are off a `newTopic` left in the file is taken and left out, as it was when the item was made.
+  const off = topicsOff(ctx);
+  const unnamed = 'a rewrite names the topic it is on (`topic: A12`); an item never moves to another';
   // `step:<id>` in still-true says a ticked step reworded is the same job; every other name is a field.
   const sameJob = new Set((parsed.stillTrue ?? []).filter(name => name.startsWith('step:')).map(name => name.slice(5)));
   const hadTicked: string[] = [];
@@ -346,6 +370,7 @@ export async function replaceItem(
     parsed.etag,
     async row => {
       requireOwnerOrRaiser(by, row.raiser);
+      if (!off && item.newTopic !== undefined) throw new AskRefusedError(unnamed, 'invalid');
       if (row.state !== 'open' && row.state !== 'answered')
         throw new AskRefusedError(`${ref} is ${row.state}: it takes no further rounds`, 'closed');
       const object = await objectOf(ctx, row.id);
@@ -356,11 +381,11 @@ export async function replaceItem(
           `${ref} carries request fields (expiry, yes, match): it is written with today's body, not as an item`,
           'invalid',
         );
-      if (object.topic_id === null || idText(object.topic_id) !== topic)
-        throw new AskRefusedError('the topic of an item cannot change', 'invalid');
+      requireSameTopic(object, item.topic, off, { moved: 'the topic of an item cannot change', unnamed });
+      const topic = idText(object.topic_id as number);
       const stored = JSON.parse(object.body_json) as StoredAgenda;
       const answered = row.state === 'answered';
-      const projection = await projectedOf(ctx, item, topic, object.topic_id);
+      const projection = await projectedOf(ctx, item, topic);
       const current = projection.rounds[0];
       const last = stored.rounds.at(-1) as AgendaRound;
       const written0 = answered ? stored.rounds.length + 1 : stored.rounds.length;
@@ -455,7 +480,7 @@ export async function replaceItem(
             'invalid',
           );
       }
-      const parent = answered ? await ctx.deps.store.ask(object.topic_id) : undefined;
+      const parent = answered ? await ctx.deps.store.ask(object.topic_id as number) : undefined;
       return { write, reopen: answered, wake: parent?.kind === 'topic' ? parent.id : undefined, pageChanged };
     },
   );

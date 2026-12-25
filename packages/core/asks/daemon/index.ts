@@ -26,6 +26,7 @@ import {
   TopicsLive,
   type AskRef,
   type RequestMeta,
+  type StandingTopicInput,
 } from '../contract/v2/index.ts';
 import { OutboxDrainer } from './lib/drainer.ts';
 import { OUTBOX_TRIES, REVIVE_WINDOW_MS } from './lib/store/outbox-tries.ts';
@@ -116,7 +117,10 @@ export default implementDaemon(manifest, {
       warn,
     });
     // The two objects (topics, agendas): asks written whole; what still runs on a topic is asked of Board and Loops at each pruning.
+    /** Asked at each call: the Topics plugin is live while it takes `topics.live`. ONE fact, read by the service's writes and by this view. */
+    const topicsLive = (): boolean => hooks.provider(TopicsLive, 'topics') !== 'unavailable';
     const topics = new TopicsService({
+      topicsLive,
       store,
       asks: v2,
       clock: { now },
@@ -237,8 +241,6 @@ export default implementDaemon(manifest, {
       ),
     );
 
-    /** Asked at each call: the Topics plugin is live while it takes `topics.live`. */
-    const topicsLive = (): boolean => hooks.provider(TopicsLive, 'topics') !== 'unavailable';
     // The topic object's five routes are the Topics plugin's to mount (its manifest declares them); the handlers are built here, over the one
     // service, and given to that plugin's view alone. The agenda's routes stay Asks'.
     const objectRoutes = splitObjectRoutes(
@@ -312,7 +314,10 @@ export default implementDaemon(manifest, {
         asksV2: perNeeder(needer => ({
           ...v2.view(needer.id),
           oneOff: input => topics.oneOff(needer.id, input),
-          standingTopic: input => topics.standingTopic(needer.id, input),
+          // ABSENT while the Topics plugin is not live (asked at each call): Board then asks its question with no topic, never on one nobody can open.
+          get standingTopic() {
+            return topicsLive() ? (input: StandingTopicInput) => topics.standingTopic(needer.id, input) : undefined;
+          },
           raiseAgenda: (agenda, meta) => topics.raiseAgenda(needer.id, agenda, meta),
           touchTopic: topic => topics.touch(topic),
           ...(needer.id === 'topics' ? { topicRoutes: objectRoutes.topics } : {}),
