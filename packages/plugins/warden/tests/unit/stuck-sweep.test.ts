@@ -269,7 +269,7 @@ describe('one look at stuck work', () => {
     // Arrange
     const subject = rig({
       tasks: [],
-      restingItems: [{ id: 'a1', ref: '^A1', title: 'Which port?', ferret: 'gone', at: at(0) }],
+      restingItems: [{ id: 'a1', ref: '^A1', title: 'Which port?', ferret: 'gone' }],
       fleet: async () => [],
     });
     await subject.sweep.look();
@@ -280,6 +280,82 @@ describe('one look at stuck work', () => {
 
     // Assert
     should(subject.items.at(-1)?.item?.context).containEql('^A1');
+    should(subject.items.at(-1)?.announce).be.true();
+  });
+});
+
+describe('what a look says to leads and to the item', () => {
+  it('should type ONE message to a lead for two things below it, and count both as told', async () => {
+    // Arrange
+    const typed: string[] = [];
+    const subject = rig({
+      tasks: [stale('F1'), stale('F2')],
+      nudge: async (_ferret, message) => {
+        typed.push(message);
+      },
+    });
+    await subject.sweep.look();
+    subject.clock = DUE;
+
+    // Act
+    await subject.sweep.look();
+
+    // Assert
+    should(typed).have.length(1);
+    should(typed[0]).containEql('&F1');
+    should(typed[0]).containEql('&F2');
+    should(subject.stored?.things['task:F1']?.lead).equal(at(DUE));
+    should(subject.stored?.things['task:F2']?.lead).equal(at(DUE));
+    should(subject.logs.find(log => log.type === 'warden.stuck_work_told')?.data.things).equal(2);
+  });
+
+  it('should list both things when their one message could not be typed', async () => {
+    // Arrange
+    const subject = rig({
+      tasks: [stale('F1'), stale('F2')],
+      nudge: async () => {
+        throw new Error('no composer');
+      },
+    });
+    await subject.sweep.look();
+    subject.clock = DUE;
+
+    // Act
+    await subject.sweep.look();
+
+    // Assert
+    const context = subject.items.at(-1)?.item?.context ?? '';
+    should(context).containEql('&F1');
+    should(context).containEql('&F2');
+    should(subject.stored?.things['task:F1']?.lead).be.undefined();
+    should(subject.stored?.things['task:F2']?.lead).be.undefined();
+  });
+
+  it('should bring the item back for a listed task after the Warden was switched off and on', async () => {
+    // Arrange
+    let on = true;
+    const subject = rig({ enabled: async () => on });
+    await subject.sweep.look();
+    subject.clock = DUE;
+    await subject.sweep.look();
+    subject.clock = DUE + 120;
+    await subject.sweep.look();
+    should(subject.items.at(-1)?.announce).be.true();
+
+    // Act: off closes the item and forgets that the row was listed
+    on = false;
+    subject.clock = DUE + 125;
+    await subject.sweep.look();
+    should(subject.items.at(-1)).eql({ item: undefined, announce: false });
+    should(subject.stored?.things['task:F1']?.listed).be.undefined();
+
+    // Act: on again
+    on = true;
+    subject.clock = DUE + 130;
+    await subject.sweep.look();
+
+    // Assert
+    should(subject.items.at(-1)?.item?.context).containEql('&F1');
     should(subject.items.at(-1)?.announce).be.true();
   });
 });

@@ -83,6 +83,6 @@ describe('the agenda items that rest on their ferret', () => {
     const resting = await agenda.restingItems();
 
     // Assert
-    should(resting).eql([{ id: 'a1', ref: '^A1', title: 'Which port?', ferret: 'f1', at: '2026-07-31T00:00:00.000Z' }]);
+    should(resting).eql([{ id: 'a1', ref: '^A1', title: 'Which port?', ferret: 'f1' }]);
   });
 });

@@ -1,14 +1,11 @@
 import { clipAtWord, MAX_AGENDA_DETAIL_LENGTH, MAX_AGENDA_SUBJECT_LENGTH } from './protocol.ts';
-import { type StuckRow, stuckTitle } from './stuck-work.ts';
+import { MAX_ROW_LENGTH, type StuckRow, stuckTitle } from './stuck-work.ts';
 
 /** The entry of the one machine item every stuck task or agenda item is listed on (`standing`, keyed by it). */
 export const STUCK_WORK_ENTRY = 'warden.stuck-work';
 
 /** How many rows the item names: the oldest first, then a "…and N more." line, as the orphan list does. */
 const MAX_LISTED_STUCK = 12;
-
-/** The longest one row may be: a longer row gives way at a word, so a few rows always fit. */
-const MAX_ROW_LENGTH = 300;
 
 /** What the one machine item says: its wording, restated whole every sweep (`AsksApi.standing`). */
 export interface StuckItem {
@@ -37,10 +34,10 @@ export function stuckItem(rows: readonly StuckRow[]): StuckItem | undefined {
   return {
     subject: clipAtWord(stuckTitle(ordered.length), MAX_AGENDA_SUBJECT_LENGTH),
     why: one
-      ? 'Its ferret was reminded and did not move it, and its lead was told. Nothing happens to it until somebody acts.'
-      : 'Their ferrets were reminded and did not move them, and their leads were told. Nothing happens to them until somebody acts.',
+      ? 'Nobody below you moved it on. The line says who has it and since when.'
+      : 'Nobody below you moved them on. Each line says who has it and since when.',
     howToResolve:
-      'For each one: open it to see where it stands, ask its ferret what is in the way, hand it to another ferret, or close it if it is no longer needed. A row leaves this item by itself once its thing moves.',
+      'Open the ferret in the line and tell it to go on, or that it can drop it. If it has ended, start it again or tell its lead who takes it over. A line goes away by itself when the work moves.',
     context: bodyOf(shown, ordered.length - shown.length),
   };
 }

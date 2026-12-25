@@ -470,7 +470,7 @@ export class AsksWardenAgenda implements WardenAgendaPort {
       row.type !== 'notice' &&
       row.type !== 'topic' &&
       row.from !== undefined
-        ? [{ id: row.id as string, ref: row.ref, title: row.title, ferret: row.from, at: row.at }]
+        ? [{ id: row.id as string, ref: row.ref, title: row.title, ferret: row.from }]
         : [],
     );
   }

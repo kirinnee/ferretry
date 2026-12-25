@@ -71,7 +71,8 @@ export class StuckWorkSweep {
     const rows: StuckRow[] = [...plan.list, ...(enabled ? extra : [])];
     if (enabled) for (const row of extra) things[row.key] = before[row.key] ?? { since: row.since };
     // WRITTEN FIRST: the lead steps of this look are on disk before a message is typed.
-    for (const tell of plan.tell) things[tell.key] = { ...(things[tell.key] ?? { since: now }), lead: now };
+    for (const tell of plan.tell)
+      for (const key of tell.keys) things[key] = { ...(things[key] ?? { since: now }), lead: now };
     await ports.write({ firstLook: plan.memory.firstLook, things });
     let unsent = false;
     for (const tell of plan.tell) {
@@ -80,15 +81,17 @@ export class StuckWorkSweep {
         (error: unknown) => (error instanceof OfflineRefusedError ? ('offline' as const) : ('failed' as const)),
       );
       if (typed === 'typed') {
-        ports.log('warden.stuck_work_told', { key: tell.key, sessionId: tell.sessionId });
+        ports.log('warden.stuck_work_told', { sessionId: tell.sessionId, things: tell.keys.length });
         continue;
       }
-      // A message that could not be typed is a row of the item instead, and the lead step is not counted as taken: while the item
+      // A message that could not be typed is rows of the item instead, and the lead step is not counted as taken: while the item
       // is refused the row is made again at the next look, and once it landed the row is the item's (`listed`). One the gate
       // refused because the internet went is no failure of the lead: nothing is listed, and the next look tries it again.
-      if (typed === 'failed') rows.push(tell.fallback);
-      const { lead: _untold, ...unstamped } = things[tell.key] ?? { since: now };
-      things[tell.key] = unstamped;
+      if (typed === 'failed') rows.push(...tell.fallbacks);
+      for (const key of tell.keys) {
+        const { lead: _untold, ...unstamped } = things[key] ?? { since: now };
+        things[key] = unstamped;
+      }
       unsent = true;
     }
     if (unsent) await ports.write({ firstLook: plan.memory.firstLook, things });
