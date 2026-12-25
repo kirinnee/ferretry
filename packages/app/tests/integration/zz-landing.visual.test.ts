@@ -189,6 +189,7 @@ const PICTURES: readonly Picture[] = [
     show: async (page, run, mode, shape) => {
       if (shape === 'desktop') {
         await open(page, run, '/d/ws/ferrets/theo/chat', mode, '[data-composer-send]');
+        await page.addStyleTag({ content: '[data-side-toggle-count]{display:none !important}' });
         await page.getByText('Review: webhook').first().waitFor({ timeout: 30_000 });
         // The person is answering theo's question: a whole sentence, typed and not sent yet.
         await page.locator('.fy-composer-input-layer [contenteditable="true"], .fy-composer-input-layer textarea').first().click();
