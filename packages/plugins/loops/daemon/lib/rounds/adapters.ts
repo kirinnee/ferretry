@@ -21,6 +21,7 @@ import {
 } from '../../../contract/index.ts';
 import type { Reconciler } from '../reconcile.ts';
 import { leadStandingOf } from '../lead-standing.ts';
+import { standingAfterRestart } from './restart-wait.ts';
 import type {
   CommandResult,
   CommandSnapshot,
@@ -133,7 +134,16 @@ export function boardAdapter(board: () => BoardApi | undefined): RoundBoard {
 
 // ── ferrets ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-export function ferretsAdapter(ferrets: FerretsApi): RoundFerrets {
+/** What the look needs to know to wait for a restart's member: the clock, and whether a run names the ferret as one of its roles. */
+export interface RestartWatch {
+  readonly nowMs: () => number;
+  readonly isMember: (ferret: string) => Promise<boolean>;
+}
+
+export function ferretsAdapter(ferrets: FerretsApi, restart?: RestartWatch): RoundFerrets {
+  // When this daemon came up: only a restart's own settle (at or after this) can be waited for, never one terminal that died on a
+  // running machine (nothing of ours brings that one back). Without a `restart` there is no waiting at all: today's behaviour.
+  const bootedAtMs = restart?.nowMs();
   return {
     start: async request => {
       const started = await ferrets.start(
@@ -154,7 +164,30 @@ export function ferretsAdapter(ferrets: FerretsApi): RoundFerrets {
     standing: async (ferret): Promise<RoleStanding> => {
       const summary = await ferrets.get(ferret as FerretId);
       if (summary === undefined) return 'gone';
-      return summary.state === 'stopped' ? 'ended' : 'live';
+      if (summary.state !== 'stopped') return 'live';
+      // Only a member whose terminal vanished can still be on its way back. A person's stop, a limit, a crash or a clean end is final.
+      // standing() is also asked about ferrets that are no role of any run (a lead's own helper): those are left exactly as they are.
+      if (restart === undefined || bootedAtMs === undefined || summary.cause?.kind !== 'terminal_gone') return 'ended';
+      if (!(await restart.isMember(ferret))) return 'ended';
+      const endedAtMs = Date.parse(summary.stateAt);
+      return await standingAfterRestart({
+        cause: summary.cause.kind,
+        endedAtMs,
+        nowMs: restart.nowMs(),
+        bootedAtMs,
+        // Ferretry's resume writes its report at its END, so a final no for this ferret counts only then, and only a report made after
+        // this ferret's end (never an older pass's).
+        resumeSaidNo: async () => {
+          const report = await ferrets.lastAutoResume?.().catch(() => undefined);
+          return (
+            report !== undefined &&
+            report !== null &&
+            Date.parse(report.at) >= endedAtMs &&
+            report.skipped.some(each => each.sessionId === ferret)
+          );
+        },
+        stop: async () => await ferrets.stop(ferret as FerretId, 'polite', 'it did not come back after its terminal ended'),
+      });
     },
     stop: async (ferret, reason) => {
       await ferrets.stop(ferret as FerretId, 'polite', reason);
