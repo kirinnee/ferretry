@@ -2,9 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import manifest from '../../manifest.ts';
 
 describe('warden manifest', () => {
-  test('declares the fourteen warden routes; a warden may read but never run, configure, name the Jev key, leave or teach a screen', () => {
+  test('declares the fifteen warden routes; a warden may read but never run, configure, name the Jev key, leave or teach a screen', () => {
     const routes = manifest.actions.routes;
-    expect(routes).toHaveLength(14);
+    expect(routes).toHaveLength(15);
     for (const route of routes) {
       // The owner's two dialog routes read screen titles and rows, so even the read is the owner's (operator, person).
       const reads =

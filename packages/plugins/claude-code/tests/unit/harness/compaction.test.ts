@@ -66,8 +66,10 @@ describe('the compaction hooks in the fixed layer', () => {
         { hooks: [{ type: 'command', command: CLAUDE_KEEP_COMMAND }] },
       ]);
       // M7: the question hook is gone; the rest are the report hooks (./signal-hook.ts), which have their own test.
+      // (and the Warden's one answer to a plain read, in a launch that can be asked: not bypass).
       should(Object.keys(layer.overlay.hooks).toSorted()).eql([
         'Notification',
+        ...(mode === 'auto' ? ['PermissionRequest'] : []),
         'PreCompact',
         'SessionStart',
         'Stop',

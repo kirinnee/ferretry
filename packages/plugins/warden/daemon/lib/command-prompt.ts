@@ -237,6 +237,11 @@ export interface CommandPromptPorts {
   screenState?(sessionId: string): Promise<ScreenState>;
   nowMs(): number;
   /**
+   * Whether Claude's own permission hook allowed THIS command of THIS ferret a moment ago (`permission-hook.ts`): the question then goes away
+   * by itself, and the screen way presses and says nothing for it (one Yes, never two). Optional: no hook, no memory.
+   */
+  hookAllowed?(sessionId: string, command: string | undefined): boolean;
+  /**
    * Whether the ferret is still alive (`false`: stopped or ended, `undefined`: not known). A question seen gone from a ferret that is no
    * longer alive went WITH the ferret: nobody knows whether our key arrived, so it is told only as far as it is known, never as declined.
    */
@@ -707,6 +712,8 @@ export class WardenCommandPrompts {
     }
     if (read.toolUseId !== undefined) requests.set(sessionId, read.toolUseId);
     const episode = await episodeOf(read, this.ports.fingerprint);
+    // Claude's own hook allowed this very call a moment ago: it runs by itself, so no key and no row (the hook wrote its own).
+    if (this.ports.hookAllowed?.(sessionId, read.command) === true) return this.left(sessionId, 'allowed-by-hook', mine);
     // Our key for this very question is already out: only watch it, never a second key.
     if (kept?.[0] === episode && kept[1] === SENT) return this.sentStill(sessionId, episode, kept, next);
     const toldBefore = kept?.[0] === episode && kept[1] === TOLD;

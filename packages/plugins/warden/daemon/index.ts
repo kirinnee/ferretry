@@ -123,6 +123,7 @@ export default implementDaemon(manifest, {
       routes: mergeWardenRoutes(wardenRoutes(subsystem, ferrets, subsystem.dialogs), featureRoutes, [
         'GET /v1/warden/command-refusals',
         'POST /v1/warden/command-overrule',
+        'POST /v1/warden/permission-request',
       ]),
       provides: {
         decisions,
