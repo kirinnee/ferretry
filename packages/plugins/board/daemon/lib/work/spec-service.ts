@@ -57,7 +57,10 @@ import { requireStanding, withEvent } from '../board/task-actions.ts';
 import { openWorking, writeStamp } from '../board/working-index.ts';
 import { cycleCheck } from './blocks-service.ts';
 import { type FitsChecked, FitsGate, fitsAsked } from './fits-gate.ts';
-import type { FitsLine } from '../../../contract/work/fits.ts';
+import { type FitsLine, fitsTasks, readFits } from '../../../contract/work/fits.ts';
+import { yesAlsoLines } from '../../../contract/work/fits-yes.ts';
+import { type FitsApplied, FitsApply, type FitsHost } from './fits-apply.ts';
+import { isBeingBuilt, isFinished } from './fits-judge.ts';
 import { waitingOn } from './dependencies.ts';
 import {
   approvalAnswer,
@@ -90,6 +93,8 @@ export interface SpecApprovalDraft {
   readonly version: number;
   readonly intent: string;
   readonly reasons: readonly string[];
+  /** "Your yes also:" and its rows, when the plan joins, replaces or waits for a task; empty or absent otherwise. */
+  readonly fits?: readonly string[];
 }
 
 /** The once-per-topic word: its words are the topic's alone and name no task, so every task that needs it raises the same agenda. */
@@ -134,6 +139,8 @@ export interface SpecTold {
   readonly words?: string;
   /** An approved task that stays at its spec: the tasks it still waits on (only the open ones; empty when something else holds it). */
   readonly waitsFor?: readonly TaskRef[];
+  /** What the owner's yes also did to other tasks (`## Fits with the open work`), and what it left out and why. */
+  readonly fits?: FitsApplied;
   /** The request the write was stamped with; for an answer of the owner's it names the answer. */
   readonly requestId?: string;
 }
@@ -275,12 +282,21 @@ export class SpecService {
         );
       const decided = await this.decide(held, spec.markdown ?? '');
       this.requireMaySay(held, decided, context.standing);
-      return await this.approved(held, decided, context.standing === 'owner-human' ? 'owner' : 'lead', context);
+      // A part of a task that is being built waits for it from the instant of the yes, so it never starts beside the ferret that builds it.
+      const joined = await this.withJoinWaits(held, spec.markdown ?? '', context);
+      return await this.approved(joined, decided, context.standing === 'owner-human' ? 'owner' : 'lead', context);
     });
     // The yes came another way (or this is the owner's own answer, whose agenda is closed already): no question is left open.
     await this.asks.withdraw(specEntry(done.task.id, done.version), 'approved').catch(() => undefined);
     // The lead hears what the owner decided; a lead's own yes is not the owner's word.
     if (caller.kind === 'owner') {
+      // What the yes also does to other tasks, each after a look at that task NOW; what no longer fits is left out and told.
+      const fits = await this.applyFits(
+        done.task,
+        done.version,
+        caller,
+        requestId ?? `spec:${id}:v${String(done.version)}`,
+      );
       // Still at its spec after the yes OF THIS VERSION (a newer one has no approval): it waits, and the lead is told on what (the
       // open ones only; what is done holds nothing).
       const waitsFor =
@@ -294,6 +310,7 @@ export class SpecService {
         task: done.task,
         version: done.version,
         ...(waitsFor === undefined ? {} : { waitsFor }),
+        ...(fits === undefined ? {} : { fits }),
         ...(requestId === undefined ? {} : { requestId }),
       });
     }
@@ -647,6 +664,57 @@ export class SpecService {
     );
   }
 
+  /** The lines of the plan's fit section, when the plan is asked for them. */
+  private fitsLinesOf(task: Task, markdown: string): readonly FitsLine[] {
+    return fitsAsked(task) ? readFits(markdown).lines : [];
+  }
+
+  /** "Your yes also:" and its rows for the approval item: each task a line names, as it is now. */
+  private async yesAlso(task: Task, markdown: string): Promise<readonly string[]> {
+    const lines = this.fitsLinesOf(task, markdown).filter(line => line.task !== undefined && line.kind !== 'nothing');
+    if (lines.length === 0) return [];
+    const named = await this.ports.store.many(fitsTasks(lines) as TaskId[]);
+    const rows = lines.flatMap(line => {
+      const found = named.find(each => each.id === line.task);
+      return found === undefined || line.task === undefined || line.kind === 'nothing'
+        ? []
+        : [{ kind: line.kind, id: line.task, title: found.title, building: isBeingBuilt(found) }];
+    });
+    return yesAlsoLines(rows);
+  }
+
+  /** The wait a `joins` line puts on the new part when the task it joins is being built, added inside the approval write. */
+  private async withJoinWaits(task: Task, markdown: string, context: Context): Promise<Task> {
+    const joins = this.fitsLinesOf(task, markdown).filter(line => line.kind === 'joins' && line.task !== undefined);
+    if (joins.length === 0) return task;
+    const found = await this.ports.store.many(fitsTasks(joins) as TaskId[]);
+    const building = joins.filter(line => {
+      const parent = found.find(each => each.id === line.task);
+      return parent !== undefined && !isFinished(parent) && parent.projectId === task.projectId && isBeingBuilt(parent);
+    });
+    return this.withFitsWaits(
+      task,
+      building.map(line => ({ ...line, kind: 'waits' as const })),
+      context,
+    );
+  }
+
+  /** The owner's yes, applied to the other tasks of the plan; `undefined` when it names none or this build cannot write to them. */
+  private async applyFits(
+    task: Task,
+    version: number,
+    caller: BoardCaller,
+    key: string,
+  ): Promise<FitsApplied | undefined> {
+    const spec = task.work?.spec;
+    if (spec === undefined || spec.version !== version || spec.approved === undefined) return undefined;
+    const act = (this.host as { act?: FitsHost['act'] }).act?.bind(this.host);
+    if (act === undefined) return undefined;
+    const lines = this.fitsLinesOf(task, spec.markdown ?? '');
+    const applied = await new FitsApply(this.ports.store, { act }).apply(task, lines, caller, key);
+    return applied.done.length + applied.left.length === 0 ? undefined : applied;
+  }
+
   /** The `waits for` lines of a plan as waits of the task: the Board's own dependency (`fy task depend`, `shipped`), once for each task. */
   private withFitsWaits(task: Task, lines: readonly FitsLine[], context: Context): Task {
     return lines.reduce((current, line) => {
@@ -814,6 +882,7 @@ export class SpecService {
           version: spec.version,
           intent: specIntent(spec.markdown ?? ''),
           reasons: decided.reasons.map(reason => reason.text),
+          fits: await this.yesAlso(task, spec.markdown ?? ''),
         });
     } catch (error) {
       await this.noteFailure(

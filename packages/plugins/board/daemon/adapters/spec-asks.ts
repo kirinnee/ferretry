@@ -53,6 +53,8 @@ export class AsksSpecAsks implements SpecAsks {
           `Task: ${ref}`,
           draft.intent === '' ? `The spec of ${ref}, version ${String(draft.version)}.` : `Intent: ${draft.intent}`,
           ...(because === '' ? [] : [`Why it needs you: ${because}.`]),
+          // What the plan does to OTHER tasks, after everything above: his yes is said once, so it says this too, in plain words.
+          ...(draft.fits === undefined || draft.fits.length === 0 ? [] : ['', ...draft.fits]),
         ].join('\n'),
         whereWeAre: `${name} waits at spec version ${String(draft.version)}: it does not move on until you say yes.`,
         rounds: [

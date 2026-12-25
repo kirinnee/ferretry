@@ -28,7 +28,7 @@ export const isFinished = (task: Task): boolean =>
  * A ferret is building it now: it stands at work with someone assigned or an open dispatcher intent (rounds), or it is built and
  * its proof is live. A task a yes would close under a running ferret is the one case this build refuses (`replaces`).
  */
-const isBeingBuilt = (task: Task): boolean => {
+export const isBeingBuilt = (task: Task): boolean => {
   const work = task.work;
   if (work === undefined) return false;
   if (work.stage === 'work')

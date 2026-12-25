@@ -205,3 +205,63 @@ describe('waits for is a real wait', () => {
     should(stored(free, F1).work?.stage).equal('spec');
   });
 });
+
+describe('the owner’s yes and the other tasks of the plan', () => {
+  const OWNER: BoardCaller = { kind: 'owner' };
+
+  it('says in his words what the yes also does, before the button', async () => {
+    const record = triage();
+    const world = workWorld([
+      atSpec(record),
+      other('F9', {}, { title: 'Badge colour' }),
+      other('F12', {}, { title: 'Login page' }),
+    ]);
+    await world.spec.write(
+      F1,
+      { markdown: plan(record, ['- replaces &F9: older try', '- joins &F12: same screen']) },
+      LEAD,
+    );
+    should(world.raised.approvals[0]?.fits).deepEqual([
+      'Your yes also:',
+      '- closes &F9 Badge colour: this one replaces it',
+      '- makes this a part of &F12 Login page',
+    ]);
+  });
+
+  it('closes the replaced task and joins the other with the yes, and the lead is told what was done', async () => {
+    const record = triage();
+    const world = workWorld([atSpec(record), other('F9'), other('F12')]);
+    await world.spec.write(
+      F1,
+      { markdown: plan(record, ['- replaces &F9: older try', '- joins &F12: same screen']) },
+      LEAD,
+    );
+    should(stored(world, 'F9' as TaskId).dropped).equal(null);
+    await world.spec.approve(F1, {}, OWNER, 'answer-1');
+    should(stored(world, 'F9' as TaskId).dropped).not.equal(null);
+    should(stored(world, F1).parent?.id).equal('F12');
+    should(stored(world, F1).work?.spec?.approved?.via).equal('owner');
+  });
+
+  it('leaves a task that started since the plan was written, and says so on the task', async () => {
+    const record = triage();
+    const world = workWorld([atSpec(record), other('F9')]);
+    await world.spec.write(F1, { markdown: plan(record, ['- replaces &F9: older try']) }, LEAD);
+    // Between the writing and the yes a ferret takes F9 and starts.
+    world.store.cards.set('F9' as TaskId, other('F9', { stage: 'work' }, { assignee: 'builder' }));
+    await world.spec.approve(F1, {}, OWNER, 'answer-2');
+    should(stored(world, 'F9' as TaskId).dropped).equal(null);
+    should(JSON.stringify(stored(world, F1).history.at(-1))).containEql('being built now: not replaced');
+  });
+
+  it('holds a part of a task that is being built at its spec until that task is free: the wait is in the yes itself', async () => {
+    const record = triage();
+    const world = workWorld([atSpec(record), other('F12', { stage: 'work' }, { assignee: 'builder' })]);
+    await world.spec.write(F1, { markdown: plan(record, ['- joins &F12: same screen']) }, LEAD);
+    await world.spec.approve(F1, {}, OWNER, 'answer-3');
+    const task = stored(world, F1);
+    should(task.work?.stage).equal('spec');
+    should(task.dependsOn.map(dependency => dependency.task.id)).deepEqual(['F12']);
+    should(task.parent?.id).equal('F12');
+  });
+});
