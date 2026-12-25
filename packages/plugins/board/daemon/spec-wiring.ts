@@ -36,6 +36,7 @@ import {
   type SpecRounds,
   type SpecTold,
 } from './lib/work/spec-service.ts';
+import { asksMergedGreen } from './lib/work/github-moves.ts';
 import type { LeadLines } from './lib/work/lead-lines.ts';
 import { roundsByHand, startsItsRounds } from './lib/work/rounds-by-hand.ts';
 import type { WorkHost, WorkPorts } from './lib/work/stage-service.ts';
@@ -108,7 +109,12 @@ const leadLine = (told: SpecTold, boardStarts: boolean, rounds: boolean, noLoop:
     if (rounds && startsItsRounds(told.task)) {
       // The owner said yes to a plan that says "no loop": an order to start rounds would undo that word, and rounds cost money.
       const approved = `The owner approved ${plan}${noLoop ? ', with no loop' : ''}`;
-      const step = noLoop ? 'build it yourself, run its checks and report.' : roundsByHand(told.task);
+      // A plan that says "merged green" is built by the merge of its pull request: no round reads such a plan.
+      const step = asksMergedGreen(told.task.work.spec?.markdown)
+        ? 'build it yourself, open its pull request and see it merged green: the merge moves it to built, and it needs no rounds.'
+        : noLoop
+          ? 'build it yourself, run its checks and report.'
+          : roundsByHand(told.task);
       return `${
         blocked ? `${approved}: it still waits for ${waiting}. When it is free, ${step}` : `${approved}: now ${step}`
       }${also}`;
