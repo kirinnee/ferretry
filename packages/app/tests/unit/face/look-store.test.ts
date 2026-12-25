@@ -284,7 +284,11 @@ describe('the computer of each file', () => {
 
 describe('two windows side by side', () => {
   const tabbed = (storage: FakeStorage, clock: { now: number }, tab: string): LookStore =>
-    new LookStore(storage, () => clock.now, () => tab);
+    new LookStore(
+      storage,
+      () => clock.now,
+      () => tab,
+    );
 
   test('the mark of THIS tab is blamed however young (a reload by itself)', () => {
     const storage = new FakeStorage();

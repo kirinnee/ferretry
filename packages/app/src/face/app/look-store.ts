@@ -122,7 +122,9 @@ export class LookStore {
     const previous = before === undefined || before.off ? undefined : before.file;
     // The computer of each file goes with it: the one in use becomes the one before, the new one is set by `keepComputer`.
     const computers = this.computers();
-    this.putComputers(previous === undefined ? {} : { ...(computers.file === undefined ? {} : { previous: computers.file }) });
+    this.putComputers(
+      previous === undefined ? {} : { ...(computers.file === undefined ? {} : { previous: computers.file }) },
+    );
     this.write({ file, off: false, ...(previous === undefined ? {} : { previous }) });
     return true;
   }

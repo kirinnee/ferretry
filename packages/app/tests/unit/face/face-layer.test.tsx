@@ -54,7 +54,9 @@ function FrameDouble(props: FaceFrameProps) {
   // A stage that draws for ever never lets a test end: stop it with a number the old code passes within a second.
   if (seen.renders > 5_000) {
     const text = document.body.textContent ?? '';
-    process.stderr.write(`CAP at 5000 draws: the fallback still stands: ${text.includes('Loading Conversation')}; the part is drawn: ${text.includes('Conversation drawn')}\n`);
+    process.stderr.write(
+      `CAP at 5000 draws: the fallback still stands: ${text.includes('Loading Conversation')}; the part is drawn: ${text.includes('Conversation drawn')}\n`,
+    );
     throw new Error('the stage drew more than 5000 times: it draws for ever');
   }
   useState(() => {
@@ -80,7 +82,9 @@ let feedNow: unknown;
 let loopFeed = false;
 // Every ferret quiet (nothing asks): the chat opens in the hole. The fixture's second ferret asks, for the tests of the asking chat.
 const calm = (): void =>
-  (feedNow as { ferrets(rows: readonly FaceFeedFerret[]): void }).ferrets(FERRETS.map(row => ({ ...row, state: 'working' as const })));
+  (feedNow as { ferrets(rows: readonly FaceFeedFerret[]): void }).ferrets(
+    FERRETS.map(row => ({ ...row, state: 'working' as const })),
+  );
 const feedPanel = ({ feed }: PanelProps & { readonly feed?: unknown }) => {
   useEffect(() => {
     if (!isFaceFeed(feed)) return;
@@ -155,7 +159,10 @@ const manifest = manifestOf('facetest', {
 });
 const withChat = entryOf(
   manifest,
-  provideToShell(implementApp(manifest, { build: () => ({ panels: { feed: feedPanel, late: latePanel, chat: chatPanel } }) }), {}),
+  provideToShell(
+    implementApp(manifest, { build: () => ({ panels: { feed: feedPanel, late: latePanel, chat: chatPanel } }) }),
+    {},
+  ),
 );
 const feedOnlyManifest = manifestOf('feedonly', { ui: { panels: [{ id: 'feed', slot: 'face.feed', order: 1 }] } });
 const withoutChat = entryOf(
@@ -312,7 +319,8 @@ describe('a face the person chose', () => {
     const page = await open();
     await pass(300);
     const root = must(layer(page)?.parentElement, 'the frame root');
-    const below = (): HTMLElement[] => [...root.children].filter((child): child is HTMLElement => child instanceof HTMLElement && child !== layer(page));
+    const below = (): HTMLElement[] =>
+      [...root.children].filter((child): child is HTMLElement => child instanceof HTMLElement && child !== layer(page));
     expect(page.querySelector('.fy-face__stage[data-shown]')).toBeNull();
     // See-through and untouchable, but laid out and painted (opacity, not visibility: a hidden frame may not be drawn by a browser).
     expect(page.querySelector<HTMLElement>('.fy-face__stage[data-pending]')?.inert).toBe(true);
@@ -397,7 +405,9 @@ describe('a face the person chose', () => {
   test('the Normal look takes the mark away', async () => {
     lookStore.choose(FACE);
     await open();
-    await interact(() => must(document.querySelector<HTMLButtonElement>('.fy-face__corner-button'), 'the corner').click());
+    await interact(() =>
+      must(document.querySelector<HTMLButtonElement>('.fy-face__corner-button'), 'the corner').click(),
+    );
     const normal = [...document.querySelectorAll<HTMLButtonElement>('.fy-face__menu [role="menuitem"]')].find(
       item => item.textContent === 'Normal look',
     );
@@ -524,7 +534,10 @@ describe('our real chat in the hole', () => {
     await interact(calm);
     await interact(() => frame().onParts?.(parts(1)));
     await pass(FOLLOW);
-    for (const html of ['<div data-voice-mode-controls=""><span data-voice-phase="listening"></span></div>', '<section class="fy-question-form" data-fy-busy=""></section>']) {
+    for (const html of [
+      '<div data-voice-mode-controls=""><span data-voice-phase="listening"></span></div>',
+      '<section class="fy-question-form" data-fy-busy=""></section>',
+    ]) {
       const part = document.createElement('div');
       part.innerHTML = html;
       const inside = must(chatBox(page).querySelector('[data-testid="real-chat"]') ?? chatBox(page), 'the chat');
@@ -545,7 +558,10 @@ describe('our real chat in the hole', () => {
   const problemBar = (): HTMLElement | null => document.querySelector<HTMLElement>('.fy-face__problem');
   const stageCover = (): HTMLElement | null => document.querySelector<HTMLElement>('[data-fy-face-cover]');
   const press = (label: string): void =>
-    must([...(problemBar()?.querySelectorAll('button') ?? [])].find(button => button.textContent === label), label).click();
+    must(
+      [...(problemBar()?.querySelectorAll('button') ?? [])].find(button => button.textContent === label),
+      label,
+    ).click();
 
   test('a face that cannot draw what is new: the look stays on, our fixed sentence says so, never a word of the look', async () => {
     lookStore.choose(FACE);
@@ -857,7 +873,9 @@ describe('something real asks', () => {
     const real = globalThis.performance.getEntriesByType;
     const as = (type: string): void => {
       globalThis.performance.getEntriesByType = ((name: string) =>
-        name === 'navigation' ? [{ name: 'https://app.example/d/d1/no-such-page', type }] : []) as unknown as typeof real;
+        name === 'navigation'
+          ? [{ name: 'https://app.example/d/d1/no-such-page', type }]
+          : []) as unknown as typeof real;
     };
     try {
       lookStore.choose(FACE);
@@ -1005,7 +1023,11 @@ describe('something real asks', () => {
     expect(inertNow(page)).toBe(false);
     expect(page.querySelector('.fy-body')?.closest('[inert]')).not.toBeNull();
     // Answered: the face comes back with the wait.
-    await interact(() => (feedNow as { ferrets(rows: readonly FaceFeedFerret[]): void }).ferrets(FERRETS.map(row => ({ ...row, state: 'working' as const }))));
+    await interact(() =>
+      (feedNow as { ferrets(rows: readonly FaceFeedFerret[]): void }).ferrets(
+        FERRETS.map(row => ({ ...row, state: 'working' as const })),
+      ),
+    );
     await pass(200);
     expect(frame().shown).toBe(true);
     expect(chatBox(page).getAttribute('data-place')).toBe('hole');
@@ -1015,7 +1037,8 @@ describe('something real asks', () => {
   test('a ferret that leaves the list while its chat is open: with nothing typed, that chat is closed and the look is there', async () => {
     lookStore.choose(FACE);
     const page = await open();
-    const set = (rows: readonly FaceFeedFerret[]) => (feedNow as { ferrets(rows: readonly FaceFeedFerret[]): void }).ferrets(rows);
+    const set = (rows: readonly FaceFeedFerret[]) =>
+      (feedNow as { ferrets(rows: readonly FaceFeedFerret[]): void }).ferrets(rows);
     await interact(() => set(FERRETS.map(row => ({ ...row, state: 'working' as const }))));
     await interact(() => frame().onParts?.(parts(2)));
     await pass(FOLLOW);
@@ -1029,7 +1052,8 @@ describe('something real asks', () => {
   test('a ferret that left the list while words are typed in its chat: the chat stays whole, says so (not that it asks), and Back works', async () => {
     lookStore.choose(FACE);
     const page = await open();
-    const set = (rows: readonly FaceFeedFerret[]) => (feedNow as { ferrets(rows: readonly FaceFeedFerret[]): void }).ferrets(rows);
+    const set = (rows: readonly FaceFeedFerret[]) =>
+      (feedNow as { ferrets(rows: readonly FaceFeedFerret[]): void }).ferrets(rows);
     await interact(() => set(FERRETS.map(row => ({ ...row, state: 'working' as const }))));
     await interact(() => frame().onParts?.(parts(2)));
     await pass(FOLLOW);
@@ -1082,7 +1106,11 @@ describe('something real asks', () => {
       box.value = 'x';
       box.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    await interact(() => (feedNow as { ferrets(rows: readonly FaceFeedFerret[]): void }).ferrets(FERRETS.map(row => ({ ...row, state: 'working' as const }))));
+    await interact(() =>
+      (feedNow as { ferrets(rows: readonly FaceFeedFerret[]): void }).ferrets(
+        FERRETS.map(row => ({ ...row, state: 'working' as const })),
+      ),
+    );
     await interact(() => {
       box.value = '';
       box.dispatchEvent(new Event('input', { bubbles: true }));
@@ -1127,7 +1155,11 @@ describe('something real asks', () => {
       box.value = 'my answer';
       box.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    await interact(() => (feedNow as { ferrets(rows: readonly FaceFeedFerret[]): void }).ferrets(FERRETS.map(row => ({ ...row, state: 'working' as const }))));
+    await interact(() =>
+      (feedNow as { ferrets(rows: readonly FaceFeedFerret[]): void }).ferrets(
+        FERRETS.map(row => ({ ...row, state: 'working' as const })),
+      ),
+    );
     await pass(300);
     expect(frame().shown).toBe(false);
     expect(chatBox(page).getAttribute('data-place')).toBe('whole');
@@ -1142,7 +1174,13 @@ describe('something real asks', () => {
   test('a card with a real decision INSIDE our chat box hides the look at once, before the feed says so', async () => {
     lookStore.choose(FACE);
     const page = await open();
-    await interact(() => feedNow && (feedNow as { ferrets(rows: readonly FaceFeedFerret[]): void }).ferrets(FERRETS.map(row => ({ ...row, state: 'working' as const }))));
+    await interact(
+      () =>
+        feedNow &&
+        (feedNow as { ferrets(rows: readonly FaceFeedFerret[]): void }).ferrets(
+          FERRETS.map(row => ({ ...row, state: 'working' as const })),
+        ),
+    );
     await interact(() => frame().onParts?.(parts(1)));
     await pass(FOLLOW);
     expect(frame().shown).toBe(true);
@@ -1213,7 +1251,10 @@ describe('the corner button', () => {
   describe('the first minute of a question (the hook of home/just-asked.ts)', () => {
     const corner = (): string | null => document.querySelector('.fy-face__needs')?.textContent ?? null;
     const tell = (rows: { needsYou?: number | undefined; asked?: 'yes' | 'no' | 'unknown' }): void => {
-      const feed = feedNow as { needsYou(count: number | undefined): void; justAsked(answer: 'yes' | 'no' | 'unknown'): void };
+      const feed = feedNow as {
+        needsYou(count: number | undefined): void;
+        justAsked(answer: 'yes' | 'no' | 'unknown'): void;
+      };
       if ('needsYou' in rows) feed.needsYou(rows.needsYou);
       if (rows.asked !== undefined) feed.justAsked(rows.asked);
     };
@@ -1224,7 +1265,9 @@ describe('the corner button', () => {
       await pass(300);
       await interact(() => tell({ needsYou: 0, asked: 'no' }));
       expect(corner()).toBeNull();
-      expect(document.querySelector('.fy-face__corner-button')?.getAttribute('aria-label')).toContain('Nothing needs you');
+      expect(document.querySelector('.fy-face__corner-button')?.getAttribute('aria-label')).toContain(
+        'Nothing needs you',
+      );
     });
 
     test('"unknown": a known zero says "? need you", never "Nothing needs you"', async () => {
@@ -1233,7 +1276,9 @@ describe('the corner button', () => {
       await pass(300);
       await interact(() => tell({ needsYou: 0, asked: 'unknown' }));
       expect(corner()).toBe('? need you');
-      expect(document.querySelector('.fy-face__corner-button')?.getAttribute('aria-label')).not.toContain('Nothing needs you');
+      expect(document.querySelector('.fy-face__corner-button')?.getAttribute('aria-label')).not.toContain(
+        'Nothing needs you',
+      );
     });
 
     test('"yes": the first page\'s own words, as a button to the list; Asks\' own number above 0 stays the number', async () => {
@@ -1243,7 +1288,9 @@ describe('the corner button', () => {
       await interact(() => tell({ needsYou: 0, asked: 'yes' }));
       expect(corner()).toBe('A ferret just asked something');
       expect(document.querySelector('.fy-face__needs')?.tagName).toBe('BUTTON');
-      expect(document.querySelector('.fy-face__corner-button')?.getAttribute('aria-label')).toContain('A ferret just asked something');
+      expect(document.querySelector('.fy-face__corner-button')?.getAttribute('aria-label')).toContain(
+        'A ferret just asked something',
+      );
       await interact(() => tell({ needsYou: 3 }));
       expect(corner()).toBe('3 need you');
     });
@@ -1258,7 +1305,10 @@ describe('the corner button', () => {
         await interact(() => window.dispatchEvent(new Event('resize')));
         await interact(() => tell({ needsYou: 0, asked: 'yes' }));
         expect(corner()).toBe('? need you');
-        const menuButton = must(document.querySelector<HTMLButtonElement>('.fy-face__corner-button'), 'the menu button');
+        const menuButton = must(
+          document.querySelector<HTMLButtonElement>('.fy-face__corner-button'),
+          'the menu button',
+        );
         expect(menuButton.getAttribute('aria-label')).toContain('A ferret just asked something');
         await interact(() => menuButton.click());
         expect(document.querySelector('.fy-face__menu')?.textContent).toContain('A ferret just asked something');
@@ -1272,7 +1322,8 @@ describe('the corner button', () => {
 
     test('the buttons of our Normal look line never shrink below their words: the row wraps, one line each, 44 px at least', () => {
       const css = readFileSync(new URL('../../../src/face/app/face-layer.css', import.meta.url), 'utf8');
-      const block = (selector: string): string => new RegExp(selector + String.raw`\s*\{([^}]*)\}`).exec(css)?.[1] ?? '';
+      const block = (selector: string): string =>
+        new RegExp(selector + String.raw`\s*\{([^}]*)\}`).exec(css)?.[1] ?? '';
       expect(block(String.raw`\.fy-face__notice-actions`)).toMatch(/flex-wrap:\s*wrap/);
       const button = block(String.raw`\.fy-face__notice button`);
       expect(button).toMatch(/flex:\s*0 0 auto/);
@@ -1309,11 +1360,20 @@ describe('the corner button', () => {
     expect(document.querySelector('.fy-face__normal')).not.toBeNull();
     const corner = must(document.querySelector<HTMLButtonElement>('.fy-face__corner-button'), 'the menu button');
     await interact(() => corner.click());
-    await interact(() => must([...document.querySelectorAll<HTMLButtonElement>('.fy-face__menu button')].find(b => b.textContent === 'Settings'), 'Settings').click());
+    await interact(() =>
+      must(
+        [...document.querySelectorAll<HTMLButtonElement>('.fy-face__menu button')].find(
+          b => b.textContent === 'Settings',
+        ),
+        'Settings',
+      ).click(),
+    );
     await pass(300);
     expect(document.querySelector('.fy-face__normal')).toBeNull();
     expect(document.querySelector('.fy-face__needs')).toBeNull();
-    await interact(() => must(document.querySelector<HTMLButtonElement>('.fy-face__corner-button'), 'the menu button').click());
+    await interact(() =>
+      must(document.querySelector<HTMLButtonElement>('.fy-face__corner-button'), 'the menu button').click(),
+    );
     const labels = [...document.querySelectorAll('.fy-face__menu button')].map(b => b.textContent);
     expect(labels).toContain('Normal look');
     expect(labels.some(label => label?.startsWith('Back'))).toBe(true);
@@ -1336,7 +1396,9 @@ describe('the corner button', () => {
     lookStore.choose(FACE);
     const page = await open();
     await pass(300);
-    await interact(() => must(document.querySelector<HTMLButtonElement>('.fy-face__corner-button'), 'the corner').click());
+    await interact(() =>
+      must(document.querySelector<HTMLButtonElement>('.fy-face__corner-button'), 'the corner').click(),
+    );
     const normal = [...document.querySelectorAll<HTMLButtonElement>('.fy-face__menu [role="menuitem"]')].find(
       item => item.textContent === 'Normal look',
     );
@@ -1358,7 +1420,9 @@ describe('what this device keeps', () => {
     const page = await open();
     await pass(300);
     expect(window.localStorage.getItem(LOOK_KEY)).not.toBeNull();
-    await interact(() => must(document.querySelector<HTMLButtonElement>('.fy-face__corner-button'), 'the corner').click());
+    await interact(() =>
+      must(document.querySelector<HTMLButtonElement>('.fy-face__corner-button'), 'the corner').click(),
+    );
     const remove = [...document.querySelectorAll<HTMLButtonElement>('.fy-face__menu [role="menuitem"]')].find(
       item => item.textContent === 'Remove this look',
     );
@@ -1437,7 +1501,12 @@ describe('the way back', () => {
     expect(layer(page)).toBeNull();
     const line = must(document.querySelector<HTMLElement>('.fy-face__notice'), 'the line');
     expect(line.textContent).toContain('You are in the Normal look.');
-    await interact(() => must([...line.querySelectorAll('button')].find(b => b.textContent === 'Remove this look'), 'Remove this look').click());
+    await interact(() =>
+      must(
+        [...line.querySelectorAll('button')].find(b => b.textContent === 'Remove this look'),
+        'Remove this look',
+      ).click(),
+    );
     expect(window.localStorage.getItem(LOOK_KEY)).toBeNull();
     expect(window.localStorage.getItem(COMPUTER_KEY)).toBeNull();
     expect(lookStore.look()).toBeUndefined();
@@ -1460,7 +1529,12 @@ describe('the way back', () => {
     // Up in the same turn the look went: a press right now reaches nothing below.
     expect(document.querySelector('[data-fy-face-cover]')?.getAttribute('data-scope')).toBe('window');
     await pass(ARM_MS + 200);
-    await interact(() => must([...line.querySelectorAll('button')].find(b => b.textContent === 'Dismiss'), 'Dismiss').click());
+    await interact(() =>
+      must(
+        [...line.querySelectorAll('button')].find(b => b.textContent === 'Dismiss'),
+        'Dismiss',
+      ).click(),
+    );
     // Dismissing starts the wait again: the second press of a double tap lands on the cover.
     expect(document.querySelector('.fy-face__notice')).toBeNull();
     expect(document.querySelector('[data-fy-face-cover]')).not.toBeNull();
@@ -1474,7 +1548,12 @@ describe('the way back', () => {
     await interact(() => must(document.querySelector<HTMLButtonElement>('.fy-face__normal'), 'Normal look').click());
     await pass(ARM_MS + 200);
     const line = must(document.querySelector<HTMLElement>('.fy-face__notice'), 'the line');
-    await interact(() => must([...line.querySelectorAll('button')].find(b => b.textContent === 'Back to my look'), 'Back').click());
+    await interact(() =>
+      must(
+        [...line.querySelectorAll('button')].find(b => b.textContent === 'Back to my look'),
+        'Back',
+      ).click(),
+    );
     await pass(100);
     expect(layer(page)).not.toBeNull();
     expect(document.querySelector('.fy-face__notice')).toBeNull();
@@ -1487,7 +1566,12 @@ describe('the way back', () => {
     await interact(() => must(document.querySelector<HTMLButtonElement>('.fy-face__normal'), 'Normal look').click());
     await pass(ARM_MS + 200);
     const line = must(document.querySelector<HTMLElement>('.fy-face__notice'), 'the line');
-    await interact(() => must([...line.querySelectorAll('button')].find(b => b.textContent === 'Remove this look'), 'Remove').click());
+    await interact(() =>
+      must(
+        [...line.querySelectorAll('button')].find(b => b.textContent === 'Remove this look'),
+        'Remove',
+      ).click(),
+    );
     expect(window.localStorage.getItem(LOOK_KEY)).toBeNull();
     expect(lookStore.look()).toBeUndefined();
     expect(document.querySelector('.fy-face__notice')).toBeNull();
@@ -1550,16 +1634,33 @@ describe('the way back', () => {
       const real = proto.getBoundingClientRect;
       proto.getBoundingClientRect = function (this: HTMLElement): DOMRect {
         const height = this.classList.contains('fy-face__notice') ? 120 : 0;
-        return { x: 0, y: 0, left: 0, top: 0, right: 0, bottom: height, width: 0, height, toJSON: () => ({}) } as DOMRect;
+        return {
+          x: 0,
+          y: 0,
+          left: 0,
+          top: 0,
+          right: 0,
+          bottom: height,
+          width: 0,
+          height,
+          toJSON: () => ({}),
+        } as DOMRect;
       };
       try {
         const root = document.documentElement;
         expect(root.style.getPropertyValue('--fy-face-notice-h')).toBe('');
-        await interact(() => must(document.querySelector<HTMLButtonElement>('.fy-face__normal'), 'Normal look').click());
+        await interact(() =>
+          must(document.querySelector<HTMLButtonElement>('.fy-face__normal'), 'Normal look').click(),
+        );
         expect(root.style.getPropertyValue('--fy-face-notice-h')).toBe('120px');
         const line = must(document.querySelector<HTMLElement>('.fy-face__notice'), 'the line');
         await pass(ARM_MS + 200);
-        await interact(() => must([...line.querySelectorAll('button')].find(b => b.textContent === 'Dismiss'), 'Dismiss').click());
+        await interact(() =>
+          must(
+            [...line.querySelectorAll('button')].find(b => b.textContent === 'Dismiss'),
+            'Dismiss',
+          ).click(),
+        );
         expect(root.style.getPropertyValue('--fy-face-notice-h')).toBe('');
       } finally {
         proto.getBoundingClientRect = real;

@@ -154,7 +154,9 @@ export function noteShownInTab(on: boolean): void {
  */
 export function reloadShowsLook(): boolean {
   try {
-    const entry = globalThis.performance?.getEntriesByType?.('navigation')?.[0] as PerformanceNavigationTiming | undefined;
+    const entry = globalThis.performance?.getEntriesByType?.('navigation')?.[0] as
+      | PerformanceNavigationTiming
+      | undefined;
     return entry?.type === 'reload' && globalThis.sessionStorage?.getItem(SHOWN_KEY) === '1';
   } catch {
     return false;

@@ -1,6 +1,14 @@
 import { describe, expect, test } from 'bun:test';
 import { FACE_LIMITS, type FacePart } from '../../../src/fy-render/bounds.ts';
-import { CORNER_ROOM_PX, chooseChat, movesChat, roundedRect, samePlace, settle, tooSmall } from '../../../src/face/app/hole.ts';
+import {
+  CORNER_ROOM_PX,
+  chooseChat,
+  movesChat,
+  roundedRect,
+  samePlace,
+  settle,
+  tooSmall,
+} from '../../../src/face/app/hole.ts';
 
 /** Where our real chat goes over the face's hole, and what it does while a person types. */
 
@@ -89,7 +97,8 @@ describe('WHILE HE TYPES NOTHING MOVES', () => {
 describe('750 ms: what counts as the chat appearing or moving', () => {
   const here = chooseChat([part()], undefined, keyOf);
   test('it appears', () => expect(movesChat(undefined, here)).toBe(true));
-  test('it moves a few pixels', () => expect(movesChat(here, chooseChat([part({ x: 14 })], undefined, keyOf))).toBe(true));
+  test('it moves a few pixels', () =>
+    expect(movesChat(here, chooseChat([part({ x: 14 })], undefined, keyOf))).toBe(true));
   test('it changes ferret', () =>
     expect(movesChat(here, chooseChat([part({ ferret: 4 })], undefined, keyOf))).toBe(true));
   test('it goes from a hole to the whole window', () =>
@@ -138,7 +147,11 @@ describe('a hole that sways', () => {
 
 describe('room for the corner button', () => {
   test('no chat starts under the corner: the top is kept free', () => {
-    const place = chooseChat([part({ x: 10, y: 20, w: 500, h: 600 })], undefined, keyOf, { width: 1000, height: 700, minTop: CORNER_ROOM_PX });
+    const place = chooseChat([part({ x: 10, y: 20, w: 500, h: 600 })], undefined, keyOf, {
+      width: 1000,
+      height: 700,
+      minTop: CORNER_ROOM_PX,
+    });
     expect(place).toEqual({ kind: 'hole', key: 'real-3', rect: { x: 10, y: CORNER_ROOM_PX, w: 500, h: 560 } });
   });
 });

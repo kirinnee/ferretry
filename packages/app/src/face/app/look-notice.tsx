@@ -101,7 +101,8 @@ export function LookNoticeBar({ onAct }: { readonly onAct: () => void }) {
     const element = box.current;
     if (!shown || element === null) return;
     const root = document.documentElement;
-    const tell = (): void => root.style.setProperty(NOTICE_HEIGHT_VAR, `${Math.ceil(element.getBoundingClientRect().height)}px`);
+    const tell = (): void =>
+      root.style.setProperty(NOTICE_HEIGHT_VAR, `${Math.ceil(element.getBoundingClientRect().height)}px`);
     tell();
     const watch = typeof ResizeObserver === 'function' ? new ResizeObserver(tell) : undefined;
     watch?.observe(element);
@@ -115,7 +116,8 @@ export function LookNoticeBar({ onAct }: { readonly onAct: () => void }) {
   const parsed = kept === undefined ? undefined : readFaceFile(kept);
   const name = parsed?.ok === true ? quotedTitle(parsed.title) : 'The look';
   const quote = notice.kind === 'ended' && notice.words !== undefined ? oneLine(notice.words, QUOTE_MAX) : undefined;
-  const again = notice.kind === 'left' || (notice.kind === 'start' && notice.note === 'address') ? 'Back to my look' : 'Try again';
+  const again =
+    notice.kind === 'left' || (notice.kind === 'start' && notice.note === 'address') ? 'Back to my look' : 'Try again';
   return (
     <div
       ref={box}

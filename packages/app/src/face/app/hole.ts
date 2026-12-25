@@ -65,7 +65,10 @@ export function chooseChat(
     if (part.name !== 'chat') continue;
     const key = keyOf(part.ferret);
     const whole = roundedRect(part);
-    const rect = whole === undefined || bounds === undefined ? whole : clampRect(whole, bounds.width, bounds.height, bounds.minTop);
+    const rect =
+      whole === undefined || bounds === undefined
+        ? whole
+        : clampRect(whole, bounds.width, bounds.height, bounds.minTop);
     if (key === undefined || whole === undefined) continue;
     if (rect === undefined) return { kind: 'whole', key };
     return tooSmall(rect) ? { kind: 'whole', key } : { kind: 'hole', key, rect };

@@ -46,7 +46,13 @@ export interface FaceFeed {
   justAsked(answer: JustAsked): void;
 }
 
-const NOTHING: FaceFeedSnapshot = { ferrets: [], needsYou: 0, needsKnown: false, asks: new Map(), justAsked: 'unknown' };
+const NOTHING: FaceFeedSnapshot = {
+  ferrets: [],
+  needsYou: 0,
+  needsKnown: false,
+  asks: new Map(),
+  justAsked: 'unknown',
+};
 
 /** The same facts, whatever array they came in: a plugin's list is often built anew at every draw. */
 const sameRows = (left: readonly FaceFeedFerret[], right: readonly FaceFeedFerret[]): boolean =>

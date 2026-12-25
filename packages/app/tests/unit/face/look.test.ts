@@ -11,7 +11,8 @@ import { COMPUTER_KEY, LOOK_KEY, OPENS_KEY, STARTING_KEY } from '../../../src/fa
 
 describe('Remove this look', () => {
   test('takes all six names this device keeps away: four in local storage, two in this tab', () => {
-    const FACE = '<!-- fy face 1 -->\n<title>Garden</title>\n<script type="fy/face">face(() => "<main></main>");</script>';
+    const FACE =
+      '<!-- fy face 1 -->\n<title>Garden</title>\n<script type="fy/face">face(() => "<main></main>");</script>';
     expect(lookStore.choose(FACE)).toBe(true);
     lookStore.keepComputer('d1');
     lookStore.markStarting(); // the start mark, and this tab's number

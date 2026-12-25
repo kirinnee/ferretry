@@ -424,7 +424,11 @@ function FaceStage({
   }, [daemon]);
   const rawChat = useMemo(
     (): ChatShown =>
-      chooseChat(parts, openKey, id => maker.keyOf(id), { width: view.width, height: view.height, minTop: CORNER_ROOM_PX }),
+      chooseChat(parts, openKey, id => maker.keyOf(id), {
+        width: view.width,
+        height: view.height,
+        minTop: CORNER_ROOM_PX,
+      }),
     [parts, openKey, maker, view],
   );
   // A hole that moves is followed at most once in 2 s: in between the chat stays where it is (a face cannot keep it moving).
@@ -747,7 +751,12 @@ function FaceStage({
         <ChatHole
           boxRef={chat}
           place={chatHeld && shown !== undefined ? { kind: 'whole', key: shown.key } : shown}
-          name={chatLine(nameOf(snapshot.ferrets, shown, maker), tieOf(shown, maker, snapshot.ferrets), chatHeld ? (gone ? 'gone' : chatAsk ? 'asks' : 'answered') : undefined, held)}
+          name={chatLine(
+            nameOf(snapshot.ferrets, shown, maker),
+            tieOf(shown, maker, snapshot.ferrets),
+            chatHeld ? (gone ? 'gone' : chatAsk ? 'asks' : 'answered') : undefined,
+            held,
+          )}
           bounds={view}
           daemon={daemon}
           armed={armed}
@@ -776,7 +785,14 @@ function DeadCover({ scope, onPress }: { readonly scope: 'stage' | 'window'; rea
       if (event.key !== 'Enter' && event.key !== ' ') return;
       if (event.target instanceof Element && event.target.closest('.fy-face__corner') !== null) return;
       // A blank typed into a field of ours is not a press: it passes.
-      if (event.key === ' ' && event.target instanceof Element && event.target.matches('textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]), [contenteditable=""], [contenteditable="true"]')) return;
+      if (
+        event.key === ' ' &&
+        event.target instanceof Element &&
+        event.target.matches(
+          'textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]), [contenteditable=""], [contenteditable="true"]',
+        )
+      )
+        return;
       event.preventDefault();
       event.stopPropagation();
       onPress();
@@ -821,7 +837,9 @@ function tieOf(shown: ChatShown, maker: WorldMaker, ferrets: readonly FaceFeedFe
   if (shown === undefined) return '';
   const real = ferrets.find(ferret => ferret.key === shown.key)?.name;
   const number = maker.numberOf(shown.key);
-  return real === undefined || oneLine(real, 40) === '' || number === undefined ? '' : `, Ferret ${number} in your look`;
+  return real === undefined || oneLine(real, 40) === '' || number === undefined
+    ? ''
+    : `, Ferret ${number} in your look`;
 }
 
 /** OUR line over the real chat: the ferret's real name from the feed, one clean line. It is ours and outside the frame; it never reaches the world. */
