@@ -48,6 +48,8 @@ export interface StopFacts {
   readonly reason?: string;
   /** Which core piece or why the read failed, for the reference line (names and ids only). */
   readonly detail?: string;
+  /** For `unreadable`: the relay had no place left for this page. */
+  readonly placesTaken?: true;
   /** The status the machine answered, for `turned-away`. */
   readonly status?: number;
   /**
@@ -159,6 +161,15 @@ export function describeStop(facts: StopFacts): MachineStop {
         reference: 'Reference: no session could be opened for this pairing.',
       };
     case 'unreadable':
+      // The relay answered that every place is taken: the machine runs, and "check that it is reachable" would be untrue.
+      if (facts.placesTaken === true)
+        return {
+          kind: 'unreadable',
+          headline: `Too many pages of ${name} are open`,
+          why: 'Close Ferretry in another tab or on another device. This page then goes on by itself.',
+          primary: { action: 'reload', label: 'Reload' },
+          reference: `Reference: ${facts.detail ?? 'the relay has no place left'}.`,
+        };
       return {
         kind: 'unreadable',
         headline: `Can't read what ${name} offers right now`,
@@ -260,7 +271,12 @@ export function stopOf(runtime: ShellRuntime, daemon: string): StopFacts | undef
   if (inventory?.kind === 'unreadable') {
     const refusal = inventory.refusal;
     return refusal === undefined
-      ? { kind: 'unreadable', machine, ...withDetail }
+      ? {
+          kind: 'unreadable',
+          machine,
+          ...withDetail,
+          ...(inventory.placesTaken === true ? { placesTaken: true as const } : {}),
+        }
       : {
           kind: 'turned-away',
           machine,

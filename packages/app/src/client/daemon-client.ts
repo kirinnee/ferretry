@@ -1,4 +1,5 @@
 import { KERNEL_REFUSALS, PluginsChanged, parseRouteKey } from '@ferretry/kernel/contract';
+import { saysPlacesTaken } from '../session/session-error.ts';
 import type { EventDef, TestInstanceKind } from '@ferretry/kernel/contract';
 import {
   allowedCallHeaders,
@@ -89,6 +90,8 @@ const GATE_PACKAGE = 'gate';
 
 /** Said when a call died on the carrier, before any answer. */
 const CARRIER_OUTAGE_SENTENCE = 'The connection to this machine was lost before it answered.';
+/** The same when nothing was lost: the relay had no place for this page. */
+const PLACES_TAKEN_SENTENCE = 'Too many pages of this machine are open, so this could not be asked.';
 
 /** Why this client stopped dialling the machine: it ended a session with `4403`, or the walk proved the daemon is another one. */
 export type RefusedWhy = 'refused' | 'replaced';
@@ -311,7 +314,7 @@ export class DaemonClient {
   readonly #changeListeners = new Set<() => void>();
   readonly #versionListeners = new Set<() => void>();
   #inventory: Inventory | undefined;
-  /** The inventory above is the one this device REMEMBERED, to draw from; no call is admitted until a live read replaces it. */
+  /** The inventory above is the one this device REMEMBERED, to draw from; no call is admitted until a live read replaces it, or the relay has no place for one ({@link #told}). */
   #provisional = false;
   readonly #onRead: DaemonClientOptions['onRead'];
   readonly #heldStore: HeldStore | undefined;
@@ -961,6 +964,15 @@ export class DaemonClient {
   #told(inventory: Inventory, read: number, unanswered: boolean): void {
     this.#endOpening();
     if (this.#stopped) return;
+    // The relay has no place for this page, and the machine runs: the remembered list goes on like one that was read, so
+    // the rows stay. Calls are sent and meet the same refusal; sockets wait for the live list.
+    if (this.#provisional && inventory.kind === 'unreadable' && inventory.placesTaken === true) {
+      this.#provisional = false;
+      // An ask still on its way when the ten seconds end is the live list too, if it answers.
+      this.#socketsAfterRead = this.#readCount - 1;
+      this.#settle();
+      this.#ready = this.#pending();
+    }
     if (unanswered && this.#inventory?.kind === 'read' && !this.#provisional) {
       this.#planReread(inventory);
       return;
@@ -1254,7 +1266,7 @@ export class DaemonClient {
       return new DaemonCallError(
         0,
         CARRIER_OUTAGE_CODE,
-        CARRIER_OUTAGE_SENTENCE,
+        saysPlacesTaken(error) ? PLACES_TAKEN_SENTENCE : CARRIER_OUTAGE_SENTENCE,
         undefined,
         true,
         error,
