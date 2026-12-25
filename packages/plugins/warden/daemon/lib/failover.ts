@@ -82,6 +82,18 @@ export interface WardenFailoverState {
   readonly exhaustedSince?: string;
 }
 
+/**
+ * What a second look should stay away from, so that it is a SECOND opinion: the login the ferret under study runs on (it is the
+ * one most likely out of quota or the cause) and the account and model the last look ran on. Both are preferences: when no other
+ * eligible account is left the look still starts, on the best that is left, and the choice says so ({@link WardenSelection}).
+ */
+export interface WardenRotation {
+  /** The login of the ferret being looked at. */
+  readonly ownLogin?: string;
+  /** The account and model the last look used: neither is used twice in a row while another is eligible. */
+  readonly last?: { readonly agent: string; readonly model?: string };
+}
+
 export interface WardenSelectionInput {
   readonly accounts: readonly (WardenAccount | string)[];
   readonly failover?: Partial<WardenFailoverConfig>;
@@ -92,6 +104,8 @@ export interface WardenSelectionInput {
   readonly nowMs: number;
   /** Accounts that already failed to start this spawn: skipped, so the next login gets its turn now. */
   readonly excluded?: ReadonlySet<string>;
+  /** Rotation for a second look: see {@link WardenRotation}. Absent: the order and the policy decide alone, as before. */
+  readonly rotation?: WardenRotation;
 }
 
 export type WardenSelection =
@@ -103,6 +117,8 @@ export type WardenSelection =
       readonly reason: WardenSelectionReason;
       /** Why each skipped account was skipped. */
       readonly skipped: Readonly<Record<string, string>>;
+      /** Sentences for a rotation preference that could not be kept because no other account was eligible. */
+      readonly relaxed?: readonly string[];
     }
   | {
       readonly exhausted: true;
@@ -194,7 +210,8 @@ export function selectWardenAccount(input: WardenSelectionInput): WardenSelectio
     else reasons[account.agent] = reason;
   }
 
-  const first = eligible[0];
+  const kept = rotationCandidates(eligible, input.rotation, reasons);
+  const first = kept.pool[0];
   if (first === undefined) {
     return {
       exhausted: true,
@@ -204,9 +221,10 @@ export function selectWardenAccount(input: WardenSelectionInput): WardenSelectio
   }
 
   const chosen =
-    (policy === 'round_robin' ? nextRotation(accounts.length, eligible, input.state.rrCursor) : undefined) ?? first;
+    (policy === 'round_robin' ? nextRotation(accounts.length, kept.pool, input.state.rrCursor) : undefined) ?? first;
   const { index, account } = chosen;
-  const reason: WardenSelectionReason = policy === 'round_robin' ? 'rotation' : index === 0 ? 'preferred' : 'failover';
+  const reason: WardenSelectionReason =
+    policy === 'round_robin' || kept.narrowed ? 'rotation' : index === 0 ? 'preferred' : 'failover';
 
   const { exhaustedSince: _cleared, ...carried } = input.state;
   return {
@@ -219,7 +237,47 @@ export function selectWardenAccount(input: WardenSelectionInput): WardenSelectio
     },
     reason,
     skipped: reasons,
+    ...(kept.relaxed.length === 0 ? {} : { relaxed: kept.relaxed }),
   };
+}
+
+/** Whether an account is the one a second look should not use again: the same login, or the same model. */
+function sameAsLast(account: WardenAccount, last: NonNullable<WardenRotation['last']>): boolean {
+  return account.agent === last.agent || (account.model !== undefined && account.model === last.model);
+}
+
+/**
+ * The eligible accounts a second look may use, in the owner's list order (the cheap one first is the owner's order). The ferret's own
+ * login and the account or model of the last look are left out while another account is eligible; when that would leave none, the
+ * look keeps the best that is left (own login out first, then the last look's model) and says which preference it gave up.
+ */
+function rotationCandidates<T extends { readonly account: WardenAccount }>(
+  eligible: readonly T[],
+  rotation: WardenRotation | undefined,
+  reasons: Record<string, string>,
+): { readonly pool: readonly T[]; readonly narrowed: boolean; readonly relaxed: readonly string[] } {
+  if (rotation === undefined) return { pool: eligible, narrowed: false, relaxed: [] };
+  const own = (entry: T): boolean => rotation.ownLogin !== undefined && entry.account.agent === rotation.ownLogin;
+  const again = (entry: T): boolean => rotation.last !== undefined && sameAsLast(entry.account, rotation.last);
+  const tiers: readonly { readonly pool: readonly T[]; readonly relaxed: readonly string[] }[] = [
+    { pool: eligible.filter(entry => !own(entry) && !again(entry)), relaxed: [] },
+    {
+      pool: eligible.filter(entry => !own(entry)),
+      relaxed: ['no other model was eligible, so the look runs on the model of the last one'],
+    },
+    {
+      pool: eligible,
+      relaxed: ['no other login was eligible, so the look runs on the ferret\'s own login'],
+    },
+  ];
+  const tier = tiers.find(each => each.pool.length > 0) ?? { pool: [], relaxed: [] };
+  for (const entry of eligible) {
+    if (tier.pool.includes(entry)) continue;
+    reasons[entry.account.agent] = own(entry)
+      ? 'the login of the ferret being looked at'
+      : 'the account of the last look (never twice in a row)';
+  }
+  return { pool: tier.pool, narrowed: tier.pool.length !== eligible.length, relaxed: tier.relaxed };
 }
 
 /** Scan the FULL configured list starting after the cursor, wrapping, and take
