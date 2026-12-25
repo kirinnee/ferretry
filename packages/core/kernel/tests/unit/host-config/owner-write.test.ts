@@ -20,7 +20,7 @@ const PATH = `${HOME}/config/caps.yaml`;
 
 function harness(verdict = true) {
   const fs = createMemoryHostFs();
-  const asked: { plugin: string; path: string; removal: boolean; sentences: readonly string[] }[] = [];
+  const asked: { plugin: string; path: string; removal: boolean; sentences: readonly string[]; ownSave?: true }[] = [];
   const files = createConfigFiles({
     home: HOME,
     fs,

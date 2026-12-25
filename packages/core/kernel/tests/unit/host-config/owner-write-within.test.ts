@@ -60,7 +60,7 @@ const HELD_PRICE = '# the owner’s caps\nenabled: true\ncaps:\n  daily: 5 # per
 function harness(verdict = true) {
   const fs = createMemoryHostFs();
   const log = captureLog();
-  const asked: { plugin: string; path: string; removal: boolean; sentences: readonly string[] }[] = [];
+  const asked: { plugin: string; path: string; removal: boolean; sentences: readonly string[]; ownSave?: true }[] = [];
   const files = createConfigFiles({
     home: HOME,
     fs,
