@@ -22,8 +22,11 @@
  *
  * Pure: it reads the text and says what it holds or what is wrong, in sentences a lead can act on. Sections and their lists are read by the Board's
  * own spec reader (`specSectionList`), so a heading inside a code block or a comment is never one here either.
+ *
+ * ONE READER, in the Board's contract: the round runner (Loops) reads a spec with these functions, and the Board asks the same ones when a
+ * make spec is written (`roundSpecRefusal`), so a plan the rounds would refuse never reaches the owner for a yes.
  */
-import { specSectionList, type SpecList } from '@ferretry/plugin-board/contract';
+import { COMMAND_STARTS_LINE, specSectionList, type SpecList } from './spec.ts';
 import { err, ok, type Result } from '@ferretry/std';
 
 /** Goal ids as the spec names them. */
@@ -100,6 +103,10 @@ const CONTROL = new RegExp('[\\u0000-\\u0008\\u000B-\\u001F\\u007F-\\u009F\\u202
  * A value written between one pair of backticks reads as what is inside them. A CI check name keeps them EXACTLY (``lint `` names
  * the check `lint `, which GitHub treats as another check than `lint`); a command or a goal is read trimmed.
  */
+/** A run of this many spaces or tabs in a plan is refused before any pattern reads a line: no real plan holds even eight in a row. */
+export const LONG_SPACE_RUN = /[^\S\n]{201}/u;
+export const LONG_SPACE_RUN_SENTENCE = 'a line holds more than 200 spaces or tabs in a row: take them out';
+
 const unticked = (value: string, exact = false): string => {
   const match = /^`([^`]+)`$/u.exec(value);
   return match?.[1] === undefined ? value : exact ? match[1] : match[1].trim();
@@ -111,7 +118,11 @@ const said = (list: SpecList | undefined): list is SpecList =>
 
 const readGoals = (list: SpecList | undefined, problems: string[]): readonly SpecGoal[] => {
   if (!said(list)) {
-    problems.push('the spec has no `Done when` section with goals (`- G1: ...`)');
+    problems.push(
+      list === undefined
+        ? 'the spec has no `Done when` section with goals (`- G1: ...`)'
+        : '`Done when` holds no goal line (a code block or a comment is not read): write each goal as `- G1: ...`',
+    );
     return [];
   }
   const goals: SpecGoal[] = [];
@@ -140,7 +151,11 @@ const readGoals = (list: SpecList | undefined, problems: string[]): readonly Spe
 
 const readChecks = (list: SpecList | undefined, problems: string[]): readonly BuiltCheck[] => {
   if (!said(list)) {
-    problems.push('the spec has no `Built check` section (`- run: <command>` or `- check: <name>`)');
+    problems.push(
+      list === undefined
+        ? 'the spec has no `Built check` section (`- run: <command>` or `- check: <name>`)'
+        : '`Built check` holds no check line (a command in a code block is an example and is never run): write each as `- run: <command> (proves G1)`',
+    );
     return [];
   }
   const checks: BuiltCheck[] = [];
@@ -153,7 +168,7 @@ const readChecks = (list: SpecList | undefined, problems: string[]): readonly Bu
     const body = line.item ? /^(run|check)\s*:\s*(.*\S)$/iu.exec(line.text) : null;
     if (body?.[1] === undefined || body[2] === undefined) {
       problems.push(
-        `a \`Built check\` line must be \`- run: <command>\` or \`- check: <name>\`, not: ${line.text.slice(0, 120)}`,
+        `a \`Built check\` line must be \`- run: <command>\` or \`- check: <name>\`, not: ${line.text.slice(0, 120)} (write \`- run:\` before the command: only that form is a command)`,
       );
       continue;
     }
@@ -163,6 +178,13 @@ const readChecks = (list: SpecList | undefined, problems: string[]): readonly Bu
     const proves = proved?.[2] === undefined ? [] : [...new Set(proved[2].split(',').map(id => id.trim()))];
     if (subject.trim() === '' || CONTROL.test(subject)) {
       problems.push(`a \`${kind}:\` line in \`Built check\` is blank or holds a control character`);
+      continue;
+    }
+    if (kind === 'run' && subject.includes('`')) {
+      // A shell RUNS what stands in ticks: ticks around only a part of the command, or words after the command, are a sentence, not a command.
+      problems.push(
+        `a \`run:\` line in \`Built check\` holds ticks around only a part of the command: write the command alone, or all of it in one pair of ticks: ${line.text.slice(0, 120)}`,
+      );
       continue;
     }
     if (kind === 'run' && subject.length > MAX_COMMAND) {
@@ -186,6 +208,7 @@ const readChecks = (list: SpecList | undefined, problems: string[]): readonly Bu
 
 /** The goals and the checks of a make spec, or EVERY thing wrong with them (so a lead fixes the spec once). */
 export const readMakeSpec = (markdown: string): Result<MakeSpecChecks, readonly string[]> => {
+  if (LONG_SPACE_RUN.test(markdown)) return err([LONG_SPACE_RUN_SENTENCE]);
   const problems: string[] = [];
   const goals = readGoals(specSectionList(markdown, 'Done when'), problems);
   const checks = readChecks(specSectionList(markdown, 'Built check'), problems);
@@ -197,4 +220,29 @@ export const readMakeSpec = (markdown: string): Result<MakeSpecChecks, readonly 
     if (!checks.some(check => check.proves.includes(goal.id)))
       problems.push(`no check proves ${goal.id}: add \`(proves ${goal.id})\` to the check that shows it`);
   return problems.length === 0 ? ok({ goals, checks }) : err(problems);
+};
+
+/** The right form, shown with every refusal and in the template: two sections, a goal with its id, a check that names the goal it proves. */
+export const ROUND_SPEC_EXAMPLE = [
+  '## Done when',
+  '',
+  '- G1: what is true when it is done',
+  '',
+  '## Built check',
+  '',
+  '- run: bun test packages/x (proves G1)',
+  '',
+  COMMAND_STARTS_LINE,
+].join('\n');
+
+/**
+ * Whether the round runner could read this make spec, and if not, EVERYTHING wrong with it in one answer: each sentence once (a line that
+ * repeats a fault says it once), then the right form. `undefined` when it reads. The runner and the Board both call {@link readMakeSpec},
+ * so they cannot give two answers for one text.
+ */
+export const roundSpecRefusal = (markdown: string, more: readonly string[] = []): string | undefined => {
+  const read = readMakeSpec(markdown);
+  const problems = [...new Set([...(read.ok ? [] : read.error), ...more])];
+  if (problems.length === 0) return undefined;
+  return `the rounds could not read this spec, so it is not stored: ${problems.join('; ')}. Example (only the form, not part of this plan):\n${ROUND_SPEC_EXAMPLE}`;
 };

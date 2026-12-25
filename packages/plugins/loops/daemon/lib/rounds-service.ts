@@ -15,6 +15,7 @@ import {
   type RoundsAnswer,
   type VerdictAnswer,
   type VerdictRequest,
+  isSmallNote,
   proofOf,
 } from '../../contract/index.ts';
 import { type LoopCaller, callerKey } from './caller.ts';
@@ -269,6 +270,18 @@ export class RoundsService {
               const open = [...view.open].filter(id => !closed.has(id)).sort(byNumber);
               throw new ApiError(422, `${why}; open needs: ${open.length === 0 ? 'none' : open.join(', ')}`, 'invalid');
             }
+          }
+          // `--blocked` over small notes alone would start a fixer with nothing to fix (the judge never passes on it): the reviewer is told
+          // the one word that is true. A need open from before, or a finding that is more than a small note, keeps `--blocked` as it was.
+          if (request.verdict === 'blocked') {
+            const raised = await store.findings(task, round.n, round.headSha ?? undefined);
+            const stillOpen = [...view.open].some(id => !closed.has(id));
+            if (raised.length > 0 && raised.every(isSmallNote) && !stillOpen)
+              throw new ApiError(
+                422,
+                `${task} round ${String(round.n)} has only small notes, which never block: send --ready (the notes stay written down)`,
+                'invalid',
+              );
           }
           // One guarded write. The same word again is a success that stamps THIS request (so its retry answers it); another word on
           // the commit, or a round that moved on, is refused whole.
