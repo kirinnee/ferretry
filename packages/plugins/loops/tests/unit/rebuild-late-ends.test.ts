@@ -36,9 +36,9 @@ describe('a builder of an earlier round that lives again and does not stop', () 
 
     await r.tick();
 
-    expect(r.fakes.warnings.filter(each => each.includes('a builder of an earlier round cannot be stopped'))).not.toEqual(
-      [],
-    );
+    expect(
+      r.fakes.warnings.filter(each => each.includes('a builder of an earlier round cannot be stopped')),
+    ).not.toEqual([]);
     expect(newer?.state).toBe('live');
     expect((await r.told()).some(text => text.includes('was started again while a newer one works'))).toBe(false);
   });
