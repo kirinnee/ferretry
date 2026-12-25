@@ -311,7 +311,7 @@ export class DaemonClient {
   readonly #changeListeners = new Set<() => void>();
   readonly #versionListeners = new Set<() => void>();
   #inventory: Inventory | undefined;
-  /** The inventory above is the one this device REMEMBERED, to draw from; no call is admitted until a live read replaces it. */
+  /** The inventory above is the one this device REMEMBERED, to draw from; no call is admitted until a live read replaces it, or the relay has no place for one ({@link #told}). */
   #provisional = false;
   readonly #onRead: DaemonClientOptions['onRead'];
   readonly #heldStore: HeldStore | undefined;
@@ -961,6 +961,15 @@ export class DaemonClient {
   #told(inventory: Inventory, read: number, unanswered: boolean): void {
     this.#endOpening();
     if (this.#stopped) return;
+    // The relay has no place for this page, and the machine runs: the remembered list goes on like one that was read, so
+    // the rows stay. Calls are sent and meet the same refusal; sockets wait for the live list.
+    if (this.#provisional && inventory.kind === 'unreadable' && inventory.placesTaken === true) {
+      this.#provisional = false;
+      // An ask still on its way when the ten seconds end is the live list too, if it answers.
+      this.#socketsAfterRead = this.#readCount - 1;
+      this.#settle();
+      this.#ready = this.#pending();
+    }
     if (unanswered && this.#inventory?.kind === 'read' && !this.#provisional) {
       this.#planReread(inventory);
       return;

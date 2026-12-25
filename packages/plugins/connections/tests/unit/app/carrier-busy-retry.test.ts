@@ -25,11 +25,11 @@ class Socket implements RelayCarrierSocket {
   send(): void {}
   sendText(): void {}
   close(): void {}
-  constructor(script: 'refused' | 'carries' | 'carries-then-full') {
+  constructor(script: 'refused' | 'carries' | 'carries-then-full', says = FULL) {
     queueMicrotask(() => {
-      if (script === 'refused') this.onClose?.(4429, FULL);
+      if (script === 'refused') this.onClose?.(4429, says);
       else this.onText?.('fy-pong');
-      if (script === 'carries-then-full') this.onClose?.(4429, FULL);
+      if (script === 'carries-then-full') this.onClose?.(4429, says);
     });
   }
 }
@@ -38,6 +38,7 @@ async function walk(options: {
   readonly script: (open: number) => 'refused' | 'carries' | 'carries-then-full';
   readonly stream?: true;
   readonly extra?: true;
+  readonly says?: string;
   readonly random?: () => number;
 }) {
   const clock = new OrderedClock();
@@ -65,7 +66,7 @@ async function walk(options: {
         leg: {
           method: { kind: 'direct' as const, daemonUrl: 'https://laptop.example.test' },
           deadlineMs: LEG_DEADLINE_MS,
-          open: () => new Socket(options.script(opens.push(opens.length) - 1)),
+          open: () => new Socket(options.script(opens.push(opens.length) - 1), options.says),
         },
       };
     },
@@ -139,6 +140,21 @@ describe('a link that says it is full is dialled again', () => {
     await later.settle();
     expect(later.adapted.onward?.()).toBeUndefined();
     expect(later.opens).toHaveLength(1);
+  });
+
+  test('every place of the machine taken is told at the first refusal: only a page that closes changes it', async () => {
+    const says = 'session limit reached';
+    for (const stream of [undefined, true] as const) {
+      const w = await walk({ script: () => 'refused', says, ...(stream === undefined ? {} : { stream }) });
+      await tick();
+      expect(w.opens).toHaveLength(1);
+      expect(w.closes).toHaveLength(1);
+    }
+    const late = await walk({ script: () => 'carries-then-full', says });
+    await late.settle();
+    late.adapted.onward?.()?.(late.events);
+    await late.settle();
+    expect(late.opens).toHaveLength(1);
   });
 
   test('a session refused after its first frame asks for the same leg again, not the next one', async () => {
