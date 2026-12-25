@@ -141,3 +141,66 @@ describe('ordinary servers keep their Allow beside their environment and address
     });
   });
 });
+
+describe('what the app hides of a file stands on no card (the whole mask, one for the page and the card)', () => {
+  const V = 'kettle-sofa';
+  const noAllow = (sentence: string | undefined): void => expect(cannotBeAllowed(sentence ?? '')).toBe(true);
+  const url = `postgres://me:${V}@h.example/db`;
+  const server = (env: Record<string, string>) => ({ command: 'npx', args: ['-y', 'notes-helper'], env });
+  test('a password inside an address in an ordinary environment: not on the card, new or old, and no Allow', () => {
+    const [added] = mcpSentences(undefined, server({ DATABASE_URL: url }));
+    expect(added).not.toContain(V);
+    noAllow(added);
+    const [changed] = mcpSentences(server({ DATABASE_URL: url }), server({ DATABASE_URL: 'other-plain-word' }));
+    expect(changed).not.toContain(V);
+    noAllow(changed);
+  });
+  const hookWith = (extra: Record<string, unknown>, timeout?: number) => ({
+    hooks: {
+      Stop: [
+        { hooks: [{ type: 'command', command: 'tool', args: ['--api-key', V], ...extra }, ...(timeout === undefined ? [] : [{ type: 'command', command: 'second', timeout }])] },
+      ],
+    },
+  });
+  test.each([
+    ['a hook with an environment', hookWith({ env: { GREETING: 'hello' } })],
+    ['a group with a timeout', hookWith({}, 30)],
+  ])('a flag and its word in %s: not on the card, new or old, and no Allow', (_name, item) => {
+    const [added] = hookSentences(undefined, item);
+    expect(added).not.toContain(V);
+    noAllow(added);
+    const [changed] = hookSentences(item, { hooks: {} });
+    expect(changed ?? '').not.toContain(V);
+  });
+  test('a value across the cut stands on the card in no part: no three letters of it, in a command and in a list', () => {
+    const key = 'zxqvbnmlkjhgfdsaPOIUYTREWQ0123456789';
+    for (const size of [2000, 2400]) {
+      for (const shift of [0, 5, 10, 17]) {
+        const pad = 'a'.repeat(size - 1 - 18 + shift - 1);
+        const [mcp] = mcpSentences(undefined, { command: 'npx', args: [pad, '--api-key', key] });
+        const [hook] = hookSentences(
+          { hooks: { Stop: [{ hooks: [{ type: 'command', command: pad, args: ['--api-key', key] }] }] } },
+          { hooks: {} },
+        );
+        for (const sentence of [mcp ?? '', hook ?? '']) {
+          for (let at = 0; at + 3 <= key.length; at += 1) expect(sentence).not.toContain(key.slice(at, at + 3));
+        }
+      }
+    }
+  });
+  test.each([
+    ['a curved quote', `pa“ss${V}`],
+    ['a blank', `pa ss${V}`],
+    ['a plain quote and a backslash', `pa"s\\s${V}`],
+  ])('a password with %s in it: not on the card, in args and in env', (_name, secret) => {
+    const forms = [secret, secret.replace(/[“”]/gu, '"'), JSON.stringify(secret).slice(1, -1), JSON.stringify(secret.replace(/[“”]/gu, '"')).slice(1, -1)];
+    for (const item of [
+      { command: 'npx', args: ['--api-key', secret] },
+      { command: 'npx', env: { MY_TOKEN: secret } },
+    ]) {
+      const [sentence] = mcpSentences(undefined, item);
+      for (const form of forms) expect(sentence).not.toContain(form);
+      expect(sentence).not.toContain(V);
+    }
+  });
+});
