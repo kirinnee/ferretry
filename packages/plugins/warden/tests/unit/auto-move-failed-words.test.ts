@@ -125,6 +125,28 @@ describe('the one notice of ferrets that wait for a login', () => {
     should(request.why).equal('It stays where it is. Switch it with the command below, or wait.');
   });
 
+  it('should offer no move when the refusal will come again, for one ferret and for a list', async () => {
+    const one = list({ a: { agent: 'claude-a', name: 'willow' } }, { a: 'claude-b' });
+    await one.failures.note('a', 'Not moved although x: that conversation is too large to copy (over 256 MB).', false, {
+      kind: 'failed',
+    });
+    const request = one.raised.at(-1)!.request;
+    should(request.context).not.containEql('Switch it now');
+    should(request.why).equal('It stays where it is. The reason is below.');
+
+    const many = list(
+      { a: { agent: 'claude-a', name: 'willow' }, b: { agent: 'claude-a', name: 'finch' } },
+      { a: 'claude-b', b: 'claude-b' },
+    );
+    await many.failures.note('a', 'Not moved although x: start a new conversation on this login instead.', false, {
+      kind: 'failed',
+    });
+    await many.failures.note('b', 'Not moved although x: a helper may still be running.', false, { kind: 'failed' });
+    const both = many.raised.at(-1)!.request;
+    should(both.context).not.containEql('fy ferret move a -a claude-b');
+    should(both.context).containEql('Switch it now: `fy ferret move b -a claude-b`');
+  });
+
   it('should say a spend budget is what it waits on, when that is the matter', async () => {
     const { failures, raised } = list({ a: { agent: 'claude-a', name: 'willow' } });
     await failures.note('a', 'x', false, waiting({ trigger: 'budget_exceeded' }));

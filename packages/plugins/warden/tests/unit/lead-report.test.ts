@@ -376,6 +376,25 @@ describe('what a lead is told about a ferret that cannot be moved', () => {
     should(leadMessage(report)).containEql('`fy ferret move wren-1 -a claude-b`');
   });
 
+  it('should NOT offer to try a move again when the refusal will come again (the conversation cannot be copied at all)', () => {
+    // Act
+    const report = buildLeadReport(WREN, {
+      kind: 'cannot_move',
+      from: 'claude-a',
+      because: 'claude-a hit its usage limit',
+      why: {
+        code: 'move_refused',
+        to: 'claude-b',
+        reason: 'that conversation is too large to copy (over 256 MB)',
+      },
+    });
+
+    // Assert
+    should(report.why).containEql('too large to copy');
+    should(leadMessage(report)).not.containEql('fy ferret move wren-1 -a claude-b');
+    should(leadMessage(report)).containEql('fy stop wren-1');
+  });
+
   it('should carry the sentence of an unexpected failure', () => {
     // Act
     const report = buildLeadReport(WREN, {

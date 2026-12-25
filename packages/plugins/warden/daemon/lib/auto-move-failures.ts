@@ -7,6 +7,7 @@ import {
   type WardenAutoMoveTrigger,
 } from './protocol.ts';
 import type { MachineAgendaPort, MachineMembersStore } from './machine-notices.ts';
+import { refusesAgain } from './move-refusal-kind.ts';
 import { SerialQueue } from './serial-queue.ts';
 import { dayTimeOf, OWNER_ZONE } from './time.ts';
 
@@ -198,16 +199,18 @@ function autoMoveFailedWords(
     row.resetAtMs !== undefined && row.resetAtMs > nowMs ? row.resetAtMs : undefined;
   const passed = (row: FailedRow): boolean => row.resetAtMs !== undefined && row.resetAtMs <= nowMs;
   const timed = (row: FailedRow): string => dayTimeOf(row.resetAtMs ?? nowMs, zone);
+  // A login can take it AND the move is not one that would be refused again (`move-refusal-kind.ts`): only then is a move offered.
+  const offered = (row: FailedRow): boolean => row.candidate !== undefined && !refusesAgain(row.detail);
   let why: string;
   // The first line already says when they go on (or that the time passed or is unknown): a ferret's own point then says only the cause.
   let timeSaid = false;
   if (failed) {
-    const switchable = rows.some(row => row.candidate !== undefined && !row.midTurn);
+    const switchable = rows.some(row => offered(row) && !row.midTurn);
     const turn = rows.some(row => row.midTurn);
     why =
       count === 1
         ? turn
-          ? only?.candidate === undefined
+          ? only === undefined || !offered(only)
             ? 'It stays where it is until its turn ends.'
             : 'It stays where it is until its turn ends. Then it can switch.'
           : switchable
@@ -278,10 +281,9 @@ function autoMoveFailedWords(
       }
     } else {
       lines.push(`${lead} ${namedReason(row.detail, name)}`);
-      if (row.midTurn && row.candidate !== undefined) lines.push('It can switch when its turn ends.');
+      if (row.midTurn && offered(row)) lines.push('It can switch when its turn ends.');
     }
-    if (row.candidate !== undefined && !row.midTurn)
-      lines.push(`Switch it now: \`fy ferret move ${row.id} -a ${row.candidate}\``);
+    if (offered(row) && !row.midTurn) lines.push(`Switch it now: \`fy ferret move ${row.id} -a ${row.candidate}\``);
     return lines;
   });
   const fitted: string[] = [];

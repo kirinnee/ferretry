@@ -135,6 +135,14 @@ async function seed(records: readonly unknown[]): Promise<void> {
   await mkdir(join(fyHome, 'state/claude-code/history-pool/projects', spelled(FOLDER)), { recursive: true });
   await writeFile(poolFile(SOURCE), `${records.map(r => JSON.stringify(r)).join('\n')}\n`);
 }
+/** A helper started in the BACKGROUND whose finished notice is not in the conversation: it may still run. */
+const runningHelper = [
+  {
+    ...turn(3, 'assistant'),
+    message: { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Agent', input: {} }] },
+  },
+  { ...turn(3, 'user'), toolUseResult: { isAsync: true, status: 'async_launched', agentId: 'a1' } },
+];
 const owned = [owner(A), turn(1, 'user'), turn(1, 'assistant'), owner(A), turn(2, 'user'), turn(2, 'assistant')];
 
 const recordsOf = async (path: string) =>
@@ -172,21 +180,15 @@ const poolFiles = async () =>
   (await readdir(join(fyHome, 'state/claude-code/history-pool/projects', spelled(FOLDER)))).sort();
 
 describe('the same judgment asked BEFORE a live pane is stopped (resumeRefusal)', () => {
-  test("a conversation that ran a subagent is refused with the launch's own sentence, and nothing is written or started", async () => {
-    await seed([
-      ...owned,
-      {
-        ...turn(3, 'assistant'),
-        message: { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Agent', input: {} }] },
-      },
-    ]);
+  test("a conversation with a helper that may still run is refused with the launch's own sentence, and nothing is written or started", async () => {
+    await seed([...owned, ...runningHelper]);
     const harness = build();
     const before = await readFile(poolFile(SOURCE));
 
     const sentence = await harness.resumeRefusal?.(spec({ account: B }), SOURCE);
 
-    expect(sentence).toMatch(/ran a subagent/u);
-    expect(sentence).toMatch(/belongs to another account/u);
+    expect(sentence).toMatch(/1 helper that may still be running/u);
+    expect(sentence).toMatch(/wait until it has finished, or stop it, and move again/u);
     expect(await poolFiles()).toEqual([`${SOURCE}.jsonl`]);
     expect(await readFile(poolFile(SOURCE))).toEqual(before);
     expect(launched.command).toBeUndefined();
@@ -220,11 +222,8 @@ describe('the same judgment asked BEFORE a live pane is stopped (resumeRefusal)'
     expect(await harness.resumeRefusal?.(spec({ account: B }), SOURCE)).toBeUndefined();
     expect(await poolFiles()).toEqual([`${SOURCE}.jsonl`]);
     // And one that starts a subagent between the two questions is refused by the second.
-    await appendFile(
-      poolFile(SOURCE),
-      `${JSON.stringify({ ...turn(4, 'assistant'), message: { role: 'assistant', content: [{ type: 'tool_use', id: 't9', name: 'Agent', input: {} }] } })}\n`,
-    );
-    expect(await harness.resumeRefusal?.(spec({ account: B }), SOURCE)).toMatch(/ran a subagent/u);
+    await appendFile(poolFile(SOURCE), `${runningHelper.map(record => JSON.stringify(record)).join('\n')}\n`);
+    expect(await harness.resumeRefusal?.(spec({ account: B }), SOURCE)).toMatch(/may still be running/u);
   });
 
   test('a conversation with no owner record is nothing to refuse', async () => {
@@ -434,19 +433,11 @@ describe('moving a Claude ferret onto another Claude login', () => {
     );
   });
 
-  test('a conversation that ran a subagent is refused rather than copied without its separate transcript', async () => {
-    await seed([
-      ...owned,
-      {
-        type: 'assistant',
-        uuid: 'a3',
-        sessionId: SOURCE,
-        message: { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Agent', input: {} }] },
-      },
-    ]);
+  test('a conversation with a helper that may still run is refused rather than copied', async () => {
+    await seed([...owned, ...runningHelper]);
     const harness = build();
     await expect(harness.resume(spec({ account: B }), runner(), { names: [] } as never, SOURCE)).rejects.toThrow(
-      /subagent/u,
+      /may still be running/u,
     );
     expect(launched.command).toBeUndefined();
   });

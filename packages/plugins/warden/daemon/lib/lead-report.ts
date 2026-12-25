@@ -19,6 +19,7 @@
  */
 
 import { ferretInTitle } from '@ferretry/core-asks/contract/v2';
+import { refusesAgain } from './move-refusal-kind.ts';
 import { fitOwnerNotice, type OwnerNoticeText } from './owner-notice.ts';
 import { instantMs, pacificOf } from './time.ts';
 
@@ -554,7 +555,10 @@ function cannotMoveReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 
         happened: `${ferret.name} could not be moved from ${from} to ${why.to}, although ${because}.`,
         why: `The move was tried and refused: ${why.reason}.`,
         options: [
-          { label: `Try the move again once that is dealt with`, commands: [moveTo(ferret, why.to)] },
+          // A refusal that will come again (the conversation cannot be copied at all) is not offered as a try again.
+          ...(refusesAgain(why.reason)
+            ? []
+            : [{ label: `Try the move again once that is dealt with`, commands: [moveTo(ferret, why.to)] }]),
           ...reset,
           stopIt,
         ],
