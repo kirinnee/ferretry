@@ -301,6 +301,8 @@ describe('rewriting', () => {
 describe('it is an item, never a topic', () => {
   test('it reads as no topic, nothing can be put on it, and no pass that archives topics sees it', async () => {
     const made = await add();
+    // With topics on again: while they are off nothing is archived at all.
+    on = true;
     expect(await r.topics.readTopic(made.id as never, { existing: true })).toBeUndefined();
     expect(await r.topics.isTopic(made.id)).toBe(false);
     expect(await r.topics.archiveTopic(made.id, r.iso(minutes(60)))).toBe('gone');

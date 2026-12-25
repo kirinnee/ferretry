@@ -95,6 +95,22 @@ describe('what the owner wrote on his agenda', () => {
     expect(await words({ ...noTopic, tasks: [task.id] })).toEqual(['Build it without a plan']);
   });
 
+  test('"just do it" on a plain item about the ferret, which is on no topic at all, opens nothing', async () => {
+    const plain = (about: unknown) => ({
+      find: async () => ({ rows: [{ id: 'A3' }], next: null }),
+      show: async () => ({ id: 'A3', about }),
+      child: async () => ({ rows: [{ who: 'host', text: 'just do it', at: LATER }], next: null }),
+      readAgenda: async () => undefined,
+    });
+    const nowhere = { ...task, work: { ...task.work, topic: undefined } } as unknown as typeof task;
+    for (const each of [task, nowhere]) {
+      expect(await new OwnerAnswers(plain({ kind: 'ferret', ref: 'f1' }) as never).to('f1', each)).toEqual([]);
+      expect(await new OwnerAnswers(plain({ kind: 'task', ref: task.id }) as never).to('f1', each)).toEqual([
+        'just do it',
+      ]);
+    }
+  });
+
   test('an older item with no rounds: its form, and what stands in its talk', async () => {
     const old = {
       find: async () => ({ rows: [{ id: 'A3' }], next: null }),
