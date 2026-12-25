@@ -144,14 +144,38 @@ describe('a task about one of the four, with Loops switched off', () => {
     await w.host.stop();
   });
 
-  test('left open it stays, and the same work is not asked about again', async () => {
+  test('left open, the same item stays with the owner, says so, and Accept still ends the task later', async () => {
     const w = await world();
     await w.move('built');
-    await w.press('leave-open');
+    for (const press of [1, 2])
+      expect(
+        await w.press('leave-open').then(
+          () => 'taken',
+          (error: unknown) => String(error),
+        ),
+        String(press),
+      ).toContain('It stays open, and this stays here. Press Accept it when you have looked');
     const again = await w.move('built');
     expect(again.status).toBe(409);
-    expect(again.body).toContain('the owner has answered that already');
     expect(w.items()).toHaveLength(1);
+    expect(await w.stage()).toBe('work');
+    await w.press('accept');
+    await w.sweep();
+    expect(await w.stage()).toBe('built');
+    expect(w.items()).toHaveLength(1);
+    await w.host.stop();
+  });
+
+  test('left open, the item closes by itself once a loop has built the task', async () => {
+    const w = await world();
+    await w.move('built');
+    await w.press('leave-open').catch(() => undefined);
+    await w.sweep();
+    expect(w.items().map(item => item.state)).toEqual(['open']);
+    await w.write(task => ({ work: { ...task.work, stage: 'built' } }));
+    await w.sweep();
+    expect(w.items()).toHaveLength(1);
+    expect(w.items()[0]?.state).not.toBe('open');
     await w.host.stop();
   });
 
