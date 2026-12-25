@@ -89,7 +89,7 @@ function heldSetSentence(
   const count = total === 1 ? 'its one document' : `its ${total} documents`;
   return (
     `${named} ${verb} what this machine may spend or do, so the whole set is held for the owner: none of ${count} ` +
-    'was written and nothing in it took effect. Ask the owner to make this change.'
+    'was written and nothing in it took effect. To finish it, make this change at the machine.'
   );
 }
 

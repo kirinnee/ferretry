@@ -18,9 +18,10 @@ function register({
       });
       const decision = await bootRecovery.take(input, allowed, nowIso(), bootId());
       // Core hands a ferret the restart ended over AFTER the loop's arming sweep has looked, so without a nudge it waits a whole
-      // interval. The loop's own trigger is coalesced and serial, ignored before the loop is armed (arming sweeps at once), and a
-      // take the Warden declined (`allow: true`) asks for nothing.
-      if (!decision.allow) (late as Partial<typeof late>).loop?.trigger();
+      // interval, and it hands them over ONE BY ONE: the loop's boot door looks 3 s after the LAST of them (at most 15 s after the
+      // first) and does not use the 60 s gap between event sweeps. It is ignored before the loop is armed (arming sweeps at once),
+      // and a take the Warden declined (`allow: true`) asks for nothing.
+      if (!decision.allow) (late as Partial<typeof late>).loop?.triggerAfterBoot();
       return decision;
     },
   };

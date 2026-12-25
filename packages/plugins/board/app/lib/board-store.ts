@@ -88,6 +88,8 @@ export interface BoardMachineSlice {
   readonly version: string | null;
   /** When the whole board was last read (the store's clock); `null` before the first read. */
   readonly readAt: number | null;
+  /** While the tasks shown are the ones the device kept: when the machine last said the oldest of them. `null` once it answered. */
+  readonly heldAt: number | null;
 }
 
 export interface BoardViewState {
@@ -148,6 +150,7 @@ const IDLE_SLICE: BoardMachineSlice = Object.freeze({
   truncated: false,
   version: null,
   readAt: null,
+  heldAt: null,
 });
 
 /** What one unit (a lane, a task's children, some ferrets' tasks) holds of what the view has read. */
@@ -516,20 +519,25 @@ export class DaemonBoardStore {
     if (before.status !== 'ready') this.#setSlice(view, daemonId, { ...before, status: 'loading', error: null });
     try {
       const lanesView = view.query.parent === null && view.query.ferrets === null;
-      const [listing, version] = await Promise.all([
+      const live = Promise.all([
         this.#port.projects(machine, press).then(
           listed => ({ listed, failure: null }),
           (reason: unknown) => ({ listed: null, failure: reason }),
         ),
         this.#port.version(machine),
       ]);
+      // What the device holds paints at once, asking the machine nothing: one that is away never answers.
+      const painted =
+        before.status !== 'idle' ||
+        (await this.#paintHeld(view, daemonId, machine, stamp, before.projects, generation));
+      const [listing, version] = await live;
       // A machine that cannot say its projects, to a view that knows none of its lanes, has nothing to read: that is a failure.
       if (listing.failure !== null && before.projects.size === 0 && lanesView) throw listing.failure;
       const { listed } = listing;
       const projects = new Set<BoardProjectId>([...before.projects, ...(listed ?? []).map(project => project.id)]);
-      // What the device holds paints at once, then the daemon's answer replaces it.
       const first = this.#plan(view.query, projects, null);
-      if (before.status === 'idle') await this.#paintHeld(view, daemonId, machine, stamp, projects, generation);
+      // Without kept counts only the machine's own list names the projects whose kept pages can be drawn.
+      if (!painted) await this.#paintHeld(view, daemonId, machine, stamp, projects, generation);
       const counts = lanesView ? await this.#port.counts(machine, view.query, press).catch(() => null) : null;
       let pressed = true;
       const units = counts === null ? first : this.#plan(view.query, projects, counts);
@@ -593,7 +601,8 @@ export class DaemonBoardStore {
   }
 
   /**
-   * What the device holds for the view's first pages, drawn before the daemon has said anything. A lane the held counts
+   * What the device holds for the view's first pages, drawn before the daemon has said anything: the kept counts name the
+   * projects. Answers whether anything was drawn. A lane the held counts
    * call empty is not drawn: it is never asked for while it is empty, so its held page stays as old as its last task.
    * Every page drawn is held by its unit, so the read that follows takes out each task it no longer finds.
    */
@@ -604,16 +613,18 @@ export class DaemonBoardStore {
     stamp: number,
     projects: ReadonlySet<BoardProjectId>,
     generation: number,
-  ): Promise<void> {
-    const counts = (await this.#port.peekCounts(machine, view.query).catch(() => undefined)) ?? null;
+  ): Promise<boolean> {
+    const kept = await this.#port.peekCounts(machine, view.query).catch(() => undefined);
+    const counts = kept?.body ?? null;
+    const named = new Set([...projects, ...(Object.keys(counts?.lanes ?? {}) as BoardProjectId[])]);
     const peeks = await Promise.all(
-      this.#plan(view.query, projects, counts).map(async unit => ({
-        unit,
-        page: await this.#port.peekFind(machine, view.query, unit).catch(() => undefined),
-      })),
+      this.#plan(view.query, named, counts).map(async unit => {
+        const page = await this.#port.peekFind(machine, view.query, unit).catch(() => undefined);
+        return { unit, page: page?.body, savedAt: page?.savedAt };
+      }),
     );
     const held = peeks.flatMap(({ page }) => (page === undefined ? [] : page.tasks));
-    if (held.length === 0 || !this.#publishes(view, daemonId, generation)) return;
+    if (held.length === 0 || !this.#publishes(view, daemonId, generation)) return false;
     const units = new Map(view.units.get(daemonId) ?? []);
     for (const { unit, page } of peeks) {
       if (page === undefined || units.has(unitKey(unit))) continue;
@@ -625,7 +636,17 @@ export class DaemonBoardStore {
     const tasks = new Map(current.cards);
     // What the device holds is the oldest word there is: it claims nothing, so this read's own answer (same stamp) replaces it.
     for (const task of held) if (stamp > (stamps.get(task.id) ?? 0)) tasks.set(task.id, task);
-    this.#setSlice(view, daemonId, { ...current, cards: tasks, projects: new Set([...current.projects, ...projects]) });
+    this.#setSlice(view, daemonId, {
+      ...current,
+      cards: tasks,
+      // Only what the machine itself listed: a project the counts still name may be gone, and must not be read.
+      projects: new Set([...current.projects, ...projects]),
+      // The kept numbers with the kept tasks: without them the header would say 0 of everything.
+      ...(kept === undefined ? {} : { counts: kept.body.counts, laneCounts: laneCountsOf(kept.body) }),
+      readLanes: readOf(units),
+      heldAt: Math.min(...[kept, ...peeks].flatMap(each => (each?.savedAt === undefined ? [] : [each.savedAt]))),
+    });
+    return true;
   }
 
   #stampsOf(view: View, daemonId: DaemonId): Map<TaskId, number> {
@@ -702,6 +723,7 @@ export class DaemonBoardStore {
       truncated: [...after.values()].some(state => state.next !== null),
       version: read.version,
       readAt: this.#env.now(),
+      heldAt: read.failed === null ? null : current.heldAt,
     });
   }
 

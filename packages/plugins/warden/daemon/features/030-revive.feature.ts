@@ -6,6 +6,8 @@ import { harnessOfFerret, reviveMoveLogin } from '../revive-move.ts';
 import { spendHeldReason } from '../lib/revive-spend.ts';
 import { reviveEventsOf, wardenFleetSession } from '../fleet.ts';
 import { maskedRedactor } from '../lib/masked-redactor.ts';
+import { StateMachineMembers } from '../adapters/state-store.ts';
+import { LeftDownList } from '../lib/left-down-list.ts';
 import { WardenReviveService } from '../lib/revive-service.ts';
 import { reviveNoticeWords } from '../lib/revive-notice.ts';
 import { type WardenContext, type WardenBindings, scalars } from './shared.ts';
@@ -40,7 +42,9 @@ function register({
   // It revives only a ferret that DIED (status `failed`, its last terminal event an abnormal exit: `classifyEnd`). What
   // the session journal said is now Ferrets' own `FerretSummary.cause`, read back as that one event (`reviveEventsOf`).
   // The breaker, the per-day caps and the owner's `mayActAlone.resume` govern it as before.
+  const leftList = new LeftDownList(ref => new StateMachineMembers(kernel.state, ref), machineNotices);
   const revive = new WardenReviveService({
+    leftList,
     events: {
       read: async ferret => reviveEventsOf(await ferrets.get(ferret as FerretId)),
       emit: async (ferret, type, data) => kernel.log.info(type, { ferret, ...scalars(data) }),
