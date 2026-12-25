@@ -155,6 +155,7 @@ describe('the sweep asking the model about a quiet ferret', () => {
     should(underLoad.verdict).equal('stuck');
     should(late).deepEqual({ verdict: 'unavailable' });
     should(subject.judged.length).equal(1);
+    should(journalTypes(subject).filter(type => type === 'fleet.warden_jev_held').length).equal(1);
   });
 
   it('should ask nothing when pressure rises while the screen is being scrubbed', async () => {

@@ -2,6 +2,7 @@ import { kernelSecretSender, StateWardenStateStore } from '../adapters/index.ts'
 import { maskedRedactor } from '../lib/masked-redactor.ts';
 import { type StuckAskerPorts, WardenStuckAsker } from '../lib/stuck-asker.ts';
 import { JevTriageGuard } from '../lib/jev.ts';
+import { daemonBusy } from '../lib/jev-memory.ts';
 import { type WardenContext, type WardenBindings, scalars, stopwatch } from './shared.ts';
 import type { WardenFeature } from './types.ts';
 
@@ -16,11 +17,9 @@ function register({
   // What the sweep and the stuck ladder's model step (`stuck-asker.ts`) share: one guard, one redactor, one state.
   const investigationsHeld = (): boolean => kernel.loop?.machineHold?.().shedOptional === true;
   // Jev's ONE small question is one web call and costs the machine nothing: it is held only when the DAEMON itself is late or
-  // out of memory, never for load, a processor stall or the disk (starting an investigator stays held for those).
-  const jevHeld = (): boolean => {
-    const hold = kernel.loop?.machineHold?.();
-    return hold?.shedOptional === true && (hold.reason === 'delay' || hold.reason === 'daemon-memory');
-  };
+  // out of memory, never for load, a processor stall or the disk (starting an investigator stays held for those). The hold's
+  // `reason` names only the winning cause (load beats a late loop), so the strain is read: it names every cause that is active.
+  const jevHeld = (): boolean => daemonBusy(kernel.loop?.machineHold?.(), kernel.loop?.machineStrain?.());
   const stuckPorts: StuckAskerPorts = {
     investigationsHeld,
     jevHeld,

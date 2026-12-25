@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { WardenCallsignTakenError } from '../../daemon/lib/index.ts';
+import { daemonBusy } from '../../daemon/lib/jev-memory.ts';
 import { at, enabled, harness, triageable, unattended } from './sweep-harness.ts';
 
 test('pressure leaves investigations queued even on a forced sweep; recovery starts the same request', async () => {
@@ -157,4 +158,18 @@ test('a late or out-of-memory daemon asks Jev nothing: one record and one log li
   held = false;
   await subject.service.run({ force: false });
   expect(subject.guarded.length).toBeGreaterThan(0);
+});
+
+test('only the daemon being late or out of memory holds the question: load, a stall or the disk do not, even when they win the reason', () => {
+  const held = (reason: string) => ({ shedOptional: true, reason });
+  expect(daemonBusy(undefined, undefined)).toBe(false);
+  expect(daemonBusy({ shedOptional: false, reason: 'healthy' }, { delayed: true })).toBe(false);
+  expect(daemonBusy(held('load'), { load: 3 } as never)).toBe(false);
+  expect(daemonBusy(held('disk'), undefined)).toBe(false);
+  expect(daemonBusy(held('memory'), undefined)).toBe(false);
+  expect(daemonBusy(held('daemon-memory'), undefined)).toBe(true);
+  expect(daemonBusy(held('delay'), undefined)).toBe(true);
+  // A busy machine whose loop is ALSO late: the reason says load, the strain says late.
+  expect(daemonBusy(held('load'), { delayed: true })).toBe(true);
+  expect(daemonBusy(held('load'), { daemonMemoryBytes: 1 })).toBe(true);
 });

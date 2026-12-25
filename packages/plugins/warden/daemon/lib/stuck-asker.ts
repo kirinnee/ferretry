@@ -35,13 +35,23 @@ export interface StuckAnswer {
 export class WardenStuckAsker {
   constructor(private readonly ports: StuckAskerPorts) {}
 
+  /** Held because the daemon itself is busy: ONE log line (the ladder's own pause keeps it from repeating) so the owner can find why Jev was not asked. */
+  private heldAnswer(look: StuckLook): StuckAnswer {
+    this.ports.journal.record('fleet.warden_jev_held', {
+      sessionId: look.sessionId,
+      kind: 'reflex_quiet',
+      why: 'busy',
+    });
+    return { verdict: 'unavailable' };
+  }
+
   /**
    * Ask once. NO call — the verdict is `unavailable` — when the daemon itself is late or out of memory (load, a processor stall or the disk do not hold this one small question), the Warden or its Jev
    * layer is off, the day's or hour's cap is spent, or a provider back-off still runs; with no key the kernel answers `not_set` and nothing leaves the
    * machine. What is asked is redacted first: text that cannot be scrubbed is not sent (`unsure`).
    */
   async ask(look: StuckLook): Promise<StuckAnswer> {
-    if (jevHeldBy(this.ports)) return { verdict: 'unavailable' };
+    if (jevHeldBy(this.ports)) return this.heldAnswer(look);
     const config = parseStoredWardenConfig(await this.ports.config.read()).config;
     const nowMs = this.ports.nowMs();
     const state = parseWardenRuntimeState(await this.ports.state.read());
@@ -60,7 +70,7 @@ export class WardenStuckAsker {
       return { verdict: 'unsure' };
     }
     // Read again: pressure may have risen while the settings, the state and the screen were read.
-    if (jevHeldBy(this.ports)) return { verdict: 'unavailable' };
+    if (jevHeldBy(this.ports)) return this.heldAnswer(look);
     const judgement: JevJudgement = await this.ports
       .guard(config.guard)
       .judge({ snapshot, questions: [STUCK_QUESTION] })

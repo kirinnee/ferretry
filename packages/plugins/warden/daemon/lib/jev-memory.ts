@@ -77,3 +77,20 @@ export function noteJevBusy(
   }
   return next;
 }
+
+/**
+ * Whether the DAEMON itself is late or out of memory: the only pressure that holds Jev's one small question. The hold's
+ * `reason` names the winning cause only (load beats a late loop), so the strain, which names every active cause, is read too.
+ */
+export function daemonBusy(
+  hold: { readonly shedOptional: boolean; readonly reason: string } | undefined,
+  strain: { readonly delayed?: true; readonly daemonMemoryBytes?: number } | undefined,
+): boolean {
+  if (hold?.shedOptional !== true) return false;
+  return (
+    hold.reason === 'daemon-memory' ||
+    hold.reason === 'delay' ||
+    strain?.delayed === true ||
+    strain?.daemonMemoryBytes !== undefined
+  );
+}
