@@ -18,7 +18,7 @@ const WRITING = textOf('writing');
 describe('the Asks instructions', () => {
   test('are for leads only, and each is given only where what it speaks of runs', () => {
     expect(
-      manifest.instructions?.map(entry => [entry.id, entry.text.slice('instructions/'.length), entry.when]),
+      manifest.instructions?.map((entry): unknown => [entry.id, entry.text.slice('instructions/'.length), entry.when]),
     ).toEqual([
       ['asks', 'agenda.md', { role: 'lead', withPlugin: 'agenda' }],
       ['asks', 'chat.md', { role: 'lead', withoutPlugin: 'agenda' }],
