@@ -191,6 +191,16 @@ export default implementCli(manifest, {
             emergency: on(invocation, 'emergency'),
             perf: list(invocation, 'perf'),
             perfMode: text(invocation, 'perfMode'),
+            loop: text(invocation, 'loop'),
+            loopWhy: text(invocation, 'loopWhy'),
+            loopSaid: text(invocation, 'loopSaid'),
+          });
+        }),
+        'task loop': verb(async invocation => {
+          await work.loop(first(invocation), invocation.args[1] ?? '', {
+            json: json(invocation),
+            why: text(invocation, 'why'),
+            said: text(invocation, 'said'),
           });
         }),
         'task stage': verb(async invocation => {
@@ -207,6 +217,9 @@ export default implementCli(manifest, {
             json: json(invocation),
             file: text(invocation, 'file') ?? text(invocation, 'f'),
             template: text(invocation, 'template'),
+            // `--open-work all`: the shell cannot know the flag takes a value, so `all` may arrive as its value or as a second word.
+            openWork: on(invocation, 'openWork') || text(invocation, 'openWork') !== undefined,
+            all: text(invocation, 'openWork') === 'all' || rest(invocation).includes('all'),
           });
         }),
         'task approve': verb(async invocation => {

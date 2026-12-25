@@ -5,7 +5,7 @@ import type { WardenContext } from '../../daemon/features/shared.ts';
 /**
  * The core boot pass hands a ferret the restart ended to the Warden AFTER the Warden's arming sweep has already looked, so
  * without a nudge the ferret waits for the next interval (two minutes in the walk). Taking a ferret over brings the sweep
- * forward by the loop's own `trigger()` (coalesced and serial already); a refused take, or no loop yet, triggers nothing.
+ * forward by the loop's own `triggerAfterBoot()` (coalesced and serial already); a refused take, or no loop yet, triggers nothing.
  */
 const world = (decision: { allow: boolean }, options: { loop?: boolean } = {}) => {
   const order: string[] = [];
@@ -20,7 +20,8 @@ const world = (decision: { allow: boolean }, options: { loop?: boolean } = {}) =
         return decision;
       },
     },
-    late: options.loop === false ? {} : { loop: { trigger: () => triggered.push(order.at(-1) ?? 'none') > 0 } },
+    late:
+      options.loop === false ? {} : { loop: { triggerAfterBoot: () => triggered.push(order.at(-1) ?? 'none') > 0 } },
   } as unknown as WardenContext;
   const contribution = feature.register(context) as unknown as {
     port: { takeBootRecovery: (input: { ferret: string; ask: 'resume' }) => Promise<{ allow: boolean }> };
