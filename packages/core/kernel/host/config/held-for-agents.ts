@@ -74,13 +74,13 @@ const HIDDEN_CHARACTER =
 const SECRET_NAME = /^\$(?:\{(?:secret:)?[\w.-]+\}|\w+)$/u;
 /** Each rule: the text that stays (group 1) and the value that goes (groups 2 to 4). Order matters: a scheme word first. */
 const CREDENTIAL_RULES: readonly RegExp[] = [
-  new RegExp(`((?<![-\\w])(?:Bearer|Basic)\\s+)${VALUE}`, 'giu'),
-  new RegExp(`(--?[\\w.-]{0,64}?${CREDENTIAL_NAME}\\s+)${VALUE}`, 'giu'),
+  new RegExp(`((?<![-\\w])(?:Bearer|Basic)(?:\\s+|\\\\{0,3}"\\s{0,3},?\\s{0,3}))${VALUE}`, 'giu'),
+  new RegExp(`(--?[\\w.-]{0,64}?${CREDENTIAL_NAME}(?:\\s+|\\\\{0,3}"\\s{0,3},\\s{0,3}))${VALUE}`, 'giu'),
   new RegExp(
     `((?<!\\$\\{)${CREDENTIAL_NAME}(?:(?:"\\])?=|\\\\{0,3}"?\\s{0,3}:\\s{0,3}))(?!(?:Bearer|Basic|Token)\\b|"(?:Bearer|Basic)\\s|••••)${VALUE}`,
     'giu',
   ),
-  new RegExp(`(\\s-u\\s+[^\\s:"'“”]+:)${VALUE}`, 'gu'),
+  new RegExp(`((?:\\s-u\\s+|"-u"\\s{0,3},\\s{0,3}")[^\\s:"'“”]+:)${VALUE}`, 'gu'),
 ];
 
 /**
