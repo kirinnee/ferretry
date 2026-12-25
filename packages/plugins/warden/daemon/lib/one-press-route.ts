@@ -21,12 +21,15 @@ export interface OnePressSaveInput {
   readonly config: () => Promise<WardenConfigView>;
 }
 
-/** The sentence the passkey window shows: which logins, and what else this save loosens. */
-function actWords(allow: readonly string[], loosened: readonly string[]): string {
+/**
+ * The sentence the passkey window shows: which logins, what else this save loosens, and (when the same save names the Jev key)
+ * that the key can spend money.
+ */
+function actWords(allow: readonly string[], loosened: readonly string[], nameJevKey: boolean): string {
   const names = listWords(allow.map(id => `“${id}”`));
-  return loosened.length === 0
-    ? `allow automatic moves for ${names}`
-    : `allow automatic moves for ${names}; this save also loosens: ${loosened.join('; ')}`;
+  const loosens = loosened.length === 0 ? '' : `; this save also loosens: ${loosened.join('; ')}`;
+  const key = nameJevKey ? '; it also names the Jev key, which can spend money' : '';
+  return `allow automatic moves for ${names}${loosens}${key}`;
 }
 
 export async function savePressed(input: OnePressSaveInput): Promise<PlainApiResponse> {
@@ -42,7 +45,7 @@ export async function savePressed(input: OnePressSaveInput): Promise<PlainApiRes
   // Only a mark GIVEN loosens by itself; marks taken away and a settings write that loosens are judged as ever.
   const act =
     effect.allow.length > 0
-      ? openLooseningAct(input.call, actWords(effect.allow, hasSettings ? onePress.loosens(patch) : []))
+      ? openLooseningAct(input.call, actWords(effect.allow, hasSettings ? onePress.loosens(patch) : [], nameJevKey))
       : undefined;
   if (act !== undefined && 'refused' in act) return act.refused;
   try {
