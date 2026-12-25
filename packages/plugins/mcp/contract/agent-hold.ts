@@ -66,8 +66,13 @@ const readNames = (line: string): readonly string[] => [
  * else too and can change later without asking. What THIS server sets is on the card whole (see `envShown`).
  */
 const readEnv = (after: McpItem): string => {
-  const names = readNames([after.command ?? '', ...(after.args ?? [])].join(' '));
-  return names.length === 0 ? '' : `, it uses ${names.join(', ')}, which is set somewhere else and can change later without asking`;
+  // A name this server sets itself is on the card with its value: it is not "set somewhere else".
+  const names = readNames([after.command ?? '', ...(after.args ?? [])].join(' ')).filter(
+    name => after.env?.[name] === undefined,
+  );
+  return names.length === 0
+    ? ''
+    : `, it uses ${names.join(', ')}, which is set somewhere else and can change later without asking`;
 };
 
 /**
@@ -84,7 +89,8 @@ const envShown = (env: Readonly<Record<string, unknown>>): string =>
   );
 
 /** A value as text: a text as it is, anything else as its JSON (a number, a list or an object is never "[object Object]"). */
-const textOf = (value: unknown): string => (typeof value === 'string' ? value : (JSON.stringify(value) ?? String(value)));
+const textOf = (value: unknown): string =>
+  typeof value === 'string' ? value : (JSON.stringify(value) ?? String(value));
 
 /** A label (a name, a catalog, a pin) is plain letters, digits, blanks, dots and dashes; any other text in one is shown whole. */
 const PLAIN_LABEL = /^[\w .-]{1,64}$/u;
@@ -116,7 +122,10 @@ function describe(item: McpItem, tense: 'will start' | 'started'): string {
     what,
     Object.keys(item.env ?? {}).length === 0 ? '' : ` with ${envShown(item.env ?? {})} set in its environment`,
     readEnv(item),
-    item.oauth === undefined ? '' : `, signing in with the OAuth client ${commandShown(JSON.stringify(item.oauth), COMMAND_SHOWN)}`,
+    item.oauth === undefined
+      ? ''
+      : `, signing in with the OAuth client ${commandShown(JSON.stringify(item.oauth), COMMAND_SHOWN)}`,
+    item.pinned === true ? ', pinned (its tools are always loaded)' : '',
     oddLabels(item),
   ].join('');
 }

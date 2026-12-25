@@ -41,7 +41,16 @@ const HOOKS = {
     PreToolUse: [
       {
         matcher: 'Bash',
-        hooks: [{ type: 'command', command: './check.sh', args: ['--fast', '--strict'], timeout: 30, statusMessage: 'checking' }],
+        hooks: [
+          {
+            type: 'command',
+            command: './check.sh',
+            args: ['--fast', '--strict'],
+            timeout: 30,
+            statusMessage: 'checking',
+          },
+          { type: 'command', command: './log.sh' },
+        ],
       },
       { matcher: 'Edit', hooks: [{ type: 'command', command: './lint.sh' }] },
     ],
@@ -63,19 +72,42 @@ const MCP_HARMLESS: Readonly<Record<string, (value: unknown) => boolean>> = {
   clonedFromKey: value => typeof value === 'string' && PLAIN_TEXT.test(value),
   installedFrom: value => typeof value === 'string' && PLAIN_TEXT.test(value),
 };
-const mcpHarmless = (path: Path, value: unknown): boolean => path.length <= 2 && MCP_HARMLESS[String(path[0])]?.(value) === true;
+const mcpHarmless = (path: Path, value: unknown): boolean =>
+  path.length <= 2 && MCP_HARMLESS[String(path[0])]?.(value) === true;
 const hookHarmless = (path: Path, value: unknown): boolean =>
   (path[path.length - 1] === 'statusMessage' && typeof value === 'string' && PLAIN_TEXT.test(value)) ||
   (path.length === 1 && path[0] === 'description' && typeof value === 'string' && PLAIN_TEXT.test(value));
 
 describe('every leaf of an MCP server by command', () => {
-  walkLeaves({ name: 'MCP by command', example: MCP_COMMAND, sentences: mcpSentences, harmless: mcpHarmless, removalPasses: true, takes: after => McpItemSchema.safeParse(after).success });
+  walkLeaves({
+    name: 'MCP by command',
+    example: MCP_COMMAND,
+    sentences: mcpSentences,
+    hidesKeyNamed: true,
+    harmless: mcpHarmless,
+    removalPasses: true,
+    takes: after => McpItemSchema.safeParse(after).success,
+  });
 });
 describe('every leaf of an MCP server by address', () => {
-  walkLeaves({ name: 'MCP by address', example: MCP_ADDRESS, sentences: mcpSentences, harmless: mcpHarmless, removalPasses: true, takes: after => McpItemSchema.safeParse(after).success });
+  walkLeaves({
+    name: 'MCP by address',
+    example: MCP_ADDRESS,
+    sentences: mcpSentences,
+    harmless: mcpHarmless,
+    removalPasses: true,
+    takes: after => McpItemSchema.safeParse(after).success,
+  });
 });
 describe('every leaf of hooks of every kind', () => {
-  walkLeaves({ name: 'hooks', example: HOOKS, sentences: hookSentences, harmless: hookHarmless, takes: after => HooksItemSchema.safeParse(after).success });
+  walkLeaves({
+    name: 'hooks',
+    example: HOOKS,
+    sentences: hookSentences,
+    hidesKeyNamed: true,
+    harmless: hookHarmless,
+    takes: after => HooksItemSchema.safeParse(after).success,
+  });
 });
 
 describe('the examples do not grow old', () => {
@@ -92,7 +124,11 @@ describe('the examples do not grow old', () => {
 describe('ordinary servers keep their Allow beside their environment and address', () => {
   const ORDINARY = [
     { command: 'npx', args: ['-y', '@modelcontextprotocol/server-memory'], env: { NODE_ENV: 'production' } },
-    { command: 'node', args: ['/home/user/mcp/build/index.js'], env: { NODE_ENV: 'production', LOG_LEVEL: 'info', PORT: '4000' } },
+    {
+      command: 'node',
+      args: ['/home/user/mcp/build/index.js'],
+      env: { NODE_ENV: 'production', LOG_LEVEL: 'info', PORT: '4000' },
+    },
     { command: 'uvx', args: ['mcp-server-fetch'], env: { PYTHONUNBUFFERED: '1' } },
     { command: 'npx', args: ['-y', 'notes-helper'], env: { NOTES_TOKEN: '${secret:NOTES}' } },
     { url: 'https://mcp.example.com/sse' },

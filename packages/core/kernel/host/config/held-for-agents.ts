@@ -65,7 +65,8 @@ const MAX_JUDGED = 2000;
  * shown as its program and the file and has no Allow. (`hasHidden` of the bash dialog says the same of a shell command.)
  */
 // Also the blanks that draw nothing or look like a space (U+3164, U+2800, U+115F, U+1160, U+FFA0, the no-break and wide spaces).
-const HIDDEN_CHARACTER = /(?![\n\t])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u00A0\u115F\u1160\u2000-\u200A\u202F\u205F\u2800\u3000\u3164\uFFA0]/u;
+const HIDDEN_CHARACTER =
+  /(?![\n\t])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u00A0\u115F\u1160\u2000-\u200A\u202F\u205F\u2800\u3000\u3164\uFFA0]/u;
 /**
  * A value that is only the NAME of a secret (`${secret:NAME}`, `${NAME}`, `$NAME`) is the safe way to write a credential:
  * nothing to hide, shown as written. Anything glued to it, a substitution `$(…)`, a default `${X:-…}` or a backtick is not.
@@ -75,7 +76,10 @@ const SECRET_NAME = /^\$(?:\{(?:secret:)?[\w.-]+\}|\w+)$/u;
 const CREDENTIAL_RULES: readonly RegExp[] = [
   new RegExp(`((?<![-\\w])(?:Bearer|Basic)\\s+)${VALUE}`, 'giu'),
   new RegExp(`(--?[\\w.-]{0,64}?${CREDENTIAL_NAME}\\s+)${VALUE}`, 'giu'),
-  new RegExp(`((?<!\\$\\{)${CREDENTIAL_NAME}(?:=|\\s{0,3}:\\s{0,3}))(?!(?:Bearer|Basic|Token)\\b|••••)${VALUE}`, 'giu'),
+  new RegExp(
+    `((?<!\\$\\{)${CREDENTIAL_NAME}(?:(?:"\\])?=|\\\\{0,3}"?\\s{0,3}:\\s{0,3}))(?!(?:Bearer|Basic|Token)\\b|"(?:Bearer|Basic)\\s|••••)${VALUE}`,
+    'giu',
+  ),
   new RegExp(`(\\s-u\\s+[^\\s:"'“”]+:)${VALUE}`, 'gu'),
 ];
 
@@ -110,6 +114,20 @@ export function hideCredentialValues(text: string): { readonly text: string; rea
 const fileOnly = (path: string): string =>
   `A program or address in ${path} cannot be shown safely, so ${CANNOT_ALLOW}. Open the file and add it yourself.`;
 
+/** The texts of a document that the app itself hides when it shows the file (its own rule, by the key's name and the value). */
+function hiddenInFile(value: unknown, name = ''): readonly string[] {
+  if (Array.isArray(value)) return value.flatMap(item => hiddenInFile(item, name));
+  if (typeof value === 'object' && value !== null)
+    return Object.entries(value).flatMap(([key, inner]) => hiddenInFile(inner, key));
+  const text = String(value);
+  return text !== '' &&
+    name !== '' &&
+    (typeof value === 'string' || typeof value === 'number') &&
+    hiddenValue(name, value, 'config')
+    ? [text, JSON.stringify(text).slice(1, -1)]
+    : [];
+}
+
 /** One def's holds for one edit, as safe sentences; empty when the def holds nothing. */
 export function heldForAgentsSentences(
   def: { heldForAgents?(before: unknown, after: unknown): readonly HeldWords[] },
@@ -117,8 +135,11 @@ export function heldForAgentsSentences(
   before: unknown,
   after: unknown,
 ): readonly string[] {
+  // A value the app's own reading of a file hides (by its key's name) stands in no sentence, the new one and the old one alike.
+  const secrets = [...hiddenInFile(before), ...hiddenInFile(after)];
   return judgeHeldForAgents(def, before, after).map(({ words, plain }) => {
-    const hiding = hideCredentialValues(words);
+    const read = hideCredentialValues(words);
+    const hiding = read !== undefined && secrets.some(text => read.text.includes(text)) ? undefined : read;
     // Something that is not plainly a key stands after a credential word: never passed off as one, and never allowed here.
     if (hiding === undefined)
       return clear(plain)

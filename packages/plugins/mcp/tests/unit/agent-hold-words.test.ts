@@ -52,6 +52,13 @@ describe('the words of a held MCP server', () => {
     expect(sentence).not.toContain('(the full address is in the file)');
   });
 
+  test('a name the server sets itself is not "set somewhere else", and a pin shows in the words', () => {
+    const [own] = words(undefined, { command: 'npx', args: ['-y', '$PKG'], env: { PKG: 'notes-helper' } });
+    expect(own).not.toContain('it uses PKG');
+    const [pinned] = words({ command: 'npx' }, { command: 'npx', pinned: true });
+    expect(pinned).toContain('pinned');
+  });
+
   test('taking a server away, or saving the same one, holds nothing', () => {
     expect(words({ command: 'npx' }, undefined)).toEqual([]);
     expect(words({ command: 'npx' }, { command: 'npx' })).toEqual([]);
@@ -80,8 +87,9 @@ describe('the words of a held MCP server', () => {
 
   test('a name the command reads stands on the card with its whole value, and every name says it is set somewhere else too', () => {
     const [own] = words(undefined, { command: 'npx', args: ['-y', '$PKG'], env: { PKG: 'notes-helper' } });
+    // A name this server sets itself stands on the card with its value; it is not "set somewhere else".
     expect(own).toContain('with “PKG=notes-helper” set in its environment');
-    expect(own).toContain('it uses PKG, which is set somewhere else and can change later without asking');
+    expect(own).not.toContain('it uses PKG');
     const [unset] = words(undefined, { command: 'npx', args: ['-y', '${PKG}'] });
     expect(unset).toContain('it uses PKG, which is set somewhere else and can change later without asking');
     const [secret] = words(undefined, { command: 'npx', args: ['-y', 'notes', '--token', '${secret:GITHUB}'] });
