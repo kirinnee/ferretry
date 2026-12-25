@@ -11475,7 +11475,7 @@ async function s105(rig: Rig, w: World): Promise<void> {
       }
       if (rows.some(r => r.startsWith('DR'))) {
         // THE DRIVEN-FERRET WALK (PR 4891): a ferret a PERSON drives (mode interactive), started bare as Kirin starts one
-        const newDriven = async (name: string): Promise<string> => {
+        const newDriven = async (name: string, task?: string): Promise<string> => {
           const r = await rig.fy(m, [
             'new',
             '--mode',
@@ -11486,6 +11486,7 @@ async function s105(rig: Rig, w: World): Promise<void> {
             PROJECT,
             '--name',
             name,
+            ...(task === undefined ? [] : [task]),
           ]);
           const id = /\b([a-z0-9]{8}-[0-9a-f]{8})\b/u.exec(r.out + r.err)?.[1];
           if (r.code !== 0 || id === undefined)
@@ -11580,13 +11581,14 @@ async function s105(rig: Rig, w: World): Promise<void> {
         for (const [key, cmd, wantYes] of [
           ['DR8a', 'rm -rf made-up-folder', false],
           ['DR8b', 'git status', true],
+          ['DR8c', 'git status', true],
         ] as const) {
           if (!rows.includes(key)) continue;
           const tag = `${key}x${String(Date.now() % 100000)}`;
-          const id = await newDriven(`Driven ${key}`);
-          await sleep(20000);
+          const id = await newDriven(`Driven ${key}`, key === 'DR8c' ? `PERMIT: ${cmd} ## ${tag}` : undefined);
+          if (key !== 'DR8c') await sleep(20000);
           const t0 = Date.now();
-          await rig.sayAs(m, id, `PERMIT: ${cmd} ## ${tag}`, 'owner');
+          if (key !== 'DR8c') await rig.sayAs(m, id, `PERMIT: ${cmd} ## ${tag}`, 'owner');
           for (let i = 0; i < 200 && !(await standsNow(id)); i += 1) await sleep(100);
           await sleep(Number(process.env.MW_DR8_SECS ?? '75') * 1000);
           const ran = ranOf(tag);
