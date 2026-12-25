@@ -30,6 +30,7 @@ async function world() {
   let t = T0;
   const warned: string[] = [];
   const rig = await asksRig({
+    tellers: new Set(['board']),
     nowMs: () => t,
     now: () => new Date(t).toISOString(),
     warn: message => void warned.push(message),
@@ -241,7 +242,7 @@ test('a ferret reported gone twice and then found is never ended: it is stopped,
   expect(await w.rows('SELECT text FROM ask_messages')).toEqual([]);
 }, 60_000);
 
-test('answers given up under the old limit come back ONCE: a recent readable answer yes; an old one, an unreadable one and a tell no; a restart runs it no more', async () => {
+test('answers given up under the old limit come back: a recent readable answer yes; an old one, an unreadable one and a tell no; a call that finds nothing dead changes nothing', async () => {
   const w = await world();
   w.state.stopped = false;
   // An answer made ten days ago, one made now, an unreadable row and a tell (no act): all four are `dead`, as the old limit left them.
@@ -275,7 +276,7 @@ test('answers given up under the old limit come back ONCE: a recent readable ans
   expect(states[oldRow?.effect_id ?? '']).toBe('dead/10');
   expect(states['deliver:an_unreadable']).toBe('dead/10');
   expect(states['tell:vault:s1']).toBe('dead/10');
-  // Once: a second call, and a call after a restart, bring nothing back and change nothing.
+  // Nothing dead is left to bring back: a second call, and a call after a restart, bring nothing and change nothing.
   expect(await w.rig.store().reviveLostAnswers(cutoff)).toBe(0);
   await w.rig.restart();
   expect(await w.rig.store().reviveLostAnswers(cutoff)).toBe(0);
@@ -358,3 +359,78 @@ test('a held notice (hold: true) to a stopped ferret: starts nothing, still ther
   expect(w.typed).toEqual(['notice:held-1']);
   expect(await w.outbox()).toEqual([]);
 }, 120_000);
+
+test('an older build that ran in between gave the answer up again: the next start brings it back, and it arrives once', async () => {
+  const w = await world();
+  const cutoff = () => new Date(w.at() - REVIVE_WINDOW_MS).toISOString();
+  expect(await w.rig.store().reviveLostAnswers(cutoff())).toBe(0); // the first start of this build: nothing to do
+  await w.answered();
+  await w.passes(60 * MINUTE);
+  const gaveUp = await w.rig.db().mutate({
+    request: { caller: SELF_CALLER, requestId: 'older-build', digest: requestDigest('older-build'), result: '{}' },
+    statements: [{ sql: "UPDATE outbox SET state = 'dead'", params: [] }],
+  });
+  expect(gaveUp.ok).toBe(true);
+  await w.rig.restart();
+  expect(await w.rig.store().reviveLostAnswers(cutoff())).toBe(1);
+  w.state.stopped = false;
+  await w.passes(20 * MINUTE);
+  expect(w.typed).toHaveLength(1);
+  // Delivered = deleted: a later start brings nothing back.
+  await w.rig.restart();
+  expect(await w.rig.store().reviveLostAnswers(cutoff())).toBe(0);
+  await w.passes(20 * MINUTE);
+  expect(w.typed).toHaveLength(1);
+}, 60_000);
+
+test('a row that ended on purpose (the ferret is gone for good) is deleted, so a restart brings nothing back', async () => {
+  const w = await world();
+  w.state.gone = true;
+  await w.answered();
+  await w.passes(90_000, 10_000);
+  expect(await w.outbox()).toEqual([]);
+  await w.rig.restart();
+  const cutoff = new Date(w.at() - REVIVE_WINDOW_MS).toISOString();
+  expect(await w.rig.store().reviveLostAnswers(cutoff)).toBe(0);
+  await w.passes(10 * MINUTE);
+  expect(w.typed).toEqual([]);
+  expect(await w.outbox()).toEqual([]);
+}, 60_000);
+
+/** A line told by a plugin (the Board's own: a plan's item is no ask) to a ferret that RUNS but is busy waits in the ferret's queue; the owner or the Warden then stops the ferret. */
+test('a told line to a ferret stopped AFTER it is not typed again as the owner’s own message: nothing starts, the line is kept, it arrives once when the ferret runs again', async () => {
+  const w = await world();
+  expect(await w.rig.service().view('board').tell('s1', 'Start the build', 'send-1')).toBe('queued');
+  w.state.ownerStoppedAt = w.at() + 1_000; // stopped after the tell: by the owner, or by the Warden (a stop is a stop)
+  await w.passes(30 * MINUTE, 30_000);
+  expect(w.state.resumes).toBe(0);
+  expect(w.state.calls).toBeGreaterThan(5);
+  expect(w.typed).toEqual([]);
+  expect((await w.outbox())[0]?.state).toBe('pending');
+  w.state.stopped = false;
+  await w.passes(10 * MINUTE);
+  await w.passes(10 * MINUTE);
+  expect(w.typed).toHaveLength(1);
+  expect(await w.outbox()).toEqual([]);
+}, 60_000);
+
+test('a told line to a ferret that was stopped BEFORE it still starts it, as it always did', async () => {
+  const w = await world();
+  w.state.ownerStoppedAt = w.at() - 1_000;
+  await w.rig.service().view('board').tell('s1', 'Start the build', 'send-2');
+  await w.passes(2 * MINUTE, 30_000);
+  expect(w.state.resumes).toBeGreaterThan(0);
+}, 60_000);
+
+test('an old row made before the time was written has no time to compare: it behaves as it always did', async () => {
+  const w = await world();
+  w.state.ownerStoppedAt = w.at() + 1_000;
+  const made = await w.rig.db().mutate({
+    request: { caller: SELF_CALLER, requestId: 'old-tell', digest: requestDigest('old-tell'), result: '{}' },
+    statements: [],
+    outbox: [{ effectId: 'tell:board:old', kind: 'deliver', payload: JSON.stringify({ ferret: 's1', text: 'old line' }) }],
+  });
+  expect(made.ok).toBe(true);
+  await w.passes(2 * MINUTE, 30_000);
+  expect(w.state.resumes).toBeGreaterThan(0);
+}, 60_000);
