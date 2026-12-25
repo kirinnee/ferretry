@@ -1432,7 +1432,8 @@ export const withAgendas = (view: AsksApiV2): AsksApiV2 =>
           const task = agenda.links.tasks[0];
           return (await target.raise(
             {
-              kind: 'choice',
+              // A plain Got it has no options, so it is a notice here: a choice without any is refused.
+              kind: action?.type === 'got-it' ? 'notice' : 'choice',
               title: agenda.title,
               why: agenda.premise,
               context: agenda.context,

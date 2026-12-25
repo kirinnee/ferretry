@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { type AsksApiV2, AskIdSchema, AskStateSchema, clipAtWord } from '@ferretry/core-asks/contract/v2';
-import { type AskRef, formatTaskRef, type HeldLine, type Task } from '../../contract/index.ts';
+import type { AskRef, HeldLine, Task } from '../../contract/index.ts';
 import type { LeadStop } from '../lib/work/lead-stop.ts';
 import { allRows, boardKeyOf } from './asks.ts';
 
@@ -34,6 +34,7 @@ export class LineAsks {
     const key = trunk + String((last?.nth ?? 0) + 1);
     if (this.asks.raiseAgenda === undefined) throw new Error('there is no agenda');
     const name = `“${clipAtWord(task.title, 60)}”`;
+    const named = ferret === undefined ? undefined : clipAtWord(ferret, 36);
     const did = held.verb === 'approve' ? 'You approved the plan of' : 'You asked for changes to the plan of';
     await this.asks.raiseAgenda(
       {
@@ -41,10 +42,10 @@ export class LineAsks {
           title:
             stop.code === 'gone'
               ? `Find a new ferret for ${clipAtWord(task.title, 28)}`
-              : `${ferret ?? `The ferret of ${clipAtWord(task.title, 24)}`} has stopped.`,
+              : `${named === undefined ? `The ferret of ${clipAtWord(task.title, 22)}` : named} has stopped.`,
           topic: AskIdSchema.parse(topic.id),
-          premise: `${did} ${name}, but ${ferret ?? 'its ferret'} ${stop.code === 'gone' ? 'is gone' : 'does not run'}.`,
-          context: `Task: ${formatTaskRef(task)}\nWhy: ${stop.why}.`,
+          premise: `${did} ${name}, but ${named ?? 'its ferret'} ${stop.code === 'gone' ? 'is gone' : 'does not run'}.`,
+          context: `Why: ${stop.why}.`,
           whereWeAre: `${name} waits: ${stop.why}.`,
           rounds: [
             {
