@@ -79,7 +79,8 @@ const approvalLine = (response: WorkSpecResponse): string => {
     case 'approved':
       return `approved${response.approval.approver === 'none' ? ' (it needed no yes)' : ''} — the task is at ${response.card.work?.stage ?? 'work'}`;
     case 'waiting-owner':
-      return `waiting for the owner's yes on his agenda: ${why}`;
+      // The Board's item may come a moment after this answer: a ferret that looked and saw none asked him a second time.
+      return `waiting for the owner's yes on his agenda: ${why}. The Board asks him itself, now, with its own item "Approve the plan: …": raise no item of your own about this, and wait for his answer. Only if the history in \`fy task show ${response.card.id}\` says that his question could not be raised, or that no topic could be made for it, ask him yourself`;
     case 'waiting-lead':
       return `waiting for the lead's yes (\`fy task approve\`): ${why}`;
   }
