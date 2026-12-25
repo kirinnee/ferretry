@@ -347,6 +347,12 @@ describe('a condition Auto cannot meet by itself ties a model to the owner’s y
       ['model-a'],
       ['model-b'],
     ],
+    ['a bare use right after the words is a new permission, not a lead', 'model-b only with my yes use model-a instead.', ['model-a'], ['model-b']],
+    ['ahead with a bare use stays a lead', 'Everyday model-a, ask me before use model-b.', ['model-a'], ['model-b']],
+    ['the turned order: "Before you use X, ask me"', 'Before you use model-b, ask me. Use model-a.', ['model-a'], ['model-b']],
+    ['the turned order with two names and "check with me"', 'Before using model-b or model-c, check with me. Use model-a.', ['model-a'], ['model-b', 'model-c']],
+    ['the turned order with "I want to say yes"', 'Before you start model-b I want to say yes. Use model-a.', ['model-a'], ['model-b']],
+    ['"Before lunch use X, ask me if stuck" ties nothing', 'Before lunch use model-a, ask me if stuck.', ['model-a'], []],
     [
       '"ask me first if you want to use X"',
       'Everyday model-a. Ask me first if you want to use model-b.',
