@@ -295,9 +295,21 @@ export interface ReflexSettings {
   readonly nudgeAfterSeconds: number;
   /** No strong life-sign for this long — after the nudge, when nudging is allowed — is frozen. */
   readonly frozenAfterSeconds: number;
-  /** The tick, seconds: a subprocess seen within two ticks counts as running now. */
+  /** The look, seconds. */
   readonly tickSeconds: number;
+  /**
+   * The unit the short windows are measured in, seconds (absent = the look): a subprocess seen within two of them counts as
+   * running now, and a frozen verdict needs looks spanning one of them. A window in looks would be halved by a faster look.
+   */
+  readonly judgingSeconds?: number;
 }
+
+/** The unit of the short windows: the settings' own, else the look. */
+const judgingOf = (settings: ReflexSettings): number => settings.judgingSeconds ?? settings.tickSeconds;
+
+/** How many looks in a row make a frozen verdict believed: the first and the last one judging-unit apart (two at a 30 s look, three at 15). */
+const frozenLooksOf = (settings: ReflexSettings): number =>
+  1 + Math.max(1, Math.round(judgingOf(settings) / settings.tickSeconds));
 
 type ReflexVerdict = 'alive' | 'nudge' | 'frozen';
 
@@ -326,7 +338,7 @@ export function reflexAssess(
 ): ReflexAssessment {
   const anchorMs = Date.parse(track.anchorAt);
   const ages = ledgerAges(track.ledger, nowMs, Number.isFinite(anchorMs) ? anchorMs : nowMs);
-  const subprocessRunning = ages.subprocess <= 2 * settings.tickSeconds;
+  const subprocessRunning = ages.subprocess <= 2 * judgingOf(settings);
   const strongQuietSeconds = Math.min(
     ages.transcript,
     ages.tokenAdvance,
@@ -357,7 +369,7 @@ export interface ReflexStep {
 }
 
 /**
- * One reflex step. A frozen verdict must hold on TWO consecutive ticks before it is believed: one late
+ * One reflex step. A frozen verdict must hold on consecutive looks spanning one judging unit (30 s: two looks at a 30 s look, three at 15 s) before it is believed: one late
  * observation must never mark a ferret frozen. A returning strong life-sign ends the episode — the nudge
  * and the frozen mark both clear — and a `suspended` ferret (waiting by declaration, or interactive) is
  * never nudged or frozen at all.
@@ -386,7 +398,7 @@ export function reflexStep(
     return { track: { ...fresh, nudgedAt: isoFromMs(nowMs), frozenTicks: 0 }, nudge: true, frozen: false, assessment };
   }
   const frozenTicks = track.frozenTicks + 1;
-  const confirmed = frozenTicks >= 2 && track.frozenAt === undefined;
+  const confirmed = frozenTicks >= frozenLooksOf(settings) && track.frozenAt === undefined;
   return {
     track: { ...track, frozenTicks, ...(confirmed ? { frozenAt: isoFromMs(nowMs) } : {}) },
     nudge: false,
@@ -412,6 +424,7 @@ const DEFAULT_REFLEX_FROZEN_SECONDS = 900;
 export function reflexSettingsFor(
   config: { readonly nudgeAfterSeconds?: number; readonly killAfterSeconds?: number },
   tickSeconds: number,
+  judgingSeconds?: number,
 ): ReflexSettings {
   const nudgeAfterSeconds =
     config.nudgeAfterSeconds !== undefined && config.nudgeAfterSeconds > 0
@@ -421,7 +434,12 @@ export function reflexSettingsFor(
     config.killAfterSeconds !== undefined && config.killAfterSeconds > 0
       ? config.killAfterSeconds
       : DEFAULT_REFLEX_FROZEN_SECONDS;
-  return { nudgeAfterSeconds, frozenAfterSeconds: Math.max(frozen, nudgeAfterSeconds + tickSeconds), tickSeconds };
+  return {
+    nudgeAfterSeconds,
+    frozenAfterSeconds: Math.max(frozen, nudgeAfterSeconds + (judgingSeconds ?? tickSeconds)),
+    tickSeconds,
+    ...(judgingSeconds === undefined ? {} : { judgingSeconds }),
+  };
 }
 
 /** The later of two instants, either of which may be missing. */

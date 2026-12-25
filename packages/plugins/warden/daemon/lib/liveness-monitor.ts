@@ -17,7 +17,7 @@
  *
  * ═══ UNWATCHED IS COUNTED IN LOOKS, NOT IN WALL-CLOCK TIME ═══
  *
- * A ferret is unwatched after {@link MISSED_LOOKS_LIMIT} on-time looks in a row saw nothing of it — never
+ * A ferret is unwatched after on-time looks in a row (90 s of them: three at a 30 s look, six at 15 s) saw nothing of it — never
  * because time passed. Measured in time, two things that are not a ferret's fault read as one fault per
  * ferret (both seen on 2026-10-29): a starved host, whose ticks ran minutes late, aged EVERY ferret out
  * together and raised fifteen `dead_monitor` flags in one sweep, twice; and a ferret started between
@@ -144,14 +144,17 @@ function declaredLongWork(target: LivenessTarget, nowMs: number): boolean {
   return Number.isFinite(until) && nowMs < until;
 }
 
-/** A tick is late enough to discount when it ran this long after it was due. */
+/**
+ * A look is late enough to discount when it ran this long after it was due, counted from one judging unit after the last
+ * look (a gap of two units, 60 s, whatever the look is: a round of many ferrets that takes longer than one look is not late).
+ */
 const LIVENESS_LAG_MS = 30_000;
 
-/** On-time looks in a row that saw nothing of a ferret before it counts as unwatched. */
-const MISSED_LOOKS_LIMIT = 3;
+/** How long on-time looks in a row may see nothing of a ferret before it counts as unwatched (three looks at 30 s, six at 15 s). */
+const MISSED_LOOKS_SECONDS = 90;
 
-/** Ticks without one that saw anything before the monitor itself counts as stalled: five minutes at 30 s. */
-const STALLED_TICKS = 10;
+/** How long no look that saw anything may have finished before the monitor itself counts as stalled. */
+const STALLED_SECONDS = 300;
 
 export class WardenLivenessMonitor {
   private readonly tracks = new Map<string, LivenessTrack>();
@@ -189,10 +192,24 @@ export class WardenLivenessMonitor {
   /** Monotonic end of the last complete look that saw something. Repeated overlong looks are stalled. */
   private lastSightedTickMs: number | undefined;
 
+  /** Looks made so far: the idle ones are looked at every Nth. */
+  private looks = 0;
+
+  /**
+   * `tickSeconds` is how often a look runs; `judgingSeconds` the unit every short window is measured in (default: the look);
+   * `idleLookSeconds` how often a ferret that waits on its owner is looked at (default: every look).
+   */
   constructor(
     private readonly ports: WardenLivenessPorts,
     readonly tickSeconds: number,
+    readonly judgingSeconds: number = tickSeconds,
+    private readonly idleLookSeconds: number = tickSeconds,
   ) {}
+
+  /** The on-time looks in a row that may see nothing of a ferret. */
+  private get missedLooksLimit(): number {
+    return Math.max(1, Math.round(MISSED_LOOKS_SECONDS / this.tickSeconds));
+  }
 
   private monotonicMs(): number {
     return this.ports.monotonicMs?.() ?? this.ports.nowMs();
@@ -246,7 +263,7 @@ export class WardenLivenessMonitor {
   }
 
   private settings(target: LivenessTarget) {
-    const settings = reflexSettingsFor(target, this.tickSeconds);
+    const settings = reflexSettingsFor(target, this.tickSeconds, this.judgingSeconds);
     const learned = hungAfterSeconds(this.paces.get(target.id)?.pace);
     // Learning may defer the frozen verdict; it must never shorten the existing wait (including explicit settings).
     return { ...settings, frozenAfterSeconds: Math.max(settings.frozenAfterSeconds, learned ?? 0) };
@@ -332,8 +349,10 @@ export class WardenLivenessMonitor {
       (monoGap !== undefined && monoGap < 0) ||
       (wallGap !== undefined && monoGap !== undefined && Math.abs(wallGap - monoGap) >= LIVENESS_LAG_MS);
     const late =
-      (this.lastTickMs !== undefined && nowMs - this.lastTickMs - this.tickSeconds * 1000 >= LIVENESS_LAG_MS) ||
-      (this.lastMono !== undefined && mono - this.lastMono - this.tickSeconds * 1000 >= LIVENESS_LAG_MS);
+      (this.lastTickMs !== undefined && nowMs - this.lastTickMs - this.judgingSeconds * 1000 >= LIVENESS_LAG_MS) ||
+      (this.lastMono !== undefined && mono - this.lastMono - this.judgingSeconds * 1000 >= LIVENESS_LAG_MS);
+    const everyNth = Math.max(1, Math.round(this.idleLookSeconds / this.tickSeconds));
+    this.looks += 1;
     this.lastTickMs = nowMs;
     this.lastMono = mono;
     // An interrupted ferret stays watched while its status says so: the interrupt itself moves it there.
@@ -369,6 +388,8 @@ export class WardenLivenessMonitor {
     const events: (ReflexEvent | LadderEvent)[] = [];
     const blind: string[] = [];
     for (const target of targets) {
+      // A ferret that waits on its owner is looked at every Nth look (one value, WARDEN_IDLE_LOOK_SECONDS); the others every look.
+      if (everyNth > 1 && waitingOnOwner(target.turnState, false) && this.looks % everyNth !== 0) continue;
       if (!this.firstLookAt.has(target.id)) this.firstLookAt.set(target.id, nowMs);
       const sample = await this.ports.sample(target).catch((): LivenessSample => ({}));
       const launchMs = this.launchedAt.get(target.id);
@@ -658,13 +679,13 @@ export class WardenLivenessMonitor {
 
   /**
    * Whether the monitor itself has stopped seeing: armed, and no complete look that saw anything
-   * has finished for {@link STALLED_TICKS} ticks (since it was armed, when none has). While it is stalled
+   * has finished for five minutes (since it was armed, when none has). While it is stalled
    * no ferret is watched, and that is ONE fault of this daemon, not one per ferret.
    */
   stalled(): boolean {
     if (this.armedAtMs === undefined) return false;
     const since = this.lastSightedTickMs ?? this.armedAtMs;
-    return this.monotonicMs() - since >= STALLED_TICKS * this.tickSeconds * 1000;
+    return this.monotonicMs() - since >= STALLED_SECONDS * 1000;
   }
 
   /** The ledger the monitor has built for a ferret, or `undefined` when it has none. */
@@ -708,14 +729,14 @@ export class WardenLivenessMonitor {
 
   /**
    * Whether the monitor is watching a ferret: armed, still inside its first three ticks (before which no
-   * ferret can have been looked at), or not {@link stalled} and fewer than {@link MISSED_LOOKS_LIMIT}
-   * on-time looks in a row saw nothing of it. A ferret no tick has reached yet — one started since the
+   * ferret can have been looked at), or not {@link stalled} and fewer than the missed-looks limit
+   * (90 s of on-time looks) in a row saw nothing of it. A ferret no tick has reached yet — one started since the
    * last — has missed nothing, so it is watched.
    */
   watching(sessionId: string): boolean {
     if (this.armedAtMs === undefined) return false;
-    if (this.monotonicMs() - this.armedAtMs < MISSED_LOOKS_LIMIT * this.tickSeconds * 1000) return true;
+    if (this.monotonicMs() - this.armedAtMs < MISSED_LOOKS_SECONDS * 1000) return true;
     if (this.stalled()) return false;
-    return (this.missedLooks.get(sessionId) ?? 0) < MISSED_LOOKS_LIMIT;
+    return (this.missedLooks.get(sessionId) ?? 0) < this.missedLooksLimit;
   }
 }

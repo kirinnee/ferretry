@@ -3,7 +3,14 @@ import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { livenessTargets, modelEvidence, transcriptDigest } from '../fleet.ts';
 import type { LivenessSample } from '../lib/liveness.ts';
 import { WardenLivenessMonitor } from '../lib/liveness-monitor.ts';
-import { type WardenContext, type WardenBindings, stopwatch, WARDEN_LIVENESS_TICK_SECONDS } from './shared.ts';
+import {
+  type WardenContext,
+  type WardenBindings,
+  stopwatch,
+  WARDEN_IDLE_LOOK_SECONDS,
+  WARDEN_LIVENESS_JUDGING_SECONDS,
+  WARDEN_LIVENESS_TICK_SECONDS,
+} from './shared.ts';
 import type { WardenFeature } from './types.ts';
 
 function register({
@@ -85,6 +92,8 @@ function register({
       nowMs,
     },
     WARDEN_LIVENESS_TICK_SECONDS,
+    WARDEN_LIVENESS_JUDGING_SECONDS,
+    WARDEN_IDLE_LOOK_SECONDS,
   );
   // Armed while Terminals is on and the sweep is armed; a monitor that is not armed is never read.
   let livenessArmed = false;
