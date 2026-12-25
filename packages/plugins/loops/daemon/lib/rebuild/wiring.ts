@@ -16,6 +16,7 @@ import {
   readRebuild,
 } from '../../../contract/index.ts';
 import type { RoundStore } from '../round-store.ts';
+import { ownerWordsBlock } from '../rounds/owner-words.ts';
 import type { LoopsStore } from '../store.ts';
 import { type AnswerSink, BookStore } from './book-store.ts';
 import { checksIn } from './checks.ts';
@@ -134,7 +135,7 @@ export function buildRebuild(input: {
     commands,
     leadFolder: leadFolder(host),
     tries,
-    words: createSeatWords({ ownerWords: async () => undefined }),
+    words: createSeatWords({ ownerWords: async (task, role) => ownerWordsBlock(role, task, await parts.board.words(task)) }),
     results,
     changed: task => now.changed(task),
   });

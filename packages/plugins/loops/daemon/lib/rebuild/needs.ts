@@ -6,7 +6,7 @@
  *  - a newer need on the same issue, which takes its place;
  *  - a ruling of the lead or the owner on its issue, unless it brings proof no ruling has weighed.
  * A PROVED finding nobody placed (it came after the weighing, or its round never came to one) stands as a need too: a fault somebody
- * showed is never lost because a round ended badly.
+ * showed is never lost because a round ended badly. One its reviewer called small does not: that rule is `classify`'s, the same for every loop.
  */
 import {
   type Book,

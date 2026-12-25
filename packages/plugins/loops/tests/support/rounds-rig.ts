@@ -18,6 +18,7 @@ import type {
   TaskFacts,
 } from '../../daemon/lib/rounds/ports.ts';
 import type { LoopElsewhere } from '../../daemon/lib/rebuild/ports.ts';
+import type { OwnerWords } from '../../daemon/lib/rounds/owner-words.ts';
 import { RunStore } from '../../daemon/lib/rounds/run-store.ts';
 import { RoundRunner } from '../../daemon/lib/rounds/runner.ts';
 import { RunsService } from '../../daemon/lib/rounds/runs-service.ts';
@@ -29,6 +30,8 @@ import { world } from './world.ts';
 export class Fakes {
   now = 1_000_000;
   task: TaskFacts | undefined = facts();
+  /** The owner's words the Board says the task comes from. */
+  words: OwnerWords = { wish: undefined, part: undefined, unread: undefined };
   head: Result<string, string> = ok(HEAD_0);
   moved: { task: string; sha: string }[] = [];
   moveResult: { moved: true } | { moved: false; reason: string } = { moved: true };
@@ -65,6 +68,7 @@ export class Fakes {
 
   board: RoundBoard = {
     facts: async () => this.task,
+    words: async () => this.words,
     built: async (task, sha) => {
       this.moved.push({ task, sha });
       return this.moveResult;

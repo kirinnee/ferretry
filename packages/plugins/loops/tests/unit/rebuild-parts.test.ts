@@ -560,6 +560,14 @@ describe('which need stands', () => {
     expect(ids(openNeeds({ ...base, book: EMPTY_BOOK, rounds }))).toEqual(['fnd-1']);
   });
 
+  it('should not count one its reviewer called small, except about a goal, and never let it take the place of an older need', () => {
+    const small = finding('fnd-2', 'i1', { severity: 'low' });
+    const goal = finding('fnd-3', 'i3', { severity: 'low', evidence: [{ kind: 'goal', detail: 'G1 is missed' }] });
+    const book = { ...EMPTY_BOOK, weighings: [weighing(1, [place('fnd-1')])] } as never;
+
+    expect(ids(openNeeds({ ...base, book, rounds: [at(1, finding('fnd-1', 'i1')), at(2, small, goal)] }))).toEqual(['fnd-3', 'fnd-1']);
+  });
+
   it('should be over by a verdict, by a later weighing and by a ruling, and stay right afterwards', () => {
     const book = {
       ...EMPTY_BOOK,
