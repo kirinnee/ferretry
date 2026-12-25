@@ -114,17 +114,27 @@ function textOf(cells: readonly Cell[]): string {
  * The cells that are the composer's TEXT: past the box border and, on the first row, the prompt glyph.
  * Trailing blanks and a closing border are not text either.
  */
-function contentOf(cells: readonly Cell[], first: boolean): readonly Cell[] {
+function contentOf(cells: readonly Cell[], first: boolean, boxed: boolean): readonly Cell[] {
   let start = 0;
   const skip = (matches: (glyph: string) => boolean): void => {
     while (start < cells.length && matches((cells[start] as Cell).glyph)) start += 1;
   };
-  skip(glyph => blank(glyph) || BORDER.test(glyph));
+  // A frame sign is the box's only when the composer IS boxed; in an unboxed one a `|` is typed text.
+  skip(glyph => blank(glyph) || (boxed && BORDER.test(glyph)));
   if (first && start < cells.length && PROMPT_GLYPH.test((cells[start] as Cell).glyph)) start += 1;
   let end = cells.length;
-  while (end > start && (blank((cells[end - 1] as Cell).glyph) || BORDER.test((cells[end - 1] as Cell).glyph)))
+  while (
+    end > start &&
+    (blank((cells[end - 1] as Cell).glyph) || (boxed && BORDER.test((cells[end - 1] as Cell).glyph)))
+  )
     end -= 1;
   return cells.slice(start, end);
+}
+
+/** Whether the composer is boxed: its first row's first drawn glyph is a frame sign. */
+function isBoxed(rows: readonly (readonly Cell[])[]): boolean {
+  const first = rows[0]?.find(cell => !blank(cell.glyph));
+  return first !== undefined && BORDER.test(first.glyph);
 }
 
 /**
@@ -142,8 +152,9 @@ export function composerInk(attributed: string, plain: readonly string[]): Compo
   if (!same) return undefined;
   let dim = 0;
   let solid = 0;
+  const boxed = isBoxed(rows);
   rows.forEach((cells, row) => {
-    for (const cell of contentOf(cells, row === 0)) {
+    for (const cell of contentOf(cells, row === 0, boxed)) {
       if (blank(cell.glyph) || cell.inverse) continue;
       if (cell.dim) dim += 1;
       else solid += 1;

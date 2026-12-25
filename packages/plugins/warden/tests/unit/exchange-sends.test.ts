@@ -46,3 +46,25 @@ describe('the send ledger as the overdue-report check reads it', () => {
     ]);
   });
 });
+
+describe('the label a message was sent with reaches the ledger the idle-alone rule reads', () => {
+  it('should carry fyi from the queue copy to the send, for a batch member and for a message that is its own send', async () => {
+    const conversation = {
+      ...fakeConversation(),
+      sends: async () => ({ sends: [record('s1', 'lead'), record('s2', 'lead')], nextCursor: null }),
+      queue: async () => ({
+        messages: [
+          { id: 's1', from: 'lead', deliveredAs: 's1', label: 'fyi' },
+          { id: 's2', from: 'lead', label: 'action' },
+        ],
+      }),
+    } as unknown as Parameters<typeof exchangeSends>[0];
+
+    const sends = await exchangeSends(conversation, ferretId('f1'));
+
+    should(sends.map(send => [send.sendId, send.label])).eql([
+      ['s1', 'fyi'],
+      ['s2', 'action'],
+    ]);
+  });
+});

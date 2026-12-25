@@ -26,7 +26,7 @@ import {
 import { effectiveAssignee } from './authority.ts';
 import { blockedBy, taskCategory } from './graph.ts';
 import { MAX_LINEAGE_DEPTH } from './lineage.ts';
-import type { ActivityDeriver, ActivityInputs, BoardClock, TaskActivityFacts } from './ports.ts';
+import type { ActivityDeriver, ActivityInputs, BoardClock, LoopNowReader, TaskActivityFacts } from './ports.ts';
 import { prHistory } from '../../../contract/pr-selection.ts';
 
 /**
@@ -186,6 +186,8 @@ export const deriveActivities = (
   inputs: ActivityInputs,
   roster: FerretRoster,
   nowMs: number,
+  /** Where each task's loop is (told by Loops): the words of the line on its card. */
+  loop?: LoopNowReader,
 ): ReadonlyMap<TaskId, TaskActivityFacts> => {
   const focused = new Map<TaskId, FerretLiveness[]>();
   for (const session of roster.sessions.values()) {
@@ -236,10 +238,12 @@ export const deriveActivities = (
   const activities = new Map<TaskId, TaskActivityFacts>();
   for (const task of inputs.cards) {
     const { touch, active } = walk(task);
+    const line = loop?.line(task.id);
     activities.set(task.id, {
       lastTouchedAt: touch?.at ?? null,
       touchedBy: touch?.by ?? null,
       activity: stateOf(task, { touch, active }, inputs, roster, nowMs, walk),
+      ...(line === undefined ? {} : { loopNow: line }),
     });
   }
   return activities;
@@ -253,9 +257,13 @@ const stateOf = (
   nowMs: number,
   walk: (task: Task) => Walked,
 ): TaskActivity => {
-  const category = taskCategory(task);
+  const held = inputs.rounds?.has(task.id) === true;
+  const category = taskCategory(task, held);
   if (task.dropped !== null || category === 'closed') return 'idle';
-  if (own.active) return 'active';
+  // A round run holds its task: whoever the assignee is, the task is being worked, so it is never orphaned and never stale while it runs.
+  if (own.active || held) return 'active';
+  // Just after a boot Loops has not yet said which runs there are: a task at work is not judged orphaned or stale for lacking one.
+  if (task.work?.stage === 'work' && inputs.rounds?.settling?.() === true) return 'idle';
   if (
     category === 'active' &&
     presenceOf(roster, effectiveAssignee(task)) === 'dead' &&
@@ -275,9 +283,20 @@ const stateOf = (
 
 /** The activity deriver over the sessions this daemon holds: one roster read per board read. */
 export class LivenessActivityDeriver implements ActivityDeriver {
-  constructor(private readonly ports: { readonly sessions: FerretLivenessSource; readonly clock: BoardClock }) {}
+  constructor(
+    private readonly ports: {
+      readonly sessions: FerretLivenessSource;
+      readonly clock: BoardClock;
+      readonly loop?: LoopNowReader;
+    },
+  ) {}
 
   async derive(inputs: ActivityInputs): Promise<ReadonlyMap<TaskId, TaskActivityFacts>> {
-    return deriveActivities(inputs, await this.ports.sessions.roster(), Date.parse(this.ports.clock.now()));
+    return deriveActivities(
+      inputs,
+      await this.ports.sessions.roster(),
+      Date.parse(this.ports.clock.now()),
+      this.ports.loop,
+    );
   }
 }

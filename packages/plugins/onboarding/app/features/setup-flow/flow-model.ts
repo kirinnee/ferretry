@@ -359,7 +359,7 @@ const AUTHORITY_FIRST = 'onboarding.permissions';
 const NO_SKIP: ReadonlySet<string> = new Set([AUTHORITY_FIRST]);
 export const canSkip = (key: string): boolean => !NO_SKIP.has(key);
 /** A step whose record is always its LAST answer: later replaces done, done replaces later (what is in effect decides, not the first answer). */
-const lastAnswerWins = (key: string): boolean => key === AUTHORITY_FIRST;
+export const lastAnswerWins = (key: string): boolean => key === AUTHORITY_FIRST;
 /** A done whose answer the page no longer holds (a pick did not take, a tool was added): Back records later, so the record follows the machine. */
 export const doneNoLongerHeld = (key: string, how: string | undefined, held: unknown): boolean =>
   lastAnswerWins(key) && how === 'done' && held === undefined;

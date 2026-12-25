@@ -5,6 +5,7 @@ import type { AutoMoveMemory, AutoMoveSessionMemory } from './auto-move.ts';
 import type { WardenSessionView } from './types.ts';
 import type { MoveProposal } from './move-proposal.ts';
 import type { TellLead } from './lead-teller.ts';
+import type { LimitStopPort } from './auto-move-limit-stop.ts';
 import type { FailedFacts } from './auto-move-failures.ts';
 
 /** What stopping a ferret's own jobs did: what was stopped, and what is somehow still running. */
@@ -114,6 +115,12 @@ export interface WardenAutoMovePorts {
    * owner has no item of their own for it) to the owner's quiet list. Total. Absent: nobody is told; nothing else changes.
    */
   readonly lead?: TellLead;
+  /**
+   * The stops ladder's one door (`auto-move-limit-stop.ts`): a ferret that is CUT at its limit and that no login can take is reported
+   * there FIRST, and the ladder asks its lead, the next above, the ferret the owner drives, then raises one item. Absent, or a report
+   * that fails: the lead is told the old way (`lead`).
+   */
+  readonly stops?: LimitStopPort;
   /** Exact approvals and original raise times on this source login, including archived owner answers. Throws on unknown. */
   approvals(
     sessionId: string,

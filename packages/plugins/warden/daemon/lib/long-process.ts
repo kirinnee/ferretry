@@ -1,0 +1,384 @@
+/**
+ * A long process: real work or a broken loop?
+ *
+ * `sus_subprocess` (sus.ts) flags a command only when NOTHING moves for 10 (busy: 30) minutes. A loop that prints the same line for
+ * ever looks alive to it, and a quiet real build looks dead. This is the judge that tells them apart, with cheap facts and no model:
+ *
+ *  - the processor time of the whole command tree: growing or not;
+ *  - its output: growing or not, and whether the SAME few lines come again and again (numbers and clocks taken out);
+ *  - its folder: files changing or not.
+ *
+ * It looks at a command after 15 minutes, then 30, then 60 (growing); a known long one (a build, a test run, a server, a watcher, or
+ * one the ferret declared) starts at 30. One look gives a reading, never a verdict: a loop or a dead command is SURE only when two
+ * looks in a row agree. A sure one is told to its lead, once, with the facts. A reading that is not sure is the old flag's
+ * (Jev). Nothing here ends a program.
+ *
+ * Pure: facts and clock arrive through the arguments.
+ */
+
+import { type LivenessSample, meaningfulPaneText } from './liveness.ts';
+
+const MINUTE_MS = 60_000;
+/** The windows between looks, minutes: the first look comes after the first, the next after the second, and so on; the last repeats. */
+const LONG_WINDOWS_MINUTES = [15, 30, 60] as const;
+/** The first window of a command known to be long (a build, a test run, a server, a watcher, a declared wait). */
+const KNOWN_LONG_FIRST_WINDOW = 1;
+/** A command tree that used less than this much processor time since the last look did no work. */
+const IDLE_CPU_SECONDS = 2;
+/** How many tail lines of the screen are compared. */
+const TAIL_LINES = 12;
+
+type LongReading = 'real' | 'loop' | 'dead' | 'unknown';
+
+/** What one look sees of one command. A field that could not be read is absent and is no evidence either way. */
+interface LongFacts {
+  /** Processor time (user + system) of the command and everything under it, seconds. */
+  readonly cpuSeconds?: number;
+  /** The visible screen, masked. */
+  readonly screen?: string;
+  /** A signature of the files in the command's folder (newest change and count): it moves when files do. */
+  readonly filesSignature?: string;
+}
+
+/** What is remembered of one look. No screen text is kept, only what it is compared by. */
+interface LongLook {
+  readonly at: number;
+  readonly reading: LongReading;
+  readonly cpuSeconds?: number;
+  /** The raw screen tail's key and its numbers-and-clocks-removed key. */
+  readonly rawKey?: string;
+  readonly shapeKey?: string;
+  /** The counters the screen shows (n of m, a percent) added up: real progress is only these numbers going up. */
+  readonly progress?: number;
+  readonly filesSignature?: string;
+}
+
+/** What is remembered of one command (identified by Terminals' key, `pid:<n>`). */
+export interface LongState {
+  readonly key: string;
+  /** When this command was first seen running. */
+  readonly since: number;
+  /** The looks so far, newest last (bounded). */
+  readonly looks: readonly LongLook[];
+  /** When the next look is due. */
+  readonly nextLookAt: number;
+  /** The lead was told about this command already (once). */
+  readonly told?: LongReading;
+}
+
+type LongStep =
+  /** Not yet time to look: hold the old flag back, the first look decides. */
+  | { readonly kind: 'waiting'; readonly state: LongState; readonly hold: boolean }
+  /** A look was taken and the command is real, or the picture is not sure: nothing is told. */
+  | { readonly kind: 'looked'; readonly state: LongState; readonly reading: LongReading; readonly hold: boolean }
+  /** Two looks agree on a loop or a dead command: tell its lead, once. */
+  | {
+      readonly kind: 'sure';
+      readonly state: LongState;
+      readonly reading: 'loop' | 'dead';
+      readonly sentence: string;
+    };
+
+const MAX_LOOKS = 6;
+/** A kept answer is good this long after the last whole look (a ferret at rest has a whole look every 60 s). */
+const KEPT_ANSWER_MS = 2 * MINUTE_MS;
+
+/** A short stable key of a text (FNV-1a over its code units), enough to compare two screens. */
+function keyOf(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < text.length; index += 1) {
+    hash ^= text.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(36);
+}
+
+/** The last lines of a screen: blank ones dropped, whitespace folded. */
+function tailLines(screen: string): readonly string[] {
+  return screen
+    .split('\n')
+    .map(line => line.replace(/\s+/gu, ' ').trim())
+    .filter(line => line !== '')
+    .slice(-TAIL_LINES);
+}
+
+/** A line with its clocks, counters, percentages, ids and spinner marks taken out: what is left is what is SAID. */
+export function lineShape(line: string): string {
+  return line
+    .replace(/[\u2800-\u28ff|/\\\-.·•●○◐◑◒◓⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]+\s*$/gu, '')
+    .replace(/\b[0-9a-f]{7,40}\b/giu, '#')
+    .replace(/\d+(?:[.,:]\d+)*/gu, '#')
+    .replace(/\s+/gu, ' ')
+    .trim();
+}
+
+/** The two keys of a screen: the raw tail (moves when anything is printed) and its shape (moves only when something NEW is said). */
+export function screenKeys(screen: string): {
+  readonly rawKey: string;
+  readonly shapeKey: string;
+  readonly progress: number;
+} {
+  const lines = tailLines(screen);
+  let progress = 0;
+  for (const line of lines)
+    for (const match of line.matchAll(/\b(\d+)\s*\/\s*\d+\b|\b(\d+(?:\.\d+)?)\s*%/gu))
+      progress += Number(match[1] ?? match[2]);
+  return { rawKey: keyOf(lines.join('\n')), shapeKey: keyOf(lines.map(lineShape).join('\n')), progress };
+}
+
+/** Whether the command's name says it is meant to run long: a build, a test run, a server, a watcher. */
+function knownLong(argv: string | undefined): boolean {
+  if (argv === undefined) return false;
+  return /\b(?:build|test|tests|bench|compile|tsc|vite|webpack|rollup|esbuild|turbo|nx|make|cmake|ninja|cargo|gradle|mvn|pytest|jest|vitest|playwright|serve|server|dev|watch|install|download|docker|nix)\b/iu.test(
+    argv,
+  );
+}
+
+/** When the first look of a command is due, from when it was first seen. */
+const firstLookAt = (since: number, declaredOrKnownLong: boolean): number =>
+  since + (LONG_WINDOWS_MINUTES[declaredOrKnownLong ? KNOWN_LONG_FIRST_WINDOW : 0] ?? 15) * MINUTE_MS;
+
+/** The window after the n-th look (1-based): 15, 30, 60 and then 60 again; a known long one starts one step in. */
+function windowAfter(looksTaken: number, declaredOrKnownLong: boolean): number {
+  const index = Math.min(
+    LONG_WINDOWS_MINUTES.length - 1,
+    looksTaken + (declaredOrKnownLong ? KNOWN_LONG_FIRST_WINDOW : 0),
+  );
+  return (LONG_WINDOWS_MINUTES[index] ?? 60) * MINUTE_MS;
+}
+
+/**
+ * What one look reads, against the look before it.
+ *  - REAL: the processor worked, or something NEW was printed, or files changed;
+ *  - LOOP: the same lines again and again (the screen moved, its shape did not, no counter went up) AND the processor idle;
+ *  - DEAD: no processor time, no output, no files since the last look;
+ *  - UNKNOWN: the facts needed are missing (a first look, or nothing could be read).
+ */
+export function readLook(previous: LongLook | undefined, facts: LongFacts): LongLook['reading'] {
+  if (previous === undefined) return 'unknown';
+  const keys = facts.screen === undefined ? undefined : screenKeys(facts.screen);
+  const filesMoved =
+    facts.filesSignature !== undefined &&
+    previous.filesSignature !== undefined &&
+    facts.filesSignature !== previous.filesSignature;
+  const outputMoved = keys !== undefined && previous.rawKey !== undefined && keys.rawKey !== previous.rawKey;
+  const sameWords = keys !== undefined && previous.shapeKey !== undefined && keys.shapeKey === previous.shapeKey;
+  const progressUp = keys !== undefined && previous.progress !== undefined && keys.progress > previous.progress;
+  const cpuUsed =
+    facts.cpuSeconds !== undefined && previous.cpuSeconds !== undefined
+      ? facts.cpuSeconds - previous.cpuSeconds
+      : undefined;
+  const cpuWorked = cpuUsed !== undefined && cpuUsed >= IDLE_CPU_SECONDS;
+  if (filesMoved || progressUp || cpuWorked) return 'real';
+  if (outputMoved) {
+    // The same words again and again, with the processor known to be idle: a loop. Anything less sure is unknown, never a loop.
+    if (!sameWords) return 'real';
+    return cpuUsed === undefined ? 'unknown' : 'loop';
+  }
+  // A silent command whose processor time is unknown is not proven dead.
+  if (cpuUsed === undefined || keys === undefined) return 'unknown';
+  return 'dead';
+}
+
+const minutes = (ms: number): number => Math.max(1, Math.round(ms / MINUTE_MS));
+
+/** The one sentence the lead is told: what, since when, what was seen. */
+function longSentence(input: {
+  readonly reading: 'loop' | 'dead';
+  readonly command: string;
+  readonly sinceMs: number;
+  readonly nowMs: number;
+}): string {
+  const how =
+    input.reading === 'loop'
+      ? 'it keeps printing the same lines again and again (only numbers and clocks change), or it only waits for something elsewhere: look before you stop it'
+      : 'it used no processor time and printed nothing over the last two looks, or it only waits for something elsewhere: look before you stop it';
+  return `\`${input.command}\` has run for ${String(minutes(input.nowMs - input.sinceMs))} min and looks broken: ${how}.`;
+}
+
+/**
+ * One tick for one running command. `state` is what was remembered of it (absent, or another command: a fresh start).
+ * Returns the new state and what to do. `hold` says the old "nothing moves" flag is to wait: until the first look and while the
+ * newest reading is REAL, the look is the judge, not the quiet clock.
+ */
+export function stepLongProcess(input: {
+  readonly state: LongState | undefined;
+  readonly key: string;
+  readonly nowMs: number;
+  readonly facts: LongFacts;
+  readonly argv?: string;
+  /** The ferret declared a long wait (`fy signal working --for`). */
+  readonly declared: boolean;
+  /** Seen running since (Terminals' own start, when known); else now. */
+  readonly seenSinceMs?: number;
+}): LongStep {
+  const long = input.declared || knownLong(input.argv);
+  const start = input.state?.key === input.key ? input.state : undefined;
+  const since = start?.since ?? Math.min(input.nowMs, input.seenSinceMs ?? input.nowMs);
+  const keys = input.facts.screen === undefined ? undefined : screenKeys(input.facts.screen);
+  const baseline: LongLook = {
+    at: input.nowMs,
+    reading: 'unknown',
+    ...(input.facts.cpuSeconds === undefined ? {} : { cpuSeconds: input.facts.cpuSeconds }),
+    ...(keys === undefined ? {} : keys),
+    ...(input.facts.filesSignature === undefined ? {} : { filesSignature: input.facts.filesSignature }),
+  };
+  if (start === undefined) {
+    const next: LongState = { key: input.key, since, looks: [baseline], nextLookAt: firstLookAt(since, long) };
+    // A command found already old is looked at when due; its first reading is a baseline.
+    return { kind: 'waiting', state: next, hold: true };
+  }
+  if (input.nowMs < start.nextLookAt) {
+    const last = start.looks.at(-1);
+    return { kind: 'waiting', state: start, hold: last?.reading === 'real' || start.looks.length < 2 };
+  }
+  const previous = start.looks.at(-1);
+  const reading = readLook(previous, input.facts);
+  const look: LongLook = { ...baseline, reading };
+  const looks = [...start.looks, look].slice(-MAX_LOOKS);
+  const taken = looks.length - 1;
+  const state: LongState = {
+    key: start.key,
+    since: start.since,
+    looks,
+    nextLookAt: input.nowMs + windowAfter(taken, long),
+    ...(start.told === undefined ? {} : { told: start.told }),
+  };
+  const before = start.looks.at(-1)?.reading;
+  const sure = (reading === 'loop' || reading === 'dead') && before === reading;
+  if (sure && start.told === undefined) {
+    return {
+      kind: 'sure',
+      state: { ...state, told: reading },
+      reading,
+      sentence: longSentence({
+        reading,
+        command: (input.argv ?? 'a command').slice(0, 80),
+        sinceMs: start.since,
+        nowMs: input.nowMs,
+      }),
+    };
+  }
+  // REAL holds the old flag back until the next look; a reading that is not sure (or already told) lets it through as before.
+  return { kind: 'looked', state, reading, hold: reading === 'real' };
+}
+
+// ── the look, remembered per ferret between ticks ─────────────────────────────────────────────────────────────────────
+interface LongProcessTell {
+  readonly sessionId: string;
+  /** The owner drives this ferret: the line is only told, one sentence, no key. */
+  readonly driven: boolean;
+  readonly sentence: string;
+  /** Stable per command and verdict: the same one again is the same line. */
+  readonly sendId: string;
+}
+
+interface LongProcessPorts {
+  /** Tell the lead (or say it in one line for a driven ferret). Resolves true when the line was taken; false/throw: tried again at the next look. */
+  tell(input: LongProcessTell): Promise<boolean>;
+  warn?(what: string, detail: { readonly ferret: string; readonly error: string }): void;
+}
+
+export class LongProcessService {
+  private readonly states = new Map<string, LongState>();
+  /**
+   * Processor ACTIVITY per command: the changes of the tree's processor sum from tick to tick, added up without their sign. Two looks are
+   * two instants, and a run of short programs (hooks, a script) shows nearly the same sum at both; their coming and going adds up to
+   * many seconds, while a retry loop's tiny curl stays under the idle line.
+   */
+  private readonly activity = new Map<
+    string,
+    { readonly key: string; readonly lastMs: number | undefined; readonly seconds: number }
+  >();
+
+  /** The answer of the last WHOLE look of each ferret, handed back for a look that carries nothing about any command. */
+  private readonly kept = new Map<string, { readonly atMs: number; readonly hold: boolean }>();
+
+  constructor(private readonly ports: LongProcessPorts) {}
+
+  /**
+   * One tick for one ferret; returns true while the command looks like real work. Never throws.
+   * A screen-only look (no command key, no processor time, and no word that no command runs) says nothing about any command: it gives
+   * back the LAST whole look's answer, builds no processor sum and counts as no look. Only a whole look moves the judge.
+   */
+  async look(
+    target: { readonly id: string; readonly mode?: string },
+    sample: Pick<LivenessSample, 'subprocessKey' | 'subprocessAlive' | 'pane' | 'treeCpuMs' | 'subprocessName'>,
+    nowMs: number,
+    declared: boolean,
+  ): Promise<boolean> {
+    if (sample.subprocessKey === undefined && sample.treeCpuMs === undefined && sample.subprocessAlive !== false) {
+      const kept = this.kept.get(target.id);
+      if (kept !== undefined && nowMs - kept.atMs <= KEPT_ANSWER_MS) return kept.hold;
+      this.forget(target.id);
+      return false;
+    }
+    const hold = await this.lookWhole(target, sample, nowMs, declared);
+    if (sample.subprocessKey === undefined) this.kept.delete(target.id);
+    else this.kept.set(target.id, { atMs: nowMs, hold });
+    return hold;
+  }
+
+  private async lookWhole(
+    target: { readonly id: string; readonly mode?: string },
+    sample: Pick<LivenessSample, 'subprocessKey' | 'pane' | 'treeCpuMs' | 'subprocessName'>,
+    nowMs: number,
+    declared: boolean,
+  ): Promise<boolean> {
+    const key = sample.subprocessKey;
+    if (key === undefined) {
+      this.states.delete(target.id);
+      this.activity.delete(target.id);
+      return false;
+    }
+    try {
+      const seen = this.activity.get(target.id);
+      const base = seen?.key === key ? seen : { key, lastMs: undefined, seconds: 0 };
+      const activity =
+        sample.treeCpuMs === undefined
+          ? base
+          : {
+              key,
+              lastMs: sample.treeCpuMs,
+              seconds: base.seconds + (base.lastMs === undefined ? 0 : Math.abs(sample.treeCpuMs - base.lastMs) / 1000),
+            };
+      this.activity.set(target.id, activity);
+      const step = stepLongProcess({
+        state: this.states.get(target.id),
+        key,
+        nowMs,
+        facts: {
+          ...(sample.treeCpuMs === undefined ? {} : { cpuSeconds: activity.seconds }),
+          ...(sample.pane === undefined ? {} : { screen: meaningfulPaneText(sample.pane) }),
+        },
+        declared,
+        ...(sample.subprocessName === undefined ? {} : { argv: sample.subprocessName }),
+      });
+      if (step.kind !== 'sure') {
+        this.states.set(target.id, step.state);
+        return step.hold;
+      }
+      const told = await this.ports
+        .tell({
+          sessionId: target.id,
+          driven: target.mode === 'interactive',
+          sentence: step.sentence,
+          sendId: `long-process:${target.id}:${key}:${step.reading}`,
+        })
+        .catch(() => false);
+      // A line that was not taken is tried again at the next look: the command is not marked told.
+      const { told: _unsent, ...open } = step.state;
+      this.states.set(target.id, told ? step.state : open);
+      return false;
+    } catch (error) {
+      this.ports.warn?.('warden: the long-process look failed', { ferret: target.id, error: String(error) });
+      return false;
+    }
+  }
+
+  forget(id: string): void {
+    this.states.delete(id);
+    this.activity.delete(id);
+    this.kept.delete(id);
+  }
+}
