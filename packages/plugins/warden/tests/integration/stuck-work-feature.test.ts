@@ -22,7 +22,7 @@ const stale = (id: string): TaskView =>
     { activity: 'stale', lastTouchedAt: '2026-12-22T08:00:00.000Z' as never },
   );
 
-/** A board that answers the stale query in two pages (so the walk across pages is read), and nothing else. */
+/** A board that answers the open-cards query in two pages (so the walk across pages is read), and nothing else. */
 const board = (stuck: () => readonly TaskView[]): BoardApi =>
   new Proxy({} as BoardApi, {
     get: (_target, property) => {
@@ -34,6 +34,7 @@ const board = (stuck: () => readonly TaskView[]): BoardApi =>
             : { cards: stuck().slice(1), nextCursor: null };
       if (property === 'orphanedCards') return async () => ({ cards: [] });
       if (property === 'cardWaits') return async () => [];
+      if (property === 'remindedAt') return async () => ({});
       return async () => undefined;
     },
   });
@@ -82,6 +83,27 @@ describe('the way up for stuck work, through the real subsystem', () => {
       should([...(await pass(40)), ...said()]).containEql('2 things are stuck');
       tasks = [];
       should(await pass(11)).not.containEql('2 things are stuck');
+    } finally {
+      disarm();
+    }
+  });
+
+  it('should keep the item while a task is only woken by a reminder, and close it when the card itself moves', async () => {
+    // Arrange
+    let tasks: readonly TaskView[] = [stale('F1')];
+    let woken: TaskView | undefined;
+    const { subsystem, pass, said } = world(() => [...tasks, ...(woken === undefined ? [] : [woken])]);
+    const disarm = subsystem.arm();
+    try {
+      // Act + Assert: stuck, and listed after the first hour
+      should([...(await pass(70)), ...said()]).containEql('One thing is stuck');
+      // the board no longer calls it stale (its ferret woke for a reminder), the card has not moved: the row stays
+      tasks = [];
+      woken = taskView({ owner: 'nora', assignee: 'nora', id: 'F1' as never }, { activity: 'active' });
+      should(await pass(11)).containEql('One thing is stuck');
+      // the card moves (it is gone from the board): the row leaves and the item closes
+      woken = undefined;
+      should(await pass(11)).not.containEql('One thing is stuck');
     } finally {
       disarm();
     }

@@ -124,6 +124,8 @@ export async function moveToLogin(
   // NEVER A SILENT NEW CONVERSATION: still before the first write, so a refusal leaves the ferret exactly as it was and the
   // person can choose to start fresh. A doubt (a harness that cannot tell) resumes as asked, as a launch does.
   const wanted = request.conversation === 'fresh' ? undefined : await needs.conversation(id);
+  // Whatever the person chose, the conversation the ferret is bound to NOW: a launch that fails after the stop goes back to it.
+  const boundBefore = wanted?.id ?? (await needs.conversation(id).catch(() => undefined))?.id;
   if (wanted !== undefined && wanted.id === undefined)
     throw new SessionMoveError(
       'unresumable',
@@ -141,7 +143,7 @@ export async function moveToLogin(
   if (wanted?.id !== undefined && needs.resumeRefusal !== undefined) {
     const refusal = await needs
       .resumeRefusal(id, { runtime: target, conversation: wanted.id })
-      .catch(() => 'Ferretry could not check whether this conversation can be resumed on that login.');
+      .catch(() => 'Ferretry could not check whether this conversation can be resumed');
     if (refusal !== undefined)
       throw new SessionMoveError('unresumable', `${refusal.replace(/[.\s]+$/u, '')}. Nothing was changed.`);
   }
@@ -152,6 +154,7 @@ export async function moveToLogin(
     ...(plan.model === undefined ? {} : { model: plan.model }),
     handle: record.handle,
     conversation: wanted === undefined ? { kind: 'fresh' } : { kind: 'resume' },
+    ...(boundBefore === undefined ? {} : { back: { conversation: boundBefore } }),
     onto: {
       runtime: target,
       ...(plan.model === undefined ? {} : { model: plan.model }),

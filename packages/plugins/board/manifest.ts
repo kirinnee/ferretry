@@ -413,10 +413,12 @@ export default definePlugin({
         naturallyIdempotent: 'sets the ferret’s one skip decision: a repeat rewrites the same decision',
       }),
 
+      // KEPT as names only (docs/security/held-board.md): the app writes each project's id and name, in their order, so kept
+      // tasks do not stand under a bare id. The folder and the merge order of the answer are never put on the device.
       route('GET /v1/board/projects', {
         minimum: 'operator',
         caller: 'any',
-        noStore: true,
+        keep: true,
         audit: read,
         guard: { none: 'project names and paths only' },
       }),
@@ -717,6 +719,10 @@ export default definePlugin({
           {
             flag: '--loop-said <text>',
             help: "the owner's own words, when he said it: from then on only new words of his turn it round (with --loop)",
+          },
+          {
+            flag: '--title <text>',
+            help: 'name the task in 2 to 5 words; taken only while its title is still cut from the first words of the wish',
           },
         ],
       }),

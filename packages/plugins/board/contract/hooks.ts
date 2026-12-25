@@ -52,6 +52,8 @@ export interface RoundRolesSource {
   started?(task: string): Promise<boolean>;
   /** The names of the runtimes that can launch now. It throws when they cannot be read. Absent: it cannot say. */
   runtimes?(): Promise<readonly string[]>;
+  /** The tasks a watch runs on now, one that waits for the owner's yes too: such a task is not over. It throws when it cannot say. Absent: it cannot say. */
+  watched?(): Promise<readonly string[]>;
 }
 
 /** Every live round ferret, by task: contributed by the round runner and read afresh by each planning tick. */

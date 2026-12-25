@@ -198,6 +198,44 @@ describe('WorkController.triage', () => {
     should(Object.keys(gateway.triages[0]?.request ?? {})).eql(['triage']);
   });
 
+  it('should send a name with the triage, from flags and from a file, and none when it is empty', async () => {
+    const { gateway, work } = controller({ 't.yaml': JSON.stringify({ triage: triage() }) });
+
+    await work.triage('F7', { ...FLAGS, title: ' Wrong note count ' });
+    await work.triage('F7', { ...NO_FLAGS, file: 't.yaml', title: 'Wrong note count' });
+    await work.triage('F7', { ...FLAGS, title: '  ' });
+
+    should(gateway.triages.map(each => each.request.title)).eql(['Wrong note count', 'Wrong note count', undefined]);
+    should(Object.keys(gateway.triages[2]?.request ?? {})).eql(['triage']);
+  });
+
+  it('should say in one last line that a title somebody set stays, and nothing when the name was taken', async () => {
+    for (const [stage, title, last] of [
+      ['triage', 'Pebble search', 'The title stays "Pebble search": somebody set it, it was not cut from the wish.'],
+      ['work', 'Pebble search', 'The title stays "Pebble search": somebody set it, it was not cut from the wish.'],
+      ['triage', 'Wrong note count', undefined],
+    ] as const) {
+      const { gateway, output, work } = controller();
+      gateway.answer = {
+        ...taskResponse(boardTask({ id: 'F7', title, work: { kind: 'make', stage } as never })),
+        made: [],
+        route: 'spec',
+      };
+      await work.triage('F7', { ...FLAGS, title: 'Wrong note count' });
+      const said = output.lines[0] ?? '';
+      if (last === undefined) should(said).not.containEql('The title stays');
+      else should(said.split('\n').at(-1)).equal(last);
+    }
+  });
+
+  it('should refuse a name of more than five words before anything is written', async () => {
+    const { gateway, work } = controller();
+
+    should(await refusal(work.triage('F7', { ...FLAGS, title: 'one two three four five six' }))).containEql('6 words');
+
+    should(gateway.triages).be.empty();
+  });
+
   it('should refuse a loop answer that is no yes or no, one without a why, and a why or his words without an answer', async () => {
     const { gateway, work } = controller();
     const cases: readonly (readonly [Partial<TriageFlags>, string])[] = [

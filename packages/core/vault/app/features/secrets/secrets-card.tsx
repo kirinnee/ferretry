@@ -16,6 +16,7 @@ import { OwnerReveal } from '@ferretry/app/ui';
  * deliberately trying to leak one.
  */
 import './vault.css';
+import { useReportUnsaved } from '@ferretry/app';
 import { ActionButton, Button, Dialog } from '@ferretry/app/ui';
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 import {
@@ -115,6 +116,8 @@ export function SecretsCard({
   // The field itself holds the value; this is only how much of it is typed, never what it says.
   const valueField = useRef<HTMLInputElement>(null);
   const [valueLength, setValueLength] = useState(0);
+  // Leaving the page asks before typed words are lost. Only THAT something is typed is told, never what.
+  useReportUnsaved(name !== '' || valueLength > 0);
   // Saving here writes the machine's value, so only the machine's names are ones it replaces.
   const held = list.secrets.filter(secret => secret.scope === undefined).map(secret => secret.name);
   const problem = secretDraftProblem(name, valueLength, held);

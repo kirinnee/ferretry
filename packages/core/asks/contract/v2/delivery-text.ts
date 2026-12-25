@@ -1,6 +1,7 @@
 import { formWords } from '../snapshot/agenda-form.ts';
 import type { AgendaFormField } from '../snapshot/agenda.ts';
 import { isOwner } from './authority.ts';
+import { COMMIT_ORDER, COMMIT_PRESS } from './commit-press.ts';
 import type { AnswerInput } from './input.ts';
 
 /**
@@ -28,6 +29,7 @@ export function deliveryText(
   const who = isOwner(by) ? 'The owner' : `Your lead ${by}`;
   const body = [
     answer.choice,
+    answer.effect === 'choose' && answer.choice === COMMIT_PRESS ? COMMIT_ORDER : undefined,
     answer.text,
     // a to-do is told by its steps (done / still open), so neither the form words nor the `steps` pick are said twice
     ...(fields !== undefined && answer.values !== undefined && steps === undefined

@@ -1584,7 +1584,6 @@
       "key": "GET /v1/board/projects",
       "minimum": "operator",
       "caller": "any",
-      "noStore": true,
       "guard": "none"
     },
     {

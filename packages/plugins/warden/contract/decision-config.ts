@@ -81,7 +81,7 @@ const addressWords = (now: string, was: string): string => {
     const next = new URL(now);
     return next.host === new URL(was).host
       ? `Decisions may be sent to another path on ${next.host}`
-      : `Decisions may be sent to another address: ${next.host}`;
+      : `Decisions may be sent to ${next.host}, which then gets your Jev key and what is asked`;
   } catch {
     return 'Decisions may be sent to another address';
   }
