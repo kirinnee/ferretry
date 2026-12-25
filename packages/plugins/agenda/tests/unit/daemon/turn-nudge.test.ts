@@ -840,6 +840,36 @@ describe('an answer that stands only in the chat', () => {
     expect((await run({ events: events('q-nobody'), sends })).sent).toEqual([]);
   });
 
+  test('a queued pointer inside the owner’s turn is judged by the send it names, not by the pointer’s words', async () => {
+    const pointer = (sendId: string) =>
+      queuedMessageInstruction(`/home/x/state/sessions/s1/channel/queued-${sendId}.md`);
+    const ownerOpens = said('user', QUESTION);
+    const reply = said('assistant', ANSWER);
+    const sends = [
+      ownerSend(QUESTION, AT, 'q-owner'),
+      { ...ferretSend('[board] triage this ask'), sendId: 'q-board' },
+      ferretSend('a long note from another ferret', '2026-11-15T09:30:00.000Z', 'q-ferret'),
+    ];
+    // The Board's notice and a ferret's message arrive by pointer inside the owner's turn: neither is the opener, so the owner's
+    // words still are, and the reminder comes.
+    for (const queued of ['q-board', 'q-ferret']) {
+      const { sent } = await run({ events: [ownerOpens, said('user', pointer(queued), 'native-queue'), reply], sends });
+      expect(sent).toHaveLength(1);
+    }
+    // A pointer whose send the ledger does not hold is no opener either.
+    expect(
+      (await run({ events: [ownerOpens, said('user', pointer('q-nobody'), 'native-queue'), reply], sends })).sent,
+    ).toHaveLength(1);
+    // A turn that a ferret's message (or one the ledger does not know) opened by pointer, with no owner's words before it, stays silent.
+    for (const queued of ['q-board', 'q-ferret', 'q-nobody'])
+      expect((await run({ events: [said('user', pointer(queued), 'native-queue'), reply], sends })).sent).toEqual([]);
+    // The owner's OWN long message, queued by pointer, is the opener.
+    expect(
+      (await run({ events: [said('user', 'earlier'), said('user', pointer('q-owner'), 'native-queue'), reply], sends }))
+        .sent,
+    ).toHaveLength(1);
+  });
+
   test('a turn-file pointer finds the send that started that turn; a send of a ferret there says nothing', async () => {
     const pointer = turnFileInstruction('/home/x/state/sessions/s1/turns/turn-007.md');
     const events = [said('user', pointer), said('assistant', ANSWER)];

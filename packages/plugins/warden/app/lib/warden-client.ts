@@ -19,6 +19,7 @@ import {
   DialogRulesViewSchema,
   WardenConfigViewSchema,
 } from '../../contract/index.ts';
+import type { WardenAutoMoveLogins } from '../../contract/one-press.ts';
 import type {
   WardenAgendaView,
   WardenConfigPatch,
@@ -46,7 +47,10 @@ export interface WardenClient {
   leave(request: WardenLeaveRequest): Promise<WardenLeaveView>;
   config(): Promise<WardenConfigView>;
   /** The effective settings, and the sentences of any edit held for the owner (`held`). */
-  updateConfig(patch: WardenConfigPatch, options?: { readonly nameJevKey?: boolean }): Promise<WardenConfigView>;
+  updateConfig(
+    patch: WardenConfigPatch,
+    options?: { readonly nameJevKey?: boolean; readonly autoMoveLogins?: WardenAutoMoveLogins },
+  ): Promise<WardenConfigView>;
   /** Names the Jev key in `warden.yaml` (the owner's act; held for the owner otherwise, as `held`). Never a value. */
   nameJevKey(): Promise<WardenConfigView>;
   /** The screens Ferretry clears by itself, the ones the owner taught it, and the proposals waiting for a yes. */
@@ -83,7 +87,11 @@ export const wardenClientOf = (client: PluginClient): WardenClient => ({
   updateConfig: async (patch, options) =>
     WardenConfigViewSchema.parse(
       await client.call<unknown>('PATCH /v1/warden/config', {
-        body: options?.nameJevKey === true ? { ...patch, nameJevKey: true } : patch,
+        body: {
+          ...patch,
+          ...(options?.nameJevKey === true ? { nameJevKey: true } : {}),
+          ...(options?.autoMoveLogins === undefined ? {} : { autoMoveLogins: options.autoMoveLogins }),
+        },
       }),
     ),
   nameJevKey: async () => WardenConfigViewSchema.parse(await client.call<unknown>('POST /v1/warden/jev-key')),

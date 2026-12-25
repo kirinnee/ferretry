@@ -8,7 +8,7 @@
  * - A narrow stale-generation race gives at most one extra word.
  */
 import { createHash } from 'node:crypto';
-import { byRecordedHarness, isRecordedHarness } from '@ferretry/core-ferrets/contract';
+import { byRecordedHarness, isRecordedHarness, recordedFamilyOfKey } from '@ferretry/core-ferrets/contract';
 import type { LoopNote } from '../../contract/loop-state.ts';
 import { parseStoredWardenConfig } from './config.ts';
 import type { LivenessTarget } from './liveness-monitor.ts';
@@ -101,11 +101,14 @@ export class WardenLoopDetector {
   }
 }
 
-/** The loop detector reads Claude transcripts only (declared gap): any other or unknown harness is left alone. */
+/**
+ * The loop detector reads Claude transcripts only (declared gap): any other or unknown harness is left alone. A ferret's harness
+ * arrives as its plugin KEY (`claude-code`), a session document says the family word (`claude`): both are Claude.
+ */
 function claudeFamily(harness: string | undefined): boolean {
   return (
     harness !== undefined &&
-    isRecordedHarness(harness) &&
-    byRecordedHarness(harness, { claude: () => true, codex: () => false })
+    (recordedFamilyOfKey(harness) === 'claude' ||
+      (isRecordedHarness(harness) && byRecordedHarness(harness, { claude: () => true, codex: () => false })))
   );
 }
