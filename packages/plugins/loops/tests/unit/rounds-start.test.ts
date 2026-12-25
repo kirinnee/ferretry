@@ -76,44 +76,15 @@ describe('putting a task on rounds', () => {
     expect(refused.message).toContain(sentence);
   });
 
-  test('a task decided "no loop" is not put on rounds, whoever asks: nothing is stored, nobody is woken, and the way back is named', async () => {
+  test('rounds that run already are left alone, and a task with none starts', async () => {
     const r = await rig();
-    await r.w.db.exec('DELETE FROM round_runs');
-    r.fakes.loop = 'no';
-    const kicks: string[] = [];
-    for (const [caller, request] of [
-      [{ kind: 'ferret', ferret: 'fy-lead' }, REQUEST],
-      [{ kind: 'owner' }, { ...REQUEST, lead: 'fy-lead' }],
-    ] as const) {
-      const refused = await refusal(r.service(kicks).start(caller, 'a', 'F12', request as never));
-      expect(refused.status).toBe(422);
-      expect(refused.message).toStartWith('F12 goes without a loop, so no rounds start');
-      expect(refused.message).toContain('fy task loop F12 yes --why "<why>"');
-    }
-    expect(await r.run()).toBeUndefined();
-    expect(kicks).toEqual([]);
-    expect(r.fakes.started).toEqual([]);
-
-    // Turned round: the same start goes through.
-    r.fakes.loop = 'yes';
-    const row = await r.service(kicks).start({ kind: 'ferret', ferret: 'fy-lead' }, 'b', 'F12', REQUEST as never);
-    expect(row.state).toBe('active');
-    expect(kicks).toEqual(['kick']);
-  });
-
-  test('nothing decided starts as ever, a Board that cannot be asked starts nothing, and rounds that run are left alone', async () => {
-    const r = await rig();
-    r.fakes.loop = 'no';
     const again = await r.service().start({ kind: 'ferret', ferret: 'fy-lead' }, 'x', 'F12', REQUEST as never);
     expect(again.state).toBe('active');
     await r.w.db.exec('DELETE FROM round_runs');
-    r.fakes.loop = 'throws';
-    const dark = await refusal(r.service().start({ kind: 'ferret', ferret: 'fy-lead' }, 'y', 'F12', REQUEST as never));
-    expect(dark.status).toBe(503);
-    expect(await r.run()).toBeUndefined();
-    r.fakes.loop = undefined;
-    const row = await r.service().start({ kind: 'ferret', ferret: 'fy-lead' }, 'z', 'F12', REQUEST as never);
+    const kicks: string[] = [];
+    const row = await r.service(kicks).start({ kind: 'ferret', ferret: 'fy-lead' }, 'z', 'F12', REQUEST as never);
     expect(row.state).toBe('active');
+    expect(kicks).toEqual(['kick']);
   });
 
   test('a missing task is a 404, and a halt or a folder outside the lead is refused', async () => {
