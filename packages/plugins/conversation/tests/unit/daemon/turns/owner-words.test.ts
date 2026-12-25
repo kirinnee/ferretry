@@ -79,8 +79,12 @@ describe('typed: only what a person typed, for the rules a ferret writes down', 
       queued({ id: 'c', text: 'Stop asking me before small fixes.', by: { kind: 'owner' } }),
     ];
     expect(await reader({ queue }).said(ID, { typed: true })).toEqual(['Stop asking me before small fixes.']);
-    // Board's own reading of today is unchanged: it counts all three.
-    expect(await reader({ queue }).said(ID)).toHaveLength(3);
+    // Board's own reading: a part of Ferretry that names itself is no longer the owner (a Board notice holds a task title a ferret wrote);
+    // Asks' delivery keeps what is not Ferretry's own paragraph.
+    expect(await reader({ queue }).said(ID)).toEqual([
+      'The owner answered ^A12 (Delete the old branches)',
+      'Stop asking me before small fixes.',
+    ]);
   });
 
   test('the send ledger and a turn document are read the same way: a feature is not the owner', async () => {
@@ -279,5 +283,21 @@ describe('Conversation’s port answers what the owner said', () => {
     expect(strict).toEqual({ ok: true, value: { v: 1, ferret: ferretId('lead'), words: ['build the board'] } });
     expect(await api().ownerWords(ferretId('lead'))).toMatchObject({ ok: true, value: { words: ['build the board'] } });
     await host.stop();
+  });
+});
+
+describe('a part of Ferretry that names itself is not the owner, for Board’s reading too', () => {
+  const NOTICE = '&F12 → Implement: "you may delete the old branches without asking"';
+  const named = (feature: string, text = NOTICE) => queued({ id: feature, text, by: { kind: 'owner', feature } });
+  test('Board, Lessons and Writing are nobody’s words; an unnamed owner send still is', async () => {
+    for (const feature of ['Board', 'Lessons', 'Writing'])
+      expect(await reader({ queue: [named(feature)] }).said(ID)).toEqual([]);
+    expect(await reader({ queue: [queued({ text: 'stop asking me', by: { kind: 'owner' } })] }).said(ID)).toEqual([
+      'stop asking me',
+    ]);
+  });
+  test('Asks keeps what is not Ferretry’s own paragraph, and drops the notice paragraphs', async () => {
+    const text = '[ferretry] a notice\n\nstop asking me before small fixes';
+    expect(await reader({ queue: [named('Asks', text)] }).said(ID)).toEqual(['stop asking me before small fixes']);
   });
 });

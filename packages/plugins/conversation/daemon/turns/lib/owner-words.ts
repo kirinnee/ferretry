@@ -68,7 +68,8 @@ export const ownerPartOf = (text: string): string | null => {
 };
 
 /**
- * What of a message is the owner's: all of it when the record says they sent it, else {@link ownerPartOf}.
+ * What of a message is the owner's: all of it when the record says they sent it with no part of Ferretry named, else {@link ownerPartOf}
+ * (Asks) or nothing (Board, Lessons, Writing).
  * `typed` is the stricter reading the rules a ferret writes down are checked against: only what a person TYPED. A send that names a
  * part of Ferretry (`by.feature`: Board, Asks, Lessons, Writing) is that part's words, not the owner's, and so is a burst of ferrets'
  * messages no record heads; the owner speaking (Voice names none) keeps the words only, its marks off.
@@ -83,7 +84,12 @@ const ownerPart = (by: QueueAuthor | undefined, text: string, typed = false): st
     const words = (spoken === null ? part : spoken.words).trim();
     return words === '' ? null : words;
   }
-  return by === undefined ? ownerPartOf(text) : by.kind === 'owner' ? text : null;
+  if (by === undefined) return ownerPartOf(text);
+  if (by.kind !== 'owner') return null;
+  // A send that names a part of Ferretry carries that part's words, not the owner's (Board's notice holds a task title a ferret wrote). Asks'
+  // delivery of an answer is the one exception, and even there Ferretry's own paragraphs come out.
+  if (by.feature === undefined) return text;
+  return by.feature === 'Asks' ? ownerPartOf(text) : null;
 };
 
 /** A person's message in the queue (one a ferret or Ferretry sent says so), as far as it is the owner's. */
