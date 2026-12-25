@@ -20,11 +20,13 @@ import {
   COPY_LIST_NAME,
   type CopyList,
   CopyListSchema,
+  type CopySize,
+  decideSpace,
   LAST_BUILD_PATH,
   type LastBuild,
   LastBuildSchema,
-} from './records.ts';
-import { type CopySize, decideSpace, spaceNeeded } from './space.ts';
+  spaceNeeded,
+} from '../../contract/copies.ts';
 
 /** The folders of the home a copy holds, plus the one file. */
 const COPIED_FOLDERS = ['state', 'config'] as const;

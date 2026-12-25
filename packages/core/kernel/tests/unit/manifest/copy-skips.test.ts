@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { defineState } from '../../../contract/define.ts';
-import { composeCopySkips, placeCovers, skipFor } from '../../../manifest/copy-skips.ts';
+import { placeCovers } from '../../../contract/copies.ts';
+import { composeCopySkips, skipFor } from '../../../manifest/copy-skips.ts';
 import { definePlugin } from '../../../manifest/index.ts';
 
 const plugin = (id: string, extra: Record<string, unknown> = {}) =>

@@ -16,3 +16,4 @@
 - [MCP Apps and the two token exceptions](mcp-apps-and-tokens.md): Someone else's code in your chat, and the two places a ferret is handed a renewed token.
 - [Plugins from a daemon](plugins-from-a-daemon.md): Someone else's code in a walled frame in your app: what runs, what it can reach, and what it can still do.
 - [What Device Sync keeps on this device](sync-cache.md): The sealed copies of synced objects this browser keeps between visits, what stays in the clear, the bounds, and when they are wiped.
+- [The copy made before an update](update-copy.md): Where your chats and settings lie a second time, what it never holds, who can read it, and the one gap its skip list has.
