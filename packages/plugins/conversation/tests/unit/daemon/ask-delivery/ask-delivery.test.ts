@@ -304,7 +304,7 @@ describe("three refusals and a failed start, through the REAL adapter, over thre
     expect(s.errors.at(-1)).toBeUndefined();
   });
 
-  test('a login that ended, then KIRIN stops the ferret (a decision after the answer): never started again, the send path is not touched', async () => {
+  test('a login that ended, then the OWNER stops the ferret (a decision after the answer): never started again, the send path is not touched', async () => {
     const record: Record = { state: 'stopped', since: BEFORE, cause: 'stopped' };
     const s = scene(record, () => refusal('the login has ended'));
     await s.tries(30_000, n => {
