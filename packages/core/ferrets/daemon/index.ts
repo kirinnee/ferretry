@@ -790,6 +790,11 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       const found = hooks.provider(StartChoose, START_CHOOSE_KEY);
       return found === 'unavailable' ? { ok: false, sentence: AUTO_NO_CHOOSER } : await found.choose(input);
     },
+    // The model check of a ferret's start: Packs alone answers; with no provider there is no check.
+    checkStart: async input => {
+      const found = hooks.provider(StartChoose, START_CHOOSE_KEY);
+      return found === 'unavailable' ? { ok: true } : await found.check(input);
+    },
     previewStart: async input => {
       const found = hooks.provider(StartChoose, START_CHOOSE_KEY);
       return found === 'unavailable'

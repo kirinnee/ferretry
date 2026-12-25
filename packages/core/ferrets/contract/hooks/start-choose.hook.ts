@@ -56,10 +56,37 @@ export interface StartPreview {
   readonly unknown?: true;
 }
 
+/**
+ * What a FERRET's start that names no `--auto` tells the plugin that checks it against the advice (`fy recommend`): what the caller
+ * named, and the reason it gave for going past the advice, if any. Only what the caller wrote: the check never replaces it.
+ */
+export interface StartCheckInput {
+  readonly by: string;
+  readonly parent?: string;
+  /** The model the caller named (`--model`); absent: it named none. */
+  readonly model?: string;
+  readonly runtime?: string;
+  readonly harness?: string;
+  readonly effort?: string;
+  /** The reason after `--bypass`, as typed (the check trims it); absent: no bypass asked. */
+  readonly bypass?: string;
+}
+
+/**
+ * The answer: the start may go on (it fits, no rule applies, or a reason was given and the rule's "never" is not in the way: then
+ * `bypassed` says what was asked, what the rule recommended and why, for the start to keep), or it stops with ONE plain sentence that
+ * says the recommended command and, in a line, why that model is recommended.
+ */
+export type StartVerdict =
+  | { readonly ok: true; readonly bypassed?: { readonly asked?: string; readonly recommended?: string; readonly reason: string } }
+  | { readonly ok: false; readonly sentence: string };
+
 /** The plugin's side of `start.choose`. */
 export interface StartChooser {
   choose(input: StartChooseInput): Promise<StartChoice>;
   preview(input: StartChooseInput): Promise<StartPreview>;
+  /** The model check of a ferret's start: one reading, the same one `--auto` and the preview read. */
+  check(input: StartCheckInput): Promise<StartVerdict>;
 }
 
 /** The one key `start.choose` is provided under: the choice has exactly one owner. */

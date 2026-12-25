@@ -2,6 +2,7 @@ import type { FerretId } from '@ferretry/kernel/contract';
 import type { Result } from '@ferretry/std';
 import { z } from 'zod';
 import type { LaunchOrigin } from '../launch-origin.ts';
+import { ModelCheckNoteSchema } from '../ids.ts';
 import type { ConversationSource } from '../kinds/conversation-stage.ts';
 import { CompactAtSchema } from '../view/compact-at.ts';
 import {
@@ -105,6 +106,15 @@ export const StartOptionsSchema = z.strictObject({
    * the most headroom. Never together with a named runtime.
    */
   auto: z.boolean().optional(),
+  /**
+   * `fy new --bypass "<reason>"`: a ferret's start that names no model, or one the routing rule does not recommend, is answered with
+   * the recommended command; with a reason it starts at once, no question and no notice to the owner. A request fact: the reason is kept in
+   * `modelCheck`, never here. Blank = asked again. It passes the ADVICE only: a "never" in the rule, the money limits, a login without
+   * quota and a limited device hold as before.
+   */
+  bypass: z.string().max(2_000).optional(),
+  /** Set by the daemon alone (a caller's is dropped): what the model check kept about a start that went past the advice. */
+  modelCheck: ModelCheckNoteSchema.optional(),
   /**
    * `fy new --allow-scratch`, a request fact (never stored). Absent: nobody asked for the temporary-folder check (a plain
    * `fy start`). `false`: `fy new` asks for it — a helper may not start in a temporary folder the caller NAMED. `true`: the

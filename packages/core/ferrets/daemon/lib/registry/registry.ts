@@ -94,6 +94,7 @@ export function summaryOf(
     ...(nudgeAfterSeconds === undefined ? {} : { nudgeAfterSeconds }),
     ...(killAfterSeconds === undefined ? {} : { killAfterSeconds }),
     ...(details.title === undefined ? {} : { title: details.title, titleSource: details.titleSource }),
+    ...(details.modelCheck === undefined ? {} : { modelCheck: details.modelCheck }),
   };
 }
 

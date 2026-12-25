@@ -136,6 +136,10 @@ export default fragment({
         },
         { flag: '--allow-scratch', help: 'run it in a temporary or scratch folder anyway (refused otherwise)' },
         {
+          flag: '--bypass <reason>',
+          help: 'a ferret only: go past the model advice (`fy recommend`) for a good reason; the start then goes on at once and the reason is kept beside it. A "never" in the routing prompt is not opened',
+        },
+        {
           flag: '--continue',
           help: 'same as `fy link [words]`: list the conversations to continue (starts no helper; takes only --since and --harness)',
         },
