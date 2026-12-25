@@ -4,8 +4,8 @@ import { ClientProjectGateway } from '../../../cli/lib/gateway.ts';
 
 const RECORD = {
   id: '11111111-1111-4111-8111-111111111111',
-  name: 'nitroso',
-  path: '/work/nitroso',
+  name: 'lantern',
+  path: '/work/lantern',
   source: 'existing-folder',
   createdAt: '2026-08-01T10:00:00.000Z',
 };
@@ -18,15 +18,15 @@ describe('fy project add (the CLI gateway)', () => {
     const contains = [{ id: '22222222-2222-4222-8222-222222222222', name: 'zinc' }];
     const answer = await gatewayAnswering({ ...RECORD, contains }).register({
       kind: 'existing-folder',
-      path: '/work/nitroso',
+      path: '/work/lantern',
     });
     expect(String(answer.id)).toBe(RECORD.id);
     expect((answer as { contains?: unknown }).contains).toEqual(contains);
   });
 
   it('still accepts a registration answer without `contains`', async () => {
-    const answer = await gatewayAnswering(RECORD).register({ kind: 'existing-folder', path: '/work/nitroso' });
-    expect(answer.name).toBe('nitroso');
+    const answer = await gatewayAnswering(RECORD).register({ kind: 'existing-folder', path: '/work/lantern' });
+    expect(answer.name).toBe('lantern');
   });
 });
 
@@ -36,13 +36,13 @@ describe('fy project move (the CLI gateway)', () => {
     const gateway = new ClientProjectGateway({
       call: (route: string, init?: unknown) => {
         calls.push({ route, init });
-        return Promise.resolve({ ...RECORD, path: '/moved/nitroso' });
+        return Promise.resolve({ ...RECORD, path: '/moved/lantern' });
       },
     } as unknown as PluginClient);
-    const answer = await gateway.move(RECORD.id, { folder: '/moved/nitroso' });
-    expect(answer.path).toBe('/moved/nitroso');
+    const answer = await gateway.move(RECORD.id, { folder: '/moved/lantern' });
+    expect(answer.path).toBe('/moved/lantern');
     expect(calls).toEqual([
-      { route: 'POST /v1/projects/:id/move', init: { params: { id: RECORD.id }, body: { folder: '/moved/nitroso' } } },
+      { route: 'POST /v1/projects/:id/move', init: { params: { id: RECORD.id }, body: { folder: '/moved/lantern' } } },
     ]);
   });
 
@@ -51,14 +51,14 @@ describe('fy project move (the CLI gateway)', () => {
     const gateway = new ClientProjectGateway({
       call: (route: string, init?: unknown) => {
         calls.push({ route, init });
-        return Promise.resolve({ ...RECORD, path: '/moved/nitroso', worktrees: { repaired: 2, left: 1 } });
+        return Promise.resolve({ ...RECORD, path: '/moved/lantern', worktrees: { repaired: 2, left: 1 } });
       },
     } as unknown as PluginClient);
-    const answer = await gateway.move(RECORD.id, { folder: '/moved/nitroso', confirmDifferent: true });
+    const answer = await gateway.move(RECORD.id, { folder: '/moved/lantern', confirmDifferent: true });
     expect(answer.worktrees).toEqual({ repaired: 2, left: 1 });
     expect(calls[0]?.init).toEqual({
       params: { id: RECORD.id },
-      body: { folder: '/moved/nitroso', confirmDifferent: true },
+      body: { folder: '/moved/lantern', confirmDifferent: true },
     });
   });
 
@@ -84,7 +84,7 @@ describe('the other project routes (the CLI gateway)', () => {
   it('lists the projects', async () => {
     const { calls, gateway } = recording([RECORD]);
     const answer = await gateway.projects();
-    expect(answer.map(project => project.name)).toEqual(['nitroso']);
+    expect(answer.map(project => project.name)).toEqual(['lantern']);
     expect(calls).toEqual([{ route: 'GET /v1/projects', init: undefined }]);
   });
 

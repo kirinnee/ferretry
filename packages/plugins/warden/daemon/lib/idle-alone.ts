@@ -21,9 +21,9 @@
  * last turn ended in one).
  * STEP 2, {@link IDLE_ALONE_WAY_UP_MS} later, only when the push woke nothing (its turn did not end again after the push, or it
  * ended in an error again): the case goes to the way up (`WardenIdleAlonePort.wayUp`: its lead, then the next above), once.
- * Never a stop, a resume, or a ferret Kirin drives.
+ * Never a stop, a resume, or a ferret Sam drives.
  *
- * NO CIRCLE: the EPISODE is the last thing somebody ELSE told it (its lead, Kirin, a program), not the turn. After our push nothing
+ * NO CIRCLE: the EPISODE is the last thing somebody ELSE told it (its lead, Sam, a program), not the turn. After our push nothing
  * new happens until such an input arrives. A ferret whose turn ended AFTER our push has reacted: the episode is over, there is no
  * step 2 (a plain-word answer ends it).
  * NO STORM at an update: only turns that ended after the Warden's first look count; at most {@link IDLE_ALONE_PER_MINUTE} pushes a minute, and {@link IDLE_ALONE_PER_HOUR} in all.
@@ -162,7 +162,7 @@ const isOurs = (send: ExchangeSend, pushedMs: number | undefined): boolean => {
   return Number.isFinite(at) && at >= pushedMs - OUR_SEND_WINDOW_MS && at <= pushedMs + OUR_SEND_WINDOW_MS;
 };
 
-/** The newest thing somebody ELSE told the ferret: its lead, Kirin, a program. Never ours. */
+/** The newest thing somebody ELSE told the ferret: its lead, Sam, a program. Never ours. */
 export function lastInputOf(
   inbox: readonly ExchangeSend[],
   pushedMs: number | undefined,
@@ -276,7 +276,7 @@ const callsign = (view: WardenSessionView): string =>
 const sayAgo = (minutes: number): string =>
   minutes < 2 ? 'a minute' : minutes < 120 ? `${String(minutes)} minutes` : `${String(Math.floor(minutes / 60))} hours`;
 
-/** What the lead reads: the ferret stands still (for Kirin "stopped" means ended, and this one still runs). Three cases. */
+/** What the lead reads: the ferret stands still (for Sam "stopped" means ended, and this one still runs). Three cases. */
 const wayUpSentence = (view: WardenSessionView, ago: string, endedInError: boolean, endedAfterPush: boolean): string =>
   endedInError && endedAfterPush
     ? `${callsign(view)} stands still: an error of the service cut off its last turn. The Warden asked it once to go on, and the error came back.`

@@ -24,7 +24,7 @@ const repo = (path: string, owner: string, name: string, via?: string): ProjectR
   ...(via === undefined ? {} : { via }),
 });
 // Repos written with SSH nicknames: the step must not look at them at all.
-const REPOS = [repo('a', 'AtomiCloud', 'one', 'github-atomi'), repo('b', 'AtomiCloud', 'two', 'github-atomi')];
+const REPOS = [repo('a', 'AcmeHarbor', 'one', 'github-acorn'), repo('b', 'AcmeHarbor', 'two', 'github-acorn')];
 
 const press = (element: Element) => interact(() => element.dispatchEvent(clickEvent()));
 const settled = (mounted: Mounted, ready: (c: HTMLElement) => boolean, what: string) =>
