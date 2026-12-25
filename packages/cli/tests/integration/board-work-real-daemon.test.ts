@@ -67,6 +67,12 @@ const FLAGS = [
   'easy to see and to undo',
 ];
 
+/** The two sections the rounds read, in the form they read: a goal with its number, and a command that proves it. */
+const FORMED: Readonly<Record<string, string>> = {
+  '## Done when': '- G1: the badge is green',
+  '## Built check': '- run: bun test (proves G1)',
+};
+
 /** The spec a task needs to leave spec: the kind's own template written as the spec, then the owner's yes (which moves the task to work). */
 const approved = async (id: string): Promise<void> => {
   const kind = (await shown(id)).work?.kind ?? 'make';
@@ -78,7 +84,7 @@ const approved = async (id: string): Promise<void> => {
     file,
     template.out
       .split('\n')
-      .flatMap(line => (line.startsWith('## ') ? [line, 'said', ''] : [line]))
+      .flatMap(line => (line.startsWith('## ') ? [line, FORMED[line] ?? 'said', ''] : [line]))
       .join('\n'),
   );
   const written = await daemon.fy('owner', ['task', 'spec', id, '--file', file]);
