@@ -328,20 +328,8 @@ async function owner(args: readonly string[]): Promise<void> {
  */
 async function advance(): Promise<void> {
   const spec = await file('pine-spec.md', SPEC);
-  const triage = [
-    '--kind',
-    'make',
-    '--size',
-    'small',
-    '--risk',
-    'low',
-    '--loop',
-    'yes',
-    '--loop-why',
-    'a wrong order is hard to see',
-  ];
+  const triage = ['--kind', 'make', '--size', 'small', '--risk', 'low'];
   for (const id of [ids.round, ids.stage, ids.supersede]) {
-    // The holder decides loop or no loop of its own task here: a word of the owner's it could not turn round later.
     const triaged = await fy(['task', 'triage', id, ...triage], id === ids.round ? 'lead' : 'owner');
     if (triaged.code !== 0)
       throw new Error(`fy task triage answered ${String(triaged.code)}: ${triaged.err}${triaged.out}`);
@@ -462,15 +450,7 @@ describe('every command Loops shows runs against a real daemon', () => {
     await type('roundRule', ids.round, { refusal: /iss-1|issue/iu });
   }, 90_000);
 
-  // The Board's own line (its `fy task loop`), so not in this table: typed here because its command is Loops'.
-  test('round stop: "no loop" while rounds run names the command that ends them, and it does', async () => {
-    const no = await fy(
-      ['task', 'loop', ids.round, 'no', '--why', 'he said so', '--said', 'no loop for this one'],
-      'lead',
-    );
-    expect(no.code, `${no.err}${no.out}`).toBe(0);
-    const end = /`(fy round stop [^`]+)`/u.exec(no.out)?.[1] ?? '';
-    expect(end, no.out).toBe(SHOWN_COMMANDS.roundStop(ids.round));
+  test('round stop: the lead ends the rounds that run', async () => {
     const stopped = await type('roundStop', ids.round);
     expect(stopped.out).toContain('stopped');
   }, 90_000);
@@ -494,13 +474,11 @@ describe('every command Loops shows runs against a real daemon', () => {
     const made = await fy(['task', 'new', '--kind', 'feature', ...ask, '--assignee', LEAD_NAME, '--json']);
     expect(made.code, `${made.err}${made.out}`).toBe(0);
     const id = /"id"\s*:\s*"(F\d+)"/u.exec(made.out)?.[1] ?? '';
-    const tiny = ['--kind', 'make', '--size', 'tiny', '--risk', 'low', '--loop', 'no', '--loop-why', 'minutes of work'];
+    const tiny = ['--kind', 'make', '--size', 'tiny', '--risk', 'low'];
     const triaged = await fy(['task', 'triage', id, ...tiny], 'lead');
     expect(triaged.code, `${triaged.err}${triaged.out}`).toBe(0);
     const stage = async () => stageOf((await fy(['task', 'show', id, '--json'])).out);
     expect(await stage()).toBe('work');
-    const yes = await fy(['task', 'loop', id, 'yes', '--why', 'a wrong order is hard to see'], 'lead');
-    expect(yes.code, `${yes.err}${yes.out}`).toBe(0);
 
     await type('taskToSpec', id);
     expect(await stage()).toBe('spec');
