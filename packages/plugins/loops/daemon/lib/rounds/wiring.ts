@@ -45,6 +45,7 @@ import { RoundRunner } from './runner.ts';
 import { RunsService } from './runs-service.ts';
 import type { LoopReadService } from '../rebuild/loop-read-service.ts';
 import { buildLoopRead } from '../rebuild/loop-read-wiring.ts';
+import type { TriesFor } from '../rebuild/ports.ts';
 import { besideWords } from '../rebuild/start.ts';
 import { todaysStandstills } from '../rebuild/todays-standstills.ts';
 import { type RebuildWiring, buildRebuild } from '../rebuild/wiring.ts';
@@ -84,6 +85,8 @@ export function buildRounds(input: {
   readonly store: LoopsStore;
   readonly rounds: RoundStore;
   readonly reconciler: Reconciler;
+  /** The tries in git (`adapters/rebuild/tries-adapter.ts`), handed in by the daemon's entry. */
+  readonly tries: TriesFor;
   readonly needs: { readonly ferrets: FerretsApi };
   readonly uses: {
     readonly board: Late<BoardApi>;

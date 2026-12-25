@@ -26,12 +26,11 @@ import { History } from './history.ts';
 import { leadFolder } from './lead-folder.ts';
 import { NowSource } from './now.ts';
 import { type RepairTaker, resultsWiring } from './pass-results-wiring.ts';
-import type { LoopElsewhere, LoopParts } from './ports.ts';
+import type { LoopElsewhere, LoopParts, TriesFor } from './ports.ts';
 import { missingRuntimes } from './runtimes-here.ts';
 import { type SeatOfFerret, SeatStore } from './seat-store.ts';
 import { RebuildStart, passWords } from './start.ts';
 import { stopWords } from './stop-words.ts';
-import { triesAdapter } from './tries-adapter.ts';
 import { createSeatWords } from './words.ts';
 
 /** How often every run is looked at. An answer, a start and an ended ferret make it look at once. */
@@ -91,6 +90,8 @@ export function buildRebuild(input: {
     readonly runtimes: { current(): RuntimesApi | undefined };
   };
   readonly parts: LoopParts;
+  /** Makes the tries in git over the host: the daemon's entry hands in the adapter, so nothing here reaches an adapter. */
+  readonly tries: TriesFor;
 }): RebuildWiring {
   const { kernel, parts, rounds, uses } = input;
   const host = {
@@ -102,7 +103,7 @@ export function buildRebuild(input: {
   };
   const settings = (project: string): RebuildSettings =>
     readRebuild(kernel.config.file(LOOP_CEILING_CONFIG), kernel.config.collection(LOOP_PROJECTS_CONFIG).get(project));
-  const tries = triesAdapter(host);
+  const tries = input.tries(host);
   const nowMs = (): number => kernel.clock.nowMs();
   const warn = (what: string, detail: Readonly<Record<string, string | number | boolean | null | undefined>>): void =>
     kernel.log.warn(`loops: ${what}`, detail);

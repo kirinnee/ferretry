@@ -9,7 +9,7 @@ import { buildHooks } from './lib/hooks.ts';
 import { lazyDb } from './lib/lazy-db.ts';
 import { buildRoundRecords } from './lib/round-records.ts';
 import { boardAdapter, ferretsAdapter, runtimesHere } from './lib/rounds/adapters.ts';
-import { buildRounds } from './lib/rounds/wiring.ts';
+import { buildRounds } from './rebuild-tries.ts';
 import { buildOwnerItems } from './lib/items/wiring.ts';
 import { buildRunsOn } from './lib/rounds/runs-on.ts';
 import { buildWatches } from './lib/watch/wiring.ts';
