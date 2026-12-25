@@ -135,7 +135,7 @@ describe('the words', () => {
     should(shown).containEql('The old rows are deleted and cannot come back.');
     should(shown).containEql('Shortened. Its full words are longer.');
     // The warnings stand FIRST under one line that says where they come from; then the head, cut at a sentence.
-    should(shown.startsWith('Warnings, from further down:\n- ')).be.true();
+    should(shown.startsWith('Read first, from further down:\n- ')).be.true();
     should(shown.indexOf('Warning: real mail')).be.below(shown.indexOf('Step 0'));
     should(shown.split('Warning: real mail was never sent.')).have.length(2);
     should(
@@ -193,6 +193,16 @@ describe('the words', () => {
     const warned = plainWords(list + '\n- Real mail was not sent', 400);
     should(warned).containEql('\n- Real mail was not sent');
     should(warned).not.containEql('- - Real mail');
+  });
+  it('should keep a list of points apart from the lines above it, and call those lines by a word that is true for a plain "only" too', () => {
+    const list = Array.from({ length: 80 }, (_, at) => `- changed part ${String(at)} of the card`).join('\n');
+    const shown = plainWords(`${list}\n- Real mail was not sent\nThere is only a rename left.`, 700);
+    const lines = shown.split('\n');
+    should(lines[0]).equal('Read first, from further down:');
+    // An empty line and "From the start:" stand between the lines above and the list, so markdown cannot make ONE list of both.
+    should(shown).containEql('\n\nFrom the start:\n\n- changed part 0 of the card');
+    should(shown).containEql('There is only a rename left.');
+    should(shown.length).be.belowOrEqual(700);
   });
   it('should show the part around the warning word of a long warning sentence, not its first characters', () => {
     const lead = 'A plain sentence of the report. '.repeat(60);
