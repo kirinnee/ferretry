@@ -135,8 +135,6 @@ export class WorkService {
   constructor(
     private readonly ports: WorkPorts,
     private readonly host: WorkHost,
-    /** Told after a move INTO `work` (any path: triage's route, discovery, plans, spec): the topic's own word is asked once there. */
-    private readonly workStarted?: (task: Task, caller: BoardCaller) => Promise<void>,
     /** Told when a task a helper holds under his ask could not start after the triage (it waits on another task): to its holder, with why. */
     private readonly startRefused?: (task: Task, holder: string, sentence: string) => Promise<void>,
     /** Asked before a move is written, once the caller may make it, so what the review gate says is true. A throw refuses it; an answer: the owner said to begin without a plan, and what is left to do once that is written. */
@@ -181,7 +179,6 @@ export class WorkService {
       return triageChildOf(task, (await this.judgedTriage(task, request)).route);
     });
     if ('twin' in planned) return planned.twin;
-    let promotedToWork = false;
     let queued = false;
     // A triage that may send his ask to work reads the STORED clash waits, as every move into work does: it takes the dependency section.
     const promotable = record.size === 'tiny' && record.risk.level === 'low';
@@ -222,7 +219,6 @@ export class WorkService {
             now,
             await waitingOn(held, this.ports),
           );
-          promotedToWork = promotion !== null;
           const work: WorkBlock = triagedBlock;
           const assignee = promotion !== null && claimer !== null ? claimer : held.assignee;
           const lane = workLaneOfTask({ work, assignee });
@@ -272,7 +268,6 @@ export class WorkService {
     if (replayed || done === undefined) return this.repeated((await this.answerOf(stamp))?.answer);
     await this.host.afterWrite(caller, done.task, [done.task.projectId]);
     for (const made of done.born) await this.host.afterWrite({ kind: 'daemon' }, made, [made.projectId]);
-    if (promotedToWork) await this.workStarted?.(done.task, caller);
     // Whatever the size, the tasks a helper holds under his ask were waiting for this triage: they start now.
     if (isHisAsk(done.task)) await this.startHeldUnder(done.task);
     return done.response;
@@ -326,7 +321,6 @@ export class WorkService {
     if (queued) await this.host.settleAfterWrite();
     if (started === null) return null;
     await this.host.afterWrite(caller, started, [started.projectId]);
-    await this.workStarted?.(started, caller);
     return started;
   }
 
@@ -405,7 +399,6 @@ export class WorkService {
     if (replayed || next === undefined) return this.repeated((await this.answerOf(stamp))?.answer);
     await onHisWord?.(next.task);
     await this.host.afterWrite(caller, next.task, [next.task.projectId]);
-    if (request.stage === 'work' && next.task.work.stage === 'work') await this.workStarted?.(next.task, caller);
     return next.response;
   }
 
@@ -521,7 +514,6 @@ export class WorkService {
     if (admitting && queued && !replayed) await this.host.settleAfterWrite();
     if (replayed || next === undefined) return this.repeated((await this.answerOf(stamp))?.answer);
     await this.host.afterWrite(caller, next.task, [next.task.projectId]);
-    if (next.task.work.stage === 'work') await this.workStarted?.(next.task, caller);
     return next.response;
   }
 

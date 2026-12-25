@@ -4,7 +4,7 @@
  */
 import { type ApplyingAnswer, isOwner } from '@ferretry/core-asks/contract/v2';
 import { formatTaskRef, type Task, type TaskId, type TaskRef, type WorkStageRequest } from '../contract/index.ts';
-import { type BoardCaller, mutatingWork, type TranscriptEvent } from './lib/board/index.ts';
+import { type AlertAbout, type BoardCaller, mutatingWork, type TranscriptEvent } from './lib/board/index.ts';
 import { plural, type RealChange } from './lib/work/real-change.ts';
 import type { WorkHost, WorkPorts } from './lib/work/stage-service.ts';
 import { type TinyApplied, type TinyItem, TinyService } from './lib/work/tiny-service.ts';
@@ -35,7 +35,7 @@ export interface TinyNeeds {
   readonly change: (task: Task) => Promise<RealChange>;
   readonly focusOf: (ferret: string) => Promise<TaskRef | null>;
   readonly tail: (ferret: string, limit: number) => Promise<readonly TranscriptEvent[]>;
-  readonly send: (ferret: string, text: string, key: string) => Promise<void>;
+  readonly send: (ferret: string, text: string, key: string, about: AlertAbout) => Promise<void>;
   readonly move: (id: TaskId, request: WorkStageRequest, caller: BoardCaller) => Promise<unknown>;
   readonly note: (id: TaskId, text: string, requestId: string) => Promise<void>;
   readonly plan: (task: Task) => Promise<PlanWords>;
@@ -106,12 +106,13 @@ export function tinyWiring(needs: TinyNeeds) {
           return asked === undefined ? [] : [{ ...asked, close: item.close }];
         }),
     },
-    say: async (ferret, text, key) => {
+    say: async (ferret, text, key, about) => {
       await needs
-        .send(ferret, text, key)
+        .send(ferret, text, key, about)
         .catch((error: unknown) => needs.warn(`${ferret} could not be told about its tiny task: ${String(error)}`));
     },
-    tell: async (task, text, key) => await needs.send(task.assignee ?? task.owner, text, key),
+    tell: async (task, text, key) =>
+      await needs.send(task.assignee ?? task.owner, text, key, { task: task.id, start: true }),
     note: needs.note,
     noteDone: async (id, ferret, message) =>
       await needs.note(

@@ -26,8 +26,11 @@ const REFRESH_MIN_MS = 1_000;
 /** A connection that drops and returns several times in a row tells the open page ONCE, a moment after the first return (the rest are the same burst). */
 const BACK_COALESCE_MS = 250;
 
+/** The machine's client, with its events where the shell hands them. */
+export type RuntimeClient = AgendaCall & Partial<Pick<PluginClient, 'subscribe' | 'feed'>>;
+
 export interface AgendaRuntime {
-  readonly client: AgendaCall;
+  readonly client: RuntimeClient;
   readonly connection: DaemonConnection;
   readonly name: string;
   readonly store: AskStore;
@@ -44,8 +47,6 @@ export interface AgendaRuntime {
   /** Lets go of the transport events this runtime listens to. A disposed runtime does not read again. */
   readonly dispose: () => void;
 }
-
-export type RuntimeClient = AgendaCall & Partial<Pick<PluginClient, 'subscribe' | 'feed'>>;
 
 /** One machine's runtime over its client, the device's store and its answers. */
 export const createAgendaRuntime = (

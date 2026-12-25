@@ -18,7 +18,7 @@
 import { formatTaskRef, livePrs, type Task, type TaskId, workLaneOfTask } from '../../../contract/index.ts';
 import type { RiskTag, TaskRef, WorkMoveResponse, WorkStageRequest } from '../../../contract/index.ts';
 import { WorkMoveResponseSchema } from '../../../contract/index.ts';
-import { type BoardCaller, BoardError, withEvent } from '../board/index.ts';
+import { type AlertAbout, type BoardCaller, BoardError, withEvent } from '../board/index.ts';
 import { queueMoved } from '../board/queue-view.ts';
 import { requireStanding } from '../board/task-actions.ts';
 import { waitingOn } from './dependencies.ts';
@@ -95,8 +95,8 @@ export interface TinyPorts {
     /** The open items of one task, or of every task, each with its close. */
     open(task?: TaskId): Promise<readonly OpenTiny[]>;
   };
-  /** One message to a ferret, typed once per key. Never rejects. */
-  readonly say: (ferret: string, text: string, key: string) => Promise<void>;
+  /** One message to a ferret, typed once per key; `about` says what becomes of it when the ferret is stopped by then. Never rejects. */
+  readonly say: (ferret: string, text: string, key: string, about: AlertAbout) => Promise<void>;
   /** One line to the task's lead, kept until it is taken (a stopped ferret included); rejects when it could not be kept. */
   readonly tell: (task: Task, text: string, key: string) => Promise<void>;
   /** A line of the Board's own in the task's history; the same request twice is one line. */
@@ -112,6 +112,15 @@ export interface TinyPorts {
   readonly warn: (message: string) => void;
 }
 
+/** How often a done that finished nothing starts its ferret again, since the task last moved; after that its words stand on the task. */
+const MOST_WAKES = 2;
+/** What `noteDone` writes. */
+const DONE_NOTE = /^done: |says it is done$/u;
+/** Whether a done that finished nothing starts its ferret again: the done itself ended it, and done, woken, done, woken must not go in a circle. */
+const wakes = (task: Task): boolean => {
+  const since = task.history.slice(task.history.findLastIndex(event => event.type === 'staged') + 1);
+  return since.filter(event => event.type === 'note' && DONE_NOTE.test(event.text)).length < MOST_WAKES;
+};
 /** How much of a task's history is read: the line that says a question was asked is a note among others. */
 const HISTORY = 200;
 const said = (error: unknown): string => (error instanceof Error ? error.message : String(error));
@@ -203,15 +212,22 @@ export class TinyService {
             ferret,
             finish.kind === 'waits' ? waitsForAnotherWords(task) : finish.words,
             `tiny-done-${id}-${now}`,
+            { task: id, start: finish.kind === 'not-yet' && wakes(task) },
           );
         return true;
       } catch (error) {
-        // Not finished in silence: the task stays where it is and the ferret says it again.
+        // Not finished in silence: the task stays where it is and the ferret says it again. The done is kept, so that it is counted: one that
+        // could not even be kept starts nobody, or an error that lasts would go done, woken, done without end.
+        const kept = await this.ports.noteDone(id, ferret, message).then(
+          () => true,
+          () => false,
+        );
         this.ports.warn(`the done of ${ferret} on ${formatTaskRef(task)} was not finished: ${said(error)}`);
         await this.ports.say(
           ferret,
           `${formatTaskRef(task)} could not be finished just now: say it again with \`fy task stage ${task.id} built\`.`,
           `tiny-again-${id}-${now}`,
+          { task: id, start: kept && wakes(task) },
         );
         return true;
       }
@@ -231,18 +247,25 @@ export class TinyService {
         if (task === undefined || !isTinyAsk(task) || holderOf(task) !== ferret || !judgeable(task)) return false;
         const { verdict, change, worked } = await this.look(task);
         const newest = newestOf(change);
+        // Its turn just ended, so it is there; stopped in between, the words stand on the task and nothing is started for them.
+        const about = { task: id, start: false };
         if (verdict.kind === 'not-tiny')
-          await this.ports.say(ferret, await this.sentBack(task, verdict, { kind: 'daemon' }), `tiny-grown-${id}`);
+          await this.ports.say(
+            ferret,
+            await this.sentBack(task, verdict, { kind: 'daemon' }),
+            `tiny-grown-${id}`,
+            about,
+          );
         else if (verdict.kind === 'uncommitted')
-          await this.ports.say(ferret, uncommittedWords(task, verdict.files), `tiny-commit-${id}`);
+          await this.ports.say(ferret, uncommittedWords(task, verdict.files), `tiny-commit-${id}`, about);
         else if (verdict.kind === 'unseen') {
           // A turn in which it only read or asked says nothing yet: the line is for one that was seen working.
-          if (atWork(task) && worked) await this.ports.say(ferret, unseenWords(task), `tiny-link-${id}`);
+          if (atWork(task) && worked) await this.ports.say(ferret, unseenWords(task), `tiny-link-${id}`, about);
         } else if (verdict.kind === 'tiny') {
           if (verdict.unclear && !askedUnclear(task, newest))
-            await this.ports.say(ferret, await this.askUnclear(task, verdict), `tiny-rest-${id}-${newest}`);
+            await this.ports.say(ferret, await this.askUnclear(task, verdict), `tiny-rest-${id}-${newest}`, about);
           else if (!prOpen(task) && (await this.ports.item.state(id, newest)) === 'none')
-            await this.ports.say(ferret, sayFinishedWords(task, verdict.change), `tiny-say-${id}-${newest}`);
+            await this.ports.say(ferret, sayFinishedWords(task, verdict.change), `tiny-say-${id}-${newest}`, about);
         }
         return true;
       });
@@ -310,7 +333,10 @@ export class TinyService {
         kind: 'final',
       };
     if (newest === shown || verdict.kind !== 'tiny') return 'applied';
-    await this.ports.say(holderOf(task), sayFinishedWords(task, verdict.change), `tiny-say-${task.id}-${newest}`);
+    await this.ports.say(holderOf(task), sayFinishedWords(task, verdict.change), `tiny-say-${task.id}-${newest}`, {
+      task: task.id,
+      start: true,
+    });
     return {
       refused: `more was committed for ${ref} after this question was asked, so you have not been shown all of it. Its ferret is told to ask you again`,
       kind: 'final',

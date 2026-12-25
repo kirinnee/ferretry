@@ -29,13 +29,14 @@ const rig = async (change: RealChange, over: Partial<Task> = {}, kind: 'make' | 
   // Its ferret calls it tiny: the Board itself moves it to work with the quick mark.
   await world.work.triage(F1, { triage: triage({ kind, size: 'tiny' }) }, LEAD);
   world.store.cards.set(F1, { ...(world.store.cards.get(F1) as Task), ...over });
-  const said: { ferret: string; text: string; key: string }[] = [];
+  const said: { ferret: string; text: string; key: string; start: boolean }[] = [];
   const state = {
     change,
     edited: true,
     rounds: true,
     raiseFails: false,
     planFails: false,
+    doneFails: false,
     items: new Map<string, ItemState>(),
     closeFails: false,
     raised: [] as TinyItem[],
@@ -44,8 +45,8 @@ const rig = async (change: RealChange, over: Partial<Task> = {}, kind: 'make' | 
     warned: [] as string[],
     closed: [] as string[],
   };
-  const keep = async (ferret: string, text: string, key: string) => {
-    if (!said.some(each => each.key === key)) said.push({ ferret, text, key });
+  const keep = async (ferret: string, text: string, key: string, about: { start: boolean }) => {
+    if (!said.some(each => each.key === key)) said.push({ ferret, text, key, start: about.start });
   };
   const service = new TinyService({
     work: {
@@ -80,9 +81,12 @@ const rig = async (change: RealChange, over: Partial<Task> = {}, kind: 'make' | 
           })),
     },
     say: keep,
-    tell: async (_task, text, key) => await keep('lead', text, key),
+    tell: async (_task, text, key) => await keep('lead', text, key, { start: true }),
     note: async (id, text) => void (await world.board.act(id, { action: 'note', text }, { kind: 'daemon' })),
-    noteDone: async (_id, _ferret, message) => void state.notes.push(message),
+    noteDone: async (_id, _ferret, message) => {
+      if (state.doneFails) throw new Error('the store is down');
+      state.notes.push(message);
+    },
     move: async (id, request, caller) => await world.work.move(id, request, caller),
     plan: async task => {
       if (state.planFails) throw new Error('the rounds cannot be asked');
@@ -217,9 +221,40 @@ describe('a tiny task that says it is finished', () => {
     waits.world.store.cards.set('F2' as TaskId, boardTask({ id: 'F2' as TaskId, owner: 'lead' }));
     expect(await waits.service.done('lead', 'done')).toBe(true);
     expect(waits.state.said[0]?.text).toContain('waits on another task');
+    // It has nothing to do until that one is over, so the done that ended it does not start it again.
+    expect(waits.state.said[0]?.start).toBe(false);
     await expect(waits.stage('built')).rejects.toThrow();
     expect(waits.state.raised).toHaveLength(0);
     for (const { now } of [nothing, other, waits]) expect(now().work.stage).toBe('work');
+  });
+
+  it('should start its ferret again for a done that finished nothing, twice at most until the task moves', async () => {
+    const world = await rig(read(0, { uncommitted: ['src/badge.ts'] }));
+    for (const start of [true, true, false]) {
+      world.state.said.length = 0;
+      expect(await world.service.done('lead', 'x')).toBe(true);
+      expect(world.state.said.map(each => each.start)).toEqual([start]);
+      await world.world.board.act(F1, { action: 'note', text: 'done: x' }, { kind: 'daemon' });
+    }
+  });
+
+  it('should count a done that failed too, and start nobody for one that could not be kept', async () => {
+    const world = await rig(read(3));
+    world.state.raiseFails = true;
+    for (const start of [true, true, false]) {
+      world.state.said.length = 0;
+      world.state.notes.length = 0;
+      expect(await world.service.done('lead', 'x')).toBe(true);
+      expect(world.state.said[0]?.text).toContain('could not be finished just now');
+      expect(world.state.said.map(each => each.start)).toEqual([start]);
+      expect(world.state.notes).toEqual(['x']);
+      await world.world.board.act(F1, { action: 'note', text: 'done: x' }, { kind: 'daemon' });
+    }
+    const lost = await rig(read(3));
+    lost.state.raiseFails = true;
+    lost.state.doneFails = true;
+    expect(await lost.service.done('lead', 'x')).toBe(true);
+    expect(lost.state.said.map(each => each.start)).toEqual([false]);
   });
 
   it('should let the ferret itself take it back to its spec', async () => {

@@ -17,7 +17,7 @@ import {
 import { GitChangeRead } from './adapters/change-read.ts';
 import { AsksSpecTopics } from './adapters/spec-topics.ts';
 import { UnreviewedAsks } from './adapters/unreviewed-asks.ts';
-import type { BoardCaller } from './lib/board/index.ts';
+import type { AlertAbout, BoardCaller } from './lib/board/index.ts';
 import {
   ACCEPT,
   asksAgainWords,
@@ -116,8 +116,8 @@ export interface UnreviewedNeeds {
   readonly roundRoles: () => readonly RoundRolesSource[];
   readonly standing: (task: Task) => Promise<ReviewStanding>;
   readonly asks: Pick<AsksApiV2, 'raiseAgenda' | 'find' | 'show' | 'close' | 'topicFields' | 'standingTopic'>;
-  /** One message to a ferret, typed once per key. */
-  readonly send: (ferret: string, text: string, key: string) => Promise<void>;
+  /** One message to a ferret about a task, typed once per key; a stopped ferret is started again for it, or finds it on the task (`about`). */
+  readonly send: (ferret: string, text: string, key: string, about: AlertAbout) => Promise<void>;
   readonly projectName: (project: BoardProjectId) => Promise<string>;
   readonly otherwiseRefused: (task: Task) => Promise<Error | undefined>;
   readonly move: (id: TaskId, request: WorkStageRequest, caller: BoardCaller, requestId: string) => Promise<unknown>;
@@ -137,8 +137,8 @@ export function unreviewedWiring(needs: UnreviewedNeeds) {
   };
 
   /** The Board's ordinary message to the task's lead (a helper's goes to its lead). What it says also stands in the task's history. */
-  const tell = async (task: Task, text: string, key: string): Promise<void> =>
-    await needs.send(task.assignee ?? task.owner, text, key);
+  const tell = async (task: Task, text: string, key: string, start: boolean): Promise<void> =>
+    await needs.send(task.assignee ?? task.owner, text, key, { task: task.id, start });
 
   const items: NoReviewItems = {
     raise: async (entry, task, why, change) => {
