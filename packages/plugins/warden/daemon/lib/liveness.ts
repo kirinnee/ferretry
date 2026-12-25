@@ -38,8 +38,17 @@ export interface PaneWorkCounters {
  */
 export function paneWorkCounters(pane: string): PaneWorkCounters | undefined {
   if (!paneShowsActiveWork(pane)) return undefined;
-  const elapsed = /\(\s*(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?\s*(\d+)\s*s\b/u.exec(pane);
-  const tokens = /([\d.,]+)\s*(k?)\s*tokens/u.exec(pane.toLowerCase());
+  // The harness's OWN work line: `(12m 3s · …`, its clock followed by a dot. Static text anywhere else on the screen (a finished line above,
+  // `(45s` in a draft, a queued message or a task list below) is never the running clock, and the clock is life only when it grows. The last such
+  // line wins; only a screen with none reads any clock, the first, as before.
+  const spinner = pane
+    .split('\n')
+    .filter(line => /\(\s*(?:\d+\s*h\s*)?(?:\d+\s*m\s*)?\d+\s*s\s*[·•∙]/u.test(line))
+    .at(-1);
+  const elapsed = /\(\s*(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?\s*(\d+)\s*s\b/u.exec(spinner ?? pane);
+  const tokens =
+    /([\d.,]+)\s*(k?)\s*tokens/u.exec((spinner ?? pane).toLowerCase()) ??
+    /([\d.,]+)\s*(k?)\s*tokens/u.exec(pane.toLowerCase());
   const counters: PaneWorkCounters = {
     ...(elapsed === null
       ? {}
@@ -167,6 +176,11 @@ export interface LivenessTrack {
   readonly judgedAt?: string;
   /** The last answer was `unsure` (or the call failed): the frozen backstop keeps counting inside the re-ask window. */
   readonly judgedUnsure?: boolean;
+  /**
+   * How many answers in a row said `working`: each one leaves the ferret alone longer (15 min, then 30, 60, up to four hours).
+   * Ended by a new turn (a new track) or by a sign of life (the ferret is revived).
+   */
+  readonly judgedStreak?: number;
   /** When it was judged frozen. Cleared when any strong life-sign returns. */
   readonly frozenAt?: string;
   /** Consecutive ticks whose verdict was frozen: two are needed before it is believed. */
@@ -290,14 +304,35 @@ export function foldLivenessSample(
   };
 }
 
+/**
+ * Whether a ferret's whole look is due: none was taken yet, or the last one is at least `everyMs` old LESS half a look. A round
+ * that starts a few milliseconds early, or a whole look stamped late in its round, must not push the next one a full look
+ * further (45 s in place of 30, 90 in place of 60). Pure.
+ */
+export function wholeLookDue(lastMs: number | undefined, nowMs: number, everyMs: number, tickMs: number): boolean {
+  return lastMs === undefined || nowMs - lastMs >= everyMs - tickMs / 2;
+}
+
 export interface ReflexSettings {
   /** No life-sign of any kind for this long earns one nudge. */
   readonly nudgeAfterSeconds: number;
   /** No strong life-sign for this long — after the nudge, when nudging is allowed — is frozen. */
   readonly frozenAfterSeconds: number;
-  /** The tick, seconds: a subprocess seen within two ticks counts as running now. */
+  /** The look, seconds. */
   readonly tickSeconds: number;
+  /**
+   * The unit the short windows are measured in, seconds (absent = the look): a subprocess seen within two of them counts as
+   * running now, and a frozen verdict needs looks spanning one of them. A window in looks would be halved by a faster look.
+   */
+  readonly judgingSeconds?: number;
 }
+
+/** The unit of the short windows: the settings' own, else the look. */
+const judgingOf = (settings: ReflexSettings): number => settings.judgingSeconds ?? settings.tickSeconds;
+
+/** How many looks in a row make a frozen verdict believed: the first and the last one judging-unit apart (two at a 30 s look, three at 15). */
+const frozenLooksOf = (settings: ReflexSettings): number =>
+  1 + Math.max(1, Math.round(judgingOf(settings) / settings.tickSeconds));
 
 type ReflexVerdict = 'alive' | 'nudge' | 'frozen';
 
@@ -326,7 +361,7 @@ export function reflexAssess(
 ): ReflexAssessment {
   const anchorMs = Date.parse(track.anchorAt);
   const ages = ledgerAges(track.ledger, nowMs, Number.isFinite(anchorMs) ? anchorMs : nowMs);
-  const subprocessRunning = ages.subprocess <= 2 * settings.tickSeconds;
+  const subprocessRunning = ages.subprocess <= 2 * judgingOf(settings);
   const strongQuietSeconds = Math.min(
     ages.transcript,
     ages.tokenAdvance,
@@ -357,7 +392,7 @@ export interface ReflexStep {
 }
 
 /**
- * One reflex step. A frozen verdict must hold on TWO consecutive ticks before it is believed: one late
+ * One reflex step. A frozen verdict must hold on consecutive looks spanning one judging unit (30 s: two looks at a 30 s look, three at 15 s) before it is believed: one late
  * observation must never mark a ferret frozen. A returning strong life-sign ends the episode — the nudge
  * and the frozen mark both clear — and a `suspended` ferret (waiting by declaration, or interactive) is
  * never nudged or frozen at all.
@@ -371,8 +406,20 @@ export function reflexStep(
   const assessment = reflexAssess(track, nowMs, settings, options.nudgeAllowed);
   const verdict = options.suspended ? 'alive' : assessment.verdict;
   if (verdict === 'alive') {
-    const revived = assessment.strongQuietSeconds < settings.nudgeAfterSeconds;
-    const { nudgedAt: _nudged, frozenAt: _frozen, judgedAt: _judged, judgedUnsure: _unsure, ...rest } = track;
+    // A sign of life ends the episode: one that came AFTER the nudge (a nudge asked for at the model's word may come before the five
+    // quiet minutes, so the plain five minutes would read every such nudge as already answered), else the plain five minutes.
+    const nudgedAtMs = track.nudgedAt === undefined ? Number.NaN : Date.parse(track.nudgedAt);
+    const revived = Number.isFinite(nudgedAtMs)
+      ? assessment.strongQuietSeconds < Math.max(0, nowMs - nudgedAtMs) / 1000
+      : assessment.strongQuietSeconds < settings.nudgeAfterSeconds;
+    const {
+      nudgedAt: _nudged,
+      frozenAt: _frozen,
+      judgedAt: _judged,
+      judgedUnsure: _unsure,
+      judgedStreak: _streak,
+      ...rest
+    } = track;
     return {
       track: revived ? { ...rest, frozenTicks: 0 } : { ...track, frozenTicks: 0 },
       nudge: false,
@@ -386,7 +433,7 @@ export function reflexStep(
     return { track: { ...fresh, nudgedAt: isoFromMs(nowMs), frozenTicks: 0 }, nudge: true, frozen: false, assessment };
   }
   const frozenTicks = track.frozenTicks + 1;
-  const confirmed = frozenTicks >= 2 && track.frozenAt === undefined;
+  const confirmed = frozenTicks >= frozenLooksOf(settings) && track.frozenAt === undefined;
   return {
     track: { ...track, frozenTicks, ...(confirmed ? { frozenAt: isoFromMs(nowMs) } : {}) },
     nudge: false,
@@ -412,6 +459,7 @@ const DEFAULT_REFLEX_FROZEN_SECONDS = 900;
 export function reflexSettingsFor(
   config: { readonly nudgeAfterSeconds?: number; readonly killAfterSeconds?: number },
   tickSeconds: number,
+  judgingSeconds?: number,
 ): ReflexSettings {
   const nudgeAfterSeconds =
     config.nudgeAfterSeconds !== undefined && config.nudgeAfterSeconds > 0
@@ -421,7 +469,12 @@ export function reflexSettingsFor(
     config.killAfterSeconds !== undefined && config.killAfterSeconds > 0
       ? config.killAfterSeconds
       : DEFAULT_REFLEX_FROZEN_SECONDS;
-  return { nudgeAfterSeconds, frozenAfterSeconds: Math.max(frozen, nudgeAfterSeconds + tickSeconds), tickSeconds };
+  return {
+    nudgeAfterSeconds,
+    frozenAfterSeconds: Math.max(frozen, nudgeAfterSeconds + (judgingSeconds ?? tickSeconds)),
+    tickSeconds,
+    ...(judgingSeconds === undefined ? {} : { judgingSeconds }),
+  };
 }
 
 /** The later of two instants, either of which may be missing. */

@@ -70,4 +70,21 @@ describe('Usage provides the budget standing to Logins', () => {
       await h.stop();
     }
   });
+
+  test('Logins can ask whether a budget names a login, measured or not', async () => {
+    const names = async (config: Record<string, unknown>) => {
+      const h = await host(config);
+      try {
+        const budgets = ask?.();
+        if (budgets === undefined || budgets === 'unavailable') throw new Error('no provider for usage');
+        return [budgets.names?.('work'), budgets.names?.('spare')];
+      } finally {
+        await h.stop();
+      }
+    };
+    expect(await names({ 'usage.yaml': { budgets: { work: { daily: { trigger: 5 } } } } })).toEqual([true, false]);
+    expect(await names({})).toEqual([false, false]);
+    // A file that does not check cannot be answered from.
+    expect(await names({ 'usage.yaml': { budgets: 'none' } })).toEqual([undefined, undefined]);
+  });
 });

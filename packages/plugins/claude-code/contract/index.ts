@@ -14,6 +14,7 @@ import {
 } from '@ferretry/kernel/contract';
 import type { Word } from '@ferretry/kernel/contract';
 import { z } from 'zod';
+import { hooksItemAgentHeld } from './agent-hold.ts';
 import { configDef } from './config-def.ts';
 import {
   DiscoverySchema,
@@ -25,9 +26,12 @@ import {
   type SettingsItem,
   SettingsItemSchema,
 } from './wire.ts';
+import { settingsAddressSentences } from './address-facts.ts';
 import { launchFlagsLoosen } from './launch-flags.ts';
+import { settingsItemAgentHeld } from './settings-hold.ts';
 
 export * from './wire.ts';
+export { hooksItemAgentHeld } from './agent-hold.ts';
 export { launchFlagsKept } from './launch-flags.ts';
 
 /** The harness key and plugin id. */
@@ -258,8 +262,10 @@ export const CLAUDE_CODE_CONFIG = configDef(
  * switches): the same loosening as a looser `permissionMode`, so an agent's edit waits for the owner and the owner's own
  * edit does not. The launch drops those flags anyway (`./launch-flags.ts`); the hold is so none is ever written unseen.
  */
-export const settingsItemLoosens: Loosens<SettingsItem> = (before, after) =>
-  launchFlagsLoosen(before?.flags ?? [], after.flags ?? []);
+export const settingsItemLoosens: Loosens<SettingsItem> = (before, after) => [
+  ...launchFlagsLoosen(before?.flags ?? [], after.flags ?? []),
+  ...settingsAddressSentences(before, after),
+];
 
 /** `config/claude-code/settings/<name>.yaml`: a settings document and its launch flags. */
 export const CLAUDE_CODE_SETTINGS = configDef(
@@ -269,10 +275,16 @@ export const CLAUDE_CODE_SETTINGS = configDef(
     schema: SettingsItemSchema,
     axis: 'configure',
     loosens: settingsItemLoosens,
+    heldForAgents: settingsItemAgentHeld,
   }),
 );
 
-/** `config/claude-code/hooks/<name>.yaml`. */
+/**
+ * `config/claude-code/hooks/<name>.yaml`. `loosens: neverLoosens` keeps the OWNER's own ways in as they are (the Harness page,
+ * `fy harness claude-code hooks add`: a passkey on each would be a new prompt). A hook is a command run in every ferret that
+ * names it, so an AGENT's add or change, and a text that reached the disk unacknowledged, is HELD for the owner
+ * (`heldForAgents`: `hooksItemAgentHeld`), as a Codex hook is. Taking hooks away waits too (a hook can be a guard).
+ */
 export const CLAUDE_CODE_HOOKS = configDef(
   defineConfig({
     collection: 'claude-code/hooks',
@@ -280,6 +292,7 @@ export const CLAUDE_CODE_HOOKS = configDef(
     schema: HooksItemSchema,
     axis: 'configure',
     loosens: neverLoosens,
+    heldForAgents: hooksItemAgentHeld,
   }),
 );
 

@@ -278,6 +278,21 @@ describe('what Jev did before an investigation', () => {
       { kind: 'sus_thinking', jevOn: false, force: true, last: { verdict: 'skipped', why: 'jev_cap' } },
       { verdict: 'skipped', why: 'jev_cap' },
     ],
+    [
+      'the last word is "busy" (never lands in an investigation record) and the layer is on, forced',
+      { kind: 'sus_thinking', jevOn: true, force: true, last: { verdict: 'not_asked', why: 'busy' } },
+      { verdict: 'not_asked', why: 'forced' },
+    ],
+    [
+      'the last word is "busy" and the layer is on, not forced',
+      { kind: 'sus_thinking', jevOn: true, force: false, last: { verdict: 'not_asked', why: 'busy' } },
+      { verdict: 'not_asked', why: 'no_record' },
+    ],
+    [
+      'the last word is "busy" and the layer is off',
+      { kind: 'sus_thinking', jevOn: false, force: false, last: { verdict: 'not_asked', why: 'busy' } },
+      { verdict: 'off' },
+    ],
     ['the layer is off', { kind: 'sus_thinking', jevOn: false, force: true }, { verdict: 'off' }],
     ['a forced run', { kind: 'sus_thinking', jevOn: true, force: true }, { verdict: 'not_asked', why: 'forced' }],
     [

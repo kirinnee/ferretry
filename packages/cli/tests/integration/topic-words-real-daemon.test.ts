@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
 
 /**
- * THE WORDS OF THE ASKS INSTRUCTION ARE TRUE, end to end and offline: a made-up ferret reads `core/asks/instructions/asks.md`
+ * THE WORDS OF THE ASKS INSTRUCTION ARE TRUE, end to end and offline: a made-up ferret reads `core/asks/instructions/agenda.md`, `topics.md`, `agenda-topics.md`
  * and does what it says with the REAL `fy` against a REAL `fyd`: makes a topic, raises a choice and a to-do from the shapes
  * the text names (`fy agenda add --file`), reads them again with `fy agenda all`, rewrites one whole with `fy agenda put`
  * (the refusal of a rewrite that names nothing says the command), takes his answer as the next round, and finishes with
@@ -18,10 +18,14 @@ let daemon: RealDaemon;
 let scratch: string;
 
 beforeAll(async () => {
-  daemon = await bootRealDaemon([
-    { id: 'fx-lead', mode: 'auto' },
-    { id: 'fx-other', mode: 'auto' },
-  ]);
+  daemon = await bootRealDaemon(
+    [
+      { id: 'fx-lead', mode: 'auto' },
+      { id: 'fx-other', mode: 'auto' },
+    ],
+    {},
+    { workOn: true },
+  );
   scratch = await mkdtemp(join(tmpdir(), 'fy-topic-words-'));
 });
 afterAll(async () => {
@@ -259,9 +263,7 @@ describe('the start text, with the real CLI and a real daemon', () => {
     try {
       const ran = await quiet.fy('fx-new', ['topic', 'ls']);
       expect(ran.code).toBe(0);
-      expect(ran.out.trim()).toBe(
-        'Yours: none. (A lead makes one with `fy topic new --file t.yaml`; a helper tells its lead.)',
-      );
+      expect(ran.out.trim()).toBe('Yours: none. (A topic is made with `fy topic new --file t.yaml`.)');
     } finally {
       await quiet.dispose();
     }

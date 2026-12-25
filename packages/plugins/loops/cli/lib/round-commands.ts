@@ -14,12 +14,12 @@ import {
   LoopsEndpoints,
   type RoundsAnswer,
 } from '../../contract/index.ts';
-import { renderDesign, renderFindings, renderRound, renderRuling, renderVerdict } from './round-render.ts';
+import { renderFindings, renderRound, renderRuling, renderVerdict } from './round-render.ts';
 
 const OK = 0;
 const USAGE = 2;
 
-type RoundVerb = 'round show' | 'round finding' | 'round verdict' | 'round rule' | 'round design';
+type RoundVerb = 'round show' | 'round finding' | 'round verdict' | 'round rule';
 
 /** A sentence for a person: how they asked is wrong. Thrown by the readers below, answered as usage before anything is sent. */
 class Usage extends Error {}
@@ -252,7 +252,24 @@ export function buildRoundVerbs(client: PluginClient, io: TerminalIo): Record<Ro
       if (round !== undefined && !/^[1-9][0-9]{0,5}$/u.test(round)) return usage('--round is a whole number from 1');
       const json = has(invocation, 'json');
       const answer = await readRound(api, task, round);
-      io.out(json ? JSON.stringify(answer) : renderRound(answer));
+      // The small notes of the whole run are listed, so the other rounds' findings are read too (never for --json or a named round).
+      const others =
+        json || round !== undefined || answer.round === null
+          ? []
+          : // One round that cannot be read must not stop the one asked for: its notes are left out, the rest is shown.
+            (
+              await Promise.allSettled(
+                answer.rounds.filter(n => n !== answer.round?.n).map(n => readRound(api, task, String(n))),
+              )
+            ).flatMap(each => (each.status === 'fulfilled' ? [each.value] : []));
+      io.out(
+        json
+          ? JSON.stringify(answer)
+          : renderRound(
+              answer,
+              others.flatMap(other => other.round?.findings ?? []),
+            ),
+      );
       return OK;
     },
     'round finding': async invocation => {
@@ -286,28 +303,11 @@ export function buildRoundVerbs(client: PluginClient, io: TerminalIo): Record<Ro
       io.out(renderVerdict(answer));
       return OK;
     },
-    'round design': async invocation => {
-      const task = taskOf(invocation);
-      if (task === undefined) return usage('name the task (for example F12)');
-      const parsed = LoopsEndpoints.submitDesign.request.safeParse({
-        decision: textOf(invocation, 'decision'),
-        invariant: textOf(invocation, 'invariant'),
-        why: textOf(invocation, 'why'),
-      });
-      if (!parsed.success)
-        return usage(
-          `the design answer is not usable: --decision patch|redesign, --invariant and --why are all required (${parsed.error.issues[0]?.path.join('.') ?? ''} ${parsed.error.issues[0]?.message ?? ''})`.trim(),
-        );
-      const answer = await api.submitDesign({ params: { task }, body: parsed.data, headers: headers() });
-      io.out(renderDesign(answer));
-      return OK;
-    },
   };
   return {
     'round rule': guarded(verbs['round rule']),
     'round show': guarded(verbs['round show']),
     'round finding': guarded(verbs['round finding']),
     'round verdict': guarded(verbs['round verdict']),
-    'round design': guarded(verbs['round design']),
   };
 }

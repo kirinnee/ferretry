@@ -1,0 +1,21 @@
+
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Sonnet 4.5 · API Usage Billing
+ ▝▝   ▝▝   /work
+
+⚠ Claude Sonnet 4.5 retired November 30, 2026 · /model to switch
+
+❯ first task
+
+● working 0 working 1 working 2 working 3 working 4 working 5 working 6 working 7 working 8 working
+  9 working 10
+
+❯ SECOND message
+
+●
+
+✢ Choreographing… (3s · ↓ 15 tokens)
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · esc to interrupt

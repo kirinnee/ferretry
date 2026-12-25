@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it, jest } from 'bun:test';
+import { useState } from 'react';
 
 import {
   browserTrailStorage,
@@ -11,6 +12,7 @@ import {
   useRouter,
 } from '../../../src/router/router.tsx';
 import { type Route, routeTable } from '../../../src/router/routes.ts';
+import { UnsavedChangesGuard, useAskBeforeLeaving, useReportUnsaved } from '../../../src/compose/unsaved-guard.tsx';
 import { interact, type Mounted, mount } from '../../support/dom.ts';
 
 /** The route table these tests run against: one per-daemon screen, `session/:id`, and the shell's own pages. */
@@ -141,10 +143,16 @@ class FakeBrowser extends EventTarget {
   readonly entries: FakeEntry[];
   index = 0;
   backCalls = 0;
+  /** Every `history.go` the page asked for. */
+  readonly steps: number[] = [];
   readonly history = {
     back: (): void => {
       this.backCalls += 1;
       this.go(-1);
+    },
+    go: (delta: number): void => {
+      this.steps.push(delta);
+      this.go(delta);
     },
     pushState: (state: unknown, _title: string, url?: string | URL | null): void => {
       this.entries.splice(this.index + 1, this.entries.length, { state, url: this.resolve(url) });
@@ -218,6 +226,9 @@ function EntryProbe() {
       <output data-entry={router.entryKey} data-kind={kindName(router.route)} data-previous={router.previousPath ?? ''}>
         {kindName(router.route)}
       </output>
+      <button type="button" data-act="home" onClick={() => router.navigate('/d/daemon-a')}>
+        home
+      </button>
       <button type="button" data-act="push" onClick={() => router.navigate('/d/daemon-a/settings')}>
         push
       </button>
@@ -233,6 +244,31 @@ function EntryProbe() {
       </button>
       <button type="button" data-act="back-elsewhere" onClick={() => router.back('/d/daemon-b')}>
         back elsewhere
+      </button>
+    </div>
+  );
+}
+
+/** A form with typed words, drawn only by the settings page, as a real one is: drawing another page drops it. */
+interface FormState {
+  readonly dirty: boolean;
+  readonly keptElsewhere?: boolean;
+}
+function SettingsForm(form: FormState) {
+  return useRouter().route.kind === 'daemon-settings' ? <TypedWords {...form} /> : null;
+}
+function TypedWords({ dirty, keptElsewhere }: FormState) {
+  const router = useRouter();
+  const leave = useAskBeforeLeaving();
+  const [saved, setSaved] = useState(false);
+  useReportUnsaved(dirty && !saved, keptElsewhere);
+  return (
+    <div data-form="">
+      <button type="button" data-act="save" onClick={() => setSaved(true)}>
+        save
+      </button>
+      <button type="button" data-act="link" onClick={() => leave(() => router.navigate('/d/daemon-b'))}>
+        link
       </button>
     </div>
   );
@@ -649,5 +685,252 @@ describe('RouterProvider onAddress (shell contract S3)', () => {
     expect(heard[0]).toContain('/d/daemon-a/projects#deep/x');
     expect(heard[1]).toContain('/d/daemon-a/session/two');
     await view.unmount();
+  });
+});
+
+/* ---------- Back and Forward with unsaved text on the page ---------- */
+
+describe('RouterProvider with unsaved text on the page', () => {
+  /** Two entries behind and one ahead of a settings page that holds typed words; the page's own words prove it was never redrawn. */
+  const dirtyPage = async (form: FormState = { dirty: true }, browser = new FakeBrowser('/d/daemon-b')) => {
+    const storage = new MemoryTrailStorage();
+    const seen: string[] = [];
+    const view = await mount(
+      <RouterProvider
+        parseRoute={parse}
+        browser={browser as unknown as Window}
+        newEntryKey={countingKeys()}
+        trailStorage={storage}
+      >
+        <UnsavedChangesGuard>
+          <EntryProbe />
+          <SettingsForm {...form} />
+        </UnsavedChangesGuard>
+      </RouterProvider>,
+    );
+    browser.addEventListener('popstate', () => seen.push(browser.location.pathname));
+    await press(view, 'home');
+    await press(view, 'push');
+    return { browser, storage, view, seen };
+  };
+  const question = (): Element | null => document.querySelector('[role="dialog"]');
+  const answer = async (which: 'keep' | 'discard'): Promise<void> =>
+    await interact(() => document.querySelector<HTMLElement>(`[data-unsaved-${which}]`)?.click());
+
+  it('holds the browser’s Back, asks with the address home again, and Stay leaves page, address and trail as they were', async () => {
+    const { browser, storage, view, seen } = await dirtyPage();
+    try {
+      const entries = structuredClone(browser.entries.map(entry => entry.state));
+      const trail = trailOf(storage);
+
+      await interact(() => browser.go(-1));
+
+      expect(question()?.textContent).toContain('Leave without saving?');
+      expect(browser.location.pathname).toBe('/d/daemon-a/settings');
+      expect(kindOf(view)).toBe('settings');
+      expect(entryOf(view)).toBe('entry-3');
+      expect(seen).toEqual([]);
+
+      await answer('keep');
+
+      expect(question()).toBeNull();
+      expect(view.container.querySelector('[data-form]')).not.toBeNull();
+      expect(browser.entries.map(entry => entry.state)).toEqual(entries);
+      expect(browser.index).toBe(2);
+      expect(trailOf(storage)).toEqual(trail);
+
+      // A Stay is an answer to that press only: the next Back asks again.
+      await interact(() => browser.go(-1));
+      expect(question()).not.toBeNull();
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  it('makes the very step that was asked for on Leave, two entries back included, and asks nothing on the way', async () => {
+    const { browser, view } = await dirtyPage();
+    try {
+      await interact(() => browser.go(-2));
+      expect(browser.index).toBe(2);
+
+      await answer('discard');
+
+      expect(browser.index).toBe(0);
+      expect(browser.steps).toEqual([2, -2]);
+      expect(entryOf(view)).toBe('entry-1');
+      expect(question()).toBeNull();
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  it('holds Forward the same way', async () => {
+    const { browser, view } = await dirtyPage();
+    try {
+      browser.entries.push({
+        state: { fyEntry: 'entry-9', fyIndex: 3 },
+        url: new URL('https://pwa.example.test/d/daemon-a'),
+      });
+
+      await interact(() => browser.go(1));
+      expect(browser.index).toBe(2);
+      await answer('discard');
+
+      expect(browser.index).toBe(3);
+      expect(entryOf(view)).toBe('entry-9');
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  it('reads a second Back while the question is open as Stay, and asks again on the next one', async () => {
+    const { browser, view } = await dirtyPage();
+    try {
+      await interact(() => browser.go(-1));
+      await interact(() => browser.go(-1));
+      expect(question()).toBeNull();
+      expect(browser.index).toBe(2);
+      expect(kindOf(view)).toBe('settings');
+
+      await interact(() => browser.go(-1));
+      expect(question()).not.toBeNull();
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  it('comes home when another Back lands before the way home does, and then asks once', async () => {
+    const { browser, view, seen } = await dirtyPage();
+    try {
+      // The browser makes a page's own step later than it is asked for: the second press lands first.
+      const later: number[] = [];
+      browser.history.go = ((delta: number) => void later.push(delta)) as History['go'];
+      jest.useFakeTimers();
+      browser.go(-1);
+      browser.go(-1);
+      expect(browser.index).toBe(0);
+      browser.go(later.shift() as number);
+      expect(browser.index).toBe(1);
+      expect(question()).toBeNull();
+      jest.advanceTimersByTime(59);
+      expect(later, 'the steps may still be coming').toEqual([]);
+      jest.advanceTimersByTime(1);
+      expect(later).toEqual([1]);
+      jest.useRealTimers();
+
+      await interact(() => browser.go(later.shift() as number));
+
+      expect(browser.index).toBe(2);
+      expect(question()).not.toBeNull();
+      expect(kindOf(view)).toBe('settings');
+      expect(seen).toEqual([]);
+    } finally {
+      jest.useRealTimers();
+      await view.unmount();
+    }
+  });
+
+  it('asks nothing when a sheet’s own entry is closed, or when a page pushes an entry itself', async () => {
+    const { browser, view, seen } = await dirtyPage();
+    try {
+      browser.history.pushState({ ...(browser.current.state as object), fyBackDismiss: 'sheet' }, '');
+      await interact(() => browser.go(-1));
+      expect(question()).toBeNull();
+      expect(kindOf(view)).toBe('settings');
+
+      await interact(() => browser.foreignPush({}, '/d/daemon-a/settings#part'));
+      expect(question()).toBeNull();
+      expect(browser.steps).toEqual([]);
+      expect(seen).toHaveLength(2);
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  it('keeps to the answer when the form is saved while the question is open, and asks nothing after that', async () => {
+    const { browser, view } = await dirtyPage();
+    try {
+      await interact(() => browser.go(-1));
+      await press(view, 'save');
+      expect(browser.index).toBe(2);
+      await answer('keep');
+      expect(kindOf(view)).toBe('settings');
+      expect(browser.index).toBe(2);
+
+      await interact(() => browser.go(-1));
+      expect(question()).toBeNull();
+      expect(entryOf(view)).toBe('entry-2');
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  it('lets Back through at once where the words are kept elsewhere, while a link still asks', async () => {
+    const { browser, view } = await dirtyPage({ dirty: true, keptElsewhere: true });
+    try {
+      await press(view, 'link');
+      expect(question()).not.toBeNull();
+      await answer('keep');
+
+      await interact(() => browser.go(-1));
+      expect(question()).toBeNull();
+      expect(browser.steps).toEqual([]);
+      expect(entryOf(view)).toBe('entry-2');
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  it('stands before the router’s own listener even where a window runs them only in the order they came', async () => {
+    const browser = new FakeBrowser('/d/daemon-b');
+    const listen = browser.addEventListener.bind(browser);
+    browser.addEventListener = (type: string, listener: EventListenerOrEventListenerObject | null) =>
+      listen(type, listener);
+    const { view, seen } = await dirtyPage({ dirty: true }, browser);
+    try {
+      await interact(() => browser.go(-1));
+      expect(question()).not.toBeNull();
+      expect(kindOf(view)).toBe('settings');
+      expect(seen).toEqual([]);
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  it('holds nothing once the app is gone', async () => {
+    const { browser, view, seen } = await dirtyPage();
+    await view.unmount();
+
+    browser.go(-1);
+
+    expect(browser.steps).toEqual([]);
+    expect(browser.index).toBe(1);
+    expect(seen).toEqual(['/d/daemon-a']);
+  });
+
+  it('leaves a clean page at once, with one step and no question', async () => {
+    const { browser, view, seen } = await dirtyPage({ dirty: false });
+    try {
+      await interact(() => browser.go(-1));
+      expect(question()).toBeNull();
+      expect(browser.steps).toEqual([]);
+      expect(browser.entries).toHaveLength(3);
+      expect(entryOf(view)).toBe('entry-2');
+      expect(seen).toEqual(['/d/daemon-a']);
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  it('does not ask a second time about the page’s own way back, which has asked already', async () => {
+    const { browser, view } = await dirtyPage();
+    try {
+      await press(view, 'back');
+      expect(question()).toBeNull();
+      expect(browser.backCalls).toBe(1);
+      expect(entryOf(view)).toBe('entry-2');
+    } finally {
+      await view.unmount();
+    }
   });
 });

@@ -1,14 +1,18 @@
 import type { FerretId } from '@ferretry/core-ferrets/contract';
-import { milliseconds } from '@ferretry/std';
+import { instantFromEpochMs, milliseconds } from '@ferretry/std';
 import { boardReader } from '../board.ts';
 import { StateMachineMembers, StateOutageStore, StateWardenJevCheckLog } from '../adapters/index.ts';
 import { exchangeSends, limitedFerrets, withLiveness, withRateLimited } from '../fleet.ts';
+import { conversationIdleAlone } from '../idle-alone-port.ts';
 import { onceFiled } from '../lib/filed-reports.ts';
+import { tellDriven } from '../lib/driven-sightings.ts';
 import { fleetAccountHealth } from '../lib/fleet-account-health.ts';
-import { conversationStuckInbox, conversationStuckInput } from '../stuck-ports.ts';
+import { maskedRedactor } from '../lib/masked-redactor.ts';
+import { conversationStuckInbox, conversationStuckInput, drivenFerrets } from '../stuck-ports.ts';
 import { keptJobsSection } from '../lib/focus-task.ts';
 import { INBOX_STUCK_REF, StuckInboxList } from '../lib/inbox-stuck-list.ts';
 import { INPUT_STUCK_REF, StuckInputList } from '../lib/input-stuck-list.ts';
+import { stuckRowSourcesOf } from '../lib/stuck-work-rows.ts';
 import { BlessingTracker, WardenSweepService, type WardenSweepPorts, type WardenSweepSettings } from '../lib/sweep.ts';
 import { wardenTriggerEnabled } from '../lib/triggers.ts';
 import { hostLoad } from '../host-load.ts';
@@ -60,7 +64,9 @@ function register({
   readonly late: Pick<
     WardenBindings,
     | 'investigationsHeld'
+    | 'jevHeld'
     | 'selfWatch'
+    | 'loadWait'
     | 'facts'
     | 'stuckPorts'
     | 'waitingForReset'
@@ -76,6 +82,7 @@ function register({
     | 'loop'
     | 'outage'
     | 'mcpOutdated'
+    | 'driven'
   >;
 }) {
   /** The board as the Warden reads it (the sweep and the done check): off, no port. */
@@ -94,6 +101,7 @@ function register({
   };
   const ports: WardenSweepPorts = {
     investigationsHeld: late.investigationsHeld,
+    jevHeld: late.jevHeld,
     orphans: {
       // Every orphaned card nobody can be messaged about is a row of ONE item on the machine board, as v4 listed
       // them (a standing raise): the same item while the list changes, nothing written when it is the same,
@@ -124,6 +132,30 @@ function register({
     // The zone a device really reported (memory only): a message that names a time says it there. None: UTC, named.
     reportedZone: () => host.usage()?.reportedTimeZone?.(),
     feed: { board: async ferret => await agenda.feed(ferret) },
+    // The ferrets the owner drives: seen and told, nothing pressed, started or stopped (`lib/driven-sightings.ts`).
+    driven: {
+      tell: async sightings => {
+        const mask = async (text: string): Promise<string> =>
+          await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(text));
+        await tellDriven(
+          {
+            standing: async (sessionId, sourceRef) => await agenda.noticeStanding(sessionId, sourceRef),
+            raise: async (sessionId, notice) =>
+              (await agenda.notice(sessionId, {
+                sourceRef: notice.sourceRef,
+                subject: await mask(notice.subject),
+                why: await mask(notice.why),
+                context: await mask(notice.context),
+                howToResolve: notice.howToResolve,
+              })) !== 'rejected',
+            open: async () => (await agenda.openOldNotices()).map(({ id, key }) => ({ id, key })),
+            close: async ids => await agenda.closeOldNotices(ids),
+            nameOf: async sessionId => (await ferrets.get(sessionId as FerretId).catch(() => undefined))?.name,
+          },
+          sightings,
+        );
+      },
+    },
     fleet: {
       fleet: async () => {
         const fleet = await fleetNow();
@@ -168,20 +200,21 @@ function register({
     inboxFix: late.inboxFix,
     // Board off (or not loaded): no port, so no card is reported orphaned and none is cleared.
     board: wardenBoard,
-    // The send ledgers: a sub-ferret overdue on a report its parent asked for is flagged `report_overdue`, nudged
-    // once, and its parent told (a ferret that declared a wait or said `signal done` is skipped).
+    // The send ledgers: an overdue sub-ferret is flagged `report_overdue`, nudged once, its parent told (waiting or done ferrets are skipped).
     exchanges: { sends: async ferret => await exchangeSends(conversation, ferret as FerretId) },
-    // A message of ours typed and never sent, and a queue stuck far past due (B187): both checks read Conversation's
-    // ledger and queue, act only through its verified paths, and list a ferret on ONE machine notice each.
+    // A ferret that works alone, whose turn is over, and that never said done: one push, then the way up (`idle-alone.ts`).
+    idleAlone: conversationIdleAlone(conversation, agenda, ferrets, late),
+    // Our typed-and-unsent message and a queue stuck past due (B187): read from Conversation, acted on only through its verified paths, ONE notice each.
     stuckInput: conversationStuckInput(
       conversation,
       new StuckInputList(new StateMachineMembers(kernel.state, INPUT_STUCK_REF), machineNotices, nowIso),
       { record: (type, data) => kernel.log.info(type, data) },
-      ferrets,
+      drivenFerrets(ferrets, late),
     ),
     stuckInbox: conversationStuckInbox(
       conversation,
       new StuckInboxList(new StateMachineMembers(kernel.state, INBOX_STUCK_REF), machineNotices, nowIso),
+      drivenFerrets(ferrets, late),
     ),
     nowMs,
     capabilities: () => `${crypto.randomUUID()}${crypto.randomUUID().replaceAll('-', '')}`,
@@ -190,6 +223,8 @@ function register({
     clientName: BINARY,
     wardenCwd: '',
     supervisesMonitors: true,
+    // The investigation holds no credential and cannot move a ferret: its `MOVE (agent)` is only a question the owner approves, marked login or not.
+    // If this is ever switched on, its "Move candidates" must list only logins the owner marked (`allowedMove`) THAT day.
     mayAct: false,
     machineName: () => undefined,
   };
@@ -199,6 +234,8 @@ function register({
   // ... and the sweep run by the loop alone goes through ports that report each step as it settles (the watch's progress comes ONLY from
   // `run()`: a status read every few seconds must never hide a hung sweep). Nothing is refused or cancelled.
   const runService = new WardenSweepService(pulse.stepping(ports), settings, blessings);
+  // A ferret that stopped without saying done and has no lead is a row of the one "Stuck work" item (the loop's service ran the last look).
+  stuckRowSourcesOf(kernel).add({ rows: async () => [...runService.idleAloneRows(), ...service.idleAloneRows()] });
   const port: Partial<WardenApi> = {
     status: async scope => {
       const due = late.loop.nextDueAtMs();
@@ -209,8 +246,19 @@ function register({
       // The Warden's own open notices, read from Asks now; a read that fails says nothing (unknown), never "none".
       const notices = scope === undefined ? await agenda.openMachineNotices().catch(() => undefined) : undefined;
       const ferretNotices = scope === undefined ? await agenda.openFerretNotices().catch(() => undefined) : undefined;
+      // Whether a busy computer holds the optional work (owner's view only), and since when, if this daemon knows it.
+      const busy = scope === undefined ? late.loadWait() : undefined;
       const seen = {
         ...view,
+        ...(busy === undefined
+          ? {}
+          : {
+              loadWait: {
+                reason: busy.reason,
+                ...(busy.cpuOnly === true ? { cpuOnly: true as const } : {}),
+                ...(busy.since === undefined ? {} : { since: instantFromEpochMs(busy.since) }),
+              },
+            }),
         ...(notices === undefined ? {} : { notices: [...notices] }),
         ...(ferretNotices === undefined ? {} : { ferretNotices: [...ferretNotices] }),
       };

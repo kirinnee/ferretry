@@ -53,6 +53,11 @@ export interface AgendaConversationSlotProps {
   readonly onDraft?: (words: string) => void;
   /** A count the page bumps when a part of the ask is asked about: a chip that was taken off is back, so the question names the ask. */
   readonly asked?: number;
+  /**
+   * Who gets an answer pressed on the ask: this ferret (that starts it again when it has ended) or the plugin that raised it (what it does then is
+   * the plugin's). Absent: the ask has no button to press. The panel says no more than this of a ferret that has ended.
+   */
+  readonly answersGoTo?: 'ferret' | 'plugin';
 }
 
 /** A narrowing for a contributing panel: the props are untyped at the shell, so the panel checks what it reads. */

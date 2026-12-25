@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'bun:test';
 import {
   agendaInPlace,
+  opensFirst,
   readShown,
   ROUND_CHANGED,
   replyToAgenda,
@@ -75,6 +76,43 @@ describe('reading the round a button stands for', () => {
         'A1',
       ),
     ).toBeUndefined();
+  });
+});
+
+describe('an item that is answered on its own page only', () => {
+  const PAGE: ShownRound = { type: 'page', etag: 'A1.v3' };
+  const item = (type: string, action: unknown = { type: 'got-it' }, sent: unknown[] = []) =>
+    clientOf(() => ({ etag: 'A1.v3', action, page: { type } }), sent);
+
+  it('is a to-do, a form, a long form and any kind this app does not know, whatever its action is', async () => {
+    for (const type of ['todo', 'form', 'long-form', 'a-newer-kind']) {
+      expect(await readShown(item(type), 'A1')).toEqual(PAGE);
+      expect(await readShown(item(type, { type: 'choice', recommended: 'approve' }), 'A1')).toEqual(PAGE);
+    }
+  });
+
+  it('leaves an item that is a Got it or a choice its one tap', async () => {
+    expect(await readShown(item('got-it'), 'A1')).toEqual(GOT_IT);
+    expect(await readShown(item('choice', { type: 'choice', recommended: 'approve' }), 'A1')).toEqual(CHOICE);
+  });
+
+  it('offers no answer on the row, but Open; a choice of the Board still says Review and a ferret’s choice neither', () => {
+    const agenda = row(1, { type: 'agenda' });
+    const board = row(2, { type: 'agenda', raiser: 'board', raisedBy: 'daemon' });
+    expect(agendaInPlace(agenda, PAGE)).toBeUndefined();
+    expect(opensFirst(agenda, PAGE)).toBe('Open');
+    expect(opensFirst(board, PAGE)).toBe('Open');
+    expect(opensFirst(board, CHOICE)).toBe('Review');
+    expect(opensFirst(agenda, CHOICE)).toBeUndefined();
+    expect(opensFirst(agenda, GOT_IT)).toBeUndefined();
+    expect(opensFirst(row(3, { type: 'agenda', waiting: 'ferret' }), PAGE)).toBeUndefined();
+  });
+
+  it('is never answered by a tap: not from its own row, nor when a Got it became a to-do after it was drawn', async () => {
+    const sent: unknown[] = [];
+    await expect(replyToAgenda(item('todo', { type: 'got-it' }, sent), 'A1', PAGE)).rejects.toThrow(ROUND_CHANGED);
+    await expect(replyToAgenda(item('todo', { type: 'got-it' }, sent), 'A1', GOT_IT)).rejects.toThrow(ROUND_CHANGED);
+    expect(sent).toEqual([]);
   });
 });
 

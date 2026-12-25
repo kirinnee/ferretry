@@ -113,7 +113,15 @@ export interface Loosening {
   readonly reason: string;
 }
 
-export const LOOSENINGS: readonly Loosening[] = [];
+export const LOOSENINGS: readonly Loosening[] = [
+  {
+    table: 'route',
+    key: 'GET /v1/board/projects',
+    field: 'noStore',
+    reason:
+      'Asked: "May your phone and browser remember the NAMES of your projects, so the board shows them while a computer is off? No folders. Gone when you remove the device." The owner gave this question no words of its own and wrote on the whole list: "everything i didn\'t answer means == approve" (2026-12-24).',
+  },
+];
 
 /**
  * A row's identity: its table and key with every named path segment reduced to its kind, a parameter (`:name`) to `:_` and

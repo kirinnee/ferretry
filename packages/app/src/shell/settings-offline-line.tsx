@@ -7,6 +7,10 @@ import { ShellLine } from './views.tsx';
 export const settingsOfflineWords = (machine: string): string =>
   `${machine} is offline. Settings kept on it can’t be read or changed until it is back.`;
 
+/** The same over any other page that was opened while its machine is away: it holds what this device kept, or nothing. */
+export const openedAwayWords = (machine: string): string =>
+  `${machine} is offline. This page shows only what this device kept, until it is back.`;
+
 /** What "Look again now" answers when it dialled and the machine is still not there (the words the newer-app page uses for its own Look now). */
 /** What the line says from the press until the dial has had its 3 s: it claims no result yet. */
 export const LOOKING_WORDS = 'Looking…';

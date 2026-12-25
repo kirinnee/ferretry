@@ -21,7 +21,12 @@ export const queueVerb =
     if (ferret === undefined) return usage(ports, 'fy queue <ferret> [--json]');
     const messages = await ports.gateway.messages(ferret);
     if (invocation.options.json === true) ports.out.report(JSON.stringify({ messages }, null, 2));
-    else for (const line of renderQueue(messages)) ports.out.report(line);
+    else {
+      // One extra read, only while a message waits for a ferret that is still starting.
+      const launching = messages.some(message => message.state === 'queued' && message.waitReason === 'launching');
+      const startWait = launching ? await ports.gateway.startWait?.(ferret).catch(() => undefined) : undefined;
+      for (const line of renderQueue(messages, startWait)) ports.out.report(line);
+    }
     return 0;
   };
 

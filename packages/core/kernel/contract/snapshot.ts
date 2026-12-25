@@ -11,6 +11,9 @@ export interface Word {
 export interface InstructionWhen {
   readonly role?: 'any' | 'lead' | 'helper';
   readonly harness?: string;
+  /** Only while this plugin runs, or only while it does not: words about a plugin that is off never reach a ferret. Judged once, at the boot. */
+  readonly withPlugin?: string;
+  readonly withoutPlugin?: string;
 }
 
 export interface InstructionEntry {

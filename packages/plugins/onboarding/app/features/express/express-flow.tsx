@@ -47,6 +47,7 @@ import { keepTry, leaveTry, noteTry, startTry, tidyUp } from './express-tidy.ts'
 import {
   HavePage,
   KeyPage,
+  LeftBehind,
   type KeyState,
   type Offer,
   PlanPage,
@@ -102,7 +103,23 @@ export interface ExpressFlowProps {
   readonly onDone: (href: string, ferret: string) => void;
 }
 
-export function ExpressFlow({ client, machine, onAdvanced, onSkip, onDone }: ExpressFlowProps): ReactNode {
+export function ExpressFlow(props: ExpressFlowProps): ReactNode {
+  const [left, setLeft] = useState<string>();
+  return (
+    <LeftBehind.Provider value={left}>
+      <Pages {...props} stays={setLeft} />
+    </LeftBehind.Provider>
+  );
+}
+
+function Pages({
+  client,
+  machine,
+  onAdvanced,
+  onSkip,
+  onDone,
+  stays,
+}: ExpressFlowProps & { readonly stays: (login: string) => void }): ReactNode {
   const daemon = daemonOfClient(client) ?? '';
   const [place, setPlace] = useState<Place>(() => keptPlace(daemon));
   const go = useCallback(
@@ -121,11 +138,11 @@ export function ExpressFlow({ client, machine, onAdvanced, onSkip, onDone }: Exp
   const tidy = useCallback<Tidy>(
     left => {
       const before = left === undefined ? undefined : left.run.settled.then(() => leaveTry(left.id));
-      const now = tidying.current.then(() => before).then(() => tidyUp(client, daemon));
+      const now = tidying.current.then(() => before).then(() => tidyUp(client, daemon, stays));
       tidying.current = now;
       return now;
     },
-    [client, daemon],
+    [client, daemon, stays],
   );
   useEffect(() => void tidy(), [tidy]);
   // Read quietly and early; a paste waits for it. Without it a key is simply taken for the company that was picked.

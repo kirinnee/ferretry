@@ -55,12 +55,12 @@ describe('the header facts', () => {
   it('states the account, the repositories and the age under the name', async () => {
     const withFacts = ProjectInfoSchema.parse({
       ...PROJECT,
-      accounts: ['github-adelphi'],
+      accounts: ['github-harbor'],
       lastActivity: new Date(Date.now() - 3 * 3_600_000).toISOString(),
     });
     const mounted = await mount(page({}, withFacts));
     await shown(mounted);
-    expect(mounted.container.querySelector('[data-project-header-account="@adelphi"]')?.textContent).toBe('@adelphi');
+    expect(mounted.container.querySelector('[data-project-header-account="@harbor"]')?.textContent).toBe('@harbor');
     expect(mounted.container.querySelector('[data-project-header-repos]')).not.toBeNull();
     expect(mounted.container.querySelector('[data-project-age]')?.textContent).toBe('active 3h ago');
     await mounted.unmount();

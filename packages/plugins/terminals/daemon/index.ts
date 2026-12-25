@@ -17,6 +17,8 @@ import { ferretOf } from '@ferretry/core-gate/contract';
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
 import {
   type InputFieldValue,
+  InputFieldRaiseSchema,
+  InputRaiseSchema,
   type InputTarget,
   type InputTargetAdapter,
   type InputTargetFacts,
@@ -135,6 +137,7 @@ import { HeldPipes } from './adapters/held-pipes/service.ts';
 import { StateJobFiles } from './adapters/jobs/job-files.ts';
 import { JobRuntimeError, TmuxJobRuntime } from './adapters/jobs/tmux-job-runtime.ts';
 import { openEnvironment } from './lib/terminal/every-terminal-environment.ts';
+import { ownKillPath } from './lib/terminal/own-kill-path.ts';
 import { EMPTY_ATTACHMENTS } from './lib/jobs/attachments.ts';
 import type { AttachmentStore, JobFilesPort, JobRuntimePort } from './lib/jobs/contracts.ts';
 import { buildProcesses, type ProcessHostReads, type RunnerPane } from './processes.ts';
@@ -253,17 +256,16 @@ const TerminalPushApprovalInputSchema = PhoneApprovalAskSchema.omit({ target: tr
   name: z.string().min(1).max(80),
 });
 
-/** `terminal_request_input`'s card of one value: today's single-value terminal card. */
+/**
+ * `terminal_request_input`'s card of one value, in the VAULT'S words: the owner's page reads the request by that schema and drops one it cannot read,
+ * so a word of our own here is a box that never shows and a ferret that waits for ever.
+ */
+const { target: _target, fields: _fields, factor: _factor, source: _source, ...VaultRaise } = InputRaiseSchema.shape;
 const TerminalValueInputSchema = z.strictObject({
+  ...VaultRaise,
   name: z.string().min(1).max(80),
-  prompt: z.string().trim().min(1).max(280),
-  sensitivity: z.enum(['secret', 'private', 'code', 'plain']),
-  label: z.string().min(1).max(64).optional(),
-  submit: z.enum(['offer-owner', 'auto', 'never']).optional(),
-  expiresInSeconds: z.number().int().optional(),
-  blocking: z.boolean().optional(),
-  chain: z.string().optional(),
-  secretHint: z.string().optional(),
+  sensitivity: InputFieldRaiseSchema.shape.sensitivity,
+  label: InputFieldRaiseSchema.shape.label,
   push: z.literal(false).optional(),
 });
 
@@ -404,6 +406,12 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
   /** The machine proxy's environment for what an agent opens (Proxies' port; unbound, or switch off, adds nothing). */
   const agentEnvironment = async (): Promise<Readonly<Record<string, string>>> =>
     (await ctx.uses.proxies.current()?.ferretEnvironment()) ?? {};
+  /** Ferretry's own `pkill` and `killall` first on the `PATH` of what an AGENT opens: Ferrets owns the files and names the folder. */
+  const agentOwnKill = ownKillPath(
+    async () => await ferrets.ownKillFolder?.(),
+    () => kernel.hostFacts.launchGuard().searchPath,
+    message => log.warn(message),
+  );
   /**
    * When the proxy environment cannot be built the open is refused, and the refusal says why in a sentence the agent (and the
    * app) reads: a bare forwarder error would reach the agent as "The tool failed.". `refuse` picks the error taxonomy
@@ -441,6 +449,8 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
       processes.limits,
       openEnvironmentFor('terminal', message => new TerminalRuntimeError(message)),
       refusedAround('terminal', message => new TerminalRuntimeError(message)),
+      undefined,
+      agentOwnKill,
     );
   // Who holds each terminal (takeovers, driving markers): built first, because the service asks it who is in a terminal.
   const control = new SurfaceControl(new StateSurfaceEvents(kernel.state, terminalsState, endedPanes), { now: nowMs });
@@ -771,6 +781,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
         openEnvironmentFor('job', message => new JobRuntimeError(message)),
         undefined,
         refusedAround('job', message => new JobRuntimeError(message)),
+        agentOwnKill,
       ),
     attachmentStore,
     {
@@ -951,7 +962,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     of: async ferret => (await service.list(ferret).catch(() => ({ terminals: [] }))).terminals,
     holders: async () => await service.holders(),
     // The Warden's looks at a ferret's own pane: read only, through the attach proof (`lib/session/pane-look.ts`).
-    liveness: async ferret => await processes.look.liveness(ferret).catch(() => ({})),
+    liveness: async (ferret, options) => await processes.look.liveness(ferret, options).catch(() => ({})),
     paneBrowsers: async ferret => await processes.look.browsers(ferret),
     // Who has the ferret's OWN pane open: the Console's polling lease and any person's tmux client (read only).
     paneWatchers: async ferret => await processes.look.watchers(ferret),
@@ -986,8 +997,10 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
       'GET /v1/ferrets/:ferretId/snapshot': async (call: CallContext) =>
         await snapshotRoute(call, ferrets, {
           capture: async (ferret, extent, ink) => {
-            // An open Console polls this every 3 s: the lease the Warden's "held" reads (a hold refusing the read still counts).
-            consoleWatch.read(ferret);
+            // An open Console polls this every 3 s: the lease the Warden's "held" reads (a hold refusing the read still counts). The
+            // chat page's activity line polls it too, but only for the visible frame (`scope=screen`, the one reader that asks): a page
+            // that merely SHOWS the ferret is no person at its keys, so it takes no lease. The Console asks for the history.
+            if (extent !== 'screen') consoleWatch.read(ferret);
             const pane = await panes.of(ferret as FerretId);
             if (pane === undefined) return undefined;
             const answer = await kernel.act(targetRef('terminal', pane.paneId), 'read', async () => {

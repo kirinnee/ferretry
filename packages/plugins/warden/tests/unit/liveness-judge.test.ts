@@ -87,17 +87,17 @@ describe('the model step of the stuck ladder', () => {
     should(judged.asked).deepEqual([]);
   });
 
-  it('should nudge exactly when the reflex would once the model says stuck, asking once', async () => {
+  it('should nudge at once when the model says stuck, asking once, two quiet minutes in (not at the five minutes), and freeze as the reflex would', async () => {
     // Arrange
     const plain = await run({});
 
     // Act
     const judged = await run({ judge: () => 'stuck' });
 
-    // Assert
-    should(judged.events).deepEqual(plain.events);
-    should(judged.asked.length).equal(1);
-    should(`${judged.asked[0]}:nudge`).equal(plain.events[0]);
+    // Assert: the first look the command no longer runs (tick 5, 150 s) is the one asked; the plain reflex nudges at tick 13.
+    should(judged.asked).deepEqual([5]);
+    should(judged.events).deepEqual(['5:nudge', plain.events[1] as string]);
+    should(plain.events[0]).equal('10:nudge');
   });
 
   it('should leave a mixed ferret alone on working: no nudge, nothing frozen, and not asked again within a nudge interval', async () => {

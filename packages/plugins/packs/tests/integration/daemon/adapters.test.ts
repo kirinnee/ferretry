@@ -170,7 +170,7 @@ describe('Pack mode’s view of Ferrets', () => {
       parent: ferretId('lead'),
       role: 'helper',
       state: 'starting',
-      waiting: { since: at('2026-10-18T08:00:00Z'), condition: 'waiting for memory: you are next' },
+      waiting: { since: at('2026-10-18T08:00:00Z'), condition: 'waits for memory, it is next, starts by itself' },
     });
     should(startDecision(await view.parent('lead', 'child'), limits)).deepEqual({ allow: true });
     // A fresh candidate has no waiting record, and the existing queued child still fills the parent's width.

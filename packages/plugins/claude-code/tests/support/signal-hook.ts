@@ -29,6 +29,15 @@ export async function fakeDaemon(home: string, answer?: () => Promise<Response>)
 
 const DEFAULT_PAYLOAD = '{"hook_event_name":"Stop","message":"rm -rf / and the secret"}';
 
+/** A hook that reads nothing may be gone before its input is written: the closed pipe (EPIPE) is then no fault of the hook. */
+async function unlessGone(act: () => Promise<unknown>): Promise<void> {
+  try {
+    await act();
+  } catch (error) {
+    if ((error as { readonly code?: string }).code !== 'EPIPE') throw error;
+  }
+}
+
 /**
  * Runs a hook command the way Claude does (`sh -c`) with only the environment given; the exit code and what it printed.
  * `stdin` is what Claude hands the hook (default: a Stop payload), handed over at the start; `keepOpen` hands it through a
@@ -57,10 +66,12 @@ export async function runHook(
   if (options.keepOpen !== true)
     return await finish(Bun.spawn(['/bin/sh', '-c', command], { ...spawned, stdin: Buffer.from(payload) }));
   const child = Bun.spawn(['/bin/sh', '-c', command], { ...spawned, stdin: 'pipe' });
-  child.stdin.write(payload);
-  await child.stdin.flush();
+  await unlessGone(async () => {
+    await child.stdin.write(payload);
+    await child.stdin.flush();
+  });
   const result = await finish(child);
   // A stream held open is closed only now, so a background read of it ends with the test.
-  await child.stdin.end();
+  await unlessGone(async () => await child.stdin.end());
   return result;
 }

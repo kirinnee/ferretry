@@ -109,6 +109,7 @@ describe('XX kernel.updateHost launch -> report round trip', () => {
       expect((await readFile(argvLog, 'utf8')).trim().split('\n')).toEqual([
         'update',
         '--run',
+        '--yes',
         '--to',
         '5.1.0',
         '--report',

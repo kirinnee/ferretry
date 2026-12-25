@@ -123,7 +123,7 @@ describe('a replayed request id and the start line', () => {
 describe('what the start line shows is not a declared wait', () => {
   test("the registry puts the words in the summary, and the wait monitor's and the signals' reading stays empty", () => {
     const f = additivesFixture();
-    const words: FerretWaiting = { since: T0, condition: 'waiting for memory: you are next' };
+    const words: FerretWaiting = { since: T0, condition: 'waits for memory, it is next, starts by itself' };
     f.registry.putQueued(f.id, words);
     expect(f.registry.summary(f.id)?.waiting).toEqual(words);
     expect(f.registry.waitingOf(f.id)).toBeUndefined();

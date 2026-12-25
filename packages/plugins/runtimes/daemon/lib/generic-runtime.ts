@@ -1113,8 +1113,26 @@ export class GenericRuntimes {
                 );
                 if (other !== undefined) this.machineSecond(registered, other[0]);
               }
+              // Each document is compared with the file as it is BEFORE the passkey is asked for, so a stale change costs no proof.
+              for (const document of [...record.payload.documents, ...record.payload.dependencies]) {
+                if (document.ifMatch === undefined) continue;
+                const now =
+                  document.name === undefined
+                    ? await this.deps.kernel.config.etag(document.def)
+                    : await this.deps.kernel.config.etag(document.def, document.name);
+                if (now !== document.ifMatch) {
+                  this.#changes.restore(record);
+                  return refused(
+                    'The runtime configuration changed on this machine after this change was previewed; review it again',
+                  );
+                }
+              }
+              // Read what the set would hold FIRST (it asks Logins for its list), then check the request is still live with nothing
+              // awaited before the open: a request that ended in between never uses its proof.
+              const asks = await this.wouldHold(record.payload.documents);
+              assertRequestLive(bracket);
               // Asked here, in the serialised section, for the change as it is now: with no proof nothing is written and it stays pending.
-              act = bracket?.open?.(mutation.kind, await this.wouldHold(record.payload.documents));
+              act = bracket?.open?.(mutation.kind, asks);
               const outcome = await this.deps.kernel.config.writeAll([
                 ...record.payload.documents,
                 ...record.payload.dependencies,

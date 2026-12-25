@@ -492,6 +492,15 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Where the task's loop is now: a row of its own, in words, never clipped away (it wraps, so it is whole at 390 wide). */
+.fy-board-card__now {
+  color: var(--fg);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
 /* ONE line of whole items. The row wraps and is one line tall, so an item that does not fit falls to a second
    line and is clipped away entire; the items are in priority order, so what is dropped is always the last. */
 .fy-board-card__meta {

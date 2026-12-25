@@ -18,6 +18,10 @@ const NOW = Date.parse('2026-11-07T12:00:00.000Z');
 const at = instantFromEpochMs(NOW - 60_000);
 const launch = { act: 'start' as const, bootId: 'boot-1', at, actor: { kind: 'owner' as const } };
 
+/** The stop ladder looks every ten seconds (never inside a sweep), and asks the first parent one minute after the stop. */
+const TICK = 5_000;
+const FIRST_QUESTION_MS = 70_000;
+
 function world(
   options: {
     held?: boolean;
@@ -101,7 +105,19 @@ function world(
         },
       }),
     });
-  return { ...fake, ferrets, asks, store, conversation, mount, seed };
+  /** The daemon after a restart looks at its stops: the ladder of THIS subsystem, for as long as a first question takes. */
+  const pass = async (subsystem: ReturnType<typeof mount>, ms = FIRST_QUESTION_MS): Promise<void> => {
+    const disarm = subsystem.arm();
+    try {
+      for (let elapsed = 0; elapsed < ms; elapsed += TICK) {
+        await fake.clock.advance(TICK);
+        for (let turn = 0; turn < 4; turn += 1) await Bun.sleep(2);
+      }
+    } finally {
+      disarm();
+    }
+  };
+  return { ...fake, ferrets, asks, store, conversation, mount, seed, pass };
 }
 
 describe('reboot revival through the Warden subsystem', () => {
@@ -288,8 +304,10 @@ test('a stopped lead sends the reboot refusal to the next live lead, once across
   });
   await w.mount().run(false);
   await Bun.sleep(20);
-  await w.mount().run(false);
+  const restarted = w.mount();
+  await restarted.run(false);
   await Bun.sleep(20);
+  await w.pass(restarted);
   expect((await w.conversation.sends(ferretId('boss'))).sends).toHaveLength(0);
   expect((await w.conversation.sends(ferretId('top'))).sends).toHaveLength(1);
   expect(w.ferrets.resumes).toHaveLength(0);
@@ -318,8 +336,10 @@ for (const hasLead of [true, false])
     };
     await w.mount().run(false);
     await Bun.sleep(20);
-    await w.mount().run(false);
+    const restarted = w.mount();
+    await restarted.run(false);
     await Bun.sleep(20);
+    await w.pass(restarted);
     expect(attempts).toBe(1);
     if (hasLead) {
       const sent = (await w.conversation.sends(ferretId('boss'))).sends;
@@ -350,8 +370,10 @@ test('the lead is told when the budget is back in the zone a device reported, el
       stateAt: at,
       cause: { kind: 'terminal_gone' },
     });
-    await w.mount().run(false);
+    const subsystem = w.mount();
+    await subsystem.run(false);
     await Bun.sleep(20);
+    await w.pass(subsystem);
     return (await w.conversation.sends(ferretId('boss'))).sends.map(row => row.message).join('\n');
   };
 
@@ -373,14 +395,18 @@ test('a prior budget-hold notice never silences a later definite launch refusal'
     stateAt: at,
     cause: { kind: 'terminal_gone' },
   });
-  await w.mount().run(false);
+  const held = w.mount();
+  await held.run(false);
   await Bun.sleep(20);
+  await w.pass(held);
   options.budget = undefined;
   w.ferrets.resume = async () => ({ ok: false, error: { code: 'failed', reason: 'its work folder is missing' } });
   await w.mount().run(false);
   await Bun.sleep(20);
-  await w.mount().run(false);
+  const restarted = w.mount();
+  await restarted.run(false);
   await Bun.sleep(20);
+  await w.pass(restarted);
   const sent = (await w.conversation.sends(ferretId('boss'))).sends;
   expect(sent.filter(row => row.message.includes('its start was refused'))).toHaveLength(1);
   expect(sent.at(-1)?.message).toContain('was running when the machine restarted');

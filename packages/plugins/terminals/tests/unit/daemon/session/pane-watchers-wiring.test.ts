@@ -6,7 +6,7 @@ import { FERRET, ScriptedTmux, terminalsHalf } from '../../../support/daemon/hal
 
 /**
  * WHO HAS A FERRET'S OWN PANE OPEN, through Terminals' whole daemon half (`buildTerminals`) with a fake tmux: the Console's
- * live snapshot polls are the lease, a person's `tmux attach` is a non-control client of the ferret's session, and a read
+ * live snapshot polls are the lease (but not the chat page's, which reads only the visible screen), a person's `tmux attach` is a non-control client of the ferret's session, and a read
  * that fails is unreadable, never nobody.
  */
 
@@ -81,5 +81,38 @@ describe('who has the own pane open, through buildTerminals', () => {
     should(before.kind).equal('unreadable');
     should(live.status).equal(200);
     should(during).eql({ kind: 'read', watchers: 1 });
+  });
+
+  it('should not count the chat page: its activity line reads only the visible screen, and a page that shows the ferret is no one at its keys', async () => {
+    // Arrange: tmux lists no person, only the daemon's own control client
+    const { half, terminals } = await subject({ code: 0, stdout: '1 client-12\n' });
+
+    // Act
+    const chat = await half.host.request('GET', `/v1/ferrets/${FERRET}/snapshot`, {
+      query: { live: 'true', scope: 'screen' },
+    });
+    const whileChatIsOpen = await terminals.paneWatchers(FERRET);
+    await half.host.stop();
+
+    // Assert
+    should(chat.status).equal(200);
+    should(whileChatIsOpen).eql({ kind: 'read', watchers: 0 });
+  });
+
+  it('should still count the Console, whose reads ask for the history and keep the ink, and nobody who also reads the screen takes the lease away', async () => {
+    // Arrange
+    const { half, terminals } = await subject({ code: 0, stdout: '1 client-12\n' });
+
+    // Act: the Console polls (history, ink); the chat page polls the screen beside it
+    const consoleRead = await half.host.request('GET', `/v1/ferrets/${FERRET}/snapshot`, {
+      query: { live: 'true', ink: 'true' },
+    });
+    await half.host.request('GET', `/v1/ferrets/${FERRET}/snapshot`, { query: { live: 'true', scope: 'screen' } });
+    const both = await terminals.paneWatchers(FERRET);
+    await half.host.stop();
+
+    // Assert
+    should(consoleRead.status).equal(200);
+    should(both).eql({ kind: 'read', watchers: 1 });
   });
 });

@@ -66,11 +66,18 @@ function flagWord(word: string): { readonly name: string; readonly attached: str
 }
 
 /** The item's words as flag items: the plain word right after a flag is its value, every other plain word is refused. */
-function flagItems(words: readonly string[]): readonly FlagItem[] {
+function readWords(words: readonly string[]): {
+  readonly items: readonly FlagItem[];
+  readonly refused: readonly string[];
+} {
   const items: FlagItem[] = [];
+  const refused: string[] = [];
   for (let at = 0; at < words.length; at++) {
     const flag = flagWord(words[at] as string);
-    if (flag === undefined) continue;
+    if (flag === undefined) {
+      refused.push(words[at] as string);
+      continue;
+    }
     let value = flag.attached;
     const next = words[at + 1];
     if (value === undefined && next !== undefined && next !== '--' && flagWord(next) === undefined) {
@@ -79,8 +86,10 @@ function flagItems(words: readonly string[]): readonly FlagItem[] {
     }
     items.push({ name: flag.name, value });
   }
-  return items;
+  return { items, refused };
 }
+
+const flagItems = (words: readonly string[]): readonly FlagItem[] => readWords(words).items;
 
 /** An item as ONE word with its value attached, so nothing that follows it can be taken for its value or for the item. */
 const spelled = ({ name, value }: FlagItem): string =>
@@ -92,6 +101,15 @@ export function launchFlagsKept(words: readonly string[]): readonly string[] {
     .filter(item => !OWNED.has(item.name))
     .map(spelled);
 }
+
+/**
+ * Whether the launch passes every word of this list: none belongs to no flag, and no flag is one the launch decides itself.
+ * A list where it does not is judged as it is WRITTEN (`settings-hold.ts`), so a word it leaves out is never left out of what the owner reads.
+ */
+export const launchPassesAll = (words: readonly string[]): boolean => {
+  const { items, refused } = readWords(words);
+  return refused.length === 0 && !items.some(item => OWNED.has(item.name));
+};
 
 /** The permission switches among the words, by name (never a value). */
 const switchesOf = (words: readonly string[]): ReadonlySet<string> =>
@@ -106,5 +124,5 @@ export function launchFlagsLoosen(before: readonly string[], after: readonly str
   const had = switchesOf(before);
   return [...switchesOf(after)]
     .filter(name => !had.has(name))
-    .map(name => `a launch flag sets the permission mode (${name})`);
+    .map(name => `the launch flag ${name} is not used: Ferretry drops it at every start`);
 }

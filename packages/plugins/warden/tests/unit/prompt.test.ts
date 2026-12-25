@@ -245,7 +245,7 @@ describe('the fleet sweep prompt', () => {
 
     // Assert
     should(actual).containEql('## ALLOWED actions');
-    should(actual).containEql('`fy move <id> -a <agent>`');
+    should(actual).containEql('`fy ferret move <id> -a <agent>`');
   });
 
   it('should forbid acting at all when the warden is not authorized', () => {

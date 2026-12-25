@@ -175,10 +175,10 @@ describe('DOM tests — Settings › MCP servers: look-alike runtimes (L231b)', 
   it('tells two runtimes on one profile apart by their account, never by a stored id', async () => {
     const { root } = await twins();
     const seen = text(root, '[data-mcp-details="notion"]');
-    expect(seen).toContain('Claude · signed in on this machine — atomi@example.test');
-    expect(seen).toContain('Claude · signed in on this machine — llm1@example.test');
-    expect(seen).not.toContain('claude-atomi');
-    expect(seen).not.toContain('claude-llm1');
+    expect(seen).toContain('Claude · signed in on this machine — acorn@example.test');
+    expect(seen).toContain('Claude · signed in on this machine — team1@example.test');
+    expect(seen).not.toContain('claude-acorn');
+    expect(seen).not.toContain('claude-team1');
   });
 
   it('still names no stored id when the logins cannot be read', async () => {

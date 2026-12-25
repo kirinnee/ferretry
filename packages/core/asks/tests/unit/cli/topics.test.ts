@@ -238,7 +238,7 @@ describe('fy topic ls inside a ferret', () => {
     await some.verb('topic ls', [], {});
     expect(some.out[0]).toBe(
       [
-        'Yours: none. (A lead makes one with `fy topic new --file t.yaml`; a helper tells its lead.)',
+        'Yours: none. (A topic is made with `fy topic new --file t.yaml`.)',
         'Not yours (newest first):',
         'A7  Theirs',
       ].join('\n'),
@@ -246,9 +246,7 @@ describe('fy topic ls inside a ferret', () => {
     expect(some.calls.some(call => call.route === 'GET /v1/agendas')).toBe(false);
     const none = run({}, { 'GET /v1/topics': { rows: [], next: null } });
     await none.verb('topic ls', [], {});
-    expect(none.out[0]).toBe(
-      'Yours: none. (A lead makes one with `fy topic new --file t.yaml`; a helper tells its lead.)',
-    );
+    expect(none.out[0]).toBe('Yours: none. (A topic is made with `fy topic new --file t.yaml`.)');
   });
 
   test('names the newest 20 that are not yours and only counts the rest', async () => {

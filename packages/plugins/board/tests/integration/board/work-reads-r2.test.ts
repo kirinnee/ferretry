@@ -18,7 +18,7 @@ import { SqliteRetentionStore } from '../../../daemon/adapters/store/retention-d
 import { MAX_TASK_ROW_BYTES } from '../../../daemon/adapters/store/row-budget.ts';
 import { FindReader } from '../../../daemon/find/index.ts';
 import { BoardError, BoardService, FindViews } from '../../../daemon/lib/board/index.ts';
-import { PROJECT, world, FakeProjects } from '../../support/board.ts';
+import { PROJECT, world, FakeProjects, findPorts } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
 import { TOPIC, workTask } from '../../support/work.ts';
 import { clarity, triage } from '../../unit/work/fixtures.ts';
@@ -37,7 +37,7 @@ const open = async () => {
   rigs.push(rig);
   const ports = world({ store: rig.store as never, projects: new FakeProjects() });
   const service = new BoardService(ports);
-  const views = new FindViews({ ...ports, store: rig.store });
+  const views = new FindViews({ ...findPorts(ports), store: rig.store });
   const find = new FindReader({
     store: rig.store,
     viewsOf: async tasks => await views.viewsOf(tasks),

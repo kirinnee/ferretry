@@ -23,6 +23,9 @@ export interface LivenessLook {
   readonly commandKey?: string | undefined;
   /** A browser the agent launched is still running under the pane. */
   readonly leftoverBrowser?: boolean | undefined;
+  /** Processor time of that command's whole tree (ms) and its program name: what tells real work from a loop. */
+  readonly treeCpuMs?: number | undefined;
+  readonly commandName?: string | undefined;
 }
 
 /**
@@ -37,13 +40,15 @@ export function backgroundTerminalCount(pane: string): number {
 /** The process part of a look: `undefined` when the tree could not be observed, which is no evidence either way. */
 export function lookAtPaneProcesses(
   processes: readonly PaneProcess[] | undefined,
-): Pick<LivenessLook, 'children' | 'commandKey' | 'leftoverBrowser'> {
+): Pick<LivenessLook, 'children' | 'commandKey' | 'leftoverBrowser' | 'treeCpuMs' | 'commandName'> {
   if (processes === undefined) return {};
   const work = paneWorkSummary(processes);
   return {
     children: work.toolCommand,
     ...(work.commandKey === undefined ? {} : { commandKey: work.commandKey }),
     ...(work.leftoverBrowser ? { leftoverBrowser: true } : {}),
+    ...(work.treeCpuMs === undefined ? {} : { treeCpuMs: work.treeCpuMs }),
+    ...(work.commandName === undefined ? {} : { commandName: work.commandName }),
   };
 }
 
@@ -63,5 +68,7 @@ export function livenessSampleOf(look: LivenessLook, digest: TextDigest): Livene
     ...(look.children === undefined && !background ? {} : { subprocessAlive: look.children === true || background }),
     ...(look.children === true && look.commandKey !== undefined ? { subprocessKey: look.commandKey } : {}),
     ...(look.children !== undefined && look.leftoverBrowser === true ? { leftoverBrowser: true } : {}),
+    ...(look.children === true && look.treeCpuMs !== undefined ? { treeCpuMs: look.treeCpuMs } : {}),
+    ...(look.children === true && look.commandName !== undefined ? { subprocessName: look.commandName } : {}),
   };
 }

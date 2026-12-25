@@ -295,7 +295,7 @@ export async function readDockerSignIn(client: AccountsClient): Promise<DockerSi
   return await ask(client, 'GET /v1/accounts/docker-sign-in', DockerSignInViewSchema);
 }
 
-/** Turns docker sign-in on or off. Off is written at once; on waits for the owner (`held_for_owner`) and is refused off Linux. */
+/** Turns docker sign-in on or off. Off is written at once; on asks for the passkey first and is refused off Linux. */
 export async function putDockerSignIn(client: AccountsClient, enabled: boolean): Promise<DockerSignInView> {
   return await ask(client, 'PUT /v1/accounts/docker-sign-in', DockerSignInViewSchema, {
     body: PutDockerSignInRequestSchema.parse({ enabled }),

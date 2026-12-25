@@ -48,7 +48,8 @@ import {
 } from '../manifest.ts';
 import { loginModelCatalog, type ModelCatalogSources } from '../models/catalog.ts';
 import { lastCatalog } from '../models/last-row.ts';
-import { type RuntimeModels, runtimeModels } from '../models/runtime.ts';
+import { ownModelsOf, type RuntimeModels, runtimeModels } from '../models/runtime.ts';
+import { catalogHalf } from '../models/schema.ts';
 import { expandAssetPath, expandHomePath, joinPath } from '../paths.ts';
 import type { FleetLayout, FleetModelApplyPlan, FleetWriteOperation, MaterialisedRecord } from '../provisioning.ts';
 import { type SettingsObject, serializeSettings } from '../settings.ts';
@@ -454,11 +455,16 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
     const lastRow = input.last?.accounts.find(row => row.id === lastId);
     const loginEnv = store.store === 'environment' ? store.env : {};
     const catalog = lastCatalog(known?.catalog, harness, lastRow, resolved.modelSet, loginEnv);
+    // What the shipped model set is judged by: the login's own list, never the last row's models laid over it.
+    const knownHalf = known?.catalog === undefined ? undefined : catalogHalf(known.catalog, harness);
+    const starter = knownHalf?.models.find(model => model.default)?.id;
     // The launch environment: the credential's, the profile's, the MCP servers' forwarded secrets,
     // then Ferretry's own. A refused variable is a configuration to fix, never silently dropped.
     const derived = runtimeModels({
       harness,
       modelSet: resolved.modelSet,
+      ...ownModelsOf(resolved, input.bodies?.settings, credential),
+      ...(starter === undefined ? {} : { starter }),
       ...(availableModels === undefined ? {} : { availableModels }),
       ...known,
       ...(catalog === undefined ? {} : { catalog }),

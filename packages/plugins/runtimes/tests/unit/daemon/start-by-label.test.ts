@@ -54,6 +54,13 @@ describe('a start by the name the owner gave', () => {
     expect(seen).toEqual(['work', 'nobody']);
   });
 
+  it('a label that is the name of another login’s runtime in other case leaves the name as typed; its own is a label', async () => {
+    const { base, seen } = source();
+    await startByLabel(base, async () => [row('day'), row('night', 'Day', 'birch')], noLogins).resolve('Day');
+    await startByLabel(base, async () => [row('day', 'Day'), row('night')], noLogins).resolve('Day');
+    expect(seen).toEqual(['Day', 'day']);
+  });
+
   it('a label two runtimes share, or a list that cannot be read, leaves the name as typed', async () => {
     const { base, seen } = source(false);
     const twice = startByLabel(base, async () => [row('a', 'Same'), row('b', 'same')], noLogins);

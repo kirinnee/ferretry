@@ -37,6 +37,22 @@ const RUNTIME = 'claude-default';
 /** A reviewer may not run on the builder's runtime. */
 const RUNTIME2 = 'claude-second';
 
+/** The three parts a tiny task with a loop writes for itself. */
+const TINY_PLAN = `# Tiny make spec
+
+## Goal
+
+Polish the cedar bench.
+
+## Done when
+
+- G1: the bench shines
+
+## Built check
+
+- run: true (proves G1)
+`;
+
 const SPEC = `# Make spec
 
 ## Goal
@@ -50,6 +66,10 @@ Sort the pine ledger.
 ## Built check
 
 - run: true (proves G1)
+
+## Fits with the open work
+
+nothing fits: a ledger of its own
 
 ## Approach
 
@@ -190,14 +210,27 @@ async function bootOn(port: number): Promise<void> {
   }
   if (!ready) throw new Error(`fyd never became ready:\n${logs.slice(-3000)}`);
   admin = (await readFile(path.join(home, 'state/gate/admin-token'), 'utf8')).trim();
+  // A profile or a runtime found on the disk waits for the owner: these are the owner's own.
+  const asOwner = { authorization: `Bearer ${admin}`, 'x-ferretry-client': 'cli', 'content-type': 'application/json' };
+  const status = (await (await fetch(`${env.FY_URL}/v1/config/status`, { headers: asOwner })).json()) as {
+    pending: { path: string; etag: string }[];
+  };
+  for (const { path: file, etag } of status.pending) {
+    const answer = await fetch(`${env.FY_URL}/v1/config/confirm`, {
+      method: 'POST',
+      headers: asOwner,
+      body: JSON.stringify({ path: file, etag }),
+    });
+    if (!answer.ok) throw new Error(`confirming ${file} answered ${String(answer.status)}`);
+  }
 }
 
-/** `work: on` through the config route as the host's admin token (the person at the machine), then a restart: the plugins are chosen at boot. */
+/** `work: on`, and Loops on beside it (it starts off), through the config route as the host's admin token (the person at the machine), then a restart: the plugins are chosen at boot. */
 async function turnWorkOn(): Promise<void> {
   const put = await fetch(`${env.FY_URL}/v1/config/file`, {
     method: 'PUT',
     headers: { authorization: `Bearer ${admin}`, 'x-ferretry-client': 'cli', 'content-type': 'application/json' },
-    body: JSON.stringify({ path: 'plugins.yaml', text: 'work: on\n' }),
+    body: JSON.stringify({ path: 'plugins.yaml', text: 'work: on\nplugins:\n  loops: on\n' }),
   });
   if (!put.ok) throw new Error(`turning work on failed (${String(put.status)}): ${await put.text()}`);
   await stop();
@@ -238,9 +271,9 @@ const words = (line: string): string[] =>
   [...line.matchAll(/"([^"]*)"|(\S+)/gu)].map(found => found[1] ?? (found[2] as string));
 
 /** The shown line for `key` and the task, its placeholders filled with real values; nothing may stay in angle brackets. */
-const filled = (key: ShownCommand, task: string, digest?: string): string => {
+const filled = (key: ShownCommand, task: string, digest?: string, at?: string): string => {
   const line = SHOWN_COMMANDS[key](task)
-    .replaceAll('<path>', leadFolder)
+    .replaceAll('<path>', at ?? leadFolder)
     .replaceAll('<builder-runtime>', RUNTIME)
     .replaceAll('<reviewer-runtime>', RUNTIME2)
     .replaceAll('<command>', 'true')
@@ -258,9 +291,13 @@ const filled = (key: ShownCommand, task: string, digest?: string): string => {
  * Types the shown line for `key` as the one the table says it is FOR (`SHOWN_FOR`), records that it ran, and answers what the CLI said.
  * `refusal` names a sentence that is itself the right answer (exit 1) for a state that cannot be seeded; none is the default.
  */
-async function type(key: ShownCommand, task: string, options: { digest?: string; refusal?: RegExp } = {}) {
+async function type(
+  key: ShownCommand,
+  task: string,
+  options: { digest?: string; refusal?: RegExp; also?: string; path?: string } = {},
+) {
   RAN.add(key);
-  const line = filled(key, task, options.digest);
+  const line = `${filled(key, task, options.digest, options.path)}${options.also ?? ''}`;
   const answer = await fy(words(line).slice(1), ACTOR_OF[SHOWN_FOR[key]]);
   const said = `${line} (as ${SHOWN_FOR[key]}) exited ${String(answer.code)}: ${answer.err}${answer.out}`;
   if (options.refusal !== undefined && answer.code !== 0) {
@@ -291,9 +328,23 @@ async function owner(args: readonly string[]): Promise<void> {
  */
 async function advance(): Promise<void> {
   const spec = await file('pine-spec.md', SPEC);
-  const triage = ['--kind', 'make', '--size', 'small', '--risk', 'low'];
+  const triage = [
+    '--kind',
+    'make',
+    '--size',
+    'small',
+    '--risk',
+    'low',
+    '--loop',
+    'yes',
+    '--loop-why',
+    'a wrong order is hard to see',
+  ];
   for (const id of [ids.round, ids.stage, ids.supersede]) {
-    await owner(['task', 'triage', id, ...triage]);
+    // The holder decides loop or no loop of its own task here: a word of the owner's it could not turn round later.
+    const triaged = await fy(['task', 'triage', id, ...triage], id === ids.round ? 'lead' : 'owner');
+    if (triaged.code !== 0)
+      throw new Error(`fy task triage answered ${String(triaged.code)}: ${triaged.err}${triaged.out}`);
     await owner(['task', 'stage', id, 'spec', '--reason', 'triaged, the spec is next']);
     await owner(['task', 'spec', id, '--file', spec]);
     await owner(['task', 'approve', id]);
@@ -387,8 +438,10 @@ describe('every command Loops shows runs against a real daemon', () => {
     expect(started.out).toContain(ids.round);
   }, 90_000);
 
-  test('round show: reads the round', async () => {
+  test('round show and round status: read the round and its run', async () => {
     await type('roundShow', ids.round);
+    const status = await type('roundStatus', ids.round);
+    expect(status.out).toContain('active');
   }, 90_000);
 
   test('task stage work: the owner’s More rounds on a task the rounds stopped', async () => {
@@ -409,10 +462,54 @@ describe('every command Loops shows runs against a real daemon', () => {
     await type('roundRule', ids.round, { refusal: /iss-1|issue/iu });
   }, 90_000);
 
+  // The Board's own line (its `fy task loop`), so not in this table: typed here because its command is Loops'.
+  test('round stop: "no loop" while rounds run names the command that ends them, and it does', async () => {
+    const no = await fy(
+      ['task', 'loop', ids.round, 'no', '--why', 'he said so', '--said', 'no loop for this one'],
+      'lead',
+    );
+    expect(no.code, `${no.err}${no.out}`).toBe(0);
+    const end = /`(fy round stop [^`]+)`/u.exec(no.out)?.[1] ?? '';
+    expect(end, no.out).toBe(SHOWN_COMMANDS.roundStop(ids.round));
+    const stopped = await type('roundStop', ids.round);
+    expect(stopped.out).toContain('stopped');
+  }, 90_000);
+
   test('loop halt --clear: the owner halts every loop with the real verb, then lifts it', async () => {
     const halted = await fy(['loop', 'halt', '--all']);
     expect(halted.code, `fy loop halt --all: ${halted.err}${halted.out}`).toBe(0);
     await type('loopHalt', ids.round);
+  }, 90_000);
+
+  test('task spec: a tiny task at work gets its short plan after all, by the very steps a loop without a plan names', async () => {
+    // The owner's own small ask (its source names the owner): a tiny, clear triage puts it straight to work, with no plan.
+    const ask = [
+      '--title',
+      'Tidy the oak list',
+      '--ask',
+      'Please tidy the oak list by name.',
+      '--ask-source',
+      'the owner, in chat',
+    ];
+    const made = await fy(['task', 'new', '--kind', 'feature', ...ask, '--assignee', LEAD_NAME, '--json']);
+    expect(made.code, `${made.err}${made.out}`).toBe(0);
+    const id = /"id"\s*:\s*"(F\d+)"/u.exec(made.out)?.[1] ?? '';
+    const tiny = ['--kind', 'make', '--size', 'tiny', '--risk', 'low', '--loop', 'no', '--loop-why', 'minutes of work'];
+    const triaged = await fy(['task', 'triage', id, ...tiny], 'lead');
+    expect(triaged.code, `${triaged.err}${triaged.out}`).toBe(0);
+    const stage = async () => stageOf((await fy(['task', 'show', id, '--json'])).out);
+    expect(await stage()).toBe('work');
+    const yes = await fy(['task', 'loop', id, 'yes', '--why', 'a wrong order is hard to see'], 'lead');
+    expect(yes.code, `${yes.err}${yes.out}`).toBe(0);
+
+    await type('taskToSpec', id);
+    expect(await stage()).toBe('spec');
+    expect((await type('taskTemplate', id)).out).toContain('## Approach');
+    expect((await type('taskTinyTemplate', id)).out).toContain('## Built check');
+    await type('taskSpec', id, { path: await file('tiny-plan.md', TINY_PLAN) });
+
+    // Tiny, clear and "loop: yes": the Board takes the short plan by itself, and the loop can start.
+    expect(await stage()).toBe('work');
   }, 90_000);
 
   test('task supersede: the holder (the lead) is refused, then the task’s owner ferret writes the new spec', async () => {
@@ -423,6 +520,10 @@ describe('every command Loops shows runs against a real daemon', () => {
     await type('taskSupersede', ids.supersede);
     const after = await fy(['task', 'show', ids.supersede, '--json']);
     expect(stageOf(after.out)).toBe('spec');
+  }, 90_000);
+
+  test('resume: the lead names a ferret and the daemon takes it up (its login is not signed in here, so the launch itself is refused)', async () => {
+    await type('ferretResume', ids.round, { refusal: /was not started: Login claude-you needs sign-in/u });
   }, 90_000);
 
   test('every key of the table was run, as the one it is for', () => {

@@ -405,8 +405,10 @@ makes, so it is a separate, narrowly typed path and not a dialog rule: the three
 - **GAP**: the few milliseconds between the last read and the key remain: closing them needs a conditional key in `core/ferrets`
   `harness-facade.ts` bound to the live request. A command
   that was clipped (500 characters, or a trailing `…`) is read as no command and refused. A countdown Claude prints INSIDE the
-  question line (`Do you want to proceed? (auto-refuse in 1:52)`) is a prompt the real parser does not read at all (the notice path
-  keeps it); one printed in the footer changes neither the recorded id nor the episode (both pinned with the real parser).
+  question line (`Do you want to proceed? (auto-refuse in 1:52)`, also broken over two rows by a narrow pane) is folded out of the
+  rows BEFORE anything is read or digested, so the dialog reads like any other and its id is the same from second to second (a
+  whole command keeps its Allow; the general dialog reader gives nothing for it); one printed in the footer changes neither the
+  recorded id nor the episode (both pinned with the real parser).
 
 ## Declared gaps
 

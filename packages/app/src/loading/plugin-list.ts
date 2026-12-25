@@ -56,6 +56,7 @@ export const PluginListEntrySchema = z.strictObject({
       url: z.string().regex(/^\/v1\/plugins\/[a-z][a-z0-9-]*\/client\/[0-9a-f]{64}\.js$/u),
     })
     .optional(),
+  // An older daemon still sends it; this daemon's list does not. Kept so that older list is still read.
   bridges: ClientBridgesSchema.optional(),
 });
 

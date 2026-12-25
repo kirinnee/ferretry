@@ -47,7 +47,7 @@ const ACT_WORDS: Readonly<Record<string, string>> = {
   'clone.import': 'copy this setup',
   'component.put': 'save these instructions',
   'component.remove': 'delete these instructions',
-  'credential.remove': 'remove this login and move its runtimes',
+  'credential.remove': 'remove this login',
   'runtime.put': 'change this runtime',
   'runtime.rename': 'rename this runtime',
   'runtime.remove': 'remove this runtime',

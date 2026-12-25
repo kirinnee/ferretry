@@ -327,7 +327,11 @@ function world(options: Options = {}) {
   };
 }
 
-const TOLD = 'looked done (its PR #77 is merged) and is stopped; its work is saved';
+/**
+ * What the lead is told of a ferret that looked done and was stopped: the stop ladder's one question (a finished stop is told ONCE,
+ * needs no answer, and never climbs to the owner), which names the ferret, why it was stopped, and how to start it again.
+ */
+const TOLD = 'looked done and did not answer, so the Warden stopped it';
 const questions = async (w: ReturnType<typeof world>) =>
   (await w.typedTo('f1')).filter(text => text === DONE_ASK_MESSAGE);
 
@@ -353,7 +357,9 @@ describe('a ferret that finished and never said so', () => {
     ]);
     const told = (await w.typedTo('boss')).filter(text => text.includes(TOLD));
     should(told).have.length(1);
+    should(told[0]).containEql('its PR #77 is merged');
     should(told[0]).containEql('fy resume f1');
+    should(told[0]).containEql('Finished work, told once: no answer is needed.');
   });
 
   it('should not ask or stop a builder whose only PR was merged under a replaced spec', async () => {

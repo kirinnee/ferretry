@@ -14,11 +14,12 @@ import type { AnswersScope, AskAnswerV2 } from './answers.ts';
 import type { Deadline } from '@ferretry/std';
 import type { AskSearchAnswer, AskSearchQuery } from './search.ts';
 import type { AskId, AskRef, RaiseMeta, RequestMeta } from './ids.ts';
+import type { RulesRead } from '../rules.ts';
+import type { AgendaRaise } from './item-page.ts';
 import type { AskSourceV2 } from './sources.ts';
 import type { AnswerInput, CloseInput, OwnerAction, RaiseInput, SnoozeInput } from './input.ts';
 import type { EndReason, RequestEnded } from './requests.ts';
 import type {
-  AgendaCreate,
   AgendaRead,
   OneOffInput,
   OneOffRef,
@@ -58,6 +59,20 @@ export class AskForbiddenError extends Error {
 export class AskQueryError extends Error {
   override readonly name = 'AskQueryError';
   readonly code = 'bad-query';
+}
+
+/** What the program knows of a ferret's result and the item leaves out (see {@link AsksApiV2.addFact}). */
+export interface ItemFact {
+  /** One line for the item's first words; left out when they say it already. */
+  readonly line?: string;
+  /** What an item that only wants to be read asks for from now on; any other item keeps its own question. */
+  readonly offer?: {
+    readonly need: string;
+    /** Two or three presses, the first one recommended. */
+    readonly options: readonly { readonly label: string; readonly detail: string }[];
+    readonly why: string;
+    readonly after: string;
+  };
 }
 
 /**
@@ -110,7 +125,7 @@ export interface AsksApiV2 {
    * Vault's, Accounts' and Board's views have this (Board tells a task's lead what the owner decided about its plan); every
    * other caller's view has no `tell`. The text is the caller's and never a secret.
    */
-  tell?(ferret: string, text: string, sendId: string): Promise<'queued' | 'known'>;
+  tell?(ferret: string, text: string, sendId: string, options?: { readonly hold?: true }): Promise<'queued' | 'known'>;
   /**
    * A one-off request's own small topic and its agenda (a code, a sign-in, a full disk), made once per `key` (a repeat answers the same
    * two ids). The agenda is found again by `find({ key: oneOffKey(key) })` and closed with `close` when the request ends.
@@ -135,15 +150,21 @@ export interface AsksApiV2 {
     { readonly push: true } | { readonly push: false; readonly reason: 'ended' | 'capped'; readonly again?: string }
   >;
   /**
+   * The rules in force the owner gave this ferret (`contract/rules.ts`), whether the agenda is on or off: Ferrets hands them to a ferret that lost its
+   * context. Read-only.
+   */
+  rulesOf?(ferret: string): Promise<RulesRead>;
+  /**
    * A STANDING topic (a project's owner approvals): made once per `key`, the same topic back on every later call. Absent on a build with no topics.
    */
   standingTopic?(input: StandingTopicInput): Promise<AskId>;
   /**
    * An AGENDA on a topic (a question for the owner with its options, linked to the tasks it is about), raised ONCE per `meta.raiseKey`:
    * a second raise under the same key answers the agenda the first made, so the same question is never asked twice. The owner's reply
-   * reaches this caller's `apply` and `answers` like any ask's. Absent on a build with no topics.
+   * reaches this caller's `apply` and `answers` like any ask's. `tabs` hold the long words (a whole plan) as pages of the item, and its
+   * `context` is then what the item needs from the owner. Absent on a build with no topics.
    */
-  raiseAgenda?(agenda: AgendaCreate, meta: RaiseMeta): Promise<AskId>;
+  raiseAgenda?(agenda: AgendaRaise, meta: RaiseMeta): Promise<AskId>;
   /**
    * A task, a watch or an agenda has been put on this topic: a topic that was archived is open again (nothing was deleted), and any
    * other topic, or an id that is no topic, is left as it is. Owners of work call it AFTER the thing is stored. Absent on a build with no topics.
@@ -156,6 +177,12 @@ export interface AsksApiV2 {
   readTopic?(topic: AskRef): Promise<TopicRead | undefined>;
   /** An agenda as Asks reads it (its tasks, thread and replies), or `undefined` when the id is no agenda. Read-only. Absent on a build with no topics. */
   readAgenda?(agenda: AskRef): Promise<AgendaRead | undefined>;
+  /**
+   * Puts a fact on the item in which `by` (the ferret that raised it) told a result: the line stands before its words, and a Got it
+   * (with its `after` and the sentence that asks for it) becomes the offered choice, whose answer reaches the ferret like any other. One he already put away with Got it comes back with it; never one he
+   * answered otherwise, dismissed, or a Request. `false`: nothing was written. ONLY the Board's view has this. Absent on a build with no topics.
+   */
+  addFact?(ref: AskRef, fact: ItemFact, meta: RequestMeta & { readonly by: string }): Promise<boolean>;
   /** Live topic fields, readable by any plugin. Absence of autonomy means the owner has not answered. */
   topicFields?(
     topic: AskRef,

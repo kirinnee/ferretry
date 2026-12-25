@@ -5,8 +5,8 @@
  * Rules, each with its reason:
  * - NEVER assign a card with an open block. A block is the owner's or another card's say-so that work cannot
  *   start; breaking it wastes a ferret.
- * - NEXT = highest effective priority, then the card that frees the most cards behind it, then the oldest. The
- *   order is a total order (ties end on the id), so two runs cannot disagree.
+ * - NEXT = an EMERGENCY first, then the card that frees the most cards behind it (all of them, not only the next), then
+ *   the highest effective priority, then the oldest. The order is a total order (ties end on the id), so two runs cannot disagree.
  * - LEAF cards go to helpers, parents stay with the lead. A ferret never picks its own card; the plan does.
  * - CAPACITY counts FERRETS from the LIVE ROSTER: a running entry names the live ferret that holds the card, and a ferret
  *   holds ONE slot in a scope however many cards it is assigned (and until it stops, whatever became of the cards). It
@@ -48,6 +48,8 @@ import type { Capacity, CardId, EffectivePriority, ScheduleInput, SchedulerCard 
 export interface Assignment {
   readonly card: CardId;
   readonly to: 'helper' | 'lead';
+  /** How many unfinished cards wait behind this one (absent: none), directly or through others: why it stands where it stands. */
+  readonly frees?: number;
   /** The unit's idle agent that takes this step: no new ferret (W1). Absent: a new helper starts. */
   readonly carrier?: string;
 }
@@ -387,11 +389,17 @@ export function plan(input: ScheduleInput, now: Instant): Plan {
   const candidates = input.cards
     .filter(card => isWaitingForSlot(card) && !runningIds.has(card.id))
     .filter(card => openBlocks(card).length === 0 && !failedIds.has(card.id))
-    .map(card => ({ card, rank: PRIORITY_RANK[priorityOf(card)], freed: freed(card) }))
+    .map(card => ({
+      card,
+      emergency: priorityOf(card) === 'emergency' ? 1 : 0,
+      rank: PRIORITY_RANK[priorityOf(card)],
+      freed: freed(card),
+    }))
     .sort(
       (a, b) =>
-        b.rank - a.rank ||
+        b.emergency - a.emergency ||
         b.freed - a.freed ||
+        b.rank - a.rank ||
         (a.card.createdAt < b.card.createdAt ? -1 : a.card.createdAt > b.card.createdAt ? 1 : 0) ||
         byId(a.card.id, b.card.id),
     )
@@ -472,7 +480,12 @@ export function plan(input: ScheduleInput, now: Instant): Plan {
       if (carrier !== undefined) carriersTaken.add(carrier);
       for (const scope of [card.project, null])
         reserved.set(scope, (reserved.get(scope) ?? 0) + (fitting.costMicros ?? 0));
-      assign.push({ card: card.id, to: as, ...(carrier === undefined ? {} : { carrier }) });
+      assign.push({
+        card: card.id,
+        to: as,
+        ...(freed(card) === 0 ? {} : { frees: freed(card) }),
+        ...(carrier === undefined ? {} : { carrier }),
+      });
     } else {
       stalled.push({ card: card.id, code: unfit.code, why: unfit.why });
     }

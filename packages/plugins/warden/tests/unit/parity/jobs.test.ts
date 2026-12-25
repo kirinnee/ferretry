@@ -85,16 +85,16 @@ describe('job parity', () => {
     expect(early).toBe(boot);
   });
 
-  test('J-0034 the liveness monitor is armed with the sweep, and from then each 30 s tick looks at a ferret through Terminals', async () => {
+  test('J-0034 the liveness monitor is armed with the sweep, and from then each 15 s look is one look at a ferret through Terminals', async () => {
     const host = livenessHost({ sample: () => ({ paneHash: 'same', pane: '❯ ', subprocessAlive: false }) });
     await new Promise(resolve => setImmediate(resolve));
     expect(host.looks()).toBe(0);
 
     const disarm = host.arm();
-    await host.ticks(2);
+    await host.ticks(2); // two units of 30 s
     disarm();
 
-    expect(host.looks()).toBe(2);
+    expect(host.looks()).toBe(4); // a look every 15 s
   });
 
   test('J-0035 1 nudge, only while the Warden is on and may nudge alone, and never a ferret that declared a wait', async () => {

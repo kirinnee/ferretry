@@ -415,9 +415,55 @@ describe('live host ownership (§7.1, §9.3)', () => {
     await fx.state().read(Policy);
     release();
     await auth;
+    // The end may come after the quiet spell `auth` listens for: listen until it is there.
+    await client.pumpUntil(() => client.end !== undefined);
     expect(client.last('authenticated')).toBeUndefined();
     expect(client.end?.code).toBe(4403);
   });
+
+  /** Each place the damage can fall while a device proves itself. */
+  const MOMENTS = [
+    'before the credential',
+    'while the holder is asked',
+    'while the signature is checked',
+    'right after the signature was found good',
+  ] as const;
+  for (const moment of MOMENTS)
+    test(`damage ${moment}: the session ends 4403, is never told "authenticated" and no session is left`, async () => {
+      const w = await world();
+      const fx = accessFixture();
+      const damage = async (): Promise<void> => {
+        w.fs.seed(`${w.home}/state/access/policy.json`, '{ broken');
+        await fx.state().read(Policy);
+      };
+      let armed = false;
+      const host = await w.boot(fx.implementations, {
+        sessionCrypto: stubbedCrypto({
+          verifyEd25519: async (key, signature, message) => {
+            if (armed && moment === 'while the signature is checked') await damage();
+            const good = await relayCrypto.verifyEd25519(key, signature, message);
+            // Not awaited: the session goes on to its seat while the damage is read.
+            if (armed && moment === 'right after the signature was found good') void damage();
+            return good;
+          },
+        }),
+      });
+      const device = await pairedDevice(fx.mode);
+      const client = clientFor(host);
+      await client.handshake(host.identity.daemonId);
+      armed = true;
+      const holder = fx.mode.holder.bind(fx.mode);
+      fx.mode.holder = async proof => {
+        if (moment === 'while the holder is asked') await damage();
+        return await holder(proof);
+      };
+      if (moment === 'before the credential') await damage();
+      await client.auth(device);
+      await client.pumpUntil(() => client.end !== undefined);
+      expect(client.end?.code).toBe(4403);
+      expect(client.last('authenticated')).toBeUndefined();
+      expect(host.sessionLayer.report().sessions).toBe(0);
+    });
 
   test('damage stops the owning carrier and its sessions; a verified repair starts a fresh carrier', async () => {
     const w = await world();

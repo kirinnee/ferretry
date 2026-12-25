@@ -71,6 +71,8 @@ async function world() {
       plugin: 'runtimes',
       def: def as never,
     })),
+    // The caller of these writes is the owner; a change that loosens is still held, as from a device with no passkey proof.
+    judge: input => input.agentCall === true,
   });
   await config.reload();
   return { port: config.port('runtimes'), configDirectory: join(home, 'config') };

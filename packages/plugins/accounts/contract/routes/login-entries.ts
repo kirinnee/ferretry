@@ -3,7 +3,7 @@ import { MIN_SECRET_VALUE_LENGTH, SecretNameSchema } from '@ferretry/core-vault/
 
 /** Field, target-matching and input-card primitives shared by canonical Accounts. */
 
-/** An entry's handle: the shape of a secret name, because the CLI and the card name it (`SUDO_KIRIN_BOX`). */
+/** An entry's handle: the shape of a secret name, because the CLI and the card name it (`SUDO_STUDIO_BOX`). */
 export const LoginEntryIdSchema = SecretNameSchema;
 export type LoginEntryId = z.infer<typeof LoginEntryIdSchema>;
 
@@ -30,7 +30,7 @@ export const oneLine = (maximum: number) =>
     .regex(/^[^\p{Cc}\p{Cf}]*$/u, 'must be one line with no control characters');
 
 /**
- * What an entry is for, as the daemon names a target: `program@host` for a terminal (`sudo@kirin-box`,
+ * What an entry is for, as the daemon names a target: `program@host` for a terminal (`sudo@studio-box`,
  * `ssh@build.example.com`), or a web host for a page (`github.com`, `localhost:8443`). Lowercase. The DAEMON
  * works out a target's key from what it observed; an agent never says what matches.
  */
@@ -122,7 +122,7 @@ export function webHostsOf(match: readonly string[]): readonly LoginDomain[] {
 /**
  * HOW A SAVED LOGIN SIGNS IN. `password` types what the entry holds. An identity-provider method means the site
  * signs in through that provider ("Continue with Google"): the ferret clicks it, and the PROVIDER's page is
- * filled from the provider's own saved login, named by `via` (this site → the "Google (kirin@…)" entry).
+ * filled from the provider's own saved login, named by `via` (this site → the "Google (sam@…)" entry).
  *
  * THERE IS NO PASSKEY METHOD, and an `sso` name that says passkey, WebAuthn or a security key is refused: the
  * agent browser has passkeys switched off (docs/input-requests.md, "Passkeys are off"), so a login that needs
@@ -202,7 +202,7 @@ function loginMethodWords(method: LoginMethod): string {
   return method.kind === 'sso' ? `Sign in with ${method.name ?? 'SSO'} (SSO)` : LOGIN_METHOD_LABELS[method.kind];
 }
 
-/** The same, naming the provider's saved login: `Sign in with Google via 'Google (kirin@…)'`. */
+/** The same, naming the provider's saved login: `Sign in with Google via 'Google (sam@…)'`. */
 export function loginMethodSentence(method: LoginMethod, viaLabel: string | undefined): string {
   const words = loginMethodWords(method);
   return viaLabel === undefined || method.kind === 'password' ? words : `${words} via '${viaLabel}'`;
@@ -253,7 +253,7 @@ export function fillRoleFor(sensitivity: 'secret' | 'private' | 'code' | 'plain'
 }
 
 /**
- * The handle "Save as" suggests for a target key: `sudo@kirin-box` → `SUDO_KIRIN_BOX`, `github.com` →
+ * The handle "Save as" suggests for a target key: `sudo@studio-box` → `SUDO_STUDIO_BOX`, `github.com` →
  * `GITHUB_COM`. Always a valid {@link LoginEntryIdSchema}; the owner can edit it.
  */
 export function suggestedLoginId(match: string): LoginEntryId {
@@ -265,7 +265,7 @@ export function suggestedLoginId(match: string): LoginEntryId {
   return head.slice(0, 64).replace(/_+$/u, '');
 }
 
-/** The label "Save as" suggests: `sudo on kirin-box`, or the web host itself. */
+/** The label "Save as" suggests: `sudo on studio-box`, or the web host itself. */
 export function suggestedLoginLabel(match: string): string {
   const at = match.indexOf('@');
   return (at === -1 ? match : `${match.slice(0, at)} on ${match.slice(at + 1)}`).slice(0, LOGIN_LABEL_MAX_LENGTH);
@@ -299,7 +299,7 @@ const handleWordOf = (username: string): string => {
 /**
  * What "New account" is called on a card ({@link InputSaved} `newAccount`, from `@ferretry/core-vault/contract`): the provider's name, or the place as
  * {@link suggestedLoginLabel} says it, then ` · <username>` when the username is known ("Google · a@gmail.com"); the
- * CLI name from the same words (`GOOGLE_A`, `GITHUB_COM_KIRINNEE`). A CLI name in `taken` gets `_2`, `_3`, … so two
+ * CLI name from the same words (`GOOGLE_A`, `GITHUB_COM_SAM_OSS`). A CLI name in `taken` gets `_2`, `_3`, … so two
  * accounts on one site never share one. Always a valid {@link LoginEntryIdSchema}; the owner can edit both.
  */
 export function suggestedNewAccount(

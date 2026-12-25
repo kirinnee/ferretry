@@ -122,7 +122,12 @@ function register(f: FerretsContext): FeatureContribution | undefined {
             const record = registry.get(id as unknown as FerretId);
             return record === undefined
               ? undefined
-              : { runtime: record.runtime, harness: record.harness, handle: record.handle };
+              : {
+                  runtime: record.runtime,
+                  harness: record.harness,
+                  handle: record.handle,
+                  stopped: record.cause?.kind === 'stopped',
+                };
           },
           relaunch: ferretsRestartResume(service, ferret => registry.get(ferret)),
         },
@@ -149,6 +154,16 @@ function register(f: FerretsContext): FeatureContribution | undefined {
             const record = registry.get(id as unknown as FerretId);
             if (record === undefined) return { id: undefined, present: undefined };
             return await boundConversation(record, harnessFrom(hooks, record.harness));
+          },
+          // The harness's own judgment of the resume, asked before anything is stopped (the launch keeps its own check).
+          resumeRefusal: async (id, onto) => {
+            const record = registry.get(id as unknown as FerretId);
+            if (record === undefined) return undefined;
+            return await service.resumeRefusal(id as unknown as FerretId, {
+              runtime: onto.runtime,
+              harness: record.harness,
+              conversation: onto.conversation,
+            });
           },
         },
       },

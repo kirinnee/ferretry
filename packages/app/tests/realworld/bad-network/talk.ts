@@ -93,13 +93,13 @@ export const plantTalk = async (home: string): Promise<void> => {
 /** One daemon call as the owner at the machine. */
 export type AdminCall = (method: string, path: string, body?: unknown) => Promise<{ status: number; text: string }>;
 
-/** Stores the synthetic secret and confirms the held login, as the owner would at the machine. */
+/** Stores the synthetic secret and confirms the held login, profile and runtime, as the owner would at the machine. */
 export const confirmTalkLogin = async (admin: AdminCall): Promise<void> => {
   const stored = await admin('POST', '/v1/secrets', { name: TALK_SECRET, value: 'synthetic-talk-token-not-a-secret' });
   if (stored.status !== 200) throw new Error(`storing the talking ferret's synthetic secret answered ${stored.status}`);
   const status = await admin('GET', '/v1/config/status');
   const pending = (JSON.parse(status.text) as { pending?: { path: string; etag: string }[] }).pending ?? [];
-  for (const held of pending.filter(item => item.path.startsWith('logins/'))) {
+  for (const held of pending.filter(item => /^(?:logins|profiles|runtimes)\//u.test(item.path))) {
     const confirmed = await admin('POST', '/v1/config/confirm', { path: held.path, etag: held.etag });
     if (confirmed.status !== 200) throw new Error(`confirming ${held.path} answered ${confirmed.status}`);
   }

@@ -224,6 +224,31 @@ test('the same two quick deaths open only one breaker, while their obligations r
   expect(w.journal.filter(type => type === 'fleet.warden_revive_breaker_opened')).toHaveLength(1);
 });
 
+test('a ferret started after a computer restart leaves a trace in its own list, and not in the crash streak', async () => {
+  const w = await world();
+  await w.run(undefined, [view('a')], NOW);
+  expect(w.starts).toEqual(['a']);
+  expect(w.memory().sessions.a?.restarts).toEqual([at()]);
+  expect(w.memory().sessions.a?.streak).toBeUndefined();
+});
+
+test('the seventh start in an hour after restarts is left down, with its own words to the owner', async () => {
+  const w = await world();
+  const told: unknown[] = [];
+  (w.ports as { notifyOwner: WardenRevivePorts['notifyOwner'] }).notifyOwner = async notice => {
+    told.push(notice);
+  };
+  const before = [55, 45, 35, 25, 15, 5].map(minutes => at(-minutes * 60_000));
+  w.setMemory({
+    ...EMPTY_REVIVE_STATE,
+    sessions: { a: { revivedAt: before[5] as string, attempts: 6, crashRevives: 0, restarts: before } },
+  });
+  await w.run(undefined, [view('a')], NOW);
+  expect(w.starts).toEqual([]);
+  expect(w.memory().sessions.a?.restarts).toEqual(before);
+  expect(told).toEqual([{ kind: 'cap', sessionId: 'a', times: 6, restart: true }]);
+});
+
 for (const during of ['focus', 'hold', 'accounting'] as const)
   for (const switched of [false, undefined])
     test(`last switch read ${String(switched)} after ${during} holds or settles without a launch or word`, async () => {

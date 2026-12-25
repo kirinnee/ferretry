@@ -1,5 +1,6 @@
 import { dirname, resolve } from 'node:path';
 import type { ImportEdge } from '../gen/lib/imports.ts';
+import { wardenOnePressExemption } from './warden-one-press-exemption.ts';
 
 /**
  * Warden's named integration tests that reach into another package: the spend-cap proof (the real Usage half) and the
@@ -7,6 +8,8 @@ import type { ImportEdge } from '../gen/lib/imports.ts';
  * Only that named test may import these two Asks files; production halves and neighboring tests stay contract-only.
  */
 export function wardenMoveApprovalExemption(edge: ImportEdge): boolean {
+  // The one-press save's real-stack proof (its own file, its own reason).
+  if (wardenOnePressExemption(edge)) return true;
   // The move regression must read actual session documents through Ferrets' composed port, not a fake launchOf.
   if (
     edge.fromArea === 'tests' &&

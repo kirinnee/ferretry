@@ -2,12 +2,14 @@ import { GatePort } from '@ferretry/core-gate/contract';
 import { SyncObjects } from '@ferretry/kernel/contract';
 import { definePlugin, route } from '@ferretry/kernel/manifest';
 import { AgendaContext, AskDeliveries } from './contract/index.ts';
+import { AsksRulesFile } from './contract/rules.ts';
 import {
   AskAnsweredV2,
   AskArchivedV2,
   AsksChangedV2,
   AsksDbFile,
   AsksPortV2,
+  OwnerWordsReads,
   TopicActivity,
 } from './contract/v2/index.ts';
 import generated, { ui } from './manifest/generated/actions.ts';
@@ -45,12 +47,12 @@ export default definePlugin({
   workers: ['asks-db'],
   ui,
   data: {
-    state: [AsksDbFile],
+    state: [AsksDbFile, AsksRulesFile],
     publishes: [AskAnsweredV2, AskArchivedV2, AsksChangedV2],
   },
   hooks: {
     // `topic.activity`: what still runs on a topic, provided by Board (open tasks; Loops joins with its watches); read when a topic is pruned.
-    offers: [{ hook: AskDeliveries }, { hook: AgendaContext }, { hook: TopicActivity }],
+    offers: [{ hook: AskDeliveries }, { hook: OwnerWordsReads }, { hook: AgendaContext }, { hook: TopicActivity }],
     takes: [{ hook: SyncObjects }],
   },
   actions: {
@@ -61,6 +63,12 @@ export default definePlugin({
       // in it is a held configuration change's (`confirms.etag`, accepted in docs/security/agenda-answer-size.md); no held-config port is wired today,
       // so no item carries one yet.
       route('GET /v1/ferrets/:ferretId/agenda', { ...read, compress: true }),
+      // The owner's standing rules a ferret keeps (contract/rules.ts): read, and add / replace / drop as one action, applied once per request id.
+      route('GET /v1/ferrets/:ferretId/agenda-rules', read),
+      route('POST /v1/ferrets/:ferretId/agenda-rules', {
+        ...read,
+        idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/ferrets/:ferretId/agenda-rules' },
+      }),
       // No capability: the board is gated by who acts (docs/grants.md). Applied once per request id for every caller (CORE-6b):
       // an answer replayed up to a week later (the phone's outbox retries after days offline) is the same answer with one
       // effect; `409 outcome_unknown` means read the board.
@@ -113,6 +121,8 @@ export default definePlugin({
       }),
       // Requests (Work wiring E24): the stack (the owner's), a lead's one-time promotion of a ferret's raise, and the end of a Request whose cause ended.
       route('GET /v1/requests', read),
+      // What waits on the owner on an agenda object, whole: the core's own views draw it while Agenda is off (the owner's alone).
+      route('GET /v1/questions', read),
       route('POST /v1/agendas/:id/promote', {
         ...read,
         idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/agendas/:id' },
@@ -125,7 +135,12 @@ export default definePlugin({
     ],
   },
   instructions: [
-    { id: 'asks', text: 'instructions/asks.md', when: { role: 'lead' } },
+    // Each text speaks of its own thing only; a text about two is given only where both run (docs/launch-settings.md, "Texts stack").
+    { id: 'asks', text: 'instructions/agenda.md', when: { role: 'lead', withPlugin: 'agenda' } },
+    { id: 'asks', text: 'instructions/chat.md', when: { role: 'lead', withoutPlugin: 'agenda' } },
+    { id: 'agenda-topics', text: 'instructions/agenda-topics.md', when: { role: 'lead', withPlugin: 'agenda' } },
+    { id: 'topics', text: 'instructions/topics.md', when: { role: 'lead' } },
+    { id: 'writing', text: 'instructions/writing.md', when: { role: 'lead' } },
     { id: 'notify', text: 'instructions/notify.md', when: { role: 'lead' } },
   ],
 });

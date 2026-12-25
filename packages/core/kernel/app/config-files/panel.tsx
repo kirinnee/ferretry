@@ -125,7 +125,7 @@ function PendingRow({
       dataAttributes={{ 'data-config-pending': pending.path }}
       control={() => (
         <span className="flex min-w-0 flex-wrap items-center gap-2">
-          <ConfirmButton state={state} onConfirm={onConfirm} name={pending.path} />
+          <ConfirmButton state={state} onConfirm={onConfirm} name={pending.path} changes={pending.changes} />
           {/* Keyed by the version shown: a change that arrives while it asks closes the question, so "Discard it" never
               drops a version the person has not seen. */}
           <DiscardButton key={pending.etag} state={discardState} onDiscard={onDiscard} name={pending.path} />

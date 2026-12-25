@@ -9,10 +9,17 @@ import { BoardIndex } from './graph.ts';
 import type { BoardStore } from './ports.ts';
 import { historyCursor } from './working-index.ts';
 
-type FindViewPorts = Parameters<typeof gatherDerivation>[2] & {
-  readonly store: Pick<BoardStore, 'neighbourhood'>;
-  readonly machineId: () => string | undefined;
-};
+type DerivationPorts = Parameters<typeof gatherDerivation>[2];
+/**
+ * The review marks and the set of runs are REQUIRED here though the derivation takes them as optional: a Find that is built without
+ * them says nothing of review and shows no task as being worked by rounds (the "Built, not reviewed" chip was missing for that), and
+ * the type check now turns red the next time somebody forgets them.
+ */
+type FindViewPorts = DerivationPorts &
+  Required<Pick<DerivationPorts, 'reviews' | 'rounds'>> & {
+    readonly store: Pick<BoardStore, 'neighbourhood'>;
+    readonly machineId: () => string | undefined;
+  };
 
 /** Neighbourhoods read at once: a page is never more than 50 tasks, and the worker is one thread. */
 const AT_ONCE = 5;

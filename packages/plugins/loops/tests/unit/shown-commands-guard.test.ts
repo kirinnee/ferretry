@@ -31,7 +31,7 @@ const SHOWN = new Set(Object.values(SHOWN_COMMANDS).flatMap(build => [build(TASK
 
 /** Every `fy watch|round|task <verb> <task>` with its flags, as written in a text (backticked or not). */
 const COMMAND =
-  /\bfy (?:(?:watch|round|task) [a-z]+ (?:F\d+|<task>)(?: work)?(?: <issue>)?|loop halt)(?: --clear\b| --[a-z]+ (?:"[^"]*"|<[^>\s]+>|[^\s`"<-][^\s`"<]*))*/gu;
+  /\bfy (?:(?:watch|round|task) [a-z]+ (?:F\d+|<task>)(?: work| yes| spec)?(?: <issue>)?|loop halt)(?: --clear\b| --[a-z]+ (?:"[^"]*"|<[^>\s]+>|[^\s`"<-][^\s`"<]*))*/gu;
 const commandsIn = (text: string): string[] => [...text.matchAll(COMMAND)].map(found => found[0]);
 
 /** Commands found in `text`, each of which must be the table's. */
@@ -51,14 +51,14 @@ describe('the instruction file shows only the table’s commands', () => {
 });
 
 describe('the text Loops produces shows only the table’s commands', () => {
-  test('the owner item of a watch', () => {
-    const found = expectShown(watchItemContext({ task: TASK, digest: '<digest>', lead: 'maple' }));
-    expect(found.length).toBe(3);
+  test('the owner item of a watch shows none: he presses', () => {
+    const found = expectShown(watchItemContext({ lead: 'maple', taskTitle: 'The site is up' }));
+    expect(found.length).toBe(0);
   });
 
-  test('the owner item of a stopped loop', () => {
-    const found = expectShown(heldItemContext({ task: TASK, round: 3, words: 'three rounds ended on one finding.' }));
-    expect(found.length).toBe(4);
+  test('the owner item of a stopped loop shows none: he presses', () => {
+    const found = expectShown(heldItemContext({ round: 3, words: 'three rounds ended on one finding.' }));
+    expect(found.length).toBe(0);
   });
 
   test('what a lead is told when the item of a stopped loop closes, for every stage and mover', () => {
@@ -143,7 +143,10 @@ describe('no source file that produces a shown text holds a command of its own',
   const SOURCES = [
     'daemon/lib/items/texts.ts',
     'daemon/lib/rounds/breaker.ts',
-    'daemon/lib/rounds/runner.ts',
+    'daemon/lib/rounds/lead-words.ts',
+    'daemon/lib/rounds/outbox-delivery.ts',
+    'daemon/lib/rebuild/engine.ts',
+    'daemon/lib/rebuild/start.ts',
     'cli/lib/watch-commands.ts',
     ...list('app/features/ask-cards', '.tsx'),
     ...list('app/lib', '.ts'),
@@ -169,7 +172,6 @@ describe('rounds and loop texts', () => {
   //   cli/lib/round-commands.ts:227  (usage of `fy round rule`)       -> SHOWN_COMMANDS.roundRule
   //   cli/lib/render.ts:29           (`fy loop halt --clear` banner)   -> SHOWN_COMMANDS.loopHalt
   //   daemon/lib/reconcile.ts:127    (`fy loop halt --clear` reason)   -> SHOWN_COMMANDS.loopHalt
-  //   (daemon/lib/rounds/prompts.ts, the helper role prompts, is out of this scan by ruling.)
   const SOURCES = ['cli/lib/round-commands.ts', 'cli/lib/render.ts', 'daemon/lib/reconcile.ts'];
   test.each(SOURCES)('%s has no literal `fy <word> <word>` outside comments', source => {
     const code = readFileSync(path.join(PACKAGE, source), 'utf8')

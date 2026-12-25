@@ -1,4 +1,5 @@
 import { namesCredential } from './words.ts';
+import { versionWordRanges } from './version-word.ts';
 import { shannonEntropy } from './write-rule.ts';
 
 /**
@@ -9,8 +10,10 @@ import { shannonEntropy } from './write-rule.ts';
  */
 export function unnamedSecretRanges(text: string): readonly { readonly start: number; readonly end: number }[] {
   const ranges: { start: number; end: number }[] = [];
+  const versions = versionWordRanges(text);
   for (const match of text.matchAll(/[A-Za-z0-9+/_-]{32,}={0,2}/gu))
     if (
+      !isVersionRun(text, match.index, match[0], versions) &&
       !isPathLike(match[0]) &&
       !(isCodeIdentifier(match[0]) && !assignedToCredential(text, match.index)) &&
       shannonEntropy(match[0]) >= 3.5
@@ -29,6 +32,23 @@ const ASSIGNED_KEY = /([A-Za-z0-9_.-]+)["'`]?\s*(?::=|=>|[=:])\s*["'`]?$/u;
 export function assignedToCredential(text: string, at: number): boolean {
   const key = ASSIGNED_KEY.exec(text.slice(Math.max(0, at - 64), at))?.[1];
   return key !== undefined && namesCredential(key.split('.').at(-1) ?? key);
+}
+
+/**
+ * Whether a run is a VERSION WORD (`version-word.ts`) and nothing more: the run IS the hex, or ends in it with only a path
+ * of words (`NixOS/nixpkgs/`) in front. A place assigned to a credential name (`TOKEN=github:…`) is no version.
+ */
+function isVersionRun(
+  text: string,
+  start: number,
+  run: string,
+  versions: readonly { readonly start: number; readonly end: number; readonly placeStart: number }[],
+): boolean {
+  const end = start + run.length;
+  const version = versions.find(word => word.end === end && word.start >= start);
+  if (version === undefined || assignedToCredential(text, version.placeStart)) return false;
+  const lead = text.slice(start, version.start);
+  return lead === '' || isPathLike(lead);
 }
 
 /** Spelled-out acronyms that carry no vowel; any other all-caps token must look like a word. */
@@ -94,11 +114,11 @@ function isCodeIdentifier(run: string): boolean {
 /** One path segment written as words: lowercase (or Capitalised, or ALLCAPS) letters, digits, `-` and `_`. */
 const WORDLIKE_SEGMENT = /^(?:[A-Z]?[a-z0-9_-]+|[A-Z0-9_-]+)$/u;
 
-/** One camel/Pascal hump: a word of 2+ lowercase letters (or an ALLCAPS acronym of 2+), optional digits after it (`Atomi`, `Cloud`, `AI`, `V2`). */
+/** One camel/Pascal hump: a word of 2+ lowercase letters (or an ALLCAPS acronym of 2+), optional digits after it (`Acorn`, `Cloud`, `AI`, `V2`). */
 const CAMEL_HUMP = /^(?:[A-Z]?[a-z]{2,}|[A-Z]{2,})\d*$/u;
 
 /**
- * A mixed-case segment written as words (`AtomiCloud`, `OpenTelemetry`, `GoogleCloudPlatform`): split where a lowercase letter or digit is
+ * A mixed-case segment written as words (`AcmeHarbor`, `OpenTelemetry`, `GoogleCloudPlatform`): split where a lowercase letter or digit is
  * followed by a capital, and every hump must be a real word. Random mixed-case noise (`aB3dE5gH`) breaks into one- and two-letter humps.
  */
 function isCamelWords(segment: string): boolean {
@@ -113,7 +133,7 @@ const NOISY_PIECE = /^(?=\D*\d)(?=.*[a-f])[0-9a-f]{8,}$|^(?=\D*\d)(?=.*[a-z])[a-
 /**
  * A run that is a `/`-separated path of word-like segments (`com/aws/aws-sdk-go-v2/service/s3`, `@scope/pkg/sub` after its
  * `@`): the `/` is in the run's alphabet because base64 uses it, but a key's segments are random mixed-case noise and a path's
- * are words (including camelCase words, like an organisation named `AtomiCloud`). A run with one noisy segment, a `+` or `=` padding is not a path and is still masked, so a token glued to a path is.
+ * are words (including camelCase words, like an organisation named `AcmeHarbor`). A run with one noisy segment, a `+` or `=` padding is not a path and is still masked, so a token glued to a path is.
  */
 function isPathLike(run: string): boolean {
   if (!run.includes('/')) return false;

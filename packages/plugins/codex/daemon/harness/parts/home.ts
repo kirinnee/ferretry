@@ -1,6 +1,6 @@
 import type { FencedPath, FerretId, RootHandle } from '@ferretry/kernel/contract';
 import type { HomePlan, LaunchSpec } from '@ferretry/core-ferrets/contract';
-import { compactionExtrasOf, materializeSkills } from '@ferretry/core-ferrets/contract';
+import { compactionExtrasOf, ferretSessionFolderOf, materializeSkills } from '@ferretry/core-ferrets/contract';
 import { FERRETRY_MCP_SERVER } from '@ferretry/plugin-runtimes/contract';
 import { seconds } from '@ferretry/std';
 import { CODEX_COMPACT_PROMPT_FILE, codexCompactPrompt, tomlDocument, tomlTables } from '../../lib/index.ts';
@@ -105,7 +105,10 @@ export const homePart: HarnessPart<'homeFor' | 'prepareHome'> = context => {
       for (const [name, text] of [
         [CODEX_FACTS.instructionFile, agentsDocument(spec)],
         [CODEX_FACTS.mcp.file, configDocument(spec, items)],
-        [CODEX_COMPACT_PROMPT_FILE, codexCompactPrompt(spec.ferret, compactionExtrasOf(spec.parts))],
+        [
+          CODEX_COMPACT_PROMPT_FILE,
+          codexCompactPrompt(spec.ferret, compactionExtrasOf(spec.parts), ferretSessionFolderOf(spec.readable)),
+        ],
       ] as const) {
         const target = root.resolve(name);
         if (!target.ok) throw new Error(`Codex's ${name} could not be placed in the ferret's home: ${target.error}`);

@@ -158,8 +158,12 @@ async function realConfig(world: FleetWorld, skills: { current: Record<string, u
     log: silentLog,
     binary: 'fy',
     defs: defs.map(def => ({ plugin: 'runtimes', def: def as never })),
+    // The caller of these writes is the owner; a change that loosens is still held, as from a device with no passkey proof.
+    judge: input => input.agentCall === true,
   });
   await kernel.reload();
+  // Files found on the disk with no accepted record wait for the owner: these are the owner's own.
+  for (const held of kernel.held()) await kernel.confirm(held.id);
   // A new instructions file is a loosening, held until the owner confirms it: written the way the app writes it.
   await kernel.write('runtimes', INSTRUCTION_ITEMS as never, 'claude-instructions', 'text: words\n', {
     confirmedLoosening: true,

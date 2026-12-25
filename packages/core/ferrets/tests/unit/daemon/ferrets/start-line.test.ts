@@ -12,6 +12,7 @@ import { ferretId, T0 } from '../../../../contract/testing/index.ts';
 import {
   lineWords,
   queueableFor,
+  startNoteWords,
   queuedOf,
   requestOf,
   sameLaunchIdentity,
@@ -65,12 +66,13 @@ test('a checked launch identity matches only the same harness, runtime and login
 
 describe('the words a waiting ferret shows', () => {
   test.each([
-    ['memory', 0, 'waiting for memory: you are next'],
-    ['memory', 2, 'waiting for memory: 2 ahead of you'],
-    ['disk', 1, 'waiting for disk space: 1 ahead of you'],
-    ['load', 3, 'waiting for the machine to be less busy: 3 ahead of you'],
-    ['daemon', 0, 'waiting for Ferretry to free its memory: you are next'],
-    ['delay', 4, 'waiting for the machine to catch up: 4 ahead of you'],
+    ['memory', 0, 'waits for memory, it is next, starts by itself'],
+    ['memory', 2, 'waits for memory, 2 ahead of it, starts by itself'],
+    // Loops reads what is waited for back from these words (`rounds/step-failing.ts`): change them there and in its test too.
+    ['disk', 1, 'waits for disk space, 1 ahead of it, starts by itself'],
+    ['load', 3, 'waits for the machine to be less busy, 3 ahead of it, starts by itself'],
+    ['daemon', 0, 'waits for Ferretry to free its memory, it is next, starts by itself'],
+    ['delay', 4, 'waits for the machine to catch up, 4 ahead of it, starts by itself'],
   ] as const)('%s with %i ahead says %s', (waitingFor, ahead, words) => {
     expect(lineWords(waitingFor, ahead)).toBe(words);
   });
@@ -84,6 +86,28 @@ describe('the words a waiting ferret shows', () => {
     expect(waitingForOf(hold('healthy', false))).toBeUndefined();
     expect(waitingForOf(hold('unknown'))).toBeUndefined();
     expect(waitingForOf(undefined)).toBeUndefined();
+  });
+});
+
+describe('the note a sender is told for a ferret that waits', () => {
+  test.each([
+    ['load', 'this computer is overloaded, and starts by itself when the load falls'],
+    ['memory', 'this computer is low on memory, and starts by itself when memory is free'],
+    ['disk', 'this computer is low on disk space, and starts by itself when space is free'],
+    ['daemon', 'Ferretry is using a lot of memory, and starts by itself when it has freed some'],
+    ['delay', 'this computer is catching up, and starts by itself when it has'],
+  ] as const)('a start that waits for %s says why it has not started', (waitingFor, why) => {
+    expect(startNoteWords(waitingFor)).toBe(`it has not started yet: it waits because ${why}`);
+  });
+
+  test("only a ferret in the line has one, it is the line's own words, and it holds no id, path or number", async () => {
+    const { line } = lineOver();
+    const file: QueuedStart = { ...queued('2026-01-01T00:00:00.000Z'), waitingFor: 'load' };
+    await line.hold(ferretId('kid'), file);
+    const note = line.noteOf(ferretId('kid'));
+    expect(note).toBe(startNoteWords('load'));
+    expect(note).not.toMatch(/[0-9/]|kid/);
+    expect(line.noteOf(ferretId('other'))).toBeUndefined();
   });
 });
 
@@ -107,6 +131,11 @@ describe('who may wait', () => {
     ['an owner-by start', { ...ASK, by: 'owner' as const }, AGENT_ORIGIN],
   ])("%s keeps today's refusal", (_who, request, origin) => {
     expect(queueableFor(request, origin, {}, false, room, read)).toBeUndefined();
+  });
+  test('a loop that asks for it stands in the line; nobody else gets a place by asking', () => {
+    expect(queueableFor({ ...ASK, by: 'loop', mayWait: true }, AGENT_ORIGIN, {}, false, room, read)).toBe('memory');
+    expect(queueableFor({ ...ASK, by: 'warden', mayWait: true }, AGENT_ORIGIN, {}, false, room, read)).toBeUndefined();
+    expect(queueableFor({ ...ASK, by: 'loop', mayWait: true }, PERSON_ORIGIN, {}, false, room, read)).toBeUndefined();
   });
   test('a start with a staged conversation, on a linked machine or with a linked authority does not wait', () => {
     const packed = { bytes: new Uint8Array(), relPath: 'x.jsonl' };
@@ -142,7 +171,7 @@ describe('what a waiting start keeps', () => {
   test('its request as decided, never a detach, a machine or a staged conversation; and it round-trips the stored schema', () => {
     const doc = queuedOf(
       'nova',
-      { ...ASK, detach: true, options: { label: 'x' } },
+      { ...ASK, detach: true, mayWait: true, options: { label: 'x' } },
       AGENT_ORIGIN,
       { notInWardenTree: true },
       'memory',
@@ -157,6 +186,7 @@ describe('what a waiting start keeps', () => {
       request: { prompt: 'brief', options: { label: 'x' } },
     });
     expect('detach' in doc.request).toBe(false);
+    expect('mayWait' in doc.request).toBe(false);
     expect(QueuedStartSchema.safeParse(doc).success).toBe(true);
     expect(requestOf(doc)).toMatchObject({ folder: '/work', by: 'ferret' });
     expect(requestOf(doc, { harness: 'codex', runtime: 'stable-runtime', login: 'login' })).toMatchObject({
@@ -189,7 +219,7 @@ describe('the line itself', () => {
     await line.hold(ferretId('b'), queued('2026-12-22T10:01:00.000Z'));
     expect(line.next()).toBe(ferretId('a'));
     expect(line.ahead(ferretId('b'))).toBe(1);
-    expect(shown.get(ferretId('b'))?.condition).toBe('waiting for memory: 1 ahead of you');
+    expect(shown.get(ferretId('b'))?.condition).toBe('waits for memory, 1 ahead of it, starts by itself');
     expect(files.size).toBe(2);
     expect(line.summary()).toMatchObject({ count: 2, waitingFor: 'memory', since: '2026-12-22T10:00:00.000Z' });
   });
@@ -201,7 +231,7 @@ describe('the line itself', () => {
     const left = line.leave(ferretId('a'));
     expect(left).toMatchObject({ waitingFor: 'memory', since: '2026-12-22T10:00:00.000Z' });
     expect(shown.get(ferretId('a'))).toBeUndefined();
-    expect(shown.get(ferretId('b'))?.condition).toBe('waiting for memory: you are next');
+    expect(shown.get(ferretId('b'))?.condition).toBe('waits for memory, it is next, starts by itself');
     expect(files.has('a')).toBe(true);
     await line.finish(ferretId('a'));
     expect(files.has('a')).toBe(false);
@@ -316,7 +346,7 @@ describe('the line itself', () => {
     expect(took).toEqual([ferretId('early'), ferretId('late')]);
     expect(unreadable).toEqual([]);
     expect(line.next()).toBe(ferretId('early'));
-    expect(shown.get(ferretId('late'))?.condition).toBe('waiting for memory: 1 ahead of you');
+    expect(shown.get(ferretId('late'))?.condition).toBe('waits for memory, 1 ahead of it, starts by itself');
     // a second rebuild never doubles anyone
     await line.rebuild([ferretId('early'), ferretId('late')]);
     expect(line.size()).toBe(2);

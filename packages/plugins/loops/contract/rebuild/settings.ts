@@ -15,9 +15,8 @@ const Auto = <T extends z.ZodType>(schema: T) => z.union([z.literal('auto'), sch
 
 /** What a file may name. Every key optional, so a project names only what it changes. */
 export const RebuildWrittenSchema = z.strictObject({
-  /** Which loop a new run gets: the one of today, or this one. */
+  /** Two keys of before (which loop, and whether a task gets one): still READ, so a file that has them stays valid; they mean nothing. */
   engine: z.enum(['today', 'rebuild']).optional(),
-  /** Is a loop used: decided per task at its start, or one answer for the whole project. The owner's word on a task wins over all. */
   loop: z.enum(['per-task', 'always', 'never']).optional(),
   /** Failed rounds before the loop stops and asks. */
   rounds: count(REBUILD_LIMITS.rounds).optional(),
@@ -38,14 +37,10 @@ export const RebuildWrittenSchema = z.strictObject({
     .optional(),
   /** Tools that only tidy (a formatter, an import sorter). The PROGRAM runs them; a plan may name its own. */
   quickFix: z.array(Command).max(REBUILD_LIMITS.commands).optional(),
-  /** The project's standing checks: what a task with no plan is checked with. */
-  checks: z.array(Command).max(REBUILD_LIMITS.commands).optional(),
 });
 export type RebuildWritten = z.infer<typeof RebuildWrittenSchema>;
 
 export interface RebuildSettings {
-  readonly engine: 'today' | 'rebuild';
-  readonly loop: 'per-task' | 'always' | 'never';
   readonly rounds: number;
   readonly makers: number | 'auto';
   readonly areas: number | 'auto';
@@ -53,12 +48,9 @@ export interface RebuildSettings {
   readonly sentBack: number;
   readonly minutes: { readonly builder: number; readonly reviewer: number; readonly other: number };
   readonly quickFix: readonly string[];
-  readonly checks: readonly string[];
 }
 
 export const DEFAULT_REBUILD: RebuildSettings = {
-  engine: 'today',
-  loop: 'per-task',
   rounds: 6,
   makers: 'auto',
   areas: 'auto',
@@ -66,7 +58,6 @@ export const DEFAULT_REBUILD: RebuildSettings = {
   sentBack: 2,
   minutes: { builder: 90, reviewer: 45, other: 15 },
   quickFix: [],
-  checks: [],
 };
 
 /** The project's value, else the machine's, else the default: key by key, the minutes one by one. */
@@ -79,8 +70,6 @@ export const resolveRebuild = (
   const minutes = (key: keyof RebuildSettings['minutes']): number =>
     project?.minutes?.[key] ?? machine?.minutes?.[key] ?? DEFAULT_REBUILD.minutes[key];
   return {
-    engine: pick('engine'),
-    loop: pick('loop'),
     rounds: pick('rounds'),
     makers: pick('makers'),
     areas: pick('areas'),
@@ -88,6 +77,5 @@ export const resolveRebuild = (
     sentBack: pick('sentBack'),
     minutes: { builder: minutes('builder'), reviewer: minutes('reviewer'), other: minutes('other') },
     quickFix: pick('quickFix'),
-    checks: pick('checks'),
   };
 };

@@ -86,7 +86,7 @@ const OUTSIDE_FERRETS: Readonly<Record<string, { readonly capability: string; re
   // the Warden starts an investigator and moves or stops ferrets: its own capability, which a --limited device never holds
   'POST /v1/warden/run': { capability: 'warden', axis: 'use' },
   'POST /v1/warden/investigate': { capability: 'warden', axis: 'use' },
-  // E10's round runner: putting a make task on rounds is what lets the runner start its builder, reviewers and fixers
+  // The loop: putting a make task on rounds is what lets it start its builder and reviewers
   // later (each round's ferrets are started under that run), so it asks what a start asks; stopping the rounds asks the
   // run's live ferrets to stop
   'POST /v1/rounds/:task/start': { capability: 'fleet', axis: 'configure' },
@@ -98,7 +98,7 @@ const OUTSIDE_FERRETS: Readonly<Record<string, { readonly capability: string; re
  * table does not name (a new door) and an entry whose file no longer calls one (so the table cannot rot).
  */
 const STARTERS: Readonly<Record<string, readonly string[]>> = {
-  'packages/plugins/board/daemon/wiring.ts': ['POST /v1/board/cards/:cardId/start'],
+  'packages/plugins/board/daemon/start-wiring.ts': ['POST /v1/board/cards/:cardId/start'],
   // E6's dispatcher (the planning tick) starts and resumes helpers. No route reaches it: a tick acts on its plan only while
   // work.dispatch is on in config/board.yaml, OFF by default, and turning it on is a loosening HELD for the owner's
   // confirmation (docs/board.md#dispatch-the-board-acts-on-its-plan-work-wiring-e6). The door is that owner-held switch.
@@ -106,7 +106,10 @@ const STARTERS: Readonly<Record<string, readonly string[]>> = {
   'packages/plugins/board/daemon/adapters/scheduled-ferrets.ts': [],
   'packages/plugins/lessons/daemon/adapters/miner.ts': ['POST /v1/lessons/run', 'POST /v1/lessons/scan'],
   'packages/plugins/loops/daemon/lib/rounds/adapters.ts': ['POST /v1/rounds/:task/start'],
-  'packages/plugins/loops/daemon/lib/rounds/runner.ts': ['POST /v1/rounds/:task/start'],
+  'packages/plugins/loops/daemon/lib/rebuild/ferrets.ts': ['POST /v1/rounds/:task/start'],
+  'packages/plugins/loops/daemon/lib/rebuild/seats.ts': ['POST /v1/rounds/:task/start'],
+  // "Repair them all": the owner's press on the result of a run that was put on a loop by the same route.
+  'packages/plugins/loops/daemon/lib/rebuild/repair.ts': ['POST /v1/rounds/:task/start'],
   'packages/plugins/packs/daemon/adapters/ferrets.ts': ['POST /v1/pack/routing/clean-up'],
   'packages/plugins/relocate/daemon/lib/import.ts': ['POST /v1/relocate/offers/:offerId/import'],
   'packages/plugins/warden/daemon/spawner.ts': ['POST /v1/warden/investigate'],
@@ -124,6 +127,7 @@ const UNGOVERNED: Readonly<Record<string, string>> = {
   'PATCH /v1/ferrets/:ferretId/agenda-mode': AGENDA,
   'POST /v1/ferrets/:ferretId/agenda': AGENDA,
   'PUT /v1/ferrets/:ferretId/agenda/:id': AGENDA,
+  'POST /v1/ferrets/:ferretId/agenda-rules': AGENDA,
   'PATCH /v1/ferrets/:ferretId/compact-at': GAP('fleet.use'),
   'PATCH /v1/ferrets/:ferretId/hypermedia': GAP('fleet.use'),
   'POST /v1/ferrets/:ferretId/attachments': GAP('fleet.use (an attachment is part of a send)'),

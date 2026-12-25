@@ -14,9 +14,11 @@
 import { paneShowsOpenPicker } from './picker-screen.ts';
 import type { LandingEvidence } from './composer.ts';
 import { composerHolds } from './composer.ts';
+import { readTallBox, tallTailEndsPayload } from './tall-box.ts';
 import type { ComposerInk } from './composer-ink.ts';
 import type { ComposerCursor } from './composer-screen.ts';
 import { composerContains, readComposer, showsPayload } from './composer-screen.ts';
+import { paneBlockingDialog } from './harness-dialog.ts';
 import { paneShowsActiveWork, paneShowsQuestionForm, paneShowsStartupWait } from './pane.ts';
 import type { StartupDialogAction, StartupDialogOptions } from './startup.ts';
 import { modelSwitchShown, startupDialogAction } from './startup.ts';
@@ -242,6 +244,10 @@ export function classifySubmit(frame: DeliveryFrame, text: string, evidence: Lan
  * asked solely while the payload has not yet been seen to leave.
  */
 function stillComposed(frame: DeliveryFrame, text: string, evidence: LandingEvidence): boolean {
+  // A box folded into `↑ N more` still holds a draft, whoever's words are in it: ours with a person's word after it, or a
+  // pane that changed its width, is not "delivered" — the text stands there. No second Enter follows from this: `submit`
+  // asks `composerHoldsOtherText` again before every Enter, and stops as "not confirmed" on words that are not ours.
+  if (readTallBox(frame.visible) !== undefined) return true;
   const composer = readComposer(frame.visible, frameCursor(frame));
   if (composer === undefined || composer.placeholder === undefined)
     return frame.screen === undefined && composerHolds(frame.visible, text, evidence);
@@ -263,6 +269,8 @@ export type ComposerState =
   | { readonly kind: 'unreadable' };
 
 export function composerState(frame: DeliveryFrame): ComposerState {
+  const tall = readTallBox(frame.visible);
+  if (tall !== undefined) return { kind: 'input', text: tall.text };
   const composer = readComposer(frame.visible, frameCursor(frame));
   if (composer === undefined) return { kind: 'unreadable' };
   if (composer.text === '' || composer.placeholder === true) return { kind: 'empty' };
@@ -279,6 +287,8 @@ export function composerState(frame: DeliveryFrame): ComposerState {
  * whose cursor tmux did not report, is not a draft.
  */
 export function occupiedComposer(frame: DeliveryFrame): string | undefined {
+  const tall = readTallBox(frame.visible);
+  if (tall !== undefined) return tall.text;
   const composer = readComposer(frame.visible, frameCursor(frame));
   return composer?.placeholder === false && composer.text !== '' ? composer.text : undefined;
 }
@@ -288,9 +298,15 @@ export function occupiedComposer(frame: DeliveryFrame): string | undefined {
  *
  * A composer under Codex's `Waiting for startup` line (`paneShowsStartupWait`) is not a draft: its text is a
  * submission Codex already accepted and will send when startup ends, so the wait just goes on.
+ *
+ * A pane parked on a harness dialog has NO composer: a `❯` line above a full-page dialog is an earlier prompt's echo
+ * (Claude's auto-mode notice draws over the conversation), not text waiting to be sent. Reading it as a draft told the
+ * sender "its box holds a draft" and ended every later message; the dialog is what the wait is for, and it is named.
  */
 export function draftBlockingReadiness(frame: DeliveryFrame): string | undefined {
-  return frame.screen === undefined && paneShowsStartupWait(frame.visible) ? undefined : occupiedComposer(frame);
+  if (frame.screen === undefined && paneShowsStartupWait(frame.visible)) return undefined;
+  if (frame.screen === undefined && paneBlockingDialog(frame.visible) !== undefined) return undefined;
+  return occupiedComposer(frame);
 }
 
 /**
@@ -306,6 +322,8 @@ export function composerLanding(
   text: string,
   paste: boolean,
 ): LandingEvidence | 'unreadable' | undefined {
+  // A box folded into `↑ N more`: the visible tail must be the end of exactly this payload; anything else is not ours.
+  if (readTallBox(frame.visible) !== undefined) return tallTailEndsPayload(frame.visible, text) ? 'chars' : undefined;
   const composer = readComposer(frame.visible, frameCursor(frame));
   if (composer === undefined || composer.placeholder === undefined) return 'unreadable';
   if (composer.placeholder) return undefined;

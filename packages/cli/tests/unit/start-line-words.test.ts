@@ -13,12 +13,15 @@ describe('the start line of fy daemon status', () => {
 
   test('counts the ferrets in line and names what the oldest waits for', () => {
     const rows = StartLineRowsSchema.parse([
-      { state: 'starting', waiting: { since: since(2), condition: 'waiting for disk space: 1 ahead of you' } },
-      { state: 'starting', waiting: { since: since(1), condition: 'waiting for memory: you are next' } },
+      {
+        state: 'starting',
+        waiting: { since: since(2), condition: 'waits for disk space, 1 ahead of it, starts by itself' },
+      },
+      { state: 'starting', waiting: { since: since(1), condition: 'waits for memory, it is next, starts by itself' } },
       { state: 'working' },
     ]);
     expect(startLineWords(rows)).toEqual([
-      'start line 2 waiting for the machine to have room (the first: waiting for memory)',
+      'start line 2 waiting for the machine to have room (the first: waits for memory)',
     ]);
   });
 });

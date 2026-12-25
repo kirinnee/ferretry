@@ -21,6 +21,7 @@
  * Pure: the fleet, the memory and the clock arrive through the arguments.
  */
 import { leadOf } from './lead.ts';
+import { drivenMayRun } from './interactive-gate.ts';
 import { isTerminalStatus, WARDEN_LABEL, type WardenSessionView } from './types.ts';
 
 /** The ref the memory of coached turns is kept under (`machineNotices.<ref>` in the Warden's state file). */
@@ -73,7 +74,7 @@ export function coachCandidate(
   nowMs: number,
 ): { readonly kind: 'candidate'; readonly turnKey: string } | { readonly kind: 'skip'; readonly why: CoachSkip } {
   const skip = (why: CoachSkip) => ({ kind: 'skip' as const, why });
-  if (session.config.mode !== 'auto') return skip('not_autonomous');
+  if (!drivenMayRun('coaching', session.config.mode)) return skip('not_autonomous');
   if (session.config.label === WARDEN_LABEL || session.config.wardenLineage === true) return skip('warden_own');
   if (isTerminalStatus(session.state.status) || session.state.status !== 'running') return skip('not_running');
   if (session.state.turnState !== 'your-turn') return skip('not_at_prompt');

@@ -224,11 +224,15 @@ export interface ConfigPort {
    * Removes one of its own files; removing what loosens (a budget, a rule) is judged and held like a write.
    * `refuseIfHeld`: a removal that would be held is refused `would_hold` instead, with the file left untouched and
    * nothing held. It is the same one judgement as the removal (asked once, in the same act), never a separate dry run.
+   *
+   * `takesBack`: the plugin's word that the caller made this very file itself a moment ago, so taking it away puts the machine back
+   * where it was and nobody is asked. Honoured only when `ifMatch` names the version that is BOTH on the disk and in effect; anything
+   * else is judged like every removal. It is not the owner's yes: it confirms nothing else, and no route carries it.
    */
   remove(
     def: ConfigFileDef<any> | ConfigCollectionDef<any>,
     name: string | undefined,
-    options?: { readonly ifMatch?: string; readonly refuseIfHeld?: true },
+    options?: { readonly ifMatch?: string; readonly refuseIfHeld?: true; readonly takesBack?: true },
   ): Promise<ConfigWriteOutcome>;
   /**
    * Writes SEVERAL of its own declared files as ONE act: every document lands, or none does (a change that spans a
@@ -402,11 +406,13 @@ export interface ConfigFilesWriter {
        * the owner and neither `confirmedLoosening` nor a judge confirms it (NN2).
        */
       readonly byAgent?: true;
+      /** Set by the kernel's own owner routes after Gate admitted the call as a person; a write that carries neither this nor `byAgent` is not proved a person's. */
+      readonly byPerson?: true;
     },
   ): Promise<ConfigWriteOutcome>;
   remove(
     target: ConfigTarget,
-    options?: { readonly confirmedLoosening?: boolean; readonly ifMatch?: string },
+    options?: { readonly confirmedLoosening?: boolean; readonly ifMatch?: string; readonly byPerson?: true },
   ): Promise<ConfigWriteOutcome>;
   held(): readonly HeldConfig[];
   /**

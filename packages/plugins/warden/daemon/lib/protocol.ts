@@ -23,6 +23,7 @@ import {
   WardenFerretNoticeSchema,
   WardenOpenNoticeSchema,
   WardenSelfWatchSchema,
+  WardenLoadWaitSchema,
   WardenLayerStatusSchema,
   type WardenLayersSchema,
   type WardenLeaveDurationSchema,
@@ -443,6 +444,7 @@ const WardenJevBeforeWhySchema = z.enum([
   'owner_request',
   'forced',
   'not_judgeable',
+  'busy',
   'backoff',
   'unredacted',
   'no_record',
@@ -514,6 +516,7 @@ export const WardenStatusViewSchema = z.object({
   ladder: z.array(WardenLadderStepSchema).optional(),
   jevChecks: z.array(WardenJevCheckSchema).optional(),
   selfWatch: WardenSelfWatchSchema.optional(),
+  loadWait: WardenLoadWaitSchema.optional(),
   notices: z.array(WardenOpenNoticeSchema).optional(),
   ferretNotices: z.array(WardenFerretNoticeSchema).optional(),
 });

@@ -252,6 +252,23 @@ describe('Board’s messages through Conversation', () => {
     expect(await messages.mode('not a ferret id!')).toBeUndefined();
   });
 
+  test('a done on version 1 and on version 2 of the plan, and every kind of answer, are different messages; the same key is the one message', async () => {
+    const conversation = fakeConversation();
+    const { messages } = over(conversation, async ferret => (ferret === 'f1' ? 'f1' : undefined));
+    // The keys the board's done notice builds (ferret-tasks `stillUnreviewed`, told as `board-<key>`).
+    const keys = [
+      'board-unreviewed-done-F2-v1-none',
+      'board-unreviewed-done-F2-v2-none',
+      'board-unreviewed-done-F2-v2-none-no-git',
+      'board-unreviewed-done-F2-v2-unreadable',
+    ];
+
+    for (const key of [...keys, keys[0] as string]) await messages.send('f1', 'its done leaves it at work', key);
+
+    const ids = (await conversation.sends(FERRET)).sends.map(send => send.sendId);
+    expect([...new Set(ids)].sort()).toEqual([...keys].sort());
+  });
+
   test('the transcript tail is read, unresolved when the ferret is unknown to Conversation, and unreadable on any other failure', async () => {
     const reading = (result: unknown) =>
       over({ transcriptEvents: async () => result } as unknown as ConversationApi).messages;

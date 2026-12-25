@@ -27,7 +27,7 @@ import {
 import { SqliteRetentionStore } from '../../../daemon/adapters/store/retention-db.ts';
 import { CountsReader, FindReader, MAX_BATCHES } from '../../../daemon/find/index.ts';
 import { BoardError, BoardService, FindViews } from '../../../daemon/lib/board/index.ts';
-import { boardTask, PROJECT, world, FakeProjects } from '../../support/board.ts';
+import { boardTask, PROJECT, world, FakeProjects, findPorts } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
 
 const rigs: BoardDbRig[] = [];
@@ -40,7 +40,7 @@ const open = async (): Promise<{ rig: BoardDbRig; find: FindReader; service: Boa
   rigs.push(rig);
   const ports = world({ store: rig.store as never, projects: new FakeProjects() });
   const service = new BoardService(ports);
-  const views = new FindViews({ ...ports, store: rig.store });
+  const views = new FindViews({ ...findPorts(ports), store: rig.store });
   const find = new FindReader({
     store: rig.store,
     viewsOf: async tasks => await views.viewsOf(tasks),

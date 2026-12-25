@@ -1358,7 +1358,7 @@ async function start(world: World): Promise<TestHost> {
         const defaults = def.schema.safeParse({});
         // as the real port: judged even with no defaults (`after` undefined), a throwing judgement held
         const sentences =
-          prior?.success === true
+          prior?.success === true && !(writeOptions.takesBack === true && writeOptions.ifMatch !== undefined)
             ? judgeLoosening(def, prior.data, defaults.success ? defaults.data : undefined, placeOf(name))
             : [];
         const path = def.shape === 'file' ? key : `${key}/${name as string}.yaml`;

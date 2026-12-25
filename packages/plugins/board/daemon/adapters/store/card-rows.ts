@@ -108,12 +108,12 @@ const isClosed = (task: Task, category: LaneCategory): boolean => task.dropped !
  * The `tasks` row. `closedAt` is the instant the card was first seen closed (the caller keeps it across later writes
  * while the card stays closed); this function stamps the card's last event when it has none yet.
  */
-export function cardRow(task: Task, local: Locality, closedBefore: string | null = null): CardRow {
+export function cardRow(task: Task, local: Locality, closedBefore: string | null = null, onRounds = false): CardRow {
   const { history: _history, facts, work: _work, ...rest } = task;
   const work = storedWork(task);
   const { unfiledOnPurpose } = facts ?? NO_FACTS;
   // A task's lane is derived from its stage and written with it, so the body and the index never disagree.
-  const laneId = workLaneOfTask(task);
+  const laneId = workLaneOfTask({ work: task.work, assignee: task.assignee, onRounds });
   const laneCategory = workLaneCategory(laneId);
   return {
     id: task.id,

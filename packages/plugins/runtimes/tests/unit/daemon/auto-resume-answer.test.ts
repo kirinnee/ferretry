@@ -83,6 +83,12 @@ describe('W2-a autoResumeAnswer', () => {
         runtime: 'claude-work',
       }),
     ).toEqual({ allow: false, reason: 'Login work needs sign-in' });
+    const question = { ask: 'runtime', ferret: FERRET, harness: 'claude-code', runtime: 'claude-work' };
+    const waits = autoResumeAnswer({ switchOn: () => true, resolve: refused.resolve, waiting: () => true });
+    expect(await waits(question)).toEqual({
+      allow: false,
+      reason: 'Login work needs sign-in. A change to this runtime waits for your yes under Needs you.',
+    });
   });
 
   test('BG-038 the switch is read for every ferret: turned off after the first resume, the rest are NOT resumed', async () => {

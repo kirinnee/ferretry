@@ -235,6 +235,8 @@ export interface PhaseFacts {
   readonly splits: boolean;
   /** The spec has a proof check. */
   readonly hasProvenCheck: boolean;
+  /** The task holds no approved spec. */
+  readonly unplanned?: boolean;
   /** The phase a parked or stalled task returns to. */
   readonly resumeTo: CardPhase | null;
   /** Discovery's assumptions as settled so far. Omitted: none are settled yet, so triage's own are all open. */
@@ -268,5 +270,6 @@ export const phaseContextOf = (record: TriageRecord, facts: PhaseFacts): Transit
     hasProvenCheck: facts.hasProvenCheck,
     resumeTo: facts.resumeTo,
     quick: record.quick === true,
+    ...(facts.unplanned === undefined ? {} : { unplanned: facts.unplanned }),
   };
 };

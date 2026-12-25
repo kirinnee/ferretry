@@ -55,6 +55,8 @@ test('native runtime and plain profile use the real config transaction: a second
     judge: () => true,
   });
   await files.reload();
+  // Files found on the disk with no accepted record wait for the owner: these are the owner's own.
+  for (const held of files.held()) await files.confirm(held.id);
   const config = files.port('runtimes');
   class RegisteredFerrets extends FakeFerrets {
     override harnesses() {

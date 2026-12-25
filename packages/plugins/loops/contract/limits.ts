@@ -13,6 +13,9 @@ import { z } from 'zod';
 import { MAX_RUN_MINUTES } from './loop-file.ts';
 
 const MAX = 1_000_000;
+
+/** What a repeating loop's run may take when its project's file does not say (nothing starts a repeating loop yet). */
+export const DEFAULT_RUN_MINUTES = 30;
 const count = (fallback: number) => z.number().int().min(1).max(MAX).default(fallback);
 const dollars = (fallback: number) => z.number().positive().max(MAX).default(fallback);
 
@@ -45,8 +48,11 @@ export const ProjectLoopSettingsSchema = z.strictObject({
   /** What ONE run may spend. */
   run: z
     .strictObject({
-      /** The only wall clock a run has: the runner stops the ferret at `now + minutes`. */
-      minutes: z.number().int().min(1).max(MAX_RUN_MINUTES).default(30),
+      /**
+       * How long one run of a REPEATING loop may take; absent means {@link DEFAULT_RUN_MINUTES}. Saved, and nothing acts on it yet (`not-in-effect.ts`).
+       * It bounds no ferret of a task's loop: how long one of those may take is `build.minutes`.
+       */
+      minutes: z.number().int().min(1).max(MAX_RUN_MINUTES).optional(),
       /** Counted only where spend is known. */
       usd: dollars(3),
     })

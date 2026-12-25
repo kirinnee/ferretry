@@ -6,6 +6,7 @@ import { describe, expect, test } from 'bun:test';
 import type { Admission, ConfigAccessJudgement, ConfigAccessVerdict } from '../../../contract/bound.ts';
 import { ApiError, type ApiRequest, errorResponse, headersFrom, queryFrom } from '../../../contract/http.ts';
 import type { ConfigFilesWriter } from '../../../contract/ports.ts';
+import type { HeldWriter } from '../../../host/config/held-requests.ts';
 import { pluginSwitchRoute, type SwitchableManifest } from '../../../host/config/plugin-switch-route.ts';
 import { createConfigFiles } from '../../../host/config/service.ts';
 import { localArrival } from '../../../host/listener.ts';
@@ -27,6 +28,7 @@ const MANIFESTS: readonly SwitchableManifest[] = [
   { id: 'combo', title: 'Combo', core: false, needs: { ...port('speech'), ...port('base') } },
   { id: 'board', title: 'Board', core: false },
   { id: 'agenda', title: 'Agenda', core: false },
+  { id: 'quiet', title: 'Quiet', core: false, startsOff: true },
 ];
 
 type Judge = (input: ConfigAccessJudgement) => ConfigAccessVerdict;
@@ -47,6 +49,7 @@ function world(
     log: captureLog(),
     binary: 'fy',
     defs: [{ plugin: 'kernel', def: PluginsConfig }],
+    startsOff: new Set(MANIFESTS.filter(manifest => manifest.startsOff === true).map(manifest => manifest.id)),
   });
   const asked: ConfigAccessJudgement[] = [];
   const gate = {
@@ -55,6 +58,9 @@ function world(
       return (options.judge ?? (() => ({ allowed: true, mayLoosen: true })))(input);
     },
   } as unknown as Admission;
+  /** Every write that claimed itself: who, which file, and the etag it was held under. */
+  const claimed: { readonly by: HeldWriter; readonly path: string; heldEtag?: string | undefined; settled: boolean }[] =
+    [];
   const running = options.running ?? { streaming: true, speaker: true, voice: true, board: false, agenda: false };
   const routes = pluginSwitchRoute({
     writer: () => (options.writer === undefined ? files.writer() : options.writer(files.writer())),
@@ -63,6 +69,16 @@ function world(
     binary: 'fy',
     manifests: () => MANIFESTS,
     running: id => running[id],
+    held: {
+      writing: (by, path) => {
+        const entry: (typeof claimed)[number] = { by, path, settled: false };
+        claimed.push(entry);
+        return heldEtag => {
+          entry.heldEtag = heldEtag;
+          entry.settled = true;
+        };
+      },
+    },
   });
   const handler = routes['POST /v1/plugins/switch'];
   const call = (body: unknown) =>
@@ -79,6 +95,7 @@ function world(
     }) as never;
   return {
     asked,
+    claimed,
     files,
     fs,
     post: (body: unknown) => handler(call(body)),
@@ -263,6 +280,81 @@ describe('what a switch writes', () => {
     expect(w.fs.snapshot().get(PLUGINS)).toContain('work: on');
   });
 
+  /** Gate's judge of a paired device: a write may loosen only on a proof, and a confirm without one asks for it. */
+  const pairedDevice = (proof: { held: boolean }): Judge => {
+    const take = (): boolean => {
+      const had = proof.held;
+      proof.held = false;
+      return had;
+    };
+    return input => {
+      if (input.act === 'write') return { allowed: true, mayLoosen: false, claimLoosening: take };
+      return take()
+        ? { allowed: true }
+        : { allowed: false, response: errorResponse(403, 'needs a passkey', 'grant_step_up_required') };
+    };
+  };
+
+  test('from a paired device with no proof the passkey is ASKED FOR first: nothing is written, nothing waits; the press sent again is in effect', async () => {
+    const proof = { held: false };
+    const w = world({ judge: pairedDevice(proof), running: { board: false, agenda: false } });
+    await w.files.reload();
+    const asked = await w.post({ id: 'board', to: 'on' });
+    expect([asked.status, json(asked).code]).toEqual([403, 'grant_step_up_required']);
+    expect(w.fs.snapshot().has(PLUGINS)).toBe(false);
+    expect(w.files.writer().held()).toEqual([]);
+    expect(w.claimed).toMatchObject([{ by: { owner: true }, path: 'plugins.yaml', settled: true }]);
+    expect(w.claimed[0]?.heldEtag).toBeUndefined();
+    // The shell shows its passkey prompt and sends the same press again.
+    proof.held = true;
+    expect(json(await w.post({ id: 'board', to: 'on' }))).toMatchObject({
+      outcome: 'applied',
+      shown: ['board', 'agenda'],
+      restartNeeded: true,
+    });
+    expect(w.files.writer().held()).toEqual([]);
+    expect(w.files.port('kernel').file(PluginsConfig)?.work).toBe('on');
+    expect(proof.held).toBe(false);
+  });
+
+  test('turning one OFF asks for no passkey and takes no proof', async () => {
+    const proof = { held: true };
+    const w = world({ judge: pairedDevice(proof) });
+    expect(json(await w.post({ id: 'streaming', to: 'off' }))).toMatchObject({ outcome: 'applied' });
+    expect(proof.held).toBe(true);
+  });
+
+  test('over a change that already waits the press is held whole, claimed as the person’s own, and takes no proof', async () => {
+    const proof = { held: true };
+    const w = world({ judge: pairedDevice(proof), running: { board: false, agenda: false, speaker: false } });
+    await w.files.reload();
+    await w.files.write('kernel', PluginsConfig, undefined, 'plugins:\n  speaker: off\n');
+    // A hand edit turns Speaker on: held.
+    w.fs.seed(PLUGINS, 'plugins:\n  speaker: on\n');
+    await w.files.reload();
+    expect(w.files.writer().held()).toHaveLength(1);
+    const answer = json(await w.post({ id: 'board', to: 'on' }));
+    expect(answer).toMatchObject({ outcome: 'pending', restartNeeded: false });
+    expect(answer.changes).toEqual(['turns work on (Board and Agenda start)', 'turns speaker on']);
+    // Neither the press nor the hand edit is in effect, and the proof is still there for the Confirm.
+    expect(w.files.port('kernel').file(PluginsConfig)).toEqual({ plugins: { speaker: 'off' } });
+    expect(proof.held).toBe(true);
+    expect(w.claimed).toMatchObject([{ by: { owner: true }, path: 'plugins.yaml', heldEtag: answer.etag }]);
+  });
+
+  test('a change that began to wait while the switch was being written is a 409 to try again, never a silent hold', async () => {
+    const w = world({
+      judge: pairedDevice({ held: false }),
+      running: { board: false, agenda: false },
+      writer: real => ({
+        ...wrap(real),
+        write: async () => ({ kind: 'refused' as const, reason: 'would_hold' as const, issues: [], sentences: ['x'] }),
+      }),
+    });
+    const moved = await refusal(() => w.post({ id: 'board', to: 'on' }));
+    expect([moved.status, moved.code]).toEqual([409, 'config_conflict']);
+  });
+
   test('a repeat switch while the first is HELD for the owner is still pending, never "restart to apply"', async () => {
     const w = world({
       judge: input => (input.act === 'write' ? { allowed: true, mayLoosen: false } : { allowed: true }),
@@ -396,3 +488,35 @@ function wrap(real: ConfigFilesWriter): ConfigFilesWriter {
     discard: id => real.discard(id),
   };
 }
+
+describe('a plugin that starts off', () => {
+  const inEffect = (w: ReturnType<typeof world>) => w.files.port('kernel').file(PluginsConfig)?.plugins;
+
+  test('its first `on` line in a hand edit waits for the owner; the same line for any other plugin turns nothing on', async () => {
+    const w = world({ running: { quiet: false, streaming: true } });
+    w.fs.seed(`${HOME}/config/plugins.yaml`, 'plugins:\n  quiet: on\n  streaming: on\n');
+    await w.files.reload();
+    expect(w.files.status().held).toMatchObject([{ path: 'plugins.yaml', sentences: ['turns quiet on'] }]);
+    expect(inEffect(w)).toBeUndefined();
+  });
+
+  test('a press writes its line and takes the loosening; the `off` line taken away again loosens nothing', async () => {
+    const w = world({ running: { quiet: false } });
+    const on = json(await w.post({ id: 'quiet', to: 'on' }));
+    expect(on).toMatchObject({ outcome: 'applied', ids: ['quiet'], restartNeeded: true });
+    expect(inEffect(w)).toEqual({ quiet: 'on' });
+    expect(json(await w.post({ id: 'quiet', to: 'off' }))).toMatchObject({ outcome: 'applied' });
+    const removed = await w.files.write('kernel', PluginsConfig, undefined, 'plugins: {}\n');
+    expect(removed.kind).toBe('applied');
+    expect(inEffect(w)).toEqual({});
+  });
+
+  test('a press that may not loosen is held, and its line is not in effect', async () => {
+    const w = world({ judge: () => ({ allowed: true, mayLoosen: false }), running: { quiet: false } });
+    expect(json(await w.post({ id: 'quiet', to: 'on' }))).toMatchObject({
+      outcome: 'pending',
+      changes: ['turns quiet on'],
+    });
+    expect(inEffect(w)?.quiet).toBeUndefined();
+  });
+});

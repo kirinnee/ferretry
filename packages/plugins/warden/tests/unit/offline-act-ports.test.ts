@@ -155,6 +155,8 @@ describe('no outward call is made outside the gate', () => {
       'wires the done check to the gated remedies; the done check itself reads the refusal',
     'features/190-offline.feature.ts':
       'its one send goes through the ladder, which reads the refusal (lib/fix-ladder-nudge.ts); a pick-up that threw keeps its id and is tried again',
+    'lib/stop-ladder-service.ts':
+      'asks a parent through the port wired in features/056-stops.feature.ts, which refuses while the internet is known to be down; a refused ask is retried at the next look',
     'lib/revive-service.ts':
       'the resume outcome carries offline:true, which the revive reads (no charge, no refusal, no telling)',
   };

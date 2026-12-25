@@ -21,6 +21,34 @@ describe('reviveNoticeWords', () => {
     });
   }
 
+  it('should say, word for word, a ferret left stopped after computer restarts: its own sentence and the cap of six', () => {
+    const words = reviveNoticeWords({ kind: 'cap', sessionId: ID, times: 6, restart: true }, 'Willow');
+    checkNoticeWords({
+      title: words.subject,
+      why: words.why,
+      context: words.context,
+      howToResolve: words.howToResolve,
+    });
+    should(words.subject).equal('Willow was left stopped');
+    should(words.why).equal(
+      'Warden brought it back after a computer restart 6 times in an hour and the computer went down again, so it stays stopped. Resume it yourself once you know why.',
+    );
+    should(words.context.split('\n')[0]).equal(
+      'Auto-revive brings one ferret back after a computer restart at most 6 times an hour, so a ferret that takes the computer down cannot loop.',
+    );
+    should(words.context.split('\n')[1]).equal(`Resume it with \`fy resume ${ID}\`.`);
+  });
+
+  it('should keep the old words for a ferret left stopped without a computer restart', () => {
+    const words = reviveNoticeWords({ kind: 'cap', sessionId: ID, times: 3 }, 'Willow');
+    should(words.why).equal(
+      'Warden brought it back 3 times in an hour and it died again, so it stays stopped. Resume it yourself once you know why.',
+    );
+    should(words.context.split('\n')[0]).equal(
+      'Auto-revive brings one ferret back at most 3 times an hour, so a crash cannot loop.',
+    );
+  });
+
   it('should say the pause with its end in Pacific time and the day', () => {
     const words = reviveNoticeWords(
       {

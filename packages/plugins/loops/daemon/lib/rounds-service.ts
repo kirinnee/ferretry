@@ -2,12 +2,10 @@
  * THE ROUND VERBS (E9): what a reviewer ferret says in a round, and what anyone may read of it. Each act checks WHO is speaking
  * here (`round-authority.ts`), then WHAT the round allows (words are taken only while it is under review, and a verdict only on the
  * commit that is the head now). The rules about what a finding MEANS are the round rules' (`contract/round`) and are not here: this
- * stores what a reviewer said, with the engine's own ids, so the runner (E10) can hand it to those rules.
+ * stores what a reviewer said, with the engine's own ids, so the loop can hand it to those rules.
  */
 import { ApiError } from '@ferretry/kernel/contract';
 import {
-  type DesignAnswer,
-  type DesignRequest,
   type FindingsAnswer,
   type FindingsRequest,
   type RoundQuery,
@@ -15,19 +13,16 @@ import {
   type RoundsAnswer,
   type VerdictAnswer,
   type VerdictRequest,
-  proofOf,
+  isSmallNote,
 } from '../../contract/index.ts';
 import { type LoopCaller, callerKey } from './caller.ts';
 import type { RoundAuthority } from './round-authority.ts';
 import { type Landed, type RoundMeta, type RoundStore, findingsPayload, verdictPayload } from './round-store.ts';
-import { isAnswered } from './rounds/design-store.ts';
 import { LoopsStoreError } from './store.ts';
 
 export interface RoundsServiceDeps {
   readonly store: RoundStore;
   readonly authority: RoundAuthority;
-  /** The clock a design answer is held to its deadline by. */
-  readonly nowMs: () => number;
 }
 
 /** Finding ids in number order (fnd-9 before fnd-10). */
@@ -69,7 +64,14 @@ const orLanded = async <T>(
 };
 
 export class RoundsService {
+  /** Where a passed run's work lives, in words (`wiring.ts` binds it once the loop exists, as the owner's items are); until then nothing is said. */
+  #placed: (task: string, sha: string) => Promise<string | undefined> = async () => undefined;
+
   constructor(private readonly deps: RoundsServiceDeps) {}
+
+  bindPlaced(read: (task: string, sha: string) => Promise<string | undefined>): void {
+    this.#placed = read;
+  }
 
   private task(raw: string): string {
     const parsed = RoundTaskSchema.safeParse(raw.startsWith('&') ? raw.slice(1) : raw);
@@ -81,22 +83,11 @@ export class RoundsService {
    * The round a reviewer is speaking in: the latest one, and the reviewer must be one of its own. Read WITHOUT its checkpoint, so
    * no checkpoint can stop a reviewer from speaking.
    */
-  private async roundOf(caller: LoopCaller, task: string, verifier?: FindingsRequest['findings']): Promise<RoundMeta> {
+  private async roundOf(caller: LoopCaller, task: string): Promise<RoundMeta> {
     const round = await this.deps.store.latestRoundMeta(task);
     if (round === undefined) throw new ApiError(404, `${task} has no round`, 'not-found');
     const verdict = await this.deps.authority.mayReview(caller, task, round.n);
-    if (verdict.allowed) return round;
-    // A verifier (E11) may send findings, and only on the issue it was started for.
-    const verifying = verifier === undefined ? undefined : await this.deps.authority.mayVerify(caller, task, round.n);
-    if (verifying === undefined || !verifying.allowed) throw forbidden(verdict.reason);
-    if (verifier?.some(finding => finding.issue !== verifying.issue) === true)
-      throw forbidden(`a verifier sends findings only on the issue it verifies: --issue ${verifying.issue}`);
-    // A verifier turns a code-reading finding into a test or an input: one more code-reading finding would start another verifier
-    // (a chain bounded only by each one's time), so a verifier's finding must carry the proof.
-    if (verifier?.some(finding => proofOf(finding).length === 0) === true)
-      throw forbidden(
-        'a verifier sends a finding only with proof: --evidence test:<the failing test> or input:<the exact input and the wrong output>',
-      );
+    if (!verdict.allowed) throw forbidden(verdict.reason);
     return round;
   }
 
@@ -132,7 +123,7 @@ export class RoundsService {
         async () => await store.replayOf(reviewer, requestId, payload),
         async late => await this.receipt(late),
         async () => {
-          const round = await this.roundOf(caller, task, request.findings);
+          const round = await this.roundOf(caller, task);
           this.underReview(task, round);
           // A finding is about a commit: the one the reviewer read must still be the head (the store checks it again in its transaction).
           if (round.headSha !== request.sha)
@@ -159,55 +150,6 @@ export class RoundsService {
           return await this.receipt(written.value);
         },
       );
-    });
-  }
-
-  /**
-   * THE DESIGN ANSWER (step back after round 3): the design reviewer sends ONE decision while the round is `designing`. The first
-   * answer is THE answer: the same words again are the same answer, other words are a conflict.
-   */
-  async submitDesign(
-    caller: LoopCaller,
-    requestId: string,
-    rawTask: string,
-    request: DesignRequest,
-  ): Promise<DesignAnswer> {
-    const task = this.task(rawTask);
-    return await asConflict(async () => {
-      const { store, authority } = this.deps;
-      const round = await store.latestRoundMeta(task);
-      if (round === undefined) throw new ApiError(404, `${task} has no round`, 'not-found');
-      // The answer already given by THIS ferret is read before authority: the run may have moved on to the next round since, and an
-      // exact retry of the call that won is the same answer, never a refusal.
-      const held = await store.designs.of(task, round.generation);
-      const told = (answered: number): DesignAnswer => ({
-        task,
-        round: answered,
-        decision: request.decision,
-        invariant: request.invariant,
-      });
-      if (isAnswered(held) && held.ferret === callerKey(caller)) {
-        if (held.decision === request.decision && held.invariant === request.invariant && held.why === request.why)
-          return told(held.round);
-        throw conflict(`${task} already has a design answer (${held.decision}): the first answer is final`);
-      }
-      const verdict = await authority.mayDesign(caller, task, round.n);
-      if (!verdict.allowed) throw forbidden(verdict.reason);
-      if (round.state !== 'designing')
-        throw conflict(
-          `${task} round ${String(round.n)} is ${round.state}: a design answer is taken only while it is designing`,
-        );
-      const landed = await store.designs.answer(
-        { caller: callerKey(caller), requestId },
-        { task, generation: round.generation, round: round.n, ferret: callerKey(caller) },
-        request,
-        this.deps.nowMs(),
-      );
-      if (!landed)
-        throw conflict(
-          `${task} round ${String(round.n)} cannot take a design answer now (it is answered, past its time, or its head moved)`,
-        );
-      return told(round.n);
     });
   }
 
@@ -270,6 +212,18 @@ export class RoundsService {
               throw new ApiError(422, `${why}; open needs: ${open.length === 0 ? 'none' : open.join(', ')}`, 'invalid');
             }
           }
+          // `--blocked` over small notes alone contradicts itself, because small notes never block: the reviewer is told the one word
+          // that is true. A need open from before, or a finding that is more than a small note, keeps `--blocked` as it was.
+          if (request.verdict === 'blocked') {
+            const raised = await store.findings(task, round.n, round.headSha ?? undefined);
+            const stillOpen = [...view.open].some(id => !closed.has(id));
+            if (raised.length > 0 && raised.every(isSmallNote) && !stillOpen)
+              throw new ApiError(
+                422,
+                `${task} round ${String(round.n)} has only small notes, which never block: send --ready (the notes stay written down)`,
+                'invalid',
+              );
+          }
           // One guarded write. The same word again is a success that stamps THIS request (so its retry answers it); another word on
           // the commit, or a round that moved on, is refused whole.
           const written = await store.recordVerdict(
@@ -328,6 +282,8 @@ export class RoundsService {
             findings: [...findings.rows],
             verdicts: [...(await store.verdicts(task, record.n))],
           };
+    const placed =
+      record?.headSha == null ? undefined : await this.#placed(task, record.headSha).catch(() => undefined);
     return {
       task,
       rounds: [...rounds],
@@ -335,6 +291,7 @@ export class RoundsService {
       issues: [...(await store.issues(task))],
       rulings: [...rulings.rows],
       more: { findings: findings.next, rulings: rulings.next },
+      ...(placed === undefined || placed === '' ? {} : { placed }),
     };
   }
 }

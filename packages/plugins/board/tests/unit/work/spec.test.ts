@@ -241,11 +241,11 @@ describe('specSectionScan', () => {
       bt(3),
     ].join('\n');
     expect(specSectionScan(spec, 'Bound')).toEqual([
-      { source: '<!-- note -->', text: '', fenced: false, delimiter: false },
-      { source: 'Time: 5 minutes <!-- x -->', text: 'Time: 5 minutes ', fenced: false, delimiter: false },
-      { source: '<!-- c --> ' + bt(3) + 'text', text: ' ' + bt(3) + 'text', fenced: true, delimiter: true },
-      { source: 'inside', text: 'inside', fenced: true, delimiter: false },
-      { source: bt(3), text: bt(3), fenced: true, delimiter: true },
+      { index: 1, source: '<!-- note -->', text: '', fenced: false, delimiter: false },
+      { index: 2, source: 'Time: 5 minutes <!-- x -->', text: 'Time: 5 minutes ', fenced: false, delimiter: false },
+      { index: 3, source: '<!-- c --> ' + bt(3) + 'text', text: ' ' + bt(3) + 'text', fenced: true, delimiter: true },
+      { index: 4, source: 'inside', text: 'inside', fenced: true, delimiter: false },
+      { index: 5, source: bt(3), text: bt(3), fenced: true, delimiter: true },
     ]);
   });
 

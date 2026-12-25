@@ -8,7 +8,8 @@ import type { KernelPorts } from '@ferretry/kernel/contract';
 import { nodeFs } from '../../../../core/kernel/host/adapters/node-fs.ts';
 import { bunSpawn } from '../../../../core/kernel/host/adapters/process.ts';
 import { rootsPortFor } from '../../../../core/kernel/host/roots.ts';
-import { pinnedClaude } from '../../daemon/adapters/pinned-claude.ts';
+import { pinnedClaude, START_GRACE_MS, SWEEP_EVERY_MS } from '../../daemon/adapters/pinned-claude.ts';
+import { runningFrom } from '../../daemon/adapters/running-from.ts';
 import { CLAUDE_MEMBER, CLAUDE_PROGRAM, CLAUDE_VERSION } from '../../daemon/lib/release.ts';
 
 /**
@@ -33,10 +34,15 @@ async function run(program: string, args: readonly string[]): Promise<Uint8Array
   return new Uint8Array(out);
 }
 
-const program = (printed: string): string => `#!/bin/sh\necho "${printed} (Claude Code)"\n`;
+/**
+ * A program that prints its version, and with `--hold` stays alive (a running ferret) until it is ended.
+ * The held shell ends its own `sleep` when it is told to stop, so nothing is left running after the test.
+ */
+const program = (printed: string): string =>
+  `#!/bin/sh\nif [ "$1" = --hold ]; then sleep 120 & trap 'kill $!; exit 0' TERM; wait $!; exit 0; fi\necho "${printed} (Claude Code)"\n`;
 
 /** A machine: real downloads root, real spawn, and a registry that serves a tarball whose `claude` prints `printed`. */
-async function world(printed: string = CLAUDE_VERSION) {
+async function world(printed: string = CLAUDE_VERSION, table?: () => Promise<boolean | undefined>) {
   const parent = await mkdtemp(join(tmpdir(), 'fy-claude-pin-'));
   parents.push(parent);
   const tree = join(parent, 'tree', CLAUDE_MEMBER.slice(0, CLAUDE_MEMBER.lastIndexOf('/')));
@@ -87,7 +93,18 @@ async function world(printed: string = CLAUDE_VERSION) {
     );
     return held.filter(name => name !== undefined).toSorted();
   };
-  return { pinned: pinnedClaude(kernel, install), downloads, leaveEarlier, folders };
+  // The kernel's clock is moved by the test; the process table is the REAL one (`ps`, by absolute path).
+  const clock = { now: 0 };
+  return {
+    pinned: pinnedClaude(kernel, install, {
+      now: () => clock.now,
+      ...(table === undefined ? {} : { runningFrom: table }),
+    }),
+    downloads,
+    leaveEarlier,
+    folders,
+    clock,
+  };
 }
 
 describe('the pinned Claude Code copy, on a real disk', () => {
@@ -173,6 +190,11 @@ describe('after a pin bump, on a real disk', () => {
     expect(await w.pinned.located()).toBe(earlier);
     expect(await w.pinned.located()).toBe(earlier);
     await w.pinned.refreshed();
+    // The start that was just handed the earlier copy may not have reached exec yet: both folders stay for the grace.
+    expect(await w.folders()).toEqual(['2.1.300', CLAUDE_VERSION, '2.1.9']);
+    w.clock.now += START_GRACE_MS + 1;
+    expect(await w.pinned.located()).toBe(join(w.downloads, CLAUDE_PROGRAM.key, CLAUDE_VERSION, CLAUDE_MEMBER));
+    await w.pinned.refreshed();
 
     expect(await w.folders()).toEqual([CLAUDE_VERSION]);
     const now = join(w.downloads, CLAUDE_PROGRAM.key, CLAUDE_VERSION, CLAUDE_MEMBER);
@@ -201,5 +223,73 @@ describe('after a pin bump, on a real disk', () => {
 
     expect(await w.folders()).toEqual([CLAUDE_VERSION]);
     expect(await w.pinned.located()).toBe(join(w.downloads, CLAUDE_PROGRAM.key, CLAUDE_VERSION, CLAUDE_MEMBER));
+  });
+
+  test('a start that begins while the process table is being read keeps the earlier folder', async () => {
+    let moveClock = (): void => undefined;
+    const w = await world(CLAUDE_VERSION, async () => {
+      moveClock();
+      return false;
+    });
+    const earlier = await w.leaveEarlier('2.1.300');
+    // The earlier copy is handed out at time 0 (a start under way), the pin is downloaded, and the grace is long over ...
+    expect(await w.pinned.located()).toBe(earlier);
+    w.clock.now += START_GRACE_MS * 3;
+    // ... but another start is handed the same copy WHILE the table is read: the table said "nobody", and the folder stays.
+    moveClock = () => {
+      w.clock.now = 1;
+    };
+    await w.pinned.refreshed();
+    expect(await w.folders()).toEqual(['2.1.300', CLAUDE_VERSION]);
+  });
+
+  test('a process table that throws never fails the refresh, and the earlier folder stays', async () => {
+    const w = await world(CLAUDE_VERSION, async () => {
+      throw new Error('the table is gone');
+    });
+    await w.leaveEarlier('2.1.300');
+    expect(await w.pinned.located()).toBeDefined();
+    w.clock.now += START_GRACE_MS * 3;
+    await w.pinned.refreshed();
+    expect(await w.folders()).toEqual(['2.1.300', CLAUDE_VERSION]);
+  });
+
+  test('a REAL process running from the earlier copy keeps it through the swap, and its end lets the next look remove it', async () => {
+    const w = await world();
+    const earlier = await w.leaveEarlier('2.1.300');
+    // The running ferret: the earlier program, started by its own path and held alive.
+    const running = Bun.spawn(['/bin/sh', earlier, '--hold'], { stdout: 'ignore', stderr: 'ignore' });
+    try {
+      expect(await w.pinned.located()).toBe(earlier);
+      await w.pinned.refreshed();
+      // The swap is done: the new pin is on disk and handed out; the earlier folder stays long after the start grace.
+      w.clock.now += START_GRACE_MS * 3;
+      expect(await w.pinned.located()).toBe(join(w.downloads, CLAUDE_PROGRAM.key, CLAUDE_VERSION, CLAUDE_MEMBER));
+      await w.pinned.refreshed();
+      expect(await w.folders()).toEqual(['2.1.300', CLAUDE_VERSION]);
+      // It can still start itself again from its own path (its search, a helper, a subagent).
+      expect(new TextDecoder().decode(await run('/bin/sh', [earlier]))).toContain('2.1.300 (Claude Code)');
+      // A look inside the sweep interval does not even ask again; the ferret ending lets the next one remove the folder.
+      running.kill('SIGTERM');
+      await running.exited;
+      w.clock.now += SWEEP_EVERY_MS + 1;
+      expect(await w.pinned.located()).toBe(join(w.downloads, CLAUDE_PROGRAM.key, CLAUDE_VERSION, CLAUDE_MEMBER));
+      await w.pinned.refreshed();
+      expect(await w.folders()).toEqual([CLAUDE_VERSION]);
+    } finally {
+      running.kill('SIGTERM');
+    }
+  });
+});
+
+describe('the system process table, asked for real', () => {
+  const spawn = bunSpawn({ PATH: process.env.PATH ?? '' }, () => undefined, {}, { PATH: process.env.PATH ?? '' });
+
+  test('a program that does not exist is passed over, and when none can be read the answer is "cannot say"', async () => {
+    expect(await runningFrom(spawn, { systemPs: ['/nonexistent/ps'] })(tmpdir())).toBeUndefined();
+    const real = await runningFrom(spawn, { systemPs: ['/nonexistent/ps', '/bin/ps', '/usr/bin/ps'] })(
+      '/nonexistent-folder-of-no-process',
+    );
+    expect(real === false || real === undefined).toBe(true);
   });
 });

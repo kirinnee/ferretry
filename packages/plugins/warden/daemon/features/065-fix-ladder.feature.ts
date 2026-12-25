@@ -5,6 +5,8 @@ import { hasOpenQuestion, livenessTargets } from '../fleet.ts';
 import { authorizeWardenResume } from '../resume-guard.ts';
 import { WardenStuckLadder, type StuckLadderPorts } from '../lib/stuck-ladder.ts';
 import { liveGate } from '../lib/stuck-gate.ts';
+import { MACHINE_HELD } from '../lib/fix-ladder.ts';
+import { daemonBusy } from '../lib/jev-memory.ts';
 import { scalars, stopwatch } from './shared.ts';
 import type { WardenFeature } from './types.ts';
 
@@ -58,9 +60,12 @@ export default {
             : config.mayActAlone.nudge;
       if (!allowed) return 'this act was switched off';
       const machine = kernel.loop?.machineHold?.();
-      if (machine?.shedOptional === true) return 'the machine is overloaded';
-      if (act === 'restart' && (machine === undefined || machine.holdStarts))
-        return 'the machine holds starts or its reading is unavailable';
+      // A nudge is one typed line into a pane that already exists (no process, no model call): the one act that is needed MOST
+      // when the machine is busy, so it waits only when the DAEMON itself is late or out of memory. The others stay shed for load.
+      if (act === 'nudge') {
+        if (daemonBusy(machine, kernel.loop?.machineStrain?.())) return MACHINE_HELD.daemonBusy;
+      } else if (machine?.shedOptional === true) return MACHINE_HELD.overloaded;
+      if (act === 'restart' && (machine === undefined || machine.holdStarts)) return MACHINE_HELD.startsHeld;
       return await liveGate(
         {
           ferret: async ferret => {
@@ -118,18 +123,25 @@ export default {
         if (launch === undefined || !launches.same(id, episode.launch)) return false;
         let confirmed = false;
         if ((await boundedHold(ladderHeld(id))) !== undefined) return false;
-        const stopped = await stopIf(id, launch, reason, async () => {
-          const refusal = await boundedHold(
-            (async () => {
-              const config = await currentConfig();
-              if (!config.enabled || !(act === 'restart' ? config.mayActAlone.restart : config.mayActAlone.kill))
-                return 'the stop was switched off';
-              return await gate(id, act, episode);
-            })(),
-          );
-          confirmed = refusal === undefined;
-          return confirmed;
-        });
+        const stopped = await stopIf(
+          id,
+          launch,
+          reason,
+          async () => {
+            const refusal = await boundedHold(
+              (async () => {
+                const config = await currentConfig();
+                if (!config.enabled || !(act === 'restart' ? config.mayActAlone.restart : config.mayActAlone.kill))
+                  return 'the stop was switched off';
+                return await gate(id, act, episode);
+              })(),
+            );
+            confirmed = refusal === undefined;
+            return confirmed;
+            // A restart starts the ferret again: only a plain stop needs somebody to take it over.
+          },
+          act === 'restart' ? undefined : 'stuck',
+        );
         if (stopped !== 'stopped' || !confirmed) return false;
         const reading = await stoppedReading(id, episode);
         if (reading.state === 'moved') return 'moved';
@@ -159,7 +171,16 @@ export default {
       },
       stopped: stoppedReading,
       start: async (id, message) => await startStopped(id, message, WARDEN_SWEEP_ORIGIN),
-      lead: async request => await late.leadTeller.tell(request),
+      lead: async request => {
+        // Where the stop of this stuck ferret has its open point, only the ladder speaks (the old notice says "no reply is needed").
+        if (
+          request.cause.kind === 'unanswered' &&
+          request.cause.stopped &&
+          (await late.stopLadder?.hasLivePoint(`warden:stuck:${request.sessionId}:`).catch(() => false)) === true
+        )
+          return 'already';
+        return await late.leadTeller.tell(request);
+      },
       journal: {
         record: (type, data) => {
           if (

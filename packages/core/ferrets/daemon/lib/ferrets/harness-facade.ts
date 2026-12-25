@@ -345,7 +345,7 @@ export async function openHarness(
       const delivered = await written(
         async () => await found.value.runner.deliver(found.value.handle, delivery, ferret),
       );
-      if (delivered.ok) ports.delivered?.(ferret);
+      if (delivered.ok) ports.delivered?.(ferret, delivery.text);
       return delivered;
     },
     sendsNow: (): boolean => chord() !== undefined,
@@ -372,7 +372,7 @@ export async function openHarness(
         if (!midTurn(look)) {
           const delivered = await written(async () => await runner.deliver(handle, { text }, ferret));
           if (!delivered.ok) return delivered;
-          ports.delivered?.(ferret);
+          ports.delivered?.(ferret, text);
           return ok('left');
         }
       }
@@ -395,7 +395,7 @@ export async function openHarness(
       const queued = await written(async () =>
         sendNow === undefined ? await queue(handle, typed, ferret) : await queue(handle, typed, ferret, { sendNow }),
       );
-      if (queued.ok) ports.delivered?.(ferret);
+      if (queued.ok) ports.delivered?.(ferret, text);
       return queued;
     },
     interrupt: async (options): Promise<Result<HarnessInterrupted, HarnessRefusal>> => {

@@ -1,6 +1,7 @@
 import type { TerminalSize } from '../../../contract/index.ts';
 import type { TerminalRecord, TerminalRuntimePort } from '../../lib/terminal/contracts.ts';
 import type { LoginShellPort } from '../../lib/terminal/login-shell.ts';
+import { NO_OWN_KILL, type OwnKillPath } from '../../lib/terminal/own-kill-path.ts';
 import { decodeTerminalOpener, encodeTerminalOpener } from '../../lib/terminal/ownership.ts';
 import { parseTerminalCapture, type TerminalCapture } from '../../lib/terminal/redraw.ts';
 import {
@@ -102,6 +103,8 @@ export class TmuxTerminalRuntime implements TerminalRuntimePort {
     /** Waits between the asks of a listing that met the server exiting ({@link executeThroughServerExit}); a test passes its own. */
     private readonly pause: (ms: number) => Promise<void> = async ms =>
       await new Promise(resolve => setTimeout(resolve, ms)),
+    /** Ferretry's own `pkill` and `killall` first on the `PATH` of what an AGENT opened (never of the person's own); never refuses an open. */
+    private readonly ownKill: OwnKillPath = NO_OWN_KILL,
   ) {}
 
   /** Destructive evidence: never turn an unreachable (possibly moved) socket into an empty server. */
@@ -262,7 +265,10 @@ export class TmuxTerminalRuntime implements TerminalRuntimePort {
     // The proxy's environment first, so the snapshot with the marked secrets is the LAST thing waited on before tmux is
     // asked: a secret limit saved while the forwarder starts still counts (docs/secrets.md › In every terminal).
     const agent = input.openedBy?.by === 'agent' ? await this.agentEnvironment() : {};
-    const environment = { ...(await this.environment()), ...agent };
+    const folder = input.openedBy?.by === 'agent' ? await this.ownKill.ask() : undefined;
+    const base = { ...(await this.environment()), ...agent };
+    // The two bash functions ride in the pane's environment: the login shell below is started by tmux itself, with no /bin/sh in between.
+    const environment = { ...this.ownKill.into(folder, base), ...this.ownKill.functions(folder) };
     const result = await this.tmux.execute([
       'new-session',
       '-d',

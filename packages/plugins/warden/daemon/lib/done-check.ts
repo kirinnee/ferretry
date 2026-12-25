@@ -62,6 +62,7 @@
  * Pure: the ferret's facts and the memory arrive through the arguments; `done-check-service.ts` does the reading and acting.
  */
 
+import { drivenMayRun } from './interactive-gate.ts';
 import { instantMs } from './time.ts';
 
 /** The key the episodes are kept under in the Warden's state file. */
@@ -355,7 +356,7 @@ function taskVerdict(
 /** Whether this ferret looks done, or why it must be left alone. */
 export function doneVerdict(ferret: DoneFerret, nowMs: number): DoneVerdict {
   if (ferret.state !== 'idle') return refuse('it is not idle at its prompt');
-  if (ferret.mode !== 'auto') return refuse('it is an interactive ferret');
+  if (!drivenMayRun('done-check', ferret.mode)) return refuse('it is an interactive ferret');
   if (ferret.waiting) return refuse('it declared a wait');
   if (ferret.finished) return refuse('it said it is done');
   if (ferret.workingUntil !== undefined) {

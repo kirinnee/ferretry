@@ -1,0 +1,126 @@
+/** `launch.parts`: every ferret gets Ferretry's own `pkill`, `killall` and `fy` first on its `PATH`, and its harness hook learns where they are. */
+import {
+  AGENT_SCOPE_STEM,
+  FLEET_SLICE_STEM,
+  OWN_KILL_ENV,
+  type LaunchPart,
+  type LaunchPartSource,
+} from '../../../contract/index.ts';
+import { ownFyGoneScript, ownFyScript } from './fy-script.ts';
+import { ownKillScript, type OwnKillSeams } from './script.ts';
+
+const PLUGIN = 'ferrets';
+/** The two names, one text (the file tells itself apart by the name it is called by). */
+export const OWN_KILL_PAIR = ['pkill', 'killall'] as const;
+/**
+ * Everything the folder holds, and nothing else: the pair and the client this daemon belongs to, so a ferret never runs another one
+ * first. The client's name is the identity's (`kernel.identity.binaries.client`), never written by hand, so a renamed product or a
+ * preview with another name stays right.
+ */
+export const ownKillNames = (client: string): readonly string[] => [...OWN_KILL_PAIR, client];
+
+/** What the part needs from its composition: one private folder it may write in, and who this daemon is. */
+export interface OwnKillPorts {
+  /** The absolute folder, inside the state home, that holds the files. */
+  readonly folder: string;
+  /** Writes one file with exactly `mode`, atomically, through the root's checked handle; refuses a link. */
+  readonly publish: (name: string, text: string, mode: number) => Promise<void>;
+  /** Whether every folder down to {@link folder} is a plain folder only this user can change. */
+  readonly isPrivate: () => Promise<boolean>;
+  /** Whether every file in `names` is there as a plain file (a deleted one is written again at the next launch). */
+  readonly present: (names: readonly string[]) => Promise<boolean>;
+  /**
+   * Where the client program (`fy`) this daemon belongs to would stand, beside the daemon, or `undefined` when that is not known. Never throws. Then the folder holds the pair only (or, where a file of ours for the client
+   * already stands, a file that says so and ends 127: never a dead path, never another client) and one log line says so.
+   */
+  readonly clientProgram: () => Promise<string | undefined>;
+  /** The client's binary name (the identity's), which is also the name of the third file. Read when asked, never at registration. */
+  readonly clientName: () => string;
+  /**
+   * The daemon's own search path, or `undefined`/empty when it cannot be read. A part that puts a folder first on `PATH` makes the
+   * ferret's start SET a `PATH`; with no daemon path to put behind it the ferret would get the bare system one and may not find
+   * `claude`, `node` or `fy`, so the part is left out then. Never throws.
+   */
+  readonly daemonPath: () => string | undefined;
+  /** This daemon's pid and start time (field 22 of its stat), or `undefined` when they cannot be read. */
+  readonly daemon: () => Promise<OwnKillSeams['daemon']>;
+  readonly warn: (message: string, fields: Record<string, string>) => void;
+}
+
+/** The part, and the boot write that gives the files this daemon's own number before any launch (a restarted daemon is a new number). */
+export interface OwnKillSource extends LaunchPartSource {
+  readonly refresh: () => Promise<void>;
+  /** The folder after both files are there, or `undefined` (logged once per try) when they cannot be written. Never throws. */
+  readonly folder: () => Promise<string | undefined>;
+}
+
+/**
+ * The part for one launch. OPTIONAL: when the folder is not private, a file cannot be written or the daemon's own PATH cannot be
+ * read, the launch goes on without the pair (no `pathPrepend`, exactly the start there was before this part) and says so in one log line (a ferret without ours has the real `pkill`, as before this part existed).
+ * Only the two files are written, when their text changed or one is gone; nothing outside our own folder, never a person's file.
+ */
+export function ownKillLaunchParts(ports: OwnKillPorts): OwnKillSource {
+  let published: string | undefined;
+  let fyWarned = false;
+  /** The client's name when it is one plain file name; a name that cannot be read or is not one means no third file. */
+  const clientNameOf = (): string | undefined => {
+    try {
+      const name = ports.clientName();
+      return /^[A-Za-z0-9._-]+$/u.test(name) && name !== '.' && name !== '..' ? name : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  /** Writes the files when their text changed or one is gone; throws when it cannot. */
+  const write = async (): Promise<void> => {
+    if (!(await ports.isPrivate())) throw new Error('the folder is not private');
+    const text = ownKillScript({
+      stem: FLEET_SLICE_STEM,
+      scopePrefix: AGENT_SCOPE_STEM,
+      daemon: await ports.daemon(),
+    });
+    const client = clientNameOf();
+    const program = client === undefined ? undefined : await ports.clientProgram();
+    let fy = ownFyScript(program);
+    if (fy === undefined) {
+      if (!fyWarned) {
+        fyWarned = true;
+        ports.warn("a ferret starts without Ferretry's own client first: none lies beside the daemon", {});
+      }
+      // A file of ours that stands there would point at a path that may be gone: it says so instead. Without one, none is written.
+      if (client !== undefined && (await ports.present([client]))) fy = ownFyGoneScript();
+    }
+    const names = fy === undefined || client === undefined ? [...OWN_KILL_PAIR] : ownKillNames(client);
+    const whole = `${text}\n--fy--\n${fy ?? ''}`;
+    if (published === whole && (await ports.present(names))) return;
+    for (const name of OWN_KILL_PAIR) await ports.publish(name, text, 0o755);
+    if (fy !== undefined && client !== undefined) await ports.publish(client, fy, 0o755);
+    published = whole;
+  };
+  const guarded = async (message: string): Promise<boolean> => {
+    try {
+      await write();
+      return true;
+    } catch (error) {
+      published = undefined;
+      ports.warn(message, { reason: error instanceof Error ? error.message : 'unknown' });
+      return false;
+    }
+  };
+  return {
+    refresh: async () => {
+      await guarded("Ferretry's pkill and killall could not be written at boot");
+    },
+    folder: async () =>
+      (await guarded("a terminal opens without Ferretry's pkill and killall")) ? ports.folder : undefined,
+    async parts(): Promise<readonly LaunchPart[]> {
+      const own = ports.daemonPath();
+      if (own === undefined || own.trim() === '') {
+        ports.warn("a ferret starts without Ferretry's pkill and killall: the daemon's own PATH cannot be read", {});
+        return [];
+      }
+      if (!(await guarded("a ferret starts without Ferretry's pkill and killall"))) return [];
+      return [{ kind: 'pane-env', plugin: PLUGIN, env: { [OWN_KILL_ENV]: ports.folder }, pathPrepend: [ports.folder] }];
+    },
+  };
+}

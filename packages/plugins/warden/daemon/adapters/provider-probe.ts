@@ -16,8 +16,9 @@ const CONNECTION_FAILURES: ReadonlySet<string> = new Set([
 /**
  * One connectivity probe: a plain HEAD to a provider's own API host, nothing sent about the user (no body, no credential,
  * redirects not followed). ANY HTTP answer, a 401 or a 404 included, is `answered`. A refusal at the connection or a
- * name that does not resolve is `failed`. No answer in five seconds, an abort from the caller, a reset, the manifest
- * allowlist refusing the host or any other error is `unclear`: a slow provider is not an outage.
+ * name that does not resolve is `failed`. No answer in five seconds is `silent`: alone it proves nothing (a slow provider),
+ * but every host silent twice in a row is a network that swallows packets (`Connectivity`). An abort from the caller, a
+ * reset, the manifest allowlist refusing the host or any other error is `unclear`.
  */
 export class ProviderProbe {
   constructor(
@@ -31,7 +32,11 @@ export class ProviderProbe {
     const stop = (): void => aborter.abort();
     outer?.addEventListener('abort', stop, { once: true });
     if (outer?.aborted === true) stop();
-    const cancel = this.clock.after(milliseconds(this.timeoutMs), stop);
+    let timedOut = false;
+    const cancel = this.clock.after(milliseconds(this.timeoutMs), () => {
+      timedOut = outer?.aborted !== true;
+      stop();
+    });
     try {
       const response = await this.fetch.request(`https://${host}/`, {
         method: 'HEAD',
@@ -42,7 +47,7 @@ export class ProviderProbe {
       await response.body?.cancel().catch(() => undefined);
       return 'answered';
     } catch (error) {
-      if (aborter.signal.aborted) return 'unclear';
+      if (aborter.signal.aborted) return timedOut ? 'silent' : 'unclear';
       const code = (error as { code?: unknown } | null)?.code;
       return typeof code === 'string' && CONNECTION_FAILURES.has(code) ? 'failed' : 'unclear';
     } finally {

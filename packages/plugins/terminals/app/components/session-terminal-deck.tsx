@@ -72,6 +72,7 @@ import {
 } from '../lib/terminal-co-control.ts';
 import { terminalCloseAsk } from '../lib/terminal-close-ask.ts';
 import { terminalInstance } from '../lib/instance-tabs.ts';
+import { fingerScroll } from '../lib/finger-scroll.ts';
 import { terminalFontFamily } from '../lib/terminal-font.ts';
 import {
   describeHyperlinkMismatch,
@@ -390,6 +391,7 @@ function TerminalCanvas({
     let observer: ResizeObserver | undefined;
     let stopWatchingTheme = () => {};
     let stopWatchingFont = () => {};
+    let stopFinger = () => {};
     let selectionDisposable: { dispose(): void } | undefined;
     let dataDisposable: { dispose(): void } | undefined;
     let binaryDisposable: { dispose(): void } | undefined;
@@ -438,6 +440,7 @@ function TerminalCanvas({
           if (xterm.options.fontFamily !== font) xterm.options.fontFamily = font;
         });
         xterm.open(host);
+        stopFinger = fingerScroll(host, xterm);
         terminalRef.current = xterm;
         fitRef.current = fit;
 
@@ -498,6 +501,7 @@ function TerminalCanvas({
       observer?.disconnect();
       stopWatchingTheme();
       stopWatchingFont();
+      stopFinger();
       dataDisposable?.dispose();
       binaryDisposable?.dispose();
       selectionDisposable?.dispose();

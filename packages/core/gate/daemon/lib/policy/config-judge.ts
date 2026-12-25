@@ -76,6 +76,30 @@ export function judgeOwnerSecretAdd(input: ConfigWriteJudgement): 'apply' | 'hol
   return judgeConfirmingCaller(input, true);
 }
 
+/**
+ * Whether the call in progress is a PERSON, for a def that holds something for agents (`heldForAgents`): 'apply' is a
+ * person (a paired device or the host admin, whatever it may configure: the owner's own grants guard the route already),
+ * 'hold' is everything else: a ferret, the Warden, a Warden remedy, a connector, a job with no call in progress or no
+ * standing, a standing with no governance, an unknown token class. No passkey is asked or claimed. Unknown is an agent.
+ */
+export function judgeAgentCall(input: ConfigWriteJudgement): 'apply' | 'hold' {
+  if (input.actor === 'ferret' || input.actor === 'warden') return 'hold';
+  const standing = input.standing;
+  if (standing === undefined) return 'hold';
+  if (isFerretCall(standing) || standing.wardenRemedy !== undefined) return 'hold';
+  // By exclusion: only a standing that POSITIVELY shows a person applies. That is the host admin where the request arrived
+  // on the host (`governance.governed === false`), or a signed-in device (`tokenClass: 'device'`; a revoked or locked one
+  // has no live standing at all, `GateAdmission.#liveStanding`). No governance (a route that consulted no grants), a
+  // connector, a warden, a ferret, no credential or a class this function does not know all hold.
+  const governance = standing.governance;
+  if (governance === undefined) return 'hold';
+  const credential = standing.credential;
+  if (credential?.kind !== 'authenticated') return 'hold';
+  if (credential.tokenClass === 'device') return 'apply';
+  if (credential.tokenClass === 'admin' && governance.governed === false) return 'apply';
+  return 'hold';
+}
+
 export function judgeLooseningWrite(input: ConfigWriteJudgement): 'apply' | 'hold' {
   // An added or changed account default takes effect only on its own `approve-account-default` proof, claimed by the route
   // before it writes (`claimEveryCallerProof`), whoever asks: the machine's admin token claims nothing, so it holds.

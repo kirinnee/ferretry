@@ -44,7 +44,7 @@ describe("a ferret waiting in the machine's start line is not a slow start", () 
   it('should count only a starting ferret that is not waiting', () => {
     should(startsOnItsOwn({ state: 'starting' })).be.true();
     should(
-      startsOnItsOwn({ state: 'starting', waiting: { condition: 'waiting for memory: you are next' } }),
+      startsOnItsOwn({ state: 'starting', waiting: { condition: 'waits for memory, it is next, starts by itself' } }),
     ).be.false();
     should(startsOnItsOwn({ state: 'working' })).be.false();
   });

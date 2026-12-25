@@ -714,7 +714,7 @@ describe('the service answers which wrappers a folder gets', () => {
       wrappers: [{ name: 'aws2', tool: 'aws' }],
     });
     expect(await service.launchFor('/nowhere')).toBeUndefined();
-    expect(await service.launchFor('/work/liftoff')).toMatchObject({ project: expect.any(String), wrappers: [] });
+    expect(await service.launchFor('/work/office')).toMatchObject({ project: expect.any(String), wrappers: [] });
   });
 });
 

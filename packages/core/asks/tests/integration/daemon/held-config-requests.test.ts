@@ -8,7 +8,7 @@ import { FakeGate } from '@ferretry/core-gate/contract/testing';
 import { config } from '@ferretry/kernel/host';
 import type { Needer } from '@ferretry/kernel/manifest';
 import { type TestHost, testHost } from '@ferretry/kernel/testing';
-import { AsksPortV2, RequestRaiseSchema } from '../../../contract/v2/index.ts';
+import { AskIdSchema, AsksPortV2, RequestRaiseSchema } from '../../../contract/v2/index.ts';
 import { checkNoticeWords } from '../../../contract/testing/notice-words.ts';
 import asks from '../../../daemon/index.ts';
 import { HELD_CHANGE_KEY_PREFIX } from '../../../daemon/lib/topics/held-change.ts';
@@ -193,4 +193,46 @@ test('the Request for a held edit reads well with the worst input: a long path, 
   expect(fitting.premise.split('\n').slice(0, 3)).toEqual(wide.map(line => `${line}.`));
   checkNoticeWords({ title: fitting.title, why: fitting.premise, context: fitting.context });
   expect(config.heldRequestOf({ ...held('e1'), path: longPath }).title).toBe('Allow a change to a settings file?');
+});
+
+test('a held change that cannot be allowed here is RAISED through the real Asks and stands in the Requests (never a refused Request)', async () => {
+  const view = host.provided(AsksPortV2, kernel);
+  const cannot = {
+    ...held('c1'),
+    path: 'mcp/x.yaml',
+    sentences: [
+      'a new MCP server will start “x” (a value is hidden. This holds something that looks like a key, so you cannot allow it here. Open mcp/x.yaml and add it yourself.)',
+    ],
+  };
+  // Asks' own schema accepts what the kernel builds for it: two options, and a yes that is one of them.
+  const parsed = RequestRaiseSchema.parse(config.heldRequestOf(cannot, { ferret: 'wren' }));
+  expect(parsed.round.action).toMatchObject({ type: 'choice' });
+  const log = { debug() {}, info() {}, warn() {}, error() {}, child: () => undefined as never };
+  const edits = [cannot];
+  const raiser = config.heldRequests({
+    held: () => edits,
+    onStateChange: () => () => undefined,
+    asks: () => view,
+    log,
+  });
+  await view.find({ state: ['open'], limit: 1 });
+  const stop = raiser.start();
+  const rows = await eventually(async () => {
+    const found = (await view.find({ keyPrefix: 'config-held:', state: ['open'], limit: 10 })).rows;
+    return found.length > 0 ? found : undefined;
+  });
+  expect(rows.length).toBeGreaterThan(0);
+  // The raiser notes its Request just after the row is there: that one is open, and is one of the rows Asks lists.
+  const ask = AskIdSchema.parse(await eventually(async () => raiser.about(cannot).ask));
+  expect(await view.show(ask)).toMatchObject({ state: 'open' });
+  const open = (await view.find({ keyPrefix: 'config-held:', state: ['open'], limit: 10 })).rows;
+  expect(open.map(row => row.id)).toContain(ask);
+  stop();
+  // Left clean for the rows after it: the edit goes, the Request ends.
+  const gone = config.heldRequests({ held: () => [], onStateChange: () => () => undefined, asks: () => view, log });
+  const stopGone = gone.start();
+  await eventually(async () =>
+    (await view.find({ keyPrefix: 'config-held:', state: ['open'], limit: 10 })).rows.length === 0 ? true : undefined,
+  );
+  stopGone();
 });

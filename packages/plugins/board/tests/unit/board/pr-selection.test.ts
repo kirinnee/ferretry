@@ -63,9 +63,9 @@ describe('livePrs and prHistory', () => {
 });
 
 describe('the merge gate reads only live PRs', () => {
-  const ZINC = 'https://github.com/AtomiCloud/zinc/pull/42';
-  const ARGON = 'https://github.com/AtomiCloud/argon/pull/7';
-  const orders = new Map([[PROJECT as string, ['atomicloud/zinc', 'atomicloud/argon']]]);
+  const ZINC = 'https://github.com/AcmeHarbor/zinc/pull/42';
+  const ARGON = 'https://github.com/AcmeHarbor/argon/pull/7';
+  const orders = new Map([[PROJECT as string, ['acmeharbor/zinc', 'acmeharbor/argon']]]);
 
   it('should not hold a v2 task’s PR on a v1 PR of an earlier repo that is still open (a false hold)', () => {
     const task = workTask(
@@ -73,8 +73,8 @@ describe('the merge gate reads only live PRs', () => {
       {
         id: 'F20',
         ...links(
-          prLink(42, 'AtomiCloud/zinc', { specVersion: 1 } as never),
-          prLink(7, 'AtomiCloud/argon', { specVersion: 2 } as never),
+          prLink(42, 'AcmeHarbor/zinc', { specVersion: 1 } as never),
+          prLink(7, 'AcmeHarbor/argon', { specVersion: 2 } as never),
         ),
       },
     );
@@ -90,8 +90,8 @@ describe('the merge gate reads only live PRs', () => {
       {
         id: 'F20',
         ...links(
-          prLink(42, 'AtomiCloud/zinc', { specVersion: 2 } as never),
-          prLink(7, 'AtomiCloud/argon', { specVersion: 2 } as never),
+          prLink(42, 'AcmeHarbor/zinc', { specVersion: 2 } as never),
+          prLink(7, 'AcmeHarbor/argon', { specVersion: 2 } as never),
         ),
       },
     );

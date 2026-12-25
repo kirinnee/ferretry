@@ -2,7 +2,7 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import type { TaskId } from '../../../contract/index.ts';
 import { FindViews } from '../../../daemon/lib/board/index.ts';
-import { boardTask, MemoryBoardStore, world } from '../../support/board.ts';
+import { boardTask, findPorts, MemoryBoardStore, world } from '../../support/board.ts';
 
 const id = (value: string) => value as TaskId;
 
@@ -15,7 +15,7 @@ const open = (tasks: ReturnType<typeof boardTask>[]) => {
     reads.push(taskId);
     return await around(taskId);
   };
-  const views = new FindViews(ports);
+  const views = new FindViews(findPorts(ports));
   return { views, reads };
 };
 

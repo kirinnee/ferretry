@@ -33,6 +33,8 @@ const storedNameOf =
     const named = rows.filter(row => row.label?.toLowerCase() === wanted);
     const [found] = named;
     if (found === undefined || named.length > 1) return name;
+    // A runtime of another login has this very name in small letters: a label never takes a start away from it.
+    if (rows.some(row => row.id === wanted && row.login !== found.login)) return name;
     // A name no runtime can have is no login's either ("GLM work").
     if (!RuntimeIdSchema.safeParse(wanted).success) return found.id;
     const ids = await logins().catch(() => undefined);

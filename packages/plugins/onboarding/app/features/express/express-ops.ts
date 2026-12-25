@@ -210,8 +210,10 @@ async function ferretOf(client: Client, made: Made): Promise<string | undefined>
 /**
  * Takes away what a try made; what is gone already counts as taken away. False when the machine could not do it now (it did not answer, or it
  * refused): nothing is taken for gone that was not seen to be. `own`: ferrets of other tries that are still to be ended.
+ * 'stays': the machine wants a passkey for the login (it was restarted since, or an hour is over) and got none; the login and its key both
+ * stay, never one without the other.
  */
-export async function undo(client: Client, made: Made, own: readonly string[] = []): Promise<boolean> {
+export async function undo(client: Client, made: Made, own: readonly string[] = []): Promise<boolean | 'stays'> {
   try {
     if (made.flow !== undefined)
       await client
@@ -232,7 +234,13 @@ export async function undo(client: Client, made: Made, own: readonly string[] = 
       if (others.length > 0) return true;
       // The key goes only once its login is gone: a login left without its key could not even say why.
       if ((await loginsOf(client)).some(login => login.id === made.login))
-        await changeLogin(client, { kind: 'login.remove', id: made.login });
+        try {
+          await changeLogin(client, { kind: 'login.remove', id: made.login });
+        } catch (cause) {
+          // Only this passkey: one that is asked for the key below finds the login already gone.
+          if (codeOf(cause) === 'grant_step_up_required') return 'stays';
+          throw cause;
+        }
     }
     if (made.secret !== undefined && (await secretsOf(client)).includes(made.secret))
       await client.call('DELETE /v1/secrets/:name', { params: { name: made.secret } });

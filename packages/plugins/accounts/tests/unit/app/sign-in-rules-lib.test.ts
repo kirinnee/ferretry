@@ -70,14 +70,14 @@ describe('flags come from the structured fields', () => {
   it("hands the dialog the daemon's own line and rows, as staged", () => {
     const staged = machineStage();
     const words = passkeyWords(staged);
-    expect(words.does).toBe("Ferretry types kirin's sudo password for any ferret on kirin-box, without asking.");
+    expect(words.does).toBe("Ferretry types sam's sudo password for any ferret on studio-box, without asking.");
     expect(words.rows).toEqual(staged.rows);
     expect(words.rows.map(row => row.label)).toEqual(['Machine', 'Types', 'Who', 'Until', 'Uses']);
   });
 
   it('puts a row that looks like a warning, or holds a blank line, in the rows and never in the red block', () => {
     const rows = [
-      { label: 'Machine', value: 'kirin-box' },
+      { label: 'Machine', value: 'studio-box' },
       { label: 'Types', value: 'the sudo password' },
       { label: 'Who', value: SIGN_IN_RULE_ROOT_WARNING },
       { label: 'Until', value: `2026-11-02\n\n${SIGN_IN_RULE_TERMINAL_RESIDUAL}` },
@@ -228,14 +228,14 @@ describe('the words the sheet and the card draw', () => {
   it('names the site and the pinned code key on the sheet, once the code is ticked', () => {
     const plain = sheetWords({
       accountName: 'github work',
-      username: 'kirin@atomi.cloud',
+      username: 'sam@acorn.example',
       place: sitePlace,
       ticks,
       codeKey: 'GitHub authenticator',
     });
     expect(plain.rows).toEqual([
       { label: 'Site', value: 'github.com' },
-      { label: 'Account', value: 'github work · kirin@atomi.cloud' },
+      { label: 'Account', value: 'github work · sam@acorn.example' },
     ]);
     expect(plain.does).toBe('Ferretry signs in to github.com as github work for any ferret, without asking.');
     const withCode = sheetWords({
@@ -250,13 +250,13 @@ describe('the words the sheet and the card draw', () => {
 
   it('names the machine on a terminal sheet, and whose password it is', () => {
     const words = sheetWords({
-      accountName: 'kirin',
-      username: 'kirin',
+      accountName: 'sam',
+      username: 'sam',
       place: sudoPlace,
       ticks: initialRuleTicks({ surface: 'terminal', origin: 'owner', hasUsername: false }),
     });
-    expect(words.does).toBe("Ferretry types kirin's sudo password for any ferret on kirin-box, without asking.");
-    expect(words.rows).toEqual([{ label: 'Machine', value: 'kirin-box' }]);
+    expect(words.does).toBe("Ferretry types sam's sudo password for any ferret on studio-box, without asking.");
+    expect(words.rows).toEqual([{ label: 'Machine', value: 'studio-box' }]);
   });
 
   it('pins the NEWEST automatic key, as the daemon does', () => {
@@ -277,9 +277,9 @@ describe('the words the sheet and the card draw', () => {
       `4 of 5 uses left · used 1×, last ${localTimeWords('2026-10-31T09:00:00Z')}`,
     );
     expect(ruleWordsOf(handRule()).rows.find(row => row.label === 'Uses')?.value).toBe('No limit · not used yet');
-    expect(words.rows.at(-1)).toEqual({ label: 'Approved with', value: 'Kirin’s phone' });
+    expect(words.rows.at(-1)).toEqual({ label: 'Approved with', value: 'Sam’s phone' });
     expect(ruleWordsOf(terminalRule()).does).toBe(
-      "Ferretry types kirin's sudo password for any ferret on kirin-box, without asking.",
+      "Ferretry types sam's sudo password for any ferret on studio-box, without asking.",
     );
   });
 });

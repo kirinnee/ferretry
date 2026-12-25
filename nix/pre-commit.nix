@@ -6,7 +6,7 @@
   pre-commit-lib,
 }:
 let
-  # Deliberate simplification vs diene: hooks call the workspace's own node_modules tooling
+  # Deliberate simplification vs meadow: hooks call the workspace's own node_modules tooling
   # (installed by `task setup`) instead of a nix-built fixed-output tooling derivation. This
   # keeps the flake hash-free; the trade-off is that `nix flake check` cannot run these hooks
   # hermetically — run `pre-commit run --all-files` inside the devshell instead.

@@ -31,7 +31,7 @@
  * from the credential and WHEN from its own clock, and refuses a body that says anything more.
  */
 
-import type { FerretSignalKind } from '@ferretry/core-ferrets/contract';
+import { OWN_KILL_ENV, type FerretSignalKind } from '@ferretry/core-ferrets/contract';
 
 /** The route the report goes to: a ferret's own, whatever its id (`POST /v1/ferrets/hook-event`). */
 const REPORT_URL = 'http://localhost/v1/ferrets/hook-event';
@@ -121,8 +121,107 @@ export const claudeConversationCommand = (): string =>
     'exit 0',
   ].join('\n');
 
+/**
+ * THE CALL RECORD HOOK: a hook on the Bash tool that does NOTHING, only so that Claude writes the call into its own file at once.
+ *
+ * WHY. The Warden's Yes needs the call in Claude's own file (`transcriptCommandPrompt`). A real Claude 2.1.353 keeps a shell call OUT
+ * of that file while its question stands (seen with a real model: no Bash call for 101 s), so every plain read was left standing. With a
+ * hook on the tool, the same Claude writes the call into its file about 0.2 s after the message ended (measured on 2.1.353, two of two
+ * questions answered by today's Warden, `rm -rf` refused one of one; without the hook, three of three left standing). This rests on
+ * BEHAVIOUR OF CLAUDE THAT IS NOT PROMISED: if a version stops doing it, the question stands as it always did (the safe side), and the
+ * walk with the real program, repeated for every new Claude version, turns red.
+ *
+ * WHAT THE HOOK IS. It answers NOTHING, always: no output, exit 0, also when it breaks. It decides nothing, so it can never answer or
+ * silence a question, and it is no right and no route. It reads no input, writes no file, speaks to no daemon and leaves NOTHING running
+ * beside a ferret: the command is one `exit 0`. It has its own short limit, and stands BESIDE a
+ * person's own hooks for the same event, never in place of them.
+ */
+export const CLAUDE_CALL_RECORD_EVENT = 'PreToolUse';
+export const CLAUDE_CALL_RECORD_TIMEOUT_SECONDS = 2;
+export const claudeCallRecordCommand = (): string => 'exit 0';
+
 const hook = (kind: FerretSignalKind) => ({ type: 'command', command: claudeSignalCommand(kind) }) as const;
 const conversationHook = () => ({ type: 'command', command: claudeConversationCommand() }) as const;
+
+/**
+ * Ferretry's own pkill and killall in Claude's own shell (docs/ferret-limits.md, "pkill and killall"): a SessionStart hook that
+ * appends to the environment file Claude names (`CLAUDE_ENV_FILE`, a file of this session's own):
+ * - two shell FUNCTIONS that call our files by absolute path. They are read after the snapshot Claude took, so they also replace
+ *   Claude's own pkill guard function. Written as `function pkill { …; }`, never `pkill() {`: an alias of the person's makes the
+ *   second form a parse error in zsh and bash;
+ * - two small functions. `_fy_own_front` puts our folder FIRST on `PATH` when it is not first, remembering what `PATH` was and what
+ *   it made of it; it is called once, and under zsh added LAST to `chpwd_functions`. `_fy_own_back` is added FIRST: when `PATH` is still
+ *   exactly what `_fy_own_front` made, it gives the old one back, so a person's helper looks at the `PATH` it would see without us (it
+ *   never touches a `PATH` that anyone changed since). Each is there once, however often the file is read. A function is not
+ *   inherited by a new shell, so a `bash -c`, a script or a task runner below would otherwise find the person's own `procps` first.
+ *
+ * THE ORDER IS A FACT ABOUT CLAUDE, not something we arrange: Claude 2.1.353 writes one file per start hook and reads them in
+ * order, the person's own settings hooks BEFORE the ones of `--settings` (measured 20 of 20 starts, also with a slow hook of the
+ * person's, and on resume). So at the start ours runs after a person's direnv helper; at a `cd` (zsh) our `_fy_own_back` runs before
+ * the person's functions and `_fy_own_front` after them. Both stand back when the `cd` comes from INSIDE another chpwd function (a name
+ * in `funcstack` is in `chpwd_functions`: a helper that runs `cd` in a subshell to ask direnv would otherwise see our `PATH` there and
+ * cache it); a ferret's own `cd`, also in `( cd )`, `$( cd )` and a function of its own, is acted on. So the helper looks at the
+ * `PATH` it would see without us and reloads exactly as often as without us (counted, also leaving a project for a folder with no
+ * `.envrc` and back). A helper that adds itself to `chpwd_functions` AFTER this file was read comes after `_fy_own_front`; then it sees our `PATH` and may reload more often. If ours
+ * ever came first, only a `cd` into another direnv project falls back to what it was before; nothing breaks.
+ * Where `zsh/parameter` cannot load (a zsh unpacked and not installed) the stand-back sign is missing and one `cd` row costs more reloads: only slower.
+ *
+ * The hook prints nothing, never fails a start, does nothing without `CLAUDE_ENV_FILE` and the folder our launch part named
+ * ({@link OWN_KILL_ENV}), quotes the folder for a path with a space or a quote, and writes nothing but that one file. A folder
+ * that is gone leaves `PATH` as it is. `PATH` after it holds our folder and exactly what was there, in the same order, none lost
+ * and none twice. It sets no variable but those with our `_fy_` prefix.
+ */
+const FRONT_FUNCTION = [
+  ': "${_fy_own_was=}" "${_fy_own_set=}"',
+  '_fy_own_inner() {',
+  '  local _fy_n IFS=" "',
+  '  [ -n "${ZSH_VERSION-}" ] || return 1',
+  '  zmodload zsh/parameter 2>/dev/null || return 1',
+  '  for _fy_n in "${funcstack[@]-}"; do',
+  '    [ -n "$_fy_n" ] || continue',
+  '    case $_fy_n in _fy_own_*) continue ;; esac',
+  '    case " ${chpwd_functions[*]-} " in *" $_fy_n "*) return 0 ;; esac',
+  '  done',
+  '  return 1',
+  '}',
+  '_fy_own_front() {',
+  '  local _fy_p',
+  '  _fy_own_inner && return 0',
+  '  [ -d "$_fy_own_dir" ] || return 0',
+  '  case $PATH in "$_fy_own_dir"|"$_fy_own_dir":*) return 0 ;; esac',
+  '  _fy_p=":$PATH:"',
+  '  _fy_p=${_fy_p//":$_fy_own_dir:"/:}',
+  '  _fy_p=${_fy_p//":$_fy_own_dir:"/:}',
+  '  _fy_p=${_fy_p#:}',
+  '  _fy_p=${_fy_p%:}',
+  '  _fy_own_was=$PATH',
+  '  PATH=$_fy_own_dir${_fy_p:+:$_fy_p}',
+  '  export PATH',
+  '  _fy_own_set=$PATH',
+  '}',
+  '_fy_own_back() {',
+  '  _fy_own_inner && return 0',
+  '  [ -n "$_fy_own_set" ] && [ "$PATH" = "$_fy_own_set" ] && PATH=$_fy_own_was',
+  '  return 0',
+  '}',
+  '_fy_own_front',
+  `if [ -n "\${ZSH_VERSION-}" ]; then eval 'typeset -ga chpwd_functions; if (( \${+chpwd_functions} )); then chpwd_functions=(_fy_own_back "\${(@)\${(@)chpwd_functions[@]:#_fy_own_back}:#_fy_own_front}" _fy_own_front); else chpwd_functions=(_fy_own_back _fy_own_front); fi'; fi`,
+];
+/** The end word of the heredoc that carries {@link FRONT_FUNCTION} inside the hook text. */
+const FRONT_END = 'FY_OWN_KILL_END';
+export const claudeOwnKillCommand = (): string =>
+  [
+    `( [ -n "$CLAUDE_ENV_FILE" ] && d="$${OWN_KILL_ENV}" && [ -n "$d" ] || exit 0`,
+    'case $d in /*) ;; *) exit 0 ;; esac',
+    'case $d in *[![:print:]]*) exit 0 ;; esac',
+    `e=$(printf '%s' "$d" | sed "s/'/'\\\\\\\\''/g")`,
+    `Q="'"`,
+    `{ printf 'function pkill { %s%s/pkill%s "$@"; }\\n' "$Q" "$e" "$Q"; printf 'function killall { %s%s/killall%s "$@"; }\\n' "$Q" "$e" "$Q"; printf '_fy_own_dir=%s%s%s\\n' "$Q" "$e" "$Q"; cat <<'${FRONT_END}'`,
+    ...FRONT_FUNCTION,
+    FRONT_END,
+    '} >> "$CLAUDE_ENV_FILE"',
+    ') 2>/dev/null; exit 0',
+  ].join('\n');
 
 /** The matcher a `Notification` hook takes: Claude's own `notification_type`. */
 export const CLAUDE_PERMISSION_MATCHER = 'permission_prompt';
@@ -137,8 +236,26 @@ export const CLAUDE_SIGNAL_HOOKS = {
   ],
   PreCompact: [{ hooks: [hook('compaction-start')] }],
   // Every source (startup, resume, clear, compact) tells which conversation Claude is in; the `compact` group is the report above.
-  SessionStart: [{ matcher: 'compact', hooks: [hook('compaction-done')] }, { hooks: [conversationHook()] }],
+  // The last group (every source) puts Ferretry's own pkill and killall in Claude's shell: see {@link claudeOwnKillCommand}.
+  SessionStart: [
+    { matcher: 'compact', hooks: [hook('compaction-done')] },
+    { hooks: [conversationHook()] },
+    { hooks: [{ type: 'command', command: claudeOwnKillCommand() }] },
+  ],
   UserPromptSubmit: [{ hooks: [conversationHook()] }],
+} as const;
+
+/**
+ * The one hook that does nothing (see {@link claudeCallRecordCommand}), on the Bash tool only. Only in a launch that can be asked at all
+ * (not bypass mode): a bypass ferret is never asked, so it gets no process spawned for every call.
+ */
+const CLAUDE_CALL_RECORD_HOOKS = {
+  [CLAUDE_CALL_RECORD_EVENT]: [
+    {
+      matcher: 'Bash',
+      hooks: [{ type: 'command', command: claudeCallRecordCommand(), timeout: CLAUDE_CALL_RECORD_TIMEOUT_SECONDS }],
+    },
+  ],
 } as const;
 
 /** What a launch's hooks are: a list of matcher groups per Claude event. */
@@ -148,9 +265,8 @@ type Hooks = Readonly<Record<string, readonly unknown[]>>;
  * The compaction print hooks and the report hooks together, event by event: a shared event (`PreCompact`,
  * `SessionStart`) keeps the print group first and adds the report group after it, so the order of the text a ferret reads is unchanged.
  */
-export function withSignalHooks<Printed extends Hooks>(printed: Printed): Hooks {
-  const events = new Set([...Object.keys(printed), ...Object.keys(CLAUDE_SIGNAL_HOOKS)]);
-  return Object.fromEntries(
-    [...events].map(event => [event, [...(printed[event] ?? []), ...((CLAUDE_SIGNAL_HOOKS as Hooks)[event] ?? [])]]),
-  );
+export function withSignalHooks<Printed extends Hooks>(printed: Printed, askable = false): Hooks {
+  const added: Hooks = askable ? { ...CLAUDE_SIGNAL_HOOKS, ...CLAUDE_CALL_RECORD_HOOKS } : CLAUDE_SIGNAL_HOOKS;
+  const events = new Set([...Object.keys(printed), ...Object.keys(added)]);
+  return Object.fromEntries([...events].map(event => [event, [...(printed[event] ?? []), ...(added[event] ?? [])]]));
 }

@@ -13,6 +13,8 @@
  * `LandingEvidence`: a caller that landed on a placeholder must never clear and retype.
  */
 
+import { tallTailEndsPayload } from './tall-box.ts';
+
 /**
  * Which kind of evidence proved a payload reached the composer.
  *
@@ -76,6 +78,9 @@ export function composerEvidence(frame: string, text: string): ComposerEvidence 
     const haystack = strip(frame);
     for (let index = haystack.indexOf(probe); index >= 0; index = haystack.indexOf(probe, index + 1)) chars++;
   }
+  // A box too tall for its pane hides the first characters of the payload; the tail it shows, when it is the end of exactly
+  // this payload, is the same proof.
+  if (tallTailEndsPayload(frame, text)) chars++;
   let placeholders = 0;
   let maxPlaceholderIndex = 0;
   for (const match of frame.matchAll(PASTE_PLACEHOLDER)) {

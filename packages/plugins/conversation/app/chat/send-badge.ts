@@ -79,7 +79,9 @@ const queueBadge = (record: LedgerSendRecord): SendBadge | undefined => {
         label: 'queued',
         tone: WAITING_TONE,
         detail:
-          queue.waitReason === undefined ? 'waiting for its turn' : `waiting: ${WAIT_REASON_COPY[queue.waitReason]}`,
+          queue.waitReason === undefined
+            ? 'waiting for its turn'
+            : `waiting: ${queue.startWait ?? WAIT_REASON_COPY[queue.waitReason]}`,
       };
     case 'typing':
       return { label: 'sending', tone: QUIET_TONE, detail: 'sending — it is being typed into the agent now' };

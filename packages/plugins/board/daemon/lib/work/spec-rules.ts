@@ -84,5 +84,13 @@ export const freeSpecDecision = (task: Task, now: string): Task =>
         ),
       };
 
+/**
+ * Whether a plan of the task was ever put before the owner: a `decision` block, open or freed (the owner's "Change" leaves it open; a later version
+ * that needs no yes does not take back what the owner approved), or the owner's yes with no block (a press on the ferret's own item). False before a
+ * plan is written, and for one that never needed the owner.
+ */
+export const planBeforeOwner = (task: Pick<Task, 'work' | 'worldBlocks'>): boolean =>
+  task.work?.spec?.approved?.via === 'owner' || (task.worldBlocks ?? []).some(isSpecDecision);
+
 /** `spec:<task id>:v<version>`: the entry of the owner's yes to one version of one spec (the raise key is `board.<entry>`). */
 export const specEntry = (id: Task['id'], version: number): string => `spec:${id}:v${String(version)}`;

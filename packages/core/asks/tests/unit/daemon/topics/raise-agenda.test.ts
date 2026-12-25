@@ -1,5 +1,11 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { type AgendaCreate, type AskId, AskRefusedError } from '../../../../contract/v2/index.ts';
+import {
+  type AgendaCreate,
+  type AskId,
+  AskRefusedError,
+  MAX_CONTEXT,
+  MAX_ITEM_TAB_BODY,
+} from '../../../../contract/v2/index.ts';
 import { TopicFieldsService } from '../../../../daemon/lib/topics/fields.ts';
 import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
@@ -237,4 +243,72 @@ test('a held change is opened, never answered: a choice is refused and the ask s
     { ...meta(), by: 'host' },
   );
   expect((await read(plain)).state).not.toBe('open');
+});
+
+test('an agenda raised with tabs keeps them as pages of the item, and its plain words hold them too for an older build', async () => {
+  const made = await topic();
+  const tabs = [
+    { id: 'plan', title: 'Plan', body: '## Goal\n\nSow the peas.' },
+    { id: 'plan-2', title: 'Plan, part 2', body: 'The rest.' },
+  ];
+  const raise = async (key: string, context: string) => {
+    const input = agenda(made.id);
+    return await topics.raiseAgenda(
+      'board',
+      { ...input, agenda: { ...input.agenda, context }, tabs },
+      { ...meta(), raiseKey: key },
+    );
+  };
+  const asked = await topics.readAgenda(await raise('board.spec:F8:v1', 'Say yes or no.'), { existing: false });
+
+  expect((asked as { page?: unknown }).page).toEqual({
+    v: 1,
+    type: 'choice',
+    need: 'Say yes or no.',
+    leftOut: [],
+    tabs,
+    ticks: { round: 1, done: {} },
+  });
+  expect(asked?.agenda.context).toBe(
+    '**What I need from you:** Say yes or no.\n\n## Plan\n\n## Goal\n\nSow the peas.\n\n## Plan, part 2\n\nThe rest.',
+  );
+  // The owner answers it like any other question.
+  await topics.answerAgenda(
+    'asks',
+    asked?.id as AskId,
+    { etag: asked?.etag as string, reply: { type: 'choice', choice: 'own' } },
+    { ...meta(), by: 'host' },
+  );
+  expect((await topics.readAgenda(asked?.id as AskId, { existing: false }))?.state).toBe('answered');
+
+  const silent = await topics.readAgenda(await raise('board.spec:F8:v2', ' '), { existing: false });
+  expect((silent as { page?: unknown }).page).toMatchObject({ leftOut: ['need'] });
+  expect((silent as { page?: { need?: string } }).page?.need).toBeUndefined();
+  expect(silent?.agenda.context.startsWith('## Plan')).toBe(true);
+});
+
+test('a raise with a form or a Got it keeps its type, and tabs an item cannot hold are refused before anything is stored', async () => {
+  const made = await topic();
+  const tab = (id: string, body = 'x') => ({ id, title: 'Plan', body });
+  const gotIt = agenda(made.id);
+  const id = await topics.raiseAgenda(
+    'board',
+    {
+      ...gotIt,
+      agenda: { ...gotIt.agenda, rounds: [{ action: { type: 'got-it' }, after: 'Nothing.' }] },
+      tabs: [tab('plan')],
+    },
+    { ...meta(), raiseKey: 'board.spec:F9:v1' },
+  );
+  expect((await topics.readAgenda(id, { existing: false })) as unknown).toMatchObject({ page: { type: 'got-it' } });
+
+  const refusedWith = async (tabs: readonly ReturnType<typeof tab>[]) =>
+    await refused(
+      topics.raiseAgenda('board', { ...agenda(made.id), tabs: [...tabs] }, { ...meta(), raiseKey: 'board.spec:F9:v2' }),
+    );
+  await refusedWith([tab('plan'), tab('plan')]);
+  await refusedWith([]);
+  await refusedWith([tab('plan', 'x'.repeat(MAX_ITEM_TAB_BODY + 1))]);
+  expect(await rig.store().keyed('board', 'board.spec:F9:v2')).toBeUndefined();
+  expect(MAX_CONTEXT).toBeGreaterThan(2 * MAX_ITEM_TAB_BODY);
 });

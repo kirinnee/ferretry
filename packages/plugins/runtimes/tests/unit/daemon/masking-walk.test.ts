@@ -281,6 +281,8 @@ const PIECE_LEDGER: Readonly<Record<string, string>> = {
   'packages/core/kernel/host/config/check.ts': 'the write rule: refuses a file that holds a raw secret',
   'packages/core/kernel/host/config/held-requests.ts':
     'registered: a held sentence (asks hiddenValue besides the line rule)',
+  'packages/core/kernel/host/config/held-for-agents.ts':
+    'registered: a held program sentence (asks hiddenValue besides the line rule)',
   'packages/core/kernel/host/config/index.ts': 'the kernel config port: exports the write rule',
   'packages/core/kernel/host/config/shown-text.ts': 'the kernel read mask: its own cutter (its own change)',
   'packages/core/kernel/host/data-plugins.ts': 'the write rule on a plugin data file',
@@ -329,6 +331,10 @@ const OUTSIDE: readonly { readonly file: string; readonly test: string }[] = [
   {
     file: 'packages/core/kernel/host/config/held-requests.ts',
     test: 'packages/core/kernel/tests/unit/host-config/held-requests.test.ts',
+  },
+  {
+    file: 'packages/core/kernel/host/config/held-for-agents.ts',
+    test: 'packages/core/kernel/tests/unit/host-config/held-for-agents.test.ts',
   },
 ];
 

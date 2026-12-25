@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { heldAskKey, loopsAskCardOf, watchAskKey } from '../../contract/index.ts';
-import { checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
+import { checkItemWords, checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
 import { itemsRig, watchFacts } from '../support/items-rig.ts';
 // The raiser these words belong to: ../../daemon/lib/items/owner-items.ts
 
@@ -52,8 +52,7 @@ describe('the owner items: a watch waiting for approval', () => {
     expect(input).toMatchObject({ kind: 'reply', about: { kind: 'task', ref: 'F12' }, raisedBy: 'daemon', urgency: 2 });
     expect(input).not.toHaveProperty('from');
     expect(String(input.title)).not.toContain('fy ');
-    expect(String(input.context)).toContain('fy watch show F12');
-    expect(String(input.context)).toContain(`fy watch approve F12 --digest ${DIGEST}`);
+    expect(String(input.context)).toContain('Read the command on the item before you approve it');
   });
 
   test('an approved watch is not asked about, and an item whose watch was approved tells the lead then closes as approved', async () => {
@@ -385,16 +384,14 @@ describe('the owner items: a stopped loop that ends in other ways', () => {
     expect(r.told).toHaveLength(0);
   });
 
-  test('the commands the item names are the real ones, in full', async () => {
+  test('the item names no command and no id, also while the task has no title; it says what each press does', async () => {
     const r = withHeld();
     await r.items.reconcile();
-    const context = String(r.raised[0]?.input.context);
-    expect(context).toContain('fy task drop F12 --reason "<why>"');
-    expect(context).toContain('fy task stage F12 work');
-    // the person is told who writes the new spec, and with what
-    expect(context).toContain(
-      'its owner writes the new spec: type `fy task supersede F12 --words "<what changed>"` yourself',
-    );
+    const input = r.raised[0]?.input as { title: string; why: string; context: string };
+    expect(input.title).toBe('A task stopped after round 3');
+    expect(input.context).toContain('use the buttons on the item (More rounds, New spec, Drop it)');
+    expect(input.context).toContain('New spec parks the task until its ferret has written the new one.');
+    checkItemWords({ title: input.title, why: input.why, context: input.context });
   });
 });
 
@@ -546,15 +543,25 @@ describe('the owner items read well with the worst input (every word of a raised
     expect(input.title.length).toBeLessThanOrEqual(50);
     expect(input.title.endsWith('… stopped after round 3')).toBe(true);
     expect(input.title).not.toContain('F12');
-    expect(input.context).toContain('Task: F12');
+    expect(input.context).not.toContain('F12');
     checkNoticeWords({ title: input.title, why: input.why, context: input.context });
   });
 
-  test('a watch waiting for approval: a short title with the ref, a first line, the commands in the details', async () => {
+  test('a watch waiting for approval: named by its task’s title, or by none, a first line, no command', async () => {
+    const bare = withWatch({ lead: 'fy-lead' });
+    await bare.items.reconcile();
+    expect(bare.raised[0]?.input.title).toBe('A watch waits for your approval');
+    expect(bare.raised[0]?.input.context).toStartWith('It runs as `fy-lead`.');
     const r = withWatch({ lead: 'fy-lead' });
+    r.world.holds.set('F12', {
+      stage: 'work',
+      title: 'Keep the shop’s front page up through the night',
+      hold: undefined,
+    });
     await r.items.reconcile();
     const input = r.raised[0]?.input as { title: string; why: string; context: string };
-    expect(input.title).toBe('F12: a watch waits for your approval');
+    expect(input.title).toBe('Approve a watch: Keep the shop’s front page up…');
+    expect(input.context).toStartWith('It is for “Keep the shop’s front page up through the night”.');
     checkNoticeWords({ title: input.title, why: input.why, context: input.context });
   });
 });

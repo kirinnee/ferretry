@@ -14,7 +14,7 @@ interface Screen {
   readonly login: string | undefined;
 }
 
-function world(screens: Record<string, Screen>, options: { enabled?: boolean } = {}) {
+function world(screens: Record<string, Screen>, options: { enabled?: boolean; unreadable?: boolean } = {}) {
   let enabled = options.enabled ?? true;
   const trace: string[] = [];
   const fail = { raise: false };
@@ -66,6 +66,8 @@ function world(screens: Record<string, Screen>, options: { enabled?: boolean } =
     },
     fleetNow: async () => Object.entries(screens).map(([id, each]) => session({ id, mode: each.mode })),
     currentConfig: async () => ({ enabled }),
+    // The sentence the store says while nothing of warden.yaml is in effect; none when something is.
+    configStore: { unread: () => (options.unreadable === true ? 'warden.yaml cannot be read' : undefined) },
     nowMs: () => clock.now,
     late: {
       newDialogClear: (ref: string, armedNow?: () => boolean, inheritedRef?: string) => {
@@ -161,6 +163,15 @@ describe('the hooks trust look', () => {
     w.set(true);
     await w.look();
     should(w.trace).eql(['raise warden:hooks-trust:work', 'decline auto1']);
+  });
+
+  it('should be as quiet as when it is off, and press no key, while nothing of warden.yaml is in effect', async () => {
+    const w = world({ auto1: { mode: 'auto', login: 'work' } }, { unreadable: true });
+
+    await w.look();
+    await w.look();
+
+    should(w.trace).eql([]);
   });
 
   it('should not raise again on a later day while the notice still stands', async () => {

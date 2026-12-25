@@ -355,7 +355,7 @@ export class BoardController {
     await this.print('create', latest, options);
     for (const problem of failed) {
       this.deps.output.diagnostic(
-        `${formatTaskRef(created.card)} was created but the PR link failed — ${problem}\nlink it again: ${this.deps.binary} task link ${formatTaskRef(created.card)} --pr <url>`,
+        `${formatTaskRef(created.card)} was created but the PR link failed — ${problem}\nlink it again: ${this.deps.binary} task link ${created.card.id} --pr <url>`,
       );
     }
     if (failed.length > 0) refuse(`${String(failed.length)} PR link(s) did not attach`);

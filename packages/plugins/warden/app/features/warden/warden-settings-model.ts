@@ -234,6 +234,14 @@ export const wardenConfigPatchFrom = (base: WardenConfig, next: WardenConfig): W
     if (same(base[key], next[key])) continue;
     patch[key] = sections.has(key) ? changedKeys(base[key] as object, next[key] as object) : next[key];
   }
+  // The near-limit number is not offered in the form for now: a save never writes the key, so a file the form saved can still be read by
+  // the previous version (which refuses a file that names it). Only a hand edit, or a direct call to the settings route, writes it.
+  const moving = patch.autoMove as Record<string, unknown> | undefined;
+  if (moving !== undefined && 'nearLimitPercent' in moving) {
+    const rest = Object.fromEntries(Object.entries(moving).filter(([key]) => key !== 'nearLimitPercent'));
+    if (Object.keys(rest).length === 0) delete patch.autoMove;
+    else patch.autoMove = rest;
+  }
   return patch as WardenConfigPatch;
 };
 

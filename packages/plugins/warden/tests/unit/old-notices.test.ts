@@ -405,6 +405,50 @@ describe('an old move notice ends only on a fact that was read', () => {
   });
 });
 
+describe('the notice of a ferret that died ends when it runs again', () => {
+  const ferret = 'mxko2u9z-c3d4b16d';
+  const seed = async () => {
+    const { asks, store } = wardenAsks();
+    store.clock = 5 * 24 * 60 * 60;
+    const agenda = new AsksWardenAgenda(asks, new NoticeEntries());
+    await agenda.notice(ferret, { sourceRef: 'warden-lead-report.died.abc123', subject: 'Sub 2-2', ...words });
+    return { asks, agenda };
+  };
+  const pass = async (agenda: AsksWardenAgenda, facts: Partial<OldNoticeFacts>) =>
+    await closeOldNotices({
+      ...portsOf(agenda, { live: new Set([ferret]) }),
+      rules: oldNoticeRules(factsOf(facts)),
+    });
+
+  it('should keep the notice while the ferret is stopped or cannot be read, and close it once the ferret runs', async () => {
+    const { asks, agenda } = await seed();
+    should(await pass(agenda, { ferretRuns: async () => false })).equal(0);
+    should(await pass(agenda, { ferretRuns: async () => undefined })).equal(0);
+    should(await openTitles(asks)).containEql('Sub 2-2');
+    should(await pass(agenda, { ferretRuns: async () => true })).equal(1);
+    should(await openTitles(asks)).not.containEql('Sub 2-2');
+  });
+
+  it('should close all of them in one pass, not a few at a time', async () => {
+    const { asks, store } = wardenAsks();
+    store.clock = 5 * 24 * 60 * 60;
+    const agenda = new AsksWardenAgenda(asks, new NoticeEntries());
+    const ids = Array.from({ length: 17 }, (_, at) => `mxko${String(at).padStart(4, '0')}-c3d4b16d`);
+    for (const id of ids)
+      await agenda.notice(id, {
+        sourceRef: 'warden-lead-report.died.abc123',
+        subject: `Sub ${ids.indexOf(id)}`,
+        ...words,
+      });
+    const closed = await closeOldNotices({
+      ...portsOf(agenda, { live: new Set(ids) }),
+      rules: oldNoticeRules(factsOf({ ferretRuns: async () => true })),
+    });
+    should(closed).equal(17);
+    should(await openTitles(asks)).eql([]);
+  });
+});
+
 describe('the one notice does not come back for a matter the owner closed', () => {
   const ref = 'warden:auto-move-failed';
   const request = (title: string) => ({

@@ -413,9 +413,11 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
       );
       // The names a start may type, read from the files alone (no login is asked before a start is judged): every runtime file with
       // its label, and the runtimes the last read derived, which have a stored name and no label.
+      /** Whether a file under this runtime's name waits for the owner's yes. */
+      const runtimeWaits = (name: string): boolean => config.fileState(runtimeItems, name).state === 'held';
       const namesOnFile = async () => [
         ...[...config.collection(runtimeItems)].map(([id, file]) => ({ id, label: file.label, login: file.login })),
-        ...[...derived().runtimes.keys()].map(id => ({ id })),
+        ...[...derived().runtimes].map(([id, file]) => ({ id, login: file.login })),
       ];
       // What a runtime's profile stack names, and the one act that edits a profile's layers: read live, written through
       // the kernel's config writer, never kept. The etag is the profile file's own, read when asked.
@@ -863,6 +865,7 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
             // It has one try, so it starts on what this start of the daemon published, never on the last run's rows.
             published: async () => await published.promise,
             resolve: async id => await api.resolve(id),
+            waiting: runtimeWaits,
           }),
           // A start that names a runtime spends that runtime's login: its harness and login, or why it cannot start now.
           'runtime.start:runtimes': startByLabel(
@@ -870,7 +873,7 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
               runtimeStartAnswer({
                 resolve: async (id, harness) => await api.resolve(id, harness),
                 default: async () => await api.default(),
-                waiting: name => config.fileState(runtimeItems, name).state === 'held',
+                waiting: runtimeWaits,
                 logins: ctx.needs.logins,
                 // The hold's own words, the end in the zone the owner's device last reported (Usage's; absent with Usage off).
                 heldPhrase: login =>

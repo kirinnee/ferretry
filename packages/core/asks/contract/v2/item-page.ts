@@ -6,6 +6,7 @@ import { UNSTORABLE_TEXT_MESSAGE, storableText } from './text.ts';
 import {
   type AgendaAction,
   type AgendaBody,
+  AgendaCreateSchema,
   AgendaFieldSchema,
   type AgendaLinks,
   AgendaLinksSchema,
@@ -712,3 +713,39 @@ export function mergeTicks(
 
 /** The page as stored: the projection's page with its ticks. */
 export const pageOf = (projection: Projection, ticks: PageTicks): ItemPage => ({ ...projection.page, ticks });
+
+// ─── an agenda a plugin raises with tabs ─────────────────────────────────────────────────────────────────────
+
+/** What a plugin raises: an agenda, and the long words as tabs of their own. With tabs, `context` is what the item needs from the owner. */
+export const AgendaRaiseSchema = AgendaCreateSchema.extend({
+  tabs: z
+    .array(OwnTabSchema)
+    .min(1)
+    .max(MAX_ITEM_TABS)
+    .refine(tabs => new Set(tabs.map(tab => tab.id)).size === tabs.length, 'tab ids must be unique')
+    .optional(),
+});
+export type AgendaRaise = z.infer<typeof AgendaRaiseSchema>;
+
+/** Such an agenda as it is stored: the page the app draws, and the same words in the plain `context` an older build reads. */
+export const raisedWithTabs = (
+  agenda: AgendaBody,
+  tabs: NonNullable<AgendaRaise['tabs']>,
+): { readonly context: string; readonly page: ItemPage } => {
+  const need = agenda.context.trim();
+  const action = agenda.rounds[0]?.action.type;
+  return {
+    context: [
+      ...(need === '' ? [] : [`**What I need from you:** ${need}`]),
+      ...tabs.map(tab => `## ${tab.title}\n\n${tab.body}`),
+    ].join('\n\n'),
+    page: {
+      v: 1,
+      type: action === 'choice' || action === 'form' ? action : 'got-it',
+      ...(need === '' ? {} : { need }),
+      leftOut: need === '' ? ['need'] : [],
+      tabs,
+      ticks: { round: 1, done: {} },
+    },
+  };
+};

@@ -32,7 +32,7 @@ const boot = async () => {
     },
   } as typeof daemon;
   const gate = new StandInAdmission(() => ownerStanding());
-  const host = await testHost({ plugins: [capturing], gate, fakes: { ferrets } });
+  const host = await testHost({ plugins: [capturing], gate, fakes: { ferrets, board: {} } });
   const source = (): WatchActivitySource => taken.half?.hooks['topic.activity:loops'] as WatchActivitySource;
   const started = () =>
     host.published.filter(event => event.event === LoopsWatchStartedV1.name).map(event => event.payload);

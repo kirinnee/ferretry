@@ -125,8 +125,7 @@ const EXPECTED: Readonly<Record<string, Expected>> = {
     harness: 'claude',
     tool: 'MCP',
     action: 'use',
-    what: 'deploy - release(version: "1.2.3")',
-    detail: 'Ship a release',
+    what: 'deploy - release(version: "1.2.3")\nShip a release',
     question: 'Do you want to proceed?',
     options: [
       YES,
@@ -154,7 +153,7 @@ const EXPECTED: Readonly<Record<string, Expected>> = {
     harness: 'claude',
     tool: 'WebFetch',
     action: 'fetch',
-    what: 'https://example.com/docs',
+    what: 'url: "https://example.com/docs", prompt: "summarise"',
     question: 'Do you want to allow Claude to fetch this content?',
     options: [
       YES,
@@ -203,8 +202,8 @@ const EXPECTED: Readonly<Record<string, Expected>> = {
     harness: 'claude',
     tool: 'MCP',
     action: 'use',
-    what: 'deploy — Release Tool',
-    detail: 'Ship a release',
+    what: 'deploy — Release Tool\nversion: "1.2.3"',
+    detail: 'The server says:\n> Ship a release',
     question: 'Do you want to proceed?',
     options: [
       YES,
@@ -235,7 +234,7 @@ const EXPECTED: Readonly<Record<string, Expected>> = {
     harness: 'claude',
     tool: 'WebFetch',
     action: 'fetch',
-    what: 'https://example.com/docs',
+    what: 'url: https://example.com/docs\nprompt: summarise',
     question: 'Do you want to allow Claude to fetch this content?',
     options: [
       YES,
@@ -909,7 +908,7 @@ describe('parsePermissionPrompt — shapes no fixture draws', () => {
     const request = parsePermissionPrompt(claudeDialog('Notebook edit', ['cell 3', 'changes']));
 
     // Assert
-    should(request).containEql({ harness: 'claude', tool: 'Notebook edit', action: 'other', what: 'cell 3' });
+    should(request).containEql({ harness: 'claude', tool: 'Notebook edit', action: 'other', what: 'cell 3\nchanges' });
   });
 
   it('reads `Tool use` without `(MCP)` as a plain tool, trimming the call’s trailing colon', () => {
@@ -917,7 +916,7 @@ describe('parsePermissionPrompt — shapes no fixture draws', () => {
     const request = parsePermissionPrompt(claudeDialog('Tool use', ['lookup:', '│ finds a thing']));
 
     // Assert
-    should(request).containEql({ tool: 'Tool', action: 'use', what: 'lookup', detail: 'finds a thing' });
+    should(request).containEql({ tool: 'Tool', action: 'use', what: 'lookup\n│ finds a thing' });
   });
 
   it('reads a one-row `Tool use` body with no detail', () => {
@@ -1016,8 +1015,13 @@ describe('parsePermissionPrompt — shapes no fixture draws', () => {
     should(parsePermissionPrompt(bashPane(['x'.repeat(600)]))?.detail).match(
       /… \d+ more lines? (is|are) hidden, look at the terminal$/u,
     );
-    should(parsePermissionPrompt(claudeDialog('Tool use', ['mcp__a: b', 'd'.repeat(400)]))?.detail).equal(
-      `${'d'.repeat(299)}…`,
+    // a tool call is never clipped into a `what`: what does not fit leaves no `what` at all, the rows as they stand are the detail
+    should(parsePermissionPrompt(claudeDialog('Tool use', ['mcp__a: b', 'd'.repeat(400)]))?.what).equal(
+      `mcp__a: b\n${'d'.repeat(400)}`,
+    );
+    should(parsePermissionPrompt(claudeDialog('Tool use', ['mcp__a: b', 'd'.repeat(600)]))?.what).be.undefined();
+    should(parsePermissionPrompt(claudeDialog('Tool use', ['mcp__a: b', 'd'.repeat(600)]))?.detail).match(
+      /^mcp__a: b\n… \d+ more lines? (is|are) hidden, look at the terminal$/u,
     );
     should(request?.question).equal(`Do you want to ${'q'.repeat(284)}…`);
     should(request?.options[1]?.label).equal(`${'n'.repeat(299)}…`);

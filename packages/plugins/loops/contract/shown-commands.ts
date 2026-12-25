@@ -13,11 +13,18 @@ export const SHOWN_COMMANDS = {
   roundShow: (task: string) => `fy round show ${task}`,
   roundStart: (task: string) =>
     `fy round start ${task} --folder <path> --builder <builder-runtime> --reviewer <reviewer-runtime>`,
+  roundStatus: (task: string) => `fy round status ${task}`,
+  roundStop: (task: string) => `fy round stop ${task}`,
   taskStageWork: (task: string) => `fy task stage ${task} work`,
   taskDrop: (task: string) => `fy task drop ${task} --reason "<why>"`,
+  taskToSpec: (task: string) => `fy task stage ${task} spec --reason "<why>"`,
+  taskTemplate: () => 'fy task spec --template make',
+  taskTinyTemplate: () => 'fy task spec --template tiny',
+  taskSpec: (task: string) => `fy task spec ${task} --file <path>`,
   taskSupersede: (task: string) => `fy task supersede ${task} --words "<what changed>"`,
   roundRule: (task: string) => `fy round rule ${task} <issue> --reason "<why>"`,
   loopHalt: () => 'fy loop halt --clear',
+  ferretResume: () => 'fy resume <name>',
 } as const;
 
 export type ShownCommand = keyof typeof SHOWN_COMMANDS;
@@ -36,9 +43,16 @@ export const SHOWN_FOR = {
   watchStop: 'owner',
   roundShow: 'lead',
   roundStart: 'holder',
+  roundStatus: 'lead',
+  roundStop: 'lead',
   roundRule: 'lead',
   taskStageWork: 'owner',
   taskDrop: 'owner',
+  taskToSpec: 'holder',
+  taskTemplate: 'holder',
+  taskTinyTemplate: 'holder',
+  taskSpec: 'holder',
   taskSupersede: 'owner-ferret',
   loopHalt: 'owner',
+  ferretResume: 'lead',
 } as const satisfies Record<ShownCommand, ShownFor>;

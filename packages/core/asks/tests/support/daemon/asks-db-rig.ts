@@ -9,6 +9,7 @@ import { AsksDbFile } from '../../../contract/v2/state.ts';
 import type { AskLineage } from '../../../contract/v2/index.ts';
 import { AsksService, type AsksServiceDeps } from '../../../daemon/lib/service.ts';
 import { AsksStore } from '../../../daemon/adapters/store/asks-store.ts';
+import { OUTBOX_TRIES } from '../../../daemon/lib/store/outbox-tries.ts';
 import { vaultLikeRedaction } from './vault-like-scope.ts';
 
 const ASKS_WORKER_URL = new URL('../../../daemon/workers/asks.worker.ts', import.meta.url);
@@ -44,6 +45,8 @@ export interface RigOptions {
   readonly warn?: (message: string) => void;
   /** Milliseconds the database's clock runs ahead of the real one: a lease taken by a killed process has run out by then. */
   readonly clockSkewMs?: number;
+  /** A clock the test moves: the database's and the service's `nowMs` read it instead of the real one (leases and retry times follow it). */
+  readonly nowMs?: () => number;
   /** The values the rig's vault masks to begin with (see {@link AsksRig.secrets}). */
   readonly secrets?: readonly string[];
   readonly reach?: AsksServiceDeps['reach'];
@@ -85,7 +88,7 @@ export async function asksRig(options: RigOptions = {}): Promise<AsksRig> {
   };
   const workers = workersFor(recording, () => (def, name) => port.sqliteGrant(def, name));
   const real = systemClock();
-  const clock = { ...real, nowMs: () => real.nowMs() + (options.clockSkewMs ?? 0) };
+  const clock = { ...real, nowMs: () => options.nowMs?.() ?? real.nowMs() + (options.clockSkewMs ?? 0) };
   let tick = 0;
   // Each reading is one second later than the last, so `at` orders asks as a real clock would (and never ties).
   const next = (): string => {
@@ -101,7 +104,7 @@ export async function asksRig(options: RigOptions = {}): Promise<AsksRig> {
   let store: AsksStore | undefined;
   let service: AsksService | undefined;
   const open = async (): Promise<void> => {
-    db = await openWorkerDb({ workers, url: ASKS_WORKER_URL, def: AsksDbFile, clock });
+    db = await openWorkerDb({ workers, url: ASKS_WORKER_URL, def: AsksDbFile, clock, maxAttempts: OUTBOX_TRIES });
     store = new AsksStore(db);
     service = new AsksService({
       store,

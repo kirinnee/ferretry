@@ -1,12 +1,13 @@
 import type { MachineHold } from '@ferretry/kernel/contract';
 import type { FerretId, FerretRecord, FerretWaiting, LaunchOrigin, StartRequest } from '../../../contract/index.ts';
 import type { QueuedStart, QueueWaitingFor } from '../../../contract/state/start-queue.state.ts';
+import { lineSentence } from '../../../contract/start-line-words.ts';
 import type { StartAdmission } from './start-admission.ts';
 
 /** The most starts that may wait on one machine; one more is refused as it is today (nobody waits without a bound). */
 export const START_LINE_MAX = 200;
 
-/** What each wait is for, in a person's words (`waiting for memory: 2 ahead of you`). */
+/** What each wait is for, in a person's words (`waits for memory, 2 ahead of it, starts by itself`). */
 const WAITING_FOR_WORDS: Readonly<Record<QueueWaitingFor, string>> = {
   memory: 'memory',
   disk: 'disk space',
@@ -15,13 +16,32 @@ const WAITING_FOR_WORDS: Readonly<Record<QueueWaitingFor, string>> = {
   delay: 'the machine to catch up',
 };
 
+/**
+ * Why a ferret in the line has not started, said to whoever sends it a message (`waitNote`): the true reason, which the
+ * machine's own hold names, and that it starts by itself. No id, path or number: it is shown as a sentence to a sender.
+ */
+const START_WAIT_NOTES: Readonly<Record<QueueWaitingFor, string>> = {
+  memory:
+    'it has not started yet: it waits because this computer is low on memory, and starts by itself when memory is free',
+  disk: 'it has not started yet: it waits because this computer is low on disk space, and starts by itself when space is free',
+  load: 'it has not started yet: it waits because this computer is overloaded, and starts by itself when the load falls',
+  daemon:
+    'it has not started yet: it waits because Ferretry is using a lot of memory, and starts by itself when it has freed some',
+  delay: 'it has not started yet: it waits because this computer is catching up, and starts by itself when it has',
+};
+
+/** The sentence a sender is told for a start that waits for `waitingFor` (the one place these words live). */
+export const startNoteWords = (waitingFor: QueueWaitingFor): string => START_WAIT_NOTES[waitingFor];
+
 /** What a start waits for, in a person's words (the one place the words live). */
 export const waitingForWords = (waitingFor: QueueWaitingFor): string => WAITING_FOR_WORDS[waitingFor];
 
-/** The words a queued ferret shows everywhere: what it waits for and where it stands. Pure. */
+/**
+ * The words a queued ferret shows everywhere: what it waits for, where it stands and that it starts by itself. They speak
+ * ABOUT the ferret (its lead reads them), and the one source of their shape is `contract/start-line-words.ts`. Pure.
+ */
 export function lineWords(waitingFor: QueueWaitingFor, ahead: number): string {
-  const place = ahead <= 0 ? 'you are next' : `${String(ahead)} ahead of you`;
-  return `waiting for ${WAITING_FOR_WORDS[waitingFor]}: ${place}`;
+  return lineSentence(WAITING_FOR_WORDS[waitingFor], ahead);
 }
 
 /** What the machine's own hold says a start waits for (the hold's reason, no new measuring); `undefined`: it is not holding. */
@@ -103,6 +123,12 @@ export class StartLine {
   ahead(ferret: FerretId): number | undefined {
     const at = this.order.findIndex(each => each.id === ferret);
     return at < 0 ? undefined : at;
+  }
+
+  /** Why `ferret` has not started, for a sender (see {@link startNoteWords}); `undefined` when it is not waiting in the line. */
+  noteOf(ferret: FerretId): string | undefined {
+    const waiting = this.order.find(each => each.id === ferret);
+    return waiting === undefined ? undefined : startNoteWords(waiting.waitingFor);
   }
 
   /** The oldest waiting ferret: the next one the machine may take. */
@@ -281,8 +307,10 @@ export function queueableFor(
   hold: (() => MachineHold | undefined) | undefined,
 ): QueueWaitingFor | undefined {
   if (line === undefined || !line.admits()) return undefined;
-  // Housekeeping (the Warden, a loop, the board) and a person's own start keep today's answers; only an agent's helper waits.
-  if (origin.kind !== 'agent' || (request.by !== 'ferret' && request.by !== 'pack')) return undefined;
+  // Housekeeping (the Warden, the board) and a person's own start keep today's answers; only an agent's helper waits, and a loop's
+  // ferret whose loop said it may.
+  const waits = request.by === 'ferret' || request.by === 'pack' || (request.by === 'loop' && request.mayWait === true);
+  if (origin.kind !== 'agent' || !waits) return undefined;
   if (request.relocated !== undefined || request.conversationSource !== undefined || request.machine !== undefined)
     return undefined;
   if (admission.linked !== undefined || replay) return undefined;
@@ -307,7 +335,14 @@ export function queuedOf(
   now: string,
   notice: string | undefined,
 ): QueuedStart {
-  const { machine: _machine, relocated: _relocated, conversationSource: _source, detach: _detach, ...kept } = request;
+  const {
+    machine: _machine,
+    relocated: _relocated,
+    conversationSource: _source,
+    detach: _detach,
+    mayWait: _mayWait,
+    ...kept
+  } = request;
   return {
     since: now as QueuedStart['since'],
     waitingFor,

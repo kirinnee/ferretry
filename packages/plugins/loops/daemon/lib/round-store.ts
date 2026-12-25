@@ -147,7 +147,7 @@ const ROW_OVERHEAD = 512;
 const SIZES_PAGE = 500;
 /** Rows with no long text are read this many at a time (the biggest is under 200 bytes of JSON). */
 const SMALL_PAGE = 500;
-/** The most roles one ceiling check reads: a machine does not run more live loop ferrets than this. */
+/** The most roles one read takes: a machine does not run more live loop ferrets than this. */
 export const UNENDED_ROLES_MAX = 1000;
 
 interface FindingRow {
@@ -244,10 +244,10 @@ export class RoundStore {
     /** How many bytes of an answer one page of a long list may take (a test makes it small). */
     private readonly pageBytes: number = ANSWER_PAGE_BYTES,
   ) {
-    this.designs = new DesignStore(store, db);
+    this.designs = new DesignStore(db);
   }
 
-  /** The run's one design review (step back after round 3), beside the rounds it belongs to. */
+  /** What the design review of a run of the loop before this one said, for reading. */
   readonly designs: DesignStore;
 
   // ── paging rows of long text ────────────────────────────────────────────────────────────────────────────────────
@@ -476,10 +476,21 @@ export class RoundStore {
     );
   }
 
-  /** Marks a role's ferret as seen no longer live, once: the ceilings stop counting it. */
+  /** The roles not crossed off yet whose run is over (or was followed by a newer one): nobody will start or wake them again. */
+  async rolesOfEndedRuns(): Promise<readonly Pick<RoleRecord, 'task' | 'round' | 'ferret'>[]> {
+    return unwrap(
+      await this.db.page<Pick<RoleRecord, 'task' | 'round' | 'ferret'>>(
+        `SELECT r.task AS task, r.round AS round, r.ferret AS ferret FROM round_roles r JOIN round_runs p ON p.task = r.task
+             WHERE r.ended_at IS NULL AND (p.state != 'active' OR p.generation > r.generation) ORDER BY r.started_at LIMIT ?`,
+        [UNENDED_ROLES_MAX],
+      ),
+    );
+  }
+
+  /** Marks a role's ferret as seen no longer live, once: nobody counts it any more. */
   async roleEnded(task: string, round: number, ferret: string, at: number): Promise<void> {
     await this.store.writeSelf(
-      `role-ended:${ferret}`,
+      `role-ended:${task}:${String(round)}:${ferret}`,
       { task, round, ferret },
       [
         {
@@ -489,6 +500,18 @@ export class RoundStore {
       ],
       { entity: 'round', id: task },
     );
+  }
+
+  /** Whether a run that is ACTIVE now names the ferret as one of its roles (a member, never a lead, never a role of a finished run). */
+  async isActiveMember(ferret: string): Promise<boolean> {
+    const rows = unwrap(
+      await this.db.read<{ n: number }>(
+        `SELECT 1 AS n FROM round_roles r JOIN round_runs p ON p.task = r.task AND p.generation = r.generation
+           WHERE r.ferret = ? AND p.state = 'active' LIMIT 1`,
+        [ferret],
+      ),
+    );
+    return rows.length > 0;
   }
 
   async roleOf(task: string, round: number, ferret: string): Promise<RoleRecord | undefined> {
@@ -722,16 +745,6 @@ export class RoundStore {
       ]),
     );
     return rows[0] === undefined ? undefined : findingOf(rows[0]);
-  }
-
-  /** The issue a finding is about, or `undefined` when it is not this task's. */
-  async findingIssue(task: string, id: string): Promise<string | undefined> {
-    return unwrap(
-      await this.db.read<{ readonly issue: string }>('SELECT issue FROM findings WHERE id = ? AND task = ? LIMIT 1', [
-        id,
-        task,
-      ]),
-    )[0]?.issue;
   }
 
   /**

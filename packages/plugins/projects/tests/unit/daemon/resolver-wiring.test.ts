@@ -12,11 +12,11 @@ const AT = '2026-12-19T09:00:00.000Z' as Instant;
 const ID = '11111111-1111-4111-8111-111111111111' as ProjectId;
 const project = (extra: Partial<ProjectInfo> = {}): ProjectInfo => ({
   id: ID,
-  name: 'nitroso',
-  path: '/work/nitroso',
+  name: 'lantern',
+  path: '/work/lantern',
   source: 'existing-folder',
   createdAt: AT,
-  git: { commonDirectory: '/work/nitroso/.git' },
+  git: { commonDirectory: '/work/lantern/.git' },
   repos: [
     { path: 'argon', checkouts: 2, checkoutPaths: ['argon', 'argon-2'] },
     { path: 'zinc', commonDirectories: ['/main/zinc/.git'] },
@@ -29,12 +29,12 @@ describe('the repository launch hook', () => {
   const found = project();
   test('the project’s own repository answers when no directory is asked for, and none when it has no git', () => {
     expect(launchRepository(found, undefined)).toEqual({
-      folder: '/work/nitroso',
-      commonDirectory: '/work/nitroso/.git',
+      folder: '/work/lantern',
+      commonDirectory: '/work/lantern/.git',
       worktreeGroup: ID,
     });
     expect(launchRepository(project({ git: undefined }), undefined)).toBeUndefined();
-    expect(launchRepository(found, '/work/nitroso/.git')?.folder).toBe('/work/nitroso');
+    expect(launchRepository(found, '/work/lantern/.git')?.folder).toBe('/work/lantern');
   });
   test('a repository from elsewhere is matched on the common directory it was added with, not on its folder’s .git', () => {
     expect(launchRepository(found, '/real/tool/.git')).toEqual({
@@ -45,12 +45,12 @@ describe('the repository launch hook', () => {
     expect(launchRepository(found, '/elsewhere/tool/.git')).toBeUndefined();
   });
   test('a SECOND clone of a grouped repository gets its own folder, so a managed work tree is made from it', () => {
-    expect(launchRepository(found, '/work/nitroso/argon-2/.git')).toEqual({
-      folder: '/work/nitroso/argon-2',
-      commonDirectory: '/work/nitroso/argon-2/.git',
+    expect(launchRepository(found, '/work/lantern/argon-2/.git')).toEqual({
+      folder: '/work/lantern/argon-2',
+      commonDirectory: '/work/lantern/argon-2/.git',
       worktreeGroup: ID,
     });
-    expect(launchRepository(found, '/work/nitroso/argon/.git/')?.folder).toBe('/work/nitroso/argon');
+    expect(launchRepository(found, '/work/lantern/argon/.git/')?.folder).toBe('/work/lantern/argon');
   });
   test('a work tree whose main checkout is outside the folder falls back to the row’s first checkout', () => {
     expect(launchRepository(found, '/main/zinc/.git')).toEqual({
@@ -60,7 +60,7 @@ describe('the repository launch hook', () => {
     });
     expect(launchRepository(found, '/nowhere/.git')).toBeUndefined();
     const odd = project({ repos: [{ path: 'zinc', commonDirectories: ['/main/zinc/gitdir'] }] });
-    expect(launchRepository(odd, '/main/zinc/gitdir')?.folder).toBe('/work/nitroso/zinc');
+    expect(launchRepository(odd, '/main/zinc/gitdir')?.folder).toBe('/work/lantern/zinc');
   });
 });
 
@@ -68,21 +68,21 @@ describe('suggestions and the clash check read the real common directories', () 
   test('every clone and recorded directory is held, so a linked checkout of any is never suggested', () => {
     const commons = registeredCommons([project()]);
     for (const dir of [
-      '/work/nitroso/.git',
-      '/work/nitroso/argon/.git',
-      '/work/nitroso/argon-2/.git',
+      '/work/lantern/.git',
+      '/work/lantern/argon/.git',
+      '/work/lantern/argon-2/.git',
       '/main/zinc/.git',
       '/real/tool/.git',
       '/elsewhere/tool/.git',
     ])
       expect(commons.has(dir)).toBe(true);
     const held = heldRepositories([project()]);
-    expect(held.filter(each => each.path === '/work/nitroso/argon').map(each => each.commonDirectory)).toEqual([
-      '/work/nitroso/argon/.git',
-      '/work/nitroso/argon-2/.git',
+    expect(held.filter(each => each.path === '/work/lantern/argon').map(each => each.commonDirectory)).toEqual([
+      '/work/lantern/argon/.git',
+      '/work/lantern/argon-2/.git',
     ]);
-    expect(held.filter(each => each.path === '/work/nitroso/zinc').map(each => each.commonDirectory)).toEqual([
-      '/work/nitroso/zinc/.git',
+    expect(held.filter(each => each.path === '/work/lantern/zinc').map(each => each.commonDirectory)).toEqual([
+      '/work/lantern/zinc/.git',
       '/main/zinc/.git',
     ]);
   });
@@ -127,8 +127,8 @@ describe('one owner for a repository, whatever its checkouts', () => {
 
   test('a directory a scan recorded for another project clashes, naming that project; the project’s own does not', () => {
     const clash = commonClash([owner, other], other.id, '/main/zinc/.git/', '/srv/zinc', '/home/owner');
-    expect(clash).toMatchObject({ code: 'repo_clash', project: { id: owner.id, name: 'nitroso' } });
-    expect(clash?.message).toContain('zinc already belongs to the project nitroso');
+    expect(clash).toMatchObject({ code: 'repo_clash', project: { id: owner.id, name: 'lantern' } });
+    expect(clash?.message).toContain('zinc already belongs to the project lantern');
     expect(commonClash([owner], owner.id, '/main/zinc/.git', '/srv/zinc', '/home/owner')).toBeUndefined();
     expect(commonClash([owner], other.id, '/nobody/.git', '/srv/x', '/home/owner')).toBeUndefined();
   });

@@ -117,6 +117,68 @@ async function sourceOf(
   return 'absent';
 }
 
+/** What judging a resume found: it goes as it is (maybe under another project folder), it needs a COPY owned by the target account, or it is refused. */
+type Judged =
+  | { readonly kind: 'resume'; readonly resumed: Resumed }
+  | { readonly kind: 'refuse'; readonly sentence: string }
+  | {
+      readonly kind: 'copy';
+      readonly pool: RootHandle;
+      readonly found: { readonly relative: string; readonly file: FencedPath };
+      readonly lines: ReturnType<typeof linesOf>;
+      readonly account: NonNullable<LaunchSpec['account']>;
+    };
+
+/**
+ * The decision half of {@link resumableAs}, READ-ONLY: everything a launch decides about a resumed conversation before it
+ * writes anything. The launch acts on the answer; {@link resumeRefusalOf} gives it to a move BEFORE a live pane is stopped.
+ */
+async function judgeResume(core: ClaudeCore, spec: LaunchSpec, conversation: string): Promise<Judged> {
+  const as = (id: string): Judged => ({ kind: 'resume', resumed: { id } });
+  if (!isConversationId(conversation) || !spec.folder.startsWith('/')) return as(conversation);
+  // Where the home's `projects` really is, as `hasConversation` looks: the shared pool behind its link, else the home's own folder.
+  const home = claudeHome(core, spec.ferret);
+  const projectsInHome = home.resolve('projects');
+  const kind = projectsInHome.ok ? (await home.lstat(projectsInHome.value))?.kind : undefined;
+  if (kind !== 'symlink' && kind !== 'directory') return as(conversation);
+  const pooled = kind === 'symlink';
+  const pool = pooled ? core.deps.roots.historyPool() : home;
+  const projects = pool.resolve('projects');
+  if (!projects.ok) return as(conversation);
+  const found = await sourceOf(pool, pooled, projects.value, spec.folder, conversation);
+  // A listing that cannot say is Claude's to find; with no account to align there is nothing to say either.
+  if (found === 'unknown' || (found === 'absent' && spec.account === undefined)) return as(conversation);
+  if (found === 'absent') return { kind: 'refuse', sentence: NOT_FOUND };
+  const { owners, size } = await scanOwners(pool, found.file);
+  const state: OwnerState = ownerState(owners, spec.account);
+  // Where Claude keeps it when that is not the folder's own spelling: the launch record names it for Ferretry's reader.
+  const folderName = found.relative.split('/')[1];
+  const keptIn = folderName === undefined || folderName === claudeProjectFolder(spec.folder) ? undefined : folderName;
+  const resumed = (id: string): Judged => ({
+    kind: 'resume',
+    resumed: keptIn === undefined ? { id } : { id, project: keptIn },
+  });
+  if (state === 'none' || state === 'same') return resumed(conversation);
+  if (state === 'unknown' || spec.account === undefined) {
+    // A relaunch on the very login the last launch ran on (its runtime and its login) changes no account,
+    // so there is nothing to align and nothing to refuse, however the account file reads now.
+    const last = await core.deps.state.read(CLAUDE_CODE_LAUNCH_SETTINGS, spec.ferret).catch(() => undefined);
+    // A record from before the login was kept names the runtime alone: the same runtime is then the same login.
+    if (
+      last?.ok &&
+      last.value !== undefined &&
+      last.value.runtime === spec.runtime &&
+      (last.value.login === undefined || last.value.login === spec.login)
+    )
+      return resumed(conversation);
+    return { kind: 'refuse', sentence: UNREADABLE };
+  }
+  if (size > MAX_FORK_BYTES) return { kind: 'refuse', sentence: TOO_LARGE };
+  const lines = linesOf(await sourceBytes(pool, found.file, 'copy'));
+  if (includesSubagent(lines)) return { kind: 'refuse', sentence: SUBAGENT };
+  return { kind: 'copy', pool, found, lines, account: spec.account };
+}
+
 /**
  * The conversation a Claude launch resumes, made the TARGET account's own when it is not (docs/migration-claude-account.md).
  *
@@ -134,50 +196,15 @@ async function sourceOf(
  * the copy would not be found.
  */
 export async function resumableAs(core: ClaudeCore, spec: LaunchSpec, conversation: string): Promise<Resumed> {
-  const as = (id: string): Resumed => ({ id });
-  if (!isConversationId(conversation) || !spec.folder.startsWith('/')) return as(conversation);
-  // Where the home's `projects` really is, as `hasConversation` looks: the shared pool behind its link, else the home's own folder.
-  const home = claudeHome(core, spec.ferret);
-  const projectsInHome = home.resolve('projects');
-  const kind = projectsInHome.ok ? (await home.lstat(projectsInHome.value))?.kind : undefined;
-  if (kind !== 'symlink' && kind !== 'directory') return as(conversation);
-  const pooled = kind === 'symlink';
-  const pool = pooled ? core.deps.roots.historyPool() : home;
-  const projects = pool.resolve('projects');
-  if (!projects.ok) return as(conversation);
-  const found = await sourceOf(pool, pooled, projects.value, spec.folder, conversation);
-  // A listing that cannot say is Claude's to find; with no account to align there is nothing to say either.
-  if (found === 'unknown' || (found === 'absent' && spec.account === undefined)) return as(conversation);
-  if (found === 'absent') throw new LaunchRefusal(NOT_FOUND);
-  const { owners, size } = await scanOwners(pool, found.file);
-  const state: OwnerState = ownerState(owners, spec.account);
-  // Where Claude keeps it when that is not the folder's own spelling: the launch record names it for Ferretry's reader.
-  const folderName = found.relative.split('/')[1];
-  const keptIn = folderName === undefined || folderName === claudeProjectFolder(spec.folder) ? undefined : folderName;
+  const judged = await judgeResume(core, spec, conversation);
+  if (judged.kind === 'refuse') throw new LaunchRefusal(judged.sentence);
+  if (judged.kind === 'resume') return judged.resumed;
+  const { pool, found, lines, account } = judged;
+  const keptIn = keptInOf(found.relative, spec.folder);
   const resumed = (id: string): Resumed => (keptIn === undefined ? { id } : { id, project: keptIn });
-  if (state === 'none' || state === 'same') return resumed(conversation);
-  if (state === 'unknown' || spec.account === undefined) {
-    // A relaunch on the very login the last launch ran on (its runtime and its login) changes no account,
-    // so there is nothing to align and nothing to refuse, however the account file reads now.
-    const last = await core.deps.state.read(CLAUDE_CODE_LAUNCH_SETTINGS, spec.ferret).catch(() => undefined);
-    // A record from before the login was kept names the runtime alone: the same runtime is then the same login.
-    if (
-      last?.ok &&
-      last.value !== undefined &&
-      last.value.runtime === spec.runtime &&
-      (last.value.login === undefined || last.value.login === spec.login)
-    )
-      return resumed(conversation);
-    throw new LaunchRefusal(UNREADABLE);
-  }
-  if (size > MAX_FORK_BYTES) throw new LaunchRefusal(TOO_LARGE);
-  const lines = linesOf(await sourceBytes(pool, found.file, 'copy'));
-  if (includesSubagent(lines)) throw new LaunchRefusal(SUBAGENT);
-
   const id = core.deps.newConversationId();
   if (!isConversationId(id) || id === conversation)
     throw new LaunchRefusal('a fresh conversation id could not be made');
-  const account = spec.account;
   const body = new TextEncoder().encode(
     lines
       .map(({ bytes, record }) =>
@@ -210,4 +237,20 @@ export async function resumableAs(core: ClaudeCore, spec: LaunchSpec, conversati
     throw new LaunchRefusal(NOT_PROVEN);
   }
   return resumed(id);
+}
+
+/** The refusal sentence a launch resuming `conversation` under `spec` would give, or `undefined` when it would go: asked read-only, before a pane is stopped. */
+export async function resumeRefusalOf(
+  core: ClaudeCore,
+  spec: LaunchSpec,
+  conversation: string,
+): Promise<string | undefined> {
+  const judged = await judgeResume(core, spec, conversation);
+  return judged.kind === 'refuse' ? judged.sentence : undefined;
+}
+
+/** The project folder Claude keeps a conversation in when that is not the launch folder's own spelling. */
+function keptInOf(relative: string, folder: string): string | undefined {
+  const folderName = relative.split('/')[1];
+  return folderName === undefined || folderName === claudeProjectFolder(folder) ? undefined : folderName;
 }

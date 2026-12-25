@@ -31,6 +31,7 @@ import { waitingOn } from './dependencies.ts';
 import { proofVerdict } from './prove-rules.ts';
 import { stagedWork } from './stage-rules.ts';
 import type { WorkHost, WorkPorts } from './stage-service.ts';
+import { unreadFields } from './unread-fields.ts';
 
 const DAEMON: BoardCaller = { kind: 'daemon' };
 
@@ -47,10 +48,7 @@ export class ProveService {
     // The facts arrive over a port: they are read as untrusted as any request (a `canProve` on a window that did not pass quiet is no fact).
     const parsed = WindowEndSchema.safeParse(told);
     if (!parsed.success)
-      throw new BoardError(
-        'invalid',
-        'the window end is not one the board reads: ' + parsed.error.message.slice(0, 200),
-      );
+      throw new BoardError('invalid', `the board cannot read the window end: ${unreadFields(parsed.error)}`);
     const end = parsed.data;
     const watch = await this.ports.store.get(watchId);
     if (watch === undefined) throw new BoardError('not-found', `there is no task &${watchId} on this machine`);

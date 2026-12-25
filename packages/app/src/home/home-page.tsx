@@ -62,12 +62,16 @@ function Area({ area, children }: { readonly area: string; readonly children: Re
   );
 }
 
-/** Nothing waits: one calm line in the head, and no card at all. With something waiting the card says it, and this says nothing. */
+/**
+ * Nothing waits: one calm line in the head, and no card at all. With something waiting the card says it, and this says nothing,
+ * except for a ferret that JUST asked something: its line is not told yet (its first minute), so the card cannot hold it, and
+ * this says so even while the card shows other notices.
+ */
 function Standing() {
   const { count, reading, held, failed } = useNeedsTotal();
-  if (count > 0 || failed.length > 0) return null;
   // A ferret that just asked something has no line for its first minute: say so, never "nothing" (and not "checking" either).
   if (held) return <p className="fy-home__say">A ferret just asked something</p>;
+  if (count > 0 || failed.length > 0) return null;
   return reading ? (
     <p className="fy-home__say">Checking what needs you…</p>
   ) : (

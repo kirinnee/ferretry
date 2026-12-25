@@ -23,7 +23,7 @@ describe('sessionPaneLimits', () => {
   it('should prove a limit only from a rate_limited session on the usage-limit dialog', () => {
     // Arrange
     const sessions: PaneLimitSession[] = [
-      limited('claude-liftoff', 5_000),
+      limited('claude-office', 5_000),
       limited('claude-other', 5_000, 'running'),
       { agent: 'claude-third', status: 'rate_limited', harnessDialog: { kind: 'other', title: 't' } },
     ];
@@ -32,8 +32,8 @@ describe('sessionPaneLimits', () => {
     const limits = sessionPaneLimits(sessions, NOW);
 
     // Assert
-    should([...limits.keys()]).deepEqual(['claude-liftoff']);
-    should(limits.get('claude-liftoff')).deepEqual({
+    should([...limits.keys()]).deepEqual(['claude-office']);
+    should(limits.get('claude-office')).deepEqual({
       notice: "You've hit your org's spend limit",
       spend: true,
       retryAt: 5_000,
@@ -43,7 +43,7 @@ describe('sessionPaneLimits', () => {
   it('should prove a limit from a rate_limited session whose quota records the notice it was read from', () => {
     // Arrange — a Codex turn its rollout said ended on the login's limit: no dialog, the notice in the quota.
     const codex: PaneLimitSession = {
-      agent: 'codex-atomi',
+      agent: 'codex-acorn',
       status: 'rate_limited',
       quota: { atLimit: true, limitNotice: 'Your workspace is out of credits. Add credits to continue.' },
     };
@@ -52,8 +52,8 @@ describe('sessionPaneLimits', () => {
     const limits = sessionPaneLimits([codex, { ...codex, agent: 'codex-other', status: 'running' }], NOW);
 
     // Assert
-    should([...limits.keys()]).deepEqual(['codex-atomi']);
-    should(limits.get('codex-atomi')).deepEqual({
+    should([...limits.keys()]).deepEqual(['codex-acorn']);
+    should(limits.get('codex-acorn')).deepEqual({
       notice: 'Your workspace is out of credits. Add credits to continue.',
       spend: false,
     });
@@ -75,16 +75,16 @@ describe('sessionPaneLimits', () => {
 describe('limitedCredentials', () => {
   it('should spend every login a limited agent runs on, and no other', () => {
     // Arrange
-    const limits = sessionPaneLimits([limited('claude-liftoff', 5_000)], NOW);
+    const limits = sessionPaneLimits([limited('claude-office', 5_000)], NOW);
 
     // Act
     const byLogin = limitedCredentials(limits, [
-      { agent: 'claude-liftoff', credential: 'liftoff-login' },
+      { agent: 'claude-office', credential: 'office-login' },
       { agent: 'claude-main', credential: 'main-login' },
     ]);
 
     // Assert
-    should([...byLogin.keys()]).deepEqual(['liftoff-login']);
+    should([...byLogin.keys()]).deepEqual(['office-login']);
   });
 });
 

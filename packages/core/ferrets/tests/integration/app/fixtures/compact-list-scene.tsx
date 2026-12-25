@@ -1,6 +1,6 @@
 /**
  * The browser entry for "the ferret list is compact": the REAL `FerretListBody` in a box shaped like the drawer (4px side
- * padding, clipping like the drawer's own `overflow-y: auto`), over fake data — one project `nitroso` with a ferret in its own
+ * padding, clipping like the drawer's own `overflow-y: auto`), over fake data — one project `lantern` with a ferret in its own
  * folder, one in a worktree under it, one that waits on the owner, one at 72% quota and one at 0%, five of them outdated
  * (the ⋯ wears a "5"), and the `ferrets.list-row-mark` slot holding the real quota readout behind the Usage plugin's own rule.
  *
@@ -28,7 +28,7 @@ document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
 document.documentElement.dataset.style = params.get('style') ?? 'studio';
 deviceControls().setDeviceControls({ sessionsMode: 'all', groupNeedsYou: false });
 
-const HOME = '/home/kirin/Workspace/atomi/nitroso';
+const HOME = '/home/sam/Workspace/acorn/lantern';
 const ferret = (id: string, title: string, folder: string, login: string) => ({
   id,
   name: id,
@@ -179,7 +179,7 @@ const scope = {
     scope: null,
     known: true,
     groupOf: (folder: string) =>
-      folder === HOME || folder.startsWith(`${HOME}/`) ? { key: HOME, name: 'nitroso' } : null,
+      folder === HOME || folder.startsWith(`${HOME}/`) ? { key: HOME, name: 'lantern' } : null,
   },
 };
 const waits = (count: number, ask: string) => ({ count, latestAt: '2026-11-14T09:30:00.000Z', ask });

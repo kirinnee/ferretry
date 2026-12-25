@@ -4,9 +4,13 @@ import type { BoardOutput } from './ports.ts';
 
 const ref = (id: string): string => formatTaskRef({ id });
 
+/** Why a task stands where it does in the order: how many unfinished tasks wait behind it, directly or through others. */
+const freesWords = (frees: number | undefined): string =>
+  frees === undefined ? '' : ` (frees ${frees} task${frees === 1 ? '' : 's'})`;
+
 /** What the capacity plan says: what would start, pause or wait, and what it fails. Nothing when the board could not be planned. */
 const planOnly = (plan: NonNullable<WorkPlanReport['plan']>): readonly string[] => [
-  ...plan.assign.map(each => `would start ${ref(each.card)} with a ${each.to}`),
+  ...plan.assign.map(each => `would start ${ref(each.card)} with a ${each.to}${freesWords(each.frees)}`),
   ...plan.preempt.map(each => `would pause ${ref(each.pause)} for ${ref(each.for)}`),
   ...plan.stalled.map(each => `${ref(each.card)} waits: ${each.why}`),
   ...plan.failed.map(each => `${ref(each.card)} failed: ${each.why}`),

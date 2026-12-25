@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, it, setDefaultTimeout } from 'bun:test';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { type FreshDaemon, startFreshDaemon } from '../support/fresh-daemon.ts';
 
@@ -8,7 +8,7 @@ setDefaultTimeout(240_000);
 /**
  * THE FIRST FILE OVER A RUNTIME FERRETRY MAKES ITSELF, on a REAL `fyd`: a login has a runtime without any file, and somebody who can
  * only write files (a ferret can) writes that runtime's first file with another login in it, or lists the login in `withoutRuntime`.
- * Nothing of it is in effect until the owner says yes: while the daemon runs, and after a start that finds the file. The logins and
+ * The same with the login's own file taken away first, which would leave the name to anybody. Nothing of it is in effect until the owner says yes: while the daemon runs, and after a start that finds the file. The logins and
  * their environment are made up.
  */
 let daemon: FreshDaemon;
@@ -68,6 +68,30 @@ it('a login listed in `withoutRuntime` keeps its runtime until the owner says ye
   expect(await until(waiting, paths => paths.length === 0)).toEqual([]);
 });
 
+it('the login’s own file taken away waits, over a restart too, and the name stays that login’s', async () => {
+  const kept = await readFile(at('logins/amber.yaml'), 'utf8');
+  await rm(at('logins/amber.yaml'));
+  expect(await until(waiting, paths => paths.length > 0)).toEqual(['logins/amber.yaml']);
+  await writeFile(at('runtimes/amber.yaml'), 'login: birch\nprofile: ferretry-claude\n');
+  const both = ['logins/amber.yaml', 'runtimes/amber.yaml'];
+  expect((await until(waiting, paths => paths.length > 1)).toSorted()).toEqual(both);
+  expect(await loginOf('amber')).toBe('amber');
+
+  await daemon.restart(async () => {});
+  expect((await until(waiting, paths => paths.length > 1)).toSorted()).toEqual(both);
+  expect(
+    await until(
+      () => loginOf('amber'),
+      login => login !== undefined,
+    ),
+  ).toBe('amber');
+
+  await rm(at('runtimes/amber.yaml'));
+  await writeFile(at('logins/amber.yaml'), kept);
+  expect(await until(waiting, paths => paths.length === 0)).toEqual([]);
+  expect(await loginOf('amber')).toBe('amber');
+});
+
 it('a file copied in while the daemon was down waits after the start too; with the owner’s yes it is in effect', async () => {
   await daemon.restart(async () => {
     await writeFile(at('runtimes/amber.yaml'), 'login: birch\nprofile: ferretry-claude\n');
@@ -94,6 +118,7 @@ it('a file copied in while the daemon was down waits after the start too; with t
         "runtime 'amber' would run on login 'birch' instead of 'amber'",
         "limits set on 'amber' would no longer stop it",
         'until you say yes, this file is not used',
+        'a new runtime sets “login=birch”; sets “profile=ferretry-claude”',
       ],
     },
   ]);
@@ -104,6 +129,42 @@ it('a file copied in while the daemon was down waits after the start too; with t
   expect(
     await until(
       () => loginOf('amber'),
+      login => login === 'birch',
+    ),
+  ).toBe('birch');
+});
+
+it('a plain first file that came while the daemon was down waits: the logins and the other runtimes go on, and a start on it says why', async () => {
+  await daemon.restart(async () => {
+    await writeFile(at('runtimes/evening.yaml'), 'login: birch\nprofile: ferretry-claude\n');
+  });
+  expect(await until(waiting, paths => paths.length > 0)).toEqual(['runtimes/evening.yaml']);
+  // Allowed in the row before: birch's own runtime, on the same login as the file that waits.
+  expect(
+    await until(
+      () => loginOf('amber'),
+      login => login !== undefined,
+    ),
+  ).toBe('birch');
+  expect(await loginOf('evening')).toBeUndefined();
+
+  const start = await daemon.call('POST', '/v1/ferrets', {
+    folder: daemon.project,
+    runtime: 'evening',
+    mode: 'interactive',
+  });
+  expect(start.status).toBeGreaterThanOrEqual(400);
+  expect(start.text).toContain('A change to this runtime waits for your yes under Needs you.');
+
+  const pending = (await daemon.call('GET', '/v1/config/status')).json.pending as { path: string; etag: string }[];
+  const allowed = await daemon.call('POST', '/v1/config/confirm', {
+    path: 'runtimes/evening.yaml',
+    etag: pending[0]?.etag,
+  });
+  expect(allowed.status).toBe(200);
+  expect(
+    await until(
+      () => loginOf('evening'),
       login => login === 'birch',
     ),
   ).toBe('birch');

@@ -8,6 +8,7 @@ import {
 } from '@ferretry/kernel/worker-db';
 import { type Plan, planAskRow } from '../../lib/store/queries.ts';
 import { type AsksStorePort, type RequestSeen, unwrap } from '../../lib/store/ports.ts';
+import { START_TRIES } from '../../lib/store/outbox-tries.ts';
 import type { AskDb } from '../../lib/store/rows.ts';
 
 /** The thin end over the worker: every call is one message, deadline-bound, answering a typed failure. */
@@ -101,6 +102,31 @@ export class AsksStore implements AsksStorePort {
 
   async together(plans: readonly Plan[]): Promise<readonly (readonly unknown[])[]> {
     return unwrap(await this.db.readTx(plans.map(plan => ({ sql: plan.sql, params: plan.params, shape: 'point' }))));
+  }
+
+  /** See {@link AsksStorePort.reviveLostAnswers}: one guarded UPDATE of the outbox, no schema change, recorded as the store's own write. */
+  async reviveLostAnswers(notBefore: string): Promise<number> {
+    // A key of its own per call, as `writeIndex` has: an older build that ran in between gives answers up again, so every start looks. This build gives
+    // none up (no limit of tries) and DELETES every row it ends, so a `dead` row is always an older build's.
+    const key = `revive-lost-answers:${crypto.randomUUID()}`;
+    const done = unwrap(
+      await this.db.mutate({
+        request: { caller: SELF_CALLER, requestId: key, digest: requestDigest(key), result: '{}' },
+        statements: [
+          {
+            // `json_type` throws on text that is not JSON, so the CASE looks at `json_valid` first: an unreadable payload is left dead.
+            sql: `UPDATE outbox SET state = 'pending', attempts = ${START_TRIES}, lease_until = 0
+                  WHERE state = 'dead' AND kind = 'deliver'
+                    AND CASE WHEN json_valid(payload)
+                         THEN json_type(payload, '$.ferret') = 'text' AND json_type(payload, '$.text') = 'text' AND json_extract(payload, '$.hold') IS NOT 1
+                         ELSE 0 END
+                    AND effect_id IN (SELECT 'deliver:' || answer_id FROM ask_acts WHERE at >= ?)`,
+            params: [notBefore],
+          },
+        ],
+      }),
+    );
+    return done.statements[0]?.changes ?? 0;
   }
 
   /** One short transaction of the search index's job: the store's own write, stamped as such, whose failure is `unavailable`. */

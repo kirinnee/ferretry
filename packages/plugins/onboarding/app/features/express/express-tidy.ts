@@ -62,14 +62,21 @@ export const leaveTry = (id: string): void => {
 
 /**
  * Takes away what every left try made. What the machine could not take away now stays on the list for the next time. Answers whether a ferret
- * of a left try may still run.
+ * of a left try may still run. `stays` hears the login that needs the person's passkey to go: it is theirs to remove now, and is not asked
+ * about again.
  */
-export async function tidyUp(client: Client, daemon: string): Promise<boolean> {
+export async function tidyUp(
+  client: Client,
+  daemon: string,
+  stays: (login: string) => void = () => undefined,
+): Promise<boolean> {
   for (const left of read(daemon)) {
     if (running.has(left.id)) continue;
     // Another try's own ferret on the same login is Express's too: that login waits for it, it is not somebody else's.
     const own = read(daemon).flatMap(one => (one.id === left.id || one.ferret === undefined ? [] : [one.ferret]));
-    if (await undo(client, left, own)) keepTry(daemon, left.id);
+    const done = await undo(client, left, own);
+    if (done === 'stays' && left.login !== undefined) stays(left.login);
+    if (done !== false) keepTry(daemon, left.id);
   }
   return read(daemon).some(left => !running.has(left.id) && (left.ferret !== undefined || left.start !== undefined));
 }

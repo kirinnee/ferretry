@@ -5,13 +5,19 @@
  * never reads a request body. Both are `fleet.configure` (in the manifest): a governed caller needs the live
  * passkey step-up before a login is added, labelled, switched, signed out or removed.
  */
-import { ApiError, decodeParameter, jsonResponse, type RouteHandler } from '@ferretry/kernel/contract';
+import {
+  ApiError,
+  type CallContext,
+  decodeParameter,
+  jsonResponse,
+  type RouteHandler,
+} from '@ferretry/kernel/contract';
 import { openLooseningAct } from '@ferretry/core-gate/contract';
 import { LoginChangeOutcomeSchema, LoginChangeSchema, LoginChangeViewSchema } from '../../../contract/index.ts';
 import { LoginChangeError, type LoginChangeService } from '../changes/service.ts';
 import { parseBody } from './body.ts';
 
-export type LoginChangesSubsystem = Pick<LoginChangeService, 'stage' | 'view' | 'apply'>;
+export type LoginChangesSubsystem = Pick<LoginChangeService, 'stage' | 'view' | 'takesBack' | 'apply'>;
 
 /** `404` for a change nobody holds, `409` for every other refusal: a client branches on the CODE. */
 const refusal = (error: LoginChangeError): ApiError =>
@@ -32,6 +38,10 @@ const changeId = (params: ReadonlyMap<string, string>): string => {
   return id;
 };
 
+/** The paired device whose request this is, by the key Gate proved; nobody at the machine itself, whose removals ask nothing, and no agent. */
+const deviceOf = ({ credential }: Pick<CallContext, 'credential'>): string | undefined =>
+  credential?.tokenClass === 'device' ? credential.principal.holder : undefined;
+
 export function changeRoutes(subsystem: LoginChangesSubsystem) {
   return {
     'POST /v1/logins/changes': (async call =>
@@ -42,12 +52,20 @@ export function changeRoutes(subsystem: LoginChangesSubsystem) {
     'POST /v1/logins/changes/:changeId/apply': (async call => {
       try {
         const id = changeId(call.params);
-        const { addsSecretReferences } = subsystem.view(id);
-        // This fact comes from the held derived writes, including preset metadata, never the request's input shape.
-        const act = addsSecretReferences === true ? openLooseningAct(call, 'save this login change', id) : undefined;
+        const { addsSecretReferences, change } = subsystem.view(id);
+        // The added reference comes from the held derived writes, including preset metadata, never the request's input shape. A
+        // removal is held by the config layer for whoever may not loosen, so the page asks once, before the write; only a device that
+        // takes back its own fresh add is not asked (`fresh-adds.ts`).
+        const by = deviceOf(call);
+        const act =
+          change.kind === 'login.remove' && !(await subsystem.takesBack(id, by))
+            ? openLooseningAct(call, 'remove this login', id)
+            : addsSecretReferences === true
+              ? openLooseningAct(call, 'save this login change', id)
+              : undefined;
         if (act !== undefined && 'refused' in act) return act.refused;
         try {
-          return jsonResponse(LoginChangeOutcomeSchema.parse(await subsystem.apply(id)));
+          return jsonResponse(LoginChangeOutcomeSchema.parse(await subsystem.apply(id, 'route', by)));
         } finally {
           act?.end();
         }

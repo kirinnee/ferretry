@@ -5,7 +5,11 @@ import { join } from 'node:path';
 import { fakeDaemon, runHook } from '../support/signal-hook.ts';
 import { FERRET_SIGNAL_KINDS, FerretSignalRequestSchema } from '@ferretry/core-ferrets/contract';
 import should from 'should';
-import { claudeConversationCommand, claudeSignalCommand } from '../../daemon/lib/harness/signal-hook.ts';
+import {
+  claudeCallRecordCommand,
+  claudeConversationCommand,
+  claudeSignalCommand,
+} from '../../daemon/lib/harness/signal-hook.ts';
 
 /**
  * The report hooks Claude runs for its own ferret: what each event says, that the one command exits 0 at once on every
@@ -365,5 +369,52 @@ describe('the conversation report command', () => {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('the call record command (the one hook that does nothing)', () => {
+  const ASK =
+    '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git status"},"session_id":"c1"}';
+
+  it('prints nothing, exits 0 at once, and speaks to nobody: no daemon, no file, no credential read', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'fyrec-'));
+    const daemon = await fakeDaemon(home);
+    try {
+      const result = await runHook(
+        claudeCallRecordCommand(),
+        { FY_HOME: home, FY_SESSION_TOKEN: TOKEN },
+        { stdin: ASK },
+      );
+      should(result.code).equal(0);
+      should(result.out).equal('');
+      should(result.err).equal('');
+      await new Promise(resolve => setTimeout(resolve, 150));
+      should(daemon.seen).eql([]);
+    } finally {
+      daemon.stop();
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  it('is the same for a megabyte of input and for a stream that is never closed: it ends at once, with nothing printed', async () => {
+    const big = await runHook(claudeCallRecordCommand(), {}, { stdin: `${ASK}${' '.repeat(1_000_000)}` });
+    should(big.code).equal(0);
+    should(big.out + big.err).equal('');
+    const open = await runHook(claudeCallRecordCommand(), {}, { stdin: ASK, keepOpen: true });
+    should(open.code).equal(0);
+    should(open.out + open.err).equal('');
+  });
+
+  it('exits 0 and prints nothing with no stdin at all, and with no credential, home or curl', async () => {
+    const environments: Record<string, string>[] = [{}, { FY_SESSION_TOKEN: '' }, { PATH: '/nonexistent' }];
+    for (const env of environments) {
+      const result = await runHook(claudeCallRecordCommand(), env, { stdin: '' });
+      should(result.code).equal(0);
+      should(result.out + result.err).equal('');
+    }
+  });
+
+  it('is one plain exit: no credential, no curl, no command of the ferret, no background job', () => {
+    should(claudeCallRecordCommand()).equal('exit 0');
   });
 });

@@ -7,6 +7,12 @@
  * the last test if it is under {@link TEST_FRESH_MS} old, else ONE test shared by everyone asking at once, bounded at
  * {@link VERDICT_BOUND_MS}; whatever is still in the air when the answer is known is aborted.
  *
+ * A network that swallows packets answers nobody: every probe times out (`silent`). One such test proves nothing (one slow
+ * provider does the same), so it is `unknown` and stores no outage, BUT an act that is due waits for the second test (it is
+ * refused and kept open for the next sweep: a restart half a minute later costs nothing, a wrong one does). The second silent test
+ * at least {@link SILENT_CONFIRM_MS} after the first, with no test in between that answered or proved nothing, is `offline`.
+ * More than one host has to be asked: with one host no silence can be told from a slow provider.
+ *
  * `offlineNow` is the ONLY thing an act asks, right before it acts, and the IN-MEMORY verdict is the only thing the
  * liveness monitor and the nudges read (the verdict, and the end of the last outage the verdict itself saw). The outage
  * ledger is a HISTORY LOG written for the daily line: it is never read to decide anything, so a ledger write that is late,
@@ -19,6 +25,9 @@ import {
   endOutage,
   type Online,
   type Reach,
+  SILENT_CONFIRM_MS,
+  SILENT_LAPSE_MS,
+  silenceOf,
   TEST_FRESH_MS,
   VERDICT_BOUND_MS,
   verdictOf,
@@ -47,7 +56,11 @@ export interface ConnectivityPorts {
 }
 
 export class Connectivity {
-  private fresh: { readonly at: number; readonly state: Online } | undefined;
+  private fresh: { readonly at: number; readonly state: Online; readonly silent: boolean } | undefined;
+  /** When the first of a run of silent tests was taken (memory only): a second one this long after is the outage. */
+  private silentSince: number | undefined;
+  /** When the latest silent test was taken: a run of silent tests lapses after {@link SILENT_LAPSE_MS} without one. */
+  private silentLast: number | undefined;
   private running: Promise<Online> | undefined;
   private abortRunning: (() => void) | undefined;
   private generation = 0;
@@ -62,12 +75,12 @@ export class Connectivity {
 
   /** What an act asks right before it acts: is the internet DEFINITELY down? Anything else, unknown included, is no. */
   async offlineNow(): Promise<boolean> {
-    return (await this.check()) === 'offline';
+    return (await this.check()) === 'offline' || this.heldBySilence();
   }
 
   /** The same question, asked of a test run after now (`recheck`). */
   async offlineFresh(): Promise<boolean> {
-    return (await this.recheck()) === 'offline';
+    return (await this.recheck()) === 'offline' || this.heldBySilence();
   }
 
   /**
@@ -77,7 +90,15 @@ export class Connectivity {
    */
   offlineKnown(): boolean {
     const fresh = this.fresh;
-    if (fresh === undefined || fresh.state !== 'offline') return false;
+    if (fresh === undefined || (fresh.state !== 'offline' && !fresh.silent)) return false;
+    const age = this.ports.nowMs() - fresh.at;
+    return age >= 0 && age < TEST_FRESH_MS;
+  }
+
+  /** The last test is young and was silent on every host: the act waits for the second test. Synchronous, memory only. */
+  private heldBySilence(): boolean {
+    const fresh = this.fresh;
+    if (fresh === undefined || !fresh.silent) return false;
     const age = this.ports.nowMs() - fresh.at;
     return age >= 0 && age < TEST_FRESH_MS;
   }
@@ -134,6 +155,8 @@ export class Connectivity {
     this.abortRunning?.();
     this.running = undefined;
     this.fresh = undefined;
+    this.silentSince = undefined;
+    this.silentLast = undefined;
     this.down = false;
     this.endedAt = undefined;
     this.cut = undefined;
@@ -162,14 +185,14 @@ export class Connectivity {
       const answers: Reach[] = [];
       let settled = false;
       let cancelBound = (): void => undefined;
-      const settle = (state: Online): void => {
+      const settle = (state: Online, silent = false): void => {
         if (settled) return;
         settled = true;
         cancelBound();
         aborter.abort();
         // The ANSWER goes to everyone at once. The cache is set now; the ledger (history only) is written after, by nobody's wait.
         const answer = live() ? state : 'unknown';
-        this.remember(state, live);
+        this.remember(state, live, silent);
         void this.ledger(state, live);
         resolve(answer);
       };
@@ -177,6 +200,8 @@ export class Connectivity {
         // The bound ends this test's generation: a later finish of its probes is of no account.
         if (settled) return;
         this.generation += 1;
+        this.silentSince = undefined;
+        this.silentLast = undefined;
         settle('unknown');
       });
       for (const host of hosts)
@@ -186,16 +211,35 @@ export class Connectivity {
           .then(answer => {
             if (settled) return;
             answers.push(answer);
-            if (answer === 'answered' || answers.length === hosts.length) settle(verdictOf(answers));
+            if (answer === 'answered' || answers.length === hosts.length) {
+              const concluded = this.conclude(answers);
+              settle(concluded.state, concluded.silent);
+            }
           });
     });
   }
 
+  /** What the answers of one test make: the verdict, and whether it is the first silent test of a run (the act waits). */
+  private conclude(answers: readonly Reach[]): { readonly state: Online; readonly silent: boolean } {
+    const state = verdictOf(answers);
+    if (state !== 'unknown' || !silenceOf(answers)) {
+      this.silentSince = undefined;
+      this.silentLast = undefined;
+      return { state, silent: false };
+    }
+    const now = this.ports.nowMs();
+    // A run of silent tests that went quiet (no silent test for five minutes) is over: this one is the first of a new run.
+    if (this.silentLast !== undefined && now - this.silentLast > SILENT_LAPSE_MS) this.silentSince = undefined;
+    this.silentLast = now;
+    this.silentSince ??= now;
+    return now - this.silentSince >= SILENT_CONFIRM_MS ? { state: 'offline', silent: false } : { state, silent: true };
+  }
+
   /** The cache, only while this test's generation is alive. */
-  private remember(state: Online, live: () => boolean): void {
+  private remember(state: Online, live: () => boolean, silent = false): void {
     if (!live()) return;
     const at = this.ports.nowMs();
-    this.fresh = { at, state };
+    this.fresh = { at, state, silent };
     if (state === 'offline') {
       if (!this.down) this.cut = { since: at };
       this.down = true;

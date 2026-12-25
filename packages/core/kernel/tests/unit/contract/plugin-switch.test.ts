@@ -179,6 +179,25 @@ describe('what the version in effect already says', () => {
   });
 });
 
+describe('a plugin that starts off', () => {
+  const startsOff = (id: string): boolean => id === 'quiet';
+  test('turning it on writes its line, and only its line', () => {
+    expect(switchedPluginsText('# mine\nplugins:\n  a: off\n', ['quiet', 'b'], 'on', startsOff)).toEqual({
+      kind: 'text',
+      text: '# mine\nplugins:\n  a: off\n  quiet: on\n',
+    });
+    expect(switchedPluginsText('plugins:\n  quiet: off\n', ['quiet'], 'on', startsOff)).toEqual({
+      kind: 'text',
+      text: 'plugins:\n  quiet: on\n',
+    });
+    expect(switchedPluginsText('plugins:\n  quiet: on\n', ['quiet'], 'on', startsOff)).toEqual({ kind: 'same' });
+  });
+  test('a file with no line for it does not say it is on', () => {
+    expect(inEffectSays({}, ['quiet'], 'on', startsOff)).toBe(false);
+    expect(inEffectSays({ plugins: { quiet: 'on' } }, ['quiet'], 'on', startsOff)).toBe(true);
+  });
+});
+
 describe('the wire', () => {
   test('the body is strict and the answer round-trips', () => {
     expect(PluginSwitchBodySchema.safeParse({ id: 'streaming', to: 'off', withDependents: true }).success).toBe(true);

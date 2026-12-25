@@ -48,7 +48,10 @@ import {
   TaskProgressToolInputSchema,
   CardMoved,
   CardMoving,
+  Course,
+  ResultRepair,
   RoundRoles,
+  LoopNowSources,
   WorkDispatch,
   cap,
   formerPath,
@@ -58,10 +61,12 @@ import {
   TOPIC_TASKS_SLOT,
   TOPIC_HEALTH_SLOT,
   DECISION_ACTION_SLOT,
+  HeldLinesFileSchema,
 } from './contract/index.ts';
+import { LOOPS } from './contract/loops-file.ts';
+import { REVIEWS } from './contract/reviews-file.ts';
 
-// state/board/ (§9.2). A task is one file; a collection path holds one `*`.
-// The cards, their events, links and the id counter are ONE sqlite file on a worker thread (`workers: ['board-db']`).
+// state/board/ (§9.2). A task is one file; a collection path holds one `*`. The cards, their events, links and the id counter are ONE sqlite file on a worker thread (`workers: ['board-db']`).
 const CARDS = BoardDbFile;
 /** One file per project: whether it uses the board. Damaged = the board fails closed. */
 const BOARDS = defineState({
@@ -72,6 +77,15 @@ const BOARDS = defineState({
   schema: BoardFileSchema,
 });
 const SWEEP = defineState({ name: 'sweep', path: 'sweep.json', store: 'json', format: 1, schema: SweepFileSchema });
+/** What the owner decided while a task's ferret was stopped: told once it runs again. */
+const HELD_LINES = defineState({
+  name: 'held-lines',
+  path: 'held-lines.json',
+  store: 'json',
+  maxBytes: 3 * 1024 * 1024,
+  format: 1,
+  schema: HeldLinesFileSchema,
+});
 /** How far the board has read Asks' answers (an answer committed while the board was off is owed). */
 const ANSWERS = defineState({
   name: 'answers',
@@ -134,8 +148,7 @@ export default definePlugin({
   ],
 
   needs: { asks: AsksPortV2, ferrets: FerretsPort },
-  // Conversation (optional, D2 #12): nudges, alerts and the transcript tail. Off: held with a warning.
-  // Usage (optional): today's spend, read only for a scope that has a spend limit (`work.capacity`). Off: no spend is read.
+  // Conversation (optional, D2 #12): nudges, alerts and the transcript tail. Off: held with a warning. Usage (optional): today's spend, read only for a scope that has a spend limit (`work.capacity`). Off: no spend is read.
   uses: { projects: ProjectsPort, conversation: ConversationPort, usage: UsagePort },
   provides: { board: BoardPort },
 
@@ -402,10 +415,12 @@ export default definePlugin({
         naturallyIdempotent: 'sets the ferret’s one skip decision: a repeat rewrites the same decision',
       }),
 
+      // KEPT as names only (docs/security/held-board.md): the app writes each project's id and name, in their order, so kept
+      // tasks do not stand under a bare id. The folder and the merge order of the answer are never put on the device.
       route('GET /v1/board/projects', {
         minimum: 'operator',
         caller: 'any',
-        noStore: true,
+        keep: true,
         audit: read,
         guard: { none: 'project names and paths only' },
       }),
@@ -616,10 +631,12 @@ export default definePlugin({
           {
             flag: '--approval <id>',
             help: `where the board is off: your answered "Track this on the board?" item (${askReference('A12')}) the owner said Yes to`,
+            withPlugin: 'agenda',
           },
           {
             flag: '--thread <id>',
             help: `the open thread on your agenda (${askReference('A12')}) this task carries out; the owner is already asked there, so the task is your own errand`,
+            withPlugin: 'agenda',
           },
           { flag: '--assignee <who>', help: 'the ferret doing it: a callsign or a session id' },
           { flag: '--project <name>', help: 'the board to create it on; default: the board of the calling session' },
@@ -665,9 +682,15 @@ export default definePlugin({
             flag: '-f, --file <path>',
             help: 'read the whole triage record from a YAML or JSON file (- reads standard input)',
           },
-          { flag: '--kind <kind>', help: 'one of find-out | make | act | watch' },
+          {
+            flag: '--kind <kind>',
+            help: 'one of find-out | make | act | watch (a change of files is always make; act is something outside the files: delete, send, go live)',
+          },
           { flag: '--size <size>', help: 'one of tiny | small | medium | large' },
-          { flag: '--risk <level>', help: 'one of low | medium | high; risk outranks size' },
+          {
+            flag: '--risk <level>',
+            help: 'one of low | medium | high; risk outranks size; the sign-in, money, deleting and going live are never low',
+          },
           {
             flag: '--tag <tag>',
             help: 'a risk tag: data | security | money | prod | contract | hard-to-undo | multi-repo (repeatable) (default: [])',
@@ -698,6 +721,36 @@ export default definePlugin({
             help: 'a performance parameter, most important first (repeatable) (default: [])',
           },
           { flag: '--perf-mode <mode>', help: 'absolute (a number) or felt (how it feels); default absolute' },
+          {
+            withPlugin: 'loops',
+            flag: '--loop <yes|no>',
+            help: 'a make task: does a mistake here hurt? yes = rounds build and review it; no = you build it, run its checks and report',
+          },
+          { withPlugin: 'loops', flag: '--loop-why <text>', help: 'one line: why that answer (with --loop)' },
+          {
+            withPlugin: 'loops',
+            flag: '--loop-said <text>',
+            help: "the owner's own words, when he said it: from then on only new words of his turn it round (with --loop)",
+          },
+          {
+            flag: '--title <text>',
+            help: 'name the task in 2 to 5 words; taken only while its title is still cut from the first words of the wish',
+          },
+        ],
+      }),
+      verb('task loop', {
+        withPlugin: 'loops',
+        summary:
+          'loop or no loop for a make task that is past triage: yes = rounds build it, no = its ferret builds it and reports',
+        args: [
+          { name: 'id', help: 'the task id: &F21 (or F21)' },
+          { name: 'answer', help: 'yes or no' },
+        ],
+        options: [
+          { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
+          { flag: '--json', help: 'print the daemon response as JSON' },
+          { flag: '--why <text>', help: 'one line: why that answer' },
+          { flag: '--said <text>', help: "the owner's own words, when he said it: his word wins from then on" },
         ],
       }),
       verb('task stage', {
@@ -731,8 +784,12 @@ export default definePlugin({
           { flag: '-f, --file <path>', help: 'the spec as Markdown (- reads standard input)' },
           {
             flag: '--template <kind>',
-            help: 'print the spec template of a kind (find-out | make | act | watch) and write nothing',
+            help: 'print the spec template of a kind (find-out | make | act | watch), or of a tiny task with a loop (tiny: three lines), and write nothing',
+            withPlugin: 'loops',
+            helpWithout:
+              'print the spec template of a kind (find-out | make | act | watch), or of a tiny task (tiny: three lines), and write nothing',
           },
+          { flag: '--open-work [all]', help: 'print the open tasks this plan must fit; `all` lifts the cut' },
         ],
       }),
       verb('task approve', {
@@ -1060,7 +1117,7 @@ export default definePlugin({
   },
 
   data: {
-    state: [CARDS, BOARDS, SWEEP, ANSWERS, GITHUB, PLANNING_SKILL],
+    state: [CARDS, BOARDS, SWEEP, HELD_LINES, ANSWERS, REVIEWS, LOOPS, GITHUB, PLANNING_SKILL],
     config: [BOARD_CONFIG],
     readModels: ['tasks', 'progress', 'lanes'],
     publishes: [CardMoved, BoardChanged],
@@ -1091,22 +1148,33 @@ export default definePlugin({
     ],
     // The live ferrets of a task's rounds, for the planner's capacity, and the takers of the scheduler's orders for work no single
     // ferret holds (a make task's rounds, a watch's timer): Board DECLARES both and Loops contributes them.
-    offers: [{ hook: CardMoving, timeoutMs: 200 }, { hook: RoundRoles }, { hook: WorkDispatch }],
+    offers: [
+      { hook: CardMoving, timeoutMs: 200 },
+      { hook: Course },
+      { hook: RoundRoles },
+      { hook: WorkDispatch },
+      { hook: LoopNowSources },
+      { hook: ResultRepair },
+    ],
   },
 
   // A lead reads the whole rule; a helper (a sub-ferret) reads only its task lines. Both are Board's words, so with
   // Board off (the `work` switch) a ferret is told nothing of tasks. The roles are exclusive, so one id serves both.
   instructions: [
+    // Tasks only: no word of a loop, an item or a topic; a text about two is given only where both run.
     { id: 'board', text: 'instructions/board.md', when: { role: 'lead' } },
+    { id: 'tasks-agenda', text: 'instructions/tasks-agenda.md', when: { role: 'lead', withPlugin: 'agenda' } },
+    { id: 'tasks-chat', text: 'instructions/tasks-chat.md', when: { role: 'lead', withoutPlugin: 'agenda' } },
+    { id: 'tasks-topics', text: 'instructions/tasks-topics.md', when: { role: 'lead' } },
     { id: 'board', text: 'instructions/board-helper.md', when: { role: 'helper' } },
   ],
   doctor: ['board-store'],
   // The cards' database runs on this thread: `fyd --check` starts and stops it.
   workers: ['board-db'],
-  // `shareTrees`: the planning skill's folder is shared with every launch (`roots.share`).
+  // `shareTrees`: the planning skill's folder is shared with every launch. `work`: only the time of an uncommitted file is read (change-read.ts).
   // `checkDirectory`: the owner's home folder is resolved through its links (`resolvedHome`) so Board judges the home project as Projects does.
   permissions: {
-    roots: [],
+    roots: ['work'],
     shareTrees: true,
     network: ['api.github.com'],
     spawn: ['gh', 'git', 'ssh'],

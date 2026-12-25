@@ -74,7 +74,11 @@ const ConfigFilePutResultSchema = z.looseObject({
 });
 export type ConfigFilePutResult = z.infer<typeof ConfigFilePutResultSchema>;
 
-const ConfigConfirmResultSchema = z.looseObject({ path: NonEmpty, confirmed: z.boolean() });
+const ConfigConfirmResultSchema = z.looseObject({
+  path: NonEmpty,
+  confirmed: z.boolean(),
+  reason: z.string().optional(),
+});
 const ConfigDiscardResultSchema = z.looseObject({ path: NonEmpty, discarded: z.boolean() });
 
 /** The body of a `422 config_invalid` refusal: its sentence and the located issues. */
@@ -121,7 +125,8 @@ export async function confirmHeld(
     const result = ConfigConfirmResultSchema.parse(
       await client.call('POST /v1/config/confirm', { body: { path: pending.path, etag: pending.etag } }),
     );
-    return result.confirmed ? null : STALE_CONFIRM;
+    // A hold that says you cannot allow it here says so itself; any other `false` is a stale request.
+    return result.confirmed ? null : (result.reason ?? STALE_CONFIRM);
   } catch (cause) {
     return reasonOf(cause);
   }

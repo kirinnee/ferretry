@@ -8,8 +8,8 @@ import { testJobs } from './support.ts';
 
 const PROJECT: ProjectInfo = {
   id: '00000000-0000-4000-8000-0000000000aa' as never,
-  name: 'nitroso',
-  path: '/work/nitroso',
+  name: 'lantern',
+  path: '/work/lantern',
   source: 'clone',
   createdAt: '2026-12-12T09:00:00.000Z' as never,
 };
@@ -27,7 +27,7 @@ const held = () => {
 
 describe('what git prints while it clones', () => {
   test('reads each step by name: phase, git’s own percent, git’s words', () => {
-    expect(parseProgressLine("Cloning into 'nitroso'...")).toEqual({ phase: 'connecting', message: 'Connecting' });
+    expect(parseProgressLine("Cloning into 'lantern'...")).toEqual({ phase: 'connecting', message: 'Connecting' });
     expect(parseProgressLine('remote: Enumerating objects: 1203, done.')).toEqual({
       phase: 'connecting',
       message: 'Enumerating objects',

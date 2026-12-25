@@ -59,13 +59,18 @@ export const renderShow = (row: LoopRow, runs: readonly RunRow[]): string =>
 export const renderSettings = (answer: LoopSettingsAnswer): string => {
   const head = `${answer.scope === 'machine' ? 'machine ceiling' : `project ${answer.scope}`} (${answer.file === 'absent' ? 'no file: the defaults' : `file ${answer.file}`})`;
   const body = Object.entries(answer.settings).map(([key, value]) => `  ${key}: ${JSON.stringify(value)}`);
+  // A key the file does not name shows no number, or a default would look like a choice.
+  const unset =
+    answer.scope !== 'machine' && (answer.settings.run as { minutes?: unknown } | undefined)?.minutes === undefined
+      ? ['  run.minutes: not set (how long a ferret of a round may take is build.minutes)']
+      : [];
   const verdict =
     answer.outcome === undefined
       ? []
       : answer.outcome === 'held'
         ? ['waiting for the owner:', ...answer.sentences.map(sentence => `  - ${sentence}`)]
         : ['saved.'];
-  return `${[head, ...body, ...verdict].join('\n')}\n`;
+  return `${[head, ...body, ...unset, ...verdict].join('\n')}\n`;
 };
 
 export const renderHalt = (halt: LoopHaltAnswer['halted']): string =>

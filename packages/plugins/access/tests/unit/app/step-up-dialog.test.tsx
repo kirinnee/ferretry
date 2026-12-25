@@ -338,7 +338,7 @@ describe('the unlock prompt', () => {
 });
 
 describe('the unlock prompt for a device with no passkey and no window (U-P)', () => {
-  const COMMAND = "fy passkey window 'Liftoff Browser'";
+  const COMMAND = "fy passkey window 'Office Browser'";
   const mountUnlock = async (gate: StepUpGate) =>
     await mount(<StepUpDialog gate={gate} copy={UNLOCK_COPY} machineName={id => `Name of ${id}`} />);
   const gateWith = (ownerCommand: () => Promise<string | undefined>, ceremony = async () => undefined) =>
@@ -371,7 +371,7 @@ describe('the unlock prompt for a device with no passkey and no window (U-P)', (
   it("P-U1b should print the machine's own client program: a daemon whose client is fy5 gets fy5 passkey window <name>", async () => {
     const offer = ownerCommandOffer(async () => ({
       request: async <T,>(_path: string, schema: z.ZodType<T>): Promise<T> =>
-        schema.parse({ passkeys: [], registration: 'closed', deviceName: 'Liftoff Browser', clientName: 'fy5' }),
+        schema.parse({ passkeys: [], registration: 'closed', deviceName: 'Office Browser', clientName: 'fy5' }),
     }));
     const gate = gateWith(async () => await offer(studio));
     const mounted = await mountUnlock(gate);
@@ -380,7 +380,7 @@ describe('the unlock prompt for a device with no passkey and no window (U-P)', (
       await interact(async () => await Promise.resolve());
 
       const command = must(mounted.container.querySelector('[data-passkey-owner-command] code'), 'the command');
-      expect(command.textContent).toBe("fy5 passkey window 'Liftoff Browser'");
+      expect(command.textContent).toBe("fy5 passkey window 'Office Browser'");
     } finally {
       await mounted.unmount();
     }
@@ -612,7 +612,7 @@ describe('the step-up prompt for a device with no passkey (A555)', () => {
 
   it('(b) should say plainly that the device has no passkey and give the exact command, never "no window" first', async () => {
     const offer = ownerCommandOffer(async () =>
-      passkeysView({ passkeys: [], registration: 'closed', deviceName: 'Liftoff Browser', clientName: 'fy5' }),
+      passkeysView({ passkeys: [], registration: 'closed', deviceName: 'Office Browser', clientName: 'fy5' }),
     );
     const mounted = await open(stepUpGate({ firstPasskey: async () => false, ownerCommand: offer }));
     try {
@@ -621,7 +621,7 @@ describe('the step-up prompt for a device with no passkey (A555)', () => {
       expect(purpose.startsWith('This device has no passkey yet')).toBe(true);
       expect(purpose).toContain('No window is open to add one.');
       expect(must(dialog.querySelector('[data-passkey-owner-command] code'), 'the command').textContent).toBe(
-        "fy5 passkey window 'Liftoff Browser'",
+        "fy5 passkey window 'Office Browser'",
       );
       expect(dialog.textContent).not.toContain('No passkey window is open for this device yet');
     } finally {

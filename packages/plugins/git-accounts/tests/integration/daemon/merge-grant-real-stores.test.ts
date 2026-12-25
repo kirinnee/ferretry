@@ -57,6 +57,7 @@ const target = (extra: Partial<MergeTarget> = {}): MergeTarget => ({
   project: PROJECT,
   account: 'github-1' as never,
   repo: 'o/r',
+  base: 'main',
   number: 12,
   title: 'Refuse a blank name',
   headSha: HEAD_A,
@@ -130,6 +131,8 @@ async function stack() {
 
   const boardAsks = asksView('board');
   const wiring = specWiring({
+    tell: undefined,
+    lines: { judge: async () => 'tell' },
     ports: {
       store: boardDb.store,
       clock: ports.clock,
@@ -196,6 +199,10 @@ async function stack() {
     ...requiredSections(record.kind, triageDepth(record))
       .filter(name => !SPEC.includes(`## ${name}`))
       .flatMap(name => [`## ${name}`, name === 'Decisions' ? '- as it was [rule]' : 'said', '']),
+    // An earlier task of the topic stands open, so the plan says how it fits (its own reader asks for it, not the list above).
+    '## Fits with the open work',
+    '- nothing fits: another place, with words of its own',
+    '',
   ].join('\n');
   // The topic's word is asked after the owner's yes to a SECOND plan of the topic ("ask me every time" is the default and needs no
   // question at the first): an earlier plan of the same topic, already approved by the owner, makes the approve below that second plan.
@@ -230,6 +237,8 @@ async function stack() {
       serial: ports.serial,
       valid: requireValidTask,
       actorOf: (caller: never) => actorOf(caller, ports.names),
+      // Loops is not under test here: the rounds' pass is judged as it was, with no mark kept.
+      reviews: { standing: async () => ({ kind: 'off' }), mark: async () => undefined },
     } as never,
     service as never,
   );
@@ -251,9 +260,8 @@ async function stack() {
 describe('a ferret’s merge, decided over the real Board, Asks, Loops and state stores', () => {
   test('the judge’s pass, then the topic’s word or the owner’s yes; a helper, an old grant and a moved head never', async () => {
     const made = await stack();
-    const loops = await roundsRig(CONFIG, fakes => {
+    const loops = await roundsRig({ ...CONFIG, loop: 'rebuild' }, fakes => {
       fakes.board = boardAdapter(() => made.api);
-      fakes.checks = { kind: 'read', checks: [{ name: 'lint', sha: HEAD_A, status: 'pass' }] };
     });
     const asks = made.asksView('git-accounts');
     const clock = systemClock();
@@ -284,6 +292,7 @@ describe('a ferret’s merge, decided over the real Board, Asks, Loops and state
           rounds: loops.rounds,
           board: boardAdapter(() => made.api),
           ledger: loops.ledger,
+          ci: loops.fakes.ci,
         }),
       }),
       api: async () => ({ status: 404, body: {}, headers: {} }),
@@ -302,7 +311,18 @@ describe('a ferret’s merge, decided over the real Board, Asks, Loops and state
 
     const reviewer = await toReviewing(loops, HEAD_A);
     await review(loops, reviewer, 1, HEAD_A, 'ready');
-    await loops.ticks(3);
+    expect(await loops.pass(HEAD_A)).toBe(true);
+    await loops.look(2);
+    // Passed here, but GitHub has reported nothing on the commit yet, then red: no merge, and the owner is not asked for one.
+    for (const status of [undefined, 'fail'] as const) {
+      loops.fakes.checks = {
+        kind: 'read',
+        checks: status === undefined ? [] : [{ name: 'lint', sha: HEAD_A, status }],
+      };
+      expect(await consent.decide(target())).toMatchObject({ allowed: false, reason: 'unreviewed' });
+    }
+    expect(await mergeQuestions()).toEqual([]);
+    loops.fakes.checks = { kind: 'read', checks: [{ name: 'lint', sha: HEAD_A, status: 'pass' }] };
     expect((await loops.run())?.state).toBe('passed');
 
     // A record the old per-session grant left on disk, and a topic with no word: the owner is asked.

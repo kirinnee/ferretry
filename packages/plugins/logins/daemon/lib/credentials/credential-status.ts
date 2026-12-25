@@ -70,6 +70,7 @@ import {
   type FleetUsageProbeResult,
   FleetUsageWindowSchema,
   type PassiveUsageRecord,
+  rebasedPassiveUsage,
 } from './usage.ts';
 import type { CredentialStoreResolution, StoredCredentialResolution } from './credentials.ts';
 import type { LoginEndedReason } from '../../../contract/index.ts';
@@ -751,6 +752,13 @@ export function chooseCredentialUsage(readings: readonly (CredentialUsageReading
 /** How long a login FILE that appears waits after the last read of the same tool's terminal sign-in, by anybody. */
 export const HOST_FILE_READ_MS = 10 * 60 * 1_000;
 
+/**
+ * How often one login's usage may be read on behalf of a move (the Warden, just before it moves a ferret off a login near its
+ * limit, wants the target's number): at most once a minute for each login. Never by a timer; the caller asks, the read is the one
+ * free usage read, and nothing but the number is kept. The terminal's own sign-in is never read for it.
+ */
+const MOVE_READ_MS = 60 * 1_000;
+
 /** How long each window lasts, for a reading whose company named no reset. */
 const WINDOW_MS = { fiveHour: 5 * 60 * 60 * 1_000, weekly: 7 * 24 * 60 * 60 * 1_000 } as const;
 
@@ -842,6 +850,11 @@ export interface CredentialStatusPorts {
   local(resolution: StoredCredentialResolution, options?: CredentialReadOptions): Promise<LocalCredentialFacts>;
   /** The newest passive reading for a credential: its statusLine file, or its attributed rollouts. */
   passiveUsage(subject: CredentialSubject): Promise<PassiveUsageRecord | undefined>;
+  /**
+   * Stores `record` as the passive reading of the credential in place of the one there, whatever its figures (a real read that found
+   * a LOWER number for the same window: a limit reset by hand). Absent: nothing is stored (a store with no passive file).
+   */
+  rebasePassiveUsage?(subject: CredentialSubject, record: PassiveUsageRecord): Promise<void>;
   /**
    * The free read — one bodyless GET, and the Codex one is never login evidence — made with a token from
    * ONE read of the store, whose facts come back with the answer so nothing reads the store again.
@@ -943,7 +956,7 @@ export class CredentialStatusService {
       if (resolution !== undefined) {
         const passive = await this.#passive(subject);
         if (needsActiveUsageRead(passive, this.ports.now(), this.ports.usageIntervalMs)) {
-          local = await this.#activeRead(subject.id, resolution);
+          local = await this.#activeRead(subject, resolution);
         }
       }
       return await this.#view(subject, false, local);
@@ -963,14 +976,14 @@ export class CredentialStatusService {
       await renewing.catch(() => undefined);
       return await this.#flight.run(subject.id, async () => {
         const resolution = stored(subject.resolution);
-        const local = resolution === undefined ? undefined : await this.#activeRead(subject.id, resolution);
+        const local = resolution === undefined ? undefined : await this.#activeRead(subject, resolution);
         return await this.#view(subject, false, local);
       });
     }
     return await this.#flight.run(subject.id, async () => {
       const resolution = stored(subject.resolution);
       if (resolution !== undefined && isHarness(resolution, 'codex')) await this.#codexRefresh(subject.id, resolution);
-      const local = resolution === undefined ? undefined : await this.#activeRead(subject.id, resolution);
+      const local = resolution === undefined ? undefined : await this.#activeRead(subject, resolution);
       return await this.#view(subject, false, local);
     });
   }
@@ -1011,6 +1024,28 @@ export class CredentialStatusService {
     });
   }
 
+  /** When each login was last read on behalf of a move: what {@link readForMove} limits a login by. */
+  readonly #moveAskedAt = new Map<string, number>();
+
+  /**
+   * The free usage read of one login, asked for by a move that is about to be made (the number of a target). On demand only,
+   * at most once a minute for each login. It never refreshes a token (a Codex login is read, not renewed) and keeps nothing but
+   * the number. The terminal's own sign-in is NEVER read here: the owner allowed that read for a login added, signed in or checked
+   * by a person, and for nothing else.
+   */
+  async readForMove(subject: CredentialSubject): Promise<CredentialStatusView> {
+    if (subject.resolution.store === 'host') return await this.#view(subject, false);
+    const asked = this.#moveAskedAt.get(subject.id);
+    if (asked !== undefined && this.ports.now() - asked < MOVE_READ_MS) return await this.#view(subject, false);
+    // Marked before anything waits, so two asks together are one read.
+    this.#moveAskedAt.set(subject.id, this.ports.now());
+    return await this.#flight.run(subject.id, async () => {
+      const resolution = stored(subject.resolution);
+      const local = resolution === undefined ? undefined : await this.#activeRead(subject, resolution);
+      return await this.#view(subject, false, local);
+    });
+  }
+
   /**
    * The refresher's renewal of a Codex login: the SAME refresh as {@link checkNow} (the harness's own command, under the
    * same per-credential flight) and NOTHING else: no usage read, so no token is sent anywhere by Ferretry. Returns what the
@@ -1046,7 +1081,11 @@ export class CredentialStatusService {
   }
 
   /** The free read, folded into the head. The facts of the material it read, when the read happened. */
-  async #activeRead(id: string, resolution: StoredCredentialResolution): Promise<LocalCredentialFacts | undefined> {
+  async #activeRead(
+    subject: CredentialSubject,
+    resolution: StoredCredentialResolution,
+  ): Promise<LocalCredentialFacts | undefined> {
+    const id = subject.id;
     let read: ActiveUsageRead | undefined;
     try {
       read = await this.ports.activeUsage(resolution);
@@ -1069,6 +1108,11 @@ export class CredentialStatusService {
       next = foldClaudeSignal(next, result.credentialSignal, at, read?.local.fingerprint);
     }
     await this.ports.heads.write(id, next);
+    // A real read that finds the same window LOWER than the stored passive number takes its place (a limit reset by hand).
+    if (usage !== undefined && this.ports.rebasePassiveUsage !== undefined) {
+      const rebased = rebasedPassiveUsage(await this.#passive(subject), usage);
+      if (rebased !== undefined) await this.ports.rebasePassiveUsage(subject, rebased).catch(() => undefined);
+    }
     return read?.local;
   }
 
