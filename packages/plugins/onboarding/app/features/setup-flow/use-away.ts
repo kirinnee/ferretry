@@ -1,6 +1,7 @@
 /**
  * WHETHER THE MACHINE BEING SET UP IS AWAY, and how often it has come back: the closing page says that it does not answer instead of
- * "Checking…" without an end, and what the machine did not take is sent again by itself when it is back.
+ * "Checking…" without an end, and what the machine did not take is sent again by itself when it is back. A cut too short to be called away
+ * is not said, but it counts as a return too: a reply lost in it leaves an answer without its "saved".
  */
 import { useEffect, useRef, useState } from 'react';
 
@@ -19,19 +20,20 @@ export function useAway(
 } {
   const [away, setAway] = useState(false);
   const [returns, setReturns] = useState(0);
-  const was = useRef(false);
+  /** The machine was online in this run, and has been offline since. */
+  const seen = useRef(false);
+  const lost = useRef(false);
   useEffect(() => {
     if (online) {
       setAway(false);
+      seen.current = true;
       if (locked) return;
-      if (was.current) setReturns(count => count + 1);
-      was.current = false;
+      if (lost.current) setReturns(count => count + 1);
+      lost.current = false;
       return;
     }
-    const timer = setTimeout(() => {
-      was.current = true;
-      setAway(true);
-    }, AWAY_MS);
+    lost.current = seen.current;
+    const timer = setTimeout(() => setAway(true), AWAY_MS);
     return () => clearTimeout(timer);
   }, [online, locked]);
   return { away: away && !online, returns, open: online && !locked };
