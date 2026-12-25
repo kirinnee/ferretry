@@ -201,6 +201,7 @@ function register({
     launchOf: async sessionId => {
       return await ferrets.launchFacts(sessionId as FerretId).catch(() => undefined);
     },
+    conversationOf: async sessionId => await ferrets.boundConversation?.(sessionId as FerretId).catch(() => undefined),
     ledger: moveLedger,
     propose: async (proposal, because, reading) => {
       try {
