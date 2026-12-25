@@ -72,6 +72,43 @@ const paged = {
   },
 };
 
+const FORM_ACTION = {
+  type: 'form',
+  fields: [
+    {
+      id: 'colour',
+      type: 'one',
+      label: 'Which colour for the lid?',
+      options: [
+        { label: 'Teal', description: 'Cool and calm.' },
+        { label: 'Amber', description: 'Warm.' },
+      ],
+      recommended: ['Teal'],
+    },
+    { id: 'notes', type: 'text', label: 'Anything else to say?' },
+    { id: 'ship', type: 'yesno', label: 'Ship it today?' },
+  ],
+};
+const formItem = (type: 'form' | 'long-form') => ({
+  ...round,
+  agenda: { ...round.agenda, rounds: [{ action: FORM_ACTION, after: 'Then it is built.' }] },
+  action: FORM_ACTION,
+  page: {
+    type,
+    need: 'Say what you want.',
+    leftOut: [],
+    tabs: [],
+    ...(type === 'long-form'
+      ? {
+          sections: [
+            { id: 'colour', title: 'Colour', body: 'The lid needs a colour.' },
+            { id: 'notes', title: 'Notes', body: 'Free words.' },
+          ],
+        }
+      : {}),
+  },
+});
+
 const open = async (configure: boolean | 'unreadable' | 'missing', page?: typeof paged) => {
   const world = askWorld();
   world.daemon.asks.A9 = full(9, { type: 'agenda', from: undefined, about: { kind: 'machine' }, raiser: 'board' });
@@ -115,6 +152,30 @@ describe('the item page on a limited device', () => {
     expect(root.textContent).toContain('The kettle has a steel lid.');
     expect(sent(world)).toEqual([]);
   });
+
+  for (const type of ['form', 'long-form'] as const)
+    it(`reads every question of a ${type} item and the options it offers, with nothing to press and nothing sent`, async () => {
+      const { root, world } = await open(false, formItem(type) as never);
+      const text = root.textContent ?? '';
+      if (type === 'form') {
+        expect(text).toContain('Which colour for the lid?');
+        expect(text).toContain('Anything else to say?');
+        expect(text).toContain('Ship it today?');
+      } else {
+        expect(text).toContain('The lid needs a colour.');
+      }
+      const colour = root.querySelector('[data-field-options="colour"]');
+      expect(colour?.textContent).toContain('Teal');
+      expect(colour?.textContent).toContain('Cool and calm.');
+      expect(colour?.textContent).toContain('Amber');
+      if (type === 'form') {
+        expect(root.querySelector('[data-field-options="ship"]')?.textContent).toContain('Yes');
+        expect(root.querySelector('[data-field="colour"]')?.textContent).toContain('My pick: Teal');
+      }
+      expect(root.querySelector('[data-fields-read], [data-item-sections-read]')?.querySelector('input, textarea, select, button')).toBeNull();
+      expect(root.querySelector('[data-ask-form], textarea[name], [data-answer]')).toBeNull();
+      expect(sent(world)).toEqual([]);
+    });
 
   it('reads the options of a question with what each means, my pick and why, as plain lines with nothing to press', async () => {
     const withDetails = {
