@@ -318,6 +318,22 @@ describe('createRuntimesApi — a login that ENDED keeps its derived runtime (so
     should(await api({ runtimes: {}, logins }).default()).equal('claude-two');
   });
 
+  it('stays the saved default when its login is SWITCHED OFF (not ended): the start is refused, never silently sent to another login', async () => {
+    const off = loginView({ id: 'claude-off', disabled: { reason: 'billing', until: '2026-12-01' } as never });
+    const rig = api({ runtimes: {}, logins: [off, loginView({ id: 'claude-two' })], defaultSetting: 'claude-off' });
+
+    should(await rig.default()).equal('claude-off');
+    should(await rig.resolve(undefined)).containDeep({ ok: false, refusal: 'disabled' });
+  });
+
+  it('stays the fallback default when its login is SWITCHED OFF, a second login ready', async () => {
+    const off = loginView({ id: 'claude-default', disabled: { reason: 'billing', until: '2026-12-01' } as never });
+    const rig = api({ runtimes: {}, logins: [off, loginView({ id: 'claude-two' })] });
+
+    should(await rig.default()).equal('claude-default');
+    should(await rig.resolve(undefined)).containDeep({ ok: false, refusal: 'disabled' });
+  });
+
   it('is the default when nothing else can start, so a start says "sign in" and not "no default"', async () => {
     const rig = api({ runtimes: {}, logins: [ended('claude-out')] });
 
