@@ -84,7 +84,7 @@ const riskWords = (task: Task): string => {
 };
 
 /** What git says of the change, for the owner: the size as it is, and whose hands it cannot know. */
-const changeWords = (change: RealChange): string => {
+export const changeWords = (change: RealChange): string => {
   if (change.kind !== 'read') return change.kind === 'unread' ? `What changed cannot be read: ${change.why}.` : '';
   const lines = change.files.reduce((sum, file) => sum + file.lines, 0);
   const commits = change.commits.map(shortSha).map(asCode);
