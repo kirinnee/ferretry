@@ -60,7 +60,6 @@ describe('FerretsService.turnObserved (U4)', () => {
     const f = fixture([record('w1', 'working')]);
 
     await f.service.turnObserved(ferretId('w1'), 'your-turn');
-    await f.service.turnObserved(ferretId('w1'), 'your-turn');
     expect(f.registry.get(ferretId('w1'))?.state).toBe('idle');
     await f.service.turnObserved(ferretId('w1'), 'working');
 
@@ -69,6 +68,30 @@ describe('FerretsService.turnObserved (U4)', () => {
       ['state', 'working', 'idle'],
       ['state', 'idle', 'working'],
     ]);
+  });
+
+  test('a turn that moves inside idle (a question, then the answer) is announced each time and written never', async () => {
+    const f = fixture([record('i1', 'idle')]);
+    const before = f.registry.get(ferretId('i1'));
+
+    await f.service.turnObserved(ferretId('i1'), 'needs-input');
+    await f.service.turnObserved(ferretId('i1'), 'your-turn');
+
+    // Told twice, as an idle ferret that stays idle: needs-input closes nothing, your-turn closes the line.
+    expect(f.changes.map(change => [change.change, change.previous, change.state])).toEqual([
+      ['state', 'idle', 'idle'],
+      ['state', 'idle', 'idle'],
+    ]);
+    // Nothing the registry keeps moved: the very same record, its stateAt too.
+    expect(f.registry.get(ferretId('i1'))).toBe(before);
+  });
+
+  test('a working ferret that is told working again says nothing: only idle announces a turn inside its state', async () => {
+    const f = fixture([record('w2', 'working')]);
+
+    await f.service.turnObserved(ferretId('w2'), 'working');
+
+    expect(f.changes).toEqual([]);
   });
 
   test('a stop has the last word: a turn recorded after the ferret stopped leaves it stopped, and says nothing', async () => {
