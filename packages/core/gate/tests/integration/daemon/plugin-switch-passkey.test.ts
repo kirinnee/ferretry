@@ -183,7 +183,7 @@ test('an unlocked phone turns the Board on: asked for the passkey of THAT act, a
 
   await m.prove(STEP_UP_ACTS.loosenConfig);
   const done = await m.post('/v1/plugins/switch', BOARD_ON);
-  expect(done.json).toMatchObject({ outcome: 'applied', shown: ['board', 'agenda', 'topics'], restartNeeded: true });
+  expect(done.json).toMatchObject({ outcome: 'applied', shown: ['board'], restartNeeded: true });
   expect(m.inEffect()?.work).toBe('on');
   expect(m.files.writer().held()).toEqual([]);
 
@@ -203,13 +203,13 @@ test('a line somebody else left waiting never rides on the passkey of the press:
   const pressed = await m.post('/v1/plugins/switch', BOARD_ON);
   expect(pressed.json).toMatchObject({
     outcome: 'pending',
-    changes: ['turns work on (Board, Agenda and Topics start)', 'turns voice on'],
+    changes: ['turns work on (Board starts)', 'turns voice on'],
   });
   expect(m.inEffect()).toEqual({ plugins: { voice: 'off' } });
   // The proof was not spent on a press that had to wait: the Confirm of what is shown takes it.
   const confirmed = await m.post('/v1/config/confirm', { path: 'plugins.yaml', etag: pressed.json.etag });
   expect(confirmed.json).toEqual({ path: 'plugins.yaml', confirmed: true });
-  expect(m.inEffect()).toEqual({ work: 'on', plugins: { voice: 'on' } });
+  expect(m.inEffect()).toEqual({ work: 'on', plugins: { agenda: 'off', topics: 'off', voice: 'on' } });
 });
 
 test('no new wall: at the computer, and on a machine that asks no passkey, the press is in effect at once', async () => {

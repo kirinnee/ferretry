@@ -322,7 +322,7 @@ describe('a press in Settings › Plugins', () => {
     const pressed = await press(host, 'board');
     expect(pressed).toMatchObject({
       outcome: 'pending',
-      changes: ['turns work on (Board, Agenda and Topics start)', 'turns voice on'],
+      changes: ['turns work on (Board starts)', 'turns voice on'],
     });
     await settle();
     const [held] = await pending(host);
