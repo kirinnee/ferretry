@@ -26,13 +26,10 @@ export const HEAD_C = 'c'.repeat(40);
 /** The digest the Board adapter gives a spec's markdown. */
 export const digestOf = (markdown: string): string => createHash('sha256').update(markdown).digest('hex');
 
-/** A live PR of a task, open, opened from `work/x` (the rig's branch) unless said otherwise. */
+/** A live PR of a task, open unless said otherwise. */
 export const pr = (url: string, over: Partial<TaskPr> = {}): TaskPr => ({
   url,
-  repo: /github\.com\/([^/]+\/[^/]+)\/pull\//u.exec(url)?.[1] ?? '',
   state: 'open',
-  headRef: 'work/x',
-  revision: undefined,
   ...over,
 });
 

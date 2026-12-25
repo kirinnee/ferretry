@@ -1,6 +1,6 @@
 /**
- * WHERE EACH REBUILD LOOP IS NOW, for the Board's own line (`board.loop-now`). Always computed from the rows and the book, so what is
- * said after a restart is right by itself; a change only says "read this task again". The other loop has a source of its own.
+ * WHERE EACH LOOP IS NOW, for the Board's own line (`board.loop-now`). Always computed from the rows and the book, so what is said after a
+ * restart is right by itself; a change only says "read this task again". A run of the loop before this one is named until a day after its end.
  */
 import type { LoopNow, LoopNowSource, LoopNowState } from '@ferretry/plugin-board/contract';
 import { instantFromEpochMs } from '@ferretry/std';
@@ -23,7 +23,7 @@ import { stopWords } from './stop-words.ts';
 export interface NowDeps {
   readonly runs: RunStore;
   readonly rounds: RoundStore;
-  readonly seats: Pick<SeatStore, 'seats' | 'endedSince'>;
+  readonly seats: Pick<SeatStore, 'seats'>;
   readonly books: Pick<BookStore, 'read'>;
   readonly ferrets: Pick<LoopFerrets, 'look'>;
   readonly settings: (project: string) => Pick<RebuildSettings, 'rounds'>;
@@ -63,15 +63,15 @@ export class NowSource implements LoopNowSource {
   }
 
   async all(): Promise<readonly LoopNow[]> {
-    const { runs, seats, nowMs } = this.deps;
+    const { runs, nowMs } = this.deps;
     // Taken before anything is read: a slow read must never look newer than what a later one saw.
     const at = this.at();
+    // The ended ones first: a run that ends between the two reads is then named once, never as active after its end.
+    const ended = await runs.endedSince(nowMs() - TOLD_AFTER_END_MS);
     const active = await runs.active();
-    const ended = await Promise.all(
-      (await seats.endedSince(nowMs() - TOLD_AFTER_END_MS)).map(async ({ task }) => await runs.get(task)),
-    );
-    const mine = [...active, ...ended].filter((run): run is RoundRunRow => run?.config.loop === 'rebuild');
-    return await Promise.all(mine.map(async run => await this.of(run, at)));
+    const goesOn = new Set(active.map(run => run.task));
+    const named = [...active, ...ended.filter(run => !goesOn.has(run.task))];
+    return await Promise.all(named.map(async run => await this.of(run, at)));
   }
 
   subscribe(listener: (now: LoopNow) => void): () => void {
@@ -85,7 +85,7 @@ export class NowSource implements LoopNowSource {
     void (async () => {
       const at = this.at();
       const run = await this.deps.runs.get(task);
-      if (run?.config.loop !== 'rebuild') return;
+      if (run === undefined) return;
       const now = await this.of(run, at);
       for (const listener of this.listeners) listener(now);
     })().catch((error: unknown) =>
@@ -101,7 +101,7 @@ export class NowSource implements LoopNowSource {
     return {
       task: run.task as LoopNow['task'],
       generation: run.generation,
-      loop: 'rebuild',
+      loop: run.config.loop ?? 'today',
       at,
       now: await this.state(run),
     };

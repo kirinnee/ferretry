@@ -3,7 +3,9 @@
  * later ask of that id answers `over` (the launch never ran). The seat then goes on under a NEW id, which lives where the old one lived, in
  * `round_starts.request_id` (a suffix `:again2`, `:again3`), so the number of launches survives a restart and no new column is needed.
  */
-import { MAX_LAUNCH_FAILURES } from './design-store.ts';
+
+/** How often one seat is really launched before it is given up. */
+export const MAX_LAUNCH_FAILURES = 3;
 
 const AGAIN = /:again(\d+)$/u;
 

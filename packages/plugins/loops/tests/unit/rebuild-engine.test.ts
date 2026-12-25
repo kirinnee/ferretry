@@ -26,6 +26,24 @@ describe('a round that passes', () => {
     expect(r.fakes.closedFolders).toEqual(['F12-g1']);
   });
 
+  it('should start nobody while the Board cannot say the words of the owner, and one builder with them once it can', async () => {
+    const r = await rebuildRig();
+    const words = r.fakes.ownerWords;
+    r.fakes.ownerWords = async () => {
+      throw new Error('the Board is not running');
+    };
+
+    await r.tick();
+    await r.tick();
+
+    expect(r.fakes.seated).toEqual([]);
+    expect((await r.run())?.state).toBe('active');
+    r.fakes.ownerWords = words;
+    await r.tick();
+    expect(seatsOf(r)).toEqual(['1 builder']);
+    expect(r.fakes.seated[0]?.told[0]).toContain('Please refuse a blank name.');
+  });
+
   it('should pass a round whose findings are only small notes', async () => {
     const r = await rebuildRig();
 
@@ -693,6 +711,60 @@ describe('an end from outside', () => {
     expect(r.fakes.live()).toEqual([]);
     expect(r.fakes.closedFolders).toEqual(['F12-g1']);
     expect(r.fakes.stopped).not.toContain('fy-lead');
+  });
+
+  const OTHER_PLAN = SPEC.replace('Refuse a blank name.', 'Refuse a blank name and one that is too long.');
+  it.each<[string, Parameters<typeof facts>[0], string]>([
+    ['the task goes back to its plan', { stage: 'spec' }, 'F12 is spec'],
+    [
+      'another plan, as good as the first, takes its place',
+      { specMarkdown: OTHER_PLAN, specDigest: digestOf(OTHER_PLAN) },
+      'the plan changed: start the loop again on the new one',
+    ],
+  ])('should stop and say why when %s', async (_name, over, reason) => {
+    const r = await rebuildRig();
+    await r.tick();
+    r.fakes.task = facts(over);
+
+    await r.tick();
+
+    expect(await r.run()).toMatchObject({ state: 'stopped', reason });
+    expect(r.fakes.live()).toEqual([]);
+  });
+
+  it('should not commit a build while a helper of its builder still runs and will not stop, and go on once it is gone', async () => {
+    const r = await rebuildRig();
+    await r.tick();
+    const builder = r.fakes.live('builder')[0]?.ferret ?? '';
+    await act(r, {});
+    r.fakes.stubborn.add(builder);
+
+    await r.tick();
+
+    expect(r.fakes.live('review:')).toEqual([]);
+    expect((await r.told()).filter(text => text.includes('trouble with the end of the builder'))).toHaveLength(1);
+    r.fakes.stubborn.clear();
+    await playOut(r, {});
+    expect((await r.run())?.state).toBe('passed');
+  });
+
+  it('should stop a ferret that was just starting when the loop ended: nothing else knows it', async () => {
+    const r = await rebuildRig();
+    const { start } = r.fakes.loopFerrets;
+    r.fakes.loopFerrets.start = async request => {
+      const started = await start(request);
+      const run = await r.run();
+      if (run?.state === 'active')
+        await r.ledger.decide(run, undefined, { state: 'stopped', reason: 'enough', at: r.fakes.now }, []);
+      return started;
+    };
+
+    await r.tick();
+
+    const [ferret] = r.fakes.seated;
+    expect(ferret?.state).toBe('ended');
+    expect(await r.rounds.roles('F12', 1)).toEqual([]);
+    expect((await r.run())?.state).toBe('stopped');
   });
 
   it('should ask again to stop a ferret that did not, and keep its folder until then', async () => {

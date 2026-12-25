@@ -29,12 +29,10 @@ const HELPER = { kind: 'ferret', ferret: 'fy-helper' } as never;
 /** A service over the test's OWN store, so a test can stop one of its writes half way (the route's store is the daemon's). */
 const serviceOver = (store: RoundStore) =>
   new RoundsService({
-    nowMs: () => Date.now(),
     store,
     authority: new RoundAuthority({
       roleOf: store.roleOf.bind(store),
       parentOf: async () => 'fy-lead',
-      issueOf: async () => undefined,
     }),
   });
 /** What a call answers or the status it was refused with. */
@@ -256,7 +254,7 @@ describe('round show answers in byte-bounded pages, and a cursor reaches every f
   test('200 maximal findings and 130 maximal rulings of escaped characters: every page fits the session, none is lost', async () => {
     const r = await rig();
     const ids = await seed(r, 200, 130, CTRL);
-    const service = new RoundsService({ store: r.store, authority: undefined as never, nowMs: () => Date.now() });
+    const service = new RoundsService({ store: r.store, authority: undefined as never });
     const read = await readAll(service);
     expect(read.findings).toEqual(ids);
     expect(read.rulings).toEqual(ids.slice(0, 130));
@@ -270,8 +268,7 @@ describe('round show answers in byte-bounded pages, and a cursor reaches every f
     const ids = await seed(r, 6, 3, 'z');
     for (const budget of [1, 120_000, 400_000]) {
       const service = new RoundsService({
-        nowMs: () => Date.now(),
-        store: new RoundStore(new LoopsStore(r.w.db), r.w.db, budget),
+            store: new RoundStore(new LoopsStore(r.w.db), r.w.db, budget),
         authority: undefined as never,
       });
       const read = await readAll(service);
@@ -337,7 +334,7 @@ describe('rulings whose raw text columns would encode larger than they are store
         [TASK, finding.issue, 'l'.padEnd(200, '\u0001'), `why${String(at)}`.padEnd(2000, '\u0001'), id],
       );
     }
-    const service = new RoundsService({ store: r.store, authority: undefined as never, nowMs: () => Date.now() });
+    const service = new RoundsService({ store: r.store, authority: undefined as never });
     const seen: string[] = [];
     let query: { findingsAfter?: string; rulingsAfter?: string } = {};
     for (;;) {

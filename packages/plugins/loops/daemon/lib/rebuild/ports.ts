@@ -13,24 +13,16 @@ import type { Ledger, PendingEntry } from '../rounds/ledger.ts';
 import type { RoundBoard, RoundCommands, RoundFerrets, RoundGit, RoundLimits } from '../rounds/ports.ts';
 import type { RunFamily } from '../rounds/run-family.ts';
 import type { RunStore } from '../rounds/run-store.ts';
+import type { StepFailing } from '../rounds/step-failing.ts';
 
-// ── the seam with today's loop ──────────────────────────────────────────────────────────────────────────────────────────
+/** What the lead is told of a pass, asked when it is told. `undefined`: the pass is one of the loop before this one. */
+export type PassWords = (
+  entry: Pick<PendingEntry, 'task' | 'generation' | 'round'>,
+  sha: string,
+  board: { readonly moved: boolean; readonly reason?: string },
+) => Promise<string | undefined>;
 
-/** What today's runner leaves to this loop: its runs, their stop, and the words of their pass (it still delivers them). */
-export interface LoopElsewhere {
-  /** What a run of the loop that is gone is ended with: said to its lead and kept as its reason. */
-  readonly gone: string;
-  owns(run: Pick<RoundRunRow, 'config'>): boolean;
-  stop(run: RoundRunRow, reason: string): Promise<void>;
-  /** `undefined`: the pass is not one of this loop's. */
-  passWords(
-    entry: Pick<PendingEntry, 'task' | 'generation' | 'round'>,
-    sha: string,
-    board: { readonly moved: boolean; readonly reason?: string },
-  ): Promise<string | undefined>;
-}
-
-/** What both loops stand on, built once. */
+/** What the loop stands on and shares with what surrounds it (messages, owner items), built once. */
 export interface LoopParts {
   readonly runs: RunStore;
   readonly ledger: Ledger;
@@ -42,6 +34,8 @@ export interface LoopParts {
   readonly ferrets: Pick<RoundFerrets, 'standing' | 'leadStanding'>;
   /** Stops what an ENDED run leaves behind, its seats and their helpers; this loop stops only what a finished round of a running one left. */
   readonly family: Pick<RunFamily, 'look' | 'helpersOf'>;
+  /** Says on a run that it does not move, and since when. */
+  readonly still: StepFailing;
 }
 
 // ── tries in git (`tries.ts`) ───────────────────────────────────────────────────────────────────────────────────────────
@@ -103,7 +97,7 @@ export interface Tries {
 }
 
 /** What a tries adapter stands on: the kernel's spawn and clock, the lead's work root, Ferretry's worktrees root, and the limits a tool runs inside. */
-export interface TriesHostPort {
+interface TriesHostPort {
   readonly spawn: SpawnPort;
   readonly clock: Clock;
   readonly placement: () => PlacementApi | undefined;
@@ -160,6 +154,13 @@ export interface LoopFerrets {
   look(ferret: string): Promise<SeatLook>;
   /** Wakes an ended ferret in its own conversation with these words. One that runs is left alone (`ok`). */
   wake(ferret: string, words: string): Promise<Result<void, string>>;
+  /**
+   * Does Ferrets hold anything for this request id (reserved, launched, gone or failed)? `unreadable`: it could not be read, which is never
+   * "nothing there".
+   */
+  reserved(requestId: string): Promise<'none' | 'held' | 'unreadable'>;
+  /** When the ferret was last started or brought back (its newest start or revive in the causes); `undefined` when that cannot be read. */
+  lastStart(ferret: string): Promise<number | undefined>;
   /** Asks the ferret and every helper below it to stop, politely; answers how many of them still run. One that cannot be stopped is counted, never thrown. */
   stopAll(ferret: string, reason: string): Promise<number>;
   /** How many run of this ferret and everybody below it. */

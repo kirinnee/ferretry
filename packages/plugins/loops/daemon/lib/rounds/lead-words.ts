@@ -125,21 +125,6 @@ export const passWords = (input: {
   return `${headWith(50)} ${pointer} ${rule}`;
 };
 
-/** The helpers that stop with a run: as many names as fit, always how to go on with one. Every name and folder is in the task's note. */
-export const helpersWords = (task: string, names: readonly string[]): string => {
-  const words = (shown: number): string => {
-    const rest = names.length - shown;
-    const who =
-      shown === 0
-        ? String(names.length)
-        : `${names.slice(0, shown).join(', ')}${rest === 0 ? '' : ` and ${String(rest)} more`}`;
-    return `The loop is over, so the helpers of its workers stop too: ${who}. Their files stay; the folders are in the notes of ${task}. To go on with one: ${SHOWN_COMMANDS.ferretResume()} (a message does not start it).`;
-  };
-  let shown = names.length;
-  while (shown > 0 && words(shown).length > LEAD_MESSAGE_MAX - (task.length + 2)) shown -= 1;
-  return words(shown);
-};
-
 /** "Rounds stopped": why, what happened to the task, and what the lead does next. */
 export const tripWords = (input: {
   readonly task: string;

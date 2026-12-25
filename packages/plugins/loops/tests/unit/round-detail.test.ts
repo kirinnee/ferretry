@@ -4,27 +4,21 @@ import { needsLedger } from '../../daemon/lib/rounds/assess.ts';
 import { CHOICE_WORDS, OFFERED_CHOICES } from '../../daemon/lib/rounds/breaker.ts';
 import { projectRoundDetail } from '../../daemon/lib/rounds/detail.ts';
 import {
-  currentReviewers,
   currentVerdicts,
-  readRoundChecks,
   readRoundLedger,
 } from '../../daemon/lib/rounds/snapshot.ts';
 import {
   STALLED_TRIP,
   TRIP,
-  CHECKPOINT,
-  ROLE,
   ROUND,
   RUN,
   VERDICT,
   WATCH,
   detailFacts,
   finding,
-  judgement,
   ledger,
 } from '../support/detail-facts.ts';
 import { HEAD_A, HEAD_B, facts } from '../support/rounds-facts.ts';
-import { Fakes } from '../support/rounds-rig.ts';
 import { RoundStore } from '../../daemon/lib/round-store.ts';
 import { LoopsStore } from '../../daemon/lib/store.ts';
 import { memoryDb } from '../support/memory-db.ts';
@@ -40,6 +34,12 @@ describe('E17 review probes: the authoritative round detail', () => {
     expect(view.judge?.outcome).toBe('waiting');
     expect(currentVerdicts({ ...ROUND, checkpoint: null }, [VERDICT])).toEqual([]);
     expect(currentVerdicts(ROUND, [VERDICT])).toEqual([VERDICT]);
+  });
+
+  test('a loop names the commit its round is about, and says nothing of one before there is any', () => {
+    const run = { ...RUN, config: { ...RUN.config, loop: 'rebuild' as const } };
+    expect(projectRoundDetail(detailFacts({ run })).headStatus).toBe(`on ${(ROUND.headSha ?? '').slice(0, 7)}`);
+    expect(projectRoundDetail(detailFacts({ run, round: undefined })).headStatus).toBeNull();
   });
 
   test('a valid ruling weighing all proof and an addressed finding are NOT in Needs', () => {
@@ -154,7 +154,7 @@ describe('E17 review probes: the authoritative round detail', () => {
     expect(failed.breaker).toBeNull();
   });
 
-  test('nothing, watch-only, notes, verify, missed rounds and an unreadable judgement stay explicit', async () => {
+  test('nothing, watch-only, notes, an unproved finding, missed rounds and an unreadable judgement stay explicit', async () => {
     const empty = projectRoundDetail(
       detailFacts({
         run: undefined,
@@ -170,12 +170,11 @@ describe('E17 review probes: the authoritative round detail', () => {
     const loaded = ledger([note, verify]);
     expect(
       projectRoundDetail(
-        detailFacts({ ledger: loaded, judgement: 'the head moved', queue: { toStart: [verify], pending: [] } }),
+        detailFacts({ ledger: loaded, judgement: 'the head moved' }),
       ),
     ).toMatchObject({
       judge: { outcome: 'waiting' },
-      notes: [note],
-      verify: [verify],
+      notes: [note, verify],
     });
     const store = {
       roundsOf: async () => [{ ...ROUND, headSha: null, missed: true }],
@@ -188,27 +187,6 @@ describe('E17 review probes: the authoritative round detail', () => {
     await readRoundLedger(store, RUN, facts({ performance: { params: [''], mode: 'felt' } }));
   });
 
-  test('latest reviewer seats and CI reads use the shared runner helpers', async () => {
-    expect(
-      currentReviewers([
-        ROLE,
-        { ...ROLE, ferret: 'replacement' },
-        { ...ROLE, slot: undefined, ferret: 'no-slot' },
-        { ...ROLE, role: 'builder' },
-      ]),
-    ).toEqual(['replacement', 'no-slot']);
-    const fakes = new Fakes();
-    const spec = judgement().spec;
-    expect((await readRoundChecks(fakes.ci, RUN, spec, HEAD_A, { ...CHECKPOINT, commands: [] })).kind).toBe('ready');
-    await readRoundChecks(fakes.ci, { ...RUN, config: { ...RUN.config, repo: undefined } }, spec, HEAD_A, {
-      ...CHECKPOINT,
-      commands: [],
-    });
-    await readRoundChecks(fakes.ci, { ...RUN, config: { ...RUN.config, branch: undefined } }, spec, HEAD_A, {
-      ...CHECKPOINT,
-      commands: [],
-    });
-  });
 });
 
 describe('a run the Board completed from outside', () => {

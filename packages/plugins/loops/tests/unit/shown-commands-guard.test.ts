@@ -143,7 +143,10 @@ describe('no source file that produces a shown text holds a command of its own',
   const SOURCES = [
     'daemon/lib/items/texts.ts',
     'daemon/lib/rounds/breaker.ts',
-    'daemon/lib/rounds/runner.ts',
+    'daemon/lib/rounds/lead-words.ts',
+    'daemon/lib/rounds/outbox-delivery.ts',
+    'daemon/lib/rebuild/engine.ts',
+    'daemon/lib/rebuild/start.ts',
     'cli/lib/watch-commands.ts',
     ...list('app/features/ask-cards', '.tsx'),
     ...list('app/lib', '.ts'),
@@ -169,7 +172,6 @@ describe('rounds and loop texts', () => {
   //   cli/lib/round-commands.ts:227  (usage of `fy round rule`)       -> SHOWN_COMMANDS.roundRule
   //   cli/lib/render.ts:29           (`fy loop halt --clear` banner)   -> SHOWN_COMMANDS.loopHalt
   //   daemon/lib/reconcile.ts:127    (`fy loop halt --clear` reason)   -> SHOWN_COMMANDS.loopHalt
-  //   (daemon/lib/rounds/prompts.ts, the helper role prompts, is out of this scan by ruling.)
   const SOURCES = ['cli/lib/round-commands.ts', 'cli/lib/render.ts', 'daemon/lib/reconcile.ts'];
   test.each(SOURCES)('%s has no literal `fy <word> <word>` outside comments', source => {
     const code = readFileSync(path.join(PACKAGE, source), 'utf8')

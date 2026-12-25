@@ -6,7 +6,7 @@
 import { z } from 'zod';
 import { RoundStateSchema, RoundTaskSchema } from './rounds.ts';
 import { RoundRunStateSchema } from './round-run.ts';
-import { ShaSchema } from './round/judge.ts';
+import { ShaSchema } from './round/sha.ts';
 
 /** The seats the owner sees, in the words of the loop (`rebuild/seats.ts` names the stored ones). */
 export const LOOP_SEATS = ['builder', 'reviewer', 'dampener', 'checkpointer', 'redesign'] as const;

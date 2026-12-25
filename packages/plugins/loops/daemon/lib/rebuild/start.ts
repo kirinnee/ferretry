@@ -1,6 +1,6 @@
 /**
- * PUTTING A TASK ON THE REBUILD LOOP, and the words of its pass. Who may start it and what the task must be are today's rules
- * (`../rounds/runs-service.ts`); what is NOT refused here is anything the owner already said yes to: a check that only GitHub runs is
+ * PUTTING A TASK ON THE LOOP, and the words of its pass. Only its holder or the owner may start it, and
+ * only for a make task in the work stage. What is NOT refused here is anything the owner already said yes to: a check that only GitHub runs is
  * named with the pass, and with fewer reviewer runtimes than wanted each area is read by those that are there.
  */
 import { ApiError } from '@ferretry/kernel/contract';
@@ -18,7 +18,7 @@ import { LoopsStoreError } from '../store.ts';
 import type { BookStore } from './book-store.ts';
 import { type ReadPlan, planOf, shownOnlyOnGitHub } from './plan.ts';
 import { commitRef } from './tries.ts';
-import type { LoopElsewhere, LoopFerrets, Tries } from './ports.ts';
+import type { LoopFerrets, PassWords, Tries } from './ports.ts';
 
 export interface StartDeps {
   readonly runs: RunStore;
@@ -127,7 +127,7 @@ export const besideWords = (sha: string): string => `Beside your branch, not on 
  * The task's note keeps all of it; the message is cut at 300 letters (`forLead`), so what the lead must DO stands first.
  */
 export const passWords =
-  (deps: PassDeps): LoopElsewhere['passWords'] =>
+  (deps: PassDeps): PassWords =>
   async (entry, sha, board) => {
     const book = await deps.books.read(entry.task);
     const ours = book.tries.some(each => each.generation === entry.generation && each.sha === sha);

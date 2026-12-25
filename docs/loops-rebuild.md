@@ -38,6 +38,8 @@ The block `build:` in `loops.yaml` (the machine) and in `loop-projects/<id>.yaml
 
 The run stops at once, whatever the checks think, when the rounds are used up (`rounds`), two rounds were unfinished (a seat never came back), the deadline passed, or the owner pressed Stop. A checkpointer stop says its own words and which of the two answers it was. `fy round status` and the task page print these words, not the stored code.
 
+A stop that needs an answer moves the task to `stalled`, tells the lead, and gives the owner ONE item with three choices: More rounds, New spec, Drop it. A passed deadline moves it to `failed`, and a stop the Board refused moves nothing: then there is no item, and the lead, who is told so, decides. What is told is stored with the decision and sent until it lands; once a newer run of the task exists, an older one tells nothing any more.
+
 ## What stays in the repository
 
 The program pushes nothing. Each try is saved under `refs/ferretry/loops/<task>/g<generation>/try-<n>` (`n` is the round it was built in), and the passing commit also stands on the local branch `loop/<task>`, never moved backwards; when that branch has already gone on past the commit it is left and the commit is found under `refs/ferretry/loops/<task>/g<generation>/commit/<sha>`. The loop's folder is removed at the end, but only after what stands in it is saved under `…/try-end` (a run stopped while its builder works loses nothing); if that save fails, or the folder is not one of the project's own worktrees, the folder stays and the lead is told. The refs stay.
@@ -45,3 +47,5 @@ The program pushes nothing. Each try is saved under `refs/ferretry/loops/<task>/
 A git repository a builder starts or clones inside the folder comes in as its files, under the project's own ignore rules, as if it had no git; its history is not kept, and the commit says so. A sub-module the project declares stays a link. Work inside a sub-module (a changed or new file, a commit nobody else has) cannot be kept, so the loop stops after ten minutes with a sentence that names it, and the folder stays. A build that leaves new files in a sub-module that are not ignored there stops the loop in the same way.
 
 The lead's message after a pass names the commit and how to take it, and to push once, after the last plan. What the tables have no word for is kept in one small file per task, `state/loops/rebuild/<task>.json` (the book), outside the repository.
+
+A pass is not yet a yes to a merge. GitHub first sees the commit when the lead pushes it, so a ferret may merge a passed commit only when, at that moment, every check that the plan names or the target branch requires has passed on it there, and nothing has failed. There must be at least one such check: silence is not green, because right after a push GitHub reports nothing. In a project where nobody names one, or where the checks cannot be read, the owner merges on GitHub.
