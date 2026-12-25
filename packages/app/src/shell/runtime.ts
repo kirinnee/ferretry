@@ -278,6 +278,8 @@ export class ShellRuntime {
       (daemon, rows) => {
         const connection = this.#connections.get(daemon);
         const inventory = connection?.kind === 'connected' ? connection.client.inventory : undefined;
+        // Away, the remembered list still stands there: a grants read nobody answered is that same silence.
+        if (rows === undefined && this.openedAway(daemon)) return;
         if (inventory?.kind === 'unreadable' && inventory.versionUnsupported === true) return;
         // A grants read that failed while the plugin list got no answer either (a daemon restarting, a timeout) is the same
         // silence: `ShapeMemory` keeps both lists through it, so it must not forget the grants one answer earlier.
@@ -733,6 +735,12 @@ export class ShellRuntime {
     );
   }
 
+  /** Whether this machine was away when the page opened, and still is: the page draws only what this device kept of it. */
+  openedAway(daemon: string): boolean {
+    const connection = this.#connections.get(daemon);
+    return connection?.kind === 'connected' && connection.client.away;
+  }
+
   /** Whether too many pages of this machine are open for this one to have its requests, news and rows. */
   crowded(daemon: string): boolean {
     const connection = this.#connections.get(daemon);
@@ -975,6 +983,7 @@ export class ShellRuntime {
     });
     // The version the health read learned arrives beside the list, not before it: the shell draws what it now says.
     client.onVersion(() => this.#changed());
+    client.onAway(() => this.#changed());
     // A sealed session-end refused this device (S12). Keep the pairing and its key until the person removes it;
     // this page stops dialling and offers "Pair again". A reload asks the daemon again.
     client.onRefused(why => {

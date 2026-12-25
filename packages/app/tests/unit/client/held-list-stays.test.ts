@@ -201,15 +201,100 @@ describe('a plugin list that was read, while a later read gets no answer', () =>
     client.stop();
   }, 60_000);
 
-  test('a list only remembered goes when the machine itself does not answer', async () => {
+  /** A page opened from what the device remembers, on a machine that answers every request with `machine.answer`. */
+  const reopened = () => {
     const remembered = inventoryFromAnswer({ status: 200, body: inventoryOf(compiled) });
     if (remembered.kind !== 'read') throw new Error('not a list');
-    const client = new DaemonClient({ transport: new FakeTransport(lost), surfaces: compiled, remembered });
+    const machine: { answer: (request: TransportRequest) => TransportAnswer } = { answer: lost };
+    const transport = new FakeTransport((request: TransportRequest) => machine.answer(request));
+    const client = new DaemonClient({ transport, surfaces: compiled, remembered });
     void client.start();
+    return { client, transport, machine };
+  };
+  const writes = (transport: FakeTransport): number =>
+    transport.requests.filter(sent => sent.path === '/v1/board' && sent.method === 'POST').length;
+
+  test.each([
+    ['the connection is lost', lost],
+    ['the machine is starting', () => json({}, 503)],
+  ])(
+    'a list only remembered stays while nobody answers (%s), and the live one takes over',
+    async (_name, answer) => {
+      const { client, transport, machine } = reopened();
+      machine.answer = answer;
+      const once = client.forPackage('board').call('GET /v1/board');
+      client.forPackage('board').socket('GET /v1/board/stream', {}, { onFrame: () => {}, onClose: () => {} });
+      await wait(90_000);
+      expect(client.inventory?.kind).toBe('read');
+      expect(client.standing('board').state).toBe('allowed');
+      expect(transport.requests.some(sent => sent.path === '/v1/board')).toBe(false);
+      expect(transport.sockets).toHaveLength(0);
+      machine.answer = request => (request.path === '/v1/plugins' ? json(inventoryOf(compiled)) : json({ cards: [] }));
+      await until(() => transport.sockets.length === 1, 'the stream, once the list was read', 40_000);
+      expect(await once).toEqual({ cards: [] });
+      client.stop();
+    },
+    200_000,
+  );
+
+  test('a write to a machine that is away is not held: a press is dialled once, the outbox is told "not sent" without a dial', async () => {
+    const { client, transport } = reopened();
+    const early = client
+      .forPackage('board')
+      .call('POST /v1/board')
+      .then(
+        () => undefined,
+        (error: unknown) => error,
+      );
     await wait(12_000);
-    expect(client.inventory?.kind).toBe('unreadable');
+    expect(await early).toMatchObject({ code: 'carrier_outage', carrier: true });
+    expect(writes(transport)).toBe(1);
+    const outbox = client.forPackage('board', { origin: 'background' });
+    for (let minute = 0; minute < 5; minute += 1) {
+      await expect(outbox.call('POST /v1/board')).rejects.toMatchObject({ code: 'carrier_outage', delivery: 'unsent' });
+      await wait(60_000);
+    }
+    expect(writes(transport)).toBe(1);
+    // The page itself, left open for five minutes, asks for the list seldom.
+    expect(transport.requests.filter(sent => sent.path === '/v1/plugins').length).toBeLessThan(40);
     client.stop();
-  }, 60_000);
+  }, 400_000);
+
+  test.each([
+    [
+      'this device has no key',
+      () => {
+        throw new Error('this device holds no key for that machine');
+      },
+    ],
+    [
+      'another protocol',
+      () => {
+        throw new RelaySessionError('update this app', RELAY_CLOSE_CODES.versionUnsupported);
+      },
+    ],
+    ['a refusal', () => json({ error: 'no', code: 'forbidden' }, 403)],
+    ['a damaged list', () => json({ plugins: 'x' })],
+  ])(
+    'a list only remembered goes at once on what is no absence: %s',
+    async (_name, answer) => {
+      const { client, machine } = reopened();
+      machine.answer = answer;
+      await wait(12_000);
+      expect(client.inventory?.kind).toBe('unreadable');
+      client.stop();
+    },
+    60_000,
+  );
+
+  test('a plugin turned off while the machine was away is off with the first answer', async () => {
+    const { client, machine } = reopened();
+    await wait(30_000);
+    machine.answer = request =>
+      request.path === '/v1/plugins' ? json(inventoryOf(compiled, { board: { on: false } })) : json({}, 404);
+    await until(() => client.standing('board').state === 'blocked', 'the plugin that is off', 40_000);
+    client.stop();
+  }, 120_000);
 
   test('stays when the machine answers that it is busy', async () => {
     const p = await open();
