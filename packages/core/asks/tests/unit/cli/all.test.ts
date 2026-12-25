@@ -802,6 +802,111 @@ describe('what the daemon really gives, and what is left out', () => {
     expect(page).not.toContain('fy agenda show <id> --json');
   });
 
+  test('a Request that is the OLDEST of eight open items on one topic is not cut by the six: it stands on the page', async () => {
+    const plain = Array.from({ length: 7 }, (_, index) => ({
+      id: `A${2300 + index}`,
+      title: `Plain ${index}`,
+      waiting: 'owner' as const,
+    }));
+    const topic: Fake['topics'] = [
+      {
+        id: 'A2200',
+        title: 'One topic, many open',
+        at: '2026-12-23T10:00:00.000Z',
+        items: [...plain, { id: 'A2399', title: 'Allow the command', waiting: 'owner' as const }],
+      },
+    ];
+    const { client } = world(topic, undefined, {
+      own: [{ id: 'A2399', title: 'Allow the command', request: true, topic: 'A2200' }],
+    });
+    const page = await agendaAll(client, options());
+    expect(page).toContain('A2399');
+    expect(page).toContain('asked: Allow the command');
+  });
+
+  test('his answer and a Request on NO topic keep their room beside eight topics of long texts: never "Not shown"', async () => {
+    const long = 'ä'.repeat(500);
+    const eight: Fake['topics'] = Array.from({ length: 8 }, (_, index) => ({
+      id: `A${2400 + index}`,
+      title: `Crowded topic ${index}`,
+      at: `2026-12-23T1${index}:00:00.000Z`,
+      items: [0, 1, 2].map(item => ({
+        id: `A${2500 + index * 3 + item}`,
+        title: `${long}${index}${item}`,
+        waiting: 'owner' as const,
+      })),
+    }));
+    const { client } = world(eight, undefined, {
+      own: [
+        { id: 'A2990', title: 'Answered, on no topic', answered: { said: 'go ahead' } },
+        { id: 'A2991', title: 'Allow it, on no topic', request: true },
+      ],
+    });
+    const page = await agendaAll(client, options());
+    expect(Buffer.byteLength(page)).toBeLessThanOrEqual(ALL_MAX_BYTES);
+    expect(page).toContain('A2990');
+    expect(page).toContain('his answer: choice "go ahead"');
+    expect(page).toContain('A2991  [Request]');
+    expect(page).not.toContain('Not shown: 1 answered item on no topic');
+    expect(page).not.toContain('Not shown: 1 more open items on no topic');
+    // The count of what was left out is never lower than the truth: every open item that no line names is in "Not listed".
+    expect(page).toMatch(/Not listed: \d+ open items/u);
+  });
+
+  test('an answer cut to fit a line says how to read the rest, on a topic and on no topic; a short one says nothing', async () => {
+    const wordy = 'w'.repeat(300);
+    const topics: Fake['topics'] = [
+      {
+        id: 'A3100',
+        title: 'Wordy topic',
+        at: '2026-12-23T10:00:00.000Z',
+        items: [
+          {
+            id: 'A3101',
+            title: 'Long answer',
+            waiting: 'ferret' as const,
+            answer: { effect: 'choose', choice: wordy },
+          },
+          {
+            id: 'A3102',
+            title: 'Short answer',
+            waiting: 'ferret' as const,
+            answer: { effect: 'choose', choice: 'yes' },
+          },
+        ],
+      },
+    ];
+    const { client } = world(topics, undefined, { own: [{ id: 'A3190', title: 'Loose', answered: { said: wordy } }] });
+    const page = await agendaAll(client, options());
+    expect(page).toContain('(cut; the rest: fy topic agenda show A3101)');
+    expect(page).toContain('(cut; the rest: fy topic agenda show A3190)');
+    expect(page).not.toContain('fy topic agenda show A3102)');
+  });
+
+  test('when his answers alone fill the page: the later topics shrink to a line, then are named as not shown, and the page stays within 8 KB', async () => {
+    const wordy = 'v'.repeat(160);
+    const forty: Fake['topics'] = Array.from({ length: 40 }, (_, index) => ({
+      id: `A${3200 + index}`,
+      title: `Answered crowd ${index}`,
+      at: `2026-12-${String(10 + (index % 12)).padStart(2, '0')}T10:00:00.000Z`,
+      items: [0, 1, 2].map(item => ({
+        id: `A${3300 + index * 3 + item}`,
+        title: `${wordy}${index}.${item}`,
+        waiting: 'ferret' as const,
+        answer: { effect: 'choose', choice: `${wordy}ok` },
+      })),
+    }));
+    const { client } = world(forty, undefined, {
+      own: [{ id: 'A3990', title: 'Loose answered', answered: { said: 'yes' } }],
+    });
+    const page = await agendaAll(client, options());
+    expect(Buffer.byteLength(page)).toBeLessThanOrEqual(ALL_MAX_BYTES);
+    expect(page).toMatch(/\d+ topics? shown as one line/u);
+    expect(page).toMatch(/Not shown: \d+ topics/u);
+    // The first topic still stands whole, with his words.
+    expect(page).toContain('his answer:');
+  });
+
   test('on a small home the page is as it was: nothing is left with its title on purpose', async () => {
     const page = await agendaAll(world(SIX).client, options());
     expect(page).not.toContain('to keep this page short');

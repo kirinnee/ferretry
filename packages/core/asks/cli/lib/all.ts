@@ -49,8 +49,8 @@ const OLD_ANSWERED = 5;
 const NO_TOPIC_ITEMS = 12;
 /** Answered items on no topic listed (the same cap as the list that gives them). */
 const OWN_ANSWERED = 20;
-/** Kept back from the budget for the footer lines (about 1,100 bytes when every one appears, and the ids of unread topics). */
-const FOOTER_BYTES = 1_300;
+/** Kept back from the budget for the footer lines (about 1,500 bytes when every one appears, and the ids of unread topics). */
+const FOOTER_BYTES = 1_700;
 /** The ids of unread topics named in the footer. */
 const UNREAD_IDS_NAMED = 10;
 
@@ -191,6 +191,10 @@ const sayAnswer = (reply: NonNullable<AgendaReadShape['agenda']['rounds'][number
   ];
   return plain(parts.join(' '), 200);
 };
+
+/** Said after an answer that was cut to fit a line (`plain` ends a cut text with "…"): the one command that reads the rest, topic or no topic. */
+const restOfAnswer = (said: string, id: string): string =>
+  said.endsWith('…') ? `  (cut; the rest: fy topic agenda show ${id})` : '';
 
 /** How long ago, in the one unit that fits; an unreadable instant says nothing. */
 function ago(at: string, nowMs: number): string {
@@ -452,6 +456,7 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
     readonly shape: (items: readonly ItemView[]) => TopicView;
   }
   const plans: Plan[] = [];
+  const requestIds = new Set(ownList.items.filter(item => item.request === true).map(item => item.id));
   mine.forEach((row, index) => {
     const read = readsById.get(row.id);
     if (read === undefined) return;
@@ -461,7 +466,16 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
     const answeredNow = answeredAll.filter(each => each.action !== 'got-it');
     // While open items wait too, only a few answered ones are listed, so the open ones stay on the page; the rest are counted.
     const answeredShown = open.length > 0 ? answeredNow.slice(0, ANSWERED_PER_TOPIC) : answeredNow;
-    const chosen = [...answeredShown, ...open].slice(0, ITEMS_PER_TOPIC);
+    // A Request on the topic is never cut by the six: the open items that are Requests come before the others (the list gives them newest
+    // first, so six newer plain items would otherwise push one off), and the plain ones fill what room is left.
+    const openRequests = open.filter(each => requestIds.has(each.id));
+    const openPlain = open.filter(each => !requestIds.has(each.id));
+    const answeredKept = answeredShown.slice(0, ITEMS_PER_TOPIC);
+    const room = Math.max(0, ITEMS_PER_TOPIC - answeredKept.length - openRequests.length);
+    const chosen = [
+      ...answeredKept,
+      ...(openRequests.length === 0 ? open.slice(0, room) : [...openRequests, ...openPlain.slice(0, room)]),
+    ];
     const answeredListed = chosen.filter(each => each.state === 'answered').length;
     const shape = (items: readonly ItemView[]): TopicView => ({
       id: row.id,
@@ -495,7 +509,6 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
   const every: Wanted[] = ordered.flatMap(plan => plan.chosen.map((summary, at): Wanted => ({ summary, plan, at })));
   // Order of the reads: (1) every answered item, (2) every open item that is a Request (the topic read does not mark those, the first read does,
   // by id), (3) the other open items. The budget cuts only (3): what he said and what stops work are always read, and the pool of eight holds them.
-  const requestIds = new Set(ownList.items.filter(item => item.request === true).map(item => item.id));
   const answeredFirst = every.filter(each => each.summary.state === 'answered');
   const requestsNext = every.filter(each => each.summary.state !== 'answered' && requestIds.has(each.summary.id));
   const others = every.filter(each => each.summary.state !== 'answered' && !requestIds.has(each.summary.id));
@@ -651,7 +664,7 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
   const itemLines = (item: ItemView): string[] => [
     `    ${item.id}  [${item.type}]  ${TURN_WORDS[item.turn]}  · ${item.turn === 'answered' ? 'answered' : 'raised'} ${stamp(item.at, nowMs)}`,
     `      asked: ${item.asked}`,
-    ...(item.said === '' ? [] : [`      his answer: ${item.said}`]),
+    ...(item.said === '' ? [] : [`      his answer: ${item.said}${restOfAnswer(item.said, item.id)}`]),
   ];
   interface Drawn {
     readonly view: TopicView;
@@ -671,10 +684,10 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
       : [];
   const openMoreLine = (view: TopicView, extra: number): string[] =>
     view.openMore + extra > 0 ? [`    …and ${view.openMore + extra} more open: fy topic show ${view.id}`] : [];
-  const closedLine = (view: TopicView): string[] =>
-    view.moreClosed
-      ? [`    older closed items are not listed: fy topic agenda ls --topic ${view.id} --state closed`]
-      : [];
+  // Asked only for a topic with older closed items.
+  const closedLine = (view: TopicView): string[] => [
+    `    older closed items are not listed: fy topic agenda ls --topic ${view.id} --state closed`,
+  ];
   let hidden = 0;
   let hiddenAnswered = 0;
   let shrunk = 0;
@@ -720,6 +733,40 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
     hidden += 1;
     hiddenAnswered += view.answered;
   }
+  // WHAT HE ANSWERED ON NO TOPIC, AND THE REQUESTS ON NO TOPIC, are held in round 1 too (after every topic's own answers, before round 2): the
+  // ordinary open items of the topics must never push them to "Not shown". They are printed where they always stood.
+  const answeredNoTopicBlock = (item: OwnItem): string[] => [
+    `  ${item.id}${item.request === true ? '  [Request]' : ''}  ${plain(item.title, 100)}  · answered ${stamp(item.at, nowMs)}${item.said === undefined || item.said === '' ? '' : ` · his answer: ${item.said}${restOfAnswer(item.said, item.id)}`}`,
+  ];
+  const noTopicBlock = (item: OwnItem): string[] => [
+    `  ${item.id}${item.request === true ? '  [Request]' : ''}  ${plain(item.title, 100)}  · ${
+      item.waiting === 'ferret'
+        ? 'the owner replied, your turn'
+        : item.waiting === 'snoozed'
+          ? 'put on Later by him'
+          : 'asked, no answer yet'
+    } · since ${stamp(item.at, nowMs)}`,
+  ];
+  const answeredNoTopicHeader = `Items${topicsFailure === undefined ? ' on no topic' : ''} that he answered, newest first (your turn):`;
+  const noTopicHeader =
+    topicsFailure === undefined
+      ? 'Open items on no topic:'
+      : 'Open items (topics are off, so none is shown with its topic):';
+  const held = new Set<string>();
+  let answeredHeaderHeld = false;
+  let noTopicHeaderHeld = false;
+  for (const item of answeredNoTopic) {
+    const block = [...(answeredHeaderHeld ? [] : [answeredNoTopicHeader]), ...answeredNoTopicBlock(item)];
+    if (!reserve(block)) continue;
+    answeredHeaderHeld = true;
+    held.add(item.id);
+  }
+  for (const item of noTopic.filter(each => each.request === true)) {
+    const block = [...(noTopicHeaderHeld ? [] : [noTopicHeader]), ...noTopicBlock(item)];
+    if (!reserve(block)) continue;
+    noTopicHeaderHeld = true;
+    held.add(item.id);
+  }
   // Round 2: what is left of the page, topic by topic.
   let omittedOpen = 0;
   for (const entry of drawn) {
@@ -736,7 +783,10 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
       }
     });
     omittedOpen += entry.omitted;
-    entry.openLine = reserve(openMoreLine(view, entry.omitted)) && view.openMore + entry.omitted > 0;
+    const wantsLine = view.openMore + entry.omitted > 0;
+    entry.openLine = wantsLine && reserve(openMoreLine(view, entry.omitted));
+    // The line that says "and N more open" did not fit: the ones it would have counted are counted in the note instead, never nowhere.
+    if (wantsLine && !entry.openLine) omittedOpen += view.openMore;
     entry.closedLine = view.moreClosed && reserve(closedLine(view));
   }
   let byChoiceShown = 0;
@@ -782,32 +832,24 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
   }
 
   let answeredHidden = 0;
-  if (answeredNoTopic.length > 0)
-    fit([`Items${topicsFailure === undefined ? ' on no topic' : ''} that he answered, newest first (your turn):`]);
+  if (answeredNoTopic.length > 0) {
+    if (answeredHeaderHeld) lines.push(answeredNoTopicHeader);
+    else fit([answeredNoTopicHeader]);
+  }
   for (const item of answeredNoTopic) {
-    const block = [
-      `  ${item.id}${item.request === true ? '  [Request]' : ''}  ${plain(item.title, 100)}  · answered ${stamp(item.at, nowMs)}${item.said === undefined || item.said === '' ? '' : ` · his answer: ${item.said}`}`,
-    ];
-    if (!fit(block)) answeredHidden += 1;
+    const block = answeredNoTopicBlock(item);
+    if (held.has(item.id)) lines.push(...block);
+    else if (!fit(block)) answeredHidden += 1;
   }
   let noTopicHidden = 0;
-  if (noTopic.length > 0)
-    fit([
-      topicsFailure === undefined
-        ? 'Open items on no topic:'
-        : 'Open items (topics are off, so none is shown with its topic):',
-    ]);
+  if (noTopic.length > 0) {
+    if (noTopicHeaderHeld) lines.push(noTopicHeader);
+    else fit([noTopicHeader]);
+  }
   for (const [index, item] of noTopic.entries()) {
-    const turn =
-      item.waiting === 'ferret'
-        ? 'the owner replied, your turn'
-        : item.waiting === 'snoozed'
-          ? 'put on Later by him'
-          : 'asked, no answer yet';
-    const block = [
-      `  ${item.id}${item.request === true ? '  [Request]' : ''}  ${plain(item.title, 100)}  · ${turn} · since ${stamp(item.at, nowMs)}`,
-    ];
-    if (index >= NO_TOPIC_ITEMS || !fit(block)) noTopicHidden += 1;
+    const block = noTopicBlock(item);
+    if (held.has(item.id)) lines.push(...block);
+    else if (index >= NO_TOPIC_ITEMS || !fit(block)) noTopicHidden += 1;
   }
 
   const notes: string[] = [];
