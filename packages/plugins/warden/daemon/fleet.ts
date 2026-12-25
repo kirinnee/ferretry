@@ -278,7 +278,18 @@ export async function exchangeSends(conversation: ConversationApi, ferret: Ferre
     if (listed.nextCursor === undefined || listed.nextCursor === null) break;
     cursor = listed.nextCursor;
   }
-  return withBatchMembers(sends, (await conversation.queue(ferret)).messages);
+  const queued = (await conversation.queue(ferret)).messages;
+  // The label a message was sent with lives on the queue's copy of it (the ledger does not hold it).
+  const labels = new Map(
+    queued.flatMap(message => (message.label === undefined ? [] : [[message.id, message.label] as const])),
+  );
+  return withBatchMembers(
+    sends.map(send => {
+      const label = send.sendId === undefined ? undefined : labels.get(send.sendId);
+      return label === undefined ? send : { ...send, label };
+    }),
+    queued,
+  );
 }
 
 /** What the sweep reads of the liveness monitor for one ferret (today's `wardenFleetSession` overlay, `fyd.ts`). */
@@ -408,15 +419,19 @@ export type LimitedFerrets = ReadonlyMap<string, number | undefined>;
  * for it is due to be resumed: `waiting` names the ferrets the Warden remembers waiting, and each one whose limit is no
  * longer published is read again through its prompt, which still carries the limit (and its past reset time) while the
  * session document says it is parked on one. A ferret whose prompt cannot be read is simply not limited this sweep.
+ * `strict`: a read of the pane limits that fails THROWS instead of answering "none" (the stop ladder reads "none" as "running", so it
+ * would rather change nothing in that look).
  */
 export async function limitedFerrets(
   ferrets: Pick<FerretsApi, 'paneLimits' | 'prompt'>,
   waiting: readonly string[] = [],
+  strict = false,
 ): Promise<LimitedFerrets> {
   const limited = new Map<string, number | undefined>();
   try {
     for (const limit of (await ferrets.paneLimits?.()) ?? []) limited.set(limit.ferret, limit.retryAt);
-  } catch {
+  } catch (error) {
+    if (strict) throw error;
     return new Map();
   }
   for (const id of waiting) {

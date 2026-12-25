@@ -413,10 +413,12 @@ export default definePlugin({
         naturallyIdempotent: 'sets the ferret’s one skip decision: a repeat rewrites the same decision',
       }),
 
+      // KEPT as names only (docs/security/held-board.md): the app writes each project's id and name, in their order, so kept
+      // tasks do not stand under a bare id. The folder and the merge order of the answer are never put on the device.
       route('GET /v1/board/projects', {
         minimum: 'operator',
         caller: 'any',
-        noStore: true,
+        keep: true,
         audit: read,
         guard: { none: 'project names and paths only' },
       }),
@@ -765,7 +767,7 @@ export default definePlugin({
           { flag: '-f, --file <path>', help: 'the spec as Markdown (- reads standard input)' },
           {
             flag: '--template <kind>',
-            help: 'print the spec template of a kind (find-out | make | act | watch) and write nothing',
+            help: 'print the spec template of a kind (find-out | make | act | watch), or of a tiny task with a loop (tiny: three lines), and write nothing',
           },
           { flag: '--open-work [all]', help: 'print the open tasks this plan must fit; `all` lifts the cut' },
         ],

@@ -167,7 +167,7 @@ describe('a fy new under the owner’s untriaged ask', () => {
     await focus.setFocus('lead', { id: 'F1' }, 'Footer', { anchor: true });
 
     // Act / Assert
-    should(await subject.newUnderRefusal('lead')).containEql('fy task triage &F1 --kind');
+    should(await subject.newUnderRefusal('lead')).containEql('fy task triage F1 --kind');
     should(await subject.newUnderRefusal('lead')).containEql('fy new --task <other task>');
     should(await subject.newUnderRefusal('lead')).containEql('fy task focus <other task>');
     should(await subject.newUnderRefusal('other')).be.undefined();
@@ -214,7 +214,7 @@ describe('a session started with a brief', () => {
 
     // Assert
     should(opened.notes).have.length(1);
-    should(opened.notes[0]).containEql('fy task triage &F1 --kind');
+    should(opened.notes[0]).containEql('fy task triage F1 --kind');
     should(opened.triage).equal(opened.notes[0]);
     should(opened.project).equal('Ferretry');
     should(stored(ports, 'F1')).match({
@@ -549,7 +549,7 @@ describe('a session started with a brief', () => {
       should(delegation?.parent).be.null();
       should(delegation).not.have.property('parentFrom');
       should(notes).deepEqual([
-        "The helper's task has no parent, so it is at the top level of the board: `fy task reparent &F2 --parent <id>` moves it, and `fy task focus <id>` (or `--task <id>`) says where your helpers' tasks go next time.",
+        "The helper's task has no parent, so it is at the top level of the board: `fy task reparent F2 --parent <id>` moves it, and `fy task focus <id>` (or `--task <id>`) says where your helpers' tasks go next time.",
       ]);
       should(opened.card?.parent).be.null();
       should(stored(ports, 'F2').parent).be.null();
@@ -1122,7 +1122,7 @@ describe('a session started with a brief', () => {
     should(adopted).deepEqual(['worker']);
     should(opened.card?.projectId).equal(OTHER_PROJECT);
     should(opened.notes[0]).equal('Home was registered as a project, so the task is on its board.');
-    should(opened.notes[1]).containEql('fy task triage &F1 --kind');
+    should(opened.notes[1]).containEql('fy task triage F1 --kind');
   });
 
   it('should keep a start on its board when registering does nothing or fails, and never ask for a filed one', async () => {
@@ -1211,7 +1211,7 @@ describe("a ferret's done on the board", () => {
     should(told).have.length(1);
     should(told[0]?.ferret).equal('lead');
     should(told[0]?.message).containEql('&F2 is still in New');
-    should(told[0]?.message).containEql('fy task triage &F2 --kind');
+    should(told[0]?.message).containEql('fy task triage F2 --kind');
   });
 
   it('should tell the owner of a make task at work that no round passed: its done moves nothing, with the one next step', async () => {
@@ -1256,6 +1256,50 @@ describe("a ferret's done on the board", () => {
       { task: 'F2', start: true },
       { task: 'F2', start: false },
     ]);
+  });
+
+  it('should tell the ferret of a tiny, clear task where no review can run to finish it itself, and wake it for that', async () => {
+    const told: { ferret: string; message: string; key: string }[] = [];
+    const starts: unknown[] = [];
+    const reviews = new MemoryReviewMarks('on');
+    reviews.noRounds = 'no-git';
+    const work = { kind: 'make' as const, stage: 'work' as const, triage: triage({ size: 'tiny' }) };
+    const { subject, focus } = build({
+      told,
+      reviews,
+      tell: async (ferret, message, key, about) => {
+        told.push({ ferret, message, key });
+        starts.push(about);
+      },
+      // Where nobody is asked (a tiny, clear task), the gate still answers a key of its own for each done.
+      unreviewed: async () => ({ key: '1700000000000' }),
+      cards: [boardTask({ id: 'F2', owner: 'lead', assignee: 'child', ask: AGENT_ASK, work })],
+    });
+    focus.focused.set('child', { id: 'F2' });
+
+    await subject.signalled('child', 'shipped it');
+
+    should(told).have.length(1);
+    should(told[0]?.message).containEql("child's done leaves &F2 at work: no review can run here and it needs none");
+    should(told[0]?.message).containEql('fy task stage F2 built --reason');
+    should(starts).deepEqual([{ task: 'F2', start: true }]);
+  });
+
+  it('should say nothing of a done on a tiny, clear task that is built already', async () => {
+    const told: { ferret: string; message: string; key: string }[] = [];
+    const reviews = new MemoryReviewMarks('on');
+    reviews.noRounds = 'no-git';
+    const work = { kind: 'make' as const, stage: 'built' as const, triage: triage({ size: 'tiny' }) };
+    const { subject, focus } = build({
+      told,
+      reviews,
+      cards: [boardTask({ id: 'F2', owner: 'lead', assignee: 'child', ask: AGENT_ASK, work })],
+    });
+    focus.focused.set('child', { id: 'F2' });
+
+    await subject.signalled('child', 'shipped it');
+
+    should(told.filter(each => each.message.includes('no review can run'))).have.length(0);
   });
 
   it('should log, and never throw, when nobody can be told that a task was not reviewed', async () => {
@@ -1320,7 +1364,7 @@ describe("a ferret's done on the board", () => {
     // Assert
     should(told).have.length(1);
     should(told[0]?.message).containEql('&F2 is still in New');
-    should(told[0]?.message).containEql('fy task triage &F1 --kind');
+    should(told[0]?.message).containEql('fy task triage F1 --kind');
     should(running).be.empty();
   });
 
@@ -1347,9 +1391,9 @@ describe("a ferret's done on the board", () => {
 
     // Assert
     should(told[0]?.ferret).equal('lead');
-    should(told[0]?.message).containEql('fy task triage &F2 --kind');
-    should(told[0]?.message).containEql('fy task stage &F2 built');
-    should(told[0]?.message).containEql('fy task stage &F2 done');
+    should(told[0]?.message).containEql('fy task triage F2 --kind');
+    should(told[0]?.message).containEql('fy task stage F2 built');
+    should(told[0]?.message).containEql('fy task stage F2 done');
     should(told[0]?.message).containEql('Do not run `fy signal done`');
     should(told[0]?.message).not.containEql('then say done again');
     should(afterFirst).equal('triage');
@@ -1393,8 +1437,8 @@ describe("a ferret's done on the board", () => {
 
     // Assert
     should(told[0]?.message).containEql('its PR is still open: wait for the merge');
-    should(told[0]?.message).containEql('fy task stage &F2 done');
-    should(told[0]?.message).not.containEql('fy task stage &F2 built');
+    should(told[0]?.message).containEql('fy task stage F2 done');
+    should(told[0]?.message).not.containEql('fy task stage F2 built');
   });
 
   it('should say only "done" for a task that is not a make task and has no PR: there is no built to pass', async () => {
@@ -1411,8 +1455,8 @@ describe("a ferret's done on the board", () => {
     await subject.signalled('child', 'shipped it');
 
     // Assert
-    should(told[0]?.message).containEql('fy task stage &F2 done');
-    should(told[0]?.message).not.containEql('fy task stage &F2 built');
+    should(told[0]?.message).containEql('fy task stage F2 done');
+    should(told[0]?.message).not.containEql('fy task stage F2 built');
   });
 
   it('should log, and never throw, when the notice itself cannot be sent', async () => {

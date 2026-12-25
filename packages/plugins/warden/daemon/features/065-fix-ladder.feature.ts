@@ -5,6 +5,8 @@ import { hasOpenQuestion, livenessTargets } from '../fleet.ts';
 import { authorizeWardenResume } from '../resume-guard.ts';
 import { WardenStuckLadder, type StuckLadderPorts } from '../lib/stuck-ladder.ts';
 import { liveGate } from '../lib/stuck-gate.ts';
+import { MACHINE_HELD } from '../lib/fix-ladder.ts';
+import { daemonBusy } from '../lib/jev-memory.ts';
 import { scalars, stopwatch } from './shared.ts';
 import type { WardenFeature } from './types.ts';
 
@@ -58,9 +60,12 @@ export default {
             : config.mayActAlone.nudge;
       if (!allowed) return 'this act was switched off';
       const machine = kernel.loop?.machineHold?.();
-      if (machine?.shedOptional === true) return 'the machine is overloaded';
-      if (act === 'restart' && (machine === undefined || machine.holdStarts))
-        return 'the machine holds starts or its reading is unavailable';
+      // A nudge is one typed line into a pane that already exists (no process, no model call): the one act that is needed MOST
+      // when the machine is busy, so it waits only when the DAEMON itself is late or out of memory. The others stay shed for load.
+      if (act === 'nudge') {
+        if (daemonBusy(machine, kernel.loop?.machineStrain?.())) return MACHINE_HELD.daemonBusy;
+      } else if (machine?.shedOptional === true) return MACHINE_HELD.overloaded;
+      if (act === 'restart' && (machine === undefined || machine.holdStarts)) return MACHINE_HELD.startsHeld;
       return await liveGate(
         {
           ferret: async ferret => {

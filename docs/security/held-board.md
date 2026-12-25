@@ -5,7 +5,7 @@ summary: The Board's lane pages, lane counts and one task's read held on this de
 
 # The Board's held pages on this device
 
-So the board opens on a bad link, three Board reads are `keep: true` reads held in the device's held store (see
+So the board opens on a bad link, four Board reads are `keep: true` reads held in the device's held store (see
 [the device's held reads](held-reads.md): sealed per machine, a speed bump, wiped on unpair, `4403`, a changed standing and
 a grant refusal, bounded). They were `noStore`; each dropped it and says why in the manifest entry beside `keep`.
 
@@ -15,6 +15,10 @@ a grant refusal, bounded). They were `noStore`; each dropped it and says why in 
 - `GET /v1/board/counts` — the header's numbers and each lane's count.
 - `GET /v1/board/tasks/:taskId` (and its former path) — one task in full. **Tag only today:** it answers an etag and a
   `304`, but the app reads it with a plain read, so the device holds no copy of it yet (declared gap, rv1 L1).
+
+- `GET /v1/board/projects` — **the names only**: each project's id and name, in their order, so a held task does not stand
+  under a bare id. The app cuts them out of the answer before it keeps them; the folder and the merge order are never on the
+  device. It is sent no tag: the list is always read whole. A grant refusal leaves an empty list behind.
 
 **What is at rest** is the authored text of tasks as the board draws it: titles, summaries, now / done / next, PR links and
 their state, lanes, who owns a task, the text of an ask a task shows, and each task's structural history plus its newest

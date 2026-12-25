@@ -117,7 +117,8 @@ it('a file copied in while the daemon was down waits after the start too; with t
       changes: [
         "runtime 'amber' would run on login 'birch' instead of 'amber'",
         "limits set on 'amber' would no longer stop it",
-        "until you say yes, or login 'amber' is removed, this file is not used",
+        'until you say yes, this file is not used',
+        'a new runtime sets “login=birch”; sets “profile=ferretry-claude”',
       ],
     },
   ]);
@@ -128,6 +129,42 @@ it('a file copied in while the daemon was down waits after the start too; with t
   expect(
     await until(
       () => loginOf('amber'),
+      login => login === 'birch',
+    ),
+  ).toBe('birch');
+});
+
+it('a plain first file that came while the daemon was down waits: the logins and the other runtimes go on, and a start on it says why', async () => {
+  await daemon.restart(async () => {
+    await writeFile(at('runtimes/evening.yaml'), 'login: birch\nprofile: ferretry-claude\n');
+  });
+  expect(await until(waiting, paths => paths.length > 0)).toEqual(['runtimes/evening.yaml']);
+  // Allowed in the row before: birch's own runtime, on the same login as the file that waits.
+  expect(
+    await until(
+      () => loginOf('amber'),
+      login => login !== undefined,
+    ),
+  ).toBe('birch');
+  expect(await loginOf('evening')).toBeUndefined();
+
+  const start = await daemon.call('POST', '/v1/ferrets', {
+    folder: daemon.project,
+    runtime: 'evening',
+    mode: 'interactive',
+  });
+  expect(start.status).toBeGreaterThanOrEqual(400);
+  expect(start.text).toContain('A change to this runtime waits for your yes under Needs you.');
+
+  const pending = (await daemon.call('GET', '/v1/config/status')).json.pending as { path: string; etag: string }[];
+  const allowed = await daemon.call('POST', '/v1/config/confirm', {
+    path: 'runtimes/evening.yaml',
+    etag: pending[0]?.etag,
+  });
+  expect(allowed.status).toBe(200);
+  expect(
+    await until(
+      () => loginOf('evening'),
       login => login === 'birch',
     ),
   ).toBe('birch');

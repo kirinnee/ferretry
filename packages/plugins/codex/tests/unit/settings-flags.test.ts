@@ -227,10 +227,10 @@ describe('launchFlagsLoosen: only a permission switch the item did not already c
         ],
       ),
     ).toEqual([
-      'a launch flag sets the permission mode (--sandbox)',
-      'a launch flag sets the permission mode (--full-auto)',
-      'a launch flag sets the permission mode (-c approval_policy)',
-      'a launch flag sets the permission mode (-c sandbox_mode)',
+      'the launch flag --sandbox is not used: Ferretry drops it at every start',
+      'the launch flag --full-auto is not used: Ferretry drops it at every start',
+      'the launch flag -c approval_policy is not used: Ferretry drops it at every start',
+      'the launch flag -c sandbox_mode is not used: Ferretry drops it at every start',
     ]);
     expect(
       launchFlagsLoosen([], ['--dangerously-bypass-approvals-and-sandbox', '-a', 'never', '-s', 'x']),
@@ -252,12 +252,12 @@ describe('launchFlagsLoosen: only a permission switch the item did not already c
         ],
       ),
     ).toEqual([
-      'a launch flag sets the permission mode (-s)',
-      'a launch flag sets the permission mode (-a)',
-      'a launch flag sets the permission mode (--yolo)',
-      'a launch flag sets the permission mode (-p)',
-      'a launch flag sets the permission mode (-c mcp_servers)',
-      'a launch flag sets the permission mode (-c mcp_servers.ferretry.enabled)',
+      'the launch flag -s is not used: Ferretry drops it at every start',
+      'the launch flag -a is not used: Ferretry drops it at every start',
+      'the launch flag --yolo is not used: Ferretry drops it at every start',
+      'the launch flag -p is not used: Ferretry drops it at every start',
+      'the launch flag -c mcp_servers is not used: Ferretry drops it at every start',
+      'the launch flag -c mcp_servers.ferretry.enabled is not used: Ferretry drops it at every start',
     ]);
     expect(launchFlagsLoosen([], ['--profile=x', '-c', 'profile="x"'])).toHaveLength(2);
   });
@@ -364,17 +364,43 @@ function world() {
 }
 
 describe('through the real writer', () => {
-  test('an agent adding ordinary flags of any name is applied at once, and the flags are in effect', async () => {
+  // Changed 2026-12-23 (the second program hold). This test, written 2026-11-16 under owner decision !A525 ("allow ANY flag in
+  // Codex settings items, remove the allowlist: else lots of things can't be done"), said an AGENT adding flags of any name
+  // is applied at once. !A525 is about what may be WRITTEN there at all, and that stays: every flag is still accepted, nothing
+  // is refused, and a person's own edit never waits. What changed is that a flag an AGENT adds which is not on the short
+  // harmless list now waits for ONE press by the owner ("more rights and new programs still wait for you", said to the owner
+  // 2026-12-23). The test that follows keeps the old line for the flags that are harmless (a model name); the next one pins
+  // the new wait. The line "any flag is accepted" is kept by the person's test and by the launch tests.
+  test('an agent adding only harmless flags (a model name) is applied at once, and the flags are in effect', async () => {
     const { agent, files, inEffect } = world();
     await files.reload();
     await agent.run(call({ tool: 'config.write', path: PATH, text: BASE }), ferret);
     const answer = await agent.run(
-      call({ tool: 'config.write', path: PATH, text: `${BASE}flags:\n  - --some-future-flag\n  - --search\n` }),
+      call({ tool: 'config.write', path: PATH, text: `${BASE}flags:\n  - --model\n  - o3\n` }),
       ferret,
     );
     expect(answer.summary).toBe(`Wrote ${PATH}; it is in effect.`);
     expect(files.status().held).toEqual([]);
-    expect(inEffect()?.flags).toEqual(['--some-future-flag', '--search']);
+    expect(inEffect()?.flags).toEqual(['--model', 'o3']);
+  });
+
+  test('an agent adding a flag that is not on the harmless list WAITS for one press, nothing is refused, and the tighter version stays', async () => {
+    const { agent, files, inEffect } = world();
+    await files.reload();
+    await agent.run(call({ tool: 'config.write', path: PATH, text: BASE }), ferret);
+    const answer = await agent.run(
+      call({
+        tool: 'config.write',
+        path: PATH,
+        text: `${BASE}flags:\n  - --some-future-flag\n  - --another-future-flag\n`,
+      }),
+      ferret,
+    );
+    expect(answer.summary).toContain('--some-future-flag');
+    expect(answer.summary).toContain(`fy config confirm ${PATH}`);
+    expect(inEffect()?.flags).toBeUndefined();
+    // ONE press takes every flag of the edit together.
+    expect(files.status().held.map(held => held.path)).toEqual([PATH]);
   });
 
   test('an agent adding a sandbox flag is HELD for the owner, and the tighter version stays in effect', async () => {
@@ -385,7 +411,7 @@ describe('through the real writer', () => {
       call({ tool: 'config.write', path: PATH, text: `${BASE}flags:\n  - --sandbox\n  - danger-full-access\n` }),
       ferret,
     );
-    expect(answer.summary).toContain('a launch flag sets the permission mode (--sandbox)');
+    expect(answer.summary).toContain('the launch flag --sandbox is not used: Ferretry drops it at every start');
     expect(answer.summary).toContain(`fy config confirm ${PATH}`);
     expect(answer.summary).not.toContain('--confirms');
     expect(inEffect()?.flags).toBeUndefined();
@@ -399,6 +425,7 @@ describe('through the real writer', () => {
       .writer()
       .write({ plugin: 'codex', def: CODEX_SETTINGS, name: 'a' } as never, `${BASE}flags:\n  - --full-auto\n`, {
         confirmedLoosening: true,
+        byPerson: true,
       });
     expect(outcome.kind).toBe('written');
     expect(files.status().held).toEqual([]);

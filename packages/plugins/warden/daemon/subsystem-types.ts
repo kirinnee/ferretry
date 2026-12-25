@@ -59,7 +59,7 @@ export interface WardenHost {
   /** Pulls, when it is on: the timing of every check on a pull request a ferret holds (CI waits), and GitHub asked afresh for a PR before the done check stops a reviewer or a waiting builder. Off: no CI wait is judged and no reviewer or waiting builder is stopped. */
   readonly pulls?: () => PullsApi | undefined;
   /** The Warden's own decision API, asked only for a command prompt the fixed rules have no opinion on; it may only refuse. Absent: rules only. */
-  readonly decisions?: Pick<WardenDecisions, 'decide'>;
+  readonly decisions?: Pick<WardenDecisions, 'decide' | 'bindSpend'>;
   /** Terminals, when it is on: the liveness look at each ferret's own pane. Off, the liveness checks do not run. */
   readonly terminals?: () => TerminalsApi | undefined;
   /** MCP, when it is on: tells whether a server a ferret misses is still there. Off: a row is kept until the ferret stops or launches again. */

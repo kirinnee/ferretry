@@ -157,3 +157,19 @@ export const heldClosedMessages = (input: {
 /** Said to the owner when something answers an item through the generic path: the item stays, and what he typed is kept in the sentence. */
 export const refusedAnswerWords = (typed: string | undefined, sentTo: string | undefined): string =>
   `${typed === undefined ? '' : `Your words${sentTo === undefined ? '' : ` were sent to ${sentTo}`}: “${typed}”. `}This item is answered with its own buttons; nothing was approved or changed.`;
+
+/** The fewest characters of the task's own title worth telling (an ellipsis and a word or two). */
+const MIN_TITLE_ROOM = 12;
+
+/**
+ * "<task title><tail>": the task named by its own title (never its id), cut at a word so the whole is at most a title's length; `plain`
+ * (the sentence that names no task) when the Board gave no title. An owner who reads only the agenda cannot tell "A task has stopped
+ * moving" from the next one; the title tells him which.
+ */
+export const titledItem = (taskTitle: string | undefined, tail: string, plain: string): string => {
+  // A tail that leaves almost no room (a long callsign in it) would leave a title that names nothing: the plain sentence then.
+  const room = NOTICE_TITLE_LENGTH - tail.length;
+  return taskTitle === undefined || taskTitle.trim() === '' || room < MIN_TITLE_ROOM
+    ? plain
+    : `${clipAtWord(taskTitle, room)}${tail}`;
+};

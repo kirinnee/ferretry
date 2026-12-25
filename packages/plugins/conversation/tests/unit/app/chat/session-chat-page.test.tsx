@@ -116,12 +116,12 @@ describe('the account the composer’s tools are given', () => {
     draw({ session: ferretView('shared', { config, state } as never) }).root.findByType(Composer).props.account;
 
   test('is the ferret’s LOGIN (the name Usage’s feed is keyed by), never its runtime’s name', () => {
-    expect(accountOf({ login: 'llm1', runtime: 'claude-llm1' })).toEqual({ agent: 'llm1' });
+    expect(accountOf({ login: 'team1', runtime: 'claude-team1' })).toEqual({ agent: 'team1' });
   });
 
   test('carries the usage the ferret’s own monitor stamped, with or without a login', () => {
-    expect(accountOf({ login: 'llm1' }, { usage5hPercent: 12, usageWeeklyPercent: 38 })).toEqual({
-      agent: 'llm1',
+    expect(accountOf({ login: 'team1' }, { usage5hPercent: 12, usageWeeklyPercent: 38 })).toEqual({
+      agent: 'team1',
       usage: { usage5hPercent: 12, usageWeeklyPercent: 38 },
     });
     expect(accountOf({}, { usage5hPercent: 12 })).toEqual({ usage: { usage5hPercent: 12 } });
@@ -1030,6 +1030,57 @@ describe('the issue line', () => {
     mounted.push(failed);
     expect(told).toEqual([true, false]);
     expect(failed.root.findAllByProps({ 'data-composer-unread': '' })).toHaveLength(1);
+  });
+
+  test('says under an item why its box is shut and how to go on, for a finished and for a stopped ferret, and nowhere else', () => {
+    const went: string[] = [];
+    const base = {
+      client: fakeClient({}),
+      daemonId: 'alpha',
+      entries: [],
+      ask: { id: 'A6' },
+      onNavigate: (to: string) => void went.push(to),
+    };
+    const at = (status: 'completed' | 'stopped' | 'running') =>
+      ferretView('shared', { config: { teammate: 'nova' }, state: { status } });
+    const said = (page: ReturnType<typeof render>): string =>
+      page.root
+        .findAllByProps({ 'data-ask-ferret-ended': '' })
+        .filter(node => typeof node.type === 'string')
+        .map(node => textOf(node))
+        .join('|');
+    const page = render(<SessionChatPage {...base} session={at('completed')} />);
+    mounted.push(page);
+    expect(said(page)).toBe(
+      'Nova has finished, so it takes no messages now. To write to it, open its chat and press Resume.',
+    );
+    expect(page.root.findByType(Composer).props.disabled).toBe(true);
+    const link = page.root
+      .findByProps({ 'data-ask-ferret-ended': '' })
+      .findAll(node => node.type === 'a')[0] as ReactTestInstance;
+    expect(String(link.props.href)).toEndWith('/ferrets/shared/chat');
+    run(() => link.props.onClick({ button: 0, preventDefault: () => {} }));
+    expect(went).toEqual([String(link.props.href)]);
+
+    run(() => page.update(<SessionChatPage {...base} session={at('stopped')} />));
+    expect(said(page)).toBe(
+      'Nova is stopped, so it takes no messages now. To write to it, open its chat and press Resume.',
+    );
+    // The box says so too, and offers no "Reply to" on words nobody takes.
+    expect(page.root.findByType(Composer).props.placeholder).toBe('Closed until Nova runs again');
+    expect(page.root.findAllByType(AboutAskChip)).toHaveLength(0);
+    // Running again: the line goes and the box is open.
+    run(() => page.update(<SessionChatPage {...base} session={at('running')} />));
+    expect(said(page)).toBe('');
+    expect(page.root.findByType(Composer).props.placeholder).toBeUndefined();
+    expect(page.root.findAllByType(AboutAskChip)).toHaveLength(1);
+    expect(page.root.findByType(Composer).props.disabled).toBe(false);
+    // A device that may only look could not press Resume, and the ferret's own page says its state in the header.
+    run(() => page.update(<SessionChatPage {...base} canControl={false} session={at('completed')} />));
+    expect(said(page)).toBe('');
+    run(() => page.update(<SessionChatPage {...base} ask={undefined} session={at('completed')} />));
+    expect(said(page)).toBe('');
+    expect(page.root.findByType(Composer).props.placeholder).toBeUndefined();
   });
 
   test('leaves the composer on, with no such note, for a ferret that was read', () => {
