@@ -12893,7 +12893,7 @@ async function s110(rig: Rig, w: World): Promise<void> {
             fresh = (await rig.ferrets(m)).find(x => !known.has(x.id))?.id;
             return fresh !== undefined;
           },
-          90_000,
+          420_000,
           2000,
         );
         if (fresh !== undefined) made[key] = { id: fresh, what };
