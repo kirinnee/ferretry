@@ -2,11 +2,11 @@
  * WHETHER THE RESULT IS COMMITTED IS A FACT FROM GIT, never a word of the ferret (docs/board.md "A job ends on one result item"). A result that says nothing of
  * it reads as if the change were in. Pure: what git says, what an item says already, and what it still needs.
  */
-import type { ItemFact } from '@ferretry/core-asks/contract/v2';
+import { COMMIT_PRESS, type ItemFact } from '@ferretry/core-asks/contract/v2';
 import type { RealChange } from './real-change.ts';
 
-/** The label's own id on an item with a page, so the ferret reads the same word from both kinds of item. */
-export const COMMIT_IT = 'commit-it';
+/** The same press on the ferret's item and on the Board's. */
+export const COMMIT_IT = COMMIT_PRESS;
 export const LEAVE_IT = 'leave-it';
 export const NOT_COMMITTED = 'The change lies in the folder, not committed.';
 

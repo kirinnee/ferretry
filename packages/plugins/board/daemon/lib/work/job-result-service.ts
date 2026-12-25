@@ -8,7 +8,7 @@
  */
 import { formatTaskRef, type Task, type TaskId } from '../../../contract/index.ts';
 import { effectiveAssignee } from '../board/index.ts';
-import type { ItemFact } from '@ferretry/core-asks/contract/v2';
+import { COMMIT_ORDER, type ItemFact } from '@ferretry/core-asks/contract/v2';
 import { missingFact } from './not-committed.ts';
 import type { NoRoundsWhy } from './review-gate.ts';
 import {
@@ -173,7 +173,7 @@ export class ResultService {
     if (task !== undefined)
       await this.ports.tell(
         task,
-        `The owner pressed "Commit it" on the result of ${formatTaskRef(task)}${words === undefined ? '' : ` and wrote: ${words}`}. Commit what you changed for it in your folder, and nothing else there. Then tell the owner here what you committed.`,
+        `The owner pressed "Commit it" on the result of ${formatTaskRef(task)}${words === undefined ? '' : ` and wrote: ${words}`}. ${COMMIT_ORDER} Then tell the owner here what you committed.`,
         `result-${answerId}`,
       );
   }
