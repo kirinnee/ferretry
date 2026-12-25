@@ -51,7 +51,7 @@ export type CheckId =
   | 'press-enter-no-choice'
   | 'safe-command-question'
   | 'start-again'
-  | 'dead-monitor-waits-wreckage'
+  | 'dead-monitor-and-waits'
   | 'no-sign-of-life'
   | 'circles-cut-internet'
   | 'idle'
@@ -167,9 +167,9 @@ export const CHECKS: readonly Check[] = [
     reader: { kind: 'revive' },
   },
   {
-    id: 'dead-monitor-waits-wreckage',
-    driven: 'later',
-    said: `A dead monitor, a declared wait overdue, a wait for a ferret that is gone, wreckage (${OWNER_WORDS})`,
+    id: 'dead-monitor-and-waits',
+    driven: 'runs',
+    said: `A dead monitor, a declared wait overdue, a wait for a ferret that is gone: SEEN and TOLD to the owner, nothing pressed, started or stopped (${OWNER_WORDS}; \`driven-sightings.ts\`); a driven ferret that died is the \`start-again\` row's`,
     date: SAID,
   },
   {
