@@ -13,7 +13,7 @@
 import { formatTaskRef, type Task, type TaskId } from '../../../contract/index.ts';
 import type { TranscriptEvent } from '../board/transcript-events.ts';
 import { BOARD_CHECK_TAIL, lastTurn, type Turn } from '../board/turn-check.ts';
-import { claimedGo, meansGo, messageWith, notHisWords } from './owner-go.ts';
+import { claimedGo, leaveIn, notHisWords } from './owner-go.ts';
 import {
   type BuiltFirst,
   builtFirstMessage,
@@ -28,6 +28,7 @@ import {
   turnWrites,
 } from './built-first.ts';
 import { type ItemApplied, type ItemState, LEAVE_OPEN, type OpenItem } from './no-review-service.ts';
+import type { HisPress } from './his-press.ts';
 import type { RoundsHere } from './no-rounds.ts';
 import type { ReviewStanding } from './review-gate.ts';
 import { BoardError } from '../board/errors.ts';
@@ -78,6 +79,8 @@ export interface BuiltFirstPorts {
   };
   /** What the owner wrote to this ferret about this task. Rejects when it cannot be read. */
   readonly ownerOn: (ferret: string, task: Task) => Promise<readonly string[]>;
+  /** His "Build it" that is the yes to the plan of this task already. */
+  readonly hisPress: (ferret: string, task: Task) => Promise<HisPress | undefined>;
   readonly note: (id: TaskId, text: string, requestId: string) => Promise<void>;
   readonly tell: (ferret: string, text: string, key: string) => Promise<void>;
   readonly warn: (message: string) => void;
@@ -128,13 +131,13 @@ export class BuiltFirstService {
   }
 
   /**
-   * A ferret's move to work that quotes the owner's "no plan": `true` when the words are his. Refused when they are not, or when that
-   * cannot be read; `false` when it claims nothing (the ordinary rules decide).
+   * A ferret's move to work that quotes the owner's "no plan": his whole sentence, when it gives that leave. Refused when it does not, or
+   * when that cannot be read; `undefined` when the move claims nothing (the ordinary rules decide).
    */
-  async onHisWord(ferret: string, id: TaskId, stage: string, reason: string | undefined): Promise<boolean> {
+  async onHisWord(ferret: string, id: TaskId, stage: string, reason: string | undefined): Promise<string | undefined> {
     const task = await this.ports.get(id);
     const quote = task === undefined ? undefined : claimedGo(task, stage, reason);
-    if (task === undefined || quote === undefined) return false;
+    if (task === undefined || quote === undefined) return undefined;
     let messages: readonly string[];
     try {
       messages = await this.ports.ownerOn(ferret, task);
@@ -144,9 +147,9 @@ export class BuiltFirstService {
         `what the owner wrote to you cannot be read right now (${said(error)}), so ${formatTaskRef(task)} is not moved on his word: try again, or write the plan`,
       );
     }
-    if (!messages.some(message => messageWith(quote, [message]) !== undefined && meansGo(quote, message)))
-      throw new BoardError('blocked-by', notHisWords(task, quote));
-    return true;
+    const [leave] = messages.flatMap(message => leaveIn(quote, message) ?? []);
+    if (leave === undefined) throw new BoardError('blocked-by', notHisWords(task, quote));
+    return leave;
   }
 
   private async changedFiles(ferret: string, folder: string, turn: Turn): Promise<boolean> {
@@ -168,7 +171,16 @@ export class BuiltFirstService {
       if ((await this.ports.started(task.id)) !== false) return undefined;
     }
     const noRounds = here === undefined ? 'off' : here.kind === 'none' ? here.why : undefined;
-    return { ...(noRounds === undefined ? {} : { noRounds }), roundStart: await this.ports.roundStart(task, who) };
+    // Not read is not there: the steps then end with his yes, and `fy task spec` looks again.
+    const press =
+      kind === 'before'
+        ? await this.ports.hisPress(task.assignee ?? task.owner, task).catch(() => undefined)
+        : undefined;
+    return {
+      ...(noRounds === undefined ? {} : { noRounds }),
+      ...(press === undefined ? {} : { press }),
+      roundStart: await this.ports.roundStart(task, who),
+    };
   }
 
   private async askOwner(task: Task, kind: BuiltFirst, name: string, facts: CaseFacts): Promise<void> {

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { StateFileDef, StatePort } from '@ferretry/kernel/contract';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
-import type { BoardProjectId } from '../../../contract/index.ts';
+import type { BoardProjectId, TaskId } from '../../../contract/index.ts';
 import { BoardFiles, BoardSwitchFiles } from '../../../daemon/adapters/projects/index.ts';
 import type { BoardDb } from '../../../daemon/adapters/store/lazy-db.ts';
 import { SqliteFerretFocus } from '../../../daemon/adapters/store/focus-store.ts';
@@ -11,7 +11,10 @@ import { KernelSweepMemory } from '../../../daemon/adapters/store/sweep-memory.t
 import { BoardUnavailableError, EMPTY_SWEEP_MEMORY } from '../../../daemon/lib/board/index.ts';
 import { KeyedSerial } from '../../../daemon/lib/projects/index.ts';
 import manifest from '../../../manifest.ts';
+import { boardTask } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
+import { APPROVED_SPEC, workWorld } from '../../support/work.ts';
+import { triage } from '../../unit/work/fixtures.ts';
 
 const file = (name: string): StateFileDef<string, never> =>
   manifest.data.state.find(candidate => candidate.name === name) as never;
@@ -271,6 +274,40 @@ describe('the review marks file', () => {
     expect(said.length).toBe(1);
     expect(folder.raw(REVIEWS as never)).toBe('{ not json');
   });
+
+  test.each([
+    ['F12', 'feature'],
+    ['B12', 'bug'],
+    ['I12', 'infra'],
+    ['C12', 'chore'],
+  ] as const)(
+    'keeps the pass of %s, a %s: a wait refuses the move, and later its lead moves it by hand',
+    async (id, kind) => {
+      const { marks } = setup();
+      const blocker = boardTask({ id: 'F1', work: { kind: 'make', stage: 'work' } });
+      const waiting = boardTask({
+        id,
+        kind,
+        owner: 'lead',
+        assignee: 'lead',
+        work: { kind: 'make', stage: 'work', triage: triage(), spec: APPROVED_SPEC },
+        dependsOn: [{ task: { id: 'F1' }, until: 'build-after' }],
+      });
+      const world = workWorld([blocker, waiting]);
+      // The real file behind the world's own marks.
+      world.reviews.standing = async (task, stands) => await marks.standing(task, stands);
+      world.reviews.mark = async (task, mark) => await marks.mark(task, mark);
+
+      await expect(world.rounds.passed(id as TaskId, { sha: SHA, specVersion: 1 })).rejects.toThrow('F1');
+      expect(await marks.standing(id as TaskId, 1)).toEqual({ kind: 'passed', specVersion: 1 });
+
+      const held = world.store.cards.get(id as TaskId);
+      if (held === undefined) throw new Error('the task is gone');
+      world.store.cards.set(id as TaskId, { ...held, dependsOn: [] });
+      await world.work.move(id as TaskId, { stage: 'built' }, { kind: 'ferret', ferret: 'lead' });
+      expect(world.store.cards.get(id as TaskId)?.work.stage).toBe('built');
+    },
+  );
 
   test('a mark leaves the rows of dropped and gone tasks behind', async () => {
     const { marks } = setup({ tasks: { F1: task('F1'), F2: task('F2', true) } });

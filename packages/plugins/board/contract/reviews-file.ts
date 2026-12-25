@@ -1,6 +1,6 @@
 import { defineState } from '@ferretry/kernel/contract';
 import { z } from 'zod';
-import { BoardInstantSchema } from './refs.ts';
+import { BoardInstantSchema, TASK_ID_PATTERN } from './refs.ts';
 
 /** A commit as git names it: lower-case hex, SHA-1 or SHA-256 (the same words the rounds' pass carries). */
 const ShaSchema = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u, 'a full lower-case commit id');
@@ -19,7 +19,7 @@ export type ReviewMark = z.infer<typeof ReviewMarkSchema>;
  */
 const ReviewsFileSchema = z.strictObject({
   format: z.literal(1),
-  tasks: z.record(z.string().regex(/^F[1-9][0-9]*$/u), ReviewMarkSchema),
+  tasks: z.record(z.string().regex(TASK_ID_PATTERN), ReviewMarkSchema),
 });
 export type ReviewsFile = z.infer<typeof ReviewsFileSchema>;
 

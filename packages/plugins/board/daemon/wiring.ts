@@ -367,12 +367,11 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const specs = specWiring({
     ports: workPorts,
     host: service,
-    asks,
-    projectName,
+    ...{ asks, projectName, note },
     // What the owner decided about a plan is told to the task's lead; with the board's own dispatch on, the lead is told the board starts it.
     dispatching: () => kernel.config.file(defs.config)?.work.dispatch === 'on',
     ...(needs.rounds === undefined ? {} : { rounds: needs.rounds }),
-    note,
+    effects: { hisPress: async (task, ferret) => await builtFirst.hisPress(task, ferret) },
   });
   const work = new WorkService(
     workPorts,
@@ -550,7 +549,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     (await service.board(BoardQuerySchema.parse({ ferret, state: 'open', limit: 100 }))).cards;
   // A lead that builds before its task is at work, or with no rounds; it says first whether the check above has anything to add.
   const builtFirst = builtFirstWiring({
-    ...{ kernel, ferrets, store, machineId, focus, heldBy, boardOn, note },
+    ...{ kernel, asks, ferrets, store, machineId, focus, heldBy, boardOn, note },
     ...{
       conversation: needs.conversation,
       tail: tailEvents,
