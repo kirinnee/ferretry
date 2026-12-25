@@ -140,6 +140,9 @@ const atWords = (iso: string | undefined): string | undefined => {
   return ms === undefined ? undefined : pacificOf(ms);
 };
 
+/** A name kept to `max` characters, so a long callsign cannot push a title past its cap or the first line of why past its own. */
+const clipName = (text: string, max: number): string => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
+
 /** What a notice says, in plain words: who stands still, on what or whom it waits, since when, and one thing to do. */
 export function drivenWords(
   sighting: DrivenSighting,
@@ -152,38 +155,42 @@ export function drivenWords(
   const until = atWords(sighting.until);
   const untouched = 'The Warden pressed no key and started, stopped and moved nothing.';
   if (sighting.kind === 'peer_wait_unanswerable') {
-    const peer = sighting.peer ?? 'another ferret';
+    const peer = clipName(sighting.peer ?? 'another ferret', 40);
     return {
-      subject:
+      // The title is short (at most fifty characters): the names, and the sentence of what happened, are the first line of why.
+      subject: `${clipName(who, 22)} waits for ${sighting.peerKnown === true ? 'an ended' : 'a missing'} ferret`,
+      why: [
         sighting.peerKnown === true
-          ? `${who} waits for ${peer}, and ${peer} has ended`
-          : `${who} waits for ${peer}, and there is no such ferret any more`,
-      why: [since === undefined ? '' : `Since ${since}.`, `No answer will come from ${peer}.`]
-        .filter(Boolean)
-        .join(' '),
+          ? `${clipName(who, 40)} waits for ${peer}, and ${peer} has ended.`
+          : `${clipName(who, 40)} waits for ${peer}, and there is no such ferret any more.`,
+        [since === undefined ? '' : `Since ${since}.`, `No answer will come from ${peer}.`].filter(Boolean).join(' '),
+      ].join('\n'),
       context: untouched,
       howToResolve: `Tell ${it} in its chat to go on without the answer, or whom to ask.`,
     };
   }
   if (sighting.kind === 'declared_wait_overdue') {
     return {
-      subject: `${who} still waits, past its own time`,
+      subject: `${clipName(who, 22)} waits past its own time`,
       why: [
-        sighting.condition === undefined ? '' : `It waits for: "${sighting.condition}".`,
-        until === undefined
-          ? since === undefined
-            ? 'Nothing woke it.'
-            : `It has waited since ${since}, and nothing woke it.`
-          : `It said until ${until}, and nothing woke it.`,
-      ]
-        .filter(Boolean)
-        .join(' '),
+        `${clipName(who, 40)} still waits, past its own time.`,
+        [
+          sighting.condition === undefined ? '' : `It waits for: "${sighting.condition}".`,
+          until === undefined
+            ? since === undefined
+              ? 'Nothing woke it.'
+              : `It has waited since ${since}, and nothing woke it.`
+            : `It said until ${until}, and nothing woke it.`,
+        ]
+          .filter(Boolean)
+          .join(' '),
+      ].join('\n'),
       context: untouched,
       howToResolve: `Tell ${it} in its chat to go on. If the wait is still right, press Got it.`,
     };
   }
   return {
-    subject: `Ferretry no longer sees whether ${given ?? 'a ferret you drive'} moves`,
+    subject: `Cannot see if ${given === undefined ? 'a ferret you drive' : clipName(given, 22)} moves`,
     why: 'It shows as working, but the last looks saw nothing of it.',
     context: untouched,
     howToResolve: 'Open it. If it moves, there is nothing to do. If it stands still, restart it from its page.',
