@@ -2,6 +2,7 @@ import { describe, it } from 'bun:test';
 import type { AgendaCreate } from '@ferretry/core-asks/contract/v2';
 import { StubAsksV2Store, withAgendas } from '@ferretry/core-asks/contract/v2/testing';
 import should from 'should';
+import type { AskRef } from '../../../contract/index.ts';
 import { LineAsks } from '../../../daemon/adapters/line-asks.ts';
 import { boardTask } from '../../support/board.ts';
 
@@ -23,6 +24,7 @@ const words = async (
   verb: 'approve' | 'change',
   ferret: string | undefined,
   kept: boolean,
+  topic: AskRef | null = { ferret: 'lead', id: 'A7' as never },
 ) => {
   const view = withAgendas(new StubAsksV2Store().view('board'));
   const raised: AgendaCreate['agenda'][] = [];
@@ -38,7 +40,7 @@ const words = async (
   await asks.ask(
     task,
     { task: task.id, version: 1, verb, line: 'You approved it.', sendId: 'board-line-1' },
-    { ferret: 'lead', id: 'A7' as never },
+    topic,
     stop,
     { ferret, kept },
   );
@@ -60,5 +62,12 @@ describe('the item about a stopped ferret', () => {
             should(JSON.stringify(said)).not.match(/[&^][A-Z][1-9]|\bF12\b|\bfy [a-z]|\w\/\w/u);
             should(said.context).equal(`Why: ${stop.why}.`);
           }
+  });
+
+  it('should be asked with the topic left out when the task lies on none', async () => {
+    const [stop] = WHY;
+    if (stop === undefined) throw new Error('no case');
+    should(Object.keys(await words(stop, 'approve', 'Nova', true))).containEql('topic');
+    should(Object.keys(await words(stop, 'approve', 'Nova', true, null))).not.containEql('topic');
   });
 });

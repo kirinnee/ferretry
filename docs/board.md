@@ -1414,8 +1414,12 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   the normal way reaches the owner's inbox. **A task made for an agenda of a topic** (`fy task new --thread <agenda>`) carries that agenda's topic: Asks' own
   read-only `readAgenda` names it, the task stores it (`topic`), and triage puts the top task's first Work block on it (`work.topic`),
   so the owner's yes is asked there and not on the standing topic. DECLARED GAP: Asks keeps no link from an ask to a task, so one agenda
-  may carry more than one task (`AsksThreads.link` writes nothing). A build with no topics, or a topic that cannot
-  be made, leaves a note and `fy task approve` as the owner says the yes. Raising is once per
+  may carry more than one task (`AsksThreads.link` writes nothing). A topic that cannot be
+  made (topics are on, the write failed) leaves a note and `fy task approve` as the owner says the yes.
+  **Topics off** (the Topics plugin is off: Asks' view has no `standingTopic`, looked at each time): the plan question, the question about a
+  stopped ferret, work nobody looked at, work built before its task began and the result of a job are raised all the same, with the topic
+  LEFT OUT. The task is put on no topic; one that has a topic keeps it, and its items name it. No topic's word is read then, so a ferret's
+  own idea comes to the owner, and he is not asked how the topic runs: nothing could apply that answer. Raising is once per
   key, so a retry, a replay and a second task never make a second question. **The owner's answer is applied from the COMMITTED answer**
   (the answers feed after Asks recorded it, never inside the `apply` hook, which only checks whose answer it is and that the
   option is one offered): each effect is one task write stamped with the answer id (`approve`, `change`, `park`) and a replay returns the
@@ -2096,7 +2100,7 @@ in New for good. So the end of a LEAD's turn is read first by this rule (`daemon
   back to `spec`). His answers on the agenda count too (`adapters/owner-answers.ts`),
   read from what Asks stored and never from a message about it: a text he typed, a form field he filled, and the LABEL of the option he pressed (its
   id is the ferret's word). The words have to stand there themselves, so a bare "Yes" is no "no plan"; an item that names another task or lies on
-  another topic opens nothing here, and a lead's answer for its helper is not his. A plan that still waited for his yes stops asking once the work
+  another topic opens nothing here, nor does one on no topic that does not name this task, and a lead's answer for its helper is not his. A plan that still waited for his yes stops asking once the work
   begins. GAP: what he typed straight into the ferret's own terminal is in no ledger, so it is not found; and only the 200 newest items of the
   ferret and of the task are looked at.
 - **His press is the yes** (`his-press.ts`). A ferret answers his question with one item that shows what it would build; he presses "Build it".
