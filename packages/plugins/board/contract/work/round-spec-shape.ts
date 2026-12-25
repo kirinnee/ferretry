@@ -20,7 +20,7 @@
  * Pure: markdown in, markdown and the list of what was done out.
  */
 import { readMakeSpec, roundSpecRefusal } from './round-spec.ts';
-import { specSectionLocated, specSectionScan, type SpecLocatedLine } from './spec.ts';
+import { COMMAND_STARTS_LINE, specSectionLocated, specSectionScan, type SpecLocatedLine } from './spec.ts';
 
 export interface ShapedSpec {
   /** The plan in the form the rounds read: the same text as given when nothing needed doing. */
@@ -481,6 +481,6 @@ export const readyForRounds = (markdown: string, options: ReadyOptions = {}): Re
     refusal:
       block === undefined
         ? `${refusal}${checksAtFault ? `\nWrite each check as \`- run: <the command that shows it>\`: only you know the command. Leave the \`(proves ...)\` off and every check proves every goal.${fenceNote(markdown)}` : ''}`
-        : `${refusal}\nCopy these two sections over the ones in your plan (the rounds read them as they are):\n${block}${guess}`,
+        : `${refusal}\nCopy these two sections over the ones in your plan (the rounds read them as they are):\n${block}${guess}\n${COMMAND_STARTS_LINE}`,
   };
 };

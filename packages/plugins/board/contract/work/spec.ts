@@ -33,8 +33,13 @@ interface SectionDef {
  */
 const DONE_WHEN_HINT =
   'Goals, one line each, every line starting with its id and nothing else in the section, like: - G1: what is true when it is done; - G2: what else is true';
+/** The one thing only the lead can know about a check before the owner says yes: the program cannot start a command or ask CI. */
+export const COMMAND_STARTS_LINE =
+  'Type each command once before you write it: it must start (red is fine). A check: name: copy it from a finished CI run.';
+
 const BUILT_CHECK_HINT =
-  'The checks, one line each: `- run: <command>` or `- check: <CI check name>`, ending (proves G1) with the goals it proves; every goal is proved by some check, like: - run: bun test packages/x (proves G1); - check: lint (proves G2)';
+  'The checks, one line each: `- run: <command>` or `- check: <CI check name>`, ending (proves G1) with the goals it proves; every goal is proved by some check, like: - run: bun test packages/x (proves G1); - check: lint (proves G2). ' +
+  COMMAND_STARTS_LINE;
 
 const SECTIONS: Readonly<Record<WorkKind, readonly SectionDef[]>> = {
   'find-out': [

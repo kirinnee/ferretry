@@ -26,7 +26,7 @@
  * ONE READER, in the Board's contract: the round runner (Loops) reads a spec with these functions, and the Board asks the same ones when a
  * make spec is written (`roundSpecRefusal`), so a plan the rounds would refuse never reaches the owner for a yes.
  */
-import { specSectionList, type SpecList } from './spec.ts';
+import { COMMAND_STARTS_LINE, specSectionList, type SpecList } from './spec.ts';
 import { err, ok, type Result } from '@ferretry/std';
 
 /** Goal ids as the spec names them. */
@@ -219,6 +219,8 @@ export const ROUND_SPEC_EXAMPLE = [
   '## Built check',
   '',
   '- run: bun test packages/x (proves G1)',
+  '',
+  COMMAND_STARTS_LINE,
 ].join('\n');
 
 /**

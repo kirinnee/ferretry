@@ -95,6 +95,7 @@ describe('a make spec the rounds cannot read is refused when it is written', () 
     should(refused.message).containEql('no check proves G2');
     // The right form comes with the refusal.
     should(refused.message).containEql('- run: bun test packages/x (proves G1)');
+    should(refused.message).containEql('Type each command once before you write it');
     // A fault the spec repeats is said once.
     const sentences = refused.message.split('; ');
     should(new Set(sentences).size).equal(sentences.length);
