@@ -111,13 +111,13 @@ describe('a make spec the rounds cannot read is refused when it is written', () 
 
     await world.spec.write(
       F1,
-      { markdown: spec(record, { 'Done when': '- a name in use\n- a free name', 'Built check': '`bun test`' }) },
+      { markdown: spec(record, { 'Done when': '- a name in use\n- a free name', 'Built check': '- run: bun test' }) },
       LEAD,
     );
 
     const stored1 = stored(world).work?.spec?.markdown ?? '';
     should(stored1).containEql('- G1: a name in use\n- G2: a free name');
-    should(stored1).containEql('- run: `bun test` (proves G1, G2)');
+    should(stored1).containEql('- run: bun test (proves G1, G2)');
     // What the owner is asked about is what the rounds read.
     should(readMakeSpec(stored1).ok).equal(true);
     const note = stored(world).history.find(event => event.type === 'note');

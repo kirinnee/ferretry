@@ -11,14 +11,12 @@ const checksOf = (markdown: string) => {
 };
 
 describe('shapeMakeSpec: the Board writes the form around the lead’s own words', () => {
-  test('a bare ticked command becomes a run line that proves every goal when no check names one', () => {
+  test('a bare run: line proves every goal when no check names one', () => {
     const shaped = shapeMakeSpec(
-      spec('- G1: a name in use gets a number\n- G2: a free name is unchanged', '`bun test`'),
+      spec('- G1: a name in use gets a number\n- G2: a free name is unchanged', '- run: bun test'),
     );
-    expect(shaped.markdown).toContain('- run: `bun test` (proves G1, G2)');
-    const read = checksOf(shaped.markdown);
-    expect(read.checks).toEqual([{ kind: 'run', command: 'bun test', proves: ['G1', 'G2'] }]);
-    expect(shaped.changes.length).toBe(2);
+    expect(shaped.markdown).toContain('- run: bun test (proves G1, G2)');
+    expect(checksOf(shaped.markdown).checks).toEqual([{ kind: 'run', command: 'bun test', proves: ['G1', 'G2'] }]);
   });
 
   test('a run line with no goals proves every goal (the second real case)', () => {
@@ -71,12 +69,12 @@ describe('shapeMakeSpec: the Board writes the form around the lead’s own words
   test('a spec already in the form comes back as the same text, and shaping twice changes nothing more', () => {
     const right = spec('- G1: a\n- G2: b', '- run: bun test (proves G1, G2)');
     expect(shapeMakeSpec(right)).toEqual({ markdown: right, changes: [] });
-    const once = shapeMakeSpec(spec('- a\n- b', '`bun test`'));
+    const once = shapeMakeSpec(spec('- a\n- b', '- run: bun test'));
     expect(shapeMakeSpec(once.markdown)).toEqual({ markdown: once.markdown, changes: [] });
   });
 
   test('keeps the line endings, the order and every word', () => {
-    const crlf = spec('- first words\n- second words', '`bun test`').replace(/\n/gu, '\r\n');
+    const crlf = spec('- first words\n- second words', '- run: bun test').replace(/\n/gu, '\r\n');
     const shaped = shapeMakeSpec(crlf);
     expect(shaped.markdown).not.toMatch(/[^\r]\n/u);
     expect(shaped.markdown).toContain('- G1: first words\r\n- G2: second words');
@@ -84,7 +82,7 @@ describe('shapeMakeSpec: the Board writes the form around the lead’s own words
   });
 
   test('leaves a line in a code fence or a comment alone', () => {
-    const text = spec('- a\n\n```\n- not a goal\n```\n<!-- - hidden -->', '`bun test`\n\n```\n`bun lint`\n```');
+    const text = spec('- a\n\n```\n- not a goal\n```\n<!-- - hidden -->', '- run: bun test\n\n```\n`bun lint`\n```');
     const shaped = shapeMakeSpec(text);
     expect(shaped.markdown).toContain('```\n- not a goal\n```');
     expect(shaped.markdown).toContain('```\n`bun lint`\n```');
@@ -93,30 +91,33 @@ describe('shapeMakeSpec: the Board writes the form around the lead’s own words
 });
 
 describe('shapeMakeSpec: what a model writes every day', () => {
-  test('a command in ticks with words around it: the command is the check, the sentence stays under it, no word lost', () => {
-    const shaped = shapeMakeSpec(
-      spec('- a name in use gets a number\n- a free name is unchanged', '- `bun test` passes'),
-    );
-    expect(shaped.markdown).toContain('- run: `bun test` (proves G1, G2)\n  `bun test` passes');
-    expect(readMakeSpec(shaped.markdown).ok).toBe(true);
-    expect(shapeMakeSpec(shaped.markdown).markdown).toBe(shaped.markdown);
-    const prose = shapeMakeSpec(spec('1. first\n2. second', 'Run `bun test` and see green.'));
-    expect(prose.markdown).toContain('- run: `bun test` (proves G1, G2)\n  Run `bun test` and see green.');
-    expect(readMakeSpec(prose.markdown).ok).toBe(true);
+  test('a command in ticks, with or without words around it, is no command: the plan is left as written and refused with the form', () => {
+    for (const built of [
+      '`bun test`',
+      '- `bun test`',
+      '- `bun test` passes',
+      'Run `bun test` and see green.',
+      '- `bun test` (proves G1)',
+    ]) {
+      const text = spec('- G1: a', built);
+      expect(shapeMakeSpec(text).markdown).toBe(text);
+      expect(readMakeSpec(text).ok).toBe(false);
+      expect(readyForRounds(text).refusal).toContain('write `- run:` before the command: only that form is a command');
+    }
   });
 
   test('a check box is form: goals and checks lose it, not a word', () => {
-    const shaped = shapeMakeSpec(spec('- [ ] G1: first\n- [x] second', '- [ ] `bun test`'));
+    const shaped = shapeMakeSpec(spec('- [ ] G1: first\n- [x] second', '- [ ] run: bun test'));
     expect(shaped.markdown).toContain('- G1: first\n- G2: second');
-    expect(shaped.markdown).toContain('- run: `bun test` (proves G1, G2)');
+    expect(shaped.markdown).toContain('- run: bun test (proves G1, G2)');
     expect(readMakeSpec(shaped.markdown).ok).toBe(true);
   });
 
   test('proves written with a dash, a colon, an and or no brackets is written in the form', () => {
     for (const written of [
-      '- `bun test` - proves G1, G2',
-      '- `bun test` — proves G1, G2',
-      '- `bun test`: proves G1 and G2',
+      '- run: bun test - proves G1, G2',
+      '- run: bun test — proves G1, G2',
+      '- run: bun test: proves G1 and G2',
       '- run: bun test, proves G1, G2.',
       '- run: bun test proves G1, G2',
     ]) {
@@ -126,13 +127,11 @@ describe('shapeMakeSpec: what a model writes every day', () => {
     }
   });
 
-  test('one code block of commands under Built check is one run line each', () => {
-    const shaped = shapeMakeSpec(spec('- first\n- second', '```bash\nbun run lint\n$ bun test\n```'));
-    expect(shaped.markdown).not.toContain('```');
-    expect(checksOf(shaped.markdown).checks).toEqual([
-      { kind: 'run', command: 'bun run lint', proves: ['G1', 'G2'] },
-      { kind: 'run', command: 'bun test', proves: ['G1', 'G2'] },
-    ]);
+  test('a code block of commands under Built check is an example: it is left as written and refused', () => {
+    const text = spec('- first\n- second', '```bash\nbun run lint\n$ bun test\n```');
+    const shaped = shapeMakeSpec(text);
+    expect(shaped.markdown).not.toContain('- run:');
+    expect(readMakeSpec(shaped.markdown).ok).toBe(false);
   });
 
   test('a code block that is not commands stays an example', () => {
@@ -154,7 +153,7 @@ describe('shapeMakeSpec: what a model writes every day', () => {
 const REFUSED: Readonly<Record<string, string>> = {
   'a prose goal after the list and a bare command': spec(
     '- G1: a name not in use comes back unchanged\n- G2: a name in use gets the first free number\n\nBefore it reaches main, a reviewer other than the builder must pass it.',
-    '`bun test`',
+    '- run: bun test',
   ),
   'a prose goal and the same command once per goal': spec(
     '- G1: a\n- G2: b\n\nA reviewer other than the builder must pass it.',
@@ -164,12 +163,8 @@ const REFUSED: Readonly<Record<string, string>> = {
     '- **G1** first\n- **G2** second\n\nEach has a test.',
     '- run: bun test',
   ),
-  'a sentence among numbered goals': spec(
-    '1. first\n2. second\nA reviewer looks at it.',
-    'Run `bun test` and see green.',
-  ),
-  'a prose goal with a box': spec('- [ ] first\n\nA reviewer looks at it.', '- [ ] `bun test`'),
-  'a prose goal and a code block': spec('- first\n\nA reviewer looks at it.', '```\nbun test\n```'),
+  'a sentence among numbered goals': spec('1. first\n2. second\nA reviewer looks at it.', '- run: bun test'),
+  'a prose goal with a box': spec('- [ ] first\n\nA reviewer looks at it.', '- [ ] run: bun test'),
 };
 
 describe('a refused plan comes back with two sections that, copied as they are, pass', () => {
@@ -211,7 +206,7 @@ describe('readyForRounds', () => {
     const ready = readyForRounds(REFUSED['a prose goal after the list and a bare command'] ?? '');
     expect(ready.refusal).toContain('a `Done when` line is not a goal');
     expect(ready.refusal).toContain('- G3: Before it reaches main');
-    expect(ready.refusal).toContain('- run: `bun test` (proves G1, G2, G3)');
+    expect(ready.refusal).toContain('- run: bun test (proves G1, G2, G3)');
   });
 
   test('a check that is a sentence: every fault at once', () => {
@@ -237,18 +232,17 @@ describe('readyForRounds', () => {
     expect(merged.refusal).toBeUndefined();
     expect(checksOf(merged.markdown).checks).toEqual([{ kind: 'run', command: 'bun test', proves: ['G1', 'G2'] }]);
     for (const text of [
-      spec('- a title of 200 letters gives at most 80\n- no word is cut', '- `bun test` passes'),
-      spec('1. first\n2. second', 'Run `bun test` and see green.'),
-      spec('- [ ] first\n- [ ] second', '- [ ] `bun test`'),
-      spec('- first', '```\nbun test\n```'),
+      spec('- a title of 200 letters gives at most 80\n- no word is cut', '- run: bun test'),
+      spec('1. first\n2. second', '- run: bun test'),
+      spec('- [ ] first\n- [ ] second', '- [ ] run: bun test'),
       spec('- first', '- run: bun install && bun test'),
-      spec('- G1 — first thing\n- G2 — second', '- `bun test` — proves G1, G2'),
+      spec('- G1 — first thing\n- G2 — second', '- run: bun test — proves G1, G2'),
     ])
       expect(readyForRounds(text).refusal).toBeUndefined();
   });
 
   test('a plan the Board puts right is exactly what the rounds read: the same answer on the stored text', () => {
-    const ready = readyForRounds(spec('- a\n- b', '`bun test`'));
+    const ready = readyForRounds(spec('- a\n- b', '- run: bun test'));
     expect(ready.refusal).toBeUndefined();
     expect(readMakeSpec(ready.markdown)).toEqual(readMakeSpec(shapeMakeSpec(ready.markdown).markdown));
   });
@@ -291,19 +285,12 @@ describe('shapeMakeSpec: where the program must not guess (the reading of lazaro
     ]);
   });
 
-  test('a word in ticks is a command only when it is a known tool or a path that runs', () => {
-    for (const word of ['`src/slugify.js`', '`unit`', '`slugify`']) {
+  test('nothing in ticks is a command, whatever it holds', () => {
+    for (const word of ['`src/slugify.js`', '`unit`', '`slugify`', '`./scripts/check.sh`']) {
       const text = spec('- G1: a', `- ${word}`);
       expect(shapeMakeSpec(text).markdown).toBe(text);
+      expect(readMakeSpec(text).ok).toBe(false);
     }
-    expect(checksOf(shapeMakeSpec(spec('- G1: a', '- `./scripts/check.sh`')).markdown).checks).toEqual([
-      { kind: 'run', command: './scripts/check.sh', proves: ['G1'] },
-    ]);
-  });
-
-  test('a ticked command followed by (proves G1) is a run line', () => {
-    const shaped = shapeMakeSpec(spec('- G1: a', '- `bun test` (proves G1)'));
-    expect(checksOf(shaped.markdown).checks).toEqual([{ kind: 'run', command: 'bun test', proves: ['G1'] }]);
   });
 
   test('the same command with and without ticks is one check', () => {
@@ -324,11 +311,12 @@ describe('shapeMakeSpec: where the program must not guess (the reading of lazaro
     expect(readMakeSpec(apart).ok).toBe(false);
   });
 
-  test('a code block under Built check whose tool is not a known one is named in the refusal, with a copy that passes', () => {
-    const text = spec('- first', '```\nmytool --all\n```');
-    const ready = readyForRounds(text);
-    expect(ready.refusal).toContain('Copy these two sections');
-    expect(ready.refusal).toContain('- run: mytool --all');
+  test('a code block under Built check is no command: no lines to copy, the answer says it is an example and shows the form', () => {
+    const ready = readyForRounds(spec('- first', '```\nmytool --all\n```'));
+    expect(ready.refusal).toContain('is an example and is never run');
+    expect(ready.refusal).toContain('Example (only the form, not part of this plan)');
+    expect(ready.refusal).not.toContain('Copy these two sections');
+    expect(ready.refusal).not.toContain('mytool');
   });
 
   test('an item with a comment on its line is left alone but its id is counted', () => {
@@ -346,7 +334,7 @@ describe('shapeMakeSpec: the four cures of the second reading', () => {
     expect(checksOf(goals.markdown).goals.map(goal => goal.id)).toEqual(['G1', 'G2']);
     const checks = shapeMakeSpec(spec('- G1: a', '- run: x\nrun: y'));
     expect(checksOf(checks.markdown).checks.map(check => check.kind === 'run' && check.command)).toEqual(['x', 'y']);
-    const second = shapeMakeSpec(spec('- G1: a', '- `bun run lint`\n`bun test`'));
+    const second = shapeMakeSpec(spec('- G1: a', '- run: bun run lint\nrun: bun test'));
     expect(checksOf(second.markdown).checks.map(check => check.kind === 'run' && check.command)).toEqual([
       'bun run lint',
       'bun test',
@@ -364,9 +352,9 @@ describe('shapeMakeSpec: the four cures of the second reading', () => {
       const text = spec('- G1: a', sentence);
       expect(shapeMakeSpec(text).markdown).toBe(text);
     }
-    expect(checksOf(shapeMakeSpec(spec('- G1: a', '- `tsc`')).markdown).checks).toEqual([
-      { kind: 'run', command: 'tsc', proves: ['G1'] },
-    ]);
+    const alone = spec('- G1: a', '- `tsc`');
+    expect(shapeMakeSpec(alone).markdown).toBe(alone);
+    expect(readMakeSpec(alone).ok).toBe(false);
   });
 
   test('the first word after the tool must be the sign', () => {
@@ -377,14 +365,6 @@ describe('shapeMakeSpec: the four cures of the second reading', () => {
     expect(checksOf(shapeMakeSpec(spec('- G1: a', '- run: npx eslint src')).markdown).checks).toEqual([
       { kind: 'run', command: 'npx eslint src', proves: ['G1'] },
     ]);
-  });
-
-  test('a command merged with its repeat keeps both sentences under the line', () => {
-    const shaped = shapeMakeSpec(spec('- G1: a', '- `bun test` passes\n- `bun test` still passes without errors'));
-    expect(shaped.markdown).toContain(
-      '- run: `bun test` (proves G1)\n  `bun test` passes\n  `bun test` still passes without errors',
-    );
-    expect(checksOf(shaped.markdown).checks).toEqual([{ kind: 'run', command: 'bun test', proves: ['G1'] }]);
   });
 });
 
@@ -413,12 +393,11 @@ describe('shapeMakeSpec: the small points of the second reading', () => {
     expect(shapeMakeSpec(spec('- G1: a', '- run: bun test, proves G1')).changes.join(' ')).toContain('as (proves ...)');
   });
 
-  test('the block to copy leaves a lead-in line out, joins the lines of one paragraph, and says when a code block is a guess', () => {
-    const text = spec('It is done when:\n- first\n- second\n\nA sentence over\ntwo lines.', '```\nsome output\n```');
+  test('the block to copy leaves a lead-in line out and joins the lines of one paragraph', () => {
+    const text = spec('It is done when:\n- first\n- second\n\nA sentence over\ntwo lines.', '- run: bun test');
     const refusal = readyForRounds(text).refusal ?? '';
     expect(refusal).toContain('<!-- It is done when: -->');
     expect(refusal).toContain('- G3: A sentence over two lines.');
-    expect(refusal).toContain('if these are not commands');
   });
 
   test('a plan whose goals only are at fault does not talk about the command', () => {
@@ -428,110 +407,62 @@ describe('shapeMakeSpec: the small points of the second reading', () => {
   });
 });
 
-describe('shapeMakeSpec: a sentence that says a command is NOT run is never a command that is run', () => {
-  const never = [
-    ['`make deploy` is never run by a ferret', 'make deploy'],
-    ['Kirin runs `make deploy` himself', 'make deploy'],
-    ['check that `make clean` still removes only build files', 'make clean'],
-    ['`bun test` must fail before the change', 'bun test'],
-    ['`bun test` does not pass yet', 'bun test'],
-  ] as const;
+describe('shapeMakeSpec: only "- run: <command>" is a command; every free form is refused with the form', () => {
+  const never: readonly string[] = [
+    '- `make deploy` is never run by a ferret',
+    '- Kirin runs `make deploy` himself',
+    '- check that `make clean` still removes only build files',
+    '- `bun test` must fail before the change',
+    '- `bun test` does not pass yet',
+    '- `bun test` passes',
+    '- npm run deploy by Kirin himself',
+    '- npm run deploy, Kirin does that on Friday',
+    '- bun test packages/x',
+    'Never run this:\n\n```\nmake deploy\n```',
+    '```\nmake deploy\n```',
+    'Kirin runs this on Friday:\n\n```\nmake deploy\n```',
+    '- `make deploy`\n  never run by a ferret',
+    '- `make deploy`\n  - never run by a ferret',
+    '- `make deploy`\nnever run by a ferret',
+    '<!-- never run these -->\n- `make deploy`',
+    '```\nnever run by a ferret\n```\n- `make deploy`',
+  ];
 
-  for (const [sentence, command] of never) {
-    test(`"${sentence}" is left as written, refused, and nothing to copy holds ${command}`, () => {
-      const markdown = spec('- G1: a', `- ${sentence}`);
+  for (const built of never) {
+    test(`${JSON.stringify(built)} is left as written, refused, and nothing to copy holds the command`, () => {
+      const markdown = spec('- G1: a', built);
       expect(shapeMakeSpec(markdown).markdown).not.toContain('- run:');
-      expect(readMakeSpec(markdown).ok).toBe(false);
-      // Nothing to copy holds the command: the only run line in the answer is the example of the form.
+      expect(readMakeSpec(shapeMakeSpec(markdown).markdown).ok).toBe(false);
       const refusal = readyForRounds(markdown).refusal ?? '';
       const runLines = refusal.split('\n').filter(line => line.trimStart().startsWith('- run:'));
+      // The only run lines in the answer are the example of the form.
       expect(runLines.filter(line => !line.includes('packages/x'))).toEqual([]);
+      expect(refusal).toContain('Example (only the form, not part of this plan)');
     });
   }
 
-  test('a short closed list of words around the command still makes it the check', () => {
-    for (const sentence of [
-      '`bun test` passes',
-      'all tests pass: `bun test`',
-      '`bun test` is green',
-      '`bun test` ends with 0',
-    ]) {
-      const shaped = shapeMakeSpec(spec('- G1: a', `- ${sentence}`));
-      expect(shaped.markdown).toContain('- run: `bun test` (proves G1)');
-      expect(checksOf(shaped.markdown).checks).toEqual([{ kind: 'run', command: 'bun test', proves: ['G1'] }]);
+  test('the lead writes run: before the command, and it is his line whatever stands under it', () => {
+    for (const line of ['bun test packages/x', 'bun install && bun test', 'cargo test --all', 'go test ./...']) {
+      expect(checksOf(shapeMakeSpec(spec('- G1: a', `- run: ${line}`)).markdown).checks[0]).toMatchObject({
+        kind: 'run',
+        command: line,
+      });
     }
-  });
-});
-
-describe('shapeMakeSpec: the stricter reading of what is a command', () => {
-  const stays = (line: string): string => shapeMakeSpec(spec('- G1: a', `- ${line}`)).markdown;
-
-  test('without ticks, a command with words that say it is not run is no run line', () => {
-    for (const line of ['npm run deploy not run by ferrets', 'bun run deploy only by hand', 'bun run deploy never'])
-      expect(stays(line)).not.toContain('- run:');
+    const detail = shapeMakeSpec(spec('- G1: a', '- run: bun test\n  Kirin reads the result on Friday'));
+    expect(checksOf(detail.markdown).checks).toEqual([{ kind: 'run', command: 'bun test', proves: ['G1'] }]);
   });
 
-  test('without ticks and without run:, a line is never a command, whatever it says', () => {
+  test('a run: line with ticks around only a part of it is never run: the reader refuses it', () => {
     for (const line of [
-      'npm run deploy by Kirin himself',
-      'npm run deploy, Kirin does that on Friday',
-      'bun test packages/x',
-      'bun install && bun test',
-      'cargo test --all',
+      '- run: `make deploy` is never run by a ferret (proves G1)',
+      '- run: bun test `x` (proves G1)',
+      '- run: `bun test` passes',
     ]) {
-      expect(stays(line)).not.toContain('- run:');
-      const refused = readyForRounds(spec('- G1: a', `- ${line}`)).refusal ?? '';
-      expect(refused).toContain('put the command in ticks, or write `- run:` before it');
-    }
-  });
-
-  test('written as run:, an unticked command is the lead’s own line and stays', () => {
-    for (const line of ['bun test packages/x', 'bun install && bun test', 'cargo test --all'])
-      expect(checksOf(stays(`run: ${line}`)).checks[0]).toMatchObject({ kind: 'run', command: line });
-  });
-
-  test('a command in ticks with words around it from the closed list stays a command, anything else is refused', () => {
-    for (const line of ['`bun test` is green.', '`npm run build` — passes'])
-      expect(checksOf(stays(line)).checks[0]).toMatchObject({ kind: 'run' });
-    for (const line of [
-      '`make deploy` никогда',
-      '`make deploy` ❌',
-      'should `make deploy` run?',
-      '`bun test` ends with exit code 1',
-      'all 12 tests pass: `bun test`',
-    ])
-      expect(readMakeSpec(stays(line)).ok).toBe(false);
-  });
-
-  test('a run line with ticks around only a part of it is never run: the sentence goes through the same list, the reader refuses the rest', () => {
-    const never = spec('- G1: a', '- run: `make deploy` is never run by a ferret (proves G1)');
-    expect(readMakeSpec(never).ok).toBe(false);
-    expect(readMakeSpec(shapeMakeSpec(never).markdown).ok).toBe(false);
-    expect(readMakeSpec(spec('- G1: a', '- run: bun test `x` (proves G1)')).ok).toBe(false);
-    const passes = shapeMakeSpec(spec('- G1: a', '- run: `bun test` passes'));
-    expect(checksOf(passes.markdown).checks).toEqual([{ kind: 'run', command: 'bun test', proves: ['G1'] }]);
-  });
-});
-
-describe('shapeMakeSpec: a code block of commands under Built check', () => {
-  test('is a set of run lines when nothing stands beside it, or a sentence of the closed list', () => {
-    for (const above of ['', 'these pass:\n\n', 'All green:\n\n']) {
-      const shaped = shapeMakeSpec(spec('- G1: a', `${above}\`\`\`\nbun test\n\`\`\``));
-      expect(checksOf(shaped.markdown).checks).toEqual([{ kind: 'run', command: 'bun test', proves: ['G1'] }]);
-    }
-  });
-
-  test('is never run when a sentence beside it turns it round: "Never run this:", "Kirin runs this on Friday:", or one below', () => {
-    for (const sentence of ['Never run this:\n\n', 'Kirin runs this on Friday:\n\n', 'Do it only by hand:\n\n']) {
-      const plan = spec('- G1: a', `${sentence}\`\`\`\nmake deploy\n\`\`\``);
-      expect(shapeMakeSpec(plan).markdown).not.toContain('- run:');
+      const plan = spec('- G1: a', line);
+      expect(readMakeSpec(plan).ok).toBe(false);
       expect(readMakeSpec(shapeMakeSpec(plan).markdown).ok).toBe(false);
-      const refusal = readyForRounds(plan).refusal ?? '';
-      expect(refusal.split('\n').filter(line => line.trimStart().startsWith('- run: make deploy'))).toEqual([]);
     }
-    const below = spec('- G1: a', '```\nmake deploy\n```\n\nKirin runs this on Friday.');
-    expect(shapeMakeSpec(below).markdown).not.toContain('- run:');
-    expect(readMakeSpec(shapeMakeSpec(below).markdown).ok).toBe(false);
+    expect(readMakeSpec(spec('- G1: a', '- run: `bun test` (proves G1)')).ok).toBe(true);
   });
 });
 
@@ -552,6 +483,14 @@ describe('shapeMakeSpec: a run of more than 200 spaces is refused before any pat
       error: ['a line holds more than 200 spaces or tabs in a row: take them out'],
     });
     expect(readyForRounds(plan).refusal).toBe('a line holds more than 200 spaces or tabs in a row: take them out');
+  });
+
+  test('201 blanks of any kind (non-breaking, wide, form feed) are refused like spaces', () => {
+    for (const blank of ['\u00a0', '\u3000', '\f']) {
+      const plan = spec('- G1: a', `- run: bun test${blank.repeat(201)}x (proves G1)`);
+      expect(shapeMakeSpec(plan)).toEqual({ markdown: plan, changes: [] });
+      expect(readMakeSpec(plan).ok).toBe(false);
+    }
   });
 
   test('the command inside a line keeps its own spaces and its goals', () => {
