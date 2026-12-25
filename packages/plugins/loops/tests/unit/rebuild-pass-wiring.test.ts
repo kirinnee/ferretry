@@ -19,7 +19,7 @@ const book: Book = {
   ],
 };
 
-const rig = (work: unknown) => {
+const rig = (work: unknown, isBookLocked = false) => {
   const jobs: { id: string }[] = [];
   const warned: string[] = [];
   const wiring = resultsWiring({
@@ -29,7 +29,7 @@ const rig = (work: unknown) => {
       runs: { get: async () => run },
       board: { facts: async () => ({ task: 'F1', title: 'Add the switch', project: 'unfiled', size: 'tiny', specMarkdown: undefined }) },
     } as never,
-    books: { read: async () => book, beginRepair: async (_task: string, row: unknown) => row, changeRepair: async () => undefined } as never,
+    books: { read: async () => book, beginRepair: async (_task: string, row: unknown) => (isBookLocked ? await Promise.reject(new Error('the book is locked')) : row), changeRepair: async () => undefined } as never,
     seats: { finishedSince: async () => [], tellAfter: async () => undefined } as never,
     tries: {} as never,
     ferrets: {} as never,
@@ -76,10 +76,12 @@ describe('the result wiring of the rebuild loop', () => {
     await expect(notReady.wiring.results.passed(run, SHA)).rejects.toThrow('not ready');
   });
 
-  it('registers one small job that finishes repairs, answers an old press in words, and lets one that breaks be heard, so the Board asks again', async () => {
+  it('registers one small job that finishes repairs, answers an old press in words, and throws only for one that was not written down', async () => {
     const { wiring, jobs } = rig({});
     expect(jobs.map(job => job.id)).toEqual(['loops-repair-results']);
     expect(await wiring.repair.repair('F1', 1)).toMatchObject({ kind: 'nothing', why: 'a newer result has replaced this one' });
-    await expect(wiring.repair.repair('F1', 4_500)).rejects.toThrow();
+    // Written down, but nothing here can start it: an answer, for the job goes on with it.
+    expect(await wiring.repair.repair('F1', 4_500)).toMatchObject({ kind: 'refused', why: expect.stringContaining('tried again') });
+    await expect(rig({}, true).wiring.repair.repair('F1', 4_500)).rejects.toThrow('the book is locked');
   });
 });

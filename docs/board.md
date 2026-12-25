@@ -375,7 +375,7 @@ It comes when the task is built or done, whichever is first, once its ferret has
 during this work, is the result. A job whose loop stopped and asks is not built, so it has only the item of the stopped loop. What the owner writes on the item reaches the ferret. A helper's task and one a ferret
 began for itself have none: their lead tells the owner. Nothing is stored; the item's raise key names the finish. Declared gap: a ferret that announces a start with a Got it item on the task has told the owner, as the Board reads it.
 **A loop that passes hands its result in** (`work.loopResult`): the item lists the small notes, and **Repair them all** stands beside **Got it** while somebody takes repairs (the hook `board.result-repair`, which Loops contributes; asked when the item is raised and again at the press). One ferret repairs every note and a new result item says what came of it.
-A press that started no ferret yet says why on the task: it waits and starts by itself, did nothing, or could not start.
+A press that started no ferret yet says why on the task: it waits and starts by itself, did nothing, or could not start. A press nobody took down (it broke, or nobody repairs any more) goes to the task's ferret instead; it never holds back the answers after it.
 
 **Not covered:** a tiny ask that grows is **not stopped yet** (a second task under it, or a new triage that no longer says tiny; a
 done said before the triage is not kept either: the ferret says it again; both are a separate change); a ferret that changes the work without a new triage; a plain

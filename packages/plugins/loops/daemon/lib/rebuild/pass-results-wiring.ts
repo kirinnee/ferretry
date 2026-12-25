@@ -115,7 +115,7 @@ export function resultsWiring(input: {
   });
   return {
     results: new RebuildResults({ book: async task => await books.read(task), facts, board }),
-    // A press that throws was not taken: the Board hears it and asks again, so it is not turned into an answer here.
+    // A press that throws was not written down, so nothing here goes on with it: the Board must hear that and hand it to somebody.
     repair: { repair: async (task, at) => await repairs.press(task, at) },
     repairs: async ferret => await repairs.holds(ferret),
   };

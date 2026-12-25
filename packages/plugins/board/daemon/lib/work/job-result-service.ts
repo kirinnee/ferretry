@@ -47,8 +47,8 @@ export interface ResultPorts {
     /** Whether any result item whose entry starts with `prefix` was raised at or after `since` (an instant), in any state. */
     raisedSince(prefix: string, since: string): Promise<boolean>;
   };
-  /** Starts the one repair of the small notes of the pass made at `at` (idempotent: a second ask starts nothing). */
-  readonly repair: (task: TaskId, at: number) => Promise<RepairPressed>;
+  /** Starts the one repair of the small notes of the pass made at `at` (idempotent: a second ask starts nothing). `undefined`: nobody repairs any more; a throw: the press was not taken. */
+  readonly repair: (task: TaskId, at: number) => Promise<RepairPressed | undefined>;
   /** A note on the task's own page; the same request id is the same note. */
   readonly note: (task: TaskId, text: string, requestId: string) => Promise<void>;
   readonly tell: (task: Task, text: string, key: string) => Promise<void>;
@@ -172,15 +172,48 @@ export class ResultService {
   /**
    * The owner pressed "Repair them all" on the item of the pass made at `at`: ONE ferret repairs every note. Asked again it starts
    * nothing: the repairer's request is the pass's own. A press that started none yet says why on the task, once per answer.
+   *
+   * It never throws: the answer is recorded, and a throw would hold every later answer of the owner back behind this one. A press nobody
+   * took goes to the task's own ferret instead. One that was taken (it waits, or is tried again) does not: two would repair the same notes.
    */
   async repair(id: TaskId, at: number, answerId: string): Promise<RepairPressed> {
-    const pressed = await this.ports.repair(id, at);
+    const { pressed, isTaken } = await this.press(id, at);
     if (pressed.kind === 'started') return pressed;
-    const said = `"Repair them all" ${NOT_STARTED[pressed.kind]}: ${pressed.why}`;
+    const isHanded = !isTaken && (await this.handToFerret(id, pressed.why, answerId));
+    const said = `"Repair them all" ${NOT_STARTED[pressed.kind]}: ${pressed.why}${isHanded ? '. Its ferret was asked to repair them.' : ''}`;
     await this.ports.note(id, said, `repair-${answerId}`).catch((error: unknown) => {
       this.ports.warn(`the answer to a press on ${id} could not be written: ${String(error)}`);
     });
     return pressed;
+  }
+
+  private async press(id: TaskId, at: number): Promise<{ readonly pressed: RepairPressed; readonly isTaken: boolean }> {
+    try {
+      const pressed = await this.ports.repair(id, at);
+      return pressed === undefined
+        ? { pressed: { kind: 'nothing', why: 'nobody repairs small notes on this machine' }, isTaken: false }
+        : { pressed, isTaken: true };
+    } catch (error) {
+      return { pressed: { kind: 'refused', why: error instanceof Error ? error.message : String(error) }, isTaken: false };
+    }
+  }
+
+  /** Whether the ferret of the task was told to repair the notes itself; once per answer, by the key. */
+  private async handToFerret(id: TaskId, why: string, answerId: string): Promise<boolean> {
+    try {
+      const task = await this.ports.get(id);
+      if (task === undefined) return false;
+      const ref = formatTaskRef(task);
+      await this.ports.tell(
+        task,
+        `The owner pressed "Repair them all" on the result of ${ref}, and the program could not start it: ${why}. So you repair the small notes: they stand on that result item and in \`fy round show ${id}\`.`,
+        `result-repair-${answerId}`,
+      );
+      return true;
+    } catch (error) {
+      this.ports.warn(`the ferret of ${id} could not be told to repair the small notes: ${String(error)}`);
+      return false;
+    }
   }
 
   /** The owner wrote something instead of pressing Got it: his words reach its ferret. */

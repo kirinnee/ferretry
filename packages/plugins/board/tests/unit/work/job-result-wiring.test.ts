@@ -1,7 +1,8 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import type { RepairPressed, ResultRepairTaker, Task, TaskId } from '../../../contract/index.ts';
+import type { AnswersFile, RepairPressed, ResultRepairTaker, Task, TaskId } from '../../../contract/index.ts';
 import { checkItemWords } from '@ferretry/core-asks/contract/v2/testing';
+import { AnswerFeed } from '../../../daemon/adapters/answer-feed.ts';
 import { type ResultNeeds, resultWiring } from '../../../daemon/job-result-wiring.ts';
 import { workTask } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
@@ -30,6 +31,9 @@ const rig = (repair?: ResultRepairTaker['repair']) => {
     items: [] as { entry: string; item: Record<string, unknown> }[],
     warned: [] as string[],
     noted: [] as { text: string; requestId: string }[],
+    /** By its key, as the mailbox keeps one message for one key. */
+    told: new Map<string, string>(),
+    deaf: false,
     /** Who repairs now: a test takes it away, as when Loops is switched off. */
     repairs: repair,
   };
@@ -46,7 +50,10 @@ const rig = (repair?: ResultRepairTaker['repair']) => {
       raisedSince: async () => false,
     },
     topicOf: async () => 'topic',
-    tell: async () => undefined,
+    tell: async (ferret: string, text: string, key: string) => {
+      if (seen.deaf) throw new Error('the mailbox is shut');
+      seen.told.set(key, `${ferret}: ${text}`);
+    },
     warn: (message: string) => void seen.warned.push(message),
     note: async (_task: TaskId, text: string, requestId: string) => void seen.noted.push({ text, requestId }),
     repairer: () => (seen.repairs === undefined ? undefined : { repair: seen.repairs }),
@@ -90,10 +97,62 @@ describe('the result item of a loop, as the board wires it', () => {
     should(await wiring.apply('result:F1:5000', choose('got-it'), false)).equal('applied');
     seen.repairs = async () => ({ kind: 'started', ferret: 'fixer' });
     should(await wiring.apply('result:F1:5000', choose('repair-all'), false)).equal('applied');
-    // Recorded, and the repairer breaks: the answers feed must see it break, so it asks again.
-    seen.repairs = async () => await Promise.reject(new Error('the book is locked'));
-    await should(wiring.apply('result:F1:5000', choose('repair-all'), true)).be.rejectedWith('the book is locked');
-    should(seen.noted).eql([]);
+  });
+
+  it('should hand a recorded press nobody took to the task’s ferret, once, and never throw', async () => {
+    const broken = rig(async () => await Promise.reject(new Error('the book is locked')));
+    for (const _time of [1, 2]) should(await broken.wiring.apply('result:F1:5000', choose('repair-all'), true)).equal('applied');
+    should([...broken.seen.told.keys()]).eql(['result-repair-a1']);
+    should(broken.seen.told.get('result-repair-a1')).match(/^nova: .*the book is locked.*you repair the small notes/u);
+    should(new Set(broken.seen.noted.map(each => each.requestId))).eql(new Set(['repair-a1']));
+    should(broken.seen.noted[0]?.text).match(/could not start: .*the book is locked.*Its ferret was asked/u);
+
+    const nobody = rig();
+    should(await nobody.wiring.apply('result:F1:5000', choose('repair-all'), true)).equal('applied');
+    should([...nobody.seen.told.keys()]).eql(['result-repair-a1']);
+
+    // Not even the ferret can be told: said in the log, and the note does not claim it.
+    const deaf = rig();
+    deaf.seen.deaf = true;
+    should(await deaf.wiring.apply('result:F1:5000', choose('repair-all'), true)).equal('applied');
+    should(deaf.seen.warned[0]).containEql('could not be told');
+    should(deaf.seen.noted[0]?.text).not.containEql('was asked');
+  });
+
+  it('should only note a press the program goes on with by itself, or that is over: two must not repair the same notes', async () => {
+    const answers: RepairPressed[] = [
+      { kind: 'refused', why: 'git said no. It is tried again for 10 minutes.' },
+      { kind: 'waits', why: 'all loops are stopped' },
+      { kind: 'nothing', why: 'this result was repaired already' },
+    ];
+    for (const answer of answers) {
+      const { seen, wiring } = rig(async () => answer);
+      await wiring.apply('result:F1:5000', choose('repair-all'), true);
+      should(seen.noted).have.length(1);
+      should(seen.told.size).equal(0);
+    }
+  });
+
+  it('should not hold the answer behind it back: a press that breaks and the next answer go through in one drain', async () => {
+    const { seen, wiring } = rig(async () => await Promise.reject(new Error('the book is locked')));
+    const row = (sequence: number, answer: object) => ({ answerId: `an_${String(sequence)}`, ask: `A${String(sequence)}`, by: 'host', sequence, answer, at: at(5) });
+    const rows = [row(1, { effect: 'choose', choice: 'repair-all' }), row(2, { effect: 'send', text: 'Thank you' })];
+    let state: AnswersFile = { format: 1, cursor: null, retrying: null };
+    const feed = new AnswerFeed(
+      { answers: async () => ({ rows, next: null }) } as never,
+      { read: async () => state, write: async (next: AnswersFile) => void (state = next) } as never,
+      // As the Board's own feed reads it: a throw is a refusal that is tried again, and it would stop the drain here.
+      async answer => {
+        const applied = await wiring.apply('result:F1:5000', answer, true).catch((error: unknown) => ({ refused: String(error) }));
+        return applied === 'applied' ? 'applied' : { refused: JSON.stringify(applied), retry: true };
+      },
+      async () => undefined,
+      { warn: () => undefined },
+      () => 0,
+    );
+    should(await feed.drain()).equal(2);
+    should(state.retrying).equal(null);
+    should([...seen.told.values()].at(-1)).containEql('Thank you');
   });
 
   it('should hold no command, path, file name or check name in what it raises', async () => {

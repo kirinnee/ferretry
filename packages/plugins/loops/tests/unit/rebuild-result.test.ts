@@ -294,7 +294,8 @@ describe('"Repair them all"', () => {
   it('goes on after a restart in the middle of the start: the row stands, a fresh object starts the SAME request', async () => {
     const { seen, held, world, make } = rig();
     world.startThrows = true;
-    await expect(make().press('F1', 2_000)).rejects.toThrow('went down');
+    // The row stands, so this is no lost press: it is answered as one that is tried again, never thrown.
+    expect(await make().press('F1', 2_000)).toEqual({ kind: 'refused', why: expect.stringMatching(/went down.*tried again for 10 minutes/u) });
     expect(held().repairs[0]).toMatchObject({ state: 'starting', ferret: null });
     world.startThrows = false;
     const fresh = make();
@@ -303,6 +304,52 @@ describe('"Repair them all"', () => {
     expect(new Set(seen.started.map(request => request.requestId)).size).toBe(1);
     // A second press now finds it.
     expect(await fresh.press('F1', 2_000)).toEqual({ kind: 'started', ferret: 'f-fix' });
+  });
+
+  it('gives up a start that breaks for ten minutes, and throws only when nothing was written down', async () => {
+    const { seen, held, world, deps, make } = rig();
+    world.startThrows = true;
+    const repair = make();
+    await repair.press('F1', 2_000);
+    world.now += 10 * MINUTE;
+    await repair.settle();
+    expect(held().repairs[0]?.state).toBe('done');
+    expect(seen.handed[0]?.record.words).toContain('went down');
+    // No ferret ever worked on it: the lead is asked instead, once.
+    await repair.settle();
+    expect(seen.told).toHaveLength(1);
+    expect(seen.told[0]?.text).toContain('you repair the small notes');
+    expect(seen.handed[0]?.record.words).toContain('was asked to repair them');
+
+    deps.books.read = async () => await Promise.reject(new Error('the book is damaged'));
+    await expect(make().press('F1', 2_000)).rejects.toThrow('damaged');
+  });
+
+  it('answers in words when even its trouble cannot be written down: the row stands and goes on by itself', async () => {
+    const { world, held, deps, make } = rig();
+    const change = deps.books.changeRepair.bind(deps.books);
+    deps.books.changeRepair = async () => await Promise.reject(new Error('the disk is full'));
+    const repair = make();
+    expect(await repair.press('F1', 2_000)).toMatchObject({ kind: 'refused', why: expect.stringContaining('tried again') });
+    world.startThrows = true;
+    world.now += 10 * MINUTE;
+    expect(await repair.press('F1', 2_000)).toMatchObject({ kind: 'refused', why: expect.stringContaining('tried again') });
+    expect(held().repairs[0]?.state).toBe('starting');
+    deps.books.changeRepair = change;
+    world.startThrows = false;
+    await repair.settle();
+    expect(held().repairs[0]).toMatchObject({ state: 'working', ferret: 'f-fix' });
+  });
+
+  it('asks no lead that is gone to repair, and does not say it did', async () => {
+    const { seen, world, make } = rig();
+    world.startRefusal = 'waits';
+    const repair = make();
+    await repair.press('F1', 2_000);
+    world.lead = 'gone';
+    await repair.settle();
+    expect(seen.told).toEqual([]);
+    expect(seen.handed[0]?.record.words).not.toContain('was asked to repair');
   });
 
   it('is found again after a restart once it ended, and finished by a fresh object', async () => {
@@ -374,6 +421,19 @@ describe('"Repair them all"', () => {
     expect(await make().press('F1', 2_000)).toMatchObject({ kind: 'refused' });
     expect(seen.handed).toHaveLength(1);
     expect(seen.handed[0]?.record.words).toContain('could not be finished');
+    expect(seen.told.map(each => each.kind)).toEqual(['repair:2000']);
+  });
+
+  it('does not promise another try when its ferret failed and only the Board could not hear it yet', async () => {
+    const { seen, world, make } = rig();
+    world.startRefusal = 'over';
+    world.boardDown = true;
+    const repair = make();
+    expect(await repair.press('F1', 2_000)).toEqual({ kind: 'refused', why: 'no room' });
+    world.boardDown = false;
+    await repair.settle();
+    expect(seen.handed).toHaveLength(1);
+    expect(seen.started).toHaveLength(1);
   });
 
   it('hands in nothing while its ferret runs', async () => {
