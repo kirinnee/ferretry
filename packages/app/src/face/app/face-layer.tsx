@@ -297,8 +297,9 @@ function FaceStage({
       if (document.visibilityState === 'hidden') {
         if (!late()) lookStore.markEnded();
       } else {
-        // A phone that woke up is not "late": the beat starts again from now.
+        // A phone that woke up is not "late": the beat starts again from now, and a late beat of before does not count against the next goodbye.
         tickAt = Date.now();
+        lateAt = Number.NEGATIVE_INFINITY;
         lookStore.markStarting();
       }
     };

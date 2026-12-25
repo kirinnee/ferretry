@@ -376,6 +376,23 @@ describe('a face the person chose', () => {
     expect(window.localStorage.getItem(STARTING_KEY)).not.toBeNull();
   });
 
+  test('a late beat does not count against the goodbye after the app woke up: leaving again within 5 s still takes the mark away', async () => {
+    lookStore.choose(FACE);
+    await open();
+    const real = Date.now;
+    let skew = 0;
+    Date.now = () => real() + skew;
+    try {
+      skew = 10_000; // the window was late: the next beat sees a gap of seconds
+      await pass(2_100);
+      await interact(() => visibility('visible')); // the app woke up
+      await interact(() => visibility('hidden')); // and leaves again at once
+      expect(window.localStorage.getItem(STARTING_KEY)).toBeNull();
+    } finally {
+      Date.now = real;
+    }
+  });
+
   test('the Normal look takes the mark away', async () => {
     lookStore.choose(FACE);
     await open();
