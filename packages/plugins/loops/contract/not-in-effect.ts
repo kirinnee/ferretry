@@ -1,6 +1,7 @@
 /**
- * Loop limits that a file may name and nothing acts on yet. A loop asks only the start gate (rounds/ports.ts `RoundLimits`), so every
- * number here is saved and used by nobody: it promises a limit that is not there. The lists are PLAIN DATA, one line per key, money first,
+ * Loop limits that a file may name and nothing acts on yet. A loop is told only two things (rounds/ports.ts
+ * `RoundLimits`: the start gate, how many runs may be alive at once), so every other number here is
+ * saved and read by nobody: it promises a limit that is not there. The lists are PLAIN DATA, one line per key, money first,
  * so the work that makes a limit real takes exactly its own line out (`docs/config-files.md`, the file's warning).
  */
 import { notInEffectYet } from '@ferretry/kernel/contract';
@@ -12,7 +13,7 @@ export interface DeadKey {
   readonly words: string;
 }
 
-/** `config/loops.yaml`. Money first. */
+/** `config/loops.yaml`. Only `concurrentRuns` is read. Money first. */
 export const MACHINE_DEAD_KEYS: readonly DeadKey[] = [
   { path: ['usdPerDay'], words: 'the most money all loops may spend in a day (usdPerDay)' },
   { path: ['runsPerDay'], words: 'how many loop runs may start in a day (runsPerDay)' },
@@ -20,7 +21,7 @@ export const MACHINE_DEAD_KEYS: readonly DeadKey[] = [
   { path: ['queueMax'], words: 'how many runs one loop may keep waiting (queueMax)' },
 ];
 
-/** `config/loop-projects/<id>.yaml`. Money first. */
+/** `config/loop-projects/<id>.yaml`. Only `concurrentRuns` is read. Money first. */
 export const PROJECT_DEAD_KEYS: readonly DeadKey[] = [
   { path: ['run', 'usd'], words: 'the most one run may spend (run.usd)' },
   { path: ['perLoop', 'usdPerDay'], words: 'the most one loop may spend in a day (perLoop.usdPerDay)' },
@@ -52,11 +53,14 @@ const standingAway = (dead: readonly DeadKey[], written: unknown, defaults: unkn
     })
     .map(({ words }) => words);
 
+const INSTEAD_MACHINE = 'What holds today: how many runs may be alive at once on the machine (concurrentRuns).';
+const INSTEAD_PROJECT = 'What holds today: how many runs of the project may be alive at once (concurrentRuns).';
+
 export const machineCeilingNotes = (written: unknown) =>
-  notInEffectYet(standingAway(MACHINE_DEAD_KEYS, written, DEFAULT_MACHINE_LOOP_CEILING));
+  notInEffectYet(standingAway(MACHINE_DEAD_KEYS, written, DEFAULT_MACHINE_LOOP_CEILING), INSTEAD_MACHINE);
 
 export const projectSettingsNotes = (written: unknown) =>
-  notInEffectYet(standingAway(PROJECT_DEAD_KEYS, written, DEFAULT_PROJECT_LOOP_SETTINGS));
+  notInEffectYet(standingAway(PROJECT_DEAD_KEYS, written, DEFAULT_PROJECT_LOOP_SETTINGS), INSTEAD_PROJECT);
 
 /**
  * `config/loops/<slug>.yaml`: a loop file moves its ROW between off and on (and a person pauses or halts it), and that is all.

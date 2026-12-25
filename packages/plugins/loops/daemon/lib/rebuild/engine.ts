@@ -1008,6 +1008,18 @@ export class RebuildEngine {
         return gate.open ? await this.full(step.run.project, leaveOut) : gate.reason;
       },
       holds: async () => await this.holds(step),
+      note: () => this.noteStart(step.run.project),
+    };
+  }
+
+  /** The starts that are under way and not yet recorded, by project: each costs one place until it answers (or fails). */
+  private readonly underWay = new Map<symbol, string>();
+
+  private noteStart(project: string): () => void {
+    const key = Symbol('start');
+    this.underWay.set(key, project);
+    return () => {
+      this.underWay.delete(key);
     };
   }
 
@@ -1023,6 +1035,7 @@ export class RebuildEngine {
       if (role.ferret !== leaveOut && (await this.deps.ferrets.look(role.ferret)).standing === 'live')
         live.push(role.project);
     }
+    live.push(...this.underWay.values());
     if (live.length >= ceiling.machine) return 'the machine is at its limit of live loop ferrets';
     if (live.filter(each => each === project).length >= ceiling.project)
       return `project ${project} is at its limit of live loop ferrets`;

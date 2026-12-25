@@ -126,4 +126,40 @@ describe('the cap of living loop ferrets', () => {
     expect(builder.told.length).toBeGreaterThan(1);
     expect((await r.told()).some(text => text.includes('at its limit'))).toBe(false);
   });
+
+  describe('a start that never answers', () => {
+    /** The first reviewer's start hangs for ever; the tick that asked for it is left running. */
+    const hanging = async (ceiling?: { machine: number; project: number }) => {
+      const r = await rebuildRig(fakes => {
+        fakes.task = facts({ size: 'large', risk: 'high' });
+        if (ceiling !== undefined) fakes.ceiling = ceiling;
+      });
+      await r.tick();
+      await act(r, {});
+      const start = r.fakes.loopFerrets.start;
+      r.fakes.loopFerrets.start = async request =>
+        request.requestId.includes(':review:1:1:') ? await new Promise<never>(() => undefined) : await start(request);
+      void r.tick();
+      await new Promise(resolve => setTimeout(resolve, 50));
+      return r;
+    };
+
+    it('should not hold the other starts: they go on beside it', async () => {
+      const r = await hanging();
+
+      expect(r.fakes.live('review:').map(each => each.slot)).toEqual([
+        'review:2:1',
+        'review:1:2',
+        'review:2:2',
+        'review:1:3',
+        'review:2:3',
+      ]);
+    });
+
+    it('should cost one place of the cap while it hangs', async () => {
+      const r = await hanging({ machine: 64, project: 3 });
+
+      expect(r.fakes.live('review:')).toHaveLength(2);
+    });
+  });
 });
