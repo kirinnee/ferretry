@@ -277,6 +277,17 @@ interface LongProcessPorts {
   /** Tell the lead (or say it in one line for a driven ferret). Resolves true when the line was taken; false/throw: tried again at the next look. */
   tell(input: LongProcessTell): Promise<boolean>;
   warn?(what: string, detail: { readonly ferret: string; readonly error: string }): void;
+  /** One journal line for every look that was taken (not for a tick that only waited): what it read, so a walk can see it. */
+  note?(
+    what: string,
+    detail: {
+      readonly ferret: string;
+      readonly key: string;
+      readonly command: string;
+      readonly reading: LongReading | 'sure-loop' | 'sure-dead';
+      readonly holdsOldFlag: boolean;
+    },
+  ): void;
 }
 
 export class LongProcessService {
@@ -354,6 +365,14 @@ export class LongProcessService {
         declared,
         ...(sample.subprocessName === undefined ? {} : { argv: sample.subprocessName }),
       });
+      if (step.kind !== 'waiting')
+        this.ports.note?.('warden: long-process look', {
+          ferret: target.id,
+          key,
+          command: sample.subprocessName ?? '',
+          reading: step.kind === 'sure' ? (step.reading === 'loop' ? 'sure-loop' : 'sure-dead') : step.reading,
+          holdsOldFlag: step.kind === 'looked' ? step.hold : false,
+        });
       if (step.kind !== 'sure') {
         this.states.set(target.id, step.state);
         return step.hold;
