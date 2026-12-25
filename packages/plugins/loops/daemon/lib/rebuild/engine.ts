@@ -407,6 +407,11 @@ export class RebuildEngine {
     });
   }
 
+  /** When the builder's present run began: the later of its row and its newest start or revive. */
+  private async clockOf(row: Pick<SeatRow, 'savedAt' | 'startedAt'>, ferret: string): Promise<number> {
+    return Math.max(row.savedAt, row.startedAt ?? 0, (await this.deps.ferrets.lastStart(ferret)) ?? 0);
+  }
+
   private stopKey(step: Pick<Step, 'run' | 'round'>, turn: number): string {
     return `${keyOf(step.run)}:${String(step.round.n)}:${String(turn)}`;
   }
@@ -437,12 +442,13 @@ export class RebuildEngine {
     if (stop.by === 'other') return await unfinished(stop.why);
     const row = rows.find(each => each.slot === BUILDER_SEAT && each.visit === turn);
     if (row === undefined) return 'waits';
-    const tree = await folder.snapshot();
-    if (!tree.ok) return await this.trouble(step, 'the work folder', tree.error);
     const key = this.stopKey(step, turn);
     let seen = this.limitStops.get(key);
+    // Looked at once per stop: the folder is read whole, and a limit may wait for days.
     if (seen?.endedAt !== stop.atMs) {
-      const since = Math.max(row.savedAt, row.startedAt ?? 0);
+      const tree = await folder.snapshot();
+      if (!tree.ok) return await this.trouble(step, 'the work folder', tree.error);
+      const since = await this.clockOf(row, ended.ferret);
       seen = {
         endedAt: stop.atMs,
         tree: tree.value,
@@ -535,8 +541,9 @@ export class RebuildEngine {
       return await this.keeper.look(
         row,
         row.ferret,
-        // A woken builder's clock began when it was woken; a fresh one's when it left the start line.
-        Math.max(row.savedAt, row.startedAt ?? 0),
+        // A woken builder's clock began when it was woken; a fresh one's when it left the start line; one somebody else brought back (the owner
+        // after the limit, the Warden) began when that happened, never at the first start.
+        await this.clockOf(row, row.ferret),
         settings.minutes.builder - (this.limitStops.get(this.stopKey(step, turn))?.ranMs ?? 0) / 60_000,
       );
     const before = mine.findLast(each => each.visit < turn && each.ferret !== null)?.ferret;

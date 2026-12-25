@@ -488,6 +488,41 @@ describe('the engine’s ferrets', () => {
       expect(look).toEqual({ standing: 'ended', stop: { by, why, atMs: Date.parse(STAMP) } });
     });
 
+    it('should be on its way back when it stopped and the newest line is no stop, as with Restart CLI', async () => {
+      const look = await reading(stopped({ kind: 'stopped' }), {
+        kind: 'read',
+        causes: [line('start', { kind: 'owner' }), line('revive', { kind: 'owner' })],
+      });
+
+      expect(look).toMatchObject({ standing: 'ended', stop: { by: 'unread' } });
+    });
+
+    it('should say it gave up itself when the stop is its own', async () => {
+      const look = await reading(stopped({ kind: 'stopped' }), {
+        kind: 'read',
+        causes: [line('start', { kind: 'owner' }), line('stop', { kind: 'ferret', id: 'x' })],
+      });
+
+      expect(look).toMatchObject({ stop: { by: 'other', why: 'it gave up and said so: read what it said last' } });
+    });
+
+    it('should know when it was last started or brought back', async () => {
+      const later = '2026-12-25T15:00:00.000Z';
+      const { loop } = port({
+        causes: async () => ({
+          kind: 'read',
+          causes: [
+            line('start', { kind: 'owner' }),
+            line('stop', { kind: 'plugin', id: 'usage' }),
+            { ...line('revive', { kind: 'owner' }), at: later },
+          ],
+        }),
+      });
+
+      expect(await loop.lastStart('x')).toBe(Date.parse(later));
+      expect(await port({ causes: async () => ({ kind: 'unavailable' }) }).loop.lastStart('x')).toBeUndefined();
+    });
+
     it('should say what ended it when no stop is on record', async () => {
       const look = await reading(stopped({ kind: 'agent_crashed', exitCode: 1 }), {
         kind: 'read',

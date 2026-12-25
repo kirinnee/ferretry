@@ -58,6 +58,10 @@ export class LoopFakes extends Fakes {
   endedBy = new Map<string, SeatStop>();
   /** What stands in the folder now: another word is a new change. */
   folderNow = 'tree-0';
+  /** How often the folder was read whole. */
+  folderReads = 0;
+  /** When a ferret was last started or brought back, when somebody else did it. */
+  lastStarts = new Map<string, number>();
   /** Ferrets cannot say what it holds for a request id. */
   reservedError = false;
   /** Every request id a start was asked with, in order. */
@@ -151,6 +155,7 @@ export class LoopFakes extends Fakes {
       if (seen.state === 'ended') return stop === undefined ? { standing: 'ended' } : { standing: 'ended', stop };
       return { standing: 'live', waitsFor: seen.waitsFor };
     },
+    lastStart: async ferret => this.lastStarts.get(ferret),
     reserved: async requestId => (this.reservedError ? 'unreadable' : this.asked.includes(requestId) ? 'held' : 'none'),
     wake: async (ferret, words) => {
       if (this.wakeRefused !== undefined) return err(this.wakeRefused);
@@ -197,7 +202,10 @@ export class LoopFakes extends Fakes {
           return this.after(ok(undefined));
         },
         leftovers: async () => ['left.txt'],
-        snapshot: async () => ok(this.folderNow),
+        snapshot: async () => {
+          this.folderReads += 1;
+          return ok(this.folderNow);
+        },
         squash: async message => {
           if (this.changesNothing) return ok({ kind: 'nothing-changed' as const });
           const round = Number(/round ([0-9]+)/u.exec(message)?.[1]);

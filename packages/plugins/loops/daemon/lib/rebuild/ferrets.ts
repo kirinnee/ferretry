@@ -37,7 +37,12 @@ export function loopFerrets(ferrets: Port, today: LoopParts['ferrets'], missing:
     const own = (line: (typeof read.causes)[number]): boolean =>
       line.act === 'stop' && line.actor.kind === 'plugin' && (line.actor.id === 'loops' || line.actor.id === 'loop');
     const newest = read.causes.filter(line => !own(line)).at(-1);
-    if (newest?.act !== 'stop') return { by: 'other', why: said, atMs };
+    // `stopped` with no stop on record last is a ferret on its way back (Restart CLI, a move to another login: Ferrets writes the revive
+    // before it lets the old terminal go); a dead program (`terminal_gone` and the like) is another stop.
+    if (newest?.act !== 'stop')
+      return cause.kind === 'stopped'
+        ? { by: 'unread', why: 'it is being brought back or its end is not recorded yet', atMs }
+        : { by: 'other', why: said, atMs };
     const { actor } = newest;
     if (actor.kind === 'plugin' && actor.id === 'usage')
       return { by: 'limit', why: 'its login ran out of what it may spend', atMs };
@@ -47,7 +52,9 @@ export function loopFerrets(ferrets: Port, today: LoopParts['ferrets'], missing:
         : actor.kind === 'warden'
           ? 'the Warden stopped it'
           : actor.kind === 'ferret'
-            ? 'its lead stopped it'
+            ? actor.id === ferret
+              ? 'it gave up and said so: read what it said last'
+              : 'its lead stopped it'
             : actor.kind === 'plugin'
               ? `the ${actor.id} plugin stopped it`
               : said;
@@ -106,6 +113,14 @@ export function loopFerrets(ferrets: Port, today: LoopParts['ferrets'], missing:
       return err({ why: error.reason, kind: waits ? 'waits' : 'error' });
     },
     look,
+    /** When the ferret was last started or brought back, from its cause record; `undefined` when that cannot be read. */
+    lastStart: async ferret => {
+      const read = await ferrets.causes?.(ferret as FerretId).catch(() => undefined);
+      if (read?.kind !== 'read') return undefined;
+      const line = read.causes.findLast(each => each.act !== 'stop');
+      const at = line === undefined ? Number.NaN : Date.parse(line.at);
+      return Number.isNaN(at) ? undefined : at;
+    },
     reserved: async requestId => {
       try {
         return (await ferrets.reservationOf(requestId)) === undefined ? 'none' : 'held';
