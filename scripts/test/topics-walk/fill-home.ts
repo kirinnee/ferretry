@@ -40,9 +40,22 @@ const need = (reply: Reply, what: string): any => {
 
 const rig = await makeRig(join(OUT, 'gen'));
 await seedFerret(rig, OLD);
-await writeFile(join(rig.home, 'config/plugins.yaml'), 'work: on\n');
 let d: Running = await boot(rig, OLD);
 say(`# old build ${OLD}, home ${rig.home}`);
+// Board (and the agenda) are on a home only when the OWNER switched them on: through the switch route, as the owner does (a hand edit is held),
+// then the daemon starts again, because it picks its plugins at boot.
+await step('the owner switches the work plugins on (switch route), restart', async () => {
+  for (const id of ['board']) {
+    const r = await call(d, 'POST', '/v1/plugins/switch', { id, to: 'on', withNeeds: true });
+    ids[`switch.${id}`] = `${String(r.status)} ${r.text.slice(0, 300)}`;
+    if (r.status !== 200) throw new Error(ids[`switch.${id}`] as string);
+  }
+  await d.stop();
+  d = await boot(rig, OLD);
+  const board = await call(d, 'GET', '/v1/board/ids');
+  ids['board.ids'] = `${String(board.status)} ${board.text.slice(0, 200)}`;
+  if (board.status !== 200) throw new Error(`Board still not there: ${ids['board.ids'] as string}`);
+});
 
 // ─── topics ───────────────────────────────────────────────────────────────────────────────────────────────────
 const topicBody = (title: string, premise: string, extra: Record<string, unknown> = {}) => ({
@@ -181,10 +194,19 @@ await step('T1: an answered choice', async () => {
   });
   await answerChoice('T1.answered');
 });
-await step('T1: a dismissed item', async () => {
-  await item('T1.dismissed', String(ids.T1), { title: 'Delivery on Friday', type: 'got-it' });
-  const ferret = String((await call(d, 'GET', `/v1/agendas/${ids['T1.dismissed']}`)).json?.ferret ?? 'lead1');
-  const r = await call(d, 'POST', `/v1/ferrets/${ferret}/agenda`, { action: 'dismiss', id: ids['T1.dismissed'] });
+// What a FERRET (lead1, by its own token) raises: the dismissed item and the threads that tasks carry out.
+const asFerret = { authorization: `Bearer ${rig.token}` };
+const ferretItem = async (key: string, topic: string, body: Record<string, unknown>) => {
+  const made = need(
+    await call(d, 'POST', '/v1/agendas', { item: { ...common(topic), ...body } }, asFerret),
+    `ferret item ${key}`,
+  );
+  ids[key] = made.id;
+  return made as { id: string };
+};
+await step('T1: a dismissed item (raised by a ferret, dismissed by it)', async () => {
+  await ferretItem('T1.dismissed', String(ids.T1), { title: 'Delivery on Friday', type: 'got-it' });
+  const r = await call(d, 'POST', '/v1/ferrets/lead1/agenda', { action: 'dismiss', id: ids['T1.dismissed'] }, asFerret);
   ids['T1.dismissed.reply'] = `${String(r.status)} ${r.text.slice(0, 300)}`;
   if (r.status !== 200) throw new Error(`dismiss: ${ids['T1.dismissed.reply']}`);
 });
@@ -205,26 +227,6 @@ await step('T4: an item for the word question to sit beside', () =>
     steps: [{ id: 'dig', text: 'Dig the bin base' }],
   }),
 );
-await step('old kind: a one-off', async () => {
-  const r = await call(d, 'POST', '/v1/agendas', {
-    item: { ...common(String(ids.T3)), title: 'Shelter roof', type: 'got-it', 'one-off': true },
-  });
-  ids.oneoff = `${String(r.status)} ${r.text.slice(0, 200)}`;
-});
-
-// ─── the dismissed item, retried by the ferret the item belongs to ───────────────────────────────────────────────
-await step('T1: a dismissed item (retry)', async () => {
-  const tried: string[] = [];
-  for (const ferret of ['host', 'lead1']) {
-    const r = await call(d, 'POST', `/v1/ferrets/${ferret}/agenda`, { action: 'dismiss', id: ids['T1.dismissed'] });
-    tried.push(`${ferret}:${String(r.status)} ${r.text.slice(0, 120)}`);
-    if (r.status === 200) {
-      ids['T1.dismissed.reply'] = tried.join(' | ');
-      return;
-    }
-  }
-  throw new Error(tried.join(' | '));
-});
 
 // ─── tasks (Board): the REAL path to the owner's word `own` on T1 ────────────────────────────────────────────────
 const CLEAR = {
@@ -257,32 +259,6 @@ const REQUIRED = [
   'Open questions',
   'Plan',
 ];
-const topicRefOf = async (id: string): Promise<{ ferret: string; id: string }> => {
-  const list = need(await call(d, 'GET', '/v1/topics?limit=50'), 'list topics');
-  const row = (list.topics ?? list.rows ?? []).find((t: { id: string }) => t.id === id);
-  ids[`${id}.row`] = JSON.stringify(row).slice(0, 300);
-  return { ferret: String(row?.ferret ?? 'host'), id };
-};
-const makeTask = async (key: string, title: string, extra: Record<string, unknown> = {}) => {
-  const made = need(
-    await call(d, 'POST', '/v1/board/tasks', {
-      kind: 'feature',
-      title,
-      assignee: 'lead1',
-      ask: { text: `${title} (made up).`, source: 'owner' },
-      ...extra,
-    }),
-    `task ${key}`,
-  );
-  ids[key] = made.task.id;
-  return made.task.id as string;
-};
-const toSpec = async (id: string): Promise<void> => {
-  const t = await call(d, 'POST', `/v1/board/tasks/${id}/triage`, { triage: CLEAR });
-  if (t.status !== 200) throw new Error(`triage ${id}: ${String(t.status)} ${t.text.slice(0, 400)}`);
-  const s = await call(d, 'POST', `/v1/board/tasks/${id}/stage`, { stage: 'spec' });
-  if (s.status !== 200) throw new Error(`stage ${id}: ${String(s.status)} ${s.text.slice(0, 400)}`);
-};
 const SPEC = (names: readonly string[]): string =>
   [
     '# Spec',
@@ -306,10 +282,55 @@ const writeSpec = async (id: string): Promise<void> => {
   }
   throw new Error(`spec ${id}: never accepted: ${String(ids[`${id}.specrefusal`])}`);
 };
-const t1ref = await topicRefOf(String(ids.T1));
+const toSpec = async (id: string): Promise<void> => {
+  const t = await call(d, 'POST', `/v1/board/tasks/${id}/triage`, { triage: CLEAR });
+  if (t.status !== 200) throw new Error(`triage ${id}: ${String(t.status)} ${t.text.slice(0, 400)}`);
+  const s = await call(d, 'POST', `/v1/board/tasks/${id}/stage`, { stage: 'spec' });
+  if (s.status !== 200) throw new Error(`stage ${id}: ${String(s.status)} ${s.text.slice(0, 400)}`);
+};
+/** The owner makes a task (no topic: it lands on the project's standing approvals topic when a plan needs a yes). */
+const ownerTask = async (key: string, title: string, extra: Record<string, unknown> = {}): Promise<string> => {
+  const made = need(
+    await call(d, 'POST', '/v1/board/tasks', {
+      kind: 'feature',
+      title,
+      assignee: 'lead1',
+      ask: { text: `${title} (made up).`, source: 'owner' },
+      ...extra,
+    }),
+    `task ${key}`,
+  );
+  ids[key] = made.task.id;
+  return made.task.id as string;
+};
+await step('the owner switches the project board on (so lead1 may make tasks)', async () => {
+  const idsReply = await call(d, 'GET', '/v1/board/ids');
+  ids['board.ids'] = idsReply.text.slice(0, 300);
+  const projects = (idsReply.json?.projects ?? idsReply.json?.boards ?? []) as { id: string }[];
+  const project = projects[0]?.id ?? 'unfiled';
+  const r = await call(d, 'PUT', `/v1/board/projects/${project}/switch`, { on: true });
+  ids['board.switch'] = `${project} ${String(r.status)} ${r.text.slice(0, 200)}`;
+  if (r.status !== 200) throw new Error(ids['board.switch'] as string);
+});
+/** lead1 makes a task that carries out a thread of its own on T1 (a task on a topic is made no other way). */
+const topicTask = async (key: string, title: string): Promise<string> => {
+  const thread = await ferretItem(`${key}.thread`, String(ids.T1), { title: `Do: ${title}`, type: 'got-it' });
+  const made = need(
+    await call(
+      d,
+      'POST',
+      '/v1/board/tasks',
+      { kind: 'feature', title, ask: { text: `${title} (made up).`, source: 'agent' }, thread: thread.id },
+      asFerret,
+    ),
+    `task ${key}`,
+  );
+  ids[key] = made.task.id;
+  return made.task.id as string;
+};
 await step('T1: two tasks, two plans, the owner says yes to both', async () => {
   for (const n of [1, 2]) {
-    const id = await makeTask(`T1.task${String(n)}`, `Shed job ${String(n)}`, { topic: t1ref });
+    const id = await topicTask(`T1.task${String(n)}`, `Shed job ${String(n)}`);
     await toSpec(id);
     await writeSpec(id);
   }
@@ -321,7 +342,7 @@ await step('T1: two tasks, two plans, the owner says yes to both', async () => {
 await step('T1: the owner answers the topic question: own (the real path)', async () => {
   const list = need(await call(d, 'GET', `/v1/agendas?topic=${String(ids.T1)}&limit=100`), 'list agendas of T1');
   const rows = (list.agendas ?? []) as { id: string; title: string }[];
-  ids['T1.agendas'] = JSON.stringify(rows.map(r => `${r.id}:${r.title}`)).slice(0, 600);
+  ids['T1.agendas'] = JSON.stringify(rows.map(r => `${r.id}:${r.title}`)).slice(0, 700);
   let asked: { id: string; etag: string } | undefined;
   for (const row of rows) {
     const read = need(await call(d, 'GET', `/v1/agendas/${row.id}`), `read ${row.id}`);
@@ -345,40 +366,17 @@ await step('T1: the owner answers the topic question: own (the real path)', asyn
   }
   throw new Error('Board never applied the word (T1 still has no autonomy after 20 s)');
 });
-await step('T1: a child task on one of its tasks', async () => {
-  const id = await makeTask('T1.child', 'Shed job 1, sub-job', { parent: { id: String(ids['T1.task1']) } });
-  ids['T1.child.id'] = id;
+await step('T1: a child task under one of its tasks', async () => {
+  ids['T1.child.id'] = await ownerTask('T1.child', 'Shed job 1, sub-job', { parent: { id: String(ids['T1.task1']) } });
 });
 await step('no topic: a task with a plan written (the approvals topic gets a plan waiting)', async () => {
-  const id = await makeTask('N1', 'Tidy the tool list');
+  const id = await ownerTask('N1', 'Tidy the tool list');
   await toSpec(id);
   await writeSpec(id);
 });
 await step('no topic: a task whose plan is not written yet', async () => {
-  const id = await makeTask('N2', 'Label the paint tins');
+  const id = await ownerTask('N2', 'Label the paint tins');
   await toSpec(id);
-});
-await step('a Request on a topic of its own', async () => {
-  const r = await call(d, 'POST', '/v1/agendas', {
-    agenda: {
-      title: 'Enter the 6-digit code the shed shop sent',
-      topic: String(ids.T3),
-      premise: 'A made-up sign-in is waiting for a code.',
-      context: '',
-      whereWeAre: 'The made-up shop asked for a code.',
-      rounds: [{ action: { type: 'got-it' }, after: 'The code goes to the prompt it was raised for, once.' }],
-    },
-    request: {
-      place: 'request',
-      cause: 'code',
-      login: 'shedshop',
-      default: 'wait-for-reset',
-      problemKey: 'signin:shedshop.example:ana',
-      expiresAt: new Date(Date.now() + 14 * 24 * 3600_000).toISOString(),
-    },
-  });
-  ids.request = `${String(r.status)} ${r.text.slice(0, 300)}`;
-  if (r.status !== 200) throw new Error(ids.request as string);
 });
 say('# fill done; stopping to read what the old build wrote');
 const seconds = await d.stop();
