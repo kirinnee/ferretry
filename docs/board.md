@@ -375,6 +375,17 @@ It comes when the task is built or done, whichever is first, once its ferret has
 during this work, is the result. A job whose loop stopped and asks is not built, so it has only the item of the stopped loop. What the owner writes on the item reaches the ferret. A helper's task and one a ferret
 began for itself have none: their lead tells the owner. Nothing is stored; the item's raise key names the finish. Declared gap: a ferret that announces a start with a Got it item on the task has told the owner, as the Board reads it.
 
+**Never tiny** (`daemon/lib/work/never-tiny.ts`, the words in `never-small.ts`). The owner, 25 Dec 2026: "Yes, only these four". A `make` or `act` task whose title, or whose ask in
+the owner's own words, asks for something at **the sign-in**, with **money**, for **deleting** something kept or for **going live** always gets a plan and a second look; everything else stays tiny
+when its ferret says tiny, and in doubt a wish is none of the four. A ferret that triages one as tiny or low risk is refused with the words found and the command to run (at least `--size small --risk medium`, and
+`--loop yes` for a `make` task), so the plan comes to the owner as ONE item, which says "This is about money, so I show you the plan first, and another ferret checks it." A ferret's own "no loop" is refused too, at
+the triage and with `fy task loop`, and so is a plan whose Built check is only "merged green", which no round reads. The owner's own words win: "no loop" (the item then promises no check), "just do it" (`fy task
+stage <id> work --reason 'the owner said: "…"'`, for a `make` and an `act` task), and the owner sizes their own tasks freely. A wish is read for the DEED ("delete the old accounts", "charge the card"), not for single
+words: "the session list is too narrow", "the login page has two titles" and up to three words in quotes stay tiny. Not in the list, so as small as the ferret says: who may see or do what, making a page public to
+everybody, and how data is stored. GAPs: a deed the list does not know passes ("Make it live.", "Empty the diary."): of 33 plain wishes about the four it stops all, of 41 that another reader wrote to find holes 24. An `act` task has no
+rounds, so it gets the plan and the owner's yes (also on a topic left to run on its own) but no second look. A brief one ferret wrote for another is not read, only its title; a task nobody triaged (a helper's, a quick start) is not held against it;
+and what a tiny task then really changes is not looked at.
+
 **Not covered:** a tiny ask that grows is **not stopped yet** (a second task under it, or a new triage that no longer says tiny; a
 done said before the triage is not kept either: the ferret says it again; both are a separate change); a ferret that changes the work without a new triage; a plain
 `fy new` under a quick ask; the children of a bigger ask before his yes (a triaged `medium` ask holds nothing under it, which needs a
