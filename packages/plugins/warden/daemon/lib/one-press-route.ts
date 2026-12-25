@@ -4,7 +4,7 @@
  * what the settings loosen), and runs the save.
  */
 import { ApiError, jsonResponse, type CallContext, type PlainApiResponse } from '@ferretry/kernel/contract';
-import { openLooseningAct } from '@ferretry/core-gate/contract';
+import { isFerretCall, openLooseningAct } from '@ferretry/core-gate/contract';
 import { listWords } from '../../contract/held-words.ts';
 import type { WardenAutoMoveLogins } from '../../contract/one-press.ts';
 import type { WardenConfigView } from '../../contract/wire.ts';
@@ -42,9 +42,10 @@ export async function savePressed(input: OnePressSaveInput): Promise<PlainApiRes
     );
   const effect = await onePress.effectOf(marks);
   const hasSettings = nameJevKey || Object.values(patch).some(value => value !== undefined);
-  // Only a mark GIVEN loosens by itself; marks taken away and a settings write that loosens are judged as ever.
+  // A mark GIVEN loosens by itself, and so does naming the Jev key (a ferret names nothing: its save stays held); marks taken
+  // away and a settings write that loosens are judged as ever.
   const act =
-    effect.allow.length > 0
+    effect.allow.length > 0 || (nameJevKey && !isFerretCall(input.call))
       ? openLooseningAct(input.call, actWords(effect.allow, hasSettings ? onePress.loosens(patch) : [], nameJevKey))
       : undefined;
   if (act !== undefined && 'refused' in act) return act.refused;

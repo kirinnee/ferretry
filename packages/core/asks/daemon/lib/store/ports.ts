@@ -43,6 +43,12 @@ export interface AsksStorePort {
   /** Several point reads in ONE transaction on the worker: the rows of one moment, in the order asked (see {@link AsksStorePort.ask}). */
   together(plans: readonly Plan[]): Promise<readonly (readonly unknown[])[]>;
   commit(mutation: Mutation): Promise<DbResult<MutationAnswer>>;
+  /**
+   * Brings back, at every start, the answers the old limit of ten tries gave up (outbox state `dead`): those of an act made
+   * at or after `notBefore` whose payload is readable go back to `pending` with the tries of the start right already used up (`START_TRIES`): an update never starts a ferret. Never an unreadable one, never one
+   * of an older act. The number brought back; 0 when none was given up (this build gives none up and deletes the rows it ends, so a `dead` row is an older build's).
+   */
+  reviveLostAnswers(notBefore: string): Promise<number>;
   /** One short transaction of the search index's job (statements only, no request ledger entry worth keeping); a failure throws `unavailable`. */
   writeIndex(statements: readonly { readonly sql: string; readonly params: readonly unknown[] }[]): Promise<void>;
 }

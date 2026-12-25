@@ -38,6 +38,15 @@ class FakeSpec {
     this.calls.push({ verb: 'supersede', id, request });
     return this.answer;
   }
+  list: { lines: string[]; total: number; cut: number } | null = {
+    lines: ['&F2 · ready · Badge colour'],
+    total: 1,
+    cut: 0,
+  };
+  async openWork(id: string, all: boolean) {
+    this.calls.push({ verb: 'openWork', id, request: all });
+    return this.list;
+  }
 }
 
 const controller = (files: Record<string, string> = {}) => {
@@ -93,6 +102,14 @@ describe('SpecController.spec', () => {
 
     should(gateway.calls[0]).eql({ verb: 'write', id: 'F7', request: { markdown: '## Goal\n\nx\n' } });
     should(output.lines[0]).containEql('spec version 3 written: waiting for the owner');
+    // The owner is asked once: the ferret does not raise a second item because the Board's is a moment late.
+    should(output.lines[0]).containEql('The Board asks the owner itself, now, with its own item "Approve the plan: …"');
+    should(output.lines[0]).containEql('raise no item of your own about this, and wait for the answer');
+    // The Board does not try a failed question again: then the ferret asks, or nobody ever does.
+    should(output.lines[0]).containEql(
+      'Only if the history in `fy task show F7` says that this question could not be raised',
+    );
+    should(output.lines[0]).containEql('ask the owner yourself');
   });
 
   it('should say a spec that needs no yes is approved and the task has moved on, and name the lead’s yes', async () => {
@@ -174,5 +191,56 @@ describe('ClientSpecGateway', () => {
     ]);
     should(calls[0]?.init).eql({ params: { taskId: 'F7' }, body: { markdown: 'x' } });
     should([written, approved, superseded].map(each => each.card.id)).eql(['F7', 'F7', 'F7']);
+  });
+});
+
+describe('fy task spec --open-work', () => {
+  it('prints the open work with what it is for, writes nothing and asks for the cut list only when told', async () => {
+    const { gateway, output, spec } = controller();
+    await spec.spec('F7', { openWork: true });
+    should(gateway.calls).deepEqual([{ verb: 'openWork', id: 'F7', request: false }]);
+    should(output.lines[0]).containEql('Open work of this project (1 tasks, alike ones first)');
+    should(output.lines[0]).containEql('"## Fits with the open work"');
+    should(output.lines[0]).containEql('&F2 · ready · Badge colour');
+    await spec.spec('F7', { openWork: true, all: true });
+    should(gateway.calls[1]).deepEqual({ verb: 'openWork', id: 'F7', request: true });
+  });
+
+  it('says how many it cut and the command that lists them all', async () => {
+    const { gateway, output, spec } = controller();
+    gateway.list = { lines: ['&F2 · ready · Badge colour'], total: 161, cut: 160 };
+    await spec.spec('F7', { openWork: true });
+    should(output.lines[0]).containEql(
+      'cut: 160 more open tasks are not shown: `fy task spec F7 --open-work all` lists them',
+    );
+  });
+
+  it('says what to write when the project has no other open task, and when the task is asked for no fit', async () => {
+    const { gateway, output, spec } = controller();
+    gateway.list = { lines: [], total: 0, cut: 0 };
+    await spec.spec('F7', { openWork: true });
+    should(output.lines[0]).containEql('write `nothing fits: no other open task`');
+    gateway.list = null;
+    await spec.spec('F7', { openWork: true });
+    should(output.lines[1]).containEql('is asked for no fit');
+  });
+});
+
+describe('fy task spec: a plan the owner said yes to before it was written', () => {
+  it('says whose yes it is and what to do now; an ordinary approval stays one short line', async () => {
+    // Arrange
+    const { gateway, output, spec } = controller({ 'spec.md': '# Spec' });
+    const text = 'the owner said "Build it" on ^A2';
+    const work = { kind: 'make', stage: 'work', spec: { version: 1, bytes: 1 } };
+    const approval = { state: 'approved', approver: 'owner', reasons: [{ code: 'his-press', text }] } as const;
+    gateway.answer = answerOf('approved', { approval: approval as never }, work);
+
+    // Act
+    await spec.spec('F7', { file: 'spec.md' });
+    await spec.approve('F7', {});
+
+    // Assert
+    should(output.lines[0]).equal(`&F7 spec version 1 written: approved — the task is at work: ${text}`);
+    should(output.lines[1]).equal('&F7 spec: approved — the task is at work');
   });
 });

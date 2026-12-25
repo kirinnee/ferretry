@@ -195,6 +195,17 @@ function leafLine(path: string, was: unknown, now: unknown): string {
   if (path === 'enabled' && now === false) return 'The Warden is switched off.';
   if (path === 'layers.llm' && now === false) return 'The AI investigation is switched off.';
   if (path === 'layers.jev' && now === false) return 'Jev is switched off.';
+  if (path === 'accounts') {
+    const names = (value: unknown): string[] =>
+      Array.isArray(value)
+        ? value.map(item => String((item as { agent?: unknown }).agent ?? '')).filter(name => name !== '')
+        : [];
+    const gone = names(was).filter(name => !names(now).includes(name));
+    const added = names(now).filter(name => !names(was).includes(name));
+    if (gone.length > 0 && added.length === 0) return `Investigations no longer run on: ${gone.join(', ')}.`;
+    if (added.length > 0 && gone.length === 0) return `Investigations may also run on: ${added.join(', ')}.`;
+    return `Investigations run on: ${names(now).join(', ') || 'no login'} (was ${names(was).join(', ') || 'no login'}).`;
+  }
   if (path === 'caps.jevUsdPerDay') return `Jev stops at ${dollars(Number(now))} a day (was ${dollars(Number(was))}).`;
   if (path === 'caps.investigationUsdPerDay')
     return `No new investigation starts after ${dollars(Number(now))} in a day (was ${dollars(Number(was))}).`;
@@ -232,10 +243,13 @@ export function savePlan(
   const lines = new Set<string>();
   for (const path of Object.keys(now)) {
     if (JSON.stringify(was[path]) === JSON.stringify(now[path])) continue;
-    const loosens = loosenSentences(saved, withLeaf(saved, path, now));
+    // Everything as it WILL be, only this leaf as it was: a sentence that names a second value (Jev's amount) names the new one.
+    const loosens = loosenSentences(withLeaf(draft, path, was), draft);
     if (loosens.length > 0) for (const sentence of loosens) lines.add(sentence);
     else lines.add(leafLine(path, was[path], now[path]));
   }
+  // Whatever the daemon will hold for the owner is in the list whole, even a sentence that only the leaves TOGETHER give.
+  for (const sentence of loosenSentences(saved, draft)) lines.add(sentence);
   if (change !== undefined) {
     if (change.allow.length > 0)
       lines.add(`Ferrets may move by themselves between logins: ${markNames(marks, change.allow)} switched on.`);

@@ -6,7 +6,7 @@
 import { StepPageFrame, type StepProgressProps } from '@ferretry/app';
 import { Spinner } from '@ferretry/app/ui';
 import { Check, ChevronRight, ExternalLink, Lock, SlidersHorizontal, TriangleAlert, Zap } from 'lucide-react';
-import { type ReactNode, useCallback, useId, useRef, useState } from 'react';
+import { createContext, type ReactNode, useCallback, useContext, useId, useRef, useState } from 'react';
 import {
   type ExpressTool,
   type Have,
@@ -70,6 +70,27 @@ function Go({
   );
 }
 
+/** The login an earlier try had to leave on the computer, if any: every page of Express says it under its content. */
+export const LeftBehind = createContext<string | undefined>(undefined);
+
+function Page(props: Parameters<typeof StepPageFrame>[0]): ReactNode {
+  const login = useContext(LeftBehind);
+  return (
+    <StepPageFrame
+      {...props}
+      {...(login === undefined
+        ? {}
+        : {
+            note: (
+              <p role="status" className="m-0 text-cell leading-base text-muted" data-express-left={login}>
+                The login {login} is still on this computer. You can remove it under Accounts.
+              </p>
+            ),
+          })}
+    />
+  );
+}
+
 /** The first question, and the one page of Express that can be put off: after it, Back is the way out. */
 export function StartPage({
   machine,
@@ -83,7 +104,7 @@ export function StartPage({
   readonly onSkip: () => void;
 }): ReactNode {
   return (
-    <StepPageFrame
+    <Page
       title="Express or Advanced?"
       {...(machine === undefined ? {} : { line: `Connected to ${machine}.` })}
       page="express.start"
@@ -108,7 +129,7 @@ export function StartPage({
           onPress={onAdvanced}
         />
       </div>
-    </StepPageFrame>
+    </Page>
   );
 }
 
@@ -124,7 +145,7 @@ export function HavePage({
   readonly onPick: (have: Have) => void;
 }): ReactNode {
   return (
-    <StepPageFrame
+    <Page
       title="What do you have?"
       line="Pick one. You can add more later."
       page="express.have"
@@ -162,7 +183,7 @@ export function HavePage({
           />
         </section>
       </div>
-    </StepPageFrame>
+    </Page>
   );
 }
 
@@ -294,7 +315,7 @@ export function PlanPage({
           ? { label: `Open ${have.name}`, onClick: onOpen }
           : { label: 'Continue', busy: state.kind === 'checking', disabled: !filled, onClick: take };
   return (
-    <StepPageFrame
+    <Page
       title={`Sign in to ${have.name}`}
       {...(started ? {} : { line: have.id === 'claude' ? 'For a Pro or Max plan.' : 'For a Plus or Pro plan.' })}
       page={`express.plan.${have.id}`}
@@ -365,7 +386,7 @@ export function PlanPage({
           </>
         )}
       </div>
-    </StepPageFrame>
+    </Page>
   );
 }
 
@@ -425,7 +446,7 @@ export function KeyPage({
   }, [onKey, settled]);
   const wrong = state.kind === 'refused' || state.kind === 'failed';
   return (
-    <StepPageFrame
+    <Page
       title={state.kind === 'works' ? 'Your key works' : `Paste your ${have.keyOf} key`}
       page={`express.key.${have.id}`}
       pose={wrong ? 'worried' : state.kind === 'works' ? 'cheer' : state.kind === 'checking' ? 'think' : 'sit'}
@@ -501,7 +522,7 @@ export function KeyPage({
           </p>
         )}
       </div>
-    </StepPageFrame>
+    </Page>
   );
 }
 
@@ -563,7 +584,7 @@ export function ReadyPage({
 }): ReactNode {
   const works = answer !== undefined;
   return (
-    <StepPageFrame
+    <Page
       title={works ? `${have.name} works` : problem === undefined ? 'Getting your first ferret' : 'That did not work'}
       {...(works && ferret !== undefined ? { line: `${ferret}, your first ferret, just answered.` } : {})}
       page={works ? 'express.done' : 'express.ready'}
@@ -613,6 +634,6 @@ export function ReadyPage({
           </section>
         ) : null}
       </div>
-    </StepPageFrame>
+    </Page>
   );
 }

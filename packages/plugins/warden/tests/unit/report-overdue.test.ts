@@ -219,7 +219,11 @@ describe('planOverdueReports', () => {
     should(parent.tell.map(item => [item.kind, item.sessionId])).eql([['parent', 'lead']]);
     should(parent.tell[0]?.message).containEql(':rebecca has not answered your last message');
     should(parent.tell[0]?.message).containEql('nudged it at');
-    should(parent.tell[0]?.message).containEql('fy move child --agent <runtime>');
+    should(parent.tell[0]?.message).containEql('fy ferret move child -a <runtime>');
+    // The two verbs a lead can really run: no old `fy move`, and no `fy stop cascade` (it waits for a typed confirmation).
+    should(parent.tell[0]?.message).containEql('fy stop child -r "<why>"');
+    should(parent.tell[0]?.message).not.containEql('fy move');
+    should(parent.tell[0]?.message).not.containEql('stop cascade');
     should(again.tell).be.empty();
     should(tooSoon.tell).be.empty();
   });

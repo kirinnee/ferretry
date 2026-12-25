@@ -1,4 +1,5 @@
 import { WARDEN_BOOT_RECOVERY } from '../contract/boot-recovery.ts';
+import { WARDEN_STUCK_WORK } from '../contract/stuck-work.ts';
 import { PROVIDER_HOSTS, WARDEN_OUTAGES } from '../contract/outages.ts';
 import {
   WARDEN_STATE,
@@ -8,6 +9,7 @@ import {
   WARDEN_DIALOG_FRAMES,
   WARDEN_EPISODE_KEY,
   WARDEN_ONE_PRESS,
+  WARDEN_STOPS,
 } from '../contract/index.ts';
 import { BoardPort } from '@ferretry/plugin-board/contract';
 import { TidyPort } from '@ferretry/plugin-tidy/contract';
@@ -64,6 +66,7 @@ export const uses = {
 export const state = [
   WARDEN_STATE,
   WARDEN_BOOT_RECOVERY,
+  WARDEN_STUCK_WORK,
   WARDEN_OUTAGES,
   WARDEN_REPORTS,
   WARDEN_JEV_CHECKS,
@@ -71,6 +74,7 @@ export const state = [
   WARDEN_DIALOG_FRAMES,
   WARDEN_EPISODE_KEY,
   WARDEN_ONE_PRESS,
+  WARDEN_STOPS,
 ];
 
 export const network = ['api.typesafe.ai', ...PROVIDER_HOSTS] as const;

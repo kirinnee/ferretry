@@ -26,6 +26,7 @@ import {
 import { type LoginMark, loginMarksFrom } from '../../../app/lib/login-marks.ts';
 import type { WardenConfig, WardenConfigPatch, WardenConfigView } from '../../../app/wire.ts';
 import type { WardenAutoMoveLogins } from '../../../contract/one-press.ts';
+import { wardenLoosens } from '../../../contract/wire.ts';
 import { wardenConfig } from '../../support/app/warden.ts';
 
 const LOGINS: readonly LoginMark[] = [
@@ -107,6 +108,61 @@ describe('the list at the button: one line per changed leaf, so the count is tru
     expect(lines).toHaveLength(2);
     expect(lines.some(line => line.startsWith('Jev (TypeSafe AI) may look'))).toBe(true);
     expect(lines).toContain('The AI investigation is switched off.');
+  });
+
+  it('Jev on and its amount changed: the sentence names the NEW amount, the old one stands only after "was"', () => {
+    const jevOn = wardenConfig({ layers: { jev: true, llm: true } });
+    const was = jevOn.caps.jevUsdPerDay;
+    for (const next of [0.25, 3]) {
+      const draft: WardenConfig = { ...jevOn, caps: { ...jevOn.caps, jevUsdPerDay: next } };
+      const lines = savePlan(jevOn, draft, LOGINS, undefined).join(' | ');
+      expect(lines).toContain(
+        next < was ? `Jev stops at $0.25 a day (was $${was.toFixed(2)}).` : 'Jev may spend $3.00 a day',
+      );
+      expect(lines).not.toContain(`up to $${was.toFixed(2)} a day`);
+    }
+    const off: WardenConfig = { ...jevOn, layers: { jev: false, llm: true } };
+    const turnedOnAt3: WardenConfig = { ...off, caps: { ...off.caps, jevUsdPerDay: 3 } };
+    const onAt3: WardenConfig = { ...turnedOnAt3, layers: { jev: true, llm: true } };
+    const sentence = savePlan(off, onAt3, LOGINS, undefined).find(line => line.startsWith('Jev (TypeSafe AI)')) ?? '';
+    expect(sentence).toContain('may spend up to $3.00 a day');
+    expect(sentence).not.toContain(`$${was.toFixed(2)}`);
+  });
+
+  it('Jev on AND its amount changed in one save, the same for the AI investigation: no line names the old amount as the new one', () => {
+    const start = wardenConfig({ layers: { jev: false, llm: false } });
+    const draft: WardenConfig = {
+      ...start,
+      layers: { jev: true, llm: true },
+      caps: { ...start.caps, jevUsdPerDay: 10, investigationUsdPerDay: 7 },
+    };
+    const lines = savePlan(start, draft, LOGINS, undefined);
+    const joined = lines.join(' | ');
+    expect(joined).toContain('may spend up to $10.00 a day');
+    expect(joined).toContain('no new one starts after $7.00 in a day');
+    expect(joined).not.toContain(`up to $${start.caps.jevUsdPerDay.toFixed(2)} a day`);
+    expect(joined).not.toContain(`after $${start.caps.investigationUsdPerDay.toFixed(2)} in a day`);
+    // Every sentence the daemon will hold for the owner stands in the list.
+    for (const sentence of wardenLoosens(start as never, draft as never)) expect(lines).toContain(sentence);
+  });
+
+  it('with the token price at 0 the Jev sentence says it has no daily limit, and the list still carries it', () => {
+    const start = wardenConfig({ layers: { jev: false, llm: true } });
+    const draft: WardenConfig = {
+      ...start,
+      layers: { jev: true, llm: true },
+      guard: { ...start.guard, usdPerMillionInputTokens: 0 },
+    };
+    const lines = savePlan(start, draft, LOGINS, undefined);
+    expect(lines.some(line => line.startsWith('Jev (TypeSafe AI)') && line.endsWith('has no daily limit'))).toBe(true);
+    for (const sentence of wardenLoosens(start as never, draft as never)) expect(lines).toContain(sentence);
+  });
+
+  it('a removed investigation login reads as a sentence, not as raw JSON', () => {
+    const base = wardenConfig();
+    const two: WardenConfig = { ...base, accounts: [{ agent: 'work-login' }, { agent: 'home-login' }] };
+    const one: WardenConfig = { ...two, accounts: [{ agent: 'home-login' }] };
+    expect(savePlan(two, one, LOGINS, undefined)).toEqual(['Investigations no longer run on: work-login.']);
   });
 
   it('only tightening still gives a list: investigation off, Jev’s amount lowered', () => {

@@ -67,8 +67,31 @@ export const RELAY_LIMITS: RelayLimits = {
 export type ControlMessage = Readonly<Record<string, unknown>> & { readonly t: string };
 const encodeControlMessage = (message: ControlMessage): Uint8Array => utf8Bytes(JSON.stringify(message));
 
+/** How many turns {@link settle} gives cryptography beyond the quiet ones: turns and not time, because a busy machine's turns are slower too. */
+const SETTLE_TURN_LIMIT = 2000;
+
+/** The operations of real cryptography that have not answered yet: {@link settle} waits for them, however busy the machine is. */
+const underWay = new Set<{ readonly operation: string }>();
+/** Primitives that {@link settle} waits for while they work. */
+export const counted = (subtle: SubtleCrypto): SubtleCrypto =>
+  new Proxy(subtle, {
+    get: (target, name) => {
+      const member: unknown = Reflect.get(target, name, target);
+      if (typeof member !== 'function') return member;
+      return async (...args: unknown[]): Promise<unknown> => {
+        const work = { operation: String(name) };
+        underWay.add(work);
+        try {
+          return await member.apply(target, args);
+        } finally {
+          underWay.delete(work);
+        }
+      };
+    },
+  });
+
 /** One adapter for every test, because the protocol is only ever proved against real primitives. */
-export const relayCrypto = new WebCryptoRelayCrypto();
+export const relayCrypto = new WebCryptoRelayCrypto(counted(crypto.subtle));
 
 /** A daemon identity, minted the way a daemon mints the one it stores at install. */
 export async function newDaemonIdentity(): Promise<DaemonIdentity> {
@@ -300,7 +323,19 @@ export class ScriptedDaemon {
 }
 
 /** How a scripted daemon answers whatever it is asked. */
-/** Let every queued frame land. Real WebCrypto resolves on the task queue, not the microtask one. */
-export const settle = async (times = 40): Promise<void> => {
-  for (let spin = 0; spin < times; spin += 1) await new Promise(resolve => setTimeout(resolve, 0));
+/**
+ * Let every queued frame land: `times` turns in a row in which no cryptography of {@link relayCrypto} is under way. Real WebCrypto
+ * answers from a thread of its own, on a busy machine later than any fixed count of turns, so a turn that finds it working starts the count again.
+ * It ends: after `limit` turns that brought no quiet it throws and names what never answered, and forgets it, so the next test starts clean.
+ */
+export const settle = async (times = 40, limit = SETTLE_TURN_LIMIT): Promise<void> => {
+  let quiet = 0;
+  for (let turn = 0; turn < times + limit; turn += 1) {
+    await new Promise(resolve => setTimeout(resolve, 0));
+    quiet = underWay.size === 0 ? quiet + 1 : 0;
+    if (quiet >= times) return;
+  }
+  const names = [...underWay].map(work => work.operation).join(', ') || 'new work kept starting';
+  underWay.clear();
+  throw new Error(`settle: cryptography was still under way after ${times + limit} turns (${names})`);
 };

@@ -171,6 +171,8 @@ async function machine(
     },
     write: (id, patch, ifMatch) => logins.writeAsCaller(LOGINS_CONFIG, id, { patch } as never, { ifMatch } as never),
     remove: (id, ifMatch) => logins.remove(LOGINS_CONFIG, id, { ifMatch, refuseIfHeld: true } as never),
+    absent: id => !(logins.collection(LOGINS_CONFIG as never) as Map<string, unknown>).has(id),
+    countedOn: async () => false,
     changed: () => undefined,
     now: () => NOW_MS,
     mintId: () => {
