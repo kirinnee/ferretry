@@ -770,4 +770,60 @@ describe('the money look is read before every page and list', () => {
       w.now += 1_000;
     }
   });
+
+  test('a full queue of lists does not turn a member away: asked for first it pushes out the last one that is not, and is read within four picks', async () => {
+    const w = new World();
+    const lists = Array.from({ length: 2_049 }, (_, n) => `list-${String(n).padStart(4, '0')}`);
+    for (const name of [...lists, 'member']) w.sizes.set(name, 1 * MiB);
+    for (const name of lists) w.states.set(name, 'working');
+    // Nothing reads yet (the first read hangs), so the lists fill the queue to its limit.
+    const slots: (() => void)[] = [];
+    w.slow = async () => await new Promise<void>(resolve => slots.push(resolve));
+    w.reader.spend(lists);
+    // The first read has taken one off the queue: ask for the last list again, so 2,048 wait.
+    for (let hop = 0; hop < 6; hop += 1) await new Promise(resolve => setImmediate(resolve));
+    w.reader.spend([lists[2_048] ?? '']);
+    // A list asked for again is turned away like before; the member asked for first is not.
+    const turnedAway = w.reader.spend(['member']).get('member');
+    expect(turnedAway).toMatchObject({ status: 'pending', note: expect.stringContaining('full') });
+    const taken = w.reader.spend(['member'], undefined, { first: true }).get('member');
+    expect(taken).toMatchObject({ status: 'pending', note: expect.stringContaining('queued') });
+    w.log.length = 0;
+    w.slow = undefined;
+    for (const release of slots) release();
+    for (let hop = 0; hop < 60; hop += 1) await new Promise(resolve => setImmediate(resolve));
+    const reads = w.log.filter(line => line.startsWith('read:'));
+    expect(reads.findIndex(line => line.startsWith('read:member:'))).toBeLessThan(4);
+  });
+
+  test('a long conversation of a member is read bite after bite and stays first until it is whole: no figure of it is older than 75 s on the way', async () => {
+    const w = new World();
+    const others = Array.from({ length: 40 }, (_, n) => `running-${String(n)}`);
+    for (const name of others) w.sizes.set(name, 4 * MiB);
+    w.sizes.set('member', 250 * MiB);
+    const slots: (() => void)[] = [];
+    w.slow = async () => await new Promise<void>(resolve => slots.push(resolve));
+    let highest = 0;
+    let whole = false;
+    for (let second = 1; second <= 15 * 60 && !whole; second += 1) {
+      w.now += 1000;
+      w.reader.spend(others);
+      if (second === 1 || second % 15 === 0) w.reader.spend(['member'], undefined, { first: true });
+      // Each page read takes 3 s.
+      if (second % 3 === 0) slots.shift()?.();
+      for (let hop = 0; hop < 4; hop += 1) await new Promise(resolve => setImmediate(resolve));
+      const figure = w.reader.peek(['member']).get('member');
+      if (figure !== undefined && 'readAtMs' in figure && figure.readAtMs !== undefined && second > 20)
+        highest = Math.max(highest, w.now - figure.readAtMs);
+      whole = figure?.status === 'read';
+    }
+    w.slow = undefined;
+    for (const release of slots) release();
+    console.log(
+      `longest age of the member's figure while it was read bite by bite: ${String(highest / 1000)} s; whole: ${String(whole)}`,
+    );
+    expect(highest).toBeLessThan(75_000);
+    // Behind forty others each bite waits again: the 250 MB are not whole within the quarter hour.
+    expect(whole).toBe(true);
+  }, 120_000);
 });

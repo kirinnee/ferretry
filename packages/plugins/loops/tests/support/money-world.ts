@@ -36,7 +36,11 @@ export async function elapse(
   w.r.fakes.advance(left);
 }
 
-export async function moneyWorld() {
+/**
+ * `sessionSpend`: the answer of Usage, when a test brings the REAL reader (scripts/test/loop-money/old-figure.ts); left out, the
+ * invented Usage below answers from `spends`.
+ */
+export async function moneyWorld(options?: { readonly sessionSpend?: UsageApi['sessionSpend'] }) {
   const r = await rig();
   const run = await r.run();
   if (run === undefined) throw new Error('no test run');
@@ -74,14 +78,16 @@ export async function moneyWorld() {
   const usage = {
     budgets: async () => ({ budgets: [], limits: {}, timeZone: 'America/Los_Angeles', etag: 'invented' }),
     // A healthy Usage re-reads a ferret that still runs every few seconds: its figure carries the time of NOW, as in the real reader.
-    sessionSpend: async (ids: readonly string[]) =>
-      new Map(
-        ids.map(id => {
-          const spend = spends.get(id) ?? ({ status: 'pending', note: 'Not read yet.' } as SessionSpend);
-          const fresh = 'cost' in spend && !frozen.has(id) && records.get(id)?.state !== 'stopped';
-          return [id, fresh ? { ...spend, readAtMs: r.fakes.now } : spend];
-        }),
-      ),
+    sessionSpend: async (ids: readonly string[], asked?: Parameters<UsageApi['sessionSpend']>[1]) =>
+      options?.sessionSpend !== undefined
+        ? await options.sessionSpend(ids, asked)
+        : new Map(
+            ids.map(id => {
+              const spend = spends.get(id) ?? ({ status: 'pending', note: 'Not read yet.' } as SessionSpend);
+              const fresh = 'cost' in spend && !frozen.has(id) && records.get(id)?.state !== 'stopped';
+              return [id, fresh ? { ...spend, readAtMs: r.fakes.now } : spend];
+            }),
+          ),
   } as unknown as UsageApi;
   const deps = {
     store,

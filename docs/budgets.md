@@ -202,7 +202,7 @@ login and its limit, never the amount; the owner's notice keeps the amount.
 
 **How late.** Healthy, a hard limit acts within two checks (about two minutes) of the request that crossed it, plus the
 request in flight: each check judges what the check before it asked to be read. A busy reader can take longer (up to about
-100 minutes when 2,000 ferrets are queued); the amount is then partial and says so.
+100 minutes when 2,000 ferrets are queued); the amount is then partial and says so. The money look of Loops asks for its members first; that makes an ordinary running ferret’s figure older, only when a read takes 3 s: with 40 running ferrets 120 s before the money branch, 164 s now; with 100 running and 300 stopped 1,200 s before, 619 s now; quick reads make no difference, and it is dearer only from 12 members on.
 
 **What it does not count, declared:**
 
