@@ -1,0 +1,233 @@
+/** A real daemon from this checkout, real Claude Code, a made-up model: one task on the rebuild loop from its start to its pass. */
+import { rmSync, mkdirSync, readdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { bootRealDaemon } from '../../packages/cli/tests/integration/support/real-daemon.ts';
+
+const [wrapper, out] = process.argv.slice(2) as [string, string];
+const ROOT = process.cwd();
+const T0 = Date.now();
+const log = (...words: unknown[]): void => {
+  const line = `[${((Date.now() - T0) / 1000).toFixed(0).padStart(4)}s] ${words.map(w => (typeof w === 'string' ? w : JSON.stringify(w))).join(' ')}`;
+  console.log(line);
+};
+const sh = (cwd: string, ...cmd: string[]): string => {
+  const done = Bun.spawnSync(cmd, { cwd, env: { ...process.env, GIT_AUTHOR_NAME: 'a', GIT_AUTHOR_EMAIL: 'a@example.invalid', GIT_COMMITTER_NAME: 'a', GIT_COMMITTER_EMAIL: 'a@example.invalid' } });
+  return `${done.stdout.toString()}${done.stderr.toString()}`.trim();
+};
+/** `computer`: the terminals die with the daemon, as in a restart of the whole machine. */
+const COMPUTER = process.env.RIG_RESTART === 'computer';
+const bin = join(out, 'bin');
+mkdirSync(bin, { recursive: true });
+writeFileSync(join(bin, 'fy'), `#!/bin/sh\nexec '${process.execPath}' '${ROOT}/packages/cli/bin/fy.ts' "$@"\n`, { mode: 0o755 });
+writeFileSync(join(bin, 'claude'), `#!/bin/sh\nexec '${wrapper}' "$@"\n`, { mode: 0o755 });
+process.env.PATH = `${bin}:${process.env.PATH}`;
+
+const daemon = await bootRealDaemon([{ id: 'fx-lead', mode: 'interactive' }], {
+  'config/harness-claude-code.yaml': `binary: ${join(bin, 'claude')}\npermissionMode: auto\nchannels: false\n`,
+  'config/logins/rig.yaml': 'harness: claude-code\nstore: environment\nenv:\n  ANTHROPIC_AUTH_TOKEN: ${secret:RIG_TOKEN}\n',
+  'config/instructions/rig.yaml': 'text: |\n  Be brief.\n',
+  'config/runtimes.yaml': `defaultRuntime: rig\nautoResume: ${String(COMPUTER)}\n`,
+  'config/connections.yaml': 'relay:\n  - source: discovery\n    enabled: false\n',
+  'config/loops.yaml': `build:\n  engine: rebuild\n  rounds: 4\n  makers: 1\n`,
+}, { workOn: true, restartable: true, preload: join(import.meta.dir, 'hold.ts') });
+const home = daemon.home;
+log('daemon up', home);
+const fy = async (who: string, ...args: string[]) => {
+  const ran = await daemon.fy(who, args);
+  log(`$ fy ${args.join(' ').slice(0, 200)} -> ${ran.code} ${(ran.out + ran.err).trim().slice(0, 700)}`);
+  return ran;
+};
+const api = async (method: string, path: string, body?: unknown) => {
+  const done = await daemon.call(method, path, body);
+  log(`${method} ${path} -> ${done.status} ${done.text.slice(0, 200)}`);
+  return done;
+};
+const confirm = async (): Promise<void> => {
+  const { pending = [] } = JSON.parse((await daemon.call('GET', '/v1/config/status')).text) as { pending?: { path: string; etag: string }[] };
+  for (const held of pending) await api('POST', '/v1/config/confirm', { path: held.path, etag: held.etag });
+};
+const HOLD = join(import.meta.dir, 'HOLD');
+const seen = { waited: false, restarted: false, same: true, broughtBackBy: 'nobody' };
+/** The ferrets that were given round 2's build, the first one first. */
+const builders = (): string[] => [
+  ...new Set(
+    readFileSync(process.env.RIG_LOG as string, { encoding: 'utf8', flag: 'a+' })
+      .split('\n')
+      .filter(line => line.includes('plays: ls; sleep 45'))
+      .map(line => (JSON.parse(line) as { who: string }).who),
+  ),
+];
+type Standing = { state?: string; stateAt?: string; cause?: { kind?: string } };
+const standing = async (ferret: string): Promise<Standing> => {
+  const answer = await daemon.call('GET', `/v1/ferrets/${ferret}`).catch(() => undefined);
+  if (answer?.status !== 200) return {};
+  const body = JSON.parse(answer.text) as Standing & { ferret?: Standing };
+  return body.ferret ?? body;
+};
+/**
+ * The builder whose terminal died with the machine: does the boot bring it back by itself (it owes that only to one that was at work), or
+ * is it left lying? After a minute the lead resumes it by the ordinary call, so what is measured is whether the loop WAITS for it.
+ */
+const told = (path: string): string => {
+  try {
+    return readFileSync(path, 'utf8');
+  } catch {
+    return 'none';
+  }
+};
+/** What Ferretry's own resume pass wrote down, and the last lines of the ferret's journal. */
+const report = (): string =>
+  `RESUME REPORT ${told(join(home, 'state/ferrets/auto-resume-summary.json')).trim()} STILL OWED ${told(join(home, 'state/ferrets/auto-resume.json')).trim()}`;
+const journal = (ferret: string): string => told(join(home, 'state/ferrets', ferret, 'history.jsonl')).trim().split('\n').slice(-8).join('\n');
+const bringBack = async (ferret: string, downAt: number): Promise<void> => {
+  let said = '';
+  let lay = false;
+  let up = 0;
+  for (let second = 0; second < 60; second += 1) {
+    const { state, stateAt, cause } = await standing(ferret);
+    const now = `${state ?? 'not readable'} ${cause?.kind ?? ''}`.trim();
+    if (now !== said || second === 5) log(report(), '\n' + journal(ferret));
+    if (now !== said) log('BUILDER', ferret, now, stateAt ?? '', 'builders of round 2:', builders());
+    said = now;
+    if (state === 'stopped') lay = true;
+    // A state from before the end is only not settled yet, and one just after the start may still turn: five seconds in a row count.
+    up = state !== undefined && state !== 'stopped' && (lay || Date.parse(stateAt ?? '') > downAt) ? up + 1 : 0;
+    if (up === 5) {
+      seen.broughtBackBy = 'the boot';
+      log('BROUGHT BACK by the boot, after s:', second);
+      return;
+    }
+    await Bun.sleep(1000);
+  }
+  const last = await standing(ferret);
+  if (last.state !== 'stopped' || last.cause?.kind !== 'terminal_gone' || builders().length > 1) {
+    log('NOT resumed by the rig: the loop has gone on without it, or it is not lying there', last, builders());
+    return;
+  }
+  for (const who of ['fx-lead', 'owner']) {
+    const resumed = await fy(who, 'resume', ferret, 'The computer restarted. Go on with your task.');
+    seen.broughtBackBy = resumed.code === 0 ? `the resume call (${who})` : 'nobody: the resume call was refused';
+    if (resumed.code === 0) break;
+  }
+  log('BROUGHT BACK by', seen.broughtBackBy);
+};
+let code = 1;
+try {
+  // The restartable daemon wrote its own port file over ours: the relay stays off in the file too.
+  const etag = (JSON.parse((await daemon.call('GET', '/v1/config/file?path=connections.yaml')).text) as { etag?: string }).etag;
+  await api('PUT', '/v1/config/file', { path: 'connections.yaml', text: 'direct:\n  host: 127.0.0.1\n  port: 0\nrelay:\n  - source: discovery\n    enabled: false\n', etag });
+  await api('POST', '/v1/secrets', { name: 'RIG_TOKEN', value: 'made-up-value-for-a-rig' });
+  await confirm();
+  await fy('owner', 'profile', 'build', 'rig', '--layer', 'instructions/rig', '--yes');
+  await fy('owner', 'runtime', 'add', 'rig-review', '--login', 'rig', '--profile', 'rig', '--yes');
+  await confirm();
+  for (let i = 0; i < 40 && !(await daemon.fy('owner', ['runtimes'])).out.includes('rig-review'); i += 1) await Bun.sleep(1000);
+  await fy('owner', 'runtimes');
+
+  const lead = JSON.parse(readFileSync(join(home, 'state/ferrets/fx-lead/ferret.json'), 'utf8')) as { folder: string };
+  const repo = join(lead.folder, 'project');
+  mkdirSync(repo);
+  sh(repo, 'git', 'init', '-q', '-b', 'main');
+  writeFileSync(join(repo, 'read.me'), 'a project\n');
+  sh(repo, 'git', 'add', '.');
+  sh(repo, 'git', 'commit', '-q', '-m', 'base');
+  writeFileSync(join(repo, 'mine.txt'), 'the lead has this open\n');
+  const picture = (): string => [sh(repo, 'git', 'status', '--porcelain', '--ignored'), sh(repo, 'git', 'rev-parse', 'HEAD'), readdirSync(repo).join()].join('|');
+  const before = picture();
+
+  const made = await fy('owner', 'task', 'new', 'Say hello', '--kind', 'feature', '--ask', 'Greet the reader.', '--ask-source', 'https://example.test/1', '--assignee', 'fx-lead', '--json');
+  const id = (made.json as { task: { id: string } }).task.id;
+  await fy('owner', 'task', 'triage', id, '--kind', 'make', '--size', 'small', '--risk', 'low', '--loop', 'yes', '--loop-why', 'a wrong greeting hurts');
+  await fy('owner', 'task', 'stage', id, 'spec', '--reason', 'triaged');
+  const plan = join(out, 'plan.md');
+  const template = (await daemon.fy('owner', ['task', 'spec', '--template', 'make'])).out;
+  log('template', template.length);
+  writeFileSync(plan, readFileSync(join(import.meta.dir, 'plan.md'), 'utf8'));
+  await fy('owner', 'task', 'spec', id, '--file', plan);
+  await fy('owner', 'task', 'approve', id);
+  await fy('owner', 'task', 'show', id);
+  // The machine says it has no memory: the first builder has to stand in the real start line.
+  writeFileSync(HOLD, 'x');
+  await Bun.sleep(12_000);
+  const started = await fy('fx-lead', 'round', 'start', id, '--folder', repo, '--builder', 'rig', '--reviewer', 'rig-review');
+  if (started.code !== 0) throw new Error('the loop did not start');
+  let last = '';
+  let heldFor = 0;
+  for (let i = 0; i < 300; i += 1) {
+    await Bun.sleep(2000);
+    const run = JSON.parse((await daemon.call('GET', `/v1/rounds/${id}/run`)).text) as { state?: string; reason?: string };
+    const show = (await daemon.call('GET', `/v1/rounds/${id}/loop`)).text;
+    const status = (await daemon.fy('owner', ['ls'])).out.replace(/\s+/gu, ' ').slice(0, 500);
+    const now = `${JSON.stringify(run).slice(0, 300)} ${show.slice(0, 1200)}`;
+    if (now !== last) log('NOW', now, '| status', status);
+    last = now;
+    if (existsSync(HOLD)) {
+      heldFor += 1;
+      if (/waits for memory|"waiting":"memory/u.test(status + show)) seen.waited = true;
+      if ((seen.waited && heldFor > 12) || heldFor > 45) {
+        rmSync(HOLD);
+        log('the machine has memory again');
+      }
+    }
+    // Round 2's builder is at work (it sleeps 45 seconds): the daemon goes away under it and comes back.
+    const work = readFileSync(process.env.RIG_LOG as string, { encoding: 'utf8', flag: 'a+' });
+    if (!seen.restarted && work.includes('plays: ls; sleep 45')) {
+      seen.restarted = true;
+      const builder = builders()[0];
+      const downAt = Date.now();
+      const old = (JSON.parse(readFileSync(join(home, 'run/daemon.json'), 'utf8')) as { pid: number }).pid;
+      if (COMPUTER) {
+        await fy('owner', 'daemon', 'stop');
+        // Only the terminal server of this home, by its own socket.
+        for (const socket of sh(home, 'find', home, '-name', 'tmux.sock').split('\n').filter(Boolean)) log('terminals end', socket, sh(home, 'tmux', '-S', socket, 'kill-server'));
+        await fy('owner', 'daemon', 'start');
+      } else await fy('owner', 'daemon', 'restart');
+      for (let j = 0; j < 60; j += 1) {
+        await Bun.sleep(1000);
+        const up = await daemon.call('GET', '/v1/rounds/' + id + '/run').catch(() => undefined);
+        if (up?.status === 200) break;
+      }
+      const fresh = (JSON.parse(readFileSync(join(home, 'run/daemon.json'), 'utf8')) as { pid: number }).pid;
+      log('restarted', { old, fresh });
+      seen.same = old === fresh;
+      if (COMPUTER && builder !== undefined) await bringBack(builder, downAt);
+    }
+    if (picture() !== before) throw new Error(`the lead's folder changed: ${picture()}`);
+    if (run.state !== undefined && run.state !== 'active') break;
+  }
+  await fy('owner', 'round', 'status', id);
+  await fy('owner', 'task', 'show', id);
+  log('branches', sh(repo, 'git', 'log', '--oneline', '--all', '--decorate'));
+  log('greeting', sh(repo, 'git', 'show', `loop/${id}:greeting.txt`));
+  await Bun.sleep(20_000);
+  log('worktrees', sh(repo, 'git', 'worktree', 'list'));
+  const lines = readFileSync(process.env.RIG_LOG as string, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l) as { who: string; asks: number; note: string });
+  const verdict = {
+    greeting: sh(repo, 'git', 'show', `loop/${id}:greeting.txt`) === 'hello reader',
+    waitedInTheStartLine: seen.waited,
+    wokenInTheSameConversation: lines.some(l => l.asks === 2 && l.note.includes('greeting fixed')),
+    restartedInTheMiddle: seen.restarted && !seen.same,
+    // Told, never judged: either way the loop must not have started another one.
+    broughtBackBy: COMPUTER ? seen.broughtBackBy : 'not asked: its terminal lived on',
+    firstBuilds: lines.filter(l => l.note.includes('a first greeting')).length,
+    buildersOfRoundTwo: builders().length,
+    oneCommit: sh(repo, 'git', 'rev-list', '--count', `HEAD..loop/${id}`),
+    folderGone: !sh(repo, 'git', 'worktree', 'list').includes('loops'),
+  };
+  log('VERDICT', verdict);
+  code = verdict.greeting && verdict.waitedInTheStartLine && verdict.wokenInTheSameConversation && verdict.restartedInTheMiddle && verdict.firstBuilds === 1 && verdict.buildersOfRoundTwo === 1 && verdict.oneCommit === '1' && verdict.folderGone ? 0 : 1;
+} catch (error) {
+  log('FAILED', String(error));
+} finally {
+  rmSync(HOLD, { force: true });
+  for (const id of existsSync(join(home, 'state/ferrets')) ? readdirSync(join(home, 'state/ferrets')) : []) {
+    const record = join(home, 'state/ferrets', id, 'ferret.json');
+    if (existsSync(record)) log('ferret', JSON.parse(readFileSync(record, 'utf8')));
+  }
+  const logs = join(home, 'logs');
+  if (existsSync(logs)) for (const f of readdirSync(logs)) log('log', f, readFileSync(join(logs, f), 'utf8').split('\n').filter(l => /loops|warn|error/iu.test(l)).slice(-40).join('\n'));
+  for (const f of await daemon.fy('owner', ['ls']).then(r => [r.out])) log(f.slice(0, 1500));
+  await daemon.fy('owner', ['stop', 'children', 'fx-lead', '--yes']);
+  await daemon.dispose();
+}
+process.exit(code);
