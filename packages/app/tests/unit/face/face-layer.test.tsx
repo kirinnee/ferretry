@@ -42,6 +42,8 @@ const seen = {
   shown: [] as boolean[],
   markAtMount: [] as boolean[],
   mounts: 0,
+  /** A frame that has not drawn its first picture: the double does not say `onReady` by itself. */
+  holdReady: false,
 };
 
 function FrameDouble(props: FaceFrameProps) {
@@ -58,7 +60,7 @@ function FrameDouble(props: FaceFrameProps) {
   }, [props.shown]);
   const { onReady } = props;
   useEffect(() => {
-    onReady?.();
+    if (!seen.holdReady) onReady?.();
   }, [onReady]);
   return <div data-testid="frame" data-shown={props.shown ? '' : undefined} />;
 }
@@ -116,6 +118,7 @@ beforeEach(() => {
   seen.markAtMount.length = 0;
   seen.mounts = 0;
   pressed.length = 0;
+  seen.holdReady = false;
 });
 afterEach(async () => {
   await view?.unmount();
@@ -167,6 +170,24 @@ describe('with no face chosen', () => {
 });
 
 describe('a face the person chose', () => {
+  test('until its FIRST picture stands the normal look stays (no empty page); when it stands, the look comes and the wait goes up', async () => {
+    seen.holdReady = true;
+    lookStore.choose(FACE);
+    const page = await open();
+    await pass(300);
+    const root = must(layer(page)?.parentElement, 'the frame root');
+    const below = (): HTMLElement[] => [...root.children].filter((child): child is HTMLElement => child instanceof HTMLElement && child !== layer(page));
+    expect(page.querySelector('.fy-face__stage[data-shown]')).toBeNull();
+    expect(seen.props?.shown).toBe(true); // it may draw meanwhile: it is told it is shown
+    expect(below().some(child => child.inert)).toBe(false);
+    expect(document.querySelector('[data-fy-face-cover]')).toBeNull();
+    await interact(() => seen.props?.onReady?.());
+    expect(page.querySelector('.fy-face__stage[data-shown]')).not.toBeNull();
+    expect(below().some(child => child.inert)).toBe(true);
+    expect(document.querySelector('[data-fy-face-cover][data-scope="window"]')).not.toBeNull();
+    await pass(ARM_MS + 200);
+  });
+
   test('fills the window; the app below is kept; the corner button is 44 px and the first stop', async () => {
     lookStore.choose(FACE);
     const page = await open();

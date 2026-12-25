@@ -331,6 +331,10 @@ function FaceStage({
   }, [away]);
   useEffect(() => () => noteShownInTab(false), []);
   const [modal, setModal] = useState(false);
+  // The look is the screen only once its FIRST picture stands (`onReady`): until then the normal look stays, pressable as ever, and not an
+  // empty page for a second on a slow line. The frame is told it may be shown meanwhile (it draws only then). The wait goes up when it comes.
+  const [ready, setReady] = useState(false);
+  const onReady = useCallback(() => setReady(true), []);
   const [shown, setShown] = useState<ChatShown>(undefined);
   // The look goes ONLY (1) while a window of the app asks on this device (approval, sign-in, passkey, a held change), or (2) while the chat
   // open in the look has an open ask: then only the FACE goes and OUR chat stays over the whole window, with our name line and Back, so the
@@ -502,7 +506,7 @@ function FaceStage({
     if (moved) quiet('stage');
   }, [shown, quiet]);
   // Three things can be on the screen: the face, OUR chat over the whole window, or the app below. Each change between them starts the wait.
-  const onScreen = visible ? 'face' : chatHeld ? 'chat' : 'app';
+  const onScreen = visible && ready ? 'face' : !visible && chatHeld ? 'chat' : 'app';
   const wasOnScreen = useRef(onScreen);
   useLayoutEffect(() => {
     if (wasOnScreen.current !== onScreen) quiet('window');
@@ -652,7 +656,7 @@ function FaceStage({
       data-asking={asking ? '' : undefined}
       data-visible={visible ? '' : undefined}
     >
-      <FaceInert layer={layer} on={visible || chatHeld} />
+      <FaceInert layer={layer} on={(visible && ready) || chatHeld} />
       {barOn ? (
         <ProblemBar
           onNormal={normal}
@@ -697,7 +701,7 @@ function FaceStage({
       )}
       <div
         className="fy-face__stage"
-        data-shown={visible ? '' : undefined}
+        data-shown={visible && ready ? '' : undefined}
         data-chat-held={chatHeld ? '' : undefined}
       >
         {world === undefined ? null : (
@@ -707,6 +711,7 @@ function FaceStage({
             paint={paint}
             title={quotedTitle(file.title)}
             shown={visible}
+            onReady={onReady}
             onParts={onParts}
             onOpen={onOpen}
             onClose={onClose}
