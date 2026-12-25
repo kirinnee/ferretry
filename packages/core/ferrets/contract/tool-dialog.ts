@@ -53,7 +53,9 @@ const FOLD = new RegExp(`…|${ROWS_MISSING.source}`, 'iu');
 /** What the server's words are cut to in the card's note when they do not fit, and what says so. */
 const SERVER_WORDS_CUT = 200;
 const CUT_NOTE = ' … (the rest stands in the terminal)';
-const SERVER_PREFIX = 'The server says: ';
+/** Every row of the server's words stands behind this mark, so that a row written to look like Claude's own line ("Claude Code says: …") never does. */
+const SERVER_MARK = '> ';
+const SERVER_PREFIX = 'The server says:\n';
 
 /** The header Claude draws over the server's lines (any call's: a row that reads as one but is not this call's is not understood). */
 const ABOUT = /^About (?:the )?.+:$/iu;
@@ -121,7 +123,7 @@ function noteOf(
 ): string | undefined | null {
   const claude =
     harness.length === 0 ? undefined : `Claude Code says: ${harness.map(row => row.replace(GUTTER, '')).join('\n')}`;
-  let server = said.length === 0 ? undefined : said.join('\n');
+  let server = said.length === 0 ? undefined : said.map(row => `${SERVER_MARK}${row}`.trimEnd()).join('\n');
   // With the two fences the server's words may be cut (they decide nothing: the arguments are what is allowed), Claude's own
   // lines are kept whole beside them. null: Claude's lines alone leave no room, so the note is not known.
   if (mayCut && server !== undefined) {

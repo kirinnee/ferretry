@@ -21,7 +21,7 @@ const RECORDED_PERMISSION_IDS: Readonly<Record<string, string>> = {
   'claude-2.1.220-write': '3583938eb56e2abc',
   'claude-2.1.281-bash': '32a346c69eabb7dc',
   'claude-2.1.281-edit': '67c685639623244d',
-  'claude-2.1.281-mcp': '13fe652f20a7c8fd',
+  'claude-2.1.281-mcp': '8768bd2f47227f29',
   'claude-2.1.281-plan': 'a0e5c3aae23f54b8',
   'claude-2.1.281-read-outside': '15e254453e01352b',
   'claude-2.1.281-webfetch': 'ddcffecdbaee0fe7',

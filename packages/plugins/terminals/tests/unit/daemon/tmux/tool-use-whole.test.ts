@@ -54,7 +54,7 @@ describe('an MCP question shows the call and every argument', () => {
       tool: 'MCP',
       action: 'use',
       what: 'deploy — Release Tool\nversion: "1.2.3"\ncommand: "rm -rf /home/dev"',
-      detail: 'The server says: Ship a release',
+      detail: 'The server says:\n> Ship a release',
     });
     should(allowed(pane)).be.true();
   });
@@ -63,7 +63,7 @@ describe('an MCP question shows the call and every argument', () => {
     should(parsePermissionPrompt(fixture('claude-2.1.281-mcp'))).match({
       tool: 'MCP',
       what: 'deploy — Release Tool\nversion: "1.2.3"',
-      detail: 'The server says: Ship a release',
+      detail: 'The server says:\n> Ship a release',
     });
     should(parsePermissionPrompt(fixture('claude-2.1.220-mcp'))).match({
       tool: 'MCP',
@@ -162,7 +162,7 @@ describe('the real Claude Code 2.1.353 MCP screens (made-up server "demo")', () 
       what: 'demo — Run Tool\nnote: "A made-up note"\ncommand: "rm -rf /made-up"',
     });
     should(request?.detail).equal(
-      'The server says: Run a made-up note\n\nClaude Code says: Rule mcp__demo__run from command line arguments overrides auto mode.\n/permissions to let auto mode decide',
+      'The server says:\n> Run a made-up note\n\nClaude Code says: Rule mcp__demo__run from command line arguments overrides auto mode.\n/permissions to let auto mode decide',
     );
     should(allowed(real('mcprm-120x24'))).be.true();
   });
@@ -187,7 +187,7 @@ describe('the real Claude Code 2.1.353 MCP screens (made-up server "demo")', () 
       const pane = real(`mcpdesc-${size}`);
       const request = parsePermissionPrompt(pane);
       should(request?.what).equal('demo — Say Tool\nnote: "hello"');
-      should(request?.detail).startWith('The server says: Say a made-up thing\ncommand: "echo ok"');
+      should(request?.detail).startWith('The server says:\n> Say a made-up thing\n> command: "echo ok"');
       should(allowed(pane)).be.true();
     }
   });
@@ -198,7 +198,7 @@ describe('the real Claude Code 2.1.353 MCP screens (made-up server "demo")', () 
     const request = parsePermissionPrompt(long);
     should(request?.what).equal('demo — Run Tool\nnote: "A made-up note"\ncommand: "rm -rf /made-up"');
     should(request?.detail).match(
-      /^The server says: a+ … \(the rest stands in the terminal\)\n\nClaude Code says: Rule /u,
+      /^The server says:\n> a+ … \(the rest stands in the terminal\)\n\nClaude Code says: Rule /u,
     );
     should((request?.detail ?? '').length).be.belowOrEqual(300);
     should(allowed(long)).be.true();

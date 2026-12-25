@@ -203,7 +203,7 @@ const EXPECTED: Readonly<Record<string, Expected>> = {
     tool: 'MCP',
     action: 'use',
     what: 'deploy — Release Tool\nversion: "1.2.3"',
-    detail: 'The server says: Ship a release',
+    detail: 'The server says:\n> Ship a release',
     question: 'Do you want to proceed?',
     options: [
       YES,
