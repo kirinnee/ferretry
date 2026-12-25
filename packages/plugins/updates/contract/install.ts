@@ -187,7 +187,10 @@ export const UpdatePlanSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('self'),
     steps: z.array(UpdateStepSchema).min(1),
-    /** Whether a failed health check puts the previous version back on its own. */
+    /**
+     * Whether a failed health check puts the previous PROGRAMS back on its own. The data goes back only from the copy the new
+     * daemon made before it opened the folder, and only when the old programs are there to put it back (docs/updating.md).
+     */
     rollback: z.enum(['automatic', 'none']),
   }),
   /** Ferretry can fix updates for good by changing how it is installed — only when asked. */

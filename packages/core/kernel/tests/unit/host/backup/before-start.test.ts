@@ -211,9 +211,9 @@ describe('a copy is only ever of the home as it lies now', () => {
     expect((await readLastBuild(nodeCopyDisk(), h))?.build).toEqual(NEW);
   });
 
-  test('a start that dies between the copy and the record copies again, and the pair keeps ONE copy', async () => {
+  test('a record that cannot be written takes its copy away again, and says nothing was changed', async () => {
     const h = await home();
-    record(h, OLD);
+    record(h, OLD, true);
     const noRecord = withDisk({
       async writeAtomic() {
         throw Object.assign(new Error('dead'), { code: 'EIO' });
@@ -221,7 +221,32 @@ describe('a copy is only ever of the home as it lies now', () => {
     });
     const dead = await run(h, NEW, noRecord);
     expect(dead.kind).toBe('refused');
-    if (dead.kind === 'refused') expect(dead.sentence).toContain('could not record which build is starting');
+    if (dead.kind === 'refused') {
+      expect(dead.sentence).toContain('could not record which build is starting');
+      expect(dead.sentence).toContain('Nothing was changed');
+    }
+    // a supervisor that restarts a refused start must not fill the disk one copy at a time
+    for (let again = 1; again <= 3; again += 1) await run(h, NEW, noRecord, NOW + again * 60_000);
+    expect(backupsOf(h)).toEqual([]);
+    expect((await readLastBuild(nodeCopyDisk(), h))?.build).toEqual(OLD);
+  });
+
+  /** A start that is killed after its copy was named and before its record: nothing gets to clean up. */
+  const killedBeforeRecord = (): CopyDisk =>
+    withDisk({
+      async writeAtomic() {
+        throw Object.assign(new Error('killed'), { code: 'EIO' });
+      },
+      async removeTree(path) {
+        if (/\/\d{8}T\d{6}Z-/u.test(path)) throw Object.assign(new Error('killed'), { code: 'EIO' });
+        await nodeCopyDisk().removeTree(path);
+      },
+    });
+
+  test('a start killed between the copy and the record copies again; the pair keeps ONE copy when the build had served', async () => {
+    const h = await home();
+    record(h, OLD, true);
+    await run(h, NEW, killedBeforeRecord());
     expect(backupsOf(h)).toHaveLength(1);
     expect((await readLastBuild(nodeCopyDisk(), h))?.build).toEqual(OLD);
     const again = await run(h, NEW, nodeCopyDisk(), NOW + 60_000);
@@ -229,6 +254,34 @@ describe('a copy is only ever of the home as it lies now', () => {
     expect(backupsOf(h)).toHaveLength(1);
     expect(backupsOf(h)[0]).toContain('20261224T153100Z');
     expect((await readLastBuild(nodeCopyDisk(), h))?.build).toEqual(NEW);
+  });
+
+  test('the newest copy of a home that served is never removed by the program: A served, B died half way, A started on it and never served, B again', async () => {
+    const h = await home();
+    record(h, OLD, true);
+    // A -> B: the one good copy, C1
+    expect((await run(h, NEW)).kind).toBe('copied');
+    const c1 = backupsOf(h)[0] as string;
+    expect(CopyListSchema.parse(JSON.parse(readFileSync(`${h}/backups/${c1}/${COPY_LIST_NAME}`, 'utf8'))).fromServed).toBe(true);
+    // B died half way (its record says it started, never served); A starts on what B touched: C2 of a damaged home
+    expect((await run(h, OLD, nodeCopyDisk(), NOW + 60_000)).kind).toBe('copied');
+    // B again: from = A, which never served: C3 of a damaged home. C1 is the only good one and must stay.
+    expect((await run(h, NEW, nodeCopyDisk(), NOW + 120_000)).kind).toBe('copied');
+    expect(backupsOf(h)).toContain(c1);
+    expect(backupsOf(h)).toHaveLength(3);
+    // and it survives the prune that follows a serving build: the two newest are kept AND the good one
+    await markServedAndPrune(nodeCopyDisk(), h, recordFor(NEW, 5, undefined), NOW + 180_000);
+    expect(backupsOf(h)).toContain(c1);
+    expect(backupsOf(h)).toHaveLength(3);
+    expect(readFileSync(`${h}/backups/${c1}/state/mcp/evening.json`, 'utf8')).toBe('{"a":1}');
+  });
+
+  test('a copy of a home that never served does not make the older one of its pair go', async () => {
+    const h = await home();
+    record(h, OLD);
+    await run(h, NEW, killedBeforeRecord());
+    await run(h, NEW, nodeCopyDisk(), NOW + 60_000);
+    expect(backupsOf(h)).toHaveLength(2);
   });
 
   test('A, then B, back to A that works for a week, then B again: the copy holds what A wrote in that week', async () => {
