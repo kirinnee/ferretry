@@ -70,6 +70,8 @@ export const workWorld = (
     readonly hisPress?: SpecEffects['hisPress'];
     /** Loop or no loop (`loops.json`) in memory; absent: no such question is asked (every older test). */
     readonly loops?: MemoryLoopDecisions;
+    /** Loops is switched off, so no rounds can run; absent: it is live. */
+    readonly loopsOff?: true;
   } = {},
 ) => {
   const store = new MemoryBoardStore(tasks);
@@ -81,7 +83,7 @@ export const workWorld = (
     ...(options.archived === undefined ? {} : { archived: options.archived }),
   });
   const reviews = new MemoryReviewMarks();
-  const roundRuns = new RoundRuns();
+  const roundRuns = new RoundRuns(() => options.loopsOff !== true);
   const loopNotes: string[] = [];
   const workPorts = {
     store,

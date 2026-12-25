@@ -1254,7 +1254,7 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   why). The one plain result item also comes for a bigger task decided no loop (`loops.withoutLoop`, handed to the built-first wiring): nobody else will look at it, so the item is the report. A task with no row (older, a quick start) and a file that cannot be read are as they were: a review is asked for. The plan item before the yes carries the one line
   "Loop: no. <why>." (`SpecApprovalDraft.loop`). Going back: an older build never opens `state/board/loops.json` (the kernel looks only at the files a plugin declares), so
   the answers stay where they are and are read again by a newer build. Declared gaps: rounds already running are not stopped when the answer turns from yes to no: the answer says so (`rounds: running | not-known`) and names
-  `fy round stop`; without that they end by their own pass or trip; the Board hears of a new run within 15 s, and the line is not yet on the task's own page.
+  `fy round stop`; without that they end by their own pass or trip; the Board hears of a new run only within 15 s, so for a task at work it answers `not-known`, never nothing, and the line is not yet on the task's own page.
 - **Nobody else has looked: a ferret does not build a make task alone (`daemon/lib/work/review-gate.ts`).** A `make` task that is not quick goes
   `work → built` by a FERRET's move (`fy task stage <id> built`) only when a round PASSED for the spec version that stands. The pass is kept in the Board's own small
   file `state/board/reviews.json` (`{task: {specVersion, sha, at}}`, `contract/reviews-file.ts`, written by `roundPassed` BEFORE it moves the task, so a pass an open
