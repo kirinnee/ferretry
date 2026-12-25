@@ -75,6 +75,11 @@ export interface OpenedFile {
    * descriptor.
    */
   readWindow(offset: number, length: number): Promise<{ readonly bytes: Uint8Array; readonly size: number }>;
+  /**
+   * Fills `into` from `offset` through this descriptor and answers how many bytes were read (`0` at the end): a long file read with
+   * one buffer. Optional: a reader without it goes by `readWindow`, a new buffer each time.
+   */
+  readInto?(into: Uint8Array, offset: number): Promise<number>;
   /** What THIS descriptor is now (`fstat`): size and times, whatever the name reaches. */
   stat(): Promise<FileIdentity>;
   /** `fsync` of THIS descriptor: what was read from it is on the disk, not only in the page cache. */
@@ -435,6 +440,7 @@ export function nodeFs(
           buffer.length === 0 ? { bytesRead: 0 } : await handle.read(buffer, 0, buffer.length, from);
         return { bytes: buffer.subarray(0, bytesRead), size };
       },
+      readInto: async (into, offset) => (await handle.read(into, 0, into.byteLength, offset)).bytesRead,
       stat: async () => fileIdentityOf(await handle.stat({ bigint: true })),
       sync: async () => await handle.sync(),
       chmod: async mode => await handle.chmod(mode),

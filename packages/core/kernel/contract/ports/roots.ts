@@ -233,12 +233,25 @@ export interface RootOpenedBytes {
   /** The held object's size and modification time now (`fstat` on the descriptor). */
   stat(): Promise<{ readonly size: number; readonly mtimeMs: number }>;
   /**
+   * The SHA-256 (hex) of the whole held object as it is now, read through the descriptor in windows: the file is never in memory
+   * as a whole. Optional only so a test double need not implement it.
+   */
+  sha256?(): Promise<string>;
+  /**
    * Whether the NAME still reaches the held object: the leaf looked at without following a link (`lstat`) through the
-   * fenced folder, a regular file with the held device and inode. `false` once it is gone, replaced or a link.
+   * fenced folder, a regular file with the held device and inode. `false` once it is gone, replaced or a link. After
+   * {@link RootHandle.publishFile} moved the object, the name asked about is its new one.
    */
   stillNames(): Promise<boolean>;
   /** Lets the descriptor go. Idempotent; a read after it is refused. */
   close(): Promise<void>;
+}
+
+export interface RootPublishFileOptions {
+  /** Exactly the POSIX mode the file gets before it is moved (an internal root keeps only the owner's bits: `& 0o700`). */
+  readonly mode: number;
+  /** The SHA-256 (hex) the caller read through the held file ({@link RootOpenedBytes.sha256}) when it checked it. */
+  readonly sha256: string;
 }
 
 /** {@link RootHandle.readDurable}: the bytes, and the identity of the file they were read from. */
@@ -332,6 +345,36 @@ export interface RootHandle {
    * placement is reached by a no-follow descriptor descent (today's Antigravity unified-session marker).
    */
   publish(path: FencedPath, bytes: Uint8Array, options?: RootPublishOptions): Promise<RootPublished>;
+  /**
+   * {@link publish} for a file that is ALREADY on the disk in this root (a program that a child unpacked into the plugin's own
+   * private folder), so its bytes never pass through the daemon's memory. Only on `downloads`; any other root refuses `read_only`.
+   *
+   * WHAT MOVES is the held file, never a name: `held` comes from THIS handle's `openBytes` and is still open (another handle's, a
+   * look-alike or a closed one is `not_declared`). The caller opens it before its own check, keeps it open over the check and the
+   * move, and closes it after.
+   *
+   * REFUSED, with nothing moved and `to` untouched: a held file with a second name (`hard_link`) or not owned by the daemon's own user
+   * (`outside`); an end outside the root or inside the fence, a link on the way or as either end's name (`link_escape`); a folder
+   * or anything else but a plain file at `to` (`not_a_file`, `device_file`; looked at before the mode is set); a target folder on another device (`cross_device`:
+   * there is no copy fallback); and `changed` when the held file's content is no longer `sha256` (read again here, through the
+   * descriptor, right before the move: an inode does not show a change INSIDE a file), when its size, modification or change time
+   * moved while it was read, or when its name no longer reaches it (`stillNames`, the last look before the move).
+   *
+   * THEN, as `publish` does: missing folders of `to` are made (`0700`) and synced parent first, the file gets exactly `mode` and is
+   * synced, both through the descriptor, ONE atomic `rename` puts it at `to`, and both folders are synced. A PLAIN FILE already at `to`
+   * is replaced in that one step, so a damaged copy can be repaired: whoever opens `to` gets the old file or the new one, never a
+   * part, and a process that runs the old one keeps it. A crash before the rename leaves the file where it was unpacked (the pinned
+   * installs clear their private folder at the next install); `to` is never half a file. It copies nothing, so it needs no free disk
+   * of its own; a full disk is met by whoever writes the file (the pinned installs say so in words) or, for a new folder, the rename or a sync,
+   * thrown as the system's `ENOSPC` with `to` untouched. A throw AFTER the rename (a folder sync) leaves the new file at `to`:
+   * compare `fileIdentity`.
+   *
+   * GAP (declared): the last look and the rename are two system calls, and a file at its name can be written to later. Another
+   * process of the SAME user can do both, as it can to every file the daemon owns; this proves nothing against it.
+   *
+   * Optional only so a test double of a root need not implement it: every root the kernel makes does.
+   */
+  publishFile?(held: RootOpenedBytes, to: FencedPath, options: RootPublishFileOptions): Promise<void>;
   /**
    * Reads a file through one held descriptor and fsyncs THAT descriptor before answering, so the bytes returned are
    * the bytes made durable; `undefined` only when nothing is at the name. Fenced exactly as `readBytes`; a name that
