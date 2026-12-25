@@ -487,6 +487,20 @@ export interface AutoMoveSessionMemory {
     readonly trigger: WardenAutoMoveTrigger;
     readonly from: string;
   };
+  /**
+   * The owner approved a move and the ferret's background jobs are in the way: it is made, without a second approval, when they
+   * end, and the approval is over when `autoMove.waitMinutes` has run out or anything it was approved on has changed. The proposal
+   * it answers (`to`, `trigger`, `episode`) and the answering ask are kept so a sweep, even after a daemon restart, makes the
+   * same checks the approval makes.
+   */
+  readonly approvedWait?: {
+    readonly at: string;
+    readonly askId: string;
+    readonly from: string;
+    readonly to: string;
+    readonly trigger: WardenAutoMoveTrigger | 'verdict';
+    readonly episode: string;
+  };
   /** The current live-confirmed stay; an approval must belong to it before it can authorize a move. */
   readonly stay?: { readonly from: string; readonly since: string };
   /** The limit episode whose permanent No was last explained in Activity. */
@@ -571,6 +585,11 @@ export function withSession(
   return { ...memory, sessions: { ...memory.sessions, [sessionId]: change(memoryOf(memory, sessionId)) } };
 }
 
+/** The ledger without this ferret's approved wait (it ended, or was made). */
+export function withoutApprovedWait(memory: AutoMoveMemory, sessionId: string): AutoMoveMemory {
+  return withSession(memory, sessionId, ({ approvedWait: _ended, ...entry }) => entry);
+}
+
 export function sessionMemory(memory: AutoMoveMemory, sessionId: string): AutoMoveSessionMemory {
   return memoryOf(memory, sessionId);
 }
@@ -604,6 +623,7 @@ export function pruneAutoMoveMemory(memory: AutoMoveMemory, live: ReadonlySet<st
       moves.length === 0 &&
       session.stay === undefined &&
       session.asked === undefined &&
+      session.approvedWait === undefined &&
       session.held === undefined &&
       session.failedMoves === undefined &&
       session.proposed === undefined &&
@@ -649,6 +669,16 @@ const AutoMoveMemorySchema = z.object({
       stay: z.object({ from: z.string().min(1), since: Instant }).optional(),
       vetoTold: z.string().min(1).optional(),
       asked: z.object({ at: Instant, trigger: WardenAutoMoveTriggerSchema, from: z.string().min(1) }).optional(),
+      approvedWait: z
+        .object({
+          at: Instant,
+          askId: z.string().min(1),
+          from: z.string().min(1),
+          to: z.string().min(1),
+          trigger: z.union([WardenAutoMoveTriggerSchema, z.literal('verdict')]),
+          episode: z.string().min(1),
+        })
+        .optional(),
       held: z.string().min(1).optional(),
       retry: MoveRetrySchema.optional(),
       failedMoves: FailedMovesSchema.optional(),

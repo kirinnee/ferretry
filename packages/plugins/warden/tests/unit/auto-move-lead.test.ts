@@ -334,11 +334,10 @@ describe('the owner said No, or approving it was refused: the lead hears it', ()
     should(why(r.told[0])).eql({ code: 'move_refused', to: proposal.to, reason: 'pane refused' });
   });
 
-  it('should report jobs from an approved move once', async () => {
+  it('should tell nobody of the jobs while an approved move waits for them', async () => {
     const r = rig({ approved: true, jobs: [job] });
-    await r.service.approve(proposal, config(), NOW, 'A1');
-    should(r.told).have.length(1);
-    should(why(r.told[0])).eql({ code: 'jobs', jobs: 'pid 4242 (bun)', approved: true });
+    should(await r.service.approve(proposal, config(), NOW, 'A1')).equal('waiting');
+    should(r.told).deepEqual([]);
   });
 
   it('should hear the owner’s No, once, in the words of the limit', async () => {
@@ -479,7 +478,7 @@ describe('a ferret that cannot be moved: the lead hears why', () => {
     should(r.told[0]?.cause).containEql({ to: 'claude-b-wrapper' });
   });
 
-  it('should say a scheduled move will be checked again, and an approved one needs a new approval', async () => {
+  it('should say a scheduled move will be checked again, and an approved one is over after its wait', async () => {
     // Arrange
     const scheduled = rig({ jobs: [job] });
     const approved = rig({ approved: true, jobs: [job] });
@@ -489,12 +488,17 @@ describe('a ferret that cannot be moved: the lead hears why', () => {
     const sweep = await scheduled.run([limited()], config(), NOW + 10 * MINUTE);
     await approved.service.approve(approvedProposal, config(), NOW, 'A1');
 
-    // Assert: a scheduled move first waits, and says so; an approved one never waits.
+    // Assert: both first wait, and say so.
     should(waiting.actions[0]?.detail).containEql('waits up to 10 minutes');
     should(sweep.actions[0]?.detail).containEql("The Warden does not stop a ferret's background jobs yet");
     should(sweep.actions[0]?.detail).containEql('The Warden will check again.');
     should(sweep.actions[0]?.detail).not.containEql('Approve it again');
-    should(approved.told[0]?.cause).containEql({ why: { code: 'jobs', jobs: 'pid 4242 (bun)', approved: true } });
+    // An approved move waits too, nobody is told while it does, and the lead hears the jobs when the time has run out.
+    should(approved.told).deepEqual([]);
+    await approved.run([limited()], config(), NOW + 10 * MINUTE);
+    should(approved.told[0]?.cause).containEql({
+      why: { code: 'jobs', jobs: 'pid 4242 (bun)', approved: true, waitedMinutes: 10 },
+    });
   });
 
   it("should carry on to the move when the job read fails: the move's own gate decides, nobody is told", async () => {
