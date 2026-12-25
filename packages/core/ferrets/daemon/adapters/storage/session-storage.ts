@@ -908,6 +908,17 @@ export class DaemonStorage {
    * `appendHistory` (the settle of an end, a resume's own line) writes lines the index does not count, so an index-relative
    * window can miss them. A torn last line is not a record. At most `maxBytes` of the end are read.
    */
+  async tailRecordsReaching(
+    id: SessionId,
+    maxBytes: number,
+  ): Promise<{ readonly records: Awaited<ReturnType<SessionStorage['tailRecords']>>; readonly fromStart: boolean }> {
+    const records = await this.tailRecords(id, maxBytes);
+    // The size is taken AFTER the window was read, so a file that grew meanwhile is never taken for one the window covered.
+    const version = await this.state.version(FerretHistoryFiles, id);
+    return { records, fromStart: version === undefined || version.size <= maxBytes };
+  }
+
+  /** {@link tailRecordsReaching}'s sibling with no start-of-file proof: the last records of the journal FILE, oldest first. */
   async tailRecords(
     id: SessionId,
     maxBytes = 64 * 1024,
