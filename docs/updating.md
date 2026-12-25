@@ -133,7 +133,7 @@ The test build turns the passkey off, keeps pairing codes for two hours and star
 
 **fy daemon update cannot update an install that follows a branch: it compares release numbers and does not see new commits, and it refuses a branch as a source.**
 
-- **Update to a newer commit of the branch:** _to be decided by the test run; no command is claimed here yet._
+- **Update to a newer commit of the branch:** one line that makes a copy first, see [Going back to an older build](#going-back-to-an-older-build).
 - **Move to the main branch once 5.0 is merged:** _to be decided by the test run; no command is claimed here yet._
 - **Go back:** putting the old programs back is not enough, see [Going back to an older build](#going-back-to-an-older-build).
 - **`#v5` never disappears:** with no preview workflow in the tree, `#v5`, `#fy-v5` and `#fyd-v5` are the production build.
@@ -148,9 +148,38 @@ To go back you need a copy of the Ferretry folder (`~/.ferretry`, or the folder 
 
 Without a copy there is no safe way back. Keep your folder as it is and install the build that wrote it, or a newer one: a database that was only refused is still whole.
 
-<!-- going-back-lines: magaly -->
+To take a newer build with a copy first, run this one line. It runs a script that stops the daemon, makes the copy, updates and starts the daemon again. The Get started page shows the same line:
 
-Tested commands for this do not stand here yet. Until they do, do not go back without a copy.
+```bash
+bash <(curl -fsSL --connect-timeout 30 --max-time 60 https://raw.githubusercontent.com/kirinnee/ferretry/7501aaf593e53264df862d04027cfa384eaded67/scripts/release/nix-update.sh) update v5
+```
+
+It asks nothing. Ferrets go on running; Ferretry itself is away for some seconds. It first gets the new version, then stops, copies and starts. Nothing new = nothing stopped.
+
+To go back to the copy the update made, the same script with `back`:
+
+```bash
+bash <(curl -fsSL --connect-timeout 30 --max-time 60 https://raw.githubusercontent.com/kirinnee/ferretry/7501aaf593e53264df862d04027cfa384eaded67/scripts/release/nix-update.sh) back v5
+```
+
+It says what will happen and waits for Enter. It ends the running ferrets. What you did since the copy is kept in a folder beside it, called …-newer-…. Nothing is deleted: the copies take disk space until you delete them.
+
+The app in your browser stays new. If it then asks for an update, it cannot use the older version: only `fy` in the terminal works until you update again.
+
+A browser or phone you removed since the copy can get in again, and one you paired since then must be paired again. When you are back, look with `fy device ls` and remove what should not be there with `fy device revoke <id>`.
+
+The last line begins with a green tick when it worked and with a red cross when it did not, and says what is true now. If you see neither, it was cut off: run `fy daemon status`, and if Ferretry is off, `fy daemon restart`. Then run the line again.
+
+Limits:
+
+- `nix-collect-garbage -d` removes the older versions, and with them the way back; the line then says so.
+- If the computer loses power in the second in which the folders are renamed, Ferretry starts empty. Your data is safe: run the back line again.
+- GitHub answers a computer only so often in an hour. If it does not answer, the line says so and changes nothing: try again in an hour.
+- A shell of su, sudo or cron cannot reach the service Ferretry runs in; the line refuses there. Log in as yourself, for example over SSH.
+
+Your folder is somewhere else: run `export FY_HOME=<that folder>` first.
+
+Linux only. On a Mac the script refuses.
 
 ## Major versions
 
