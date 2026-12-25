@@ -44,6 +44,15 @@ describe('the words of a loop state', () => {
     );
   });
 
+  test('an ended loop whose sentence names a task or a session says it plainly: a card has no ids', () => {
+    expect(nowWords({ kind: 'ended', how: 'stopped', words: 'F12 is parked' }, nobody)).toBe('The loop stopped');
+    expect(nowWords({ kind: 'ended', how: 'asked', words: 'Waiting on &F9' }, nobody)).toBe(
+      'The loop is waiting for your word',
+    );
+    expect(nowWords({ kind: 'ended', how: 'passed', words: 'my0abc-12ab passed' }, nobody)).toBe('The loop passed');
+    expect(nowWords({ kind: 'ended', how: 'passed', words: 'Passed in F rounds' }, nobody)).toBe('Passed in F rounds');
+  });
+
   test('the loop began, and the loop ended in Loops’s own sentence', () => {
     expect(nowWords({ kind: 'began' }, nobody)).toBe('The loop began');
     expect(nowWords({ kind: 'ended', how: 'passed', words: 'Passed in 3 rounds' }, nobody)).toBe('Passed in 3 rounds');

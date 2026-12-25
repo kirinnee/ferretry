@@ -21,6 +21,16 @@ const VERBS: Readonly<Record<string, { readonly verb: string; readonly noun: str
   redesign: { verb: 'redesigns it', noun: 'The designer' },
 };
 
+/** A task reference (`F12`, `&F12`) or a ferret's session id in words: nothing a card says. */
+const TASK_REF = /(?:^|[^A-Za-z0-9])&?[A-Z]\d+\b|\bmy[0-9a-z]{3,}-[0-9a-f]{4,}\b/;
+
+/** What a card says of an ended loop when Loops's own sentence names a task. */
+const ENDED_PLAIN: Readonly<Record<'passed' | 'stopped' | 'asked', string>> = {
+  passed: 'The loop passed',
+  stopped: 'The loop stopped',
+  asked: 'The loop is waiting for your word',
+};
+
 const instantOf = (text: string): number => {
   const parsed = Date.parse(text);
   return Number.isNaN(parsed) ? 0 : parsed;
@@ -36,7 +46,8 @@ export const nowWords = (state: LoopNowState, nameOf: NameOf): string => {
     case 'began':
       return 'The loop began';
     case 'ended':
-      return state.words;
+      // Loops's sentence may name a task ("F12 is parked"): a card says no ids, so such a sentence gives way to a plain one.
+      return TASK_REF.test(state.words) ? ENDED_PLAIN[state.how] : state.words;
     case 'working': {
       const round = state.of > 1 ? `Round ${state.round} of ${state.of}` : `Round ${state.round}`;
       if (state.role === 'checks') return `${round}. Checks run`;
