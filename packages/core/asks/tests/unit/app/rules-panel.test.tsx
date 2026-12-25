@@ -1,12 +1,12 @@
 /**
  * "Rules you gave" on a ferret's page: the list is what the daemon answers, Change and Remove go to the one route with one fresh
  * request id per press, Remove asks once, a refusal is drawn as the daemon wrote it, and nothing is drawn without rules or without
- * the route. The client is scripted (the route is davonte's, `rule-routes.ts`); the shapes are `contract/rules.ts`.
+ * the route. The client is scripted (the routes are `rule-routes.ts`); the shapes are `contract/rules.ts`.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
 import { interact, type Mounted, mount, must } from '@ferretry/app/testing';
 import type { RulesClient } from '../../../app/features/asks/rules-api.ts';
-import { pacificTime, RulesPanel, whoWrote } from '../../../app/features/asks/rules-panel.tsx';
+import { isOwners, pacificTime, quoted, RulesPanel, whoWrote } from '../../../app/features/asks/rules-panel.tsx';
 
 let mounted: Mounted | undefined;
 afterEach(async () => {
@@ -25,12 +25,21 @@ const RULE_1 = {
   words: 'Stop asking me before small fixes.',
   at: '2026-12-24T22:30:00.000Z',
   writtenBy: 'ferret',
+  source: 'owner-message',
 };
 const RULE_2 = {
   id: 'R2',
   words: 'Always use metric in the reports.',
   at: '2026-12-24T23:05:00.000Z',
   writtenBy: 'owner',
+  source: 'owner-message',
+};
+const RULE_3 = {
+  id: 'R3',
+  words: 'Keep the notes short.',
+  at: '2026-12-24T23:20:00.000Z',
+  writtenBy: 'ferret',
+  source: 'ferret-note',
 };
 
 interface Call {
@@ -44,7 +53,12 @@ interface Call {
 /** A client that answers the two routes from a script; `post` may throw (the daemon's refusal). */
 function scripted(read: () => unknown, post: (body: unknown) => unknown = () => ({ inForce: [] })) {
   const calls: Call[] = [];
+  const listeners = new Set<() => void>();
   const client: RulesClient = {
+    subscribe: ((_event: unknown, handler: () => void) => {
+      listeners.add(handler);
+      return () => listeners.delete(handler);
+    }) as RulesClient['subscribe'],
     call: (async (route: string, options?: Omit<Call, 'route'>) => {
       calls.push({ route, ...options });
       if (route === 'GET /v1/ferrets/:ferretId/agenda-rules') return read();
@@ -52,7 +66,7 @@ function scripted(read: () => unknown, post: (body: unknown) => unknown = () => 
       throw new Error(`no route ${route}`);
     }) as RulesClient['call'],
   };
-  return { client, calls };
+  return { client, calls, listeners };
 }
 
 const show = async (client: RulesClient): Promise<Element> => {
@@ -88,21 +102,58 @@ describe('Rules you gave', () => {
     expect(old.calls.every(call => call.quiet === true)).toBe(true);
   });
 
-  it('lists each rule in quotes with its time in Pacific and who wrote it, a ferret note never as the owner’s word', async () => {
-    const { client, calls } = scripted(() => ({ inForce: [RULE_1, RULE_2] }));
+  it('draws two lists: the rules that are the owner’s, and apart the ferret’s own notes, which allow nothing', async () => {
+    const { client, calls } = scripted(() => ({ inForce: [RULE_1, RULE_2, RULE_3] }));
     const root = await show(client);
+    const owners = must(root.querySelector('[data-rules-owners]'), 'the owner’s list');
+    const notes = must(root.querySelector('[data-rules-notes]'), 'the notes list');
+    expect([...owners.querySelectorAll('[data-rule]')].map(row => row.getAttribute('data-rule'))).toEqual(['R1', 'R2']);
+    expect([...notes.querySelectorAll('[data-rule]')].map(row => row.getAttribute('data-rule'))).toEqual(['R3']);
+    expect(owners.querySelector('h2')?.textContent).toBe('Rules you gave');
+    expect(notes.querySelector('h2')?.textContent).toBe('The ferret’s own notes');
+    expect(notes.textContent).toContain('Not confirmed by you. They allow nothing.');
+    expect(owners.textContent).not.toContain('Not confirmed');
     const rows = [...root.querySelectorAll('[data-rule]')].map(row => row.textContent);
-    expect(rows).toHaveLength(2);
     expect(rows[0]).toContain('“Stop asking me before small fixes.”');
     expect(rows[0]).toContain('Dec 24, 2:30 PM PST');
-    expect(rows[0]).toContain("The ferret's own note, not confirmed by you");
+    expect(rows[0]).toContain('In your words');
     expect(rows[1]).toContain('Set by you');
+    expect(rows[2]).toContain('Written by the ferret');
     expect(calls[0]).toMatchObject({ route: 'GET /v1/ferrets/:ferretId/agenda-rules', params: { ferretId: 'f1' } });
     expect(pacificTime('not a date')).toBe('not a date');
-    expect(whoWrote({ ...RULE_1, writtenBy: 'ferret', source: 'owner-words' } as never)).toBe(
-      'Your own words, kept by the ferret',
-    );
-    expect(whoWrote({ ...RULE_1, writtenBy: 'ferret', source: 'something-new' } as never)).toContain('not confirmed');
+    expect(isOwners(RULE_1 as never)).toBe(true);
+    expect(isOwners(RULE_2 as never)).toBe(true);
+    expect(isOwners(RULE_3 as never)).toBe(false);
+    expect(isOwners({ ...RULE_3, source: 'something-new' } as never)).toBe(false);
+    expect(whoWrote({ ...RULE_3, source: 'something-new' } as never)).toBe('Written by the ferret');
+  });
+
+  it('a rule the owner changed moves to the owner’s list, and with only notes no owner’s list is drawn', async () => {
+    const { client } = scripted(() => ({ inForce: [RULE_3, { ...RULE_3, id: 'R4', writtenBy: 'owner' }] }));
+    const root = await show(client);
+    expect(root.querySelector('[data-rules-owners] [data-rule="R4"]')).not.toBeNull();
+    expect(root.querySelector('[data-rules-notes] [data-rule="R3"]')).not.toBeNull();
+    await mounted?.unmount();
+    const only = scripted(() => ({ inForce: [RULE_3] }));
+    expect((await show(only.client)).querySelector('[data-rules-owners]')).toBeNull();
+  });
+
+  it('reads the rules again when the ferret’s asks change, and lets go of the feed when the panel goes away', async () => {
+    let rules: unknown[] = [RULE_1];
+    const { client, calls, listeners } = scripted(() => ({ inForce: rules }));
+    const root = await show(client);
+    expect(root.querySelectorAll('[data-rule]')).toHaveLength(1);
+    rules = [RULE_1, RULE_3];
+    expect(listeners.size).toBe(1);
+    await interact(async () => {
+      for (const listener of listeners) listener();
+    });
+    await settle();
+    expect(root.querySelectorAll('[data-rule]')).toHaveLength(2);
+    expect(calls.filter(call => call.route.startsWith('GET'))).toHaveLength(2);
+    await mounted?.unmount();
+    mounted = undefined;
+    expect(listeners.size).toBe(0);
   });
 
   it('draws the words as text on one line, never as markup or a second rule', async () => {
@@ -112,6 +163,13 @@ describe('Rules you gave', () => {
     expect(root.querySelector('[data-rule] b')).toBeNull();
     expect(root.querySelectorAll('[data-rule]')).toHaveLength(1);
     expect(root.textContent).toContain(`“${words}”`);
+  });
+
+  it('a quote mark inside the words cannot end the quote: it is drawn as a single quote', async () => {
+    expect(quoted('Say "yes" or “no”.')).toBe("“Say 'yes' or 'no'.”");
+    const { client } = scripted(() => ({ inForce: [{ ...RULE_1, words: 'Call it "done”, then stop.' }] }));
+    const root = await show(client);
+    expect(root.querySelector('[data-rule]')?.textContent).toContain("“Call it 'done', then stop.”");
   });
 
   it('Change sends one replace with one fresh request id, and then draws the list the daemon answered', async () => {
@@ -140,6 +198,9 @@ describe('Rules you gave', () => {
     await settle();
     const box = must(root.querySelector<HTMLTextAreaElement>('textarea'), 'the box');
     expect(box.maxLength).toBe(240);
+    // The old words live in the box only: the row does not print them a second time above it.
+    expect(root.querySelector('[data-rule="R1"]')?.textContent).not.toContain('“Stop asking me');
+    expect(box.value).toBe('Stop asking me before small fixes.');
     const save = () => [...root.querySelectorAll('button')].find(each => each.textContent?.trim() === 'Save');
     expect(save()?.disabled).toBe(true);
     await type(root, 'New words for rule R1', '   ');
@@ -161,6 +222,7 @@ describe('Rules you gave', () => {
     await interact(() => must(removeOf('R1'), 'Remove').click());
     await settle();
     expect(root.textContent).toContain('Remove this rule?');
+    expect(document.activeElement?.textContent?.trim()).toBe('Keep');
     expect(calls.filter(call => call.route.startsWith('POST'))).toHaveLength(0);
     await press(root, 'Keep');
     expect(root.textContent).not.toContain('Remove this rule?');
@@ -186,6 +248,7 @@ describe('Rules you gave', () => {
     await type(root, 'New words for rule R1', 'Something else.');
     await press(root, 'Save');
     expect(root.querySelector('[data-rule="R1"] [data-rule-refused]')?.textContent).toBe(sentence);
+    expect(root.querySelector('[data-rule="R1"] [data-rule-refused]')?.className).toContain('text-err');
     expect(root.querySelector('[data-rule="R2"] [data-rule-refused]')).toBeNull();
     expect(root.querySelectorAll('[data-rule]')).toHaveLength(2);
   });
@@ -195,5 +258,6 @@ describe('Rules you gave', () => {
     const { client } = scripted(() => ({ inForce: [], damaged }));
     const root = await show(client);
     expect(root.querySelector('[data-rules-damaged]')?.textContent).toBe(damaged);
+    expect(root.querySelector('[data-rules-damaged]')?.className).toContain('text-err');
   });
 });
