@@ -277,6 +277,8 @@ test('dominik 1: blind, back, Go on, blind again: a second item, a second stop, 
   expect((await w.store.run('F12', 1))?.stopKey).toBeNull();
   w.r.fakes.advance(3_600_000);
   await w.add('builder', 0.5);
+  // The hour in between had good looks: the last good look moves on, and it is what names the next episode.
+  await w.money.tick();
   await blindTime(w);
   expect(items.map(item => item.key)).toHaveLength(2);
   expect(items[1]?.key).not.toBe(items[0]?.key);
