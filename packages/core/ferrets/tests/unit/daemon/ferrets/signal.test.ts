@@ -13,6 +13,7 @@ import {
   FerretWaitFiles,
 } from '../../../../contract/index.ts';
 import { FakeHarness, FakeRunner, ferretId } from '../../../../contract/testing/index.ts';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { as, host, record } from './route-fixture.ts';
 
 /**
@@ -194,17 +195,49 @@ describe('signal help', () => {
     await h.stop();
   });
 
-  test('R-0371 an automode ferret that asks a human is turned away and lives on: nothing is recorded, nothing is stopped', async () => {
-    const h = await running();
-    const id = await started(h, { mode: 'auto', prompt: 'do the work' });
-    const answer = await say(h, id, { kind: 'help', message: 'which database?' });
-    expect(answer.status).toBe(409);
-    expect(history(h, id).map(event => event.type)).not.toContain('session.stopped');
-    expect(history(h, id).map(event => event.type)).not.toContain('interaction.question');
-    expect(history(h, id).map(event => event.type)).not.toContain('session.protocol_violation');
-    expect((await summary(h, id)).finishedAt).toBeUndefined();
-    expect((await summary(h, id)).cause).toBeUndefined();
-    await h.stop();
+  describe('an automode ferret that asks a human is turned away and lives on', () => {
+    const SENTENCE =
+      'You work by yourself, so you do not ask the owner. Tell your lead, with the whole question: fy send ada "…"';
+    const asked = async (reach: (id: string) => Parameters<StubAsksV2Store['ownerReaches']['set']>[1]) => {
+      const store = new StubAsksV2Store();
+      const h = await host([], { harness: new FakeHarness(), runner: new FakeRunner(), asks: store.view() });
+      const id = await started(h, { mode: 'auto', prompt: 'do the work' });
+      store.ownerReaches.set(id, reach(id));
+      const answer = await say(h, id, { kind: 'help', message: 'which database?' }, id);
+      return { h, id, store, answer };
+    };
+    const untouched = async (h: TestHost, id: string) => {
+      const types = history(h, id).map(event => event.type);
+      for (const never of ['session.stopped', 'interaction.question', 'interaction.help', 'session.protocol_violation'])
+        expect(types).not.toContain(never);
+      expect((await summary(h, id)).finishedAt).toBeUndefined();
+    };
+
+    test("R-0371 with a lead above it: refused with the rule's sentence, nothing recorded, nothing stopped, nothing passed on", async () => {
+      const { h, id, store, answer } = await asked(() => ({
+        allowed: false,
+        sentence: SENTENCE,
+        lead: 'ada',
+        interactiveAbove: true,
+      }));
+      expect(answer.status).toBe(409);
+      expect(answer.body).toContain(SENTENCE);
+      expect(store.passed.size).toBe(0);
+      await untouched(h, id);
+      await h.stop();
+    });
+
+    test('R-0371 with nobody live above it: Ferretry passes the question on first, then the ferret is turned away and lives on', async () => {
+      const { h, id, store, answer } = await asked(() => ({
+        allowed: false,
+        sentence: 'Ferretry has passed it on.',
+        interactiveAbove: false,
+      }));
+      expect(answer.status).toBe(409);
+      expect(store.passed.get(id)).toEqual(['which database?']);
+      await untouched(h, id);
+      await h.stop();
+    });
   });
 });
 
