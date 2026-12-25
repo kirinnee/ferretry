@@ -1581,7 +1581,12 @@ describe('m3 a harness this build does not know is trusted with nothing', () => 
 describe('ask.delivery:ferret answers an agenda ask through this same send path', () => {
   const delivery = (built: { half?: { hooks: Record<string, unknown> } }) =>
     built.half?.hooks['ask.delivery:ferret'] as {
-      send(ferret: string, message: string, sendId: string): Promise<void>;
+      send(
+        ferret: string,
+        message: string,
+        sendId: string,
+        options?: { mayStart: boolean; answeredAt?: string },
+      ): Promise<void>;
       composer(ferret: string): Promise<string>;
       receipt(ferret: string, sendId: string): Promise<{ state: string; reason?: string }>;
     };
@@ -1805,4 +1810,158 @@ describe('CORE-1e a big pasted message is queued, handed over and typed as a poi
     expect(queued.map(entry => [entry.id, entry.state])).toEqual([['s-3mib', 'delivered']]);
     await host.stop();
   }, 60_000);
+});
+
+/**
+ * The answer that must never be lost, through the REAL mailbox (the queue, the send ledger, the revive): the fakes here are the ferret's harness, the
+ * clock and Ferrets' own `resume` (which may refuse). Nothing in the adapter or the mailbox is made up.
+ */
+describe('an answer through the real mailbox is typed once, and only when it was really carried', () => {
+  const stopped = (f: SendFerrets) => f.add({ id: F3, state: 'stopped' });
+  type Hook = {
+    send(
+      ferret: string,
+      message: string,
+      sendId: string,
+      options?: { mayStart: boolean; answeredAt?: string },
+    ): Promise<void>;
+    receipt(ferret: string, sendId: string): Promise<{ state: string; reason?: string }>;
+  };
+  const hookOf = (built: { half?: { hooks: Record<string, unknown> } }) =>
+    built.half?.hooks['ask.delivery:ferret'] as Hook;
+  const refused = (hook: Hook, id: string, ferret = 'f3') =>
+    hook.send(ferret, 'FIXTURE answer', id, { mayStart: true }).then(
+      () => 'ok',
+      (error: unknown) => (error instanceof Error ? error.name : 'thrown'),
+    );
+  const rowsOf = async (
+    api: () => { sends(ferret: FerretId): Promise<{ sends: readonly { sendId: string }[] }> },
+    ferret: FerretId,
+  ) => (await api().sends(ferret)).sends.map(entry => entry.sendId);
+
+  test('J1 a start Ferrets refuses is refused on EVERY try (each under the next id of the mailbox); when it can start, the third try carries the words once, a fourth nothing', async () => {
+    const { host, ferrets, built, api } = await conversation(f => {
+      stopped(f);
+      f.resumeAs = 'refuses';
+    });
+    const hook = hookOf(built);
+
+    expect(await refused(hook, 'deliver:an_1')).not.toBe('ok');
+    // The second try: the failed message is still kept under its id, and the mailbox must not read that as "already sent".
+    expect(await refused(hook, 'deliver:an_1')).not.toBe('ok');
+    expect(ferrets.resumed.length).toBeGreaterThanOrEqual(2);
+
+    ferrets.resumeAs = 'carries';
+    const before = ferrets.resumed.length;
+    expect(await refused(hook, 'deliver:an_1')).toBe('ok');
+    expect(ferrets.resumed.length).toBe(before + 1);
+    expect(ferrets.resumed.at(-1)).toMatchObject({ ferret: F3, message: expect.stringContaining('FIXTURE answer') });
+    // A fourth try carries nothing more: the words went with ONE revive.
+    expect(await refused(hook, 'deliver:an_1')).toBe('ok');
+    expect(ferrets.resumed.length).toBe(before + 1);
+    expect(await rowsOf(api, F3)).toContain('deliver:an_1~3');
+    await host.stop();
+  });
+
+  test('J2 two failures and a RESTART in between: the next number comes from the mailbox (~1, ~2 failed, so ~3), and the answer is carried once', async () => {
+    const state = memoryStatePort(CONVERSATION_STATE);
+    const first = await conversation(f => {
+      stopped(f);
+      f.resumeAs = 'refuses';
+    }, state);
+    const hook1 = hookOf(first.built);
+    expect(await refused(hook1, 'deliver:an_2')).not.toBe('ok');
+    expect(await refused(hook1, 'deliver:an_2')).not.toBe('ok');
+    await first.host.stop();
+
+    const second = await conversation(stopped, state);
+    const hook2 = hookOf(second.built);
+    expect(await refused(hook2, 'deliver:an_2')).toBe('ok');
+    expect(second.ferrets.resumed).toHaveLength(1);
+    expect(await rowsOf(second.api, F3)).toContain('deliver:an_2~3');
+    expect(await refused(hook2, 'deliver:an_2')).toBe('ok');
+    expect(second.ferrets.resumed).toHaveLength(1);
+    await second.host.stop();
+  });
+
+  test('J3 accepted is not arrived: the receipt is pending until the transcript proves the carried words, and only then is it delivered', async () => {
+    const { host, ferrets, built, advance } = await conversation(stopped);
+    const hook = hookOf(built);
+
+    expect(await refused(hook, 'deliver:an_3')).toBe('ok');
+    expect(await hook.receipt('f3', 'deliver:an_3')).toEqual({ state: 'pending' });
+    ferrets.transcript = [userEntry(turnInstruction(ferrets.turnFileOf(5)))];
+    await advance(3_000);
+    expect(await hook.receipt('f3', 'deliver:an_3')).toEqual({ state: 'delivered' });
+    await host.stop();
+  });
+
+  test('J3b a message that failed in the queue reads PENDING (the next try sends it again under a new id), never "delivered" and never an end', async () => {
+    const { host, ferrets, built } = await conversation(f => {
+      stopped(f);
+      f.resumeAs = 'refuses';
+    });
+    const hook = hookOf(built);
+    expect(await refused(hook, 'deliver:an_4')).not.toBe('ok');
+    expect(await hook.receipt('f3', 'deliver:an_4')).toEqual({ state: 'pending' });
+    ferrets.resumeAs = 'carries';
+    expect(await refused(hook, 'deliver:an_4')).toBe('ok');
+    expect(await hook.receipt('f3', 'deliver:an_4')).toEqual({ state: 'pending' });
+    await host.stop();
+  });
+
+  test('J4 the owner took the waiting message back (cancelled): nothing is typed under a new id, and the receipt says so (the row ends)', async () => {
+    const { host, ferrets, built, api } = await conversation();
+    ferrets.occupiedBy = 'the owner is half way through typing this';
+    const hook = hookOf(built);
+
+    expect(await refused(hook, 'deliver:an_5', 'f1')).toBe('ok');
+    expect(await hook.receipt('f1', 'deliver:an_5')).toEqual({ state: 'pending' });
+    expect(await api().cancelQueued(F1, 'deliver:an_5')).toMatchObject({ ok: true });
+    ferrets.occupiedBy = undefined;
+
+    expect(await refused(hook, 'deliver:an_5', 'f1')).toBe('ok');
+    expect(await hook.receipt('f1', 'deliver:an_5')).toEqual({ state: 'failed', reason: 'cancelled' });
+    expect(ferrets.typed).toEqual([]);
+    expect(await rowsOf(api, F1)).not.toContain('deliver:an_5~2');
+    await host.stop();
+  });
+
+  test('J5 a send that was typed and never found in the transcript is NOT typed again under a new id, and the receipt says it failed (the row ends with its word)', async () => {
+    const { host, ferrets, built, api, advance } = await conversation();
+    const hook = hookOf(built);
+    ferrets.transcript = [otherEntry];
+    expect(await refused(hook, 'deliver:an_6', 'f1')).toBe('ok');
+    await advance(180_000, 5_000);
+    const typed = ferrets.typed.length;
+
+    expect(await hook.receipt('f1', 'deliver:an_6')).toEqual({ state: 'failed', reason: 'timed_out' });
+    expect(await refused(hook, 'deliver:an_6', 'f1')).toBe('ok');
+    expect(ferrets.typed).toHaveLength(typed);
+    expect(await rowsOf(api, F1)).not.toContain('deliver:an_6~2');
+    await host.stop();
+  });
+
+  test('J6 waits behind a dialog, then the ferret STOPS and the message fails, then it runs again: the answer is typed ONCE', async () => {
+    const { host, ferrets, built, api, advance } = await conversation();
+    ferrets.occupiedBy = 'the owner is half way through typing this';
+    const hook = hookOf(built);
+    expect(await refused(hook, 'deliver:an_7', 'f1')).toBe('ok');
+    expect(ferrets.typed).toEqual([]);
+
+    ferrets.setState(F1, 'stopped');
+    ferrets.occupiedBy = undefined;
+    ferrets.resumeAs = 'refuses';
+    await advance(30_000, 1_000);
+    // Whatever the queue did with it, the answer is not "arrived": the receipt is pending or the next try sends it under the mailbox's next id.
+    expect(await hook.receipt('f1', 'deliver:an_7')).not.toEqual({ state: 'delivered' });
+
+    ferrets.resumeAs = 'carries';
+    ferrets.setState(F1, 'idle');
+    for (let attempt = 0; attempt < 3; attempt += 1) await refused(hook, 'deliver:an_7', 'f1');
+    await advance(5_000, 1_000);
+    expect(ferrets.typed.filter(text => text.includes('FIXTURE answer'))).toHaveLength(1);
+    expect(await rowsOf(api, F1)).toEqual(expect.arrayContaining(['deliver:an_7']));
+    await host.stop();
+  });
 });
