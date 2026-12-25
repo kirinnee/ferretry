@@ -20,3 +20,4 @@ export * from './ip-network.ts';
 export * from './ferret-mark.ts';
 export * from './install-lines.ts';
 export * from './package-managers.ts';
+export * from './key-address.ts';

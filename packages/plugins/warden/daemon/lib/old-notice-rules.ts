@@ -137,10 +137,22 @@ const stoppedRule = (facts: OldNoticeFacts): OldNoticeRule => ({
   isOver: async notice => (notice.ferret === undefined ? undefined : await facts.ferretRuns(notice.ferret)),
 });
 
+const DIED_KEY = /^f\.[A-Za-z0-9_-]+\.warden-lead-report\.died\./u;
+
+/**
+ * The notice a ferret that died left on the owner's agenda (`It died. It is stopped. …`, the fallback when no lead took the report) is
+ * over once the ferret is READ as running again; a ferret that is gone ends it before this rule (complete roster). Stopped or unread stays.
+ */
+const diedRule = (facts: OldNoticeFacts): OldNoticeRule => ({
+  matches: notice => notice.ferret !== undefined && DIED_KEY.test(notice.key),
+  isOver: async notice => (notice.ferret === undefined ? undefined : await facts.ferretRuns(notice.ferret)),
+});
+
 /** Every rule the clean-up knows. */
 export const oldNoticeRules = (facts: OldNoticeFacts): readonly OldNoticeRule[] => [
   movedRule(facts),
   stoppedRule(facts),
+  diedRule(facts),
   OWN_HOOKS_ASKED,
   ...RULES_BY_DAY,
   ...reviveRules(facts),

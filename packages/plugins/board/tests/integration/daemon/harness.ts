@@ -3,6 +3,7 @@ import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { Admission, ApiRequest } from '@ferretry/kernel/contract';
 import { testHost } from '@ferretry/kernel/testing';
+import type { BoardApi } from '../../../contract/index.ts';
 import daemon from '../../../daemon/index.ts';
 import { boardTestDb } from '../../support/board-db-rig.ts';
 
@@ -159,10 +160,10 @@ export const boot = async (
   /** The Agenda's view: the transport that speaks for the owner (`by: 'host'`), like the app's answer route. */
   const agenda = asks.view('agenda');
   let requests = 0;
-  /** The owner answers an ask with a choice (and words). Resolves once the board's `apply` ran; throws the refusal otherwise. */
+  /** The owner answers an ask with a choice (and words), or, with no choice, a plain Got it. Resolves once the board's `apply` ran; throws the refusal otherwise. */
   const ownerAnswer = async (
     ask: string,
-    choice: string,
+    choice: string | undefined,
     text?: string,
     by = 'host',
     /** The app's own key for the click: sent again on a retry, so the answer keeps its id. */
@@ -171,7 +172,9 @@ export const boot = async (
     requests += 1;
     await agenda.answer(
       ask as AskId,
-      { effect: 'choose', choice, ...(text === undefined ? {} : { text }) },
+      choice === undefined
+        ? { effect: 'done', ...(text === undefined ? {} : { text }) }
+        : { effect: 'choose', choice, ...(text === undefined ? {} : { text }) },
       { requestId: requestId ?? `owner-${String(requests)}`, by },
     );
   };
@@ -207,6 +210,8 @@ export const boot = async (
     observe,
     contribution,
     jobs,
+    /** What the half gives other plugins (`provides.board`): a test calls it as Loops does. */
+    board: () => (taken.half as unknown as { provides: { board: BoardApi } }).provides.board,
     store,
     db,
     refuseWrites,

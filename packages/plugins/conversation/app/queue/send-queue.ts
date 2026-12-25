@@ -6,10 +6,32 @@
 // ledger rows, so one message is one bubble for its whole life.
 
 import { DaemonCallError } from '@ferretry/app';
+import { z } from 'zod';
 import { heldRead, type PluginClient } from '@ferretry/kernel/manifest';
 import { FerretQueueSchema, type QueuedMessage, QueueEditRequestSchema } from '@ferretry/core-mailbox/contract';
 import type { LedgerSendRecord } from '../chat/send-ledger.ts';
 import { type OutboxEntry, type OutboxPhase, type SendOutbox, WAITING_REASON } from '../composer/send-outbox.ts';
+
+/**
+ * A queue message as the page holds it: the daemon's answer, plus — only while it waits for a ferret that is still starting —
+ * the start line's own sentence for why (`GET /v1/ferrets/:ferretId/start-wait`, asked once per read). The answer itself is never
+ * changed: an older daemon says nothing more, and the words stay "still starting".
+ */
+export type QueuedForPage = QueuedMessage & { readonly startWait?: string };
+
+const StartWaitSchema = z.object({ note: z.string().min(1).max(300) });
+
+/** The start line's sentence for a ferret, or `undefined` for nothing waiting, an older daemon (404), a refusal or any shape nobody knows. */
+const readStartWait = async (client: Pick<PluginClient, 'call'>, ferretId: string): Promise<string | undefined> => {
+  try {
+    const parsed = StartWaitSchema.safeParse(
+      await client.call('GET /v1/ferrets/:ferretId/start-wait', { params: { ferretId } }),
+    );
+    return parsed.success ? parsed.data.note : undefined;
+  } catch {
+    return undefined;
+  }
+};
 
 /** The half's client, as far as the queue uses it. */
 type QueueClient = Pick<PluginClient, 'call' | 'conditional'>;
@@ -32,6 +54,8 @@ export interface QueueView {
   readonly stateAt: string;
   readonly revision: number;
   readonly waitReason?: NonNullable<QueuedMessage['waitReason']>;
+  /** Beside `launching`: the start line's own reason the ferret has not started, when it said one. */
+  readonly startWait?: string;
   readonly failure?: string;
   /** Who sent it, when the daemon says (`QueuedMessage.by`). */
   readonly by?: QueueSender;
@@ -78,7 +102,16 @@ export const readFerretQueuePage = async (
       })
     ).body,
   );
-  return { messages: page.messages, nextCursor: page.nextCursor ?? null };
+  // One extra read, only while a message waits for a ferret that is still starting; a failed one leaves today's words.
+  const launching = page.messages.some(message => message.state === 'queued' && message.waitReason === 'launching');
+  const startWait = launching ? await readStartWait(client, ferretId) : undefined;
+  const messages: readonly QueuedForPage[] =
+    startWait === undefined
+      ? page.messages
+      : page.messages.map(message =>
+          message.state === 'queued' && message.waitReason === 'launching' ? { ...message, startWait } : message,
+        );
+  return { messages, nextCursor: page.nextCursor ?? null };
 };
 
 /**
@@ -92,11 +125,12 @@ export const readFerretQueue = async (client: QueueClient, ferretId: string): Pr
 /** The queue message states that mean the agent has the message. */
 const isQueueArrived = (state: QueuedMessage['state']): boolean => state === 'delivered' || state === 'read';
 
-const viewOf = (message: QueuedMessage): QueueView => ({
+const viewOf = (message: QueuedForPage): QueueView => ({
   state: message.state,
   stateAt: message.stateAt,
   revision: message.revision,
   ...(message.waitReason === undefined ? {} : { waitReason: message.waitReason }),
+  ...(message.startWait === undefined ? {} : { startWait: message.startWait }),
   ...(message.failure === undefined ? {} : { failure: message.failure }),
   ...(senderOf(message) === undefined ? {} : { by: senderOf(message) }),
   ...(message.deliveredAs === undefined || message.deliveredAs === message.id

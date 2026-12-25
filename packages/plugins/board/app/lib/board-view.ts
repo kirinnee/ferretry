@@ -5,7 +5,7 @@
  * another shape. They never touch the network or the clock, so each is a plain value-to-value test.
  */
 
-import type { LaneCategory } from '../../contract/index.ts';
+import { type LaneCategory, UNFILED_PROJECT_ID } from '../../contract/index.ts';
 import { type BoardFilters, type BoardModel, NO_BOARD_FILTERS } from './board-model.ts';
 
 export type BoardTaskOf = BoardModel['cards'][number];
@@ -195,6 +195,31 @@ export interface BoardTaskPlace {
   readonly laneName: string;
   readonly category: LaneCategory | null;
 }
+
+/**
+ * Words for the projects of a machine that has not said its list: the device keeps their tasks, not their names. One is "A project on
+ * Laptop"; several are numbered in the order their rows stand. The Unfiled board is the same on every machine and keeps its word.
+ */
+export const unnamedProjects = (
+  groups: readonly Pick<BoardGroupOf, 'daemonId' | 'machine' | 'projectId'>[],
+  listed: (daemonId: BoardGroupOf['daemonId']) => boolean,
+): ReadonlyMap<string, string> => {
+  const byMachine = new Map<string, { readonly machine: string; readonly ids: Set<string> }>();
+  for (const { daemonId, machine, projectId } of groups) {
+    if (projectId === UNFILED_PROJECT_ID || listed(daemonId)) continue;
+    const of = byMachine.get(daemonId) ?? { machine, ids: new Set<string>() };
+    of.ids.add(projectId);
+    byMachine.set(daemonId, of);
+  }
+  return new Map(
+    [...byMachine.values()].flatMap(({ machine, ids }) =>
+      [...ids].map((id, index): [string, string] => [
+        id,
+        ids.size === 1 ? `A project on ${machine}` : `Project ${String(index + 1)} on ${machine}`,
+      ]),
+    ),
+  );
+};
 
 /** Every task's place by its key; the List, Tree and Archive need a task's lane without walking the lanes. */
 export const taskPlaces = (model: BoardModel): ReadonlyMap<string, BoardTaskPlace> => {

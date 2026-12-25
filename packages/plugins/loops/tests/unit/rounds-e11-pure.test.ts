@@ -6,6 +6,7 @@ import {
   type Finding,
   OWNER_CHOICES,
   RoundRuntimesSchema,
+  type RoundsAnswer,
   RuleRequestSchema,
 } from '../../contract/index.ts';
 import { boardAdapter } from '../../daemon/lib/rounds/adapters.ts';
@@ -15,7 +16,7 @@ import type { StartIntent } from '../../daemon/lib/rounds/ledger.ts';
 import { quickFixDue, quickFixPrompt, quickFixTools } from '../../daemon/lib/rounds/quick-fix.ts';
 import { isVerifySlot, pendingName, verifierPrompt, verifyQueue, verifySlot } from '../../daemon/lib/rounds/verify.ts';
 import { buildRoundVerbs } from '../../cli/lib/round-commands.ts';
-import { renderRuling } from '../../cli/lib/round-render.ts';
+import { renderRound, renderRuling } from '../../cli/lib/round-render.ts';
 
 const finding = (id: string, over: Partial<Finding> = {}): Finding => ({
   id,
@@ -397,5 +398,42 @@ describe('the owner’s item for a stopped loop reads well with the worst input'
     expect(ask.title).toBe('F12 stopped before its first round');
     expect(ask.why).toStartWith('The deadline has passed.');
     checkNoticeWords({ title: ask.title, why: ask.why, context: ask.context });
+  });
+});
+
+describe('fy round lists the small notes of the whole run, apart', () => {
+  const low = (id: string, issue: string, text: string): Finding =>
+    finding(id, { issue, text, severity: 'low', evidence: [{ kind: 'code-reading', detail: 'reads small' }] });
+  const answerOf = (findings: readonly Finding[]): RoundsAnswer => ({
+    task: 'F12',
+    rounds: [1, 2],
+    round: {
+      n: 2,
+      headSha: null,
+      state: 'reviewing',
+      startedAt: 0,
+      endedAt: null,
+      missed: false,
+      checkpoint: null,
+      roles: [],
+      findings: [...findings],
+      verdicts: [],
+    },
+    issues: [],
+    rulings: [],
+    more: { findings: null, rulings: null },
+  });
+
+  test('one line per issue with the newest words, and none for an issue that also has a blocking finding', () => {
+    // iss-a: small twice (an earlier round's words, then a newer wording); iss-b: small once, but the same issue also blocks.
+    const earlier = [low('fnd-1', 'iss-a', 'old words'), low('fnd-2', 'iss-b', 'blocked words')];
+    const now = [
+      low('fnd-3', 'iss-a', 'new words'),
+      finding('fnd-4', { issue: 'iss-b', severity: 'high', text: 'this one blocks' }),
+    ];
+    const out = renderRound(answerOf(now), earlier);
+    const after = out.slice(out.indexOf('Small notes'));
+    expect(out.match(/Small notes, not fixed/g)).toHaveLength(1);
+    expect(after).toBe('Small notes, not fixed (1)\n  fnd-3  new words\n');
   });
 });

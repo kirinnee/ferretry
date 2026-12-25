@@ -32,7 +32,9 @@ function register({
   | 'boundedHold'
   | 'currentConfig'
   | 'host'
-> & { readonly late: Pick<WardenBindings, 'wardenBoard' | 'service' | 'leadTeller' | 'loop' | 'outage'> }) {
+> & {
+  readonly late: Pick<WardenBindings, 'wardenBoard' | 'service' | 'leadTeller' | 'loop' | 'outage' | 'stopLadder'>;
+}) {
   // ── the done check: a ferret that finished and idles is asked once, then stopped by Ferrets' CONDITIONAL stop ──
   // Not a sweep step (`done-check.ts`): a rule over the task, the idle prompt and the owner's holds, with its own durable episodes.
   const doneReads: DoneFactsDeps = {
@@ -56,9 +58,17 @@ function register({
       if (remedies.nudgeReceipt === undefined) throw new Error('delivery of the question cannot be confirmed');
       return await remedies.nudgeReceipt(ferret, message);
     },
-    stopIf: async (ferret, handle, reason, confirm) => await stopIf(ferret, handle, reason, confirm),
+    stopIf: async (ferret, handle, reason, confirm) => await stopIf(ferret, handle, reason, confirm, 'finished'),
     offlineNow: async () => await late.outage.offlineNow(),
-    lead: async request => await late.leadTeller.tell(request),
+    lead: async request => {
+      // Where the stop of this finished ferret has its open point, only the ladder speaks (its question says no answer is needed).
+      if (
+        request.cause.kind === 'finished' &&
+        (await late.stopLadder?.hasLivePoint(`warden:finished:${request.sessionId}:`).catch(() => false)) === true
+      )
+        return 'already';
+      return await late.leadTeller.tell(request);
+    },
     memory: new StateMachineMembers(kernel.state, DONE_CHECK_REF),
     // The audit line is a read-modify-write of the sweep's own state file: it runs in the sweep's chain, never beside it.
     record: async action => await late.loop.exclusive(async () => await late.service.noteAct(action)),
