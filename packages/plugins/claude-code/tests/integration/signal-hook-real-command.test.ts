@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fakeDaemon, runHook } from '../support/signal-hook.ts';
 import { FERRET_SIGNAL_KINDS, FerretSignalRequestSchema } from '@ferretry/core-ferrets/contract';
 import should from 'should';
-import { claudeConversationCommand, claudeSignalCommand } from '../../daemon/lib/harness/signal-hook.ts';
+import { claudeConversationCommand, claudePermissionCommand, claudeSignalCommand } from '../../daemon/lib/harness/signal-hook.ts';
 
 /**
  * The report hooks Claude runs for its own ferret: what each event says, that the one command exits 0 at once on every
@@ -365,5 +365,71 @@ describe('the conversation report command', () => {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('the permission command (the one hook that answers)', () => {
+  const ASK =
+    '{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"git status"},"session_id":"c1"}';
+  const ALLOW = '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}';
+  const run = async (answer: (() => Promise<Response>) | undefined, env: Record<string, string> = {}) => {
+    const home = await mkdtemp(join(tmpdir(), 'fyperm-'));
+    const daemon = answer === undefined ? undefined : await fakeDaemon(home, answer);
+    try {
+      const result = await runHook(claudePermissionCommand(), { FY_HOME: home, FY_SESSION_TOKEN: TOKEN, ...env }, { stdin: ASK });
+      return { result, seen: daemon?.seen ?? [] };
+    } finally {
+      daemon?.stop();
+      await rm(home, { recursive: true, force: true });
+    }
+  };
+
+  it('hands Claude’s own JSON to the daemon on stdin, as the ferret, and prints Claude’s allow when told allow', async () => {
+    const { result, seen } = await run(async () => new Response('allow'));
+    should(result.code).equal(0);
+    should(result.out).equal(ALLOW);
+    should(result.err).equal('');
+    should(seen).eql([
+      { method: 'POST', path: '/v1/warden/permission-request', authorization: `Bearer ${TOKEN}`, body: ASK },
+    ]);
+  });
+
+  it('never has the credential or the call on its own text: a process list would show them', () => {
+    should(claudePermissionCommand()).not.containEql(TOKEN);
+    should(claudePermissionCommand()).not.containEql('git status');
+    should(claudePermissionCommand()).containEql('--data-binary @-');
+  });
+
+  it.each([
+    ['an empty answer', async () => new Response('')],
+    ['another word', async () => new Response('deny')],
+    ['an allow with more after it', async () => new Response('allow now')],
+    ['an error status with a body', async () => new Response('allow', { status: 500 })],
+    ['an error status with an error body', async () => Response.json({ error: 'no' }, { status: 403 })],
+  ])('prints nothing and exits 0 on %s: the question stands', async (_name, answer) => {
+    const { result } = await run(answer);
+    should(result.code).equal(0);
+    should(result.out).equal('');
+  });
+
+  it('prints nothing and exits 0 when the daemon is away, has no socket, or the pane has no credential or home', async () => {
+    for (const env of [{}, { FY_SESSION_TOKEN: '' }, { FY_HOME: '' }, { CLAUDE_JOB_DIR: '/tmp/job' }]) {
+      const { result } = await run(undefined, env);
+      should(result.code).equal(0);
+      should(result.out).equal('');
+    }
+  });
+
+  it('never keeps the hook waiting on a daemon that does not answer: it ends within the hook’s own limit', async () => {
+    const started = Date.now();
+    const { result } = await run(async () => await new Promise<Response>(() => undefined));
+    should(result.code).equal(0);
+    should(result.out).equal('');
+    should(Date.now() - started).be.below(4500);
+  });
+
+  it('prints nothing with no curl on the path, even when a daemon would say allow', async () => {
+    const { result } = await run(async () => new Response('allow'), { PATH: '/nonexistent' });
+    should(result.out).equal('');
   });
 });
