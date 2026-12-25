@@ -1,7 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { runFy } from '../../src/lib/run.ts';
-import type { StatuslinePorts, StatuslineUsageRecord } from '../../src/lib/commands/statusline.ts';
+import { growingUsage, type StatuslinePorts, type StatuslineUsageRecord } from '../../src/lib/commands/statusline.ts';
 import { fakeWorld } from './fakes.ts';
 
 const CREDENTIAL = 'claude-main';
@@ -167,5 +167,62 @@ describe('fy statusline', () => {
     should(await runFy(['statusline'], h.world)).equal(0);
 
     should(h.written).eql([]);
+  });
+});
+
+describe('growingUsage (inside one window usage only grows)', () => {
+  const MIN = 60_000;
+  const HOUR = 60 * MIN;
+  const stored = (
+    at: number,
+    five?: { usedPercent: number; resetAt: number },
+    week?: { usedPercent: number; resetAt: number },
+  ): StatuslineUsageRecord => ({
+    version: 1,
+    source: 'claude-statusline',
+    at,
+    ...(five === undefined ? {} : { fiveHour: five }),
+    ...(week === undefined ? {} : { weekly: week }),
+  });
+
+  it('should keep the stored window when the same reset arrives with a lower percent (an idle ferret redrawing its old number)', () => {
+    const kept = stored(1_000, { usedPercent: 96, resetAt: 5 * HOUR });
+    const idle = stored(2_000, { usedPercent: 40, resetAt: 5 * HOUR + 20_000 });
+
+    should(growingUsage(kept, idle)).equal(undefined);
+  });
+
+  it('should take the new window when its reset is later, and a higher percent of the same window', () => {
+    const kept = stored(1_000, { usedPercent: 96, resetAt: 5 * HOUR });
+    const later = stored(2_000, { usedPercent: 3, resetAt: 10 * HOUR });
+    const higher = stored(2_000, { usedPercent: 97, resetAt: 5 * HOUR });
+
+    should(growingUsage(kept, later)?.fiveHour).eql({ usedPercent: 3, resetAt: 10 * HOUR });
+    should(growingUsage(kept, higher)?.fiveHour?.usedPercent).equal(97);
+  });
+
+  it('should drop a window whose reset is earlier than the stored one (an old window)', () => {
+    const kept = stored(1_000, { usedPercent: 96, resetAt: 5 * HOUR });
+    const old = stored(2_000, { usedPercent: 40, resetAt: 5 * HOUR - 2 * MIN });
+
+    should(growingUsage(kept, old)).equal(undefined);
+  });
+
+  it('should decide each window on its own, and renew the time only when something was taken', () => {
+    const kept = stored(1_000, { usedPercent: 96, resetAt: 5 * HOUR }, { usedPercent: 10, resetAt: 100 * HOUR });
+    const mixed = stored(2_000, { usedPercent: 40, resetAt: 5 * HOUR }, { usedPercent: 12, resetAt: 100 * HOUR });
+
+    const merged = growingUsage(kept, mixed);
+
+    should(merged?.at).equal(2_000);
+    should(merged?.fiveHour).eql({ usedPercent: 96, resetAt: 5 * HOUR });
+    should(merged?.weekly).eql({ usedPercent: 12, resetAt: 100 * HOUR });
+  });
+
+  it('should take a reading as it comes when nothing is stored or the stored one is not older', () => {
+    const next = stored(2_000, { usedPercent: 40, resetAt: 5 * HOUR });
+
+    should(growingUsage(undefined, next)).equal(next);
+    should(growingUsage(stored(2_000, { usedPercent: 1, resetAt: HOUR }), next)).equal(undefined);
   });
 });

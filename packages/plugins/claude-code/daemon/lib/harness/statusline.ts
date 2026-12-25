@@ -32,10 +32,15 @@ export interface UsageStatusLineInput {
   readonly stamp: string;
   /** The person's own status line command, when their settings name one. */
   readonly own?: string | undefined;
+  /** The other keys of the person's own `statusLine` (`padding`, `refreshInterval`, ...), carried along so the line looks the same. */
+  readonly extra?: Readonly<Record<string, unknown>> | undefined;
 }
 
 /** The `statusLine` setting: a shell command (Claude runs it through `sh`). */
-export function usageStatusLine(input: UsageStatusLineInput): { readonly type: 'command'; readonly command: string } {
+export function usageStatusLine(input: UsageStatusLineInput): Readonly<Record<string, unknown>> & {
+  readonly type: 'command';
+  readonly command: string;
+} {
   const own = input.own?.trim() ?? '';
   const chain = own === '' ? '' : ` --then ${quote(own)}`;
   // Throttled: only the person's own line runs (its stdin and exit code pass through), or nothing when they have none.
@@ -52,14 +57,16 @@ export function usageStatusLine(input: UsageStatusLineInput): { readonly type: '
     skipped,
     'fi',
   ].join('\n');
-  return { type: 'command', command };
+  return { ...input.extra, type: 'command', command };
 }
 
-/** The `statusLine.command` a settings document names, when it names one. */
-export function ownStatusLineCommand(document: unknown): string | undefined {
+/** The `statusLine` a settings document names (with a command), when it names one. */
+export function ownStatusLine(
+  document: unknown,
+): { readonly command: string; readonly extra: Record<string, unknown> } | undefined {
   if (typeof document !== 'object' || document === null) return undefined;
   const line = (document as { statusLine?: unknown }).statusLine;
-  if (typeof line !== 'object' || line === null) return undefined;
-  const { command } = line as { command?: unknown };
-  return typeof command === 'string' && command.trim() !== '' ? command : undefined;
+  if (typeof line !== 'object' || line === null || Array.isArray(line)) return undefined;
+  const { command, type: _type, ...extra } = line as Record<string, unknown>;
+  return typeof command === 'string' && command.trim() !== '' ? { command, extra } : undefined;
 }
