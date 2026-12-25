@@ -38,6 +38,7 @@ import { check as oneFormat } from '../validate/one-format.ts';
 import { check as pins } from '../validate/pins.ts';
 import { check as privateFiles } from '../validate/private-files.ts';
 import { check as pluginGraph } from '../validate/plugin-graph.ts';
+import { check as pluginsApart } from '../validate/plugins-apart.ts';
 import { check as portsPending } from '../validate/ports-pending.ts';
 import { check as readScoped } from '../validate/read-scoped.ts';
 import { check as registriesFresh } from '../validate/registries-fresh.ts';
@@ -57,6 +58,7 @@ import { generatePackage, writeFiles } from './registries.ts';
 /** Every §7.9 check, in the order the table lists them. */
 export const CHECKS: readonly Check[] = [
   contextImports,
+  pluginsApart,
   shellPluginRatchet,
   contractConsumes,
   contractGraph,

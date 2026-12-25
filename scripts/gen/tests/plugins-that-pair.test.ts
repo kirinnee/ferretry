@@ -1,0 +1,39 @@
+/**
+ * WHAT TWO PLUGINS SHARE WITHOUT NAMING EACH OTHER. Tasks, the agenda, topics and loops import nothing of each other where they must work
+ * alone (`plugins-apart`), so a name both know is written out twice, or a rule covers files of several. The pairs are held here, over the
+ * whole house, read as text: a plugin's own tests never open another plugin's folder. A plugin that is not there has no pair to hold.
+ */
+import { expect, test } from 'bun:test';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const PLUGINS = join(import.meta.dir, '../../../packages/plugins');
+const texts = (...paths: readonly string[]): readonly string[] | undefined => {
+  const files = paths.map(path => join(PLUGINS, path));
+  return files.every(file => existsSync(file)) ? files.map(file => readFileSync(file, 'utf8')) : undefined;
+};
+const named = (text: string | undefined, pattern: RegExp): string | undefined => pattern.exec(text ?? '')?.[1];
+
+test('Board fills the slot the agenda offers for an item’s work, by its name', () => {
+  const [agenda, board] = texts('agenda/contract/slots.ts', 'board/manifest.ts') ?? [];
+  if (agenda === undefined) return;
+  const slot = named(agenda, /export const AGENDA_ITEM_WORK_SLOT = '([^']+)'/u);
+  expect(slot).toBeDefined();
+  expect(board).toContain(`panel('${String(slot)}', { id: 'item-work'`);
+});
+
+test('the agenda listens to the event Board publishes when a task moves, by its name', () => {
+  const [agenda, board] = texts('agenda/app/hooks/use-decision-ranking.ts', 'board/contract/hooks.ts') ?? [];
+  if (agenda === undefined) return;
+  const event = named(board, /export const BoardChanged = defineEvent\('([^']+)'/u);
+  expect(event).toBeDefined();
+  expect(named(agenda, /export const BoardMoved = defineEvent\('([^']+)'/u)).toBe(event);
+});
+
+test('loops and the warden read a task’s pull requests through Board’s livePrs or prHistory, never the raw links', () => {
+  // The same rule as Board's own (`board/tests/unit/board/pr-selection.test.ts`).
+  const raw = /\blinks\??\.prs\b|\{[^}]*\bprs\b[^}]*\}\s*=\s*[\w.]*\blinks\b/u;
+  for (const path of ['loops/daemon/lib/rounds/adapters.ts', 'warden/daemon/lib/focus-task.ts'])
+    for (const text of texts(path) ?? [])
+      expect(raw.test(text.replace(/^\s*(?:\/\/|\*|\/\*).*$/gmu, '')), path).toBe(false);
+});
