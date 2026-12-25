@@ -221,7 +221,8 @@ export function resultWiring(needs: ResultNeeds) {
             'nobody repairs small notes on this machine now, so nothing was started: the item stays, press again later',
           kind: 'transient',
         };
-      if (committed && effect !== 'dismiss' && text !== undefined) await service.wrote(task, text, answer.answerId);
+      if (committed && effect !== 'dismiss' && text !== undefined)
+        await service.wrote(task, text, answer.answerId, isOwner(answer.by));
       // The press is given on to the repairer whose request is the pass's own, so a press again, or one replayed after a restart, starts nothing.
       if (committed && choice === REPAIR_ALL) {
         const pressed = await service.repair(task, at, answer.answerId);

@@ -37,12 +37,10 @@ export default definePlugin({
   version: '5.0.0',
   api: 5,
   core: false,
-  // A loop starts many ferrets, so the owner turns it on; until then nothing speaks of it.
-  startsOff: true,
+  startsOff: true, // a loop starts many ferrets, so the owner turns it on
   kinds: ['command', 'view'],
 
-  // A loop builds a task and a watch looks at one, so with tasks off there is no loop.
-  needs: { ferrets: FerretsPort, board: BoardPort },
+  needs: { ferrets: FerretsPort, board: BoardPort }, // a loop builds a task, a watch looks at one
   // E10: the round runner reads CI by commit (Pulls), types to ferrets (Conversation) and runs a spec's check
   // commands inside the lead's limits (Placement), and names who MAKES each reviewer runtime (Runtimes), so two reviewers of one maker
   // are refused at the start. Each is optional: a plugin that is off leaves a run waiting, never failing.

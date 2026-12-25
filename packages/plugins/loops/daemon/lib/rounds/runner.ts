@@ -352,9 +352,8 @@ export class RoundRunner {
 
   /** One pass over every active run, then the outbox, beside a look at the ferrets of the runs that ended. A run that fails is warned about and left for the next tick; the others still move. */
   async tick(): Promise<void> {
-    for (const run of await this.deps.runs.active()) {
-      const { elsewhere } = this.deps;
-      if (elsewhere?.owns(run) === true) continue;
+    const { elsewhere, runs } = this.deps;
+    for (const run of (await runs.active()).filter(each => elsewhere?.owns(each) !== true)) {
       try {
         await this.#failing.looked(run, await (elsewhere ? this.end(run, 'stopped', elsewhere.gone) : this.step(run)));
       } catch (error) {
