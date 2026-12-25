@@ -1,5 +1,3 @@
-import { basename, dirname } from 'node:path';
-
 /** Ferretry's own client program for a ferret: a two-line `sh` file that starts the client this daemon belongs to. */
 
 /** Whether `path` is a plain absolute path a quoted `sh` word can carry: no control character, not relative. */
@@ -24,23 +22,4 @@ export function ownFyScript(target: string | undefined): string | undefined {
  */
 export function ownFyGoneScript(): string {
   return '#!/bin/sh\n# Ferretry\'s own client: none lies beside the daemon any more.\necho "Ferretry\'s own client is not installed beside the daemon any more: reinstall it or restart the daemon" >&2\nexit 127\n';
-}
-
-/** The kernel's lookup of a plain command name: the folders asked for first, then the daemon's own `PATH`. */
-export type WhichProgram = (
-  name: string,
-  options: { readonly directories: readonly string[] },
-) => Promise<string | undefined>;
-
-/**
- * Whether a runnable file stands at `path` ITSELF. The lookup is asked for the file's name in the one folder it should lie in; it also
- * searches the daemon's `PATH` behind that folder, so an answer counts only when it is exactly `path`: a client found on a `PATH`
- * is never the one beside the daemon. A lookup that fails is "no".
- */
-export async function runnableAt(path: string, which: WhichProgram): Promise<boolean> {
-  try {
-    return (await which(basename(path), { directories: [dirname(path)] })) === path;
-  } catch {
-    return false;
-  }
 }

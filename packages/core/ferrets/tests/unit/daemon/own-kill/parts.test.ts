@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { OWN_KILL_ENV } from '../../../../contract/index.ts';
-import { ownFyGoneScript, ownFyScript, runnableAt } from '../../../../daemon/lib/own-kill/fy-script.ts';
+import { ownFyGoneScript, ownFyScript } from '../../../../daemon/lib/own-kill/fy-script.ts';
 import {
   OWN_KILL_PAIR,
   ownKillLaunchParts,
@@ -24,8 +24,7 @@ function ports(
     folder: FOLDER,
     isPrivate: async () => true,
     present: async () => true,
-    clientProgram: () => CLIENT,
-    runnable: async () => true,
+    clientProgram: async () => CLIENT,
     clientName: () => 'fy',
     publish: async (name, text, mode) => {
       published.push({ name, text, mode });
@@ -73,7 +72,7 @@ describe('the pkill, killall and fy launch part', () => {
   });
 
   it('the third file is named by the identity, not by hand: a made-up client name is the file name', async () => {
-    const p = ports({ clientName: () => 'fz', clientProgram: () => '/opt/x/bin/fz' });
+    const p = ports({ clientName: () => 'fz', clientProgram: async () => '/opt/x/bin/fz' });
     await ownKillLaunchParts(p).parts({} as never);
     expect(p.published.map(f => f.name)).toEqual([...ownKillNames('fz')]);
     expect(p.published[2]?.text).toBe(ownFyScript('/opt/x/bin/fz'));
@@ -94,41 +93,14 @@ describe('the pkill, killall and fy launch part', () => {
     }
   });
 
-  it('a path beside the daemon where no runnable file stands counts as none: no dead path is ever written', async () => {
-    const gone = ports({ runnable: async () => false, present: async names => names.length === 1 });
-    await ownKillLaunchParts(gone).parts({} as never);
-    expect(gone.published[2]?.text).toBe(ownFyGoneScript());
-    const never = ports({ runnable: async () => false, present: async () => false });
-    await ownKillLaunchParts(never).parts({} as never);
-    expect(never.published.map(f => f.name)).toEqual([...OWN_KILL_PAIR]);
-  });
-
-  it('a runnable file counts only when the lookup in the one folder answers exactly that file (never one found on a PATH, never a throw)', async () => {
-    const asked: [string, readonly string[]][] = [];
-    const answering =
-      (found: string | undefined) => async (name: string, options: { readonly directories: readonly string[] }) => {
-        asked.push([name, options.directories]);
-        return found;
-      };
-    expect(await runnableAt('/opt/five/bin/fy', answering('/opt/five/bin/fy'))).toBe(true);
-    expect(asked).toEqual([['fy', ['/opt/five/bin']]]);
-    expect(await runnableAt('/opt/five/bin/fy', answering('/usr/bin/fy'))).toBe(false);
-    expect(await runnableAt('/opt/five/bin/fy', answering(undefined))).toBe(false);
-    expect(
-      await runnableAt('/opt/five/bin/fy', async () => {
-        throw new Error('no lookup');
-      }),
-    ).toBe(false);
-  });
-
   it('no client beside the daemon: where a file of ours stands it says so and ends 127; without one, none is written', async () => {
-    const gone = ports({ clientProgram: () => undefined, present: async names => names.length === 1 });
+    const gone = ports({ clientProgram: async () => undefined, present: async names => names.length === 1 });
     await ownKillLaunchParts(gone).parts({} as never);
     expect(gone.published.map(f => f.name)).toEqual([...ownKillNames('fy')]);
     expect(gone.published[2]?.text).toBe(ownFyGoneScript());
     expect(ownFyGoneScript()).toContain('exit 127');
     expect(ownFyGoneScript()).toContain('>&2');
-    const never = ports({ clientProgram: () => undefined, present: async () => false });
+    const never = ports({ clientProgram: async () => undefined, present: async () => false });
     await ownKillLaunchParts(never).parts({} as never);
     expect(never.published.map(f => f.name)).toEqual([...OWN_KILL_PAIR]);
     expect(never.warnings.filter(w => w.includes('client'))).toHaveLength(1);
@@ -136,7 +108,7 @@ describe('the pkill, killall and fy launch part', () => {
 
   it('a client that comes back after it was gone is written into the file again', async () => {
     let client: string | undefined;
-    const p = ports({ clientProgram: () => client, present: async () => true });
+    const p = ports({ clientProgram: async () => client, present: async () => true });
     const source = ownKillLaunchParts(p);
     await source.parts({} as never);
     client = CLIENT;
@@ -148,7 +120,7 @@ describe('the pkill, killall and fy launch part', () => {
     let client: string | undefined = CLIENT;
     const asked: (readonly string[])[] = [];
     const p = ports({
-      clientProgram: () => client,
+      clientProgram: async () => client,
       present: async names => {
         asked.push(names);
         return true;
@@ -164,7 +136,7 @@ describe('the pkill, killall and fy launch part', () => {
       fyText(CLIENT),
       fyText('/nix/profile/bin/fy'),
     ]);
-    const none = ports({ clientProgram: () => undefined, present: async () => false });
+    const none = ports({ clientProgram: async () => undefined, present: async names => names.length === 2 });
     const noneSource = ownKillLaunchParts(none);
     const parts = await noneSource.parts({} as never);
     await noneSource.parts({} as never);
@@ -235,11 +207,11 @@ describe('the files stay in place (S6) and the daemon’s number is fresh (M3)',
   });
 
   it('a restarted daemon (a new source) writes fy again AT BOOT for the client it finds now, with no launch: ferrets that live on follow an update', async () => {
-    const before = ports({ clientProgram: () => '/old/bin/fy' });
+    const before = ports({ clientProgram: async () => '/old/bin/fy' });
     await ownKillLaunchParts(before).refresh();
     expect(before.published.find(f => f.name === 'fy')?.text).toBe(ownFyScript('/old/bin/fy'));
     // The daemon was updated and restarted: a new source, the same folder, the old files still there (present answers true).
-    const after = ports({ clientProgram: () => '/new/bin/fy' });
+    const after = ports({ clientProgram: async () => '/new/bin/fy' });
     await ownKillLaunchParts(after).refresh();
     expect(after.published.map(f => f.name)).toEqual([...ownKillNames('fy')]);
     expect(after.published.find(f => f.name === 'fy')?.text).toBe(ownFyScript('/new/bin/fy'));

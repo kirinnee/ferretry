@@ -1,6 +1,5 @@
 import { parseDaemonStamp } from '../lib/own-kill/daemon-stamp.ts';
 import { ownKillDoctor } from '../lib/own-kill/doctor.ts';
-import { runnableAt } from '../lib/own-kill/fy-script.ts';
 import { ownKillLaunchParts } from '../lib/own-kill/parts.ts';
 import type { FerretsFeature } from './types.ts';
 
@@ -41,14 +40,13 @@ export default {
         await root.publish(found.value, new TextEncoder().encode(text), { mode });
       },
       clientName: () => f.kernel.identity.binaries.client,
-      clientProgram: () => {
+      clientProgram: async () => {
         try {
-          return f.kernel.hostFacts.launchGuard().clientProgram;
+          return await f.kernel.hostFacts.launchedClient();
         } catch {
           return undefined;
         }
       },
-      runnable: async path => await runnableAt(path, (name, options) => f.kernel.paths.which(name, options)),
       daemonPath: () => {
         try {
           const path = f.kernel.hostFacts.launchGuard().searchPath;

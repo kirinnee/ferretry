@@ -116,4 +116,11 @@ export interface HostFactsPort {
   launchGuard(): HostLaunchGuard;
   /** The neutral-launch fact (see {@link HostNeutralLaunch}); like every host fact, refused to a plugin without `permissions.hostFacts`. */
   neutralLaunch(): Promise<HostNeutralLaunch>;
+  /**
+   * The client program this daemon belongs to, as an absolute path, when a regular file this user may run stands BESIDE the running
+   * compiled daemon (the install's link, not the store path behind it): what {@link HostLaunchGuard.clientProgram} names, looked at
+   * on the disk (links followed, never run, never opened). `undefined` when none stands there, for a daemon run from source and when
+   * the host was not told. Never one found on a `PATH`. Read when asked.
+   */
+  launchedClient(): Promise<string | undefined>;
 }

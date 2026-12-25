@@ -33,9 +33,7 @@ export interface OwnKillPorts {
    * Where the client program (`fy`) this daemon belongs to would stand, beside the daemon, or `undefined` when that is not known. Never throws. Then the folder holds the pair only (or, where a file of ours for the client
    * already stands, a file that says so and ends 127: never a dead path, never another client) and one log line says so.
    */
-  readonly clientProgram: () => string | undefined;
-  /** Whether a regular file this user may run stands at `path`, links followed (never run, never opened). Never throws. */
-  readonly runnable: (path: string) => Promise<boolean>;
+  readonly clientProgram: () => Promise<string | undefined>;
   /** The client's binary name (the identity's), which is also the name of the third file. Read when asked, never at registration. */
   readonly clientName: () => string;
   /**
@@ -82,8 +80,8 @@ export function ownKillLaunchParts(ports: OwnKillPorts): OwnKillSource {
       daemon: await ports.daemon(),
     });
     const client = clientNameOf();
-    const program = client === undefined ? undefined : ports.clientProgram();
-    let fy = program !== undefined && (await ports.runnable(program)) ? ownFyScript(program) : undefined;
+    const program = client === undefined ? undefined : await ports.clientProgram();
+    let fy = ownFyScript(program);
     if (fy === undefined) {
       if (!fyWarned) {
         fyWarned = true;
