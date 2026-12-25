@@ -231,10 +231,11 @@ describe('the lines that wait for a stopped ferret', () => {
   });
 });
 
-describe('the loop decisions file', () => {
+describe('the loop decisions file of an older build', () => {
   const LOOPS = file('loops');
   const AT = '2026-12-24T22:00:00.000Z';
   const NO = { loop: 'no', why: 'easy to undo', by: 'ferret', at: AT } as const;
+  const kept = (tasks: Readonly<Record<string, unknown>>) => JSON.stringify({ format: 1, tasks });
   const setup = (on = true) => {
     const folder = new MemoryStateFolder();
     const { said, diagnostics } = warnings();
@@ -242,23 +243,18 @@ describe('the loop decisions file', () => {
     return { folder, said, loops };
   };
 
-  test('says nothing before a decision, then the decision; a later one for the same task replaces it', async () => {
-    const { loops } = setup();
+  test('says the decision it holds, and nothing for a task it does not name', async () => {
+    const { loops, folder } = setup();
     expect(await loops.of('F1' as never)).toBeUndefined();
     expect(await loops.withoutLoop('F1' as never)).toBe(false);
 
-    await loops.decide('F1' as never, NO);
+    folder.plant(LOOPS as never, kept({ F1: NO }));
     expect(await loops.of('F1' as never)).toEqual(NO);
     expect(await loops.withoutLoop('F1' as never)).toBe(true);
 
-    await loops.decide('F1' as never, { ...NO, loop: 'yes' });
+    folder.plant(LOOPS as never, kept({ F1: { ...NO, loop: 'yes' } }));
     expect((await loops.of('F1' as never)) as { loop: string }).toMatchObject({ loop: 'yes' });
     expect(await loops.withoutLoop('F1' as never)).toBe(false);
-  });
-
-  test('is asked for only while Loops is live', () => {
-    expect(setup(true).loops.asked()).toBe(true);
-    expect(setup(false).loops.asked()).toBe(false);
   });
 
   test('reads a damaged file as unreadable and warns, never as "no loop"', async () => {
@@ -269,17 +265,6 @@ describe('the loop decisions file', () => {
     expect(await loops.withoutLoop('F1' as never)).toBe(false);
     expect(said.length).toBe(2);
     expect(folder.raw(LOOPS as never)).toBe('{ not json');
-  });
-
-  test('a decision whose file cannot be written warns and throws', async () => {
-    const folder = new MemoryStateFolder();
-    const { said, diagnostics } = warnings();
-    const real = folder.port([LOOPS]);
-    const unwritable = { ...real, update: async () => ({ ok: false as const, error: new Error('disk full') }) };
-    const loops = new KernelLoopDecisions(unwritable as never, LOOPS as never, () => true, diagnostics);
-
-    await expect(loops.decide('F1' as never, NO)).rejects.toThrow('the board loop decisions cannot be written');
-    expect(said.length).toBe(1);
   });
 
   test('a review mark standing answers no-loop for a task decided no, and asks for a review as before for the rest', async () => {
@@ -296,8 +281,7 @@ describe('the loop decisions file', () => {
       undefined,
       loops,
     );
-    await loops.decide('F1' as never, NO);
-    await loops.decide('F2' as never, { ...NO, loop: 'yes' });
+    folder.plant(LOOPS as never, kept({ F1: NO, F2: { ...NO, loop: 'yes' } }));
 
     expect(await marks.standing('F1' as never)).toEqual({ kind: 'no-loop' });
     expect(await marks.standing('F2' as never)).toEqual({ kind: 'none' });
@@ -329,7 +313,7 @@ describe('the loop decisions file', () => {
       undefined,
       loops,
     );
-    await loops.decide('F1' as never, NO);
+    folder.plant(LOOPS as never, kept({ F1: NO }));
     reads.length = 0;
 
     const look = await marks.snapshot();
