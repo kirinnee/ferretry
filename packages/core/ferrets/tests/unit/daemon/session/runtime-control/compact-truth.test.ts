@@ -88,6 +88,28 @@ const CLAUDE_TOO_SHORT = [
   '────────────────────────────────────────────────────────────────────────────────',
 ].join('\n');
 
+/** The person canceled a compaction a moment ago: its refusal is still drawn when they press Compact again. */
+const CLAUDE_CANCELED_BEFORE = [
+  '❯ /compact',
+  '  ⎿  Compaction canceled.',
+  '',
+  '────────────────────────────────────────────────────────────────────────────────',
+  '❯ ',
+  '────────────────────────────────────────────────────────────────────────────────',
+].join('\n');
+
+/** The same screen after a second press that was refused too: the old pair, then a NEW echo and a NEW refusal. */
+const CLAUDE_CANCELED_TWICE = [
+  '❯ /compact',
+  '  ⎿  Compaction canceled.',
+  '❯ /compact',
+  '  ⎿  Compaction canceled.',
+  '',
+  '────────────────────────────────────────────────────────────────────────────────',
+  '❯ ',
+  '────────────────────────────────────────────────────────────────────────────────',
+].join('\n');
+
 const CODEX_COMPACTING = [
   '• Working on it',
   '',
@@ -265,6 +287,42 @@ describe('Compact on Claude Code', () => {
     should(repository.calls).be.empty();
   });
 
+  it('should not read a refusal left from an EARLIER press as the answer to this one (cancel, then press again)', async () => {
+    // Arrange: "Compaction canceled." is still drawn; /compact is taken; the running line is not drawn at the first look.
+    const { subject, injector, repository } = subjectWith({
+      panes: [idle(CLAUDE_CANCELED_BEFORE), idle(CLAUDE_CANCELED_BEFORE), working(CLAUDE_COMPACTING)],
+      delivery: 'turn-started',
+    });
+
+    // Act
+    await subject.control('s1', COMPACT, 'req-1');
+
+    // Assert: success, journalled, typed once.
+    should(injector.delivered).deepEqual([['fy-s1', '/compact']]);
+    should(repository.calls).match([{ kind: 'journal', event: 'control.session_command' }]);
+  });
+
+  it('should keep saying yes for a program that took the text when only an old refusal is on screen', async () => {
+    const { subject } = subjectWith({
+      panes: [idle(CLAUDE_CANCELED_BEFORE), idle(CLAUDE_CANCELED_BEFORE)],
+      delivery: 'handled-local',
+    });
+
+    await subject.control('s1', COMPACT, 'req-1');
+  });
+
+  it('should still say the refusal of THIS press when it is the same words as the old one, drawn below a new echo', async () => {
+    const { subject, repository } = subjectWith({
+      panes: [idle(CLAUDE_CANCELED_BEFORE), idle(CLAUDE_CANCELED_TWICE)],
+      delivery: 'handled-local',
+    });
+
+    const failure = await refusal(subject.control('s1', COMPACT, 'req-1'));
+
+    should(failure).match({ failure: 'refused', message: 'The harness says: Compaction canceled.' });
+    should(repository.calls).be.empty();
+  });
+
   it('should keep saying yes for a program that took the text and drew nothing we know', async () => {
     // Right after another compaction, or any quiet local result: as before.
     const { subject } = subjectWith({ panes: [idle(CLAUDE_IDLE)], delivery: 'handled-local' });
@@ -367,6 +425,62 @@ describe('reading a compaction off a screen', () => {
   ] as const)('should read the line %j as a refusal in plain words', (line, reason) => {
     const screen = `● some reply\n${line}\n\n❯ \n`;
     should(readCompactScreen(screen)).deepEqual({ kind: 'refused', reason });
+  });
+
+  it.each([
+    [
+      '⎿  Error during compaction: the summary request timed out',
+      'The harness says: Error during compaction: the summary request timed out.',
+    ],
+    [
+      '⎿  Not compacted: the conversation is already as short as it can be',
+      'The harness says: Not compacted: the conversation is already as short as it can be.',
+    ],
+    [
+      '⎿  Failed to generate conversation summary. Your conversation is unchanged. Try again.',
+      'The harness says: Failed to generate conversation summary. Your conversation is unchanged. Try again.',
+    ],
+  ] as const)('should read the 2.1.353 line %j as a refusal', (line, reason) => {
+    should(readCompactScreen(`❯ /compact\n${line}\n\n❯ \n`)).deepEqual({ kind: 'refused', reason });
+  });
+
+  it('should not read an assistant bullet that starts with those words as the program', () => {
+    should(readCompactScreen('● Not compacted yet, because I was asked to wait.\n\n❯ \n').kind).equal('unknown');
+    should(readCompactScreen('● Error during compaction is what it prints.\n\n❯ \n').kind).equal('unknown');
+  });
+
+  it('should tell an old refusal from a new one by the screen before the press when no echo row is in view', () => {
+    const old = '  ⎿  Not enough messages to compact.\n\n❯ \n';
+    should(readCompactScreen(old, old).kind).equal('unknown');
+    should(readCompactScreen('  ⎿  Compaction canceled.\n\n❯ \n', old)).deepEqual({
+      kind: 'refused',
+      reason: 'The harness says: Compaction canceled.',
+    });
+    should(readCompactScreen(old).kind).equal('refused');
+  });
+
+  it('should count a refusal over the WHOLE screen, so an old line that left the lower rows does not hide a new one', () => {
+    const old = '  ⎿  Not enough messages to compact.';
+    const filler = (count: number): string[] => Array.from({ length: count }, (_, row) => `· row ${String(row)}`);
+    // Before: the old refusal sits 10 rows from the bottom (inside the lower 14). After one more press the old one is 16
+    // rows up (outside them) and the new one is inside: a count over the lower 14 rows alone reads 1 and 1.
+    const before = [...filler(30), old, ...filler(9), '❯ '].join('\n');
+    const after = [...filler(30), old, ...filler(9), '❯ /compact', old, ...filler(4), '❯ '].join('\n');
+
+    should(readCompactScreen(after, before)).deepEqual({ kind: 'refused', reason: NOTHING_TO_COMPACT_REASON });
+  });
+
+  it('KNOWN LIMIT: an old refusal that leaves the whole screen as an identical new one arrives reads as unknown, never refused', () => {
+    const old = '  ⎿  Not enough messages to compact.';
+    const before = [old, '· a', '· b', '· c', '❯ '].join('\n');
+    const after = ['· c', '❯ /compact', old, '· d', '❯ '].join('\n');
+
+    should(readCompactScreen(after, before).kind).equal('unknown');
+  });
+
+  it('should count a refusal only below the newest /compact echo row', () => {
+    const rows = ['❯ /compact', '  ⎿  Compaction canceled.', '❯ /compact', '', '❯ '].join('\n');
+    should(readCompactScreen(rows).kind).equal('unknown');
   });
 
   it('should read no screen as nothing known', () => {

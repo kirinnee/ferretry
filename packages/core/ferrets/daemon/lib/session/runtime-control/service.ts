@@ -296,16 +296,16 @@ export class SessionRuntimeControlService implements SessionRuntimeSubsystem, Se
    *     begun, so the same id can never type a second `/compact`;
    *   - a pane that is gone, and a typing the harness refused outright, still say so.
    */
-  async #injectCompact(tmuxSession: string): Promise<void> {
+  async #injectCompact(tmuxSession: string, before: string | undefined): Promise<void> {
     const outcome = await this.ports.injector.deliver(tmuxSession, HARNESS_COMPACT_COMMAND).catch((error: unknown) => {
       if (error instanceof CommandNotProvedError) throw new SessionRuntimeError('unsettled', COMPACT_UNSURE);
       throw new SessionRuntimeError('failed', failureMessage(error));
     });
-    let looked = await this.#lookAtCompaction(tmuxSession);
+    let looked = await this.#lookAtCompaction(tmuxSession, before);
     // A status line a moment away from being drawn is waited for, a little; a pane that took the text as a command needs none.
     for (let again = 0; outcome === 'turn-started' && again < COMPACT_LOOKS && isUnknownAndAlive(looked); again += 1) {
       await this.ports.sleeper.sleep(COMPACT_LOOK_MS);
-      looked = await this.#lookAtCompaction(tmuxSession);
+      looked = await this.#lookAtCompaction(tmuxSession, before);
     }
     if (looked?.screen.kind === 'refused') throw new SessionRuntimeError('refused', looked.screen.reason);
     if (outcome === 'handled-local' || looked?.screen.kind === 'running') return;
@@ -315,9 +315,9 @@ export class SessionRuntimeControlService implements SessionRuntimeSubsystem, Se
   }
 
   /** One look at the pane after `/compact`; a look that cannot be taken proves nothing and is `undefined`. */
-  async #lookAtCompaction(tmuxSession: string): Promise<CompactLook | undefined> {
+  async #lookAtCompaction(tmuxSession: string, before: string | undefined): Promise<CompactLook | undefined> {
     const pane = await this.ports.pane.state(tmuxSession).catch(() => undefined);
-    return pane === undefined ? undefined : { pane, screen: readCompactScreen(pane.visible) };
+    return pane === undefined ? undefined : { pane, screen: readCompactScreen(pane.visible, before) };
   }
 
   /**
@@ -424,7 +424,7 @@ export class SessionRuntimeControlService implements SessionRuntimeSubsystem, Se
       // compacting twice discards context nobody asked to lose — and it is the arm whose bookkeeping
       // can still fail after the harness has already done the work.
       if ((await spend()) === 'settled') return { performed: false };
-      await this.#injectCompact(launch.tmuxSession);
+      await this.#injectCompact(launch.tmuxSession, pane.visible);
       await this.ports.repository.journal(id, 'control.session_command', {
         harness: current.config.harness,
         command: 'compact',
