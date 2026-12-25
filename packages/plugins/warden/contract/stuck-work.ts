@@ -10,6 +10,8 @@ const StuckSeenSchema = z.strictObject({
   lead: Instant.optional(),
   /** The session its lead step typed to (absent when there was none to tell): the row names THAT one, even after it has ended. */
   told: z.string().min(1).optional(),
+  /** The lane a task stood in when first seen stuck: another lane later means the card itself moved. */
+  lane: z.string().min(1).optional(),
   /** When it became a row of the machine item "Stuck work". */
   listed: Instant.optional(),
 });

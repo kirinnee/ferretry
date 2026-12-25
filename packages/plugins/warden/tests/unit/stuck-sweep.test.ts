@@ -42,6 +42,7 @@ const rig = (over: Partial<StuckSweepPorts> & { tasks?: TaskView[]; restingItems
   const sweep = new StuckWorkSweep({
     staleTasks: async () => tasks,
     resting: async () => restingItems,
+    unmoved: async () => [],
     fleet: async () => [withParent('worker', 'lead'), session({ id: 'lead', status: 'running' })],
     enabled: async () => true,
     offline: async () => false,
@@ -359,6 +360,71 @@ describe('what a look says to leads and to the item', () => {
     // Assert
     should(subject.items.at(-1)?.item?.context).containEql('&F1');
     should(subject.items.at(-1)?.announce).be.true();
+  });
+});
+
+describe('a remembered card the board stopped calling stale', () => {
+  it('should ask about the remembered tasks the board no longer calls stale, and only those', async () => {
+    // Arrange
+    const asked: string[][] = [];
+    const subject = rig({
+      tasks: [stale('F1')],
+      unmoved: async remembered => {
+        asked.push(remembered.map(task => task.key));
+        return [];
+      },
+    });
+    subject.stored = {
+      firstLook: at(0),
+      things: {
+        'task:F1': { since: at(0), lane: 'doing' },
+        'task:F2': { since: at(0), lane: 'doing' },
+        'idle:x': { since: at(0) },
+      },
+    };
+
+    // Act
+    await subject.sweep.look();
+
+    // Assert
+    should(asked).eql([['task:F2']]);
+    should(subject.stored?.things['task:F2']).be.undefined();
+  });
+
+  it('should keep the remembered task, and the row it is, while its card has not moved', async () => {
+    // Arrange
+    const quiet = taskView({ owner: 'worker', assignee: 'worker', id: 'F2' as never }, { activity: 'active' });
+    const subject = rig({ tasks: [], unmoved: async () => [quiet] });
+    subject.stored = {
+      firstLook: at(0),
+      things: { 'task:F2': { since: at(0), lane: 'doing', lead: at(60), listed: at(DUE) } },
+    };
+    subject.clock = DUE + 10;
+
+    // Act
+    await subject.sweep.look();
+
+    // Assert
+    should(subject.items.at(-1)?.item?.context).containEql('&F2');
+    should(subject.stored?.things['task:F2']?.listed).equal(at(DUE));
+  });
+
+  it('should skip the whole look when the board cannot be read for them', async () => {
+    // Arrange
+    const subject = rig({
+      tasks: [],
+      unmoved: async () => {
+        throw new Error('the board is down');
+      },
+    });
+    subject.stored = { firstLook: at(0), things: { 'task:F2': { since: at(0), lane: 'doing' } } };
+
+    // Act
+    await subject.sweep.look();
+
+    // Assert
+    should(subject.events).be.empty();
+    should(subject.logs[0]?.data.reason).equal('the board is down');
   });
 });
 

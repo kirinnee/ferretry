@@ -19,10 +19,10 @@
  * sixty tasks that were already stale at boot make no message. An agenda item's time is the Warden's OWN first sight of it resting
  * (`since`), never the time it was raised: the item may be days old and have begun to rest on its ferret an hour ago.
  *
- * A thing the Warden has seen is forgotten as soon as the board no longer calls it stale (or the item no longer rests on a ferret).
- * KNOWN GAP, said in the PR: the board counts a reminder that wakes the focused ferret as a touch, so a task whose ferret answers
- * every reminder and moves nothing is not stale for the two hours after it, and is forgotten. Today this way up covers the ferret
- * that has ended and the card nobody works on.
+ * A thing the Warden has seen is forgotten as soon as the CARD itself moves (`stuck-unmoved.ts`: closed, dropped, another lane,
+ * blocked, an event of its own in its history) or the item no longer rests on a ferret. A task that is merely not stale for a
+ * while (the board counts a reminder that wakes the focused ferret as a touch) is HELD: remembered as it was, nothing new is
+ * said at that look, and a row it already is stays a row.
  *
  * Pure: the board, the open asks, the fleet and the memory arrive through the arguments.
  */
@@ -69,6 +69,8 @@ interface StuckSeen {
   readonly since: string;
   /** When its lead was told (or when nobody above could be: then there is no lead to name). */
   readonly lead?: string;
+  /** The lane it stood in when first seen stuck (a task): another lane later is the card moving. */
+  readonly lane?: string;
   /** The session its lead message went to: a row says "its lead :x was told" only for this one, and only when there is one. */
   readonly told?: string;
   /** When it became a row of the item. */
@@ -108,6 +110,8 @@ export interface StuckPlan {
 export interface StuckPlanInput {
   /** Every task as the board derives it: only the ones it calls stale count. */
   readonly tasks: readonly TaskView[];
+  /** Remembered tasks the board no longer calls stale whose card has NOT moved (`stuck-unmoved.ts`): kept, and said nothing new about. */
+  readonly held: readonly TaskView[];
   /** Every open agenda item that rests on its ferret and is not snoozed. */
   readonly items: readonly RestingItem[];
   /** Every session this daemon holds, live and finished. */
@@ -134,6 +138,10 @@ interface Stuck {
   /** A task: when the board last saw it touched, and the lane it stands in (both empty for an item). */
   readonly idleSince: string;
   readonly laneName: string;
+  /** A remembered task the board no longer calls stale whose card has not moved: nothing NEW is said about it. */
+  readonly held: boolean;
+  /** The lane id a task stands in (empty for an item). */
+  readonly lane: string;
 }
 
 /** What is remembered of a thing, less the step that put it on the item: the Warden is off, so the item is closed. */
@@ -142,13 +150,15 @@ const withoutListed = ({ listed: _listed, ...kept }: StuckSeen): StuckSeen => ke
 /** The ferret a task is for: its assignee, else its owner (Board's rule). */
 const taskFerret = (view: Pick<TaskView, 'owner' | 'assignee'>): string => view.assignee ?? view.owner;
 
-const stuckTasks = (tasks: readonly TaskView[]): readonly Stuck[] =>
+const stuckTasks = (tasks: readonly TaskView[], held: boolean): readonly Stuck[] =>
   tasks.flatMap(view => {
     const periodMs = workLaneStaleAfterMs(view.lane);
-    if (view.activity !== 'stale' || periodMs === null) return [];
+    if ((!held && view.activity !== 'stale') || periodMs === null) return [];
     return [
       {
         key: `task:${view.id}`,
+        held,
+        lane: view.lane,
         kind: 'task' as const,
         ferret: taskFerret(view),
         periodMs,
@@ -163,6 +173,8 @@ const stuckTasks = (tasks: readonly TaskView[]): readonly Stuck[] =>
 const stuckItems = (items: readonly RestingItem[]): readonly Stuck[] =>
   items.map(item => ({
     key: `item:${item.id}`,
+    held: false,
+    lane: '',
     kind: 'item' as const,
     ferret: item.ferret,
     periodMs: ITEM_PERIOD_MS,
@@ -264,9 +276,15 @@ export function planStuckWork(input: StuckPlanInput): StuckPlan {
     const session = fleet.get(id);
     return session !== undefined && !isTerminalStatus(session.state.status);
   };
-  for (const thing of [...stuckTasks(input.tasks), ...stuckItems(input.items)]) {
-    const kept = input.memory?.things[thing.key];
-    const seen: StuckSeen = kept ?? { since: input.now };
+  for (const thing of [
+    ...stuckTasks(input.tasks, false),
+    ...stuckTasks(input.held, true),
+    ...stuckItems(input.items),
+  ]) {
+    const remembered = input.memory?.things[thing.key];
+    // A card in another lane than when first seen stuck has MOVED: it is a new thing from now on.
+    const kept = remembered?.lane !== undefined && remembered.lane !== thing.lane ? undefined : remembered;
+    const seen: StuckSeen = kept ?? { since: input.now, ...(thing.kind === 'task' ? { lane: thing.lane } : {}) };
     const sinceMs = instantMs(seen.since) ?? nowMs;
     // Off: what was listed is not any more (the item is closed), so it is news again when the Warden is switched on.
     things[thing.key] = input.enabled ? seen : withoutListed(seen);
@@ -277,6 +295,8 @@ export function planStuckWork(input: StuckPlanInput): StuckPlan {
       list.push(rowOf(thing, seen, fleet, ended));
       continue;
     }
+    // Remembered and not stale for a while, its card unmoved: nothing NEW is said, nothing is counted from this look.
+    if (thing.held) continue;
     if (seen.lead === undefined) {
       // A task whose ferret has ended is due at once (nothing is waited for); an item whose ferret has ended waits an hour from
       // the first sight (the owner may have answered just now); a live ferret gets two periods, the reminders there are.

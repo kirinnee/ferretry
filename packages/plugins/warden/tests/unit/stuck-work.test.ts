@@ -36,6 +36,7 @@ const memoryOf = (things: StuckMemory['things'], firstLook = at(0)): StuckMemory
 const plan = (over: Partial<StuckPlanInput> & { readonly minutes: number }) =>
   planStuckWork({
     tasks: [],
+    held: [],
     items: [],
     fleet: [withParent('lead'), lead],
     memory: undefined,
@@ -58,7 +59,7 @@ describe('stuck work: the way up for work its ferret did not move', () => {
     should(first.list).be.empty();
     should(first.memory.firstLook).equal(at(0));
     should(Object.keys(first.memory.things)).have.length(60);
-    should(first.memory.things['task:F1']).eql({ since: at(0) });
+    should(first.memory.things['task:F1']).eql({ since: at(0), lane: 'doing' });
   });
 
   it('should tell and list nothing inside the first hour, even for a thing seen long ago', () => {
@@ -310,6 +311,69 @@ describe('stuck work: the way up for work its ferret did not move', () => {
 const named = (base: ReturnType<typeof session>, teammate: string) => ({
   ...base,
   config: { ...base.config, teammate },
+});
+
+describe('stuck work: a card whose ferret only woke for a reminder is not forgotten', () => {
+  const quiet = (id = 'F1') =>
+    taskView({ owner: 'worker', assignee: 'worker', id: id as never }, { activity: 'active' });
+
+  it('should keep a remembered task the board no longer calls stale, and say nothing new about it', () => {
+    // Arrange
+    const memory = memoryOf({ 'task:F1': { since: at(0), lane: 'doing' } });
+
+    // Act
+    const early = plan({ minutes: 5 * PERIOD, held: [quiet()], memory });
+
+    // Assert
+    should(early.tell).be.empty();
+    should(early.list).be.empty();
+    should(early.memory.things['task:F1']).eql({ since: at(0), lane: 'doing' });
+  });
+
+  it('should tell the lead ONCE for a task stale, woken by a reminder, stale again, and woken again', () => {
+    // Arrange
+    const first = plan({ minutes: 0, tasks: [stale()] });
+    const woken = plan({ minutes: PERIOD + 10, held: [quiet()], memory: first.memory });
+    const again = plan({ minutes: 2 * PERIOD + 20, tasks: [stale()], memory: woken.memory });
+    const wokenAgain = plan({ minutes: 3 * PERIOD, held: [quiet()], memory: again.memory });
+
+    // Act
+    const toldOnce = [first, woken, again, wokenAgain].flatMap(step => step.tell);
+
+    // Assert
+    should(again.tell).have.length(1);
+    should(toldOnce).have.length(1);
+    should(wokenAgain.tell).be.empty();
+  });
+
+  it('should keep a row it already is while the card is only woken, and drop it when the card itself moves', () => {
+    // Arrange
+    const listed = memoryOf({
+      'task:F1': { since: at(0), lane: 'doing', lead: at(2 * PERIOD), listed: at(3 * PERIOD) },
+    });
+
+    // Act
+    const woken = plan({ minutes: 5 * PERIOD, held: [quiet()], memory: listed });
+    const moved = plan({ minutes: 5 * PERIOD, memory: listed });
+
+    // Assert
+    should(woken.list.map(row => row.key)).eql(['task:F1']);
+    should(moved.list).be.empty();
+    should(moved.memory.things).eql({});
+  });
+
+  it('should begin again for a card that stands in another lane than when it was first seen stuck', () => {
+    // Arrange
+    const memory = memoryOf({ 'task:F1': { since: at(0), lane: 'spec', lead: at(2 * PERIOD) } });
+
+    // Act
+    const moved = plan({ minutes: 3 * PERIOD, tasks: [stale()], memory });
+
+    // Assert
+    should(moved.tell).be.empty();
+    should(moved.list).be.empty();
+    should(moved.memory.things['task:F1']).eql({ since: at(3 * PERIOD), lane: 'doing' });
+  });
 });
 
 describe('stuck work: what a lead is told, and what the owner reads', () => {

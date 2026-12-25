@@ -6,6 +6,7 @@
  */
 import { OfflineRefusedError } from './offline-guard.ts';
 import { stuckItem, type StuckItem } from './stuck-item.ts';
+import type { RememberedTask } from './stuck-unmoved.ts';
 import { planStuckWork, type RestingItem, type StuckMemory, type StuckRow } from './stuck-work.ts';
 import type { TaskView } from '@ferretry/plugin-board/contract';
 import type { WardenSessionView } from './types.ts';
@@ -13,6 +14,11 @@ import type { WardenSessionView } from './types.ts';
 export interface StuckSweepPorts {
   /** Every open task the board calls stale. Throws when the board cannot be read. */
   readonly staleTasks: () => Promise<readonly TaskView[]>;
+  /**
+   * The remembered tasks asked about that the board no longer calls stale but whose card has NOT moved (`stuck-unmoved.ts`).
+   * Throws when the board cannot be read.
+   */
+  readonly unmoved: (remembered: readonly RememberedTask[]) => Promise<readonly TaskView[]>;
   /** Every open agenda item that rests on its ferret. Throws when Asks cannot be read. */
   readonly resting: () => Promise<readonly RestingItem[]>;
   readonly fleet: () => Promise<readonly WardenSessionView[]>;
@@ -63,7 +69,13 @@ export class StuckWorkSweep {
       ports.extra?.() ?? [],
     ]);
     const now = ports.now();
-    const plan = planStuckWork({ tasks, items, fleet, memory, now, enabled, clientName: ports.clientName });
+    // A remembered task the board no longer calls stale is not forgotten for that: its card may only have woken for a reminder.
+    const stale = new Set(tasks.map(task => `task:${task.id}`));
+    const asked = Object.entries(memory?.things ?? {}).flatMap(([key, seen]) =>
+      key.startsWith('task:') && !stale.has(key) ? [{ key, since: seen.since, lane: seen.lane }] : [],
+    );
+    const held = asked.length === 0 ? [] : await ports.unmoved(asked);
+    const plan = planStuckWork({ tasks, held, items, fleet, memory, now, enabled, clientName: ports.clientName });
     const before = memory?.things ?? {};
     const things = { ...plan.memory.things };
     // Other watchers' rows are listed beside ours and carried in the memory while they stay, so a row is news once, not at every look.
