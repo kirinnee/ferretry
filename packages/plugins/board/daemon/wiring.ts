@@ -711,7 +711,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   };
 
   // ── the Find: pages, deltas and counts, each bounded by a page and never the board whole (B3) ───────────────────
-  const findViews = new FindViews({ store, machineId, activity, asks: askLinks, parents, clock });
+  const findViews = new FindViews({ store, machineId, activity, asks: askLinks, parents, clock, reviews, rounds });
   const find = new FindReader({
     store,
     viewsOf: async tasks => await findViews.viewsOf(tasks),
