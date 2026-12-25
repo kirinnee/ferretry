@@ -39,6 +39,7 @@ const need = (reply: Reply, what: string): any => {
 };
 
 const rig = await makeRig(join(OUT, 'gen'));
+const asFerret = { authorization: `Bearer ${rig.token}` };
 await seedFerret(rig, OLD);
 let d: Running = await boot(rig, OLD);
 say(`# old build ${OLD}, home ${rig.home}`);
@@ -66,22 +67,33 @@ const topicBody = (title: string, premise: string, extra: Record<string, unknown
   pinned: [],
   ...extra,
 });
-const makeTopic = async (key: string, title: string, premise: string, extra: Record<string, unknown> = {}) => {
-  const made = need(await call(d, 'POST', '/v1/topics', { topic: topicBody(title, premise, extra) }), `make ${key}`);
+const makeTopic = async (
+  key: string,
+  title: string,
+  premise: string,
+  extra: Record<string, unknown> = {},
+  headers: Record<string, string> = {},
+) => {
+  const made = need(
+    await call(d, 'POST', '/v1/topics', { topic: topicBody(title, premise, extra) }, headers),
+    `make ${key}`,
+  );
   ids[key] = made.id;
   return made as { id: string };
 };
-await step('T1 (pins, 2 tabs)', () =>
-  makeTopic('T1', 'Garden shed rebuild', 'A made-up shed for the topics walk.', {
-    tabs: [
-      { id: 'plan', title: 'Plan', type: 'status', body: 'Frame first, roof second.' },
-      { id: 'notes', title: 'Notes', type: 'notes', body: 'The saw is in the blue box.' },
-    ],
-    pinned: [
-      { id: 'pin-one', text: 'Order the roof boards' },
-      { id: 'pin-two', text: 'Ask the neighbour about the fence' },
-    ],
-  }),
+await step('T1 (made by lead1, so lead1 leads it; 2 tabs)', () =>
+  makeTopic(
+    'T1',
+    'Garden shed rebuild',
+    'A made-up shed for the topics walk.',
+    {
+      tabs: [
+        { id: 'plan', title: 'Plan', type: 'status', body: 'Frame first, roof second.' },
+        { id: 'notes', title: 'Notes', type: 'notes', body: 'The saw is in the blue box.' },
+      ],
+    },
+    asFerret,
+  ),
 );
 await step('T2 (to be archived)', () =>
   makeTopic('T2', 'Window box planting', 'A made-up planter, finished long ago.'),
@@ -121,10 +133,27 @@ await step('T1 versions 2 and 3', async () => {
     const read = need(await call(d, 'GET', `/v1/topics/${ids.T1}`), 'read T1');
     const body = read.topic ?? read.page;
     need(
-      await call(d, 'PUT', `/v1/topics/${ids.T1}`, {
-        etag: read.etag,
-        topic: { ...body, premise: `${body.premise} (v${n})` },
-      }),
+      await call(
+        d,
+        'PUT',
+        `/v1/topics/${ids.T1}`,
+        {
+          etag: read.etag,
+          topic: {
+            ...body,
+            premise: `${body.premise} (v${n})`,
+            ...(n === 2
+              ? {
+                  pinned: [
+                    { id: 'pin-one', text: 'Order the roof boards' },
+                    { id: 'pin-two', text: 'Ask the neighbour about the fence' },
+                  ],
+                }
+              : {}),
+          },
+        },
+        { 'x-fy-topic-owner-write': '1' },
+      ),
       `T1 v${n}`,
     );
   }
@@ -195,7 +224,6 @@ await step('T1: an answered choice', async () => {
   await answerChoice('T1.answered');
 });
 // What a FERRET (lead1, by its own token) raises: the dismissed item and the threads that tasks carry out.
-const asFerret = { authorization: `Bearer ${rig.token}` };
 const ferretItem = async (key: string, topic: string, body: Record<string, unknown>) => {
   const made = need(
     await call(d, 'POST', '/v1/agendas', { item: { ...common(topic), ...body } }, asFerret),
@@ -283,7 +311,10 @@ const writeSpec = async (id: string): Promise<void> => {
   throw new Error(`spec ${id}: never accepted: ${String(ids[`${id}.specrefusal`])}`);
 };
 const toSpec = async (id: string): Promise<void> => {
-  const t = await call(d, 'POST', `/v1/board/tasks/${id}/triage`, { triage: CLEAR });
+  const t = await call(d, 'POST', `/v1/board/tasks/${id}/triage`, {
+    triage: CLEAR,
+    loop: { answer: 'no', why: 'a small made-up job, no loop needed' },
+  });
   if (t.status !== 200) throw new Error(`triage ${id}: ${String(t.status)} ${t.text.slice(0, 400)}`);
   const s = await call(d, 'POST', `/v1/board/tasks/${id}/stage`, { stage: 'spec' });
   if (s.status !== 200) throw new Error(`stage ${id}: ${String(s.status)} ${s.text.slice(0, 400)}`);
