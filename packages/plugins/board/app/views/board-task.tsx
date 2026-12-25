@@ -106,6 +106,11 @@ export function BoardTask({
         to={href}
       >
         <span className="fy-board-card__title">{task.title}</span>
+        {task.loopNow === undefined ? null : (
+          <span className="fy-board-card__now" data-now="">
+            {task.loopNow}
+          </span>
+        )}
         {density === 'side' || preview === '' ? null : <span className="fy-board-card__summary">{preview}</span>}
         <span className="fy-board-card__meta">
           {lane === undefined ? null : (
