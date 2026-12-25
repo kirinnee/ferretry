@@ -180,6 +180,7 @@ describe('with no face chosen', () => {
     await pass(300);
     const before = seen.renders;
     await pass(10_000);
+    process.stderr.write(`LOOP draws in 10 s: ${seen.renders - before}\n`);
     // THE GUARD that stays: a look on and nothing changing is a few draws in 10 s, never hundreds (the old feed said the same rows at every draw: no end).
     expect(seen.renders - before).toBeLessThanOrEqual(20);
   }, 30_000);

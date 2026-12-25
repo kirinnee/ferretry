@@ -318,7 +318,7 @@ function FaceStage({
   // One hub per computer in front: the ferrets of the one before are not shown while the new one has not answered.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `daemon` is the key of the hub.
   const hub = useMemo(() => new FaceFeedHub(), [daemon]);
-  // One props object for the slot: a new one at every draw would draw the panels at every draw (anahy's circle).
+  // One props object for the slot: a new one at every draw would draw the panels at every draw (the circle of feed.ts).
   const feedProps = useMemo(() => ({ feed: hub }), [hub]);
   const maker = useMemo(() => new WorldMaker(() => false), []);
   const [, tick] = useState(0);
