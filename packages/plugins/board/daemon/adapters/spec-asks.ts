@@ -17,7 +17,7 @@ import {
   type SpecClose,
 } from '../lib/work/spec-service.ts';
 import { deriveTaskTitle, NEW_WORK_TITLE } from '../lib/board/task-title.ts';
-import { DONE_BY_MERGE } from '../lib/work/loop-decisions.ts';
+import { DONE_BY_MERGE, MERGED_GREEN } from '../lib/work/loop-decisions.ts';
 import { planItemWords } from '../lib/work/plan-item.ts';
 import { boardKeyOf } from './asks.ts';
 
@@ -58,9 +58,14 @@ export class AsksSpecAsks implements SpecAsks {
 
   async approval(draft: SpecApprovalDraft): Promise<void> {
     const make = draft.task.work?.kind === 'make';
-    const rounds = make && draft.noLoop !== true && draft.byMerge !== true;
-    // Never a promise of a check that nobody makes.
-    const alone = draft.noLoop === true ? 'No other ferret checks it: the plan says no loop.' : DONE_BY_MERGE;
+    const off = draft.loopsOff === true;
+    const rounds = make && !off && draft.noLoop !== true && draft.byMerge !== true;
+    // Never a promise of a check that nobody makes; with Loops off no word of one.
+    const alone = off
+      ? draft.byMerge === true
+        ? `Work starts. ${MERGED_GREEN}`
+        : 'Work starts.'
+      : `Work starts. ${draft.noLoop === true ? 'No other ferret checks it: the plan says no loop.' : DONE_BY_MERGE}`;
     const name = planName(draft);
     const { premise, whereWeAre, context, tabs } = planItemWords({
       name,
@@ -90,7 +95,7 @@ export class AsksSpecAsks implements SpecAsks {
                   detail: rounds
                     ? 'Work starts. When it is built, another ferret checks it.'
                     : make
-                      ? `Work starts. ${alone}`
+                      ? alone
                       : 'Work starts.',
                 },
                 { id: SPEC_CHANGE, label: 'Change', detail: 'Say what should be different.' },
@@ -130,8 +135,7 @@ export class AsksSpecAsks implements SpecAsks {
                 {
                   id: AUTONOMY_OWN,
                   label: 'Keep going on its own',
-                  detail:
-                    'Specs a ferret thought of run on, and the lead decides when to merge. You are asked about risky steps; what rounds cost is not one of them.',
+                  detail: `Specs a ferret thought of run on, and the lead decides when to merge. You are asked about risky steps${draft.loopsOff === true ? '.' : '; what rounds cost is not one of them.'}`,
                 },
                 {
                   id: AUTONOMY_ASK,
@@ -143,7 +147,7 @@ export class AsksSpecAsks implements SpecAsks {
               recommended: AUTONOMY_ASK,
               why: 'Choose whether each spec needs your yes.',
             },
-            after: `Your pick is the topic’s word from then on. On its own, a task a ferret thought of may run rounds without asking you. ${ROUNDS_STOPS}`,
+            after: `Your pick is the topic’s word from then on. On its own, a task a ferret thought of may ${draft.loopsOff === true ? 'be built without asking you.' : `run rounds without asking you. ${ROUNDS_STOPS}`}`,
           },
         ],
         links: { tasks: [], artifacts: [] },

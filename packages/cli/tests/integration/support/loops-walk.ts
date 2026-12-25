@@ -3,7 +3,7 @@
  * `claude`): the ferret's start text, the help, the triage and its answers, the plan and its item, the yes, built, done. It answers what was
  * read, place by place, so a test can say which words stand in it. Fake values only.
  */
-import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { chmod, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { type FreshDaemon, startFreshDaemon } from '../../../../plugins/runtimes/tests/support/fresh-daemon.ts';
 
@@ -15,17 +15,19 @@ export interface Said {
   readonly code: number;
 }
 
-export async function loopsWalk(loops: 'on' | 'off'): Promise<readonly Said[]> {
+/** `said` fills as the walk goes, so a walk that stops shows where. */
+export async function loopsWalk(loops: 'on' | 'off', said: Said[] = []): Promise<readonly Said[]> {
   const daemon: FreshDaemon = await startFreshDaemon({ signedInToClaude: true });
   try {
-    return await walk(daemon, loops);
+    await walk(daemon, loops, said);
+    return said;
   } finally {
     await daemon.stop();
   }
 }
 
-async function walk(daemon: FreshDaemon, loops: 'on' | 'off'): Promise<readonly Said[]> {
-  const said: Said[] = [];
+async function walk(daemon: FreshDaemon, loops: 'on' | 'off', said: Said[]): Promise<void> {
+  const credential = join(daemon.root, 'ferret-credential');
   let lead: { readonly id: string; readonly token: string } | undefined;
   const fy = async (place: string, who: 'owner' | 'lead', args: readonly string[]) => {
     const child = Bun.spawn([process.execPath, FY, ...args], {
@@ -72,9 +74,22 @@ async function walk(daemon: FreshDaemon, loops: 'on' | 'off'): Promise<readonly 
   await config('profiles/plain.yaml', 'contents: []\n');
   // Two runtimes and a repository: with Loops on, a loop could run here.
   for (const name of ['build', 'check']) await config(`runtimes/${name}.yaml`, 'login: test\nprofile: plain\n');
-  await daemon.restart(
-    async () => await writeFile(join(daemon.home, 'config/plugins.yaml'), `work: on\nplugins:\n  loops: ${loops}\n`),
-  );
+  // Through the daemon: a file changed behind its back is held for the owner.
+  await config('plugins.yaml', `work: on\nplugins:\n  loops: ${loops}\n`);
+  await daemon.restart(async () => {
+    // The stand-in keeps this throwaway ferret's own credential, so the walk can speak as the ferret that was really started.
+    const claude = join(daemon.bin, 'claude');
+    await rename(claude, join(daemon.bin, 'claude-tui'));
+    await writeFile(
+      claude,
+      `#!/bin/sh\n[ -z "$FY_SESSION_TOKEN" ] || printf %s "$FY_SESSION_TOKEN" >"${credential}"\nexec "${daemon.bin}/claude-tui" "$@"\n`,
+    );
+    await chmod(claude, 0o755);
+  });
+
+  const { plugins } = (await daemon.call('GET', '/v1/plugins')).json as { plugins: { id: string; on: boolean }[] };
+  const isOn = (id: string): boolean | undefined => plugins.find(each => each.id === id)?.on;
+  if (isOn('board') !== true || isOn('loops') !== (loops === 'on')) throw new Error('the switches did not take');
 
   const started = await daemon.call('POST', '/v1/ferrets', {
     folder: daemon.project,
@@ -91,8 +106,7 @@ async function walk(daemon: FreshDaemon, loops: 'on' | 'off'): Promise<readonly 
     text: await readFile(join(daemon.home, 'state/claude-code/agent-homes', id, 'CLAUDE.md'), 'utf8'),
     code: 0,
   });
-  const tokens = await readFile(join(daemon.home, 'state/ferrets/tokens.json'), 'utf8');
-  lead = { id, token: must(new RegExp(`"${id}"[^}]*?(fys_[A-Za-z0-9_-]+)`, 'u').exec(tokens)?.[1], 'no token') };
+  lead = { id, token: await readFile(credential, 'utf8') };
 
   for (const verb of [
     '',
@@ -112,8 +126,9 @@ async function walk(daemon: FreshDaemon, loops: 'on' | 'off'): Promise<readonly 
       ...['task', 'new', title, '--kind', 'feature', '--ask', ask],
       ...['--ask-source', 'https://example.test/chat/1', '--assignee', id, '--json'],
     ]);
+    const id = must((JSON.parse(made.out || '{}') as { task?: { id: string } }).task?.id, 'no task');
     said.pop();
-    return must((JSON.parse(made.out || '{}') as { task?: { id: string } }).task?.id, 'no task');
+    return id;
   };
   const triage = (task: string, size: string) => [
     ...['task', 'triage', task, '--kind', 'make', '--size', size, '--risk', 'low'],
@@ -121,6 +136,7 @@ async function walk(daemon: FreshDaemon, loops: 'on' | 'off'): Promise<readonly 
   const answer = (value: string) => ['--loop', value, '--loop-why', 'easy to miss'];
   const onlyOn = loops === 'on' ? answer('no') : [];
 
+  await fy('board on', 'owner', ['board', 'on']);
   const small = await wish('Badge colour', 'Make the badge green.');
   await fy('a helper on an untriaged wish', 'lead', ['new', '--task', small, '--runtime', 'build', 'Make it green']);
   await fy('triage without an answer', 'lead', triage(small, 'small'));
@@ -177,7 +193,6 @@ async function walk(daemon: FreshDaemon, loops: 'on' | 'off'): Promise<readonly 
   for (const name of await readdir(join(daemon.home, 'state'), { recursive: true }))
     if (/(queue|outbox|conversation).*\.(jsonl?|txt)$/u.test(name) && name.includes(id))
       said.push({ place: `sent: ${name}`, text: await readFile(join(daemon.home, 'state', name), 'utf8'), code: 0 });
-  return said;
 }
 
 /** The words that say a loop, a round or a second look. */

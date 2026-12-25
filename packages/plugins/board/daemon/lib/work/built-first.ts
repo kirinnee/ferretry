@@ -152,7 +152,7 @@ const planSteps = (task: Task, facts: CaseFacts): string => {
   return [
     ...(task.work.triage === undefined
       ? [
-          `\`fy task triage ${task.id} --kind make --size small --risk low --loop yes|no --loop-why "<one line>" --title "<2 to 5 words that name the wish>"\` (say the true size and risk: tiny, small, medium or large; low, medium or high; and whether a mistake here hurts: loop yes, else no). When the answer says it is at work (tiny), skip ALL steps below: finish it, check it yourself, then put the result on ONE item (\`fy agenda add --file f\`). The item says whether the change is committed.`,
+          `\`fy task triage ${task.id} --kind make --size small --risk low${facts.noRounds === 'off' ? '' : ' --loop yes|no --loop-why "<one line>"'} --title "<2 to 5 words that name the wish>"\` (say the true size and risk: tiny, small, medium or large; low, medium or high${facts.noRounds === 'off' ? '' : '; and whether a mistake here hurts: loop yes, else no'}). When the answer says it is at work (tiny), skip ALL steps below: finish it, check it yourself, then put the result on ONE item (\`fy agenda add --file f\`). The item says whether the change is committed.`,
         ]
       : []),
     ...(task.work.stage === 'spec'
@@ -160,8 +160,8 @@ const planSteps = (task: Task, facts: CaseFacts): string => {
       : [`\`fy task stage ${task.id} spec --reason "the plan comes before the code"\``]),
     `\`fy task spec --template make > ${file}\`, then fill that file in: what you built already, and what is still missing.${marks}`,
     `\`fy task spec ${task.id} --file ${file}\` (${press === undefined ? 'the owner gets it by itself; raise no item' : 'raise no item'}).`,
-    facts.noLoop === true
-      ? `${wait} Then build it, run its checks, and run \`fy task stage ${task.id} built --reason "…"\`. No rounds: it was decided no loop.`
+    facts.noLoop === true || facts.noRounds === 'off'
+      ? `${wait} Then build it, run its checks, and run \`fy task stage ${task.id} built --reason "…"\`.${facts.noLoop === true ? ' No rounds: it was decided no loop.' : ''}`
       : facts.noRounds === undefined
         ? `${wait} Then start its rounds: \`${facts.roundStart}\` ${OTHER_REVIEWER}`
         : `${wait} No review can run here (${noRoundsWords(facts.noRounds)}), so after the yes you finish it yourself and run \`fy task stage ${task.id} built --reason "…"\`.`,
@@ -189,7 +189,7 @@ export const builtFirstMessage = (kind: BuiltFirst, task: Task, facts: CaseFacts
     return `${OPENING}${ref} ${CASE.work} and nobody else looks at it: no review can run here (${noRoundsWords(facts.noRounds)}). When it is finished and committed, run \`fy task stage ${task.id} built --reason "…"\`: ${tinyAndClear(task.work.triage) ? `it goes straight on, with no review and no question for the owner. Put the result on your ONE item as a tiny task always does; if he asked for a loop and none could run, say so there: "You asked for a loop. None could run: <why>."` : 'the owner then gets an item to accept it without a review. Raise none yourself.'}`;
   const why =
     kind === 'before'
-      ? `${CASE.before} the owner said yes to, and nobody has reviewed it`
+      ? `${CASE.before} the owner said yes to${facts.noRounds === 'off' ? '' : ', and nobody has reviewed it'}`
       : `${CASE.work} and its rounds were never started, so nobody has reviewed it`;
   const go =
     kind === 'before'
