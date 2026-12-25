@@ -149,7 +149,7 @@ const toldKey = (login: string, period: BudgetPeriod, startMs: number, hardUsd: 
  * ends before 58 s of the kernel's clock whatever answers (a wait is never longer than what is left of that): config 5 + measure 15, then the list of what runs
  * (5) and the stops (no new one starts after 20 s; the publish runs beside them), under the minute the tick runs at.
  */
-export const LIMITS = {
+const LIMITS = {
   configMs: 5_000,
   refreshMs: 15_000,
   publishMs: 10_000,
