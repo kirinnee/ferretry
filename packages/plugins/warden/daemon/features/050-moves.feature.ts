@@ -150,6 +150,10 @@ function register({
         (await ferrets.get(sessionId as FerretId).catch(() => undefined))?.state === 'stopped',
       ),
     // A ferret the owner drives is moved near its limit only while nobody types in its box (the runner's own look; it presses nothing).
+    // The number of a target, asked of Logins only just before a near-limit move (it reads the free usage number, at most once a minute each).
+    refreshNumbers: async loginIds => {
+      await host.logins?.()?.observeForMove?.(loginIds);
+    },
     drivenQuiet: async sessionId => {
       const seen = await (await ferrets.harness?.(sessionId as FerretId))?.observe?.().catch(() => undefined);
       if (seen?.ok !== true) return 'its screen could not be read';

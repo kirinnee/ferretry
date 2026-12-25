@@ -51,6 +51,12 @@ export interface WardenAutoMovePorts {
    * Absent: a driven ferret is never moved before its limit (`auto-move-near.ts`).
    */
   drivenQuiet?(sessionId: string): Promise<string | undefined>;
+  /**
+   * Ask for a fresh usage number of these logins, because a ferret stands near its limit and the number of its targets is too old
+   * to move on. On demand, just before a move, never by a timer; Logins reads at most once a minute for each login and keeps
+   * only the number. Never rejects; absent: the numbers stay as they were and a target without a fresh one is not moved to.
+   */
+  refreshNumbers?(loginIds: readonly string[]): Promise<void>;
   /** The ferret's own background jobs that keep the move's safety check from passing. Throws when it cannot look. */
   blockingJobs(sessionId: string): Promise<readonly AgentJob[]>;
   /** Stop the ferret's own jobs under its own pane, and nothing else. */

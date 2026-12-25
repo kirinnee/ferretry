@@ -115,6 +115,19 @@ function nearSourceReadingOf(runtime: FleetRuntimeView, facts: PackFleetFacts): 
 const NEAR_TARGET_MAX_AGE_MS = 90_000;
 
 /**
+ * Whether this target's number is too old to move on (or has no stamp, or is from the future): `true` is a number worth asking
+ * Logins for just before a move. `false` is a fresh one; `undefined` is a login the facts do not know, which nothing can ask for.
+ */
+export function nearNumberOld(runtime: FleetRuntimeView, facts: PackFleetFacts): boolean | undefined {
+  const credential = facts.credentials.find(row => row.id === runtime.credential.id);
+  const now = instantMs(facts.now);
+  if (credential === undefined || now === undefined) return undefined;
+  const at = instantMs(credential.usage.at ?? credential.usage.provider?.at);
+  if (at === undefined || at > now + FUTURE_SLACK_MS) return true;
+  return now - at > Math.max(NEAR_TARGET_MAX_AGE_MS, facts.staleAfterMs ?? 0);
+}
+
+/**
  * How full a login is as a TARGET: a reading at most {@link NEAR_TARGET_MAX_AGE_MS} old (never from the future, never without
  * a stamp), the fullest window whose reset is still ahead, and not a login the pane says is cut. An older reading, or none,
  * proves no room: no move.
@@ -122,10 +135,7 @@ const NEAR_TARGET_MAX_AGE_MS = 90_000;
 function nearTargetReadingOf(runtime: FleetRuntimeView, facts: PackFleetFacts): NearLimit | undefined {
   const credential = facts.credentials.find(row => row.id === runtime.credential.id);
   const now = instantMs(facts.now);
-  const at = instantMs(credential?.usage.at ?? credential?.usage.provider?.at);
-  if (credential === undefined || now === undefined || at === undefined) return undefined;
-  if (at > now + FUTURE_SLACK_MS || now - at > Math.max(NEAR_TARGET_MAX_AGE_MS, facts.staleAfterMs ?? 0))
-    return undefined;
+  if (credential === undefined || now === undefined || nearNumberOld(runtime, facts) !== false) return undefined;
   if (
     quotaOf(credential, facts.now, facts.paneLimits?.get(runtime.credential.id), facts.staleAfterMs).state ===
     'exhausted'
@@ -250,12 +260,15 @@ export const nearAsked = (memory: AutoMoveMemory, subject: AutoMoveSubject): boo
   Object.entries(memory.sessions).some(([id, entry]) => id !== subject.id && entry.proposed?.from === subject.agent);
 
 /** The one line it is said with, and the one key per login and window the lead is told under. */
-export function nearNoRoomWords(subject: AutoMoveSubject): { readonly detail: string; readonly key: string } {
+export function nearNoRoomWords(
+  subject: AutoMoveSubject,
+  terminal?: string,
+): { readonly detail: string; readonly key: string } {
   const near = subject.near;
   const resetMs = instantMs(near?.resetsAt);
   const reset = resetMs === undefined ? '' : ` It resets ${pacificOf(resetMs)}.`;
   return {
-    detail: `Not moved although ${becauseOf(subject)}: no other login has room. Nothing is cut yet; it carries on where it is.${reset}`,
+    detail: `Not moved although ${becauseOf(subject)}: no other login has room${terminal === undefined ? '' : ` (${terminal} is the terminal's own sign-in, which a move never reads)`}. Nothing is cut yet; it carries on where it is.${reset}`,
     key: `near|${subject.agent}|${near?.window ?? ''}|${near?.resetsAt ?? ''}`,
   };
 }

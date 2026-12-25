@@ -24,6 +24,7 @@ import {
   nearAsked,
   nearCandidate,
   nearHold,
+  nearNumberOld,
   nearLimitOn,
   nearLimitSubjects,
   nearNoRoomWords,
@@ -108,6 +109,10 @@ export { moveNote } from './auto-move-words.ts';
 /** No login could take the ferret: a DEFINITE answer, reached only after every guard of `failover` (identity, hold, open approval). */
 export class NoMoveTargetError extends Error {}
 
+/** Logins is asked for a fresh number at most once a minute for the whole Warden, and once an hour for a login whose numbers said none has room. */
+const NUMBERS_MIN_GAP_MS = 60_000;
+const NUMBERS_NONE_AGAIN_MS = 60 * 60_000;
+
 export class WardenAutoMoveService {
   /**
    * The one lock every move runs under — a sweep's and a budget stop's alike. The ledger is read and written only
@@ -121,6 +126,9 @@ export class WardenAutoMoveService {
 
   /** The logins a near-limit ferret was moved to in this sweep: one per login, the rest wait for the next sweep's fresh reading. */
   private readonly nearPlaced = new Set<string>();
+  /** When Logins was last asked for a number (the whole Warden: once a minute), and when a login's ask found no room (once an hour). */
+  private lastNumbersMs = 0;
+  private readonly numbersFoundNone = new Map<string, number>();
 
   /** The near-limit "no login has room" lines already said, by login and window: a new turn does not say it again. */
   private readonly nearTold = new Set<string>();
@@ -763,21 +771,35 @@ export class WardenAutoMoveService {
       } else return picked;
     } else {
       facts = await this.ports.facts();
-      const ranked = rankMoveTargets({
-        source: subject,
-        facts,
-        targets: settings.targets,
-        minHeadroomPercent: settings.minHeadroomPercent,
-      });
+      const rank = (known: PackFleetFacts) =>
+        rankMoveTargets({
+          source: subject,
+          facts: known,
+          targets: settings.targets,
+          minHeadroomPercent: settings.minHeadroomPercent,
+        });
+      let ranked = rank(facts);
+      if (subject.near !== undefined) {
+        const refreshed = await this.freshNumbers(subject, ranked.ready, facts, config, nowMs);
+        if (refreshed !== undefined) {
+          facts = refreshed;
+          ranked = rank(facts);
+        }
+      }
       const ready =
         subject.near === undefined ? ranked.ready : nearTargets(ranked.ready, facts, subject, config, this.nearPlaced);
       const [first] = untriedFirst(ready, failedTargets(memory, subject));
       if (first === undefined) {
         // A login that took another ferret in this sweep is a wait for the next sweep's fresh reading, not "no room".
-        if (subject.near !== undefined)
-          return nearTargets(ranked.ready, facts, subject, config, new Set()).length > 0
-            ? { memory, moved: false }
-            : await this.nearNoRoom(subject, memory, nowMs, config);
+        if (subject.near !== undefined) {
+          if (nearTargets(ranked.ready, facts, subject, config, new Set()).length > 0) return { memory, moved: false };
+          // The terminal's own sign-in is never read before a move, so without a number that is there it is no target: no move, and
+          // ONE line to the lead (no question to the owner) that says why.
+          const terminal = ranked.ready.find(
+            runtime => runtime.credential.store === 'host' && nearNumberOld(runtime, facts) === true,
+          );
+          return await this.nearNoRoom(subject, memory, nowMs, config, terminal?.credential.id);
+        }
         const detail = `Not moved although ${because}: no login could take it. ${triedLine(ranked.tried)} ${stayPutWords(subject, config, nowMs)}`;
         const cause: LeadCause = {
           kind: 'cannot_move',
@@ -835,6 +857,67 @@ export class WardenAutoMoveService {
   }
 
   /**
+   * Just before a near-limit move: ask Logins for a fresh number of the candidates whose own is too old (the terminal's own
+   * sign-in too, which the owner allowed on demand). At most once a minute for the whole Warden, and when the numbers then said
+   * none has room, not again for this login and window for an hour. Each ask is written in the journal (ids only). Returns the
+   * facts read again, or `undefined` when nothing was asked.
+   */
+  private async freshNumbers(
+    subject: AutoMoveSubject,
+    ready: readonly FleetRuntimeView[],
+    facts: PackFleetFacts,
+    config: WardenConfig,
+    nowMs: number,
+  ): Promise<PackFleetFacts | undefined> {
+    const { refreshNumbers } = this.ports;
+    if (refreshNumbers === undefined) return undefined;
+    // The terminal's own sign-in is never named: the owner allowed that read for a person's add, sign-in and Check now only.
+    const ids = [
+      ...new Set(
+        ready
+          .filter(runtime => runtime.credential.store !== 'host' && nearNumberOld(runtime, facts) === true)
+          .map(runtime => runtime.credential.id),
+      ),
+    ];
+    if (ids.length === 0) return undefined;
+    const key = `${subject.agent}|${subject.near?.window ?? ''}|${subject.near?.resetsAt ?? ''}`;
+    const none = this.numbersFoundNone.get(key);
+    if (none !== undefined && nowMs - none < NUMBERS_NONE_AGAIN_MS) return undefined;
+    if (nowMs - this.lastNumbersMs < NUMBERS_MIN_GAP_MS) return undefined;
+    this.lastNumbersMs = nowMs;
+    try {
+      await refreshNumbers.call(this.ports, ids);
+    } catch {
+      // A read that did not come is no number: nothing is moved on it.
+    }
+    this.ports.journal.record('fleet.warden_move_number_read', {
+      sessionId: subject.id,
+      agent: subject.agent,
+      logins: ids,
+    });
+    let fresh: PackFleetFacts;
+    try {
+      fresh = await this.ports.facts();
+    } catch {
+      return undefined;
+    }
+    const placeable = nearTargets(
+      rankMoveTargets({
+        source: subject,
+        facts: fresh,
+        targets: config.autoMove.targets,
+        minHeadroomPercent: config.autoMove.minHeadroomPercent,
+      }).ready,
+      fresh,
+      subject,
+      config,
+      new Set(),
+    );
+    if (placeable.length === 0) this.numbersFoundNone.set(key, nowMs);
+    return fresh;
+  }
+
+  /**
    * Near its limit and no login has room: one Activity line, one message to the lead per login and window. Nothing is cut yet,
    * so the owner is not asked, nothing is stopped, and no stop is reported (that begins at the limit).
    */
@@ -843,8 +926,9 @@ export class WardenAutoMoveService {
     memory: AutoMoveMemory,
     nowMs: number,
     config: WardenConfig,
+    terminal?: string,
   ): Promise<Considered> {
-    const { detail, key } = nearNoRoomWords(subject);
+    const { detail, key } = nearNoRoomWords(subject, terminal);
     // Said once per login and window, not again after every new turn of the ferret.
     if (this.nearTold.has(key)) return { memory, moved: false };
     this.nearTold.add(key);
@@ -854,7 +938,13 @@ export class WardenAutoMoveService {
       kind: 'cannot_move',
       from: subject.agent,
       because: becauseOf(subject),
-      why: { code: 'no_login', tried: 'No other login has a fresh reading with room.' },
+      why: {
+        code: 'no_login',
+        tried:
+          terminal === undefined
+            ? 'No other login has a fresh reading with room.'
+            : `No other login has a fresh reading with room; ${terminal} is the terminal's own sign-in, which a move never reads.`,
+      },
       ...(resetAt === undefined || resetAt <= nowMs ? {} : resetFacts({ ...subject, resetAt }, config, nowMs)),
     }).catch(() => undefined);
     return held;
