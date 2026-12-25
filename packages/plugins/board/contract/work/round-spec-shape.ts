@@ -434,12 +434,41 @@ const fenceNote = (markdown: string): string => {
         .join(' ')}`;
 };
 
+/** What the project can say about where CI runs: its GitHub repository (`owner/name`), `null` when it names none, `undefined` when it was not asked. */
+export interface ReadyOptions {
+  readonly repository?: string | null | undefined;
+}
+
+/** What a `check:` line needs and the project cannot give: the rounds read it from CI, which only a GitHub repository has. */
+export const CI_CHECK_WITHOUT_REPOSITORY =
+  'a `check:` line names a CI check, and this project has no GitHub repository, so no CI runs for it. An independent review is done by the rounds: leave that line out. For a test you can run, write `- run: <command> (proves G1)`';
+
+/** The checks of the plan that name a CI check (a `check:` line), by name. */
+const ciChecksOf = (markdown: string): readonly string[] => {
+  const read = readMakeSpec(markdown);
+  return read.ok ? read.value.checks.flatMap(check => (check.kind === 'check' ? [check.name] : [])) : [];
+};
+
 /** A make plan put in the form, and what is still wrong with it after that. */
-export const readyForRounds = (markdown: string): ReadyForRounds => {
+export const readyForRounds = (markdown: string, options: ReadyOptions = {}): ReadyForRounds => {
   const shaped = shapeMakeSpec(markdown);
-  const refusal = roundSpecRefusal(shaped.markdown);
-  if (refusal === undefined) return { ...shaped, refusal: undefined };
-  const block = copyBlock(markdown);
+  // A plan that names CI checks needs a place where they run. What the project can say is known now, so it is said now, with every other fault.
+  const ci = ciChecksOf(shaped.markdown);
+  const refusal = roundSpecRefusal(
+    shaped.markdown,
+    ci.length > 0 && options.repository === null ? [CI_CHECK_WITHOUT_REPOSITORY] : [],
+  );
+  if (refusal === undefined) {
+    const start =
+      ci.length > 0 && typeof options.repository === 'string'
+        ? [
+            `the plan names CI checks (${ci.join(', ')}): \`fy round start\` needs --repo ${options.repository} and --branch <the branch they run on>`,
+          ]
+        : [];
+    return { ...shaped, changes: [...shaped.changes, ...start], refusal: undefined };
+  }
+  // With a CI check the project cannot run, the lines to copy would carry that check back: no block, the answer names the line to change.
+  const block = ci.length > 0 && options.repository === null ? undefined : copyBlock(markdown);
   // The sentence about the command is said only when the checks are at fault; a tool the Board does not know, in a code block, is a guess.
   const read = readMakeSpec(shaped.markdown);
   const checksAtFault = !read.ok && read.error.some(problem => /Built check|no check proves/u.test(problem));

@@ -34,6 +34,7 @@ import {
   parseAutonomyEntry,
   parseSpecEntry,
   type SpecEffects,
+  type SpecRounds,
   type SpecTold,
 } from './lib/work/spec-service.ts';
 import type { WorkHost, WorkPorts } from './lib/work/stage-service.ts';
@@ -52,7 +53,7 @@ export interface SpecWiringPorts {
   /** Whether the board itself starts approved work (`work.dispatch` is on): the lead is then not asked to do what a helper is started for. */
   readonly dispatching?: () => boolean;
   /** Whether rounds are in use (Loops is on): a make spec they cannot read is refused when it is written. */
-  readonly roundsInUse?: () => boolean;
+  readonly rounds?: SpecRounds;
   /** A note on a task by the board, once per `requestId`: where the owner's word is written when no lead can be told. */
   readonly note?: (task: TaskId, text: string, requestId: string) => Promise<void>;
   /** A project's name, for the title of its standing approvals topic (its id when none is known). */
@@ -141,7 +142,7 @@ export function specWiring(wiring: SpecWiringPorts) {
     wiring.host,
     new AsksSpecTopics(wiring.asks, wiring.projectName),
     new AsksSpecAsks(wiring.asks),
-    { ...wiring.effects, told, ...(wiring.roundsInUse === undefined ? {} : { roundsInUse: wiring.roundsInUse }) },
+    { ...wiring.effects, told, ...(wiring.rounds === undefined ? {} : { rounds: wiring.rounds }) },
   );
 
   const refused = (refusal: string, kind: 'gone' | 'transient' | 'final'): SpecApplied => ({ refused: refusal, kind });

@@ -58,6 +58,8 @@ export const workWorld = (
     readonly startRefused?: (task: Task, holder: string, sentence: string) => Promise<void>;
     /** Rounds are in use (Loops is on): a make spec they cannot read is refused when it is written. Absent: off. */
     readonly roundsInUse?: boolean;
+    /** The GitHub repository of the task's project when rounds are in use (default one); `null`: the project names none. */
+    readonly repository?: string | null;
   } = {},
 ) => {
   const store = new MemoryBoardStore(tasks);
@@ -142,7 +144,14 @@ export const workWorld = (
   };
   const spec = new SpecService(workPorts, board, topics, asks, {
     ...(options.pause === undefined ? {} : { pause: options.pause }),
-    ...(options.roundsInUse === true ? { roundsInUse: () => true } : {}),
+    ...(options.roundsInUse === true
+      ? {
+          rounds: {
+            inUse: () => true,
+            repositoryOf: async () => options.repository ?? (options.repository === null ? null : 'pebble/garden'),
+          },
+        }
+      : {}),
   });
   // As the daemon wires it: work starting on a topic asks the topic's word once, whichever way the task got there.
   const work = new WorkService(workPorts, board, (task, caller) => spec.topicWord(task, caller), options.startRefused);

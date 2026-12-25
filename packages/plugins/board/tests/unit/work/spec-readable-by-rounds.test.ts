@@ -47,6 +47,12 @@ const TODAY = {
   'Built check': 'The tests pass and a reviewer reads the change.',
 };
 
+/** Sections with run lines only: no CI, so no repository is needed. */
+const RIGHT_RUN = {
+  'Done when': '- G1: a name not in use comes back unchanged',
+  'Built check': '- run: bun test packages/x (proves G1)',
+};
+
 /** The sections written the way the rounds read them. */
 const RIGHT = {
   'Done when': '- G1: a name not in use comes back unchanged\n- G2: a name in use gets the first free number',
@@ -117,6 +123,51 @@ describe('a make spec the rounds cannot read is refused when it is written', () 
     should(note).containEql({ type: 'note' });
     should(JSON.stringify(note)).containEql('the board put the spec in the form the rounds read');
     should(world.raised.approvals).have.length(1);
+  });
+
+  it('should refuse a check: line when the project names no GitHub repository, with every other fault and the way out', async () => {
+    const record = triage();
+    const world = workWorld([atSpec(record)], { roundsInUse: true, repository: null });
+    const written = spec(record, {
+      'Done when': '- G1: a name in use\n- G2: it is reviewed',
+      'Built check': '- run: bun test packages/x (proves G1)\n- check: independent review (proves G2)\nThe tests pass.',
+    });
+
+    const refused = await refusal(world.spec.write(F1, { markdown: written }, LEAD));
+
+    should(refused.code).equal('invalid');
+    // ONE answer: the unreadable line and the CI check together, with the way out.
+    should(refused.message).containEql('a `Built check` line must be');
+    should(refused.message).containEql('no GitHub repository');
+    should(refused.message).containEql('An independent review is done by the rounds: leave that line out');
+    should(refused.message).containEql('- run: <command> (proves G1)');
+    should(stored(world).work?.spec).equal(undefined);
+    should(world.raised.approvals).have.length(0);
+  });
+
+  it('should tell the lead what start will need when the project has a GitHub repository, and store the plan', async () => {
+    const record = triage();
+    const world = workWorld([atSpec(record)], { roundsInUse: true, repository: 'pebble/garden' });
+    await world.spec.write(
+      F1,
+      {
+        markdown: spec(record, {
+          'Done when': '- G1: a name in use',
+          'Built check': '- check: lint (proves G1)',
+        }),
+      },
+      LEAD,
+    );
+
+    should(stored(world).work?.spec?.markdown).containEql('- check: lint (proves G1)');
+    should(JSON.stringify(stored(world).history)).containEql('--repo pebble/garden');
+  });
+
+  it('should refuse a CI check of a plan whose task has no project repository, but leave a plan of run lines alone', async () => {
+    const record = triage();
+    const world = workWorld([atSpec(record)], { roundsInUse: true, repository: null });
+    await world.spec.write(F1, { markdown: spec(record, RIGHT_RUN) }, LEAD);
+    should(readMakeSpec(stored(world).work?.spec?.markdown ?? '').ok).equal(true);
   });
 
   it('should store a spec the rounds read, and ask the owner as before', async () => {

@@ -226,9 +226,9 @@ export const ROUND_SPEC_EXAMPLE = [
  * repeats a fault says it once), then the right form. `undefined` when it reads. The runner and the Board both call {@link readMakeSpec},
  * so they cannot give two answers for one text.
  */
-export const roundSpecRefusal = (markdown: string): string | undefined => {
+export const roundSpecRefusal = (markdown: string, more: readonly string[] = []): string | undefined => {
   const read = readMakeSpec(markdown);
-  if (read.ok) return undefined;
-  const problems = [...new Set(read.error)];
+  const problems = [...new Set([...(read.ok ? [] : read.error), ...more])];
+  if (problems.length === 0) return undefined;
   return `the rounds could not read this spec, so it is not stored: ${problems.join('; ')}. Example (only the form, not part of this plan):\n${ROUND_SPEC_EXAMPLE}`;
 };

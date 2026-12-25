@@ -123,10 +123,17 @@ export interface SpecEffects {
    */
   told?(event: SpecTold): Promise<void>;
   /**
-   * Whether rounds are in use (Loops is on). Then a make spec the rounds cannot read is refused when it is written, before it is stored or
-   * shown to the owner. Absent: no such check, as before.
+   * What the rounds need to be asked at a write. Absent: no such check, as before.
    */
-  roundsInUse?(): boolean;
+  rounds?: SpecRounds;
+}
+
+/** The two things a write asks about the rounds: are they in use, and where could their CI checks run. */
+export interface SpecRounds {
+  /** Whether rounds are in use (Loops is on). Then a make spec the rounds cannot read is refused when it is written, before it is stored or shown to the owner. */
+  inUse(): boolean;
+  /** The GitHub repository (`owner/name`) the project's folder names, `null` when the project names none (or the task has no project). */
+  repositoryOf(project: BoardProjectId | undefined): Promise<string | null>;
 }
 
 /** What the owner decided about a plan, for the line the task's lead is told. */
@@ -228,7 +235,7 @@ export class SpecService {
         );
       this.requireComplete(work, request.markdown);
       // The plan is put in the form the rounds read BEFORE it is stored: the text the owner approves is the text the rounds read.
-      const rounds = this.shapedForRounds(work, request.markdown);
+      const rounds = await this.shapedForRounds(held, work, request.markdown);
       const markdown = rounds.markdown;
       const version = (work.spec?.version ?? 0) + 1;
       // A bound the discovery or an earlier rewrite crossed stays crossed until a yes settles it.
@@ -380,7 +387,7 @@ export class SpecService {
       const rounds =
         request.markdown === undefined
           ? { markdown: old.markdown ?? '', changes: [] as readonly string[] }
-          : this.shapedForRounds(work, request.markdown);
+          : await this.shapedForRounds(held, work, request.markdown);
       const text = rounds.markdown;
       await this.requireNoLoop(held);
       // The old version's build and proof are history now: the new spec stands on none of it.
@@ -641,14 +648,20 @@ export class SpecService {
    * whose one built check is "merged green" (the merge of its pull requests finishes that task, no rounds), and any case where rounds are
    * not in use.
    */
-  private shapedForRounds(
+  private async shapedForRounds(
+    held: Task,
     work: WorkBlock,
     markdown: string,
-  ): { readonly markdown: string; readonly changes: readonly string[] } {
-    if (this.effects.roundsInUse?.() !== true || work.kind !== 'make' || work.triage?.quick === true)
+  ): Promise<{ readonly markdown: string; readonly changes: readonly string[] }> {
+    const rounds = this.effects.rounds;
+    if (rounds?.inUse() !== true || work.kind !== 'make' || work.triage?.quick === true)
       return { markdown, changes: [] };
     if (asksMergedGreen(markdown)) return { markdown, changes: [] };
-    const ready = readyForRounds(markdown);
+    // Where CI could run is asked of the project only when the plan names a CI check: nothing else needs the answer.
+    const repository = /^\s*(?:[-*+]\s+)?check\s*:/imu.test(markdown)
+      ? await rounds.repositoryOf(held.projectId)
+      : undefined;
+    const ready = readyForRounds(markdown, { repository });
     if (ready.refusal !== undefined) throw new BoardError('invalid', ready.refusal);
     return { markdown: ready.markdown, changes: ready.changes };
   }
