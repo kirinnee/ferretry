@@ -11,7 +11,9 @@
  *
  * THE LOAD: Claude calls the line often and every call would start a program. A small stamp file (the epoch second of the last
  * start, in the ferret's own home, never in the person's `~/.claude`) lets at most one `fy` start through per 30 seconds; the
- * person's own line runs every time regardless. Any fault reading or writing the stamp lets the start through: the number is
+ * person's own line runs every time regardless. Only a call whose input carries a number (`rate_limits`) can start `fy` or spend
+ * the stamp: Claude also runs the line at the start of a session, before any answer, with no number in it, and that call must not
+ * use up the 30 seconds the first real number needs. (A number that arrives inside 30 seconds of a start waits for the next turn's.) Any fault reading or writing the stamp lets the start through: the number is
  * a convenience, the line is never held back for it.
  */
 
@@ -43,19 +45,23 @@ export function usageStatusLine(input: UsageStatusLineInput): Readonly<Record<st
 } {
   const own = input.own?.trim() ?? '';
   const chain = own === '' ? '' : ` --then ${quote(own)}`;
-  // Throttled: only the person's own line runs (its stdin and exit code pass through), or nothing when they have none.
-  const skipped = own === '' ? 'cat >/dev/null' : `exec sh -c ${quote(own)}`;
+  // No number or throttled: only the person's own line runs (its stdin and exit code pass through), or nothing when they have none.
+  const skipped = own === '' ? 'exit 0' : `printf '%s' "$P" | sh -c ${quote(own)}\nexit $?`;
   const command = [
     `S=${quote(input.stamp)}`,
+    // The whole input is read first: the call at the start of a session carries no number, and must not spend the stamp.
+    'P=$(cat)',
+    'case "$P" in *rate_limits*)',
     'N=$(date +%s)',
     'L=$(cat "$S" 2>/dev/null)',
     'case "$L" in ""|*[!0-9]*) L=0;; esac',
     `if [ $((N-L)) -ge ${USAGE_MIN_SECONDS} ] || [ $((N-L)) -lt 0 ]; then`,
     'echo "$N" >"$S" 2>/dev/null',
-    `FY_CREDENTIAL=${quote(input.login)} exec ${quote(input.fyCommand)} statusline${chain}`,
-    'else',
+    `printf '%s' "$P" | FY_CREDENTIAL=${quote(input.login)} ${quote(input.fyCommand)} statusline${chain}`,
+    'exit $?',
+    'fi;;',
+    'esac',
     skipped,
-    'fi',
   ].join('\n');
   return { ...input.extra, type: 'command', command };
 }
