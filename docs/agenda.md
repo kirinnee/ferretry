@@ -1214,10 +1214,13 @@ history, and what to type where a surface has no buttons is on the task's own pa
 (`packages/core/asks/contract/testing/notice-words.ts`) runs on every such item in the tests, and `notice-raisers.test.ts` refuses a raiser of the
 Board, Loops or Asks that is not held to it. What a person or a ferret wrote (a title, a plan's goal) is shown as written.
 
-**Every link says what it is.** A link is a label, a target and a plain `meaning` (`AgendaLink`, at most
-`MAX_AGENDA_TERM_MEANING_LENGTH` characters, the bound a term's meaning has), because the item is
-self-contained: its terms-and-references table lists every term and every PR, task or link with a plain meaning,
-and an address explains nothing. `fy agenda add --link "label=target=meaning"` gives one; `label=target` (new
+**Every link says what it is, and is seen.** A link belongs into the sentence it explains, `[what it is](address)`, where it is a real link.
+One that fits in no sentence is given beside the text: a label, a target and a plain `meaning` (`AgendaLink`, at most
+`MAX_AGENDA_TERM_MEANING_LENGTH` characters, the bound a term's meaning has), because an address explains nothing. The daemon writes the
+ones that no always-open part names (the ask, why, where we are, the recommendation) into the item's tab **Links**, and the page
+draws that tab open under where things stand, with name, address and meaning; the papers of an item file (`links.artifacts`) stand there the
+same way. A link that stands only in a folded place (the background, a further tab), or only where words are plain (a title, a recommendation, an
+answer), is listed too. One case stays: an item that already has six tabs and no "Where we are" gets them on its first tab, which is folded. `fy agenda add --link "label=target=meaning"` gives one; `label=target` (new
 with meanings) and a bare target (the only form before) are read too, and the `--json-file` form takes
 `{"label", "target", "meaning"}`. The label is read only when it looks like one: a word or two without `/`, `?`, `&`
 or `\`, so a bare target with an `=` of its own (`https://host/page?a=b`) stays a target. A target may hold an `=`
@@ -1230,8 +1233,7 @@ belongs to the target: a `?` comes before it (`Run=https://ci/run?id=7`) or an a
 (`Run=https://ci/run?id=7=Failing`) is the case no rule can settle: it is read whole as the target. So whenever a
 labelled link keeps an `=` in its target and no meaning was read, the CLI says so on standard error ("read … as the whole target of …; if
 "Failing" is its meaning, give the link through --json-file"), and `--json-file` gives it unambiguously. The daemon lint warns, never refuses, for a link with no meaning ("say what it is, in
-plain words"). The item view shows the meaning in its terms-and-references table once it lands, and falls back to
-the label for an item raised before meanings existed. The daemon reports `agenda.link-meaning.1` on
+plain words") and for an address that stands in the text with no words. An item raised before links were kept shows only those in its text. The daemon reports `agenda.link-meaning.1` on
 `GET /v1/health`; the CLI sends a meaning only to a daemon that lists it, and when the daemon lacks it (or its
 features cannot be read) sends each link as `label=target` and says it could not confirm the daemon takes link
 meanings. An item the daemon raises on a ferret's behalf (an input form) links its closest agenda with a meaning of
@@ -1312,7 +1314,7 @@ and a part the item does not carry is not drawn:
 | 1   | Title, description, state and stage | the title row (ONE line, a marquee when too long; the quiet controls behind ⋯); on the line under it two small chips, the STATE chip (Needs you · Resting · waiting on Zoe · Resting · working · Snoozed until … · Done) and the STAGE chip (Explainer · Question · Plan to approve · Tracker · Test · Done); then the **description** — the item's summary (its ask, `subject`), drawn whole |
 | 2   | Premise and context                 | the two tinted blocks; long is fine                                                                                                                                                                                                                                                                                                                                                           |
 | 3   | Detailed context                    | `detail`, explained from zero — **folded**                                                                                                                                                                                                                                                                                                                                                    |
-| 4   | Terms and references                | ONE table of every term and every link (PR, task, file, page), a term says what it means; a link is named by its target (drawn by the one reference renderer) and means its label, or nothing when it has none — **folded**                                                                                                                                                                   |
+| 4   | Links                               | the links no sentence holds: name, address and meaning, always **open**                                                                                                                                                                                                                                                                                                                       |
 | 5   | What I need from you                | the ask ([below](#what-i-need-from-you)), why the recommendation, the steps, the impact, then **every task ask with its own buttons** (test steps and Done / Not good, or OK to build); **marked out** (a heavier accent frame and a tint, the heading in the accent) while the item needs the owner                                                                                          |
 | 6   | The live document (tabs)            | **Where we are now** first and open (the answer to the owner's question, decided so far, still open, then `whereWeAre`), **The full picture** (`body`; a review's Reasoning), then the ferret's own tabs — each drawn open and whole, Markdown (an `fy-render` block stays code there)                                                                                                        |
 | 7   | Conversation                        | the owner's and the ferret's words about the item, oldest first, each whole: the log, at the bottom — **folded**                                                                                                                                                                                                                                                                              |
@@ -1350,7 +1352,7 @@ and a part the item does not carry is not drawn:
   scrolls back up to switch. When the ferret answered the owner's question, part 5 says **Answered: see Where we are
   now**, which opens the main tab and brings it into view, so the answer is never missed. One tab draws no tab row: the
   part is drawn under that tab's name.
-- **Folded parts remember.** The detailed context, the terms and references, the conversation and the activity log
+- **Folded parts remember.** The detailed context, the conversation and the activity log
   start closed, each saying how much it holds ("2 entries", "4 messages"); opening one is remembered per
   item on that device (browser storage, read and written defensively — a private window simply starts closed again).
   So is the open tab (`fy.agenda.tab.v1:<item>`): the main tab is the default, and a remembered tab the item no

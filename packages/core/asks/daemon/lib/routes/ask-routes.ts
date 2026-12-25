@@ -22,6 +22,7 @@ import {
   type AgendaResponse,
   type AgendaSnapshot,
   isMachineAgendaId,
+  MAX_AGENDA_TABS,
   readsAgendaHeaders,
   type ResolvedAgendaItem,
 } from '../../../contract/index.ts';
@@ -40,6 +41,8 @@ import {
   AskQueryError,
   AskRefusedError,
   DEFAULT_HOW_TO_RESOLVE,
+  LINKS_TAB_NAME,
+  linksText,
   MAX_WHY,
   NOTICE_BUZZ_URGENCY,
   WARDEN_RAISER,
@@ -335,14 +338,54 @@ function headingOf(
     : { title, howToResolve };
 }
 
-/** The ferret's own tabs, with the main tab and the full picture written as the first two. */
+/**
+ * The links given beside the text (`--link`) that no part the page always draws open, AS TEXT, holds already: where things stand, why, and
+ * what the owner is asked to do. A title, a recommendation and an answer are plain words (an address in them is no link), a notice's ask is
+ * not drawn, and the background and the ferret's further tabs may be folded: a link that stands only there is listed.
+ */
+function linksBeside(request: Extract<AgendaActionRequest, { action: 'add' }>) {
+  const kind = kindOf(request);
+  const { title, howToResolve } = headingOf(kind, request);
+  // The page leaves a why out that only says the title again, or opens the ask below it.
+  const why = squash(request.why);
+  const repeated = why === squash(title) || squash(howToResolve).startsWith(why);
+  const shown = [request.whereWeAre, repeated ? undefined : request.why, kind === 'notice' ? undefined : howToResolve]
+    .filter(text => text !== undefined)
+    .join('\n');
+  return (request.links ?? []).filter(link => !holds(shown, link.target));
+}
+
+const squash = (text: string): string => text.replaceAll(/\s+/gu, ' ').trim().toLowerCase();
+
+/** Whether the text names this very target: `&F1` is not in `&F12`, nor is `/pull/1` in `/pull/12`. */
+function holds(text: string, target: string): boolean {
+  for (let at = text.indexOf(target); at >= 0; at = text.indexOf(target, at + 1))
+    if (!/^(?:[\p{L}\p{N}_/?&=%-]|[.#:][\p{L}\p{N}])/u.test(text.slice(at + target.length))) return true;
+  return false;
+}
+
+/** The ferret's own tabs, with the main tab and the full picture written as the first two, and the links its text does not hold. */
 function tabsOf(request: Extract<AgendaActionRequest, { action: 'add' }>): { tabs?: { name: string; body: string }[] } {
-  const tabs = [
+  const own = ownTabsOf(request);
+  const links = linksText(linksBeside(request));
+  if (links === '') return own.length === 0 ? {} : { tabs: own };
+  // A ferret's own tab of that name keeps its words, with the links after them; an item with no room for one more tab gets them on its first.
+  const named = own.findIndex(tab => tab.name.toLowerCase() === LINKS_TAB_NAME.toLowerCase());
+  const at = named >= 0 ? named : own.length >= MAX_AGENDA_TABS ? 0 : -1;
+  return {
+    tabs:
+      at < 0
+        ? [...own, { name: LINKS_TAB_NAME, body: links }]
+        : own.map((tab, index) => (index === at ? { ...tab, body: `${tab.body}\n\n${links}` } : tab)),
+  };
+}
+
+function ownTabsOf(request: Extract<AgendaActionRequest, { action: 'add' }>): { name: string; body: string }[] {
+  return [
     ...(request.whereWeAre === undefined ? [] : [{ name: 'Where we are', body: request.whereWeAre }]),
     ...(request.body === undefined ? [] : [{ name: 'Full picture', body: request.body }]),
     ...(request.tabs ?? []).map(tab => ({ name: tab.name, body: tab.body })),
   ];
-  return tabs.length === 0 ? {} : { tabs };
 }
 
 /**
@@ -689,7 +732,10 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     const ref = await service.raise('asks', input, meta, near);
     const snapshot = await snapshotFor(call, ferret);
     const created = snapshot.items.find(each => each.id === ref);
-    const warnings = created === undefined || caller === undefined ? [] : lintAgendaWriting(created);
+    const warnings =
+      created === undefined || caller === undefined
+        ? []
+        : lintAgendaWriting({ ...created, ...(request.links === undefined ? {} : { links: request.links }) });
     return jsonResponse({ ...snapshot, ...(warnings.length === 0 ? {} : { warnings }) });
   }
 
