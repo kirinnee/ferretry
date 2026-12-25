@@ -2323,6 +2323,28 @@ describe('native tools: a governed device removes or moves a runtime with ONE pa
     expect(await f.api.get(RuntimeIdSchema.parse('custom'))).toBeDefined();
   });
 
+  test('a file that changes WHILE the passkey is asked for is not written over: refused, the act ends, the change waits', async () => {
+    const f = await fixture();
+    const native = f.generic.assembly(f.base);
+    const removed = await native.catalog.propose({ kind: 'runtime.remove', name: 'custom' });
+    const ends: string[] = [];
+    const applied = native.catalog.apply(removed.id, undefined, undefined, {
+      open: (kind: string) => {
+        // The first look at the file is over: it changes on the machine now.
+        f.host.setConfig('runtimes', {
+          custom: { harness: 'fourth', login: 'key', profile: 'plain', label: 'Changed by hand' },
+        });
+        return { covered: true, end: () => void ends.push(kind) };
+      },
+    });
+    await expect(applied).rejects.toThrow('The runtime configuration could not be written; review it again');
+    expect(ends).toEqual(['runtime.remove']);
+    expect(f.kernel.config.collection(RUNTIME_ITEMS as never).get('custom')).toMatchObject({
+      label: 'Changed by hand',
+    });
+    expect((await native.catalog.read(removed.id))?.state).toBe('pending');
+  });
+
   test('a label asks nothing; off and on are not changes of a native tool here (staging answers 409, no passkey question)', async () => {
     const governed = { fresh: 0 };
     const f = await fixture({ governed });
