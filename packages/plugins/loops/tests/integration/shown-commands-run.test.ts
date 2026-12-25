@@ -51,6 +51,10 @@ Sort the pine ledger.
 
 - run: true (proves G1)
 
+## Fits with the open work
+
+nothing fits: a ledger of its own
+
 ## Approach
 
 Sort the ledger by hand.

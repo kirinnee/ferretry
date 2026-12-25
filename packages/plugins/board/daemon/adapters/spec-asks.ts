@@ -54,6 +54,7 @@ export class AsksSpecAsks implements SpecAsks {
       markdown: draft.markdown,
       riskTags: draft.task.work?.triage?.risk.tags ?? [],
       reasons: draft.reasons,
+      fits: draft.fits,
       loop: draft.loop,
     });
     await this.raise(specEntry(draft.task.id, draft.version), {

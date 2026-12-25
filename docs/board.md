@@ -1435,6 +1435,35 @@ merged by the owner. Git accounts reads the topic's word from here
 (the merge gate and the task's effective topic) and stores nothing: [secrets.md](secrets.md), "A ferret merges only with
 consent".
 
+### How a plan fits the open work
+
+A make plan that is not quick and not tiny has a section `## Fits with the open work` (owner's wish, 19 Dec: "figure out ALL the
+work and how to fit into this work graph"). One line each, four forms and no others: `joins &F12: why`, `replaces &F9: why`,
+`waits for &F7: why`, `nothing fits: why` ("nothing fits" is a valid answer; it must be written). The form is
+`contract/work/fits.ts`, the one reader and writer; a plan written before this stays valid and nothing is asked again.
+
+- **The list.** The ferret that writes the plan is handed every open task of the project, one line each (id, state, whose, goal, files,
+  waits), the alike ones first (the words of the title, the summary and the owner's own ask, a rare word counting more, and the files two
+  tasks both claim), the owner's own tasks before a ferret's. It is in the answer of `fy task triage` for a make task and is
+  `fy task spec <id> --open-work [all]`. It stops at 40 lines or 6,000 bytes and says how many it left out and the command that lists them
+  (`contract/work/open-work.ts`).
+- **One answer.** A plan is refused once, with every fault and lines to copy, when the section is missing, ill formed, or names a task
+  that does not exist, is finished, is in another project, is the task itself, or (`replaces`) is being built, or when a `waits for` would
+  close a loop. On a project with no other open task the Board writes `nothing fits: no other open task (written by Ferretry)` itself.
+- **`waits for`** is the Board's own dependency (`shipped`, its cycle rule included), written in the SAME write as the plan, so a plan
+  that needs no yes never reaches work before its wait exists.
+- **`joins` and `replaces` happen only with the owner's yes**, and the approval item says so before the button under "Your yes also:"
+  (three rows, then "and N more"). A plan that needs no yes from the owner (a topic that runs on its own) may not join or replace.
+  `joins &F12`: the new task becomes a part of &F12 (its child); &F12's plan and rounds are as they were; if &F12 is being built the part
+  waits for it from the instant of the yes. `replaces &F9`: &F9 is dropped with the reason and what waited on it waits on the new task.
+  A task being built is never replaced: a yes stops no ferret (write `waits for`).
+- **Look again at the yes.** Between the writing and the yes a task may have finished, left the project or started: each line is read again
+  against the task as it is now, what no longer fits is not done and is told (one line on the task, and to its lead), the rest holds. Every
+  write is the Board's own task action with a request id made from the owner's answer, so a replay writes nothing twice.
+- **Declared gaps.** The ferret of the task a plan joins gets a note on that task; a real line to it waits for the one place the Board tells
+  ferrets (florinda's 4801). The words are not weighed by a model: the walk with a real model says whether they are enough, and a plan that
+  needs two lists is the next piece. `fy board join` ([work-join.md](work-join.md)) is the read-only preview of the same question.
+
 ## Block kinds (Work wiring E4)
 
 A block is `{ kind, on, freedBy, since }`. The **kind** is an open set (any lowercase word with dashes, so `legal-review`

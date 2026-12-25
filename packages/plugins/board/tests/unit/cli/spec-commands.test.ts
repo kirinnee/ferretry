@@ -38,6 +38,15 @@ class FakeSpec {
     this.calls.push({ verb: 'supersede', id, request });
     return this.answer;
   }
+  list: { lines: string[]; total: number; cut: number } | null = {
+    lines: ['&F2 · ready · Badge colour'],
+    total: 1,
+    cut: 0,
+  };
+  async openWork(id: string, all: boolean) {
+    this.calls.push({ verb: 'openWork', id, request: all });
+    return this.list;
+  }
 }
 
 const controller = (files: Record<string, string> = {}) => {
@@ -182,6 +191,38 @@ describe('ClientSpecGateway', () => {
     ]);
     should(calls[0]?.init).eql({ params: { taskId: 'F7' }, body: { markdown: 'x' } });
     should([written, approved, superseded].map(each => each.card.id)).eql(['F7', 'F7', 'F7']);
+  });
+});
+
+describe('fy task spec --open-work', () => {
+  it('prints the open work with what it is for, writes nothing and asks for the cut list only when told', async () => {
+    const { gateway, output, spec } = controller();
+    await spec.spec('F7', { openWork: true });
+    should(gateway.calls).deepEqual([{ verb: 'openWork', id: 'F7', request: false }]);
+    should(output.lines[0]).containEql('Open work of this project (1 tasks, alike ones first)');
+    should(output.lines[0]).containEql('"## Fits with the open work"');
+    should(output.lines[0]).containEql('&F2 · ready · Badge colour');
+    await spec.spec('F7', { openWork: true, all: true });
+    should(gateway.calls[1]).deepEqual({ verb: 'openWork', id: 'F7', request: true });
+  });
+
+  it('says how many it cut and the command that lists them all', async () => {
+    const { gateway, output, spec } = controller();
+    gateway.list = { lines: ['&F2 · ready · Badge colour'], total: 161, cut: 160 };
+    await spec.spec('F7', { openWork: true });
+    should(output.lines[0]).containEql(
+      'cut: 160 more open tasks are not shown: `fy task spec F7 --open-work all` lists them',
+    );
+  });
+
+  it('says what to write when the project has no other open task, and when the task is asked for no fit', async () => {
+    const { gateway, output, spec } = controller();
+    gateway.list = { lines: [], total: 0, cut: 0 };
+    await spec.spec('F7', { openWork: true });
+    should(output.lines[0]).containEql('write `nothing fits: no other open task`');
+    gateway.list = null;
+    await spec.spec('F7', { openWork: true });
+    should(output.lines[1]).containEql('is asked for no fit');
   });
 });
 

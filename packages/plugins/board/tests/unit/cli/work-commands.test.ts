@@ -178,6 +178,35 @@ describe('WorkController.triage', () => {
     should(gateway.triages).be.empty();
   });
 
+  it('should print the open work after the triage line when the answer carries it, and nothing more when it does not', async () => {
+    // Arrange
+    const { gateway, output, work } = controller();
+    gateway.answer = moveOf(
+      { kind: 'make', stage: 'triage' },
+      {
+        route: 'spec',
+        openWork: { lines: ['&F9 · open · Badge colour'], total: 45, cut: 44 },
+      },
+    );
+
+    // Act
+    await work.triage('F7', FLAGS);
+
+    // Assert
+    const text = output.lines.join('\n');
+    should(text).containEql('&F7 triaged — next: spec');
+    should(text).containEql('&F9 · open · Badge colour');
+    should(text).containEql('44 more open tasks are not shown');
+    should(text).containEql('--open-work all');
+
+    // Act: no list in the answer
+    const second = controller();
+    await second.work.triage('F7', FLAGS);
+
+    // Assert
+    should(second.output.lines.join('\n')).not.containEql('open-work');
+  });
+
   it('should default what the flags leave out: no performance, absolute mode, no discovery, not an emergency', async () => {
     // Arrange
     const { gateway, work } = controller();

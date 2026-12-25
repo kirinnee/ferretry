@@ -71,6 +71,7 @@ const FLAGS = [
 const FORMED: Readonly<Record<string, string>> = {
   '## Done when': '- G1: the badge is green',
   '## Built check': '- run: bun test (proves G1)',
+  '## Fits with the open work': 'nothing fits: a badge of its own',
 };
 
 /** The spec a task needs to leave spec: the kind's own template written as the spec, then the owner's yes (which moves the task to work). */

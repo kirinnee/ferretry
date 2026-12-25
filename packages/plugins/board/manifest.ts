@@ -766,6 +766,7 @@ export default definePlugin({
             flag: '--template <kind>',
             help: 'print the spec template of a kind (find-out | make | act | watch) and write nothing',
           },
+          { flag: '--open-work [all]', help: 'print the open tasks this plan must fit; `all` lifts the cut' },
         ],
       }),
       verb('task approve', {

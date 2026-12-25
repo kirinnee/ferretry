@@ -64,6 +64,9 @@ const spec = (record: TriageRecord = triage()): string =>
       name === 'Decisions' ? '- as it was [rule]' : 'said',
       '',
     ]),
+    '## Fits with the open work',
+    '- nothing fits: these tests are about something else',
+    '',
   ].join('\n');
 
 /** The same plan with its goals and checks the way the rounds read them: with Loops on, a plan they cannot read is refused when it is written. */
@@ -977,7 +980,8 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
       ],
       { rounds: true },
     );
-    await set.wiring.service.write(id(332), { markdown: roundsSpec() }, OWNER);
+    const fits = '## Fits with the open work\n\n- nothing fits: another place, with words of its own\n';
+    await set.wiring.service.write(id(332), { markdown: `${roundsSpec()}\n${fits}` }, OWNER);
     await set.reply(await set.agendaOf('board.spec:F332:v1'), 'approve');
     await set.drain();
     const [told] = await toldAbout(id(332));

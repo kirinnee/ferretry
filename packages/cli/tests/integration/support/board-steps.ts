@@ -16,6 +16,7 @@ const USAGE = /unknown (option|command|verb)|usage:|required option|missing requ
 const FORMED: Readonly<Record<string, string>> = {
   '## Done when': '- G1: the badge is green',
   '## Built check': '- run: bun test (proves G1)',
+  '## Fits with the open work': 'nothing fits: a badge of its own',
 };
 
 /** The Board commands the text gives a lead, in the order it gives them (no Loops command: those are in `loopSteps`). */
