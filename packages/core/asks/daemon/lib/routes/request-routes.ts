@@ -10,6 +10,7 @@ import { AskIdSchema, EndReasonSchema, PromoteSchema, isOwner } from '../../../c
 import { z } from 'zod';
 import type { RequestsService } from '../requests/service.ts';
 import { actorId, refusal, requestIdOf } from './ask-routes.ts';
+import { ownerDoorRefusal, type SubFerretDirectory } from '../sub-ferret/index.ts';
 import { parseBody } from './body.ts';
 
 type Call = CallContext;
@@ -27,7 +28,12 @@ const pathId = (call: Call): string => {
  * and the end of a Request whose cause ended. `service` acts as the `asks` transport; the rules (who may promote, who may close) are the
  * service's and the store's own.
  */
-export function requestRoutes(service: RequestsService) {
+export function requestRoutes(
+  service: RequestsService,
+  /** Who started whom, and Ferretry's own item: a lead that works by itself may not promote an agenda to the owner ({@link ownerDoorRefusal}). */
+  subFerrets?: SubFerretDirectory,
+  passToOwner?: (ferret: string, question: string) => Promise<unknown>,
+) {
   const guarded =
     (handle: (call: Call) => Promise<ApiResponse>): RouteHandler =>
     async call => {
@@ -43,6 +49,18 @@ export function requestRoutes(service: RequestsService) {
       return jsonResponse({ rows: await service.list() });
     }),
     'POST /v1/agendas/:id/promote': guarded(async call => {
+      const by = actorId(call);
+      if (subFerrets !== undefined && !isOwner(by)) {
+        const quiet = await ownerDoorRefusal(
+          subFerrets,
+          by,
+          {
+            words: `The agenda ^${pathId(call)} that your helper wrote needs the owner; you asked for it to become a Request.`,
+          },
+          passToOwner,
+        );
+        if (quiet !== null) throw new NoEffectError(403, quiet, 'forbidden');
+      }
       const body = await parseBody(call.request, PromoteSchema);
       return jsonResponse(
         await service.promote('asks', pathId(call) as never, body, { requestId: requestIdOf(call), by: actorId(call) }),

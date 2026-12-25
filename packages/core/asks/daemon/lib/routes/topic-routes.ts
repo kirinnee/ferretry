@@ -26,13 +26,24 @@ import {
   isOwner,
   requireOwner,
 } from '../../../contract/v2/index.ts';
-import { SUB_FERRET_MAY_ON_AGENDA, type SubFerretDirectory, subFerretRefusal } from '../sub-ferret/index.ts';
+import {
+  ownerDoorRefusal,
+  SUB_FERRET_MAY_ON_AGENDA,
+  type SubFerretDirectory,
+  subFerretRefusal,
+} from '../sub-ferret/index.ts';
 import { headerProblem } from '../topics/header-limit.ts';
 import type { TopicsService } from '../topics/service.ts';
 import { parseBody } from './body.ts';
 import { actorId, refusal, requestIdOf } from './ask-routes.ts';
 
 type Call = CallContext;
+
+/** The words of an item a ferret writes: its title and what it needs from the owner, the ferret's own, as it wrote them. */
+const wordsOfItem = (body: ItemCreate): string =>
+  [body.item.title, body.item.need]
+    .filter((part): part is string => typeof part === 'string' && part.trim() !== '')
+    .join('\n\n');
 
 const notThere = (): never => {
   throw new NoEffectError(404, 'not found', 'not-found');
@@ -59,6 +70,8 @@ export function topicRoutes(
   checks = true,
   /** Who started whom: a sub-ferret raises nothing for the owner, the same refusal as `add` with flags. */
   subFerrets?: SubFerretDirectory,
+  /** Ferretry's own ONE item for a ferret that works by itself and has nobody live above it ({@link ownerDoorRefusal}). */
+  passToOwner?: (ferret: string, question: string) => Promise<unknown>,
 ) {
   const create =
     createWith ??
@@ -90,11 +103,21 @@ export function topicRoutes(
    * a new topic against its own topics, the topic a stopped write left behind) are the service's, inside the ferret's one-at-a-time queue, so two
    * equal adds at once make one; a repeat of a request finds what it made and is never refused.
    */
+  /**
+   * THE DOOR OF A FERRET'S OWN WRITE that makes something new for the owner (an item, a topic, a whole agenda): refused for a sub-ferret as it
+   * always was, and now for every ferret that works by itself ({@link ownerDoorRefusal}; its words are passed on when nobody is above it).
+   * The owner and a daemon part are never asked. A REWRITE of what a ferret already has stays allowed: it makes nothing new.
+   */
+  const reachRefused = async (by: string, words: string): Promise<void> => {
+    if (subFerrets === undefined || isOwner(by)) return;
+    const refused = await subFerretRefusal(subFerrets, by, 'raise an agenda item', SUB_FERRET_MAY_ON_AGENDA);
+    if (refused !== null) throw new NoEffectError(403, refused, 'forbidden');
+    const quiet = await ownerDoorRefusal(subFerrets, by, { words }, passToOwner);
+    if (quiet !== null) throw new NoEffectError(403, quiet, 'forbidden');
+  };
+
   const itemCreated = async (body: ItemCreate, by: string, requestId: string): Promise<object> => {
-    if (subFerrets !== undefined && !isOwner(by)) {
-      const refused = await subFerretRefusal(subFerrets, by, 'raise an agenda item', SUB_FERRET_MAY_ON_AGENDA);
-      if (refused !== null) throw new NoEffectError(403, refused, 'forbidden');
-    }
+    await reachRefused(by, wordsOfItem(body));
     headersHeld(by, { about: body.item.about });
     return await service.createItem('asks', body, { requestId, by }, { near: checks });
   };
@@ -102,6 +125,7 @@ export function topicRoutes(
   return {
     'POST /v1/topics': guarded(async call => {
       const body = await parseBody(call.request, TopicCreateSchema);
+      await reachRefused(actorId(call), [body.topic.title, body.topic.premise].filter(Boolean).join('\n\n'));
       headersHeld(actorId(call), { premise: body.topic.premise, context: body.topic.context });
       return jsonResponse(
         await service.createTopic('asks', body, { requestId: requestIdOf(call), by: actorId(call) }, undefined, {
@@ -148,6 +172,7 @@ export function topicRoutes(
       const either = await parseBody(call.request, eitherBody(AgendaCreateSchema, ItemCreateSchema));
       const by = actorId(call);
       if (either.door === 'item') return jsonResponse(await itemCreated(either.body, by, requestIdOf(call)));
+      await reachRefused(by, [either.body.agenda.title, either.body.agenda.premise].filter(Boolean).join('\n\n'));
       return jsonResponse(await create('asks', either.body, { requestId: requestIdOf(call), by }, checks));
     }),
     'GET /v1/agendas': guarded(async call => {

@@ -746,6 +746,16 @@ describe('an answer that stands only in the chat', () => {
     expect((await run({ events, sends: [], subject: { ...subject, mode: 'auto' } })).sent).toEqual([]);
   });
 
+  test('a ferret that works by itself is never told to use the agenda, whatever its reply asks of the owner', async () => {
+    const asking = [said('user', 'build the report'), said('assistant', ASKING)];
+    const auto = { ...subject, mode: 'auto' } as const;
+    const turn = finishedTurn(asking);
+    if (turn === undefined) throw new Error('no finished turn');
+    expect(attentionNudge(turn, subject, 'fy')).toBeDefined();
+    expect(attentionNudge(turn, auto, 'fy')).toBeUndefined();
+    expect((await run({ events: asking, sends: [], subject: auto })).sent).toEqual([]);
+  });
+
   test('says nothing without agenda mode, and nothing for a helper', async () => {
     expect((await run({ subject: { ...subject, agenda: false } })).sent).toEqual([]);
     expect((await run({ subject: { ...subject, parent: true } })).sent).toEqual([]);
