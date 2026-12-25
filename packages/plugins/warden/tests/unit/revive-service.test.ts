@@ -2,6 +2,7 @@ import type { BootRecoveryRow } from '../../contract/boot-recovery.ts';
 import { describe, it } from 'bun:test';
 import { DEFAULT_WARDEN_CONFIG, type WardenAction, type WardenConfig } from '../../daemon/lib/protocol.ts';
 import should from 'should';
+import { SAY_NOTHING } from '@ferretry/core-ferrets/contract';
 import {
   EMPTY_REVIVE_STATE,
   REVIVE_TMUX_WAIT_TRIES,
@@ -105,6 +106,8 @@ const harness = (
     rows?: Map<string, BootRecoveryRow>;
     autoResume?: () => boolean | undefined;
     startsHeld?: () => boolean;
+    /** Whether the ferret's turn was FINISHED when it ended: true, false, or unknown (undefined; a throw is unknown too). */
+    endedBetweenTurns?: (id: string) => boolean | undefined;
   } = {},
 ): Harness => {
   const leads: LeadRequest[] = [];
@@ -187,6 +190,9 @@ const harness = (
     ...(options.withoutGuard === 'spend' ? {} : { spendHeld: async (login: string) => options.spendHeld?.(login) }),
     ...(options.withoutGuard === 'hold' ? {} : { ownerHold: async (id: string) => options.ownerHold?.(id) }),
     ...(options.cutCommand === undefined ? {} : { cutCommand: async () => options.cutCommand?.() }),
+    ...(options.endedBetweenTurns === undefined
+      ? {}
+      : { endedBetweenTurns: async (id: string) => options.endedBetweenTurns?.(id) }),
     ...(options.moveLogin === undefined
       ? {}
       : {
@@ -253,6 +259,60 @@ describe('auto-revive of a session that died', () => {
       actor: 'auto',
     });
     should(result.actions[0]?.detail).containEql('re-read its last turn');
+  });
+
+  describe('a ferret whose turn was finished before it died comes back silently', () => {
+    it('should type nothing into an auto ferret that was at rest, and say so in the action', async () => {
+      const h = harness({ a: [gone()] }, { endedBetweenTurns: () => true });
+
+      const result = await run(h, [view('a')]);
+
+      should(h.resumed).deepEqual([{ id: 'a', message: SAY_NOTHING }]);
+      should([...result.revived]).deepEqual(['a']);
+      should(result.actions[0]?.detail).containEql('Its turn had finished');
+    });
+
+    it('should type nothing into an interactive ferret that was at rest either', async () => {
+      const h = harness({ p: [gone()] }, { endedBetweenTurns: () => true });
+
+      await run(h, [view('p', { mode: 'interactive' })]);
+
+      should(h.resumed).deepEqual([{ id: 'p', message: SAY_NOTHING }]);
+    });
+
+    it('should keep today\'s text for one cut in the middle of its turn', async () => {
+      const h = harness({ a: [gone()] }, { endedBetweenTurns: () => false });
+
+      await run(h, [view('a')]);
+
+      should(h.resumed[0]?.message).containEql('Re-read your last turn, then continue');
+    });
+
+    it('should keep today\'s text on any doubt: the state unknown, the read failing, or no such read', async () => {
+      for (const options of [
+        { endedBetweenTurns: () => undefined },
+        {
+          endedBetweenTurns: () => {
+            throw new Error('unreadable');
+          },
+        },
+        {},
+      ]) {
+        const h = harness({ a: [gone()] }, options);
+
+        await run(h, [view('a')]);
+
+        should(h.resumed[0]?.message).containEql('Re-read your last turn, then continue');
+      }
+    });
+
+    it('should bring several at rest back and type into none of them', async () => {
+      const h = harness({ a: [gone()], b: [gone()], c: [gone()] }, { endedBetweenTurns: () => true });
+
+      await run(h, [view('a'), view('b'), view('c')]);
+
+      should(h.resumed.map(entry => entry.message)).deepEqual([SAY_NOTHING, SAY_NOTHING, SAY_NOTHING]);
+    });
   });
 
   it('should give an interactive session the notice and no instruction', async () => {
