@@ -3,7 +3,7 @@
  * `claude`): the ferret's start text, the help, the triage and its answers, the plan and its item, the yes, built, done. It answers what was
  * read, place by place, so a test can say which words stand in it. Fake values only.
  */
-import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { chmod, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { type FreshDaemon, startFreshDaemon } from '../../../../plugins/runtimes/tests/support/fresh-daemon.ts';
 
@@ -26,6 +26,7 @@ export async function loopsWalk(loops: 'on' | 'off'): Promise<readonly Said[]> {
 
 async function walk(daemon: FreshDaemon, loops: 'on' | 'off'): Promise<readonly Said[]> {
   const said: Said[] = [];
+  const credential = join(daemon.root, 'ferret-credential');
   let lead: { readonly id: string; readonly token: string } | undefined;
   const fy = async (place: string, who: 'owner' | 'lead', args: readonly string[]) => {
     const child = Bun.spawn([process.execPath, FY, ...args], {
@@ -72,9 +73,17 @@ async function walk(daemon: FreshDaemon, loops: 'on' | 'off'): Promise<readonly 
   await config('profiles/plain.yaml', 'contents: []\n');
   // Two runtimes and a repository: with Loops on, a loop could run here.
   for (const name of ['build', 'check']) await config(`runtimes/${name}.yaml`, 'login: test\nprofile: plain\n');
-  await daemon.restart(
-    async () => await writeFile(join(daemon.home, 'config/plugins.yaml'), `work: on\nplugins:\n  loops: ${loops}\n`),
-  );
+  await daemon.restart(async () => {
+    await writeFile(join(daemon.home, 'config/plugins.yaml'), `work: on\nplugins:\n  loops: ${loops}\n`);
+    // The stand-in keeps this throwaway ferret's own credential, so the walk can speak as the ferret that was really started.
+    const claude = join(daemon.bin, 'claude');
+    await rename(claude, join(daemon.bin, 'claude-tui'));
+    await writeFile(
+      claude,
+      `#!/bin/sh\n[ -z "$FY_SESSION_TOKEN" ] || printf %s "$FY_SESSION_TOKEN" >"${credential}"\nexec "${daemon.bin}/claude-tui" "$@"\n`,
+    );
+    await chmod(claude, 0o755);
+  });
 
   const started = await daemon.call('POST', '/v1/ferrets', {
     folder: daemon.project,
@@ -91,8 +100,7 @@ async function walk(daemon: FreshDaemon, loops: 'on' | 'off'): Promise<readonly 
     text: await readFile(join(daemon.home, 'state/claude-code/agent-homes', id, 'CLAUDE.md'), 'utf8'),
     code: 0,
   });
-  const tokens = await readFile(join(daemon.home, 'state/ferrets/tokens.json'), 'utf8');
-  lead = { id, token: must(new RegExp(`"${id}"[^}]*?(fys_[A-Za-z0-9_-]+)`, 'u').exec(tokens)?.[1], 'no token') };
+  lead = { id, token: await readFile(credential, 'utf8') };
 
   for (const verb of [
     '',
