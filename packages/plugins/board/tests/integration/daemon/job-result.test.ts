@@ -195,7 +195,7 @@ describe('a tiny job', () => {
     expect(w.items()).toHaveLength(1);
     const [item] = w.items();
     expect(item?.title).toBe('Done: Fix the typing mistake');
-    expect(item?.why).toBe('Finished without a loop.');
+    expect(item?.why).toBe('It is finished.');
     expect(item?.context).toBe('nova says: The word is right now. I read the page again.');
     expect(JSON.stringify(item)).not.toMatch(/nobody|reviewed|looked/iu);
 
@@ -263,7 +263,7 @@ describe('a tiny job', () => {
     await w.quiet();
     const [item] = w.items();
     if (item === undefined) throw new Error('there is no item');
-    expect(item.why).toBe('The change lies in the folder, not committed. Finished without a loop.');
+    expect(item.why).toBe('The change lies in the folder, not committed. It is finished.');
     const before = (await w.read()).length;
     await w.ownerAnswer(item.id, 'commit-it');
     const answer = w.asks.answers.filter(each => each.ask === item.id).at(-1);
