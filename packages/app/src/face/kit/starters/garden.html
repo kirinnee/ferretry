@@ -259,8 +259,12 @@
     const h = Math.max(height, 300);
     // The ones drawn one by one: those that need the person first, then the working, waiting and sleeping ones; the rest are a heap.
     const byNeed = [...ferrets].sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || a.id - b.id);
-    const drawn = byNeed.slice(0, ONE_BY_ONE);
-    const heap = byNeed.slice(ONE_BY_ONE);
+    // On a narrow screen fewer are drawn one by one and fewer name themselves: 390 px is only so wide.
+    const narrow = phone || w < 600;
+    const oneByOne = narrow ? 12 : ONE_BY_ONE;
+    const namedMax = narrow ? 4 : NAMED;
+    const drawn = byNeed.slice(0, oneByOne);
+    const heap = byNeed.slice(oneByOne);
     const drawnHeap = heap.slice(0, HEAP_DRAWN);
     const everyWaving = ferrets.filter(f => f.state === 'needs-you');
     const moreWaving = everyWaving.length - drawn.filter(f => f.state === 'needs-you').length;
@@ -278,7 +282,7 @@
     const SKY = Math.round(clamp(h * 0.27, 120, 170));
     const legendBottom = TOP + 36 + 14 + LEGEND.length * 15;
     const heapCols = Math.max(3, Math.floor((w - 24) / 58));
-    const heapZone = hidden.length === 0 ? 0 : Math.ceil(drawnHeap.length / heapCols) * 56 + 44;
+    const heapZone = hidden.length === 0 ? 0 : Math.ceil(drawnHeap.length / heapCols) * 56 + 88;
     // The lawn: feet of the far ferrets stand at LT, of the near ones at LB. Nothing is a row.
     const LT = ferrets.length === 0 ? SKY + 76 : Math.max(SKY + 76, legendBottom + 66);
     const H = Math.round(Math.max(h, LT + 430 + heapZone));
@@ -290,7 +294,11 @@
 
     // A place for each ferret that is the same every time: an evenly spread throw (no grid), by the ferret's rank among the drawn ones.
     const rank = new Map([...drawn].sort((a, b) => a.id - b.id).map((f, at) => [f.id, at]));
+    const waving = drawn.filter(f => f.state === 'needs-you').sort((a, b) => a.id - b.id);
+    const BANDS = [0.3, 0.72, 0.46, 0.88, 0.6, 0.38];
     const home = f => {
+      const j = waving.findIndex(one => one.id === f.id);
+      if (j >= 0) return [pad + ((j + 0.5) / waving.length) * (w - 2 * pad), LT + BANDS[j % BANDS.length] * (LB - LT)];
       const at = rank.get(f.id) ?? 0;
       return [pad + frac(0.5 + 0.7548776662 * (at + 1)) * (w - 2 * pad), LT + frac(0.5 + 0.5698402909 * (at + 1)) * (LB - LT)];
     };
@@ -327,10 +335,16 @@
                <g class="pulse" transform="translate(58 -17)"><circle class="badge" r="10"/><text class="badge-text" y="5">!</text></g>
              </g>`
             : `<g transform="translate(0 ${Math.round(-104 * size)}) scale(${k})"><g class="pulse"><circle class="badge" r="10"/><text class="badge-text" y="5">!</text></g></g>`;
+      // A running ferret leaves three little puffs of dust behind it (nothing in less motion), so one look says "running".
+      const puffs =
+        pose === 'working' && !small
+          ? [0, 1, 2].map(i => `<circle cx="${Math.round(-way * (46 + i * 24) * size)}" cy="${Math.round(-(6 + i * 6) * size)}" r="${((11 - i * 2.5) * size).toFixed(1)}" fill="rgba(140,104,66,${(0.8 - i * 0.2).toFixed(2)})"/>`).join('')
+          : '';
       const showDot = f.state !== 'needs-you' && !small;
       return `<g class="ferret ${f.state}" data-open="${f.id}" role="button" tabindex="0"
           aria-label="${esc(says(f))}" transform="translate(${Math.round(x)} ${Math.round(y)})">
         <rect class="hit" x="-46" y="${Math.round(-100 * size)}" width="92" height="${Math.round(100 * size + (small ? 8 : 34))}" rx="12"/>
+        ${puffs}
         <g transform="scale(${(way * size).toFixed(2)} ${size.toFixed(2)})" style="animation-delay: -${delay}s">${POSE[pose](fur, cream)}</g>
         ${sign}
         ${showDot ? `<circle class="sdot" cx="0" cy="${Math.round(9 + 4 * size)}" r="4"/>` : ''}
@@ -358,7 +372,7 @@
       } else if (f.state === 'working') {
         pose = 'digging';
       }
-      const loud = f.state === 'needs-you' && named < NAMED;
+      const loud = f.state === 'needs-you' && named < namedMax;
       if (loud) named += 1;
       placed.push({ f, x: clamp(x, pad, w - pad), y, way, pose, loud });
     });
@@ -366,7 +380,7 @@
     drawnHeap.forEach((f, at) => {
       const col = at % heapCols;
       const x = 34 + col * ((w - 68) / Math.max(1, heapCols - 1)) + (steady(`${f.name}px`) - 0.5) * 8;
-      const y = heapTop + 44 + Math.floor(at / heapCols) * 56 + (steady(`${f.name}py`) - 0.5) * 8;
+      const y = heapTop + 92 + Math.floor(at / heapCols) * 56 + (steady(`${f.name}py`) - 0.5) * 8;
       placed.push({ f, x, y, way: col % 2 === 0 ? 1 : -1, pose: f.state === 'needs-you' ? 'needs-you' : f.state === 'working' ? 'working' : f.state, loud: false, small: true, heapFerret: true });
     });
     placed.sort((a, b) => a.y - b.y);
@@ -430,8 +444,9 @@
         <text class="pill-text" x="${needsYou === 0 ? 22 : 38}" y="${TOP + 19}">${count}</text>
         ${ferrets.length === 0 ? '' : `<rect class="pill" x="10" y="${TOP + 36}" width="${legendBox}" height="${14 + LEGEND.length * 15}" rx="12"/>${LEGEND.map((line, at) => `<text class="legend" x="20" y="${TOP + 52 + at * 15}">${line}</text>`).join('')}`}
         ${ferrets.length === 0 ? `<text class="quiet" x="${w / 2}" y="${SKY + 110}">No ferrets yet. Start one and it moves in here.</text>` : ''}
-        ${hidden.length === 0 ? '' : `<g class="heapbox" data-tap="heap" role="button" tabindex="0" aria-label="${heapWords}. Tap to see them"><rect class="hit" x="0" y="${Math.round(heapTop)}" width="${w}" height="${heapZone}"/><text class="heap" x="16" y="${Math.round(heapTop + 22)}">${heapWords} · tap to see them</text></g>`}
+        ${hidden.length === 0 ? '' : `<g class="heapbox" data-tap="heap" aria-hidden="true"><rect class="hit" x="0" y="${Math.round(heapTop)}" width="${w}" height="${heapZone}"/></g>`}
         ${bodies}
+        ${hidden.length === 0 ? '' : `<g class="heapbox" data-tap="heap" role="button" tabindex="0" aria-label="${heapWords}. Tap to see them"><rect class="pill" x="8" y="${Math.round(heapTop + 2)}" width="${w - 16}" height="40" rx="16"/><text class="heap" x="20" y="${Math.round(heapTop + 20)}">${heapWords}</text><text class="heap" x="20" y="${Math.round(heapTop + 36)}">tap to see them</text></g>`}
       </svg>
     </main>`;
   });
