@@ -8,14 +8,17 @@
 import type { JevJudgement, TriageDecision } from './jev.ts';
 import { parseStoredWardenConfig } from './config.ts';
 import { jevHeldBy } from './jev-memory.ts';
+import type { SpendStopDay } from './spend-stop.ts';
 import { parseWardenRuntimeState } from './state.ts';
 import { STUCK_QUESTION, type StuckLook, type StuckVerdict, stuckSnapshot, stuckVerdict } from './stuck-judge.ts';
 import type { WardenSweepPorts } from './sweep.ts';
 import {
   guardBackingOff,
   guardHealthAfter,
+  jevUsdThisHour,
   jevWithinBudget,
   recordGuardDecision,
+  recordJevSpend,
   redactTriageSnapshot,
   triageDayFor,
 } from './triage.ts';
@@ -98,6 +101,31 @@ export class WardenStuckAsker {
       ...(judgement.failure === undefined ? {} : { failure: judgement.failure.code }),
     });
     return { verdict, judgement };
+  }
+
+  /** What the stored day and hour have spent of Jev's dollars, the cap, and the price a call is charged at. Throws when the state cannot be read. */
+  async day(): Promise<SpendStopDay> {
+    const config = parseStoredWardenConfig(await this.ports.config.read()).config;
+    const nowMs = this.ports.nowMs();
+    const state = parseWardenRuntimeState(await this.ports.state.read());
+    const today = triageDayFor(state.triageDay, nowMs);
+    return {
+      usd: today.jevUsd,
+      hourUsd: jevUsdThisHour(today, nowMs),
+      capUsd: config.caps.jevUsdPerDay,
+      usdPerMillionInputTokens: config.guard.usdPerMillionInputTokens,
+    };
+  }
+
+  /** Count what a call of ANOTHER asker (the decision API) cost into the same day's dollars. The caller holds the sweep's exclusive section. */
+  async noteSpend(costUsd: number): Promise<void> {
+    if (!(costUsd > 0)) return;
+    const nowMs = this.ports.nowMs();
+    const state = parseWardenRuntimeState(await this.ports.state.read());
+    await this.ports.state.write({
+      ...state,
+      triageDay: recordJevSpend(triageDayFor(state.triageDay, nowMs), costUsd, nowMs),
+    });
   }
 
   /**
