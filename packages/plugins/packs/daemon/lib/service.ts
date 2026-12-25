@@ -19,7 +19,7 @@ import type {
 import { modelVocabulary, promptBans } from '../../contract/index.ts';
 import type { ModelCatalogView } from './catalog.ts';
 import { buildInventory } from './cleanup/inventory.ts';
-import { autoSentence, chooseModel } from './choose.ts';
+import { autoSentence, chooseModel, unreadSentence } from './choose.ts';
 import { automaticOrder, availableModels, type PackFleetFacts } from './recommend.ts';
 import { defaultPrompt, effectiveRouting, fleetModels, routingLine } from './routing.ts';
 
@@ -135,13 +135,15 @@ export class PackService {
    * machine's default.
    */
   async choose(input: StartChooseInput): Promise<StartChoice> {
-    const { settings, facts, available } = await this.snapshot();
+    const { settings, facts, available, routing, models } = await this.snapshot();
     const bin = this.ports.bin;
     if (!settings.config.enabled)
       return {
         ok: false,
         sentence: `${bin} new --auto could not choose a model, so nothing was started: Pack mode is off. Run \`${bin} recommend\` to see every model, then start with --runtime <name>.`,
       };
+    const unread = unreadSentence(promptBans(routing.text, modelVocabulary(models)), input);
+    if (unread !== undefined) return { ok: false, sentence: unread };
     return chooseModel(
       available,
       input,

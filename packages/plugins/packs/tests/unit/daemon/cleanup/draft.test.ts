@@ -114,7 +114,7 @@ describe('checkRewrite', () => {
   it('should cut a rewrite past the routing prompt limit at a sentence and say so, naming how long it was', () => {
     // Arrange
     const sentence = 'Keep the work cheap where it can be. ';
-    const long = sentence.repeat(60).trim();
+    const long = sentence.repeat(Math.ceil((MAX_ROUTING_PROMPT_CHARS * 2) / sentence.length)).trim();
 
     // Act
     const actual = checkRewrite(file({ prompt: long }), INVENTORY);
@@ -212,7 +212,7 @@ describe('checkRewrite', () => {
 
   it('should judge the words of the cut prompt, not of what was cut off', () => {
     // Arrange
-    const prompt = `${'Plan on opus. '.repeat(100)}Then gpt-6.`;
+    const prompt = `${'Plan on opus. '.repeat(Math.ceil((MAX_ROUTING_PROMPT_CHARS * 1.5) / 14))}Then gpt-6.`;
 
     // Act
     const actual = checkRewrite(file({ prompt }), INVENTORY);
