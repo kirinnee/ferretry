@@ -6,7 +6,7 @@ import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { queuedMessageInstruction } from '@ferretry/plugin-conversation/contract';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import type { Instant } from '@ferretry/std';
-import { RoundRoles } from '../../../contract/index.ts';
+import { requiredSections, RoundRoles, triageDepth } from '../../../contract/index.ts';
 import { APPROVED_SPEC } from '../../support/work.ts';
 import { triage } from '../../unit/work/fixtures.ts';
 import { as, boot, makeTask } from './harness.ts';
@@ -117,6 +117,23 @@ const world = async (work: Record<string, unknown> = { stage: 'triage' }) => {
       result: undefined,
     }));
   return { ...base, id: made.id, machine, talk, turn, again, read, items, press, put, ferrets };
+};
+
+/** The plan of a small task, sent as its ferret sends it; `decision` is its one line under Decisions. */
+const writePlan = async (w: Awaited<ReturnType<typeof world>>, decision = '- as it was [rule]') => {
+  const record = triage();
+  const said: Readonly<Record<string, string>> = {
+    Decisions: decision,
+    'Done when': '- G1: the time stands first',
+    'Built check': '- run: `bun test` (proves G1)',
+  };
+  const markdown = requiredSections(record.kind, triageDepth(record))
+    .map(name => `## ${name}\n\n${said[name] ?? 'said'}\n`)
+    .join('\n');
+  return await w.host.request('PUT', `/v1/board/tasks/${w.id}/spec`, {
+    body: { markdown: `# Spec\n\n${markdown}` },
+    headers: as('ferret:f1'),
+  });
 };
 
 const WISH = 'On the small cards, show the time first.';
@@ -370,6 +387,20 @@ describe('the owner’s own "just do it, no plan"', () => {
       headers: as('ferret:f1'),
     });
     expect(back.status).toBe(200);
+    await w.host.stop();
+  });
+
+  test('a written plan that still waited for his yes asks nothing more once he let it begin', async () => {
+    const w = await world({ stage: 'spec', triage: triage() });
+    const sent = await writePlan(w);
+    expect(`${String(sent.status)} ${sent.body}`).toStartWith('200');
+    const asked = () => w.everyAsk().find(ask => ask.raiseKey === `board.spec:${w.id}:v1`)?.state;
+    expect(asked()).toBe('open');
+    await w.talk.send(LEAD, { kind: 'owner' }, { message: HIS });
+    expect((await begin(w, 'not his words, no plan')).status).toBe(409);
+    expect(asked()).toBe('open');
+    expect((await begin(w)).status).toBe(200);
+    expect(asked()).not.toBe('open');
     await w.host.stop();
   });
 
