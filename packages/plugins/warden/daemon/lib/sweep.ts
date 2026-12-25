@@ -397,6 +397,8 @@ export interface WardenStateStore {
 
 export interface WardenConfigStore {
   read(): Promise<unknown>;
+  /** The sentence to show while the settings file cannot be read and the Warden runs with everything off; `undefined` otherwise. */
+  unread?(): string | undefined;
   /**
    * Persist `config` — the settings in effect with the owner's `patch` applied. The patch travels too, so only
    * the changed keys are written. While the file holds an edit the owner has not confirmed yet, the store REFUSES
@@ -834,10 +836,15 @@ export class WardenSweepService {
   async view(): Promise<WardenConfigView> {
     const stored = await this.storedConfig();
     const resolved = await this.resolveLogin(stored.config);
+    const unread = this.ports.config.unread?.();
     return {
       config: stored.config,
       accounts: [...resolved.accounts],
-      warnings: [...stored.warnings, ...wardenConfigWarnings(stored.config, resolved)],
+      warnings: [
+        ...(unread === undefined ? [] : [unread]),
+        ...stored.warnings,
+        ...wardenConfigWarnings(stored.config, resolved),
+      ],
       login: resolved.login,
     };
   }
