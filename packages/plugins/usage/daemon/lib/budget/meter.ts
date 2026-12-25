@@ -157,6 +157,8 @@ const NO_ANSWER = Symbol('no answer');
 
 export class SpendMeter {
   readonly #reads: ReadFlights | undefined;
+  /** The last list of ferrets did not come in time: every amount reads "at least" until one does. */
+  #listLate = false;
   #tracks = new Map<string, FerretTrack>();
   #nowMs = 0;
   #measured = false;
@@ -196,15 +198,15 @@ export class SpendMeter {
   async refresh(sinceMs: number, nowMs: number, budgeted: ReadonlySet<string> = new Set()): Promise<void> {
     this.#nowMs = nowMs;
     const listed = await this.#wait('ferrets', async () => await this.ports.ferrets(sinceMs));
-    if (listed === NO_ANSWER) {
-      // The list of ferrets did not come: nothing is known to have been read this time, so no amount reads whole until one has (what was held stays).
-      for (const track of this.#tracks.values()) if (track.status === 'whole') track.status = 'partial';
-      return;
-    }
+    // A list that did not come is a mark of THIS refresh (no amount reads whole until one has come), never of the tracks: what was held stays,
+    // and the next list that answers makes every ferret what it was.
+    this.#listLate = listed === NO_ANSWER;
+    if (listed === NO_ANSWER) return;
     const live = listed;
     const liveIds = new Set(live.map(ferret => ferret.id));
     const wanted: string[] = [];
-    for (const ferret of live) if (await this.#consider(ferret, budgeted)) wanted.push(ferret.id);
+    const histories = await this.#askHistories(live);
+    for (const ferret of live) if (await this.#consider(ferret, budgeted, histories)) wanted.push(ferret.id);
     await this.#lookThroughArchive(liveIds, budgeted, nowMs, wanted);
     const reads = wanted.length === 0 ? new Map<string, MeterRead>() : await this.#readAll(wanted);
     for (const id of wanted) this.#take(id, reads.get(id) ?? { status: 'unread' });
@@ -237,6 +239,16 @@ export class SpendMeter {
       return;
     }
     this.#archiveOpen = false;
+    // The logins of those it may look up this time are asked beside each other, within one limit together (not one after the other).
+    const lookups = archived
+      .filter(id => {
+        if (liveIds.has(id) || this.#archiveDone.has(id)) return false;
+        const track = this.#tracks.get(id);
+        return !(track !== undefined && (track.status === 'whole' || track.settledEnd));
+      })
+      .slice(0, ARCHIVE_LOOKUPS_PER_REFRESH)
+      .map((id): MeteredFerret => ({ id, login: null, running: false, changedAtMs: undefined }));
+    const histories = await this.#askHistories(lookups);
     let asked = 0;
     let looked = 0;
     for (const id of archived) {
@@ -252,7 +264,7 @@ export class SpendMeter {
       }
       looked += 1;
       this.#archiveSeen.add(id);
-      const read = await this.#consider({ id, login: null, running: false, changedAtMs: undefined }, budgeted);
+      const read = await this.#consider({ id, login: null, running: false, changedAtMs: undefined }, budgeted, histories);
       if (read) {
         asked += 1;
         wanted.push(id);
@@ -270,7 +282,30 @@ export class SpendMeter {
   }
 
   /** Keep what is known of a ferret, and say whether the reader is asked for it this time. */
-  async #consider(ferret: MeteredFerret, budgeted: ReadonlySet<string>): Promise<boolean> {
+  /**
+   * The login histories this refresh needs, asked BESIDE each other: each is limited to the same 5 s from the same start, so a hundred that
+   * hang cost 5 s together, not 5 s each one after the other.
+   */
+  async #askHistories(live: readonly MeteredFerret[]): Promise<ReadonlyMap<string, readonly string[] | undefined | typeof NO_ANSWER>> {
+    const asked = await Promise.all(
+      live
+        .filter(ferret => this.#needsHistory(ferret))
+        .map(async ferret => [ferret.id, await this.#wait(`history:${ferret.id}`, async () => await this.ports.history?.(ferret.id))] as const),
+    );
+    return new Map(asked);
+  }
+
+  /** Whether a ferret's logins are looked up this time: new, changed since (a move is a change), or running. */
+  #needsHistory(ferret: MeteredFerret): boolean {
+    const track = this.#tracks.get(ferret.id);
+    return track === undefined || track.historyKey === undefined || track.historyKey !== (ferret.changedAtMs ?? -1) || (ferret.running ?? true);
+  }
+
+  async #consider(
+    ferret: MeteredFerret,
+    budgeted: ReadonlySet<string>,
+    asked?: ReadonlyMap<string, readonly string[] | undefined | typeof NO_ANSWER>,
+  ): Promise<boolean> {
     let track = this.#tracks.get(ferret.id);
     if (track === undefined) {
       track = {
@@ -299,10 +334,15 @@ export class SpendMeter {
     const key = ferret.changedAtMs ?? -1;
     if (track.historyKey === undefined || track.historyKey !== key || track.running) {
       const before = track.history;
-      const asked = await this.#wait(`history:${ferret.id}`, async () => await this.ports.history?.(ferret.id));
-      track.history = asked === NO_ANSWER ? undefined : (asked ?? undefined);
-      track.historyKey = key;
-      if (track.cells.size > 0 && before?.join('|') !== track.history?.join('|')) track.correcting = true;
+      const answer = asked?.has(ferret.id)
+        ? asked.get(ferret.id)
+        : await this.#wait(`history:${ferret.id}`, async () => await this.ports.history?.(ferret.id));
+      // A history that did not come in time leaves what was known (or nothing known, which reads "at least") and is asked again next time.
+      if (answer !== NO_ANSWER) {
+        track.history = answer ?? undefined;
+        track.historyKey = key;
+        if (track.cells.size > 0 && before?.join('|') !== track.history?.join('|')) track.correcting = true;
+      }
     }
     if (!matters(track, budgeted)) return false;
     // A stopped ferret read whole once and not changed since is not asked for again.
@@ -386,7 +426,8 @@ export class SpendMeter {
     let usdMicros = 0;
     let unpriced = 0;
     let requests = 0;
-    let partial = startMs < windowFloor(this.#nowMs, WINDOW_SPAN_MS) || this.#archiveOpen;
+    // Before the first whole refresh nothing is measured: no ferret is known, so $0 would read as "measured completely".
+    let partial = startMs < windowFloor(this.#nowMs, WINDOW_SPAN_MS) || this.#archiveOpen || !this.#measured || this.#listLate;
     for (const track of this.#tracks.values()) {
       // The logins this ferret may have spent on: its history, its cells, its login now; every budgeted one when not known.
       const touched = new Set<string>(track.history ?? []);

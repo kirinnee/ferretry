@@ -148,14 +148,15 @@ const toldKey = (login: string, period: BudgetPeriod, startMs: number, hardUsd: 
 /**
  * The time limit of each wait inside the step, in milliseconds of the kernel's clock. A polite stop takes at most about 12 s today (5 s
  * of grace for the session to end by itself, then two steps of 2 s each for what is left of its tree), so a stop gets 20 s. The whole step
- * ends in 50 s at the most: config 5 + measure 15 + enforce 30 (the publish runs beside the stops), under the minute the tick runs at.
+ * ends before 58 s of the kernel's clock whatever answers (a wait is never longer than what is left of that): config 5 + measure 15, then the list of what runs
+ * (5) and the stops (no new one starts after 20 s; the publish runs beside them), under the minute the tick runs at.
  */
 export const LIMITS = {
   configMs: 5_000,
   refreshMs: 15_000,
   publishMs: 10_000,
-  /** One login's whole enforce: the list, every stop; what is not stopped by then is looked at again next minute. */
-  enforceMs: 30_000,
+  /** No new stop of a login starts after this long; the ones not asked by then are asked next minute (and the notice waits for them). */
+  startMs: 20_000,
   liveMs: 5_000,
   relocateMs: 3_000,
   stopMs: 20_000,
@@ -166,6 +167,12 @@ export const LIMITS = {
   /** The list of the owner's open limit notices (Asks pages through them). */
   noticesMs: 15_000,
 } as const;
+
+/** The step ends before this long after it began, whatever answers: the next minute never finds it still running. */
+const STEP_MS = 58_000;
+
+/** The one notice waits at most this long for the ferrets that were not asked to stop yet. */
+const UNASKED_WAIT_MS = 3 * 60_000;
 
 /** How many ferrets of one login are stopped at once: a few, not all at once. */
 const STOPS_AT_ONCE = 4;
@@ -184,6 +191,10 @@ interface PendingNotice {
   readonly partial: boolean;
   readonly stopped: readonly BudgetSession[];
   readonly failed: readonly BudgetSession[];
+  /** Not asked to stop yet (the time of this login ran out first). */
+  readonly unasked: readonly BudgetSession[];
+  /** When this notice began to wait. */
+  readonly sinceMs: number;
   readonly relocated: readonly BudgetSession[];
 }
 
@@ -258,6 +269,7 @@ export class BudgetService {
   }
 
   async #tick(): Promise<void> {
+    const startedMs = this.ports.nowMs();
     // CONFIG. A configuration that is late or refuses is not "no budgets": the LAST limits read stay (and nothing is closed on them).
     const read = await this.#reads.read('config', async () => await this.ports.config(), LIMITS.configMs).catch(
       (): typeof LATE => LATE,
@@ -314,7 +326,7 @@ export class BudgetService {
     // THE HARD LIMIT NEVER WAITS ON ANYTHING ELSE. The stops of every login past its hard limit run beside each other and beside the
     // publish of the holds (a fleet that will not publish must not keep a login's ferrets running past their limit), each wait with its own
     // limit. Telling the owner comes AFTER and outside this step; it never holds the next minute.
-    await Promise.all([this.#publish(holds).catch(() => undefined), this.#enforceAll(states).catch(() => undefined)]);
+    await Promise.all([this.#publish(holds).catch(() => undefined), this.#enforceAll(states, startedMs + STEP_MS).catch(() => undefined)]);
     this.#tellLater();
     if (this.#configKnown) this.#settleLater();
   }
@@ -373,11 +385,11 @@ export class BudgetService {
   }
 
   /** Stop what runs on EVERY login past its hard limit, the logins beside each other (one that is slow never holds another). */
-  async #enforceAll(states: ReadonlyMap<string, LoginBudgetState>): Promise<void> {
+  async #enforceAll(states: ReadonlyMap<string, LoginBudgetState>, stepEndMs: number): Promise<void> {
     const over = [...states.values()].filter(state => state.level === 'over_hard');
     // What waits to be told for a limit that no login is past any more is let go (the closing of notices takes care of an item).
     const standing = new Set<string>();
-    await Promise.all(over.map(async state => await this.#enforce(state, standing).catch(() => undefined)));
+    await Promise.all(over.map(async state => await this.#enforce(state, standing, stepEndMs).catch(() => undefined)));
     for (const key of this.#pending.keys()) if (!standing.has(key)) this.#pending.delete(key);
   }
 
@@ -395,13 +407,13 @@ export class BudgetService {
    * stop that is late counts as failed for this minute and is looked at again next minute; the ferret that is being stopped is never asked
    * to stop a second time beside it.
    */
-  async #enforce(state: LoginBudgetState, standing: Set<string>): Promise<void> {
+  async #enforce(state: LoginBudgetState, standing: Set<string>, stepEndMs: number): Promise<void> {
     const period = (['weekly', 'daily'] as const).find(name => state.periods[name]?.level === 'over_hard');
     const over = period === undefined ? undefined : state.periods[period];
     if (period === undefined || over === undefined || over.limit.hard === undefined) return;
     standing.add(toldKey(state.id, period, over.span.startMs, over.limit.hard));
-    const until = this.ports.nowMs() + LIMITS.enforceMs;
-    const left = (ms: number): number => Math.max(1, Math.min(ms, until - this.ports.nowMs()));
+    // Every wait is cut to what is left of the step, so the step ends in time whatever answers.
+    const left = (ms: number): number => Math.max(1, Math.min(ms, stepEndMs - this.ports.nowMs()));
     const live = await this.#reads.read(
       `live:${state.id}`,
       async () => await this.ports.liveSessions(new Set(state.agents)),
@@ -409,11 +421,15 @@ export class BudgetService {
     );
     // The list of what runs on THIS login did not come in time: nothing is known to stop on it this minute (the other logins go on); the next one looks again.
     if (live === LATE || live === BUSY) return;
+    const until = this.ports.nowMs() + LIMITS.startMs;
     const reason = budgetStopReason(state.id, over.limit.hard, period);
     const stopped: BudgetSession[] = [];
     const failed: BudgetSession[] = [];
     const relocated: BudgetSession[] = [];
-    const one = async (session: BudgetSession): Promise<void> => {
+    /** Not asked at all this minute (this login's time ran out first): not told as "could not stop" until it has been asked. */
+    const unasked: BudgetSession[] = [];
+    /** Whether the stop did not answer in time (the worker that asked it then steps back). */
+    const one = async (session: BudgetSession): Promise<boolean> => {
       const moved =
         this.ports.relocate === undefined
           ? false
@@ -421,13 +437,17 @@ export class BudgetService {
             true;
       if (moved) {
         relocated.push(session);
-        return;
+        return false;
       }
-      // Past the time this login has, or still being stopped by an earlier minute's call: not stopped yet, looked at again next minute.
-      const running = [...this.#stopping.values()].filter(login => login === state.id).length;
-      if (this.ports.nowMs() >= until || this.#stopping.has(session.id) || running >= STOPS_AT_ONCE) {
+      // Past the time this login has: not asked this minute, asked next minute (and not told as "could not be stopped" before it was).
+      if (this.ports.nowMs() >= until) {
+        unasked.push(session);
+        return false;
+      }
+      // Still being stopped by an earlier minute's call: asked already, not stopped yet.
+      if (this.#stopping.has(session.id)) {
         failed.push(session);
-        return;
+        return false;
       }
       this.#stopping.set(session.id, state.id);
       const work = this.ports.stop(session, reason);
@@ -446,13 +466,27 @@ export class BudgetService {
         left(LIMITS.stopMs),
       ).catch(() => false as const);
       (answer === true ? stopped : failed).push(session);
+      return answer === LATE;
     };
     const queue = [...live];
+    // A few at a time, MINUS the stops of this login that never ended (they keep their place), but never fewer than one: the ones that hang
+    // must not take every worker, and no worker gives up the ferrets it has not asked.
+    const hung = [...this.#stopping.values()].filter(login => login === state.id).length;
+    const workers = Math.max(1, STOPS_AT_ONCE - hung);
+    let active = Math.min(workers, queue.length);
     await Promise.all(
-      Array.from({ length: Math.min(STOPS_AT_ONCE, queue.length) }, async () => {
-        for (let next = queue.shift(); next !== undefined; next = queue.shift()) await one(next);
+      Array.from({ length: active }, async () => {
+        for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+          // A worker whose stop did not answer steps back (that stop keeps its place), unless it is the last one: the check never stops asking.
+          if ((await one(next)) && active > 1) {
+            active -= 1;
+            return;
+          }
+        }
       }),
     );
+    // What no worker reached was not asked: it is asked next minute, and the notice waits for it.
+    unasked.push(...queue);
     const key = toldKey(state.id, period, over.span.startMs, over.limit.hard);
     if (this.#told.has(key)) return;
     // What this minute stopped joins what earlier minutes stopped before the notice went: a ferret stopped then is no longer running now,
@@ -477,6 +511,8 @@ export class BudgetService {
       partial: over.partial,
       stopped: merged,
       failed: failed.filter(session => !merged.some(done => done.id === session.id)),
+      unasked,
+      sinceMs: before?.sinceMs ?? this.ports.nowMs(),
       relocated: [
         ...(before?.relocated ?? []),
         ...relocated.filter(now => !(before?.relocated ?? []).some(old => old.id === now.id)),
@@ -521,8 +557,10 @@ export class BudgetService {
       this.#pending.delete(key);
       return;
     }
+    // The one notice goes when every ferret has been asked once, or after 3 minutes at the latest (then the ones not asked count as not stopped yet).
+    if (pending.unasked.length > 0 && this.ports.nowMs() - pending.sinceMs < UNASKED_WAIT_MS) return;
     const stopped = [...pending.stopped, ...pending.failed.filter(session => this.#stoppedLate.has(session.id))];
-    const failed = pending.failed.filter(session => !this.#stoppedLate.has(session.id));
+    const failed = [...pending.failed.filter(session => !this.#stoppedLate.has(session.id)), ...pending.unasked];
     const sessions = new Set(pending.agents);
     const anchor =
       stopped[0] ??
