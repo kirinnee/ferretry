@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { err, ok } from '@ferretry/std';
-import { runTool, type ToolHost } from '../../daemon/lib/rebuild/tidy.ts';
+import { runTool, type ToolHost } from '../../daemon/adapters/rebuild/tidy.ts';
 
 const text = (words: string, fails = false): ReadableStream<Uint8Array> =>
   new ReadableStream<Uint8Array>({
@@ -74,7 +74,8 @@ describe('one named tool as the lead', () => {
   test('a tool that outlives its time is asked to end, then ended', async () => {
     const f = fixture({ code: 'waits' });
     const running = runTool(f.host, 'fy-lead', '/w', 'sleep 99', 1000);
-    await Bun.sleep(5);
+    // the tool is started after the limits answer: wait for the one event that says it runs, bounded by what the answer needs
+    for (let turns = 0; turns < 50 && f.timers.length === 0; turns += 1) await Promise.resolve();
     f.timers[0]?.();
     const done = await running;
     expect(!done.ok && done.error).toContain('ran out of time');

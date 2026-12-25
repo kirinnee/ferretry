@@ -108,6 +108,10 @@ const goalsBlock = (facts: SeatFacts): string =>
 const planBlock = (facts: SeatFacts): string =>
   section('THE PLAN:', quote(facts.plan.markdown, 20_000, wholeOf(facts.task)));
 
+/** What a builder is told when its login lets it start again after the limit stopped it half way. */
+export const LOGIN_BACK_WORDS =
+  'Your login was out of what it may spend and stopped you half way. It may run again: your folder is as you left it. Go on where you stopped, run the checks yourself, commit everything, and finish with `fy signal done "<what you built>"`.';
+
 const opening = (facts: SeatFacts, role: string): string =>
   `You are the ${role} of round ${String(facts.round)} (at most ${String(facts.of)} failed rounds are allowed) of task ${facts.task}. Ferretry runs this build loop and your lead started you; you finish with \`fy signal done "<what you did>"\`. Your folder holds the project at commit ${facts.base}. ${LEGEND}`;
 

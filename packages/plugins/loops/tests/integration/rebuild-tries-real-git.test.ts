@@ -23,7 +23,7 @@ import type { RootHandle, SpawnPort } from '@ferretry/kernel/contract';
 import { bunSpawn, systemClock } from '@ferretry/kernel/host';
 import { err, ok } from '@ferretry/std';
 import type { TryFolder, TryRun } from '../../daemon/lib/rebuild/ports.ts';
-import { triesAdapter } from '../../daemon/lib/rebuild/tries-adapter.ts';
+import { triesAdapter } from '../../daemon/adapters/rebuild/tries-adapter.ts';
 
 const cleanup: Array<() => void> = [];
 afterEach(() => {

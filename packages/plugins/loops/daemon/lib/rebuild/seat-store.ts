@@ -78,6 +78,31 @@ export class SeatStore {
     return written.ok;
   }
 
+  /** The same ferret runs again in the SAME turn (it was stopped by its login): its clock begins now, and it counts as running again. */
+  async resumed(seat: StartSeat, ferret: string, at: number): Promise<boolean> {
+    const written = await this.store.write(
+      {
+        caller: SELF_CALLER,
+        requestId: `resumed:${seat.requestId}:${String(seat.generation)}:${String(at)}`,
+        payload: { requestId: seat.requestId, ferret },
+      },
+      [
+        {
+          sql: `UPDATE round_starts SET created_at = ? WHERE task = ? AND round = ? AND slot = ? AND visit = ? AND ferret = ?
+                  AND EXISTS (SELECT 1 FROM round_runs WHERE task = ? AND state = 'active' AND generation = ?)`,
+          params: [at, seat.task, seat.round, seat.slot, seat.visit, ferret, seat.task, seat.generation],
+          expectChanges: 1,
+        },
+        {
+          sql: 'UPDATE round_roles SET ended_at = NULL WHERE task = ? AND round = ? AND ferret = ?',
+          params: [seat.task, seat.round, ferret],
+        },
+      ],
+      { entity: 'round', id: seat.task },
+    );
+    return written.ok;
+  }
+
   /** It stands in the start line and does not run: its clock begins at the last moment it was seen waiting. */
   async stillWaits(seat: Pick<StartSeat, 'task' | 'round'>, ferret: string, at: number): Promise<void> {
     await this.store.writeSelf(

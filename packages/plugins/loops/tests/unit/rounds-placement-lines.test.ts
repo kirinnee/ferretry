@@ -54,6 +54,7 @@ describe('the wiring answers where a PASSED run lives, and nothing for any other
       store,
       rounds,
       reconciler: {} as never,
+      tries: () => ({}) as never,
       needs: { ferrets: { rosterComplete: async () => true, get: async () => undefined } as never },
       uses: { board: OFF, asks: OFF, conversation: OFF, placement: OFF, runtimes: OFF, usage: OFF },
     });

@@ -14,7 +14,7 @@ import {
   sameCommit,
   type CommitFacts,
   type RunName,
-} from './tries.ts';
+} from '../../lib/rebuild/tries.ts';
 
 const SAFE = [
   '-c',

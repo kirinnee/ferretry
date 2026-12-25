@@ -15,7 +15,7 @@ import { History } from '../../daemon/lib/rebuild/history.ts';
 import { type NowDeps, NowSource } from '../../daemon/lib/rebuild/now.ts';
 import { EndedRuns } from '../../daemon/lib/rounds/ended-runs.ts';
 import { type RoundFamily, RunFamily } from '../../daemon/lib/rounds/run-family.ts';
-import type { LoopFerrets, SeatRefusal, Tries } from '../../daemon/lib/rebuild/ports.ts';
+import type { LoopFerrets, SeatRefusal, SeatStop, Tries } from '../../daemon/lib/rebuild/ports.ts';
 import { SeatStore } from '../../daemon/lib/rebuild/seat-store.ts';
 import { createSeatWords } from '../../daemon/lib/rebuild/words.ts';
 import { RoundStore } from '../../daemon/lib/round-store.ts';
@@ -54,6 +54,10 @@ export class LoopFakes extends Fakes {
   seated: Seated[] = [];
   /** A start is refused with this, for as long as it is set. */
   refusal: SeatRefusal | undefined;
+  /** Why a ferret that ended did not say it was done; one that is not named here finished by itself. */
+  endedBy = new Map<string, SeatStop>();
+  /** What stands in the folder now: another word is a new change. */
+  folderNow = 'tree-0';
   /** Every new ferret stands in the start line with this word. */
   line: string | undefined;
   wakeRefused: string | undefined;
@@ -140,7 +144,9 @@ export class LoopFakes extends Fakes {
     look: async ferret => {
       const seen = this.seated.find(each => each.ferret === ferret);
       if (seen === undefined) return { standing: 'gone' };
-      return seen.state === 'ended' ? { standing: 'ended' } : { standing: 'live', waitsFor: seen.waitsFor };
+      const stop = this.endedBy.get(ferret);
+      if (seen.state === 'ended') return stop === undefined ? { standing: 'ended' } : { standing: 'ended', stop };
+      return { standing: 'live', waitsFor: seen.waitsFor };
     },
     wake: async (ferret, words) => {
       if (this.wakeRefused !== undefined) return err(this.wakeRefused);
@@ -148,6 +154,7 @@ export class LoopFakes extends Fakes {
       if (seen.state === 'ended') {
         seen.told.push(words);
         seen.state = 'live';
+        this.endedBy.delete(ferret);
       }
       return this.after(ok(undefined));
     },
@@ -186,6 +193,7 @@ export class LoopFakes extends Fakes {
           return this.after(ok(undefined));
         },
         leftovers: async () => ['left.txt'],
+        snapshot: async () => ok(this.folderNow),
         squash: async message => {
           if (this.changesNothing) return ok({ kind: 'nothing-changed' as const });
           const round = Number(/round ([0-9]+)/u.exec(message)?.[1]);

@@ -96,7 +96,7 @@ export default manifestFragment({
         { flag: '--builder <runtime>', help: 'the runtime of the builder of every round', required: true },
         {
           flag: '--fixer <runtime>',
-          help: "the runtime that repairs a built result which no longer fits the main branch (default: the builder's)",
+          help: "the runtime that repairs the small notes of a passed build, when the owner asks for it (default: the builder's)",
         },
         {
           flag: '--reviewer <runtime>',

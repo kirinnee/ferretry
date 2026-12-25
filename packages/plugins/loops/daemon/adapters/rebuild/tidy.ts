@@ -6,9 +6,9 @@
 import { err, milliseconds, ok, type Result } from '@ferretry/std';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { PlacementApi } from '@ferretry/plugin-terminals/contract';
-import type { Squashed } from './ports.ts';
+import type { Squashed } from '../../lib/rebuild/ports.ts';
 import { keepCommit, resetTo, snapshotTree, withInside, writeCommit, type GitHost, type TryGit } from './try-git.ts';
-import { parseCommit, refRoot } from './tries.ts';
+import { parseCommit, refRoot } from '../../lib/rebuild/tries.ts';
 
 const KEEP_TAIL_BYTES = 8 * 1024;
 const GRACE_MS = 1000;

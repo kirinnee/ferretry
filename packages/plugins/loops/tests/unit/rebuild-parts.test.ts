@@ -401,6 +401,67 @@ describe('the engine’s ferrets', () => {
     expect(await loop.start(REQ)).toMatchObject({ ok: false, error: { kind } });
   });
 
+  describe('a ferret that ended', () => {
+    const STAMP = '2026-12-25T12:00:00.000Z';
+    const stopped = (cause?: Record<string, unknown>) => ({
+      state: 'stopped',
+      stateAt: STAMP,
+      ...(cause === undefined ? {} : { cause }),
+    });
+    const line = (act: string, actor: Record<string, unknown>) => ({ at: STAMP, act, actor, bootId: 'b' });
+    const reading = async (summary: Record<string, unknown>, read: unknown) => {
+      const { states, loop } = port({ causes: async () => read });
+      states.set('x', summary);
+      return await loop.look('x');
+    };
+
+    it('should be finished when its own done ended it, or no cause is on record', async () => {
+      expect(await reading(stopped({ kind: 'completed' }), { kind: 'unavailable' })).toEqual({ standing: 'ended' });
+      expect(await reading(stopped(), { kind: 'unavailable' })).toEqual({ standing: 'ended' });
+    });
+
+    it.each([
+      [
+        'the usage plugin stopped it',
+        { kind: 'plugin', id: 'usage' },
+        'limit',
+        'its login ran out of what it may spend',
+      ],
+      ['the owner stopped it', { kind: 'owner' }, 'other', 'the owner stopped it'],
+      ['the Warden stopped it', { kind: 'warden' }, 'other', 'the Warden stopped it'],
+      ['its lead stopped it', { kind: 'ferret', id: 'lead' }, 'other', 'its lead stopped it'],
+    ])('should say who stopped it: %s', async (_name, actor, by, why) => {
+      const look = await reading(stopped({ kind: 'stopped' }), {
+        kind: 'read',
+        causes: [line('start', { kind: 'owner' }), line('stop', actor)],
+      });
+
+      expect(look).toEqual({ standing: 'ended', stop: { by, why, atMs: Date.parse(STAMP) } });
+    });
+
+    it('should say what ended it when no stop is on record', async () => {
+      const look = await reading(stopped({ kind: 'agent_crashed', exitCode: 1 }), {
+        kind: 'read',
+        causes: [line('start', { kind: 'owner' })],
+      });
+
+      expect(look).toEqual({
+        standing: 'ended',
+        stop: { by: 'other', why: 'the agent exited with code 1', atMs: Date.parse(STAMP) },
+      });
+    });
+
+    it.each([[{ kind: 'unavailable' }], [{ kind: 'absent' }], [{ kind: 'damaged', causes: [], unreadable: 1 }]])(
+      'should say it cannot be read when the cause record cannot (%j)',
+      async read => {
+        expect(await reading(stopped({ kind: 'stopped' }), read)).toMatchObject({
+          standing: 'ended',
+          stop: { by: 'unread' },
+        });
+      },
+    );
+  });
+
   it('should not wait for a runtime that was taken away', async () => {
     const { loop } = port({ start: async () => err({ code: 'refused', reason: 'no such runtime' }) });
 

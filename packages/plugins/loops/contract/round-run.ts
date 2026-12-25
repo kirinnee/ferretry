@@ -42,7 +42,7 @@ export type RoundRepo = z.infer<typeof RoundRepoSchema>;
 export const RoundRuntimesSchema = z
   .strictObject({
     builder: RuntimeNameSchema,
-    /** The runtime of the ferret that repairs a built result which no longer fits the main branch; absent, the builder's. */
+    /** The runtime of the ferret that repairs the small notes of a passed build when the owner asks for it; absent, the builder's. */
     fixer: RuntimeNameSchema.optional(),
     reviewers: z.array(RuntimeNameSchema).min(1).max(2),
     /** The runtime of the ferrets that weigh the findings and think after the third failed round; absent, the first reviewer's. */

@@ -7,7 +7,7 @@
 import type { LoopRole } from '../../../contract/index.ts';
 import { STORED_ROLE } from '../../../contract/index.ts';
 import type { Epoch, Ledger } from '../rounds/ledger.ts';
-import type { LoopFerrets } from './ports.ts';
+import type { LoopFerrets, SeatStop } from './ports.ts';
 import type { SeatRow, SeatStore } from './seat-store.ts';
 
 /** How exact the clock of a waiting ferret is kept: one write a minute, not one at every look. */
@@ -56,7 +56,9 @@ export type SeatState =
   | { readonly kind: 'lost'; readonly why: string };
 
 /** The builder's turn, as its row says it. */
-export type TurnState = SeatState | { readonly kind: 'ended'; readonly ferret: string; readonly overTime?: true };
+export type TurnState =
+  | SeatState
+  | { readonly kind: 'ended'; readonly ferret: string; readonly overTime?: true; readonly stop?: SeatStop };
 
 const inLine = (waitsFor: string): string => `it stands in line for ${waitsFor}`;
 
@@ -152,7 +154,8 @@ export class Seats {
   async look(row: SeatRow, ferret: string, since: number, minutes: number): Promise<TurnState> {
     const { ferrets, seats, nowMs } = this.deps;
     const seen = await ferrets.look(ferret);
-    if (seen.standing !== 'live') return { kind: 'ended', ferret };
+    if (seen.standing !== 'live')
+      return seen.stop === undefined ? { kind: 'ended', ferret } : { kind: 'ended', ferret, stop: seen.stop };
     if (seen.waitsFor !== undefined) {
       if (nowMs() - since >= WAIT_NOTED_MS) await seats.stillWaits(row, ferret, nowMs());
       return { kind: 'waits', why: inLine(seen.waitsFor), ferret };

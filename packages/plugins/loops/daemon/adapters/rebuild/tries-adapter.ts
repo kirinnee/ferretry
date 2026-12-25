@@ -7,7 +7,7 @@
 import { err, ok, type Result } from '@ferretry/std';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { RootHandle } from '@ferretry/kernel/contract';
-import type { Squashed, TryFolder, TryRun, Tries } from './ports.ts';
+import type { Squashed, TryFolder, TryRun, Tries } from '../../lib/rebuild/ports.ts';
 import { tidyFolder, type ToolHost } from './tidy.ts';
 import {
   keepCommit,
@@ -34,7 +34,7 @@ import {
   parseStatus,
   refRoot,
   tryRef,
-} from './tries.ts';
+} from '../../lib/rebuild/tries.ts';
 
 export interface TriesHost extends ToolHost {
   /** The lead's own work folder, as a fenced root handle: the repository the worktree is cut from. */
@@ -192,6 +192,10 @@ export function triesAdapter(host: TriesHost): Tries {
         CHECKS_EXCLUDE,
       ]);
       return status.code === 0 ? parseStatus(status.out) : [];
+    },
+    snapshot: async () => {
+      const standing = await snapshotTree(git, base);
+      return standing.ok ? ok(standing.value.tree) : standing;
     },
     squash: async message => {
       // Off any branch the builder switched to, so nothing later can move it; the commit is made without touching a ref.

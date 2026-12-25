@@ -3,7 +3,10 @@
  * these small interfaces, so it is tested with fakes and `wiring.ts` alone knows who answers. The Board, the lead's head, the clean
  * copy the checks run in and the start gate are today's own ports (`../rounds/ports.ts`) and are called as they are.
  */
+import type { FerretId } from '@ferretry/core-ferrets/contract';
+import type { Clock, RootHandle, SpawnPort } from '@ferretry/kernel/contract';
 import type { Result } from '@ferretry/std';
+import type { PlacementApi } from '@ferretry/plugin-terminals/contract';
 import type { Finding, OpenNeed, RedesignRequest, ReviewSeat, RoundRunRow } from '../../../contract/index.ts';
 import type { LeadStanding } from '../lead-standing.ts';
 import type { Ledger, PendingEntry } from '../rounds/ledger.ts';
@@ -58,6 +61,8 @@ export interface TryFolder {
   reset(n: number): Promise<Result<void, string>>;
   /** Files the builder did not commit (they are in the squash all the same; the builder is told). */
   leftovers(): Promise<readonly string[]>;
+  /** An id of what stands in the folder now (a tree): the same files give the same id, one new change a new one. */
+  snapshot(): Promise<Result<string, string>>;
   /** Everything in the folder as ONE commit on the base, kept under a ref. Asked again on the same files, the same content. */
   squash(message: string): Promise<Result<Squashed, string>>;
   /** Puts the folder on `sha`, runs the named tools there and answers a new commit on the SAME base, or nothing changed. */
@@ -88,6 +93,20 @@ export interface Tries {
   close(run: TryRun): Promise<Result<{ readonly kept?: string | undefined }, string>>;
 }
 
+/** What a tries adapter stands on: the kernel's spawn and clock, the lead's work root, Ferretry's worktrees root, and the limits a tool runs inside. */
+export interface TriesHostPort {
+  readonly spawn: SpawnPort;
+  readonly clock: Clock;
+  readonly placement: () => PlacementApi | undefined;
+  /** The lead's own work folder, as a fenced root handle: the repository the worktree is cut from. */
+  readonly work: (ferret: FerretId) => RootHandle;
+  /** Ferretry's own worktrees root, where every folder of a loop lives. */
+  readonly worktrees: () => RootHandle;
+}
+
+/** Makes the tries over a host: `adapters/rebuild/tries-adapter.ts` answers it, and the daemon's entry hands it in. */
+export type TriesFor = (host: TriesHostPort) => Tries;
+
 // ── ferrets ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 export interface SeatStart {
@@ -99,8 +118,20 @@ export interface SeatStart {
   readonly prompt: string;
 }
 
+/** Why a ferret that ended did not finish: only the cause `completed` (its own `fy signal done`) is an end of work. */
+export interface SeatStop {
+  /** `limit`: its login ran out, it goes on when the login may start. `other`: somebody or something else ended it, the round is unfinished. `unread`: the cause could not be read. */
+  readonly by: 'limit' | 'other' | 'unread';
+  /** One plain sentence for the lead. */
+  readonly why: string;
+  /** When it ended. */
+  readonly atMs: number;
+}
+
 export interface SeatLook {
   readonly standing: 'live' | 'ended' | 'gone';
+  /** Set only for a ferret that ended and did not say it was done. */
+  readonly stop?: SeatStop | undefined;
   /** It stands in the machine's start line and does not run yet: what it waits for, so "waits for <this>" can be said ("memory, 2 ahead of it"). */
   readonly waitsFor?: string | undefined;
 }
