@@ -72,8 +72,6 @@ describe('agenda contributes FY_AGENDA to launch.parts (ports-pending: [contribu
       expect(await source.parts(spec('f2'))).toEqual([part(RULES_COMPACTION)]);
       const words = JSON.stringify(RULES_COMPACTION);
       expect(words).not.toMatch(/topic|item/u);
-      for (const each of [RULES_COMPACTION, ...HELD_COMPACTION])
-        for (const text of Object.values(each)) expect(String(text)).not.toMatch(/['%]/u);
     } finally {
       await host.stop();
     }

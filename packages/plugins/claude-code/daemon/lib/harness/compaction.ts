@@ -19,8 +19,10 @@
 import {
   type CompactionExtras,
   type ContextLoss,
+  COMPACTION_FOLDER_PLACEHOLDER,
   COMPACTION_KEEP_LINES,
   COMPACTION_REABSORB_LINES,
+  COMPACTION_SESSION_PLACEHOLDER,
   FERRET_SESSIONS_FOLDER,
   compactionKeepLines,
   compactionPageTemplate,
@@ -44,7 +46,7 @@ export const CLAUDE_CLEAR_MATCHER = 'clear';
 /** `printf` argument for the session id: the launch's own, or a plain word when a pane has none. */
 const SESSION = '"${FY_SESSION_ID:-<your session id>}"';
 
-/** What the ferret reads again after a compaction: the one text every harness hands its ferret. `%s` is its session id (the same argument, three times). */
+/** What the ferret reads again after a compaction: the one text every harness hands its ferret. */
 export const CLAUDE_REABSORB_LINES = COMPACTION_REABSORB_LINES;
 
 /** What the summary must keep, printed before the compaction. */
@@ -53,16 +55,31 @@ export const CLAUDE_KEEP_LINES = COMPACTION_KEEP_LINES;
 /** `printf` argument for the ferret's own session folder: `FY_HOME` (every launch hands the pane) + the folder Ferrets keeps sessions in + the id. */
 const FOLDER = `"\${FY_HOME:-<your Ferretry home>}/${FERRET_SESSIONS_FOLDER}/\${FY_SESSION_ID:-<your session id>}"`;
 
-const print = (lines: readonly string[], args: string): string => `printf '${lines.join('\\n')}\\n' ${args}; exit 0`;
+const PLACEHOLDERS = new RegExp(`[${COMPACTION_SESSION_PLACEHOLDER}${COMPACTION_FOLDER_PLACEHOLDER}]`, 'gu');
 
-/** The lines as a `printf` format and its arguments, in the order the placeholders stand: `%s` is the session id, `%F` the session folder. */
+/**
+ * The lines as a `printf` format inside single quotes, and its arguments in the order the placeholders stand. The lines can hold the OWNER'S OWN WORDS
+ * (a rule in force), so every character `printf` or the shell would read is spelled out: none of them ends the quote or runs anything.
+ */
 const spell = (lines: readonly string[]): { readonly format: string; readonly args: string } => {
   const text = lines.join('\n');
-  const args = [...text.matchAll(/%[sF]/gu)].map(each => (each[0] === '%F' ? FOLDER : SESSION)).join(' ');
-  return { format: text.replaceAll('%F', '%s').replaceAll('\n', '\\n'), args };
+  const args = [...text.matchAll(PLACEHOLDERS)]
+    .map(each => (each[0] === COMPACTION_FOLDER_PLACEHOLDER ? FOLDER : SESSION))
+    .join(' ');
+  const literal = text
+    .replaceAll('\\', '\\\\')
+    .replaceAll('%', '%%')
+    .replaceAll("'", () => "'\\''")
+    .replaceAll('\n', '\\n');
+  return { format: literal.replaceAll(PLACEHOLDERS, '%s'), args };
 };
 
-export const CLAUDE_KEEP_COMMAND = print(CLAUDE_KEEP_LINES, '');
+const print = (lines: readonly string[]): string => {
+  const { format, args } = spell(lines);
+  return `printf '${format}\\n' ${args}; exit 0`;
+};
+
+export const CLAUDE_KEEP_COMMAND = print(CLAUDE_KEEP_LINES);
 
 /** How long the hook waits for `fy agenda all` before it stops it: the command ends itself at 2.5 s, this is the net for a start that hangs. */
 const PAGE_WAIT_SECONDS = 4;
@@ -75,8 +92,7 @@ const PAGE_WAIT_SECONDS = 4;
  */
 const reabsorbCommand = (extras?: readonly CompactionExtras[], cause: ContextLoss = 'compact'): string => {
   const page = compactionPageTemplate(extras, cause);
-  const plain = spell(compactionReabsorbTemplate(extras, cause));
-  const sentence = `printf '${plain.format}\\n' ${plain.args}; exit 0`;
+  const sentence = print(compactionReabsorbTemplate(extras, cause));
   if (page === undefined) return sentence;
   const [head, tail] = [spell(page.before), spell(page.after)];
   return [
@@ -98,7 +114,7 @@ export const CLAUDE_CLEAR_COMMAND = reabsorbCommand(undefined, 'clear');
  * without the agenda no page is asked for.
  */
 export const claudeCompactionHooks = (extras?: readonly CompactionExtras[]) => ({
-  PreCompact: [{ hooks: [{ type: 'command', command: print(compactionKeepLines(extras), '') }] }],
+  PreCompact: [{ hooks: [{ type: 'command', command: print(compactionKeepLines(extras)) }] }],
   SessionStart: [
     {
       matcher: CLAUDE_COMPACT_MATCHER,

@@ -18,11 +18,12 @@ export const RULES_COMPACTION: CompactionExtras = {
   page: 'Your rules in force are printed below, as of now; `fy agenda rules` prints them again.',
   keep: 'the rules in force from the owner (their ids and words)',
   reread: 'the rules',
+  says: 'rules',
 };
 
 /**
  * What a lead reads again after a compaction besides its rules: its topics and its items. The page of `fy agenda all` holds both, so they fall
- * away where it is printed. (No `'` and no `%` in the words: Claude prints them through `printf '…'`.)
+ * away where it is printed.
  */
 export const HELD_COMPACTION: readonly CompactionExtras[] = [
   {
