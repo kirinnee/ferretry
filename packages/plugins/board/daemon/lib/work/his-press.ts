@@ -1,0 +1,137 @@
+/**
+ * "BUILD IT" IS THE YES TO A SMALL PLAN (docs/board.md "His press is the yes"). A ferret answered the owner's question and showed what
+ * it would build; he pressed "Build it". The plan of exactly that needs no second yes. This module is the pure half: which press can be
+ * the yes to which plan. The daemon reads the presses from what Asks stored (`adapters/owner-answers.ts`), never from a ferret's words.
+ *
+ * WHENEVER IN DOUBT, HE IS ASKED: a press that could be about something else, more than one press, an item that showed him nothing, a plan
+ * that is bigger, risky or holds a new decision. What no program can see is whether the plan stays within what the item showed: that is
+ * the ferret's word, so it marks what it added, and an added decision asks.
+ */
+import { effectiveAssignee } from '../board/index.ts';
+import { formatTaskRef, type Task } from '../../../contract/index.ts';
+import { finished } from './no-rounds.ts';
+import { isStandingTopic } from './topic-word-rule.ts';
+
+/** A press of the owner's that said "build it", with what the item showed him then. */
+export interface HisPress {
+  /** The item (`A2`), the topic it lies on, and the tasks it names. */
+  readonly item: string;
+  readonly topic: string;
+  readonly names: readonly string[];
+  readonly raisedAt: string;
+  /** His words: the label he pressed, or what he typed. */
+  readonly words: string;
+  readonly at: string;
+  /** What stood there about the work when he pressed: the text of that option, and the item's own body while nobody rewrote it since. */
+  readonly shown: string;
+  /** Whether the item still stands as he answered it. A ferret may rewrite it afterwards, the tasks it names included. */
+  readonly unchanged: boolean;
+}
+
+const plain = (words: string): string =>
+  words
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+/**
+ * A label that says it: "Build it", "Yes, build it". The whole label, so "Build it later" and "Do not build it" are none, and it has to say
+ * BUILD: "Go ahead" may answer "May I delete the old branch?" on the same task.
+ */
+export const saysBuild = (label: string): boolean =>
+  /^(?:yes )?(?:please )?build (?:it|this|that)(?: please)?$/u.test(plain(label));
+/** What he may type instead of pressing, on an item that offers {@link saysBuild}. A bare "Yes" is none. */
+export const agreesToBuild = (typed: string): boolean =>
+  saysBuild(typed) ||
+  /^(?:yes )?(?:please )?(?:go ahead|(?:do|make|add|fix) (?:it|this|that))(?: please)?$/u.test(plain(typed));
+
+/** How many sentences about the work an item has to show; fewer is an empty "Shall I?". */
+const MIN_SENTENCES = 2;
+const sentencesIn = (text: string): number =>
+  text.split(/[.!?…]+(?=\s|$)|\n+/u).filter(part => (part.match(/[\p{L}\p{N}]+/gu) ?? []).length >= 3).length;
+
+/** The rules that ask the owner only because the wish was his. Any other rule that fired is a question he has not seen. */
+const ONLY_HIS_WISH: ReadonlySet<string> = new Set(['owner-idea', 'topic-asks']);
+
+/** Whether the triage is one a press can stand for: tiny or small, low risk with no tag, nothing open that blocks. */
+export const smallAndSafe = (task: Pick<Task, 'work'>): boolean => {
+  const { kind, triage } = task.work;
+  return (
+    kind === 'make' &&
+    triage !== undefined &&
+    (triage.size === 'tiny' || triage.size === 'small') &&
+    triage.risk.level === 'low' &&
+    triage.risk.tags.length === 0 &&
+    !triage.emergency &&
+    !triage.clarity.goalUnclear &&
+    triage.clarity.answers.noBlockingUnknowns
+  );
+};
+
+/** Whether THIS plan may take a press for its yes: the first version, of a small and safe task of its own, asked about for no other reason. */
+export const takesHisPress = (task: Task, version: number, reasons: readonly { readonly code: string }[]): boolean =>
+  version === 1 &&
+  task.parent === null &&
+  smallAndSafe(task) &&
+  reasons.length > 0 &&
+  reasons.every(reason => ONLY_HIS_WISH.has(reason.code));
+
+/** Whether another task of the same ferret could be the one he meant: any `make` task that did not end before the item was raised. */
+const couldBeMeant = (other: Task, press: HisPress, ferret: string): boolean =>
+  other.work.kind === 'make' &&
+  (other.owner === ferret || effectiveAssignee(other) === ferret) &&
+  !(
+    (other.dropped !== null || finished(other)) &&
+    Date.parse(other.history.at(-1)?.at ?? '') < Date.parse(press.raisedAt)
+  );
+
+const YES = "the owner's yes to this plan: ";
+/** Whether the plan of `other` was approved by a press on this item already: one item serves one plan. */
+const usedBy = (other: Task, item: string): boolean =>
+  other.history.some(
+    event => event.type === 'note' && event.text.startsWith(YES) && event.text.includes(` on ^${item},`),
+  );
+
+const isAbout = (press: HisPress, task: Task, others: readonly Task[], ferret: string): boolean => {
+  if (press.names.some(name => name !== task.id) || others.some(other => usedBy(other, press.item))) return false;
+  // The item named this task when he answered it.
+  if (press.names.length > 0 && press.unchanged) return true;
+  if (others.some(other => couldBeMeant(other, press, ferret))) return false;
+  const own = task.work.topic;
+  if (own !== undefined && !isStandingTopic(own)) return press.topic === own.id;
+  // The task lies on no topic of its own: the item's must not be another task's.
+  return !others.some(other => other.work.topic?.id === press.topic);
+};
+
+/**
+ * The ONE press that is his yes to the plan of `task`, or `undefined`: none, or more than one that could be meant. `cards` is the whole
+ * board. One item serves one plan: only a first version takes a press, a second task it could be about rules it out for both, and the
+ * line it leaves in a task's history ({@link pressNote}, written with the approval) rules it out for every other.
+ */
+export const hisPressFor = (
+  task: Task,
+  presses: readonly HisPress[],
+  cards: readonly Task[],
+  ferret: string,
+): HisPress | undefined => {
+  const others = cards.filter(card => card.id !== task.id);
+  const [press, ...more] = presses.filter(
+    each => Date.parse(each.raisedAt) >= Date.parse(task.createdAt) && isAbout(each, task, others, ferret),
+  );
+  return press !== undefined && more.length === 0 && sentencesIn(press.shown) >= MIN_SENTENCES ? press : undefined;
+};
+
+/** The line in the task's history: whose yes it is, and where he gave it. */
+export const pressNote = (press: HisPress): string =>
+  `${YES}"${press.words}" on ^${press.item}, so he is not asked a second time`;
+
+/** What the ferret does next, in the answer to its `fy task spec`: the item he pressed shows him the plan. */
+export const pressReason = (
+  task: Pick<Task, 'id'>,
+  press: HisPress,
+): { readonly code: string; readonly text: string } => {
+  const file = `/tmp/item-${press.item}.yaml`;
+  return {
+    code: 'his-press',
+    text: `the owner said "${press.words}" on ^${press.item}. Show him the plan there: \`fy agenda show ${press.item} --yaml > ${file}\`, set \`type: got-it\`, \`where: Being built.\` and \`tabs: [{id: plan, from-work: spec, task: ${task.id}}]\`, take out options, recommended and why, then \`fy agenda put ${press.item} --file ${file}\`. Then go on with ${formatTaskRef(task)}`,
+  };
+};
