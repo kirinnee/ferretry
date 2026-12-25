@@ -3,6 +3,8 @@ import should from 'should';
 import {
   claudeStatuslineCommand,
   clampUsagePercent,
+  growingPassiveUsage,
+  rebasedPassiveUsage,
   isAtLimit,
   normalizeResetAt,
   PassiveUsageRecordSchema,
@@ -97,5 +99,147 @@ describe('PassiveUsageRecordSchema', () => {
     });
     should(PassiveUsageRecordSchema.safeParse({ version: 2, source: 'codex-rollout', at: 5 }).success).be.false();
     should(PassiveUsageRecordSchema.safeParse({ version: 1, source: 'guess', at: 5 }).success).be.false();
+  });
+});
+
+describe('growingPassiveUsage (inside one window usage only grows)', () => {
+  const MIN = 60_000;
+  const HOUR = 60 * MIN;
+  const reading = (
+    at: number,
+    five?: { usedPercent: number; resetAt: number },
+    week?: { usedPercent: number; resetAt: number },
+  ) => ({
+    version: 1 as const,
+    source: 'claude-statusline' as const,
+    at,
+    ...(five === undefined ? {} : { fiveHour: five }),
+    ...(week === undefined ? {} : { weekly: week }),
+  });
+
+  it('keeps the stored window for the same reset and a lower percent, so an idle ferret cannot make an old number fresh', () => {
+    const kept = reading(1_000, { usedPercent: 96, resetAt: 5 * HOUR });
+
+    should(growingPassiveUsage(kept, reading(2_000, { usedPercent: 40, resetAt: 5 * HOUR + 20_000 }))).equal(undefined);
+  });
+
+  it('takes a later reset (the new window) and a higher percent of the same window', () => {
+    const kept = reading(1_000, { usedPercent: 96, resetAt: 5 * HOUR });
+
+    should(growingPassiveUsage(kept, reading(2_000, { usedPercent: 3, resetAt: 10 * HOUR }))?.fiveHour).eql({
+      usedPercent: 3,
+      resetAt: 10 * HOUR,
+    });
+    should(
+      growingPassiveUsage(kept, reading(2_000, { usedPercent: 97, resetAt: 5 * HOUR }))?.fiveHour?.usedPercent,
+    ).equal(97);
+  });
+
+  it('drops a window with an earlier reset than the stored one', () => {
+    const kept = reading(1_000, { usedPercent: 96, resetAt: 5 * HOUR });
+
+    should(growingPassiveUsage(kept, reading(2_000, { usedPercent: 40, resetAt: 5 * HOUR - 2 * MIN }))).equal(
+      undefined,
+    );
+  });
+
+  it('decides each window on its own and renews the time only when something was taken', () => {
+    const kept = reading(1_000, { usedPercent: 96, resetAt: 5 * HOUR }, { usedPercent: 10, resetAt: 100 * HOUR });
+
+    const merged = growingPassiveUsage(
+      kept,
+      reading(2_000, { usedPercent: 40, resetAt: 5 * HOUR }, { usedPercent: 12, resetAt: 100 * HOUR }),
+    );
+
+    should(merged?.at).equal(2_000);
+    should(merged?.fiveHour).eql({ usedPercent: 96, resetAt: 5 * HOUR });
+    should(merged?.weekly).eql({ usedPercent: 12, resetAt: 100 * HOUR });
+  });
+
+  it('takes a reading as it comes when nothing is stored, and leaves a stored one that is not older', () => {
+    const next = reading(2_000, { usedPercent: 40, resetAt: 5 * HOUR });
+
+    should(growingPassiveUsage(undefined, next)).equal(next);
+    should(growingPassiveUsage(reading(2_000, { usedPercent: 1, resetAt: HOUR }), next)).equal(undefined);
+  });
+
+  describe('rebasedPassiveUsage (a real read beats the stored passive number, also a lower one)', () => {
+    const MIN = 60_000;
+    const HOUR = 60 * MIN;
+    const stored = {
+      version: 1 as const,
+      source: 'claude-statusline' as const,
+      at: 1_000,
+      fiveHour: { usedPercent: 96, resetAt: 5 * HOUR },
+      weekly: { usedPercent: 10, resetAt: 100 * HOUR },
+    };
+
+    it('replaces the window the real read found LOWER with the same reset, and takes the other window the real read carries as read', () => {
+      const rebased = rebasedPassiveUsage(stored, {
+        at: 2_000,
+        fiveHour: { usedPercent: 3, resetAt: 5 * HOUR + 20_000 },
+        weekly: { usedPercent: 12, resetAt: 100 * HOUR },
+      });
+
+      should(rebased?.at).equal(2_000);
+      should(rebased?.fiveHour).eql({ usedPercent: 3, resetAt: 5 * HOUR + 20_000 });
+      should(rebased?.weekly).eql({ usedPercent: 12, resetAt: 100 * HOUR });
+    });
+
+    it('shows 40 where 40 is true: one window lowered, the other HIGHER in the real read (stored 5h 96 / week 20, real 5h 3 / week 40)', () => {
+      const old = { ...stored, weekly: { usedPercent: 20, resetAt: 100 * HOUR } };
+
+      const rebased = rebasedPassiveUsage(old, {
+        at: 2_000,
+        fiveHour: { usedPercent: 3, resetAt: 5 * HOUR },
+        weekly: { usedPercent: 40, resetAt: 100 * HOUR },
+      });
+
+      should(rebased?.fiveHour?.usedPercent).equal(3);
+      should(rebased?.weekly?.usedPercent).equal(40);
+    });
+
+    it('keeps the stored window only where the real read carries none', () => {
+      const rebased = rebasedPassiveUsage(stored, { at: 2_000, fiveHour: { usedPercent: 3, resetAt: 5 * HOUR } });
+
+      should(rebased?.fiveHour?.usedPercent).equal(3);
+      should(rebased?.weekly).eql({ usedPercent: 10, resetAt: 100 * HOUR });
+    });
+
+    it('does nothing when the real read is higher or equal, has another reset, or is older than the stored one', () => {
+      should(rebasedPassiveUsage(stored, { at: 2_000, fiveHour: { usedPercent: 97, resetAt: 5 * HOUR } })).equal(
+        undefined,
+      );
+      should(rebasedPassiveUsage(stored, { at: 2_000, fiveHour: { usedPercent: 3, resetAt: 10 * HOUR } })).equal(
+        undefined,
+      );
+      should(rebasedPassiveUsage(stored, { at: 500, fiveHour: { usedPercent: 3, resetAt: 5 * HOUR } })).equal(
+        undefined,
+      );
+      should(rebasedPassiveUsage(undefined, { at: 2_000, fiveHour: { usedPercent: 3, resetAt: 5 * HOUR } })).equal(
+        undefined,
+      );
+    });
+
+    it('lets the next status-line number count again after the rebase', () => {
+      const rebased = rebasedPassiveUsage(stored, { at: 2_000, fiveHour: { usedPercent: 3, resetAt: 5 * HOUR } });
+
+      const next = growingPassiveUsage(rebased, {
+        version: 1,
+        source: 'claude-statusline',
+        at: 3_000,
+        fiveHour: { usedPercent: 4, resetAt: 5 * HOUR },
+      });
+
+      should(next?.fiveHour?.usedPercent).equal(4);
+      should(
+        growingPassiveUsage(stored, {
+          version: 1,
+          source: 'claude-statusline',
+          at: 3_000,
+          fiveHour: { usedPercent: 4, resetAt: 5 * HOUR },
+        }),
+      ).equal(undefined);
+    });
   });
 });

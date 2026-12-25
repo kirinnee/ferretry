@@ -247,6 +247,7 @@ export class TopicsController {
 
   async putAgenda(id: string, file: string | undefined, stillTrue: readonly string[] = []): Promise<void> {
     const document = await this.#document(file, `topic agenda put ${id} --file <path | ->`);
+    needsEtag(document, 'topic agenda', id);
     const written = this.#parse(AgendaReplaceSchema, withoutReplies(document), file);
     const body =
       stillTrue.length === 0 ? written : { ...written, stillTrue: [...(written.stillTrue ?? []), ...stillTrue] };
@@ -342,6 +343,7 @@ export class TopicsController {
   /** `fy agenda put <id> --file f` for a file with `type:`: the item written whole under the etag its `show --yaml` printed. */
   async putItem(id: string, file: string | undefined, stillTrue: readonly string[] = []): Promise<void> {
     const document = await this.#document(file, `agenda put ${id} --file <path | ->`);
+    needsEtag(document, 'agenda', id);
     const { etag, ...item } = (document ?? {}) as Record<string, unknown>;
     const written = this.#parse(
       ItemReplaceSchema,
@@ -456,6 +458,14 @@ export class TopicsController {
   #put(id: string, result: { readonly etag?: string; readonly changed?: boolean }): void {
     this.io.success(result.changed === true ? `${id} written (${result.etag ?? ''})` : `${id}: no change`);
   }
+}
+
+/** A rewrite stands on the version it was read at: a file made by hand has none, so the refusal names the way that works, in one line to run. */
+function needsEtag(document: unknown, verb: 'agenda' | 'topic agenda', id: string): void {
+  if (document === null || typeof document !== 'object' || 'etag' in document) return;
+  throw new Error(
+    `nothing was written: the file has no \`etag\` (which version of ${id} you changed). Run \`fy ${verb} show ${id} --yaml > item.yaml\`, change the words in item.yaml, then run \`fy ${verb} put ${id} --file item.yaml\`.`,
+  );
 }
 
 /** A file may be the document itself or the document under its key (`topic:` / `agenda:`); anything else is wrapped for the schema to refuse. */

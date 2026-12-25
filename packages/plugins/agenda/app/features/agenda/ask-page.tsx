@@ -938,6 +938,18 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
       ) : null}
     </>
   );
+  /** Something here answers the item: a held change is only opened, and Later is no answer. */
+  const answerable =
+    open &&
+    !heldChange &&
+    readyRound?.action.type !== 'later' &&
+    (choices.length > 0 ||
+      answersItself ||
+      itemAnswers ||
+      olderForm.state === 'ready' ||
+      readyRound?.action.type === 'form');
+  /** Asks sends an answer to the ferret only for an item the ferret raised itself; every other item answers its plugin. */
+  const answersGoTo = subject.raisedBy === 'agent' && subject.from !== undefined ? 'ferret' : 'plugin';
   const slot: AgendaConversationSlotProps | undefined =
     ferret === undefined
       ? undefined
@@ -947,6 +959,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
           onUsable: setUsable,
           onDraft,
           asked,
+          ...(answerable ? { answersGoTo } : {}),
           topic: plainTitle(subject.title),
           onReplied: () => {
             setHint(

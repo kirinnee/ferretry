@@ -81,6 +81,7 @@ packages/core/vault/tests/unit/daemon/secrets/scopes.test.ts
 packages/plugins/accounts/tests/unit/git-view/git-view.test.ts
 packages/plugins/board/tests/unit/app/plan-item-drawn.test.tsx
 packages/plugins/board/tests/unit/one-task-name.test.ts
+packages/plugins/board/tests/unit/printed-commands.test.ts
 packages/plugins/claude-code/tests/unit/harness/compaction.test.ts
 packages/plugins/claude-code/tests/unit/project-settings.test.ts
 packages/plugins/codex/tests/unit/harness-home.test.ts

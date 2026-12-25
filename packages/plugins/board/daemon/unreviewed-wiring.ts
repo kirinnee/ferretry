@@ -35,10 +35,10 @@ import { NO_ROUNDS_REASON, type NoRoundsWhy, type ReviewStanding } from './lib/w
 
 type Ferrets = Pick<FerretsApi, 'get' | 'workFolder'>;
 
-/** The real change of a task in its holder's folder: since the task was made, or since the holder was, whichever came later. */
+/** The real change of a task in its holder's folder: since `from`, else since the task was made, or since the holder was, whichever came later. */
 export const changeOf = (kernel: Pick<KernelPorts, 'spawn' | 'roots'>, ferrets: Ferrets) => {
   const reader = new GitChangeRead(kernel.spawn);
-  return async (task: Task): Promise<RealChange> => {
+  return async (task: Task, from?: string): Promise<RealChange> => {
     try {
       const holder = FerretIdSchema.safeParse(task.assignee ?? task.owner);
       const [ferret, place] = holder.success
@@ -46,7 +46,8 @@ export const changeOf = (kernel: Pick<KernelPorts, 'spawn' | 'roots'>, ferrets: 
         : [];
       if (ferret === undefined || place === undefined)
         return { kind: 'unread', lacks: 'folder', why: 'its folder cannot be found' };
-      const since = Date.parse(ferret.createdAt) > Date.parse(task.createdAt) ? ferret.createdAt : task.createdAt;
+      const since =
+        from ?? (Date.parse(ferret.createdAt) > Date.parse(task.createdAt) ? ferret.createdAt : task.createdAt);
       return await reader.read(
         place.folder,
         since,

@@ -15,7 +15,10 @@ export const roundRolesSource = (
   rounds: Pick<RoundStore, 'unendedRoles'> & Partial<Pick<RoundStore, 'latestRoundMeta'>>,
   /** The machine's runtimes; it throws when they cannot be read. */
   runtimes?: () => Promise<readonly RuntimeHere[]>,
+  /** The tasks whose watch is active; it throws when they cannot be read. */
+  watched?: () => Promise<readonly string[]>,
 ): RoundRolesSource => ({
+  ...(watched === undefined ? {} : { watched }),
   // A reviewer may not run on the builder's runtime (`RoundRuntimesSchema`): with one runtime no round can start.
   ...(runtimes === undefined
     ? {}

@@ -5,7 +5,9 @@ import { state } from '@ferretry/kernel/host';
 import { WARDEN_OUTAGES } from '../../contract/outages.ts';
 import { StateOutageStore } from '../../daemon/adapters/outage-store.ts';
 import { ProviderProbe } from '../../daemon/adapters/provider-probe.ts';
-import { beginOutage, endOutage, OUTAGES_KEPT } from '../../daemon/lib/outage.ts';
+import { Connectivity } from '../../daemon/lib/connectivity.ts';
+import { gated } from '../../daemon/lib/offline-guard.ts';
+import { beginOutage, endOutage, OUTAGES_KEPT, TEST_FRESH_MS } from '../../daemon/lib/outage.ts';
 import { wardenState } from '../support/kernel.ts';
 import { harness } from '../unit/sweep-harness.ts';
 
@@ -175,7 +177,7 @@ describe('the provider probe', () => {
     should(await probe.reaches('api.example.com', already.signal)).equal('unclear');
   });
 
-  it('should count no answer in time as UNCLEAR: a slow provider is not an outage', async () => {
+  it('should count no answer in time as SILENT: it proves nothing alone, two silent tests in a row are a network that swallows packets', async () => {
     const probe = new ProviderProbe(
       fetching(
         async (_url, init) =>
@@ -185,6 +187,102 @@ describe('the provider probe', () => {
       ),
       clock,
     );
-    should(await probe.reaches('api.example.com')).equal('unclear');
+    should(await probe.reaches('api.example.com')).equal('silent');
+  });
+
+  it('should count a caller that gave up as UNCLEAR, not silent, even when the clock fires after it', async () => {
+    const aborter = new AbortController();
+    const probe = new ProviderProbe(
+      fetching(
+        async (_url, init) =>
+          await new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+          }),
+      ),
+      { after: () => () => undefined },
+    );
+    const pending = probe.reaches('api.example.com', aborter.signal);
+    aborter.abort();
+    should(await pending).equal('unclear');
+  });
+});
+
+describe('the whole test through the real probe, over a network that swallows packets', () => {
+  const swallowing = fetching(
+    async (_url, init) =>
+      await new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+      }),
+  );
+  const make = (fetch: FetchPort) => {
+    let now = 1_000;
+    const probe = new ProviderProbe(fetch, clock);
+    const outages: { since: number; until?: number }[] = [];
+    const connectivity = new Connectivity({
+      probe: async (host, signal) => await probe.reaches(host, signal),
+      hosts: ['api.one.example', 'api.two.example'],
+      nowMs: () => now,
+      after: (ms, action) => {
+        const timer = setTimeout(action, ms);
+        return () => clearTimeout(timer);
+      },
+      store: {
+        read: async () => outages,
+        update: async change => {
+          const next = change(outages);
+          outages.splice(0, outages.length, ...next);
+          return outages;
+        },
+      },
+      journal: () => undefined,
+      armed: () => true,
+    });
+    return {
+      connectivity,
+      outages,
+      advance: (ms: number) => {
+        now += ms;
+      },
+    };
+  };
+
+  it('should call the network offline at the second silent test, and refuse a nudge from then on', async () => {
+    // Arrange
+    const w = make(swallowing);
+
+    // Act: the first test, then (the cache being 30 s old) the second.
+    const first = await w.connectivity.check();
+    w.advance(TEST_FRESH_MS + 1);
+    const second = await w.connectivity.check();
+
+    // Assert: one silent test proves nothing; two in a row are an outage, and the act gate refuses.
+    should(first).equal('unknown');
+    should(second).equal('offline');
+    should(w.outages).eql([{ since: 1_000 + TEST_FRESH_MS + 1 }]);
+    should(w.connectivity.offlineKnown()).be.true();
+    await should(gated(w.connectivity, async () => 'nudged')).rejectedWith(/internet is down/u);
+  });
+
+  it('should not call it offline for ONE silent test, nor for a provider that answers on the second test', async () => {
+    // Arrange: the first test finds both hosts silent, then the network comes back.
+    let calls = 0;
+    const flaky = fetching(async (url, init) => {
+      calls += 1;
+      if (calls > 2) return new Response('ok', { status: 200 });
+      return await new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new Error(String(url))));
+      });
+    });
+    const w = make(flaky);
+
+    // Act
+    const first = await w.connectivity.check();
+    w.advance(TEST_FRESH_MS + 1);
+    const second = await w.connectivity.check();
+
+    // Assert
+    should(first).equal('unknown');
+    should(second).equal('online');
+    should(w.connectivity.offlineKnown()).be.false();
   });
 });

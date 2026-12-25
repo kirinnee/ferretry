@@ -152,7 +152,7 @@ const planSteps = (task: Task, facts: CaseFacts): string => {
   return [
     ...(task.work.triage === undefined
       ? [
-          `\`fy task triage ${task.id} --kind make --size small --risk low --loop yes|no --loop-why "<one line>"\` (say the true size and risk: tiny, small, medium or large; low, medium or high; and whether a mistake here hurts: loop yes, else no). When the answer says it is at work (tiny), skip ALL steps below: finish it, check it yourself, then put the result on ONE item (\`fy agenda add --file f\`). The item says whether the change is committed.`,
+          `\`fy task triage ${task.id} --kind make --size small --risk low --loop yes|no --loop-why "<one line>" --title "<2 to 5 words that name the wish>"\` (say the true size and risk: tiny, small, medium or large; low, medium or high; and whether a mistake here hurts: loop yes, else no). When the answer says it is at work (tiny), skip ALL steps below: finish it, check it yourself, then put the result on ONE item (\`fy agenda add --file f\`). The item says whether the change is committed.`,
         ]
       : []),
     ...(task.work.stage === 'spec'

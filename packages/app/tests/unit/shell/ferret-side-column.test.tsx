@@ -167,11 +167,15 @@ describe('the ferret page opens on the chat, with the side column one click away
     expect(toggle(page).getAttribute('aria-expanded')).toBe('false');
   });
 
-  test('the toggle opens it, and again closes it without unmounting the panels', async () => {
+  test('the toggle opens it, and again closes it without unmounting a panel that was shown', async () => {
     const page = await open();
     await interact(() => toggle(page).click());
     await settle();
     expect(shown(page)).toBe(true);
+    // A panel is mounted when it is first on show: opening the column on the chat mounts none (so none asks the daemon anything).
+    expect(page.querySelector('[data-testid="side-note"]')).toBeNull();
+    expect(mounts).toEqual([]);
+    await openPanel(page, 'Note');
     expect(page.querySelector('[data-testid="side-note"]')?.textContent).toBe('note for zoe');
     expect(toggle(page).getAttribute('aria-expanded')).toBe('true');
     await interact(() => toggle(page).click());
@@ -252,7 +256,7 @@ const press = async (node: HTMLElement, key: string): Promise<void> => {
 };
 
 describe('the open side column is a row of tabs over ONE panel, with a draggable edge', () => {
-  test('it opens with only Chat until a panel is opened; available panels stay mounted behind it', async () => {
+  test('it opens with only Chat until a panel is opened; available panels are mounted at their first showing, not before', async () => {
     const page = await open();
     await interact(() => toggle(page).click());
     await settle();
@@ -261,6 +265,8 @@ describe('the open side column is a row of tabs over ONE panel, with a draggable
     );
     expect(tabs).toEqual(['chat']);
     expect(onShow(page)).toEqual([]);
+    expect(page.querySelector('[data-testid="side-note"]')).toBeNull();
+    await openPanel(page, 'Note');
     expect(page.querySelector('[data-testid="side-note"]')).not.toBeNull();
   });
 

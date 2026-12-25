@@ -28,8 +28,8 @@ const SCAN = 'POST /v1/projects/suggestions/scan';
 const suggested = (over: Record<string, unknown> = {}) => ({
   suggestions: [
     {
-      path: '/home/k/Workspace/nitroso',
-      name: 'nitroso',
+      path: '/home/k/Workspace/lantern',
+      name: 'lantern',
       kind: 'folder',
       repoCount: 4,
       tier: 'git',
@@ -261,7 +261,7 @@ describe('ProjectsPage', () => {
       [...mounted.container.querySelectorAll('[data-project-suggestion]')].map(row =>
         row.getAttribute('data-project-suggestion'),
       ),
-    ).toEqual(['/home/k/solo', '/home/k/Workspace/nitroso', '/home/k/scratch']);
+    ).toEqual(['/home/k/solo', '/home/k/Workspace/lantern', '/home/k/scratch']);
     expect(mounted.container.textContent).toContain('Git repo · github.com/o/solo');
     expect(mounted.container.textContent).toContain('Plain folder');
     expect(mounted.container.textContent).toContain('4 repos: a, b, c, d');
@@ -285,14 +285,14 @@ describe('ProjectsPage', () => {
     await press(
       must(
         mounted.container.querySelector(
-          '[data-project-suggestion="/home/k/Workspace/nitroso"] [data-variant="primary"]',
+          '[data-project-suggestion="/home/k/Workspace/lantern"] [data-variant="primary"]',
         ),
         'Make a project',
       ),
     );
     await settled(mounted, c => c.querySelector('[data-project-registered]') !== null, 'the notice');
     expect(calls.filter(call => call.route === REGISTER).map(call => call.body)).toEqual([
-      { kind: 'confirmed-discovery', path: '/home/k/Workspace/nitroso' },
+      { kind: 'confirmed-discovery', path: '/home/k/Workspace/lantern' },
     ]);
     // The page read the suggestions again after the write, so what became a project can drop out.
     expect(calls.filter(call => call.route === SUGGESTIONS).length).toBeGreaterThanOrEqual(2);
@@ -640,12 +640,12 @@ describe('ProjectsPage across machines', () => {
   it('draws the same project on two machines as one row with a chip each, and a project only the box holds with its chip', async () => {
     const harness = deviceViewHarness({ plugin: 'projects', fragments: [] });
     const here = scripted({
-      [LIST]: [shared(HERE_ID, 'nitroso', 'https://github.com/o/nitroso')],
+      [LIST]: [shared(HERE_ID, 'lantern', 'https://github.com/o/lantern')],
       [FERRETS]: [],
     });
     const there = scripted({
       [LIST]: [
-        shared(THERE_ID, 'nitroso', 'https://github.com/O/nitroso.git'),
+        shared(THERE_ID, 'lantern', 'https://github.com/O/lantern.git'),
         shared(FAR_ID, 'far', 'https://github.com/o/far'),
       ],
     });
@@ -657,7 +657,7 @@ describe('ProjectsPage across machines', () => {
     await settled(mounted, c => c.querySelectorAll('[data-project-card]').length === 2, 'two rows, not three');
 
     const cards = [...mounted.container.querySelectorAll('[data-project-card]')];
-    expect(cards.map(card => card.getAttribute('data-project-card'))).toEqual(['nitroso', 'far']);
+    expect(cards.map(card => card.getAttribute('data-project-card'))).toEqual(['lantern', 'far']);
     const chipsOf = (card: Element) =>
       [...card.querySelectorAll('[data-machine-chip]')].map(chip => [
         chip.getAttribute('data-machine-chip'),
@@ -684,12 +684,12 @@ describe('ProjectsPage across machines', () => {
     const harness = deviceViewHarness({ plugin: 'projects', fragments: [] });
     const here = scripted({
       [LIST]: [
-        shared(HERE_ID, 'nitroso', 'https://github.com/o/nitroso', ARCHIVED_AT),
+        shared(HERE_ID, 'lantern', 'https://github.com/o/lantern', ARCHIVED_AT),
         shared(FAR_ID, 'live', 'https://github.com/o/live'),
       ],
       [FERRETS]: [],
     });
-    const there = scripted({ [LIST]: [shared(THERE_ID, 'nitroso', 'https://github.com/o/nitroso')] });
+    const there = scripted({ [LIST]: [shared(THERE_ID, 'lantern', 'https://github.com/o/lantern')] });
     harness.setRows([
       fakeReachRow({ daemon: 'workstation', client: here as never, machine: 'laptop' }),
       fakeReachRow({ daemon: 'box', client: there as never }),
@@ -699,25 +699,25 @@ describe('ProjectsPage across machines', () => {
     expect(rowsOf(mounted)).toEqual(['live']);
     const filter = must(mounted.container.querySelector('[data-projects-filter-archived]'), 'the Archived filter');
     await interact(() => filter.dispatchEvent(new MouseEvent('click', { bubbles: true })));
-    await settled(mounted, c => c.querySelector('[data-project-card="nitroso"]') !== null, 'the archived row');
-    expect(rowsOf(mounted)).toEqual(['nitroso']);
+    await settled(mounted, c => c.querySelector('[data-project-card="lantern"]') !== null, 'the archived row');
+    expect(rowsOf(mounted)).toEqual(['lantern']);
     await mounted.unmount();
   });
 
   it('keeps a row when only the other machine archived its copy, and greys that chip with "archived"', async () => {
     const harness = deviceViewHarness({ plugin: 'projects', fragments: [] });
     const here = scripted({
-      [LIST]: [shared(HERE_ID, 'nitroso', 'https://github.com/o/nitroso')],
+      [LIST]: [shared(HERE_ID, 'lantern', 'https://github.com/o/lantern')],
       [FERRETS]: [],
     });
-    const there = scripted({ [LIST]: [shared(THERE_ID, 'nitroso', 'https://github.com/o/nitroso', ARCHIVED_AT)] });
+    const there = scripted({ [LIST]: [shared(THERE_ID, 'lantern', 'https://github.com/o/lantern', ARCHIVED_AT)] });
     harness.setRows([
       fakeReachRow({ daemon: 'workstation', client: here as never, machine: 'laptop' }),
       fakeReachRow({ daemon: 'box', client: there as never }),
     ]);
     const mounted = await mount(<harness.Harness place="daemon">{page(here, 'workstation')}</harness.Harness>);
     await settled(mounted, c => c.querySelector('[data-machine-chip="box"]') !== null, 'the box chip');
-    expect(rowsOf(mounted)).toEqual(['nitroso']);
+    expect(rowsOf(mounted)).toEqual(['lantern']);
     const chip = must(mounted.container.querySelector('[data-machine-chip="box"]'), 'the box chip');
     expect(chip.getAttribute('data-archived')).toBe('true');
     expect(chip.textContent).toBe('box · archived');

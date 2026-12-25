@@ -38,8 +38,17 @@ export interface PaneWorkCounters {
  */
 export function paneWorkCounters(pane: string): PaneWorkCounters | undefined {
   if (!paneShowsActiveWork(pane)) return undefined;
-  const elapsed = /\(\s*(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?\s*(\d+)\s*s\b/u.exec(pane);
-  const tokens = /([\d.,]+)\s*(k?)\s*tokens/u.exec(pane.toLowerCase());
+  // The harness's OWN work line: `(12m 3s · …`, its clock followed by a dot. Static text anywhere else on the screen (a finished line above,
+  // `(45s` in a draft, a queued message or a task list below) is never the running clock, and the clock is life only when it grows. The last such
+  // line wins; only a screen with none reads any clock, the first, as before.
+  const spinner = pane
+    .split('\n')
+    .filter(line => /\(\s*(?:\d+\s*h\s*)?(?:\d+\s*m\s*)?\d+\s*s\s*[·•∙]/u.test(line))
+    .at(-1);
+  const elapsed = /\(\s*(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?\s*(\d+)\s*s\b/u.exec(spinner ?? pane);
+  const tokens =
+    /([\d.,]+)\s*(k?)\s*tokens/u.exec((spinner ?? pane).toLowerCase()) ??
+    /([\d.,]+)\s*(k?)\s*tokens/u.exec(pane.toLowerCase());
   const counters: PaneWorkCounters = {
     ...(elapsed === null
       ? {}

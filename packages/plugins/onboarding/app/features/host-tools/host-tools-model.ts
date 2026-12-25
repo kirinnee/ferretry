@@ -38,7 +38,7 @@ const LOOK_AGAIN = 'To look again, run fy onboard --check on this machine.';
 
 /** What each tool is for, so the line says what is lost and not only a name. */
 const PURPOSE: Readonly<Partial<Record<HostToolRow['id'], string>>> = {
-  git: 'projects and the board',
+  git: 'branches, worktrees and pull requests',
   chrome: 'browser pages',
   x11: 'a real sign-in window',
   cloudflared: 'the tunnel',
