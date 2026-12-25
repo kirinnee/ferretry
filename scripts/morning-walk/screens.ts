@@ -12767,6 +12767,7 @@ async function s109(rig: Rig, w: World): Promise<void> {
       }
       await sleep(30_000);
       const looks = mode === 'only' ? 1 : 2;
+      let lastText = '';
       const metaCount = (): number =>
         spawnSync('find', [join(m.home, 'state', 'warden', 'reports'), '-name', '*.meta.json'], { encoding: 'utf8' })
           .stdout.split('\n')
@@ -12774,7 +12775,21 @@ async function s109(rig: Rig, w: World): Promise<void> {
       for (let k = 1; k <= looks; k += 1) {
         // a second look is refused while the first is still being looked at: ask again every 20 s until it is taken (up to 12 min)
         let inv = await rig.api(m, 'POST', '/v1/warden/investigate', { ferret: id, note: `walk look ${String(k)}` });
+        if (k === 1) lastText = inv.text;
         api.seen(`look ${String(k)} asked: HTTP ${String(inv.status)} ${flat(inv.text).slice(0, 220)}`);
+        // the made-up investigator never ends its work by itself: after its sidecar is there, the walk stops that investigator (a ferret of this test home) as a person would, so that the next look can be taken
+        if (k === 2) {
+          const prev = /"warden":"([^"]+)"/u.exec(lastText)?.[1];
+          if (prev !== undefined) {
+            const st = await rig.fy(m, ['stop', prev, '-r', 'the walk ends the first look before it asks the second']);
+            api.seen(
+              `the first investigator ${prev} stopped by the walk: exit ${String(st.code)} ${flat(st.out + st.err).slice(0, 120)}`,
+            );
+            await sleep(20_000);
+            inv = await rig.api(m, 'POST', '/v1/warden/investigate', { ferret: id, note: 'walk look 2' });
+            api.seen(`look 2 re-asked after the stop: HTTP ${String(inv.status)} ${flat(inv.text).slice(0, 200)}`);
+          }
+        }
         for (let tries = 0; tries < 36 && /already investigating/iu.test(inv.text); tries += 1) {
           await sleep(20_000);
           inv = await rig.api(m, 'POST', '/v1/warden/investigate', { ferret: id, note: `walk look ${String(k)}` });
