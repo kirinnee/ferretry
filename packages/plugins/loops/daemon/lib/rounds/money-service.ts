@@ -115,6 +115,11 @@ export class MoneyService implements RoundMoney {
   #beatTotal = 0;
   /** The first look after the start asks Ferrets what an earlier blind watch stopped; later looks never do (ordinary work is not a blind stop). */
   #scanned = false;
+  /** The last good look: in memory (the database cannot be asked while blind) and as last written (at most once a minute). */
+  #goodLookAt: number | undefined;
+  #goodLookWrittenAt: number | undefined;
+  /** What the first look after the start found stored: read BEFORE this start writes its own. */
+  #storedGoodLook: number | undefined;
   /** The last thing a look could not do: the item says what the database said (a full disk, a file of another version), not "restart". */
   #lastFailure: unknown;
   /** Runs whose own check or save fails look after look: the beat total at their first failure. One bad run never blinds the others. */
@@ -981,7 +986,11 @@ export class MoneyService implements RoundMoney {
     }
     if (blind)
       await bounded(this.deps.after, LANE_HOLD_MS, 'the blind stop', () =>
-        this.#blind.actBlind(this.#known, this.#lastFailure ?? new Error('Loops could not finish a look for five minutes')),
+        this.#blind.actBlind(
+          this.#known,
+          this.#lastFailure ?? new Error('Loops could not finish a look for five minutes'),
+          this.#goodLookAt,
+        ),
       ).catch(() => undefined);
     const look = mine;
     // The job must beat every 15 s even when this look hangs (a kernel job never runs twice at once): this call answers after less than
@@ -1016,9 +1025,24 @@ export class MoneyService implements RoundMoney {
    * blind: every stamped member stops through Ferrets alone and one item is raised from memory (money-blind.ts).
    */
   private async look(token: { abandoned: boolean }): Promise<void> {
-    const finished = await this.tickOnce(token);
+    let finished = await this.tickOnce(token);
     // A look that was given up counts for nothing, whatever it finds out late.
-    if (finished && !token.abandoned) this.#blind.finished();
+    if (finished && !token.abandoned) {
+      // A good look is remembered, at most once a minute; a write that fails means THIS look was not good.
+      const now = this.deps.nowMs();
+      if (this.#goodLookWrittenAt === undefined || now - this.#goodLookWrittenAt >= 60_000)
+        try {
+          await this.deps.store.rememberGoodLook(now);
+          this.#goodLookWrittenAt = now;
+        } catch (error) {
+          finished = false;
+          if (error instanceof LoopsStoreError) this.#lastFailure = error;
+        }
+      if (finished) {
+        this.#goodLookAt = now;
+        this.#blind.finished();
+      }
+    }
   }
 
   /** The host already bounds beforeListen to five seconds. Its wait never becomes the tick's in-flight promise. */
@@ -1052,6 +1076,12 @@ export class MoneyService implements RoundMoney {
       await this.one(async () => await this.seed()).catch((error: unknown) =>
         failed('the money seed could not be written; the look goes on', error),
       );
+    if (!this.#scanned)
+      try {
+        this.#storedGoodLook = await this.deps.store.lastGoodLook();
+      } catch (error) {
+        failed('the last good look could not be read; no earlier blind stop is looked for', error);
+      }
     await this.settleBlind(active, failed);
     let held: Awaited<ReturnType<MoneyStore['heldRuns']>> = [];
     try {
@@ -1254,7 +1284,9 @@ export class MoneyService implements RoundMoney {
     const remembered = this.#blind.episodeKey !== undefined;
     // Without the memory of an episode ONLY the first look after the start asks: the runner stops a reviewer the ordinary way all day,
     // and a run is never stopped as "could not save" because a restart came soon after.
-    if (!remembered && this.#scanned) return { runs: [], since: Number.POSITIVE_INFINITY };
+    if (!remembered && (this.#scanned || this.#storedGoodLook === undefined))
+      return { runs: [], since: Number.POSITIVE_INFINITY };
+    const goodLook = this.#storedGoodLook;
     const keys = new Set<string>();
     let since = Number.POSITIVE_INFINITY;
     const roster = await this.deps.ferrets.list();
@@ -1269,6 +1301,9 @@ export class MoneyService implements RoundMoney {
         );
         const times = mates.map(other => Date.parse(other.stateAt));
         if (mates.some(other => other.state !== 'stopped') || Math.max(...times) - Math.min(...times) > 60_000) continue;
+        // Blind can never come earlier than five minutes after the last good look (stored once a minute: four): a stop that came sooner is
+        // the runner's ordinary work, whatever happened after it. No stored time: the run goes on (the ordinary five minutes decide).
+        if (goodLook === undefined || Date.parse(each.stateAt) - goodLook < 4 * 60_000) continue;
         // After a restart: a stop by a plugin, a minute old, of a member whose row here never learned it ended.
         if (this.deps.nowMs() - Date.parse(each.stateAt) < 60_000) continue;
         const read = await this.deps.ferrets.causes?.(each.id as FerretId);
@@ -1278,7 +1313,7 @@ export class MoneyService implements RoundMoney {
         if (row === undefined || row.closed || row.endedAt !== null) continue;
       }
       keys.add(`${stamp.task}:${String(stamp.generation)}`);
-      since = Math.min(since, Date.parse(each.stateAt));
+      since = goodLook ?? since;
     }
     const out: RoundRunRow[] = [];
     for (const run of active) {

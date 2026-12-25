@@ -131,6 +131,8 @@ test('a restart while blind: the memory is gone, the members are stopped, and th
   const w = await moneyWorld();
   const { items } = listen(w);
   await w.add('builder', 0.5);
+  // One good look first: it is stored, and after a restart it is what tells a blind stop from the runner's ordinary one.
+  await w.money.tick();
   const fix = breakDatabase(w);
   await elapse(w, 6 * 60_000, look(w));
   await look(w)();
@@ -438,6 +440,8 @@ test('K5: the runner stopped ONE reviewer before a restart: nothing is stopped f
   listen(w);
   await w.add('builder', 0.5);
   await w.add('reviewer', 0.1, 'builder');
+  await w.money.tick();
+  w.r.fakes.advance(10_000);
   const reviewer = w.records.get('reviewer')!;
   w.records.set('reviewer', { ...reviewer, state: 'stopped', stateAt: new Date(w.r.fakes.now).toISOString() } as never);
   (w.ferrets as unknown as { causes: () => Promise<unknown> }).causes = async () => ({

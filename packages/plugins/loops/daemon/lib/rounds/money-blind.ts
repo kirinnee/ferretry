@@ -187,7 +187,7 @@ export class BlindWatch {
    * Blind: stop every living ferret that carries the loop stamp, and raise ONE item. Runs on every blind look, so a member that starts or
    * wakes in between is stopped too and an item that could not be raised is tried again.
    */
-  async actBlind(known: ReadonlyMap<string, KnownRun>, error: unknown): Promise<void> {
+  async actBlind(known: ReadonlyMap<string, KnownRun>, error: unknown, goodLookAt?: number): Promise<void> {
     let members: readonly FerretSummary[];
     try {
       members = await this.stamped();
@@ -212,14 +212,8 @@ export class BlindWatch {
       // One episode, one key: the first affected run and the moment its first member stood stopped. Another blind time of the SAME run
       // is another episode with another key (so it is another item and another stop). After a restart the moment is read from the
       // stopped member again (money-service.ts), so the same episode stays one item.
-      let since = this.#deps.nowMs();
-      try {
-        const stopped = (await this.stamped()).filter(each => each.loopRun !== undefined && each.state === 'stopped');
-        for (const each of stopped) since = Math.min(since, Date.parse(each.stateAt));
-      } catch {
-        // the roster went away between two reads: the moment of this look is as good
-      }
-      this.#episode = { key: blindKey(first ?? 'machine', since), raised: false };
+      // The moment is the last good look: the same before and after a restart (it is stored), and new for the next blindness.
+      this.#episode = { key: blindKey(first ?? 'machine', goodLookAt ?? this.#deps.nowMs()), raised: false };
     }
     const key = this.#episode.key;
     const task = first?.split(':')[0];

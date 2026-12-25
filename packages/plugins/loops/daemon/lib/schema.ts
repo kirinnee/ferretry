@@ -340,6 +340,8 @@ export const LOOPS_SCHEMA: readonly string[] = [
   'CREATE INDEX round_money_members_closed ON round_money_members (closed, ferret, task, generation)',
   'CREATE INDEX round_money_members_ended ON round_money_members (ended_at, ferret, task, generation)',
   'CREATE INDEX round_money_runs_hold ON round_money_runs (stop_key, task, generation)',
+  // The last good look of the money watcher, at most one write a minute: after a restart a blind stop is told from an ordinary one by it.
+  'CREATE TABLE round_money_look (id INTEGER PRIMARY KEY CHECK (id = 1), at INTEGER NOT NULL)',
 ];
 
 /**

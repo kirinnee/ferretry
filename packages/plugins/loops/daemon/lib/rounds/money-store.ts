@@ -213,6 +213,15 @@ export class MoneyStore {
     return row === undefined ? undefined : this.memberOf(row);
   }
 
+  /** The last good look (at most one write a minute), or `undefined` when none was ever written. */
+  async lastGoodLook(): Promise<number | undefined> {
+    return unwrap(await this.db.read<{ at: number }>('SELECT at FROM round_money_look WHERE id = 1'))[0]?.at;
+  }
+
+  async rememberGoodLook(at: number): Promise<void> {
+    await this.write('INSERT INTO round_money_look (id, at) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET at = excluded.at', [at]);
+  }
+
   async hasUnclosedMembers(): Promise<boolean> {
     return unwrap(await this.db.read('SELECT ferret FROM round_money_members WHERE closed = 0 LIMIT 1')).length > 0;
   }
