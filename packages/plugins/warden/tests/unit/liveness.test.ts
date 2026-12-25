@@ -29,6 +29,14 @@ describe('the work counters on a screen', () => {
     should(paneWorkCounters(working('1h 2m 3s', '1,200'))).deepEqual({ elapsedSeconds: 3723, tokens: 1200 });
   });
 
+  it('should read the RUNNING clock below, not a finished line above it that shows a duration too', () => {
+    // Arrange: a test run that ended ("5 passed (45s)") higher on the screen, and the spinner's own clock under it
+    const pane = ['  5 passed (45s)', '', working('3m 2s', '9.1k')].join('\n');
+
+    // Act / Assert
+    should(paneWorkCounters(pane)).deepEqual({ elapsedSeconds: 182, tokens: 9100 });
+  });
+
   it('should read whichever counter is there, and nothing from a screen that shows no work', () => {
     // Act / Assert
     should(paneWorkCounters('✻ Working… (esc to interrupt) 900 tokens')).deepEqual({ tokens: 900 });

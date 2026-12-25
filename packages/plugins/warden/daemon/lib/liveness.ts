@@ -38,8 +38,9 @@ export interface PaneWorkCounters {
  */
 export function paneWorkCounters(pane: string): PaneWorkCounters | undefined {
   if (!paneShowsActiveWork(pane)) return undefined;
-  const elapsed = /\(\s*(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?\s*(\d+)\s*s\b/u.exec(pane);
-  const tokens = /([\d.,]+)\s*(k?)\s*tokens/u.exec(pane.toLowerCase());
+  // The LAST match: a finished line higher up ("5 passed (45s)") must not stand in for the running clock the spinner shows below it.
+  const elapsed = [...pane.matchAll(/\(\s*(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?\s*(\d+)\s*s\b/gu)].at(-1) ?? null;
+  const tokens = [...pane.toLowerCase().matchAll(/([\d.,]+)\s*(k?)\s*tokens/gu)].at(-1) ?? null;
   const counters: PaneWorkCounters = {
     ...(elapsed === null
       ? {}
