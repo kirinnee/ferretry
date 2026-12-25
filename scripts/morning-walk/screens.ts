@@ -12340,6 +12340,94 @@ async function s105(rig: Rig, w: World): Promise<void> {
   );
 }
 
+async function s106(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S106',
+    'CHAT CHUNK BLOCKED (PR 4890): a half typed draft, the chat code blocked, "taking longer than usual", Try again keeps the words',
+    async api => {
+      const { m } = w;
+      api.seen(`${STAND_IN}; build ${rig.build}; sha ${rig.sha}; MODEL: made up`);
+      const boxWordsOf = async (ph: Phone): Promise<string> =>
+        (
+          await ph.page
+            .getByRole('textbox')
+            .last()
+            .inputValue({ timeout: 3000 })
+            .catch(() => '(no box)')
+        ).slice(0, 60);
+      const id = await newFerret(rig, m, 'Chunk block', 'SAY: hello from the chunk row');
+      await sleep(15000);
+      const p = w.phone;
+      const words = 'half typed words';
+      await go(p, m, chatPath(id), 4500);
+      const box = p.page.getByRole('textbox').last();
+      await box.click({ timeout: 5000 }).catch(() => undefined);
+      await box.fill(words).catch(() => undefined);
+      await sleep(1500);
+      api.seen(`draft typed: "${words}" | box now: "${await boxWordsOf(p)}"`);
+      api.picture(await rig.shot(p, 'S106-1-draft-390'));
+      // a fresh page load of Home, so the chat code is NOT loaded yet; then drop the service worker + its cache so the blocked request reaches the network
+      await go(p, m, '', 4000);
+      const dropped = await p.page
+        .evaluate(async () => {
+          const regs = await navigator.serviceWorker.getRegistrations();
+          for (const r of regs) await r.unregister();
+          const keys = await caches.keys();
+          for (const k of keys) await caches.delete(k);
+          return `${String(regs.length)} service worker(s) dropped, ${String(keys.length)} cache(s) deleted`;
+        })
+        .catch((e: unknown) => `drop failed: ${String(e)}`);
+      api.seen(`service worker: ${dropped}`);
+      const blocked: string[] = [];
+      const handler = async (route: { request(): { url(): string }; abort(): Promise<void> }): Promise<void> => {
+        blocked.push(route.request().url().split('/').pop() ?? '');
+        await route.abort();
+      };
+      await p.page.context().route(/surfaces-[^/]*\.js/u, handler);
+      // open the chat by the app's own link (a client-side move: the chat code is requested now)
+      const link = p.page.locator(`a[href*="${id}"]`).first();
+      const linkCount = await p.page.locator(`a[href*="${id}"]`).count();
+      if (linkCount > 0) await link.click({ timeout: 6000 }).catch(() => undefined);
+      else
+        await p.page
+          .evaluate(
+            (path: string) => {
+              history.pushState({}, '', path);
+              window.dispatchEvent(new PopStateEvent('popstate'));
+            },
+            `/d/${m.daemonId}/${chatPath(id)}`,
+          )
+          .catch(() => undefined);
+      await sleep(12000);
+      const body1 = flat(
+        await p.page
+          .locator('body')
+          .innerText()
+          .catch(() => ''),
+      );
+      api.seen(
+        `10+ s with the chat code blocked: requests blocked ${String(blocked.length)} (${blocked.slice(0, 3).join(', ')}); the page says 'taking longer than usual': ${String(/taking longer than usual/iu.test(body1))}; 'Try again' offered: ${String(/try again/iu.test(body1))}; link found: ${String(linkCount > 0)}; page text: ${body1.slice(0, 200)}`,
+      );
+      api.picture(await rig.shot(p, 'S106-2-blocked-390'));
+      await p.page.context().unroute(/surfaces-[^/]*\.js/u, handler);
+      const again = p.page.getByRole('button', { name: /try again/iu }).first();
+      const pressed = await again
+        .click({ timeout: 5000 })
+        .then(() => true)
+        .catch(() => false);
+      await sleep(6000);
+      api.seen(
+        `Try again pressed: ${String(pressed)} | after it: box words "${await boxWordsOf(p)}" (wanted: "${words}" whole) | url ${p.page.url().split('/').slice(-3).join('/')}`,
+      );
+      api.picture(await rig.shot(p, 'S106-3-after-try-again-390'));
+      if (blocked.length === 0)
+        api.seen(
+          'NOT PROVED: no request of the chat code was blocked (the app may have it loaded already, or it asks under another name).',
+        );
+    },
+  );
+}
+
 async function s104(rig: Rig, w: World): Promise<void> {
   await rig.step(
     'S104',
@@ -13753,6 +13841,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S101')) await s101(rig, w);
     if (only?.includes('S102')) await s102(rig, w);
     if (only?.includes('S104')) await s104(rig, w);
+    if (only?.includes('S106')) await s106(rig, w);
     if (only?.includes('S105')) await s105(rig, w);
     if (only?.includes('S103')) await s103(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
@@ -13829,6 +13918,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S101')) await s101(rig, w);
     if (only?.includes('S102')) await s102(rig, w);
     if (only?.includes('S104')) await s104(rig, w);
+    if (only?.includes('S106')) await s106(rig, w);
     if (only?.includes('S105')) await s105(rig, w);
     if (only?.includes('S103')) await s103(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
