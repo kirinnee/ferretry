@@ -191,6 +191,8 @@ const restartRig = async (
   cause: string,
   ended: 'with-restart' | 'without-restart' = 'with-restart',
   pick: 'builder' | 'reviewer' = 'builder',
+  /** What Ferretry's resume wrote down for this member; nothing: it made no report. */
+  skippedWhy?: string,
 ) => {
   const r = await rig();
   await r.ticks(2);
@@ -206,7 +208,14 @@ const restartRig = async (
       state.stopped
         ? { state: 'stopped', cause: state.cause, stateAt: new Date(state.stateAt).toISOString() }
         : { state: 'working' },
-    lastAutoResume: async () => null,
+    lastAutoResume: async () =>
+      skippedWhy === undefined
+        ? null
+        : {
+            at: new Date(state.stateAt + 1_000).toISOString(),
+            resumed: 0,
+            skipped: [{ sessionId: builder, reason: skippedWhy }],
+          },
     stop: async (ferret: string) => {
       events.push(`stop ${ferret}`);
       state.cause = { kind: 'stopped' };
@@ -254,6 +263,42 @@ describe('a loop after a computer restart', () => {
     expect(stopAt).toBeGreaterThanOrEqual(0);
     expect(nextStartAt).toBeGreaterThan(stopAt);
     expect((await r.round(1))?.missed).toBe(true);
+  });
+  test('the Warden took the builder over and brings it back: it is not stopped, and there is still ONE builder', async () => {
+    const { r, state, events, later } = await restartRig(
+      'terminal_gone',
+      'with-restart',
+      'builder',
+      RESUME_LEFT_TO_WARDEN,
+    );
+    await later(8);
+    state.stopped = false; // the Warden brought it back
+    await later(3);
+    expect(r.fakes.started).toHaveLength(1);
+    expect(events).toEqual([]);
+    expect((await r.round(1))?.missed).toBe(false);
+  });
+  test('the Warden took it over and gave it up: ten minutes after the start it is stopped FIRST, then ONE new builder starts', async () => {
+    const { builder, events, later } = await restartRig(
+      'terminal_gone',
+      'with-restart',
+      'builder',
+      RESUME_LEFT_TO_WARDEN,
+    );
+    await later(34);
+    expect(events).toEqual([]); // 8.5 minutes of looks: still waited for
+    await later(10);
+    expect(events).toEqual([`stop ${builder}`, 'start round:F12:2:builder']);
+  });
+  test('the resume said a real no for it: no wait, stopped first, then ONE new builder starts', async () => {
+    const { builder, events, later } = await restartRig(
+      'terminal_gone',
+      'with-restart',
+      'builder',
+      'Auto-resume after restart is off on this machine',
+    );
+    await later(3);
+    expect(events).toEqual([`stop ${builder}`, 'start round:F12:2:builder']);
   });
   test('a REVIEWER in the restart: one reviewer, the round is not missed', async () => {
     const { r, state, later } = await restartRig('terminal_gone', 'with-restart', 'reviewer');

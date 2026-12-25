@@ -158,6 +158,13 @@ export interface ConfigWriteJudgement {
    * work it spawns. The kernel sets it alone: a plugin's input that carries it is never read. The judge is synchronous.
    */
   readonly secretAdd?: true;
+  /**
+   * Set by the kernel ONLY for a `ConfigPort.writeAsCaller` of a def that holds something for agents (`heldForAgents`),
+   * never by a plugin: `sentences` are empty and the question is whether the call in progress is a PERSON. 'apply' is a
+   * person: a device or the host admin, whatever its grants. 'hold' is anything else: a ferret's credential, the Warden,
+   * a job with no call in progress, a standing that is gone. No passkey is asked or claimed: it only tells who calls.
+   */
+  readonly agentCall?: true;
   /** Who the call in progress runs as. */
   readonly actor: Actor;
   /**

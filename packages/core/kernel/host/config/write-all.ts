@@ -25,6 +25,8 @@ export type DocumentVerdict =
   | Extract<ConfigWriteAllOutcome, { readonly kind: 'conflict' }>
   | {
       readonly kind: 'ready';
+      /** What the def holds for an agent is waiting here: no judge and no confirmation clears it (a set is held whole). */
+      readonly program?: boolean;
       readonly document: ConfigDocumentRef;
       readonly removal: boolean;
       /** What the edit loosens against the version in effect (the def's own `loosens`), the added references included. */
@@ -63,7 +65,7 @@ export function judgeSet(ready: readonly Ready[], ask: (document: Ready) => bool
       loosened.push([]);
       continue;
     }
-    if (!ask(document)) return { held: [heldOf(document)], loosened: ready.map(() => []) };
+    if (document.program === true || !ask(document)) return { held: [heldOf(document)], loosened: ready.map(() => []) };
     loosened.push(document.loosens);
   }
   return { held: [], loosened };
