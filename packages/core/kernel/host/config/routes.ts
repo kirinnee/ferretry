@@ -20,6 +20,7 @@ import type { RouteHandler } from '../../contract/route.ts';
 import { currentActor, currentStanding } from '../call-scope.ts';
 import { countProblems } from './check.ts';
 import { type ConfigDeclaration, targetOfPath } from './claims.ts';
+import { cannotBeAllowed } from './held-for-agents.ts';
 import type { HeldRequests } from './held-requests.ts';
 import { schemaFileName, schemaModeline } from './schemas.ts';
 import { hiddenValueIssues, shownConfigText, withheldComment, withheldIssue } from './shown-text.ts';
@@ -191,6 +192,8 @@ export function configRoutes(sources: ConfigRouteSources): Readonly<{
       try {
         outcome = await writerOrFail().write(target, request.text, {
           confirmedLoosening: verdict.mayLoosen === true,
+          // Gate admitted the call to a route that changes a file: a person's (never a ferret's).
+          byPerson: true,
           // A passkey proof is taken only by an edit that really loosens, atomically (one proof, one loosening).
           ...(claim === undefined ? {} : { judge: () => claim() }),
           ...(ifMatch === undefined ? {} : { ifMatch }),
@@ -262,6 +265,7 @@ export function configRoutes(sources: ConfigRouteSources): Readonly<{
       try {
         const removed = await writerOrFail().remove(target, {
           confirmedLoosening: verdict.mayLoosen === true,
+          byPerson: true,
           ifMatch,
         });
         outcome = removed;
@@ -318,7 +322,12 @@ export function configRoutes(sources: ConfigRouteSources): Readonly<{
       // against the disk inside its write queue, so an edit nobody saw is never put into effect.
       const held = writer.held().find(item => item.path === request.path && item.etag === request.etag);
       const confirmed = held !== undefined && (await writer.confirm(held.id));
-      return jsonResponse({ path: request.path, confirmed });
+      // A hold that says you cannot allow it here is not confirmed, and says why instead of a bare false.
+      const reason =
+        held !== undefined && !confirmed && held.sentences.some(cannotBeAllowed)
+          ? 'You cannot allow this here. Open the file and add it yourself, or discard this and add it in the app or with fy.'
+          : undefined;
+      return jsonResponse({ path: request.path, confirmed, ...(reason === undefined ? {} : { reason }) });
     },
 
     /**

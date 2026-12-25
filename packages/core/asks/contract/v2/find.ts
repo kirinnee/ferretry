@@ -142,6 +142,12 @@ export const AskFullSchema = AskRowSchema.extend({
    * OWNER's answer (the board's opt-in) tests `isOwner(answeredBy)`; a lead's answer over its sub-ferret is not the owner's.
    */
   answeredBy: z.string().min(1).max(256).optional(),
+  /**
+   * What the item says about its answer's delivery (an answered ask only): its OWN newest line after the latest answer ("<name> is stopped, so your
+   * answer waits ...", "... has your answer now.", the gone line, the not-confirmed line). Derived from the item's messages when it is read, never
+   * stored; absent for an ordinary answer, so a page draws nothing more than "Answered".
+   */
+  delivery: z.string().min(1).max(2_048).optional(),
   version: z.number().int().positive(),
   raiseKey: z.string().optional(),
 });

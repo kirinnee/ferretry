@@ -173,6 +173,14 @@ describe('the answer a row gives in place', () => {
     });
   });
 
+  it('says the word of a round that is read on its page first, only while it is open; a held change stays Review', () => {
+    const item = row(1, { type: 'agenda' });
+    expect(opensInstead(item, true, 'Open')).toBe('Open');
+    expect(opensInstead(item, true, 'Review')).toBe('Review');
+    expect(opensInstead({ ...item, state: 'answered' }, true, 'Open')).toBeUndefined();
+    expect(opensInstead(row(2, { type: 'agenda', raiser: 'kernel', raisedBy: 'daemon' }), true, 'Open')).toBe('Review');
+  });
+
   it('is nothing for a kind that needs the owner’s words, a closed row or a secure entry', () => {
     expect(inPlaceAnswer(row(1, { type: 'review' }))).toBeUndefined();
     expect(inPlaceAnswer(row(2, { type: 'choice' }))).toBeUndefined();
