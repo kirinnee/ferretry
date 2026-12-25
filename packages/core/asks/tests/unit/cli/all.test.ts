@@ -68,11 +68,18 @@ function world(
   topics: Fake['topics'],
   board: Fake['board'] = snapshot([], { sessionId: ME }),
   extra: { own?: Own[]; topicsOff?: boolean } = {},
+  /** What the owner was asked about this ferret's tasks (`GET /v1/questions?ferret=`); absent: the daemon has no such route. */
+  questions?: { id: string; title: string; tasks: string[] }[],
 ): { client: AllClient; calls: string[] } {
   const calls: string[] = [];
   const client: AllClient = {
     call: async (route, request) => {
       calls.push(route);
+      if (route === 'GET /v1/questions' && questions !== undefined)
+        return {
+          questions: questions.map(each => ({ id: each.id, title: each.title, tasks: each.tasks })),
+          more: false,
+        };
       if (route === 'GET /v1/agendas') {
         if (request?.query?.ferret !== ME) throw new Error(`unexpected ${route}`);
         return {
@@ -256,6 +263,50 @@ describe('fy agenda all', () => {
     expect(both.indexOf('A9  approve')).toBeGreaterThan(both.indexOf('Old-kind items (no topic):'));
   });
 
+  test('a question the owner was asked about the ferret’s task stands on the page, once, with nothing to press', async () => {
+    const { client, calls } = world([], snapshot([], { sessionId: ME }), {}, [
+      { id: 'A5', title: 'Approve the plan: show the time first', tasks: ['F7'] },
+    ]);
+    const page = await agendaAll(client, options());
+    expect(calls).toContain('GET /v1/questions');
+    expect(page).toContain(
+      'The Board has asked the owner: Approve the plan: show the time first (your task &F7). Raise nothing for it.',
+    );
+    expect(page.split('Approve the plan: show the time first')).toHaveLength(2);
+  });
+
+  test('without such a question, with a daemon that has no such route, or with one that names no task, the page is as it was', async () => {
+    const none = await agendaAll(world([], snapshot([], { sessionId: ME }), {}, []).client, options());
+    const noRoute = await agendaAll(world([], snapshot([], { sessionId: ME })).client, options());
+    const noTask = await agendaAll(
+      world([], snapshot([], { sessionId: ME }), {}, [{ id: 'A7', title: 'on no task', tasks: [] }]).client,
+      options(),
+    );
+    for (const page of [none, noRoute, noTask]) expect(page).not.toContain('The Board has asked the owner');
+    expect(noRoute).toBe(none);
+  });
+
+  test('more questions than fit are counted, and an item already listed under a topic is not told twice', async () => {
+    const many = Array.from({ length: 8 }, (_, index) => ({ id: `A${60 + index}`, title: `q${index}`, tasks: ['F7'] }));
+    const page = await agendaAll(world([], snapshot([], { sessionId: ME }), {}, many).client, options());
+    expect(page.match(/The Board has asked the owner/gu)).toHaveLength(5);
+    expect(page).toContain('…and 3 more the owner was asked about your tasks.');
+    const topic = world(
+      [
+        {
+          id: 'A1',
+          title: 'A topic',
+          at: '2026-12-23T21:00:00.000Z',
+          items: [{ id: 'A9', title: 'listed', waiting: 'owner' }],
+        },
+      ],
+      snapshot([], { sessionId: ME }),
+      {},
+      [{ id: 'A9', title: 'listed', tasks: ['F7'] }],
+    );
+    expect(await agendaAll(topic.client, options())).not.toContain('The Board has asked the owner');
+  });
+
   test('lists only the ferret’s own topics', async () => {
     const { client } = world([
       ...SIX,
@@ -295,7 +346,7 @@ describe('fy agenda all', () => {
   test('the page ends on where the answer goes, last, with and without topics; a helper’s page does not carry it', async () => {
     const last = (page: string): string => page.trimEnd().split('\n').at(-1) ?? '';
     const said =
-      'The owner reads only the agenda, never this chat: put your answer on an item (`fy agenda add --file f`, or `put` on an open one) BEFORE you write it here.';
+      'Only what stands on the agenda is guaranteed to reach the owner, this chat may never be read: put your answer on an item (`fy agenda add --file f`, or `put` on an open one) BEFORE you write it here.';
     expect(last(await agendaAll(world(SIX).client, options()))).toBe(said);
     expect(last(await agendaAll(world([]).client, options()))).toBe(said);
     const helper = await agendaAll(world(SIX).client, options({ helper: true }));
@@ -813,7 +864,7 @@ describe('items that no topic holds (topics off, or an item that stands on none)
   test('topics off and nothing to list is still a page, not a failure', async () => {
     const page = await run([], { topicsOff: true, own: [] });
     expect(page).toContain('Topics are off on this machine');
-    expect(page).toContain('The owner reads only the agenda');
+    expect(page).toContain('Only what stands on the agenda is guaranteed to reach the owner');
   });
 
   test('topics that cannot be read for another reason, with the item list read, say so and still list the items', async () => {

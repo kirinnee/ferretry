@@ -1,4 +1,5 @@
 import { agendaState, type AgendaItem, AgendaListSnapshotSchema } from '@ferretry/core-asks/contract';
+import type { FerretQuestions } from '../../contract/v2/questions.ts';
 import { clipText } from '../../contract/v2/text.ts';
 import { describeAnswer } from './answer.ts';
 import { type Rule, RulesReadSchema } from '../../contract/rules.ts';
@@ -39,6 +40,8 @@ const ITEMS_PER_TOPIC = 6;
 /** Answered items listed under a topic that also has open ones: the rest are counted, so the open ones stay on the page. */
 const ANSWERED_PER_TOPIC = 4;
 const OLD_ITEMS = 12;
+/** Questions the owner was asked about this ferret's tasks that the page lists; the rest are counted. */
+const ASKED_LISTED = 5;
 const OLD_ANSWERED = 5;
 /** Items on no topic listed. */
 const NO_TOPIC_ITEMS = 12;
@@ -60,6 +63,9 @@ interface AllClient {
     },
   ): Promise<unknown>;
 }
+
+/** One question that waits on the owner (`GET /v1/questions`), as far as this page reads it. */
+type AskedQuestion = FerretQuestions['questions'][number];
 
 interface TopicRow {
   readonly id: string;
@@ -390,27 +396,33 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
   // is the old failure of the topic list, and the hook prints today's sentence.
   const ownRead = readOwn(client, ferret, signal);
   ownRead.catch(() => undefined);
+  // What the Board and other plugins asked the owner about this ferret's tasks: not on its own topics, so the page would say "0 open items" and the
+  // ferret would ask the same thing again. Read-only: the title and the task, never what waits behind it.
+  const asked = client
+    .call('GET /v1/questions', { query: { ferret }, signal })
+    .then(answer => (answer as { questions?: readonly AskedQuestion[] }).questions ?? [])
+    .catch(() => [] as readonly AskedQuestion[]);
   const mine: TopicRow[] = [];
   const readsById = new Map<string, TopicReadShape>();
   let topicsFailure: unknown;
   let listIncomplete = false;
-  const own = await Promise.race([ownRead, aborted.then(() => undefined)]);
-  if (own === undefined) {
+  const ownList = await Promise.race([ownRead, aborted.then(() => undefined)]);
+  if (ownList === undefined) {
     // The deadline came before the answer: nothing was read. The topics are late, the rules may not be: print the rules alone.
     const read = await ruleRows;
     if (read.rules.length === 0) throw new Error('the daemon did not answer in time');
     return [head, ...rulePage(read), 'Your topics could not be read in time: run `fy agenda all` again.'].join('\n');
   }
-  if (own.topics === undefined) {
-    topicsFailure = new Error(own.topicsState === 'off' ? 'topics are off' : 'the daemon gave no topics');
+  if (ownList.topics === undefined) {
+    topicsFailure = new Error(ownList.topicsState === 'off' ? 'topics are off' : 'the daemon gave no topics');
   } else {
-    for (const topic of own.topics) {
+    for (const topic of ownList.topics) {
       mine.push({ id: topic.id, title: topic.topic.title });
       readsById.set(topic.id, topic);
     }
     // A topic that was found but could not be read stays on the page by name (it is counted as not read), never taking the rest with it.
-    mine.push(...own.unread);
-    listIncomplete = own.more;
+    mine.push(...ownList.unread);
+    listIncomplete = ownList.more;
   }
 
   // 2. each own topic, then the items on it: the answered ones first, then the open ones. A topic's view is stored THE MOMENT the
@@ -484,7 +496,7 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
 
   // 2b. the ferret's own open items that no topic read holds, found through the item list. With topics off every one is listed.
   const onTopics = new Set(topics.flatMap(view => view.items.map(item => item.id)));
-  const candidates = own.items.filter(item => !onTopics.has(item.id));
+  const candidates = ownList.items.filter(item => !onTopics.has(item.id));
   // With topics off every open item is listed; else only one that stands on no topic (the list says which topic each is on).
   const listed = topicsFailure !== undefined ? candidates : candidates.filter(item => item.topic === undefined);
   const noTopic = listed.filter(item => item.state === 'open');
@@ -521,6 +533,11 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
   const rank = (view: TopicView): number => (view.answered > 0 ? 0 : view.open > 0 ? 1 : 2);
   topics.sort((left, right) => rank(left) - rank(right) || (left.at < right.at ? 1 : left.at > right.at ? -1 : 0));
 
+  // What stands on the owner's list for this ferret's tasks and is not its own item: one line each, nothing to press or close.
+  const own = new Set(topics.flatMap(view => view.items.map(item => item.id)));
+  const questions = (await Promise.race([asked, aborted.then(() => [] as readonly AskedQuestion[])])).filter(
+    question => !own.has(question.id) && question.tasks.length > 0,
+  );
   const ruleLines = rulePage(await ruleRows);
   const lines: string[] = [head, RECORD_SENTENCE, ...ruleLines, ...(signal.aborted ? [TIME_SENTENCE] : [])];
   let used = Buffer.byteLength(lines.join('\n')) + FOOTER_BYTES;
@@ -546,6 +563,12 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
     `${oldAnswered.length === 0 ? '' : `; ${plural(oldAnswered.length, 'old-kind item')} he answered`}.`;
   lines.push(summary);
   used += Buffer.byteLength(`\n${summary}`);
+  for (const question of questions.slice(0, ASKED_LISTED))
+    fit([
+      `The Board has asked the owner: ${plain(question.title, 120)} (your task &${plain(question.tasks[0] ?? '', 30)}). Raise nothing for it.`,
+    ]);
+  if (questions.length > ASKED_LISTED)
+    fit([`…and ${questions.length - ASKED_LISTED} more the owner was asked about your tasks.`]);
 
   // What he answered on the old board stands before the topics: it is what a ferret most needs to see.
   let oldAnsweredShown = 0;
@@ -700,7 +723,7 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
     );
   // The last thing read before the answer is written: where that answer goes. (A helper never gets here: its page is one line.)
   notes.push(
-    'The owner reads only the agenda, never this chat: put your answer on an item (`fy agenda add --file f`, or `put` on an open one) BEFORE you write it here.',
+    'Only what stands on the agenda is guaranteed to reach the owner, this chat may never be read: put your answer on an item (`fy agenda add --file f`, or `put` on an open one) BEFORE you write it here.',
   );
   lines.push('', ...notes);
   return lines.join('\n');

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ferretStanding } from '@ferretry/core-gate/contract/testing';
-import type { AskId, OpenQuestions } from '../../../contract/v2/index.ts';
+import type { AskId, FerretQuestions, OpenQuestions } from '../../../contract/v2/index.ts';
 import { asksHalf } from '../../support/daemon/asks-half.ts';
 
 const halves: { close(): Promise<void> }[] = [];
@@ -32,11 +32,27 @@ const world = async (ferretsOf?: (task: string) => Promise<readonly string[]>) =
       },
       { requestId: `r-${task}`, raiseKey: `board.test:${task}` },
     )) as AskId;
+  const two = async (title: string, tasks: string[]) =>
+    await asks.raiseAgenda?.(
+      {
+        agenda: {
+          title,
+          topic,
+          premise: `Why ${title}.`,
+          context: '',
+          whereWeAre: 'It waits.',
+          rounds: [{ action: { type: 'got-it' }, after: 'It is put away.' }],
+          links: { tasks, artifacts: [] },
+        },
+        urgency: 1,
+      },
+      { requestId: `r-${title}`, raiseKey: `board.test:${title}` },
+    );
   const list = async (query: Record<string, string> = {}, standing?: Parameters<typeof half.call>[3]) =>
     await half.call('GET /v1/questions', {}, undefined, standing, undefined, query);
   const titles = async (query?: Record<string, string>) =>
     (await list(query)).json<OpenQuestions>().questions.map(each => each.read.agenda.title);
-  return { half, asks, ask, list, titles };
+  return { half, asks, ask, two, list, titles };
 };
 
 describe('GET /v1/questions', () => {
@@ -129,9 +145,26 @@ describe('GET /v1/questions', () => {
     expect(await older.titles({ ferret: 'f1' })).toEqual([]);
   });
 
-  it('is the owner’s alone: a ferret is told it is not there', async () => {
-    const w = await world();
+  it('is the owner’s, and a ferret’s only for its own tasks: any other asking is told it is not there', async () => {
+    const w = await world(async task => (task === 'F12' ? ['f1'] : ['f3']));
     await w.ask('the plan', 'F12');
+    await w.ask('the result', 'F13');
     expect((await w.list({}, ferretStanding('f1' as never))).status).toBe(404);
+    expect((await w.list({ ferret: 'f3' }, ferretStanding('f1' as never))).status).toBe(404);
+    expect((await w.list({ task: 'F12' }, ferretStanding('f1' as never))).status).toBe(404);
+    const own = await w.list({ ferret: 'f1' }, ferretStanding('f1' as never));
+    expect(own.status).toBe(200);
+    // What a ferret reads of its own: the title and the task, and no word of the question or of what the owner answered.
+    const body = own.json<FerretQuestions>();
+    expect(body.questions.map(each => ({ title: each.title, tasks: each.tasks }))).toEqual([
+      { title: 'the plan', tasks: ['F12'] },
+    ]);
+    expect(Object.keys(body.questions[0] ?? {}).toSorted()).toEqual(['id', 'tasks', 'title']);
+    expect(JSON.stringify(body)).not.toContain('Why the plan');
+    expect(JSON.stringify(body)).not.toContain('rounds');
+    // An item on two tasks names only the one that is its own.
+    await w.two('both', ['F12', 'F13']);
+    const two = (await w.list({ ferret: 'f1' }, ferretStanding('f1' as never))).json<FerretQuestions>();
+    expect(two.questions.find(each => each.title === 'both')?.tasks).toEqual(['F12']);
   });
 });

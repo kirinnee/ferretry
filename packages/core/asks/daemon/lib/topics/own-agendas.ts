@@ -62,11 +62,11 @@ export async function ownAgendas(ctx: TopicsContext, by: string): Promise<readon
 }
 
 /** The most open topics one read gives back whole: the page that asks lists a dozen and names the rest. */
-export const OWN_TOPICS_READ = 50;
+const OWN_TOPICS_READ = 50;
 /** The most pages of the topic list walked to find a ferret's own topics (200 rows each). */
 const OWN_TOPIC_PAGES = 50;
 
-export interface OwnTopics {
+interface OwnTopics {
   /** Each open topic the ferret raised or leads, exactly as a topic read gives it. */
   readonly topics: readonly TopicRead[];
   /** Topics that were found but whose read failed: named, never allowed to take the others with them. */
