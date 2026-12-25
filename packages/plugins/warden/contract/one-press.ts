@@ -71,3 +71,17 @@ export const OnePressReportSchema = z.strictObject({
   unfinished: z.boolean(),
 });
 export type OnePressReport = z.infer<typeof OnePressReportSchema>;
+
+/** One plain sentence of where a save stands: what is in effect, what waits for the owner, what may be, what never started. */
+export function onePressSentence(report: OnePressReport): string {
+  const of = (...statuses: OnePressStep['status'][]): string[] =>
+    report.files.filter(step => statuses.includes(step.status)).map(step => step.file);
+  return [
+    of('done').length > 0 ? `In effect: ${of('done').join(', ')}.` : '',
+    of('held').length > 0 ? `Waiting for your OK: ${of('held').join(', ')}.` : '',
+    of('running').length > 0 ? `May be in effect: ${of('running').join(', ')}.` : '',
+    of('waiting', 'failed').length > 0 ? `Not saved: ${of('waiting', 'failed').join(', ')}.` : '',
+  ]
+    .filter(part => part !== '')
+    .join(' ');
+}
