@@ -13,6 +13,25 @@ export interface ScreenReaders {
   pages(sessionId: string): Promise<number | undefined>;
 }
 
+/** The five facts one look read, as words a journal line can carry: a number or boolean, or `unread` when it could not be proved. */
+export interface ScreenFactsRead {
+  readonly accountsHold: string;
+  readonly sideTerminals: string;
+  readonly ownPane: string;
+  readonly browserPages: string;
+  readonly typing: string;
+}
+
+const said = (value: boolean | number | undefined): string => (value === undefined ? 'unread' : String(value));
+
+/** Which of the five facts could not be read, as one line (`none` when every fact was). */
+export const unreadOf = (facts: ScreenFactsRead): string => {
+  const names = Object.entries(facts)
+    .filter(([, value]) => value === 'unread')
+    .map(([name]) => name);
+  return names.length === 0 ? 'none' : names.join(',');
+};
+
 /**
  * What can be proved of one ferret's screen right now (`interactive-gate.ts`): the same hold reads the stuck ladder makes
  * before it types Escape (Accounts' hold, an open side terminal, a browser page) plus who has the ferret's OWN pane open (the Console, a `tmux attach`) plus ONE look at the pane for a person typing
@@ -26,6 +45,8 @@ export function ferretScreenState(
   ferrets: Pick<FerretsApi, 'harness'>,
   readers: ScreenReaders,
   nowMs?: () => number,
+  /** Told after EVERY look with the five facts it read, so a screen that reads `unknown` or `held` says which fact decided it. */
+  onRead?: (sessionId: string, state: ScreenState, facts: ScreenFactsRead) => void,
 ): (sessionId: string) => Promise<ScreenState> {
   const lastKey = new Map<string, number>();
   const typing = async (sessionId: string): Promise<boolean | undefined> => {
@@ -39,16 +60,17 @@ export function ferretScreenState(
       readers.pages(sessionId).catch(() => undefined),
       typing(sessionId).catch(() => undefined),
     ]);
-    const read = screenState({
-      accountsHold: readers.accountsHold(sessionId),
-      viewers,
-      watchers,
-      pages,
-      typing: typed,
+    const accountsHold = readers.accountsHold(sessionId);
+    const read = screenState({ accountsHold, viewers, watchers, pages, typing: typed });
+    const state = nowMs === undefined ? read : afterPersonKey(read, lastKey.get(sessionId), nowMs());
+    if (nowMs !== undefined && typed === true) lastKey.set(sessionId, nowMs());
+    onRead?.(sessionId, state, {
+      accountsHold: said(accountsHold),
+      sideTerminals: said(viewers),
+      ownPane: said(watchers),
+      browserPages: said(pages),
+      typing: said(typed),
     });
-    if (nowMs === undefined) return read;
-    const now = nowMs();
-    if (typed === true) lastKey.set(sessionId, now);
-    return afterPersonKey(read, lastKey.get(sessionId), now);
+    return state;
   };
 }

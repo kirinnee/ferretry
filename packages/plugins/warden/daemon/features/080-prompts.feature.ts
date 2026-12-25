@@ -8,7 +8,7 @@ import { agendaDialogNotices, dialogWait } from '../dialogs.ts';
 import { watchableDialogs } from '../login-ended-dialog.ts';
 import { ferretCommandPrompt } from '../command-prompt.ts';
 import { dialogRuleSource, ferretClearPane } from '../dialog-clear.ts';
-import { ferretScreenState } from '../screen-state.ts';
+import { ferretScreenState, unreadOf } from '../screen-state.ts';
 import { dialogRulesView } from '../dialog-learn.ts';
 import { builtInDialogRules } from '../dialog-rules-source.ts';
 import { apartFromHooksReview } from '../lib/hooks-trust.ts';
@@ -68,6 +68,9 @@ function register({
   const offlineNow = async (): Promise<boolean> => (await late.outage?.offlineNow()) ?? false;
   const builtInRules = builtInDialogRules(host.dialogRules ?? (() => []), (type, data) => kernel.log.info(type, data));
   // A ferret the owner drives is pressed only while idle and unheld: the same reads the stuck ladder makes, plus a typing look.
+  // One journal line whenever what a ferret's screen reads changes, with the FIVE facts that decided it (`unread` = could not be proved):
+  // a driven ferret that is never pressed says which fact it could not read.
+  const lastScreenRead = new Map<string, string>();
   const screenStateOf = ferretScreenState(
     ferrets,
     {
@@ -81,6 +84,12 @@ function register({
       pages: async id => (browsers() === undefined ? 0 : (await browsers()?.pagesOf(id as FerretId))?.length),
     },
     nowMs,
+    (sessionId, state, facts) => {
+      const line = `${state} ${JSON.stringify(facts)}`;
+      if (lastScreenRead.get(sessionId) === line) return;
+      lastScreenRead.set(sessionId, line);
+      kernel.log.info('fleet.warden_screen_read', { sessionId, state, ...facts, unread: unreadOf(facts) });
+    },
   );
   // The proof every key in a ferret the owner drives passes, and the one Activity line it leaves (`driven-keys.ts`).
   const driven: DrivenAssist = {
@@ -194,6 +203,7 @@ function register({
         );
     },
     record: (type, data) => kernel.log.info(type, data),
+    left: (sessionId, why) => kernel.log.info('fleet.warden_command_left', { sessionId, why }),
   });
   // The ferrets on the hooks review screen this look: not this feature's to clear, so their receipts are kept (200 honours them).
   let onHooksReview: readonly string[] = [];
