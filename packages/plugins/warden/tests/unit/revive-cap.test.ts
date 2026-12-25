@@ -4,6 +4,8 @@ import { DEFAULT_WARDEN_CONFIG, type WardenConfig } from '../../daemon/lib/proto
 import {
   EMPTY_REVIVE_STATE,
   planRevives,
+  restartsAfter,
+  revivesAfter,
   type ReviveEvent,
   type ReviveState,
   type ReviveSubject,
@@ -294,6 +296,33 @@ describe('starts after a computer restart have their own cap of six an hour', ()
     // Assert: the restart still has three to go; the crash is at its cap of three
     should(restart.refused).deepEqual([]);
     should(crashed.refused.map(entry => entry.why)).deepEqual(['hourly_cap']);
+  });
+
+  it('should bring a real crash back after restarts that each came 30 s after the last start', () => {
+    // Arrange: four restart starts 10 minutes apart, each ferret dead 30 s after its last start, built the way the service builds the lists
+    let record: ReviveState['sessions'][string] | undefined;
+    for (let step = 0; step < 4; step += 1) {
+      const nowMs = T0 - (4 - step) * 10 * MINUTE;
+      const diedAt = record === undefined ? iso(nowMs - 30_000) : iso(Date.parse(record.revivedAt) + 30_000);
+      const restart = after('a', diedAt);
+      record = {
+        revivedAt: iso(nowMs),
+        attempts: step + 1,
+        crashRevives: 0,
+        recent: revivesAfter(record, restart, nowMs, iso(nowMs)),
+        restarts: restartsAfter(record, restart, nowMs, iso(nowMs)),
+      };
+    }
+
+    // Act
+    const crashed = planned(crash('a', iso(T0 - 30_000)), {
+      ...EMPTY_REVIVE_STATE,
+      sessions: { a: record as NonNullable<typeof record> },
+    });
+
+    // Assert: no crash on the crash list, so the one real crash is back
+    should(crashed.refused).deepEqual([]);
+    should(crashed.waves.flat().map(entry => entry.id)).deepEqual(['a']);
   });
 
   it('should not let six restarts block a crash revive, and count only the restarts inside the hour', () => {

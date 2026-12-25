@@ -387,10 +387,10 @@ export function restartsAfter(
 }
 
 /**
- * The revives that count toward the hourly cap after a revive at `at`: the ones still in the window, and this one, EXCEPT that
- * a revive after a computer restart counts only when the ferret died within {@link REVIVE_QUICK_DEATH_MS} of its last revive
- * (a ferret that takes the computer down right after it is brought back is the ferret's own loop). A restart any later is the
- * machine's: five restarts in an hour bring everybody back each time, while a real crash loop still ends at the cap.
+ * The revives that count toward the crash cap ({@link REVIVE_HOURLY_CAP}) after a revive at `at`: the ones still in the window, and
+ * this one UNLESS it follows a computer restart. A restart start counts only in its own list ({@link restartsAfter}, capped at
+ * {@link REVIVE_RESTART_CAP}), so three restarts never leave a real crash down, and a ferret that takes the computer down again
+ * and again still ends at the restart cap.
  */
 export function revivesAfter(
   record: ReviveSessionRecord | undefined,
@@ -399,15 +399,7 @@ export function revivesAfter(
   at: string,
 ): readonly string[] {
   const kept = revivesInCapWindow(record, nowMs);
-  if (!byRestart(subject)) return [...kept, at];
-  const revivedMs = record === undefined ? undefined : instantMs(record.revivedAt);
-  const diedMs = instantMs(subject.diedAt);
-  const quick =
-    revivedMs !== undefined &&
-    diedMs !== undefined &&
-    diedMs > revivedMs &&
-    diedMs - revivedMs <= REVIVE_QUICK_DEATH_MS;
-  return quick ? [...kept, at] : kept;
+  return byRestart(subject) ? kept : [...kept, at];
 }
 
 /** The key a death is remembered under once it has been explained. */

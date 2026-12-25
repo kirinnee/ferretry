@@ -743,7 +743,7 @@ describe('the hourly cap and a computer restart', () => {
     recent,
   });
 
-  it('should not count a revive after a restart that came later than two minutes after the last revive', () => {
+  it('should not count a revive after a restart in the crash list', () => {
     // Arrange
     const record = recordOf(at(600), [at(600)]);
 
@@ -754,15 +754,15 @@ describe('the hourly cap and a computer restart', () => {
     should(recent).deepEqual([at(600)]);
   });
 
-  it('should count a revive after a restart within two minutes of the last revive, as the ferret taking the machine down', () => {
+  it('should not count a revive after a restart however soon after the last revive the ferret died', () => {
     // Arrange
     const record = recordOf(at(100), [at(100)]);
 
     // Act
     const recent = revivesAfter(record, subject('a', { cause: { kind: 'reboot' }, diedAt: at(30) }), NOW, at(0));
 
-    // Assert
-    should(recent).deepEqual([at(100), at(0)]);
+    // Assert: its own list counts it, not the crash list
+    should(recent).deepEqual([at(100)]);
   });
 
   it('should count every crash, and the first revive of a ferret that was never revived', () => {
@@ -798,6 +798,24 @@ describe('the hourly cap and a computer restart', () => {
     // Assert: the restarts never reach the cap; the crashes reach it
     should(restartsInHour).equal(0);
     should(crashesInHour).be.aboveOrEqual(REVIVE_HOURLY_CAP);
+  });
+});
+
+describe('the order of a dead lead and its dead sub', () => {
+  it('should start the lead before its sub, though the sub died first', () => {
+    // Arrange: the sub died two minutes ago, its lead one minute ago
+    const subs = [subject('sub', { parent: 'lead', diedAt: ago(120) }), subject('lead', { diedAt: ago(60) })];
+
+    // Act
+    const planned = plan(subs, {
+      fleet: [
+        { id: 'lead', status: 'failed' },
+        { id: 'sub', status: 'failed', parent: 'lead' },
+      ],
+    });
+
+    // Assert: the lead is in a wave before its sub, which is the order a one-at-a-time start walks
+    should(planned.waves.flat().map(entry => entry.id)).deepEqual(['lead', 'sub']);
   });
 });
 

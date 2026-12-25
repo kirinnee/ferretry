@@ -216,6 +216,12 @@ const CANDIDATE_WINDOWS = 2;
  * queue's own (`CPU_ONLY_EVERY_MS` in Ferrets: a plugin may not import another's source, so a test reads it as text and ties them).
  */
 export const CPU_ONLY_EVERY_MS = 2 * 60_000;
+/**
+ * The Warden looks every two minutes, to the second, so a gap of exactly two minutes made a look that came 0.2 to 0.5 s before it
+ * ended lose its turn, and the next ferret waited a whole extra look (walk 2: one every four minutes, not two). The Warden's own gap is
+ * this much shorter, so one look a little early still lets one ferret through; it never lets two through one look.
+ */
+export const CPU_ONLY_LOOK_SLACK_MS = 10_000;
 const DAY_MS = 24 * 60 * 60_000;
 /** With revive off, the dead are looked for (a read of each one's events) at most this often: a report is told once anyway. */
 const LEFT_SCAN_MS = 5 * 60_000;
@@ -429,7 +435,7 @@ export class WardenReviveService {
 
   /**
    * Whether a start may go now. `open`: nothing holds. `shut`: held (and, for a crash held by the CPU alone, not yet its turn).
-   * `one`: only the CPU holds and this crashed ferret is the one let through (the next waits `CPU_ONLY_EVERY_MS`). `free`: a death
+   * `one`: only the CPU holds and this crashed ferret is the one let through (the next waits `CPU_ONLY_EVERY_MS` less `CPU_ONLY_LOOK_SLACK_MS`). `free`: a death
    * from a computer restart is not held by the CPU, as Ferretry's own resume is not: one after the other, leads first.
    */
   private startGate(cause: ReviveCause, nowMs: number): 'open' | 'free' | 'one' | 'shut' {
@@ -437,7 +443,9 @@ export class WardenReviveService {
     if (this.ports.startsCpuOnly?.() !== true) return 'shut';
     if (cause.kind === 'reboot') return 'free';
     const last = this.cpuOnlyAt;
-    return last === undefined || nowMs < last || nowMs - last >= CPU_ONLY_EVERY_MS ? 'one' : 'shut';
+    return last === undefined || nowMs < last || nowMs - last >= CPU_ONLY_EVERY_MS - CPU_ONLY_LOOK_SLACK_MS
+      ? 'one'
+      : 'shut';
   }
 
   /**
