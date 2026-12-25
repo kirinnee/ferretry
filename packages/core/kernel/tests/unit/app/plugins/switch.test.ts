@@ -9,13 +9,11 @@ import {
   confirmedBody,
   confirmQuestion,
   FRESH,
-  HELD_HEAD,
-  HELD_REST,
-  HELD_SENTENCE,
   needsConfirmOf,
   restartRefusal,
   restartWords,
   step,
+  switchRefusal,
   targetOf,
   titleList,
   wayWords,
@@ -78,9 +76,12 @@ describe('the words of the confirm step', () => {
     );
     expect(confirmAnswer(on, titleOf)).toBe('Turn on Voice, Speaker and Live replies');
   });
-  it('says the whole held sentence, full stop and all', () => {
-    expect(HELD_SENTENCE).toBe('Waiting for the owner to confirm. Nothing changes until they do.');
-    expect(`${HELD_HEAD}. ${HELD_REST}`).toBe(HELD_SENTENCE);
+  it('a passkey that was not given changed nothing, and a device without one is told the exact command', () => {
+    expect(switchRefusal('board', 'on', 'Board', { status: 403, code: 'grant_step_up_required' })).toBe(
+      'Nothing was changed. Turning Board on needs your passkey: press the switch again. On a device with no passkey, run this on the computer: fy plugin on board',
+    );
+    expect(switchRefusal('board', 'on', 'Board', new Error('The connection dropped.'))).toBe('The connection dropped.');
+    expect(switchRefusal('board', 'on', 'Board', undefined)).toBe('This machine did not answer.');
   });
 });
 
@@ -141,21 +142,56 @@ describe('restart to apply', () => {
       {
         kind: 'answered',
         plugin: 'streaming',
-        answer: answer({ outcome: 'pending', to: 'on', restartNeeded: false, changes: ['turns streaming on'] }),
+        answer: answer({
+          outcome: 'pending',
+          to: 'on',
+          restartNeeded: false,
+          etag: 'e1',
+          changes: ['turns streaming on'],
+        }),
       },
     ]);
-    expect(held.held).toEqual([{ plugin: 'streaming', to: 'on', changes: ['turns streaming on'] }]);
+    expect(held.held).toEqual({ etag: 'e1', changes: ['turns streaming on'] });
     expect(bannerOf(held)).toEqual({ kind: 'none' });
     const noChanges = run([{ kind: 'answered', plugin: 'a', answer: answer({ outcome: 'pending' }) }]);
-    expect(noChanges.held[0]?.changes).toEqual([]);
-    // Asking again replaces the held line, and the machine running it clears it.
-    const again = run(
-      [{ kind: 'answered', plugin: 'streaming', answer: answer({ outcome: 'unchanged', restartNeeded: false }) }],
-      held,
-    );
-    expect(again.held).toEqual([]);
-    expect(run([{ kind: 'running', running: new Map([['streaming', true]]) }], held).held).toEqual([]);
-    expect(run([{ kind: 'running', running: new Map([['streaming', false]]) }], held).held).toHaveLength(1);
+    expect(noChanges.held?.changes).toEqual([]);
+    // "Unchanged" says nothing about what else waits; a write that is in effect leaves nothing waiting.
+    const unchanged = answer({ outcome: 'unchanged', restartNeeded: false });
+    expect(run([{ kind: 'answered', plugin: 'streaming', answer: unchanged }], held).held).toEqual(held.held);
+    expect(run([{ kind: 'answered', plugin: 'streaming', answer: answer() }], held).held).toBeUndefined();
+    expect(run([{ kind: 'running', running: new Map([['streaming', true]]) }], held).held).toEqual(held.held);
+  });
+
+  it('follows the file: a yes given elsewhere becomes "restart to apply", a refusal becomes nothing', () => {
+    const held = { etag: 'e1', changes: ['turns work on'] };
+    const running = new Map([
+      ['board', false],
+      ['streaming', true],
+    ]);
+    const waits = run([{ kind: 'file', held, running }]);
+    expect(waits.held).toEqual(held);
+    expect(bannerOf(waits)).toEqual({ kind: 'none' });
+    const says = new Map([
+      ['board', 'on' as const],
+      ['streaming', 'on' as const],
+      ['gone', 'on' as const],
+    ]);
+    const allowed = run([{ kind: 'file', says, running }], waits);
+    expect(allowed.held).toBeUndefined();
+    // Only what this machine has and runs the other way.
+    expect(bannerOf(allowed)).toEqual({ kind: 'restart', starts: ['board'], stops: [] });
+    const refused = run([{ kind: 'file', says: new Map([['board', 'off' as const]]), running }], allowed);
+    expect(bannerOf(refused)).toEqual({ kind: 'none' });
+    // A plugin the file does not name keeps what the press said of it.
+    const pressed = run([{ kind: 'answered', plugin: 'voice', answer: answer({ to: 'on', shown: ['voice'] }) }]);
+    expect(run([{ kind: 'file', says: new Map(), running }], pressed).waiting).toEqual({ voice: 'on' });
+    // While it restarts the file changes nothing that the restart waits for; after "Applied" a new difference is said.
+    const restarting = step(allowed, { kind: 'restarting' });
+    expect(step(restarting, { kind: 'file', says: new Map(), running }).waiting).toEqual({ board: 'on' });
+    const applied = step(restarting, { kind: 'running', running: new Map([['board', true]]) });
+    expect(applied.phase).toBe('applied');
+    expect(step(applied, { kind: 'file', says, running: new Map([['board', true]]) }).phase).toBe('applied');
+    expect(bannerOf(step(applied, { kind: 'file', says, running })).kind).toBe('restart');
   });
 
   it('goes restarting, then applied once the machine runs the new set', () => {
