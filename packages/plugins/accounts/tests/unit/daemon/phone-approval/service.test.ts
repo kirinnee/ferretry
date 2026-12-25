@@ -704,3 +704,43 @@ describe('the ferret hears "Not me" in its own terminal', () => {
     should(w.told).eql([]);
   });
 });
+
+describe('a ferret that works by itself sends the owner no push, and its lead is told once', () => {
+  it('should send no push, keep the card, and tell the nearest live lead once, without a number', async () => {
+    const w = await phoneWorld({ reach: { lead: 'lead-1' }, callsign: 'Willow' });
+    const view = await w.raiseBrowser();
+    should(w.pushes).eql([]);
+    should(w.cards).have.length(1);
+    should(w.cards[0]?.card.context).containEql('Asked by Willow.');
+    should(w.leadTold).have.length(1);
+    should(w.leadTold[0]?.lead).equal('lead-1');
+    should(w.leadTold[0]?.sendId).equal(`phone-lead-${view.id}`);
+    should(w.leadTold[0]?.text).containEql('Willow');
+    should(w.leadTold[0]?.text).containEql(view.id);
+    should(w.leadTold[0]?.text).containEql('you need do nothing');
+    should(JSON.stringify(w.leadTold)).not.containEql('77');
+  });
+
+  it('should send no push and tell nobody when no live ferret is above, or when the rule cannot be read', async () => {
+    for (const reach of [{}, 'unreadable'] as const) {
+      const w = await phoneWorld({ reach });
+      await w.raiseBrowser();
+      should(w.pushes).eql([]);
+      should(w.cards).have.length(1);
+      should(w.leadTold).eql([]);
+    }
+  });
+
+  it("should push as today for the owner's own ferret, and tell no lead", async () => {
+    const w = await phoneWorld({ reach: 'own' });
+    await w.raiseBrowser();
+    should(w.pushes).have.length(1);
+    should(w.leadTold).eql([]);
+  });
+
+  it('should push as today when the machine has no rule at all', async () => {
+    const w = await phoneWorld();
+    await w.raiseBrowser();
+    should(w.pushes).have.length(1);
+  });
+});

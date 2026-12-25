@@ -57,7 +57,22 @@ const WAIT_CEILING_MS = 600_000;
 /** Who is calling: the owner (a paired device, or the machine) by who they are, or the ferret itself. */
 export type PhoneApprovalCaller = { readonly kind: 'owner'; readonly actor: InputActor } | { readonly kind: 'agent' };
 
+/**
+ * Who may be buzzed, and who is told. A ferret that works by itself (Asks' one rule) sends the owner's phone no push (the owner said
+ * "they dont send notifs"): the card stands on the agenda, and the nearest live lead is told once and decides whether it is urgent.
+ */
+interface PhoneApprovalReach {
+  /** `undefined`: the owner's own ferret (its push goes as ever). Otherwise it works by itself; `lead` is the nearest live ferret above, if any. */
+  byItself(ferret: string): Promise<{ readonly lead?: string } | undefined>;
+  /** One message to a ferret that runs (never starts a stopped one). Total. */
+  tell(lead: string, text: string, sendId: string): Promise<void>;
+}
+
 export interface PhoneApprovalDependencies {
+  /** Absent: every approval pushes as today. */
+  readonly reach?: PhoneApprovalReach;
+  /** A ferret's callsign for the card's words; absent or unknown: its id. */
+  readonly nameOf?: (ferret: string) => Promise<string | undefined>;
   readonly pages: PhoneApprovalPagePort;
   readonly terminals: PhoneApprovalTerminalPort;
   readonly asks: PhoneApprovalAsksPort;
@@ -147,7 +162,7 @@ export class PhoneApprovalService {
     const since = now;
     const expiresAt = instant(now + raise.waitSeconds * 1000);
     const id = this.deps.ids();
-    const name = AgentNameSchema.safeParse(agentName);
+    const name = AgentNameSchema.safeParse((await this.deps.nameOf?.(ferret).catch(() => undefined)) ?? agentName);
     const base = {
       id,
       sessionId: ferret,
@@ -231,8 +246,25 @@ export class PhoneApprovalService {
     await this.deps.audit
       .record({ event: 'phone-approval.raised', actor: { kind: 'agent' }, approval: kept.approval })
       .catch(() => undefined);
-    await this.buzz(kept);
+    // A ferret that works by itself sends no push: the card stands, and its lead hears of it once.
+    const by = await this.deps.reach?.byItself(ferret).catch((): { readonly lead?: string } => ({}));
+    if (by === undefined) await this.buzz(kept);
+    else await this.tellLead(kept, by.lead);
     return this.view(kept);
+  }
+
+  /** Tells the nearest live lead, once per approval, in the card's own plain words (the place, never a number). Total. */
+  private async tellLead(held: Held, lead: string | undefined): Promise<void> {
+    if (lead === undefined) return;
+    const words = phoneApprovalWords(held.approval);
+    await this.deps.reach
+      ?.tell(
+        lead,
+        `${held.approval.agentName} is waiting for the owner to approve a sign-in on their phone (${words.placeLine}). It is on the owner's list as Ferretry's own item and no push was sent. ` +
+          `The helper waits with input_wait on ${held.approval.id}; you need do nothing.`,
+        `phone-lead-${held.approval.id}`,
+      )
+      .catch(() => undefined);
   }
 
   /** What the ferret is told: where the approval stands, and a push once it moved on. Never the number. */

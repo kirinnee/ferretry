@@ -44,6 +44,11 @@ import { TypedIdentities } from './lib/inputs/typed-identities.ts';
 import { inputRequestRoutes } from './lib/runtime/mounts/inputs.ts';
 import { inputTools } from './lib/runtime/tools/input-wait.ts';
 
+/** The read-only description Asks gives of a ferret (its callsign, and the title of its focus card), when it offers one. */
+interface AsksThatDescribe {
+  describeFerret?(ferret: string): Promise<{ readonly name?: string; readonly job?: string } | undefined>;
+}
+
 /**
  * THE INPUT BRIDGE (today's `bin/modules/input-requests.ts`): a ferret stuck at a password prompt, a code or a
  * question asks the owner through an input card (an ask of source `input`), and the Vault types the owner's value into
@@ -207,6 +212,17 @@ export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
       deps.secretStore === undefined ? undefined : new SecretStoreTarget(deps.secretStore, deps.projectOf, deps.limits),
     ),
     agenda,
+    // A ferret that works by itself (Asks' one rule; one that cannot be read counts as one) has its card worded as Ferretry's own,
+    // naming it and the job it serves from what the program holds. The owner's own ferret: `undefined`, its words as ever.
+    byItself: async ferret => {
+      const reach = await ctx.needs.asks.ownerReach?.(ferret).catch(() => undefined);
+      if (reach?.allowed === true) return undefined;
+      const who = await (ctx.needs.asks as AsksThatDescribe).describeFerret?.(ferret).catch(() => undefined);
+      return {
+        ...(who?.name === undefined ? {} : { name: who.name }),
+        ...(who?.job === undefined ? {} : { job: who.job }),
+      };
+    },
     notifier: new InputAgentNotifierAdapter(ctx.needs.asks),
     journal,
     audit: new InputGateAudit(ctx.needs.gate),

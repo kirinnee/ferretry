@@ -17,7 +17,7 @@ import {
   type SignInId,
   type TwoFactorId,
 } from './borrowed.ts';
-import { clipAtWord, clipLines } from '@ferretry/core-asks/contract/v2';
+import { clipAtWord, clipLines, ferretInTitle } from '@ferretry/core-asks/contract/v2';
 import { type AgendaId, MAX_AGENDA_TITLE_LENGTH } from './wire.ts';
 import {
   codeTargetProblem,
@@ -254,7 +254,21 @@ function holdNames(request: InputRequest, seenNames: readonly string[] | undefin
 /** How long before a grant fill's cleanup deadline its clear runs. */
 const CLEAR_LEAD_MS = 2_000;
 
+/** Who a ferret that works by itself is, from facts the program holds (never the ferret's own words). */
+interface InputByItself {
+  /** Its callsign, not its session id. */
+  readonly name?: string;
+  /** The title of the owner's job it serves (its focus card), when it has one. */
+  readonly job?: string;
+}
+
 export interface InputRequestServiceDependencies {
+  /**
+   * Whether this ferret works by itself (Asks' one rule: mode auto, with or without a lead, or one that cannot be read). `undefined` is the
+   * owner's own ferret: its card is worded as ever. A ferret by itself gets the SAME card in Ferretry's words: Ferretry asks, naming the
+   * ferret and the job it serves. The value goes to its place exactly as today.
+   */
+  readonly byItself?: (sessionId: string) => Promise<InputByItself | undefined>;
   readonly target: InputTargetPort;
   readonly agenda: InputAgendaPort;
   readonly notifier: InputAgentNotifier;
@@ -512,13 +526,18 @@ export class InputRequestService {
     let ruleId = raised.ruleId;
     // Raised for the owner (not quiet): a ferret that works by itself is then told to its lead, and Ferretry's own item stands.
     const quietAtRaise = this.quiet.has(requestId);
-    const askLine = copy === undefined ? askOf(shown, fields) : pasteAskOf(copy, shown);
+    const said = await this.inItsWords(
+      sessionId,
+      title,
+      copy === undefined ? askOf(shown, fields) : pasteAskOf(copy, shown),
+    );
+    const askLine = said.ask;
     try {
       this.raising.set(requestId, { sessionId, subject: sensitivity === 'code' ? 'one-time-code' : 'other' });
       const card = await this.deps.agenda
         .raise(sessionId, {
           requestId,
-          title,
+          title: said.title,
           ask: askLine,
           prompt: raise.prompt,
           blocking: raise.blocking ?? sensitivity === 'secret',
@@ -1008,6 +1027,24 @@ export class InputRequestService {
         all.findIndex(other => other.grant.id === each.grant.id) === index,
     );
     for (const each of stopping) await this.deps.grants?.stopped(each.grant, each.reason);
+  }
+
+  /**
+   * A card for a ferret that works by itself is worded as FERRETRY'S: "Ferretry asks for Willow, working on <job>: …", with the ferret's
+   * callsign in the title. Only what the program knows is named (never the ferret's own words, which stay under "The agent says"). The
+   * owner's own ferret gets its words unchanged. A paste keeps its fixed title (its words are matched on).
+   */
+  private async inItsWords(sessionId: string, title: string, ask: string): Promise<{ title: string; ask: string }> {
+    const by = await this.deps.byItself?.(sessionId).catch((): InputByItself => ({}));
+    if (by === undefined) return { title, ask };
+    // The callsign as a title names it (`Willow`); a missing name, a placeholder or a session id is "A ferret", never an id.
+    const shown = ferretInTitle(by.name);
+    const who = shown === 'A ferret' ? 'a ferret' : shown;
+    const job = by.job === undefined || by.job === '' ? '' : `, working on ${by.job}`;
+    const need = /^(Needs|Wants) (.*)$/u.exec(title);
+    const named =
+      need === null || title === PASTE_TITLE ? title : `${shown} ${(need[1] ?? '').toLowerCase()} ${need[2] ?? ''}`;
+    return { title: named, ask: `Ferretry asks for ${who}${job}: ${ask}` };
   }
 
   /**
@@ -1563,8 +1600,11 @@ export class InputRequestService {
       const card = await this.deps.agenda
         .raise(sessionId, {
           requestId: id,
-          title: held.title ?? titleOf(fields),
-          ask: `${CODE_NOT_ACCEPTED} ${askOf(shown, fields)}`,
+          ...(await this.inItsWords(
+            sessionId,
+            held.title ?? titleOf(fields),
+            `${CODE_NOT_ACCEPTED} ${askOf(shown, fields)}`,
+          )),
           prompt: request.prompt,
           blocking: true,
           expiresAt,

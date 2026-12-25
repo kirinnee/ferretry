@@ -170,15 +170,7 @@ const desiredOf = (sessionId: string, card: InputCard): DesiredOneOff => {
   };
 };
 
-/**
- * Ferretry's own ONE item for a ferret that works by itself (Asks' `passToOwner`: key `autonomous:<ferret>`, a second question joins it).
- * Declared here as Vault needs it, so this adapter stands whatever view it is given: absent, no item is raised and the lead alone is told.
- */
-export interface PassToOwner {
-  passToOwner?(ferret: string, question: string): Promise<{ readonly joined: boolean }>;
-}
-
-/** The most of a question Ferretry's own item and the lead's message carry. */
+/** The most of the card's words the lead's message carries. */
 const QUESTION_LENGTH = 1_200;
 
 /** The send id of the one message that tells a lead its helper needs the owner for a request: once per request, however often it is raised. */
@@ -191,8 +183,7 @@ export class InputAsksAdapter implements InputAgendaPort {
 
   constructor(
     private readonly asks: Pick<AsksApiV2, 'raise' | 'close' | 'show' | 'find' | 'oneOff'> &
-      Partial<Pick<AsksApiV2, 'notify' | 'ownerReach' | 'tell'>> &
-      PassToOwner,
+      Partial<Pick<AsksApiV2, 'notify' | 'ownerReach' | 'tell'>>,
     private readonly records: InputPromptSource,
   ) {}
 
@@ -236,26 +227,20 @@ export class InputAsksAdapter implements InputAgendaPort {
   }
 
   /**
-   * A value, a code or a phone approval wanted by a ferret that works by itself. The card stays (the owner types the value on it, and it
-   * goes straight to its place), and the need becomes Ferretry's own item, never a request in the ferret's name; the nearest live lead is told
-   * in ONE message and nobody is woken (a stopped lead is passed over by the rule). A ferret the owner drives is left alone. Total.
+   * A value, a code or a phone approval wanted by a ferret that works by itself. The card IS Ferretry's one item (worded as Ferretry's by
+   * the service), so nothing else is raised here: the nearest live lead is told once, in one message, and nobody is woken (a stopped lead is
+   * passed over by the rule). A ferret the owner drives is left alone. The words are the card's own, never a value. Total.
    */
   async reachOwner(sessionId: string, card: InputCard, id: AgendaId): Promise<void> {
     try {
       const reach = await this.asks.ownerReach?.(sessionId);
-      if (reach === undefined || reach.allowed) return;
-      const request = clipAtWord(
-        oneLine(`${card.title}: ${card.ask} The ferret said: ${card.prompt}`),
-        QUESTION_LENGTH,
-      );
-      const question = `${request} (Open input item ${String(id)}; the owner types the value there, you never see it.)`;
-      await this.asks.passToOwner?.(sessionId, question).catch(() => undefined);
-      if (reach.lead === undefined) return;
+      if (reach === undefined || reach.allowed || reach.lead === undefined) return;
+      const words = clipAtWord(oneLine(card.ask), QUESTION_LENGTH);
       await this.asks
         .tell?.(
           reach.lead,
-          `Your helper ${sessionId} needs the owner for a value (${card.title.toLowerCase()}). Ferretry has put it on the owner's list as its own item; ` +
-            `the helper waits for the answer with input_wait on ${String(id)} and you need do nothing. ${request}`,
+          `${words} It is on the owner's list as Ferretry's own item (${String(id)}): the owner types the value there, and neither of you sees it. ` +
+            `The helper waits for it with input_wait on ${String(id)}; you need do nothing.`,
           leadTellSendId(sessionId, card.requestId),
         )
         .catch(() => undefined);

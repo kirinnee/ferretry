@@ -257,6 +257,18 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     observer: looks,
     asks: new PhoneApprovalAsksAdapter(ctx.needs.asks),
     push: new AccessPhoneApprovalPush(ctx.uses.access),
+    nameOf: ferretNameOf(ctx.uses.ferrets),
+    // A ferret that works by itself sends no push and its lead is told once (Asks' one rule through this plugin's own view).
+    reach: {
+      byItself: async ferret => {
+        const reach = await ctx.needs.asks.ownerReach?.(ferret).catch(() => undefined);
+        if (reach?.allowed === true) return undefined;
+        return reach === undefined || reach.lead === undefined ? {} : { lead: reach.lead };
+      },
+      tell: async (lead, text, sendId) => {
+        await ctx.needs.asks.tell?.(lead, text, sendId).catch(() => undefined);
+      },
+    },
     // "Not me" reaches the ferret's terminal through Asks' `tell`, which the view handed to Accounts carries.
     notifier: new AsksPhoneApprovalNotifier(ctx.needs.asks),
     audit: new PhoneApprovalAuditAdapter(audit),
