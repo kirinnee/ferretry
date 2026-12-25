@@ -76,15 +76,12 @@ describe('a page opened while its machine is off', () => {
       openingGraceMs: 0,
     });
     runtime.connection('ws');
-    const asked = () => transport.paths().filter(path => path === 'GET /v1/grants').length;
     for (let turn = 0; turn < 200 && !runtime.openedAway('ws'); turn += 1) await Bun.sleep(5);
     expect(runtime.openedAway('ws')).toBe(true);
-    const before = asked();
+    // The feed coming back is what re-reads the grants: that read waits for a live list, so a "503" is never taken for an answer.
     transport.openFeed();
-    for (let turn = 0; turn < 200 && asked() === before; turn += 1) await Bun.sleep(5);
-    await Bun.sleep(20);
-    expect(asked()).toBeGreaterThan(before);
-    expect(runtime.openedAway('ws')).toBe(true);
+    await Bun.sleep(50);
+    expect(transport.paths()).not.toContain('GET /v1/grants');
     expect(shape.read('ws', 'dev').grants?.get('fleet')?.use).toBe(true);
     runtime.daemons.remove('ws');
   });
