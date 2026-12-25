@@ -10,16 +10,18 @@ import { Rows, Section, Switch } from './fields.tsx';
 export function MarksSection({
   marks,
   on,
+  hint,
   onChange,
 }: {
   readonly marks: readonly LoginMark[];
   readonly on: ReadonlySet<string>;
+  readonly hint?: string;
   readonly onChange: (id: string, next: boolean) => void;
 }) {
   if (marks.length === 0) return null;
   return (
     <Section
-      title="May move by itself"
+      title="Logins ferrets may move between by themselves"
       note="A ferret moves between two logins by itself only when both are switched on here. For any other move the Warden asks you first. Saved together with the rest of this page."
     >
       <Rows>
@@ -35,6 +37,11 @@ export function MarksSection({
           </div>
         ))}
       </Rows>
+      {hint === undefined ? null : (
+        <p className="fy-wf-note" data-warden-marks-hint="">
+          {hint}
+        </p>
+      )}
     </Section>
   );
 }
