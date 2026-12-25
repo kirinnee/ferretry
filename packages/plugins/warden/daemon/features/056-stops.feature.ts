@@ -3,6 +3,7 @@ import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { milliseconds } from '@ferretry/std';
 import { STOP_ACK_COMMAND, WardenStopAcked, WardenStopNeedsOwner } from '../../contract/index.ts';
 import { StateStops, stopRoutes } from '../adapters/index.ts';
+import { limitedFerrets, withRateLimited } from '../fleet.ts';
 import { contributeRoutes } from '../lib/feature-routes.ts';
 import { maskedRedactor } from '../lib/masked-redactor.ts';
 import { clipAtWord } from '../lib/protocol.ts';
@@ -28,14 +29,17 @@ function register({
   agenda,
   machineNotices,
   fleetNow,
+  ferrets,
   currentConfig,
   late,
 }: Pick<
   WardenContext,
-  'host' | 'kernel' | 'conversation' | 'agenda' | 'machineNotices' | 'fleetNow' | 'currentConfig' | 'late'
+  'host' | 'kernel' | 'conversation' | 'agenda' | 'machineNotices' | 'fleetNow' | 'ferrets' | 'currentConfig' | 'late'
 >) {
   const ladder = new StopLadderService({
-    fleet: fleetNow,
+    // The same fleet the sweep reads: a ferret parked on a usage limit reads `rate_limited` (Ferrets' own summary has no such state),
+    // so a limited parent is passed over, and a limited ferret is SEEN stopped and its limit ending is its going on again.
+    fleet: async () => withRateLimited(await fleetNow(), await limitedFerrets(ferrets, await late.waitingForReset())),
     ask: async (parent, message, sendId) => {
       // The same holds as the lead teller: a surface a person holds is theirs, and an unreadable hold is a hold.
       if (host.accounts?.()?.ownerHold?.(parent) !== false)
