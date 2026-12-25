@@ -115,7 +115,9 @@ describe('the words', () => {
       '```',
       '> Real mail is not checked.',
     ].join('\n');
-    should(plainWords(words)).eql('Done\nI changed the card in card.ts.\nReal mail is not checked.');
+    should(plainWords(words)).eql(
+      'Done\nI changed the card in card.ts.\nCode left out here, it stands in the chat.\nReal mail is not checked.',
+    );
     should(plainWords('One line.')).eql('One line.');
   });
   it('should cut a long message at the end of a sentence and keep what it warns of, never one line cut in a word', () => {

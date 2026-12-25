@@ -47,6 +47,9 @@ export const isTiny = (task: Pick<Task, 'work'>): boolean => task.work.triage?.s
 
 /** How much of the ferret's words stands on the item: a last line can be a whole report, which stays in the chat. */
 const MAX_WORDS = 1_200;
+/** What stands where a block of code was: nothing is left out silently, and no raw code reaches the card. */
+const CODE_LEFT_OUT = 'Code left out here, it stands in the chat.';
+
 /** A line of the ferret's words that warns of something: it is kept when the rest is cut. */
 const WARNING =
   /\b(?:not|never|no|warn(?:s|ing)?|careful|caution|beware|caveat|unchecked|must|only|except|risk|known)\b/iu;
@@ -61,7 +64,7 @@ const SENTENCE_END = /[.!?](?=\s|$)/gu;
  */
 export const plainWords = (words: string, max: number = MAX_WORDS): string => {
   const lines = words
-    .replace(/```[\s\S]*?(?:```\n?|$)/gu, '')
+    .replace(/```[\s\S]*?(?:```\n?|$)/gu, `${CODE_LEFT_OUT}\n`)
     .split('\n')
     .map(line =>
       line
@@ -70,7 +73,10 @@ export const plainWords = (words: string, max: number = MAX_WORDS): string => {
         .replace(/\s+/gu, ' ')
         .trim(),
     )
-    .filter((line, at, all) => line !== '' || (at > 0 && all[at - 1] !== ''));
+    .filter(
+      (line, at, all) =>
+        (line !== '' || (at > 0 && all[at - 1] !== '')) && !(line === CODE_LEFT_OUT && all[at - 1] === CODE_LEFT_OUT),
+    );
   const whole = lines.join('\n').trim();
   if (whole.length <= max) return whole;
   const sentenceCut = (text: string, limit: number): string => {
