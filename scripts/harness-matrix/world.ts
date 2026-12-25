@@ -245,6 +245,14 @@ export const makeWorld = (options: WorldOptions): World => {
             throw new RigFault(
               `the running daemon (pid ${String(pid)}) has sha256 ${exeSha256.slice(0, 16) || 'none'}, the installed fyd has ${(installed.fyd ?? '').slice(0, 16)}`,
             );
+          // The relay switch in this process's environment is NOT inherited by a daemon that a `fy` command starts again (measured:
+          // 'fyd --port N' with a sanitized environment dialled the live relay). The file is: a relay entry that is switched off is never
+          // asked for, whoever starts the daemon. Written as soon as the home exists, before any `fy` command can restart it.
+          const connections = join(fyHome, 'config', 'connections.yaml');
+          if (!existsSync(connections)) {
+            mkdirSync(join(fyHome, 'config'), { recursive: true });
+            writeFileSync(connections, 'relay:\n  - source: discovery\n    enabled: false\n');
+          }
           return { ready: true, ms: now() - started, log: daemonLogFile, pid, exeSha256 };
         }
         if (handle.exitCode !== null || now() - started > 180_000)

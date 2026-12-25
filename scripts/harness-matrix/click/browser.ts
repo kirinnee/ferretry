@@ -159,7 +159,7 @@ export const openClick = async (o: ClickOptions): Promise<Click> => {
     executablePath: chrome,
     headless: true,
     args: [
-      `--host-resolver-rules=MAP ${new URL(app).host} 127.0.0.1:${String(appFront.port)}, MAP *.test 127.0.0.1`,
+      `--host-resolver-rules=MAP ${new URL(app).host} 127.0.0.1:${String(appFront.port)}, MAP *.test 127.0.0.1, MAP * ~NOTFOUND , EXCLUDE 127.0.0.1, EXCLUDE localhost`, // nothing outside this machine is reachable: the page can never dial the live relay or its directory
       '--allow-running-insecure-content',
       '--ignore-certificate-errors',
       '--disable-features=HttpsUpgrades,AutoupgradeMixedContent,MixedContentAutoupgrade,LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessSendPreflights,PrivateNetworkAccessRespectPreflightResults',
