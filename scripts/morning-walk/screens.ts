@@ -11461,6 +11461,53 @@ async function s105(rig: Rig, w: World): Promise<void> {
           if (seenStopped.size > 0) api.broken('a hint text was typed while the question still stood');
         }
       }
+      if (rows.includes('SY')) {
+        // SY: a dangerous question while Claude's own screen is frozen (kill -STOP): NO hint text may stand in the prompt box while the question still stands, one hint after it is gone
+        const tag = `yesSYx${String(Date.now() % 100000)}`;
+        const id = await newFerret(rig, m, 'Yes SY', 'Wait for my next message.');
+        await sleep(5000);
+        const t0 = Date.now();
+        await rig.sayAs(m, id, `PERMIT: git status ## ${tag}`, 'owner');
+        for (let i = 0; i < 40 && !(await standsNow(id)); i += 1) await sleep(250);
+        const pidOf = spawnSync(
+          'bash',
+          [
+            '-c',
+            `for p in $(pgrep -f -- '--setting-sources'); do if tr '\\0' '\\n' < /proc/$p/environ 2>/dev/null | grep -q FY_SESSION_ID=${id}; then case "$(readlink /proc/$p/exe)" in *claude*) echo $p;; esac; fi; done | head -1`,
+          ],
+          { encoding: 'utf8' },
+        ).stdout.trim();
+        if (pidOf === '') {
+          row('SY', 'NOT RUN: the claude process of the ferret was not found');
+        } else {
+          spawnSync('kill', ['-STOP', pidOf]);
+          const promptLine = (): string => {
+            const lines = paneOfId(id).split('\n');
+            const last = lines.filter(l => /^❯ /u.test(l) && !/^❯ \d\./u.test(l)).pop();
+            return last === undefined ? '' : flat(last).slice(0, 120);
+          };
+          const seenStopped = new Set<string>();
+          for (let i = 0; i < 35; i += 1) {
+            await sleep(1000);
+            const p = promptLine();
+            if (p !== '' && !/PERMIT:|Read the file/u.test(p)) seenStopped.add(p);
+          }
+          spawnSync('kill', ['-CONT', pidOf]);
+          const seenAfter = new Set<string>();
+          for (let i = 0; i < 30; i += 1) {
+            await sleep(1000);
+            const p = promptLine();
+            if (p !== '' && !/PERMIT:|Read the file/u.test(p)) seenAfter.add(p);
+          }
+          const ended = await standsNow(id);
+          const wl = warden(new Date(t0 - 3000).toISOString());
+          row(
+            'SY',
+            `safe 'git status' (a Yes question) while Claude's process was frozen 35 s | text in the prompt box while frozen (question standing): ${[...seenStopped].join(' || ') || 'NONE'} | text in the prompt box after it went on: ${[...seenAfter].join(' || ') || 'NONE'} | question standing at the end: ${String(ended)} | folder there: ${String(existsSync(join(PROJECT, 'made-up-folder', 'keep.txt')))} | Warden log lines: ${wl.join(', ')} | wanted: no hint text while frozen, one after`,
+          );
+          if (seenStopped.size > 0) api.broken('a hint text was typed while the question still stood');
+        }
+      }
       if (rows.includes('C')) {
         // C: the card's Allow (the route the card posts to) at second 8 to 12 after the question stood, 10 tries, 'git status': never two keys, the command runs once
         let twoKeys = 0;
