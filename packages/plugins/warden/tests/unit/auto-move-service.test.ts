@@ -4201,6 +4201,23 @@ describe('the No to a question at a full login is kept for the login and its lim
       now: new Date(NOW).toISOString(),
     });
 
+  it('should keep the No when the ferret it was asked about stops BEFORE the first look has read it', async () => {
+    // Arrange: f1 is asked; the owner says No; f1 stops, and the very next look finds only f2 and f3 at the same limit
+    const first = subject();
+    for (const id of ['f1', 'f2']) first.recorded.agents.set(id, 'claude-a-wrapper');
+    await first.sweep(NOW, config(), fleetOf('f1', 'f2'));
+
+    // Act: no look has seen the No while f1 stood there
+    const gone = subject({ ledger: first.recorded.ledger, approvals: says });
+    for (const id of ['f2', 'f3']) gone.recorded.agents.set(id, 'claude-a-wrapper');
+    await gone.sweep(NOW + MINUTE, config(), fleetOf('f2', 'f3'));
+
+    // Assert: nobody is asked about the SAME limit again
+    should(first.recorded.proposed.map(each => each.sessionId)).deepEqual(['f1']);
+    should(gone.recorded.proposed).deepEqual([]);
+    should(gone.recorded.moves).deepEqual([]);
+  });
+
   it('should ask nothing again for the login and its limit after the ferret it was asked about is gone', async () => {
     // Arrange: f1 is asked, the owner says No
     const first = subject();
