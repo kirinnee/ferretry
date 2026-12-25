@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { LoopNow } from '../../../contract/index.ts';
-import { LoopNowBoard, nowWords } from '../../../daemon/lib/work/loop-now.ts';
+import { callNameOf, LoopNowBoard, nowWords } from '../../../daemon/lib/work/loop-now.ts';
 
 /** The state of one task's loop as Loops tells it: the WHOLE present state, never a difference. */
 const told = (over: Partial<LoopNow> & Pick<LoopNow, 'now'>): LoopNow => ({
@@ -44,18 +44,48 @@ describe('the words of a loop state', () => {
         { kind: 'working', round: 2, of: 4, role: 'reviewer', ferrets: ['a', 'b'] },
         names({ a: 'Nova', b: 'Theo' }),
       ),
-    ).toBe('Round 2 of 4. Nova and Theo reviews');
+    ).toBe('Round 2 of 4. Nova and Theo review');
+    expect(
+      nowWords({ kind: 'working', round: 1, of: 4, role: 'builder', ferrets: ['a', 'b', 'c'] }, names({ a: 'Ann', b: 'Bo', c: 'Cy' })),
+    ).toBe('Round 1 of 4. Ann, Bo and Cy build');
     expect(nowWords({ kind: 'working', round: 2, of: 6, role: 'astrologer', ferrets: ['a'] }, nobody)).toBe(
       'Round 2 of 6 runs',
     );
   });
 
+  test('an open seat is never said as work: it waits for something or comes next', () => {
+    const seat = { kind: 'working', round: 1, of: 5, role: 'builder', ferrets: [] } as const;
+    expect(nowWords({ ...seat, waitsFor: 'a free place for one more ferret' }, nobody)).toBe(
+      'Round 1 of 5. Waits for a free place for one more ferret',
+    );
+    expect(nowWords(seat, nobody)).toBe('Round 1 of 5. The builder comes next');
+    expect(nowWords({ ...seat, role: 'reviewer' }, nobody)).toBe('Round 1 of 5. A reviewer comes next');
+    expect(nowWords({ ...seat, role: 'redesign', waitsFor: 'the loops to go on' }, nobody)).toBe(
+      'Round 1 of 5. Waits for the loops to go on',
+    );
+    // a reason that names an id is not said; the judge has no seat and says what it did
+    expect(nowWords({ ...seat, waitsFor: 'the lead mxzhzgsw-5c316bce' }, nobody)).toBe('Round 1 of 5. The builder comes next');
+    expect(nowWords({ ...seat, role: 'judge' }, nobody)).toBe('Round 1 of 5. The judge judges it');
+    // a ferret that sits there but has no name still works
+    expect(nowWords({ ...seat, ferrets: ['x'] }, nobody)).toBe('Round 1 of 5. The builder builds');
+  });
+
+  test('the name is spelled as every reader spells it, and an id or the placeholder is no name', () => {
+    expect(callNameOf('nova', 'f1')).toBe('Nova');
+    expect(callNameOf('ms-98', 'f1')).toBe('Ms-98');
+    expect(callNameOf('', 'f1')).toBeUndefined();
+    expect(callNameOf('interactive', 'f1')).toBeUndefined();
+    expect(callNameOf('f1', 'f1')).toBeUndefined();
+    expect(callNameOf('mxzhzgsw-5c316bce', 'other')).toBeUndefined();
+  });
+
   test('an ended loop whose sentence names a task or a session says it plainly: a card has no ids', () => {
     expect(nowWords({ kind: 'ended', how: 'stopped', words: 'F12 is parked' }, nobody)).toBe('The loop stopped');
-    expect(nowWords({ kind: 'ended', how: 'asked', words: 'Waiting on &F9' }, nobody)).toBe(
-      'The loop is waiting for your word',
+    expect(nowWords({ kind: 'ended', how: 'asked', words: 'Waiting on &F9' }, nobody)).toBe('The loop stopped');
+    expect(nowWords({ kind: 'ended', how: 'passed', words: 'my0abcde-12ab34cd passed' }, nobody)).toBe('The loop passed');
+    expect(nowWords({ kind: 'ended', how: 'stopped', words: 'the lead mxzhzgsw-5c316bce no longer exists' }, nobody)).toBe(
+      'The loop stopped',
     );
-    expect(nowWords({ kind: 'ended', how: 'passed', words: 'my0abc-12ab passed' }, nobody)).toBe('The loop passed');
     expect(nowWords({ kind: 'ended', how: 'passed', words: 'Passed in F rounds' }, nobody)).toBe('Passed in F rounds');
   });
 
