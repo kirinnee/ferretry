@@ -19,3 +19,4 @@ export * from './reply-draft-text.ts';
 export * from './ip-network.ts';
 export * from './ferret-mark.ts';
 export * from './install-lines.ts';
+export * from './key-address.ts';

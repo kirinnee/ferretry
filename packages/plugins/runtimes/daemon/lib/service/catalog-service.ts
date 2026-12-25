@@ -778,7 +778,10 @@ export class FleetCatalogService {
       const { payload } = record;
       const needsOwnConfirmation =
         payload.kind === 'login'
-          ? payload.addsSecretReferences || payload.before?.takesRuntimeOffLogin === true
+          ? // Removing a login's file waits for the owner whatever stood on it (Logins' own rule for its files).
+            kind === 'credential.remove' ||
+            payload.addsSecretReferences ||
+            payload.before?.takesRuntimeOffLogin === true
           : payload.kind === 'apply' && (writesInstructions(payload.documents) || payload.takesRuntimeOffLogin);
       act = bracket?.open?.(kind, needsOwnConfirmation);
       await this.#assertCurrent(record);

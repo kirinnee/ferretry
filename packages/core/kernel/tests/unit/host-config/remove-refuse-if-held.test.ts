@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+import { z } from 'zod';
+import { defineConfig } from '../../../contract/define.ts';
 import { createConfigFiles } from '../../../host/config/service.ts';
 import { createMemoryHostFs } from '../../../host/state/memory-fs.ts';
 import { captureLog, HOME, loginsDef, manualClock, updatesDef } from './support.ts';
@@ -8,7 +10,7 @@ import { captureLog, HOME, loginsDef, manualClock, updatesDef } from './support.
  * instead — file untouched, nothing held — decided by the SAME one judgement the removal asks (asked once, so a
  * judge that claims a one-shot proof claims it at most once).
  */
-function judged(verdict: boolean) {
+function judged(verdict: boolean, login: typeof loginsDef = loginsDef) {
   const fs = createMemoryHostFs();
   const asked: { plugin: string; path: string; removal: boolean; sentences: readonly string[] }[] = [];
   const files = createConfigFiles({
@@ -19,7 +21,7 @@ function judged(verdict: boolean) {
     binary: 'fy',
     defs: [
       { plugin: 'updates', def: updatesDef },
-      { plugin: 'logins', def: loginsDef },
+      { plugin: 'logins', def: login },
     ],
     judge: input => (asked.push(input), verdict),
   });
@@ -73,6 +75,56 @@ describe('ConfigPort.remove with refuseIfHeld', () => {
     await h.files.write('logins', loginsDef, 'work', 'budget: 5\n');
     expect((await h.files.port('logins').remove(loginsDef, 'work')).kind).toBe('held');
     expect(h.files.held()).toHaveLength(1);
+  });
+
+  test('takesBack: the very version the caller made is removed without a question, and only that one', async () => {
+    const h = judged(false);
+    const port = h.files.port('logins');
+    const back = async (ifMatch?: string) =>
+      await port.remove(loginsDef, 'work', {
+        refuseIfHeld: true,
+        takesBack: true,
+        ...(ifMatch === undefined ? {} : { ifMatch }),
+      });
+    await h.files.write('logins', loginsDef, 'work', 'budget: 5\n');
+    // No version named: judged like every removal.
+    expect(await back()).toMatchObject({ kind: 'refused', reason: 'would_hold' });
+    // An edit waits: the version on the disk is not the one in effect.
+    await h.files.write('logins', loginsDef, 'work', 'budget: 9\n');
+    expect(h.files.held()).toHaveLength(1);
+    expect(await back(await port.etag(loginsDef, 'work'))).toMatchObject({ kind: 'refused', reason: 'would_hold' });
+    await h.files.write('logins', loginsDef, 'work', 'budget: 5\n');
+    const asked = h.asked.length;
+    expect(await back(await port.etag(loginsDef, 'work'))).toEqual({ kind: 'written', etag: 'absent', loosened: [] });
+    expect([h.asked.length - asked, h.files.held(), port.collection(loginsDef).has('work')]).toEqual([0, [], false]);
+  });
+
+  test('takesBack: a program the login file runs is not asked about either (a login just made and taken back asks nobody)', async () => {
+    // The same login def, with the hold a ferret's program gets (`heldForAgents`): a plugin's own removal counts as a ferret's.
+    const programDef = defineConfig({
+      collection: 'logins',
+      name: /^[a-z0-9-]{1,40}$/,
+      schema: z.strictObject({ model: z.string().default('x'), budget: z.number().optional() }),
+      axis: 'configure',
+      loosens: () => [],
+      heldForAgents: () => [{ words: 'a login will start a program', plain: 'a login program' }],
+    });
+    const h = judged(false, programDef as never);
+    const port = h.files.port('logins');
+    await h.files.write('logins', programDef as never, 'work', 'model: y\n');
+    // Not taken back: the removal of what a ferret may run is a held change, as before.
+    expect(await port.remove(programDef as never, 'work', { refuseIfHeld: true })).toMatchObject({
+      kind: 'refused',
+      reason: 'would_hold',
+    });
+    const asked = h.asked.length;
+    const outcome = await port.remove(programDef as never, 'work', {
+      refuseIfHeld: true,
+      takesBack: true,
+      ifMatch: await port.etag(programDef as never, 'work'),
+    });
+    expect(outcome).toMatchObject({ kind: 'written', loosened: [] });
+    expect([h.asked.length - asked, h.files.held(), port.collection(programDef as never).has('work')]).toEqual([0, [], false]);
   });
 
   test('a stale ifMatch is still a conflict, before any judgement', async () => {

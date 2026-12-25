@@ -26,6 +26,7 @@ import {
   type SettingsItem,
   SettingsItemSchema,
 } from './wire.ts';
+import { settingsAddressSentences } from './address-facts.ts';
 import { launchFlagsLoosen } from './launch-flags.ts';
 
 export * from './wire.ts';
@@ -260,8 +261,10 @@ export const CLAUDE_CODE_CONFIG = configDef(
  * switches): the same loosening as a looser `permissionMode`, so an agent's edit waits for the owner and the owner's own
  * edit does not. The launch drops those flags anyway (`./launch-flags.ts`); the hold is so none is ever written unseen.
  */
-export const settingsItemLoosens: Loosens<SettingsItem> = (before, after) =>
-  launchFlagsLoosen(before?.flags ?? [], after.flags ?? []);
+export const settingsItemLoosens: Loosens<SettingsItem> = (before, after) => [
+  ...launchFlagsLoosen(before?.flags ?? [], after.flags ?? []),
+  ...settingsAddressSentences(before, after),
+];
 
 /** `config/claude-code/settings/<name>.yaml`: a settings document and its launch flags. */
 export const CLAUDE_CODE_SETTINGS = configDef(

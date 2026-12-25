@@ -322,7 +322,7 @@ describe('credential.remove with a move through the composed daemon', () => {
       code: 'grant_step_up_required',
       demand: { capability: 'fleet', axis: 'configure', act: 'loosen-config', subject: id },
     });
-    expect(JSON.stringify(applied.json())).toContain('remove this login and move its runtimes');
+    expect(JSON.stringify(applied.json())).toContain('remove this login');
     expect(await names(host)).toContain('claude-extra');
     // The change is still pending: asking again asks again, it was not spent.
     const again = await host.request('POST', `/v1/runtimes/proposals/${id}/apply`, { body: {} });

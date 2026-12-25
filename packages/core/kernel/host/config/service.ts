@@ -162,6 +162,8 @@ export interface ConfigWriteOptions {
   readonly byAgent?: true;
   /** A removal, or a write of `ConfigFilesWriter`: one that would be held is refused `would_hold`, with the file untouched and nothing held. */
   readonly refuseIfHeld?: true;
+  /** A removal by the file's own plugin only (`ConfigPort.remove`): the caller made this very version itself a moment ago. */
+  readonly takesBack?: true;
 }
 
 /** A write whose `${secret:NAME}` additions only the owner may make: a plugin's own, or an agent's. */
@@ -741,9 +743,11 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
     /** An earlier build's silent yes to a first file (`./first-look.ts`). */
     const unasked = (slot: Slot, disk: DiskState, text: string): boolean => {
       const { def } = slot.declaration;
-      const was = checkInLoad(def, slot.path, text);
-      if (!was.ok || !takenUnasked(def, was.value, placeOf(slot, paths))) return false;
-      return firstLook.drops(disk, text, now => checkInLoad(def, slot.path, now).ok);
+      const asked = (each: string): boolean | undefined => {
+        const read = checkInLoad(def, slot.path, each);
+        return read.ok ? takenUnasked(def, read.value, placeOf(slot, paths)) : undefined;
+      };
+      return asked(text) === true && firstLook.drops(disk, asked);
     };
     for (const slot of slots) {
       const disk = await readDisk(slot.path);
@@ -977,6 +981,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
           judgeCallerIsPerson: personJudge(pluginId, () => pathOf(pluginId, def as ConfigDef, name)),
           ...(writeOptions.ifMatch === undefined ? {} : { ifMatch: writeOptions.ifMatch }),
           ...(writeOptions.refuseIfHeld === true ? { refuseIfHeld: true as const } : {}),
+          ...(writeOptions.takesBack === true ? { takesBack: true as const } : {}),
         }),
       // The same judge as a single write, asked per document with that document's own path.
       writeAll: async documents =>
@@ -1527,12 +1532,16 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
       const current = settled.get(slot.path);
       const defaults = defaultsOf(def);
       // A deletion is judged even with no defaults: `after` is then `undefined` (K5).
+      // Taken back: the version the caller named is the one on the disk AND the one in effect, so nothing else goes with it:
+      // no loosening is judged, and a program a ferret's file runs is not asked about either (a login just made and taken back
+      // asks nobody).
+      const takenBack = writeOptions.takesBack === true && writeOptions.ifMatch === current?.evaluated.inEffect?.etag;
       const program =
-        current?.evaluated.inEffect === undefined
+        current?.evaluated.inEffect === undefined || takenBack
           ? []
           : heldForAgentsOf(def, slot.path, current.evaluated.value, undefined, writeOptions, false);
       const sentences =
-        current?.evaluated.inEffect === undefined
+        current?.evaluated.inEffect === undefined || takenBack
           ? []
           : [...judgeLoosening(def, current.evaluated.value, defaults, placeNow(slot)), ...program];
       const confirmed =
