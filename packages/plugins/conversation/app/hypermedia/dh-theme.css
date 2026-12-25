@@ -98,6 +98,8 @@
   --term-line: var(--code-border);
   --term-ink: var(--code-fg);
   --term-faint: color-mix(in srgb, var(--syn-comment) 70%, var(--code-fg));
+  --term-good: var(--syn-addition);
+  --term-hot: var(--syn-deletion);
   --ch-1: var(--syn-comment);
   --ch-2: var(--syn-number);
   --ch-3: var(--syn-type);
@@ -204,6 +206,11 @@
   --shadow-md: var(--fyhm-shadow-md);
   --shadow-lg: var(--fyhm-shadow-lg);
   --ring: 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent);
+  /* the card of a word or a citation */
+  --tip-bg: var(--fyhm-surface);
+  --tip-border: var(--border-strong, var(--border));
+  --tip-radius: var(--hm-radius, 9px);
+  --tip-shadow: var(--fyhm-shadow-lg);
   --ring-hot: 0 0 0 4px color-mix(in srgb, var(--err) 18%, transparent);
   --dur-fast: var(--motion-fast);
   --dur: var(--motion-base);

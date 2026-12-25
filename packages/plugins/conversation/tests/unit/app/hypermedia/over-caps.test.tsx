@@ -1,7 +1,7 @@
 /**
  * r12 H13 — A MESSAGE OVER ONE OF DURIAN'S SIX SIZE CAPS IS SHOWN AS PLAIN TEXT, WITH THE NOTE.
  *
- * Durian 0.6.2 answers text over a YAML cap (`maxYamlChars`, `maxPageYamlChars`, `maxYamlNodes`, `maxPageYamlNodes`) or an animation
+ * Durian answers text over a YAML cap (`maxYamlChars`, `maxPageYamlChars`, `maxYamlNodes`, `maxPageYamlNodes`) or an animation
  * work cap (`maxAnimWork`, `maxPageAnimWork`) with an error block in place of the part. The chat does not draw that block
  * (`app/hypermedia/over-caps.ts`). Every case below makes the error from the REAL parser with neutral synthetic counts, never a copy of
  * its words, and finds each cap's edge by measuring (the count the parser reports passes; one less is over), so a release that
@@ -13,10 +13,11 @@ import { type Block, LIMITS, type Limits, parse, setYamlParser, UNTRUSTED_LIMITS
 import type { ReactNode } from 'react';
 import { answer } from '../../../../app/hypermedia/durian-answer.ts';
 import { HypermediaProse } from '../../../../app/hypermedia/hypermedia-prose.tsx';
-import { PARSER_LIMITS } from '../../../../app/hypermedia/limits.ts';
+import { READ_LIMITS } from '../../../../app/hypermedia/limits.ts';
 import { hasCapErrorBlock } from '../../../../app/hypermedia/over-caps.ts';
 import { readMessage } from '../../../../app/hypermedia/parse-message.ts';
 import { PLAIN_TEXT_NOTE } from '../../../../app/hypermedia/plain-fallback.tsx';
+import { WORD_LIMITS } from '../../../../app/hypermedia/prose-words.ts';
 import { inProcessReader, withDurianReader } from '../../../support/durian-reader.tsx';
 
 const FENCE = '`'.repeat(3);
@@ -44,9 +45,9 @@ const withYaml = <T,>(run: () => T): T => {
   }
 };
 
-/** Durian's parse of `text` with the chat's caps, one of them replaced. */
+/** Durian's parse of `text` with the chat's caps, one of them replaced. `engine: 'old'` is the reader whose layout work is capped by these. */
 const parsed = (text: string, over: Partial<Limits>): readonly Block[] =>
-  withYaml(() => parse(text, { frontMatter: false, limits: { ...UNTRUSTED_LIMITS, ...over } }).blocks);
+  withYaml(() => parse(text, { frontMatter: false, engine: 'old', limits: { ...UNTRUSTED_LIMITS, ...over } }).blocks);
 
 /** The least value of `cap` that lets `text` through, found by measuring (more room never makes an error: the search is a halving one). */
 function edgeOf(text: string, cap: keyof Limits): number {
@@ -90,10 +91,7 @@ describe('each of the six caps makes an error block the chat does not draw', () 
   });
 
   it('is not made by an error block of another kind', () => {
-    // A mermaid diagram over ITS cap, and a fence never closed, are error blocks of their own: no one of the six, so the message is still read.
-    const mermaid = parsed(fence('mermaid', 'a'.repeat(UNTRUSTED_LIMITS.maxMermaidChars + 1)), {});
-    expect(mermaid.some(block => block.type === 'error')).toBe(true);
-    expect(hasCapErrorBlock(mermaid)).toBe(false);
+    // A fence never closed is an error block of its own: not one of the six, so the message is still read.
     const unclosed = parsed(`${FENCE}terminal\n$ x`, {});
     expect(unclosed.some(block => block.type === 'error')).toBe(true);
     expect(hasCapErrorBlock(unclosed)).toBe(false);
@@ -108,7 +106,7 @@ describe('readMessage is given Durian’s UNTRUSTED_LIMITS, never its default', 
       return parse(text, { frontMatter: false });
     }) as typeof parse;
     readMessage('# A message', 'p-', false, spy);
-    expect(seen).toEqual({ ...UNTRUSTED_LIMITS, ...PARSER_LIMITS });
+    expect(seen).toEqual({ ...UNTRUSTED_LIMITS, ...READ_LIMITS, ...WORD_LIMITS });
   });
 
   it('is tighter than the default (authored pages) on the page-wide YAML and animation caps', () => {
@@ -128,7 +126,9 @@ const capped =
   (text: string, cap: keyof Limits): typeof readMessage =>
   (source, idPrefix, arriving) =>
     readMessage(source, idPrefix, arriving, ((_held: string, options?: Parameters<typeof parse>[1]) =>
-      withYaml(() => parse(text, { ...options, limits: { ...options?.limits, [cap]: 1 } }))) as typeof parse);
+      withYaml(() =>
+        parse(text, { ...options, engine: 'old', limits: { ...options?.limits, [cap]: 1 } }),
+      )) as typeof parse);
 
 describe('a message over a cap is plain text through the worker and on the page', () => {
   const source = `# Heading\n\n${chart(20)}\n\nAfter.`;

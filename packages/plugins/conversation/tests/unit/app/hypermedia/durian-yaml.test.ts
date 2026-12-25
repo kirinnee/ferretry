@@ -1,7 +1,7 @@
 /**
- * r12 H1 → H8 fix — NO YAML IS READ IN A MESSAGE. Durian's parser reaches its YAML parser for a front matter block (this app reads
- * none) and a chart fence's data (every chart fence is held as code); no other part does. So the host setting is a parser that
- * refuses, and the bounded YAML reader (`@ferretry/std/yaml`, ~29 KB gzip) is not in the message path at all.
+ * r12 H1 → H8 fix — THE ONLY YAML READ IN A MESSAGE IS A LIST OF REFERENCES. Durian's parser reaches its YAML parser for a front matter
+ * block (this app reads none), a chart fence's data (every chart fence is held as code) and a references list that the text cites; no
+ * other part of a message does. So the host setting reads that one shape and refuses the rest, and the bounded YAML reader (`@ferretry/std/yaml`, ~29 KB gzip) is not in the message path at all.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { parse, setYamlParser, VERSION } from 'durian-markdown';
@@ -32,6 +32,8 @@ const EVERY_PART = [
     '    data: [1, 2, 3]',
   ),
   fence('codewalk', 'file: a.ts'),
+  // Not cited, so not a list: code.
+  fence('references', '- id: smith2020', '  title: A paper'),
 ].join('\n\n');
 
 let calls = 0;
@@ -42,7 +44,7 @@ afterAll(() => setYamlParser(null));
 
 describe('configureDurian', () => {
   it('is the pinned release (no later API under us)', () => {
-    expect(VERSION).toBe('0.6.2');
+    expect(VERSION).toBe('0.12.0');
   });
 
   it('no part of a message reaches a YAML parser', () => {
@@ -55,7 +57,18 @@ describe('configureDurian', () => {
     configureDurian();
   });
 
-  it('refuses when something does reach it: a forced front matter is a problem, never data', () => {
+  it('reads a list of references that the text cites, and nothing else of the message', () => {
+    const read: string[] = [];
+    setYamlParser(text => {
+      read.push(text);
+      return [];
+    });
+    readMessage(`${EVERY_PART}\n\nAs shown [@smith2020].`, 'cited-');
+    expect([...new Set(read.map(text => text.trim()))]).toEqual(['- id: smith2020\n  title: A paper']);
+    configureDurian();
+  });
+
+  it('refuses when something else does reach it: a forced front matter is a problem, never data', () => {
     const doc = parse('---\ntitle: A title\n---\n\n# Body\n');
     expect(doc.frontMatter).not.toEqual({ title: 'A title' });
     expect(doc.problems.length).toBeGreaterThan(0);

@@ -18,6 +18,7 @@ import { ensureDom } from '@ferretry/app/testing';
 
 ensureDom();
 import { readLook, variantOf } from '../../../../app/hypermedia/look.ts';
+import { DRAWN_SHEETS } from '../../../../app/vite-durian.ts';
 
 const folder = join(import.meta.dir, '../../../../app/hypermedia');
 const durian = dirname(
@@ -50,22 +51,33 @@ describe('the hypermedia folder draws no colour of its own', () => {
 });
 
 describe('dh-theme.css names every colour Durian defines', () => {
-  /** The custom properties of the package's `:root` rules whose value is a colour literal (light defaults; dark restates the same names). */
-  const colourTokens = (file: string): string[] => {
-    const css = withoutComments(readFileSync(join(durian, 'src/ui', file), 'utf8'));
-    const names = new Set<string>();
-    for (const match of css.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/gu)) {
-      const value = (match[2] ?? '').trim();
-      if (/^(?:#[0-9a-fA-F]{3,8}|rgba?\()/u.test(value)) names.add(match[1] as string);
+  /** The sheets of the package that are drawn (`drawnStyles`), as its source files. */
+  const sheets = DRAWN_SHEETS.filter(name => name.endsWith('.css (scoped)')).map(name => {
+    const file = name.replace(' (scoped)', '');
+    return withoutComments(readFileSync(join(durian, 'src', file.startsWith('parts/') ? file : `ui/${file}`), 'utf8'));
+  });
+  const defined = new Map<string, string[]>();
+  for (const sheet of sheets)
+    for (const [, name = '', value = ''] of sheet.matchAll(/(--[\w-]+)\s*:\s*([^;}]+)[;}]/gu))
+      defined.set(name, [...(defined.get(name) ?? []), value.trim()]);
+  /** Every custom property a drawn rule reads, followed through the ones that read another. (The theme sheet names a hundred more, for parts that are not drawn.) */
+  const read = new Set<string>();
+  const follow = (text: string): void => {
+    for (const [, name = ''] of text.matchAll(/var\(\s*(--[\w-]+)/gu)) {
+      if (read.has(name)) continue;
+      read.add(name);
+      for (const value of defined.get(name) ?? []) follow(value);
     }
-    return [...names];
   };
-  const tokens = [...colourTokens('theme.css'), ...colourTokens('base.css'), ...colourTokens('parts.css')];
+  for (const sheet of sheets) follow(sheet.replace(/--[\w-]+\s*:[^;}]+[;}]/gu, ''));
+  const tokens = [...read].filter(name => (defined.get(name) ?? []).some(value => LITERAL.test(value)));
 
   it('finds the package tokens it is checking', () => {
-    expect(tokens.length).toBeGreaterThan(80);
+    expect(sheets).toHaveLength(9);
+    expect(tokens.length).toBeGreaterThan(40);
     expect(tokens).toContain('--acc');
     expect(tokens).toContain('--term');
+    expect(tokens).toContain('--tip-shadow');
   });
 
   // Tokens that are not a colour a part paints with: the page-level glow (set transparent) is named all the same. Nothing is exempt.

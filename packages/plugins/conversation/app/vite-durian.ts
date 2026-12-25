@@ -173,8 +173,8 @@ const SHEETS: ReadonlyMap<string, boolean> = new Map(
       'tiers.css (scoped)',
       'hold.css (scoped)',
     ],
-    ...['colours.css (scoped)', 'parts/kit/kit.css (scoped)', 'parts/glossary/style.css (scoped)'],
-    ...['parts/references/style.css (scoped)', "dh.css (the package's own rules)"],
+    ...['parts/kit/kit.css (scoped)', 'parts/glossary/style.css (scoped)', 'parts/references/style.css (scoped)'],
+    ...["dh.css (the package's own rules)"],
     ...[
       "motion: the reader's setting, or a host style that turns motion off",
       'phones: nothing pushes the page sideways',
@@ -185,9 +185,10 @@ const SHEETS: ReadonlyMap<string, boolean> = new Map(
 const SHEET_MARK = /^\/\* ---- (.*?) ---- \*\/$/gmu;
 /** Sheets that are left out: every other part's, the drawing engines', and a reference to a part. */
 const LEFT_OUT =
-  /^(?:(?:chartprims|charts11|codewalk|diagrams|inline-marks|pagecharts|refs|stage)\.css|parts\/[a-z-]+\/style\.css|diff\/style\.css|engine\/.*) ?/u;
+  /^(?:(?:chartprims|charts11|codewalk|colours|diagrams|inline-marks|pagecharts|refs|stage)\.css|parts\/[a-z-]+\/style\.css|diff\/style\.css|engine\/.*) ?/u;
 
 /** `css` with only the sheets a message needs, and without the package's font faces (it names fonts of the machine we never ask for). */
+export const DRAWN_SHEETS: readonly string[] = [...SHEETS.keys()];
 export function drawnStyles(css: string): string {
   const marks = [...css.matchAll(SHEET_MARK)];
   const names = marks.map(mark => mark[1] ?? '');

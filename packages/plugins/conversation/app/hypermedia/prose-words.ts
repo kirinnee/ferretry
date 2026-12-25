@@ -21,7 +21,7 @@ export interface GlossaryWord {
  * The glossary caps of a read with words. They are Durian's for authored pages, not the smaller ones for a stranger's text: no text can
  * bring words of its own (`glossary` fences and front matter are not read here), only our own surfaces can. More aliases, for the plurals.
  */
-export const WORD_LIMITS = { glossaryTerms: 200, glossaryLabel: 60, glossaryDef: 600, glossaryAliases: 12 } as const;
+export const WORD_LIMITS = { glossaryTerms: 200, glossaryLabel: 100, glossaryDef: 600, glossaryAliases: 12 } as const;
 
 const oneLine = (text: string): string => text.replace(/\s+/gu, ' ').trim();
 const cut = (text: string, most: number): string =>

@@ -1,0 +1,129 @@
+/**
+ * A MESSAGE WRITTEN BEFORE DURIAN 0.12.0 IS DRAWN AS IT WAS. The release made parts of ordinary code words (`diff`, `log`, `http`, `class`
+ * …), refuses two more, and reads `$…$`, `[[type:name]]`, `[@id]` in prose. None of that is drawn here, so a fence of such a word is the
+ * code block it always was, with its own language, and the marks stay the words they are. Read through `readMessage`, over the real parser.
+ */
+import { describe, expect, it } from 'bun:test';
+import { PART_NAMES } from 'durian-markdown';
+import { PLAIN_FENCE_WORDS, writtenLanguage } from '../../../../contract/durian-fences.ts';
+import { holdFences } from '../../../../app/hypermedia/held-fence-parse.ts';
+import { mustRead } from './must-read.ts';
+
+const FENCE = '`'.repeat(3);
+const fence = (info: string, ...body: readonly string[]): string => [`${FENCE}${info}`, ...body, FENCE].join('\n');
+
+interface Md {
+  readonly t: string;
+  readonly lang?: string;
+  readonly v?: string;
+  readonly c?: readonly Md[];
+  readonly text?: string;
+}
+const blocksOf = (text: string) => mustRead(text, 'p-').doc.blocks;
+const mdOf = (text: string): readonly Md[] =>
+  blocksOf(text).flatMap(block => (block.type === 'markdown' ? (block.md as readonly unknown[] as readonly Md[]) : []));
+const wordsOf = (nodes: readonly Md[]): string =>
+  nodes.map(node => node.v ?? node.text ?? wordsOf(node.c ?? [])).join('');
+
+/** The parts of the release this app draws or holds, each decided about on its own. */
+const DECIDED = new Set([
+  ...['toc', 'terminal', 'filetree', 'editor', 'tierlist', 'alignment', 'human', 'llm'],
+  ...['chart', 'codewalk', 'animation', 'tabs', 'accordion', 'columns'],
+  'references',
+]);
+
+describe('every part of the installed release is decided about', () => {
+  it('is drawn, held, or plain code: a new one fails here until somebody says which', () => {
+    const undecided = PART_NAMES.filter(name => !DECIDED.has(name) && !PLAIN_FENCE_WORDS.has(name));
+    expect(undecided).toEqual([]);
+    expect([...PLAIN_FENCE_WORDS].filter(name => !PART_NAMES.includes(name))).toEqual([]);
+  });
+});
+
+describe('a fence of a word Durian made a part since', () => {
+  for (const word of [...PLAIN_FENCE_WORDS, 'svg', 'SVG', 'interactive', 'references'])
+    it(`${word} is the code it was, with its language and text`, () => {
+      const body = ['first: [1, 2]', '- second', '+ third'];
+      const blocks = blocksOf(`Before.\n\n${fence(word, ...body)}\n\nAfter.`);
+      expect(blocks.map(block => block.type)).toEqual(['markdown']);
+      expect(mdOf(`Before.\n\n${fence(word, ...body)}\n\nAfter.`)).toEqual([
+        expect.objectContaining({ t: 'p' }),
+        expect.objectContaining({ t: 'code', lang: word, text: body.join('\n') }),
+        expect.objectContaining({ t: 'p' }),
+      ] as never);
+      expect(mustRead(fence(word, ...body), 'p-').doc.problems).toEqual([]);
+    });
+
+  it('json explore is code too, and plain json is untouched', () => {
+    expect(mdOf(fence('json explore', '{}'))).toMatchObject([{ t: 'code', lang: 'json' }]);
+    expect(holdFences(fence('json', '{}'))).toBe(fence('json', '{}'));
+  });
+
+  it('is code inside a list, a quote and a :::human segment, and keeps what follows the word', () => {
+    const quoted = ['> ' + FENCE + 'diff', '> - a', '> ' + FENCE].join('\n');
+    const listed = ['- item', '', `  ${FENCE}log title=x`, '  line', `  ${FENCE}`].join('\n');
+    const human = [':::human', fence('http', 'GET /'), ':::'].join('\n');
+    const drawn = JSON.stringify(blocksOf([quoted, listed, human].join('\n\n')));
+    for (const lang of ['diff', 'log', 'http']) expect(drawn).toContain(`"lang":"${lang}"`);
+    expect(drawn).not.toContain('fy-as-code-');
+    expect(drawn).not.toContain('"type":"error"');
+  });
+
+  it('an example inside a longer fence is that fence’s text, unchanged', () => {
+    const text = ['````markdown', fence('diff', '- a'), '````'].join('\n');
+    expect(holdFences(text)).toBe(text);
+  });
+
+  it('a language that only looks renamed is given back once', () => {
+    expect(writtenLanguage('fy-as-code-diff')).toBe('diff');
+    expect(writtenLanguage('diff')).toBe('diff');
+  });
+});
+
+describe('marks in prose that Durian reads since stay words', () => {
+  for (const line of [
+    'It costs $5 and then $10 more.',
+    'Euler wrote $e^{i\\pi}$ once.',
+    'See [[page:home]] for it.',
+    'A line :spark[1,2,3] here.',
+    'As shown [@smith2020] and [^1].',
+    'Mail [@team] about `$x$`.',
+  ])
+    it(line, () => {
+      const md = mdOf(line);
+      expect(md).toHaveLength(1);
+      expect(md[0]?.t).toBe('p');
+      expect(wordsOf(md)).toBe(line.replaceAll('`', '').replace('\\pi', '\\pi'));
+      expect(JSON.stringify(md)).not.toMatch(/"name":"(?:math|spark|references)"|"t":"reference"/u);
+    });
+
+  it('a [[type:name]] on a line of its own does not cut the text in two', () => {
+    const blocks = blocksOf('One.\n\n[[page:home]]\n\nTwo.');
+    expect(blocks.map(block => block.type)).toEqual(['markdown']);
+    expect(mdOf('One.\n\n[[page:home]]\n\nTwo.').map(node => wordsOf(node.c ?? []))).toEqual([
+      'One.',
+      '[[page:home]]',
+      'Two.',
+    ]);
+  });
+});
+
+describe('a long plain text', () => {
+  // Durian counts one step for every character it offers to each reader of marks in prose, and its own page cap is 300,000 steps.
+  const paragraph = `${'Plain words of a log that somebody pasted in. '.repeat(20)}\n\n`;
+  const long = paragraph.repeat(Math.floor(299_000 / paragraph.length));
+
+  it('at the message limit is read whole, with no problem and no error block', () => {
+    const { doc } = mustRead(long, 'p-');
+    expect(doc.blocks.map(block => block.type)).toEqual(['markdown']);
+    expect(doc.problems).toEqual([]);
+  });
+
+  it('still has its words marked in the last section', () => {
+    const { doc } = mustRead(`${long}\n\n## End\n\nThe cache.`, 'p-', false, undefined, false, [
+      { term: 'cache', def: 'saved work' },
+    ]);
+    expect(doc.problems).toEqual([]);
+    expect(JSON.stringify(doc.blocks.at(-1)).slice(-400)).toContain('"name":"glossary"');
+  });
+});

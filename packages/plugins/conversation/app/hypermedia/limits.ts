@@ -23,12 +23,23 @@ export const PARSER_LIMITS = { maxInputBytes: 1_000_000 } as const;
  * linear reader reads (`contract/cited-references.ts`, at most 24,000 characters of it), and Durian reads it twice; the smaller caps are
  * sized for a parser whose work grows faster than the text. A chart's YAML never gets here.
  */
-export const REFERENCE_LIST_LIMITS = {
+const REFERENCE_LIST_LIMITS = {
   maxYamlChars: 64_000,
   maxPageYamlChars: 128_000,
   maxYamlNodes: 20_000,
   maxPageYamlNodes: 40_000,
 } as const;
+
+/**
+ * The step caps of a read. Durian counts one step for every character it offers to each reader of marks in prose (the word list, the
+ * citations) and draws them from the budget of a chart's formulas, 300,000 a page, so a long text would lose its marks half way. No
+ * formula of a message is ever evaluated (a chart is held as code), so what these bound is that count alone: a text at
+ * {@link PARSER_LIMITS} read by every one of them, and a full word list prepared.
+ */
+const MARK_STEP_LIMITS = { maxEvalSteps: 1_000_000, maxPageEvalSteps: 6_000_000 } as const;
+
+/** Everything a read lays over Durian's caps for text nobody reviewed, the word list's own aside (`prose-words.ts`). */
+export const READ_LIMITS = { ...PARSER_LIMITS, ...REFERENCE_LIST_LIMITS, ...MARK_STEP_LIMITS } as const;
 // Durian's other caps are NOT here: this file runs on the page's main thread and may not import Durian. `parse-message.ts` (in
 // the worker) lays this over Durian's `UNTRUSTED_LIMITS`, the caps for text nobody reviewed.
 
