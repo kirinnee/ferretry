@@ -373,7 +373,18 @@ describe('cutOffCandidate: the one message a send-now’s stop cut off', () => {
       typed('e', 10, { busyTyped: true }),
       typed('f', 10, { path: 'native-inline' }),
       typed('g', 10, { fate: 'timed_out' }),
+      typed('h', 10, { path: 'channel' }),
     ])
       should(cutOffCandidate([base, other])).equal('older');
+  });
+
+  it('names a message typed behind a turn that Claude then started (delivered), over an older one that was lost', () => {
+    const lost = typed('lost', 60);
+    for (const started of [
+      typed('started', 10, { fate: 'delivered', busyTyped: true }),
+      typed('started', 10, { fate: 'delivered', path: 'native-file' }),
+      typed('started', 10, { fate: 'delivered', path: 'channel' }),
+    ])
+      should(cutOffCandidate([lost, started])).equal('started');
   });
 });

@@ -86,7 +86,10 @@ export function cutOffCandidate(records: readonly SendRecord[]): string | undefi
   for (const record of records) {
     if (record.passive === true || record.untyped === true || record.held === true) continue;
     if (record.fate !== 'accepted' && record.fate !== 'delivered' && record.fate !== 'unaccounted') continue;
-    if (typedIntoBusyPane(record)) continue;
+    // Only while it is NOT delivered: a message typed behind a turn that Claude then STARTED (delivered) is the one being answered.
+    // A row on the channel path that is not delivered was typed nowhere. An accepted tail row handed at an idle prompt cannot be told
+    // from one queued behind a turn: it keeps today's rule (it is named).
+    if (record.fate !== 'delivered' && (typedIntoBusyPane(record) || record.path === 'channel')) continue;
     if (newest === undefined || lastTypedMs(record) >= lastTypedMs(newest)) newest = record;
   }
   return newest?.sendId;
