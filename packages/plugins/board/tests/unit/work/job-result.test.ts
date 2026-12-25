@@ -134,7 +134,16 @@ describe('the words', () => {
     should(shown).containEql('Warning: real mail was never sent.');
     should(shown).containEql('The old rows are deleted and cannot come back.');
     should(shown).containEql('Shortened. Its full words are longer.');
-    should(shown.split('\n')[0]?.endsWith('.')).be.true();
+    // The warnings stand FIRST under one line that says where they come from; then the head, cut at a sentence.
+    should(shown.startsWith('It warns, from further down in its words:\n- ')).be.true();
+    should(shown.indexOf('Warning: real mail')).be.below(shown.indexOf('Step 0'));
+    should(shown.split('Warning: real mail was never sent.')).have.length(2);
+    should(
+      shown
+        .split('\n')
+        .find(line => line.startsWith('Step 0'))
+        ?.endsWith('.'),
+    ).be.true();
     should(shown).not.containEql('const x');
   });
   it('should show a long paragraph with its warning last once, not its beginning twice, and keep couldn\u2019t and cannot', () => {
@@ -170,6 +179,9 @@ describe('the words', () => {
     should(shown).containEql('I did not test real mail.');
     should(shown).containEql('The old rows are deleted and cannot come back.');
     should(shown.indexOf('The old rows')).be.below(shown.indexOf('I did not test real mail.'));
+    // Warnings first: they stand before the beginning of the text, and "Shortened." stays last.
+    should(shown.indexOf('I did not test real mail.')).be.below(shown.indexOf('The card shows the time'));
+    should(shown.endsWith('Shortened. Its full words are longer.')).be.true();
   });
   it('should cut a long list without full stops at a line, show all of a text that fits once its code is left out, and put no second mark on a list warning', () => {
     const list = Array.from({ length: 80 }, (_, at) => `- changed part ${String(at)} of the card`).join('\n');
