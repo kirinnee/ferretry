@@ -322,3 +322,49 @@ describe('a topic’s dot, per device', () => {
     expect(seen.changed('A1', '2026-12-09T10:00:00.000Z')).toBe(false);
   });
 });
+
+describe('an answer button of an item that no topic holds (topics off, or an item on no topic)', () => {
+  const rounds = {
+    A1: { etag: 'A1.v1', action: { type: 'got-it' } },
+    A2: { etag: 'A2.v1', action: { type: 'got-it' } },
+  };
+  const row = (id: string, over: Record<string, string> = {}) => ({
+    id,
+    type: 'agenda',
+    state: 'open',
+    waiting: 'owner',
+    ...over,
+  });
+
+  it('draws the button from the open row itself when there is no topic to read at all', async () => {
+    const index = new TopicIndex();
+    const log: string[] = [];
+    await index.refresh(worldOf([], rounds, log), [], 'one', [row('A1')]);
+    expect(index.getSnapshot().shown.get('A1')).toEqual({ type: 'got-it', etag: 'A1.v1' });
+    expect(log).toEqual(['GET /v1/agendas/:id A1']);
+    expect(index.getSnapshot().topicOfAgenda.has('A1')).toBe(false);
+  });
+
+  it('reads an item beside the topic-held ones, and each only once', async () => {
+    const index = new TopicIndex();
+    const log: string[] = [];
+    await index.refresh(worldOf([{ id: 'A1', action: 'got-it' }], rounds, log), ['A40'], 'one', [row('A1'), row('A2')]);
+    expect([...index.getSnapshot().shown.keys()].sort()).toEqual(['A1', 'A2']);
+    expect(log.filter(line => line.startsWith('GET /v1/agendas/:id')).sort()).toEqual([
+      'GET /v1/agendas/:id A1',
+      'GET /v1/agendas/:id A2',
+    ]);
+  });
+
+  it('reads nothing for a row that is not on the owner’s turn, not open, or not an agenda', async () => {
+    const index = new TopicIndex();
+    const log: string[] = [];
+    await index.refresh(worldOf([], rounds, log), [], 'one', [
+      row('A1', { waiting: 'ferret' }),
+      row('A2', { state: 'answered' }),
+      row('A3', { type: 'ask' }),
+    ]);
+    expect(log).toEqual([]);
+    expect(index.getSnapshot().shown.size).toBe(0);
+  });
+});
