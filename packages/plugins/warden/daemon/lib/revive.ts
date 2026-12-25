@@ -32,7 +32,7 @@ import type { BootRecoveryRow } from '../../contract/boot-recovery.ts';
 import type { WardenReviveConfig } from './protocol.ts';
 import { type CutCommand, cutCommandNote } from './cut-command.ts';
 import { focusTaskBrief, type WardenFocusTask } from './focus-task.ts';
-import { type ReviveStreak, reviveStep } from './revive-backoff.ts';
+import { type ReviveStep, type ReviveStreak, reviveStep } from './revive-backoff.ts';
 import { instantMs, pacificOf } from './time.ts';
 import { fleetWaves } from './fleet-waves.ts';
 
@@ -393,7 +393,7 @@ export function breakerVerdict(
 }
 
 /** A death the computer restart caused, or the boot recovery took over: it says nothing about whether a revive took. */
-const byRestart = (subject: ReviveSubject): boolean =>
+export const byRestart = (subject: ReviveSubject): boolean =>
   subject.cause.kind === 'reboot' || subject.recovery !== undefined;
 
 /**
@@ -515,8 +515,12 @@ export function planRevives(
       refused.push({ subject, why });
       continue;
     }
-    // Allowed so far: how long it waits first (10 s, 20 s, 40 s … 5 min), and whether this is the death that moves it.
-    const step = reviveStep(record, subject.login, diedMs, nowMs);
+    // Allowed so far: how long it waits first (10 s, 20 s, 40 s … 5 min), and whether this is the death that moves it. A death
+    // by a computer restart is no crash of the ferret's: it is always started again at once, as the first of a streak, and
+    // the revive after it is not added to the streak (`revive-service.ts`), so three quick restarts never propose a move.
+    const step: ReviveStep = byRestart(subject)
+      ? { kind: 'revive', crash: 1 }
+      : reviveStep(record, subject.login, diedMs, nowMs);
     if (step.kind === 'wait') deferred.push({ subject, dueAt: new Date(step.dueMs).toISOString() });
     else {
       accepted.push(subject);

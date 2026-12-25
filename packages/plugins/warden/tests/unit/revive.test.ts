@@ -727,6 +727,51 @@ describe('the circuit breaker and a computer restart', () => {
   });
 });
 
+describe('the backoff and a computer restart', () => {
+  const login = 'login-a';
+  /** A ferret on `login` that was revived twice before, quickly: its third death in a row would be a move. */
+  const crashed: ReviveState = {
+    ...EMPTY_REVIVE_STATE,
+    sessions: {
+      a: {
+        revivedAt: ago(200),
+        attempts: 2,
+        crashRevives: 2,
+        streak: { login, times: [ago(300), ago(200)] },
+      },
+    },
+  };
+  const movesOf = (subjects: readonly ReviveSubject[], state: ReviveState) =>
+    plan(subjects, { state })
+      .waves.flat()
+      .map(entry => ({ id: entry.id, crash: entry.crash, move: entry.move }));
+
+  it('should start a ferret again, as the first of its streak, when the restart ended it', () => {
+    // Act: the third death on this login in a row would move it, but this one is a computer restart
+    const planned = movesOf([subject('a', { login, cause: { kind: 'reboot' }, diedAt: ago(30) })], crashed);
+
+    // Assert
+    should(planned).deepEqual([{ id: 'a', crash: 1, move: false }]);
+  });
+
+  it('should start it at once, with no backoff wait, when the restart ended it', () => {
+    // Act: it died a second ago; a third crash would wait 40 seconds
+    const planned = plan([subject('a', { login, cause: { kind: 'reboot' }, diedAt: ago(1) })], { state: crashed });
+
+    // Assert
+    should(planned.waiting).deepEqual([]);
+    should(planned.waves.flat().map(entry => entry.id)).deepEqual(['a']);
+  });
+
+  it('should still move a ferret on its third crash in a row, restarts or not', () => {
+    // Act: crash, crash (the state), restart (not added), crash: the third crash moves it, as it does without the restart
+    const crash = [subject('a', { login, cause: { kind: 'agent_crashed', exitCode: 1 }, diedAt: ago(90) })];
+
+    // Assert
+    should(movesOf(crash, crashed)).deepEqual([{ id: 'a', crash: 3, move: true }]);
+  });
+});
+
 describe('the circuit breaker', () => {
   const revivedState = (revivedAt: string): ReviveState => ({
     ...EMPTY_REVIVE_STATE,
