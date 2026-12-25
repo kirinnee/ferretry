@@ -46,6 +46,19 @@ async function readFrame(seam: HarnessForm | undefined): Promise<ClearFrame | un
  * A ferret's own pane, through Ferrets' form seam (`FerretHarness.form`): the runner reads it masked and guards every key
  * with `kernel.act(<pane>, 'keys')`, so a Vault hold presses NOTHING and answers a refusal. Nothing here names a tmux pane.
  */
+/**
+ * Whether a key may have been typed. ONLY a closed refusal (`refused`: a hold, a changed launch, a declined confirmation) proves nothing
+ * was typed, and only that is `false` (so only that may be tried again). A rejection (a send-keys that timed out on a busy computer may
+ * HAVE typed the key) and `unconfirmed` are UNSURE and answer `true`: no caller ever types a second key for them; the caller reads the
+ * pane to see what happened.
+ */
+const mayHaveTyped = (
+  typed: { readonly ok: boolean; readonly error?: unknown } | undefined,
+): boolean =>
+  typed === undefined ||
+  typed.ok ||
+  !(typeof typed.error === 'object' && typed.error !== null && 'refused' in typed.error);
+
 export function ferretClearPane(
   ferrets: Pick<FerretsApi, 'harness' | 'prompt'> & Partial<Pick<FerretsApi, 'handle'>>,
   mayNudge?: (sessionId: string) => Promise<boolean>,
@@ -83,14 +96,15 @@ export function ferretClearPane(
             },
           })
           .catch(() => undefined);
-        return typed?.ok === true;
+        return mayHaveTyped(typed);
       }
       if (only?.required === true) return false;
       if (only !== undefined && !(await only.confirm())) return false;
       const live = await readFrame(seam);
       if (live === undefined || !stillOn(live)) return false;
-      const typed = await seam?.key(key).catch(() => undefined);
-      return typed?.ok === true;
+      if (seam === undefined) return false;
+      const typed = await seam.key(key).catch(() => undefined);
+      return mayHaveTyped(typed);
     },
     // Connectivity is checked after acquiring the harness, and again before a queued fallback.
     nudge: (sessionId, text) => {

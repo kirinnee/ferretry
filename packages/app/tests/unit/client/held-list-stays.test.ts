@@ -18,8 +18,8 @@ const lost = (): never => {
   throw new RelaySessionError('the connection was lost', 1006);
 };
 
-/** A page whose list was read; `machine.list` answers every later ask. */
-async function open() {
+/** A page whose list was read; `machine.list` answers every later ask. `random` is the draw behind the jitter of a re-read. */
+async function open(random?: () => number) {
   const machine: { list: () => TransportAnswer } = { list: () => json(inventoryOf(compiled)) };
   let asks = 0;
   const transport = new FakeTransport((request: TransportRequest) => {
@@ -29,7 +29,7 @@ async function open() {
     asks += 1;
     return machine.list();
   });
-  const client = new DaemonClient({ transport, surfaces: compiled });
+  const client = new DaemonClient({ transport, surfaces: compiled, ...(random === undefined ? {} : { random }) });
   /** Every verdict the app was told, in order. */
   const told: (string | undefined)[] = [];
   client.onChange(() => told.push(client.inventory?.kind));
@@ -96,7 +96,8 @@ describe('a plugin list that was read, while a later read gets no answer', () =>
   }, 60_000);
 
   test('a page with no live list still has its ten seconds of loading after a new session', async () => {
-    const p = await open();
+    // The verdict at ten seconds plans the next ask after a random wait: a short draw would tell a second verdict inside the window below.
+    const p = await open(() => 0.99);
     p.machine.list = () => json({ error: 'no', code: 'forbidden' }, 403);
     p.transport.reconnect();
     await wait(20);

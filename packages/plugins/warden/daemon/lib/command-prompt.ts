@@ -213,7 +213,10 @@ export interface CommandPromptPorts {
    */
   later?(input: CommandPromptInput): Promise<(RefusedJudgement & { readonly by?: 'jev' }) | undefined>;
   frame(sessionId: string): Promise<ClearFrame | undefined>;
-  /** Presses one key only if `stillOn` accepts the pane read immediately before it; `false` when nothing was pressed. */
+  /**
+   * Presses one key only if `stillOn` accepts the pane read immediately before it. `false` ONLY when nothing was typed for certain (a
+   * guard, a hold, a closed refusal); `true` when the key was typed OR MAY HAVE BEEN (a rejected write, an unconfirmed one): it is never sent again.
+   */
   key(sessionId: string, key: FormKey, stillOn: (frame: ClearFrame) => boolean, only?: GuardedKey): Promise<boolean>;
   /** Types a message to the ferret as its next turn. Never awaited, never fails the look. */
   nudge(sessionId: string, text: string): void;
@@ -589,7 +592,9 @@ export class WardenCommandPrompts {
           continue;
         }
         const absent = Number(entry[6] ?? '0') + 1;
-        if (!seen.has(sessionId) && next[sessionId] === undefined && absent < ABSENT_LOOKS_TO_FORGET)
+        // Gone: no question of this ferret stands at all (a NEW question is never typed into, so a hint owed is dropped then).
+        const gone = !seen.has(sessionId) && next[sessionId] === undefined;
+        if (gone && absent < ABSENT_LOOKS_TO_FORGET)
           next[sessionId] = sentEntry(
             entry[0],
             entry[2] === 'yes',
@@ -598,7 +603,12 @@ export class WardenCommandPrompts {
             Number(entry[5] ?? '0'),
             absent,
           );
-        else this.rowFor(sessionId, entry[2] === 'yes', entry[3] ?? 'other', byOf(entry[4]));
+        else {
+          this.rowFor(sessionId, entry[2] === 'yes', entry[3] ?? 'other', byOf(entry[4]));
+          // The hint a LATE No owed (the receipt says `no`): now, and only now that nothing stands.
+          if (gone && entry[2] === 'no' && !((await this.ports.offlineNow?.().catch(() => false)) === true))
+            this.ports.nudge(sessionId, refusalNudge((entry[3] ?? 'other') as RefusalKind));
+        }
       }
       // A question left standing that is gone now was answered by a person (or the ferret ended): the Warden's No count starts from 0.
       for (const [sessionId, entry] of Object.entries(memory))
@@ -931,12 +941,16 @@ export class WardenCommandPrompts {
     if (result === 'late') next[sessionId] = sentEntry(episode, judged.safe, kind, judged.by, 0);
     else delete next[sessionId];
     if (!judged.safe) {
-      const hint =
-        judged.kind === 'delete'
-          ? await this.ports.deleteHint?.(sessionId, read.command).catch(() => undefined)
-          : undefined;
-      if (!((await this.ports.offlineNow?.().catch(() => false)) === true))
-        this.ports.nudge(sessionId, hint ?? refusalNudge(judged.kind));
+      // With a LATE No NOTHING is typed: the dangerous question may still stand, and text typed into an open dialog could be taken as a
+      // Yes. The hint is owed (the receipt says `no`) and goes out only when the question is seen gone and no other one stands.
+      if (result === 'sent') {
+        const hint =
+          judged.kind === 'delete'
+            ? await this.ports.deleteHint?.(sessionId, read.command).catch(() => undefined)
+            : undefined;
+        if (!((await this.ports.offlineNow?.().catch(() => false)) === true))
+          this.ports.nudge(sessionId, hint ?? refusalNudge(judged.kind));
+      }
       if (offerable)
         await this.ports.overrule
           ?.remember(sessionId, read, hidden, generation)
