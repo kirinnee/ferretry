@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { WARDEN_FORM_LIMITS, wardenFormErrors } from '../../app/features/warden/warden-settings-model.ts';
+import { wardenConfigPatchFrom } from '../../app/features/warden/warden-settings-model.ts';
 import { WARDEN_AUTO_MOVE_NEAR_RANGE } from '../../app/wire.ts';
 import { effectiveWardenConfig, WardenFileSchema, wardenLoosens } from '../../contract/wire.ts';
 
@@ -23,21 +23,22 @@ describe('autoMove.nearLimitPercent: the setting', () => {
     expect(WardenFileSchema.safeParse({ autoMove: { nearLimitPercent: '95' } }).success).toBe(false);
   });
 
-  it('should be the same range in the form and in the daemon, and the form refuses what the daemon would', () => {
+  it('should hold the range in the daemon schema', () => {
     expect(WARDEN_AUTO_MOVE_NEAR_RANGE).toEqual({ min: 50, max: 100 });
-    expect(WARDEN_FORM_LIMITS.nearLimitPercent).toEqual({ min: 50, max: 100 });
-    const config = effectiveWardenConfig({});
-    const set = (nearLimitPercent: number) =>
-      wardenFormErrors({ ...config, autoMove: { ...config.autoMove, nearLimitPercent } });
-    expect(set(95)).toEqual({});
-    expect(set(100)).toEqual({});
-    expect(set(50)).toEqual({});
-    expect(set(49)).toEqual({ nearLimitPercent: '50 to 100 percent.' });
-    expect(set(Number.NaN)).toEqual({ nearLimitPercent: '50 to 100 percent.' });
-    // Moving off is switched off: its numbers are not checked, as the others.
-    expect(
-      wardenFormErrors({ ...config, autoMove: { ...config.autoMove, enabled: false, nearLimitPercent: 10 } }),
-    ).toEqual({});
+  });
+
+  it('should never be written by a save of the form: saving any other field leaves the key out of warden.yaml', () => {
+    const base = effectiveWardenConfig({});
+    const saved = wardenConfigPatchFrom(base, { ...base, autoMove: { ...base.autoMove, maxMovesPerHour: 7 } });
+    expect(saved).toEqual({ autoMove: { maxMovesPerHour: 7 } });
+    expect(JSON.stringify(saved)).not.toContain('nearLimitPercent');
+    // Even a form state that carries another number for it writes nothing of it.
+    const odd = wardenConfigPatchFrom(base, {
+      ...base,
+      autoMove: { ...base.autoMove, nearLimitPercent: 80, maxMovesPerHour: 7 },
+    });
+    expect(odd).toEqual({ autoMove: { maxMovesPerHour: 7 } });
+    expect(wardenConfigPatchFrom(base, { ...base, autoMove: { ...base.autoMove, nearLimitPercent: 80 } })).toEqual({});
   });
 });
 
