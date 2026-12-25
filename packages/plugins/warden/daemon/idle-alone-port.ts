@@ -36,7 +36,11 @@ export function conversationIdleAlone(
   agenda: { readonly feed: (ferret: string) => Promise<{ readonly items: readonly unknown[] } | undefined> },
 ): WardenIdleAlonePort {
   return {
-    queued: async ferret => (await conversation.queue(ferret as FerretId)).messages.length,
+    // The queue also lists what was DELIVERED: only a message still waiting (queued, or being typed) is "on its way".
+    queued: async ferret =>
+      (await conversation.queue(ferret as FerretId)).messages.filter(
+        message => message.state === 'queued' || message.state === 'typing',
+      ).length,
     openItems: async ferret => {
       const board = await agenda.feed(ferret);
       if (board === undefined) throw new Error('the agenda could not be read');

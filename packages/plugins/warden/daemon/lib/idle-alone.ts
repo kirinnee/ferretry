@@ -169,7 +169,8 @@ export function lastInputOf(
 ): { readonly atMs: number; readonly at: string; readonly from?: string } | undefined {
   let newest: { atMs: number; at: string; from?: string } | undefined;
   for (const send of inbox) {
-    if (UNSENT.has(send.fate) || isOurs(send, pushedMs)) continue;
+    // An "fyi" ("thank you, enough for tonight") asks for nothing: it is no input.
+    if (UNSENT.has(send.fate) || send.label === 'fyi' || isOurs(send, pushedMs)) continue;
     const atMs = Date.parse(send.acceptedAt);
     if (!Number.isFinite(atMs)) continue;
     if (newest === undefined || atMs > newest.atMs)
@@ -187,12 +188,19 @@ const idleAloneEpisode = (child: WardenSessionView, input: { readonly at: string
   `${child.config.id}|${input?.at ?? child.state.startedAt ?? child.config.createdAt ?? 'start'}`;
 
 /** What the Warden types to the ferret: one push, in the ferret's own words for what it can do. */
-export function idleAlonePush(cli: string, endedInError: boolean): string {
-  const cut = endedInError ? 'Your last turn was cut off by an error of the service. ' : '';
+export function idleAlonePush(cli: string, endedInError: boolean, lead?: string): string {
+  const start = endedInError
+    ? 'an error of the service cut off your last turn.'
+    : 'your turn is over, and you have not said that you are done or what you wait for.';
+  // Blocked must name the way: the lead (never `signal help`: that STOPS an autonomous ferret).
+  const blocked =
+    lead === undefined
+      ? `If you are blocked: \`${cli} signal waiting --on "<what you need>" --until 2h\`.`
+      : `If you are blocked, tell your lead what you need: \`${cli} send ${lead} "<what you need>"\`.`;
   return (
-    `The Warden checked on you: ${cut}your turn is over and nothing says you are done or waiting. ` +
-    `Go on where you were, or finish with \`${cli} signal done "<result>"\`, or say what you are waiting for ` +
-    `(\`${cli} signal waiting\`). If you are blocked, say exactly what you need.`
+    `The Warden checked on you: ${start} If there is work left, go on where you were. ` +
+    `If you are done: \`${cli} signal done "<result>"\`. ` +
+    `If you wait for something: \`${cli} signal waiting --on "<what>" --until <how long, like 45m>\`. ${blocked}`
   );
 }
 
@@ -235,24 +243,36 @@ export interface IdleAlonePlan {
   readonly rows: readonly IdleAloneRow[];
 }
 
-const nameOf = (view: WardenSessionView): string => view.config.teammate ?? view.config.id;
-
 /** How a person is told the ferret: its callsign as a reference they can click, else its title; never an id or a path. */
-const sayWho = (view: WardenSessionView): string =>
+const callsign = (view: WardenSessionView): string =>
   view.config.teammate !== undefined
-    ? `The ferret ${wardenTeammateToken(view.config.teammate)}`
+    ? wardenTeammateToken(view.config.teammate)
     : view.config.label !== undefined
-      ? `The ferret "${view.config.label}"`
+      ? `"${view.config.label}"`
       : 'A ferret that works alone';
 
 const sayAgo = (minutes: number): string =>
-  minutes < 120 ? `${String(minutes)} minutes` : `${String(Math.floor(minutes / 60))} hours`;
+  minutes < 2 ? 'a minute' : minutes < 120 ? `${String(minutes)} minutes` : `${String(Math.floor(minutes / 60))} hours`;
 
-/** The choices a lead has when a ferret did not wake: re-ask it, move it, stop it and hand its work on. */
+/** What the lead reads: the ferret stands still (for Kirin "stopped" means ended, and this one still runs). Three cases. */
+const wayUpSentence = (view: WardenSessionView, ago: string, endedInError: boolean, endedAfterPush: boolean): string =>
+  endedInError && endedAfterPush
+    ? `${callsign(view)} stands still: an error of the service cut off its last turn. The Warden asked it once to go on, and the error came back.`
+    : endedInError
+      ? `${callsign(view)} stands still: an error of the service cut off its last turn ${ago} ago. The Warden asked it once, and it did not go on.`
+      : `${callsign(view)} stands still: its turn ended ${ago} ago, and it has not said that it is done or what it waits for. The Warden asked it once, and it did not go on.`;
+
+/** What a row of the Stuck work item says. */
+const rowWords = (view: WardenSessionView, ago: string, endedInError: boolean): string =>
+  endedInError
+    ? `${callsign(view)} stands still: an error of the service cut off its last turn ${ago} ago, and it did not go on when the Warden asked.`
+    : `${callsign(view)} stands still: its turn ended ${ago} ago, it has not said that it is done, and it did not go on when the Warden asked.`;
+
+/** The choices a lead has: tell it, move it to another login, or stop it. Every command is one the CLI declares. */
 const wayUpChoices = (cli: string, child: WardenSessionView): readonly string[] => [
-  `Tell it what to do next (\`${cli} send ${child.config.id} "<message>"\`)`,
-  `Move it to another login (\`${cli} move ${child.config.id} --agent <runtime>\`)`,
-  `Stop it and hand its work on (\`${cli} stop cascade ${child.config.id} --reason "<why>"\`)`,
+  `Tell it what to do next: \`${cli} send ${child.config.id} "<message>"\``,
+  `Move it to another login, if the error is the login's: \`${cli} ferret move ${child.config.id} -a <runtime>\` (\`${cli} recommend\` shows which has room)`,
+  `Stop it, if its work is not needed any more or somebody else takes it: \`${cli} stop ${child.config.id} -r "<why>"\``,
 ];
 
 export function planIdleAlone(input: IdleAlonePlanInput): IdleAlonePlan {
@@ -268,14 +288,8 @@ export function planIdleAlone(input: IdleAlonePlanInput): IdleAlonePlan {
     told => told.pushedAt !== undefined && nowMs - Date.parse(told.pushedAt) < 60_000,
   ).length;
   const candidates = new Map(input.candidates.map(candidate => [candidate.child.config.id, candidate]));
-  // REAL WORK after our push (a command ran) ends the episode: if it stops again it is a new one. A turn that merely ended again is
-  // not real work: the memory stays, so the same silence is never pushed twice.
-  for (const [id, told] of Object.entries(memory)) {
-    const child = live.get(id);
-    if (child === undefined || told.pushedAt === undefined) continue;
-    const worked = latestInstantMs(child.state.lastRealChildAt, child.state.subprocessSince);
-    if (worked !== undefined && worked > Date.parse(told.pushedAt)) delete memory[id];
-  }
+  // A command that ran after our push is NO new episode (a ferret that waits looks first, then says "still waiting"): only an input of
+  // somebody else is, so the same silence is never pushed twice.
   for (const [id, candidate] of candidates) {
     const reads = input.reads.get(id);
     if (reads === undefined) continue;
@@ -295,7 +309,8 @@ export function planIdleAlone(input: IdleAlonePlanInput): IdleAlonePlan {
     if (!reads.endedInError && (answered || unknownGiver)) continue;
     if (told === undefined) {
       if (!input.mayPush || pushesThisMinute >= IDLE_ALONE_PER_MINUTE) continue;
-      acts.push({ kind: 'push', ferret: id, episode, message: idleAlonePush(input.cli, reads.endedInError) });
+      const leadWord = lead === undefined ? undefined : (lead.config.teammate ?? lead.config.id);
+      acts.push({ kind: 'push', ferret: id, episode, message: idleAlonePush(input.cli, reads.endedInError, leadWord) });
       pushesThisMinute += 1;
       memory[id] = { episode };
       continue;
@@ -314,7 +329,7 @@ export function planIdleAlone(input: IdleAlonePlanInput): IdleAlonePlan {
     if (lead === undefined) {
       rows.push({
         key: `idle:${id}`,
-        line: `${sayWho(child)} stopped without saying done: its last turn ended ${sayAgo(overMinutes)} ago and it did not answer when asked.`,
+        line: rowWords(child, sayAgo(overMinutes), reads.endedInError),
         since: child.state.turnStateAt ?? isoFromMs(pushedMs),
       });
       continue;
@@ -327,7 +342,12 @@ export function planIdleAlone(input: IdleAlonePlanInput): IdleAlonePlan {
       ferret: id,
       episode,
       lead: lead.config.id,
-      sentence: `${nameOf(child)} works alone, its turn has been over for ${overMinutes}m and it never said done or what it waits for. The Warden pushed it once and it did not wake.`,
+      sentence: wayUpSentence(
+        child,
+        sayAgo(overMinutes),
+        reads.endedInError,
+        endedMs !== undefined && endedMs > pushedMs,
+      ),
       canDo: wayUpChoices(input.cli, child),
     });
   }
@@ -338,23 +358,29 @@ export function planIdleAlone(input: IdleAlonePlanInput): IdleAlonePlan {
  * `report_overdue` and this rule see the same silence: when the push of this rule already went out, the nudge of that one is not typed a
  * second time. The push is written into its memory as the nudge of the parent's last message, so it goes straight on to tell the parent.
  */
+type SeededOverdue = { readonly asked: string; readonly nudgedAt?: string; readonly toldParentAt?: string };
+
 export function seedOverdueFromIdleAlone<
   S extends {
-    readonly overdue?: Readonly<Record<string, { readonly asked: string; readonly nudgedAt?: string }>>;
+    readonly overdue?: Readonly<Record<string, SeededOverdue>>;
     readonly idleAlone?: IdleAloneMemory;
   },
 >(
   state: S,
   exchanges: ReadonlyMap<string, { readonly asked?: { readonly at: string } }>,
-): S & { readonly overdue?: Readonly<Record<string, { readonly asked: string; readonly nudgedAt?: string }>> } {
-  const overdue: Record<string, { readonly asked: string; readonly nudgedAt?: string }> = { ...state.overdue };
+): S & { readonly overdue?: Readonly<Record<string, SeededOverdue>> } {
+  const overdue: Record<string, SeededOverdue> = { ...state.overdue };
   let changed = false;
   for (const [id, told] of Object.entries(state.idleAlone ?? {})) {
     const asked = exchanges.get(id)?.asked?.at;
-    if (told.pushedAt === undefined || asked === undefined) continue;
-    const had = overdue[id];
-    if (had?.asked === asked && had.nudgedAt !== undefined) continue;
-    overdue[id] = { ...(had?.asked === asked ? had : {}), asked, nudgedAt: told.pushedAt };
+    // Only a push that came AFTER the parent's last message answers it: a newer message of the lead is a new overdue episode.
+    if (told.pushedAt === undefined || asked === undefined || Date.parse(told.pushedAt) <= Date.parse(asked)) continue;
+    const had = overdue[id]?.asked === asked ? overdue[id] : undefined;
+    const nudgedAt = had?.nudgedAt ?? told.pushedAt;
+    // The lead told through the way up is told: report_overdue does not tell the same lead again.
+    const toldParentAt = had?.toldParentAt ?? told.wayUpAt;
+    if (had !== undefined && had.nudgedAt === nudgedAt && had.toldParentAt === toldParentAt) continue;
+    overdue[id] = { ...had, asked, nudgedAt, ...(toldParentAt === undefined ? {} : { toldParentAt }) };
     changed = true;
   }
   return changed ? { ...state, overdue } : state;

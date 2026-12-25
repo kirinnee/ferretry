@@ -10,6 +10,7 @@ import {
   type ExchangeSend,
   idleAloneCandidates,
   idleAlonePush,
+  lastInputOf,
   parseWardenRuntimeState,
   planIdleAlone,
   seedOverdueFromIdleAlone,
@@ -184,11 +185,22 @@ describe('step 1: one push, and only for the silence that matters', () => {
       expect(act.message).toContain('signal done');
       expect(act.message).toContain('signal waiting');
       expect(act.message).not.toContain('cut off');
+      // Blocked names the way (the lead), never `signal help`: that STOPS an autonomous ferret.
+      expect(act.message).toContain('tell your lead what you need: `fy send lizzette "<what you need>"`');
+      expect(act.message).not.toContain('signal help');
     }
   });
 
+  it('with no lead the way out of "blocked" is a declared wait, not a message to nobody', () => {
+    const text = idleAlonePush('fy', false);
+    expect(text).toContain('fy signal waiting --on "<what you need>" --until 2h');
+    expect(text).not.toContain('fy send');
+  });
+
   it('says the error when the last turn was cut off by one', () => {
-    expect(idleAlonePush('fy', true)).toContain('Your last turn was cut off by an error of the service.');
+    expect(idleAlonePush('fy', true)).toStartWith(
+      'The Warden checked on you: an error of the service cut off your last turn.',
+    );
     expect(idleAlonePush('fy', false)).not.toContain('error');
   });
 
@@ -210,7 +222,7 @@ describe('step 1: one push, and only for the silence that matters', () => {
   it('a turn that ended in an ERROR is pushed even though it had answered before', () => {
     const answered = quietReads({ giverSends: [send('child', NOW - 35 * MINUTE)], endedInError: true });
     const act = one(answered).acts[0];
-    expect(act?.kind === 'push' && act.message.includes('cut off by an error')).toBe(true);
+    expect(act?.kind === 'push' && act.message.includes('an error of the service cut off your last turn')).toBe(true);
   });
 
   it('nobody to ask whether it answered (no lead left, an input from a person): quiet unless an error', () => {
@@ -291,7 +303,7 @@ describe('step 2: the way up, only when the push woke nothing', () => {
     if (act?.kind === 'wayUp') {
       expect(act.lead).toBe('lead');
       expect(act.canDo).toHaveLength(3);
-      expect(act.sentence).toContain('never said done');
+      expect(act.sentence).toContain('stands still');
     }
     const told: IdleAloneMemory = { child: { ...pushed.child!, wayUpAt: iso(NOW) } };
     expect(plan(candidates, reads, fleet, { memory: told }).acts).toEqual([]);
@@ -309,10 +321,19 @@ describe('step 2: the way up, only when the push woke nothing', () => {
     expect(plan(candidatesOf(soon, WATCH), reads, soon, { memory: pushed }).memory.child?.pushedAt).toBeDefined();
   });
 
-  it('real work after the push (a command ran) ends the episode: if it stops again it is a new one', () => {
-    const worked = fleetOf(idle(8, { state: { lastRealChildAt: iso(NOW - 10.5 * MINUTE) } }));
-    const result = plan(candidatesOf(worked, WATCH), reads, worked, { memory: pushed });
-    expect(result.acts.map(a => a.kind)).toEqual(['push']);
+  it('NO CIRCLE: a command that ran after the push is no new episode (a waiting ferret looks first), only an input is', () => {
+    // 10:05 push, 10:06 a command (git ls-remote), 10:07 its turn is over again: the same silence, never pushed a second time.
+    const worked = fleetOf(idle(7, { state: { lastRealChildAt: iso(NOW - 10.5 * MINUTE) } }));
+    const first = plan(candidatesOf(worked, WATCH), reads, worked, { memory: pushed, nowMs: NOW - 1 * MINUTE });
+    expect(first.acts.map(a => a.kind)).not.toContain('push');
+    expect(first.memory.child?.pushedAt).toBe(pushed.child?.pushedAt);
+    for (const minutes of [5, 20, 60, 600]) {
+      const later = plan(candidatesOf(worked, WATCH), reads, worked, {
+        memory: first.memory,
+        nowMs: NOW + minutes * MINUTE,
+      });
+      expect(later.acts.map(a => a.kind)).not.toContain('push');
+    }
   });
 
   it('is taken when the push woke it into an error again', () => {
@@ -320,6 +341,25 @@ describe('step 2: the way up, only when the push woke nothing', () => {
     const errored = new Map([['child', quietReads({ inbox: [send('lead', inputAt)], endedInError: true })]]);
     const result = plan(candidatesOf(woke, WATCH), errored, woke, { memory: pushed });
     expect(result.acts.map(a => a.kind)).toEqual(['wayUp']);
+    // The ferret DID wake: "it did not go on" would be untrue, and the choices name commands the CLI declares.
+    const act = result.acts[0];
+    if (act?.kind === 'wayUp') {
+      expect(act.sentence).toBe(
+        ':rebecca stands still: an error of the service cut off its last turn. The Warden asked it once to go on, and the error came back.',
+      );
+      expect(act.canDo.join('\n')).toContain('fy ferret move child -a <runtime>');
+      expect(act.canDo.join('\n')).toContain('fy stop child -r "<why>"');
+      expect(act.canDo.join('\n')).not.toMatch(/stop cascade|fy move|--agent/u);
+    }
+  });
+
+  it('the way up in the ordinary case says "stands still", never "stopped", and the time in words', () => {
+    const quiet = fleetOf(idle(17));
+    const result = plan(candidatesOf(quiet), reads, quiet, { memory: pushed });
+    const act = result.acts[0];
+    expect(act?.kind === 'wayUp' && act.sentence).toBe(
+      ':rebecca stands still: its turn ended 17 minutes ago, and it has not said that it is done or what it waits for. The Warden asked it once, and it did not go on.',
+    );
   });
 
   it('is left to report_overdue when that rule already tells the lead of the same silence', () => {
@@ -338,7 +378,7 @@ describe('step 2: the way up, only when the push woke nothing', () => {
     expect(row?.key).toBe('idle:child');
     expect(row?.since).toBe(iso(NOW - 150 * MINUTE));
     expect(row?.line).toBe(
-      'The ferret :rebecca stopped without saying done: its last turn ended 2 hours ago and it did not answer when asked.',
+      ':rebecca stands still: its turn ended 2 hours ago, it has not said that it is done, and it did not go on when the Warden asked.',
     );
     expect(row?.line).not.toContain('child');
   });
@@ -358,11 +398,40 @@ describe('report_overdue does not push the same silence a second time', () => {
     const state = { idleAlone: { child: { episode: 'child|x', pushedAt: iso(NOW - 10 * MINUTE) } } };
     const seeded = seedOverdueFromIdleAlone(state, new Map([['child', { asked: { at: iso(NOW - 40 * MINUTE) } }]]));
     expect(seeded.overdue?.child).toEqual({ asked: iso(NOW - 40 * MINUTE), nudgedAt: iso(NOW - 10 * MINUTE) });
+    // A lead told through the way up is told: report_overdue does not tell the same lead again.
+    const up = { idleAlone: { child: { ...state.idleAlone.child, wayUpAt: iso(NOW - MINUTE) } } };
+    expect(
+      seedOverdueFromIdleAlone(up, new Map([['child', { asked: { at: iso(NOW - 40 * MINUTE) } }]])).overdue?.child,
+    ).toEqual({
+      asked: iso(NOW - 40 * MINUTE),
+      nudgedAt: iso(NOW - 10 * MINUTE),
+      toldParentAt: iso(NOW - MINUTE),
+    });
+    // The parent wrote AFTER our push: a newer message is a new overdue episode and keeps its own nudge.
+    expect(seedOverdueFromIdleAlone(state, new Map([['child', { asked: { at: iso(NOW - 5 * MINUTE) } }]]))).toBe(state);
     // Nothing to write when the parent asked nothing, or when it was already nudged for that message.
     expect(seedOverdueFromIdleAlone(state, new Map())).toBe(state);
     expect(seedOverdueFromIdleAlone(seeded, new Map([['child', { asked: { at: iso(NOW - 40 * MINUTE) } }]]))).toBe(
       seeded,
     );
+  });
+});
+
+describe('an input labelled fyi is no input', () => {
+  it('"thank you, enough for tonight" after the report neither starts an episode nor is pushed for', () => {
+    const real = send('lead', NOW - 40 * MINUTE);
+    const thanks = send('lead', NOW - 6 * MINUTE, { label: 'fyi' });
+    expect(lastInputOf([real, thanks], undefined)?.at).toBe(real.acceptedAt);
+    // Alone, an fyi is nothing at all.
+    expect(lastInputOf([thanks], undefined)).toBeUndefined();
+    // The episode stays the one the push already belongs to: the fyi starts no new one.
+    const fleet = fleetOf(idle(30));
+    const told: IdleAloneMemory = { child: { episode: `child|${real.acceptedAt}`, pushedAt: iso(NOW - 20 * MINUTE) } };
+    const result = plan(candidatesOf(fleet), new Map([['child', quietReads({ inbox: [real, thanks] })]]), fleet, {
+      memory: told,
+    });
+    expect(result.acts.map(a => a.kind)).not.toContain('push');
+    expect(result.memory.child?.episode).toBe(told.child?.episode);
   });
 });
 

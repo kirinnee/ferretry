@@ -54,6 +54,8 @@ function rig(
   };
   const run = async (
     options: {
+      sendsOf?: (id: string) => readonly ExchangeSend[];
+      fleet?: readonly WardenSessionView[];
       enabled?: boolean;
       mayNudge?: boolean;
       stretch?: number;
@@ -66,13 +68,15 @@ function rig(
     await runIdleAlone({
       idleAlone: 'port' in options ? options.port : port,
       sends:
-        options.sends === false ? undefined : async id => (id === 'child' ? [send('lead', NOW - 40 * MINUTE)] : []),
+        options.sends === false
+          ? undefined
+          : async id => options.sendsOf?.(id) ?? (id === 'child' ? [send('lead', NOW - 40 * MINUTE)] : []),
       nudge: async (id, message) => {
         if (over.fail !== undefined) throw over.fail;
         typed.push({ ferret: id, message });
       },
       journal: type => journal.push(type),
-      fleet,
+      fleet: options.fleet ?? fleet,
       state: options.state ?? over.state ?? {},
       enabled: options.enabled ?? true,
       mayNudge: options.mayNudge ?? true,
@@ -119,6 +123,30 @@ describe('the push', () => {
     const done = await r.run();
     expect(done.state.idleAlone).toBeUndefined();
     expect(r.journal).toEqual([]);
+  });
+});
+
+describe('where an answer would show: both ledgers', () => {
+  const giver = ferret('giver', { turnState: 'working' });
+  const given = [lead, giver, child];
+  it('a helper asked by ANOTHER ferret that answered THAT one is not pushed', async () => {
+    const r = rig();
+    const answered = (id: string): readonly ExchangeSend[] =>
+      id === 'child' ? [send('giver', NOW - 40 * MINUTE)] : id === 'giver' ? [send('child', NOW - 20 * MINUTE)] : [];
+    await r.run({ fleet: given, sendsOf: answered });
+    expect(r.typed).toEqual([]);
+  });
+  it('the same helper that answered nobody is pushed, and one that answered its lead is not', async () => {
+    const silent = rig();
+    await silent.run({ fleet: given, sendsOf: id => (id === 'child' ? [send('giver', NOW - 40 * MINUTE)] : []) });
+    expect(silent.typed).toHaveLength(1);
+    const toLead = rig();
+    await toLead.run({
+      fleet: given,
+      sendsOf: id =>
+        id === 'child' ? [send('giver', NOW - 40 * MINUTE)] : id === 'lead' ? [send('child', NOW - 20 * MINUTE)] : [],
+    });
+    expect(toLead.typed).toEqual([]);
   });
 });
 
@@ -191,7 +219,7 @@ describe('the error words reach the ferret', () => {
   it('a turn cut off by an error is pushed with the error named', async () => {
     const r = rig({ port: { endedInError: async () => true } });
     await r.run();
-    expect(r.typed[0]?.message).toContain('Your last turn was cut off by an error of the service.');
+    expect(r.typed[0]?.message).toContain('an error of the service cut off your last turn');
   });
 });
 
@@ -233,7 +261,7 @@ describe('the way up', () => {
     const done = await r.run({ state: { idleAlone: pushed } });
     expect(r.typed).toHaveLength(1);
     expect(r.typed[0]?.ferret).toBe('lead');
-    expect(r.typed[0]?.message).toContain('never said done');
+    expect(r.typed[0]?.message).toContain('stands still');
     expect(done.state.idleAlone?.child?.wayUpAt).toBe(AT);
   });
 

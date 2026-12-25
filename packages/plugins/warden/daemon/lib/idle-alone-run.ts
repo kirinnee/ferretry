@@ -80,11 +80,16 @@ async function readOne(
     const inbox = await sends(id);
     const pushedMs = told?.pushedAt === undefined ? undefined : Date.parse(told.pushedAt);
     const given = lastInputOf(inbox, pushedMs);
-    // Where an answer of this ferret would show: its lead's ledger, else the ledger of the ferret that gave the last input.
+    // Where an answer of this ferret would show: its lead's ledger AND the ledger of the ferret that gave the last input (a helper
+    // asked by another ferret answers THAT one). Answered = it sent to either.
     const giverId =
-      lead?.config.id ??
-      (given?.from !== undefined && input.fleet.some(view => view.config.id === given.from) ? given.from : undefined);
-    const giverSends = giverId === undefined ? undefined : await sends(giverId);
+      given?.from !== undefined &&
+      given.from !== lead?.config.id &&
+      input.fleet.some(view => view.config.id === given.from)
+        ? given.from
+        : undefined;
+    const readFrom = [lead?.config.id, giverId].filter((who): who is string => who !== undefined);
+    const giverSends = readFrom.length === 0 ? undefined : (await Promise.all(readFrom.map(sends))).flat();
     const [queued, openItems, endedInError] = await Promise.all([
       port.queued(id),
       port.openItems(id),

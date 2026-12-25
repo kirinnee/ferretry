@@ -47,6 +47,8 @@ export interface ExchangeSend {
   readonly turn?: number | undefined;
   readonly replyExpected?: boolean | null | undefined;
   readonly fate: string;
+  /** The label the sender gave it (`blocker`, `action`, `fyi`), when the queue still holds the message. */
+  readonly label?: string | undefined;
 }
 
 /** What passed between a sub-ferret and its parent, newest of each way. */
@@ -63,6 +65,7 @@ export interface ExchangeQueued {
   readonly from?: string | undefined;
   readonly replyExpected?: boolean | undefined;
   readonly deliveredAs?: string | undefined;
+  readonly label?: string | undefined;
 }
 
 /**
@@ -90,6 +93,7 @@ export function withBatchMembers(
           ...send,
           from: member.from,
           replyExpected: member.replyExpected === true,
+          ...(member.label === undefined ? {} : { label: member.label }),
         })),
   );
 }
