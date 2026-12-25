@@ -579,6 +579,16 @@ describe('one of the four, and nobody else has looked: the owner’s alone to fi
     world.tellFails = true;
     const lost = await service.answered(SEEN, LEAVE_OPEN, 'an2', false, 'And the new one.');
     should((lost as { refused: string }).refused).containEql('your words did not reach its ferret');
+    should(world.notes.at(-1)).equal('the owner wrote: And the new one.');
+    // As long as the card allows: two notes, and no letter lost.
+    const long = 'a'.repeat(2_047) + 'z';
+    world.tellFails = false;
+    world.notes.length = 0;
+    await service.answered(SEEN, LEAVE_OPEN, 'an3', false, long);
+    const notes = world.notes.filter(note => note.startsWith('the owner wrote: '));
+    should(notes).have.length(2);
+    should(notes.every(note => note.length <= 2_048)).be.true();
+    should(notes.map(note => note.slice('the owner wrote: '.length)).join('')).equal(long);
   });
 
   it('should say it to the owner also when the task’s history cannot be written', async () => {
