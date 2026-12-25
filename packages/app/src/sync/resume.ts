@@ -102,6 +102,8 @@ export class LinkKeeper {
   /** Begin keeping the link: dial now, and watch for wakes. Starting twice is starting once. */
   start(): void {
     if (this.#state !== 'stopped') return;
+    // Started anew, the waits of before are nobody's: a dial that fails is tried again soon.
+    this.#attempt = 0;
     this.#cancelWake = this.deps.wake.onWake(() => this.#woke());
     this.#dial();
   }

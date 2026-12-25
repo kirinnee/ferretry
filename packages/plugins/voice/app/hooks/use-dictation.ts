@@ -49,6 +49,7 @@
 import type { IFyApiClient } from '../shell-voice.ts';
 import { CLEANUP_PROVIDERS, type CleanupTrace } from '../../contract/index.ts';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useKeepTab } from '@ferretry/app';
 import type { DaemonConnection } from '../shell-voice.ts';
 import {
   useDaemonFetch,
@@ -447,6 +448,8 @@ export function useDictation(options: UseDictationOptions): DictationHandle {
   voiceRef.current = voice;
 
   const [phase, setPhase] = useState<DictationPhase>('idle');
+  // Words being spoken are words half written.
+  useKeepTab(phase !== 'idle' && phase !== 'error');
   const [error, setError] = useState<DictationError | null>(null);
   const [review, setReview] = useState<DictationReview | null>(null);
   const reviewIdRef = useRef(0);

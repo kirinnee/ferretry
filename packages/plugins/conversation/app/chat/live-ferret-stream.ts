@@ -27,9 +27,12 @@
  * vouched for, so it is withdrawn from the sample rather than left saying "Compacting" forever. The live text stays: a drop
  * says nothing about the reply. The new stream names the draft again from its start, or stays silent about it for
  * {@link RESUMED_DRAFT_MS}, and then it ended while the stream was away. A refusal clears it at once.
+ *
+ * A RESTING TAB HOLDS NO STREAM (`useKeepTab`'s rule, `@ferretry/app`): it is let go like a drop, and opened again at once
+ * when the tab is shown. What the transcript gained meanwhile comes with the chat's own reads.
  */
 import { useEffect, useMemo, useRef } from 'react';
-import { createLiveActivityHub, type LiveActivityFeed } from '@ferretry/app';
+import { createLiveActivityHub, documentTabRest, type LiveActivityFeed, type TabRest } from '@ferretry/app';
 import {
   type FerretLiveActivity,
   FerretLiveActivitySchema,
@@ -124,9 +127,11 @@ export function openLiveFerretStream(
   ferretId: string,
   hub: ReturnType<typeof createLiveActivityHub<FerretLiveActivity>>,
   listeners: LiveStreamListeners,
+  tab: Pick<TabRest, 'resting' | 'subscribe'> = documentTabRest(),
 ): () => void {
   if (client.socket === undefined) return () => undefined;
   let stopped = false;
+  let refused = false;
   /** The one draft this chat holds, kept through a drop; the new stream starts it over at `from: 0`. */
   let draft: HeldDraft | null = null;
   const setDraft = (next: HeldDraft | null): void => {
@@ -140,6 +145,16 @@ export function openLiveFerretStream(
   let timer: ReturnType<typeof setTimeout> | undefined;
   /** Runs from a reopened stream's first frame until it names a draft. */
   let resumed: ReturnType<typeof setTimeout> | undefined;
+  /** No stream any more: no vouching for a compaction that was running, and the draft waits for the next one. */
+  const lost = (): void => {
+    clearTimeout(resumed);
+    const last = hub.current();
+    if (last?.compaction !== undefined) {
+      const { compaction: _withdrawn, ...rest } = last;
+      hub.publish(rest);
+    }
+    if (draft !== null && draft.ended !== true) setDraft({ ...draft, dropped: true });
+  };
   const open = (reopened: boolean): void => {
     if (stopped || client.socket === undefined) return;
     let ended = false;
@@ -151,7 +166,7 @@ export function openLiveFerretStream(
       {
         extra: 'wait',
         onFrame: data => {
-          if (stopped) return;
+          if (stopped || ended) return;
           const at = Date.now();
           heard += Math.min(HEARD_GAP_MS, Math.max(0, at - (lastFrameAt ?? at)));
           lastFrameAt = at;
@@ -173,18 +188,13 @@ export function openLiveFerretStream(
           closeStream = undefined;
           clearTimeout(resumed);
           if (stopped) return;
-          // No stream, no vouching for a compaction that was running when it ended.
-          const last = hub.current();
-          if (last?.compaction !== undefined) {
-            const { compaction: _withdrawn, ...rest } = last;
-            hub.publish(rest);
-          }
           if (code !== undefined && REFUSAL_CLOSE_CODES.has(code)) {
+            refused = true;
             setDraft(null);
-            return;
           }
-          if (draft !== null && draft.ended !== true) setDraft({ ...draft, dropped: true });
-          timer = setTimeout(() => open(true), LIVE_STREAM_RETRY_MS);
+          lost();
+          if (refused) return;
+          again();
         },
       },
       { sessionId: ferretId, from: 'now', live: '1', transcript: '1', draft: SESSION_DRAFT_STREAM_FLAG },
@@ -194,9 +204,34 @@ export function openLiveFerretStream(
       socket.close();
     };
   };
-  open(false);
+  const again = (): void => {
+    clearTimeout(timer);
+    timer = setTimeout(() => dial(true), LIVE_STREAM_RETRY_MS);
+  };
+  /** A client that cannot open one now (it is paused, or ended) is a drop like any other. */
+  const dial = (reopened: boolean): void => {
+    try {
+      open(reopened);
+    } catch {
+      lost();
+      again();
+    }
+  };
+  if (!tab.resting()) dial(false);
+  const leaveTab = tab.subscribe(() => {
+    if (refused) return;
+    if (!tab.resting()) {
+      dial(true);
+      return;
+    }
+    clearTimeout(timer);
+    closeStream?.();
+    closeStream = undefined;
+    lost();
+  });
   return () => {
     stopped = true;
+    leaveTab();
     clearTimeout(timer);
     clearTimeout(resumed);
     closeStream?.();
