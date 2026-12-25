@@ -75,8 +75,12 @@ export class RoundOutcomeService {
           const held = this.requireTask(current, id);
           const work = held.work;
           if (work.kind !== 'make') throw invalid(`&${id} is a ${work.kind} task: only a make task is built by rounds`);
-          if (BUILT_STAGES.includes(work.stage))
+          if (BUILT_STAGES.includes(work.stage)) {
+            // Built before the pass arrived (a merge, the owner): the pass is still a pass, so the mark is kept for the version it judged.
+            if (work.spec?.version === pass.specVersion)
+              await this.mark(id, pass, this.ports.clock.now()).catch(() => undefined);
             return { task: null, result: { answer: { outcome: 'already', stage: work.stage }, written: null } };
+          }
           if (work.stage !== 'work')
             throw invalid(`&${id} is at ${work.stage}: the rounds pass only a task at work, and it stays there`);
           const spec = work.spec;
@@ -91,9 +95,19 @@ export class RoundOutcomeService {
           const now = this.ports.clock.now();
           if (pastDeadline(held as WorkTask, InstantSchema.parse(now)))
             throw invalid(`&${id}'s deadline has passed: it fails, it is not built`);
+          // The mark comes BEFORE the move: a pass refused by a wait still counts, so the lead may move the task by hand when the wait is over.
+          // A mark that cannot be written never stops a pass that moves the task (the pass is the proof); it throws only when a wait refused the move,
+          // so the pass is asked again and the mark is not lost.
+          const markFailed = await this.mark(id, pass, now).then(
+            () => undefined,
+            (error: unknown) => ({ error }),
+          );
           const reason = `the rounds passed on ${pass.sha.slice(0, 10)} (spec version ${String(pass.specVersion)})`;
           const decided = stagedWork(held, { stage: 'built', reason }, now, await waitingOn(held, this.ports));
-          if (!decided.ok) throw new BoardError(decided.error.code, decided.error.message);
+          if (!decided.ok) {
+            if (markFailed !== undefined) throw markFailed.error;
+            throw new BoardError(decided.error.code, decided.error.message);
+          }
           const { work: nextWork, from, to } = decided.value;
           const written = this.ports.valid(
             withEvent(
@@ -113,6 +127,41 @@ export class RoundOutcomeService {
     if (queued) await this.host.settleAfterWrite();
     if (moved.written !== null) await this.host.afterWrite(DAEMON, moved.written, [moved.written.projectId]);
     return moved.answer;
+  }
+
+  /** Records that a round passed `id` for the spec version it judged (idempotent; a failure throws, so the pass is asked again). */
+  private async mark(id: TaskId, pass: RoundPass, at: string): Promise<void> {
+    await this.ports.reviews.mark(id, { specVersion: pass.specVersion, sha: pass.sha, at });
+  }
+
+  /**
+   * Loops says which tasks have a round run now (the whole set). The set is kept, then every task at `work` has its lane looked at against
+   * it, so a task whose run began stands under Doing and one whose run ended goes back; a restart, a money stop and a drop need no special
+   * case because the set is the truth. A lane change the Board refuses (a hold on the move) is left for the next tick.
+   */
+  async running(tasks: readonly TaskId[]): Promise<void> {
+    const runs = this.ports.rounds;
+    if (runs === undefined) return;
+    runs.replace(tasks);
+    for (const held of await this.ports.store.workAt(['work'])) {
+      const lane = workLaneOfTask({ work: held.work, assignee: held.assignee, onRounds: runs.has(held.id) });
+      if (lane === held.laneId) continue;
+      await this.host
+        .write(held.id, async current => {
+          if (current === undefined || current.work.stage !== 'work') return { task: null, result: undefined };
+          const next = workLaneOfTask({
+            work: current.work,
+            assignee: current.assignee,
+            onRounds: runs.has(current.id),
+          });
+          return next === current.laneId
+            ? { task: null, result: undefined }
+            : { task: this.ports.valid({ ...current, laneId: next }), result: undefined };
+        })
+        .catch((error: unknown) => {
+          if (!(error instanceof BoardError)) throw error;
+        });
+    }
   }
 
   /** The breaker tripped `id`: stalled with an owner hold, or (for the deadline) answered and left to the deadline sweep. */
