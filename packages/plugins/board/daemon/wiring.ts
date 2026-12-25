@@ -583,7 +583,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     },
     unreviewed,
     standing: async task => await reviewStandingOf(task, reviews),
-    repair: async (task, at) => await needs.resultRepairs()[0]?.repair(task, at),
+    repairer: () => needs.resultRepairs()[0],
   });
   const turnEnded = async (ferret: string): Promise<void> => {
     await builtFirst
