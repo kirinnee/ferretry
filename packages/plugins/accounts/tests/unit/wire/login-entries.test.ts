@@ -46,9 +46,9 @@ it('should suggest a handle and a label from the target key', () => {
 
 it('should name a new account for its provider and its person, never as a site or an env var', () => {
   const none = new Set<string>();
-  expect(suggestedNewAccount('accounts.google.com', 'ernest@atomi.tech', none)).toEqual({
-    id: 'GOOGLE_ERNEST',
-    label: 'Google · ernest@atomi.tech',
+  expect(suggestedNewAccount('accounts.google.com', 'sam@example.org', none)).toEqual({
+    id: 'GOOGLE_SAM',
+    label: 'Google · sam@example.org',
   });
   expect(suggestedNewAccount('accounts.google.com', undefined, none)).toEqual({ id: 'GOOGLE', label: 'Google' });
   expect(suggestedNewAccount('github.com', 'kirinnee', none)).toEqual({

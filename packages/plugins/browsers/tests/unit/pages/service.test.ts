@@ -1616,13 +1616,13 @@ describe('the machine agent browser — a page’s lifecycle', () => {
 
 describe('I154 I155 the machine agent browser — who a page signs in (secrev-1331-delta N1)', () => {
   const HOST = 'accounts.google.com';
-  /** The browser with the daemon's real record of who each page signs in, the ferret having typed kirinnee97 on `app`. */
+  /** The browser with the daemon's real record of who each page signs in, the ferret having typed robin97 on `app`. */
   async function signingIn(tabs = new Tabs()) {
     const identities = new TypedIdentities(() => Date.parse('2026-10-16T10:00:00.000Z'));
     const { service } = harness(tabs, undefined, identities);
     const page = await service.openPage('s1', 'app', { url: `https://${HOST}/` });
     await service.act('s1', { action: 'activate-page', pageId: page.id });
-    const plant = (): void => identities.typed('s1', page.id, HOST, 'kirinnee97@gmail.com');
+    const plant = (): void => identities.typed('s1', page.id, HOST, 'robin97@example.com');
     const who = (): string | undefined => identities.at('s1', page.id, HOST);
     plant();
     const live = await attach(service, 's1');
@@ -1636,9 +1636,9 @@ describe('I154 I155 the machine agent browser — who a page signs in (secrev-13
 
     const toolbar: BrowserAction[] = [
       { action: 'navigate', url: `https://${HOST}/v3/signin` },
-      { action: 'type', selector: '#identifierId', text: 'ernest@atomi.tech' },
-      { action: 'click', selector: '[data-email="ernest@atomi.tech"]' },
-      { action: 'fill-form', fields: [{ selector: '#identifierId', text: 'ernest@atomi.tech' }] },
+      { action: 'type', selector: '#identifierId', text: 'sam@example.org' },
+      { action: 'click', selector: '[data-email="sam@example.org"]' },
+      { action: 'fill-form', fields: [{ selector: '#identifierId', text: 'sam@example.org' }] },
       { action: 'press', keys: ['Enter'] },
       { action: 'back' },
       { action: 'forward' },
@@ -1680,7 +1680,7 @@ describe('I154 I155 the machine agent browser — who a page signs in (secrev-13
     for (const type of ['mouseMoved', 'mouseWheel', 'mouseReleased'] as const)
       await service.dispatchHumanInput('s1', { kind: 'mouse', type, ...at }, viewer);
     const afterMoves = who();
-    // The owner clicks ernest's tile in the account chooser: the "pick the account" hand-off.
+    // The owner clicks sam's tile in the account chooser: the "pick the account" hand-off.
     await service.dispatchHumanInput(
       's1',
       { kind: 'mouse', type: 'mousePressed', button: 'left', clickCount: 1, ...at },
@@ -1688,9 +1688,9 @@ describe('I154 I155 the machine agent browser — who a page signs in (secrev-13
     );
     const afterPress = who();
     plant();
-    await service.dispatchHumanInput('s1', { kind: 'insertText', text: 'ernest@atomi.tech' }, viewer);
+    await service.dispatchHumanInput('s1', { kind: 'insertText', text: 'sam@example.org' }, viewer);
 
-    should(afterMoves).equal('kirinnee97@gmail.com');
+    should(afterMoves).equal('robin97@example.com');
     should(afterPress).be.undefined();
     should(who()).be.undefined();
   });
@@ -1702,8 +1702,8 @@ describe('I154 I155 the machine agent browser — who a page signs in (secrev-13
 
     const acts: BrowserPageAction[] = [
       { action: 'navigate', url: `https://${HOST}/v3/signin` },
-      { action: 'type', selector: '#identifierId', text: 'ernest@atomi.tech' },
-      { action: 'fill-form', fields: [{ selector: '#identifierId', text: 'ernest@atomi.tech' }] },
+      { action: 'type', selector: '#identifierId', text: 'sam@example.org' },
+      { action: 'fill-form', fields: [{ selector: '#identifierId', text: 'sam@example.org' }] },
       { action: 'press', keys: ['e'] },
       { action: 'click', x: 10, y: 10 },
       { action: 'mouse', mouseAction: 'down', x: 10, y: 10 },
@@ -1744,7 +1744,7 @@ describe('I154 I155 the machine agent browser — who a page signs in (secrev-13
       service.actOnPage('s1', 'app', {
         action: 'fill-form',
         fields: [
-          { selector: '#identifierId', text: 'ernest@atomi.tech' },
+          { selector: '#identifierId', text: 'sam@example.org' },
           { selector: '#other', text: 'x' },
         ],
       }),

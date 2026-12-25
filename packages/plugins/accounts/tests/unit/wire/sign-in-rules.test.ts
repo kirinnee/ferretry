@@ -1273,12 +1273,12 @@ describe('standing sign-in rules: the words of a rule', () => {
   it('should name the account of a page rule by label and username, so two accounts of one label read apart', () => {
     // Act
     const one = words({ username: 'kirinnee', account: { id: 'GITHUB_ONE', label: 'GitHub' } });
-    const other = words({ username: 'work@atomi.cloud', account: { id: 'GITHUB_TWO', label: 'GitHub' } });
+    const other = words({ username: 'work@example.com', account: { id: 'GITHUB_TWO', label: 'GitHub' } });
     const unnamed = words();
 
     // Assert
     should(one.rows.find(row => row.label === 'Account')?.value).equal('GitHub · kirinnee');
-    should(other.rows.find(row => row.label === 'Account')?.value).equal('GitHub · work@atomi.cloud');
+    should(other.rows.find(row => row.label === 'Account')?.value).equal('GitHub · work@example.com');
     should(unnamed.rows.find(row => row.label === 'Account')?.value).equal('GitHub');
     should(labels(words({ place: sudo, fields: ['password'], username: 'kirin' }))).not.containEql('Account');
   });
