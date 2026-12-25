@@ -25,7 +25,7 @@ import { beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import type { Page } from 'playwright-core';
 import { watchPageProblems } from '../support/browser/page-problems.ts';
-import { settled, sharedChromium, visualScene, pageSettled } from '../support/browser/index.ts';
+import { settled, sharedChromium, visualScene, pageSettled as pageSettledInTime } from '../support/browser/index.ts';
 import { footerButtons, gapUnderTitle, hiddenFocusStops, underFooter } from '../support/browser/stepper-layout.ts';
 import { MACHINE_A, MACHINE_B, pairLinkOf } from './fixtures/onboarding-e2e-daemon.ts';
 import { IDLE_FRAME_MS, keyOf, loadAware, reach, VARIANTS, type Variant } from './fixtures/onboarding-e2e-support.ts';
@@ -37,6 +37,19 @@ const scene = new URL('./fixtures/onboarding-e2e-scene.tsx', import.meta.url).pa
 const GAP_ROOT = '.fy-spf__line, .fy-spf__demo:not(:empty), .fy-spf__main';
 
 const shotsDir = process.env.FY_ONBOARDING_E2E_SHOTS_DIR ?? '';
+
+/**
+ * The page is settled: its main button counts a pointer press. The product holds a page's main button for 500 ms after the page is painted
+ * (use-press-settle.ts; `press-settle.test.tsx` pins the hold itself), and this walk met that hold on every page: about ten times 0.5 s of real
+ * waiting. Here the page's own clock is moved on by the hold once the page has painted (two frames), so the button counts the press at once; the press
+ * is still a real pointer press and the hold is still the product's. The clock runs on by itself (it is only installed, never paused).
+ */
+const pageSettled = async (tab: Page): Promise<void> => {
+  await tab.waitForSelector('[data-step-page]', { state: 'attached' });
+  await tab.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+  await tab.clock.fastForward(600);
+  await pageSettledInTime(tab);
+};
 
 let origin = '';
 
@@ -225,6 +238,7 @@ describe('the first run, end to end', () => {
           new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
         );
         const tab = await context.newPage();
+        await tab.clock.install();
         tab.setDefaultTimeout(loadAware(60_000, IDLE_FRAME_MS));
         const problems = watchPageProblems(tab);
         const A = MACHINE_A.id;
