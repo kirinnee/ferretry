@@ -14,8 +14,19 @@ export interface PlacementDeps {
   readonly git: RoundGit;
 }
 
-/** The branch, whether it is pushed and whether main has it, for `sha` of `task`; `undefined` when nothing at all is known. Never throws. */
-export const readPlacement = async (deps: PlacementDeps, task: string, sha: string): Promise<Placement | undefined> => {
+/**
+ * The branch, whether it is pushed and whether main has it, for `sha` of `task`; `undefined` when nothing at all is known. Never throws.
+ *
+ * `atPass: true` is the moment the rounds pass: the commit itself is what main has not got yet, and the lead must be told so. Later
+ * (`fy round show`) "main does not have it" would be said for ever after a squash or rebase merge, where the commit itself never gets
+ * into main: once a pull request of the task is merged (the Board knows it) the main sentence that says "not yet" is left out.
+ */
+export const readPlacement = async (
+  deps: PlacementDeps,
+  task: string,
+  sha: string,
+  atPass = true,
+): Promise<Placement | undefined> => {
   try {
     const run = await deps.runs.get(task);
     if (run === undefined) return undefined;
@@ -23,10 +34,12 @@ export const readPlacement = async (deps: PlacementDeps, task: string, sha: stri
     const facts = await deps.board.facts(task).catch(() => undefined);
     const branch = facts?.branch ?? run.config.branch;
     const read = (await deps.git.placed?.(run.lead, run.config.folder, sha).catch(() => undefined)) ?? {};
+    const merged = facts?.prs.some(pr => pr.state === 'merged') === true;
+    const mainHas = !atPass && merged && read.mainHas === false ? undefined : read.mainHas;
     const placement: Placement = {
       ...(branch === undefined ? {} : { branch }),
       ...(read.pushed === undefined ? {} : { pushed: read.pushed }),
-      ...(read.mainHas === undefined ? {} : { mainHas: read.mainHas }),
+      ...(mainHas === undefined ? {} : { mainHas }),
     };
     return Object.keys(placement).length === 0 ? undefined : placement;
   } catch {

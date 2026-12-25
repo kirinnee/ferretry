@@ -6,11 +6,12 @@
  */
 import { describe, expect, test } from 'bun:test';
 import type { SpawnPort } from '@ferretry/kernel/contract';
-import { HEAD_A, facts } from '../support/rounds-facts.ts';
+import { HEAD_A, facts, pr } from '../support/rounds-facts.ts';
 import { review, rig, toReviewing, type Rig } from '../support/rounds-rig.ts';
 import { renderRound } from '../../cli/lib/round-render.ts';
 import { RoundAuthority } from '../../daemon/lib/round-authority.ts';
 import { RoundsService } from '../../daemon/lib/rounds-service.ts';
+import { readPlacement } from '../../daemon/lib/rounds/placement.ts';
 import { gitAdapter } from '../../daemon/lib/rounds/adapters.ts';
 import { LEAD_MESSAGE_MAX, forLead, passWords, placementWords } from '../../daemon/lib/rounds/lead-words.ts';
 import type { RoundsAnswer } from '../../contract/index.ts';
@@ -30,7 +31,7 @@ describe('the words about where the work lives', () => {
       `On branch ${BRANCH} (pushed). Main does not have it yet.`,
     );
     expect(placementWords({ branch: BRANCH, pushed: false, mainHas: false })).toBe(
-      `On branch ${BRANCH} (NOT pushed). Main does not have it yet.`,
+      `On branch ${BRANCH} (not pushed from here). Main does not have it yet.`,
     );
     expect(placementWords({ branch: BRANCH, pushed: true, mainHas: true })).toBe(
       `On branch ${BRANCH} (pushed). Main has it.`,
@@ -93,7 +94,7 @@ describe('the words about where the work lives', () => {
         );
         expect(text.length).toBeLessThanOrEqual(LEAD_MESSAGE_MAX);
         // What the lead must not guess survives every squeeze: the commit is not pushed and main has none of it.
-        expect(text).toContain('NOT pushed');
+        expect(text).toContain('not pushed from here');
         expect(text).toContain('Main does not have it yet.');
         if (link !== null) expect(text.includes(pr) || text.includes(`fy round show ${task}`)).toBe(true);
         expect(text.includes('github.com') ? text.includes(pr) : true).toBe(true);
@@ -133,7 +134,7 @@ describe('the pass reads where the work lives from git when it is told', () => {
   test('a branch nobody linked falls back to the branch the run was started with', async () => {
     const r = await passRig({ pushed: false, mainHas: false }, undefined);
     const told = toLead(r).find(message => message.includes('Rounds passed')) ?? '';
-    expect(told).toContain('On branch work/x (NOT pushed). Main does not have it yet.');
+    expect(told).toContain('On branch work/x (not pushed from here). Main does not have it yet.');
   });
 
   test('a git that cannot say (or none) leaves it out: nothing is guessed', async () => {
@@ -275,5 +276,64 @@ describe('fy round show says the same', () => {
       throw new Error('git is not here');
     });
     expect((await service.show('F12')).placed).toBeUndefined();
+  });
+});
+
+describe('"main does not have it yet" is said at the pass, and not for ever after a squash merge', () => {
+  const PR = 'https://github.com/o/r/pull/7';
+  const read = async (
+    prs: ReturnType<typeof pr>[],
+    placed: { pushed?: boolean; mainHas?: boolean },
+    atPass: boolean,
+  ) => {
+    const r = await rig();
+    return await readPlacement(
+      {
+        runs: r.runs,
+        board: { facts: async () => facts({ branch: BRANCH, prs }) },
+        git: { head: r.fakes.git.head, placed: async () => placed },
+      },
+      'F12',
+      HEAD_A,
+      atPass,
+    );
+  };
+
+  test('at the pass the sentence stays, whatever the task’s pull request is', async () => {
+    expect(await read([], { pushed: true, mainHas: false }, true)).toEqual({
+      branch: BRANCH,
+      pushed: true,
+      mainHas: false,
+    });
+    expect(await read([pr(PR, { state: 'merged' })], { pushed: true, mainHas: false }, true)).toEqual({
+      branch: BRANCH,
+      pushed: true,
+      mainHas: false,
+    });
+  });
+
+  test('later (fy round show) a merged pull request of the task leaves the "not yet" out: a squash merge never puts the commit itself into main', async () => {
+    const shown = await read([pr(PR, { state: 'merged' })], { pushed: true, mainHas: false }, false);
+    expect(shown).toEqual({ branch: BRANCH, pushed: true });
+    expect(placementWords(shown)).toBe(`On branch ${BRANCH} (pushed).`);
+  });
+
+  test('later, with no merged pull request the sentence stays; and main HAVING the commit is still said', async () => {
+    expect(await read([pr(PR)], { pushed: true, mainHas: false }, false)).toEqual({
+      branch: BRANCH,
+      pushed: true,
+      mainHas: false,
+    });
+    expect(await read([pr(PR, { state: 'merged' })], { pushed: true, mainHas: true }, false)).toEqual({
+      branch: BRANCH,
+      pushed: true,
+      mainHas: true,
+    });
+  });
+
+  test('a push from another clone is not known here: the words say "from here", never "not pushed"', () => {
+    const words = placementWords({ branch: BRANCH, pushed: false, mainHas: false });
+    expect(words).toContain('not pushed from here');
+    expect(words).not.toContain('NOT pushed');
   });
 });

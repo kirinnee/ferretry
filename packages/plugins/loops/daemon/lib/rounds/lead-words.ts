@@ -32,7 +32,7 @@ export const forLead = (task: string, text: string): string => {
 export interface Placement {
   /** The task's own branch (the task's link), when it has one. */
   readonly branch?: string | undefined;
-  /** Whether a remote branch holds the commit. */
+  /** Whether a remote branch this repository has seen holds the commit (a push from another clone is not known: false says "not pushed from here"). */
   readonly pushed?: boolean | undefined;
   /** Whether the main branch holds the commit. */
   readonly mainHas?: boolean | undefined;
@@ -54,10 +54,11 @@ export const placementWords = (placement: Placement | undefined, named = true): 
       : undefined;
   const parts: string[] = [];
   if (branch !== undefined) {
-    const pushed = placement.pushed === true ? ' (pushed)' : placement.pushed === false ? ' (NOT pushed)' : '';
+    const pushed =
+      placement.pushed === true ? ' (pushed)' : placement.pushed === false ? ' (not pushed from here)' : '';
     parts.push(`On branch ${branch}${pushed}.`);
   } else if (placement.pushed !== undefined) {
-    parts.push(placement.pushed ? 'The commit is pushed.' : 'The commit is NOT pushed.');
+    parts.push(placement.pushed ? 'The commit is pushed.' : 'The commit is not pushed from here.');
   }
   if (placement.mainHas === false) parts.push('Main does not have it yet.');
   else if (placement.mainHas === true) parts.push('Main has it.');

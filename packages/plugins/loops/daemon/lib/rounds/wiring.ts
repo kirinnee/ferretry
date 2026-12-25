@@ -192,7 +192,7 @@ export function buildRounds(input: {
   });
   const placed = async (task: string, sha: string): Promise<string | undefined> => {
     if ((await runs.get(task))?.state !== 'passed') return undefined;
-    const words = placementWords(await readPlacement({ runs, board, git }, task, sha));
+    const words = placementWords(await readPlacement({ runs, board, git }, task, sha, false));
     return words === '' ? undefined : words;
   };
   return {
