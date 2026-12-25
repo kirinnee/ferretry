@@ -57,6 +57,8 @@ async function world() {
   const state = stateOpener(home, fs, clock, silentLog);
   const adapters: HostOptions['adapters'] = {
     ...real,
+    // This world is a memory home on a fixed clock: the copy of a real home before an update has nothing to do here.
+    copyDisk: undefined,
     workers: noWorkers,
     clock,
     homeLock: async () => ({

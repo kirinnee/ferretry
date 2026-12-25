@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { storedFormsDigest } from '../../../../host/backup/forms.ts';
-import { decideSpace, spaceNeeded } from '../../../../host/backup/space.ts';
+import { decideSpace, spaceNeeded } from '../../../../contract/copies.ts';
 import { defineState } from '../../../../contract/define.ts';
 
 const manifest = (format: number) => ({
