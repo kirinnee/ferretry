@@ -21,7 +21,7 @@ export interface CourseRead {
 }
 
 /** How long a hold may take to answer: it is asked while the task's write is open, and a source that hangs may not hang the board. */
-export const HOLD_WAIT_MS = 2_000;
+const HOLD_WAIT_MS = 2_000;
 
 export const readCourse = (
   sources: () => readonly TaskCourse[],

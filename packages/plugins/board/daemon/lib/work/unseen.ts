@@ -11,7 +11,7 @@ import { neverTiny } from './never-tiny.ts';
 import { isQuick } from './quick-path.ts';
 
 /** Whether the task does something about one of the four. In an emergency the harm is stopped first. */
-export const oneOfTheFour = (task: Task): boolean =>
+const oneOfTheFour = (task: Task): boolean =>
   task.dropped === null &&
   (task.work.kind === 'make' || task.work.kind === 'act') &&
   task.work.triage?.emergency !== true &&
