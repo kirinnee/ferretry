@@ -1,5 +1,6 @@
 import { KERNEL_REFUSALS, PluginsChanged, parseRouteKey } from '@ferretry/kernel/contract';
 import { saysPlacesTaken } from '../session/session-error.ts';
+import { RELAY_CLOSE_CODES } from '../session/wire/index.ts';
 import type { EventDef, TestInstanceKind } from '@ferretry/kernel/contract';
 import {
   allowedCallHeaders,
@@ -283,6 +284,15 @@ const DEFAULT_FEED_REDIAL_MS: readonly number[] = [1_000, 2_000, 4_000, 8_000, 1
 
 /** A link signal replaces a dial in flight only when that dial is at least this old. */
 const FEED_SIGNAL_SPACING_MS = 1_000;
+
+/** A stream that may not be dialled now, told so after its handle was given back, as every other end of a stream is. */
+function deniedSocket(listeners: SocketListeners): TransportSocket {
+  const told = setTimeout(
+    () => listeners.onClose('This machine wants its unlock first.', RELAY_CLOSE_CODES.rendezvousBusy),
+    0,
+  );
+  return { send: () => {}, close: () => clearTimeout(told) };
+}
 
 /** `work`, or a rejection once `ms` has passed without it: the bootstrap reads never wait for ever. */
 async function within<T>(work: (signal: AbortSignal) => Promise<T>, ms: number): Promise<T> {
@@ -1181,6 +1191,8 @@ export class DaemonClient {
       if (answer.status >= 400 && this.#need(answer) !== undefined) this.#backoff.refused(key, answer);
       else this.#backoff.forget(key);
     }
+    // A locked machine answers nothing but its exempt routes, so this one was unlocked elsewhere (another window).
+    if (answer.status < 400 && !exempt && this.#locked()) this.noteConfirmed();
     return answer;
   }
 
@@ -1481,7 +1493,12 @@ export class DaemonClient {
     // the LIVE list has answered (or closes as paused if that list says no), so a view that opens its socket in an
     // effect on a reload is never thrown at while the live read is still on its way.
     // A reconnect's re-read is waited for too (§3 above): the held list says nothing about the build now answering.
-    if (this.#socketsHeld() || this.#inventory?.kind === 'unreadable')
+    // A machine that wants its unlock refuses every stream, and an EXTRA one dialled again on its own clock for as long as the
+    // page was open. So it rests here: `ask` is told at once that there is no place now (its owner sends again what it had
+    // sent), and `wait` opens the moment the unlock is given. Every other stream goes: its refusal is how its view, its
+    // prompt or Device Sync's keeper learns of the lock.
+    if (listeners.extra === 'ask' && this.#locked()) return deniedSocket(listeners);
+    if (this.#socketsHeld() || this.#inventory?.kind === 'unreadable' || (listeners.extra === 'wait' && this.#locked()))
       return this.#deferSocket(caller, owner, key, params, listeners, query);
     return this.#openSocket(caller, owner, key, params, listeners, query);
   }
@@ -1503,7 +1520,11 @@ export class DaemonClient {
     };
     this.#waitingSockets.add(abandon);
     void (async () => {
-      while (this.#socketsHeld() && !this.#stopped) await this.#ready;
+      while (!closed && !this.#stopped) {
+        if (this.#socketsHeld()) await this.#ready;
+        else if (listeners.extra === 'wait' && this.#locked()) await this.#unaskedChange();
+        else break;
+      }
       this.#waitingSockets.delete(abandon);
       if (closed || this.#stopped) return;
       try {
@@ -1528,6 +1549,24 @@ export class DaemonClient {
         inner?.close(code, reason);
       },
     };
+  }
+
+  /** The machine refused something for want of the unlock, and nobody has given it since. */
+  #locked(): boolean {
+    return this.#unasked?.kind === 'unlock';
+  }
+
+  /** Resolves when {@link #unasked} changes next, or the client stops. */
+  async #unaskedChange(): Promise<void> {
+    await new Promise<void>(resolve => {
+      const over = (): void => {
+        this.#unaskedListeners.delete(over);
+        this.#waitingSockets.delete(over);
+        resolve();
+      };
+      this.#unaskedListeners.add(over);
+      this.#waitingSockets.add(over);
+    });
   }
 
   /** No live list yet, or a reconnect's re-read has not answered. */
