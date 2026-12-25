@@ -1,4 +1,5 @@
 import { WARDEN_BOOT_RECOVERY } from '../contract/boot-recovery.ts';
+import { WARDEN_STUCK_WORK } from '../contract/stuck-work.ts';
 import { PROVIDER_HOSTS, WARDEN_OUTAGES } from '../contract/outages.ts';
 import {
   WARDEN_STATE,
@@ -61,6 +62,7 @@ export const uses = {
 export const state = [
   WARDEN_STATE,
   WARDEN_BOOT_RECOVERY,
+  WARDEN_STUCK_WORK,
   WARDEN_OUTAGES,
   WARDEN_REPORTS,
   WARDEN_JEV_CHECKS,
