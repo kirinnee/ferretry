@@ -72,6 +72,8 @@ const loginView = (over: {
   /** The health level of a login that WAS signed in and was refused (`LoginView.ended`). */
   ended?: boolean;
   disabled?: LoginView['disabled'];
+  /** The provider the login declares (an environment login may say it). */
+  provider?: 'anthropic' | 'openai';
 }) =>
   ({
     id: over.id ?? 'main',
@@ -81,6 +83,7 @@ const loginView = (over: {
     status: { word: over.word ?? 'ready' },
     ...(over.ended === true ? { ended: { signIn: 1, reason: 'rejected', since: '2026-11-08T11:00:00.000Z' } } : {}),
     ...(over.disabled === undefined ? {} : { disabled: over.disabled }),
+    ...(over.provider === undefined ? {} : { provider: over.provider }),
   }) as unknown as LoginView;
 
 interface Rig {
@@ -310,6 +313,32 @@ describe('createRuntimesApi — a login that ENDED keeps its derived runtime (so
     const logins = [loginView({ id: 'claude-two' }), ended('claude-out')];
 
     should(await api({ runtimes: {}, logins, defaultSetting: 'claude-out' }).default()).equal('claude-two');
+  });
+
+  it('goes, when the default cannot start, to a ready login of the SAME harness and provider before any other harness', async () => {
+    // A nameless start whose saved default is an ended Codex login: the second Codex login, not the Claude login that sorts first.
+    const logins = [
+      loginView({ id: 'claude-main' }),
+      loginView({ id: 'codex-b', harness: 'codex' }),
+      loginView({ id: 'codex-a', harness: 'codex', word: 'needs_sign_in', ended: true }),
+    ];
+    const rig = api({ runtimes: {}, logins, defaultSetting: 'codex-a' });
+
+    should(await rig.default()).equal('codex-b');
+    should(await rig.resolve(undefined)).containDeep({ ok: true });
+  });
+
+  it('is as before when no ready login has the same harness and provider: Claude Code first, a Codex login of another provider passed over', async () => {
+    const logins = [
+      loginView({ id: 'claude-main' }),
+      loginView({ id: 'codex-env', harness: 'codex', provider: 'anthropic' }),
+      loginView({ id: 'codex-a', harness: 'codex', word: 'needs_sign_in', ended: true }),
+    ];
+
+    should(await api({ runtimes: {}, logins, defaultSetting: 'codex-a' }).default()).equal('claude-main');
+    should(
+      await api({ runtimes: {}, logins: [loginView({ id: 'codex-a', harness: 'codex', word: 'needs_sign_in', ended: true }), loginView({ id: 'claude-main' })], defaultSetting: 'codex-a' }).default(),
+    ).equal('claude-main');
   });
 
   it('is not the fallback default either (the fallback name claude-default on an ended login, a second login ready)', async () => {
