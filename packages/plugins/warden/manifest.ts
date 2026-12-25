@@ -19,6 +19,9 @@ import {
   WardenConfigChanged,
   WardenFlagged,
   WardenPort,
+  WardenOpenStopsPort,
+  WardenStopAcked,
+  WardenStopNeedsOwner,
   DecisionPort,
   WARDEN_CONFIG,
   WARDEN_DIALOG_RULES,
@@ -57,7 +60,7 @@ export default definePlugin({
 
   needs: { ...needs },
   uses: { ...uses },
-  provides: { warden: WardenPort, decisions: DecisionPort },
+  provides: { warden: WardenPort, decisions: DecisionPort, openStops: WardenOpenStopsPort },
 
   actions: {
     routes: [
@@ -171,6 +174,20 @@ export default definePlugin({
     ],
     // `fy warden dialog learn`: teach Ferretry the way out of a screen it does not know (docs/harness-dialogs.md).
     cli: [
+      verb('warden ack', {
+        summary: 'take a stop over: say what happens now (or --needs-owner when only the owner can handle it)',
+        args: [{ name: 'numbers', help: 'the number or numbers of the stops, then the words in quotes', variadic: true }],
+        options: [
+          { flag: '--needs-owner', help: 'the owner gets the item at once; the words say why' },
+          { flag: '--usd <amount>', help: 'with --needs-owner, a money stop: how much you ask for' },
+          { flag: '--json', help: 'print the answer instead of the sentence' },
+        ],
+      }),
+      verb('warden stops', {
+        summary: 'the Warden\'s open points: what was stopped, who was asked, who took it over',
+        args: [],
+        options: [{ flag: '--json', help: 'print the protocol payload instead of the human rendering' }],
+      }),
       verb('warden dialog learn', {
         summary:
           'teach Ferretry a harness screen a ferret is parked on: read its proposed rule, then save it with --confirm',
@@ -217,7 +234,7 @@ export default definePlugin({
     state: [...state],
     config: [WARDEN_CONFIG, WARDEN_DIALOG_RULES],
     readModels: ['flags', 'verdicts', 'agenda', 'config'],
-    publishes: [WardenFlagged, WardenActed, WardenConfigChanged],
+    publishes: [WardenFlagged, WardenActed, WardenConfigChanged, WardenStopAcked, WardenStopNeedsOwner],
     subscribes,
   },
 
