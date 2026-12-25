@@ -1,0 +1,35 @@
+/**
+ * WHERE A PASSED TASK'S WORK LIVES. The lead is told which commit passed, and the lead tells the owner where it is. With nothing said,
+ * the lead looked with `git log` in its own folder and guessed ("on the local main branch, nothing pushed" while the work lay pushed on
+ * its branch). So the words name the branch the builder gave the task (`fy task link <task> --branch <name>`; git only checks), say whether
+ * a remote holds the commit, and say when the main branch does not have it yet. Whatever git cannot answer is left out, never guessed.
+ */
+import type { Placement } from './lead-words.ts';
+import type { RoundBoard, RoundGit } from './ports.ts';
+import type { RunStore } from './run-store.ts';
+
+export interface PlacementDeps {
+  readonly runs: Pick<RunStore, 'get'>;
+  readonly board: Pick<RoundBoard, 'facts'>;
+  readonly git: RoundGit;
+}
+
+/** The branch, whether it is pushed and whether main has it, for `sha` of `task`; `undefined` when nothing at all is known. Never throws. */
+export const readPlacement = async (deps: PlacementDeps, task: string, sha: string): Promise<Placement | undefined> => {
+  try {
+    const run = await deps.runs.get(task);
+    if (run === undefined) return undefined;
+    // The task's own link first; the branch the run was started with is the same branch when the builder linked nothing.
+    const facts = await deps.board.facts(task).catch(() => undefined);
+    const branch = facts?.branch ?? run.config.branch;
+    const read = (await deps.git.placed?.(run.lead, run.config.folder, sha).catch(() => undefined)) ?? {};
+    const placement: Placement = {
+      ...(branch === undefined ? {} : { branch }),
+      ...(read.pushed === undefined ? {} : { pushed: read.pushed }),
+      ...(read.mainHas === undefined ? {} : { mainHas: read.mainHas }),
+    };
+    return Object.keys(placement).length === 0 ? undefined : placement;
+  } catch {
+    return undefined;
+  }
+};

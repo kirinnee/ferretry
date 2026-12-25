@@ -28,7 +28,43 @@ export const forLead = (task: string, text: string): string => {
   return `${clip(whole, LEAD_MESSAGE_MAX - tail.length)}${tail}`;
 };
 
-/** "Rounds passed": which commit, whether the task is built, where the pull request is, the merge rule, how many notes wait. */
+/** What git said of a passed commit, read at the pass: never guessed. `undefined` is "not known" and says nothing. */
+export interface Placement {
+  /** The task's own branch (the task's link), when it has one. */
+  readonly branch?: string | undefined;
+  /** Whether a remote branch holds the commit. */
+  readonly pushed?: boolean | undefined;
+  /** Whether the main branch holds the commit. */
+  readonly mainHas?: boolean | undefined;
+}
+
+/** The longest branch name told whole; a longer one is left out, never cut (a cut name is a name that does not exist). */
+const BRANCH_NAME_MAX = 60;
+
+/**
+ * Where the passed work lives, in words: its branch, whether it is pushed, and (above all) when the main branch does not have it yet. A
+ * lead that is told nothing guesses (the real wish: "on the local main branch, nothing pushed", while the work lay pushed on its
+ * branch). Only what is known is said; nothing known is the empty text. `named: false` leaves the branch's name out (no room for it).
+ */
+export const placementWords = (placement: Placement | undefined, named = true): string => {
+  if (placement === undefined) return '';
+  const branch =
+    named && placement.branch !== undefined && placement.branch.length <= BRANCH_NAME_MAX
+      ? placement.branch
+      : undefined;
+  const parts: string[] = [];
+  if (branch !== undefined) {
+    const pushed = placement.pushed === true ? ' (pushed)' : placement.pushed === false ? ' (NOT pushed)' : '';
+    parts.push(`On branch ${branch}${pushed}.`);
+  } else if (placement.pushed !== undefined) {
+    parts.push(placement.pushed ? 'The commit is pushed.' : 'The commit is NOT pushed.');
+  }
+  if (placement.mainHas === false) parts.push('Main does not have it yet.');
+  else if (placement.mainHas === true) parts.push('Main has it.');
+  return parts.join(' ');
+};
+
+/** "Rounds passed": which commit, whether the task is built, where the work and the pull request are, the merge rule, how many notes wait. */
 export const passWords = (input: {
   readonly task: string;
   readonly sha: string;
@@ -37,6 +73,8 @@ export const passWords = (input: {
   readonly pr: string | null;
   readonly prLinks: number;
   readonly notes: number;
+  /** Where the work lives, read from git at the pass; absent says nothing. */
+  readonly placed?: Placement | undefined;
 }): string => {
   const built = input.moved
     ? 'The task is built.'
@@ -54,11 +92,24 @@ export const passWords = (input: {
       : input.prLinks === 0
         ? ' No pull request is linked.'
         : ' Its pull request is unclear: find it.';
-  // A pull request address is NEVER cut: the notes sentence goes first when the message is too tall, and an address that still does
-  // not fit is replaced by the pointer to the full reading.
-  for (const text of [`${head}${where(input.pr)} ${rule}${notes}`, `${head}${where(input.pr)} ${rule}`])
+  const at = (named: boolean): string => {
+    const words = placementWords(input.placed, named);
+    return words === '' ? '' : ` ${words}`;
+  };
+  // A pull request address is NEVER cut: the notes sentence goes first when the message is too tall, then the branch's name (the
+  // pushed and main words stay: they are what the lead must not guess), and an address that still does not fit is replaced by the
+  // pointer to the full reading. The last form always fits.
+  for (const [named, withNotes] of [
+    [true, true],
+    [true, false],
+    [false, false],
+  ] as const) {
+    const text = `${head}${at(named)}${where(input.pr)} ${rule}${withNotes ? notes : ''}`;
     if (text.length <= room) return text;
-  return `${head} Its pull request: ${SHOWN_COMMANDS.roundShow(input.task)}. ${rule}`;
+  }
+  const pointer = `${head} Its pull request: ${SHOWN_COMMANDS.roundShow(input.task)}. ${rule}`;
+  const placed = `${head}${at(false)} Its pull request: ${SHOWN_COMMANDS.roundShow(input.task)}. ${rule}`;
+  return placed.length <= room ? placed : pointer;
 };
 
 /** "Rounds stopped": why, what happened to the task, and what the lead does next. */
