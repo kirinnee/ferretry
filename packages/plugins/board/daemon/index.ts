@@ -353,7 +353,10 @@ export default implementDaemon(manifest, {
       provides: { board: api },
       hooks: {
         'start.decide': async input => await world.startDecide(input),
-        'agenda.context:board': boardAgendaContext({ focusOf: async ferret => await world.focus.focusOf(ferret) }),
+        'agenda.context:board': boardAgendaContext({
+          focusOf: async ferret => await world.focus.focusOf(ferret),
+          task: async id => await world.store.get(id as TaskId),
+        }),
         // What still runs on a topic, asked of Board when Asks decides whether to archive it (`topic.activity`).
         'topic.activity:board': world.topicHooks.activity,
         'sitrep.lines': () => [{ id: 'board', order: 50, item: { lines: async ferret => await world.lines(ferret) } }],

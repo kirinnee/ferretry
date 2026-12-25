@@ -4541,6 +4541,14 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/questions",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "none"
+    },
+    {
+      "table": "route",
       "key": "GET /v1/registries",
       "minimum": "operator",
       "caller": "any",

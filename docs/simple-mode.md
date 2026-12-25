@@ -115,6 +115,12 @@ open asks with its answer controls (choices, typed answer, Approve/Deny), throug
 draws nothing while Agenda is on (Agenda then shows the ask) and nothing while there is nothing to answer. Core's
 "Waiting on you" screen lists every ferret's asks.
 
+What a plugin asks about a task (Board: the yes to a plan, "no review can run here", the result of a job) is an agenda object, which no ferret's
+board holds. The core draws those too while Agenda is off (`question-card.tsx`, read whole from `GET /v1/questions`, the owner's alone), in three
+places: "Waiting on you", the chat of the ferret that leads its topic or works on the task, and the task's own page (slot `card.detail`). They are
+answered by the same route as in the Agenda, so switching it on again moves and repeats nothing. **Gap:** an item with several fields to fill in
+is shown but filled in only with the Agenda on.
+
 ## Declared gaps
 
 - A chat-set plugin's own `off` line is ignored **only in simple mode**; outside it `fy plugin off <chat-set plugin>` still

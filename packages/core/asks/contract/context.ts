@@ -39,10 +39,12 @@ export interface AgendaFerretsContext {
   all(): Promise<readonly string[]>;
 }
 
-/** Board's half (key `board`): a ferret's focus card. */
+/** Board's half (key `board`): a ferret's focus card, and the ferrets of a task. */
 export interface AgendaBoardContext {
   /** The card the ferret works on (`config.focusTask`); `null` for none. */
   focusOf(ferret: string): Promise<TaskRef | null>;
+  /** The ferrets of a task: the one that holds it and the one that works on it. What is asked about the task shows in their chats. */
+  ferretsOf?(task: string): Promise<readonly string[]>;
 }
 
 export interface AgendaContextSources {
