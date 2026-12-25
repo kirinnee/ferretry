@@ -77,7 +77,7 @@ nfpms:
     # Derives from package_name so rename.sh --bin only has to rewrite the line above.
     file_name_template: '{{ .PackageName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}'
     formats: [deb, rpm]
-    maintainer: kirinnee <15990242+kirinnee@users.noreply.github.com>
+    maintainer: kirinnee <kirinnee97@gmail.com>
     homepage: https://github.com/kirinnee/ferretry
     description: Command-line client for the per-host agent daemon
     # The daemon's hosted tunnel carrier runs `cloudflared` (docs/relay-protocol.md §15). Neither

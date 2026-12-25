@@ -187,8 +187,8 @@ jobs:
           ./scripts/release/fury.sh "${dist}"
   # Signs checksums.txt so a standalone install can verify a self-update (docs/updating.md). The key
   # lives ONLY in this environment; restrict its deployment refs to `v*.*.*` tags in the repository
-  # settings. Without DAEMON_RELEASE_SIGNING_KEY this job says so and signs nothing, and standalone
-  # self-updates refuse that release — every other install method is unaffected.
+  # settings. Until the owner creates DAEMON_RELEASE_SIGNING_KEY this job says so and signs nothing,
+  # and standalone self-updates refuse — every other install method is unaffected.
   sign:
     timeout-minutes: 15
     name: Sign daemon release

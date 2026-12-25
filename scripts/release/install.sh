@@ -17,17 +17,15 @@ set -eu
 # That build is replaced when the app of a newer one goes live (scripts/release/preview.sh); running this again takes
 # the newest. It is UNSIGNED (checksums only) and the installer says so, and which commit it installed.
 #
-# What it does, in order: checks the host tools a fresh machine may lack (curl, tmux), downloads and
+# What it does, in order: checks the host tools a fresh machine may lack (curl, tmux, git), downloads and
 # SHA-256-checks the release archive, copies every executable into BIN_DIR, installs the user service
 # under that daemon, and prints the pairing link.
 #
 # It touches the system in exactly two ways, and each is behind ONE question that it asks first:
-#   - a missing curl or tmux is installed with the host's package manager ("Install tmux now? [Y/n]"). The
+#   - a missing curl, tmux or git is installed with the host's package manager ("Install git and tmux now? [Y/n]"). The
 #     command is printed and run in plain view; sudo asks for its password itself, on its own terminal, so a password
-#     never passes through this script. Homebrew is never run with sudo, and Homebrew itself is never installed.
-#   git is NOT asked for and never stops the install: only branches, worktrees and pull requests need it. When it is
-#   missing the last lines say so, with the command for this system. On a Mac that means the installer never waits for
-#   Apple's Command Line Tools (their /usr/bin/git is a stub, and RUNNING it opens a window; nothing here runs it).
+#     never passes through this script. Homebrew is never run with sudo, and on a Mac git is the Command Line Tools
+#     (xcode-select --install). Homebrew itself is never installed.
 #   - when BIN_DIR is not on PATH, one line is appended to the shell's startup file ("Add it to ~/.bashrc now? [Y/n]"),
 #     and only if that file does not already hold exactly that line; fish gets `fish_add_path`.
 # The answer is read from the terminal (/dev/tty), because this script itself arrives on stdin. Enter or y is yes;
@@ -45,15 +43,11 @@ set -eu
 
 # ---- host tools -------------------------------------------------------------------------------------------
 
-# The one-line command that installs a package on this host, or the sentence to use when it is not known. The lines and their
-# order are the table in packages/std/src/package-managers.ts (the system's own manager, then Homebrew, then Nix; a Mac reads
-# only Homebrew and Nix); scripts/release/tests/package-managers.test.ts runs this function against that table.
+# The one-line command that installs a package on this host, or the sentence to use when it is not known.
 package_line() {
   if [ "${os}" = "darwin" ]; then
     if command -v brew >/dev/null 2>&1; then
       echo "brew install $1"
-    elif command -v nix >/dev/null 2>&1; then
-      echo "nix profile install nixpkgs#$1"
     else
       echo "brew install $1   (Homebrew itself is at https://brew.sh)"
     fi
@@ -69,17 +63,13 @@ package_line() {
     echo "sudo zypper install $1"
   elif command -v apk >/dev/null 2>&1; then
     echo "sudo apk add $1"
-  elif command -v brew >/dev/null 2>&1; then
-    echo "brew install $1"
-  elif command -v nix >/dev/null 2>&1; then
-    echo "nix profile install nixpkgs#$1"
   else
     echo "install $1 with your package manager"
   fi
 }
 
-# Whether a git is there, for the closing line only. It never RUNS git: on a Mac with no command line tools, /usr/bin/git
-# is a stub that pops up an install window, so xcode-select is asked and the stub is only looked for.
+# A git that will run. On a Mac with no command line tools, /usr/bin/git is a stub that pops up an install
+# dialog, so ask xcode-select BEFORE ever running it.
 git_is_usable() {
   git_path="$(command -v git 2>/dev/null || true)"
   [ -n "${git_path}" ] || return 1
@@ -87,19 +77,6 @@ git_is_usable() {
     return 1
   fi
   return 0
-}
-
-# One line, only when git is missing: it is optional. It OFFERS the line of the package manager that is there (package_line: brew, apt,
-# dnf, yum, pacman, zypper, apk or nix) and runs nothing. On a Mac with neither Homebrew nor Nix the last way is Apple's Command Line
-# Tools, said as what it is: large, and the stub /usr/bin/git is never run to find out.
-git_hint() {
-  git_is_usable && return 0
-  git_line="$(package_line git)"
-  case "${git_line}" in
-  "brew install git   ("*) git_line="xcode-select --install (Apple's Command Line Tools, several hundred megabytes), or get Homebrew from https://brew.sh and run: brew install git" ;;
-  "install git with your package manager") git_line="use your package manager to install git" ;;
-  esac
-  echo "ℹ️  git is optional: you need it only for projects with branches, worktrees and pull requests. To get it:  ${git_line}"
 }
 
 # ---- asking -----------------------------------------------------------------------------------------------
@@ -142,20 +119,29 @@ confirm() {
 
 # ---- the host tools ---------------------------------------------------------------------------------------
 
-# Sets missing_curl and missing_tmux (1 = missing) and missing_names ("curl and tmux", "tmux", "curl" or ""). git is not here:
-# it is optional (see git_hint).
+# Sets missing_curl, missing_git and missing_tmux (1 = missing) and missing_names ("curl, git and tmux", "git and tmux",
+# "tmux" ... or "").
 find_missing() {
   missing_curl=0
+  missing_git=0
   missing_tmux=0
   command -v curl >/dev/null 2>&1 || missing_curl=1
   command -v tmux >/dev/null 2>&1 || missing_tmux=1
+  git_is_usable || missing_git=1
   missing_names=""
-  if [ "${missing_curl}" = 1 ] && [ "${missing_tmux}" = 1 ]; then
-    missing_names="curl and tmux"
-  elif [ "${missing_curl}" = 1 ]; then
-    missing_names="curl"
+  if [ "${missing_git}" = 1 ] && [ "${missing_tmux}" = 1 ]; then
+    missing_names="git and tmux"
+  elif [ "${missing_git}" = 1 ]; then
+    missing_names="git"
   elif [ "${missing_tmux}" = 1 ]; then
     missing_names="tmux"
+  fi
+  if [ "${missing_curl}" = 1 ]; then
+    case "${missing_names}" in
+    '') missing_names="curl" ;;
+    *' and '*) missing_names="curl, ${missing_names}" ;;
+    *) missing_names="curl and ${missing_names}" ;;
+    esac
   fi
 }
 
@@ -170,6 +156,16 @@ say_missing() {
     [ "$2" = 2 ] || echo "$1 tmux is missing. ${BINARY} runs every Claude Code and Codex ferret inside tmux."
     [ "$2" = 0 ] || echo "   Install tmux:  $(package_line tmux)"
   fi
+  if [ "${missing_git}" = 1 ]; then
+    [ "$2" = 2 ] || echo "$1 git is missing. Projects and the board need it."
+    if [ "$2" != 0 ]; then
+      if [ "${os}" = "darwin" ]; then
+        echo "   Install git:  xcode-select --install"
+      else
+        echo "   Install git:  $(package_line git)"
+      fi
+    fi
+  fi
 }
 
 # How to go on after a refusal. Skipping the check is offered only when it would help: nothing downloads without curl.
@@ -177,7 +173,7 @@ say_run_again() {
   if [ "${missing_curl}" = 1 ]; then
     echo "   Then run this installer again." >&2
   else
-    echo "   Then run this installer again. (To go on without this check, set FY_INSTALL_SKIP_PREFLIGHT=1: ferrets cannot start until tmux is here.)" >&2
+    echo "   Then run this installer again. (To install only the programs, set FY_INSTALL_SKIP_PREFLIGHT=1.)" >&2
   fi
 }
 
@@ -199,6 +195,9 @@ find_installer() {
     if [ "${missing_tmux}" = 1 ]; then
       command -v brew >/dev/null 2>&1 || return 1
       pm="brew"
+    fi
+    if [ "${missing_git}" = 1 ]; then
+      command -v xcode-select >/dev/null 2>&1 || return 1
     fi
     return 0
   fi
@@ -224,6 +223,7 @@ find_installer() {
 want_pkgs() {
   pkgs=""
   [ "${missing_curl}" != 1 ] || pkgs="curl"
+  [ "${missing_git}" != 1 ] || pkgs="${pkgs:+${pkgs} }git"
   [ "${missing_tmux}" != 1 ] || pkgs="${pkgs:+${pkgs} }tmux"
 }
 
@@ -259,11 +259,36 @@ visible() {
   return 1
 }
 
+# Waits for the Mac's command line tools: the install runs in a window of its own, so poll for it.
+wait_for_command_line_tools() {
+  wait_tries=0
+  wait_max="${FY_INSTALL_WAIT_TRIES:-360}"
+  echo "⏳ waiting for the Command Line Tools to finish installing (a window opened; press Ctrl-C to stop) ..."
+  while ! xcode-select -p >/dev/null 2>&1; do
+    wait_tries=$((wait_tries + 1))
+    if [ "${wait_tries}" -gt "${wait_max}" ]; then
+      echo "❌ gave up waiting for the Command Line Tools." >&2
+      return 1
+    fi
+    if [ $((wait_tries % 6)) = 0 ]; then
+      echo "   still waiting for the Command Line Tools ..."
+    fi
+    sleep "${FY_INSTALL_POLL_SECONDS:-5}"
+  done
+  echo "✅ Command Line Tools are installed"
+}
+
 # Installs what find_missing found, by the manager find_installer chose. Returns 1 on the first failure.
 install_missing() {
   if [ "${os}" = "darwin" ]; then
     if [ "${missing_tmux}" = 1 ]; then
       visible brew install tmux || return 1
+    fi
+    if [ "${missing_git}" = 1 ]; then
+      # Prints a window prompt and returns at once; it also returns nonzero when a request is already open.
+      echo '   $ xcode-select --install'
+      xcode-select --install </dev/null || true
+      wait_for_command_line_tools || return 1
     fi
     return 0
   fi
@@ -303,7 +328,7 @@ check_tmux_release() {
     if [ "${installed_now}" = 1 ]; then
       echo "   This is your distribution's tmux package (the one just installed), and it is too old for this release of your system." >&2
     fi
-    echo "   Install a newer tmux (a newer release of your system, or one built from source), then run this installer again. (To go on without this check, set FY_INSTALL_SKIP_PREFLIGHT=1.)" >&2
+    echo "   Install a newer tmux (a newer release of your system, or one built from source), then run this installer again. (To install only the programs, set FY_INSTALL_SKIP_PREFLIGHT=1.)" >&2
     exit 1
   fi
   if [ "${tmux_major}" -eq 3 ] && [ "${tmux_minor}" -lt 7 ]; then
@@ -311,7 +336,7 @@ check_tmux_release() {
   fi
 }
 
-# Finds what is missing (curl, tmux), asks ONE question, installs it, checks again, and goes on. It never installs
+# Finds what is missing (curl, tmux, git), asks ONE question, installs it, checks again, and goes on. It never installs
 # without a yes, and with no terminal and no FY_INSTALL_YES=1 it only prints the lines, as it always did.
 preflight() {
   find_missing
@@ -366,7 +391,7 @@ preflight() {
     echo "✅ installed what was missing"
   fi
   check_tmux_release
-  echo "✅ tmux is present"
+  echo "✅ tmux and git are present"
 }
 
 # Checks one downloaded file in ${tmp} against its line in checksums.txt, and stops the install when it is not there
@@ -766,7 +791,6 @@ main() {
     fi
     path_hint
     linger_hint
-    git_hint
     echo "   To pair a browser:  ${BIN_DIR}/${BINARY} pair"
     echo "   Something not right? This sets the service up again:  PATH=\"${BIN_DIR}:\$PATH\" FY_DAEMON_BIN=\"${BIN_DIR}/${DAEMON}\" ${BIN_DIR}/${BINARY} daemon install"
     return 0
@@ -798,7 +822,6 @@ main() {
   if [ "${INSTALL_SERVICE}" != "1" ]; then
     echo "ℹ️  skipped the daemon service (FY_INSTALL_SERVICE=${INSTALL_SERVICE})."
     path_hint
-    git_hint
     return 0
   fi
 
@@ -822,7 +845,6 @@ main() {
 
   path_hint
   linger_hint
-  git_hint
 
   if [ "${INSTALL_PAIR}" != "1" ]; then
     echo "ℹ️  skipped pairing (FY_INSTALL_PAIR=${INSTALL_PAIR}). Run  ${cli} pair  when you are ready."

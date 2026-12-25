@@ -14,7 +14,7 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-// FAKE_GH_FAIL: `all` or a comma list of `runs`, `jobs`, `logs`, `commits`, `view`, `compare` makes that call fail.
+// FAKE_GH_FAIL: `all` or a comma list of `runs`, `jobs`, `logs`, `commits`, `view` makes that call fail.
 // FAKE_GH_FAILS: `list=2,create=1` makes the first 2 `issue list` calls and the first `issue create` fail (list, comment, close, create).
 // FAKE_GH_CREATE_MAKES: a failed `issue create` still made the issue (GitHub made it and the answer was lost).
 const FAKE_GH = `#!/usr/bin/env bash
@@ -47,13 +47,11 @@ api\\ *)
     file="$FAKE_DIR/jobs-$id.json"; [[ -f $file ]] || file="$FAKE_DIR/jobs-none.json"
     jq -r "$jq_expr" "$file" ;;
   */actions/workflows/*/runs*) broken runs && exit 1; jq -r "$jq_expr" "$FAKE_DIR/runs.json" ;;
-  */compare/*) broken compare && exit 1; file="$FAKE_DIR/compare-$(sed "s|.*/compare/||; s|/|_|g" <<<"$url").json"; [[ -f $file ]] || file="$FAKE_DIR/compare.json"; jq -r "$jq_expr" "$file" ;;
   */commits\\?*) broken commits && exit 1; since=\${url#*since=}; since=\${since%%&*}
     jq -r --arg since "$since" "[.[] | select((.date // \\"\\") >= \\$since)] | $jq_expr" "$FAKE_DIR/commits.json" ;;
   *) exit 1 ;;
   esac ;;
 repo\\ view) broken view && exit 1; echo "o/r" ;;
-issue\\ view) jq -r "$jq_expr" "$FAKE_DIR/issue-$3.json" ;;
 issue\\ list) first_fail list && exit 1; jq -r "$jq_expr" "$FAKE_DIR/issues.json" ;;
 issue\\ comment) first_fail comment && exit 1; exit 0 ;;
 issue\\ close) first_fail close && exit 1; exit 0 ;;
@@ -110,7 +108,6 @@ const setup = () => {
   put('runs.json', { workflow_runs: [] });
   put('jobs-none.json', { jobs: [] });
   put('issues.json', []);
-  put('compare.json', { status: 'behind' });
   put('commits.json', []);
   const runs = (list: { id: number; started: string }[]) =>
     put('runs.json', {
@@ -290,13 +287,14 @@ test('gate: a gate that cannot ask GitHub MEASURES, for the run list and for the
   }
 });
 
-test('gate: a dispatch ALWAYS measures, whatever the day holds (it only counts the day for the cap)', () => {
+test('gate: a dispatch ALWAYS measures, whatever the day holds, and asks GitHub nothing', () => {
   const t = setup();
   t.runs([{ id: 5, started: ago(1) }]);
   t.put('jobs-5.json', jobsOf(six([1, 'failure'])));
   const result = t.run(['gate'], { GITHUB_EVENT_NAME: 'workflow_dispatch' });
   expect(result.status).toBe(0);
   expect(t.output()).toBe('run=true\n');
+  expect(t.calls()).toEqual([]);
 });
 
 // A push to `rebuild/5.0-after` makes a run here, and int-after.yaml's history peaks at 62 pushes in 24 h and 65 in 36 h: 50 runs is too few.
@@ -337,218 +335,6 @@ test('gate: a part that broke before it measured holds nothing, and neither does
   });
   bare.run(['gate']);
   expect(bare.output()).toBe('run=true\n');
-});
-
-// ----- a commit by hand, and the daily cap -------------------------------------------------------------------------------------
-
-const SHA = 'a'.repeat(40);
-const dispatch = (extra: Record<string, string> = {}) => ({ GITHUB_EVENT_NAME: 'workflow_dispatch', ...extra });
-// n runs of the last 24 h that finished measuring (green), ids 1..n
-const measured = (t: T, n: number, hoursAgo = 2) => {
-  t.runs(Array.from({ length: n }, (_, i) => ({ id: i + 1, started: ago(hoursAgo + i / 10) })));
-  for (let i = 1; i <= n; i += 1) t.put(`jobs-${String(i)}.json`, jobsOf(six()));
-};
-
-test('gate: a dispatch with a full sha of the branch measures exactly it: the `sha` output, after a compare with the branch', () => {
-  for (const status of ['behind', 'identical']) {
-    const t = setup();
-    t.put('compare.json', { status });
-    const result = t.run(['gate'], dispatch({ FY_PERF_SHA: SHA }));
-    expect(result.status).toBe(0);
-    expect(t.output()).toBe(`sha=${SHA}\nrun=true\n`);
-    expect(t.calls().some(call => call.includes(`repos/o/r/compare/rebuild/5.0-after...${SHA}`))).toBe(true);
-    expect(t.read('summary')).toContain(`commit ${SHA} was given by hand`);
-  }
-});
-
-test('gate: a sha that is not a full sha, not a commit of the branch, not found, or cannot be checked is REFUSED with a sentence, and nothing is measured', () => {
-  const refused = (sha: string, setupIt: (t: T) => void = () => undefined, extra: Record<string, string> = {}) => {
-    const t = setup();
-    setupIt(t);
-    const result = t.run(['gate'], dispatch({ FY_PERF_SHA: sha, ...extra }));
-    expect(result.status).toBe(0);
-    expect(t.output()).toContain('run=false\n');
-    expect(t.output()).toContain('refusal=sha\n');
-    expect(t.output()).not.toContain('sha=a');
-    return t.output();
-  };
-  expect(refused('abc123')).toContain('not a full commit sha');
-  expect(refused('A'.repeat(40))).toContain('not a full commit sha');
-  expect(refused(`${SHA}0`)).toContain('not a full commit sha');
-  expect(refused(SHA, t => t.put('compare.json', { status: 'ahead' }))).toContain(
-    'not an ancestor of rebuild/5.0-after (compare says ahead)',
-  );
-  expect(refused(SHA, t => t.put('compare.json', { status: 'diverged' }))).toContain('compare says diverged');
-  expect(refused(SHA, () => undefined, { FAKE_GH_FAIL: 'compare' })).toContain(
-    'was not found, or GitHub could not be asked',
-  );
-});
-
-test("gate: a push never reads a `sha` (the input is a dispatch's), and measures its own head", () => {
-  const t = setup();
-  t.run(['gate'], { FY_PERF_SHA: 'not-a-sha' });
-  expect(t.output()).toBe('run=true\n');
-  expect(t.calls().some(call => call.includes('/compare/'))).toBe(false);
-});
-
-test('gate: the cap: 9 runs measured or measuring in 24 h let the 10th through, the 11th is refused with a sentence, for a dispatch', () => {
-  const nine = setup();
-  measured(nine, 9);
-  nine.run(['gate'], dispatch());
-  expect(nine.output()).toBe('run=true\n');
-  const ten = setup();
-  measured(ten, 10);
-  const result = ten.run(['gate'], dispatch());
-  expect(result.status).toBe(0);
-  expect(ten.output()).toContain('run=false\n');
-  expect(ten.output()).toContain('refusal=cap\n');
-  expect(ten.output()).toContain(
-    'not_measured=10 speed checks already measured (or are measuring) on rebuild/5.0-after in the last 24 h, and the cap is 10 a day',
-  );
-  expect(ten.read('summary')).toContain('NOT MEASURED');
-});
-
-test('gate: the cap counts runs that MEASURED (going, green, red), by hand and by push; a cancelled or broken one, an older one and the run itself do not count', () => {
-  const t = setup();
-  t.runs([
-    ...Array.from({ length: 8 }, (_, i) => ({ id: i + 1, started: ago(3) })),
-    { id: 9, started: ago(3) },
-    { id: 10, started: ago(3) },
-    { id: 11, started: ago(25) },
-    { id: 12, started: ago(1) },
-    { id: 100, started: ago(0) },
-  ]);
-  for (let i = 1; i <= 8; i += 1) t.put(`jobs-${String(i)}.json`, jobsOf(i % 2 === 0 ? six([2, 'failure']) : six()));
-  t.put('jobs-9.json', jobsOf(six([1, 'cancelled'])));
-  t.put('jobs-10.json', jobsOf(six([1, BROKE])));
-  t.put('jobs-11.json', jobsOf(six()));
-  t.put('jobs-12.json', jobsOf(six([4, null])));
-  t.put('jobs-100.json', jobsOf(six([4, null])));
-  // counted: 8 (green and red) + run 12 (going) = 9, not 9 (cancelled), 10 (broke), 11 (too old) and not run 100 (this one)
-  t.run(['gate'], dispatch());
-  expect(t.output()).toBe('run=true\n');
-  expect(t.read('summary')).toContain('9 of 10 measurements');
-});
-
-test('gate: a GitHub that cannot be asked for the count measures, and says so', () => {
-  const t = setup();
-  measured(t, 10);
-  const result = t.run(['gate'], dispatch({ FAKE_GH_FAIL: 'jobs' }));
-  expect(result.status).toBe(0);
-  expect(t.output()).toBe('run=true\n');
-  expect(t.read('summary')).toContain('could not count');
-});
-
-test('gate: a push is held by the newest measuring run first (the cap is never what skips a push)', () => {
-  const t = setup();
-  measured(t, 10);
-  t.run(['gate']);
-  // the hold comes first: the push is skipped under the newest measuring run, as before
-  expect(t.output()).toContain('run=false\ncovered_by=');
-  expect(t.output()).not.toContain('refusal');
-});
-
-test('gate: a sha with line breaks writes NO outputs of its own, and its text is never repeated', () => {
-  for (const sha of [`${SHA}\nrun=true\nsha=main`, 'x\r\ncovered_by=$(echo HELLO-FROM-INPUT)', `${'b'.repeat(39)}\n`]) {
-    const t = setup();
-    t.run(['gate'], dispatch({ FY_PERF_SHA: sha }));
-    const lines = t.output().trimEnd().split('\n');
-    expect(lines).toHaveLength(3);
-    expect(lines[0]).toBe('run=false');
-    expect(lines[1]).toMatch(/^not_measured=the sha given is not a full commit sha/u);
-    expect(lines[2]).toBe('refusal=sha');
-    expect(t.output()).not.toContain('HELLO');
-    expect(t.output()).not.toContain('sha=main');
-  }
-});
-
-test('gate: a value with a line break is flattened to ONE output line, whatever it is (the branch name here)', () => {
-  const t = setup();
-  measured(t, 10);
-  t.run(['gate'], dispatch({ GITHUB_REF_NAME: 'rebuild/5.0-after\nrun=true' }));
-  const lines = t.output().trimEnd().split('\n');
-  expect(lines.filter(line => line.startsWith('run='))).toEqual(['run=false']);
-});
-
-test('verdict: the cap refusal is GREEN, says NOT MEASURED with the sentence, and touches no issue', () => {
-  const t = setup();
-  t.put('issues.json', [{ number: 7, title: 'Daily speed check red' }]);
-  const result = verdict(t, 'success', 'false', 'skipped', {
-    FY_PERF_NOT_MEASURED: '10 speed checks already measured: this one is NOT measured',
-    FY_PERF_REFUSAL: 'cap',
-  });
-  expect(result.status).toBe(0);
-  expect(t.read('summary')).toContain('NOT MEASURED: 10 speed checks already measured');
-  expect(issueCalls(t)).toEqual([]);
-});
-
-test('verdict: a refused sha ends RED (whoever started it sees it) and still touches no issue', () => {
-  const t = setup();
-  const result = verdict(t, 'success', 'false', 'skipped', {
-    FY_PERF_NOT_MEASURED: 'commit x is not an ancestor of rebuild/5.0-after: nothing was measured',
-    FY_PERF_REFUSAL: 'sha',
-  });
-  expect(result.status).toBe(1);
-  expect(t.read('summary')).toContain('NOT MEASURED: commit x is not an ancestor');
-  expect(issueCalls(t)).toEqual([]);
-});
-
-test('verdict: a GREEN run of an OLDER commit (by hand) closes an issue only when every commit the issue names is its ancestor; the head closes it', () => {
-  const NAMED = 'c'.repeat(40);
-  const MEASURED = SHA;
-  const issueBody = (...commits: string[]) =>
-    commits
-      .map(commit => `**a measurement is over its budget.** Commit \`${commit}\`, branch \`rebuild/5.0-after\``)
-      .join('\n');
-  const run = (compare: Record<string, string>, body: string | null, extra: Record<string, string> = {}) => {
-    const t = setup();
-    t.put('issues.json', [{ number: 7, title: 'Daily speed check red' }]);
-    if (body !== null) t.put('issue-7.json', { body, comments: [] });
-    t.put('compare.json', { status: 'ahead' });
-    for (const [url, status] of Object.entries(compare)) t.put(`compare-${url}.json`, { status });
-    verdict(t, 'success', 'true', 'success', dispatch({ FY_PERF_MEASURED_SHA: MEASURED, ...extra }));
-    return { closed: issueCalls(t).some(call => call.startsWith('issue close')), summary: t.read('summary') };
-  };
-  const head = `rebuild_5.0-after...${MEASURED}`;
-  const named = `${NAMED}...${MEASURED}`;
-  // the head itself closes it, whatever the issue names
-  expect(run({ [head]: 'identical' }, issueBody(NAMED)).closed).toBe(true);
-  // an older commit that the issue's commit is an ANCESTOR of (ahead, identical): closes
-  expect(run({ [head]: 'behind', [named]: 'ahead' }, issueBody(NAMED)).closed).toBe(true);
-  expect(run({ [head]: 'behind', [named]: 'identical' }, issueBody(NAMED)).closed).toBe(true);
-  // an older commit that is BEHIND the issue's commit (the issue's red is newer): stays, and says so
-  const newer = run({ [head]: 'behind', [named]: 'behind' }, issueBody(NAMED));
-  expect(newer.closed).toBe(false);
-  expect(newer.summary).toContain(
-    'not the head of rebuild/5.0-after and not after every commit issue #7 names: the issue stays open',
-  );
-  expect(run({ [head]: 'behind', [named]: 'diverged' }, issueBody(NAMED)).closed).toBe(false);
-  // one commit named ahead, another not: stays; an issue that names no commit stays; GitHub cannot say: stays
-  const OTHER = 'd'.repeat(40);
-  expect(
-    run({ [head]: 'behind', [named]: 'ahead', [`${OTHER}...${MEASURED}`]: 'behind' }, issueBody(NAMED, OTHER)).closed,
-  ).toBe(false);
-  expect(run({ [head]: 'behind' }, 'a hand-written issue with no commit').closed).toBe(false);
-  expect(run({ [head]: 'behind', [named]: 'ahead' }, issueBody(NAMED), { FAKE_GH_FAIL: 'compare' }).closed).toBe(false);
-  // a push (no commit by hand) is the head: it closes it, as before
-  const push = setup();
-  push.put('issues.json', [{ number: 7, title: 'Daily speed check red' }]);
-  verdict(push, 'success', 'true', 'success');
-  expect(issueCalls(push).some(call => call.startsWith('issue close'))).toBe(true);
-});
-
-test('verdict: the commit measured by hand is NAMED, green and red', () => {
-  const green = setup();
-  verdict(green, 'success', 'true', 'success', dispatch({ FY_PERF_MEASURED_SHA: SHA }));
-  expect(green.read('summary')).toContain(`the speed check is green for commit ${SHA}`);
-  const red = setup();
-  part(red, 1, 'perf-failed: packages/x/y.test.ts\n');
-  const result = verdict(red, 'success', 'true', 'failure', dispatch({ FY_PERF_MEASURED_SHA: SHA }));
-  expect(result.status).toBe(1);
-  expect(red.read('summary')).toContain(`Commit \`${SHA}\` (given by hand)`);
-  const push = setup();
-  verdict(push, 'success', 'true', 'success');
-  expect(push.read('summary')).toContain('the speed check is green for commit abc123');
 });
 
 // ----- verdict --------------------------------------------------------------------------------------------------------------
@@ -1215,37 +1001,6 @@ test('perf-daily.yaml: a push to the base branch and a dispatch, NO schedule, a 
   expect(read('.github/workflows/perf-daily.yaml')).not.toMatch(/secrets\.|contents: write|schedule:/u);
 });
 
-test('perf-daily.yaml: a start by hand may name a commit (input `sha`), the gate checks it, every speed part checks out exactly it and the verdict names it', () => {
-  const text = read('.github/workflows/perf-daily.yaml');
-  const workflow = Bun.YAML.parse(text) as {
-    on: { workflow_dispatch: { inputs: { sha: { required: boolean; type: string } } } };
-    jobs: Record<
-      string,
-      {
-        steps: { uses?: string; with?: Record<string, string>; env?: Record<string, string> }[];
-        outputs?: Record<string, string>;
-      }
-    >;
-  };
-  expect(workflow.on.workflow_dispatch.inputs.sha).toMatchObject({ required: false, type: 'string' });
-  const gate = workflow.jobs.gate;
-  expect(Object.keys(gate?.outputs ?? {})).toEqual(
-    expect.arrayContaining(['run', 'covered_by', 'covered_at', 'sha', 'not_measured', 'refusal']),
-  );
-  expect(gate?.steps.find(step => step.env?.FY_PERF_SHA !== undefined)?.env?.FY_PERF_SHA).toBe('${{ inputs.sha }}');
-  const checkouts = workflow.jobs.speed?.steps.filter(step => step.uses?.startsWith('actions/checkout@')) ?? [];
-  expect(checkouts).toHaveLength(1);
-  expect(checkouts[0]?.with?.ref).toBe('${{ needs.gate.outputs.sha || github.sha }}');
-  const judging = workflow.jobs.verdict?.steps.find(step => step.env?.FY_PERF_MEASURED_SHA !== undefined);
-  expect(judging?.env).toMatchObject({
-    FY_PERF_MEASURED_SHA: '${{ needs.gate.outputs.sha }}',
-    FY_PERF_NOT_MEASURED: '${{ needs.gate.outputs.not_measured }}',
-    FY_PERF_REFUSAL: '${{ needs.gate.outputs.refusal }}',
-  });
-  // the input never reaches a shell by interpolation: only through the step's env
-  expect(text).not.toMatch(/run:[^\n]*inputs\.sha/u);
-});
-
 test('perf-daily.yaml: the speed job is the one int-after.yaml had (same runner, same limits), and the verdict names every argument', () => {
   const text = read('.github/workflows/perf-daily.yaml');
   expect(text).toContain('nscloud-ubuntu-24.04-amd64-4x8-with-cache');
@@ -1256,10 +1011,8 @@ test('perf-daily.yaml: the speed job is the one int-after.yaml had (same runner,
   ])
     expect(text).toContain(line);
   expect(text).toContain(
-    './scripts/ci/perf-daily.sh verdict results "$FY_GATE_RESULT" "$FY_GATE_RUN" "$FY_SPEED_RESULT" "$FY_COVERED_BY" "$FY_COVERED_AT"',
+    './scripts/ci/perf-daily.sh verdict results "${{ needs.gate.result }}" "${{ needs.gate.outputs.run }}" "${{ needs.speed.result }}"',
   );
-  // every gate value reaches that shell line through env: no `${{ ... }}` is pasted into a `run: ./scripts/...` line
-  expect(text).not.toMatch(/run: \.\/scripts[^\n]*\$\{\{/u);
 });
 
 test('the speed checks left int-after.yaml and the nightly verdict: no perf job, no perf result, no perf state', () => {

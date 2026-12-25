@@ -15,17 +15,18 @@ export interface Said {
   readonly code: number;
 }
 
-export async function loopsWalk(loops: 'on' | 'off'): Promise<readonly Said[]> {
+/** `said` fills as the walk goes, so a walk that stops shows where. */
+export async function loopsWalk(loops: 'on' | 'off', said: Said[] = []): Promise<readonly Said[]> {
   const daemon: FreshDaemon = await startFreshDaemon({ signedInToClaude: true });
   try {
-    return await walk(daemon, loops);
+    await walk(daemon, loops, said);
+    return said;
   } finally {
     await daemon.stop();
   }
 }
 
-async function walk(daemon: FreshDaemon, loops: 'on' | 'off'): Promise<readonly Said[]> {
-  const said: Said[] = [];
+async function walk(daemon: FreshDaemon, loops: 'on' | 'off', said: Said[]): Promise<void> {
   const credential = join(daemon.root, 'ferret-credential');
   let lead: { readonly id: string; readonly token: string } | undefined;
   const fy = async (place: string, who: 'owner' | 'lead', args: readonly string[]) => {
@@ -120,8 +121,9 @@ async function walk(daemon: FreshDaemon, loops: 'on' | 'off'): Promise<readonly 
       ...['task', 'new', title, '--kind', 'feature', '--ask', ask],
       ...['--ask-source', 'https://example.test/chat/1', '--assignee', id, '--json'],
     ]);
+    const id = must((JSON.parse(made.out || '{}') as { task?: { id: string } }).task?.id, 'no task');
     said.pop();
-    return must((JSON.parse(made.out || '{}') as { task?: { id: string } }).task?.id, 'no task');
+    return id;
   };
   const triage = (task: string, size: string) => [
     ...['task', 'triage', task, '--kind', 'make', '--size', size, '--risk', 'low'],
@@ -129,6 +131,7 @@ async function walk(daemon: FreshDaemon, loops: 'on' | 'off'): Promise<readonly 
   const answer = (value: string) => ['--loop', value, '--loop-why', 'easy to miss'];
   const onlyOn = loops === 'on' ? answer('no') : [];
 
+  await fy('board on', 'owner', ['board', 'on']);
   const small = await wish('Badge colour', 'Make the badge green.');
   await fy('a helper on an untriaged wish', 'lead', ['new', '--task', small, '--runtime', 'build', 'Make it green']);
   await fy('triage without an answer', 'lead', triage(small, 'small'));
@@ -185,7 +188,6 @@ async function walk(daemon: FreshDaemon, loops: 'on' | 'off'): Promise<readonly 
   for (const name of await readdir(join(daemon.home, 'state'), { recursive: true }))
     if (/(queue|outbox|conversation).*\.(jsonl?|txt)$/u.test(name) && name.includes(id))
       said.push({ place: `sent: ${name}`, text: await readFile(join(daemon.home, 'state', name), 'utf8'), code: 0 });
-  return said;
 }
 
 /** The words that say a loop, a round or a second look. */

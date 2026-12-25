@@ -61,7 +61,7 @@ PATH="$HOME/.local/bin:$PATH" fy setup
 
 An Ubuntu desktop has no `curl`: run `sudo apt install curl` first.
 
-If `curl` or `tmux` is missing it asks one question — `Install tmux now? [Y/n]` — and installs it with your
+If `curl`, `tmux` or `git` is missing it asks one question — `Install git and tmux now? [Y/n]` — and installs them with your
 package manager, showing the command first (`sudo` asks for your password itself; the installer never sees it). If
 `~/.local/bin` is not on your `PATH`, it asks `Add it to ~/.bashrc now? [Y/n]` the same way. Details under
 [GitHub release](#github-release-one-line-installer).
@@ -311,19 +311,18 @@ Every Mac, Fedora and Ubuntu Server have `curl`. An Ubuntu desktop has none (the
 
 What it may change on your machine, and only after a yes:
 
-- **curl and tmux, when missing.** One question, `Install tmux now? [Y/n]` (only the names that are missing). The
+- **curl, tmux and git, when missing.** One question, `Install git and tmux now? [Y/n]` (only the names that are missing). The
   answer is read from your terminal, so it works through `curl | sh`. Enter or `y` is yes; anything else is no, and the
   installer prints the command to run yourself and stops. On yes it runs your package manager in plain view — `apt-get`
   (after `apt-get update`), `dnf`, `yum`, `pacman`, `zypper` or `apk`, with `sudo` unless you are root — and checks again
   before it goes on. On a Mac, tmux comes from Homebrew when you have it (the installer does not install Homebrew, and never
-  runs it with `sudo`). With no
+  runs it with `sudo`), and git is `xcode-select --install`: the installer waits while that window finishes. With no
   `sudo`, no known package manager or no terminal, it only prints the lines. An account that may not use `sudo` (or has none, and is not root) is not asked for a password twice: it is told to ask whoever looks after the computer to run one exact line, then run the installer again.
 - **The `PATH` line.** If `BIN_DIR` is not on `PATH`, `Add it to ~/.bashrc now? [Y/n]` (the file for your shell; fish uses
   `fish_add_path`). The line is added once: only a file that already holds exactly that line is left alone (other `PATH` lines are never read, and a second entry is harmless).
   Open a new terminal afterwards.
 - `FY_INSTALL_YES=1` answers both questions yes, for a run with no one at the keyboard (`curl … | FY_INSTALL_YES=1 sh`).
   With no terminal and no `FY_INSTALL_YES=1`, no package is installed and no startup file is edited (the `fy` programs themselves are still installed).
-- **git is never asked for.** It is optional: only branches, worktrees and pull requests need it, and projects, the board and chat work without it. When it is missing, the last lines say so and offer (never run) the command of the package manager found on your computer: `brew`, `apt`, `dnf`, `yum`, `pacman`, `zypper`, `apk` or `nix`; a Mac with none of them is pointed to Homebrew, or to `xcode-select --install` said as what it is (several hundred megabytes). On a Mac that means no wait for Apple's Command Line Tools and no window from Apple (the installer never runs the stub `/usr/bin/git`, which is what opens it).
 - It refuses a tmux older than 3.2 (see [First run](#first-run)), including the one it has just installed from an old distribution release: then it says so and asks for a newer tmux.
 
 Or grab a specific archive manually from the
@@ -389,7 +388,7 @@ fyd --version
 
 A few commands take you from a fresh install to a phone watching an agent work. Install `claude`
 (Claude Code) or `codex` first, and `tmux`, which runs each session — 3.2 or newer works, 3.7 or newer is best.
-The one-line installer installs `tmux` for you if it is missing (it asks first); the Homebrew cask brings `tmux`, and the deb and rpm bring it and recommend `git` (optional). The tmux your
+The one-line installer installs `tmux` and `git` for you if they are missing (it asks first); the Homebrew cask brings `tmux`, and the deb and rpm bring both. The tmux your
 distribution ships is fine: Ubuntu 22.04 (3.2a), Debian 12 (3.3a) and Ubuntu 24.04 (3.4) all work. What they lack is
 a fix: tmux 3.6 and older can crash their whole server, ending every session at once, when one session ends from
 outside Ferretry (Ferretry's own stops are made safe, and a pane that finishes is kept, so this is rare);

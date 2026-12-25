@@ -10,13 +10,6 @@ set -euo pipefail
 # measures at most once a day, RED IS RED, and an UNFINISHED run (cancelled, timed out, a part missing or broken) is red too. One issue.
 #
 #   perf-daily.sh gate
-#       A COMMIT BY HAND: a `workflow_dispatch` may carry `sha` (FY_PERF_SHA), a full commit sha. It must be a commit of rebuild/5.0-after
-#       (GitHub's compare says `behind` or `identical`), else the run is REFUSED with a sentence (`not_measured`, `refusal=sha`: the verdict
-#       ends RED, no issue) and nothing is measured. A good one is written to the `sha` output: the speed parts check out exactly it and the
-#       verdict names it. A dispatch without `sha` measures the branch head it ran on; a push its own head.
-#       THE DAILY CAP: at most FY_PERF_DAILY_MAX (10) runs may be going or have finished measuring in any 24 h, by hand and by push together
-#       (a cancelled, timed out or broken run is not counted). The 11th is REFUSED with a sentence and ends GREEN and clearly "not measured"
-#       (`refusal=cap`, the verdict names it, no issue touched). A GitHub that cannot be asked measures.
 #       A `push` measures UNLESS another run of this workflow on this branch STARTED in the last 24 h (FY_PERF_DAILY_HOURS) and
 #       is still going or FINISHED measuring (every part of the matrix measured: ended `success`, or `failure` in its perf step).
 #       A red FINISHED run holds the day on purpose: a `workflow_dispatch` (always measures) is what proves a fix. A run that never
@@ -25,8 +18,6 @@ set -euo pipefail
 #       is green. Writes `run=true|false` and, when it skips, `covered_by` and `covered_at` to $GITHUB_OUTPUT.
 #
 #   perf-daily.sh verdict <dir> <gate-result> <gate-run> <speed-result> [<covered-by> [<covered-at>]]
-#       Also reads FY_PERF_NOT_MEASURED and FY_PERF_REFUSAL (the gate's refusal: said first, never a red day) and FY_PERF_MEASURED_SHA (the
-#       commit a hand start measured, named in the green line and in the report).
 #       <dir> holds the downloaded `perf-results-<part>` artifacts (one folder each). The gate not succeeding is RED, except on a
 #       push that another run already covers: the gate's own search is made again and "measured by run <id>" is green (a fault in a
 #       gate must not outvote a green day). The gate saying no (run=false) is nothing to judge: green, no issue touched. Otherwise the
@@ -81,13 +72,8 @@ def speed_parts: [.jobs[] | select(.name | startswith("Speed Tests"))];
 def wanted: ([speed_parts[] | .name | capture("\\([0-9]+/(?<n>[0-9]+)\\)")? | .n | tonumber] | max // 0);
 '
 
-# One `name=value` line in $GITHUB_OUTPUT. A line break in a value would write outputs of its own (a `sha` input with `\nrun=true\nsha=main`), so
-# every line break is flattened to a space here, whatever the value is.
 emit_output() {
-  local line=$1
-  line=${line//$'\n'/ }
-  line=${line//$'\r'/ }
-  [[ -n ${GITHUB_OUTPUT:-} ]] && printf '%s\n' "${line}" >>"${GITHUB_OUTPUT}"
+  [[ -n ${GITHUB_OUTPUT:-} ]] && printf '%s\n' "$1" >>"${GITHUB_OUTPUT}"
   return 0
 }
 
@@ -156,122 +142,31 @@ holder_phrase() {
   esac
 }
 
-# A commit given by hand (the `sha` input of a dispatch) must be a full sha (40 lowercase hex) of the branch's own history: GitHub's compare
-# of `<branch>...<sha>` says `behind` (an ancestor) or `identical`. Prints NOTHING when it is, else the sentence of the refusal. A GitHub that
-# cannot be asked refuses too: a sha nobody could check is never measured.
-sha_refusal() {
-  local repo=$1 sha=$2 branch=$3 status
-  if [[ ! ${sha} =~ ^[0-9a-f]{40}$ ]]; then
-    # NEVER repeats the value: it failed the check, so it may hold anything (a line break, a shell command)
-    echo "the sha given is not a full commit sha (40 lowercase hex characters): nothing was measured"
-    return 0
-  fi
-  if ! status="$(gh api "repos/${repo}/compare/${branch}...${sha}" --jq .status 2>/dev/null)"; then
-    echo "commit ${sha} was not found, or GitHub could not be asked about it: nothing was measured"
-    return 0
-  fi
-  case ${status} in
-  behind | identical) ;;
-  *) echo "commit ${sha} is not an ancestor of ${branch} (compare says ${status}): nothing was measured" ;;
-  esac
-}
-
-# How many runs of this workflow on branch `$3` (other than run `$2` of repository `$1`) started in the last `$4` hours are going or have
-# finished measuring: prints the number. Fails (2) when GitHub cannot be asked. A cancelled, timed out or broken run is not counted.
-measuring_count() {
-  local repo=$1 current=$2 branch=$3 hours=$4 stop_at=${5:-0} cutoff runs id started state count=0
-  cutoff="$(iso_ago "${hours}")"
-  runs="$(gh api "repos/${repo}/actions/workflows/${workflow}/runs?branch=${branch}&per_page=100" \
-    --jq "[.workflow_runs[] | select(.id != ${current}) | select(.run_started_at >= \"${cutoff}\") | \"\(.id) \(.run_started_at)\"] | .[]")" || return 2
-  while read -r id started; do
-    [[ -n ${id} ]] || continue
-    state="$(run_state "${repo}" "${id}")" || return 2
-    if holds_the_day "${state}"; then count=$((count + 1)); fi
-    # the cap is reached: the number is "at least this many", and GitHub is asked no more
-    if [[ ${stop_at} -gt 0 && ${count} -ge ${stop_at} ]]; then break; fi
-  done <<<"${runs}"
-  echo "${count}"
-}
-
-# Is commit `$1` the head of the branch now? (GitHub's compare of `<branch>...<sha>` says `identical`.) False when GitHub cannot say.
-is_branch_head() {
-  [[ "$(gh api "repos/${GITHUB_REPOSITORY:-}/compare/${issue_branch}...$1" --jq .status 2>/dev/null)" == "identical" ]]
-}
-
-# May a GREEN run of commit `$2` (given by hand, not the head) close issue `$1`? Only when every commit the issue names ("Commit `<sha>`" of its
-# report and of its comments) is an ancestor of it (compare `<named>...<measured>` says `ahead` or `identical`): a green of an OLDER commit says
-# nothing about a newer red. An issue that names no commit, or a GitHub that cannot say, stays open.
-issue_commits_covered() {
-  local number=$1 measured=$2 text commits commit status
-  text="$(gh issue view "${number}" --json body,comments --jq '[.body] + [.comments[].body] | join("\n")' 2>/dev/null)" || return 1
-  # shellcheck disable=SC2016 # the pattern is single-quoted on purpose: its backticks are literal
-  commits="$(grep -o 'Commit `[0-9a-f]\{40\}`' <<<"${text}" | grep -o '[0-9a-f]\{40\}' | sort -u || true)"
-  [[ -n ${commits} ]] || return 1
-  while read -r commit; do
-    status="$(gh api "repos/${GITHUB_REPOSITORY:-}/compare/${commit}...${measured}" --jq .status 2>/dev/null)" || return 1
-    [[ ${status} == "ahead" || ${status} == "identical" ]] || return 1
-  done <<<"${commits}"
-}
-
-# A refusal: NOT measured, said in the run summary and in the outputs the verdict reads (`not_measured` the sentence, `refusal` its kind).
-refuse() {
-  echo "⚪ gate: NOT MEASURED: $2" | tee -a "${summary}"
-  emit_output "run=false"
-  emit_output "not_measured=$2"
-  emit_output "refusal=$1"
-}
-
 gate() {
   local event="${GITHUB_EVENT_NAME:-}" hours="${FY_PERF_DAILY_HOURS:-24}" branch="${GITHUB_REF_NAME:-}"
-  local repo="${GITHUB_REPOSITORY:-}" current="${GITHUB_RUN_ID:-0}" cap="${FY_PERF_DAILY_MAX:-10}"
-  local wanted="${FY_PERF_SHA:-}" base="${FY_PERF_DAILY_BRANCH:-${default_branch}}" refusal count=0
-  # A commit given by hand: it is checked first, and the speed parts measure exactly it (`sha` output; a push measures its own head).
-  if [[ ${event} == "workflow_dispatch" && -n ${wanted} ]]; then
-    refusal="$(sha_refusal "${repo}" "${wanted}" "${base}")"
-    if [[ -n ${refusal} ]]; then
-      refuse sha "${refusal}"
-      return 0
-    fi
-    emit_output "sha=${wanted}"
-    echo "📝 gate: commit ${wanted} was given by hand and is a commit of ${base}" | tee -a "${summary}"
-  fi
-  # Only a push is held by an earlier run of the day: a dispatch always measures (it is how a fix is proved, and how a round is measured).
-  if [[ ${event} == "push" ]]; then
-    local holder status=0 id started state
-    holder="$(holding_run "${repo}" "${current}" "${branch}" "${hours}")" || status=$?
-    if [[ ${status} -eq 2 ]]; then
-      echo "⚠️ gate: could not ask GitHub about the earlier runs of ${workflow}; measuring rather than skipping a push" | tee -a "${summary}"
-      emit_output "run=true"
-      return 0
-    fi
-    if [[ ${status} -eq 0 ]]; then
-      read -r id started state <<<"${holder}"
-      echo "📝 gate: measured by run ${id} (started ${started}): it $(holder_phrase "${state}"); this push is skipped" | tee -a "${summary}"
-      emit_output "run=false"
-      emit_output "covered_by=${id}"
-      emit_output "covered_at=${started}"
-      return 0
-    fi
-  elif [[ ${event} != "workflow_dispatch" ]]; then
+  local repo="${GITHUB_REPOSITORY:-}" current="${GITHUB_RUN_ID:-0}"
+  # Only a push is gated: a dispatch always measures (it is how a fix is proved), as does any other event.
+  if [[ ${event} != "push" ]]; then
     echo "📝 gate: ${event:-an unknown event} always measures" | tee -a "${summary}"
     emit_output "run=true"
     return 0
   fi
-  # THE DAILY CAP: at most FY_PERF_DAILY_MAX (10) measurements in any 24 h, by hand and by push together. The one after is refused with a
-  # sentence and ends green and clearly "not measured" (the verdict). A GitHub that cannot be asked measures: the cap never hides a day.
-  if count="$(measuring_count "${repo}" "${current}" "${branch}" 24 "${cap}")"; then
-    if [[ ${count} -ge ${cap} ]]; then
-      refuse cap "${count} speed checks already measured (or are measuring) on ${branch} in the last 24 h, and the cap is ${cap} a day: this one is NOT measured; start it again when an earlier one is more than 24 h old"
-      return 0
-    fi
-  else
-    echo "⚠️ gate: could not count the runs of the last 24 h; measuring rather than refusing" | tee -a "${summary}"
+  local holder status=0 id started state
+  holder="$(holding_run "${repo}" "${current}" "${branch}" "${hours}")" || status=$?
+  if [[ ${status} -eq 2 ]]; then
+    echo "⚠️ gate: could not ask GitHub about the earlier runs of ${workflow}; measuring rather than skipping a push" | tee -a "${summary}"
+    emit_output "run=true"
+    return 0
   fi
-  if [[ ${event} == "push" ]]; then
-    echo "📝 gate: no run of ${workflow} on ${branch} is going or finished measuring in the last ${hours} h; measuring" | tee -a "${summary}"
-  else
-    echo "📝 gate: ${event} always measures (${count} of ${cap} measurements in the last 24 h)" | tee -a "${summary}"
+  if [[ ${status} -eq 0 ]]; then
+    read -r id started state <<<"${holder}"
+    echo "📝 gate: measured by run ${id} (started ${started}): it $(holder_phrase "${state}"); this push is skipped" | tee -a "${summary}"
+    emit_output "run=false"
+    emit_output "covered_by=${id}"
+    emit_output "covered_at=${started}"
+    return 0
   fi
+  echo "📝 gate: no run of ${workflow} on ${branch} is going or finished measuring in the last ${hours} h; measuring" | tee -a "${summary}"
   emit_output "run=true"
 }
 
@@ -348,7 +243,7 @@ verdict() {
   local dir=${1:?usage: $0 verdict <dir> <gate-result> <gate-run> <speed-result> [<covered-by> [<covered-at>]]}
   local gate_result=${2:?usage: $0 verdict <dir> <gate-result> <gate-run> <speed-result>} gate_run=${3-} speed_result=${4-}
   local covered_by=${5:-} covered_at=${6:-}
-  local report="${dir}/report.md" headline="" measured_failure=false measured_sha="${FY_PERF_MEASURED_SHA:-${GITHUB_SHA:-unknown}}"
+  local report="${dir}/report.md" headline="" measured_failure=false
   mkdir -p "${dir}"
   # A push whose WAITING gate a newer push replaced is not a day: that newer run decides.
   if [[ ${gate_result} == "cancelled" && ${GITHUB_EVENT_NAME:-} == "push" ]]; then
@@ -357,13 +252,6 @@ verdict() {
       echo "📝 superseded by run ${newer}: this push's gate was cancelled by a newer push, which decides; nothing to judge, no issue opened or closed" | tee -a "${summary}"
       return 0
     fi
-  fi
-  # A REFUSAL (the 11th run of a day, a sha that is not a commit of the branch): nothing ran, no issue is opened or closed. The cap ends GREEN
-  # and says "not measured"; a refused sha ends RED so whoever started it sees it at once (an issue is for a day, not for a typo).
-  if [[ -n ${FY_PERF_NOT_MEASURED:-} ]]; then
-    echo "⚪ NOT MEASURED: ${FY_PERF_NOT_MEASURED} (${run_url})" | tee -a "${summary}"
-    [[ ${FY_PERF_REFUSAL:-} != "sha" ]] || return 1
-    return 0
   fi
   # The gate not succeeding means nothing was decided here: RED, never "skipped" - unless another run holds the day.
   if [[ ${gate_result} != "success" ]]; then
@@ -376,7 +264,7 @@ verdict() {
   elif [[ ${gate_run} != "true" ]]; then
     headline="the gate said '${gate_run}', neither run nor skip: the speed check did not run for ${GITHUB_SHA:-this commit}"
   elif [[ ${speed_result} == "success" ]]; then
-    echo "✅ the speed check is green for commit ${measured_sha}: ${run_url}" | tee -a "${summary}"
+    echo "✅ the speed check is green: ${run_url}" | tee -a "${summary}"
     settle_issue green ""
     return 0
   elif [[ ${speed_result} == "failure" ]]; then
@@ -396,7 +284,7 @@ verdict() {
   {
     echo "# Daily speed check red: ${run_url}"
     echo
-    echo "**${headline}.** Commit \`${measured_sha}\`${FY_PERF_MEASURED_SHA:+ (given by hand)}, branch \`${GITHUB_REF_NAME:-unknown}\`, event \`${GITHUB_EVENT_NAME:-unknown}\`; the speed result was \`${speed_result:-none}\`."
+    echo "**${headline}.** Commit \`${GITHUB_SHA:-unknown}\`, branch \`${GITHUB_REF_NAME:-unknown}\`, event \`${GITHUB_EVENT_NAME:-unknown}\`; the speed result was \`${speed_result:-none}\`."
     echo
     if [[ -n ${over} ]]; then
       echo "## Over budget twice (failed, and failed again on the re-run)"
@@ -465,14 +353,8 @@ settle_issue() {
     return 0
   fi
   if [[ ${state} == "green" ]]; then
-    local older=false
-    if [[ -n ${FY_PERF_MEASURED_SHA:-} ]] && ! is_branch_head "${FY_PERF_MEASURED_SHA}"; then older=true; fi
     while read -r number; do
       [[ -n ${number} ]] || continue
-      if [[ ${older} == true ]] && ! issue_commits_covered "${number}" "${FY_PERF_MEASURED_SHA}"; then
-        echo "📝 green for commit ${FY_PERF_MEASURED_SHA}, which is not the head of ${issue_branch} and not after every commit issue #${number} names: the issue stays open" | tee -a "${summary}"
-        continue
-      fi
       if retry gh issue close "${number}" --comment "Green again: ${run_url}"; then
         echo "📝 closed issue #${number}"
       else
