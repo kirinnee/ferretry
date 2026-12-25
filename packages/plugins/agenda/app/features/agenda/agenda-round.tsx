@@ -5,6 +5,7 @@
  * round is answered in the page by {@link AgendaRoundForm} (`ask-form.tsx`), not by buttons.
  */
 
+import { linksText } from '@ferretry/core-asks/contract/v2';
 import { useCallback, useEffect, useState } from 'react';
 import { type AgendaRound, type AgendaRoundReply, readAgendaRound } from '../../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
@@ -133,6 +134,13 @@ export function AgendaRoundWords({
   // An item (a round with a page) says what it leaves out in ONE place (`partShown`); its plain `context` only repeats the need and the tabs the
   // item draws itself, so it is never drawn here. A round with no page is drawn exactly as before.
   const page = itemPageOf(round);
+  const papers = linksText(
+    (agenda.links.artifacts ?? []).map(paper => ({
+      label: paper.title,
+      target: paper.ref,
+      meaning: `the ${paper.kind}`,
+    })),
+  );
   return (
     <div className="fy-ask-parts" data-agenda-round="" data-agenda-action={round.action.type}>
       {partShown(page, 'about') ? (
@@ -166,6 +174,10 @@ export function AgendaRoundWords({
           text={agenda.whereWeAre}
         />
       ) : null}
+      {/* The papers it is about, open and by name: a link is never on an item without being seen. */}
+      {papers === '' ? null : (
+        <AskSection docKey={`agenda:${id}:links`} label="Links" onAsk={onAsk} part="links" text={papers} />
+      )}
       {agenda.links.tasks.length === 0 ? null : (
         <div data-agenda-tasks="">
           <span className="fy-ask-part__label">Tasks</span>

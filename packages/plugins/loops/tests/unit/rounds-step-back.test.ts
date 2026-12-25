@@ -12,7 +12,7 @@ import {
 import { RoundAuthority } from '../../daemon/lib/round-authority.ts';
 import { RoundsService } from '../../daemon/lib/rounds-service.ts';
 import { facts, HEAD_A, HEAD_B, HEAD_C, pr, SPEC } from '../support/rounds-facts.ts';
-import { NEED, type Rig, review, rig, toReviewing } from '../support/rounds-rig.ts';
+import { failingLaunches, NEED, type Rig, review, rig, toReviewing } from '../support/rounds-rig.ts';
 
 const HEAD_D = 'd'.repeat(40);
 const INVARIANT = 'every write goes through the one validated door';
@@ -579,6 +579,25 @@ describe('a design launch that cannot happen', () => {
     expect((await r.round(3))?.missed).toBe(true);
     expect((await r.round(3))?.state).toBe('closed');
     expect(r.fakes.notes.some(note => note.includes('could not be started'))).toBe(true);
+  });
+
+  test('a design reviewer whose launch failed is tried again: three launches, not two, and each failed launch counts once', async () => {
+    const r = await toStepBack();
+    const ids = failingLaunches(r, 3);
+    await r.ticks(8);
+    expect(ids.filter(id => id.startsWith('round:F12:3:design'))).toHaveLength(3);
+    expect((await r.rounds.designs.of('F12', 1))?.launchFailures).toBe(3);
+    expect((await r.round(3))?.missed).toBe(true);
+    expect(r.fakes.notes.some(note => note.includes('tried 3 times'))).toBe(true);
+  });
+
+  test('a design reviewer whose second launch is good: no round missed, one design reviewer', async () => {
+    const r = await toStepBack();
+    const ids = failingLaunches(r, 1);
+    await r.ticks(4);
+    expect(ids.filter(id => id.startsWith('round:F12:3:design'))).toHaveLength(2);
+    expect(r.fakes.started.filter(each => each.requestId.startsWith('round:F12:3:design'))).toHaveLength(1);
+    expect((await r.round(3))?.missed).toBeFalsy();
   });
 
   test('a wait for capacity is not a failure: the round stays designing however long it waits', async () => {

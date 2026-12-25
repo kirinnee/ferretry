@@ -40,10 +40,13 @@ const settle = async (): Promise<void> => {
   });
 };
 
-/** Waits for the thing itself: a view is loaded on its first drawing, so how many turns that takes is the disk's, not the test's. */
+/**
+ * Waits for the thing itself: a view is loaded on its first drawing, so how many turns that takes is the disk's, not the test's. The
+ * wait ends by a NUMBER OF TURNS (each a 0 ms timer, no clock is read): a screen that never draws fails on its own expectation after them.
+ */
+const DRAW_TURNS = 3_000;
 const drawn = async (root: ParentNode, selector: string): Promise<void> => {
-  const end = performance.now() + 5_000;
-  while (root.querySelector(selector) === null && performance.now() < end)
+  for (let turn = 0; turn < DRAW_TURNS && root.querySelector(selector) === null; turn += 1)
     await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
   await settle();
 };

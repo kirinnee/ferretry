@@ -1,4 +1,7 @@
+import { promptOfAssignedTask } from '@ferretry/core-ferrets/contract';
 import type { QueueAuthor, QueuedMessage } from '@ferretry/core-mailbox/contract';
+import { readVoiceMessage } from '../../../contract/voice-markers.ts';
+import { withoutAttachmentSection } from '../../attachments/lib/initial-attachments.ts';
 import type { SessionId } from '../../seams/ferret-id.ts';
 import type { SendRecord } from '../../seams/ledger-types.ts';
 
@@ -29,6 +32,9 @@ export const NO_TURN_DOCUMENTS: TurnDocuments = { list: async () => [] };
 /** The first line of a ferret's message, as it is wrapped for the agent: everything under it is the ferret's. */
 const FROM_FERRET = /^\[(?:message|reply|question) from ferret\b/u;
 
+/** A burst of ferrets' messages, as the mailbox heads it: "[2 messages from ferrets, oldest first …". */
+const FROM_FERRETS_BURST = /^\[\d+ messages? from ferrets?\b/u;
+
 /**
  * The first lines that mark a paragraph as Ferretry's own notice when nothing recorded who sent it: the board's, the
  * Warden's, the turn-end checks', a restart's. An agenda answer the owner gave (`[answer to !A…`, `[re !A…`) is the
@@ -52,6 +58,22 @@ const NOTICES: readonly RegExp[] = [
 const firstLine = (text: string): string => text.trimStart().split('\n', 1)[0] ?? '';
 
 /**
+ * What Asks and the rules panel start the messages they type for the owner with (the messages stored before they named themselves), and the
+ * brief Board hands a ferret it starts on a task (`startOnTaskBrief` in Board's start-on-task.ts, which pins these words in its own test): a
+ * summary, progress and context that FERRETS wrote on the card, so none of it is the owner's typing.
+ */
+const OPENINGS: readonly RegExp[] = [
+  /^The owner asked you to take over task &/u,
+  ...NOTICES,
+  /^The owner (?:answered|dismissed|removed|changed) /u,
+  /^\[answer to [\^!]/u,
+  /^\[re [\^!]/u,
+];
+
+/** Whether a text opens as one of Ferretry's own does (a notice, an agenda answer it relays): never what a person typed. */
+export const openedByFerretry = (text: string): boolean => OPENINGS.some(pattern => pattern.test(firstLine(text)));
+
+/**
  * The owner's part of a message with no recorded sender: `null` for a ferret's, and otherwise every paragraph but
  * Ferretry's notices, which a busy ferret is handed in the same delivery as the owner's next message.
  */
@@ -63,27 +85,116 @@ export const ownerPartOf = (text: string): string | null => {
   return kept.length === 0 ? null : kept.join('\n\n').trim();
 };
 
-/** What of a message is the owner's: all of it when the record says they sent it, else {@link ownerPartOf}. */
-const ownerPart = (by: QueueAuthor | undefined, text: string): string | null =>
-  by === undefined ? ownerPartOf(text) : by.kind === 'owner' ? text : null;
+/**
+ * What of a message is the owner's: all of it when the record says they sent it with no part of Ferretry named, else {@link ownerPartOf}
+ * (Asks) or nothing (Board, Lessons, Writing).
+ * `typed` is the stricter reading the rules a ferret writes down are checked against: only what a person TYPED. A send that names a
+ * part of Ferretry (`by.feature`: Board, Asks, Lessons, Writing) is that part's words, not the owner's, and so is a burst of ferrets'
+ * messages no record heads; the owner speaking (Voice names none) keeps the words only, its marks off.
+ */
+const ownerPart = (by: QueueAuthor | undefined, text: string, typed = false): string | null => {
+  if (typed) {
+    if (by !== undefined && (by.kind !== 'owner' || by.feature !== undefined)) return null;
+    if (FROM_FERRETS_BURST.test(firstLine(text))) return null;
+    const part = by === undefined ? ownerPartOf(text) : text;
+    if (part === null) return null;
+    const spoken = readVoiceMessage(part);
+    const words = (spoken === null ? part : spoken.words).trim();
+    // Whoever the record says wrote it, a text that opens as Ferretry's own do is not what a person typed (messages stored before Asks named itself).
+    return words === '' || openedByFerretry(words) ? null : words;
+  }
+  if (by === undefined) return ownerPartOf(text);
+  if (by.kind !== 'owner') return null;
+  // A send that names a part of Ferretry carries that part's words, not the owner's (Board's notice holds a task title a ferret wrote). Asks'
+  // delivery of an answer is the one exception, and even there Ferretry's own paragraphs come out.
+  if (by.feature === undefined) return text;
+  return by.feature === 'Asks' ? ownerPartOf(text) : null;
+};
+
+/**
+ * A turn DOCUMENT's text as the owner's words. The first message of a ferret is stored as the turn-one document (`assignedTaskDocument`: a
+ * heading of Ferretry's above the message) with the section of its attachments, also Ferretry's, below it; both come off, so the sentence
+ * check of the rules reads only the message (left on, the heading is read as a heading that is no plain label and nothing under it counts).
+ * Every other document (a send's, a revive's) is read as it is; a message in the queue never goes through here.
+ */
+const documentWords = (text: string): string => {
+  const prompt = promptOfAssignedTask(text);
+  return prompt === undefined ? text : withoutAttachmentSection(prompt);
+};
 
 /** A person's message in the queue (one a ferret or Ferretry sent says so), as far as it is the owner's. */
-const queuedByOwner = (message: QueuedMessage): string | null =>
-  message.sender === 'human' ? ownerPart(message.by, message.text) : null;
+const queuedByOwner = (message: QueuedMessage, typed = false): string | null =>
+  message.sender === 'human' ? ownerPart(message.by, message.text, typed) : null;
 
 /** A person's send (no sending ferret; a ferret's or Ferretry's says so), as far as it is the owner's. */
-const sentByOwner = (record: Pick<SendRecord, 'senderKind' | 'from' | 'by' | 'message'>): string | null =>
-  (record.senderKind ?? 'human') === 'human' && record.from === undefined ? ownerPart(record.by, record.message) : null;
+const sentByOwner = (
+  record: Pick<SendRecord, 'senderKind' | 'from' | 'by' | 'message' | 'batch'>,
+  typed = false,
+): string | null =>
+  (record.senderKind ?? 'human') === 'human' &&
+  record.from === undefined &&
+  // A turn that holds ferrets' messages beside the owner's (one ledger row for the whole turn, written before a row said so with
+  // `by.feature: 'Several'`) is nobody's typed words: the owner's own part is read from the queue, one message at a time.
+  !(typed && record.batch !== undefined && record.batch.length > 0)
+    ? ownerPart(record.by, record.message, typed)
+    : null;
+
+/** What a ferret's record says of how its conversation began: the facts {@link startedByAPerson} and {@link isACopy} read. */
+export interface ConversationBeginning {
+  readonly parent?: unknown;
+  readonly birth?: string;
+  /** The fork receipt: set on a ferret cut from another ferret's conversation. */
+  readonly spendFrom?: unknown;
+  /** The lineage back to a Copy to another login: set on the new ferret that copy made. */
+  readonly transferredFrom?: unknown;
+  /** What each launch that said something left behind; `fresh` is whether it opened a NEW conversation. Oldest first, the newest 200 kept. */
+  readonly launches?: readonly { readonly fresh: boolean }[];
+}
+
+/** How many launches a record keeps (the contract caps `launches` at 200): a full list may have lost the first one. */
+const LAUNCHES_KEPT = 200;
+
+/**
+ * Whether this ferret is a COPY of another one's conversation: cut from it (a fork's receipt) or made from it by a Copy to another login.
+ * What such a ferret holds in turn documents the other ferret wrote first. A ferret the registry does not know is taken for one (a doubt is a copy).
+ */
+export const isACopy = (ferret: ConversationBeginning | undefined): boolean =>
+  ferret === undefined || ferret.spendFrom !== undefined || ferret.transferredFrom !== undefined;
+
+/**
+ * Whether the FIRST message of this ferret is the owner's own: the ferret began a conversation of its OWN, and a person started it. Birth says who
+ * pressed Start, not who wrote turn one: a person who forks a helper makes a ferret born `person` with no parent whose turn one is the lead's brief.
+ * So all of these must hold: birth `person`, no parent, no fork receipt (`spendFrom`), no `transferredFrom` (Copy to another login), and the FIRST
+ * launch opened a new conversation (it did not continue one taken in from outside). `earlierConversation` is not the test: it is sticky and is also set
+ * by a `/clear` of an ordinary ferret. Anything unknown is no: a record with no launch evidence, or a full list of launches that may have lost the first.
+ * A ferret the daemon started (Board on a task, the Warden's investigator, the lesson miner, a pack's builder), another ferret started, one with no
+ * birth recorded and one the registry does not know are not either: what they were first told is words other parts of Ferretry or ferrets wrote.
+ * The typed reading leaves its turn one out then.
+ */
+export const startedByAPerson = (ferret: ConversationBeginning | undefined): boolean =>
+  ferret !== undefined &&
+  ferret.parent === undefined &&
+  ferret.birth === 'person' &&
+  !isACopy(ferret) &&
+  ferret.launches !== undefined &&
+  ferret.launches.length < LAUNCHES_KEPT &&
+  ferret.launches[0]?.fresh === true;
 
 export interface OwnerWordsSources {
   readonly queue: { list(id: SessionId): Promise<readonly QueuedMessage[]> };
   /** Every send to the ferret, with who sent it and the turn it started. */
   readonly sends: {
-    list(id: SessionId): Promise<readonly Pick<SendRecord, 'senderKind' | 'from' | 'by' | 'message' | 'turn'>[]>;
+    list(
+      id: SessionId,
+    ): Promise<readonly Pick<SendRecord, 'senderKind' | 'from' | 'by' | 'message' | 'turn' | 'batch'>[]>;
   };
   readonly turns: TurnDocuments;
   /** Whether a ferret started this one: a lineage that cannot be read cannot prove the owner wrote the first turn. */
   readonly startedByFerret: (id: SessionId) => Promise<boolean>;
+  /** Whether the first message was a person's own ({@link startedByAPerson}); asked only by the typed reading. A lookup that cannot be read is no. */
+  readonly startedByPerson: (id: SessionId) => Promise<boolean>;
+  /** Whether the ferret is a copy of another one's conversation ({@link isACopy}); asked only by the typed reading. A lookup that cannot be read is yes. */
+  readonly isCopy: (id: SessionId) => Promise<boolean>;
 }
 
 /**
@@ -106,11 +217,14 @@ export interface OwnerWordsSources {
 export class OwnerWordsReader {
   constructor(private readonly sources: OwnerWordsSources) {}
 
-  async said(id: SessionId, { strict = false }: { readonly strict?: boolean } = {}): Promise<readonly string[]> {
+  async said(
+    id: SessionId,
+    { strict = false, typed = false }: { readonly strict?: boolean; readonly typed?: boolean } = {},
+  ): Promise<readonly string[]> {
     const words: string[] = [];
     try {
       for (const message of await this.sources.queue.list(id)) {
-        const part = queuedByOwner(message);
+        const part = queuedByOwner(message, typed);
         if (part !== null) words.push(part);
       }
     } catch (error) {
@@ -122,7 +236,7 @@ export class OwnerWordsReader {
     try {
       for (const record of await this.sources.sends.list(id)) {
         if (record.turn !== undefined) accounted.add(record.turn);
-        const part = sentByOwner(record);
+        const part = sentByOwner(record, typed);
         if (part !== null) words.push(part);
       }
     } catch (error) {
@@ -131,10 +245,15 @@ export class OwnerWordsReader {
     }
     try {
       const fromFerret = await this.startedByFerret(id, strict);
+      // The typed reading counts turn one only when a person's own start is proved; Board's reading keeps what it always did.
+      const firstIsNobodys = fromFerret || (typed && !(await this.startedByPerson(id, strict)));
+      // A copy's turn documents are the other ferret's, copied under the same numbers: none of them is typed here. What a person types in the
+      // copy afterwards is a send of its own, read from the ledger (`accounted`) and the queue, never from a document.
+      const inherited = typed && (await this.isCopy(id, strict));
       const documents = [...(await this.sources.turns.list(id, { strict }))].sort((a, b) => a.turn - b.turn);
       for (const document of documents) {
-        if (accounted.has(document.turn) || (document.turn === 1 && fromFerret)) continue;
-        const part = ownerPart(document.by, document.text.trimEnd());
+        if (accounted.has(document.turn) || inherited || (document.turn === 1 && firstIsNobodys)) continue;
+        const part = ownerPart(document.by, (typed ? documentWords(document.text) : document.text).trimEnd(), typed);
         if (part !== null) words.push(part);
       }
     } catch (error) {
@@ -142,6 +261,24 @@ export class OwnerWordsReader {
       // no turns on disk
     }
     return [...new Set(words)];
+  }
+
+  private async startedByPerson(id: SessionId, strict: boolean): Promise<boolean> {
+    try {
+      return await this.sources.startedByPerson(id);
+    } catch (error) {
+      if (strict) throw error;
+      return false;
+    }
+  }
+
+  private async isCopy(id: SessionId, strict: boolean): Promise<boolean> {
+    try {
+      return await this.sources.isCopy(id);
+    } catch (error) {
+      if (strict) throw error;
+      return true;
+    }
   }
 
   private async startedByFerret(id: SessionId, strict: boolean): Promise<boolean> {

@@ -36,16 +36,37 @@ describe('attention writing lint', () => {
     should(actual[0]).match(/ticket or PR ids \("ABC-123", "#1234", "#77"\) in ask, context/u);
   });
 
-  it('should warn about links and file paths but not about plain slashes', () => {
+  it('should warn about an address with no words and file paths but not about plain slashes', () => {
     const actual = lintAgendaWriting({
       ...clean,
       context: 'Read https://example.com/a and edit packages/cli/src/main.ts or ~/notes/todo, either/or.',
     });
 
     should(actual).have.length(2);
-    should(actual[0]).match(/^links \("https:\/\/example\.com\/a"\)/u);
+    should(actual[0]).match(
+      /^addresses with no words \("https:\/\/example\.com\/a"\) in context: keep each link in its sentence/u,
+    );
     should(actual[1]).match(/^file paths \(.*packages\/cli\/src\/main\.ts.*\)/u);
     should(actual[1]).not.match(/either\/or/u);
+  });
+
+  it('should say that a link does not work where words are drawn plain, with or without its own words', () => {
+    const actual = lintAgendaWriting({
+      ...clean,
+      recommendation: { decision: 'Take [the plan](https://example.com/plan)', why: 'It is shorter.' },
+    });
+
+    should(actual).have.length(1);
+    should(actual[0]).startWith(
+      'addresses ("https://example.com/plan)") in recommendation: a link does not work there',
+    );
+  });
+
+  it('should say nothing about a link that stands in its sentence with its words, whatever its address holds', () => {
+    const context =
+      'Read [the seed list](https://example.com/seeds/ABC-123/NAS.md) and [the plan](<https://example.com/a>).';
+
+    should(lintAgendaWriting({ ...clean, context })).deepEqual([]);
   });
 
   it('should warn about capitals nobody explained, and accept those defined in terms', () => {
@@ -347,6 +368,7 @@ describe('attention writing lint: a link says what it is', () => {
     // Assert
     should(actual).have.length(1);
     should(actual[0]).match(/^links without a meaning \("Plan", "#F13"\): say what each is, in plain words/u);
+    should(actual[0]).containEql('best inside the sentence it belongs to, [what it is](address)');
     should(actual[0]).containEql('--link "label=target=meaning"');
   });
 

@@ -1,13 +1,19 @@
 import { GatePort } from '@ferretry/core-gate/contract';
 import { SyncObjects } from '@ferretry/kernel/contract';
 import { definePlugin, route } from '@ferretry/kernel/manifest';
+<<<<<<< ceb673712e15290125350de664903b7305ed5a8b
 import { AgendaContext, AskDeliveries, Places, PlacesPort } from './contract/index.ts';
+=======
+import { AgendaContext, AskDeliveries } from './contract/index.ts';
+import { AsksRulesFile } from './contract/rules.ts';
+>>>>>>> 947915bcc301af29fc9eaf4edd0dfa26096a069a
 import {
   AskAnsweredV2,
   AskArchivedV2,
   AsksChangedV2,
   AsksDbFile,
   AsksPortV2,
+  OwnerWordsReads,
   TopicActivity,
 } from './contract/v2/index.ts';
 import generated, { ui } from './manifest/generated/actions.ts';
@@ -45,12 +51,16 @@ export default definePlugin({
   workers: ['asks-db'],
   ui,
   data: {
-    state: [AsksDbFile],
+    state: [AsksDbFile, AsksRulesFile],
     publishes: [AskAnsweredV2, AskArchivedV2, AsksChangedV2],
   },
   hooks: {
     // `topic.activity`: what still runs on a topic, provided by Board (open tasks; Loops joins with its watches); read when a topic is pruned.
+<<<<<<< ceb673712e15290125350de664903b7305ed5a8b
     offers: [{ hook: AskDeliveries }, { hook: AgendaContext }, { hook: TopicActivity }, { hook: Places }],
+=======
+    offers: [{ hook: AskDeliveries }, { hook: OwnerWordsReads }, { hook: AgendaContext }, { hook: TopicActivity }],
+>>>>>>> 947915bcc301af29fc9eaf4edd0dfa26096a069a
     takes: [{ hook: SyncObjects }],
   },
   actions: {
@@ -61,6 +71,12 @@ export default definePlugin({
       // in it is a held configuration change's (`confirms.etag`, accepted in docs/security/agenda-answer-size.md); no held-config port is wired today,
       // so no item carries one yet.
       route('GET /v1/ferrets/:ferretId/agenda', { ...read, compress: true }),
+      // The owner's standing rules a ferret keeps (contract/rules.ts): read, and add / replace / drop as one action, applied once per request id.
+      route('GET /v1/ferrets/:ferretId/agenda-rules', read),
+      route('POST /v1/ferrets/:ferretId/agenda-rules', {
+        ...read,
+        idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/ferrets/:ferretId/agenda-rules' },
+      }),
       // No capability: the board is gated by who acts (docs/grants.md). Applied once per request id for every caller (CORE-6b):
       // an answer replayed up to a week later (the phone's outbox retries after days offline) is the same answer with one
       // effect; `409 outcome_unknown` means read the board.

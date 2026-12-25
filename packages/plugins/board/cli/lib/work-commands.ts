@@ -225,6 +225,8 @@ export interface WorkDeps {
   readonly output: BoardOutput;
   readonly files: TextFiles;
   readonly binary: string;
+  /** Whether Loops is off on this machine: then no answer says a word of a loop. Absent: it is on. */
+  readonly loopsOff?: (() => Promise<boolean>) | undefined;
 }
 
 export class WorkController {
@@ -264,8 +266,16 @@ export class WorkController {
     const made = response.made.length === 0 ? '' : `; made ${response.made.map(formatTaskRef).join(', ')}`;
     // A tiny ask of his goes to work in the same write: there is no spec to write, so say that instead of "next: spec".
     if (response.card.work.stage === 'work') {
+      const asked =
+        (await this.deps.loopsOff?.()) === true
+          ? ''
+          : '. If the owner asked for a loop and none could run here, say so on that item: "You asked for a loop. None could run: <why>."';
       return this.deps.output.success(
+<<<<<<< ceb673712e15290125350de664903b7305ed5a8b
         `${formatTaskRef(response.card)} triaged — tiny, low risk and clear: it is at work (lane ${response.card.lane}), no spec; do it, check it yourself, then put the result on ONE item (\`${this.deps.binary} agenda add --file f\`). The item says whether the change is committed; if not: "It lies in the folder, not committed", with the choice "Commit it". Commit it yourself only where the project's or the owner's rules allow it. If the owner asked for a loop and none could run here, say so on that item: "You asked for a loop. None could run: <why>."${made}.${endRoundsLine(response)}${titleStays(response, title)}${saysLines(response)}`,
+=======
+        `${formatTaskRef(response.card)} triaged — tiny, low risk and clear: it is at work (lane ${response.card.lane}), no spec; do it, check it yourself, then put the result on ONE item (\`${this.deps.binary} agenda add --file f\`). The item says whether the change is committed; if not: "It lies in the folder, not committed", with the choice "Commit it". Commit it yourself only where the project's or the owner's rules allow it${asked}${made}.${endRoundsLine(response)}${titleStays(response, title)}`,
+>>>>>>> 947915bcc301af29fc9eaf4edd0dfa26096a069a
       );
     }
     const moveLine = `${planFirst(response, request.loop?.answer === 'yes', this.deps.binary)}${formatTaskRef(response.card)} triaged — next: ${response.route ?? 'spec'}${made}. Move it with \`${this.deps.binary} task stage ${response.card.id} <stage>\`${response.rounds === undefined ? '' : `.${endRoundsLine(response)}`}${titleStays(response, title)}${saysLines(response)}`;

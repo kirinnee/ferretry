@@ -172,16 +172,18 @@ describe('the composer under an open ask', () => {
     expect(await goTo({ ...CHOICE, state: 'answered' })).toBeUndefined();
   });
 
-  it('puts the words in one order: about, background, where we are, what I need, the options, the ferret’s other tabs', async () => {
+  it('puts the words in one order: about, background, where we are, the links, what I need, the options, the ferret’s other tabs', async () => {
     const { root } = await open(CHOICE, [
       { name: 'Where we are', body: 'All counted.' },
       { name: 'Numbers', body: 'forty two' },
+      { name: 'Links', body: '- [The seed list](<https://example.test/seeds>): What we grow' },
     ]);
     const parts = [...root.querySelectorAll<HTMLElement>('[data-ask-part], [data-ask-answer], [data-answer]')];
     expect(parts.map(part => part.dataset.askPart ?? (part.dataset.answer === undefined ? 'need' : 'option'))).toEqual([
       'about',
       'background',
       'where',
+      'links',
       'need',
       'option',
       'option',
@@ -189,6 +191,11 @@ describe('the composer under an open ask', () => {
     ]);
     expect(root.querySelector('[data-recommended]')?.textContent).toContain('Home server');
     expect(root.querySelectorAll('[data-recommended]')).toHaveLength(1);
+    // The links the text does not hold are open: name, address and meaning, with nothing to tap first.
+    const links = root.querySelector('[data-ask-part="links"]');
+    expect(links?.querySelector('a')?.getAttribute('href')).toBe('https://example.test/seeds');
+    expect(links?.textContent).toContain('The seed list: What we grow');
+    expect(links?.querySelector('[aria-expanded]')).toBeNull();
     // A further tab is one tap away, not a wall of text.
     expect(root.textContent).not.toContain('forty two');
     await click(root, { text: 'Numbers' });
