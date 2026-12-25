@@ -35,6 +35,11 @@ describe('the Board instruction', () => {
     expect(BOARD_RULE).toContain(
       "Never tiny: sign-in, money, deleting, going live. These always get a spec and the owner's yes, also when the idea is yours",
     );
+    // A ferret called a new entry code small and low risk, and changed the files before any plan or yes.
+    expect(BOARD_RULE).toContain('Sign-in is all that decides who gets in: a code, a pass, a key.');
+    expect(BOARD_RULE).toContain(
+      'In these four change no file before the yes: triage as its own command and read its whole answer.',
+    );
   });
 
   // The owner, 25 Dec 2026: "make sure tasks are just tasks, without loops".
