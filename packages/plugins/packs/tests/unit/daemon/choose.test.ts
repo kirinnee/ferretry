@@ -90,7 +90,7 @@ describe('which model --auto starts on', () => {
   });
 
   describe('the sentence shown before a start', () => {
-    const none = { models: [], families: [], unknown: [], askFirst: [], askFirstFamilies: [], cut: false };
+    const none = { models: [], families: [], unknown: [], askFirst: [], askFirstFamilies: [], loose: [], cut: false };
     const preview = (available: readonly PackModelOption[], bans: Parameters<typeof autoSentence>[2] = none) =>
       autoSentence(available, { by: 'owner' }, bans);
 
@@ -101,6 +101,7 @@ describe('which model --auto starts on', () => {
         unknown: ['old-y-9'],
         askFirst: [],
         askFirstFamilies: [],
+        loose: [],
         cut: false,
       });
       expect(shown).toEqual({
@@ -128,6 +129,15 @@ describe('which model --auto starts on', () => {
       expect(unreadSentence(long, { by: 'owner' })).toBe(words);
       expect(unreadSentence(long, { by: 'owner', model: 'a' })).toBeUndefined();
       expect(unreadSentence(none, { by: 'owner' })).toBeUndefined();
+    });
+
+    test('a condition tied to no model is told, and Auto starts nothing; a named model is not touched', () => {
+      const loose = { ...none, loose: ['ask me first'] };
+      const words =
+        'Not understood: "ask me first" (it ties to no model), so Auto starts nothing. Say which model it is about, or name a model.';
+      expect(preview([option('a', { named: 1 })], loose)).toEqual({ ready: false, sentence: words });
+      expect(unreadSentence(loose, { by: 'owner' })).toBe(words);
+      expect(unreadSentence(loose, { by: 'owner', model: 'a' })).toBeUndefined();
     });
 
     test('the first name in the sentence is the model that starts (one reading)', () => {

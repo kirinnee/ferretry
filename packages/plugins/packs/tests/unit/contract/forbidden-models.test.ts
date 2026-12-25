@@ -282,6 +282,75 @@ describe('a condition Auto cannot meet by itself ties a model to the owner’s y
     });
   });
 
+  test.each([
+    ['its own sentence, after the model', 'Use model-a. model-b: hard work. Ask me first.', ['model-a'], ['model-b']],
+    ['its own sentence, "only with my yes"', 'Use model-a, model-b. Only with my yes.', [], ['model-a', 'model-b']],
+    ['"needs my approval"', 'Chores: model-a. model-b needs my approval.', ['model-a'], ['model-b']],
+    ['"only on my request"', 'Chores: model-a. model-c only on my request.', ['model-a'], ['model-c']],
+    ['"with my approval"', 'Chores: model-a. model-c with my approval.', ['model-a'], ['model-c']],
+    [
+      'ahead, with a comma, the NEXT name is the one',
+      'Use model-a, ask me first before model-b.',
+      ['model-a'],
+      ['model-b'],
+    ],
+    ['ahead with "and"', 'Use model-a and ask me first before model-b.', ['model-a'], ['model-b']],
+    ['ahead in brackets', 'Everyday model-a (ask me first before model-b).', ['model-a'], ['model-b']],
+    ['the words lead straight to the name', 'Everyday model-a, only with my yes model-b.', ['model-a'], ['model-b']],
+    [
+      'two after the words',
+      'Use model-a for all, and only after my OK model-b or model-c.',
+      ['model-a'],
+      ['model-b', 'model-c'],
+    ],
+  ])('the words and the name they are about: %s', (_what, prompt, allowed, askFirst) => {
+    const result = run(prompt);
+    expect(result.allowed.toSorted()).toEqual([...allowed].toSorted());
+    expect(result.askFirst.toSorted()).toEqual([...askFirst].toSorted());
+    expect(result.never).toEqual([]);
+  });
+
+  test('words that tie to no model at all are told, and not guessed', () => {
+    expect(promptBans('Ask me first.', vocabulary).loose).toEqual(['ask me first']);
+    expect(promptBans('Chores: model-a. Ask me first.', vocabulary).loose).toEqual([]);
+  });
+
+  test.each([
+    [
+      'a family beside a named model, ahead',
+      'Ask me first before model-b or any Astra model. Chores: nova-astra-1, model-a.',
+      ['model-a'],
+      ['model-b', 'nova-astra-1'],
+      ['astra'],
+    ],
+    [
+      'a family beside a named model, before the words',
+      'model-b and Astra models only with my yes. Chores: nova-astra-1, model-a.',
+      ['model-a'],
+      ['model-b', 'nova-astra-1'],
+      ['astra'],
+    ],
+    [
+      'a family in a list with a name, then a way on',
+      'Everyday model-a, Astra models only with my yes, then nova-astra-1.',
+      [],
+      ['model-a', 'nova-astra-1'],
+      ['astra'],
+    ],
+    [
+      'the maker as the family',
+      'Any Acme model only with my yes. Planning: model-a, gpt-6.2-sol.',
+      [],
+      ['model-a', 'gpt-6.2-sol'],
+      ['acme'],
+    ],
+  ])('%s', (_what, prompt, allowed, askFirst, families) => {
+    const result = run(prompt);
+    expect(result.allowed.toSorted()).toEqual([...allowed].toSorted());
+    expect(result.askFirst.toSorted()).toEqual([...askFirst].toSorted());
+    expect(result.families).toEqual(families);
+  });
+
   test('a family: before the words, or after them, with no model named in the clause', () => {
     expect(run('Chores: nova-astra-1, model-a. Astra models only with my yes.')).toEqual({
       allowed: ['model-a'],
@@ -357,6 +426,14 @@ describe('a dashed word that is no family word names only the models that carry 
       forbidden: [],
       unknown: [],
     });
+  });
+
+  test.each([
+    ['Never nova-6.3-sol. Review: nova-6.2-sol, nova-6.', ['nova-6.2-sol', 'nova-6'], ['nova-6.3-sol']],
+    ['Never nova-6.1-old; nova-6.2-sol for review.', ['nova-6.2-sol'], ['nova-6.1-old']],
+    ['Never opal-5.1. Planning: opal-5-pro.', ['opal-5-pro'], ['opal-5.1']],
+  ])('a name with a dot is compared whole: %s', (prompt, allowed, unknown) => {
+    expect(run(prompt)).toEqual({ allowed, forbidden: [], unknown });
   });
 
   test('the family a dashed word names is shown as written', () => {
