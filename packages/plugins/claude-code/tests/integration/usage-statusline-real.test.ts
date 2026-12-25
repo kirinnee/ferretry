@@ -22,7 +22,8 @@ beforeEach(() => {
 afterEach(() => rmSync(folder, { recursive: true, force: true }));
 
 /** Runs the command as Claude does: through `sh`, the payload on stdin. */
-const run = (command: string, stdin = '{}'): { out: string; code: number } => {
+const TURN = '{"rate_limits":{"five_hour":{"used_percentage":96}}}';
+const run = (command: string, stdin = TURN): { out: string; code: number } => {
   const done = Bun.spawnSync(['sh', '-c', command], {
     stdin: new TextEncoder().encode(stdin),
     env: { PATH: process.env.PATH ?? '', CALLS: calls, FY_CREDENTIAL: 'another-login' },
@@ -71,7 +72,7 @@ describe('the status line a launch carries', () => {
     const line = usageStatusLine({ fyCommand: fy, login: 'claude-main', stamp: join(folder, USAGE_STAMP_FILE) });
 
     run(line.command);
-    const second = run(line.command, 'x'.repeat(200_000));
+    const second = run(line.command, `${TURN}${'x'.repeat(200_000)}`);
 
     should(second).eql({ out: '', code: 0 });
   });
@@ -80,11 +81,11 @@ describe('the status line a launch carries', () => {
     const own = 'cat; echo " | mine"; exit 3';
     const line = usageStatusLine({ fyCommand: fy, login: 'claude-main', stamp: join(folder, USAGE_STAMP_FILE), own });
 
-    const first = run(line.command, 'turn-json');
-    const second = run(line.command, 'turn-json');
+    const first = run(line.command, `${TURN} turn-json`);
+    const second = run(line.command, `${TURN} turn-json`);
 
-    should(first).eql({ out: 'turn-json | mine\n', code: 3 });
-    should(second).eql({ out: 'turn-json | mine\n', code: 3 });
+    should(first).eql({ out: `${TURN} turn-json | mine\n`, code: 3 });
+    should(second).eql({ out: `${TURN} turn-json | mine\n`, code: 3 });
     should(starts().length).equal(1);
   });
 
@@ -101,5 +102,37 @@ describe('the status line a launch carries', () => {
 
     should(existsSync(join(folder, 'pwned'))).equal(false);
     should(starts()).eql(["a'b; touch " + join(folder, 'pwned') + " statusline --then echo 'hi'"]);
+  });
+
+  it('should spend the 30 second stamp only on a call that carries a number: the call at the start of a session has none', () => {
+    const stamp = join(folder, USAGE_STAMP_FILE);
+    const line = usageStatusLine({ fyCommand: fy, login: 'claude-main', stamp });
+    const start = '{"session_id":"s1","model":{"id":"m"}}';
+
+    // Claude runs the line at its start with no number in it, twice in two seconds, before any answer.
+    run(line.command, start);
+    run(line.command, start);
+    should(starts()).eql([]);
+    should(existsSync(stamp)).equal(false);
+
+    // The first call that carries the number still starts fy, at once.
+    run(line.command);
+    should(starts()).eql(['claude-main statusline']);
+  });
+
+  it("should still run the person's own line with the same input and exit code on a call without a number", () => {
+    const own = 'cat; echo " | mine"; exit 3';
+    const line = usageStatusLine({ fyCommand: fy, login: 'claude-main', stamp: join(folder, USAGE_STAMP_FILE), own });
+
+    const start = run(line.command, 'no-number-json');
+
+    should(start).eql({ out: 'no-number-json | mine\n', code: 3 });
+    should(starts()).eql([]);
+  });
+
+  it('should read the whole input of a call without a number when the person has no line of their own', () => {
+    const line = usageStatusLine({ fyCommand: fy, login: 'claude-main', stamp: join(folder, USAGE_STAMP_FILE) });
+
+    should(run(line.command, 'x'.repeat(200_000))).eql({ out: '', code: 0 });
   });
 });
