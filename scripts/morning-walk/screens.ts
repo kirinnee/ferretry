@@ -12700,7 +12700,7 @@ async function s109(rig: Rig, w: World): Promise<void> {
         for (const held of pending)
           await rig.api(m, 'POST', '/v1/config/confirm', { path: held.path, etag: held.etag });
       };
-      const names = mode === 'only' ? ['la'] : mode === 'same' ? ['la', 'lb'] : ['la', 'lb', 'lc'];
+      const names = mode === 'only' || mode === 'cap' ? ['la'] : mode === 'same' ? ['la', 'lb'] : ['la', 'lb', 'lc'];
       const models: Record<string, string> = {
         la: 'claude-haiku-5-5',
         lb: 'claude-haiku-5-5',
@@ -12743,7 +12743,7 @@ async function s109(rig: Rig, w: World): Promise<void> {
       const accounts = names.map(n => `  - agent: claude-${n}\n    model: ${models[n]}\n`).join('');
       const wst = await putFile(
         'warden.yaml',
-        `enabled: true\nlayers: { jev: false, llm: true }\ncaps: { investigationUsdPerDay: 5, maxInvestigationsPerHour: 20 }\nmaxAssignedWardens: 1\nfailover: { policy: round_robin }\naccounts:\n${accounts}`,
+        `enabled: true\nlayers: { jev: false, llm: true }\ncaps: { investigationUsdPerDay: ${mode === 'cap' ? (process.env.MW_CAP_USD ?? '0.0002') : '5'}, maxInvestigationsPerHour: 20 }\nmaxAssignedWardens: 1\nfailover: { policy: round_robin }\naccounts:\n${accounts}`,
       );
       await confirmHeld();
       api.seen(
@@ -12786,6 +12786,15 @@ async function s109(rig: Rig, w: World): Promise<void> {
               `the first investigator ${prev} stopped by the walk: exit ${String(st.code)} ${flat(st.out + st.err).slice(0, 120)}`,
             );
             await sleep(20_000);
+            if (mode === 'cap')
+              for (let p = 0; p < 30; p += 1) {
+                const stt = await rig.api(m, 'GET', '/v1/warden/status');
+                api.seen(
+                  `CAP status poll ${String(p)} (${String(p * 20)} s after the stop): HTTP ${String(stt.status)} ${flat(stt.text).slice(0, 900)}`,
+                );
+                if (/"investigationUsd":0\.0*[1-9]|"investigationUsd":[1-9]/u.test(stt.text)) break;
+                await sleep(20_000);
+              }
             inv = await rig.api(m, 'POST', '/v1/warden/investigate', { ferret: id, note: 'walk look 2' });
             api.seen(`look 2 re-asked after the stop: HTTP ${String(inv.status)} ${flat(inv.text).slice(0, 200)}`);
           }
