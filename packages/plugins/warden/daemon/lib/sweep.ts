@@ -122,7 +122,7 @@ import {
   wardenDetectOptions,
 } from './config.ts';
 import { recordWardenAsk, recordWardenJevCheck, wardenAskActor, wardenHistory, withDailyRollup } from './daily.ts';
-import type { WardenAnomaly, WardenDetectResult } from './detect.ts';
+import type { WardenAnomaly, WardenAnomalyKind, WardenDetectResult } from './detect.ts';
 import type { WardenReadScope } from './ferret-view.ts';
 import { detectAnomalies, fingerprintAnomalies, isWardenScannableStatus } from './detect.ts';
 import {
@@ -695,6 +695,19 @@ interface TriageBudget {
 
 /** How many logins one spawn tries before it waits for the next sweep. */
 const MAX_SPAWN_ATTEMPTS = 3;
+
+/** The account and model the last look ran on, read from the records the Warden keeps anyway (no new fact is stored). */
+export function lastLookOf(state: WardenRuntimeState): { readonly last?: { readonly agent: string; readonly model?: string } } {
+  const latest = (state.investigations ?? [])
+    .filter(record => record.agent !== undefined)
+    .reduce<WardenInvestigationRecord | undefined>(
+      (best, record) => (best === undefined || record.startedAt > best.startedAt ? record : best),
+      undefined,
+    );
+  return latest?.agent === undefined
+    ? {}
+    : { last: { agent: latest.agent, ...(latest.model === undefined ? {} : { model: latest.model }) } };
+}
 
 /** The one field the run view carries that is not an anomaly list. */
 interface EscalationOutcome {
@@ -1666,8 +1679,28 @@ export class WardenSweepService {
           stopCapability: capability,
         },
         { targetId },
+        // A second look on a ferret: never on its own login, never on the account or model of the last look.
+        target.config.agent === undefined ? {} : { ownLogin: target.config.agent },
       );
       state = result.state;
+      if (result.nobodyElse === true) {
+        // Only the ferret's own login could look at it, and a look on that login is never made: its lead is told once per cooldown
+        // (the flag that stands is the owner's Needs you). Nothing was started, charged or struck.
+        const name = target.config.teammate === undefined ? targetId.slice(0, 8) : displayAgentName(target.config.teammate);
+        const heard = await this.tellLead({
+          state,
+          fleet: input.fleet,
+          sessionId: targetId,
+          anomalyKind: anomaly.kind,
+          at: input.at,
+          message: `Warden notice about your ferret ${name} (${targetId}): nobody else could look at it. The only login the Warden may use for a second look is its own, and a look on that login is never made. Look at it yourself, or add another login to the Warden.`,
+          detail: 'Nobody else could look at it.',
+        });
+        state = heard.state;
+        if (heard.refused === true) deferred.push(targetId);
+        else nextCooldowns = { ...nextCooldowns, [targetId]: input.at };
+        continue;
+      }
       if (result.started === undefined) {
         // The internet is down (the start chokepoint refused): the target is queued, never charged or cooled.
         if (result.exhausted || result.held === true || result.offline === true) {
@@ -3159,7 +3192,7 @@ export class WardenSweepService {
     readonly state: WardenRuntimeState;
     readonly fleet: readonly WardenFleetSession[];
     readonly sessionId: string;
-    readonly anomalyKind: 'input_stuck' | 'inbox_stuck';
+    readonly anomalyKind: WardenAnomalyKind;
     readonly at: string;
     readonly message: string;
     readonly detail: string;
@@ -3729,6 +3762,7 @@ export class WardenSweepService {
     state: WardenRuntimeState,
     request: Omit<WardenSpawnRequest, 'agent' | 'model'>,
     context: Readonly<Record<string, unknown>>,
+    rotation?: { readonly ownLogin?: string },
   ): Promise<{
     readonly state: WardenRuntimeState;
     readonly started?: {
@@ -3740,6 +3774,8 @@ export class WardenSweepService {
     };
     readonly exhausted: boolean;
     readonly held?: true;
+    /** Only the ferret's own login could look at it: nothing was started; its lead is told. */
+    readonly nobodyElse?: true;
     /** The start chokepoint refused: the internet is down. Nothing was started, struck, charged or named. */
     readonly offline?: true;
     readonly error?: unknown;
@@ -3756,9 +3792,10 @@ export class WardenSweepService {
     let investigator = issued.name;
     if (investigator === undefined) return { state: next, exhausted: false, error: NO_INVESTIGATOR_NAME };
     for (let attempt = 0; attempt < attempts; attempt += 1) {
-      const picked = await this.pickAccount(accounts, config, next, tried);
+      const picked = await this.pickAccount(accounts, config, next, tried, rotation);
       next = picked.state;
       if (this.ports.investigationsHeld?.() === true) return { state: next, exhausted: false, held: true };
+      if (picked.nobodyElse === true) return { state: next, exhausted: false, nobodyElse: true };
       if (picked.account === undefined) return { state: next, exhausted: attempt === 0, error };
       const start = (
         teammate: string,
@@ -3842,10 +3879,13 @@ export class WardenSweepService {
     config: WardenConfig,
     state: WardenRuntimeState,
     tried: ReadonlySet<string> = new Set(),
+    rotation?: { readonly ownLogin?: string },
   ): Promise<{
     readonly state: WardenRuntimeState;
     readonly account?: WardenAccount;
     readonly selection: WardenSelectionProvenance;
+    /** Every login that could look is the ferret's own: nothing was started, struck or counted as exhaustion. */
+    readonly nobodyElse?: true;
   }> {
     const policy = effectiveFailoverConfig(config.failover).policy;
     // No login at all is not an exhausted one: nothing failed, so nothing is journalled or raised.
@@ -3869,8 +3909,17 @@ export class WardenSweepService {
       state: reconciled.state,
       nowMs,
       excluded: tried,
+      ...(rotation === undefined
+        ? {}
+        : { rotation: { ...(rotation.ownLogin === undefined ? {} : { ownLogin: rotation.ownLogin }), ...lastLookOf(state) } }),
     });
 
+    if (selection.exhausted && selection.nobodyElse === true)
+      return {
+        state: { ...state, failover: reconciled.state },
+        selection: { policy, selection: 'preferred', configuredFirst, skipped: selection.reasons },
+        nobodyElse: true,
+      };
     // Every login left has failed to start this spawn: that is not exhaustion, and nothing is recorded.
     if (selection.exhausted && tried.size > 0)
       return {
@@ -3901,6 +3950,10 @@ export class WardenSweepService {
         reason: 'preferred account unhealthy',
       });
     }
+    // A preference that could not be kept is said once in the journal: the look still runs, on the best that is left.
+    for (const sentence of selection.relaxed ?? [])
+      this.ports.journal.record('fleet.warden_rotation_relaxed', { agent: selection.account.agent, sentence });
+    const relaxedNote = selection.relaxed?.[0];
     return {
       state: { ...state, failover: selection.state },
       account: selection.account,
@@ -3908,7 +3961,7 @@ export class WardenSweepService {
         policy,
         selection: selection.reason,
         configuredFirst: configuredFirst === '' ? selection.account.agent : configuredFirst,
-        skipped: selection.skipped,
+        skipped: relaxedNote === undefined ? selection.skipped : { ...selection.skipped, rotation: relaxedNote },
       },
     };
   }
