@@ -38,8 +38,9 @@
  * The rules are always on and spend nothing; Jev and investigations are each an opt-in LAYER with a
  * daily cap counted per UTC day. A cap that is reached turns off its own layer until midnight, and the
  * status says so. An investigation is priced from its own transcript after it finishes, so while one is
- * still unpriced its cost is estimated from the average of the ones that were — an estimate used only
- * to GATE, never shown as spend.
+ * still unpriced its cost is estimated at the DEAREST one ever priced, and at least {@link UNPRICED_FLOOR_USD}
+ * — an estimate used only to GATE, never shown as spend (the savings line keeps the honest average). The real
+ * price replaces the estimate the moment it lands.
  *
  * ═══ JEV IS ASKED ONCE PER FLAG ═══
  *
@@ -135,6 +136,8 @@ export interface WardenInvestigationRecord {
 export interface WardenCostAverage {
   readonly count: number;
   readonly totalUsd: number;
+  /** The dearest priced investigation ever (an unpriced one is gated at it). Absent before the first one is priced after this field came. */
+  readonly maxUsd?: number;
 }
 
 /** The guard's own health: the last failure, and a back-off a rate limit or an overload asked for. */
@@ -155,6 +158,24 @@ const EMPTY_TRIAGE_DAY = (day: string): WardenTriageDay => ({
 export function triageDayFor(stored: WardenTriageDay | undefined, nowMs: number): WardenTriageDay {
   const day = utcDay(nowMs);
   return stored?.day === day ? stored : EMPTY_TRIAGE_DAY(day);
+}
+
+/**
+ * What an investigation WITHOUT a price counts as, at the least: a look whose cost never got a price must never count as nothing, and
+ * a first one with nothing to compare with is gated at a dollar.
+ */
+export const UNPRICED_FLOOR_USD = 1;
+
+/**
+ * What one investigation with no price is gated at: the dearest look ever priced (the stored maximum, or a priced record still in the
+ * list when the maximum was not stored yet), and never less than {@link UNPRICED_FLOOR_USD}. Used only to GATE; never shown as spend.
+ */
+export function unpricedInvestigationUsd(
+  average: WardenCostAverage | undefined,
+  records: readonly WardenInvestigationRecord[],
+): number {
+  const dearestOfRecords = records.reduce((most, record) => Math.max(most, record.costUsd ?? 0), 0);
+  return Math.max(UNPRICED_FLOOR_USD, average?.maxUsd ?? 0, dearestOfRecords);
 }
 
 /** The average priced investigation, or `undefined` when none has ever been priced. */
@@ -232,15 +253,15 @@ export interface WardenSpendInput {
 /**
  * Today's spend against both caps. Either, both or neither may be hit: each is its own layer's.
  *
- * An unpriced investigation is gated at the average priced one: it has happened and it will cost
- * something, and gating it at zero would let a run of unpriced investigations walk straight past the
- * cap. With no priced investigation ever, it gates at zero and the hourly limit is what bounds it.
+ * An unpriced investigation is gated at the DEAREST priced one, and at least a dollar: it has happened and it will cost
+ * something, and gating it at zero (or at an average) would let a run of unpriced investigations walk straight past the
+ * cap. It holds back the NEXT looks only: a look that already runs is never stopped by it.
  */
 export function wardenSpend(input: WardenSpendInput): WardenSpend {
   const today = startedOn(input.records, input.today.day);
   const investigationUsd = today.reduce((sum, record) => sum + (record.costUsd ?? 0), 0);
   const pending = today.filter(record => record.costUsd === undefined).length;
-  const average = averageInvestigationUsd(input.average) ?? 0;
+  const average = unpricedInvestigationUsd(input.average, input.records);
   const estimate = investigationUsd + pending * average;
   const hour = utcHour(input.nowMs);
   const hourEstimate = today

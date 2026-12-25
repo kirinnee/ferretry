@@ -250,6 +250,7 @@ const InvestigationRecordSchema = z.object({
 const CostAverageSchema = z.object({
   count: z.number().int().min(0),
   totalUsd: z.number().finite().min(0),
+  maxUsd: z.number().finite().min(0).optional(),
 }) satisfies z.ZodType<unknown, WardenCostAverage>;
 
 const GuardHealthSchema = z.object({
