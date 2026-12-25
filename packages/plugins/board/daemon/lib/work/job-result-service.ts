@@ -142,7 +142,17 @@ export class ResultService {
     if (!(await this.ports.items.known(entry)))
       await this.ports.items.raise(
         entry,
-        { task, by: '', words: result.words, reviewed: true, notes: result.notes, checks: result.checks, byLoop: true },
+        {
+          task,
+          by: '',
+          words: result.words,
+          // A round of other ferrets passed a pass; nobody reviewed a repair.
+          reviewed: result.repair === undefined,
+          notes: result.notes,
+          checks: result.checks,
+          byLoop: true,
+          ...(result.repair === undefined ? {} : { repair: result.repair }),
+        },
         task,
       );
     return { raised: true };

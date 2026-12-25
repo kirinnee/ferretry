@@ -23,6 +23,8 @@ export interface ResultRecord {
   readonly checks: readonly string[];
   /** The loop handed it in: the words are the loop's own, not a ferret's closing words. */
   readonly byLoop: boolean;
+  /** The result of a repair of a pass's small notes, and whether its commit was added; absent: a pass or another result. */
+  readonly repair?: 'landed' | 'not-landed';
 }
 
 /** The owner's own ask that was triaged. A helper's task, and one a ferret began for itself, end with their lead. */
@@ -42,6 +44,15 @@ const MAX_NOTES_SHOWN = 15;
 
 const clipped = (words: string): string => (words.length > MAX_WORDS ? clipAtWord(words, MAX_WORDS) : words);
 
+/** The first line: what happened, and never a review that did not take place. */
+const premiseOf = (record: ResultRecord): string => {
+  if (record.repair === 'landed') return 'The loop passed it. Then one ferret repaired the small notes. No other ferret reviewed the repair.';
+  if (record.repair === 'not-landed')
+    return 'The loop passed it. One ferret tried to repair the small notes, but its repair was not added. No other ferret reviewed it.';
+  if (record.byLoop) return 'The loop passed it: other ferrets reviewed it.';
+  return record.reviewed ? 'One other ferret reviewed it.' : 'Finished without a loop.';
+};
+
 /** What the owner reads under the title. */
 export const resultWords = (record: ResultRecord): { readonly premise: string; readonly context: string } => {
   const said = record.words === '' ? '' : record.byLoop ? clipped(record.words) : `${record.by} says: ${clipped(record.words)}`;
@@ -55,9 +66,7 @@ export const resultWords = (record: ResultRecord): { readonly premise: string; r
       ? ''
       : [`Small notes (${String(record.notes.length)}):`, ...shown, ...(more > 0 ? [`...and ${String(more)} more.`] : [])].join('\n');
   return {
-    premise: record.byLoop
-      ? 'The loop passed it: other ferrets reviewed it.'
-      : record.reviewed
+    premise: premiseOf(record)
         ? 'One other ferret reviewed it.'
         : 'Finished without a loop.',
     context: [said, checks, notes].filter(part => part !== '').join('\n\n'),

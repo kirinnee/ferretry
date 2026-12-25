@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import type { RepairPressed, Task, TaskId } from '../../../contract/index.ts';
+import type { LoopResult, RepairPressed, Task, TaskId } from '../../../contract/index.ts';
 import {
   closingWords,
   finishOf,
@@ -359,6 +359,45 @@ describe('the words and presses of a loop’s result', () => {
     should(parseResultEntry(passEntry(ID, 5))).equal('F1');
     should(parsePassEntry(passEntry(ID, 5))).eql({ task: 'F1', at: 5 });
     should(parsePassEntry('no-review:F1:v1')).be.undefined();
+  });
+});
+
+describe('the result of a repair of the small notes', () => {
+  const REPAIRED: LoopResult = { at: PASS.at + 1, words: 'Its commit is on loop/F1.', checks: ['unit tests'], notes: [], repair: 'landed' };
+  const record = (more: Partial<ResultRecord> = {}): ResultRecord => ({
+    task: job(),
+    by: '',
+    words: REPAIRED.words,
+    reviewed: false,
+    notes: [],
+    checks: REPAIRED.checks,
+    byLoop: true,
+    repair: 'landed',
+    ...more,
+  });
+  it('should say the loop passed it, one ferret repaired it and nobody reviewed the repair', () => {
+    should(resultWords(record()).premise).equal(
+      'The loop passed it. Then one ferret repaired the small notes. No other ferret reviewed the repair.',
+    );
+  });
+  it('should say so first when the repair was not added, and claim no review', () => {
+    const { premise } = resultWords(record({ repair: 'not-landed', checks: [] }));
+    should(premise).startWith('The loop passed it. One ferret tried to repair the small notes, but its repair was not added.');
+    should(premise).not.containEql('other ferrets reviewed');
+  });
+  it('should be a NEW item beside the pass, with the repair’s own time, and not marked as reviewed', async () => {
+    const { world, service } = rig(job('work', []));
+    await service.handIn(ID, PASS);
+    should(await service.handIn(ID, REPAIRED)).eql({ raised: true });
+    should(world.raised.map(each => each.entry)).eql([passEntry(ID, PASS.at), passEntry(ID, REPAIRED.at)]);
+    should(world.raised[1]?.record).match({ reviewed: false, repair: 'landed', notes: [], byLoop: true });
+    should(world.raised[0]?.record.repair).be.undefined();
+  });
+  it('should be one item when the repair is told twice', async () => {
+    const { world, service } = rig(job('work', []));
+    await service.handIn(ID, REPAIRED);
+    await service.handIn(ID, REPAIRED);
+    should(world.raised).have.length(1);
   });
 });
 

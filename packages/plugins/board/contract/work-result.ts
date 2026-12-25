@@ -1,6 +1,7 @@
 /**
- * THE RESULT A LOOP HANDS THE BOARD WHEN IT PASSES (`work.loopResult`): the Board raises the owner's one result item from it, at
- * once, before the task is built. The item is keyed by the time of the pass, so a hand-in told twice (a crash, a retry) is one item.
+ * THE RESULT A LOOP HANDS THE BOARD (`work.loopResult`): when it passes, and again when the one ferret that repairs its small notes is
+ * through. The Board raises the owner's result item from it, at once, before the task is built. The item is keyed by the time in the
+ * record (`at`), so a hand-in told twice (a crash, a retry) is one item; a repair has a time of its own, never the pass's.
  * What the owner reads under it are the loop's words, the checks that were green and the small notes; with notes there is a second
  * press, "Repair them all", which the Board gives to whoever repairs (`ResultRepair`, in `hooks.ts`).
  */
@@ -17,6 +18,11 @@ export const LoopResultSchema = z.strictObject({
   checks: z.array(Line(300)).max(30),
   /** The small notes, one line each; none: no second press. */
   notes: z.array(Line(400)).max(50),
+  /**
+   * Set only by the result of a REPAIR of the small notes: its commit is on the loop's branch (`landed`) or is not (`not-landed`). Absent: a
+   * pass. No other ferret reviewed a repair, so the item never says one did.
+   */
+  repair: z.enum(['landed', 'not-landed']).optional(),
 });
 export type LoopResult = z.infer<typeof LoopResultSchema>;
 
