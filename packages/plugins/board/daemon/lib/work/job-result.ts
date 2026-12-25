@@ -75,6 +75,20 @@ export const finishOf = (task: Pick<Task, 'work' | 'history' | 'createdAt'>): Fi
   return finished === undefined ? undefined : { begunAt: task.history[begun]?.at ?? task.createdAt, at: finished.at };
 };
 
+/** Where a result of this finish can begin: the finish before it, else when the task was made. */
+export const roomForResult = (task: Pick<Task, 'history' | 'createdAt'>, finish: Finish): string =>
+  task.history.findLast(
+    event =>
+      event.type === 'staged' && FINISHED.includes(event.to) && Date.parse(event.at) < Date.parse(finish.begunAt),
+  )?.at ?? task.createdAt;
+
+/**
+ * Whether a Got it from BEFORE this work began can be its result: a ferret that built first and was sent back for its plan told the owner then. The caller knows that
+ * it was built by then and nothing was changed since, and that the ferret has no other task an item without a name could be about.
+ */
+export const toldEarlier = (id: TaskId, room: string, item: OwnItem): boolean =>
+  item.gotIt && (item.tasks.length === 0 || item.tasks.includes(id)) && Date.parse(item.at) >= Date.parse(room);
+
 const RESULT = 'result:';
 /** One item per finish: a job that was opened again and finished again has a new result. */
 export const resultEntry = (id: TaskId, finish: Finish): string => `${RESULT}${id}:${String(Date.parse(finish.at))}`;
@@ -98,6 +112,8 @@ export interface OwnItem {
   readonly words: string;
   /** Whether it offers, or offered in an earlier round, to commit the change: only a result does. */
   readonly offersCommit: boolean;
+  /** What he pressed on that offer, when it is the last thing asked on it: `commit`, or anything else (`left`). */
+  readonly answered?: 'commit' | 'left';
   /** The tasks it names; none: it lies on its topic alone. */
   readonly tasks: readonly string[];
   readonly at: string;

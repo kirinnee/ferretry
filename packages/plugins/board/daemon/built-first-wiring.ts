@@ -69,6 +69,8 @@ export interface BuiltFirstNeeds {
     readonly rounds: (task: Task) => Promise<RoundsHere>;
     readonly beforeMove: (id: TaskId, request: WorkStageRequest, caller: BoardCaller) => Promise<void>;
   };
+  /** Moves a tiny task whose result he has to done. Absent: none ends by itself. */
+  readonly resultTold?: (id: TaskId) => Promise<void>;
   readonly note: (id: TaskId, text: string, requestId: string) => Promise<void>;
   readonly tell: (ferret: string, text: string, key: string, about: AlertAbout) => Promise<void>;
   readonly warn: (message: string) => void;
@@ -220,6 +222,15 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
     standing: needs.standing,
     find: needs.asks,
     change: changeOf(needs.kernel, needs.ferrets),
+    ...(needs.resultTold === undefined
+      ? {}
+      : {
+          tinyDone: {
+            heldBy: needs.heldBy,
+            finish: needs.resultTold,
+            watched: async () => await needs.roundRoles()[0]?.watched?.(),
+          },
+        }),
     asks: needs.unreviewed.asks,
     topicOf: needs.unreviewed.topicOf,
     ...(needs.withoutLoop === undefined ? {} : { withoutLoop: needs.withoutLoop }),

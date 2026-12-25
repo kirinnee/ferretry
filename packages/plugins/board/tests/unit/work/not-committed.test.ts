@@ -1,6 +1,12 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { isNotCommitted, missingFact, NOT_COMMITTED, offersCommit } from '../../../daemon/lib/work/not-committed.ts';
+import {
+  isBuiltBefore,
+  isNotCommitted,
+  missingFact,
+  NOT_COMMITTED,
+  offersCommit,
+} from '../../../daemon/lib/work/not-committed.ts';
 import type { RealChange } from '../../../daemon/lib/work/real-change.ts';
 
 const read = (more: Partial<Extract<RealChange, { kind: 'read' }>> = {}): RealChange => ({
@@ -22,6 +28,20 @@ describe('whether a change lies in the folder uncommitted', () => {
   it('should not be claimed when git cannot tell, and be asked again when it had no time', () => {
     should(isNotCommitted({ kind: 'unread', lacks: 'git', why: 'the folder has no git' })).be.false();
     should(isNotCommitted({ kind: 'later', why: 'git took too long' })).be.undefined();
+  });
+});
+
+describe('whether it was built before the work began', () => {
+  const nothing = read({ uncommitted: [] });
+  it('should be so when git shows a change from before and none since', () => {
+    should(isBuiltBefore(read(), nothing)).be.true();
+    should(isBuiltBefore(read({ uncommitted: [], commits: ['a'.repeat(40)] }), nothing)).be.true();
+    should(isBuiltBefore(read(), read())).be.false();
+  });
+  it('should not be so when git shows no change at all, or cannot tell', () => {
+    should(isBuiltBefore(nothing, nothing)).be.false();
+    should(isBuiltBefore(read(), { kind: 'later', why: 'git took too long' })).be.false();
+    should(isBuiltBefore({ kind: 'unread', lacks: 'git', why: 'no git' }, nothing)).be.false();
   });
 });
 

@@ -2,8 +2,10 @@ import { describe, expect, test } from 'bun:test';
 import { AskAnsweredV2 } from '@ferretry/core-asks/contract/v2';
 import { StubAsksV2Store, withAgendas } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
+import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import type { Instant } from '@ferretry/std';
+import { RoundRoles } from '../../../contract/index.ts';
 import { triage } from '../../unit/work/fixtures.ts';
 import { as, boot, makeTask } from './harness.ts';
 
@@ -12,16 +14,43 @@ const NOVA = ferretId('f1');
 const TOPIC = { ferret: 'f1', id: 'A7' };
 
 /** What git answers in the ferret's folder: one commit from long before the task, and the files that lie there uncommitted. */
-const gitSaying = (uncommitted: readonly string[]) => (_program: string, args: readonly string[]) => {
-  const said = (stdout: string) => ({ stdout, stderr: '', exitCode: 0, signal: null });
-  if (args.includes('--is-inside-work-tree')) return said('true\n');
-  if (args.includes('--show-prefix')) return said('\n');
-  if (args.includes('status')) return said(uncommitted.map(path => ` M ${path}\0`).join(''));
-  if (args.includes('-g')) return said(`${'a'.repeat(40)}\0HEAD@{1000}\0commit: long ago\0${'1000'}\n`);
-  return said(`${'a'.repeat(40)}\n`);
-};
+const gitSaying =
+  (uncommitted: readonly string[], committed: boolean) => (_program: string, args: readonly string[]) => {
+    const said = (stdout: string) => ({ stdout, stderr: '', exitCode: 0, signal: null });
+    if (args.includes('--is-inside-work-tree')) return said('true\n');
+    if (args.includes('--show-prefix')) return said('\n');
+    if (args.includes('status')) return said(uncommitted.map(path => ` M ${path}\0`).join(''));
+    if (args.includes('-g') && committed)
+      return said(`${'c'.repeat(40)}\0HEAD@{4102444800}\0commit: the change\0${'4102444800'}\n`);
+    if (args.includes('-g')) return said(`${'a'.repeat(40)}\0HEAD@{1000}\0commit: long ago\0${'1000'}\n`);
+    return said(`${'a'.repeat(40)}\n`);
+  };
 
-const world = async (kind = 'make', size = 'tiny', uncommitted: readonly string[] = []) => {
+/** Loops as the Board sees it, which can say what a watch runs on. */
+const loopsSaying = (watched: () => readonly string[]) =>
+  implementDaemon(
+    definePlugin({
+      ...{ id: 'rounds', title: 'Rounds (fake)', version: '5.0.0', api: 5, core: false, kinds: [] },
+      hooks: { takes: [{ hook: RoundRoles }] },
+    }),
+    {
+      build: () => ({
+        hooks: {
+          'board.round-roles': () => [
+            { id: 'rounds', item: { liveRoles: async () => [], watched: async () => watched() } },
+          ],
+        },
+      }),
+    },
+  );
+
+const world = async (
+  kind = 'make',
+  size = 'tiny',
+  uncommitted: readonly string[] = [],
+  committed = false,
+  watched?: () => readonly string[],
+) => {
   const ferrets = new FakeFerrets();
   ferrets.add({ id: NOVA, name: 'nova', folder: '/work/f1', state: 'working' });
   const time = { now: () => '2026-11-06T09:00:00.000Z' as Instant };
@@ -45,9 +74,9 @@ const world = async (kind = 'make', size = 'tiny', uncommitted: readonly string[
                 }
               : (Reflect.get(target, name) as unknown),
       }),
-    spawn: gitSaying(uncommitted) as never,
+    spawn: gitSaying(uncommitted, committed) as never,
     uses: { conversation: talk },
-    realFerrets: { plugins: [] as never, fakes: { ferrets } },
+    realFerrets: { plugins: (watched === undefined ? [] : [loopsSaying(watched)]) as never, fakes: { ferrets } },
   });
   time.now = () => base.host.clock.now();
   const made = await makeTask(base.host, { title: 'Fix the typing mistake' });
@@ -95,8 +124,10 @@ const world = async (kind = 'make', size = 'tiny', uncommitted: readonly string[
     await sweep();
   };
   const items = () => base.everyAsk().filter(ask => ask.raiseKey?.startsWith('board.result:'));
-  /** The ferret's own item about its task, with one press. */
-  const raisesItself = async () => {
+  /** The ferret's own item about its task, with one press; `named`: it names the task. */
+  const raisesItself = async (named = true) => {
+    // The stand-in counts its own seconds from another day: it goes on from the Board's clock.
+    base.asks.clock += Math.ceil((Date.parse(base.host.clock.now()) - Date.parse(base.asks.at())) / 1_000);
     const id = await base.asks.view('f1').raise(
       {
         kind: 'choice',
@@ -117,14 +148,38 @@ const world = async (kind = 'make', size = 'tiny', uncommitted: readonly string[
           whereWeAre: 'Both words are right.',
           context: '',
         },
-        links: { tasks: [made.id] },
+        links: { tasks: named ? [made.id] : [] },
         rounds: [{ action: { type: 'got-it' } }],
       },
     });
     return id;
   };
   const read = async () => (await talk.sends(NOVA)).sends.map(sent => sent.message);
-  return { ...base, id: made.id, ferrets, says, stage, turnEnds, sweep, quiet, items, read, raisesItself, facts };
+  /** The work begins now: whatever was told before is from before it. */
+  const beginsAgain = async () =>
+    await base.store.write(made.id as never, async current => {
+      const task = current as { readonly history: readonly { readonly seq: number }[] };
+      const event = { seq: (task.history.at(-1)?.seq ?? 0) + 1, at: base.host.clock.now(), actor: { kind: 'daemon' } };
+      const staged = { ...event, type: 'staged', from: 'triage', to: 'work', reason: null, lane: 'doing' };
+      return { task: { ...task, history: [...task.history, staged] } as never, result: undefined };
+    });
+  const stageNow = async () => ((await base.store.get(made.id as never)) as { work: { stage: string } }).work.stage;
+  return {
+    ...base,
+    id: made.id,
+    ferrets,
+    says,
+    stage,
+    turnEnds,
+    sweep,
+    quiet,
+    items,
+    read,
+    raisesItself,
+    facts,
+    beginsAgain,
+    stageNow,
+  };
 };
 
 describe('a tiny job', () => {
@@ -232,6 +287,83 @@ describe('a tiny job', () => {
     w.host.emit(AskAnsweredV2, { ask: item.id as never, answerId: answer?.answerId as never, raiser: 'board' });
     await w.host.settle();
     expect((await w.read()).slice(before)).toEqual([]);
+    await w.host.stop();
+  });
+
+  test('its ferret told the result and says no done: the task ends by itself, and he gets no second item', async () => {
+    const w = await world('make', 'tiny', [], true, () => []);
+    await w.raisesItself();
+    await w.turnEnds();
+    expect(await w.stageNow()).toBe('work');
+    await w.quiet();
+    expect(await w.stageNow()).toBe('done');
+    await w.sweep();
+    expect(w.items()).toHaveLength(0);
+    await w.host.stop();
+  });
+
+  test('with nothing told, or no work in git, it stays at work', async () => {
+    const silent = await world('make', 'tiny', [], true, () => []);
+    await silent.turnEnds();
+    await silent.quiet();
+    expect(await silent.stageNow()).toBe('work');
+    await silent.host.stop();
+    const begun = await world('make', 'tiny', [], false, () => []);
+    await begun.raisesItself();
+    await begun.turnEnds();
+    await begun.quiet();
+    expect(await begun.stageNow()).toBe('work');
+    await begun.host.stop();
+  });
+
+  test('its change is not committed: the item asks first and the task stays at work', async () => {
+    const w = await world('make', 'tiny', ['src/badge.ts'], false, () => []);
+    await w.raisesItself();
+    await w.turnEnds();
+    await w.quiet();
+    expect(w.facts).toHaveLength(1);
+    expect(await w.stageNow()).toBe('work');
+    await w.host.stop();
+  });
+
+  test('a watch on the task, or a machine that cannot say, holds it at work', async () => {
+    const on: string[] = [];
+    const w = await world('make', 'tiny', [], true, () => on);
+    on.push(w.id);
+    await w.raisesItself();
+    await w.turnEnds();
+    await w.quiet();
+    expect(await w.stageNow()).toBe('work');
+    on.length = 0;
+    await w.sweep();
+    expect(await w.stageNow()).toBe('done');
+    await w.host.stop();
+    const off = await world('make', 'tiny', [], true);
+    await off.raisesItself();
+    await off.turnEnds();
+    await off.quiet();
+    expect(await off.stageNow()).toBe('work');
+    await off.host.stop();
+  });
+
+  test('an older Got it and a change git cannot see: the Board’s item comes', async () => {
+    const w = await world();
+    await w.raisesItself(false);
+    await w.host.clock.advance(60_000);
+    await w.beginsAgain();
+    await w.stage('built');
+    await w.turnEnds();
+    await w.quiet();
+    expect(w.items()).toHaveLength(1);
+    await w.host.stop();
+  });
+
+  test('one word ends it: stage done on a tiny task at work builds it and finishes it', async () => {
+    const w = await world();
+    await w.stage('done');
+    expect(await w.stageNow()).toBe('done');
+    const task = (await w.store.get(w.id as never)) as { history: readonly { type: string; to?: string }[] };
+    expect(task.history.flatMap(each => (each.type === 'staged' ? [each.to] : []))).toEqual(['built', 'done']);
     await w.host.stop();
   });
 

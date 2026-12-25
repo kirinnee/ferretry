@@ -10,7 +10,9 @@ import {
   resultEntry,
   type ResultRecord,
   resultWords,
+  roomForResult,
   tellsResult,
+  toldEarlier,
 } from '../../../daemon/lib/work/job-result.ts';
 import { ResultService } from '../../../daemon/lib/work/job-result-service.ts';
 import { workTask } from '../../support/work.ts';
@@ -163,6 +165,39 @@ describe('an item the ferret raised itself', () => {
   });
 });
 
+describe('a result told before the work began', () => {
+  const finish = { begunAt: T(5), at: T(7) };
+  const item = (more: Partial<OwnItem> = {}): OwnItem => ({
+    ...{ id: 'A4', words: 'Word count added.', offersCommit: false, tasks: [], at: T(3), open: true, gotIt: true },
+    ...more,
+  });
+  it('should have room since the finish before it, else since the task was made', () => {
+    should(roomForResult(job('built', [staged('built', 7)]), finish)).equal(T(0));
+    const again = [staged('built', 3), staged('work', 5), staged('built', 7)];
+    should(roomForResult(job('built', again), finish)).equal(T(3));
+  });
+  it('should be a Got it about this task, never a question or an older one', () => {
+    should(toldEarlier(ID, T(0), item())).be.true();
+    should(toldEarlier(ID, T(0), item({ tasks: ['F1'], open: false }))).be.true();
+    should(toldEarlier(ID, T(0), item({ tasks: ['F2'] }))).be.false();
+    should(toldEarlier(ID, T(0), item({ gotIt: false }))).be.false();
+    should(toldEarlier(ID, T(4), item())).be.false();
+  });
+  it('should be the one result when it was built by then (05a as it was), and not when that is not known', async () => {
+    for (const builtBefore of [true, false]) {
+      const { world, service } = rig(job('built', [staged('work', 5), staged('built', 7)]));
+      world.now = Date.parse(T(7)) + 1_000;
+      world.own = [item()];
+      world.builtBefore = builtBefore;
+      world.notCommitted = true;
+      service.moved(ID);
+      await ended(world, service);
+      should(world.raised).have.length(builtBefore ? 0 : 1);
+      should(world.facts.map(fact => fact.item)).eql(builtBefore ? ['A4'] : []);
+    }
+  });
+});
+
 const rig = (task: Task | undefined = job()) => {
   const world = {
     task: task as Task | undefined,
@@ -179,6 +214,7 @@ const rig = (task: Task | undefined = job()) => {
     finished: [] as Task[],
     scanFails: false,
     notCommitted: false as boolean | undefined,
+    builtBefore: false,
     facts: [] as { item: string; line: string | undefined; offer: boolean }[],
   };
   const make = () =>
@@ -193,6 +229,7 @@ const rig = (task: Task | undefined = job()) => {
       withoutLoop: async () => world.withoutLoop,
       reviewed: async () => world.reviewed,
       notCommitted: async () => world.notCommitted,
+      builtBefore: async () => world.builtBefore,
       nameOf: async () => 'Nova',
       working: async () => world.working,
       lastWords: async () => 'The word is right now.',

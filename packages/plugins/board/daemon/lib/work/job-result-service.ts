@@ -20,7 +20,9 @@ import {
   type OwnItem,
   resultEntry,
   type ResultRecord,
+  roomForResult,
   tellsResult,
+  toldEarlier,
 } from './job-result.ts';
 
 export interface ResultPorts {
@@ -36,6 +38,8 @@ export interface ResultPorts {
   readonly reviewed: (task: Task) => Promise<boolean>;
   /** Whether git says that its change lies in the folder uncommitted; `undefined`: git had no time, ask again. Absent: nobody asks git here. */
   readonly notCommitted?: (task: Task) => Promise<boolean | undefined>;
+  /** Whether git shows that this task was built before `since` and not touched after it, and its ferret holds no other open task. Absent: nobody can say. */
+  readonly builtBefore?: (task: Task, since: string) => Promise<boolean>;
   readonly nameOf: (ferret: string) => Promise<string>;
   /** Whether the ferret is in the middle of a turn. */
   readonly working: (ferret: string) => Promise<boolean>;
@@ -131,7 +135,7 @@ export class ResultService {
   private async tellOnce(task: Task, finish: Finish, ferret: string): Promise<boolean> {
     const entry = resultEntry(task.id, finish);
     if (await this.ports.items.known(entry)) return true;
-    const told = (await this.ports.items.own(ferret, task.id)).filter(item => tellsResult(task.id, finish, item));
+    const told = await this.toldIn(task, finish, await this.ports.items.own(ferret, task.id));
     const since = this.ports.now() - Date.parse(finish.at);
     // Much later the folder says little about THIS work: an edit in it may be of anything since.
     const notCommitted = since < RECENT_MS ? await this.ports.notCommitted?.(task) : false;
@@ -156,15 +160,30 @@ export class ResultService {
     return true;
   }
 
+  /** The items he reads the result in: raised in this work, else before it began when it was built by then. In doubt none, so he gets the Board's item. */
+  private async toldIn(task: Task, finish: Finish, own: readonly OwnItem[]): Promise<readonly OwnItem[]> {
+    const told = own.filter(item => tellsResult(task.id, finish, item));
+    if (told.length > 0) return told;
+    const room = roomForResult(task, finish);
+    const earlier = own.filter(item => toldEarlier(task.id, room, item));
+    if (earlier.length === 0) return [];
+    return ((await this.ports.builtBefore?.(task, finish.begunAt)) ?? false) ? earlier : [];
+  }
+
   /** The ferret told him, and git knows more: the item he still has open says it, else the newest. */
   private async sayNotCommitted(told: readonly OwnItem[], ferret: string, entry: string): Promise<void> {
     const [item] = told.toSorted(
       (one, other) => Number(other.open) - Number(one.open) || Date.parse(other.at) - Date.parse(one.at),
     );
     if (item === undefined || told.some(each => each.offersCommit)) return;
+    await this.askCommit(item, ferret, `${entry}:${String(this.ports.now())}`);
+  }
+
+  /** Puts the fact and the question on one item of the ferret; `false`: it has them already, or takes nothing more. */
+  async askCommit(item: OwnItem, ferret: string, key: string): Promise<boolean> {
     const fact = missingFact(item);
-    if (fact === undefined) return;
-    await this.ports.items.addFact?.(ferret, item.id, fact, `${entry}:${item.id}:${String(this.ports.now())}`);
+    if (fact === undefined) return false;
+    return (await this.ports.items.addFact?.(ferret, item.id, fact, `${key}:${item.id}`)) ?? false;
   }
 
   /** He pressed Commit it on the Board's own item. */

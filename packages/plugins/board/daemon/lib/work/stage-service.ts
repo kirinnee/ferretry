@@ -54,7 +54,7 @@ import { defaultFreedBy } from './blocks.ts';
 import { cycleCheck } from './blocks-service.ts';
 import { waitingOn } from './dependencies.ts';
 import { type Holds, holdsOf } from './holds.ts';
-import { isUntriaged, quickStart, quickStartRefusal } from './quick-path.ts';
+import { isQuick, isUntriaged, quickStart, quickStartRefusal } from './quick-path.ts';
 import { chainOf, holdSentence, isHisAsk, tinyAskPromotion, waitsSentence } from './triage-first.ts';
 import { admitted } from './stage-admission.ts';
 import { claimedGo, startedOnHisWord } from './owner-go.ts';
@@ -477,6 +477,20 @@ export class WorkService {
       await this.requireMayMove(caller, await this.requireTask(id));
     });
     if ('twin' in checked) return checked.twin;
+    // A tiny task is over in one word: it is built first and then done, each move with every check of its own.
+    const standing = await this.requireTask(id);
+    if (
+      request.stage === 'done' &&
+      isQuick(standing) &&
+      standing.work.stage === 'work' &&
+      standing.work.kind === 'make'
+    )
+      await this.move(
+        id,
+        { ...request, stage: 'built' },
+        caller,
+        requestId === undefined ? undefined : `${requestId}.built`,
+      );
     const onHisWord = await this.beforeMove?.(id, request, caller);
     let queued = false;
     // archived: refuse (default) — a person's or a ferret's stage move on an archived board is turned away, inside this write.
