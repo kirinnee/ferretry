@@ -138,6 +138,14 @@ const INPUT_PROMPT = {
 const SENSITIVITY = { type: 'string', enum: ['secret', 'code', 'private', 'plain'] };
 /** A push approval: no prompt, nothing typed; the daemon reads the number, never the ferret. */
 const PUSH = { type: 'boolean', description: 'Approve on your phone (tap Yes/number): no prompt. Wait: pa_ id.' };
+/** A LEAD asking for the place of one of its helpers: the value or approval is asked for in the helper's terminal or page; the lead never reads it. */
+const HELPER = {
+  type: 'string',
+  minLength: 1,
+  maxLength: 128,
+  description:
+    "Leads only: the callsign or id of one of YOUR helpers that still runs. The owner is asked for the value in THAT helper's terminal or page (name is the helper's); neither you nor the helper reads it. Then input_wait.",
+};
 const INPUT_OPTIONS = {
   submit: {
     type: 'string',
@@ -247,6 +255,7 @@ const TERMINAL_AND_BROWSER_TOOLS: readonly McpToolDefinition[] = [
         sensitivity: SENSITIVITY,
         label: { type: 'string' },
         push: PUSH,
+        helper: HELPER,
         ...INPUT_OPTIONS,
       },
       ['name'],
@@ -787,6 +796,7 @@ const TERMINAL_AND_BROWSER_TOOLS: readonly McpToolDefinition[] = [
         submit: INPUT_OPTIONS.submit,
         chain: INPUT_OPTIONS.chain,
         push: PUSH,
+        helper: HELPER,
       },
       ['name'],
     ),

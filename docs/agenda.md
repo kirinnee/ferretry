@@ -772,6 +772,15 @@ Three optional fields say how much the owner's answer matters:
 The daemon does not decide when to push for these: stopped and deadline pings are
 covered by the notification policy ([notifications.md](notifications.md)).
 
+## Who may reach the owner
+
+Only a ferret the owner drives (started interactive by the owner, or by a ferret that is one) may ask, raise or notify
+the owner itself. A ferret that works by itself (mode `auto`, or interactive but started by one) is refused at every
+door (agenda, topics, notices, `ask_owner`, `fy tool need`, a password change, a recipe) and sends no push. Its own
+lead is told and decides; with nobody live above, Ferretry puts the question on the agenda as ONE item for that ferret.
+A value, code or phone approval it needs is the input item itself, and its lead may ask for a helper's place
+(`helper`). What the program holds for it (a permission prompt, spending, a merge consent) is raised as ever.
+
 ## Notices
 
 A notice is a plain notification: `notice: true` on the raise request. No ask, no answers, no steps, kind
