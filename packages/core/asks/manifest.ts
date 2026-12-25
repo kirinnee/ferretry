@@ -121,7 +121,7 @@ export default definePlugin({
       }),
       // Requests (Work wiring E24): the stack (the owner's), a lead's one-time promotion of a ferret's raise, and the end of a Request whose cause ended.
       route('GET /v1/requests', read),
-      // What waits on the owner on an agenda object, whole: the core's own views draw it while Agenda is off (the owner's alone).
+      // What waits on the owner on an agenda object, whole: the core's own views draw it while Agenda is off (the owner's; a ferret reads only the title and the task of what was asked about its own tasks).
       route('GET /v1/questions', read),
       route('POST /v1/agendas/:id/promote', {
         ...read,

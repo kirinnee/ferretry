@@ -2,7 +2,7 @@ import type { AgendaRead } from './topics.ts';
 
 /**
  * WHAT WAITS ON THE OWNER ON AN AGENDA OBJECT (a yes to a plan, a result to read), whole, for the core's own views while no plugin draws
- * them (`GET /v1/questions`, the owner's alone). A ferret's other asks are on its board (`GET /v1/ferrets/:ferretId/agenda`), which
+ * them (`GET /v1/questions`, the owner's; a ferret reads {@link FerretQuestions}: only the title and the task of what was asked about its own tasks). A ferret's other asks are on its board (`GET /v1/ferrets/:ferretId/agenda`), which
  * holds none of these.
  */
 export interface OpenQuestion {
