@@ -70,6 +70,16 @@ describe('readLook', () => {
   it('real: new things said', () => {
     expect(readLook(previous, { cpuSeconds: 10, screen: 'linking\nwrote dist/app' })).toBe('real');
   });
+  it('real: files changed in its folder, though the processor and the screen are quiet', () => {
+    const withFiles = { ...previous, filesSignature: '12:100' };
+    expect(readLook(withFiles, { cpuSeconds: 10, screen: loopScreen(1), filesSignature: '13:140' })).toBe('real');
+  });
+  it('dead: the same files, the same screen and an idle processor are still dead, and a files reading missing on either side is no evidence', () => {
+    const withFiles = { ...previous, filesSignature: '12:100' };
+    expect(readLook(withFiles, { cpuSeconds: 10, screen: loopScreen(1), filesSignature: '12:100' })).toBe('dead');
+    expect(readLook(previous, { cpuSeconds: 10, screen: loopScreen(1), filesSignature: '13:140' })).toBe('dead');
+    expect(readLook(withFiles, { cpuSeconds: 10, screen: loopScreen(1) })).toBe('dead');
+  });
 });
 
 describe('the five rows', () => {
@@ -317,6 +327,25 @@ describe('screen-only looks between whole ones (a look every 15 s, the whole loo
     expect(await service.look({ id: 'a' }, whole, T0, false)).toBe(true);
     expect(await service.look({ id: 'a' }, { pane: 'y' }, T0 + 60_000, false)).toBe(true);
     expect(await service.look({ id: 'a' }, { pane: 'y' }, T0 + 3 * MIN, false)).toBe(false);
+  });
+  it('a look that cannot be read is warned about by name, holds nothing and never throws', async () => {
+    const warned: { what: string; ferret: string; error: string }[] = [];
+    const service = new LongProcessService({
+      tell: async () => true,
+      warn: (what, detail) => warned.push({ what, ...detail }),
+    });
+    // A screen that is not text makes the look itself fail: the Warden's tick must go on.
+    const broken = { subprocessKey: 'pid:5', treeCpuMs: 0, pane: 42 as unknown as string, subprocessName: 'sh' };
+    expect(await service.look({ id: 'a' }, broken, T0, false)).toBe(false);
+    expect(warned).toHaveLength(1);
+    expect(warned[0]?.what).toBe('warden: the long-process look failed');
+    expect(warned[0]?.ferret).toBe('a');
+    expect(warned[0]?.error).toContain('TypeError');
+  });
+  it('a look that cannot be read is also fine with no warn port', async () => {
+    const service = new LongProcessService({ tell: async () => true });
+    const broken = { subprocessKey: 'pid:5', treeCpuMs: 0, pane: 42 as unknown as string, subprocessName: 'sh' };
+    expect(await service.look({ id: 'a' }, broken, T0, false)).toBe(false);
   });
   it('a whole look that says no command runs ends the kept answer', async () => {
     const service = new LongProcessService({ tell: async () => true });
