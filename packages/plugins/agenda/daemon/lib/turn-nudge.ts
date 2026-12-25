@@ -158,7 +158,8 @@ export function finishedTurn(
     discussed,
     handled: discussed.filter(id => turn.some(event => handles(event, id))),
     worked,
-    staged: turn.some(stagesTask),
+    // A call the harness refused (no plan, no review yet) moved nothing: the Board has no result to tell, so the owner needs the reminder.
+    staged: turn.some(event => stagesTask(event) && !refused.has(event.kind === 'tool-call' ? event.call.id : '')),
   };
 }
 
@@ -513,8 +514,15 @@ export class AgendaTurnNudge {
     const mark = await this.ports.mark(ferret);
     const sends = await this.ports.sends(ferret);
     if (nudgeSpent(mark, sends)) return false;
-    const finished = finishedTurn(await this.ports.tail(ferret, AGENDA_NUDGE_TAIL), sends);
+    let finished = finishedTurn(await this.ports.tail(ferret, AGENDA_NUDGE_TAIL), sends);
     if (finished === undefined) return false;
+    if (finished.reply === '') {
+      // On a busy computer the last words may reach the transcript later than the first wait: look once more before telling a ferret that
+      // its turn ended with no word. Words there are an ordinary turn.
+      await this.ports.pause(AGENDA_NUDGE_SETTLE_MS);
+      finished = finishedTurn(await this.ports.tail(ferret, AGENDA_NUDGE_TAIL), sends);
+      if (finished === undefined) return false;
+    }
     const own = agendaSends(sends);
     const pointer = parseHandoffPointer(finished.opener);
     const named = pointer?.kind === 'turn' && sends.some(send => !send.agenda && send.turn === pointer.turn);

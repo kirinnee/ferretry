@@ -1045,6 +1045,10 @@ describe('a turn that did its work and ended with no word', () => {
   test('gets none when it wrote on the agenda, or moved a task to built (the Board tells the owner then), or when the agenda is off', () => {
     expect(nudged(worked(call('Bash', { command: 'fy agenda add --file f' }, 'c2'), result('c2')))).toBeUndefined();
     expect(nudged(worked(call('Bash', { command: 'fy task stage F5 built' }, 'c2'), result('c2')))).toBeUndefined();
+    // A stage call the harness refused (no plan, no review yet) moved nothing: the owner still needs the reminder.
+    expect(nudged(worked(call('Bash', { command: 'fy task stage F5 built' }, 'c2'), result('c2', true)))?.message).toBe(
+      silentNudgeMessage('fy'),
+    );
     expect(nudged(worked(), { agenda: false })).toBeUndefined();
   });
 
@@ -1052,6 +1056,33 @@ describe('a turn that did its work and ended with no word', () => {
     expect(nudged(worked(), {}, false)).toBeUndefined();
     expect(nudged(worked(), { parent: true })).toBeUndefined();
     expect(nudged([said('user', OWNER)])).toBeUndefined();
+  });
+
+  test('is not told when its last words reach the transcript after the first wait', async () => {
+    const sent: string[] = [];
+    let reads = 0;
+    const check = new AgendaTurnNudge(
+      {
+        enabled: () => true,
+        subject: async () => subject,
+        tail: async () => {
+          reads += 1;
+          return reads === 1 ? worked() : worked(said('assistant', 'The typo is fixed in the readme.'));
+        },
+        sends: async () => [ownerSend],
+        turnDocuments: async () => [],
+        pause: async () => undefined,
+        now: () => '2026-11-15T10:00:00.000Z',
+        mark: async () => undefined,
+        reserve: async () => true,
+        release: async () => undefined,
+        send: async (_ferret, _sendId, message) => void sent.push(message),
+      },
+      'fy',
+    );
+    await check.check('nova');
+    expect(reads).toBe(2);
+    expect(sent).not.toContain(silentNudgeMessage('fy'));
   });
 
   test('is told by the real check once, and a turn the nudge itself started is left alone', async () => {
