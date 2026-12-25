@@ -87,7 +87,7 @@ describe('the verify queue', () => {
     await r.ticks(3);
     expect((await r.run())?.state).toBe('passed');
     expect(r.fakes.sent.find(each => each.sendId === 'round:F12:g1:1:pass')?.message).toContain(
-      '1 finding(s) were code reading only and a verifier could not turn them into a test or an input',
+      '1 small note: fy round show F12',
     );
   });
 
@@ -345,7 +345,7 @@ describe('a breaker trip', () => {
     expect(r.fakes.staged.map(each => each.ask)).toEqual(['loops.trip:F12:g1:3']);
     const told = r.fakes.sent.find(each => each.sendId.endsWith(':trip'));
     expect(told?.message).toContain('F12 is now stalled');
-    expect(told?.message).toContain('one item on his agenda with three choices (More rounds | New spec | Drop it)');
+    expect(told?.message).toContain('the owner has one item (More rounds | New spec | Drop it)');
     expect(told?.message).not.toContain('split');
     expect(r.fakes.notes).toHaveLength(1);
     await r.ticks(3);
