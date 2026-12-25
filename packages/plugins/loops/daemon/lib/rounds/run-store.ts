@@ -48,24 +48,26 @@ export class RunStore {
   }
 
   /**
-   * The line of a run that does not move (`Not moving since ...`), set or cleared with `null`. Only a reason that is empty or already such a
-   * line is ever replaced: the reason another wait wrote is not touched, and a run that ended keeps what ended it.
+   * The line of a run that does not move ("Stuck since ..." / "Waiting since ..."), set or cleared with `null`. Only a reason that is empty or
+   * already such a line is ever replaced: the reason another wait wrote is not touched, and a run that ended keeps what ended it. `true` when
+   * the run's reason is now what was asked.
    */
   async setReason(
     run: { readonly task: string; readonly generation: number },
     reason: string | null,
     requestId: string,
-  ): Promise<void> {
+  ): Promise<boolean> {
     await this.store.write(
       { caller: SELF_CALLER, requestId, payload: { task: run.task, reason } },
       [
         {
-          sql: `UPDATE round_runs SET reason = ? WHERE task = ? AND generation = ? AND state = 'active' AND (reason IS NULL OR reason LIKE 'Not moving since%' OR reason LIKE 'Waits: this computer is busy%')`,
+          sql: `UPDATE round_runs SET reason = ? WHERE task = ? AND generation = ? AND state = 'active' AND (reason IS NULL OR reason LIKE 'Stuck since%' OR reason LIKE 'Waiting since%')`,
           params: [reason, run.task, run.generation],
         },
       ],
       { entity: 'round', id: run.task },
     );
+    return ((await this.get(run.task))?.reason ?? null) === reason;
   }
 
   async active(): Promise<readonly RoundRunRow[]> {

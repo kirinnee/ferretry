@@ -41,7 +41,8 @@ export class Fakes {
   started: { requestId: string; runtime: string; prompt: string; lead: string; folder: string }[] = [];
   /** requestId -> ferret id: a replay of a start answers the SAME ferret, as the real one does. */
   private byRequest = new Map<string, string>();
-  standings = new Map<string, RoleStanding>();
+  /** The lead is running unless a test says it ended. */
+  standings = new Map<string, RoleStanding>([['fy-lead', 'live']]);
   stopped: string[] = [];
   startRefusal:
     | string

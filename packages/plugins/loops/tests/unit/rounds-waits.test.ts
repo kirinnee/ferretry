@@ -52,18 +52,34 @@ describe('B1: a start whose request id a failed launch burnt', () => {
 });
 
 describe('a computer with no room: a wait, never a missed round', () => {
-  test('the lead is told once and told to do nothing; many refusals miss nothing; the start goes on when there is room', async () => {
+  test('the lead is told once and told to do nothing; many refusals miss nothing; the run says why after five minutes; the start goes on when there is room', async () => {
     const r = await rig();
-    r.fakes.startRefusal = 'The machine is overloaded; try again in a few minutes';
+    r.fakes.startRefusal = 'The machine is overloaded; try again in a few minutes.';
     await r.ticks(8);
     expect((await r.round(1))?.missed).toBeFalsy();
-    const told = toLead(r).filter(message => message.includes('waits for this computer'));
+    const told = toLead(r).filter(message => message.includes('too busy to start'));
     expect(told).toHaveLength(1);
-    expect(told[0]).toContain('tries again by itself: do nothing');
+    expect(told[0]).toContain('you need not do anything');
     expect(toLead(r).some(message => message.includes('could not start'))).toBe(false);
+    r.fakes.advance(6 * 60_000);
+    await r.ticks(1);
+    expect((await r.run())?.reason ?? '').toMatch(/^Waiting since .*too busy to start another ferret/u);
     r.fakes.startRefusal = undefined;
     await r.ticks(2);
     expect((await r.round(1))?.missed).toBeFalsy();
+    expect((await r.run())?.reason ?? null).toBeNull();
+  });
+
+  test('a full disk says so, and a refusal of another kind takes the busy line away', async () => {
+    const r = await rig();
+    r.fakes.startRefusal = 'The disk is nearly full; try again in a few minutes.';
+    await r.ticks(2);
+    r.fakes.advance(6 * 60_000);
+    await r.ticks(1);
+    expect((await r.run())?.reason ?? '').toContain('Free some space');
+    r.fakes.startRefusal = 'the login of this runtime has ended';
+    await r.ticks(1);
+    expect((await r.run())?.reason ?? null).toBeNull();
   });
 });
 

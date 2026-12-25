@@ -3,8 +3,19 @@ import { z } from 'zod';
 /** Shared by the approval and recovery views; a raise is a held file change. */
 export const MONEY_CHANGE_USUAL = 'To change the usual amount, ask a ferret: you confirm it.';
 
+/**
+ * WHERE THE NUMBERS LIVE. The breaker (loops) takes both from here, because the contract of loops already imports this one (the other way round
+ * would be a circle): the sentence and the rule read the same number. The owner decided on 5 November 2026 that a loop stops after 6 rounds.
+ */
+export const ROUND_CAP_DEFAULT = 6;
+export const ROUNDS_MISSED_LIMIT = 2;
+
+/** The sentence about when rounds stop; the numbers are parameters so a per-project setting can give the real ones. */
+export const roundsStopSentence = (cap: number = ROUND_CAP_DEFAULT, missed: number = ROUNDS_MISSED_LIMIT): string =>
+  `Rounds stop after ${String(cap)} rounds, or after ${String(missed)} that did not finish.`;
+
 /** One shared sentence for the approval item, task page and Spec tab. */
-export const ROUNDS_STOPS = 'Rounds stop after 5 rounds, or after 2 that did not finish.';
+export const ROUNDS_STOPS = roundsStopSentence();
 export const RoundMoneyAllowanceSchema = z.strictObject({
   refusal: z.string().optional(),
   requestedUsd: z.number().positive().optional(),
