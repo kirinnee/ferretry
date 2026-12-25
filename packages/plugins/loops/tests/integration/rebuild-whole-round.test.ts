@@ -139,6 +139,7 @@ async function whole() {
     card: async () => ({
       id: 'F12',
       title: 'Say hello',
+      parent: null,
       projectId: 'unfiled',
       assignee: 'fy-lead',
       history: [],

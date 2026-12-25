@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { world } from '../support/world.ts';
+import { ROUNDS, world } from '../support/world.ts';
 
 const ROUTES = {
   weigh: { good: { sha: 'a'.repeat(40), places: [], earlier: [], keep: [] }, bad: { sha: 'short' } },
@@ -15,6 +15,26 @@ describe('the rebuild loop’s answer routes, over the daemon half as it is wire
       expect((await w.host.request('POST', url, { body: body.bad })).status, `${route} wrong body`).toBe(400);
       expect((await w.host.request('POST', url, { body: body.good })).status, `${route} no seat`).toBe(403);
     }
+    await w.host.stop();
+  });
+});
+
+describe('which loop a start begins', () => {
+  // A task neither loop takes: each refuses it in its own words, which shows who was asked.
+  const board = {
+    card: async () => ({ id: 'F12', title: 'x', projectId: 'unfiled', history: [], links: { prs: [] }, work: { stage: 'work', kind: 'act' } }),
+  };
+  test.each([
+    ['patch', 'rounds are for make tasks'],
+    ['rebuild', 'a loop builds make tasks'],
+  ])('is what the settings say: %s', async (engine, words) => {
+    const w = await world({ loops: { rounds: ROUNDS }, 'loops.yaml': { build: { engine } } }, { board });
+    const body = { folder: '/work/lead', lead: 'fy-lead', runtimes: { builder: 'one', reviewers: ['two'] } };
+
+    const answer = await w.host.request('POST', '/v1/rounds/F12/start', { body });
+
+    expect(answer.status).toBe(422);
+    expect(JSON.stringify(answer.json())).toContain(words);
     await w.host.stop();
   });
 });
