@@ -558,10 +558,21 @@ export interface AutoMoveMemory {
    * once, onto `to`. A No is held by the ferret's own rejected proposal. Forgotten after two days. Absent: none.
    */
   readonly loginYes?: Readonly<Record<string, { readonly to: string; readonly at: string }>>;
+  /**
+   * The owner's No to moving the ferrets off a login that ENDED, by the same key: it holds for every ferret of that end, also when the ferret it was
+   * asked about has since stopped or ended (its own memory is dropped then), and also between two logins marked allowed. A new sign-in is a new end,
+   * so a new key. Forgotten after two days. Absent: none.
+   */
+  readonly loginNo?: Readonly<Record<string, { readonly at: string }>>;
 }
 
 /** The key of {@link AutoMoveMemory.loginYes}: the login the ferret stands on and the end it is in (its episode without a stay suffix). */
 export const loginYesKey = (from: string, episode: string): string => `${from}|${episode.replace(/-s\d+$/, '')}`;
+
+export const withLoginNo = (memory: AutoMoveMemory, key: string, nowMs: number): AutoMoveMemory =>
+  memory.loginNo?.[key] !== undefined
+    ? memory
+    : { ...memory, loginNo: { ...memory.loginNo, [key]: { at: new Date(nowMs).toISOString() } } };
 
 export const withLoginYes = (memory: AutoMoveMemory, key: string, to: string, nowMs: number): AutoMoveMemory => ({
   ...memory,
@@ -643,10 +654,14 @@ export function pruneAutoMoveMemory(memory: AutoMoveMemory, live: ReadonlySet<st
   const loginYes = Object.fromEntries(
     Object.entries(memory.loginYes ?? {}).filter(([, yes]) => nowMs - (instantMs(yes.at) ?? 0) < 48 * HOUR_MS),
   );
+  const loginNo = Object.fromEntries(
+    Object.entries(memory.loginNo ?? {}).filter(([, no]) => nowMs - (instantMs(no.at) ?? 0) < 48 * HOUR_MS),
+  );
   return {
     sessions,
     ...(Object.keys(ends).length === 0 ? {} : { ends }),
     ...(Object.keys(loginYes).length === 0 ? {} : { loginYes }),
+    ...(Object.keys(loginNo).length === 0 ? {} : { loginNo }),
   };
 }
 
@@ -670,6 +685,7 @@ const LoginEndRecordSchema = z.object({
 const AutoMoveMemorySchema = z.object({
   ends: z.record(z.string(), LoginEndRecordSchema).optional(),
   loginYes: z.record(z.string(), z.object({ to: z.string().min(1), at: Instant })).optional(),
+  loginNo: z.record(z.string(), z.object({ at: Instant })).optional(),
   sessions: z.record(
     z.string(),
     z.object({
