@@ -1989,13 +1989,17 @@ in New for good. So the end of a LEAD's turn is read first by this rule (`daemon
   - It showed him the work: at least one sentence in the text of that option, and two with the item's body while nobody rewrote it since. The
     line that says how to answer ("What I need from you") does not count. And no other question came on the item after it, waiting or not.
   - The triage says tiny or small, low risk with no tag, and nothing open that blocks; it is the plan's first version; and nothing but "it was
-    his wish" makes the plan his to approve. A decision marked `(new)` asks him.
-  - Neither what he pressed nor the plan's Goal, Done when or files speak of sign-in, money, stored data or going live, whatever risk the
-    ferret wrote down (the words are one list, `never-small.ts`; it judges a PLAN here, never whether a task is tiny).
+    his wish" makes the plan his to approve, judged as if it held no new decision (one would hide the softer reasons, such as his pinned suggestion).
+  - Neither what he pressed nor the plan's Goal, Done when, Decisions or files speak of sign-in, money, stored data, going live or no way back,
+    whatever risk the ferret wrote down (the words are one list, `never-small.ts`; it judges a PLAN here, never whether a task is tiny).
+  - A new decision in the plan (marked `(new)`, or not marked at all) says it in words, and speaks of nothing kept, overwritten or paid for, no
+    code of others and nothing sent out. Then **it is told, not asked**: the history and the item he pressed say "Decided on the way: Only - and _
+    are allowed.", and he can write "change it" there. Without a press a new decision asks him, as ever.
 
   GAP: that an item was used for another plan is read from the newest line of that task's history, so a later line there hides it; the rules
   above cover the ordinary ways. GAP: what he writes on the topic after the press, and not on the item or in the chat, is not seen.
-  GAP: no program can see whether the plan goes further than the item showed. The ferret marks what it added, and that asks him. GAP: the ferret
+  GAP: no program can see whether the plan goes further than the item showed, or takes something away from it. The ferret is told to ask him on the item about what the
+  wish did not ask for, and never to mark it `(new)`. GAP: the ferret
   puts the plan on the answered item itself (`fy task spec` answers with the commands): the Board has no way to rewrite an item in Asks.
 
 - **Whoever opened the turn.** A turn that changed files counts after a message of Ferretry's too: the Board's own line about a new task

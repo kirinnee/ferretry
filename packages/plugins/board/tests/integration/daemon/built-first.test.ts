@@ -570,19 +570,31 @@ describe('"Build it" is the yes to a small plan', () => {
     await w.host.stop();
   });
 
+  test('a small new detail in the plan is told in the history, and he is asked nothing', async () => {
+    const w = await at();
+    const sent = await writePlan(w, '- as it was [rule]\n- dots instead of dashes [new]');
+    expect(`${String(sent.status)} ${sent.body}`).toStartWith('200');
+    const task = await w.store.get(w.id as never);
+    expect(task?.work.stage).toBe('work');
+    const told = (text: string) => text.includes('Decided on the way: dots instead of dashes');
+    expect(task?.history.some(event => event.type === 'note' && told(event.text))).toBe(true);
+    expect(plans(w)).toEqual([]);
+    await w.host.stop();
+  });
+
   test('sent back for its plan, the lead reads that his yes is there already and how to mark what it added', async () => {
     const w = await at(undefined, { stage: 'triage' });
     await w.turn(WISH, [edit('src/card.ts')]);
     const [message] = await w.read();
     expect(message).toContain('He said "Build it" on ^A900');
-    expect(message).toContain('(new) for what you added');
+    expect(message).toContain('(new) for a detail you settled yourself. He is told of it, not asked');
     expect(message).toContain('If the answer says approved, go on at once');
     await w.host.stop();
   });
 
   test.each([
     ['he pressed No', 'no', {}, '- as it was [rule]'],
-    ['the plan decides something new', undefined, {}, '- dots instead of dashes [new]'],
+    ['the plan decides a new price', undefined, {}, '- the badge has a price of 7 [new]'],
     ['it is bigger', undefined, { triage: triage({ size: 'medium' }) }, '- as it was [rule]'],
     ['the task has a topic of its own', undefined, { topic: TOPIC }, '- as it was [rule]'],
   ])('he is asked as ever when %s', async (_what, choice, work, decision) => {
