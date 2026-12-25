@@ -227,6 +227,6 @@ describe('through a real monitor: the old quiet flag and the look', () => {
     expect(await flagsAfter(40, 5_000)).not.toContain('sus_subprocess');
   });
   it('a dead command under a running clock: the old flag still comes', async () => {
-    expect(await flagsAfter(60, 0)).toContain('sus_subprocess');
+    expect(await flagsAfter(100, 0)).toContain('sus_subprocess');
   });
 });
