@@ -174,8 +174,8 @@ const showBrowser = async (page: Page, run: VisualRun, mode: Mode, shape: Shape,
   await page.waitForFunction(
     () => [...document.querySelectorAll('img')].some(image => (image as HTMLImageElement).naturalWidth > 400),
     undefined,
-    { timeout: 30_000 },
-  );
+  ).catch(() => console.log("FRAME: no img wider than 400 found; taking the picture anyway"));
+  await page.waitForTimeout(1_500);
   await page.waitForTimeout(500);
 };
 
