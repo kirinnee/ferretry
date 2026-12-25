@@ -616,6 +616,7 @@ describe('an answer that stands only in the chat', () => {
       subject?: NudgeSubject;
       mark?: NudgeMark;
       documents?: NudgeTurnDocument[];
+      topicsLive?: () => boolean;
     } = {},
   ): Promise<{ sent: string[]; mark: NudgeMark | undefined }> => {
     const sent: string[] = [];
@@ -623,6 +624,7 @@ describe('an answer that stands only in the chat', () => {
     const check = new AgendaTurnNudge(
       {
         enabled: () => true,
+        ...(over.topicsLive === undefined ? {} : { topicsLive: over.topicsLive }),
         subject: async () => over.subject ?? subject,
         tail: async () => over.events ?? [said('user', QUESTION), said('assistant', ANSWER)],
         sends: async () => over.sends ?? [ownerSend(QUESTION)],
@@ -656,6 +658,19 @@ describe('an answer that stands only in the chat', () => {
     expect(sent[0]).toContain('stands only in this chat');
     expect(sent[0]).toContain('fy agenda put <id> --file f');
     expect(mark?.sendId).toStartWith('attention-nudge-f1-');
+  });
+
+  test('the sentence about a topic stands only while topics are on', async () => {
+    const on = await run({ topicsLive: () => true });
+    expect(on.sent[0]).toContain('goes on its topic');
+    const unknown = await run();
+    expect(unknown.sent[0]).toContain('goes on its topic');
+    const off = await run({ topicsLive: () => false });
+    expect(off.sent).toHaveLength(1);
+    expect(off.sent[0]).toContain('stands only in this chat');
+    expect(off.sent[0]).not.toMatch(/topic/iu);
+    expect(answerNudgeMessage('fy', false)).not.toMatch(/topic/iu);
+    expect(answerNudgeMessage('fy', false)).toContain('If your reply holds no answer');
   });
 
   test('the same turn that wrote on the agenda gets none: add, put, edit, done, topic new, topic put or an ask tool', async () => {
