@@ -229,7 +229,7 @@ export class BuiltFirstService {
     if (choice === LEAVE_OPEN) {
       const seen = off ? 'it has no plan' : 'nobody else has looked at it';
       await this.ports.note(task.id, `the owner leaves it as it is: ${seen}`, `board.${key}`);
-      const words = `The owner leaves ${ref} as it is. Raise no item about it.`;
+      const words = `The owner leaves ${ref} as it is. Ask nothing about it yourself.`;
       await this.ports.tell(lead, words, key, { task: task.id, start: false });
       return 'applied';
     }

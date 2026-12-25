@@ -127,6 +127,8 @@ export default definePlugin({
       }),
       // Requests (Work wiring E24): the stack (the owner's), a lead's one-time promotion of a ferret's raise, and the end of a Request whose cause ended.
       route('GET /v1/requests', read),
+      // What waits on the owner on an agenda object, whole: the core's own views draw it while Agenda is off (the owner's alone).
+      route('GET /v1/questions', read),
       route('POST /v1/agendas/:id/promote', {
         ...read,
         idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/agendas/:id' },
@@ -142,7 +144,12 @@ export default definePlugin({
     ],
   },
   instructions: [
-    { id: 'asks', text: 'instructions/asks.md', when: { role: 'lead' } },
+    // Each text speaks of its own thing only; a text about two is given only where both run (docs/launch-settings.md, "Texts stack").
+    { id: 'asks', text: 'instructions/agenda.md', when: { role: 'lead', withPlugin: 'agenda' } },
+    { id: 'asks', text: 'instructions/chat.md', when: { role: 'lead', withoutPlugin: 'agenda' } },
+    { id: 'agenda-topics', text: 'instructions/agenda-topics.md', when: { role: 'lead', withPlugin: 'agenda' } },
+    { id: 'topics', text: 'instructions/topics.md', when: { role: 'lead' } },
+    { id: 'writing', text: 'instructions/writing.md', when: { role: 'lead' } },
     { id: 'notify', text: 'instructions/notify.md', when: { role: 'lead' } },
   ],
 });

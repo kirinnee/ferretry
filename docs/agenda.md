@@ -286,7 +286,7 @@ An item tied to a task can offer the owner one extra answer, **Done · closes &F
 AND closes the task, through the same shared Done the board uses (the Closed lane, the task's history, and the
 plain message to its ferret — nothing here is a second path).
 
-- **Opt in**: `fy agenda add --task F12 --offer-close` (the flag `offerClose` on the item). It is **on by default**
+- **Opt in**: the daemon offers it; `fy agenda add --offer-close` is not shown yet and is refused. It is **on by default**
   for a to-do (`--kind todo`) or a review on a task that is in the board's to-test lane when the item is raised —
   the lane `release.published` enters ("Released"), the one notion the board's lane facts already use. A
   notice never offers it, and an add that names no task (and the session has no focus task) is refused the flag.
@@ -302,8 +302,7 @@ plain message to its ferret — nothing here is a second path).
   the wire yields one task; the list is ready for the day it carries more.)
 - **Owner only**: the tap is the owner's in the app, and the board's own gate already refuses a ferret moving a
   task into the Closed lane (`ownerGate`, standing `owner-human`).
-- **The button is offered** for an item with a linked task of that machine that asked for it. The CLI sends
-  `offerClose` only to a daemon that reports `agenda.offer-close.1` on `GET /v1/health`; to an older one it raises the item without and says so.
+- **The button is offered** for an item with a linked task of that machine that the daemon raised it for.
 
 ## Task asks
 
@@ -1106,7 +1105,7 @@ ferret's raises (and one task's, and one topic's) go one at a time, so a lost re
 ### Headers are one short line
 
 An item's `about` and a topic's `premise` and `context` are **headers**: one short line saying what the thing is, never the news or the
-answer (the ferret's start text says so: `asks.md`, "Items"). The program holds it for a write a **ferret** sends: at most 160 characters
+answer (the ferret's start text says so: `agenda.md`, "Items"). The program holds it for a write a **ferret** sends: at most 160 characters
 (`MAX_HEADER` in `daemon/lib/topics/header-limit.ts`), one line; the word `not-needed` and an empty topic `context` pass. Over the limit,
 `POST|PUT /v1/topics` (premise, context) and `POST|PUT /v1/agendas` through the item door (`about`) answer 400 `invalid` with ONE sentence
 that names every part that is too long, its length and what to do (`premise is 412 characters: a header of one short line (160 at most);
@@ -2030,6 +2029,10 @@ and items and are not kept twice. A ferret writes it down so that it is read aga
   means the words are ONE WHOLE SENTENCE of a message the owner sent that ferret (3 words or more; a sentence ends at `.` `!` `?` before a space or the end (not in `5.0` or `package.json`, not after `e.g.`), `;` ends nothing, and a line break ends one only after such a mark or an empty line; a sentence that asks, trails off (`...`), opens with a quote mark or sits inside quote marks or brackets confirms nothing; a `>` line, a code block, a list item under a label that is not plain, and everything under a heading that is not plain count nothing; a list at the very start of the message counts; a short plain label before a colon may be left off, a label that says no, never, if, unless or only may not; case, spaces, quote marks and edge punctuation folded; no `...`, no join of two messages). A part of a sentence is kept as the ferret's own note, because a part can mean the opposite ("merge without asking me" out of "Never merge without asking me"); the answer of `add` and `replace` says so. The texts are two: what the owner TYPED to the ferret (Conversation's `ask.owner-words:ferret`, read late and strict: a message a Ferretry feature sent in their name carries `by.feature` (Board, Asks, Lessons, Writing name themselves) and is left out, so is a burst of ferret messages; Voice is the owner speaking, its marks `(voice) ` come off), and what the owner TYPED in an answer on one of the ferret's items (Asks' own store, `answer.text` of an answer given by the owner, never a pick, a form label, an item title or a lead's answer). A read that fails or a port that is missing confirms nothing. A ferret may not replace or drop a rule the owner set, and a ferret's replace of a rule that stands in the owner's words needs new words that are the owner's too (else 409). A ferret changes its rules 20 times an hour at most (429); the owner is not counted. The words are stored without `"` (shown as `'`) and with no invisible character of any kind.
 - **After a compaction or a `/clear`** `fy agenda all` prints the rules first, never cut by the 8 KB limit (a rules file that is damaged or a read that failed prints "Your rules could not be read: do not assume there are none; ask on the agenda.", never "no rules"): "A rule never replaces an approval…", then
   "Rules you wrote down from the owner's words…" (confirmed or owner-set), then "Your own notes, NOT confirmed by the owner…".
+- **With the Agenda off the rules stay in force.** The verbs are the agenda's and go with it, so no rule is added then (what the owner orders is filed
+  as a lesson). After a compaction or a `/clear` a ferret reads the rules themselves, in the owner's words and as they were at its launch, with no
+  command named; its own notes stand apart as not confirmed, and rules that cannot be read are said, never taken for none
+  (`core-ferrets` `standing-rules.ts`).
 - **A helper** may write rules and reads them back too (`fy agenda all` prints them before it says a helper raises nothing). A rule notice for the ferret never starts a stopped ferret: it is held (the outbox row says `hold: true`, so the drainer sends it with `mayStart: false`) and typed once the ferret runs.
 - **Who is told:** the owner removes or changes a rule: the ferret is told at once, in the daemon's own quoted words (held until it
   comes back, once). A ferret adds, replaces or drops: the owner gets one quiet notice per change with the words, never bundled.

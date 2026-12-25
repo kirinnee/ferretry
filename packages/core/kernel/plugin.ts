@@ -34,36 +34,48 @@ export { WORK_PLUGINS };
 /**
  * Whether `config/plugins.yaml` leaves plugin `id` on. With `simple: on` exactly the chat set is on (`inChatSet`: the
  * manifest's `chatSet`), whatever any other line says. Otherwise a work plugin is on only if `work: on` AND its own line is not
- * `off`; any other plugin is on unless its own line says `off`. A missing or unreadable file is read as an empty one.
+ * `off`; a plugin that starts off (the manifest's `startsOff`) is on only if its own line says `on`; any other plugin is on
+ * unless its own line says `off`. A missing or unreadable file is read as an empty one.
  */
-export function pluginsYamlSaysOn(yaml: PluginsYaml | undefined, id: string, inChatSet = false): boolean {
+export function pluginsYamlSaysOn(
+  yaml: PluginsYaml | undefined,
+  id: string,
+  inChatSet = false,
+  startsOff = false,
+): boolean {
   if (yaml?.simple === 'on') return inChatSet;
   if (WORK_PLUGINS.includes(id) && yaml?.work !== 'on') return false;
-  return yaml?.plugins[id] !== 'off';
+  return (yaml?.plugins[id] ?? (startsOff ? 'off' : 'on')) === 'on';
 }
 
 /**
  * Person-only and passkey-checked (§7.2): turning a plugin ON can widen what ferrets may do (a tool, an item), so it
- * is a loosening edit; turning one off only tightens.
+ * is a loosening edit; turning one off only tightens. A plugin with no line is off when it starts off (`place.startsOff`), so
+ * its first `on` line turns it on, and taking its `off` line away does not.
  */
 export const PluginsConfig = defineConfig({
   file: 'plugins.yaml',
   schema: PluginsYamlSchema,
   axis: 'configure',
   personOnly: true,
-  loosens: (before, after) =>
+  loosens: (before, after, place) =>
     (after.work === 'on' && before?.work !== 'on' ? ['turns work on (Board and Agenda start)'] : [])
       .concat(
         before?.simple === 'on' && after.simple !== 'on' ? ['turns simple mode off (every plugin starts again)'] : [],
       )
       .concat(
         Object.entries(after.plugins)
-          .filter(([id, state]) => state === 'on' && before?.plugins[id] === 'off')
+          .filter(
+            ([id, state]) =>
+              state === 'on' && (before?.plugins[id] ?? (place?.startsOff?.(id) === true ? 'off' : 'on')) === 'off',
+          )
           .map(([id]) => `turns ${id} on`),
       )
       .concat(
         Object.keys(before?.plugins ?? {})
-          .filter(id => before?.plugins[id] === 'off' && after.plugins[id] === undefined)
+          .filter(
+            id => before?.plugins[id] === 'off' && after.plugins[id] === undefined && place?.startsOff?.(id) !== true,
+          )
           .map(id => `turns ${id} on (its off line was removed)`),
       ),
 });

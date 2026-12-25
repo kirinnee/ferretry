@@ -25,6 +25,7 @@ export class KernelReviewMarks implements ReviewMarks {
     private readonly whyNoRounds?: WhyNoRounds,
     /** The decisions "loop or no loop" (`loops.json`): a task decided `no` is held back by nothing. Absent: every make task asks for a review. */
     private readonly decisions?: Pick<KernelLoopDecisions, 'snapshot'>,
+    readonly unseen?: (task: Task) => Promise<boolean>,
   ) {}
 
   async standing(task: TaskId, stands?: number): Promise<ReviewStanding> {

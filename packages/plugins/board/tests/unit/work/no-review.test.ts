@@ -14,6 +14,7 @@ import {
 import type { RoundsHere } from '../../../daemon/lib/work/no-rounds.ts';
 import type { RealChange } from '../../../daemon/lib/work/real-change.ts';
 import {
+  type AskedWhy,
   type NoRoundsWhy,
   type ReviewStanding,
   reviewRefusal,
@@ -52,7 +53,7 @@ const rig = (task: Partial<Task> = {}) => {
     moveFails: undefined as Error | undefined,
     openFails: false,
     items: new Map<string, ItemState>(),
-    raised: [] as { entry: string; why: NoRoundsWhy }[],
+    raised: [] as { entry: string; why: AskedWhy }[],
     closed: [] as string[],
     moves: [] as { request: WorkStageRequest; requestId: string }[],
     notes: [] as string[],
@@ -292,7 +293,7 @@ describe('no review can run here: what the owner is asked', () => {
     should(parseNoReviewEntry(`${FIRST}:2`)).deepEqual(CASE);
     // Asked so often without an answer, it says that it could not be asked, never that the owner has it.
     for (let time = 2; time <= 20; time += 1) world.items.set(`${FIRST}:${String(time)}`, 'again');
-    should((await refusalOf(service.beforeRefusal(id))).message).containEql('could not be raised');
+    should((await refusalOf(service.beforeRefusal(id))).message).containEql('could not be asked about it');
     should(service.owned(id)).be.undefined();
   });
 

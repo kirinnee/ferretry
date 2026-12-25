@@ -1,0 +1,51 @@
+/**
+ * NOBODY ELSE HAS LOOKED AT ONE OF THE FOUR (sign-in, money, deleting, going live; the owner, 25 Dec: "Yes, only these four"). Where no
+ * loop looks at such a task, no ferret finishes it and neither does the Board by itself: the owner gets one item, and only his answer ends
+ * it (docs/board.md "The four, with nobody to look"). This is the ONE question every way to the end asks.
+ *
+ * The owner's own word stays through: his "no loop" (`loops.json`), and his "just do it" (`owner-go.ts`: at work with no approved plan).
+ */
+import type { Task, TaskId } from '../../../contract/index.ts';
+import type { LoopDecision } from '../../../contract/loops-file.ts';
+import { neverTiny } from './never-tiny.ts';
+import { isQuick } from './quick-path.ts';
+
+/** Whether the task does something about one of the four. In an emergency the harm is stopped first. */
+const oneOfTheFour = (task: Task): boolean =>
+  task.dropped === null &&
+  (task.work.kind === 'make' || task.work.kind === 'act') &&
+  task.work.triage?.emergency !== true &&
+  task.work.origin?.kind !== 'mitigation' &&
+  neverTiny(task) !== undefined;
+
+/** Work goes on without an approved plan only on the owner's own word; a quick task never had one. */
+const onHisWord = (task: Task): boolean => task.work.spec?.approved === undefined && !isQuick(task);
+
+const ENDED: ReadonlySet<string> = new Set(['built', 'proven', 'done', 'superseded', 'dropped']);
+const MAX_CLIMB = 32;
+
+export interface UnseenPorts {
+  readonly loopsOn: () => boolean;
+  readonly kept: (task: TaskId) => Promise<LoopDecision | 'unreadable' | undefined>;
+  readonly get: (task: TaskId) => Promise<Task | undefined>;
+}
+
+/** Whether `task`, at work, is one of the four and nobody but its own ferret will have looked at it. */
+export const unseenRead =
+  (ports: UnseenPorts) =>
+  async (task: Task): Promise<boolean> => {
+    if (task.work.stage !== 'work' || !oneOfTheFour(task) || onHisWord(task)) return false;
+    const kept = await ports.kept(task.id);
+    const decision = kept === 'unreadable' ? undefined : kept;
+    if (decision?.loop === 'no') {
+      if (decision.by === 'owner') return false;
+    } else if (ports.loopsOn()) return false;
+    // A helper's part of such a task is looked at with the whole: the owner is asked once, at the end of the task it belongs to.
+    for (let at = task, climbed = 0; at.parent !== null && climbed < MAX_CLIMB; climbed += 1) {
+      const parent = await ports.get(at.parent.id as TaskId);
+      if (parent === undefined) break;
+      if (oneOfTheFour(parent) && !ENDED.has(parent.work.stage)) return false;
+      at = parent;
+    }
+    return true;
+  };

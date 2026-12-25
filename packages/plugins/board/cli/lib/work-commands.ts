@@ -227,6 +227,8 @@ export interface WorkDeps {
   readonly binary: string;
   /** Whether Loops is off on this machine: then no answer says a word of a loop. Absent: it is on. */
   readonly loopsOff?: (() => Promise<boolean>) | undefined;
+  /** Whether the Agenda is off on this machine: then no answer names an agenda or an item. Absent: it is on. */
+  readonly agendaOff?: (() => Promise<boolean>) | undefined;
 }
 
 export class WorkController {
@@ -266,12 +268,18 @@ export class WorkController {
     const made = response.made.length === 0 ? '' : `; made ${response.made.map(formatTaskRef).join(', ')}`;
     // A tiny ask of his goes to work in the same write: there is no spec to write, so say that instead of "next: spec".
     if (response.card.work.stage === 'work') {
+      const agendaOff = (await this.deps.agendaOff?.()) === true;
+      const here = agendaOff ? 'in that message' : 'on that item';
       const asked =
         (await this.deps.loopsOff?.()) === true
           ? ''
-          : '. If the owner asked for a loop and none could run here, say so on that item: "You asked for a loop. None could run: <why>."';
+          : `. If the owner asked for a loop and none could run here, say so ${here}: "You asked for a loop. None could run: <why>."`;
+      // With the agenda on the ferret puts its result on ONE item; with it off there is no item to put it on: it says it in its last message.
+      const result = agendaOff
+        ? `finish it with \`${this.deps.binary} task stage ${response.card.id} done --reason "<the result in one line>"\` and say the result in your last message, in plain words: the owner gets it from there. If the change is not committed, say that too`
+        : `put the result on ONE item (\`${this.deps.binary} agenda add --file f\`). The item says whether the change is committed; if not: "It lies in the folder, not committed", with the choice "Commit it"`;
       return this.deps.output.success(
-        `${formatTaskRef(response.card)} triaged — tiny, low risk and clear: it is at work (lane ${response.card.lane}), no spec; do it, check it yourself, then put the result on ONE item (\`${this.deps.binary} agenda add --file f\`). The item says whether the change is committed; if not: "It lies in the folder, not committed", with the choice "Commit it". Commit it yourself only where the project's or the owner's rules allow it${asked}${made}.${endRoundsLine(response)}${titleStays(response, title)}${saysLines(response)}`,
+        `${formatTaskRef(response.card)} triaged — tiny, low risk and clear: it is at work (lane ${response.card.lane}), no spec; do it, check it yourself, then ${result}. Commit it yourself only where the project's or the owner's rules allow it${asked}${made}.${endRoundsLine(response)}${titleStays(response, title)}${saysLines(response)}`,
       );
     }
     const moveLine = `${planFirst(response, request.loop?.answer === 'yes', this.deps.binary)}${formatTaskRef(response.card)} triaged — next: ${response.route ?? 'spec'}${made}. Move it with \`${this.deps.binary} task stage ${response.card.id} <stage>\`${response.rounds === undefined ? '' : `.${endRoundsLine(response)}`}${titleStays(response, title)}${saysLines(response)}`;

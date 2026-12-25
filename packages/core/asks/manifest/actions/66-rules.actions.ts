@@ -14,21 +14,25 @@ const WORDS = {
 export default manifestFragment({
   cli: [
     verb('agenda rule add <words...>', {
+      withPlugin: 'agenda',
       summary: 'write down a rule the owner gave that holds from now on, so it is read again after a compaction',
       args: [WORDS],
       options: [],
     }),
     verb('agenda rule replace <id> <words...>', {
+      withPlugin: 'agenda',
       summary: 'the owner said the same subject again: the new words take the place of the older rule',
       args: [RULE_ID, WORDS],
       options: [],
     }),
     verb('agenda rule drop <id>', {
+      withPlugin: 'agenda',
       summary: 'the rule no longer holds: it leaves what you read again, and the owner can still see that it ended',
       args: [RULE_ID],
       options: [],
     }),
     verb('agenda rules', {
+      withPlugin: 'agenda',
       summary: 'the rules in force, each with its time (--all: the ended ones too)',
       args: [],
       options: [{ flag: '--all', help: 'also the rules that ended, and how' }],

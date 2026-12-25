@@ -1,4 +1,4 @@
-/** What Asks puts in the app: the "Waiting on you" screen, and a ferret's own asks above its composer. */
+/** What Asks puts in the app: the "Waiting on you" screen, a ferret's own asks above its composer, and a task's on its page. */
 import { manifestFragment, panel, screen } from '@ferretry/kernel/manifest';
 
 export default manifestFragment({
@@ -16,6 +16,8 @@ export default manifestFragment({
       panel('conversation.above-composer', { id: 'ferret-asks', order: 41 }),
       // A computer's first page (`docs/home-page.md`): the cards to act on, when Agenda is off (with Agenda on this draws nothing).
       panel('home.needs', { id: 'home-needs', order: 10 }),
+      // What a task asks the owner, on the task's page (Board's slot), when Agenda is off.
+      panel('card.detail', { id: 'task-questions', order: 5 }),
     ],
   },
 });

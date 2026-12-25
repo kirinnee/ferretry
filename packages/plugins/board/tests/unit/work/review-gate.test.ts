@@ -263,7 +263,7 @@ describe('when it is known that no review can run here', () => {
     const words = reviewRefusal(make(), 'built', { kind: 'none', noRounds: 'one-runtime' });
 
     should(words).containEql('no review can run here: only one runtime is set up');
-    should(words).containEql('raise none');
+    should(words).containEql('ask nothing about it yourself');
     should(reviewRefusal(make(), 'built', { kind: 'none', noRounds: 'no-git' })).containEql('the folder has no git');
     should(reviewRefusal(make(), 'built', { kind: 'none', noRounds: 'empty-part' })).containEql(
       'its own part of the plan is empty',
@@ -278,7 +278,7 @@ describe('a tiny, clear task where no review can run goes straight on, with no l
     for (const noRounds of ['one-runtime', 'no-git', 'empty-part'] as const) {
       should(reviewRefusal(tiny(), 'built', { kind: 'none', noRounds })).equal(null);
       should(unreviewedDoneWords(tiny(), { kind: 'none', noRounds })).equal(
-        'no review can run here and it needs none: finish it with `fy task stage F12 built --reason "<what you checked>"`. If the owner asked for a loop, say on your result item why none could run: "You asked for a loop. None could run: <why>."',
+        'no review can run here and it needs none: finish it with `fy task stage F12 built --reason "<what you checked>"`. If the owner asked for a loop, tell the owner why none could run: "You asked for a loop. None could run: <why>."',
       );
     }
   });
@@ -288,13 +288,17 @@ describe('a tiny, clear task where no review can run goes straight on, with no l
   });
   it('should hold a small task as before, and a tiny one when a review is possible or nobody knows', () => {
     const small = make({ triage: triage({ size: 'small' }) });
-    should(reviewRefusal(small, 'built', { kind: 'none', noRounds: 'one-runtime' })).containEql('raise none');
+    should(reviewRefusal(small, 'built', { kind: 'none', noRounds: 'one-runtime' })).containEql(
+      'ask nothing about it yourself',
+    );
     should(reviewRefusal(tiny(), 'built', { kind: 'none' })).equal(nobodyLookedWords('F12'));
     should(unreviewedDoneWords(tiny(), { kind: 'none' })).equal(nobodyLookedWords('F12'));
   });
   it('should hold a tiny task that carries a risk tag: it is not clear', () => {
     const tagged = make({ triage: triage({ size: 'tiny', risk: { level: 'low', tags: ['data'] } }) });
-    should(reviewRefusal(tagged, 'built', { kind: 'none', noRounds: 'no-git' })).containEql('raise none');
+    should(reviewRefusal(tagged, 'built', { kind: 'none', noRounds: 'no-git' })).containEql(
+      'ask nothing about it yourself',
+    );
   });
 });
 
