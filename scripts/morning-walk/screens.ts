@@ -11468,6 +11468,135 @@ async function s105(rig: Rig, w: World): Promise<void> {
           if (seenStopped.size > 0) api.broken('a hint text was typed while the question still stood');
         }
       }
+      if (rows.some(r => r.startsWith('DR'))) {
+        // THE DRIVEN-FERRET WALK (PR 4891): a ferret a PERSON drives (mode interactive), started bare as Kirin starts one
+        const newDriven = async (name: string): Promise<string> => {
+          const r = await rig.fy(m, [
+            'new',
+            '--mode',
+            'interactive',
+            '--runtime',
+            'claude-default',
+            '--cwd',
+            PROJECT,
+            '--name',
+            name,
+          ]);
+          const id = /\b([a-z0-9]{8}-[0-9a-f]{8})\b/u.exec(r.out + r.err)?.[1];
+          if (r.code !== 0 || id === undefined)
+            throw new Error(`fy new --mode interactive ${name} failed: ${flat(r.out + r.err).slice(0, 300)}`);
+          return id;
+        };
+        const paneAddr = (id: string): { sock: string; target: string } | undefined => {
+          for (const sock of spawnSync(
+            'find',
+            [m.home, '-maxdepth', '5', '-name', '*.sock', '-not', '-name', 'fyd*.sock'],
+            { encoding: 'utf8' },
+          )
+            .stdout.split('\n')
+            .filter(l => l !== '')) {
+            for (const line of spawnSync(
+              'tmux',
+              ['-S', sock, 'list-panes', '-a', '-F', '#{session_name}:#{window_index}.#{pane_index} #{pane_pid}'],
+              { encoding: 'utf8' },
+            ).stdout.split('\n')) {
+              const [target, pid] = line.split(' ');
+              if (target === undefined || pid === undefined) continue;
+              try {
+                if (readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').includes(`FY_SESSION_ID=${id}`))
+                  return { sock, target };
+              } catch {
+                /* not ours */
+              }
+            }
+          }
+          return undefined;
+        };
+        const typeInto = (id: string, text: string): boolean => {
+          const p = paneAddr(id);
+          if (p === undefined) return false;
+          spawnSync('tmux', ['-S', p.sock, 'send-keys', '-t', p.target, '-l', text]);
+          return true;
+        };
+        const histOf = (id: string): string[] => {
+          const p = paneAddr(id);
+          if (p === undefined) return [];
+          return spawnSync('tmux', ['-S', p.sock, 'capture-pane', '-p', '-S', '-300', '-t', p.target], {
+            encoding: 'utf8',
+          })
+            .stdout.split('\n')
+            .filter(l => /^❯ ./u.test(l) && !/^❯ \d\./u.test(l))
+            .map(l => flat(l).slice(0, 100));
+        };
+        const boxOf = (id: string): string => {
+          const p = paneAddr(id);
+          if (p === undefined) return '(no pane)';
+          const lines = spawnSync('tmux', ['-S', p.sock, 'capture-pane', '-p', '-t', p.target], {
+            encoding: 'utf8',
+          }).stdout.split('\n');
+          const last = lines.filter(l => /^❯( |$)/u.test(l) && !/^❯ \d\./u.test(l)).pop();
+          return last === undefined ? '(no box)' : flat(last.slice(1)).slice(0, 120) || 'EMPTY';
+        };
+        const OWN =
+          "Warden declined your last command prompt (it did not run). Use Ferretry's safe delete instead of rm (it deletes only inside your own folders).";
+        const dump = (id: string, name: string): void => {
+          const p = paneAddr(id);
+          if (p === undefined) return;
+          mkdirSync(join(rig.out, 'yes-frames'), { recursive: true });
+          writeFileSync(
+            join(rig.out, 'yes-frames', name),
+            spawnSync('tmux', ['-S', p.sock, 'capture-pane', '-p', '-S', '-300', '-t', p.target], { encoding: 'utf8' })
+              .stdout,
+          );
+        };
+        for (const [key, extra] of [
+          ['DR6a', ''],
+          ['DR6b', 'x'],
+        ] as const) {
+          if (!rows.includes(key)) continue;
+          const id = await newDriven(`Driven ${key}`);
+          await sleep(20000);
+          const t0 = Date.now();
+          const before = histOf(id).length;
+          const typed = typeInto(id, OWN + extra);
+          const boxes: string[] = [];
+          for (let i = 0; i < 40; i += 1) {
+            await sleep(2000);
+            boxes.push(boxOf(id).slice(0, 60));
+          }
+          const after = histOf(id);
+          dump(id, `${key}-pane-end.txt`);
+          const wl = warden(new Date(t0 - 2000).toISOString());
+          row(
+            key,
+            `a driven ferret, Ferretry's own message typed and NOT sent${extra === '' ? '' : `, ONE MORE LETTER ('${extra}') behind it`} (typed: ${String(typed)}) | wanted: ${extra === '' ? 'ONE Enter (the text goes as a message once, the box is empty after)' : 'NO Enter (the text stays whole in the box)'} | conversation lines with it before/after: ${String(before)} / ${String(after.filter(l => l.includes('Warden declined')).length)} | box right after typing: ${boxes[0]} | box after 80 s: ${boxes[boxes.length - 1]} | Warden log lines: ${wl.join(', ') || 'none'}`,
+          );
+        }
+        if (rows.includes('DR7')) {
+          const id = await newDriven('Driven DR7');
+          await sleep(20000);
+          const t0 = Date.now();
+          const start = histOf(id).length;
+          const shotBox0 = boxOf(id);
+          const minutes = Number(process.env.MW_DR7_MIN ?? '30');
+          const stIds: string[] = [];
+          for (let i = 0; i < minutes; i += 1) {
+            await sleep(60000);
+            if (i % 5 === 4 || i === minutes - 1) {
+              const st = await rig.fy(m, ['status', id]);
+              stIds.push(
+                `min ${String(i + 1)}: box ${boxOf(id).slice(0, 40)} | history lines ${String(histOf(id).length)} | ${flat(`${st.out} ${st.err}`).slice(0, 110)}`,
+              );
+            }
+          }
+          dump(id, 'DR7-pane-end.txt');
+          const wl = warden(new Date(t0 - 2000).toISOString());
+          row(
+            'DR7',
+            `a driven ferret idle for ${String(minutes)} REAL minutes (no moved clock) | wanted: nothing typed, nothing pressed, never stopped, never asked 'are you done' | history lines at start/end: ${String(start)} / ${String(histOf(id).length)} | box at start/end: ${shotBox0} / ${boxOf(id)} | looks: ${stIds.join(' || ')} | Warden log lines: ${wl.join(', ') || 'none'}`,
+          );
+        }
+      }
       if (rows.includes('NH')) {
         // NH: the ordinary No WITHOUT any freeze, three times: does the hint reach the model as a message exactly once, and is the prompt box empty afterwards?
         for (let n = 1; n <= 3; n += 1) {
