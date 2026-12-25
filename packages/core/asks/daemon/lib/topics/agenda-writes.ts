@@ -219,6 +219,8 @@ export async function oneOff(
   caller: string,
   input: OneOffInput,
   meta: { readonly by?: string } = {},
+  /** The service's own `createAgenda`: the one door, so a case that wraps it sees this raise too. */
+  create: CreateAgenda = (...args) => createAgenda(ctx, ...args),
 ): Promise<OneOffRef> {
   const parsed = OneOffSchema.parse(input);
   // Every id below is made from a short hash of the WHOLE key: the key may hold a slash and be as long as a raise key may, and neither fits a request id.
@@ -231,8 +233,7 @@ export async function oneOff(
   }
   const by = meta.by === undefined ? {} : { by: meta.by };
   const topic = topicsOff(ctx) ? undefined : (await oneOffTopicOf(ctx, caller, parsed, hash, by)).id;
-  const agenda = await createAgenda(
-    ctx,
+  const agenda = await create(
     caller,
     {
       agenda: {
