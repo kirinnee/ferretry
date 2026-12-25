@@ -43,8 +43,10 @@ export interface ResultPorts {
     /** Whether any result item whose entry starts with `prefix` was raised at or after `since` (an instant), in any state. */
     raisedSince(prefix: string, since: string): Promise<boolean>;
   };
-  /** Starts the one repair of a loop's small notes (idempotent for the same pass: a second ask starts nothing). */
-  readonly repair: (task: TaskId) => Promise<RepairPressed>;
+  /** Starts the one repair of the small notes of the pass made at `at` (idempotent: a second ask starts nothing). */
+  readonly repair: (task: TaskId, at: number) => Promise<RepairPressed>;
+  /** A note on the task's own page; the same request id is the same note. */
+  readonly note: (task: TaskId, text: string, requestId: string) => Promise<void>;
   readonly tell: (task: Task, text: string, key: string) => Promise<void>;
   readonly warn: (message: string) => void;
 }
@@ -146,9 +148,18 @@ export class ResultService {
     return { raised: true };
   }
 
-  /** The owner pressed "Repair them all": ONE ferret repairs every note. Asked again it starts nothing: the repairer's request is the pass's own. */
-  async repair(id: TaskId): Promise<RepairPressed> {
-    return await this.ports.repair(id);
+  /**
+   * The owner pressed "Repair them all" on the item of the pass made at `at`: ONE ferret repairs every note. Asked again it starts
+   * nothing: the repairer's request is the pass's own. A press that came to nothing says why on the task, once per answer.
+   */
+  async repair(id: TaskId, at: number, answerId: string): Promise<RepairPressed> {
+    const pressed = await this.ports.repair(id, at);
+    if (pressed.kind === 'started') return pressed;
+    const said = `"Repair them all" ${pressed.kind === 'nothing' ? 'did nothing' : 'could not start'}: ${pressed.why}`;
+    await this.ports.note(id, said, `repair-${answerId}`).catch((error: unknown) => {
+      this.ports.warn(`the answer to a press on ${id} could not be written: ${String(error)}`);
+    });
+    return pressed;
   }
 
   /** The owner wrote something instead of pressing Got it: his words reach its ferret. */

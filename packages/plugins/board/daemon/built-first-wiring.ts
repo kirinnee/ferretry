@@ -68,7 +68,7 @@ export interface BuiltFirstNeeds {
   };
   readonly note: (id: TaskId, text: string, requestId: string) => Promise<void>;
   /** Whoever repairs the small notes of a loop's result: the first taker of `board.result-repair`. */
-  readonly repair?: (task: TaskId) => Promise<RepairPressed | undefined>;
+  readonly repair?: (task: TaskId, at: number) => Promise<RepairPressed | undefined>;
   readonly tell: (ferret: string, text: string, key: string, about: AlertAbout) => Promise<void>;
   readonly warn: (message: string) => void;
 }
@@ -221,6 +221,7 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
     asks: needs.unreviewed.asks,
     topicOf: needs.unreviewed.topicOf,
     ...(needs.repair === undefined ? {} : { repair: needs.repair }),
+    note: needs.note,
   });
 
   return {

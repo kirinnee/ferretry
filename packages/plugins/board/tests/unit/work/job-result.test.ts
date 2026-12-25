@@ -1,11 +1,12 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import type { Task, TaskId } from '../../../contract/index.ts';
+import type { RepairPressed, Task, TaskId } from '../../../contract/index.ts';
 import {
   closingWords,
   finishOf,
   isHisJob,
   type OwnItem,
+  parsePassEntry,
   parseResultEntry,
   passEntry,
   resultEntry,
@@ -150,6 +151,9 @@ const rig = (task: Task | undefined = job()) => {
     raised: [] as { entry: string; record: ResultRecord }[],
     told: [] as string[],
     repairs: [] as string[],
+    pressed: { kind: 'started', ferret: 'fixer' } as RepairPressed,
+    noted: [] as { text: string; requestId: string }[],
+    noteFails: false,
     warned: [] as string[],
     fails: false,
     scans: 0,
@@ -180,9 +184,13 @@ const rig = (task: Task | undefined = job()) => {
         raisedSince: async (prefix, since) =>
           world.raised.some(each => each.entry.startsWith(prefix) && Number(each.entry.split(':')[2]) >= Date.parse(since)),
       },
-      repair: async task => {
-        world.repairs.push(task);
-        return { kind: 'started', ferret: 'fixer' };
+      repair: async (task, at) => {
+        world.repairs.push(`${task}@${String(at)}`);
+        return world.pressed;
+      },
+      note: async (_task, text, requestId) => {
+        if (world.noteFails) throw new Error('the task is gone');
+        world.noted.push({ text, requestId });
       },
       tell: async (_task, text) => void world.told.push(text),
       warn: message => void world.warned.push(message),
@@ -322,10 +330,17 @@ describe('the words and presses of a loop’s result', () => {
       premise: 'The loop passed it: other ferrets reviewed it.',
       context: [
         'The loop passed it in 2 rounds.',
-        'Checks that passed: unit tests, type check.',
+        'Its 2 checks passed.',
         'Small notes (2):\n- the title wraps on a narrow phone\n- one unused import',
       ].join('\n\n'),
     });
+  });
+  it('should say how many checks passed and name none of them: the names stay on the task', () => {
+    const one = resultWords(record({ checks: ['bun test packages/x/tests/a.test.ts'] })).context;
+    should(one).containEql('Its check passed.');
+    const { context } = resultWords(record());
+    should(context).not.containEql('unit tests').and.not.containEql('type check');
+    should(resultWords(record({ checks: [] })).context).not.containEql('passed.');
   });
   it('should show the first 15 notes and count the rest', () => {
     const many = Array.from({ length: 20 }, (_, index) => `note ${String(index + 1)}`);
@@ -342,6 +357,8 @@ describe('the words and presses of a loop’s result', () => {
     should(passEntry(ID, 5)).equal('result:F1:5');
     should(passEntry(ID, 5).startsWith(resultPrefix(ID))).be.true();
     should(parseResultEntry(passEntry(ID, 5))).equal('F1');
+    should(parsePassEntry(passEntry(ID, 5))).eql({ task: 'F1', at: 5 });
+    should(parsePassEntry('no-review:F1:v1')).be.undefined();
   });
 });
 
@@ -368,6 +385,18 @@ describe('a loop hands its result in', () => {
     await service.tidy();
     should(world.raised).have.length(1);
   });
+  it('should be one item also across a restart: a fresh service hands in again, then the build ends', async () => {
+    const { world, make } = rig(job('work', []));
+    await make().handIn(ID, PASS);
+    const restarted = make();
+    await restarted.handIn(ID, PASS);
+    world.task = job('done', [staged('built', 3), staged('done', 9)]);
+    world.working = false;
+    restarted.moved(ID);
+    await restarted.turnEnded('nova');
+    await restarted.tidy();
+    should(world.raised.map(each => each.entry)).eql([passEntry(ID, PASS.at)]);
+  });
   it('should not stop the item of a later finish: a pass from before this work began was another result', async () => {
     const { world, service } = rig(job('built', [staged('built', 3), staged('work', 5), staged('built', 7)]));
     world.raised.push({ entry: passEntry(ID, 1), record: {} as ResultRecord });
@@ -382,9 +411,28 @@ describe('a loop hands its result in', () => {
     should(await other.service.handIn(ID, PASS)).match({ raised: false });
     should(gone.world.raised.concat(other.world.raised)).eql([]);
   });
-  it('should give the press to the repairer, and say so when nobody answers for it', async () => {
+  it('should give the press to the repairer WITH the time of its pass, and say nothing on the task when it started', async () => {
     const { world, service } = rig();
-    should(await service.repair(ID)).eql({ kind: 'started', ferret: 'fixer' });
-    should(world.repairs).eql(['F1']);
+    should(await service.repair(ID, 5_000, 'a1')).eql({ kind: 'started', ferret: 'fixer' });
+    should(world.repairs).eql(['F1@5000']);
+    should(world.noted).eql([]);
+  });
+  it('should write on the task why a press came to nothing or was refused, under the answer’s own request id', async () => {
+    const { world, service } = rig();
+    world.pressed = { kind: 'nothing', why: 'a newer result has replaced this one' };
+    await service.repair(ID, 5_000, 'a1');
+    world.pressed = { kind: 'refused', why: 'no runtime is free' };
+    await service.repair(ID, 5_000, 'a2');
+    should(world.noted).eql([
+      { text: '"Repair them all" did nothing: a newer result has replaced this one', requestId: 'repair-a1' },
+      { text: '"Repair them all" could not start: no runtime is free', requestId: 'repair-a2' },
+    ]);
+  });
+  it('should still answer, and warn, when the note cannot be written', async () => {
+    const { world, service } = rig();
+    world.pressed = { kind: 'nothing', why: 'there are no small notes' };
+    world.noteFails = true;
+    should(await service.repair(ID, 5_000, 'a1')).eql(world.pressed);
+    should(world.warned).have.length(1);
   });
 });

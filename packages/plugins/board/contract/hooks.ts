@@ -100,10 +100,11 @@ export const WorkDispatch = defineHook('board.work-dispatch', {
 /**
  * WHO REPAIRS THE SMALL NOTES of a loop's result. The result item has a second press, "Repair them all"; the Board does not start
  * ferrets for a loop (and never imports Loops), so it DECLARES this hook (`board.result-repair`) and Loops contributes the taker.
- * `repair` starts ONE ferret with every note, and asked again for the same pass it starts nothing new.
+ * `repair` starts ONE ferret with every note of the pass made at `at` (ms, the time in the item's own key). A press on a pass that is
+ * not the newest comes to 'nothing', and asked again for the same pass it starts nothing new.
  */
 export interface ResultRepairTaker {
-  repair(task: string): Promise<RepairPressed>;
+  repair(task: string, at: number): Promise<RepairPressed>;
 }
 
 export const ResultRepair = defineHook('board.result-repair', { mode: 'contribute', item: z.custom<ResultRepairTaker>() });

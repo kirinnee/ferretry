@@ -45,7 +45,9 @@ const clipped = (words: string): string => (words.length > MAX_WORDS ? clipAtWor
 /** What the owner reads under the title. */
 export const resultWords = (record: ResultRecord): { readonly premise: string; readonly context: string } => {
   const said = record.words === '' ? '' : record.byLoop ? clipped(record.words) : `${record.by} says: ${clipped(record.words)}`;
-  const checks = record.checks.length === 0 ? '' : `Checks that passed: ${record.checks.join(', ')}.`;
+  // Only the count: the names of the checks are commands and files, and they stay on the task.
+  const count = record.checks.length;
+  const checks = count === 0 ? '' : `Its ${count === 1 ? 'check' : `${String(count)} checks`} passed.`;
   const shown = record.notes.slice(0, MAX_NOTES_SHOWN).map(note => `- ${note}`);
   const more = record.notes.length - shown.length;
   const notes =
@@ -95,8 +97,12 @@ export const resultEntry = (id: TaskId, finish: Finish): string => `${RESULT}${i
 export const passEntry = (id: TaskId, at: number): string => `${RESULT}${id}:${String(at)}`;
 /** Every result item of the task: what the loop handed in and what the finish raised. */
 export const resultPrefix = (id: TaskId): string => `${RESULT}${id}:`;
-export const parseResultEntry = (entry: string): TaskId | undefined =>
-  /^result:([A-Za-z0-9]+):[0-9]+$/u.exec(entry)?.[1] as TaskId | undefined;
+/** The task and the time of the pass an item is about; `undefined` when the entry is another's. */
+export const parsePassEntry = (entry: string): { readonly task: TaskId; readonly at: number } | undefined => {
+  const found = /^result:([A-Za-z0-9]+):([0-9]+)$/u.exec(entry);
+  return found === null ? undefined : { task: found[1] as TaskId, at: Number(found[2]) };
+};
+export const parseResultEntry = (entry: string): TaskId | undefined => parsePassEntry(entry)?.task;
 
 /** What the ferret said last: with its done, else in the chat (`last`), else as the reason of its move. */
 export const closingWords = (task: Pick<Task, 'history'>, finish: Finish, last: string | undefined): string => {

@@ -4,7 +4,7 @@ import { type FerretsApi, FerretIdSchema } from '@ferretry/core-ferrets/contract
 import type { RepairPressed, Task, TaskId } from '../contract/index.ts';
 import type { UnreviewedAsks } from './adapters/unreviewed-asks.ts';
 import type { AlertAbout, TranscriptEvent } from './lib/board/index.ts';
-import { GOT_IT, type OwnItem, parseResultEntry, REPAIR_ALL, resultPresses, resultWords } from './lib/work/job-result.ts';
+import { GOT_IT, type OwnItem, parsePassEntry, REPAIR_ALL, resultPresses, resultWords } from './lib/work/job-result.ts';
 import { ResultService } from './lib/work/job-result-service.ts';
 import type { ReviewStanding } from './lib/work/review-gate.ts';
 import type { WorkPorts } from './lib/work/stage-service.ts';
@@ -29,7 +29,9 @@ export interface ResultNeeds {
   readonly find: Pick<AsksApiV2, 'find' | 'readAgenda'>;
   readonly asks: Pick<UnreviewedAsks, 'raise' | 'state' | 'raisedSince'>;
   /** Whoever repairs the small notes of a loop's result (Loops, through `board.result-repair`); absent: the press does nothing. */
-  readonly repair?: (task: TaskId) => Promise<RepairPressed | undefined>;
+  readonly repair?: (task: TaskId, at: number) => Promise<RepairPressed | undefined>;
+  /** A note on the task's own page (its history): where a press that came to nothing says why. */
+  readonly note: (task: TaskId, text: string, requestId: string) => Promise<void>;
   readonly topicOf: (task: Task) => Promise<string>;
   readonly tell: (ferret: string, text: string, key: string, about: AlertAbout) => Promise<void>;
   readonly warn: (message: string) => void;
@@ -83,8 +85,9 @@ export function resultWiring(needs: ResultNeeds) {
       );
       return last?.kind === 'message' ? last.text : undefined;
     },
-    repair: async task =>
-      (await needs.repair?.(task)) ?? { kind: 'nothing', why: 'nobody repairs small notes on this machine' },
+    repair: async (task, at) =>
+      (await needs.repair?.(task, at)) ?? { kind: 'nothing', why: 'nobody repairs small notes on this machine' },
+    note: needs.note,
     items: {
       own,
       known: async entry => (await needs.asks.state(entry)) !== 'none',
@@ -115,13 +118,14 @@ export function resultWiring(needs: ResultNeeds) {
     tidy: service.tidy.bind(service),
     /** An answer to a result item; `undefined` when the entry is another's. */
     apply: async (entry: string, answer: ApplyingAnswer, committed: boolean): Promise<'applied' | undefined> => {
-      const task = parseResultEntry(entry);
-      if (task === undefined) return undefined;
+      const pass = parsePassEntry(entry);
+      if (pass === undefined) return undefined;
+      const { task, at } = pass;
       const { effect, text, choice } = answer.answer;
       if (committed && effect !== 'dismiss' && text !== undefined) await service.wrote(task, text, answer.answerId);
       // The press is given on to the repairer whose request is the pass's own, so a press again, or one replayed after a restart, starts nothing.
       if (committed && choice === REPAIR_ALL) {
-        const pressed = await service.repair(task);
+        const pressed = await service.repair(task, at, answer.answerId);
         if (pressed.kind === 'refused') needs.warn(`the small notes of ${task} were not repaired: ${pressed.why}`);
       }
       return 'applied';
