@@ -386,6 +386,22 @@ export class OwnedLoginStore {
    * login with no usage folder gets nothing written.
    */
   async recordPassiveUsage(subject: CredentialSubject, record: PassiveUsageRecord): Promise<void> {
+    // Inside one window usage only grows: an older time, an older window or a lower figure of the same window never replaces it.
+    await this.#writePassive(subject, kept => growingPassiveUsage(kept, record));
+  }
+
+  /**
+   * Puts a REAL read's record in the place of the stored passive one, a lower figure included (a limit reset by hand): the
+   * status line's next number then counts again. Never over a passive record newer than the read.
+   */
+  async rebasePassiveUsage(subject: CredentialSubject, record: PassiveUsageRecord): Promise<void> {
+    await this.#writePassive(subject, kept => (kept === undefined || kept.at <= record.at ? record : undefined));
+  }
+
+  async #writePassive(
+    subject: CredentialSubject,
+    decide: (kept: PassiveUsageRecord | undefined) => PassiveUsageRecord | undefined,
+  ): Promise<void> {
     const folder = this.#usageFolder(subject);
     if (folder === undefined) return;
     if (subject.resolution.store === 'host') await this.root.ensurePrivateDirectory(this.#path(folder));
@@ -395,8 +411,7 @@ export class OwnedLoginStore {
     const turn = before.then(async () => {
       // An older reading never replaces a newer persisted one (an exhausted login must not read as free after a restart).
       const kept = await this.#readPassive(`${folder}/usage.json`);
-      // Inside one window usage only grows: an older time, an older window or a lower figure of the same window never replaces it.
-      const next = growingPassiveUsage(kept, record);
+      const next = decide(kept);
       if (next === undefined) return;
       await this.root.writeText(path, `${JSON.stringify(next)}\n`);
     });
@@ -440,6 +455,7 @@ export class OwnedLoginStore {
   }): CredentialStatusPorts {
     return {
       local: resolution => this.local(resolution),
+      rebasePassiveUsage: async (subject, record) => await this.rebasePassiveUsage(subject, record),
       passiveUsage: async subject => {
         const folder = this.#usageFolder(subject);
         return folder === undefined ? undefined : await this.#readPassive(`${folder}/usage.json`);

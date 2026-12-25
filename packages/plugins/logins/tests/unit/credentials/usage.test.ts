@@ -4,6 +4,7 @@ import {
   claudeStatuslineCommand,
   clampUsagePercent,
   growingPassiveUsage,
+  rebasedPassiveUsage,
   isAtLimit,
   normalizeResetAt,
   PassiveUsageRecordSchema,
@@ -160,5 +161,65 @@ describe('growingPassiveUsage (inside one window usage only grows)', () => {
 
     should(growingPassiveUsage(undefined, next)).equal(next);
     should(growingPassiveUsage(reading(2_000, { usedPercent: 1, resetAt: HOUR }), next)).equal(undefined);
+  });
+
+  describe('rebasedPassiveUsage (a real read beats the stored passive number, also a lower one)', () => {
+    const MIN = 60_000;
+    const HOUR = 60 * MIN;
+    const stored = {
+      version: 1 as const,
+      source: 'claude-statusline' as const,
+      at: 1_000,
+      fiveHour: { usedPercent: 96, resetAt: 5 * HOUR },
+      weekly: { usedPercent: 10, resetAt: 100 * HOUR },
+    };
+
+    it('replaces the window the real read found LOWER with the same reset, and keeps the other', () => {
+      const rebased = rebasedPassiveUsage(stored, {
+        at: 2_000,
+        fiveHour: { usedPercent: 3, resetAt: 5 * HOUR + 20_000 },
+        weekly: { usedPercent: 12, resetAt: 100 * HOUR },
+      });
+
+      should(rebased?.at).equal(2_000);
+      should(rebased?.fiveHour).eql({ usedPercent: 3, resetAt: 5 * HOUR + 20_000 });
+      should(rebased?.weekly).eql({ usedPercent: 10, resetAt: 100 * HOUR });
+    });
+
+    it('does nothing when the real read is higher or equal, has another reset, or is older than the stored one', () => {
+      should(rebasedPassiveUsage(stored, { at: 2_000, fiveHour: { usedPercent: 97, resetAt: 5 * HOUR } })).equal(
+        undefined,
+      );
+      should(rebasedPassiveUsage(stored, { at: 2_000, fiveHour: { usedPercent: 3, resetAt: 10 * HOUR } })).equal(
+        undefined,
+      );
+      should(rebasedPassiveUsage(stored, { at: 500, fiveHour: { usedPercent: 3, resetAt: 5 * HOUR } })).equal(
+        undefined,
+      );
+      should(rebasedPassiveUsage(undefined, { at: 2_000, fiveHour: { usedPercent: 3, resetAt: 5 * HOUR } })).equal(
+        undefined,
+      );
+    });
+
+    it('lets the next status-line number count again after the rebase', () => {
+      const rebased = rebasedPassiveUsage(stored, { at: 2_000, fiveHour: { usedPercent: 3, resetAt: 5 * HOUR } });
+
+      const next = growingPassiveUsage(rebased, {
+        version: 1,
+        source: 'claude-statusline',
+        at: 3_000,
+        fiveHour: { usedPercent: 4, resetAt: 5 * HOUR },
+      });
+
+      should(next?.fiveHour?.usedPercent).equal(4);
+      should(
+        growingPassiveUsage(stored, {
+          version: 1,
+          source: 'claude-statusline',
+          at: 3_000,
+          fiveHour: { usedPercent: 4, resetAt: 5 * HOUR },
+        }),
+      ).equal(undefined);
+    });
   });
 });

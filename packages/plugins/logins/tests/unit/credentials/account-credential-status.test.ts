@@ -1071,4 +1071,62 @@ describe('CredentialStatusService', () => {
     // Assert
     should(view.status.reason).equal('credential_unreadable');
   });
+
+  it('should hand a real read that finds the same window LOWER to the store as the new passive baseline (a limit reset by hand)', async () => {
+    // Arrange — 96 stored from the status line; Check now says 3 with the same reset
+    const reset = NOW + 3 * 60 * MINUTE;
+    const world = harness({
+      passive: {
+        version: 1,
+        source: 'claude-statusline',
+        at: NOW - MINUTE,
+        fiveHour: { usedPercent: 96, resetAt: reset },
+      },
+      active: {
+        usageBased: true,
+        ok: true,
+        credentialSignal: 'accepted',
+        shortWindow: { usedPercent: 3, resetAt: reset },
+      },
+    });
+    const rebased: unknown[] = [];
+    world.ports.rebasePassiveUsage = async (_subject, record) => {
+      rebased.push(record);
+    };
+
+    // Act
+    const view = await new CredentialStatusService(world.ports).checkNow(subject(CLAUDE));
+
+    // Assert — the login shows 3, and the stored passive number is replaced by it
+    should(view.usage.fiveHour.usedPercent).equal(3);
+    should(rebased).eql([
+      { version: 1, source: 'claude-statusline', at: NOW, fiveHour: { usedPercent: 3, resetAt: reset } },
+    ]);
+  });
+
+  it('should not touch the passive baseline when the real read is higher', async () => {
+    const reset = NOW + 3 * 60 * MINUTE;
+    const world = harness({
+      passive: {
+        version: 1,
+        source: 'claude-statusline',
+        at: NOW - MINUTE,
+        fiveHour: { usedPercent: 40, resetAt: reset },
+      },
+      active: {
+        usageBased: true,
+        ok: true,
+        credentialSignal: 'accepted',
+        shortWindow: { usedPercent: 41, resetAt: reset },
+      },
+    });
+    const rebased: unknown[] = [];
+    world.ports.rebasePassiveUsage = async (_subject, record) => {
+      rebased.push(record);
+    };
+
+    await new CredentialStatusService(world.ports).checkNow(subject(CLAUDE));
+
+    should(rebased).eql([]);
+  });
 });
