@@ -112,13 +112,10 @@ export interface RunnerDeps {
   readonly commands: RoundCommands;
   readonly wake: RoundWake;
   readonly limits: RoundLimits;
-<<<<<<< a4c9e78ced480ebdd830cae7d282f188fc282fc4
   /** The rebuild loop (`../rebuild/`): it steps and stops the runs it owns; this runner only delivers their lines. */
   readonly elsewhere?: LoopElsewhere | undefined;
-=======
   /** Stops what an ended run leaves behind: its roles and everybody started below them (`run-family.ts`). */
   readonly family: Pick<RunFamily, 'look' | 'helpersOf'>;
->>>>>>> f8622e60b1fdb8b4d01cfbd426f77bbdeffd2282
   readonly nowMs: () => number;
   readonly warn: (what: string, detail: Readonly<Record<string, string | number | boolean | null | undefined>>) => void;
 }
