@@ -119,8 +119,43 @@ describe('WorkController.triage', () => {
         performance: { params: ['latency'], mode: 'felt' },
       },
     });
-    should(output.lines[0]).match(
-      /&F7 triaged — next: discovery; made &F8\. Move it with `fy task stage &F7 <stage>`/u,
+    should(output.lines[0]).match(/&F7 triaged — next: discovery; made &F8\. Move it with `fy task stage F7 <stage>`/u);
+  });
+
+  it('should say first that no file changes before the plan, and how to say it is only minutes of work', async () => {
+    const triage = (over: object = {}) => ({ size: 'small', risk: { level: 'low', tags: [] }, ...over });
+    const said = async (
+      work: object,
+      askedBy: 'person' | 'agent' = 'person',
+      extra: Partial<WorkMoveResponse> = {},
+    ) => {
+      const { gateway, output, work: commands } = controller();
+      const answer = moveOf({ kind: 'make', stage: 'triage', ...work }, { route: 'spec', ...extra });
+      gateway.answer = { ...answer, card: { ...answer.card, askedBy } };
+      await commands.triage('F7', FLAGS);
+      return output.lines.join('\n');
+    };
+    const yes = "Change no file yet: the owner's yes comes before the work.\n";
+    const plan = 'Change no file yet: the plan comes before the work.\n';
+    const again =
+      'If it is only minutes of work, triage it again as tiny: `fy task triage F7 --kind make --size tiny --risk low`\n';
+    const next = '&F7 triaged — next: spec. Move it with `fy task stage F7 <stage>`';
+
+    should(await said({ triage: triage() })).equal(yes + again + next);
+    should(await said({ triage: triage({ size: 'medium' }) })).startWith(yes + again);
+    // Nobody but its lead may have to say yes to a ferret's own task.
+    should(await said({ triage: triage() }, 'agent')).startWith(plan + again);
+    // Not offered where a tiny task would not go straight to work.
+    should(await said({ triage: triage({ risk: { level: 'medium', tags: [] } }) })).equal(yes + next);
+    should(await said({ triage: triage({ risk: { level: 'low', tags: ['data'] } }) })).equal(yes + next);
+    should(await said({ triage: triage({ size: 'tiny' }) })).equal(plan + next);
+    should(await said({ triage: triage() }, 'person', { made: [{ id: 'F8' as never }] })).startWith(
+      `${yes}&F7 triaged — next: spec; made &F8`,
+    );
+    // Another kind, or another next step, has its own rules.
+    should(await said({ kind: 'find-out', triage: triage() })).equal(next);
+    should(await said({ triage: triage() }, 'person', { route: 'discovery' })).startWith(
+      '&F7 triaged — next: discovery',
     );
   });
 
