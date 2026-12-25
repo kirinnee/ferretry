@@ -69,7 +69,8 @@ function FrameDouble(props: FaceFrameProps) {
   }, [props.shown]);
   const { onReady } = props;
   useEffect(() => {
-    if (!seen.holdReady) onReady?.();
+    // The real frame says "drawn" from a message, never from inside a lifecycle (where flushSync warns and draws later).
+    if (!seen.holdReady) queueMicrotask(() => onReady?.());
   }, [onReady]);
   return <div data-testid="frame" data-shown={props.shown ? '' : undefined} />;
 }
