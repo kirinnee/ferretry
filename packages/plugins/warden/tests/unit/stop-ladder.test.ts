@@ -685,6 +685,8 @@ interface Rig {
   fleet: ReadonlyMap<string, WardenSessionView> | 'broken';
   fail: {
     ask?: boolean;
+    /** The machine has no internet: nobody's fault, the time of a failed send does not count. */
+    offline?: boolean;
     /** The mailbox kept the question (accepted / queued) but has not delivered it. */
     keep?: boolean;
     mask?: boolean;
@@ -726,6 +728,7 @@ function rig(fleet: ReadonlyMap<string, WardenSessionView> = LINE): Rig {
       return text.replaceAll('sk-secret', '***');
     },
     wardenOn: async () => state.fail.wardenOff !== true,
+    offline: () => state.fail.offline === true,
     ownerList: async stops => {
       if (state.fail.list === true) throw new Error('agenda down');
       listed.push(stops.map(each => ({ number: each.number, line: each.line })));
@@ -950,6 +953,53 @@ describe('the service', () => {
     r.clock.now = T0 + 14 * MIN;
     await r.service.tick();
     expect(r.asked.map(each => each.parent)).toEqual(['lead']);
+  });
+  const passedOverNames = (r: Rig, key = 'warden:stuck:worker') =>
+    (parseStopsMemory(r.store.memory).points[key]?.asked ?? []).map(each => each.name);
+  test('a lead that could not be reached for some minutes and then no internet: the ten minutes start anew, a later short gap does not pass him over at once', async () => {
+    const r = rig();
+    await r.service.report(stopOf());
+    r.fail.ask = true;
+    for (const minute of [1, 5]) {
+      r.clock.now = T0 + minute * MIN;
+      await r.service.tick();
+    }
+    // no internet for a look: nobody's fault, what was counted is forgotten
+    r.fail.offline = true;
+    r.clock.now = T0 + 6 * MIN;
+    await r.service.tick();
+    r.fail.offline = false;
+    for (const minute of [7, 11.5]) {
+      r.clock.now = T0 + minute * MIN;
+      await r.service.tick();
+    }
+    // eleven minutes after the first failure, but only four after the new start of the count: not passed over
+    expect(passedOverNames(r)).toEqual([]);
+    r.clock.now = T0 + 17.5 * MIN;
+    await r.service.tick();
+    expect(passedOverNames(r)).toEqual(['Lead']);
+  });
+  test('a lead reached again starts a new count for the next stop: a later short gap does not pass him over at once', async () => {
+    const r = rig();
+    await r.service.report(stopOf());
+    r.fail.ask = true;
+    r.clock.now = T0 + MIN;
+    await r.service.tick();
+    r.fail.ask = false;
+    r.clock.now = T0 + 2 * MIN;
+    await r.service.tick();
+    expect(r.asked.map(each => each.parent)).toEqual(['lead']);
+    // a new stop of the same lead, and his surface fails again, later
+    await r.service.report(stopOf({ key: 'other', at: iso(T0 + 6 * MIN) }));
+    r.fail.ask = true;
+    for (const minute of [7, 11.5]) {
+      r.clock.now = T0 + minute * MIN;
+      await r.service.tick();
+    }
+    expect(passedOverNames(r, 'other')).toEqual([]);
+    r.clock.now = T0 + 17.5 * MIN;
+    await r.service.tick();
+    expect(passedOverNames(r, 'other')).toEqual(['Lead']);
   });
   test('a new stop after a give-up asks the same lead again', async () => {
     const r = rig();
