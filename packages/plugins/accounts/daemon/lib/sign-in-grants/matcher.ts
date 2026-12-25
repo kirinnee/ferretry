@@ -301,6 +301,7 @@ export function matchSignInGrant(
   const { facts } = seen;
   if (
     facts.kind === 'secret' ||
+    facts.kind === 'secrets' ||
     (facts.kind === 'page' ? 'page' : 'terminal') !== grant.surface ||
     seen.matchKey === undefined ||
     !grant.pins.placeKeys.includes(seen.matchKey)

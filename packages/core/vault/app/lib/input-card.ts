@@ -544,7 +544,9 @@ export function pasteRoute(request: InputRequest): { readonly from: string; read
         ? `${facts.foreground.comm} in %terminal:${request.target.key}`
         : facts.kind === 'secret'
           ? `the secret ${facts.name}${secretScopeWords(facts)}${facts.exists ? ' (replacing its value)' : ' (new)'}`
-          : `a field on ${facts.origin}`;
+          : facts.kind === 'secrets'
+            ? 'the secret store'
+            : `a field on ${facts.origin}`;
   return { from, to };
 }
 
@@ -578,6 +580,7 @@ const SURFACE_WORDS: Readonly<Record<InputRequest['target']['kind'], string>> = 
   page: 'page',
   terminal: 'terminal',
   secret: 'secret store',
+  secrets: 'secret store',
 };
 
 const reboundWords = (kind: InputRequest['target']['kind'] | undefined): string =>

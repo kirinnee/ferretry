@@ -136,6 +136,7 @@ function factsOf(
     }
     return { program: host, verb: 'is asking', echo: seen.secure ? 'https' : 'not https' };
   }
+  if (seen.kind === 'secrets') return { program: 'the secret store', verb: 'takes several secrets' };
   return {
     program: seen.name,
     verb: `in the secret store${secretScopeWords(seen)}`,

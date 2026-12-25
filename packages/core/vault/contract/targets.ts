@@ -264,7 +264,7 @@ export function codeTargetProblem(
   fieldIds: readonly string[],
 ): string | undefined {
   if (facts === undefined) return 'Ferretry is looking at the target again';
-  if (facts.kind === 'secret') return 'a code Ferretry makes is typed only into a sign-in';
+  if (facts.kind === 'secret' || facts.kind === 'secrets') return 'a code Ferretry makes is typed only into a sign-in';
   if (facts.kind === 'terminal') return undefined;
   if (!facts.secure) return 'the page is not https';
   for (const id of fieldIds) {

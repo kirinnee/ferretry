@@ -1837,7 +1837,8 @@ export class InputRequestService {
       id: event.requestId,
       sessionId: event.sessionId,
       agendaItemId: event.agendaItemId,
-      target: { kind: event.target.kind, key: event.target.key },
+      target:
+        event.target.kind === 'secrets' ? RESTORED_SET_TARGET : { kind: event.target.kind, key: event.target.key },
       prompt,
       sensitivity: event.sensitivity,
       fields: [restoredField(event.sensitivity)],
@@ -1876,7 +1877,8 @@ export class InputRequestService {
       id: event.requestId,
       sessionId: event.sessionId,
       agendaItemId: event.agendaItemId,
-      target: { kind: event.target.kind, key: event.target.key },
+      target:
+        event.target.kind === 'secrets' ? RESTORED_SET_TARGET : { kind: event.target.kind, key: event.target.key },
       prompt,
       sensitivity: event.sensitivity,
       fields: [restoredField(event.sensitivity)],
@@ -3378,6 +3380,8 @@ function riskOf(
           level: 'green',
           reason: `Saved encrypted${scopeWords(facts)}; ferrets can use it by name and never read it.`,
         };
+  if (facts.kind === 'secrets')
+    return { level: 'green', reason: 'Goes straight to the Vault; the ferret is not shown it.' };
   if (facts.kind === 'page') return pageRiskOf(field, facts, seen.steered);
   if (sensitivity === 'private') return { level: 'amber', reason: PRIVATE_FLAG };
   // A code may echo, so the echo checks are skipped, but WHO reads it is checked first: "the ferret never sees it" is
@@ -3565,7 +3569,9 @@ function pasteAskOf(copy: CopyMeta, facts: InputTargetFacts): string {
       ? 'the terminal'
       : facts.kind === 'secret'
         ? `the secret ${facts.name}${scopeWords(facts)}${facts.exists ? ', replacing its value' : ''}`
-        : `a field on ${hostOf(facts.origin)}`;
+        : facts.kind === 'secrets'
+          ? 'the secret store'
+          : `a field on ${hostOf(facts.origin)}`;
   return `Paste the secure copy ${copy.name} into ${into}. It is ${copy.handle}, ${String(copy.length)} characters, from ${from}. You type nothing.`;
 }
 
@@ -3619,7 +3625,7 @@ function ruleMayPaste(copy: CopyMeta, facts: InputTargetFacts, fields: readonly 
 
 /** A target that does not show what is typed: a terminal with echo off, or a page whose fields are all password fields. */
 function hidesTyping(facts: InputTargetFacts): boolean {
-  if (facts.kind === 'secret') return true;
+  if (facts.kind === 'secret' || facts.kind === 'secrets') return true;
   return facts.kind === 'terminal'
     ? facts.echo === 'off'
     : facts.fields.every(field => field.field.type === 'password');

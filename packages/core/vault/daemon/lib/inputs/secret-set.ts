@@ -9,6 +9,7 @@ import {
 } from '../../../contract/index.ts';
 import { digestFacts } from './digest.ts';
 import type { PushSubject } from './borrowed.ts';
+import type { FinishOptions } from './finish-options.ts';
 import { InputRequestError } from './errors.ts';
 import type { Held, InputRequestServiceDependencies } from './service.ts';
 import type { InputAudit, InputFieldValue, InputTargetPort } from './ports.ts';
@@ -82,7 +83,7 @@ export interface SetHost {
     state: 'delivered' | 'refused' | 'expired' | 'cancelled',
     reason: InputReason | undefined,
     by: InputActor | undefined,
-    options: { readonly closeCard?: boolean; readonly tellAgent?: boolean },
+    options: FinishOptions,
   ): Promise<void>;
   view(held: Held): InputAgentView;
   auditOf(request: InputRequest): InputAuditDetail;
