@@ -18,6 +18,7 @@ import {
   requireValidTask,
   taskFooterLine,
   taskOrigin,
+  bornTitle,
   taskTitle,
   type DelegationRequest,
   ownerDelegation,
@@ -56,6 +57,7 @@ interface Options {
   readonly off?: readonly BoardProjectId[];
   /** The board a child started in each folder works on; absent means PROJECT. */
   readonly folders?: Readonly<Record<string, BoardProjectId>>;
+  readonly unreviewed?: FerretTasksPorts['unreviewed'];
   /** Replaces the Work service that starts a task on the quick path. */
   readonly work?: FerretTasksPorts['work'];
   /** What the board says to a ferret (recorded by the test). */
@@ -114,6 +116,7 @@ const build = (options: Options = {}) => {
         }),
     ...(options.adoption === undefined ? {} : { adoption: options.adoption }),
     ...(options.reviews === undefined ? {} : { reviews: options.reviews }),
+    ...(options.unreviewed === undefined ? {} : { unreviewed: options.unreviewed }),
   };
   return { subject: new FerretTasks(tasksPorts), ports, focus, warnings, work };
 };
@@ -126,6 +129,14 @@ describe('what a start card is called and asks', () => {
     should(taskTitle('board-u7 spawn and signal tasks now please', 'ignored')).equal('board-u7 Spawn and Signal Tasks');
     should(taskTitle(undefined, '# Fix the tunnel credit burst\nmore')).equal('Fix the Tunnel Credit Burst');
     should(taskTitle(undefined, 'You are a ferret.')).match(/^Task [0-9a-z]{4}$/u);
+  });
+
+  it('should never title a task born at a start with the ferret’s own name, the callsign the start event carries', () => {
+    // Act / Assert: the brief's words, else "New work"
+    should(bornTitle('Some of my garden notes have very long titles.')).equal('Some of My Garden Notes');
+    should(bornTitle('You are a ferret.')).equal('New work');
+    // The ferret's own title (`--name`) comes first, never its callsign.
+    should(bornTitle('Some of my garden notes have long titles.', 'Slug length limit')).equal('Slug Length Limit');
   });
 
   it('should keep the ask verbatim, cut only at the field', () => {
@@ -199,7 +210,7 @@ describe('a session started with a brief', () => {
     const { subject, ports, focus } = build();
 
     // Act
-    const opened = await subject.open({ ferret: 'worker', name: 'Theme switch', brief: 'Move the theme switch' });
+    const opened = await subject.open({ ferret: 'worker', name: 'maelee', brief: 'Move the theme switch' });
 
     // Assert
     should(opened.notes).have.length(1);
@@ -207,7 +218,8 @@ describe('a session started with a brief', () => {
     should(opened.triage).equal(opened.notes[0]);
     should(opened.project).equal('Ferretry');
     should(stored(ports, 'F1')).match({
-      title: 'Theme Switch',
+      // The title is the brief's own, never the ferret's name (the start's `name` is its callsign).
+      title: 'Move the Theme Switch',
       brief: 'Move the theme switch',
       ask: { text: 'Move the theme switch', source: 'owner' },
       owner: 'worker',
@@ -244,7 +256,7 @@ describe('a session started with a brief', () => {
     });
 
     // Act
-    const opened = await subject.open({ ferret: 'worker', name: 'Theme switch', brief: 'Move the theme switch' });
+    const opened = await subject.open({ ferret: 'worker', name: 'maelee', brief: 'Move the theme switch' });
 
     // Assert
     should(opened.card).match({ id: 'F1' });
@@ -1225,6 +1237,25 @@ describe("a ferret's done on the board", () => {
     should(told[0]?.ferret).equal('lead');
     should(told[0]?.message).containEql("child's done leaves &F2 at work: nobody else has looked at &F2 yet");
     should(told[0]?.message).containEql('fy round start F2 --folder <path> --builder <builder-runtime>');
+  });
+
+  it('should start an ended lead for the next step, and never where the owner is asked about the task instead', async () => {
+    const starts: unknown[] = [];
+    const work = { kind: 'make' as const, stage: 'work' as const, triage: triage({ size: 'small' }) };
+    for (const asked of [{}, { key: '1700000000000' }]) {
+      const { subject, focus } = build({
+        tell: async (_ferret, _message, _key, about) => void starts.push(about),
+        reviews: new MemoryReviewMarks('on'),
+        unreviewed: async () => asked,
+        cards: [boardTask({ id: 'F2', owner: 'lead', assignee: 'child', ask: AGENT_ASK, work })],
+      });
+      focus.focused.set('child', { id: 'F2' });
+      await subject.signalled('child', 'shipped it');
+    }
+    should(starts).deepEqual([
+      { task: 'F2', start: true },
+      { task: 'F2', start: false },
+    ]);
   });
 
   it('should log, and never throw, when nobody can be told that a task was not reviewed', async () => {

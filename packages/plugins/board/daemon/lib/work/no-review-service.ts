@@ -113,8 +113,11 @@ export interface NoReviewPorts {
   readonly moveAsOwner: (id: TaskId, request: WorkStageRequest, requestId: string) => Promise<unknown>;
   /** A line in the task's own history, once per request id: the task page shows it. */
   readonly note: (id: TaskId, text: string, requestId: string) => Promise<void>;
-  /** One line to the task's lead; the same key is one line for ever. */
-  readonly tell: (task: Task, text: string, key: string) => Promise<void>;
+  /**
+   * One line to the task's lead; the same key is one line for ever. `start`: it hands work over, so a lead that ended by itself is started
+   * again for it; else a lead that is stopped finds it on the task.
+   */
+  readonly tell: (task: Task, text: string, key: string, start: boolean) => Promise<void>;
   readonly warn: (message: string) => void;
 }
 
@@ -243,6 +246,7 @@ export class NoReviewService {
           task,
           `A review can run for ${formatTaskRef(task)} now, so the owner is not asked: ${nobodyLookedWords(task.id)}`,
           `${item.entry.replaceAll(':', '-')}-possible`,
+          true,
         );
         await item.close(REVIEW_POSSIBLE);
       }
@@ -296,11 +300,17 @@ export class NoReviewService {
           task,
           `The owner accepted ${ref} without a review, but it could not be moved: ${error.message}. When that is over, say built again: the owner is asked once more.`,
           `no-review-${answerId}`,
+          true,
         );
         return { refused: error.message, kind: 'final' };
       }
     }
-    await this.ports.tell(task, `The owner accepted ${ref} without a review: it is built.`, `no-review-${answerId}`);
+    await this.ports.tell(
+      task,
+      `The owner accepted ${ref} without a review: it is built.`,
+      `no-review-${answerId}`,
+      false,
+    );
     return 'applied';
   }
 
@@ -316,6 +326,7 @@ export class NoReviewService {
       task,
       `The owner wants somebody else to look at ${formatTaskRef(task)}. Keep what you wrote, and do this now:\n${steps}`,
       `no-review-${answerId}`,
+      true,
     );
   }
 
@@ -329,6 +340,7 @@ export class NoReviewService {
       task,
       `The owner leaves ${formatTaskRef(task)} open: it stays at work. Raise no item about it. Later ${asksAgainWords(asked.at)}; once a review can run here, start its rounds.`,
       `no-review-${answerId}`,
+      false,
     );
   }
 
@@ -348,6 +360,7 @@ export class NoReviewService {
         task,
         `The owner wanted to accept ${ref} without a review, but its commits changed after the question was asked, so that yes does not count. Say built again (\`fy task stage ${task.id} built\`): the owner is asked about the work as it is now.`,
         `no-review-${task.id}-newer-than-${asked.at}-${newest}`,
+        true,
       )
       .catch((error: unknown) => this.ports.warn(said(error)));
     return {
@@ -364,6 +377,7 @@ export class NoReviewService {
         task,
         `The owner wrote about ${formatTaskRef(task)}, which no review can run for: ${words}`,
         `no-review-${answerId}`,
+        true,
       );
   }
 }

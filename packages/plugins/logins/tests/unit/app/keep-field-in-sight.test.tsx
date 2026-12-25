@@ -1,11 +1,15 @@
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { useRef } from 'react';
 import { useKeepFieldInSight } from '../../../app/lib/keep-field-in-sight.ts';
 import { interact, mount, type Mounted, must } from '../support/dom.ts';
 
-const native = Element.prototype.scrollIntoView;
+let putScrollBack: () => void = () => {};
+beforeEach(() => {
+  putScrollBack = rememberOwn(Element.prototype, 'scrollIntoView');
+});
 afterEach(() => {
-  Element.prototype.scrollIntoView = native;
+  putScrollBack();
 });
 
 const watch = (): string[] => {

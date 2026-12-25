@@ -377,8 +377,8 @@ describe('WorkService.move', () => {
     await world.work.move(F1, { stage: 'work' }, OWNER);
     await world.work.move(F2, { stage: 'work' }, OWNER);
 
-    // Assert: raised exactly once for the topic, and no approval was asked for either task
-    should(world.raised.autonomy.map(draft => draft.topic)).deepEqual([TOPIC]);
+    // Assert: starting work raises no topic question (it follows the owner's yes to a second plan), and no approval was asked
+    should(world.raised.autonomy).have.length(0);
     should(world.raised.approvals).have.length(0);
   });
 

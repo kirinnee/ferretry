@@ -11,6 +11,7 @@
  * read says nothing.
  */
 import { formatTaskRef, type Task, type TaskId } from '../../../contract/index.ts';
+import type { AlertAbout } from '../board/alert-sends.ts';
 import type { TranscriptEvent } from '../board/transcript-events.ts';
 import { BOARD_CHECK_TAIL, lastTurn, type Turn } from '../board/turn-check.ts';
 import { claimedGo, leaveIn, notHisWords } from './owner-go.ts';
@@ -82,7 +83,8 @@ export interface BuiltFirstPorts {
   /** What the owner wrote to this ferret about this task. Rejects when it cannot be read. */
   readonly ownerOn: (ferret: string, task: Task) => Promise<readonly string[]>;
   readonly note: (id: TaskId, text: string, requestId: string) => Promise<void>;
-  readonly tell: (ferret: string, text: string, key: string) => Promise<void>;
+  /** One message to a ferret, once per key; `about` says whether it hands work over, for a ferret that is stopped by then. */
+  readonly tell: (ferret: string, text: string, key: string, about: AlertAbout) => Promise<void>;
   readonly warn: (message: string) => void;
 }
 
@@ -125,7 +127,8 @@ export class BuiltFirstService {
       const time = told.times + 1;
       const key = `${tellKey(task.id, kind)}${String(time)}`;
       await this.ports.note(task.id, toldNote(kind, time), `board.${key}`);
-      await this.ports.tell(ferret, builtFirstMessage(kind, task, facts), key);
+      // Its turn just ended, so it is there; stopped in between, it is not started for this: the next move or done says it again.
+      await this.ports.tell(ferret, builtFirstMessage(kind, task, facts), key, { task: task.id, start: false });
     } else if (most === MAX_TOLD) await this.askOwner(task, kind, who.name, facts);
     return true;
   }
@@ -232,7 +235,8 @@ export class BuiltFirstService {
     const key = `built-first-${answerId}`;
     if (choice === LEAVE_OPEN) {
       await this.ports.note(task.id, 'the owner leaves it as it is: nobody else has looked at it', `board.${key}`);
-      await this.ports.tell(lead, `The owner leaves ${ref} as it is. Raise no item about it.`, key);
+      const words = `The owner leaves ${ref} as it is. Raise no item about it.`;
+      await this.ports.tell(lead, words, key, { task: task.id, start: false });
       return 'applied';
     }
     await this.ports.note(task.id, 'the owner wants somebody else to look at it', `board.${key}`);
@@ -245,6 +249,7 @@ export class BuiltFirstService {
         lead,
         `The owner wants somebody else to look at ${ref}. Keep what you wrote, and do this now:\n${builtFirstSteps(asked.kind, task, facts)}`,
         key,
+        { task: task.id, start: true },
       );
     return 'applied';
   }
@@ -257,6 +262,7 @@ export class BuiltFirstService {
         task.assignee ?? task.owner,
         `The owner wrote about ${formatTaskRef(task)}, which nobody else has looked at: ${words}`,
         `built-first-${answerId}`,
+        { task: task.id, start: true },
       );
   }
 }
