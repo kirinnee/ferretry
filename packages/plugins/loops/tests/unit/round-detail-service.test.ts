@@ -299,8 +299,9 @@ test('the composed detail resolves the actual breaker agenda reference, missing 
         ? {}
         : {
             asks: {
-              find: async ({ key }: { key: string }) => {
-                keys.push(key);
+              find: async ({ key }: { key?: string }) => {
+                // Only the breaker's own question is counted; other looks (the settings item's prefix look) carry no key.
+                if (key !== undefined) keys.push(key);
                 return { rows: kind === 'found' ? [{ ref: '^A71' }] : [], more: null };
               },
             },

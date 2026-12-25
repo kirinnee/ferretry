@@ -24,7 +24,7 @@ import { ApiError } from '@ferretry/kernel/contract';
 import type { MoneyConsent, MoneySnapshot } from '../../../contract/money.ts';
 import type { MoneyNext } from '../../../contract/money-words.ts';
 import { moneyHoldSentence, SPEC_MONEY_RECOVERY } from './money-words.ts';
-import { moneySettingsWaitSentence } from '../../../contract/money-words.ts';
+import { moneySettingsCardSentence } from '../../../contract/money-words.ts';
 
 export interface RoundMoney {
   check(run: RoundRunRow, start: boolean, intent?: string): Promise<MoneyDecision>;
@@ -820,7 +820,7 @@ export class MoneyService implements RoundMoney {
       refusal = { kind: 'unknown', because: 'cannot-end' };
     } else if (stopping) sentence = 'Stopping. This takes a few seconds.';
     else if (settingsFile !== undefined) {
-      sentence = moneySettingsWaitSentence(settingsFile);
+      sentence = moneySettingsCardSentence(settingsFile);
       refusal = { kind: 'unknown', because: 'settings' };
     } else if (!facts.specApproved) sentence = 'Approve the current spec before allowing more money.';
     else if (stop !== undefined || (run.state !== 'active' && run.reason?.startsWith('budget-used'))) {
@@ -911,6 +911,11 @@ export class MoneyService implements RoundMoney {
       await this.matching(task, consent);
       await this.deps.store.clearStop(run, this.deps.nowMs());
     });
+  }
+
+  /** The call name of a ferret, for the sentences a passkey is asked with; nothing when it is not known. */
+  async label(ferret: string): Promise<string | undefined> {
+    return (await this.deps.ferrets.get(ferret as FerretId))?.name;
   }
 
   /** Freeze the last snapshot immediately. Clearing the core stamp happens after releasing the money queue. */

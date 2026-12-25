@@ -198,6 +198,15 @@ export const ROUND_WAITS = {
     end: { afterMs: 0, becomes: 'stop+item' },
     proof: 'runner',
   },
+  'lead-gone': {
+    where: 'stop',
+    told: 'owner',
+    words: /ferret that led this task is gone/iu,
+    wakes: 'the owner gives the task to another ferret',
+    withinLooks: 1,
+    end: { afterMs: 0, becomes: 'stop+item' },
+    proof: 'runner',
+  },
   'ended-quietly': {
     where: 'stop',
     told: 'lead',

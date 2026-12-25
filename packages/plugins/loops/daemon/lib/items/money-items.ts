@@ -46,7 +46,7 @@ export function moneyItems(input: {
           const count = new Set(stop.runs.map(run => run.task)).size;
           const settings = stop.because === 'settings';
           const suffix = settings
-            ? ' stopped: the settings of the limits cannot be read'
+            ? ' stopped: settings cannot be read'
             : unknown
               ? ' stopped: its spend could not be read'
               : stop.usedUsd !== undefined && stop.limitUsd !== undefined && stop.usedUsd < stop.limitUsd
@@ -56,7 +56,7 @@ export function moneyItems(input: {
                   : ' reached its money limit';
           const title =
             count > 1
-              ? `${count} tasks ${settings ? 'stopped: the settings of the limits cannot be read' : unknown ? 'stopped: spend could not be read' : day ? 'stopped: day limit reached' : 'reached a money limit'}`
+              ? `${count} tasks ${settings ? 'stopped: settings cannot be read' : unknown ? 'stopped: spend could not be read' : day ? 'stopped: day limit reached' : 'reached a money limit'}`
               : `${clipAtWord(stop.runs[0]?.title ?? 'A task', NOTICE_TITLE_LENGTH - suffix.length)}${suffix}`;
           const context = [
             stop.sentence,
@@ -75,17 +75,12 @@ export function moneyItems(input: {
                     ]
                   : day
                     ? [
-                        'Open Usage and check the transcript and the model’s price in the price list, then allow the run again from the app on a paired device.',
-                        'If it cannot be read at all, take that ferret out of the run there: then the task can go on at once.',
+                        moneyDayRecovery(stop.resetsAtMs, input.displayZone() ?? stop.timeZone),
+                        'It stays stopped until you choose.',
                       ]
-                    : day
-                      ? [
-                          moneyDayRecovery(stop.resetsAtMs, input.displayZone() ?? stop.timeZone),
-                          'It stays stopped until you choose.',
-                        ]
-                      : [
-                          'Allow more money from the app on a paired device, or approve a new spec with a higher amount.',
-                        ]),
+                    : [
+                        'Allow more money from the app on a paired device, or approve a new spec with a higher amount.',
+                      ]),
             'Or choose New spec or Drop it on the task. More rounds keeps the money already used today.',
           ].join('\n');
           await asks.raise(

@@ -7,6 +7,8 @@ interface MoneyControls {
   snapshot(task: string): Promise<MoneySnapshot>;
   allow(task: string, consent: MoneyConsent): Promise<void>;
   detach(task: string, consent: MoneyConsent, ferret: string): Promise<void>;
+  /** The ferret's call name, for the passkey sentence; absent when it is not known (the id is said instead). */
+  label?(ferret: string): Promise<string | undefined>;
 }
 
 const matches = (snapshot: MoneySnapshot, consent: MoneyConsent): void => {
@@ -33,8 +35,13 @@ export function moneyRoutes(money: MoneyControls) {
       };
     },
     detachMoney: async ({ call, params, body }) => {
-      matches(await money.snapshot(params.task), body);
-      requireMoneyConsent(call, params.task, body, body.ferret);
+      const shown = await money.snapshot(params.task);
+      matches(shown, body);
+      const who = await money.label?.(body.ferret).catch(() => undefined);
+      requireMoneyConsent(call, params.task, body, body.ferret, true, {
+        ...(who === undefined ? {} : { who }),
+        limitUsd: shown.settingUsd,
+      });
       await money.detach(params.task, body, body.ferret);
       return {
         ok: true as const,

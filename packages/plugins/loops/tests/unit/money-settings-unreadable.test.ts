@@ -74,6 +74,11 @@ test('the owner’s tighter amount stored for the run is kept while the file can
 
 test('the page: while the file cannot be read the card promises no amount and offers no Go on; the usual $3 is never shown', async () => {
   const w = await moneyWorld();
+  const facts = await w.deps.facts('F12');
+  if (facts === undefined) throw new Error('no facts');
+  const approved = { ...facts, specVersion: 1, specDigest: '1:invented', specApproved: true };
+  w.deps.facts = async () => approved;
+  w.r.fakes.task = approved;
   await w.add('builder', 1.2);
   await w.store.rememberRun(w.run, 'digest', 1, {
     ...w.deps.limits(),
@@ -84,7 +89,9 @@ test('the page: while the file cannot be read the card promises no amount and of
   const snapshot = await w.money.snapshot(w.run.task);
   expect(snapshot.allowAvailable).toBe(false);
   expect(snapshot.leftUsd).toBeUndefined();
-  expect(snapshot.sentence).toContain('cannot be read (loops.yaml)');
+  expect(snapshot.sentence).toBe(
+    'The settings for the loop limits cannot be read (loops.yaml). Repair the file, then press Go on here.',
+  );
   expect(snapshot.sentence).not.toContain('$3.00');
 });
 
