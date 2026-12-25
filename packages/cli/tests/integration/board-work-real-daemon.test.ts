@@ -34,8 +34,8 @@ const shown = async (id: string): Promise<Shown['task']> => {
   return (read.json as Shown).task;
 };
 
-/** A task the owner made, said in the owner's own words. */
-const newTask = async (title: string, ask: string): Promise<string> => {
+/** A task the owner made, said in the owner's own words. With `the owner` as its source it is the owner's own ask; a bare address is not. */
+const newTask = async (title: string, ask: string, source = 'https://example.test/chat/1'): Promise<string> => {
   const made = await daemon.fy('owner', [
     'task',
     'new',
@@ -45,7 +45,7 @@ const newTask = async (title: string, ask: string): Promise<string> => {
     '--ask',
     ask,
     '--ask-source',
-    'https://example.test/chat/1',
+    source,
     '--assignee',
     'f1',
     '--json',
@@ -120,7 +120,7 @@ describe('fy task triage and fy task stage', () => {
   });
 
   it('should say first that no file changes yet, and take the command it prints for work of minutes', async () => {
-    const id = await newTask('Porch lamp', 'Make the porch lamp warmer.');
+    const id = await newTask('Porch lamp', 'Make the porch lamp warmer.', 'the owner');
 
     const triaged = await daemon.fy('owner', ['task', 'triage', id, ...FLAGS]);
     expect(triaged.code, triaged.err).toBe(0);

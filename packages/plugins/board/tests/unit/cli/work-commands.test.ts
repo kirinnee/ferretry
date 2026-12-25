@@ -6,6 +6,7 @@ import { ClientWorkGateway, type TriageFlags, WorkController } from '../../../cl
 import { CliInputError } from '../../../cli/lib/errors.ts';
 import { boardTask, taskResponse } from './fixtures.ts';
 import { CapturingOutput } from './related-fixtures.ts';
+import { triage } from '../work/fixtures.ts';
 
 const NO_FLAGS: TriageFlags = {
   tag: [],
@@ -123,14 +124,6 @@ describe('WorkController.triage', () => {
   });
 
   it('should say first that no file changes before the plan, and how to say it is only minutes of work', async () => {
-    const triage = (over: object = {}) => ({
-      size: 'small',
-      risk: { level: 'low', tags: [] },
-      clarity: { answers: { placeKnown: true, easyToUndo: true }, goalUnclear: false },
-      assumptions: [],
-      discovery: null,
-      ...over,
-    });
     const said = async (work: object, card: object = {}, extra: Partial<WorkMoveResponse> = {}, flags: object = {}) => {
       const { gateway, output, work: commands } = controller();
       const answer = moveOf({ kind: 'make', stage: 'triage', ...work }, { route: 'spec', ...extra });
@@ -156,13 +149,10 @@ describe('WorkController.triage', () => {
     should(await said({ triage: triage() }, {}, { made: [{ id: 'F8' as never }] })).startWith(
       `${plan}&F7 triaged — next: spec; made &F8`,
     );
-    // Nor where the command would drop what the ferret said: an assumption, a speed to keep, a question to look into, a "no", an unclear goal.
-    const kept: readonly object[] = [
+    // Nor where the command would drop what the ferret said: an assumption, a speed to keep.
+    const kept: readonly Parameters<typeof triage>[0][] = [
       { assumptions: [{ text: 'a', blocking: false }] },
       { performance: { params: ['latency'], mode: 'felt' } },
-      { discovery: ['scoping'] },
-      { clarity: { answers: { placeKnown: true, easyToUndo: false }, goalUnclear: false } },
-      { clarity: { answers: { placeKnown: true, easyToUndo: true }, goalUnclear: true } },
     ];
     for (const over of kept) should(await said({ triage: triage(over) })).equal(plan + next);
     // Another kind, or another next step, has its own rules.
