@@ -1376,3 +1376,24 @@ describe('a pipe at the wrap: the landing proof before Enter', () => {
     should(landed(frame, 18, 1)).equal('chars');
   });
 });
+
+describe('pasted text with a pipe in it', () => {
+  it('should not read a pipe at all: the box draws the collapsed paste as a chip, so a swallowed Enter is still holding', () => {
+    const text = 'rows | of\na table |\n| end';
+    const chip = '[Pasted text #1 +2 lines]';
+    const frame: DeliveryFrame = {
+      alive: true,
+      dead: false,
+      promptReady: false,
+      visible: ['─'.repeat(40), `❯ ${chip}`, '─'.repeat(40), '  ⏵⏵ bypass permissions on'].join('\n'),
+      cursorX: 27,
+      cursorY: 1,
+    };
+
+    should(classifySubmit(frame, text, 'placeholder')).deepEqual({ kind: 'holding' });
+    should(classifySubmit({ ...frame, visible: frame.visible.replace(chip, '') }, text, 'placeholder')).deepEqual({
+      kind: 'delivered',
+      outcome: 'turn-started',
+    });
+  });
+});

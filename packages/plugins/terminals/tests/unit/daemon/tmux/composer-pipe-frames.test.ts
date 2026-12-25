@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import should from 'should';
 import { composerInput, readComposer, showsPayload } from '../../../../daemon/lib/tmux/composer-screen.ts';
-import { composerLanding, occupiedComposer } from '../../../../daemon/lib/tmux/delivery.ts';
+import { classifySubmit, composerLanding, occupiedComposer } from '../../../../daemon/lib/tmux/delivery.ts';
 
 /**
  * REAL boxes with a "|" in the typed text, captured from Claude Code 2.1.353 and Codex 0.170.0 (made-up model, made-up
@@ -47,6 +47,14 @@ const CASES = [
   'codex-80-d-ends-with-bar',
 ] as const;
 
+/** The same message drawn at 80 and at 40 columns: a pane resized between typing and Enter wraps it elsewhere. */
+const RESIZED = [
+  'claude-80-a-bar-after-wrap',
+  'claude-40-a-bar-after-wrap',
+  'codex-80-a-bar-after-wrap',
+  'codex-40-a-bar-after-wrap',
+] as const;
+
 describe('a pipe in a typed message, read from real Claude and Codex boxes', () => {
   it.each(CASES)('should read %s back as the text that was typed', name => {
     const shot = load(name);
@@ -72,4 +80,22 @@ describe('a pipe in a typed message, read from real Claude and Codex boxes', () 
     should(composerLanding(frame, shot.typed, false)).equal('chars');
     should(occupiedComposer(frame)).not.be.undefined();
   });
+
+  it.each(RESIZED)(
+    'should say holding, never delivered, for %s when Enter was swallowed: the wrap moved, the text did not',
+    name => {
+      const shot = load(name);
+      const frame = {
+        alive: true,
+        dead: false,
+        promptReady: false,
+        cursorX: shot.x,
+        cursorY: shot.y,
+        visible: shot.visible,
+      };
+
+      should(classifySubmit(frame, shot.typed, 'chars')).deepEqual({ kind: 'holding' });
+      should(composerLanding(frame, shot.typed, false)).equal('chars');
+    },
+  );
 });
