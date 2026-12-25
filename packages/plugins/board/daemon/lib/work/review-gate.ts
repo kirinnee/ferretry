@@ -74,7 +74,7 @@ export const reviewRefusal = (task: Task, to: CardStage, standing: ReviewStandin
  * its ferret moves it. The done says that, so the job never stands still unsaid.
  */
 const needsNoReviewWords = (id: string): string =>
-  `no review can run here and it needs none: finish it with \`fy task stage ${id} built --reason "<what you checked>"\`. If the owner asked for a loop, say in your closing words why none could run: "You asked for a loop. None could run: <why>."`;
+  `no review can run here and it needs none: finish it with \`fy task stage ${id} built --reason "<what you checked>"\`. If the owner asked for a loop, tell the owner why none could run: "You asked for a loop. None could run: <why>."`;
 
 /** What a done said by a ferret leaves unsaid on `task` at work (it moves nothing), or `null` when the rule does not apply. */
 export const unreviewedDoneWords = (task: Task, standing: ReviewStanding): string | null => {
