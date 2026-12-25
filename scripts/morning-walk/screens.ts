@@ -12414,6 +12414,24 @@ async function s106(rig: Rig, w: World): Promise<void> {
         `11 s into a chat code request HELD for ${String(heldS)} s: requests held ${String(blocked.length)} (${blocked.slice(0, 3).join(', ')}); the page says 'taking longer than usual': ${String(/taking longer than usual/iu.test(body1))}; 'Try again' offered: ${String(/try again/iu.test(body1))}; link found: ${String(linkCount > 0)}; page text: ${body1.slice(0, 200)}`,
       );
       api.picture(await rig.shot(p, 'S106-2-blocked-390'));
+      const press = (process.env.MW_S106_PRESS ?? '1') !== '0';
+      if (!press) {
+        // second run: nothing is pressed; the held request is let go and the chat should come by itself
+        await sleep(Math.max(0, heldS - 11 + 2) * 1000);
+        const body2 = flat(
+          await p.page
+            .locator('body')
+            .innerText()
+            .catch(() => ''),
+        );
+        api.seen(
+          `NOT pressed; ${String(Math.round(heldS + 2))} s after the open: chat came by itself: ${String(!/taking longer than usual/iu.test(body2) && !/stopped working on this screen/iu.test(body2))} | the 'taking longer' text gone: ${String(!/taking longer than usual/iu.test(body2))} | box words "${await boxWordsOf(p)}" (wanted: "${words}" whole) | page text: ${body2.slice(0, 160)}`,
+        );
+        api.picture(await rig.shot(p, 'S106-3-came-by-itself-390'));
+        await p.page.context().unroute(/surfaces-[^/]*\.js/u, handler);
+        return;
+      }
+      await sleep(Math.max(0, heldS - 11 + 1) * 1000);
       await p.page.context().unroute(/surfaces-[^/]*\.js/u, handler);
       const again = p.page.getByRole('button', { name: /try again/iu }).first();
       const pressed = await again
