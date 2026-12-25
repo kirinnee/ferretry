@@ -669,7 +669,7 @@ describe('Security limits: a typed number over a value that moved elsewhere', ()
     await shown.unmount();
   });
 
-  it('the moved-setting sentence stays on the bar with nothing unsaved, and Clear takes it away', async () => {
+  it('the moved-setting sentence stays on the bar with nothing unsaved, and Dismiss takes it away', async () => {
     const shown = await open(SECURITY);
     await typed(shown.container, 'idleExpiryDays', '4');
     world.answers = { ...SECURITY.first, 'GET /v1/security': now(settingsWith({ idleExpiryDays: 1 })) };
@@ -680,9 +680,9 @@ describe('Security limits: a typed number over a value that moved elsewhere', ()
       runAsync,
     );
     const clear = [...shown.container.querySelectorAll<HTMLButtonElement>('button')].find(
-      each => each.textContent === 'Clear',
+      each => each.textContent === 'Dismiss',
     );
-    expect(clear?.disabled, 'Clear is on').toBe(false);
+    expect(clear?.disabled, 'Dismiss is on').toBe(false);
     await interact(async () => clear?.click());
     expect(shown.container.textContent ?? '').not.toContain(SETTING_MOVED_SENTENCE);
     await shown.unmount();

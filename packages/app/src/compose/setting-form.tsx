@@ -14,7 +14,7 @@
  *                   sticky bar covered the row the owner was reading); from the first edit until it is clean again (unsaved, saving,
  *                   saved or failed) it sticks to the foot of the scroll area, so a long form never loses its Save while it is being
  *                   edited and the receipt of a press stays in view. A failed bar can always be cleared: Discard is on while
- *                   something is unsaved OR a refusal is shown (then it reads Clear, as there are no changes to discard), off while
+ *                   something is unsaved OR a refusal is shown (then it reads Dismiss, as there are no changes to discard), off while
  *                   saving, and its press is the page's onDiscard, which must drop the error (every page that passes `error` does).
  *   SettingField    one value field: its label above, the one-line help below, and the error IN PLACE of the help (no layout shift).
  */
@@ -91,8 +91,8 @@ export function SettingSaveBar(props: SettingSaveBarProps) {
   useReportUnsaved(dirty);
   const state = stateOf(props);
   // A refusal with nothing unsaved (a reset that was refused, a typed-back text, a setting that moved) has no changes to discard, but
-  // its sentence must still be clearable: the button is on, reads Clear, and its press is the page's onDiscard (every page drops its error there).
-  const refused = error !== null && !dirty;
+  // its sentence must still be clearable: the button is on, reads Dismiss, and its press is the page's onDiscard (every page drops its error there).
+  const refused = state === 'failed' && !dirty;
   const words = state === 'failed' ? error : state === 'saved' ? savedWords : STATE_WORDS[state];
   return (
     <div
@@ -134,7 +134,7 @@ export function SettingSaveBar(props: SettingSaveBarProps) {
           onClick={onDiscard}
           {...props.discardMarks}
         >
-          {refused ? 'Clear' : discardLabel}
+          {refused ? 'Dismiss' : discardLabel}
         </Button>
         <Button
           type="button"

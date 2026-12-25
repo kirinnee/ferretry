@@ -99,7 +99,7 @@ describe('SettingSaveBar', () => {
 });
 
 describe('SettingSaveBar: a refusal with nothing unsaved can still be cleared', () => {
-  it('failed and not dirty: the Discard button is on, reads Clear, and its press hands the page the clear', async () => {
+  it('failed and not dirty: the Discard button is on, reads Dismiss, and its press hands the page the dismissal', async () => {
     let discards = 0;
     const Page = () => {
       const [error, setError] = useState<string | null>('The machine refused it.');
@@ -117,9 +117,9 @@ describe('SettingSaveBar: a refusal with nothing unsaved can still be cleared', 
     };
     mounted = await mount(<Page />);
     expect(bar(mounted.container).getAttribute('data-state')).toBe('failed');
-    expect(button(mounted.container, 'Clear').disabled).toBe(false);
+    expect(button(mounted.container, 'Dismiss').disabled).toBe(false);
     expect(button(mounted.container, 'Save').disabled, 'there is nothing to save').toBe(true);
-    await interact(() => button(mounted?.container as HTMLElement, 'Clear').click());
+    await interact(() => button(mounted?.container as HTMLElement, 'Dismiss').click());
     expect(discards).toBe(1);
     expect(bar(mounted.container).getAttribute('data-state')).toBe('clean');
     expect(button(mounted.container, 'Discard changes').disabled).toBe(true);

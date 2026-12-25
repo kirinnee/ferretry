@@ -938,7 +938,7 @@ describe('c58-22 the Jev key warden.yaml does or does not name', () => {
     run(() => renderer.unmount());
   });
 
-  it('should let Clear take away the refusal of Use stored key, where nothing is unsaved', async () => {
+  it('should let Dismiss take away the refusal of Use stored key, where nothing is unsaved', async () => {
     const renderer = render(
       <Surface
         connection={connection('a')}
@@ -955,8 +955,8 @@ describe('c58-22 the Jev key warden.yaml does or does not name', () => {
     });
     await settle();
     expect(json(renderer)).toContain('not allowed');
-    expect(button(renderer, 'Clear').props.disabled).toBe(false);
-    run(() => button(renderer, 'Clear').props.onClick());
+    expect(button(renderer, 'Dismiss').props.disabled).toBe(false);
+    run(() => button(renderer, 'Dismiss').props.onClick());
     expect(json(renderer)).not.toContain('not allowed');
     run(() => renderer.unmount());
   });

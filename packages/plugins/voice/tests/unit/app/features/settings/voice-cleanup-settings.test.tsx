@@ -478,7 +478,7 @@ describe('Cancel and Undo after a refused save clear the refusal from that bar',
     expect(bar(c, 'Apply').dataset.state, 'the style bar was never pressed').toBe('clean');
   });
 
-  it('a refused Reset to default (nothing unsaved) is cleared by Clear', async () => {
+  it('a refused Reset to default (nothing unsaved) is cleared by Dismiss', async () => {
     const { state } = fakeState(
       { ...DEFAULT_VOICE_CLEANUP, prompts: { fix: 'Saved wording' } },
       { kind: 'refused', message: 'The machine refused this.' },
@@ -487,12 +487,12 @@ describe('Cancel and Undo after a refused save clear the refusal from that bar',
     await interact(() => button(c, 'Reset to default').click());
     await settleAll();
     expect(bar(c, 'Save prompt').dataset.state).toBe('failed');
-    await interact(() => button(c, 'Clear').click());
+    await interact(() => button(c, 'Dismiss').click());
     expect(bar(c, 'Save prompt').dataset.state).toBe('clean');
     expect(c.textContent).not.toContain('The machine refused this.');
   });
 
-  it('a refused text typed back by hand (nothing unsaved any more) is cleared by Clear', async () => {
+  it('a refused text typed back by hand (nothing unsaved any more) is cleared by Dismiss', async () => {
     const { state } = fakeState(DEFAULT_VOICE_CLEANUP, { kind: 'refused', message: 'The machine refused this.' });
     const c = await show(state);
     const area = must(c.querySelector<HTMLTextAreaElement>('#stt-cleanup-prompt-fix'), 'prompt');
@@ -501,7 +501,7 @@ describe('Cancel and Undo after a refused save clear the refusal from that bar',
     await settleAll();
     await typeInto(area, DEFAULT_VOICE_CLEANUP_PROMPTS.fix);
     expect(bar(c, 'Save prompt').dataset.state, 'typed back: still the refusal, nothing unsaved').toBe('failed');
-    await interact(() => button(c, 'Clear').click());
+    await interact(() => button(c, 'Dismiss').click());
     expect(bar(c, 'Save prompt').dataset.state).toBe('clean');
   });
 });
