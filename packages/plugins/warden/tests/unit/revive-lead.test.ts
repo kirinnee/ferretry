@@ -64,9 +64,14 @@ function harness(
     moveLogin?: () => Promise<WardenMoveAttempt>;
     /** The ferret's cause record as the Ferrets read answers it; absent: the service has no cause read at all. */
     causes?: () => RebootRead;
+    /** Records what the notice of ferrets left stopped is told; absent: the service has none. */
+    leftList?: boolean | 'fails';
   } = {},
 ) {
   const told: LeadRequest[] = [];
+  const listed: string[] = [];
+  const owner: { kind: string }[] = [];
+  const reconciled: string[][] = [];
   const resumed: string[] = [];
   const service = new WardenReviveService({
     events: { read: async id => events[id] ?? [], emit: async () => {} },
@@ -77,8 +82,23 @@ function harness(
     tmuxReady: async () => true,
     autoResume: async () => ('autoResume' in options ? options.autoResume : true),
     sleep: async () => {},
-    notifyOwner: async () => {},
+    notifyOwner: async notice => {
+      owner.push(notice);
+    },
     journal: { record: () => {} },
+    ...(options.leftList !== undefined
+      ? {
+          leftList: {
+            note: async (cause, sessionId, name, since) => {
+              if (options.leftList === 'fails') throw new Error('the notice could not be written');
+              listed.push(`${cause}|${sessionId}|${name}|${since}`);
+            },
+            reconcile: async down => {
+              reconciled.push([...down].sort());
+            },
+          },
+        }
+      : {}),
     ...(options.moveLogin === undefined ? {} : { moveLogin: options.moveLogin }),
     ...(options.causes === undefined
       ? {}
@@ -101,11 +121,103 @@ function harness(
     const persist = async () => {};
     return await service.run({ fleet, config: settings, revive, nowMs }, persist);
   };
-  return { run, told, resumed };
+  return { run, told, resumed, listed, reconciled, owner };
 }
 
 const outcomeOf = (request: LeadRequest | undefined) =>
   request?.cause.kind === 'died' ? request.cause.outcome : undefined;
+
+describe('the ferrets left stopped are listed on one notice per cause', () => {
+  const named = (id: string, teammate: string, finishedAt: string): WardenSessionView => {
+    const base = view(id, { finishedAt });
+    return { ...base, config: { ...base.config, teammate } } as WardenSessionView;
+  };
+
+  it('should list a ferret that died too long ago, by callsign and death time, and leave it no owner card of its own', async () => {
+    // Arrange
+    const h = harness({ a: [gone(ago(1200))] }, { leftList: true });
+
+    // Act
+    await h.run([named('a', 'wren', ago(1200))]);
+
+    // Assert
+    should(h.listed).eql([`too_old|a|wren|${ago(1200)}`]);
+    should(h.told[0]?.ownerFallback).equal(false);
+    should(h.resumed).eql([]);
+  });
+
+  it('should list a ferret left at the hourly cap, and tell the live ones that are no longer stopped to the list each sweep', async () => {
+    // Arrange
+    const h = harness({ a: [gone()], b: [gone()] }, { leftList: true });
+    const previous: ReviveState = {
+      ...EMPTY_REVIVE_STATE,
+      sessions: {
+        a: { revivedAt: ago(1000), attempts: 3, crashRevives: 0, recent: [ago(3000), ago(2000), ago(1000)] },
+      },
+    };
+
+    // Act
+    await h.run([view('a'), view('b', { status: 'running' })], previous);
+
+    // Assert: a is listed for the cap with no callsign; only the failed one is still down
+    should(h.listed).eql([`hourly_cap|a||${ago(60)}`]);
+    should(h.reconciled).eql([['a']]);
+  });
+
+  const atTheCap = (id = 'a'): ReviveState => ({
+    ...EMPTY_REVIVE_STATE,
+    sessions: {
+      [id]: { revivedAt: ago(1000), attempts: 3, crashRevives: 0, recent: [ago(3000), ago(2000), ago(1000)] },
+    },
+  });
+
+  it('should give a ferret at the hourly cap the list only, not a cap notice of its own besides', async () => {
+    // Arrange
+    const h = harness({ a: [gone()] }, { leftList: true });
+
+    // Act
+    await h.run([view('a')], atTheCap());
+
+    // Assert
+    should(h.listed).eql([`hourly_cap|a||${ago(60)}`]);
+    should(h.owner.filter(notice => notice.kind === 'cap')).eql([]);
+  });
+
+  it('should keep the cap notice of a ferret left at the hourly cap when no list exists', async () => {
+    // Arrange
+    const h = harness({ a: [gone()] });
+
+    // Act
+    await h.run([view('a')], atTheCap());
+
+    // Assert
+    should(h.owner.filter(notice => notice.kind === 'cap')).have.length(1);
+  });
+
+  it('should give a ferret the card of its own when the list could not be written: none falls out in silence', async () => {
+    // Arrange
+    const h = harness({ a: [gone(ago(1200))], b: [gone()] }, { leftList: 'fails' });
+
+    // Act
+    await h.run([view('a', { finishedAt: ago(1200) }), view('b')], atTheCap('b'));
+
+    // Assert: the too old one keeps its owner fallback, the capped one its cap notice
+    should(h.listed).eql([]);
+    should(h.told.find(request => request.sessionId === 'a')?.ownerFallback).equal(undefined);
+    should(h.owner.filter(notice => notice.kind === 'cap')).have.length(1);
+  });
+
+  it('should keep the owner card of a ferret left too long ago when no list exists', async () => {
+    // Arrange
+    const h = harness({ a: [gone(ago(1200))] });
+
+    // Act
+    await h.run([view('a', { finishedAt: ago(1200) })]);
+
+    // Assert
+    should(h.told[0]?.ownerFallback).equal(undefined);
+  });
+});
 
 describe('a revive that worked is reported', () => {
   it('should tell once, with the death as its key and a quiet owner fallback', async () => {

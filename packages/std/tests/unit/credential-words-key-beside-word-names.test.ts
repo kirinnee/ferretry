@@ -209,6 +209,7 @@ describe('what an import leaves out of settings and servers: only the refused va
 
   test('the name of a variable in capitals is no key', () => {
     expect(refusedAt('api_key', 'DEEPSEEK_API_KEY_2')).toBeUndefined();
+    expect(refusedAt('api_key', ['A9F3K2L8', 'Q7W2E4R6', 'Z1X8C5V3'].join('_'))).toBeDefined();
     expect(refusedAt('api_key', KEY)).toBeDefined();
   });
 });
