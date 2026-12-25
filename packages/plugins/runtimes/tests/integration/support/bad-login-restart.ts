@@ -21,6 +21,8 @@ export function badLoginRestartRows(how: How): void {
       await t.seed('x-one', 'x');
       await t.seed('x-two', 'x');
       await t.seed('y-one', 'y');
+      // A machine that has been running has published its runtimes once; the restart then republishes, as a real one does.
+      await t.add('y-seed', 'y');
     });
     afterAll(async () => {
       await daemon?.stop();
@@ -39,7 +41,7 @@ export function badLoginRestartRows(how: How): void {
       await t.add('y-two', 'y');
       await t.applied({ kind: 'runtime.remove', name: 'x-two' });
 
-      expect(await t.names('y-')).toEqual(['y-one', 'y-two']);
+      expect(await t.names('y-')).toEqual(['y-one', 'y-seed', 'y-two']);
       expect(await t.names('x-')).toEqual(['x-one']);
     });
   });
