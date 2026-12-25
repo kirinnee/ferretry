@@ -9,6 +9,7 @@ export * from './limits.ts';
 export * from './loop-file.ts';
 export * from './loosens.ts';
 export * from './port.ts';
+export * from './rebuild-endpoints.ts';
 export * from './rebuild/index.ts';
 export * from './requests.ts';
 export * from './round/index.ts';
