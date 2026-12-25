@@ -26,6 +26,7 @@ import {
   yesIsSelected,
 } from '../../daemon/lib/index.ts';
 import { recordedCommandPrompt, ferretCommandPrompt } from '../../daemon/command-prompt.ts';
+import { ferretClearPane } from '../../daemon/dialog-clear.ts';
 import { testFingerprint as fingerprint } from '../support/fingerprint.ts';
 import { state } from '@ferretry/kernel/host';
 import { episodeFingerprint } from '../../daemon/adapters/index.ts';
@@ -2740,5 +2741,101 @@ describe('ONE key per question: a key that was written is never typed again, a l
       'approve_command/done',
       'refuse_command/done',
     ]);
+  });
+});
+
+describe('the real key port: a key that MAY have been typed is never sent again, also after a restart', () => {
+  const sharedStore = (): MachineMembersStore => {
+    let kept: Record<string, readonly string[]> = {};
+    return {
+      read: async () => kept,
+      write: async next => {
+        kept = next;
+      },
+    };
+  };
+  for (const [name, how, calls] of [
+    ['a write that rejected after the key went out', async (): Promise<unknown> => Promise.reject(new Error('send-keys timed out')), 1],
+    ['an unconfirmed write', async (): Promise<unknown> => ({ ok: false, error: { unconfirmed: true, stranded: false } }), 1],
+    ['a proved refusal (nothing typed): tried again, a bounded number of times', async (): Promise<unknown> => ({ ok: false, error: { refused: 'held' } }), MAX_KEY_TRIES],
+  ] as const)
+    it(`${name}: ${calls} key(s) over four looks and a restart`, async () => {
+      const memory = sharedStore();
+      let typed = 0;
+      const form = {
+        capture: async () => ({ ok: true, value: shown('ls', { cursor: 1 }) }),
+        key: async () => {
+          typed += 1;
+          return await how();
+        },
+      };
+      const pane = ferretClearPane({ harness: async () => ({ form }) } as never);
+      const make = () => stand({ command: 'ls' }, { memory, key: pane.key, frame: pane.frame });
+      const first = make();
+      await first.prompts.handle([watched()]);
+      await first.prompts.handle([watched()]);
+      const second = make();
+      await second.prompts.handle([watched()]);
+      await second.prompts.handle([watched()]);
+      should(typed).equal(calls);
+    });
+});
+
+describe('a LATE No types nothing while the dangerous question may still stand', () => {
+  const sharedStore = (): MachineMembersStore => {
+    let kept: Record<string, readonly string[]> = {};
+    return {
+      read: async () => kept,
+      write: async next => {
+        kept = next;
+      },
+    };
+  };
+
+  it('0 texts while it stands, ONE hint once it is seen gone', async () => {
+    const run = stand({ stuck: true, command: 'rm -rf x' });
+    await run.prompts.handle([watched()]);
+    await run.prompts.handle([watched()]);
+    should(run.pressed).eql(['Escape']);
+    should(run.nudges).eql([]);
+    run.setup.gone = true;
+    await run.prompts.handle([]);
+    should(run.nudges).eql([]);
+    await run.prompts.handle([]);
+    should(run.nudges).have.length(1);
+    await run.prompts.handle([]);
+    should(run.nudges).have.length(1);
+  });
+
+  it('a new question replaces it: no hint into the new question', async () => {
+    const run = stand({ stuck: true, command: 'rm -rf x' });
+    await run.prompts.handle([watched()]);
+    run.setup.command = 'ls';
+    run.setup.stuck = false;
+    await run.prompts.handle([watched()]);
+    should(run.pressed).eql(['Escape', 'Enter']);
+    should(run.nudges).eql([]);
+  });
+
+  it('handed back to the owner after two more looks: no hint at all', async () => {
+    const run = stand({ stuck: true, command: 'rm -rf x' });
+    for (let at = 0; at < 5; at += 1) await run.prompts.handle([watched()]);
+    run.setup.gone = true;
+    await run.prompts.handle([]);
+    await run.prompts.handle([]);
+    should(run.pressed).eql(['Escape']);
+    should(run.nudges).eql([]);
+  });
+
+  it('the same after a restart: the receipt still owes the hint, once', async () => {
+    const memory = sharedStore();
+    const first = stand({ stuck: true, command: 'rm -rf x' }, { memory });
+    await first.prompts.handle([watched()]);
+    should(first.nudges).eql([]);
+    const second = stand({ gone: true, command: 'rm -rf x' }, { memory });
+    await second.prompts.handle([]);
+    await second.prompts.handle([]);
+    should(second.nudges).have.length(1);
+    should(second.tried).eql([]);
   });
 });
