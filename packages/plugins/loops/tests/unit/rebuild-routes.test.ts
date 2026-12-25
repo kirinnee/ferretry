@@ -25,7 +25,7 @@ describe('which loop a start begins', () => {
     card: async () => ({ id: 'F12', title: 'x', projectId: 'unfiled', history: [], links: { prs: [] }, work: { stage: 'work', kind: 'act' } }),
   };
   test.each([
-    ['patch', 'rounds are for make tasks'],
+    ['today', 'rounds are for make tasks'],
     ['rebuild', 'a loop builds make tasks'],
   ])('is what the settings say: %s', async (engine, words) => {
     const w = await world({ loops: { rounds: ROUNDS }, 'loops.yaml': { build: { engine } } }, { board });
