@@ -318,8 +318,7 @@ export class BlindWatch {
 
   /** Forgets the episode once its records are written (the ordinary stop and item now carry it). */
   closeEpisode(): void {
-    // The key leaves the memory of what was raised: a LATER blind time never finds this one's item or stop.
-    if (this.#episode !== undefined) this.#raised.delete(this.#episode.key);
+    // The key stays in what was raised: the next blind time has another key (the last good look is in it), and this one is never raised twice.
     this.#episode = undefined;
   }
 
