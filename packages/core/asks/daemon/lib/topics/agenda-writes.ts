@@ -397,7 +397,7 @@ export async function replaceAgenda(
         const claimed = parsed.stillTrue ?? [];
         const unsaid = stillTrueProblem(unchanged, claimed, changed, 'fy', ref);
         if (unsaid !== undefined)
-          throw new AskRefusedError(unsaid.replace(' agenda put ', ' topic agenda put '), 'invalid');
+          throw new AskRefusedError(unsaid.replace(' agenda put ', ' agenda doc put '), 'invalid');
       }
       const problem = threadProblem(stored.rounds, answered, parsed.agenda.rounds);
       if (problem !== undefined) throw new AskRefusedError(problem, 'invalid');
