@@ -58,7 +58,7 @@ import { openWorking, writeStamp } from '../board/working-index.ts';
 import { cycleCheck } from './blocks-service.ts';
 import { type FitsChecked, FitsGate, fitsAsked } from './fits-gate.ts';
 import { type FitsLine, fitsTasks, readFits } from '../../../contract/work/fits.ts';
-import { yesAlsoLines } from '../../../contract/work/fits-yes.ts';
+import { fitsPlanLines, yesAlsoLines } from '../../../contract/work/fits-yes.ts';
 import { type FitsApplied, FitsApply, type FitsHost } from './fits-apply.ts';
 import { isBeingBuilt, isFinished } from './fits-judge.ts';
 import { waitingOn } from './dependencies.ts';
@@ -669,18 +669,23 @@ export class SpecService {
     return fitsAsked(task) ? readFits(markdown).lines : [];
   }
 
-  /** "Your yes also:" and its rows for the approval item: each task a line names, as it is now. */
+  /**
+   * What the approval item says of the plan's fit BEFORE the yes: the plan's own line(s) ("How it fits the open work:", also
+   * "stands alone" and what was looked at), then "Your yes also:" with a row for each task it joins, replaces or waits for.
+   */
   private async yesAlso(task: Task, markdown: string): Promise<readonly string[]> {
-    const lines = this.fitsLinesOf(task, markdown).filter(line => line.task !== undefined && line.kind !== 'nothing');
-    if (lines.length === 0) return [];
-    const named = await this.ports.store.many(fitsTasks(lines) as TaskId[]);
+    const all = this.fitsLinesOf(task, markdown);
+    if (all.length === 0) return [];
+    const lines = all.filter(line => line.task !== undefined && line.kind !== 'nothing');
+    const named = lines.length === 0 ? [] : await this.ports.store.many(fitsTasks(lines) as TaskId[]);
+    const plan = fitsPlanLines(all, id => named.find(each => each.id === id)?.title);
     const rows = lines.flatMap(line => {
       const found = named.find(each => each.id === line.task);
       return found === undefined || line.task === undefined || line.kind === 'nothing'
         ? []
         : [{ kind: line.kind, id: line.task, title: found.title, building: isBeingBuilt(found) }];
     });
-    return yesAlsoLines(rows);
+    return rows.length === 0 ? plan : [...plan, '', ...yesAlsoLines(rows)];
   }
 
   /** The wait a `joins` line puts on the new part when the task it joins is being built, added inside the approval write. */

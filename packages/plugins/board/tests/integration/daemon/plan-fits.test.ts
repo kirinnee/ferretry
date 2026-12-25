@@ -110,6 +110,8 @@ describe('board daemon half: a plan and the open work', () => {
     const ask = world.openAsks().find(each => each.raiseKey === `board.spec:${id}:v1`);
     if (ask === undefined) throw new Error('no ask was raised');
     const said = JSON.stringify(ask);
+    expect(said).toContain('How it fits the open work:');
+    expect(said).toContain('replaces &' + old.id + ' Badge colour: the same colour, newer');
     expect(said).toContain('Your yes also:');
     expect(said).toContain(`closes &${old.id} Badge colour: this one replaces it`);
     expect((await world.store.get(old.id as never))?.dropped).toBeNull();

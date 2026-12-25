@@ -6,7 +6,7 @@
  * forty letters, so a task's name is cut at {@link YES_TITLE_SHOWN} and at most {@link YES_ROWS_SHOWN} rows are drawn, then
  * "and N more".
  */
-import type { FitsKind } from './fits.ts';
+import type { FitsKind, FitsLine } from './fits.ts';
 
 const YES_ALSO_HEADING = 'Your yes also:';
 const YES_TITLE_SHOWN = 28;
@@ -39,6 +39,28 @@ const rowText = (row: YesRow): string => {
     case 'waits':
       return `starts only after ${task} is done`;
   }
+};
+
+const PLAN_HEADING = 'How it fits the open work:';
+
+/**
+ * The plan's own line or lines, as the owner reads them BEFORE the yes: what it joins, replaces or waits for (the task's name as it is now)
+ * or that it stands alone and what was looked at. `titleOf` gives a named task's title (`undefined` when it is gone).
+ */
+export const fitsPlanLines = (
+  lines: readonly FitsLine[],
+  titleOf: (id: string) => string | undefined,
+): readonly string[] => {
+  if (lines.length === 0) return [];
+  const one = (line: FitsLine): string => {
+    const marked = line.byFerretry ? `${line.why} (written by Ferretry)` : line.why;
+    if (line.kind === 'nothing' || line.task === undefined) return `- stands alone: ${marked}`;
+    const title = titleOf(line.task);
+    const task = `&${line.task}${title === undefined ? '' : ` ${clip(title)}`}`;
+    const verb = line.kind === 'waits' ? 'waits for' : line.kind;
+    return `- ${verb} ${task}: ${marked}`;
+  };
+  return [PLAN_HEADING, ...lines.map(one)];
 };
 
 /** The heading and one bullet per row; nothing at all when no row is given. */
