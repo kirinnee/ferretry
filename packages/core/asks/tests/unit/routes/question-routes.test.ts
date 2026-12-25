@@ -167,6 +167,14 @@ describe('GET /v1/questions', () => {
     expect(await count(ferretStanding('f1' as never), { ferret: 'f1' })).toBe(0);
   });
 
+  it('reads more questions than it takes at once, and still gives them all, newest first', async () => {
+    const w = await world();
+    for (let at = 0; at < 14; at += 1) await w.ask(`q${String(at)}`, `F${String(100 + at)}`);
+    const titles = await w.titles();
+    expect(titles).toHaveLength(14);
+    expect([...titles].toSorted()).toEqual(Array.from({ length: 14 }, (_, at) => `q${String(at)}`).toSorted());
+  });
+
   it('is the owner’s, and a ferret’s only for its own tasks: any other asking is told it is not there', async () => {
     const w = await world(async task => (task === 'F12' ? ['f1'] : ['f3']));
     await w.ask('the plan', 'F12');

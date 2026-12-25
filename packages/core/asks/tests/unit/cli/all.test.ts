@@ -275,6 +275,14 @@ describe('fy agenda all', () => {
     expect(page.split('Approve the plan: show the time first')).toHaveLength(2);
   });
 
+  test('the questions are asked only after the first read of the page has come back, never beside it', async () => {
+    const { client, calls } = world([], snapshot([], { sessionId: ME }), [
+      { id: 'A5', title: 'a plan', tasks: ['F7'] },
+    ]);
+    await agendaAll(client, options());
+    expect(calls.indexOf('GET /v1/questions')).toBeGreaterThan(calls.indexOf('GET /v1/agendas'));
+  });
+
   test('without such a question, with a daemon that has no such route, or with one that names no task, the page is as it was', async () => {
     const none = await agendaAll(world([], snapshot([], { sessionId: ME }), {}, []).client, options());
     const noRoute = await agendaAll(world([], snapshot([], { sessionId: ME })).client, options());
