@@ -278,12 +278,20 @@ export function hooksItemAgentHeld(before: HooksItem | undefined, after: HooksIt
     const was = (before?.hooks[event] ?? []).map(old => JSON.stringify(old));
     const now = (after.hooks[event] ?? []).map(entry => JSON.stringify(entry));
     // The entries both lists hold, in the order each list has them: another ORDER is a change the card must show.
+    const wasSet = new Set(was);
+    const nowSet = new Set(now);
     return (
-      JSON.stringify(was.filter(item => now.includes(item))) === JSON.stringify(now.filter(item => was.includes(item)))
+      JSON.stringify(was.filter(item => nowSet.has(item))) === JSON.stringify(now.filter(item => wasSet.has(item)))
     );
   };
-  const approved = (event: string, entry: unknown): boolean =>
-    kept(event) && (before?.hooks[event] ?? []).some(old => JSON.stringify(old) === JSON.stringify(entry));
+  // Asked once per event, and the old entries as a set: a file of thousands of entries must not stall the daemon's one thread (adara).
+  const known = new Map(
+    events.map(([event]) => [
+      event,
+      kept(event) ? new Set((before?.hooks[event] ?? []).map(old => JSON.stringify(old))) : new Set<string>(),
+    ]),
+  );
+  const approved = (event: string, entry: unknown): boolean => known.get(event)?.has(JSON.stringify(entry)) === true;
   const lines = events.flatMap(([event, entries]) =>
     entries.filter(entry => !approved(event, entry)).map(entry => ({ event, entry, ...runsOf(entry) })),
   );
@@ -292,12 +300,18 @@ export function hooksItemAgentHeld(before: HooksItem | undefined, after: HooksIt
   const wasLines = wentLines(before?.hooks ?? {}, after.hooks);
   const was = wasLines.length === 0 ? '' : ` (before: ${listShown(wasLines.join('; '), LIST_SHOWN)})`;
   // Every line is an entry that was already there: the same hooks, in another order.
+  const oldEntries = new Map<string, Set<string>>();
+  const oldSet = (event: string): Set<string> => {
+    const have = oldEntries.get(event);
+    if (have !== undefined) return have;
+    const made = new Set((before?.hooks[event] ?? []).map(old => JSON.stringify(old)));
+    oldEntries.set(event, made);
+    return made;
+  };
   const reordered =
     before !== undefined &&
     lines.length > 0 &&
-    lines.every(({ event, entry }) =>
-      (before.hooks[event] ?? []).some(old => JSON.stringify(old) === JSON.stringify(entry)),
-    );
+    lines.every(({ event, entry }) => oldSet(event).has(JSON.stringify(entry)));
   let shown = '';
   let count = 0;
   for (const line of words) {

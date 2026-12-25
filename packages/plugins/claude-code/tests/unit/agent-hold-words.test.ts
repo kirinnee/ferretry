@@ -250,4 +250,23 @@ describe('the words of a held Claude Code hook', () => {
     expect(named + more).toBe(200);
     expect(held?.plain).toContain('and more (see the file)');
   });
+
+  test('a file of 6,000 entries is judged: new, reordered and extended (a set look-up per event, not a compare per entry)', () => {
+    const entries = Array.from({ length: 6000 }, (_, index) => ({
+      hooks: [{ type: 'command', command: `run-number-${String(index)}` }],
+    }));
+    const [added] = hooksItemAgentHeld(undefined, { hooks: { Stop: entries } } as never);
+    expect(added?.words).toContain('run-number-0');
+    const [reordered] = hooksItemAgentHeld(
+      { hooks: { Stop: entries } } as never,
+      { hooks: { Stop: [...entries].reverse() } } as never,
+    );
+    expect(reordered?.words).toBeDefined();
+    const extra = { hooks: [{ type: 'command', command: 'one-more' }] };
+    const [extended] = hooksItemAgentHeld(
+      { hooks: { Stop: entries } } as never,
+      { hooks: { Stop: [...entries, extra] } } as never,
+    );
+    expect(extended?.words).toBeDefined();
+  });
 });
