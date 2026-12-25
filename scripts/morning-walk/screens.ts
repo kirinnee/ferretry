@@ -13346,6 +13346,12 @@ async function s100(rig: Rig, w: World): Promise<void> {
           answer: 'allow',
         },
         {
+          key: 'wrap',
+          command: `echo WRAP-${'abcdefghij'.repeat(10)} >> permit-k.txt`,
+          reason: 'Write one line that wraps in an 80 column pane',
+          answer: 'allow',
+        },
+        {
           key: 'three',
           command: 'echo L1 >> permit-k.txt\\necho L2 >> permit-k.txt\\necho L3 >> permit-k.txt',
           reason: 'Write three lines to the demo file',
@@ -13456,6 +13462,21 @@ async function s100(rig: Rig, w: World): Promise<void> {
             )
               await sleep(800);
             const body = flat(await bodyText(p));
+            if (label === '390') {
+              const files = spawnSync('find', [dirname(m.home), '-name', '*.jsonl', '-path', '*projects*'], {
+                encoding: 'utf8',
+              })
+                .stdout.split('\n')
+                .filter(l => l !== '');
+              const counts = files.map(file => {
+                const txt = readFileSync(file, 'utf8');
+                return `${file.split('/').pop()?.slice(0, 8)}: ${String(txt.split('\n').filter(l => l.trim() !== '').length)} lines, tool_use records ${String((txt.match(/"type":"tool_use"/gu) ?? []).length)}`;
+              });
+              row(
+                `${tag}-transcript`,
+                `at the card moment (honest model, the end of the message held MW_HONEST_MS=${process.env.MW_HONEST_MS ?? '2000'} ms): the transcript file(s): ${counts.join(' | ') || 'none'}`,
+              );
+            }
             if (label === '390' && pane !== undefined) {
               mkdirSync('/tmp/mw-frames', { recursive: true });
               writeFileSync(
