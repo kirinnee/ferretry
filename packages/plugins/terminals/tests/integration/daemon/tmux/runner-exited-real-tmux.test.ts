@@ -77,7 +77,23 @@ async function server() {
       );
     });
   };
-  return { tmux, runner, version, ferretPane, dead };
+  /**
+   * Ends a ferret's session AND waits for the server to be gone. These rows start a pane per round on the same socket, and a session
+   * killed last leaves the server empty and exiting: a `new-session` sent while it is still going is answered "server exited
+   * unexpectedly" (seen on GitHub, tmux 3.7b, round 2 of the KILL row; plain tmux: 106 of 300). The server leaves its socket file
+   * behind, so "gone" is read from the server itself: `list-sessions` fails once nobody answers.
+   */
+  const closeSession = async (session: string) => {
+    await tmux.execute(['kill-session', '-t', `=${session}`]);
+    await waitFor(
+      async () => (await tmux.execute(['list-sessions'])).code !== 0,
+      `the tmux server of ${session} to be gone`,
+      {
+        within: 8_000,
+      },
+    );
+  };
+  return { tmux, runner, version, ferretPane, dead, closeSession };
 }
 
 /** Dominik's rule: ten times each, never once. */
@@ -88,7 +104,7 @@ const B = 'mw7bp88g-bbbbbbbb' as FerretId;
 
 describe('TmuxRunner.exited on a real tmux', () => {
   test(`TERM while it works, ${TIMES} times on a lone ferret with no other child: always read as TERM (143 or signal 15)`, async () => {
-    const { runner, tmux, ferretPane, dead, version } = await server();
+    const { runner, ferretPane, dead, version, closeSession } = await server();
     console.log(`tmux under test: ${version}`);
     for (let round = 0; round < TIMES; round++) {
       const pane = await ferretPane(A, WORKING);
@@ -98,28 +114,28 @@ describe('TmuxRunner.exited on a real tmux', () => {
       expect(exit?.status === 143 || exit?.signal === 15, `${version} round ${round}: ${JSON.stringify(exit)}`).toBe(
         true,
       );
-      await tmux.execute(['kill-session', '-t', `=${pane.session}`]);
+      await closeSession(pane.session);
     }
   }, 120_000);
 
   test(`KILL while it works, ${TIMES} times: always signal 9`, async () => {
-    const { runner, tmux, ferretPane, dead, version } = await server();
+    const { runner, ferretPane, dead, version, closeSession } = await server();
     for (let round = 0; round < TIMES; round++) {
       const pane = await ferretPane(A, WORKING);
       process.kill(pane.pid, 'SIGKILL');
       await dead(pane.session);
       expect(await runner.exited(A, pane.handle), `${version} round ${round}`).toEqual({ signal: 9 });
-      await tmux.execute(['kill-session', '-t', `=${pane.session}`]);
+      await closeSession(pane.session);
     }
   }, 120_000);
 
   test(`the program ends by itself with 0 (an /exit), ${TIMES} times: always status 0, so the ferret stays stopped`, async () => {
-    const { runner, tmux, ferretPane, dead, version } = await server();
+    const { runner, ferretPane, dead, version, closeSession } = await server();
     for (let round = 0; round < TIMES; round++) {
       const pane = await ferretPane(A, 'setTimeout(() => process.exit(0), 300)');
       await dead(pane.session);
       expect(await runner.exited(A, pane.handle), `${version} round ${round}`).toEqual({ status: 0 });
-      await tmux.execute(['kill-session', '-t', `=${pane.session}`]);
+      await closeSession(pane.session);
     }
   }, 120_000);
 
