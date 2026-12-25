@@ -911,6 +911,22 @@ There is no gate lane, no `gate:<task>:<lane>:<entry>` ask and no Done / Not goo
 **Tasks carry no "waiting on you".** `waitingOnOwner`, the activity `waiting`, the `toTest` and `waitingOnYou` counts
 and the `to_test` and `waiting_on_you` filters are not drawn: the daemon sends `waitingOnOwner: []` and both counts as 0.
 
+## The Board speaks as the Board, and never starts a stopped ferret
+
+Every message the Board sends a ferret (an alert, a reminder, a notice that a start was refused, the hand-over of a unit's next step) is sent as the caller `board`: the daemon's own words, chipped "Ferretry · Board", never the owner's. The caller is accepted only from the board plugin (the port refuses any other consumer naming it) and, like Agenda's and the loops runner's, it **never starts a stopped ferret**, also when it waited in the queue and the ferret stopped since.
+
+What becomes of a message to a ferret that is **stopped**:
+
+| What it is                                                                                                                                                          | What happens                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Words that hand work over (a red CI, a conflict, a PR merged but held, a lead's hand-over, "this task is still in New" to the ferret whose `done` ended its launch) | A ferret that **ended by itself** is started again WITHOUT words, in the Board's name, and the words follow as the Board's. A ferret **the owner or the Warden stopped**, or that **Loops (a round) or Usage (a money limit) stopped** (a limit that a message could lift would be no limit; the owner may overrule it, the Board may not), (or whose cause record is damaged or cannot be read) is never started: the words become **one note on the task**. If the start worked but the words are refused, one note under the same key, and no second start. |
+| A mere word (a refused start, a go-ahead, the failed-task note)                                                                                                     | One note on the task. Nothing is started.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| A reminder, or a turn check (about no single task)                                                                                                                  | Dropped, and said in the log. The next look makes a new one.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+
+**One start per set of words:** words that already reached the ferret once (a start, then the words) and find it ended again, with the task's stage unchanged, are one note on the task and never a second start (done, woken, done, woken would be a circle); the key of the words, which names the task and what it waits for, is what remembers it.
+
+Two alerts for one ended ferret at the same moment start it once; the second is an ordinary send. A reminder still finds the reminders of the task that were sent as the owner before this rule (it finds them by their send id). A message that is already queued when its ferret stops is refused by the queue and starts nobody; nobody is told yet (on the list).
+
 ## Activity and staleness
 
 Activity is attributed to a session's focus task (`config.focusTask`, set by `fy task focus` and by creating a
@@ -1283,9 +1299,14 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   `Plans` section), Change writes ONE note, Not now parks it once; an answer to a version that has been replaced is `gone` and writes
   nothing. A newer version closes the older version's agenda. `fy task approve` does the same as the owner and closes the agenda.
   A lead approves only what the model gives the lead; a helper never approves.
-- **Once per topic**, when work first starts on it (a spec is written for its first task, or the task reaches `work` by any move,
-  discovery's and the automatic route included, whether or not that spec needs a yes), ONE agenda (`board.autonomy:<topic id>`) with
-  words that name no task, so a second task on the same unanswered topic finds the same agenda: "keep going on its own" (`own`) or "ask me every time" (`ask`).
+- **Once per topic, and not before the second plan.** "Ask me every time" is the default and needs no question, so the first plan of a topic comes
+  to the owner as that one yes alone, and starting work asks nothing. After the owner's yes to a SECOND plan that needed him (another task
+  of the topic whose plan the owner already said yes to exists: a new version of the same task's plan is no second plan, and a finished or
+  archived task still counts), ONE agenda (`board.autonomy:<topic id>`) with words that name no task, so every later plan finds the same
+  agenda: "keep going on its own" (`own`) or "ask me every time" (`ask`). It is never raised again, whatever state its agenda stands in
+  (open, answered, closed without a pick), and never once the topic has a word. The rule is `topic-word-rule.ts`. A task a session starts
+  with is born titled by the ferret's own title (`--name`), else the brief's own words, else "New work" (never the ferret's callsign), and
+  its plan is asked as "Approve the plan: <title>" (while the title is still "New work", the first words of the plan's goal).
   The committed answer is the proof Asks needs to write the word on the topic (`autonomy`); it is read back through `topicFields`.
 - **A PR speaks for the spec that stands.** ONE module (`contract/pr-selection.ts`) chooses a task's PRs: `livePrs` (a PR linked
   under the version that stands, a link made before versions were kept reading as version 1) feeds every live decision (the dependency
