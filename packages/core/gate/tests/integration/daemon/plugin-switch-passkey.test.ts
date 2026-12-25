@@ -203,7 +203,7 @@ test('a line somebody else left waiting never rides on the passkey of the press:
   const pressed = await m.post('/v1/plugins/switch', BOARD_ON);
   expect(pressed.json).toMatchObject({
     outcome: 'pending',
-    changes: ['turns work on (Board and Agenda start)', 'turns voice on'],
+    changes: ['turns work on (Board, Agenda and Topics start)', 'turns voice on'],
   });
   expect(m.inEffect()).toEqual({ plugins: { voice: 'off' } });
   // The proof was not spent on a press that had to wait: the Confirm of what is shown takes it.
