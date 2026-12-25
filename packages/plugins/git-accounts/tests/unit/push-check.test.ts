@@ -388,6 +388,8 @@ describe('gh writes use the project fence', () => {
     'issues/1/../../other/forks',
     'issues/1%2ftransfer',
     'issues/1/',
+    'statuses/abc123',
+    'check-runs',
   ])
     test(`REST ${endpoint} is outside the supported operations`, () => {
       expect(judge(['api', `repos/acme/app/${endpoint}`, '-X', 'POST'])).toContain(
@@ -417,7 +419,6 @@ describe('gh writes use the project fence', () => {
     ['POST', 'actions/runs/1/cancel'],
     ['POST', 'actions/jobs/1/rerun'],
     ['POST', 'check-runs/1/rerequest'],
-    ['POST', 'statuses/abc123'],
   ])
     test(`REST ${method} ${endpoint} stays in the project`, () => {
       expect(judge(['api', `repos/acme/app/${endpoint}`, '-X', method as string])).toBeUndefined();
