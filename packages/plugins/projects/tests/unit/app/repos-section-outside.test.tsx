@@ -199,3 +199,32 @@ describe('a scan that was refused, but not for the outside-home reason', () => {
     await c.unmount();
   });
 });
+
+describe('a scan that failed outright', () => {
+  const failing = (cause: unknown) => {
+    const read = () => Promise.reject(cause);
+    return read;
+  };
+  const withStatus = (status: number, code: string, message: string): Error =>
+    Object.assign(new Error(message), { status, code });
+
+  it('offers Try again when asking again can help (a server error), and not for a refusal of a grant', async () => {
+    const down = await mount(<ReposSection read={failing(withStatus(500, 'internal', 'the daemon is busy'))} />);
+    await settleUntil(() => text(down).includes('the daemon is busy'), 'the failure', interact);
+    expect([...down.container.querySelectorAll('button')].map(b => b.textContent)).toEqual(['Try again']);
+    await down.unmount();
+    const refusedGrant = await mount(
+      <ReposSection read={failing(withStatus(403, 'grant_device_not_granted', 'this device may not look there'))} />,
+    );
+    await settleUntil(() => text(refusedGrant).includes('may not look there'), 'the refusal', interact);
+    expect(refusedGrant.container.querySelectorAll('button')).toHaveLength(0);
+    await refusedGrant.unmount();
+    // The daemon could not decide: asking again may pass, so Try again stays.
+    const undecided = await mount(
+      <ReposSection read={failing(withStatus(403, 'grant_undetermined', 'could not decide just now'))} />,
+    );
+    await settleUntil(() => text(undecided).includes('could not decide'), 'the undecided refusal', interact);
+    expect([...undecided.container.querySelectorAll('button')].map(b => b.textContent)).toEqual(['Try again']);
+    await undecided.unmount();
+  });
+});

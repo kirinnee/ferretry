@@ -715,7 +715,7 @@ describe('WardenSettingsForm: moving a ferret that hit a limit', () => {
     expect(text(renderer)).toContain('Stop its background jobs if they are in the way — not in effect yet');
     expect(text(renderer)).toContain('same chat, same task');
     expect(text(renderer)).toContain(
-      'are not stopped by the Warden yet. It names them and does not move the ferret while background jobs that block the move are running.',
+      'are not stopped by the Warden yet. After the wait it names them and does not move the ferret while background jobs that block the move are running.',
     );
     run(() => renderer.unmount());
   });
@@ -768,11 +768,11 @@ describe('WardenSettingsForm: moving a ferret that hit a limit', () => {
     run(() => renderer.unmount());
   });
 
-  it('should hide the wait once the stop is ticked, and still say the Warden does not stop jobs yet', () => {
+  it('should keep the wait once the stop is ticked, and still say the Warden does not stop jobs yet', () => {
     // Arrange
     const changes: WardenConfig[] = [];
     const renderer = render(<Harness initial={moving()} changes={changes} />);
-    expect(text(renderer)).toContain('Wait for the ferret to stop them (min)');
+    expect(text(renderer)).toContain('Wait for its background jobs to end on their own (min)');
 
     // Act
     run(() =>
@@ -783,7 +783,7 @@ describe('WardenSettingsForm: moving a ferret that hit a limit', () => {
 
     // Assert
     expect(last(changes).autoMove.forceStopBackground).toBe(true);
-    expect(text(renderer)).not.toContain('Wait for the ferret to stop them (min)');
+    expect(text(renderer)).toContain('Wait for its background jobs to end on their own (min)');
     expect(text(renderer)).toContain('are NOT stopped by the Warden yet');
     expect(text(renderer)).not.toContain('never anything else');
     run(() => renderer.unmount());
