@@ -126,6 +126,14 @@ describe('the person’s own save asks for the passkey before it writes', () => 
     expect(h.claims).toEqual([]);
   });
 
+  test('a form the person filled in (`writeAsCaller`) that has to wait is claimed as the person’s too, and asks no passkey', async () => {
+    const h = world({ write: () => 'hold', confirm: () => ASK });
+    await h.files.reload();
+    const saved = await runInCall(PERSON, async () => await h.port.writeAsCaller(updatesDef, undefined, raise));
+    expect(saved.kind).toBe('held');
+    expect(h.claims).toEqual([{ path: 'updates.yaml', settled: saved.kind === 'held' ? saved.etag : 'none' }]);
+  });
+
   test('a ferret’s call and a job claim nothing', async () => {
     const h = world({ write: () => 'hold', confirm: () => NO_GRANT });
     await h.files.reload();

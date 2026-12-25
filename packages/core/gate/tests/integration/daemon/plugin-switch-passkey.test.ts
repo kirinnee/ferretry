@@ -138,8 +138,26 @@ async function machine(options: { readonly seed?: string; readonly skipsPasskey?
     );
     return { status: response.status, json: JSON.parse(response.body) as Record<string, unknown> };
   };
+  /** Whether "Restart now", pressed in this open copy of the app, rides on the passkey of the switch; asking takes it. */
+  const restartRides = async () => {
+    const path = '/v1/daemon/restart';
+    const decision = gate.admit({
+      table: 'route',
+      descriptor: await declaredRoute(`POST ${path}`),
+      request: request({
+        method: 'POST',
+        path,
+        device: phone.deviceId,
+        appSession: phone.appSession,
+        arrival: carried(),
+      }),
+      params: new Map(),
+    });
+    if (decision.outcome !== 'admitted') throw new Error(`not admitted: ${String(decision.response.body)}`);
+    return decision.standing.claimRestartFollowUp?.();
+  };
   const inEffect = () => files.port('kernel').file(PluginsConfig);
-  return { files, fs, unlock, prove, post, inEffect };
+  return { files, fs, unlock, prove, post, restartRides, inEffect };
 }
 
 const BOARD_ON = { id: 'board', to: 'on' } as const;
@@ -167,6 +185,20 @@ test('an unlocked phone turns the Board on: asked for the passkey of THAT act, a
   expect((await m.post('/v1/plugins/switch', { id: 'voice', to: 'on' })).status).toBe(403);
 });
 
+test('the restart that puts the switch into effect rides on its passkey, once', async () => {
+  const m = await machine();
+  await m.unlock();
+  // Asked for the passkey and not given yet: no restart rides on it.
+  expect((await m.post('/v1/plugins/switch', BOARD_ON)).status).toBe(403);
+  expect(await m.restartRides()).toBe(false);
+  await m.prove(STEP_UP_ACTS.loosenConfig);
+  // Proved, but the switch did not take it yet.
+  expect(await m.restartRides()).toBe(false);
+  expect((await m.post('/v1/plugins/switch', BOARD_ON)).json).toMatchObject({ outcome: 'applied' });
+  expect(await m.restartRides()).toBe(true);
+  expect(await m.restartRides()).toBe(false);
+});
+
 test('a line somebody else left waiting never rides on the passkey of the press: held whole until all of it is confirmed', async () => {
   const m = await machine({ seed: 'plugins:\n  voice: off\n' });
   // The file is edited by hand (or by a ferret's shell): held, as before.
@@ -181,10 +213,12 @@ test('a line somebody else left waiting never rides on the passkey of the press:
     changes: ['turns work on (Board and Agenda start)', 'turns voice on'],
   });
   expect(m.inEffect()).toEqual({ plugins: { voice: 'off' } });
-  // The proof was not spent on a press that had to wait: the Confirm of what is shown takes it.
+  // The proof was not spent on a press that had to wait, so no restart rides on it: the Confirm of what is shown takes it.
+  expect(await m.restartRides()).toBe(false);
   const confirmed = await m.post('/v1/config/confirm', { path: 'plugins.yaml', etag: pressed.json.etag });
   expect(confirmed.json).toEqual({ path: 'plugins.yaml', confirmed: true });
   expect(m.inEffect()).toEqual({ work: 'on', plugins: { voice: 'on' } });
+  expect(await m.restartRides()).toBe(true);
 });
 
 test('no new wall: at the computer, and on a machine that asks no passkey, the press is in effect at once', async () => {
