@@ -12,7 +12,7 @@ import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
 import type { PlacementApi } from '@ferretry/plugin-terminals/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import type { WorkerDb } from '@ferretry/kernel/worker-db';
-import { seconds } from '@ferretry/std';
+import { milliseconds, seconds } from '@ferretry/std';
 import { LOOP_CEILING_CONFIG, LOOP_PROJECTS_CONFIG } from '../../../contract/index.ts';
 import type { Reconciler } from '../reconcile.ts';
 import type { RoundStore } from '../round-store.ts';
@@ -21,17 +21,20 @@ import {
   boardAdapter,
   ciAdapter,
   commandsAdapter,
+  familyAdapter,
   ferretsAdapter,
   gitAdapter,
   limitsAdapter,
   makersAdapter,
   wakeAdapter,
 } from './adapters.ts';
+import { EndedRuns } from './ended-runs.ts';
 import { judgePassedOn } from './judged.ts';
 import { Ledger } from './ledger.ts';
 import type { WatchService } from '../watch/service.ts';
 import { RoundDetailService } from './detail-service.ts';
 import { LoopNow } from './loop-now.ts';
+import { RunFamily } from './run-family.ts';
 import { RunStore } from './run-store.ts';
 import { RoundRunner } from './runner.ts';
 import { RunsService } from './runs-service.ts';
@@ -74,7 +77,10 @@ export function buildRounds(input: {
     kernel.log.warn(`loops: ${what}`, detail);
   const runs = new RunStore(input.store, input.db);
   const board = boardAdapter(input.board);
-  const ferrets = ferretsAdapter(input.ferrets);
+  const ferrets = ferretsAdapter(input.ferrets, {
+    nowMs: () => kernel.clock.nowMs(),
+    isMember: ferret => input.rounds.isActiveMember(ferret),
+  });
   const limits = limitsAdapter({
     reconciler: input.reconciler,
     machine: () => kernel.config.file(LOOP_CEILING_CONFIG),
@@ -101,6 +107,14 @@ export function buildRounds(input: {
     commands,
     wake: wakeAdapter(input.conversation, warn),
     limits,
+    family: new RunFamily({
+      ended: new EndedRuns(input.db),
+      active: async () => await runs.active(),
+      family: familyAdapter(input.ferrets),
+      nowMs: () => kernel.clock.nowMs(),
+      after: (ms, fire) => kernel.clock.after(milliseconds(ms), fire),
+      warn,
+    }),
     nowMs: () => kernel.clock.nowMs(),
     warn,
   });
