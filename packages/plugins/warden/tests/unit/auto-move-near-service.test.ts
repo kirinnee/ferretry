@@ -49,6 +49,10 @@ interface Parts {
   readonly targetAge?: number;
   /** After the first read of the facts the targets stand at this percent (they fill up between the choice and the gate). */
   readonly fillTo?: number;
+  /** Only these logins are marked for automatic moves (names as in `others`, and `a` for the source). Absent: all, or none when `allowed` is false. */
+  readonly markedOnly?: readonly string[];
+  /** After the first read of the facts the targets' readings are this old, in seconds (they go stale between the choice and the gate). */
+  readonly ageAfter?: number;
   /** How many ferrets rest on the source login. */
   readonly ferrets?: number;
   /** What Logins' fresh read does to the targets: `fills` stamps them now (at their percent), `nothing` leaves them old, `throws` fails. Absent: no such port. */
@@ -64,7 +68,13 @@ function rig(parts: Parts = {}) {
   let fresh = false;
   const refreshed: (readonly string[])[] = [];
   const records: string[] = [];
-  const build = (override?: number) =>
+  const markOf = (name: string) =>
+    parts.markedOnly === undefined
+      ? allowMark
+      : parts.markedOnly.includes(name)
+        ? { allowAutoMove: true as const }
+        : {};
+  const build = (override?: number, aged = false) =>
     facts({
       runtimes: [
         runtime('claude-a'),
@@ -76,11 +86,18 @@ function rig(parts: Parts = {}) {
         ),
       ],
       credentials: [
-        credential('claude-a-login', { ...allowMark, ...used('source' in parts ? parts.source : 96) }),
+        credential('claude-a-login', { ...markOf('a'), ...used('source' in parts ? parts.source : 96) }),
         ...Object.entries(others).map(([name, percent]) =>
           credential(`claude-${name}-login`, {
-            ...allowMark,
-            usage: { ...used(override ?? percent).usage, ...(parts.targetAge === undefined || fresh ? {} : { at }) },
+            ...markOf(name),
+            usage: {
+              ...used(override ?? percent).usage,
+              ...(aged
+                ? { at: new Date(NOW - (parts.ageAfter ?? 0) * 1000).toISOString() }
+                : parts.targetAge === undefined || fresh
+                  ? {}
+                  : { at }),
+            },
           }),
         ),
       ],
@@ -113,7 +130,10 @@ function rig(parts: Parts = {}) {
     },
     facts: async () => {
       factsReads += 1;
-      return build(parts.fillTo !== undefined && factsReads > 2 ? parts.fillTo : undefined);
+      return build(
+        parts.fillTo !== undefined && factsReads > 2 ? parts.fillTo : undefined,
+        parts.ageAfter !== undefined && factsReads > 2,
+      );
     },
     launchOf: async () => ({ model: 'exact-model' }),
     ownerHold: async () => parts.hold,
@@ -273,6 +293,41 @@ describe('moving a ferret before its login is cut off', () => {
     const second = await r.sweep([view('s1')], config(), NOW + 60_000);
     expect(second.actions).toEqual([]);
     expect(new Set(r.leads.map(lead => lead.causeKey)).size).toBe(1);
+  });
+
+  it('should tell the truth when the logins have room and only the marks are missing: not allowed, not "no room"', async () => {
+    const r = rig({ allowed: false, others: { b: 10, c: 10 }, targetAge: 3600 });
+    const first = await r.sweep([view('s1')]);
+    expect(r.moves).toEqual([]);
+    expect(r.proposed).toEqual([]);
+    expect(first.actions.map(action => action.detail)).toEqual([
+      expect.stringContaining('claude-a-wrapper is at 96% of its 5-hour limit: automatic moves are not allowed for'),
+    ]);
+    expect(first.actions[0]?.detail).toContain('Allow automatic moves');
+    expect(first.actions[0]?.detail).not.toContain('no other login has room');
+    expect(r.leads.length).toBe(1);
+  });
+
+  it('should still say "no room" when the logins are marked and really none has room', async () => {
+    const r = rig({ others: { b: 97, c: 96 } });
+    const first = await r.sweep([view('s1')]);
+    expect(first.actions.map(action => action.detail)).toEqual([expect.stringContaining('no other login has room')]);
+  });
+
+  it('should name the targets that are not marked when the source is marked and they have room', async () => {
+    const r = rig({ markedOnly: ['a'], others: { b: 10, c: 10 }, targetAge: 3600 });
+    const first = await r.sweep([view('s1')]);
+    expect(r.moves).toEqual([]);
+    expect(first.actions.map(action => action.detail)).toEqual([
+      expect.stringContaining('automatic moves are not allowed for claude-b-wrapper, claude-c-wrapper'),
+    ]);
+  });
+
+  it('should move nothing when the targets’ readings go stale between the choice and the gate', async () => {
+    const r = rig({ others: { b: 10, c: 10 }, ageAfter: 300 });
+    const result = await r.sweep([view('s1')]);
+    expect(r.moves).toEqual([]);
+    expect([...result.moved]).toEqual([]);
   });
 
   it('should give each login one ferret in a sweep: ten ferrets pass 95 together, the rest wait for the next sweep', async () => {
