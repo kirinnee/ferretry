@@ -58,6 +58,44 @@ describe('one of the four that nobody else has looked at', () => {
     should(await asked(garden('high', own, { spec: waiting }))).be.false();
   });
 
+  it('should know the deleting in the Risk part whatever word its ferret takes, and leave one that says nothing goes alone', async () => {
+    const plan = (risk: string): Task =>
+      task(
+        {
+          triage: triage({ risk: { level: 'medium', tags: [] } }),
+          spec: { ...APPROVED_SPEC, markdown: `## Risk\n\n${risk}\n` },
+        },
+        { title: 'One planting list' },
+      );
+    for (const risk of [
+      'The old one is thrown away for good.',
+      'The old list is removed for good.',
+      'The spring list is wiped.',
+      'It drops the table of old plants.',
+      'The shed list gets cleaned out.',
+      'The old folder is emptied.',
+      'After this the old list is gone forever.',
+      'It clears out all old notes.',
+      'It empties the old folders.',
+      'It throws away the old photos.',
+      'The old dates are permanently lost.',
+      'What it takes away cannot be brought back.',
+    ])
+      should(await asked(plan(risk))).equal(true, risk);
+    for (const risk of [
+      'Nothing is deleted.',
+      'No list is thrown away for good.',
+      'It does not remove any notes.',
+      'The old button is removed from the page.',
+      'The menu is dropped on small screens.',
+      'It removes the notes column.',
+      'The list can be empty for a moment.',
+      'A clean start for the data.',
+      'It can show empty folders.',
+    ])
+      should(await asked(plan(risk))).equal(false, risk);
+  });
+
   it('should not count a tag of the triage by itself: it reaches further than the four', async () => {
     for (const level of ['low', 'high'] as const) {
       const tags = ['security', 'data', 'money', 'prod'] as const;
