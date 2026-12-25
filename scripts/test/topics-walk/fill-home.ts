@@ -102,7 +102,7 @@ await step('T3 (open and empty)', () =>
   makeTopic('T3', 'Bicycle shelter sketch', 'A made-up shelter, nothing on it yet.'),
 );
 await step('T4 (the word will be asked)', () =>
-  makeTopic('T4', 'Compost bin layout', 'A made-up bin, its word is still being asked.'),
+  makeTopic('T4', 'Compost bin layout', 'A made-up bin, its word is still being asked.', {}, asFerret),
 );
 await step('T5 (the word set on the topic itself)', async () => {
   const made = await makeTopic('T5', 'Tool wall plan', 'A made-up wall of tools.');
@@ -337,8 +337,13 @@ await step('the owner switches the project board on (so lead1 may make tasks)', 
   if (r.status !== 200) throw new Error(ids['board.switch'] as string);
 });
 /** lead1 makes a task that carries out a thread of its own on T1 (a task on a topic is made no other way). */
-const topicTask = async (key: string, title: string): Promise<string> => {
-  const thread = await ferretItem(`${key}.thread`, String(ids.T1), { title: `Do: ${title}`, type: 'got-it' });
+const topicTask = async (key: string, title: string, topic = 'T1'): Promise<string> => {
+  const thread = await ferretItem(`${key}.thread`, String(ids[topic]), {
+    title: `Carry out: ${title}`,
+    type: 'got-it',
+    about: `The job "${title}" is next on the list and one ferret takes it.`,
+    need: `Nothing yet: ${title} is being planned.`,
+  });
   const made = need(
     await call(
       d,
@@ -352,29 +357,39 @@ const topicTask = async (key: string, title: string): Promise<string> => {
   ids[key] = made.task.id;
   return made.task.id as string;
 };
-await step('T1: two tasks, two plans, the owner says yes to both', async () => {
+/** Two tasks on a topic, a plan for each, the owner's yes to both: Board then raises the topic's question ("how should this topic run?"). */
+const twoPlans = async (key: string, topic: string): Promise<void> => {
   for (const n of [1, 2]) {
-    const id = await topicTask(`T1.task${String(n)}`, `Shed job ${String(n)}`);
+    const titles =
+      key === 'T1'
+        ? ['Fit the corner braces', 'Paint the lower boards']
+        : ['Dig the compost bin base', 'Line the bin with mesh'];
+    const id = await topicTask(`${key}.task${String(n)}`, titles[n - 1] ?? 'A job', key);
     await toSpec(id);
     await writeSpec(id);
   }
   for (const n of [1, 2]) {
-    const a = await call(d, 'POST', `/v1/board/tasks/${ids[`T1.task${String(n)}`]}/spec/approve`, {});
+    const a = await call(d, 'POST', `/v1/board/tasks/${ids[`${key}.task${String(n)}`]}/spec/approve`, {});
     if (a.status !== 200) throw new Error(`approve ${String(n)}: ${String(a.status)} ${a.text.slice(0, 400)}`);
   }
-});
-await step('T1: the owner answers the topic question: own (the real path)', async () => {
-  const list = need(await call(d, 'GET', `/v1/agendas?topic=${String(ids.T1)}&limit=100`), 'list agendas of T1');
+  void topic;
+};
+/** The question Board raised on a topic (the agenda whose options are own and ask), as { id, etag }. */
+const questionOf = async (key: string): Promise<{ id: string; etag: string }> => {
+  const list = need(await call(d, 'GET', `/v1/agendas?topic=${String(ids[key])}&limit=100`), `list agendas of ${key}`);
   const rows = (list.agendas ?? []) as { id: string; title: string }[];
-  ids['T1.agendas'] = JSON.stringify(rows.map(r => `${r.id}:${r.title}`)).slice(0, 700);
-  let asked: { id: string; etag: string } | undefined;
+  ids[`${key}.agendas`] = JSON.stringify(rows.map(r => `${r.id}:${r.title}`)).slice(0, 700);
   for (const row of rows) {
     const read = need(await call(d, 'GET', `/v1/agendas/${row.id}`), `read ${row.id}`);
     const options = read.agenda?.rounds?.at(-1)?.action?.options ?? [];
     if (options.some((o: { id: string }) => o.id === 'own') && options.some((o: { id: string }) => o.id === 'ask'))
-      asked = { id: row.id, etag: read.etag };
+      return { id: row.id, etag: read.etag };
   }
-  if (asked === undefined) throw new Error(`no autonomy question among ${String(ids['T1.agendas'])}`);
+  throw new Error(`no autonomy question among ${String(ids[`${key}.agendas`])}`);
+};
+await step('T1: two tasks, two plans, the owner says yes to both', () => twoPlans('T1', String(ids.T1)));
+await step('T1: the owner answers the topic question: own (the real path)', async () => {
+  const asked = await questionOf('T1');
   ids['T1.question'] = asked.id;
   need(
     await call(d, 'POST', `/v1/agendas/${asked.id}/answer`, {
@@ -389,6 +404,10 @@ await step('T1: the owner answers the topic question: own (the real path)', asyn
     await Bun.sleep(500);
   }
   throw new Error('Board never applied the word (T1 still has no autonomy after 20 s)');
+});
+await step('T4: two tasks, two plans, yes to both: the word question stays OPEN (unanswered)', async () => {
+  await twoPlans('T4', String(ids.T4));
+  ids['T4.question'] = (await questionOf('T4')).id;
 });
 await step('T1: a child task under one of its tasks', async () => {
   ids['T1.child.id'] = await ownerTask('T1.child', 'Shed job 1, sub-job', { parent: { id: String(ids['T1.task1']) } });
