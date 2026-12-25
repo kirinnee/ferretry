@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ferretStanding, ownerStanding } from '@ferretry/core-gate/contract/testing';
 import type { AskId, FerretQuestions, OpenQuestions } from '../../../contract/v2/index.ts';
+import { agendaAll } from '../../../cli/lib/all.ts';
 import { type QuestionReads, questionRoutes } from '../../../daemon/lib/routes/question-routes.ts';
 import { asksHalf } from '../../support/daemon/asks-half.ts';
 
@@ -237,6 +238,52 @@ describe('GET /v1/questions', () => {
       more: true,
     });
     expect(asked).toEqual([[['F1', 'F2'], 100]]);
+  });
+
+  it('a ferret with no task gets an empty page and nothing is looked for', async () => {
+    const looked = async () => Promise.reject(new Error('nothing is to be looked for'));
+    const reads = { find: looked, waitingAbout: looked, tasksOf: async () => [] } as unknown as QuestionReads;
+    const request = { query: new Map([['ferret', ['f1']]]) };
+    const answer = await questionRoutes(reads)['GET /v1/questions']({
+      request,
+      ...ferretStanding('f1' as never),
+    } as never);
+    expect(JSON.parse(answer.body)).toEqual({ questions: [], more: false });
+  });
+
+  it('fy agenda all names the newest of more questions than it lists, and counts the older ones', async () => {
+    const tasks = Array.from({ length: 8 }, (_, at) => `F${String(50 + at)}`);
+    const w = await world(
+      async () => ['f1'],
+      async () => tasks,
+    );
+    for (const [at, task] of tasks.entries()) await w.ask(`matter ${String(at)}`, task);
+    const client = {
+      call: async (route: string, given?: { params?: Record<string, string>; query?: Record<string, string> }) => {
+        const answer = await w.half.call(
+          route,
+          given?.params ?? {},
+          undefined,
+          ferretStanding('f1' as never),
+          undefined,
+          given?.query ?? {},
+        );
+        if (answer.status >= 400) throw new Error(`${route}: ${String(answer.status)}`);
+        return answer.json<unknown>();
+      },
+    };
+    const page = await agendaAll(
+      client as never,
+      {
+        ferret: 'f1',
+        helper: false,
+        nowMs: Date.now(),
+        signal: new AbortController().signal,
+      } as never,
+    );
+    const named = [...JSON.stringify(page).matchAll(/has asked the owner: matter (\d)/gu)].map(found => found[1]);
+    expect(named).toEqual(['7', '6', '5', '4', '3']);
+    expect(JSON.stringify(page)).toContain('…and 3 more the owner was asked about your tasks.');
   });
 
   it('a ferret whose tasks cannot be read gets the machine’s page, as before', async () => {

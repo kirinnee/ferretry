@@ -45,11 +45,11 @@ const about = async (tasks: readonly string[], limit = 100) => {
   return { ids: page.rows.map(row => String(row.id)), more: page.next !== null };
 };
 
-test('finds the open agendas that name one of the tasks, oldest first, however many others wait on the owner', async () => {
+test('finds the open agendas that name one of the tasks, newest first, however many others wait on the owner', async () => {
   const oldest = await ask(['F900']);
   for (let at = 0; at < 120; at += 1) await ask([`F${String(1000 + at)}`]);
   const newest = await ask(['F7', 'F901']);
-  expect(await about(['F900', 'F901'])).toEqual({ ids: [oldest, newest], more: false });
+  expect(await about(['F900', 'F901'])).toEqual({ ids: [newest, oldest], more: false });
   // A whole id, never a part of one; and nothing for no task.
   expect((await about(['F90'])).ids).toEqual([]);
   expect((await about([])).ids).toEqual([]);
@@ -76,19 +76,20 @@ test('only what waits on the owner now: not one put on Later, one that is the fe
   await change('UPDATE asks SET snoozed_until = ? WHERE id = ?', '2001-01-01T00:00:00.000Z', at(past));
   await change("UPDATE asks SET waiting = 'ferret' WHERE id = ?", at(turn));
   await change("UPDATE asks SET state = 'answered' WHERE id = ?", at(over));
-  expect((await about(['F30'])).ids).toEqual([mine, past]);
+  expect((await about(['F30'])).ids).toEqual([past, mine]);
 });
 
 test('takes one more than it gives, so "more" is true at the 101st and not at the 100th', async () => {
   const ids: string[] = [];
   for (let at = 0; at < 100; at += 1) ids.push(await ask(['F40']));
-  expect(await about(['F40'])).toEqual({ ids, more: false });
-  await ask(['F40']);
-  expect(await about(['F40'])).toEqual({ ids, more: true });
+  expect(await about(['F40'])).toEqual({ ids: ids.toReversed(), more: false });
+  ids.push(await ask(['F40']));
+  // The hundred newest, and the oldest is the one that is only said.
+  expect(await about(['F40'])).toEqual({ ids: ids.slice(1).toReversed(), more: true });
 });
 
 test('walks the open range by its index and takes each document by its id; only the two JSON lists are read through', async () => {
-  const query = parseFindQuery({ type: ['agenda'], in: 'me', sort: 'at', limit: 100 });
+  const query = parseFindQuery({ type: ['agenda'], in: 'me', sort: '-at', limit: 100 });
   for (const after of [undefined, { urgency: 1, at: NOW, id: 5 }]) {
     const plan = planRange(query, 'open', 'asks', NOW, after, 20, ['F1']);
     const read = await rig.db().read<{ detail: string }>(`EXPLAIN QUERY PLAN ${plan.sql}`, plan.params);

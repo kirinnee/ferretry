@@ -94,11 +94,11 @@ export class FindReader {
   }
 
   /**
-   * The open agendas that wait on the owner and name one of these tasks, oldest first: `in: me` with one condition more, so how many others
+   * The open agendas that wait on the owner and name one of these tasks, newest first: `in: me` with one condition more, so how many others
    * wait on the owner never matters. `next` only says that there are more than `limit`: it is no cursor of `find`.
    */
   async waitingAbout(caller: string, tasks: readonly string[], limit: number): Promise<Page<AskRow>> {
-    const query = parseFindQuery({ type: ['agenda'], in: 'me', sort: 'at', limit });
+    const query = parseFindQuery({ type: ['agenda'], in: 'me', sort: '-at', limit });
     return await this.#masked(async scope => {
       const { store, clock } = this.deps;
       return await this.#page(query, caller, await store.version(), scope, clock.now(), tasks);

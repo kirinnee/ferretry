@@ -29,7 +29,7 @@ export interface QuestionReads {
   ferretsOf(task: string): Promise<readonly string[]>;
   /** The tasks of a ferret; `undefined` while nothing knows (no plugin has tasks), and then the machine's page is all there is. */
   tasksOf?(ferret: string): Promise<readonly string[] | undefined>;
-  /** What waits on the owner about these tasks, oldest first; `next` says that there is more than `limit`. */
+  /** What waits on the owner about these tasks, newest first; `next` says that there is more than `limit`. */
   waitingAbout?(tasks: readonly string[], limit: number): Promise<Page<AskRow>>;
 }
 
@@ -77,11 +77,12 @@ export function questionRoutes(reads: QuestionReads) {
    * The rows to read: the machine's hundred that wait on the owner; for a ferret whose tasks are known, what waits on the owner about THEM. It only
    * finds: what a ferret may read of them is decided below, as for the machine's hundred.
    */
-  const pageOf = async (caller: string): Promise<Page<AskRow>> => {
+  const pageOf = async (caller: string): Promise<Pick<Page<AskRow>, 'rows' | 'next'>> => {
     const own = isOwner(caller) ? undefined : await reads.tasksOf?.(caller).catch(() => undefined);
-    return own === undefined || reads.waitingAbout === undefined
-      ? await reads.find({ type: ['agenda'], in: 'me', limit: OPEN_QUESTIONS_LIMIT })
-      : await reads.waitingAbout(own, OPEN_QUESTIONS_LIMIT);
+    if (own === undefined || reads.waitingAbout === undefined)
+      return await reads.find({ type: ['agenda'], in: 'me', limit: OPEN_QUESTIONS_LIMIT });
+    // Newest first: the page names the first few, and what a ferret may ask twice is about the task it works on now.
+    return own.length === 0 ? { rows: [], next: null } : await reads.waitingAbout(own, OPEN_QUESTIONS_LIMIT);
   };
   return {
     'GET /v1/questions': (async call => {
