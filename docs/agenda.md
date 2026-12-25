@@ -1087,7 +1087,7 @@ To change an item, a ferret rewrites the whole of it: `fy agenda show <id> --yam
   a single long paragraph) warn on a put the same way; they never block it.
 - **Tabs are edited in the document:** add, remove, reorder or rename one by editing the `tabs` list; the list written is the list kept.
 - **Retry is safe:** a put is applied once per request id.
-- **`topic agenda new` and `topic agenda put`** (also run as `agenda doc new` and `agenda doc put`, their home under `fy agenda`: they belong to the Agenda plugin, and `fy topic` is Topics’, so they stay when Topics is off) carry the same two checks for an agenda object (near on `new`, `--still-true` on `put`, for premise, context and whereWeAre).
+- **`topic agenda new` and `topic agenda put`** (also run as `agenda doc new` and `agenda doc put`, their home under `fy agenda`: both names are Agenda’s; `fy agenda doc` is the one that is left when Topics is off and `fy topic` is gone) carry the same two checks for an agenda object (near on `new`, `--still-true` on `put`, for premise, context and whereWeAre).
 - **Merge** is two steps, no verb: `fy agenda done <from> --reason "merged into ^A<to>"` closes the duplicate (the reason shows in its
   history and it reads as withdrawn), then `put` the target with what the duplicate held.
 - **Splitting** a topic is `add` for the new item and `put` for the old one.

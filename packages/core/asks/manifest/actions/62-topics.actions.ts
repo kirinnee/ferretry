@@ -15,62 +15,70 @@ const CHANGES: VerbOptionDecl = {
 const AS_FILE: VerbOptionDecl = { flag: '--yaml', help: 'print the whole document as the file `put` takes back' };
 
 /**
- * The verbs of an agenda written as a whole document (an item with no page), by the name they are run by: `topic agenda …` (always
- * so, and they go on working) and `agenda doc …`, their home under `fy agenda` for when Topics is off and `fy topic` is gone. They
- * belong to the Agenda plugin: it turns them off, Topics does not.
+ * The verbs of an agenda written as a whole document (an item with no page), by the name they are run by: `topic agenda …` and
+ * `agenda doc …`, their home under `fy agenda` for when Topics is off and `fy topic` is gone (no `ls`: a list goes by topic). All of
+ * them are Agenda’s: with the Agenda off they say so and raise nothing, whatever Topics does. Written once.
  */
-const agendaVerbs = (prefix: 'topic agenda' | 'agenda doc') => [
-  verb(`${prefix} new`, {
-    withPlugin: 'agenda',
-    summary: 'create an agenda on a topic: one ask or update, with its first round and action',
-    args: [],
-    options: [
-      FILE,
-      { flag: '--new', help: 'it is a different agenda from the near open one that refused it (needs --reason)' },
-      { flag: '--reason <why>', help: 'with --new: why it is a different agenda' },
-    ],
-  }),
-  verb(`${prefix} show <id>`, {
-    withPlugin: 'agenda',
-    summary:
-      'print an agenda: its thread of rounds, links and current action (--changes: what its last rewrite changed)',
-    args: [ID],
-    options: [AS_FILE, CHANGES],
-  }),
-  verb(`${prefix} put <id>`, {
-    withPlugin: 'agenda',
-    summary: 'replace the whole agenda (rewrite the last round, or add one after a reply); refused if it changed since',
-    args: [ID],
-    options: [
-      FILE,
-      { flag: '--still-true <fields>', help: 'premise, context or whereWeAre left as they were (comma list)' },
-    ],
-  }),
-  verb(`${prefix} ls`, {
-    withPlugin: 'agenda',
-    summary: 'list the agendas on a topic, newest first',
-    args: [],
-    options: [
-      { flag: '--topic <id>', help: 'the topic, like A12', withPlugin: 'topics' },
-      { flag: '--state <state>', help: 'only this state, like open or closed' },
-      { flag: '--before <id>', help: 'the next page of the closed ones: the id the last page ended with' },
-    ],
-  }),
-  verb(`${prefix} answer <id>`, {
-    withPlugin: 'agenda',
-    summary: 'reply to the current round (owner): the reply must fit the round’s action',
-    args: [ID],
-    options: [
-      { flag: '--etag <etag>', help: 'the etag `topic agenda show` printed: a rewritten round is refused' },
-      { flag: '--reply <word>', help: 'got-it: reply to a got-it round' },
-      { flag: '--choice <option>', help: 'the id of the option you choose' },
-      { flag: '--text <words>', help: 'a note with a choice' },
-      { flag: '--match <text>', help: 'what a risky yes needs typed in full, like the branch name of a force-push' },
-      { flag: '--values <path>', help: 'a form’s values, a file of field: value, or - for stdin' },
-      { flag: '--later [instant]', help: 'put it away until then; with no time, 14 days (a later round)' },
-    ],
-  }),
-];
+const agendaVerbs = (prefix: 'topic agenda' | 'agenda doc') => {
+  const home = prefix === 'agenda doc';
+  // the home speaks of no topic and of no other name: it is what is left when Topics is off
+  const idArg: VerbArgDecl = home ? { name: 'id', help: 'the agenda, like A12' } : ID;
+  return [
+    verb(`${prefix} new`, {
+      withPlugin: 'agenda',
+      summary: home
+        ? 'create an agenda: one ask or update, with its first round and action'
+        : 'create an agenda on a topic: one ask or update, with its first round and action',
+      args: [],
+      options: [
+        FILE,
+        { flag: '--new', help: 'it is a different agenda from the near open one that refused it (needs --reason)' },
+        { flag: '--reason <why>', help: 'with --new: why it is a different agenda' },
+      ],
+    }),
+    verb(`${prefix} show <id>`, {
+      withPlugin: 'agenda',
+      summary:
+        'print an agenda: its thread of rounds, links and current action (--changes: what its last rewrite changed)',
+      args: [idArg],
+      options: [AS_FILE, CHANGES],
+    }),
+    verb(`${prefix} put <id>`, {
+      withPlugin: 'agenda',
+      summary:
+        'replace the whole agenda (rewrite the last round, or add one after a reply); refused if it changed since',
+      args: [idArg],
+      options: [
+        FILE,
+        { flag: '--still-true <fields>', help: 'premise, context or whereWeAre left as they were (comma list)' },
+      ],
+    }),
+    verb(`${prefix} ls`, {
+      withPlugin: 'agenda',
+      summary: 'list the agendas on a topic, newest first',
+      args: [],
+      options: [
+        { flag: '--topic <id>', help: 'the topic, like A12' },
+        { flag: '--state <state>', help: 'only this state, like open or closed' },
+        { flag: '--before <id>', help: 'the next page of the closed ones: the id the last page ended with' },
+      ],
+    }),
+    verb(`${prefix} answer <id>`, {
+      withPlugin: 'agenda',
+      summary: 'reply to the current round (owner): the reply must fit the round’s action',
+      args: [idArg],
+      options: [
+        { flag: '--etag <etag>', help: `the etag \`${prefix} show\` printed: a rewritten round is refused` },
+        { flag: '--reply <word>', help: 'got-it: reply to a got-it round' },
+        { flag: '--choice <option>', help: 'the id of the option you choose' },
+        { flag: '--text <words>', help: 'a note with a choice' },
+        { flag: '--match <text>', help: 'what a risky yes needs typed in full, like the branch name of a force-push' },
+        { flag: '--values <path>', help: 'a form’s values, a file of field: value, or - for stdin' },
+        { flag: '--later [instant]', help: 'put it away until then; with no time, 14 days (a later round)' },
+      ],
+    }),
+  ].filter(entry => prefix === 'topic agenda' || entry.verb !== `${prefix} ls`);
+};
 
 export default manifestFragment({
   cli: [
