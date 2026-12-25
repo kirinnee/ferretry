@@ -23,10 +23,11 @@ export function useTopicFacts(
   open: readonly AskRow[],
   /** The topic list has answered or failed: until then nothing is read, so the first load reads each round once, not twice. */
   settled: boolean,
+  topicsOff = false,
 ) {
   const index = useMemo(() => new TopicIndex(), []);
   const snapshot = useSyncExternalStore(index.subscribe, index.getSnapshot, index.getSnapshot);
-  const signature = `${topics.map(topic => `${topic.id}@${topic.at}`).join()}|${open.map(row => `${row.id}:${row.waiting}`).join()}`;
+  const signature = `${topicsOff ? 'off|' : ''}${topics.map(topic => `${topic.id}@${topic.at}`).join()}|${open.map(row => `${row.id}:${row.waiting}`).join()}`;
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-read only when the signature (what changed) does
   useEffect(() => {
     if (!settled || (topics.length === 0 && open.length === 0)) return;
@@ -35,6 +36,7 @@ export function useTopicFacts(
       topics.map(topic => topic.id),
       signature,
       open,
+      topicsOff,
     );
   }, [index, client, signature, settled]);
   return { snapshot, drop: index.drop };

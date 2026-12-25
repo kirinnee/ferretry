@@ -33,9 +33,14 @@ export class AsksSpecTopics implements SpecTopics {
     private readonly projectName: (project: BoardProjectId) => Promise<string> = async project => project,
   ) {}
 
+  /** With the Topics plugin off, Asks' view has no `standingTopic`. It comes and goes with the plugin, so it is looked at each time. */
+  off(): boolean {
+    return this.asks.standingTopic === undefined;
+  }
+
   /**
    * The ONE standing topic of a project for the owner's approvals, made on first need and the same topic ever after (its key is the
-   * project's id). A build with no topics, or a write that fails, answers `undefined`: the task then asks nothing and says why.
+   * project's id). With topics off, or when the write fails, it answers `undefined`.
    */
   async standing(project: BoardProjectId): Promise<AskRef | undefined> {
     try {

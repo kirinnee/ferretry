@@ -158,6 +158,7 @@ describe('ferretRequestCoachPorts', () => {
         fleet: async () => [],
         allowed: async () => true,
         ownerHold: async () => 'held',
+        agendaOn: () => false,
         nudge: async (id, message) => {
           sent.push(`${id}:${message}`);
           return 'sent';
@@ -169,6 +170,7 @@ describe('ferretRequestCoachPorts', () => {
     should(await ports.hasOpenRequest('other')).be.false();
     should(await ports.lastWords('ryu')).eql({ text: 'Which one do you want me to use?' });
     should(await ports.ownerHold('ryu')).equal('held');
+    should(ports.agendaOn?.()).be.false();
     await ports.nudge('ryu', 'hi');
     should(sent).eql(['ryu:hi']);
     should(await ports.allowed()).be.true();

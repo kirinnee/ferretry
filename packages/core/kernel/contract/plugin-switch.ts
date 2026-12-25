@@ -5,7 +5,7 @@
  *
  * - Core pieces are never switched.
  * - Turning one off names what NEEDS it first; turning one on names what it needs that is off.
- * - Board and Agenda ride one `work` switch: turning either on turns `work` on, so both start.
+ * - Board, Agenda and Topics ride one `work` switch: turning any of them on turns `work` on, so all three start.
  * - A plugin that starts off (`Manifest.startsOff`) is off without a line, so turning it on writes one.
  * - `plugins.yaml` is edited key by key, so a person's comments stay.
  */
@@ -146,6 +146,18 @@ export function planSwitch(request: SwitchRequest): SwitchPlan {
   }
   const together = to === 'on' && ids.some(id => WORK_PLUGINS.includes(id));
   return { kind: 'ok', ids, shown: together ? [...new Set([...WORK_PLUGINS, ...ids])] : ids, together };
+}
+
+/**
+ * What is said to start or stop: the plan's `shown` without a work plugin its OWN `off` line keeps off (turning Board on with
+ * `topics: off` in the file starts Board and Agenda, not Topics). What the switch itself writes (`ids`) is always said.
+ */
+export function shownOnSwitch(
+  plan: { readonly ids: readonly string[]; readonly shown: readonly string[] },
+  fileText: string,
+): readonly string[] {
+  const own = parsePluginsFile(fileText)?.plugins ?? {};
+  return plan.shown.filter(id => plan.ids.includes(id) || own[id] !== 'off');
 }
 
 /**
