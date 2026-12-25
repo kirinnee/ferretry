@@ -11,7 +11,7 @@ import {
   recordMove,
 } from '../../daemon/lib/auto-move.ts';
 import { WardenAutoMoveService } from '../../daemon/lib/auto-move-service.ts';
-import type { LimitStopPort } from '../../daemon/lib/auto-move-limit-stop.ts';
+import { reportLimitStop, type LimitStopPort } from '../../daemon/lib/auto-move-limit-stop.ts';
 import type { LeadOutcome, LeadRequest } from '../../daemon/lib/lead-teller.ts';
 import type { StopInput } from '../../contract/stops.ts';
 import type { MoveProposal } from '../../daemon/lib/move-proposal.ts';
@@ -965,6 +965,27 @@ describe('a ferret cut at its limit that no login can take: the stops ladder', (
     const sentence = door1.reports[0]?.sentence ?? '';
     should(sentence).containEql('No other login can take it.');
     should(sentence).not.containEql('of this kind');
+  });
+
+  it('should say in a few words why each other login cannot take it: another provider, lacks the model, or just cannot', async () => {
+    const door1 = door();
+    const outcome = await reportLimitStop(door1.port, {
+      ferret: { id: 's1', name: 'ada' },
+      login: 'claude-a-wrapper',
+      reason: 'usage',
+      tried: [
+        { runtime: 'codex-b', why: 'codex-b is on another provider' },
+        { runtime: 'claude-c', why: 'claude-c does not list the model exact-model' },
+        { runtime: 'claude-d', why: 'claude-d refused for a reason of its own' },
+      ],
+      episode: 'ep-1',
+      nowMs: NOW,
+    });
+    should(outcome).equal('reported');
+    const sentence = door1.reports[0]?.sentence ?? '';
+    should(sentence).containEql('codex-b another provider');
+    should(sentence).containEql('claude-c lacks the model');
+    should(sentence).containEql('claude-d cannot take it');
   });
 
   it('should keep the sentence whole and in order with five other logins: the reset first, three named, the rest counted', async () => {
