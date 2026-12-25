@@ -12599,10 +12599,16 @@ async function s100(rig: Rig, w: World): Promise<void> {
             } else row(`${tag}-route-post`, 'no request id readable: POST NOT TESTED');
           }
           const press = async (): Promise<void> => {
-            const b = w.desk.page
-              .getByRole('button', { name: c.answer === 'allow' ? /^allow once$/i : /^deny$/i })
-              .first();
             await go(w.desk, m, chatPath(id), 4500);
+            // a card that cannot be allowed (cut, not read whole) has only Deny: that one is pressed, so the next case does not meet this card again
+            const canAllow =
+              (await w.desk.page
+                .getByRole('button', { name: /^allow once$/i })
+                .count()
+                .catch(() => 0)) > 0;
+            const b = w.desk.page
+              .getByRole('button', { name: c.answer === 'allow' && canAllow ? /^allow once$/i : /^deny$/i })
+              .first();
             await b.click({ timeout: 8000 }).catch(() => undefined);
             await sleep(5000);
           };
