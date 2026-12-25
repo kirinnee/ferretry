@@ -344,8 +344,57 @@ describe('login_ended moves', () => {
     should(r.proposed).have.length(0);
   });
 
-  it('should say nothing for a second ferret of the look while the ask for numbers is paused, and ask the owner for the first only', async () => {
+  it('should tell the lead ONE line for a second ferret of the look while the hour holds the ask, ask the owner for the first only, and move it after the hour', async () => {
     const names = ids(2);
+    const base = world();
+    let at = NOW;
+    let fresh = false;
+    const r = rig(base, onDead(names), {
+      facts: () =>
+        ({
+          ...base,
+          now: new Date(at).toISOString(),
+          credentials: base.credentials.map(each =>
+            three.includes(each.id)
+              ? {
+                  ...each,
+                  allowAutoMove: true as const,
+                  ...(each.id === 'claude-4-login'
+                    ? {}
+                    : { usage: { ...measured(20).usage, at: new Date(fresh ? at : NOW - 5 * 60_000).toISOString() } }),
+                }
+              : each,
+          ),
+        }) as ReturnType<typeof world>,
+      refresh: () => {
+        if (at > NOW) fresh = true;
+      },
+    });
+    await r.service.run({ fleet: fleetOf(names), config: config(), nowMs: NOW });
+    should(r.moves).have.length(0);
+    // The first ferret is asked about (the read found nothing newer); the second is not: its lead hears one line, nobody is asked.
+    should(new Set(r.proposed.map(entry => entry.sessionId))).deepEqual(new Set(['f0']));
+    const parkedLines = () =>
+      r.leads.filter(lead => lead.causeKey.startsWith('login_ended|claude-4-wrapper|no_target'));
+    should(parkedLines()).have.length(1);
+    // The same look again, still inside the hour: the same one line (the lead's own dedupe holds the key), still nobody asked.
+    await r.service.run({ fleet: fleetOf(names), config: config(), nowMs: NOW + 120_000 });
+    should(new Set(r.proposed.map(entry => entry.sessionId))).deepEqual(new Set(['f0']));
+    should(new Set(parkedLines().map(lead => lead.causeKey))).have.property('size', 1);
+    // The second ferret is PARKED where it is (found again when its login is signed in again), never silent without a trace.
+    should(
+      Object.values(ends(r))
+        .map(end => end.phase)
+        .sort(),
+    ).deepEqual(['parked', 'parked']);
+    // After the hour the first look asks again, the number is fresh, and the second ferret moves.
+    at = NOW + 61 * 60_000;
+    await r.service.run({ fleet: [ferret('f1', 'claude-4-wrapper')], config: config(), nowMs: at });
+    should(r.moves.map(move => move.sessionId)).deepEqual(['f1']);
+  });
+
+  it('should move three ferrets onto the marked login with a fresh number while the other marked login never answers, with no question', async () => {
+    const names = ids(3);
     const base = world();
     const r = rig(base, onDead(names), {
       facts: () =>
@@ -358,7 +407,34 @@ describe('login_ended moves', () => {
                   allowAutoMove: true as const,
                   ...(each.id === 'claude-4-login'
                     ? {}
-                    : { usage: { ...measured(20).usage, at: new Date(NOW - 5 * 60_000).toISOString() } }),
+                    : each.id === 'claude-2-login'
+                      ? { usage: { ...measured(40).usage, at: new Date(NOW).toISOString() } }
+                      : { usage: { ...measured(5).usage, at: new Date(NOW - 5 * 60_000).toISOString() } }),
+                }
+              : each,
+          ),
+        }) as ReturnType<typeof world>,
+      refresh: () => undefined,
+    });
+    await r.service.run({ fleet: fleetOf(names), config: config(), nowMs: NOW });
+    should(r.proposed).have.length(0);
+    should(r.moves).have.length(3);
+    should(r.moves.every(move => move.agent === 'claude-2-wrapper')).be.true();
+  });
+
+  it('should ask about every ferret as before when the SOURCE login is not marked, also while the ask for numbers is paused', async () => {
+    const names = ids(2);
+    const base = world();
+    const r = rig(base, onDead(names), {
+      facts: () =>
+        ({
+          ...base,
+          credentials: base.credentials.map(each =>
+            ['claude-2-login', 'claude-3-login'].includes(each.id)
+              ? {
+                  ...each,
+                  allowAutoMove: true as const,
+                  usage: { ...measured(20).usage, at: new Date(NOW - 5 * 60_000).toISOString() },
                 }
               : each,
           ),
@@ -367,7 +443,7 @@ describe('login_ended moves', () => {
     });
     await r.service.run({ fleet: fleetOf(names), config: config(), nowMs: NOW });
     should(r.moves).have.length(0);
-    should(new Set(r.proposed.map(entry => entry.sessionId))).deepEqual(new Set(['f0']));
+    should(new Set(r.proposed.map(entry => entry.sessionId))).deepEqual(new Set(['f0', 'f1']));
   });
 
   it('should leave a marked pair as the question, once, when the ask fails', async () => {

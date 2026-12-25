@@ -4011,6 +4011,43 @@ describe('the fresh number a move to a marked login is judged on', () => {
     should(JSON.stringify(second.actions)).containEql('no login could take it');
   });
 
+  it('should move three ferrets onto the marked login that has a fresh number while the other marked login never answers, with no question', async () => {
+    const fresh = new Date(NOW).toISOString();
+    const stale = new Date(NOW - 5 * MINUTE).toISOString();
+    const world = facts({
+      runtimes: [runtime('claude-a'), runtime('claude-b'), runtime('claude-c')],
+      credentials: [
+        credential('claude-a-login', { allowAutoMove: true }),
+        // X: a fresh number and room. Y: its read fails, so its number stays old (and shows MORE room).
+        credential('claude-b-login', {
+          allowAutoMove: true,
+          usage: { at: fresh, fiveHour: { usedPercent: 40 }, weekly: {} },
+        }),
+        credential('claude-c-login', {
+          allowAutoMove: true,
+          usage: { at: stale, fiveHour: { usedPercent: 5 }, weekly: {} },
+        }),
+      ],
+      tools: [tool('claude', true)],
+      now: fresh,
+    });
+    const rig = subject({ facts: async () => world, refresh: () => undefined });
+    const names = ['f1', 'f2', 'f3'];
+    for (const id of names) rig.recorded.agents.set(id, 'claude-a-wrapper');
+    await rig.sweep(
+      NOW,
+      config(),
+      names.map(id => limited(id, 'rate_limited', 'claude-a-wrapper')),
+    );
+    should(rig.recorded.proposed).have.length(0);
+    should(rig.recorded.moves).have.length(3);
+    should(names.map(id => rig.recorded.agents.get(id))).deepEqual([
+      'claude-b-wrapper',
+      'claude-b-wrapper',
+      'claude-b-wrapper',
+    ]);
+  });
+
   it('should carry on with the numbers it had when the facts cannot be read again after the ask', async () => {
     let reads = 0;
     const rig = subject({
