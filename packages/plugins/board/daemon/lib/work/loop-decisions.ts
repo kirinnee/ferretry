@@ -12,7 +12,7 @@ export interface LoopDecisions {
   of(task: TaskId): Promise<LoopDecision | 'unreadable' | undefined>;
   /** Writes (or replaces) the decision of `task`. Throws when it cannot be written. */
   decide(task: TaskId, decision: LoopDecision): Promise<void>;
-  /** True when the decision says no loop (none, `yes`, or an unreadable file: false, so a review is asked for as before). */
+  /** True when the decision says no loop (none, `yes`, or an unreadable file: false, so a review is asked for as before), and for every task while Loops is off. */
   withoutLoop(task: TaskId): Promise<boolean>;
   /** Whether a triage of a make task must carry the answer: true while Loops is live (without rounds there is nothing to decide). */
   asked(): boolean;
@@ -21,6 +21,9 @@ export interface LoopDecisions {
 /** The words a refused triage shows: what to add, in the shape the command takes. */
 export const LOOP_ASKED_WORDS =
   'a make task is triaged with one more answer: does a mistake here hurt? Add --loop yes (then rounds build it) or --loop no (you build it, run its checks and report), with --loop-why "<one line>"; if the owner said it, add --loop-said "<his own words>"';
+
+/** What an answer comes to where Loops is off: said once, nothing is written. */
+export const LOOPS_OFF_WORDS = 'Loops is off, so there is no such answer to give: go on without it';
 
 /** The decision a triage's answer makes, or the sentence that refuses it. Pure and total. */
 export type LoopChange =
@@ -81,8 +84,10 @@ export const loopChange = (
   return { ok: true, decision, changed: prior?.loop !== answer.answer || prior.by !== decision.by };
 };
 
-/** What is true of a plan whose Built check is "merged green": no round can read it (it names no check), whatever the loop answer is. */
-export const DONE_BY_MERGE = 'No other ferret checks it. It is done when it is merged and the tests are green.';
+/** When a plan is done whose Built check is "merged green". */
+export const MERGED_GREEN = 'It is done when it is merged and the tests are green.';
+/** What is true of such a plan where rounds are in use: no round can read it (it names no check), whatever the loop answer is. */
+export const DONE_BY_MERGE = `No other ferret checks it. ${MERGED_GREEN}`;
 /** Behind "Loop: yes …" of such a plan: why there is none. */
 export const LOOP_BUT_MERGE = 'But no loop runs for this plan: only its tests check it.';
 /** And what to press for one, when a FERRET chose the loop: an owner who said "use a loop" is never asked to say it again. */
