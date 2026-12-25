@@ -1,5 +1,5 @@
 import type { Statement } from '@ferretry/kernel/worker-db';
-import { NEVER_EXPIRES, type StoredRequest } from '../../../contract/v2/index.ts';
+import { NEVER_EXPIRES, REQUEST_ROW_SQL, type StoredRequest } from '../../../contract/v2/index.ts';
 import type { Plan } from '../store/queries.ts';
 
 /** An agenda that carries the request fields, as the join and the stack read it (columns of the object row and of its ask). */
@@ -122,10 +122,20 @@ export const setRequest = (id: number, previous: string | null, next: StoredRequ
         expectChanges: 1,
       };
 
-/** The default was applied: the Request is in the Inbox and says so. Applies once: a row already marked changes nothing and refuses the transaction. */
+/**
+ * The Requests an older build ended and left OPEN in the Inbox, found from the open rows (read once per process, so it needs no index of its
+ * own). Only what the program raised: a ferret's row with a request block is an item and stays.
+ */
+export const planEndedOpenRequests = (limit: number): Plan => ({
+  sql: `SELECT a.id AS ask_id FROM asks a CROSS JOIN ask_requests r ON r.ask_id = a.id
+        WHERE a.state = 'open' AND r.expired_at IS NOT NULL AND ${REQUEST_ROW_SQL} ORDER BY a.id LIMIT ?`,
+  params: [limit],
+});
+
+/** The default was applied, and the row says so (`next.place`: where it stands from now on). Applies once: a row already marked changes nothing and refuses the transaction. */
 export const stampExpired = (id: number, at: string, next: StoredRequest): Statement => ({
-  sql: "UPDATE ask_requests SET request_json = ?, place = 'inbox', expired_at = ? WHERE ask_id = ? AND expired_at IS NULL",
-  params: [JSON.stringify(next), at, id],
+  sql: 'UPDATE ask_requests SET request_json = ?, place = ?, expired_at = ? WHERE ask_id = ? AND expired_at IS NULL',
+  params: [JSON.stringify(next), next.place, at, id],
   expectChanges: 1,
 });
 

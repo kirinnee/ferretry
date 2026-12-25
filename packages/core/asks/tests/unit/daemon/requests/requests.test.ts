@@ -1,3 +1,4 @@
+import { write } from '../../../support/daemon/find-rig.ts';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { AskRef, RequestInput, RequestRaiseInput } from '../../../../contract/v2/index.ts';
 import { RequestsService } from '../../../../daemon/lib/requests/service.ts';
@@ -371,6 +372,78 @@ describe('expiry', () => {
     });
     expect(answered.status).toBe(200);
     r.at -= minutes(11);
+  });
+
+  describe('of a Request the program raised (a sign-in ahead of time)', () => {
+    const ahead = async (key: string, id = `ahead-${key}`) =>
+      await r.requests.raise(
+        'logins',
+        {
+          title: 'Sign in again soon',
+          premise: 'A login ends soon.',
+          round: CHOICE,
+          request: { expiresAt: r.iso(minutes(10)), default: 'park', problemKey: key, yes: ['allow'] },
+        } as never,
+        { requestId: id },
+      );
+
+    test('it is closed as ended, stays a Request, and is on no list of what waits; a late yes is refused with one sentence and does nothing', async () => {
+      const made = await ahead('k-ahead');
+      const before = await agenda(made.id);
+      r.at += minutes(11);
+      await r.requests.expireDue();
+      const read = await agenda(made.id);
+      expect(read).toMatchObject({ state: 'dismissed', closedAs: expect.anything() });
+      expect(read.request).toMatchObject({ place: 'request', expired: { default: 'park' } });
+      expect(
+        (
+          await r.rig
+            .service()
+            .view('logins')
+            .show(made.id as AskRef)
+        )?.closeReason,
+      ).toBe('expired');
+      expect((await r.requests.list()).map(each => each.id)).not.toContain(made.id);
+      for (const etag of [before.etag, read.etag]) {
+        const late = await r.send('POST', `/v1/agendas/${made.id}/answer`, human, {
+          etag,
+          reply: { type: 'choice', choice: 'allow' },
+        });
+        expect([late.status >= 400, String(late.body)]).toEqual([
+          true,
+          expect.stringContaining('This request has ended: its time ran out. Nothing was done.'),
+        ]);
+      }
+      const acts = await feed(made.id, 'logins');
+      expect(acts.map(act => [act.by, act.answer.effect])).toEqual([['asks', 'needs-info']]);
+      expect(await r.requests.push(made.id as AskRef)).toMatchObject({ push: false, reason: 'ended' });
+      // the same problem again is a new Request, never the ended one
+      expect((await ahead('k-ahead', 'ahead-again')).id).not.toBe(made.id);
+      r.at -= minutes(11);
+    });
+
+    test('one an older build ended and left open in the Inbox is closed once, with no act and no word; a ferret’s own row stays', async () => {
+      const made = await ahead('k-old');
+      const ferrets = await raise({ key: 'k-old-item', request: { default: 'deny' } });
+      const at = r.iso(minutes(1));
+      for (const id of [made.id, ferrets.id])
+        await write(r.rig, [
+          {
+            sql: "UPDATE ask_requests SET place = 'inbox', expired_at = ?, request_json = json_set(request_json, '$.place', 'inbox', '$.expired', json_object('at', ?, 'default', 'park')) WHERE ask_id = ?",
+            params: [at, at, Number(id.slice(1))],
+          },
+        ]);
+      await r.restart();
+      await r.requests.expireDue();
+      expect((await agenda(made.id)).state).toBe('dismissed');
+      expect((await agenda(made.id)).request).toMatchObject({ expired: { default: 'park' } });
+      expect(await feed(made.id, 'logins')).toEqual([]);
+      expect((await agenda(ferrets.id)).state).toBe('open');
+      const closed = await agenda(made.id);
+      await r.restart();
+      await r.requests.expireDue();
+      expect((await agenda(made.id)).etag).toBe(closed.etag);
+    });
   });
 
   test('the other defaults answer park, wait and fail, or choose the named option; none is ever a yes', async () => {
