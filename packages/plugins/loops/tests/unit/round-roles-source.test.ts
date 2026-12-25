@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { UNENDED_ROLES_MAX } from '../../daemon/lib/round-store.ts';
-import { runtimeNames } from '../../daemon/lib/rounds/adapters.ts';
+import { runtimesHere } from '../../daemon/lib/rounds/adapters.ts';
 import { roundRolesSource } from '../../daemon/lib/rounds/round-roles-source.ts';
 import { world } from '../support/world.ts';
 
@@ -14,12 +14,16 @@ const role = (task: string, ferret: string, project = 'P') => ({
   project,
 });
 
-test('the runtimes of the machine are read by their names, and Runtimes being off is an error, never "none"', async () => {
-  expect(await runtimeNames(() => ({ list: async () => [{ id: 'one' }, { id: 'two' }] }) as never)).toEqual([
-    'one',
-    'two',
+test('the runtimes of the machine are read with whether each can launch now, and Runtimes being off is an error, never "none"', async () => {
+  const list = async () => [
+    { id: 'one', launch: { available: true } },
+    { id: 'two', launch: { available: false, reason: 'signed out' } },
+  ];
+  expect(await runtimesHere(() => ({ list }) as never)).toEqual([
+    { name: 'one', usable: true },
+    { name: 'two', usable: false },
   ]);
-  await runtimeNames(() => undefined).then(
+  await runtimesHere(() => undefined).then(
     () => expect.unreachable('Runtimes is off'),
     (error: unknown) => expect(String(error)).toContain('Runtimes is not running'),
   );
