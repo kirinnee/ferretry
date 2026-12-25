@@ -48,3 +48,4 @@ export * from './socket.ts';
 export * from './sync.ts';
 export * from './sync-log.ts';
 export * from './added-commands.ts';
+export * from './copies.ts';
