@@ -590,7 +590,7 @@ async function bootLocked(
         `${copied.reused ? 'a copy of your data from before this start was already whole' : 'made a copy of your data before this start'}: ${copied.files} files, ${copied.bytes} bytes, in backups/${copied.name}`,
       );
     if (copied.kind === 'without-copy') log.warn(copied.note);
-    await bootCopy.afterOpen(adapters.fs);
+    for (const line of await bootCopy.afterOpen()) log.warn(line);
   }
   // From here the log is written: a folder made or tightened now is the first thing it says.
   options.onHomeOpened?.();
@@ -1927,7 +1927,7 @@ async function bootLocked(
   own(held.start());
   serving = true;
   // This build SERVED: only now may an older copy be given up (a build that fails and flips never pushes the last good one out).
-  if (bootCopy !== undefined) for (const line of await bootCopy.afterServing(adapters.fs)) log.warn(line);
+  if (bootCopy !== undefined) for (const line of await bootCopy.afterServing()) log.warn(line);
   events.publish(PluginsChanged, { generation: 1 });
   // 9. Stop in reverse.
   let stopping: Promise<void> | undefined;

@@ -2,10 +2,12 @@
  * The copy's two touch points with the boot, in one place so `host.ts` only calls them: `beforeOpen` runs under the
  * home lock before `openHome` opens anything (a boot phase of its own, `copy`), and `afterOpen` / `afterServing` write
  * what the copy promised once the home is open and once the build has SERVED.
+ *
+ * The record is written through the copy's own disk, not the host's file port: the host's port is what the plugins'
+ * stores count and fault-test, and a record that cannot be written must be a line in the log, never a stopped start.
  */
 import { composeCopySkips } from '../../manifest/copy-skips.ts';
 import type { Manifest } from '../../manifest/types.ts';
-import type { HostFs } from '../adapters/node-fs.ts';
 import {
   type BeforeStart,
   copyBeforeStart,
@@ -16,7 +18,7 @@ import {
 } from './before-start.ts';
 import type { CopyDisk } from './disk.ts';
 import { storedFormsDigest, type WorkerProgram } from './forms.ts';
-import { LAST_BUILD_PATH, type Build } from './records.ts';
+import { type Build, LAST_BUILD_PATH } from './records.ts';
 
 export interface BootCopyInput {
   readonly home: string;
@@ -32,11 +34,13 @@ export interface BootCopyInput {
 export interface BootCopy {
   readonly outcome: BeforeStart;
   readonly build: Build;
-  /** Writes the record of this build (after the home is open, before anything else is written). Says what it did. */
-  afterOpen(fs: HostFs): Promise<readonly string[]>;
-  /** Marks this build served and gives up the copies beyond the two kept. Never throws: a failure is a line, not a stop. */
-  afterServing(fs: HostFs): Promise<readonly string[]>;
+  /** Writes the record of this build (after the home is open, before anything else is written). Answers a line when it could not. */
+  afterOpen(): Promise<readonly string[]>;
+  /** Marks this build served and gives up the copies beyond the two kept. A failure is a line, not a stop. */
+  afterServing(): Promise<readonly string[]>;
 }
+
+const codeOf = (error: unknown): string => (error as NodeJS.ErrnoException | undefined)?.code ?? 'an error';
 
 export async function beforeOpen(input: BootCopyInput): Promise<BootCopy> {
   const { home, disk } = input;
@@ -56,25 +60,32 @@ export async function beforeOpen(input: BootCopyInput): Promise<BootCopy> {
     disk,
   });
   let record = await readLastBuild(disk, home);
+  const write = async (): Promise<void> => {
+    if (record !== undefined) await disk.writeAtomic(`${home}/${LAST_BUILD_PATH}`, serializeLastBuild(record), 0o600);
+  };
   return {
     outcome,
     build,
-    async afterOpen(fs) {
+    async afterOpen() {
       if (outcome.kind === 'refused') return [];
-      record = recordFor(build, input.nowMs(), record);
-      await fs.writeAtomic(`${home}/${LAST_BUILD_PATH}`, serializeLastBuild(record), 0o600);
-      return [];
-    },
-    async afterServing(fs) {
-      if (record === undefined || outcome.kind === 'refused') return [];
       try {
-        record = await markServedAndPrune(disk, home, record, input.nowMs());
-        await fs.writeAtomic(`${home}/${LAST_BUILD_PATH}`, serializeLastBuild(record), 0o600);
+        record = recordFor(build, input.nowMs(), record);
+        await write();
         return [];
       } catch (error) {
         return [
-          `could not tidy the copies of your data after serving (${(error as NodeJS.ErrnoException).code ?? 'an error'})`,
+          `could not record which build this is (${codeOf(error)}); the next start will copy your data again before it opens it`,
         ];
+      }
+    },
+    async afterServing() {
+      if (record === undefined || outcome.kind === 'refused') return [];
+      try {
+        record = await markServedAndPrune(disk, home, record, input.nowMs());
+        await write();
+        return [];
+      } catch (error) {
+        return [`could not tidy the copies of your data after serving (${codeOf(error)})`];
       }
     },
   };

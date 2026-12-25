@@ -13,12 +13,22 @@ import { embeddedWorkerUrl } from './embedded-worker.ts';
 
 const BLOCK = 1024 * 1024;
 const SYNC_TOLERATED = new Set(['EINVAL', 'ENOTSUP', 'EPERM']);
+const UNREADABLE = new Set(['EACCES', 'EPERM']);
 
 const isMissing = (error: unknown): boolean => (error as NodeJS.ErrnoException).code === 'ENOENT';
 
 async function walkInto(root: string, relative: string, out: DiskEntry[]): Promise<void> {
   const folder = relative === '' ? root : `${root}/${relative}`;
-  for (const name of await readdir(folder)) {
+  let names: string[];
+  try {
+    names = await readdir(folder);
+  } catch (error) {
+    // A folder this user may not read cannot be copied, and the new build cannot read it either: it is named, not fatal.
+    if (!UNREADABLE.has((error as NodeJS.ErrnoException).code ?? '')) throw error;
+    out.push({ path: relative, kind: 'unreadable', size: 0 });
+    return;
+  }
+  for (const name of names) {
     const path = relative === '' ? name : `${relative}/${name}`;
     const info = await lstat(`${root}/${path}`);
     if (info.isDirectory()) {
@@ -129,6 +139,13 @@ export function nodeCopyDisk(): CopyDisk {
     },
     async writeNew(path, text, mode) {
       await writeThrough(path, mode, async write => await write(new TextEncoder().encode(text)));
+    },
+    async writeAtomic(path, text, mode) {
+      const temporary = `${path}.${process.pid}.tmp`;
+      await rm(temporary, { force: true });
+      await writeThrough(temporary, mode, async write => await write(new TextEncoder().encode(text)));
+      await rename(temporary, path);
+      await this.syncFolder(path.slice(0, path.lastIndexOf('/')));
     },
     async syncFolder(path) {
       const folder = await open(path, constants.O_RDONLY | constants.O_DIRECTORY);

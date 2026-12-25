@@ -50,7 +50,7 @@ export const CopyListSchema = z.strictObject({
   rules: z.array(RuleSchema),
   /** What the rules actually left out on this disk, top-most paths only. */
   skipped: z.array(
-    z.strictObject({ path: z.string().min(1), why: z.enum(['private', 'outside-writer', 'not-a-file']) }),
+    z.strictObject({ path: z.string().min(1), why: z.enum(['private', 'outside-writer', 'not-a-file', 'unreadable']) }),
   ),
 });
 export type CopyList = z.infer<typeof CopyListSchema>;

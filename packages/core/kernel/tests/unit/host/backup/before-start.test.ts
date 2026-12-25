@@ -1,6 +1,7 @@
 import { Database } from 'bun:sqlite';
 import { afterEach, describe, expect, test } from 'bun:test';
 import {
+  chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -329,5 +330,23 @@ describe('the record and the two copies kept', () => {
     expect(served.servedAt).toBe(NOW);
     expect(backupsOf(h)).toHaveLength(2);
     expect(backupsOf(h).every(name => name >= '20261224T153100Z')).toBe(true);
+  });
+});
+
+describe('a folder nobody may read', () => {
+  test('is named in the copy and left out, and the start goes on', async () => {
+    if (process.getuid?.() === 0) return;
+    const h = await home();
+    record(h, OLD);
+    mkdirSync(`${h}/state/locked`, { mode: 0o000 });
+    try {
+      const outcome = await run(h, NEW);
+      expect(outcome.kind).toBe('copied');
+      const copy = `${h}/backups/${backupsOf(h)[0]}`;
+      const list = CopyListSchema.parse(JSON.parse(readFileSync(`${copy}/${COPY_LIST_NAME}`, 'utf8')));
+      expect(list.skipped).toContainEqual({ path: 'state/locked', why: 'unreadable' });
+    } finally {
+      chmodSync(`${h}/state/locked`, 0o700);
+    }
   });
 });

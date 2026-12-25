@@ -101,14 +101,14 @@ interface Plan {
 async function plan(disk: CopyDisk, home: string, skips: readonly CopySkip[]): Promise<Plan> {
   const dirs: string[] = [];
   const files: { path: string; size: number }[] = [];
-  const skipped: { path: string; why: 'private' | 'outside-writer' | 'not-a-file' }[] = [];
+  const skipped: { path: string; why: CopyList['skipped'][number]['why'] }[] = [];
   const left = (path: string): boolean =>
     skipped.some(entry => path === entry.path || path.startsWith(`${entry.path}/`));
   for (const folder of COPIED_FOLDERS) {
     const entries = [...(await disk.walk(`${home}/${folder}`))].sort((a, b) => (a.path < b.path ? -1 : 1));
     dirs.push(folder);
     for (const entry of entries) {
-      const path = `${folder}/${entry.path}`;
+      const path = entry.path === '' ? folder : `${folder}/${entry.path}`;
       const skip = skipFor(skips, path);
       if (skip !== undefined) {
         if (!left(path)) skipped.push({ path, why: skip.why });
@@ -117,7 +117,7 @@ async function plan(disk: CopyDisk, home: string, skips: readonly CopySkip[]): P
       if (left(path)) continue;
       if (entry.kind === 'directory') dirs.push(path);
       else if (entry.kind === 'file') files.push({ path, size: entry.size });
-      else skipped.push({ path, why: 'not-a-file' });
+      else skipped.push({ path, why: entry.kind === 'unreadable' ? 'unreadable' : 'not-a-file' });
     }
   }
   const homeJson = await disk.fileSize(`${home}/${COPIED_FILE}`);
@@ -181,7 +181,14 @@ export async function copyBeforeStart(input: BeforeStartInput): Promise<BeforeSt
       from,
     };
 
-  const made = await plan(disk, home, skips);
+  let made: Plan;
+  try {
+    made = await plan(disk, home, skips);
+  } catch (error) {
+    return refusal(
+      `Ferretry could not read your data to copy it before starting (${codeOf(error)}), so it did not start. Nothing was changed.`,
+    );
+  }
   const need = spaceNeeded(made.size);
   const sameForms = record !== undefined && record.build.forms === build.forms;
   const room = decideSpace({ need, free: await disk.freeBytes(home), sameForms });

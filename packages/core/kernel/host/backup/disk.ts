@@ -5,7 +5,7 @@
 export interface DiskEntry {
   /** Relative to the folder that was walked, forward slashes. */
   readonly path: string;
-  readonly kind: 'file' | 'directory' | 'link' | 'other';
+  readonly kind: 'file' | 'directory' | 'link' | 'other' | 'unreadable';
   readonly size: number;
 }
 
@@ -25,6 +25,8 @@ export interface CopyDisk {
   copyFile(from: string, to: string, mode: number): Promise<void>;
   /** Writes a NEW small file with exactly `mode` and syncs it. */
   writeNew(path: string, text: string, mode: number): Promise<void>;
+  /** Replaces a small file of ours whole: a temporary name, sync, rename, sync of the folder. */
+  writeAtomic(path: string, text: string, mode: number): Promise<void>;
   /** Syncs a folder's entries (a filesystem that cannot answers quietly). */
   syncFolder(path: string): Promise<void>;
   rename(from: string, to: string): Promise<void>;
