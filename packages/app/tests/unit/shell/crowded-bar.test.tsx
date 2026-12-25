@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import type { MissingPlace } from '../../../src/client/transport.ts';
 import { DaemonList } from '../../../src/daemons/daemon-list.ts';
 import { DeviceLayoutStore } from '../../../src/layout/device-layout.ts';
 import { ScrollMemory } from '../../../src/scroll/scroll-memory.ts';
@@ -11,9 +12,13 @@ import { CORE, FakeTransport, inventoryOf, json } from '../client/fixtures.ts';
 
 class FullRelay extends FakeTransport {
   full = false;
+  lacks: MissingPlace | undefined;
   readonly #told = new Set<() => void>();
   crowded(): boolean {
     return this.full;
+  }
+  missing(): MissingPlace | undefined {
+    return this.lacks;
   }
   onCrowded(listener: () => void): () => void {
     this.#told.add(listener);
@@ -62,6 +67,16 @@ test('a page the relay has no place for says what to do, is not called offline, 
   await interact(() => transport.turn(true));
   expect(bar()?.textContent).toContain('Close another page');
   expect(bar()?.getAttribute('role')).toBe('status');
+  // It names what is really missing: with the rows there, new messages do arrive.
+  expect(bar()?.textContent).toContain('new messages do not arrive');
+  transport.lacks = 'requests';
+  await interact(() => transport.turn(true));
+  expect(bar()?.textContent).toContain('cannot send or load');
+  transport.lacks = 'news';
+  await interact(() => transport.turn(true));
+  expect(bar()?.textContent).toContain('no notifications');
+  expect(bar()?.textContent).not.toContain('messages');
+  expect(bar()?.textContent).toContain('Close another page');
   expect(runtime.online('d1')).toBe(true);
   await interact(() => transport.turn(false));
   expect(bar()).toBeNull();

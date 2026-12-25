@@ -9,6 +9,7 @@
  * - an extra is not dialled while one is wanted, so after an outage or a reload every page takes its essentials first;
  * - an essential one the relay had no place for takes the place of an extra of THIS page. With none left to give, the page is
  *   CROWDED, and says so at once;
+ * - while the ROWS have no place, the news steps back without a dial: one place that comes free makes the chat live;
  * - an extra that found no place, or gave its own up, keeps every extra away for a pause, and then one asks at a time: the
  *   relay admits thirty dials a minute for one machine.
  */
@@ -53,7 +54,8 @@ export class Places {
   readonly #extras = new Set<ExtraRequest>();
   readonly #waiting = new Set<ExtraRequest>();
   readonly #listeners = new Set<() => void>();
-  #crowded = false;
+  /** The sessions without a place, as last told. */
+  #told = '';
   #pauseMs = 0;
   #pausedUntil = 0;
   /** The one extra that asks after a pause. */
@@ -70,7 +72,7 @@ export class Places {
 
   /** Too many pages of this machine are open for this one to have what it needs. */
   get crowded(): boolean {
-    return this.#crowded;
+    return this.#refused.size > 0;
   }
 
   onCrowded(listener: () => void): () => void {
@@ -105,6 +107,17 @@ export class Places {
     this.#refused.set(key, this.now());
     this.#look();
     return false;
+  }
+
+  /**
+   * Whether `key`, about to be dialled, leaves the next free place to `first`, which the relay had none for and whose owner
+   * still asks. It is without a place itself then, and its own owner asks again on its own clock.
+   */
+  stepsBack(key: string, first: string): boolean {
+    if (!this.#refused.has(first) || (this.#wanted.get(first) ?? 0) <= this.now()) return false;
+    this.#refused.set(key, this.now());
+    this.#look();
+    return true;
   }
 
   /** Whether `key` is known to have no place. */
@@ -200,9 +213,9 @@ export class Places {
     if (this.#waiting.size > 0 && this.#trying === undefined)
       next.push(Math.max(this.#pausedUntil, ...this.#wanted.values()));
     this.#timer = next.length === 0 ? undefined : setTimeout(() => this.#look(), Math.max(0, Math.min(...next) - now));
-    const crowded = this.#refused.size > 0;
-    if (crowded === this.#crowded) return;
-    this.#crowded = crowded;
+    const without = [...this.#refused.keys()].sort().join(' ');
+    if (without === this.#told) return;
+    this.#told = without;
     for (const listener of [...this.#listeners]) listener();
   }
 }

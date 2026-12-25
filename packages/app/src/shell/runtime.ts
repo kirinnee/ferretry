@@ -17,7 +17,7 @@ import {
   FERRETRY_FOUR_SENTENCE,
   wholeDaemonSentence,
 } from '../client/sentences.ts';
-import type { DaemonTransport } from '../client/transport.ts';
+import type { DaemonTransport, MissingPlace } from '../client/transport.ts';
 import { type DaemonList, daemonTitle, type PairedDaemon } from '../daemons/daemon-list.ts';
 import { BUILD_TIME, type TestInstanceKind } from '@ferretry/kernel/contract';
 import type { RouteDecl } from '@ferretry/kernel/manifest';
@@ -737,6 +737,13 @@ export class ShellRuntime {
   crowded(daemon: string): boolean {
     const connection = this.#connections.get(daemon);
     return connection?.kind === 'connected' && connection.transport.crowded?.() === true;
+  }
+
+  /** What this page has no place for on a machine too many pages of which are open. */
+  missing(daemon: string): MissingPlace | undefined {
+    const connection = this.#connections.get(daemon);
+    if (connection?.kind !== 'connected' || !this.crowded(daemon)) return undefined;
+    return connection.transport.missing?.() ?? 'rows';
   }
 
   /** What this device may do with (capability, axis) on this daemon, from the one grants cache. */

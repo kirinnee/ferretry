@@ -92,8 +92,14 @@ export interface DaemonTransport {
   close?(): void;
   /** Too many pages of this machine are open for this one to have its requests, news and rows (the relay's eight places). */
   crowded?(): boolean;
+  /** Which of the three it has no place for: the one a person misses most. */
+  missing?(): MissingPlace | undefined;
+  /** Told when any of this changes. */
   onCrowded?(listener: () => void): () => void;
 }
+
+/** What a page has no place for: its rows (new messages), its requests, or the machine's news (notifications, counts). */
+export type MissingPlace = 'rows' | 'requests' | 'news';
 
 /** A refused answer, thrown by the generated client. `code` is the daemon's machine code or `plugin_paused`. */
 export class DaemonCallError extends Error {

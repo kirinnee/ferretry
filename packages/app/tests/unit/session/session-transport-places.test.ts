@@ -280,10 +280,16 @@ describe('pages of one machine over a relay with eight places', () => {
     computer.transport.onCrowded(() => told.push(computer.transport.crowded()));
     await expect(computer.press()).rejects.toMatchObject({ code: RELAY_CLOSE_CODES.rendezvousBusy });
     expect(told).toEqual([true]);
+    expect(computer.transport.missing()).toBe('requests');
+    computer.stream('/v1/sync');
+    await settle();
+    expect(computer.transport.missing()).toBe('rows');
     home.transport.close();
+    computer.stream('/v1/sync');
     await settle();
     expect((await computer.press()).body).toBe('ok');
-    expect(told).toEqual([true, false]);
+    await settle();
+    expect(told).toEqual([true, true, true, false]);
   });
 
   test('a page that reloads while its old self still holds its places is in at the second dial, without a word', async () => {
@@ -341,10 +347,86 @@ describe('pages of one machine over a relay with eight places', () => {
     phone.transport.close();
     await settle();
     computer.stream('/v1/sync');
-    computer.stream('/v1/bus');
     await computer.press();
     await settle();
+    // The news left the first free place to the rows, and comes when it asks next.
+    computer.stream('/v1/bus');
+    await settle();
     expect(computer.transport.crowded()).toBe(false);
+  });
+
+  test('one place comes free for a page with neither rows nor news: the rows take it, whoever asks first', async () => {
+    const { page, holds, dialled } = await relay(8);
+    const phone = page('phone');
+    chat(phone);
+    await settle();
+    phone.stream('/v1/drafts', 'ask');
+    const home = page('home');
+    void home.read();
+    home.stream('/v1/bus');
+    await settle();
+    const computer = page('computer');
+    void computer.read();
+    await settle();
+    expect(holds('phone').length + holds('home').length + holds('computer').length).toBe(8);
+    const news = () =>
+      computer.transport.events(
+        () => {},
+        () => computer.closes.push('the news'),
+      );
+    news();
+    computer.stream('/v1/sync');
+    await settle();
+    expect(computer.closes.sort()).toEqual(['/v1/sync 4429', 'the news']);
+    expect(computer.transport.missing()).toBe('rows');
+    const before = dialled();
+    home.transport.close();
+    phone.stream('/v1/drafts');
+    await settle();
+    expect(holds('phone').length + holds('computer').length).toBe(7);
+    // The news' own clock runs out first. It steps back, with no dial, and hears it as any refusal.
+    computer.closes.length = 0;
+    news();
+    await settle();
+    expect(computer.closes).toEqual(['the news']);
+    expect(dialled()).toBe(before + 1);
+    computer.stream('/v1/sync');
+    await settle();
+    expect(holds('computer')).toEqual(['/v1/sync', 'requests']);
+    expect(computer.transport.crowded()).toBe(true);
+    expect(computer.transport.missing()).toBe('news');
+    // The next free place is the news'.
+    phone.transport.close();
+    news();
+    await settle();
+    expect(holds('computer')).toEqual(NEEDED);
+    expect(computer.transport.missing()).toBeUndefined();
+  });
+
+  test('a page that asks for no rows takes a place for its news, and keeps it when it asks for them later', async () => {
+    const { page, holds } = await relay(2);
+    const home = page('home');
+    void home.read();
+    home.stream('/v1/bus');
+    await settle();
+    expect(holds('home')).toEqual(['/v1/bus', 'requests']);
+    home.stream('/v1/sync');
+    await settle();
+    expect(home.transport.missing()).toBe('rows');
+    expect(holds('home')).toEqual(['/v1/bus', 'requests']);
+  });
+
+  test('news that steps back and is closed at once says nothing', async () => {
+    const { page, dialled } = await relay(0);
+    const one = page('one');
+    one.stream('/v1/sync');
+    await settle();
+    const before = dialled();
+    one.closes.length = 0;
+    one.stream('/v1/bus').close();
+    await new Promise(resolve => setTimeout(resolve, 5));
+    expect(one.closes).toEqual([]);
+    expect(dialled()).toBe(before);
   });
 
   test('a relay that counted too many dials is not a page too many, and takes no extra away', async () => {

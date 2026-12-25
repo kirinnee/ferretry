@@ -4,6 +4,7 @@ import {
   isCarrierDrop,
   isCarrierGone,
   markCarrierFate,
+  type MissingPlace,
   type RawEvent,
   type SocketListeners,
   type TransportAnswer,
@@ -760,6 +761,7 @@ export class SessionTransport implements DaemonTransport {
         give,
         ...(listeners.extra === 'ask' ? { deny } : {}),
       });
+    else if (url.pathname === BUS_PATH && places.stepsBack(BUS_PATH, SYNC_PATH)) deny();
     else {
       if (needed) places.want(url.pathname);
       begin();
@@ -788,6 +790,13 @@ export class SessionTransport implements DaemonTransport {
 
   crowded(): boolean {
     return this.#places.crowded;
+  }
+
+  missing(): MissingPlace | undefined {
+    const places = this.#places;
+    if (places.without(SYNC_PATH)) return 'rows';
+    if (places.without('request')) return 'requests';
+    return places.without(BUS_PATH) ? 'news' : undefined;
   }
 
   onCrowded(listener: () => void): () => void {

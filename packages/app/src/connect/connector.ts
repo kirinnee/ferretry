@@ -1,4 +1,4 @@
-import type { DaemonTransport, TransportAnswer, TransportRequest } from '../client/transport.ts';
+import type { DaemonTransport, MissingPlace, TransportAnswer, TransportRequest } from '../client/transport.ts';
 import type { PairedDaemon } from '../daemons/daemon-list.ts';
 import { RelayClientSession, RelayPairingRefusedError, type RelayPairingOutcome } from '../session/session-client.ts';
 import { type CarrierDial, SessionTransport } from '../session/session-transport.ts';
@@ -130,6 +130,7 @@ export class ControlLaneTransport implements DaemonTransport {
   socket: DaemonTransport['socket'] = (path, listeners) => this.main.socket(path, listeners);
   onReconnect: DaemonTransport['onReconnect'] = listener => this.main.onReconnect(listener);
   crowded = (): boolean => this.main.crowded();
+  missing = (): MissingPlace | undefined => this.main.missing();
   onCrowded = (listener: () => void): (() => void) => this.main.onCrowded(listener);
 
   close(): void {

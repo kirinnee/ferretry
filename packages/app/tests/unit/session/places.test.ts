@@ -172,6 +172,39 @@ describe('the places of one page', () => {
     expect(places.crowded).toBe(false);
   });
 
+  test('the news steps back while the rows have no place, and only then', () => {
+    const { places, pass } = page();
+    expect(places.stepsBack('news', 'rows')).toBe(false);
+    places.refused('rows');
+    expect(places.stepsBack('news', 'rows')).toBe(true);
+    // It is without a place too: with the rows there, that is what the page lacks.
+    places.settled('rows');
+    expect(places.without('news')).toBe(true);
+    expect(places.stepsBack('news', 'rows')).toBe(false);
+    places.settled('news');
+    expect(places.crowded).toBe(false);
+    // It steps back for as long as the rows are asked for, and not much longer: nobody may want them any more.
+    places.refused('rows');
+    pass(PLACE_WAIT_MS - 1_000);
+    places.want('rows');
+    pass(PLACE_WAIT_MS - 1_000);
+    expect(places.stepsBack('news', 'rows')).toBe(true);
+    pass(2_000);
+    expect(places.stepsBack('news', 'rows')).toBe(false);
+  });
+
+  test('who asks what is missing is told when that changes, not only when it begins and ends', () => {
+    const { places } = page();
+    const said: string[] = [];
+    places.onCrowded(() => said.push(['rows', 'news'].filter(key => places.without(key)).join(' ')));
+    places.refused('rows');
+    places.refused('news');
+    places.refused('rows');
+    places.settled('rows');
+    places.settled('news');
+    expect(said).toEqual(['rows', 'rows news', 'news', '']);
+  });
+
   test('a read is not asked again for 10 s after the requests found no place', () => {
     const { places, pass } = page();
     expect(places.justRefused('request')).toBe(false);
