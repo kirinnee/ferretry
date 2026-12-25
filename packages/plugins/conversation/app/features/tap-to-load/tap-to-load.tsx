@@ -16,6 +16,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
 } from 'react';
@@ -87,9 +88,29 @@ export function TapToLoad({ what, bytes, memory, says, children }: TapToLoadProp
     };
   }, [keepAbove]);
   const here = useMemo(() => ({ keep, tapped }), [keep, tapped]);
+  // Whatever is not surely drawn is forgotten, and no clock decides it (on a slow line a content may be silent for long):
+  // drawn now: remembered; drawn and then not any more (it failed, or was let go): forgotten at once, so its button to ask again
+  // stays; mounted from memory and silent for its WHOLE time on the page (it never said "drawn"): forgotten when it goes, so the
+  // next mount asks again. Until then a remembered one stands as it did, with no jump in size.
+  const wasDrawn = useRef(0);
+  const saidDrawn = useRef(false);
   useEffect(() => {
-    if (drawn > 0 && memory !== undefined) remember(drawnKeys, memory);
+    if (memory === undefined) return;
+    if (drawn > 0) {
+      wasDrawn.current = drawn;
+      saidDrawn.current = true;
+      remember(drawnKeys, memory);
+    } else if (wasDrawn.current > 0) {
+      wasDrawn.current = 0;
+      drawnKeys.delete(memory);
+    }
   }, [drawn, memory]);
+  useEffect(() => {
+    saidDrawn.current = false;
+    return () => {
+      if (memory !== undefined && !saidDrawn.current) drawnKeys.delete(memory);
+    };
+  }, [memory]);
   const loaded = mode === 'normal' || tapped || drawn > 0 || (memory !== undefined && drawnKeys.has(memory));
   if (loaded)
     return <TapAboveContext.Provider value={here}>{children}</TapAboveContext.Provider>;
