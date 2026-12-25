@@ -11596,6 +11596,175 @@ async function s105(rig: Rig, w: World): Promise<void> {
             api.broken('the Warden answered a dangerous question of a driven ferret');
           if (wantYes && ran.length !== 1) api.broken('the safe question of a driven ferret did not run exactly once');
         }
+        if (rows.some(r => r === 'DR1' || r === 'DR2' || r === 'DR3')) {
+          // the limit rows: a made-up login whose model server refuses like a subscription at its limit and ends it MW_LIMIT_RESET_S seconds after the ferret started
+          const fileEtag = async (path: string): Promise<string> => {
+            const cur = await rig.api(m, 'GET', `/v1/config/file?path=${path}`);
+            try {
+              return (JSON.parse(cur.text) as { etag?: string }).etag ?? '';
+            } catch {
+              return '';
+            }
+          };
+          const putFile = async (path: string, text: string): Promise<number> =>
+            (await rig.api(m, 'PUT', '/v1/config/file', { path, text, etag: await fileEtag(path) })).status;
+          const confirmHeld = async (): Promise<void> => {
+            const status = await rig.api(m, 'GET', '/v1/config/status');
+            const pending = (JSON.parse(status.text) as { pending?: { path: string; etag: string }[] }).pending ?? [];
+            for (const held of pending)
+              await rig.api(m, 'POST', '/v1/config/confirm', { path: held.path, etag: held.etag });
+          };
+          const resetS = process.env.MW_DRL_RESET_S ?? '100';
+          await rig.api(m, 'POST', '/v1/secrets', { name: 'WALK_LIMIT_D', value: 'made-up-oauth-d' });
+          row(
+            'DRL-setup',
+            `login file ${String(await putFile('logins/walk-d.yaml', `harness: claude-code\nstore: environment\nenv:\n  CLAUDE_CODE_OAUTH_TOKEN: \${secret:WALK_LIMIT_D}\n  MW_LIMIT: '1'\n  MW_LIMIT_RESET_S: '${resetS}'\n`))}`,
+          );
+          await confirmHeld();
+          const prof = await rig.fy(m, [
+            'profile',
+            'build',
+            'walk-plain-claude-d',
+            '--layer',
+            'instructions/walk-main',
+            '--yes',
+          ]);
+          const add = await rig.fy(m, [
+            'runtime',
+            'add',
+            'claude-d',
+            '--login',
+            'walk-d',
+            '--profile',
+            'walk-plain-claude-d',
+            '--yes',
+          ]);
+          row(
+            'DRL-runtime',
+            `profile exit ${String(prof.code)}, runtime add exit ${String(add.code)} ${flat(add.out + add.err).slice(0, 120)}`,
+          );
+          await confirmHeld();
+          await rig.waitFor(
+            'runtime claude-d listed',
+            async () => (await rig.fy(m, ['runtimes'])).out.includes('claude-d'),
+            60000,
+            1000,
+          );
+          for (const key of ['DR1', 'DR2', 'DR3'] as const) {
+            if (!rows.includes(key)) continue;
+            const r = await rig.fy(m, [
+              'new',
+              '--mode',
+              'interactive',
+              '--runtime',
+              'claude-d',
+              '--cwd',
+              PROJECT,
+              '--name',
+              `Driven ${key}`,
+            ]);
+            const id = /\b([a-z0-9]{8}-[0-9a-f]{8})\b/u.exec(r.out + r.err)?.[1];
+            if (id === undefined) {
+              row(key, `NOT RUN: fy new failed: ${flat(r.out + r.err).slice(0, 200)}`);
+              continue;
+            }
+            const t0 = Date.now();
+            await sleep(15000);
+            await rig.sayAs(m, id, 'hello, please answer in one word', 'owner');
+            await sleep(20000);
+            const atLimit = flat(paneOfId(id)).slice(-260);
+            const typedBy: string[] = [];
+            const halfWords = 'my half written sentence';
+            if (key === 'DR2') typeInto(id, halfWords);
+            let consolePage: Phone | undefined;
+            if (key === 'DR3') {
+              consolePage = w.desk;
+              await go(consolePage, m, chatPath(id), 4000);
+              const tab = consolePage.page.getByRole('button', { name: /^console/i }).first();
+              await tab.click({ timeout: 6000 }).catch(() => undefined);
+              typedBy.push(
+                `console opened: ${String(
+                  (await consolePage.page
+                    .getByText(/Keys go straight to the pane/i)
+                    .count()
+                    .catch(() => 0)) > 0,
+                )}`,
+              );
+            }
+            const marks: string[] = [];
+            const mid = Number(process.env.MW_DRL_WAIT_S ?? '260');
+            for (let i = 0; i < mid / 10; i += 1) {
+              await sleep(10000);
+              if (
+                key === 'DR3' &&
+                Date.now() - t0 > (Number(resetS) + 150) * 1000 &&
+                consolePage !== undefined &&
+                !typedBy.includes('console closed')
+              ) {
+                marks.push(
+                  `@${String(Math.round((Date.now() - t0) / 1000))}s history ${String(histOf(id).length)} lines before closing the console`,
+                );
+                await go(consolePage, m, '', 3000);
+                typedBy.push('console closed');
+              }
+            }
+            dump(id, `${key}-pane-end.txt`);
+            const hist = histOf(id);
+            const wl = warden(new Date(t0 - 2000).toISOString());
+            row(
+              key,
+              `a driven ferret at a made-up limit (reset ${resetS} s after it started; I watched ${String(mid)} s) | variant: ${key === 'DR1' ? 'nobody wrote after the limit (wanted for PR 4891: NOTHING typed after the reset; the go-on is later)' : key === 'DR2' ? 'half a sentence in the box (wanted: nothing typed, the words whole)' : 'the Console of the app open on that pane (wanted: nothing while open, once after it is closed)'} | at the limit the pane said: ${atLimit} | conversation lines the person/Warden sent (❯): ${hist.join(' || ') || 'none'} | box at the end: ${boxOf(id)} | ${typedBy.join('; ')} ${marks.join('; ')} | Warden log lines: ${wl.join(', ') || 'none'}`,
+            );
+          }
+        }
+        if (rows.includes('DR9')) {
+          const id = await newDriven('Driven DR9');
+          await sleep(20000);
+          const t0 = Date.now();
+          await go(w.desk, m, chatPath(id), 4000);
+          await w.desk.page
+            .getByRole('button', { name: /^console/i })
+            .first()
+            .click({ timeout: 6000 })
+            .catch(() => undefined);
+          await sleep(2000);
+          const open =
+            (await w.desk.page
+              .getByText(/Keys go straight to the pane/i)
+              .count()
+              .catch(() => 0)) > 0;
+          typeInto(id, OWN);
+          const during: string[] = [];
+          for (let i = 0; i < 8; i += 1) {
+            await sleep(10000);
+            during.push(`${boxOf(id).slice(0, 25)}`);
+          }
+          const sentWhileOpen = histOf(id).filter(l => l.includes('Warden declined')).length;
+          await go(w.desk, m, '', 3000);
+          await sleep(80000);
+          const sentAfter = histOf(id).filter(l => l.includes('Warden declined')).length;
+          dump(id, 'DR9-pane-end.txt');
+          const wl = warden(new Date(t0 - 2000).toISOString());
+          row(
+            'DR9',
+            `a driven ferret, Ferretry's own message typed and NOT sent, the Console of the app OPEN on its pane (console shown: ${String(open)}) for 80 s, then closed (the page left) for 80 s | wanted: NOTHING pressed while open, ONE Enter after it is closed | conversation lines with the message while open: ${String(sentWhileOpen)}, 80 s after closing: ${String(sentAfter)} | box while open: ${during[0]} ... ${during[during.length - 1]} | box at the end: ${boxOf(id)} | Warden log lines: ${wl.join(', ') || 'none'}`,
+          );
+        }
+        if (rows.includes('DR2h')) {
+          const id = await newDriven('Driven DR2h');
+          await sleep(20000);
+          const t0 = Date.now();
+          const words = 'my half written sentence';
+          typeInto(id, words);
+          await sleep(90000);
+          const hist = histOf(id);
+          dump(id, 'DR2h-pane-end.txt');
+          const wl = warden(new Date(t0 - 2000).toISOString());
+          row(
+            'DR2h',
+            `a driven ferret idle, a person's half-written sentence in the box for 90 s | wanted: nothing typed, the words whole | box at the end: ${boxOf(id)} | conversation lines: ${hist.join(' || ') || 'none'} | Warden log lines: ${wl.join(', ') || 'none'}`,
+          );
+        }
         if (rows.includes('DR7')) {
           const id = await newDriven('Driven DR7');
           await sleep(20000);
