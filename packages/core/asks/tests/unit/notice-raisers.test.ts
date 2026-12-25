@@ -2,13 +2,28 @@ import { describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { coverageProblem, tableProblems } from '../support/notice-raiser-check.ts';
+import { coverageProblem, itemProblems, tableProblems } from '../support/notice-raiser-check.ts';
 import { RAISE_SHAPES, findRaisers } from '../support/notice-raisers.ts';
 
 describe('every file that raises something for the owner has a test that runs its words through the checker', () => {
   test('the table is true: nothing is missing, nothing is stale, every test file really checks and names its raiser', () => {
     const problems = tableProblems(findRaisers());
     expect(problems).toEqual([]);
+  });
+
+  test('no item about a task names an id, a command or a path: every raiser of the Board, Loops and Asks is held to it', () => {
+    const raisers = findRaisers();
+    expect(itemProblems(raisers)).toEqual([]);
+    // What it looks at is really there: the plan, the three items about unreviewed work, and Loops' own.
+    for (const known of [
+      'packages/plugins/board/daemon/adapters/spec-asks.ts',
+      'packages/plugins/board/daemon/built-first-wiring.ts',
+      'packages/plugins/board/daemon/tiny-wiring.ts',
+      'packages/plugins/board/daemon/unreviewed-wiring.ts',
+      'packages/plugins/loops/daemon/lib/items/owner-items.ts',
+    ])
+      expect(raisers).toContain(known);
+    expect(itemProblems(['packages/plugins/board/daemon/new-raiser.ts'])[0]).toContain('raises an item about a task');
   });
 
   test('the finder finds the raisers that are known today (a pattern that missed these would prove nothing)', () => {

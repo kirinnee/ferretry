@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { type AgendaCreate, type AsksApiV2, AskIdSchema, clipAtWord } from '@ferretry/core-asks/contract/v2';
-import { formatTaskRef, ROUNDS_STOPS, SPEC_APPROVE } from '../../contract/index.ts';
+import { ROUNDS_STOPS, SPEC_APPROVE } from '../../contract/index.ts';
 import {
   autonomyEntry,
   specEntry,
@@ -46,7 +46,6 @@ export class AsksSpecAsks implements SpecAsks {
   constructor(private readonly asks: Pick<AsksApiV2, 'raiseAgenda' | 'find' | 'close'>) {}
 
   async approval(draft: SpecApprovalDraft): Promise<void> {
-    const ref = formatTaskRef(draft.task);
     const name = `“${clipAtWord(draft.task.title, SPEC_NAME_LENGTH)}”`;
     const because = draft.reasons.join('; ');
     await this.raise(specEntry(draft.task.id, draft.version), {
@@ -55,8 +54,7 @@ export class AsksSpecAsks implements SpecAsks {
         topic: AskIdSchema.parse(draft.topic.id),
         premise: `${name} has a spec that needs your yes before it moves on.`,
         context: [
-          `Task: ${ref}`,
-          draft.intent === '' ? `The spec of ${ref}, version ${String(draft.version)}.` : `Intent: ${draft.intent}`,
+          draft.intent === '' ? `It is version ${String(draft.version)} of its spec.` : `Intent: ${draft.intent}`,
           ...(because === '' ? [] : [`Why it needs you: ${because}.`]),
         ].join('\n'),
         whereWeAre: `${name} waits at spec version ${String(draft.version)}: it does not move on until you say yes.`,

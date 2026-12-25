@@ -27,6 +27,7 @@ import type { RoundsHere } from './lib/work/no-rounds.ts';
 import { finished } from './lib/work/no-rounds.ts';
 import { NO_ROUNDS_REASON, type ReviewStanding, roundStartLine } from './lib/work/review-gate.ts';
 import { specEntry } from './lib/work/spec-service.ts';
+import { inWords } from './unreviewed-wiring.ts';
 
 /** How much of a task's history is read to count in. */
 const HISTORY = 200;
@@ -149,7 +150,6 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
     },
     items: {
       raise: async (entry, task, kind, name, facts) => {
-        const ref = formatTaskRef(task);
         const plan = kind === 'before';
         const none = facts.noRounds;
         await needs.unreviewed.asks.raise(entry, {
@@ -158,13 +158,12 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
           about: 'Built, nobody looked',
           premise: `${name} built something that nobody reviewed.`,
           context: [
-            `Task: ${ref}`,
             plan
-              ? `${name} changed files in its folder, but ${ref} has no plan you said yes to.`
-              : `Your yes to the plan of ${ref} stands, but its rounds were never started.`,
+              ? `${name} changed files in its folder, but the task has no plan you said yes to.`
+              : 'Your yes to the plan stands, but its rounds were never started.',
             `The Board sent ${name} back twice, and nothing came of it. What was written is still there.`,
           ].join('\n'),
-          whereWeAre: `${ref} stands where it was, and nobody else is looking at it.`,
+          whereWeAre: `${inWords(task)} stands where it was, and nobody else is looking at it.`,
           presses: [
             {
               id: REVIEW_IT,
