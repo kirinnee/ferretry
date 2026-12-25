@@ -33,9 +33,12 @@ export function loopFerrets(ferrets: Port, today: LoopParts['ferrets'], missing:
     const said = endedWhy(cause) ?? `it ended before it said it was done (${cause.kind})`;
     const read = await ferrets.causes?.(ferret as FerretId).catch(() => undefined);
     if (read?.kind !== 'read') return { by: 'unread', why: said, atMs };
-    // The loop's own stops (it stops a living builder before it wakes it again) say nothing about why the builder ended.
+    // The loop's own acts say nothing about why the builder ended: its stop of a living builder before a wake, and the wake itself (a revive
+    // asked for by the builder's own id, or by this plugin).
     const own = (line: (typeof read.causes)[number]): boolean =>
-      line.act === 'stop' && line.actor.kind === 'plugin' && (line.actor.id === 'loops' || line.actor.id === 'loop');
+      (line.act === 'stop' || line.act === 'revive') &&
+      ((line.actor.kind === 'plugin' && (line.actor.id === 'loops' || line.actor.id === 'loop')) ||
+        (line.act === 'revive' && line.actor.kind === 'ferret' && line.actor.id === ferret));
     const newest = read.causes.filter(line => !own(line)).at(-1);
     // `stopped` with no stop on record last is a ferret on its way back (Restart CLI, a move to another login: Ferrets writes the revive
     // before it lets the old terminal go); a dead program (`terminal_gone` and the like) is another stop.

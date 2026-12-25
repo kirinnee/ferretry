@@ -182,7 +182,10 @@ export class RebuildEngine {
    * What the login limit did to the builder of a turn: when it last ended, what stood in its folder then, how many ends in a row left it
    * unchanged, and how long it really ran in all (the minutes of a turn count over all its wakes). Only clocks: after a restart they begin again.
    */
-  private readonly limitStops = new Map<string, { endedAt: number; tree: string; same: number; ranMs: number }>();
+  private readonly limitStops = new Map<
+    string,
+    { endedAt: number; tree: string; same: number; ranMs: number; failed: boolean }
+  >();
   /** The runs whose last step met a trouble. */
   private readonly troubled = new Set<string>();
   /** Why a start is put off, as last heard; whoever shows where a loop is asks for it. */
@@ -445,7 +448,11 @@ export class RebuildEngine {
     const key = this.stopKey(step, turn);
     let seen = this.limitStops.get(key);
     // Looked at once per stop: the folder is read whole, and a limit may wait for days.
-    if (seen?.endedAt !== stop.atMs) {
+    if (seen !== undefined && seen.failed && seen.endedAt !== stop.atMs) {
+      // The end after a wake that failed (it was stopped again by the loop) is no new end: nothing ran, nothing changed.
+      seen = { ...seen, endedAt: stop.atMs, failed: false };
+      this.limitStops.set(key, seen);
+    } else if (seen?.endedAt !== stop.atMs) {
       const tree = await folder.snapshot();
       if (!tree.ok) return await this.trouble(step, 'the work folder', tree.error);
       const since = await this.clockOf(row, ended.ferret);
@@ -454,6 +461,7 @@ export class RebuildEngine {
         tree: tree.value,
         same: seen !== undefined && seen.tree === tree.value ? seen.same + 1 : 0,
         ranMs: (seen?.ranMs ?? 0) + Math.max(0, stop.atMs - since),
+        failed: false,
       };
       this.limitStops.set(key, seen);
     }
@@ -469,7 +477,18 @@ export class RebuildEngine {
     const shut = await this.place(step, folder.path).shut();
     if (shut !== undefined) return await this.waitsFor(step, 'builder', shut);
     const woken = await this.deps.ferrets.wake(ended.ferret, LOGIN_BACK_WORDS);
-    if (!woken.ok) return await this.waitsFor(step, 'builder', `its login has to start again first (${woken.error})`);
+    if (!woken.ok) {
+      // Ferrets leaves a ferret alive when its words cannot be typed: it would sit idle for its whole time, so it is stopped, and the wake is
+      // tried again at the next look. That end is no new end of the builder.
+      seen.failed = true;
+      if ((await this.deps.ferrets.stopAll(ended.ferret, 'it could not be woken')) > 0)
+        return await this.trouble(
+          step,
+          'the wake of the builder',
+          `it still runs and cannot be stopped: ${woken.error}`,
+        );
+      return await this.waitsFor(step, 'builder', `its login has to start again first (${woken.error})`);
+    }
     if (!(await this.deps.seats.resumed(row, ended.ferret, this.deps.nowMs())))
       await this.deps.ferrets.stopAll(ended.ferret, 'the loop ended while it was woken');
     return 'waits';

@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from 'bun:test';
 import type { SeatStop } from '../../daemon/lib/rebuild/ports.ts';
+import { err, ok } from '@ferretry/std';
 import { act, playOut, rebuildRig, type RebuildRig } from '../support/rebuild-rig.ts';
 
 const MINUTE = 60_000;
@@ -100,6 +101,42 @@ describe('a builder the login limit stopped', () => {
 
     expect((await r.rounds.round('F12', 1))?.missed).toBe(true);
     expect((await r.told()).some(line => line.includes('was not finished after'))).toBe(true);
+  });
+});
+
+describe('a wake after the limit that leaves the builder alive', () => {
+  it('should stop it and try again, the same builder going on without a round used, and no new end counted', async () => {
+    const r = await rebuildRig();
+    await r.tick();
+    const builder = r.fakes.live('builder')[0];
+    if (builder === undefined) throw new Error('nobody builds');
+    let wakes = 0;
+    r.fakes.loopFerrets.wake = async ferret => {
+      wakes += 1;
+      const seen = r.fakes.of(ferret);
+      seen.state = 'live';
+      if (wakes <= 5) {
+        // Ferrets left it alive and typed nothing; the loop stops it, and Ferrets records a newer end.
+        r.fakes.advance(1000);
+        r.fakes.endedBy.set(ferret, { ...LIMIT, atMs: r.fakes.now + 1 });
+        return err('its new turn could not be typed into its pane');
+      }
+      r.fakes.endedBy.delete(ferret);
+      seen.told.push('words');
+      return ok(undefined);
+    };
+    stopBuilder(r, LIMIT);
+
+    for (let look = 0; look < 6; look += 1) {
+      await r.tick();
+      r.fakes.advance(15_000);
+    }
+
+    expect(wakes).toBe(6);
+    expect(builder.state).toBe('live');
+    expect(r.fakes.live('builder')).toHaveLength(1);
+    expect((await r.rounds.round('F12', 1))?.missed).not.toBe(true);
+    expect(r.fakes.stopped).toContain(builder.ferret);
   });
 });
 
