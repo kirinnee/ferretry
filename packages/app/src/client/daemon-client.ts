@@ -366,6 +366,8 @@ export class DaemonClient {
   #feedFailures = 0;
   /** Which dial is current: a stream this client cancelled can still report its close, and must not touch the dial that replaced it. */
   #feedDial = 0;
+  /** The list has just answered, and who waited for it dials first ({@link #told}). */
+  #feedWaits = false;
   /** When the feed was last dialled (`options.now`): a burst of link signals is one redial, not one per signal. */
   #feedDialledAt = Number.NEGATIVE_INFINITY;
   readonly #clock: () => number;
@@ -1007,7 +1009,14 @@ export class DaemonClient {
     if (inventory.kind === 'read' && inventory.daemonName !== undefined) this.#learnName?.(inventory.daemonName);
     this.#standings = standings(inventory, this.#surfaces);
     this.#closeBlockedSockets();
-    this.#ensureEvents();
+    // THE ROWS BEFORE THE NEWS. Whoever waits for this list goes first, a chat's rows among them, and the feed right after: on
+    // a slow link one connection opens at a time, and the message a person came back for is not to stand behind the news.
+    // `#ready` can only resolve (`#pending`), and the next line resolves it.
+    this.#feedWaits = true;
+    void this.#ready.then(() => {
+      this.#feedWaits = false;
+      this.#ensureEvents();
+    });
     this.#settle();
     // A read sent before the reconnect answered: sockets still wait, now for the read that follows it.
     if (this.#socketsAfterRead !== undefined) this.#ready = this.#pending();
@@ -1376,6 +1385,7 @@ export class DaemonClient {
   /** The event stream opens only after the bootstrap read, and only while something listens. */
   #ensureEvents(): void {
     if (this.#stopEvents !== undefined || this.#inventory === undefined || this.#provisional || this.#stopped) return;
+    if (this.#feedWaits) return;
     if (this.#subscriptions.size === 0 && this.#rawListeners.size === 0) return;
     this.#clearFeedTimers();
     const dial = ++this.#feedDial;
