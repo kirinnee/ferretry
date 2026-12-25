@@ -788,6 +788,7 @@ export class WardenSweepService {
   private readonly watchSinceMs: number;
   private idleRows: readonly IdleAloneRow[] = [];
   private idleHeldForLoad = false;
+  private idleHeldForHour = false;
 
   /** The ferrets stuck NOW with no lead to tell, as rows of the one "Stuck work" item (empty until a sweep has looked). */
   idleAloneRows(): readonly IdleAloneRow[] {
@@ -1405,9 +1406,12 @@ export class WardenSweepService {
       down: this.down,
       stretch: loadFactor(this.ports.fleet.hostLoad?.()),
       heldForLoad: this.idleHeldForLoad,
+      heldForHour: this.idleHeldForHour,
+      lastRows: this.idleRows,
     });
     this.idleRows = idled.rows;
     this.idleHeldForLoad = idled.heldForLoad;
+    this.idleHeldForHour = idled.heldForHour;
     const overdueTold = await this.escalateOverdue({
       ...overdue,
       fleet,
