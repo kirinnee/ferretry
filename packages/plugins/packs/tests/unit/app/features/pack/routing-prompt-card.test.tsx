@@ -191,7 +191,8 @@ describe('the routing prompt card', () => {
     await typeInto(field(root), 'x'.repeat(MAX_ROUTING_PROMPT_CHARS + 30));
     expect(action(root, 'save').disabled).toBe(true);
     expect(root.querySelector('[data-routing-counter]')?.getAttribute('data-routing-counter')).toBe('over');
-    expect(textOf(root)).toContain('Too long to save: 1,230 characters');
+    expect(textOf(root)).toContain(`Too long to save: ${(MAX_ROUTING_PROMPT_CHARS + 30).toLocaleString('en-US')} characters`);
+    expect(textOf(root)).toContain('30 too many');
     expect(field(root).getAttribute('aria-invalid')).toBe('true');
     expect(field(root).getAttribute('aria-describedby')).toContain('-count');
     expect(action(root, 'clean-up').disabled).toBe(false);

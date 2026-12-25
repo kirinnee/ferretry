@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import type { PackModelOption } from '../../../contract/index.ts';
-import { autoSentence, chooseModel } from '../../../daemon/lib/choose.ts';
+import { MAX_ROUTING_PROMPT_CHARS, type PackModelOption } from '../../../contract/index.ts';
+import { autoSentence, chooseModel, unreadSentence } from '../../../daemon/lib/choose.ts';
 
 /** `start.choose`: which runtime, model and effort `fy new --auto` starts on. Invented names only. */
 const option = (model: string, extra: Partial<PackModelOption> = {}): PackModelOption => ({
@@ -90,7 +90,7 @@ describe('which model --auto starts on', () => {
   });
 
   describe('the sentence shown before a start', () => {
-    const none = { models: [], families: [], unknown: [], cut: false };
+    const none = { models: [], families: [], unknown: [], askFirst: [], askFirstFamilies: [], cut: false };
     const preview = (available: readonly PackModelOption[], bans: Parameters<typeof autoSentence>[2] = none) =>
       autoSentence(available, { by: 'owner' }, bans);
 
@@ -99,6 +99,8 @@ describe('which model --auto starts on', () => {
         models: [{ label: 'Model C' } as never],
         families: ['astra'],
         unknown: ['old-y-9'],
+        askFirst: [],
+        askFirstFamilies: [],
         cut: false,
       });
       expect(shown).toEqual({
@@ -106,6 +108,26 @@ describe('which model --auto starts on', () => {
         sentence:
           'Auto will use A, then B. Never: Model C, the Astra family. Not understood: "old-y-9" (no such model here).',
       });
+    });
+
+    test('a model tied to the owner’s yes is never taken, and the line says why', () => {
+      const shown = preview([option('a', { named: 1 })], {
+        ...none,
+        askFirst: [{ id: 'astra', label: 'GPT-6 Astra' } as never],
+        askFirstFamilies: ['opal'],
+      });
+      expect(shown.sentence).toBe(
+        'Auto will use A. GPT-6 Astra: the prompt asks for your yes first, so Auto does not take it. the Opal family: the prompt asks for your yes first, so Auto does not take it.',
+      );
+    });
+
+    test('a prompt longer than it is read is no start, with the way on; a named model is not touched', () => {
+      const long = { ...none, cut: true };
+      const words = `The prompt is longer than ${MAX_ROUTING_PROMPT_CHARS.toLocaleString('en-US')} characters, so Auto cannot read all of it. Shorten it, or name a model.`;
+      expect(preview([option('a', { named: 1 })], long)).toEqual({ ready: false, sentence: words });
+      expect(unreadSentence(long, { by: 'owner' })).toBe(words);
+      expect(unreadSentence(long, { by: 'owner', model: 'a' })).toBeUndefined();
+      expect(unreadSentence(none, { by: 'owner' })).toBeUndefined();
     });
 
     test('the first name in the sentence is the model that starts (one reading)', () => {

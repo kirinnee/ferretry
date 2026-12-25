@@ -69,8 +69,12 @@ const argumentsAfterQuestionLine = (wrapper: string, mode: string | undefined, l
   return stdout.toString().trimEnd().split('\n');
 };
 
-// GAP(packs): the routing prompt's limit is Packs' (`pack.ts`); its contract does not carry it yet.
-const MAX_ROUTING_PROMPT_CHARS = 1_200;
+/**
+ * What the Pack section's FIXED text may take together with the longest routing line the section ever had room for: 8,250 minus the 1,209
+ * the old routing limit took. The owner's own routing text has its OWN limit (Packs' `MAX_ROUTING_PROMPT_CHARS`, 4,000) on top of this and
+ * is not counted here: the fixed text keeps exactly this room and must not grow into it.
+ */
+const FIXED_TEXT_ROOM = 7_041;
 
 describe('the question tool, per ferret (O3)', () => {
   it("should withhold Claude's question tool, before the prompt, from every ferret, interactive included (^A527)", () => {
@@ -296,6 +300,28 @@ describe("each ferret's sections of the appended system prompt", () => {
     );
   });
 
+  it('should carry an owner routing text of 4,000 characters WHOLE, for Claude and inside Codex’s TOML string, with nothing cut on the way', () => {
+    // Arrange: the owner's own text at its limit, as the one line the Pack section ends with (a sentence of plain words, no quote or backslash).
+    const sentence = 'Review with the strongest model at max, everyday coding on the balanced one, chores on the cheapest. ';
+    const line = `Routing: ${sentence.repeat(40).slice(0, 4_000)}`;
+    const claude = render(account({ flags: [`--append-system-prompt=${BASE}`] }));
+    const codex = render(account({ kind: 'codex', flags: ['-c', `developer_instructions="${BASE}"`] }));
+
+    // Act
+    const claudePrompt = launchArguments(claude, { FY_PACK: '1', FY_PACK_ROUTING: line }).find(arg =>
+      arg.startsWith('--append'),
+    );
+    const codexValue = launchArguments(codex, { FY_PACK: '1', FY_PACK_ROUTING: line }).find(arg =>
+      arg.startsWith('developer_instructions='),
+    );
+
+    // Assert
+    should(claudePrompt).endWith(`${PACK_INSTRUCTION('fy')}\n${line}`);
+    should(JSON.parse(codexValue?.slice('developer_instructions='.length) ?? '')).endWith(
+      `${PACK_INSTRUCTION('fy')}\n${line}`,
+    );
+  });
+
   it('should carry no routing line with Pack mode off or no line set, and strip what would break the quoting', () => {
     // Arrange
     const codex = render(account({ kind: 'codex', flags: ['-c', `developer_instructions="${BASE}"`] }));
@@ -485,12 +511,11 @@ describe('the appended system prompt of a real agent runtime, for every combinat
     // The owner's rebase-before-push rule (C58 O17, one sentence in Tools: 1,261 → 1,516) is the one rule that could not be paid for in
     // words (everything else is pinned by tests), so the whole-prompt cap went 8,000 → 8,250 and Tools 1,300 → 1,530: 8,232 measured.
     // The notify, board and lessons copies are gone (u2-13: the plugins' instruction files are the one emitter), so the prompt is smaller by those three sections.
-    const longestRouting = 1 + 'Routing: '.length + MAX_ROUTING_PROMPT_CHARS;
     // The owner's board, agenda and explainer rules (&C48: board 757 → 814, agenda 1,311 → 1,380, hypermedia 1,320 → 1,209)
     // were paid for in words. The cap now counts the blank line between sections, as the composed prompt has it: 7,993
     // measured, under the 8 KB itself.
     const separators = 2 * (Object.keys(sizes).length - 1);
-    should(Object.values(sizes).reduce((sum, size) => sum + size, 0) + separators + longestRouting).be.below(8_250);
+    should(Object.values(sizes).reduce((sum, size) => sum + size, 0) + separators).be.below(FIXED_TEXT_ROOM);
     // Pack 1,046 → 1,106: a lead is told that done ends its helper and how to go on with it (`fy resume`), or it writes to an ended one.
     should(sizes.pack).be.below(1_110);
     should(sizes.tools).be.below(1_530);
