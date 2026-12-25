@@ -160,8 +160,6 @@ describe('a lead that builds before its task is at work', () => {
     expect(w.items()).toHaveLength(1);
     const [item] = w.items();
     expect(JSON.stringify(item)).toContain('nova built something that nobody reviewed.');
-    expect(JSON.stringify(item)).toContain('Have it reviewed');
-    expect(JSON.stringify(item)).toContain('Leave it');
 
     await w.press('review');
     const told = (await w.read()).slice(2);
@@ -277,6 +275,101 @@ describe('no false alarm', () => {
     }));
     await w.turn(WISH, [edit('src/card.ts')]);
     expect((await w.read())[0]).toStartWith('You changed code this turn without a task.');
+    await w.host.stop();
+  });
+});
+
+describe('the owner’s own "just do it, no plan"', () => {
+  const HIS = 'On the small cards, show the time first. Just do it, no plan.';
+  const begin = async (w: Awaited<ReturnType<typeof world>>, words = 'just do it, no plan') =>
+    await w.host.request('POST', `/v1/board/tasks/${w.id}/stage`, {
+      body: { stage: 'work', reason: `the owner said: "${words}"` },
+      headers: as('ferret:f1'),
+    });
+  const build = async (w: Awaited<ReturnType<typeof world>>) =>
+    await w.host.request('POST', `/v1/board/tasks/${w.id}/stage`, {
+      body: { stage: 'built', reason: 'it is done' },
+      headers: as('ferret:f1'),
+    });
+  const unreviewed = (w: Awaited<ReturnType<typeof world>>) =>
+    w.everyAsk().filter(ask => ask.raiseKey?.startsWith('board.no-review:'));
+
+  test('his real words begin the work; built still asks him, and Have it reviewed leads back to a plan', async () => {
+    const w = await world({ stage: 'triage', triage: triage() });
+    await w.talk.send(LEAD, { kind: 'owner' }, { message: HIS });
+    expect((await begin(w)).status).toBe(200);
+    expect((await w.store.get(w.id as never))?.work.stage).toBe('work');
+
+    const refused = await build(w);
+    expect(`${String(refused.status)} ${refused.body}`).toStartWith('409');
+    expect(refused.body).toContain('it has no plan with the owner’s yes');
+    const [item, ...more] = unreviewed(w);
+    expect(more).toEqual([]);
+    expect(item?.why).toContain('it has no plan with your yes');
+
+    await w.ownerAnswer(item?.id ?? '', 'review');
+    const answer = w.asks.answers.filter(each => each.ask === item?.id).at(-1);
+    w.host.emit(AskAnsweredV2, { ask: item?.id as never, answerId: answer?.answerId as never, raiser: 'board' });
+    await w.host.settle();
+    const told = (await w.read()).at(-1);
+    expect(told).toContain('The owner wants somebody else to look at');
+    expect(told).toContain(`fy task stage &${w.id} spec --reason`);
+    // The same work said built once more is no second question: the refusal names the next step.
+    const again = await build(w);
+    expect(again.status).toBe(409);
+    expect(again.body).toContain('it needs a plan first');
+    expect(unreviewed(w)).toHaveLength(1);
+    const back = await w.host.request('POST', `/v1/board/tasks/${w.id}/stage`, {
+      body: { stage: 'spec', reason: 'the owner wants it reviewed' },
+      headers: as('ferret:f1'),
+    });
+    expect(back.status).toBe(200);
+    await w.host.stop();
+  });
+
+  test('Accept without a review builds it as his act', async () => {
+    const w = await world({ stage: 'triage', triage: triage() });
+    await w.talk.send(LEAD, { kind: 'owner' }, { message: HIS });
+    await begin(w);
+    await build(w);
+    const [item] = unreviewed(w);
+    await w.ownerAnswer(item?.id ?? '', 'accept');
+    const answer = w.asks.answers.filter(each => each.ask === item?.id).at(-1);
+    w.host.emit(AskAnsweredV2, { ask: item?.id as never, answerId: answer?.answerId as never, raiser: 'board' });
+    await w.host.settle();
+    expect((await w.store.get(w.id as never))?.work.stage).toBe('built');
+    await w.host.stop();
+  });
+
+  test('words he wrote before this task was made, about something else, are no yes to it', async () => {
+    const w = await world({ stage: 'triage', triage: triage() });
+    await w.talk.send(LEAD, { kind: 'owner' }, { message: HIS });
+    await w.store.write(w.id as never, async current => ({
+      task: { ...(current as object), createdAt: new Date(w.host.clock.nowMs() + 60_000).toISOString() } as never,
+      result: undefined,
+    }));
+    expect((await begin(w)).status).toBe(409);
+    await w.host.stop();
+  });
+
+  test('invented words, another ferret’s words and a notice’s words are no yes', async () => {
+    const w = await world({ stage: 'triage', triage: triage() });
+    const invented = await begin(w);
+    expect(invented.status).toBe(409);
+    expect(invented.body).toContain('stands in no message the owner wrote to you');
+    await w.talk.send(LEAD, { kind: 'ferret', ferret: HELPER } as never, { message: 'just do it, no plan' });
+    expect((await begin(w)).status).toBe(409);
+    await w.talk.send(LEAD, { kind: 'owner' }, { message: 'just do it, no plan', sendId: 'board-alert-9' });
+    expect((await begin(w)).status).toBe(409);
+    expect((await w.store.get(w.id as never))?.work.stage).toBe('triage');
+    await w.host.stop();
+  });
+
+  test('a reason with no such quote meets the ordinary rule', async () => {
+    const w = await world({ stage: 'spec', triage: triage() });
+    const refused = await begin(w, 'show the time first');
+    expect(refused.status).toBe(409);
+    expect(refused.body).toContain('has no approved spec');
     await w.host.stop();
   });
 });

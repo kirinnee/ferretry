@@ -378,7 +378,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     (task, caller) => specs.service.topicWord(task, caller),
     // A task a helper holds under his ask could not start after the triage: its holder is told why.
     async (task, holder, sentence) => await messages.send(holder, sentence, `board-start-refused-${task.id}`),
-    async (id, request, caller) => await unreviewed.beforeMove(id, request, caller),
+    async (id, request, caller) => await builtFirst.beforeMove(id, request, caller),
   );
   // What the board says to a ferret about its own task (his untriaged ask stays in New): Conversation when it is on, held with a warning when off.
   const tellFerret = async (ferret: string, message: string, key: string): Promise<void> => {
@@ -557,7 +557,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       tell: tellFerret,
       warn: diagnostics.warn,
     },
-    ...{ asks: unreviewed.asks, topicOf: unreviewed.topicOf, rounds: unreviewed.rounds },
+    unreviewed,
     standing: async task => await reviewStandingOf(task, reviews),
   });
   const turnEnded = async (ferret: string): Promise<void> => {

@@ -6,13 +6,21 @@ import { type ApplyingAnswer, isOwner } from '@ferretry/core-asks/contract/v2';
 import { type FerretsApi, FerretIdSchema } from '@ferretry/core-ferrets/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
-import { formatTaskRef, type RoundRolesSource, type Task, type TaskId, type TaskRef } from '../contract/index.ts';
+import {
+  formatTaskRef,
+  type RoundRolesSource,
+  type Task,
+  type TaskId,
+  type TaskRef,
+  type WorkStageRequest,
+} from '../contract/index.ts';
 import { GitChangeRead } from './adapters/change-read.ts';
+import { ConversationLedger } from './adapters/owner-said.ts';
 import type { UnreviewedAsks } from './adapters/unreviewed-asks.ts';
-import { effectiveAssignee, type TranscriptEvent } from './lib/board/index.ts';
+import { type BoardCaller, effectiveAssignee, type TranscriptEvent } from './lib/board/index.ts';
 import { KeyedSerial } from './lib/projects/serial.ts';
-import { BuiltFirstService, parseBuiltFirstEntry, REVIEW_IT, type TurnFerret } from './lib/work/built-first-service.ts';
-import { type ItemApplied, LEAVE_OPEN } from './lib/work/no-review-service.ts';
+import { BuiltFirstService, parseBuiltFirstEntry, type TurnFerret } from './lib/work/built-first-service.ts';
+import { type ItemApplied, LEAVE_OPEN, REVIEW_IT } from './lib/work/no-review-service.ts';
 import type { RoundsHere } from './lib/work/no-rounds.ts';
 import { finished } from './lib/work/no-rounds.ts';
 import { NO_ROUNDS_REASON, type ReviewStanding, roundStartLine } from './lib/work/review-gate.ts';
@@ -34,13 +42,17 @@ export interface BuiltFirstNeeds {
     ferret: string,
   ) => Promise<readonly Pick<Task, 'id' | 'owner' | 'assignee' | 'createdAt' | 'work'>[]>;
   readonly boardOn: (ferret: string) => Promise<boolean>;
-  readonly conversation: () => Pick<ConversationApi, 'sends'> | undefined;
+  readonly conversation: () => Pick<ConversationApi, 'sends' | 'ownerWords'> | undefined;
   readonly tail: (ferret: string, limit: number) => Promise<readonly TranscriptEvent[]>;
   readonly standing: (task: Task) => Promise<ReviewStanding>;
-  readonly rounds: (task: Task) => Promise<RoundsHere>;
   readonly roundRoles: () => readonly RoundRolesSource[];
-  readonly asks: Pick<UnreviewedAsks, 'raise' | 'state' | 'openUnder'>;
-  readonly topicOf: (task: Task) => Promise<string>;
+  /** The other rule about work nobody looked at: its item, its topic, its look at the rounds, and its step before a move. */
+  readonly unreviewed: {
+    readonly asks: Pick<UnreviewedAsks, 'raise' | 'state' | 'openUnder'>;
+    readonly topicOf: (task: Task) => Promise<string>;
+    readonly rounds: (task: Task) => Promise<RoundsHere>;
+    readonly beforeMove: (id: TaskId, request: WorkStageRequest, caller: BoardCaller) => Promise<void>;
+  };
   readonly note: (id: TaskId, text: string, requestId: string) => Promise<void>;
   readonly tell: (ferret: string, text: string, key: string) => Promise<void>;
   readonly warn: (message: string) => void;
@@ -81,23 +93,12 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
       : { name: found.name, folder, helper: false, ...(found.runtime === undefined ? {} : { runtime: found.runtime }) };
   };
 
-  /** The send ledger's word: the opener is a message the Board sent (its send ids start with `board`), or another part of the daemon. */
-  const openedByFerretry = async (ferret: string, opener: string): Promise<boolean> => {
-    const id = FerretIdSchema.safeParse(ferret);
-    const conversation = needs.conversation();
-    if (!id.success || conversation === undefined || opener.trim() === '') return false;
-    const { sends } = await conversation.sends(id.data);
-    return sends.some(
-      sent =>
-        sent.message.trim() !== '' &&
-        opener.includes(sent.message.trim()) &&
-        (sent.senderKind === 'daemon' || sent.sendId.startsWith('board')),
-    );
-  };
+  const ledger = new ConversationLedger(needs.conversation);
 
   const service = new BuiltFirstService({
     ferret: ferretOf,
-    openedByFerretry,
+    openedByFerretry: async (ferret, opener) => await ledger.openedByFerretry(ferret, opener),
+    ownerOn: async (ferret, task) => await ledger.ownerOn(ferret, task),
     boardOn: needs.boardOn,
     skipped: async ferret => (await needs.focus.skipOf(ferret)) !== null,
     tail: needs.tail,
@@ -109,7 +110,7 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
       return change.kind === 'read' ? [...change.uncommitted, ...change.files.map(file => file.path)] : [];
     },
     standing: needs.standing,
-    rounds: needs.rounds,
+    rounds: needs.unreviewed.rounds,
     started: async task => await needs.roundRoles()[0]?.started?.(task),
     roundStart: async (task, who) => {
       const names =
@@ -129,9 +130,9 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
         const ref = formatTaskRef(task);
         const plan = kind === 'before';
         const none = facts.noRounds;
-        await needs.asks.raise(entry, {
+        await needs.unreviewed.asks.raise(entry, {
           task,
-          topic: await needs.topicOf(task),
+          topic: await needs.unreviewed.topicOf(task),
           about: 'Built, nobody looked',
           premise: `${name} built something that nobody reviewed.`,
           context: [
@@ -159,8 +160,8 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
           after: `${name} is told what you pressed.`,
         });
       },
-      state: async entry => await needs.asks.state(entry),
-      openUnder: async prefix => await needs.asks.openUnder(prefix),
+      state: async entry => await needs.unreviewed.asks.state(entry),
+      openUnder: async prefix => await needs.unreviewed.asks.openUnder(prefix),
     },
     note: needs.note,
     tell: needs.tell,
@@ -172,6 +173,11 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
     turnEnded: async (ferret: string): Promise<boolean> =>
       await serial.run(ferret, async () => await service.turnEnded(ferret)),
     tidy: async (): Promise<void> => await service.tidy(),
+    /** Before a stage move is written: what the review gate asks first, then whether a move to work stands on the owner's own word. */
+    beforeMove: async (id: TaskId, request: WorkStageRequest, caller: BoardCaller): Promise<boolean> => {
+      await needs.unreviewed.beforeMove(id, request, caller);
+      return caller.kind === 'ferret' && (await service.onHisWord(caller.ferret, id, request.stage, request.reason));
+    },
     /** An answer to one of these items; `undefined` when the entry is another's. */
     apply: async (entry: string, answer: ApplyingAnswer, committed: boolean): Promise<ItemApplied | undefined> => {
       const asked = parseBuiltFirstEntry(entry);

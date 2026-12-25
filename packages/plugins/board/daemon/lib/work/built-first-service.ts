@@ -13,6 +13,7 @@
 import { formatTaskRef, type Task, type TaskId } from '../../../contract/index.ts';
 import type { TranscriptEvent } from '../board/transcript-events.ts';
 import { BOARD_CHECK_TAIL, lastTurn, type Turn } from '../board/turn-check.ts';
+import { claimedGo, messageWith, notHisWords } from './owner-go.ts';
 import {
   type BuiltFirst,
   builtFirstMessage,
@@ -29,8 +30,7 @@ import {
 import { type ItemApplied, type ItemState, LEAVE_OPEN, type OpenItem } from './no-review-service.ts';
 import type { RoundsHere } from './no-rounds.ts';
 import type { ReviewStanding } from './review-gate.ts';
-
-export const REVIEW_IT = 'review';
+import { BoardError } from '../board/errors.ts';
 
 const BUILT_FIRST = 'built-first:';
 export const builtFirstEntry = (id: TaskId, kind: BuiltFirst): string => `${BUILT_FIRST}${id}:${kind}`;
@@ -73,6 +73,8 @@ export interface BuiltFirstPorts {
     state(entry: string): Promise<ItemState>;
     openUnder(prefix: string): Promise<readonly OpenItem[]>;
   };
+  /** What the owner wrote to this ferret about this task. Rejects when it cannot be read. */
+  readonly ownerOn: (ferret: string, task: Task) => Promise<readonly string[]>;
   readonly note: (id: TaskId, text: string, requestId: string) => Promise<void>;
   readonly tell: (ferret: string, text: string, key: string) => Promise<void>;
   readonly warn: (message: string) => void;
@@ -91,6 +93,8 @@ export class BuiltFirstService {
     if (who === undefined) return false;
     const task = await this.ports.leads(ferret);
     const kind = task === undefined ? undefined : builtFirstOf(task);
+    // HERE goes the end of a TINY task's turn (`isQuick`, at work, files changed): is it still without its item, it is told so. A tiny
+    // task never gets the messages below: `builtFirstOf` leaves out what carries the quick mark.
     if (task === undefined) return false;
     // It holds an open task, so "without a task" would not be true either.
     if (kind === undefined) return true;
@@ -114,6 +118,27 @@ export class BuiltFirstService {
       await this.ports.note(task.id, toldNote(kind, time), `board.${key}`);
       await this.ports.tell(ferret, builtFirstMessage(kind, task, facts), key);
     } else if (most === MAX_TOLD) await this.askOwner(task, kind, who.name, facts);
+    return true;
+  }
+
+  /**
+   * A ferret's move to work that quotes the owner's "no plan": `true` when the words are his. Refused when they are not, or when that
+   * cannot be read; `false` when it claims nothing (the ordinary rules decide).
+   */
+  async onHisWord(ferret: string, id: TaskId, stage: string, reason: string | undefined): Promise<boolean> {
+    const task = await this.ports.get(id);
+    const quote = task === undefined ? undefined : claimedGo(task, stage, reason);
+    if (task === undefined || quote === undefined) return false;
+    let messages: readonly string[];
+    try {
+      messages = await this.ports.ownerOn(ferret, task);
+    } catch (error) {
+      throw new BoardError(
+        'blocked-by',
+        `what the owner wrote to you cannot be read right now (${said(error)}), so ${formatTaskRef(task)} is not moved on his word: try again, or write the plan`,
+      );
+    }
+    if (messageWith(quote, messages) === undefined) throw new BoardError('blocked-by', notHisWords(task, quote));
     return true;
   }
 

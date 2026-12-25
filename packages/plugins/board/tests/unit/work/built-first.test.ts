@@ -129,7 +129,9 @@ describe('the words', () => {
     const task = workTask({ stage: 'triage' });
     const text = builtFirstMessage('before', task, FACTS);
     const ref = `&${task.id}`;
-    expect(text).toBe(
+    const [steps = '', go = ''] = text.split('\nOnly if ');
+    expect(go).toContain(`fy task stage ${ref} work --reason 'the owner said: "<his exact words>"'`);
+    expect(steps).toBe(
       [
         `You changed files, but ${ref} has no plan the owner said yes to, and nobody has reviewed it. Do not build on. Keep what you wrote.`,
         `1. \`fy task triage ${ref} --kind make --size small --risk low\` (say the true size and risk: tiny, small, medium or large; low, medium or high). When the answer says it is at work, skip steps 2 to 4.`,
@@ -146,7 +148,7 @@ describe('the words', () => {
     expect(triaged).toContain('\n1. `fy task stage');
     const planning = builtFirstMessage('before', workTask({ stage: 'spec', triage: triage() }), FACTS);
     expect(planning).toContain('\n1. `fy task spec --template make');
-    expect(planning).not.toContain('fy task stage');
+    expect(planning).not.toContain(' spec --reason');
   });
 
   test('where no review can run the last step is to finish it, and why', () => {

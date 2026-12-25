@@ -161,7 +161,11 @@ export const builtFirstMessage = (kind: BuiltFirst, task: Task, facts: CaseFacts
     kind === 'before'
       ? 'has no plan the owner said yes to, and nobody has reviewed it'
       : 'is at work and its rounds were never started, so nobody has reviewed it';
-  return `${OPENING}${ref} ${why}. Do not build on. Keep what you wrote.\n${builtFirstSteps(kind, task, facts)}`;
+  const go =
+    kind === 'before'
+      ? `\nOnly if the owner himself told you to build it without a plan: \`fy task stage ${ref} work --reason 'the owner said: "<his exact words>"'\` instead of the plan. The words are looked up in his messages.`
+      : '';
+  return `${OPENING}${ref} ${why}. Do not build on. Keep what you wrote.\n${builtFirstSteps(kind, task, facts)}${go}`;
 };
 
 /** How often one task is told about one case before the owner is asked. */
