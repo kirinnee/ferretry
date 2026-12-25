@@ -52,7 +52,7 @@ const rig = (task: Partial<Task> = {}) => {
     moveFails: undefined as Error | undefined,
     openFails: false,
     items: new Map<string, ItemState>(),
-    raised: [] as { entry: string; why: NoRoundsWhy }[],
+    raised: [] as { entry: string; why: AskedWhy }[],
     closed: [] as string[],
     moves: [] as { request: WorkStageRequest; requestId: string }[],
     notes: [] as string[],

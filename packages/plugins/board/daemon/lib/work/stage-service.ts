@@ -55,6 +55,7 @@ import { defaultFreedBy } from './blocks.ts';
 import { cycleCheck } from './blocks-service.ts';
 import { waitingOn } from './dependencies.ts';
 import { type Holds, holdsOf } from './holds.ts';
+import { endOf } from './no-review-service.ts';
 import { isQuick, isUntriaged, quickStart, quickStartRefusal } from './quick-path.ts';
 import { chainOf, holdSentence, isHisAsk, tinyAskPromotion, waitsSentence } from './triage-first.ts';
 import { admitted } from './stage-admission.ts';
@@ -546,7 +547,8 @@ export class WorkService {
           const fannedInto = await this.fannedInto(held, request);
           // Only a FERRET's move to built waits for a passed round: the owner and the daemon are not asked.
           const review =
-            caller.kind === 'ferret' && request.stage === 'built'
+            caller.kind === 'ferret' &&
+            (request.stage === 'built' || (request.stage === 'done' && held.work.stage === 'work'))
               ? await reviewStandingOf(held, this.ports.reviews)
               : undefined;
           const holds = await this.holdsOn(held);
@@ -754,7 +756,7 @@ export class WorkService {
   /** Why a move of `task` to built would be refused with a passed review too; `undefined` when only the review is missing. */
   async otherwiseRefused(task: Task): Promise<BoardError | undefined> {
     const waiting = await waitingOn(task, this.ports);
-    const decided = stagedWork(task, { stage: 'built' }, this.ports.clock.now(), waiting, await this.holdsOn(task));
+    const decided = stagedWork(task, { stage: endOf(task) }, this.ports.clock.now(), waiting, await this.holdsOn(task));
     return decided.ok ? undefined : refusal(decided.error);
   }
 
