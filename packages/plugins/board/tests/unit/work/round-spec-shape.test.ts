@@ -27,8 +27,8 @@ describe('shapeMakeSpec: the Board writes the form around the lead’s own words
     expect(readMakeSpec(shaped.markdown).ok).toBe(true);
   });
 
-  test('a plain known command line becomes a run line, a sentence does not', () => {
-    expect(shapeMakeSpec(spec('- G1: a', 'bun test packages/x')).markdown).toContain(
+  test('a command written after run: stays a run line, a sentence does not become one', () => {
+    expect(shapeMakeSpec(spec('- G1: a', 'run: bun test packages/x')).markdown).toContain(
       '- run: bun test packages/x (proves G1)',
     );
     const sentence = shapeMakeSpec(spec('- G1: a', 'bun test passes, with tests for G1.'));
@@ -141,7 +141,7 @@ describe('shapeMakeSpec: what a model writes every day', () => {
   });
 
   test('a chain of known commands is a command', () => {
-    const shaped = shapeMakeSpec(spec('- first', '- bun install && bun test'));
+    const shaped = shapeMakeSpec(spec('- first', '- run: bun install && bun test'));
     expect(checksOf(shaped.markdown).checks).toEqual([
       { kind: 'run', command: 'bun install && bun test', proves: ['G1'] },
     ]);
@@ -241,7 +241,7 @@ describe('readyForRounds', () => {
       spec('1. first\n2. second', 'Run `bun test` and see green.'),
       spec('- [ ] first\n- [ ] second', '- [ ] `bun test`'),
       spec('- first', '```\nbun test\n```'),
-      spec('- first', '- bun install && bun test'),
+      spec('- first', '- run: bun install && bun test'),
       spec('- G1 — first thing\n- G2 — second', '- `bun test` — proves G1, G2'),
     ])
       expect(readyForRounds(text).refusal).toBeUndefined();
@@ -286,7 +286,7 @@ describe('shapeMakeSpec: where the program must not guess (the reading of lazaro
       const text = spec('- G1: a', `- ${sentence}`);
       expect(shapeMakeSpec(text).markdown).toBe(text);
     }
-    expect(checksOf(shapeMakeSpec(spec('- G1: a', '- make test')).markdown).checks).toEqual([
+    expect(checksOf(shapeMakeSpec(spec('- G1: a', '- run: make test')).markdown).checks).toEqual([
       { kind: 'run', command: 'make test', proves: ['G1'] },
     ]);
   });
@@ -374,7 +374,7 @@ describe('shapeMakeSpec: the four cures of the second reading', () => {
       const text = spec('- G1: a', sentence);
       expect(shapeMakeSpec(text).markdown).toBe(text);
     }
-    expect(checksOf(shapeMakeSpec(spec('- G1: a', '- npx eslint src')).markdown).checks).toEqual([
+    expect(checksOf(shapeMakeSpec(spec('- G1: a', '- run: npx eslint src')).markdown).checks).toEqual([
       { kind: 'run', command: 'npx eslint src', proves: ['G1'] },
     ]);
   });
@@ -404,7 +404,7 @@ describe('shapeMakeSpec: the small points of the second reading', () => {
 
   test('a path that ends in a dot is an argument, not the end of a sentence', () => {
     for (const command of ['go test ./...', 'eslint .', 'biome check .']) {
-      const shaped = shapeMakeSpec(spec('- G1: a', `- ${command}`));
+      const shaped = shapeMakeSpec(spec('- G1: a', `- run: ${command}`));
       expect(checksOf(shaped.markdown).checks).toEqual([{ kind: 'run', command, proves: ['G1'] }]);
     }
   });
@@ -446,7 +446,6 @@ describe('shapeMakeSpec: a sentence that says a command is NOT run is never a co
       const refusal = readyForRounds(markdown).refusal ?? '';
       const runLines = refusal.split('\n').filter(line => line.trimStart().startsWith('- run:'));
       expect(runLines.filter(line => !line.includes('packages/x'))).toEqual([]);
-      expect(refusal).not.toContain(`\`${command}\``);
     });
   }
 
@@ -472,15 +471,23 @@ describe('shapeMakeSpec: the stricter reading of what is a command', () => {
       expect(stays(line)).not.toContain('- run:');
   });
 
-  test('without ticks, plain commands still are run lines', () => {
+  test('without ticks and without run:, a line is never a command, whatever it says', () => {
     for (const line of [
+      'npm run deploy by Kirin himself',
+      'npm run deploy, Kirin does that on Friday',
       'bun test packages/x',
       'bun install && bun test',
-      'npm run lint',
       'cargo test --all',
-      'go test ./...',
-    ])
-      expect(stays(line)).toContain(`- run: ${line} (proves G1)`);
+    ]) {
+      expect(stays(line)).not.toContain('- run:');
+      const refused = readyForRounds(spec('- G1: a', `- ${line}`)).refusal ?? '';
+      expect(refused).toContain('put the command in ticks, or write `- run:` before it');
+    }
+  });
+
+  test('written as run:, an unticked command is the lead’s own line and stays', () => {
+    for (const line of ['bun test packages/x', 'bun install && bun test', 'cargo test --all'])
+      expect(checksOf(stays(`run: ${line}`)).checks[0]).toMatchObject({ kind: 'run', command: line });
   });
 
   test('a command in ticks with words around it from the closed list stays a command, anything else is refused', () => {
@@ -509,7 +516,7 @@ describe('shapeMakeSpec: the stricter reading of what is a command', () => {
 describe('shapeMakeSpec: a run of more than 200 spaces is refused before any pattern reads the line (its speed is in the perf tier)', () => {
   test('150 spaces in a check line change none of its words', () => {
     const spaces = ' '.repeat(150);
-    for (const line of [`- run: bun test${spaces}(proves G1)`, `- bun test${spaces}- proves${spaces}G1`]) {
+    for (const line of [`- run: bun test${spaces}(proves G1)`, `- run: bun test${spaces}- proves${spaces}G1`]) {
       const shaped = shapeMakeSpec(spec('- G1: a', line));
       expect(checksOf(shaped.markdown).checks).toEqual([{ kind: 'run', command: 'bun test', proves: ['G1'] }]);
     }
