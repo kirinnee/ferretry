@@ -56,7 +56,8 @@ async function wentBack(root: RootHandle, named: HomeConversation, reported: str
 
 /**
  * Whether a file that names no origin is this ferret's own, from what Ferretry itself typed (`lib/harness/followed-by-typed.ts`):
- * the text of a message typed lately stands in its records, the held conversation stopped growing before it began, and it is the
+ * the text of a message typed lately AND after the held conversation's last write stands in its records, the held conversation
+ * stopped growing before the file began, and it is the
  * ONLY newer conversation of this ferret's folder that no other ferret's home holds. Any doubt is false.
  */
 async function ownByTyped(
@@ -66,7 +67,7 @@ async function ownByTyped(
   named: HomeConversation,
   reported: string,
   records: readonly Record<string, unknown>[],
-  typed: readonly string[],
+  typed: readonly { readonly text: string; readonly atMs: number }[],
 ): Promise<boolean> {
   if (typed.length === 0) return false;
   const held = root.resolve(claudeTranscriptPath(named.cwd, named.id, named.project));

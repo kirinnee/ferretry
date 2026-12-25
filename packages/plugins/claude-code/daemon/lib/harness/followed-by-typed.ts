@@ -38,12 +38,22 @@ export type TypedJudgement = { readonly proved: true } | { readonly proved: fals
  */
 export function judgeFollowedByTyped(input: {
   readonly records: readonly Record<string, unknown>[];
-  readonly typed: readonly string[];
+  readonly typed: readonly { readonly text: string; readonly atMs: number }[];
   readonly heldModifiedMs: number;
 }): TypedJudgement {
   const { records, typed, heldModifiedMs } = input;
   if (typed.length === 0) return { proved: false, why: 'nothing Ferretry typed lately says whose file this is' };
-  const wanted = new Set(typed.map(text => text.trim()).filter(text => text !== ''));
+  // A text counts only if it was typed AFTER the held conversation's last write. One typed before it was taken into the held
+  // conversation (or stands there since): a file holding the same words then is not a successor but something else that ran in
+  // this folder with the ferret's hooks (a `claude -p` the ferret started itself, the same words typed by hand elsewhere).
+  const wanted = new Set(
+    typed
+      .filter(entry => entry.atMs > heldModifiedMs)
+      .map(entry => entry.text.trim())
+      .filter(text => text !== ''),
+  );
+  if (wanted.size === 0)
+    return { proved: false, why: 'every text Ferretry typed lately was typed before the held conversation was last written' };
   const said = records.map(userText).filter((text): text is string => text !== undefined && text !== '');
   if (!said.some(text => wanted.has(text)))
     return { proved: false, why: 'the file holds no message Ferretry typed into this ferret' };

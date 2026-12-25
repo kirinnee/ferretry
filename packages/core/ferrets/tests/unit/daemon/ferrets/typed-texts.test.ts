@@ -13,8 +13,9 @@ describe('what Ferretry typed lately into a ferret’s pane', () => {
     for (const text of ['one', 'two', 'three', 'four', 'five']) typed.remember(A, text);
     typed.remember(B, 'other');
     expect(TYPED_TEXTS_KEPT).toBe(4);
-    expect(typed.recent(A)).toEqual(['two', 'three', 'four', 'five']);
-    expect(typed.recent(B)).toEqual(['other']);
+    expect(typed.recent(A).map(entry => entry.text)).toEqual(['two', 'three', 'four', 'five']);
+    expect(typed.recent(A).every(entry => entry.atMs === 1_000)).toBe(true);
+    expect(typed.recent(B)).toEqual([{ text: 'other', atMs: 1_000 }]);
     expect(typed.recent('c3' as FerretId)).toEqual([]);
   });
 
@@ -25,9 +26,12 @@ describe('what Ferretry typed lately into a ferret’s pane', () => {
     now = TYPED_TEXT_TTL_MS;
     typed.remember(A, 'later');
     typed.remember(A, '   ');
-    expect(typed.recent(A)).toEqual(['early', 'later']);
+    expect(typed.recent(A)).toEqual([
+      { text: 'early', atMs: 0 },
+      { text: 'later', atMs: TYPED_TEXT_TTL_MS },
+    ]);
     now = TYPED_TEXT_TTL_MS + 1;
-    expect(typed.recent(A)).toEqual(['later']);
+    expect(typed.recent(A)).toEqual([{ text: 'later', atMs: TYPED_TEXT_TTL_MS }]);
     now = 2 * TYPED_TEXT_TTL_MS + 1;
     expect(typed.recent(A)).toEqual([]);
   });
@@ -38,6 +42,6 @@ describe('what Ferretry typed lately into a ferret’s pane', () => {
     typed.remember(B, 'two');
     typed.forget(A);
     expect(typed.recent(A)).toEqual([]);
-    expect(typed.recent(B)).toEqual(['two']);
+    expect(typed.recent(B)).toEqual([{ text: 'two', atMs: 0 }]);
   });
 });

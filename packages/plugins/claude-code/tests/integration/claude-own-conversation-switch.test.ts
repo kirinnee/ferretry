@@ -568,8 +568,14 @@ describe('Claude switches conversation inside a running ferret', () => {
       timestamp: at,
       message: { role: 'user', content: text },
     });
-    const proofTyped = async (harness: ClaudeHarness, typed: readonly string[], reported = NEW_ID) =>
-      await harness.followedConversation({ ferret: 'mover' as FerretId, reported, bound: SOURCE, typed });
+    /** Typed a moment AFTER the held conversation's last write unless said otherwise (a message after a `/clear` always is). */
+    const proofTyped = async (harness: ClaudeHarness, typed: readonly string[], reported = NEW_ID, atMs = Date.now() + 5_000) =>
+      await harness.followedConversation({
+        ferret: 'mover' as FerretId,
+        reported,
+        bound: SOURCE,
+        typed: typed.map(text => ({ text, atMs })),
+      });
     const SAID = 'hello after the clear';
 
     test('the new file holds a text Ferrets says it typed: proved, and a clear', async () => {
@@ -603,6 +609,15 @@ describe('Claude switches conversation inside a running ferret', () => {
       expect(await proofTyped(harness, [SAID])).toMatchObject(refused);
       await mkdir(homeOf('other'), { recursive: true });
       await writeFile(join(homeOf('other'), 'conversation.json'), homeConversationRecord(THIRD_ID, FOLDER));
+      expect(await proofTyped(harness, [SAID])).toMatchObject({ proved: true, cleared: true });
+    });
+
+    test('the same words in a file when the held conversation was written AFTER they were typed is not proved: an inner `claude -p`', async () => {
+      const harness = await resumedFerret();
+      // Typed a minute ago; the held conversation took it and was written since (the tool the ferret's Claude runs began the new file).
+      await writeConversation(NEW_ID, [userRecord(SAID)]);
+      expect(await proofTyped(harness, [SAID], NEW_ID, Date.now() - 60_000)).toMatchObject(refused);
+      // The same file with the text typed after the held conversation's last write is the successor.
       expect(await proofTyped(harness, [SAID])).toMatchObject({ proved: true, cleared: true });
     });
 
