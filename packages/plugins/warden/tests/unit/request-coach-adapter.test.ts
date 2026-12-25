@@ -63,13 +63,20 @@ describe('ferretLastWords', () => {
 
 describe('sayNowOrTakeBack', () => {
   const cancels: string[] = [];
-  const stand = (cancelled: () => Promise<unknown>) =>
+  const stand = (
+    cancelled: () => Promise<unknown>,
+    cancelledSend: () => Promise<unknown> = async () => ({ ok: false }),
+  ) =>
     ({
       cancelQueued: async (ferret: string, message: string) => {
         cancels.push(`${ferret}:${message}`);
         return await cancelled();
       },
-    }) as unknown as Pick<ConversationApi, 'cancelQueued'>;
+      cancelSend: async (ferret: string, sendId: string) => {
+        cancels.push(`send:${ferret}:${sendId}`);
+        return await cancelledSend();
+      },
+    }) as unknown as Pick<ConversationApi, 'cancelQueued' | 'cancelSend'>;
   const yes = stand(async () => ({ ok: true }));
 
   it('should say sent, and cancel nothing, for a word that was typed or that has no record', async () => {
@@ -174,5 +181,40 @@ describe('ferretRequestCoachPorts', () => {
     should(await ports.allowed()).be.true();
     should(await ports.fleet()).eql([]);
     should(ports.nowMs()).equal(1);
+  });
+});
+
+describe('sayNowOrTakeBack, for a message Mailbox kept in the send ledger (a ferret the owner drives, a person typing)', () => {
+  const cancels: string[] = [];
+  const stand = (queue: boolean, ledger: boolean) =>
+    ({
+      cancelQueued: async (ferret: string, id: string) => {
+        cancels.push(`queue:${ferret}:${id}`);
+        return { ok: queue };
+      },
+      cancelSend: async (ferret: string, id: string) => {
+        cancels.push(`send:${ferret}:${id}`);
+        return { ok: ledger };
+      },
+    }) as unknown as Pick<ConversationApi, 'cancelQueued' | 'cancelSend'>;
+
+  it('should take back through the send ledger when the queue does not know it and Mailbox named a wait reason', async () => {
+    cancels.length = 0;
+    const receipt = { delivered: false, sendId: 's3', waitReason: 'typing' };
+    should(await sayNowOrTakeBack(async () => receipt, stand(false, true), 'ryu', 'hi')).equal('withdrawn');
+    should(cancels).eql(['queue:ryu:s3', 'send:ryu:s3']);
+  });
+
+  it('should NOT cancel a message that was typed but is not proven yet: no wait reason, no cancelSend', async () => {
+    cancels.length = 0;
+    should(
+      await sayNowOrTakeBack(async () => ({ delivered: false, sendId: 's4' }), stand(false, true), 'ryu', 'hi'),
+    ).equal('sent');
+    should(cancels).eql(['queue:ryu:s4']);
+  });
+
+  it('should count it sent when neither store cancels it (it was typed meanwhile): never a second one', async () => {
+    const receipt = { delivered: false, sendId: 's5', waitReason: 'typing' };
+    should(await sayNowOrTakeBack(async () => receipt, stand(false, false), 'ryu', 'hi')).equal('sent');
   });
 });
