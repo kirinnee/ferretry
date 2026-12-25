@@ -423,6 +423,17 @@ describe('an error that waiting does not cure', () => {
     expect((await r.told()).filter(text => text.includes('tried again'))).toHaveLength(1);
   });
 
+  it('should stop after ten minutes also when two of them take turns', async () => {
+    const r = await rebuildRig();
+    for (let index = 0; index < 13; index += 1) {
+      r.fakes.folderError = index % 2 === 0 ? 'the disk is full' : undefined;
+      r.fakes.refusal = { kind: 'error', why: 'no such program' };
+      await minutes(r, 1);
+    }
+
+    expect((await r.run())?.state).toBe('stopped');
+  });
+
   it('should begin to count anew when it went well in between', async () => {
     const r = await rebuildRig();
     r.fakes.folderError = 'busy';
@@ -494,6 +505,70 @@ describe('the result of a pass', () => {
     expect((await r.run())?.state).toBe('passed');
     expect((await r.told()).filter(text => text.includes('the loop passes without it'))).toHaveLength(1);
     expect((await r.told()).filter(text => text.includes('the result item could not be shown'))).toEqual([expect.stringContaining('the Board is damaged')]);
+  });
+});
+
+describe('a build that passed', () => {
+  /** Judged good, and neither its branch nor its result item can be made. */
+  const stuck = async (): Promise<RebuildRig> => {
+    const r = await rebuildRig(fakes => {
+      fakes.landError = 'the branch holds other work';
+      fakes.resultError = 'the Board does not take it';
+    });
+    for (let look = 0; look < 4; look += 1) {
+      await r.tick();
+      await act(r, {});
+    }
+    expect((await r.book()).tries.at(-1)?.passed).toBe(true);
+    return r;
+  };
+
+  it('should end as passed after ten minutes when both its branch and its result fail, and name both', async () => {
+    const r = await stuck();
+    for (let look = 0; look < 41; look += 1) {
+      await r.tick();
+      r.fakes.advance(15_000);
+    }
+
+    expect((await r.run())?.state).toBe('passed');
+    const said = (await r.told()).filter(text => text.includes('the loop passes without it'));
+    expect(said).toEqual([expect.stringMatching(/the branch holds other work.*the Board does not take it/u)]);
+  });
+
+  it.each<[string, (r: RebuildRig) => unknown]>([
+    ['the deadline passes', r => (r.fakes.task = facts({ deadlineMs: 1 }))],
+    ['the plan changes', r => (r.fakes.task = facts({ specMarkdown: `${SPEC}\nmore`, specDigest: digestOf(`${SPEC}\nmore`) }))],
+    ['the yes is taken back', r => (r.fakes.task = facts({ specApproved: false }))],
+    ['the task is moved', r => (r.fakes.task = facts({ stage: 'built' }))],
+    ['the task is gone', r => (r.fakes.task = undefined)],
+    ['the lead is gone', r => r.fakes.leads.clear()],
+    ['the owner wants no loop', r => (r.fakes.loop = 'no')],
+  ])('should never become a stop when %s, also over a restart', async (_name, happens) => {
+    const r = await stuck();
+    happens(r);
+    r.restart();
+    await r.tick();
+    expect((await r.run())?.state).toBe('active');
+    r.fakes.advance(11 * MINUTE);
+    await r.tick();
+
+    expect((await r.run())?.state).toBe('passed');
+  });
+
+  it('should never become a stop because the clock ran on between two questions', async () => {
+    const r = await stuck();
+    let now = r.fakes.now;
+    Object.defineProperty(r.fakes, 'now', { get: () => (now += MINUTE) });
+    for (let look = 0; look < 15; look += 1) await r.tick();
+
+    expect((await r.run())?.state).toBe('passed');
+  });
+
+  it('should still end when the lead stops it', async () => {
+    const r = await stuck();
+    await r.stop('enough');
+
+    expect((await r.run())?.state).toBe('stopped');
   });
 });
 
@@ -717,6 +792,28 @@ describe('what an ended loop leaves', () => {
     expect(await r.run()).toMatchObject({ state: 'active', generation: 2 });
     expect(r.fakes.closedFolders).toEqual(['F12-g1']);
     expect((await r.told()).filter(text => text.includes(KEPT))).toEqual([`From an earlier loop of this task: What was built so far is kept: ${KEPT}`]);
+  });
+
+  it('should come back for the folder when the ferret that kept it is done after more than a day', async () => {
+    const r = await rebuildRig(fakes => {
+      fakes.closeError = 'not yet';
+    });
+    await r.tick();
+    await r.stop('enough');
+    const [builder] = r.fakes.seated;
+    if (builder === undefined) throw new Error('nobody was started');
+    builder.state = 'live';
+    [r.fakes.closeError, r.fakes.kept] = [undefined, KEPT];
+    await r.tick();
+    r.fakes.advance(25 * 60 * MINUTE);
+    await r.tick();
+    expect(r.fakes.closedFolders).toEqual([]);
+
+    builder.state = 'ended';
+    await r.tick();
+
+    expect(r.fakes.closedFolders).toEqual(['F12-g1']);
+    expect((await r.told()).filter(text => text.includes(KEPT))).toHaveLength(1);
   });
 
   it('should say that the folder stays when its files cannot be saved, and take it away when they can', async () => {

@@ -115,10 +115,23 @@ export function buildRebuild(input: {
   const history = new History(rounds, books);
   const shared = { ...parts, rounds, books, seats, ferrets, choice, settings, nowMs, warn };
   const now = new NowSource(shared);
-  const { results, repair } = resultsWiring({ kernel, board: () => uses.board.current(), parts, books, tries, ferrets, settings, warn });
+  const commands = checksIn(host);
+  const { results, repair } = resultsWiring({
+    kernel,
+    board: () => uses.board.current(),
+    parts,
+    books,
+    seats,
+    tries,
+    ferrets,
+    commands,
+    nowMs,
+    settings,
+    warn,
+  });
   const engine = new RebuildEngine({
     ...shared,
-    commands: checksIn(host),
+    commands,
     leadFolder: leadFolder(host),
     tries,
     words: createSeatWords({ ownerWords: async () => undefined }),

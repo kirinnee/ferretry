@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { type Book, EMPTY_BOOK, type RoundRunRow } from '../../contract/index.ts';
-import { REPAIR_GENERATION_OFFSET, RepairAll, type RepairDeps, repairWords } from '../../daemon/lib/rebuild/repair.ts';
+import { BookStore } from '../../daemon/lib/rebuild/book-store.ts';
+import { REPAIR_TROUBLE_MS, RepairAll, type RepairDeps, repairWords } from '../../daemon/lib/rebuild/repair.ts';
 import { RebuildResults, type ResultRecordOut, handedIn, passSentence, roundsOf } from '../../daemon/lib/rebuild/results.ts';
 import { passedAt, passedSha, smallNotes } from '../../daemon/lib/rebuild/small-notes.ts';
 
@@ -143,46 +144,92 @@ describe('what the repair ferret is told', () => {
 });
 
 describe('"Repair them all"', () => {
-  const rig = (over: { run?: RoundRunRow | undefined; book?: Book } = {}) => {
+  const MINUTE = 60_000;
+  const rig = (start: Book = NOTED) => {
+    let held = start;
+    const port = {
+      read: async () => ({ ok: true as const, value: held }),
+      update: async (_state: unknown, next: (current: Book | undefined) => Book) => {
+        held = next(held);
+        return { ok: true as const };
+      },
+    };
     const seen = {
-      opened: [] as { generation: number; base: string }[],
+      opened: [] as { generation: number; repair: number | undefined; base: string }[],
+      closed: [] as { generation: number; repair: number | undefined }[],
       started: [] as Record<string, unknown>[],
+      rowsAtStart: [] as { state: string; ferret: string | null }[][],
       landed: [] as string[],
-      closed: [] as number[],
+      stopped: [] as string[],
+      ranOn: [] as string[],
       handed: [] as { task: string; record: ResultRecordOut }[],
+      told: [] as { kind: string; text: string }[],
       warned: [] as string[],
+      endedAsked: 0,
     };
     const world = {
+      run: run({ state: 'passed' }) as RoundRunRow | undefined,
       standing: 'live' as 'live' | 'ended' | 'gone',
+      waitsFor: undefined as string | undefined,
       squash: { kind: 'commit', sha: NEW_SHA } as { kind: 'commit'; sha: string } | { kind: 'nothing-changed' },
+      squashError: false,
+      now: 1_000_000,
       boardDown: false,
-      startRefused: false,
+      startRefusal: undefined as undefined | 'waits' | 'error' | 'over',
+      startThrows: false,
       openRefused: false,
+      redChecks: false,
+      land: { branch: 'loop/F1' } as { branch: string; standsElsewhere?: { ref: string } },
+      lead: 'live' as 'live' | 'gone' | 'unknown',
+      stopLeft: 0,
     };
     const deps: RepairDeps = {
-      run: async () => ('run' in over ? over.run : run({ state: 'passed' })),
-      book: async () => over.book ?? NOTED,
+      run: async () => world.run,
+      books: new BookStore(port as never),
       facts: async () => ({ title: 'Add the switch', words: '', checks: ['unit'] }),
+      checks: async () => [{ kind: 'run', command: 'unit', proves: [] }],
+      minutes: () => 90,
       tries: {
         open: async (tryRun, base) => {
-          seen.opened.push({ generation: tryRun.generation, base });
+          seen.opened.push({ generation: tryRun.generation, repair: tryRun.repair, base });
           if (world.openRefused) return { ok: false as const, error: 'the base is gone' };
           return {
             ok: true as const,
-            value: { path: '/home-worktrees/loops/F1', squash: async () => ({ ok: true as const, value: world.squash }) } as never,
+            value: {
+              path: '/home-worktrees/loops/F1-repair-2000',
+              squash: async () =>
+                world.squashError ? { ok: false as const, error: 'git said no' } : { ok: true as const, value: world.squash },
+            } as never,
           };
         },
-        land: async (_run, sha) => (seen.landed.push(sha), { ok: true as const, value: { branch: 'loop/F1' } }),
-        close: async tryRun => void seen.closed.push(tryRun.generation),
+        land: async (_tryRun, sha) => (seen.landed.push(sha), { ok: true as const, value: world.land }),
+        close: async tryRun => {
+          seen.closed.push({ generation: tryRun.generation, repair: tryRun.repair });
+          return { ok: true as const, value: { kept: 'refs/ferretry/loops/F1/repair-2000/try-end' } };
+        },
       },
       ferrets: {
         start: async request => {
           seen.started.push({ ...request });
-          return world.startRefused
-            ? { ok: false as const, error: { why: 'no room', kind: 'waits' as const } }
-            : { ok: true as const, value: { ferret: 'f-fix' } };
+          seen.rowsAtStart.push(held.repairs.map(row => ({ state: row.state, ferret: row.ferret })));
+          if (world.startThrows) throw new Error('the daemon went down');
+          return world.startRefusal === undefined
+            ? { ok: true as const, value: { ferret: 'f-fix' } }
+            : { ok: false as const, error: { why: 'no room', kind: world.startRefusal } };
         },
-        look: async () => ({ standing: world.standing }),
+        look: async () => ({ standing: world.standing, waitsFor: world.waitsFor }),
+        stopAll: async ferret => (seen.stopped.push(ferret), world.stopLeft),
+        leadStanding: async () => world.lead,
+      },
+      commands: {
+        reaches: () => true,
+        open: async () => ({
+          ok: true as const,
+          value: {
+            run: async ({ command }) => (seen.ranOn.push(command), { exitCode: world.redChecks ? 1 : 0, timedOut: false, tail: '' }),
+            close: async () => undefined,
+          },
+        }),
       },
       board: {
         loopResult: async (task, record) => {
@@ -190,99 +237,312 @@ describe('"Repair them all"', () => {
           seen.handed.push({ task, record });
         },
       },
+      tellLead: async (_run, kind, text) => void seen.told.push({ kind, text }),
+      endedTasks: async () => (seen.endedAsked += 1, ['F1']),
+      nowMs: () => world.now,
       warn: what => void seen.warned.push(what),
     };
-    return { seen, world, deps, repair: new RepairAll(deps) };
+    return { seen, world, deps, held: () => held, make: () => new RepairAll(deps) };
+  };
+  /** A repair pressed, whose ferret has ended: the state every finishing row starts from. */
+  const ended = async () => {
+    const it = rig();
+    const repair = it.make();
+    await repair.press('F1', 2_000);
+    it.world.standing = 'ended';
+    return { ...it, repair };
   };
 
   it('starts ONE ferret in a folder of its own on the passed commit, never the lead’s folder', async () => {
-    const { seen, repair } = rig();
-    expect(await repair.press('F1', 2_000)).toEqual({ kind: 'started', ferret: 'f-fix' });
-    expect(seen.opened).toEqual([{ generation: 2 + REPAIR_GENERATION_OFFSET, base: SHA }]);
-    expect(seen.started[0]).toMatchObject({ lead: 'lead-1', folder: '/home-worktrees/loops/F1', runtime: 'fx' });
+    const { seen, make } = rig();
+    expect(await make().press('F1', 2_000)).toEqual({ kind: 'started', ferret: 'f-fix' });
+    expect(seen.opened).toEqual([{ generation: 2, repair: 2_000, base: SHA }]);
+    expect(seen.started[0]).toMatchObject({ lead: 'lead-1', folder: '/home-worktrees/loops/F1-repair-2000', runtime: 'fx' });
     expect(seen.started[0]?.folder).not.toBe('/w/x');
   });
 
-  it('asks the same request for the same pass, also from a fresh object after a restart', async () => {
-    const first = rig();
-    await first.repair.press('F1', 2_000);
-    await first.repair.press('F1', 2_000);
-    const second = rig();
-    await second.repair.press('F1', 2_000);
-    const ids = [...first.seen.started, ...second.seen.started].map(request => request.requestId);
-    expect(new Set(ids).size).toBe(1);
+  it('never names a folder or refs a run can have: its generation is the pass’s own and the pass time names it', async () => {
+    const { seen, make, world } = rig();
+    const repair = make();
+    await repair.press('F1', 2_000);
+    world.standing = 'ended';
+    await repair.settle();
+    for (const each of [...seen.opened, ...seen.closed]) expect(each).toMatchObject({ generation: 2, repair: 2_000 });
+  });
+
+  it('writes the row BEFORE it starts the ferret, and the ferret after', async () => {
+    const { seen, held, make } = rig();
+    await make().press('F1', 2_000);
+    expect(seen.rowsAtStart).toEqual([[{ state: 'starting', ferret: null }]]);
+    expect(held().repairs).toEqual([
+      { generation: 2, at: 2_000, sha: SHA, ferret: 'f-fix', startedAt: null, state: 'working' },
+    ]);
+  });
+
+  it('is one repair for a second press, and the same ferret', async () => {
+    const { seen, held, make } = rig();
+    const repair = make();
+    const first = await repair.press('F1', 2_000);
+    const second = await repair.press('F1', 2_000);
+    expect(second).toEqual(first);
+    expect(held().repairs).toHaveLength(1);
+    expect(seen.started).toHaveLength(1);
+  });
+
+  it('goes on after a restart in the middle of the start: the row stands, a fresh object starts the SAME request', async () => {
+    const { seen, held, world, make } = rig();
+    world.startThrows = true;
+    await expect(make().press('F1', 2_000)).rejects.toThrow('went down');
+    expect(held().repairs[0]).toMatchObject({ state: 'starting', ferret: null });
+    world.startThrows = false;
+    const fresh = make();
+    await fresh.settle();
+    expect(held().repairs[0]).toMatchObject({ state: 'working', ferret: 'f-fix' });
+    expect(new Set(seen.started.map(request => request.requestId)).size).toBe(1);
+    // A second press now finds it.
+    expect(await fresh.press('F1', 2_000)).toEqual({ kind: 'started', ferret: 'f-fix' });
+  });
+
+  it('is found again after a restart once it ended, and finished by a fresh object', async () => {
+    const { seen, held, make } = await ended();
+    await make().settle();
+    expect(seen.landed).toEqual([NEW_SHA]);
+    expect(seen.handed).toHaveLength(1);
+    expect(held().repairs[0]?.state).toBe('done');
+  });
+
+  it('looks for repairs under way once after a start, never again every time', async () => {
+    const { seen, world, make } = rig();
+    world.run = run({ state: 'passed' });
+    const repair = make();
+    await repair.settle();
+    await repair.settle();
+    await repair.settle();
+    expect(seen.endedAsked).toBe(1);
   });
 
   it('does nothing on an item of an older pass, and starts no ferret', async () => {
-    const { seen, repair } = rig();
-    expect(await repair.press('F1', 1_000)).toEqual({ kind: 'nothing', why: 'a newer result has replaced this one' });
+    const { seen, make } = rig();
+    expect(await make().press('F1', 1_000)).toEqual({ kind: 'nothing', why: 'a newer result has replaced this one' });
     expect(seen.started).toEqual([]);
     expect(seen.opened).toEqual([]);
   });
 
   it('does nothing when there is no note, no passed run, or no commit', async () => {
-    expect(await rig({ book: book([], [attempt(2, 1, SHA)]) }).repair.press('F1', 1_000)).toEqual({
+    expect(await rig(book([], [attempt(2, 1, SHA)])).make().press('F1', 1_000)).toEqual({
       kind: 'nothing',
       why: 'there are no small notes',
     });
-    expect(await rig({ run: run() }).repair.press('F1', 2_000)).toEqual({ kind: 'nothing', why: 'the loop has not passed' });
-    expect(await rig({ run: undefined }).repair.press('F1', 2_000)).toEqual({ kind: 'nothing', why: 'the loop has not passed' });
-    expect(await rig({ book: book([weighing(2, 2, ['n'])]) }).repair.press('F1', 2_000)).toEqual({
+    const active = rig();
+    active.world.run = run();
+    expect(await active.make().press('F1', 2_000)).toEqual({ kind: 'nothing', why: 'the loop has not passed' });
+    const none = rig();
+    none.world.run = undefined;
+    expect(await none.make().press('F1', 2_000)).toEqual({ kind: 'nothing', why: 'the loop has not passed' });
+    expect(await rig(book([weighing(2, 2, ['n'])])).make().press('F1', 2_000)).toEqual({
       kind: 'nothing',
       why: 'the passed commit cannot be read',
     });
   });
 
-  it('says why when the folder cannot be made or the ferret cannot be started', async () => {
-    const noFolder = rig();
-    noFolder.world.openRefused = true;
-    expect(await noFolder.repair.press('F1', 2_000)).toMatchObject({ kind: 'refused', why: expect.stringContaining('the base is gone') });
-    const noRoom = rig();
-    noRoom.world.startRefused = true;
-    expect(await noRoom.repair.press('F1', 2_000)).toEqual({ kind: 'refused', why: 'no room' });
+  it('says why when the folder cannot be made, and tries again for ten minutes', async () => {
+    const { world, held, make } = rig();
+    world.openRefused = true;
+    expect(await make().press('F1', 2_000)).toMatchObject({ kind: 'refused', why: expect.stringContaining('the base is gone') });
+    expect(held().repairs[0]?.state).toBe('starting');
+  });
+
+  it('waits for room without a clock and without a result, and starts by itself when there is room', async () => {
+    const { seen, world, held, make } = rig();
+    world.startRefusal = 'waits';
+    const repair = make();
+    expect(await repair.press('F1', 2_000)).toEqual({ kind: 'nothing', why: 'it waits for room and starts by itself' });
+    world.now += 3 * 60 * MINUTE;
+    await repair.settle();
+    expect(seen.handed).toEqual([]);
+    expect(held().repairs[0]?.state).toBe('starting');
+    world.startRefusal = undefined;
+    await repair.settle();
+    expect(held().repairs[0]).toMatchObject({ state: 'working', ferret: 'f-fix' });
+  });
+
+  it('ends at once, with a result, when its own ferret failed at its start', async () => {
+    const { seen, world, make } = rig();
+    world.startRefusal = 'over';
+    expect(await make().press('F1', 2_000)).toMatchObject({ kind: 'refused' });
+    expect(seen.handed).toHaveLength(1);
+    expect(seen.handed[0]?.record.words).toContain('could not be finished');
   });
 
   it('hands in nothing while its ferret runs', async () => {
-    const { seen, repair } = rig();
+    const { seen, make } = rig();
+    const repair = make();
     await repair.press('F1', 2_000);
     await repair.settle();
     expect(seen.handed).toEqual([]);
   });
 
-  it('puts what the ferret committed on the loop’s branch and hands in a NEW result, once', async () => {
-    const { seen, world, repair } = rig();
-    await repair.press('F1', 2_000);
-    world.standing = 'ended';
+  it('runs the project’s checks ITSELF on exactly the commit, and a green one is put on the branch with a new result, once', async () => {
+    const { seen, held, repair } = await ended();
     await repair.settle();
     await repair.settle();
+    expect(seen.ranOn).toEqual(['unit']);
     expect(seen.landed).toEqual([NEW_SHA]);
     expect(seen.handed).toHaveLength(1);
-    expect(seen.handed[0]?.record).toMatchObject({ at: 2_001, checks: [], notes: [] });
-    expect(seen.handed[0]?.record.words).toContain('went through the small notes');
-    expect(seen.closed).toEqual([2 + REPAIR_GENERATION_OFFSET]);
+    expect(seen.handed[0]?.record).toMatchObject({ at: 2_001, checks: ['unit'], notes: [] });
+    expect(seen.handed[0]?.record.words).toContain('Its 1 check passed. No review read the repair.');
+    expect(seen.closed).toEqual([{ generation: 2, repair: 2_000 }]);
+    expect(held().repairs[0]?.state).toBe('done');
   });
 
-  it('says it changed nothing when the ferret committed nothing, and puts nothing on the branch', async () => {
-    const { seen, world, repair } = rig();
-    await repair.press('F1', 2_000);
-    world.standing = 'gone';
+  it('tells the lead ONCE that there is a further commit on the branch, and how to take it', async () => {
+    const { seen, repair } = await ended();
+    await repair.settle();
+    expect(seen.told).toHaveLength(1);
+    expect(seen.told[0]?.kind).toBe('repair:2000');
+    expect(seen.told[0]?.text).toContain(NEW_SHA);
+    expect(seen.told[0]?.text).toContain('loop/F1');
+    expect(seen.told[0]?.text).toContain('already took the first one');
+  });
+
+  it('does NOT put a red commit on the branch: it is kept, the result says so, the lead is not told of a further commit', async () => {
+    const { seen, world, repair } = await ended();
+    world.redChecks = true;
+    await repair.settle();
+    expect(seen.landed).toEqual([]);
+    expect(seen.told).toEqual([]);
+    expect(seen.handed[0]?.record.words).toContain('checks failed');
+    expect(seen.handed[0]?.record.words).toContain('NOT put on loop/F1');
+    expect(seen.handed[0]?.record.words).toContain(NEW_SHA.slice(0, 12));
+    expect(seen.handed[0]?.record.checks).toEqual([]);
+  });
+
+  it('says it changed nothing when the ferret committed nothing, and runs and lands nothing', async () => {
+    const { seen, world, repair } = await ended();
     world.squash = { kind: 'nothing-changed' };
     await repair.settle();
+    expect(seen.ranOn).toEqual([]);
     expect(seen.landed).toEqual([]);
     expect(seen.handed[0]?.record.words).toContain('changed nothing');
   });
 
-  it('tries again when the Board cannot take the result yet, with the same time', async () => {
-    const { seen, world, repair } = rig();
-    await repair.press('F1', 2_000);
-    world.standing = 'ended';
+  it('puts nothing on the branch while a NEWER run of the task stands, and keeps the commit', async () => {
+    const { seen, world, repair } = await ended();
+    world.run = run({ state: 'active', generation: 3 });
+    await repair.settle();
+    expect(seen.landed).toEqual([]);
+    expect(seen.ranOn).toEqual([]);
+    expect(seen.told).toEqual([]);
+    expect(seen.handed[0]?.record.words).toContain('Nothing was put on loop/F1');
+    expect(seen.handed[0]?.record.words).toContain(NEW_SHA.slice(0, 12));
+  });
+
+  it('says so when the branch has gone on, and tells the lead nothing of a further commit', async () => {
+    const { seen, world, repair } = await ended();
+    world.land = { branch: 'loop/F1', standsElsewhere: { ref: 'refs/x' } };
+    await repair.settle();
+    expect(seen.handed[0]?.record.words).toContain('Nothing was put on loop/F1');
+    expect(seen.told).toEqual([]);
+  });
+
+  it('tries again when the Board cannot take the result yet, with the same time, and tells the lead once', async () => {
+    const { seen, world, held, repair } = await ended();
     world.boardDown = true;
     await repair.settle();
     expect(seen.handed).toEqual([]);
-    expect(seen.closed).toEqual([]);
+    expect(held().repairs[0]?.state).toBe('landed');
     expect(seen.warned).toHaveLength(1);
     world.boardDown = false;
     await repair.settle();
     expect(seen.handed.map(each => each.record.at)).toEqual([2_001]);
+    expect(new Set(seen.told.map(each => each.kind)).size).toBe(1);
+    expect(held().repairs[0]?.state).toBe('done');
+  });
+
+  it('stops a ferret that runs longer than its minutes, counted from when it RUNS, and says so', async () => {
+    const { seen, world, held, make } = rig();
+    const repair = make();
+    await repair.press('F1', 2_000);
+    // In the start line: no minutes pass.
+    world.waitsFor = 'room';
+    world.now += 10 * 60 * MINUTE;
+    await repair.settle();
+    expect(seen.stopped).toEqual([]);
+    expect(held().repairs[0]?.startedAt).toBeNull();
+    world.waitsFor = undefined;
+    await repair.settle();
+    expect(held().repairs[0]?.startedAt).toBe(world.now);
+    world.now += 89 * MINUTE;
+    await repair.settle();
+    expect(seen.stopped).toEqual([]);
+    world.now += 2 * MINUTE;
+    await repair.settle();
+    expect(seen.stopped).toEqual(['f-fix']);
+    expect(seen.landed).toEqual([]);
+    expect(seen.handed[0]?.record.words).toContain('ran longer than 90 minutes and was stopped');
+    expect(seen.handed[0]?.record.words).toContain('kept under');
+  });
+
+  it('keeps waiting for a ferret that cannot be stopped yet, and says nothing meanwhile', async () => {
+    const { seen, world, make } = rig();
+    const repair = make();
+    await repair.press('F1', 2_000);
+    await repair.settle();
+    world.now += 91 * MINUTE;
+    world.stopLeft = 1;
+    await repair.settle();
+    expect(seen.handed).toEqual([]);
+    world.stopLeft = 0;
+    await repair.settle();
+    expect(seen.handed).toHaveLength(1);
+  });
+
+  it('gives up after ten minutes of the SAME error, stops the ferret and says what happened', async () => {
+    const { seen, world, repair } = await ended();
+    world.openRefused = true;
+    await repair.settle();
+    world.now += REPAIR_TROUBLE_MS - 1;
+    await repair.settle();
+    expect(seen.handed).toEqual([]);
+    world.now += 2;
+    await repair.settle();
+    expect(seen.stopped).toEqual(['f-fix']);
+    expect(seen.handed).toHaveLength(1);
+    expect(seen.handed[0]?.record.words).toContain('could not be finished: its folder could not be opened');
+    expect(seen.landed).toEqual([]);
+  });
+
+  it('does not count ten minutes across a step that worked in between', async () => {
+    const { seen, world, repair } = await ended();
+    world.squashError = true;
+    await repair.settle();
+    world.now += 9 * MINUTE;
+    world.squashError = false;
+    world.redChecks = true;
+    await repair.settle();
+    expect(seen.stopped).toEqual([]);
+    expect(seen.handed[0]?.record.words).toContain('checks failed');
+  });
+
+  it('ends with a result and a stopped ferret when the lead is gone, and waits while the roster is not known', async () => {
+    const { seen, world, make } = rig();
+    const repair = make();
+    await repair.press('F1', 2_000);
+    world.lead = 'unknown';
+    await repair.settle();
+    expect(seen.stopped).toEqual([]);
+    expect(seen.handed).toEqual([]);
+    world.lead = 'gone';
+    await repair.settle();
+    expect(seen.stopped).toEqual(['f-fix']);
+    expect(seen.handed[0]?.record.words).toContain('lead lead-1 no longer exists');
+    expect(seen.landed).toEqual([]);
+  });
+
+  it('answers a press on a repair that is done with nothing', async () => {
+    const { seen, repair } = await ended();
+    await repair.settle();
+    expect(await repair.press('F1', 2_000)).toEqual({ kind: 'nothing', why: 'this result was repaired already' });
+    expect(seen.started).toHaveLength(1);
   });
 });

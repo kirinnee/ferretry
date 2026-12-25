@@ -114,7 +114,11 @@ interface Standing {
   readonly folder: TryFolder;
 }
 
-const epochOf = ({ run, round, plan }: Pick<Step, 'run' | 'round' | 'plan'>): Epoch => ({
+const epochOf = ({
+  run,
+  round,
+  plan,
+}: Pick<Step, 'run' | 'round'> & { readonly plan: Pick<ReadPlan, 'digest'> }): Epoch => ({
   task: run.task,
   generation: run.generation,
   n: round.n,
@@ -122,12 +126,21 @@ const epochOf = ({ run, round, plan }: Pick<Step, 'run' | 'round' | 'plan'>): Ep
   spec: plan.digest,
 });
 
+const keyOf = ({ task, generation }: Pick<RoundRunRow, 'task' | 'generation'>): string => `${task}:${String(generation)}`;
+
 const tryRunOf = (run: Pick<RoundRunRow, 'task' | 'generation' | 'lead' | 'config'>): TryRun => ({
   task: run.task,
   generation: run.generation,
   lead: run.lead,
   folder: run.config.folder,
 });
+
+/** A round the program judged good, with the commit and the plan it was judged on. */
+interface Passed {
+  readonly round: RoundRecord;
+  readonly sha: string;
+  readonly spec: string;
+}
 
 /** What a round came to. `others`: what is wrong beside the open faults. */
 interface Judged {
@@ -148,8 +161,15 @@ export class RebuildEngine {
   /** The finished runs whose folder could not be saved: said once, tried at every look. */
   private readonly stays = new Set<string>();
   private lookedBack = false;
-  /** What goes wrong for a run right now, and since when. Only a clock: after a restart it begins again. */
-  private readonly troubles = new Map<string, { readonly what: string; readonly since: number; now: boolean }>();
+  /**
+   * What goes wrong for a task, and since when: a clock for each thing, so two that take turns never start each other's again. A step
+   * without any ends them all. Only clocks: after a restart they begin again.
+   */
+  private readonly troubles = new Map<string, Map<string, number>>();
+  /** The tasks whose last step met a trouble. */
+  private readonly troubled = new Set<string>();
+  /** The finished runs somebody still works for: asked again at every look, however long ago they ended. */
+  private readonly later = new Map<string, { readonly task: string; readonly generation: number }>();
 
   constructor(private readonly deps: EngineDeps) {
     this.keeper = new Seats(deps);
@@ -195,10 +215,9 @@ export class RebuildEngine {
           }
           const under = this.driving.get(task);
           if (under !== undefined) [under.again, under.generation] = [false, run.generation];
-          const trouble = this.troubles.get(task);
-          if (trouble !== undefined) trouble.now = false;
+          this.troubled.delete(task);
           const went = await this.step(run);
-          if (this.troubles.get(task)?.now === false) this.troubles.delete(task);
+          if (!this.troubled.has(task)) this.troubles.delete(task);
           if (went === 'waits' && this.driving.get(task)?.again !== true) break;
         }
       } catch (error) {
@@ -216,14 +235,14 @@ export class RebuildEngine {
   private async failed(task: string, error: string): Promise<void> {
     const what = 'a step of the loop';
     this.deps.warn('a loop step failed', { task, error });
-    if (this.troubles.get(task)?.what !== what) {
-      this.troubles.set(task, { what, since: this.deps.nowMs(), now: true });
-      return;
-    }
+    this.raise(task, what);
     if (!this.overdue(task, what)) return;
     try {
       const run = await this.deps.runs.get(task);
-      if (run?.state === 'active') await this.end(run, 'stopped', `${what} fails again and again: ${error}`);
+      if (run?.state !== 'active') return;
+      // A book that cannot be read says nothing of a pass.
+      const passed = await this.passedOf(run, await this.deps.rounds.latestRound(task)).catch(() => undefined);
+      if (passed === undefined) await this.end(run, 'stopped', `${what} fails again and again: ${error}`);
     } catch (again) {
       this.deps.warn('a loop that fails could not be stopped yet', { task, error: String(again) });
     }
@@ -233,6 +252,10 @@ export class RebuildEngine {
 
   async step(run: RoundRunRow): Promise<Went> {
     const { board, choice, ferrets, rounds, books, nowMs } = this.deps;
+    const round = await rounds.latestRound(run.task);
+    // Asked before anything that may stop the loop: a build that passed is never lost to a deadline or a change while it is handed over.
+    const passed = await this.passedOf(run, round);
+    if (passed !== undefined) return await this.pass(run, passed);
     const facts = await board.facts(run.task);
     if (facts === undefined) return await this.end(run, 'stopped', `${run.task} is gone from the board`);
     // Gone only in a complete roster: while the records are still loading after a restart, the run stays exactly as it is.
@@ -248,7 +271,6 @@ export class RebuildEngine {
     const settings = this.deps.settings(run.project);
     const plan = planOf(facts, settings);
     if (!plan.ok) return await this.end(run, 'stopped', plan.error.join('; '));
-    const round = await rounds.latestRound(run.task);
     const mine = round !== undefined && round.generation === run.generation;
     if (mine && round.specDigest !== plan.value.digest)
       return await this.end(run, 'stopped', 'the plan changed: start the loop again on the new one');
@@ -570,7 +592,11 @@ export class RebuildEngine {
     const sha = round.headSha;
     if (sha === null) return await this.unfinished(step, 'the build is not there any more');
     const { faults, ...verdict } = await this.verdict(step, sha);
-    if (verdict.pass) return await this.pass(step, sha);
+    if (verdict.pass) {
+      if (!(await this.holds(step))) return 'waits';
+      await this.deps.books.putTry(run.task, at(step), { passed: true }, this.deps.nowMs());
+      return 'on';
+    }
     const played = await this.history.played(run);
     const failed = played.failed + 1;
     const limit = evaluateLimits({
@@ -618,30 +644,44 @@ export class RebuildEngine {
     return landed ? 'on' : 'waits';
   }
 
-  private async pass(step: Step, sha: string): Promise<Went> {
-    const { run, round, plan } = step;
-    if (!(await this.holds(step))) return 'waits';
-    const landed = await this.deps.tries.land(tryRunOf(run), sha);
-    if (!landed.ok) {
-      if (!this.overdue(run.task, 'the branch for the passed commit'))
-        return await this.trouble(step, 'the branch for the passed commit', landed.error, 'the loop passes without it');
-      // It passed all the same: the words of the pass name where the commit is kept (`start.ts`).
-      this.deps.warn('the passed commit could not be put on its branch', { task: run.task, error: landed.error });
+  /** The round of a run that was judged good and only has to be handed over, read from the book: a restart knows it too. */
+  private async passedOf(run: RoundRunRow, round: RoundRecord | undefined): Promise<Passed | undefined> {
+    if (round?.generation !== run.generation || round.state !== 'judging') return undefined;
+    const { headSha: sha, specDigest: spec } = round;
+    if (sha === null || spec === null) return undefined;
+    const { tries } = await this.deps.books.read(run.task);
+    return tries.find(isAt({ run, round }))?.passed === true ? { round, sha, spec } : undefined;
+  }
+
+  /** The end of a passed loop. Its branch and its result item share ONE clock: when it is over the loop passes without them and says so. */
+  private async pass(run: RoundRunRow, { round, sha, spec }: Passed): Promise<Went> {
+    const { ledger, tries, results, warn, nowMs } = this.deps;
+    const epoch = epochOf({ run, round, plan: { digest: spec } });
+    if (!(await ledger.holds(epoch))) return 'waits';
+    const landed = await tries.land(tryRunOf(run), sha).catch((error: unknown) => err(String(error)));
+    const unshown = await results.passed(run, sha).then(
+      () => undefined,
+      (error: unknown) => String(error),
+    );
+    const failing = [
+      ...(landed.ok ? [] : [`its branch: ${landed.error}`]),
+      ...(unshown === undefined ? [] : [`the result item: ${unshown}`]),
+    ];
+    if (failing.length > 0) {
+      const what = 'the end of the passed loop';
+      if (!this.overdue(run.task, what))
+        return await this.troubleOf({ run, round }, what, failing.join('; '), 'the loop passes without it');
+      // The words of the pass name where the commit is kept when its branch does not hold it (`start.ts`).
+      warn('a passed loop ends without its branch or its result item', { task: run.task, error: failing.join('; ') });
     }
     const told = { round: round.n, visit: round.visit, terminal: true, recipient: run.lead } as const;
     const missing: OutboxEntry[] = [];
-    try {
-      await this.deps.results.passed(run, sha);
-    } catch (error) {
-      if (!this.overdue(run.task, 'the result for the owner'))
-        return await this.trouble(step, 'the result for the owner', String(error), 'the loop passes without it');
-      // A build that passed is never turned into a stop because its result could not be shown.
-      this.deps.warn('the result of a passed loop could not be handed in', { task: run.task, error: String(error) });
-      const text = `The loop passed, but the result item could not be shown to the owner (${String(error)}): tell them yourself.`;
+    if (unshown !== undefined) {
+      const text = `The loop passed, but the result item could not be shown to the owner (${unshown}): tell them yourself.`;
       missing.push({ ...told, kind: 'no-result', message: { type: 'text', text, note: true, wake: true } });
     }
-    await this.deps.ledger.decide(run, epochOf(step), { state: 'passed', reason: `passed on ${sha}`, at: this.deps.nowMs() }, [
-      { ...told, kind: 'pass', message: { type: 'pass', sha, spec: plan.digest, unverified: 0, pr: null } },
+    await ledger.decide(run, epoch, { state: 'passed', reason: `passed on ${sha}`, at: nowMs() }, [
+      { ...told, kind: 'pass', message: { type: 'pass', sha, spec, unverified: 0, pr: null } },
       ...missing,
     ]);
     await this.clear();
@@ -780,7 +820,7 @@ export class RebuildEngine {
   // ── telling the lead ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
   /** Once per round and key, by the outbox: a line about a moment goes with the moment. */
-  private async tell({ run, round }: Step, kind: string, text: string): Promise<void> {
+  private async tell({ run, round }: Pick<Step, 'run' | 'round'>, kind: string, text: string): Promise<void> {
     await this.deps.ledger.enqueue(
       run,
       {
@@ -800,29 +840,34 @@ export class RebuildEngine {
     return 'waits';
   }
 
-  /** The same thing has gone wrong for as long as it may. */
-  private overdue(task: string, what: string): boolean {
-    const held = this.troubles.get(task);
-    return held?.what === what && this.deps.nowMs() - held.since >= TROUBLE_MS;
+  /** The clock of this one thing begins now, unless it runs already. */
+  private raise(task: string, what: string): void {
+    this.troubled.add(task);
+    const clocks = this.troubles.get(task) ?? new Map<string, number>();
+    if (!clocks.has(what)) clocks.set(what, this.deps.nowMs());
+    this.troubles.set(task, clocks);
   }
 
-  /**
-   * Something is wrong that waiting may not cure: told once, tried again at every look, and after {@link TROUBLE_MS} the loop stops
-   * (unless the caller goes on by itself then, and says so in `then`).
-   */
-  private async trouble(step: Step, what: string, why: string, then = 'the loop stops'): Promise<Went> {
-    const { run, round } = step;
-    if (this.overdue(run.task, what)) {
-      this.troubles.delete(run.task);
-      return await this.end(run, 'stopped', `${what}: ${why}`);
-    }
-    const held = this.troubles.get(run.task);
-    if (held?.what === what) held.now = true;
-    else this.troubles.set(run.task, { what, since: this.deps.nowMs(), now: true });
+  /** The same thing has gone wrong for as long as it may. */
+  private overdue(task: string, what: string): boolean {
+    const since = this.troubles.get(task)?.get(what);
+    return since !== undefined && this.deps.nowMs() - since >= TROUBLE_MS;
+  }
+
+  /** Something is wrong that waiting may not cure: told once, tried again at every look, and after {@link TROUBLE_MS} the loop stops. */
+  private async trouble(step: Step, what: string, why: string): Promise<Went> {
+    return this.overdue(step.run.task, what)
+      ? await this.end(step.run, 'stopped', `${what}: ${why}`)
+      : await this.troubleOf(step, what, why, 'the loop stops');
+  }
+
+  /** `then`: what the caller does when the time is over. */
+  private async troubleOf(at: Pick<Step, 'run' | 'round'>, what: string, why: string, then: string): Promise<Went> {
+    this.raise(at.run.task, what);
     await this.tell(
-      step,
+      at,
       `trouble:${what}`,
-      `Round ${String(round.n)}: ${what}: ${why}. It is tried again for ${String(TROUBLE_MS / 60_000)} minutes, then ${then}.`,
+      `Round ${String(at.round.n)}: ${what}: ${why}. It is tried again for ${String(TROUBLE_MS / 60_000)} minutes, then ${then}.`,
     );
     return 'waits';
   }
@@ -918,6 +963,7 @@ export class RebuildEngine {
     const epoch = step === undefined ? undefined : epochOf(step);
     await this.deps.ledger.decide(run, epoch, { ...outcome, at: this.deps.nowMs() }, [entry]);
     await this.clear();
+    this.troubles.delete(run.task);
     this.deps.changed(run.task);
     return 'on';
   }
@@ -962,12 +1008,15 @@ export class RebuildEngine {
     await this.stopLeft();
     // The first look of a daemon goes back to the beginning: it may have been off for days since the end it did not finish clearing.
     const since = this.lookedBack ? nowMs() - FOLDER_LOOK_MS : 0;
-    for (const { task, generation } of await seats.finishedSince(since)) {
-      const key = `${task}:${String(generation)}`;
+    const finished = [...(await seats.finishedSince(since)), ...this.later.values()].map(run => [keyOf(run), run] as const);
+    for (const [key, { task, generation }] of new Map(finished)) {
       // A step of this very run may still be at work in its folder, also when a newer run has begun.
       if (this.driving.get(task)?.generation === generation || this.emptied.has(key)) continue;
       const run = await runs.get(task);
-      if (run === undefined || (await this.isEmptied(run, generation))) this.emptied.add(key);
+      if (run === undefined || (await this.isEmptied(run, generation))) {
+        this.emptied.add(key);
+        this.later.delete(key);
+      } else this.later.set(key, { task, generation });
     }
     this.lookedBack = true;
   }
@@ -986,10 +1035,10 @@ export class RebuildEngine {
     // One that could not be stopped, or that somebody woke again after the end, still works in it.
     for (const ferret of await seats.ferretsOf(run.task, run.generation)) if ((await ferrets.living(ferret)) > 0) return false;
     const closed = await tries.close(tryRunOf(run));
-    const isNews = isEarlier || (run.state !== 'passed' && nowMs() - (run.endedAt ?? 0) <= FOLDER_LOOK_MS);
+    const key = keyOf(run);
+    const isNews = isEarlier || (run.state !== 'passed' && (this.later.has(key) || nowMs() - (run.endedAt ?? 0) <= FOLDER_LOOK_MS));
     const whose = isEarlier ? 'From an earlier loop of this task: ' : '';
     if (!closed.ok) {
-      const key = `${run.task}:${String(run.generation)}`;
       if (!this.stays.has(key)) warn('the folder of a finished loop still stands', { task: run.task, error: closed.error });
       this.stays.add(key);
       if (isNews)

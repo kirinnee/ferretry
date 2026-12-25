@@ -42,6 +42,11 @@ export interface LoopParts {
 export interface TryRun {
   readonly task: string;
   readonly generation: number;
+  /**
+   * Set for a REPAIR of one pass (the time of that pass, ms): its folder and refs have names of their own (`RunName`), so no run's
+   * open, close or look at ended runs ever takes it, and it never takes a run's.
+   */
+  readonly repair?: number;
   readonly lead: string;
   /** The lead's own folder: only its repository is used, never its files, branch or index. */
   readonly folder: string;

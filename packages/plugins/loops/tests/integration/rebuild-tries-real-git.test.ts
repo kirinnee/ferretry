@@ -12,6 +12,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { lstat, readdir, rm, stat } from 'node:fs/promises';
@@ -503,6 +504,35 @@ describe('nothing may be lost in git', () => {
     expect(keptPaths(f.folder)).toContain('table.gen');
   });
 
+  test('a file that was only staged with add -f is in the one commit and is kept, also with a strange name', async () => {
+    const f = fixture({ 'a.txt': 'a\n', '.gitignore': '*.gen\n' });
+    const folder = await opened(f);
+    for (const name of ['table.gen', 'two words é.gen', 'gone.gen']) writeFileSync(join(folder.path, name), 'needed\n');
+    git(folder.path, 'add', '-f', 'table.gen', 'two words é.gen', 'gone.gen');
+    rmSync(join(folder.path, 'gone.gen'));
+    writeFileSync(join(folder.path, 'never-staged.gen'), 'made by a tool\n');
+    const one = await folder.squash('Build F12');
+    const sha = one.ok && one.value.kind === 'commit' ? one.value.sha : '';
+    const names = git(f.folder, '-c', 'core.quotePath=false', 'ls-tree', '-r', '--name-only', sha).split('\n');
+    expect(names).toEqual(['.gitignore', 'a.txt', 'table.gen', 'two words é.gen']);
+    expect((await folder.reset(2)).ok).toBe(true);
+    expect(keptPaths(f.folder)).toContain('table.gen');
+  });
+
+  test('a merge the builder left half done is saved and does not stop the next round', async () => {
+    const f = fixture();
+    const folder = await opened(f);
+    writeFileSync(join(folder.path, 'a.txt'), 'one\n');
+    git(folder.path, 'stash');
+    writeFileSync(join(folder.path, 'a.txt'), 'two\n');
+    git(folder.path, 'commit', '-q', '-a', '-m', 'two');
+    expect(() => git(folder.path, 'stash', 'apply')).toThrow();
+    expect(git(folder.path, 'ls-files', '--unmerged')).not.toBe('');
+    expect(await folder.reset(2)).toEqual({ ok: true, value: undefined });
+    expect(git(f.folder, 'show', 'refs/ferretry/loops/F12/g1/try-1:a.txt')).toContain('two');
+    expect(await folder.leftovers()).toEqual([]);
+  });
+
   test('a reset and a squash never move a branch the builder switched to', async () => {
     const f = fixture();
     const tree = git(f.folder, 'rev-parse', `${f.base}^{tree}`);
@@ -550,15 +580,23 @@ describe('nothing may be lost in git', () => {
     expect(existsSync(join(taken, 'note.txt'))).toBe(true);
   });
 
-  test.each(['index.lock', 'fy-loop-index.lock'])('a %s left by a killed git does not stand in the way', async name => {
+  test('an index.lock a killed git left goes when it is older than a minute; a fresh one stays, and nothing is lost', async () => {
     const f = fixture();
     const folder = await opened(f);
+    const lock = join(git(folder.path, 'rev-parse', '--absolute-git-dir'), 'index.lock');
     writeFileSync(join(folder.path, 'x.txt'), 'x\n');
-    writeFileSync(join(git(folder.path, 'rev-parse', '--absolute-git-dir'), name), '');
+    writeFileSync(lock, '');
+    const early = await folder.reset(2);
+    expect(!early.ok && early.error).toContain('index.lock');
+    expect(existsSync(lock)).toBe(true);
+    expect(existsSync(join(folder.path, 'x.txt'))).toBe(true);
+
+    const old = Date.now() / 1000 - 180;
+    utimesSync(lock, old, old);
     expect(await folder.reset(2)).toEqual({ ok: true, value: undefined });
     expect(git(f.folder, 'show', 'refs/ferretry/loops/F12/g1/try-1:x.txt')).toBe('x');
     writeFileSync(join(folder.path, 'y.txt'), 'y\n');
-    writeFileSync(join(git(folder.path, 'rev-parse', '--absolute-git-dir'), name), '');
+    writeFileSync(lock, '');
     const closed = await f.tries.close(f.run);
     expect(closed.ok).toBe(true);
     expect(existsSync(folder.path)).toBe(false);

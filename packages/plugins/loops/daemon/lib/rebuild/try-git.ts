@@ -5,7 +5,7 @@
  */
 import { err, milliseconds, ok, type Result } from '@ferretry/std';
 import type { Clock, SpawnPort } from '@ferretry/kernel/contract';
-import { CHECKS_EXCLUDE, commitRef, identityEnv, parseCommit, refRoot, sameCommit, type CommitFacts } from './tries.ts';
+import { CHECKS_EXCLUDE, commitRef, identityEnv, parseCommit, refRoot, sameCommit, type CommitFacts, type RunName } from './tries.ts';
 
 const SAFE = [
   '-c',
@@ -37,8 +37,11 @@ export interface TryGit {
     args: readonly string[],
     more?: { readonly env?: Readonly<Record<string, string>>; readonly stdin?: string },
   ): Promise<GitAnswer>;
-  /** Takes away one file of this folder's own git directory that THIS code made (a private index, its lock). Never another file. */
-  forget(path: string): Promise<void>;
+  /**
+   * Takes away one file of this folder's own git directory: a private index THIS code made, or a lock a killed git left (`when old`: only
+   * one that has not been touched for a minute). Never another file.
+   */
+  forget(path: string, when?: 'when old'): Promise<void>;
   /** The output (trimmed), or the sentence git said. */
   must(
     args: readonly string[],
@@ -67,9 +70,10 @@ export const tryGit = (host: GitHost, cwd: string): TryGit => {
   return {
     cwd,
     call,
-    forget: async path => {
+    forget: async (path, when) => {
+      const remove = when === undefined ? 'rm -f -- "$1"' : 'find "$1" -maxdepth 0 -type f -mmin +1 -exec rm -f -- {} \\;';
       try {
-        await host.spawn.run('sh', ['-c', 'rm -f -- "$1"', 'sh', path], { cwd: cwd as never, sealed: true });
+        await host.spawn.run('sh', ['-c', remove, 'sh', path], { cwd: cwd as never, sealed: true });
       } catch {
         // a file that cannot be taken away stays; the next call meets it again and says so
       }
@@ -95,32 +99,37 @@ export const treeOf = async (git: TryGit, name: string): Promise<Result<string, 
 /**
  * The tree of everything in the folder now: the folder's OWN commit (`HEAD`, so a file the builder committed with `git add -f` is
  * in it although a rule ignores it), plus every change and new file the ignore rules do not hide. It is built in a private index file
- * of the folder, so the lead's index, branch and files are never touched. The private file and its lock are this code's alone: a
- * killed git may have left them, so they are taken away before and after.
+ * of the folder, one for each call, so the lead's index, branch and files are never touched and two calls never meet. A file the builder
+ * staged with `git add -f` and did not commit is in no commit, and no rule lets it through: the folder's own index names it.
  */
 export const snapshotTree = async (git: TryGit): Promise<Result<string, string>> => {
   const dir = await git.must(['rev-parse', '--absolute-git-dir']);
   if (!dir.ok) return dir;
-  const index = `${dir.value}/fy-loop-index`;
+  const index = `${dir.value}/fy-loop-index-${crypto.randomUUID()}`;
   const env = { GIT_INDEX_FILE: index };
-  await git.forget(`${index}.lock`);
-  await git.forget(index);
   const made = await (async (): Promise<Result<string, string>> => {
     const read = await git.must(['read-tree', 'HEAD'], { env });
     if (!read.ok) return read;
     const added = await git.must(['add', '-A', '--', '.', CHECKS_EXCLUDE], { env });
     if (!added.ok) return added;
+    const forced = await git.call(['ls-files', '-z', '--cached', '--ignored', '--exclude-standard']);
+    if (forced.code !== 0) return err(`the staged files could not be read (${forced.err.trim().slice(0, 300)})`);
+    if (forced.out !== '') {
+      const taken = await git.must(['update-index', '--add', '--remove', '-z', '--stdin'], { env, stdin: forced.out });
+      if (!taken.ok) return taken;
+    }
     return await git.must(['write-tree'], { env });
   })();
   await git.forget(index);
+  await git.forget(`${index}.lock`);
   return made;
 };
 
 /**
  * Puts the folder back on `sha`: first off any branch the builder switched to (a reset on a branch would move the LEAD's branch),
- * then the files, then what is not tracked (ignored files such as node_modules stay). The caller has saved what stood there. A
- * `index.lock` left by a git that was killed is taken away once and the reset tried again: the builder has ended by now, so nothing
- * else holds it, and the work is already kept under a ref.
+ * then the files, then what is not tracked (ignored files such as node_modules stay). The caller has saved what stood there, so a merge
+ * the builder left half done is thrown away. An `index.lock` older than a minute was left by a git that was killed: it is taken away once
+ * and the reset tried again. A younger one may belong to a process that outlived its ferret, so the caller is told and asks again later.
  */
 export const resetTo = async (git: TryGit, sha: string): Promise<Result<void, string>> => {
   const locked = async (args: readonly string[]): Promise<Result<string, string>> => {
@@ -128,10 +137,10 @@ export const resetTo = async (git: TryGit, sha: string): Promise<Result<void, st
     if (done.ok || !done.error.includes('index.lock')) return done;
     const dir = await git.must(['rev-parse', '--absolute-git-dir']);
     if (!dir.ok) return done;
-    await git.forget(`${dir.value}/index.lock`);
+    await git.forget(`${dir.value}/index.lock`, 'when old');
     return await git.must(args);
   };
-  const off = await locked(['checkout', '--detach']);
+  const off = await locked(['checkout', '--force', '--detach']);
   if (!off.ok) return off;
   const back = await locked(['reset', '--hard', sha]);
   if (!back.ok) return back;
@@ -160,7 +169,7 @@ export const writeCommit = async (git: TryGit, host: GitHost, facts: CommitFacts
 export const keepCommit = async (
   git: TryGit,
   host: GitHost,
-  run: { readonly task: string; readonly generation: number },
+  run: RunName,
   facts: CommitFacts,
 ): Promise<Result<string, string>> => {
   const kept = await git.must(['for-each-ref', '--format=%(objectname)', `${refRoot(run)}/commit`]);
