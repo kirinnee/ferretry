@@ -1,5 +1,6 @@
 import { Button } from '@ferretry/app/ui';
 import { useState } from 'react';
+import { cannotBeAllowedHere } from './cannot-allow.ts';
 
 /** What pressing Confirm on one held edit came to. */
 export type ConfirmState =
@@ -9,16 +10,23 @@ export type ConfirmState =
 
 export const IDLE: ConfirmState = { status: 'idle' };
 
-/** Confirm for one held edit. A remote device is asked for a passkey by the shell around the call; nothing here asks. */
+/**
+ * Confirm for one held edit. A remote device is asked for a passkey by the shell around the call; nothing here asks. A change
+ * whose words say it cannot be allowed here gets NO Confirm (`changes`): the machine would refuse it after the passkey.
+ */
 export function ConfirmButton({
   state,
   onConfirm,
   name,
+  changes = [],
 }: {
   readonly state: ConfirmState;
   readonly onConfirm: () => void;
   readonly name: string;
+  /** The daemon's sentences for this edit. */
+  readonly changes?: readonly string[];
 }) {
+  if (cannotBeAllowedHere(changes)) return null;
   return (
     <>
       <Button
