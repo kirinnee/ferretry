@@ -102,7 +102,7 @@ export default implementDaemon(manifest, {
       moving: async ({ card: task, ...rest }) => await ctx.hooks.decide(CardMoving, { task: task, ...rest }),
       moved: ({ card: task, ...rest }) => kernel.events.publish(CardMoved, { task: task, ...rest }),
       product: 'ferretry',
-      rounds: () => ctx.hooks.contributions(RoundRoles).length > 0,
+      roundRoles: () => ctx.hooks.contributions(RoundRoles).map(contribution => contribution.item),
       defs,
       // Any board write wakes the planner: a freed block or a new task may let something start.
       onChanged: () => kickPlanner(),

@@ -58,6 +58,8 @@ export const workWorld = (
     readonly pause?: (ids: readonly TaskId[]) => Promise<void>;
     /** Told when a task a helper holds under his ask could not start after the triage (the holder and why). */
     readonly startRefused?: (task: Task, holder: string, sentence: string) => Promise<void>;
+    /** What is asked before a move is written (the wiring's `beforeMove`); absent: nothing. */
+    readonly beforeMove?: ConstructorParameters<typeof WorkService>[3];
   } = {},
 ) => {
   const store = new MemoryBoardStore(tasks);
@@ -156,7 +158,7 @@ export const workWorld = (
     options.pause === undefined ? {} : { pause: options.pause },
   );
   // As the daemon wires it: work starting on a topic asks the topic's word once, whichever way the task got there.
-  const work = new WorkService(workPorts, board, options.startRefused);
+  const work = new WorkService(workPorts, board, options.startRefused, options.beforeMove);
   return { store, ports, board, work, prove, rounds, spec, raised, reviews, roundRuns };
 };
 
