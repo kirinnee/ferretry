@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
-import { oneOffHash, oneOffTopicKey } from '@ferretry/core-asks/contract/v2';
+import { type AsksApiV2, oneOffHash, oneOffTopicKey } from '@ferretry/core-asks/contract/v2';
 import { oneOffAsksRig } from '../../../../../../../scripts/test-support/one-off-asks.ts';
 import { InputRequestFiles } from '../../../../contract/index.ts';
 import { InputAsksAdapter, inputRaiseKey, openInputCard } from '../../../../daemon/adapters/inputs/asks.ts';
@@ -38,9 +38,10 @@ async function fixture() {
     records: InputStateJournal,
     agendaItemId: AgendaId,
     state: InputRequest['state'] = 'pending',
+    requestId = ID,
   ) => {
     const request = {
-      id: ID,
+      id: requestId,
       sessionId: 'f1',
       agendaItemId,
       target: { kind: 'terminal', key: 'dev' },
@@ -55,7 +56,7 @@ async function fixture() {
     await records.publish(
       'f1',
       {
-        requestId: ID,
+        requestId,
         agendaItemId,
         sessionId: 'f1',
         target: request.target,
@@ -70,6 +71,9 @@ async function fixture() {
   };
   return { ...system, folder, connect, persist };
 }
+/** What an older build made beside an input card: a small agenda and its topic that say the same again. */
+const oldTwin = async (asks: { oneOff: NonNullable<AsksApiV2['oneOff']> }, key: string) =>
+  await asks.oneOff({ key, title: 'The same again', premise: 'p', after: 'a' });
 const successful = (result: Awaited<ReturnType<InputAsksAdapter['raise']>>): AgendaId => {
   expect(result.ok).toBe(true);
   if (!result.ok) throw new Error(result.message);
@@ -105,6 +109,7 @@ describe('producer-driven one-off reconciliation with real Vault and Asks SQLite
       const { adapter, asks, records } = f.connect();
       const first = successful(await adapter.raise('f1', card()));
       await f.persist(records, first);
+      await oldTwin(asks, inputRaiseKey(ID));
       const oldAgenda = (await asks.find({ key: `oneoff:${inputRaiseKey(ID)}`, state: ['open'] })).rows[0];
       const current = successful(await adapter.raise('f1', card({ generation: 1 })));
       await f.persist(records, current);
@@ -112,7 +117,7 @@ describe('producer-driven one-off reconciliation with real Vault and Asks SQLite
       await f.reopen(oldAgenda?.id as string);
       await adapter.sweep();
       expect((await asks.find({ key: `oneoff:${inputRaiseKey(ID)}`, state: ['open'] })).rows).toEqual([]);
-      expect((await asks.find({ key: `oneoff:${inputRaiseKey(ID, 1)}`, state: ['open'] })).rows).toHaveLength(1);
+      expect((await asks.find({ key: inputRaiseKey(ID, 1), state: ['open'] })).rows).toHaveLength(1);
       const before = await f.rig.db().read('SELECT id, state, version FROM asks ORDER BY id', []);
       await adapter.sweep();
       expect(await f.rig.db().read('SELECT id, state, version FROM asks ORDER BY id', [])).toEqual(before);
@@ -126,6 +131,7 @@ describe('producer-driven one-off reconciliation with real Vault and Asks SQLite
       const first = f.connect();
       const id = successful(await first.adapter.raise('f1', card()));
       await f.persist(first.records, id);
+      await oldTwin(first.asks, inputRaiseKey(ID));
       const record = JSON.parse(f.folder.raw(InputRequestFiles, ID) as string);
       delete record.card;
       f.folder.plant(InputRequestFiles, JSON.stringify(record), ID);
@@ -152,28 +158,48 @@ describe('producer-driven one-off reconciliation with real Vault and Asks SQLite
       await f.rig.dispose();
     }
   });
-  test('card plus topic survive a failed agenda write; fresh adapter startup creates exactly one agenda and repeating changes nothing', async () => {
+  test('a home of an older build: after the start each request stands once and unchanged, a cut after the first is finished by the next start, and one more start writes nothing', async () => {
     const f = await fixture();
     try {
-      f.failAgenda(true);
-      const first = f.connect();
-      const id = successful(await first.adapter.raise('f1', card()));
-      await f.persist(first.records, id);
-      expect((await first.asks.find({ key: `oneoff:${inputRaiseKey(ID)}`, state: ['open'] })).rows).toHaveLength(0);
+      const ids = ['1', '2', '3'].map(each => each.repeat(32));
+      const old = f.connect();
+      const cards: AgendaId[] = [];
+      for (const requestId of ids) {
+        const id = successful(await old.adapter.raise('f1', card({ requestId })));
+        await f.persist(old.records, id, 'pending', requestId);
+        await oldTwin(old.asks, inputRaiseKey(requestId));
+        cards.push(id);
+      }
+      const own = async () => await Promise.all(cards.map(async id => await old.asks.show(id as never)));
+      const before = await own();
+      const twins = async () => (await old.asks.find({ keyPrefix: 'oneoff:', state: ['open'] })).rows.length;
+      expect(await twins()).toBe(3);
+
+      // the start is cut after the first request
       await f.rig.restart();
-      f.failAgenda(false);
+      await f.connect().adapter.reconcile(ids[0] as string);
+      expect(await twins()).toBe(2);
+      await f.rig.restart();
       const fresh = f.connect();
       await fresh.adapter.sweep();
-      expect((await fresh.asks.find({ key: `oneoff:${inputRaiseKey(ID)}`, state: ['open'] })).rows).toHaveLength(1);
-      const before = await f.rig.db().read('SELECT id, state, version FROM asks ORDER BY id', []);
-      await fresh.adapter.sweep();
-      expect(await f.rig.db().read('SELECT id, state, version FROM asks ORDER BY id', [])).toEqual(before);
+      expect(await twins()).toBe(0);
+      expect(await own()).toEqual(before);
+
+      await f.rig.restart();
+      const all = await f.rig.db().read('SELECT id, state, version FROM asks ORDER BY id', []);
+      await f.connect().adapter.sweep();
+      expect(await f.rig.db().read('SELECT id, state, version FROM asks ORDER BY id', [])).toEqual(all);
+
+      // a request that ends afterwards ends alone: the other two still stand
+      await f.persist(fresh.records, cards[0] as AgendaId, 'delivered', ids[0]);
+      await fresh.adapter.close('f1', cards[0] as AgendaId, 'Done');
+      expect((await own()).map(each => each?.state)).toEqual(['dismissed', 'open', 'open']);
     } finally {
       await f.rig.dispose();
     }
   });
 
-  test('topic-only partial write restores the missing card and agenda from producer metadata, preserving the topic', async () => {
+  test('topic-only partial write of an older build: the missing card comes back from producer metadata, no agenda is made, the topic stays', async () => {
     const f = await fixture();
     try {
       const first = f.connect();
@@ -198,7 +224,7 @@ describe('producer-driven one-off reconciliation with real Vault and Asks SQLite
       expect((await fresh.asks.find({ key: oneOffTopicKey(key), state: ['open'] })).rows.map(row => row.id)).toEqual([
         topic.id,
       ]);
-      expect((await fresh.asks.find({ key: `oneoff:${key}`, state: ['open'] })).rows).toHaveLength(1);
+      expect((await fresh.asks.find({ key: `oneoff:${key}`, state: ['open'] })).rows).toEqual([]);
       const current = await fresh.records.currentCard(ID);
       expect(current?.id).toBe(await openInputCard(fresh.asks, ID));
       expect((await fresh.records.history(() => true))[0]?.agendaItemId).toBe(current?.id);
@@ -213,6 +239,7 @@ describe('producer-driven one-off reconciliation with real Vault and Asks SQLite
       const first = f.connect();
       const old = successful(await first.adapter.raise('f1', card()));
       await f.persist(first.records, old);
+      await oldTwin(first.asks, inputRaiseKey(ID));
       await first.asks.close(old as never, { reason: 'withdrawn' }, { requestId: 'interrupted-close' });
       const current = successful(await first.adapter.raise('f1', card({ generation: 1 })));
       await f.persist(first.records, current);
@@ -223,7 +250,7 @@ describe('producer-driven one-off reconciliation with real Vault and Asks SQLite
       const oldTopic = (await fresh.asks.find({ key: oneOffTopicKey(inputRaiseKey(ID)), state: ['open'] })).rows[0];
       expect(oldTopic).toBeDefined();
       expect((await fresh.asks.find({ key: `oneoff:${inputRaiseKey(ID)}`, state: ['open'] })).rows).toEqual([]);
-      expect((await fresh.asks.find({ key: `oneoff:${inputRaiseKey(ID, 1)}`, state: ['open'] })).rows).toHaveLength(1);
+      expect((await fresh.asks.find({ key: inputRaiseKey(ID, 1), state: ['open'] })).rows).toHaveLength(1);
       expect((await fresh.topics.dueTopics('2099-01-01T00:00:00.000Z', 200)).map(row => row.id)).toContain(
         oldTopic?.id as string,
       );
@@ -231,9 +258,9 @@ describe('producer-driven one-off reconciliation with real Vault and Asks SQLite
       await f.persist(fresh.records, current, 'delivered');
       await fresh.adapter.close('f1', current, 'Done');
       expect((await fresh.asks.find({ keyPrefix: `oneoff:${inputRaiseKey(ID)}`, state: ['open'] })).rows).toEqual([]);
-      expect(
-        (await fresh.asks.find({ keyPrefix: oneOffTopicKey(inputRaiseKey(ID)), state: ['open'] })).rows,
-      ).toHaveLength(1);
+      expect((await fresh.asks.find({ keyPrefix: oneOffTopicKey(inputRaiseKey(ID)), state: ['open'] })).rows).toEqual(
+        [],
+      );
       // A subsequent generation still increments after a restart even if the service's in-memory former-card list reset.
       const next = successful(await fresh.adapter.raise('f1', card({ generation: 1 })));
       expect((await fresh.asks.show(next as never))?.raiseKey).toBe(inputRaiseKey(ID, 2));

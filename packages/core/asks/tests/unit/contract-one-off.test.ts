@@ -1,9 +1,10 @@
-import { expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import {
   AskFindQuerySchema,
   type OneOffAsks,
   RequestLine,
   closeRequest,
+  closeTwin,
   decodeCursor,
   encodeCursor,
   oneOffKey,
@@ -12,6 +13,7 @@ import {
   queryHash,
   sweepRequests,
 } from '../../contract/v2/index.ts';
+import { StubAsksV2Store, withOneOff } from '../../contract/testing/v2.ts';
 
 test('the key of a one-off request spells the producer’s key out, and reads back from it', () => {
   expect(oneOffKey('accounts.phone-approval:pa_1')).toBe('oneoff:accounts.phone-approval:pa_1');
@@ -315,4 +317,52 @@ test('a request this line holds is not closed even when the key was not held whe
   expect(await sweeping).toBe(false);
   await raising;
   expect(closed).toEqual([]);
+});
+
+describe('closeTwin: a request is said once', () => {
+  const KEY = 'accounts.phone-approval:pa_1';
+  /** The state an older build left: a request and the small agenda it made beside it. */
+  const pair = async () => {
+    const asks = withOneOff(new StubAsksV2Store().view('accounts'));
+    const own = await asks.raise(
+      { kind: 'notice', title: 'Willow wants to sign in', why: 'Approve it on your phone.', raisedBy: 'daemon' },
+      { requestId: 'raise-1', raiseKey: KEY },
+    );
+    await asks.oneOff?.({ key: KEY, title: 'Willow wants to sign in', premise: 'Approve it.', after: 'It ends.' });
+    const open = async () =>
+      (await asks.find({ state: ['open'], type: ['agenda', 'notice'], limit: 50 })).rows.map(row => row.id);
+    return { asks, own, open };
+  };
+
+  test('it closes the agenda beside an open request, once, and does not touch the request', async () => {
+    const w = await pair();
+    const before = await w.asks.show(w.own);
+    expect(await w.open()).toHaveLength(2);
+    expect(await closeTwin(w.asks, KEY)).toBe(true);
+    expect(await w.open()).toEqual([w.own]);
+    expect(await w.asks.show(w.own)).toEqual(before);
+    expect(await closeTwin(w.asks, KEY)).toBe(false);
+    expect(await w.open()).toEqual([w.own]);
+  });
+
+  test('the twin stays while it is the only one that says it: the request is over, or cannot be read', async () => {
+    const over = await pair();
+    await over.asks.close(over.own, { reason: 'dismissed' }, { requestId: 'over-1' });
+    expect(await closeTwin(over.asks, KEY)).toBe(false);
+    expect(await over.open()).toHaveLength(1);
+
+    const unread = await pair();
+    const asks: OneOffAsks = {
+      find: unread.asks.find.bind(unread.asks),
+      close: unread.asks.close.bind(unread.asks),
+      show: async () => undefined,
+    };
+    expect(await closeTwin(asks, KEY)).toBe(false);
+    // the request can be read, the twin cannot
+    const half = async (id: Parameters<OneOffAsks['show']>[0]) =>
+      id === unread.own ? await unread.asks.show(id) : undefined;
+    expect(await closeTwin({ ...asks, show: half }, KEY)).toBe(false);
+    expect(await closeTwin({ ...asks, find: async () => await Promise.reject(new Error('down')) }, KEY)).toBe(false);
+    expect(await unread.open()).toHaveLength(2);
+  });
 });
