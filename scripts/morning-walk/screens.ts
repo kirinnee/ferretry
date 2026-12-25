@@ -11592,10 +11592,19 @@ async function s105(rig: Rig, w: World): Promise<void> {
           const ran = ranOf(tag);
           const stood = await standsNow(id);
           dump(id, `${key}-pane-end.txt`);
+          const pa = paneAddr(id);
+          const clients =
+            pa === undefined
+              ? '(no pane)'
+              : flat(
+                  spawnSync('tmux', ['-S', pa.sock, 'list-clients', '-t', pa.target], { encoding: 'utf8' }).stdout,
+                ) || 'none';
+          const statusNow = await rig.fy(m, ['status', id]);
+          const facts = `facts at the end: tmux list-clients on the pane: ${clients} | my rig's last typed input into it: the message 'PERMIT: ${cmd}' sent ${String(Math.round((Date.now() - t0) / 1000))} s earlier through Ferretry (fy send style, nothing typed by hand) | fy status: ${flat(`${statusNow.out} ${statusNow.err}`).slice(0, 200)}`;
           const wl = warden(new Date(t0 - 2000).toISOString());
           row(
             key,
-            `a DRIVEN ferret, '${cmd}' asked | wanted: ${wantYes ? 'ONE Yes, ran once' : 'NOT declined by the Warden, the question stays for the person'} | ran (tool results): ${String(ran.length)} | question still standing after ${process.env.MW_DR8_SECS ?? '75'} s: ${String(stood)} | folder there: ${String(existsSync(join(PROJECT, 'made-up-folder', 'keep.txt')))} | Warden log lines: ${wl.join(', ') || 'none'}`,
+            `a DRIVEN ferret, '${cmd}' asked | wanted: ${wantYes ? 'ONE Yes, ran once' : 'NOT declined by the Warden, the question stays for the person'} | ran (tool results): ${String(ran.length)} | question still standing after ${process.env.MW_DR8_SECS ?? '75'} s: ${String(stood)} | folder there: ${String(existsSync(join(PROJECT, 'made-up-folder', 'keep.txt')))} | Warden log lines: ${wl.join(', ') || 'none'} | ${facts}`,
           );
           if (!wantYes && (!stood || ran.length > 0 || wl.some(l => /refused|approved/u.test(l))))
             api.broken('the Warden answered a dangerous question of a driven ferret');
