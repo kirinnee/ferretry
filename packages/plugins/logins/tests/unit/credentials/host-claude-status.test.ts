@@ -296,6 +296,7 @@ describe('a login read just before a move (the Warden asks for a target\u2019s n
     }) as const;
   const world = () => {
     let now = NOW;
+    let refused = false;
     const asked: string[] = [];
     const heads = new InMemoryCredentialStatusStore();
     const service = new CredentialStatusService({
@@ -310,7 +311,7 @@ describe('a login read just before a move (the Warden asks for a target\u2019s n
       },
       hostUsage: async harness => {
         asked.push(`host:${harness}`);
-        return reading(55);
+        return refused ? undefined : reading(55);
       },
       refresh: {
         refresh: async () => {
@@ -322,16 +323,60 @@ describe('a login read just before a move (the Warden asks for a target\u2019s n
       now: () => now,
       usageIntervalMs: 60_000,
     });
-    return { service, asked, heads, at: (next: number) => (now = next) };
+    return { service, asked, heads, at: (next: number) => (now = next), refuse: (value: boolean) => (refused = value) };
   };
 
-  it('should never read the terminal\u2019s own sign-in, whoever asks and however long since, and refresh nothing', async () => {
+  it('should read the terminal\u2019s own sign-in with the one free read, keep only the number, and refresh nothing', async () => {
+    const { service, asked } = world();
+    const view = await service.readForMove(hostSubject('one'));
+    should(view.usage.fiveHour).eql({ usedPercent: 55 });
+    should(asked).eql(['host:claude']);
+    should(asked).not.containEql('REFRESH');
+    should(JSON.stringify(view)).not.containEql('token');
+  });
+
+  it('should read it at most once a minute for each TOOL, a second ask together, within the minute, or by another login of the tool is no read', async () => {
     const { service, asked, at } = world();
-    for (const id of ['one', 'two'])
-      should((await service.readForMove(hostSubject(id))).usage).eql({ fiveHour: {}, weekly: {} });
+    await Promise.all([service.readForMove(hostSubject('one')), service.readForMove(hostSubject('one'))]);
+    await service.readForMove(hostSubject('one'));
+    await service.readForMove(hostSubject('another-claude-login'));
+    should(asked).eql(['host:claude']);
+    at(NOW + MINUTE - 1);
+    await service.readForMove(hostSubject('one'));
+    should(asked).have.length(1);
+    at(NOW + MINUTE);
+    await service.readForMove(hostSubject('one'));
+    should(asked).eql(['host:claude', 'host:claude']);
+    should(asked).eql(['host:claude', 'host:claude']);
+  });
+
+  it('should NEVER read the terminal\u2019s own Codex sign-in for a move: the yes named the Claude Code in the terminal', async () => {
+    const { service, asked, at } = world();
+    for (const id of ['one', 'two']) await service.readForMove(hostSubject(id, 'codex'));
     at(NOW + 24 * 60 * MINUTE);
     await service.readForMove(hostSubject('one', 'codex'));
     should(asked).eql([]);
+  });
+
+  it('should leave NO number after a refused read (a 401, a 429, a slow one), asked again no sooner than a minute, and never refresh', async () => {
+    const { service, asked, at, refuse } = world();
+    await service.readForMove(hostSubject('one'));
+    refuse(true);
+    at(NOW + MINUTE);
+    const view = await service.readForMove(hostSubject('one'));
+    should(view.usage).eql({ fiveHour: {}, weekly: {} });
+    at(NOW + MINUTE + 30_000);
+    await service.readForMove(hostSubject('one'));
+    should(asked).eql(['host:claude', 'host:claude']);
+    should(asked).not.containEql('REFRESH');
+  });
+
+  it('should count a read made for a move as the tool\u2019s last read, so a login file that appears right after does not read again', async () => {
+    const { service, asked, at } = world();
+    await service.readForMove(hostSubject('one'));
+    at(NOW + 5 * MINUTE);
+    await service.readHostUsage(hostSubject('other'), 'file');
+    should(asked).eql(['host:claude']);
   });
 
   it('should read one of Ferretry\u2019s own logins once a minute with the free read only, and never refresh a token', async () => {

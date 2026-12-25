@@ -755,7 +755,8 @@ export const HOST_FILE_READ_MS = 10 * 60 * 1_000;
 /**
  * How often one login's usage may be read on behalf of a move (the Warden, just before it moves a ferret off a login near its
  * limit, wants the target's number): at most once a minute for each login. Never by a timer; the caller asks, the read is the one
- * free usage read, and nothing but the number is kept. The terminal's own sign-in is never read for it.
+ * free usage read, and nothing but the number is kept. The terminal's own sign-in (`store: host`) is read the same way, through
+ * {@link readHostUsage}: only just before a move, at most once a minute for each tool, never a refresh, never a write to its file.
  */
 const MOVE_READ_MS = 60 * 1_000;
 
@@ -1003,15 +1004,26 @@ export class CredentialStatusService {
    * answer is numbers and is not login evidence, so it never touches the status. A read that brings none drops
    * the last: the terminal may be signed in to another account by now, whose limit the old number is not.
    *
-   * A `person` (Check now, a finished sign-in) always reads. A login `file` that appears reads at most once in
+   * A `person` (Check now, a finished sign-in) always reads. A `move` (the Warden, just before it moves a ferret) reads at most once a
+   * minute for each tool, whatever the logins are called. A login `file` that appears reads at most once in
    * {@link HOST_FILE_READ_MS} for each tool, whatever the login is called: a ferret can write a login file, take it away and
    * write it again, and must not make the owner's token go out as often as it likes.
    */
-  async readHostUsage(subject: CredentialSubject, by: 'person' | 'file'): Promise<CredentialStatusView> {
+  async readHostUsage(subject: CredentialSubject, by: 'person' | 'file' | 'move'): Promise<CredentialStatusView> {
     const { harness } = subject.resolution;
+    // The owner's yes for a move named the Claude Code in the terminal: the terminal's Codex sign-in is never read for a move.
+    if (by === 'move' && harness === 'codex') return await this.#view(subject, false);
     const askedAt = this.#hostAskedAt.get(harness);
     if (by === 'file' && askedAt !== undefined && this.ports.now() - askedAt < HOST_FILE_READ_MS)
       return await this.#view(subject, false);
+    if (by === 'move') {
+      // By TOOL, not by login: every login shared with the terminal is that one sign-in, so two of them are one read, not two.
+      const key = `host:${harness}`;
+      const movedAt = this.#moveAskedAt.get(key);
+      if (movedAt !== undefined && this.ports.now() - movedAt < MOVE_READ_MS) return await this.#view(subject, false);
+      // Marked before anything waits, so two asks together are one read.
+      this.#moveAskedAt.set(key, this.ports.now());
+    }
     // Marked before anything waits, so two files that appear together are one read.
     if (subject.resolution.store === 'host') this.#hostAskedAt.set(harness, this.ports.now());
     return await this.#flight.run(subject.id, async () => {
@@ -1030,11 +1042,11 @@ export class CredentialStatusService {
   /**
    * The free usage read of one login, asked for by a move that is about to be made (the number of a target). On demand only,
    * at most once a minute for each login. It never refreshes a token (a Codex login is read, not renewed) and keeps nothing but
-   * the number. The terminal's own sign-in is NEVER read here: the owner allowed that read for a login added, signed in or checked
-   * by a person, and for nothing else.
+   * the number. The terminal's own sign-in is read here too, through {@link readHostUsage}: the one free read, once a minute for
+   * each tool; a refused read leaves no number (the terminal may be signed in to another account by now) and its file is not touched.
    */
   async readForMove(subject: CredentialSubject): Promise<CredentialStatusView> {
-    if (subject.resolution.store === 'host') return await this.#view(subject, false);
+    if (subject.resolution.store === 'host') return await this.readHostUsage(subject, 'move');
     const asked = this.#moveAskedAt.get(subject.id);
     if (asked !== undefined && this.ports.now() - asked < MOVE_READ_MS) return await this.#view(subject, false);
     // Marked before anything waits, so two asks together are one read.

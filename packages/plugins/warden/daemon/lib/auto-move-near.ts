@@ -275,7 +275,7 @@ export function nearNoRoomWords(
       key: `near|${subject.agent}|${near?.window ?? ''}|${resetKey(near?.resetsAt)}|not-marked`,
     };
   return {
-    detail: `Not moved although ${becauseOf(subject)}: no other login has room${terminal === undefined ? '' : ` (${terminal} is the terminal's own sign-in, which a move never reads)`}. Nothing is cut yet; it carries on where it is.${reset}`,
+    detail: `Not moved although ${becauseOf(subject)}: no other login has room${terminal === undefined ? '' : ` (${terminal} is the terminal's own Codex sign-in, which a move never reads)`}. Nothing is cut yet; it carries on where it is.${reset}`,
     key: `near|${subject.agent}|${near?.window ?? ''}|${resetKey(near?.resetsAt)}`,
   };
 }
