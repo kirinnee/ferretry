@@ -7,7 +7,7 @@
  * runtime name, no login and no ask text leaves this file: they are not read here. (The name is a typed word too; the app
  * alone decides whether it may pass, `publicName`.)
  */
-import { type FaceFeedFerret, isFaceFeed, useAppHook } from '@ferretry/app';
+import { type FaceFeedFerret, isFaceFeed, useAppHook, useFerretJustAsked } from '@ferretry/app';
 import { useEffect, useMemo } from 'react';
 import { FERRETS_NEEDS_YOU_HOOK, isFerretsNeedsYou, type ListedFerret } from '../../../contract/index.ts';
 import type { LiveFerretsClient } from '../../lib/client.ts';
@@ -45,10 +45,16 @@ export function FaceFeedPanel({ client, props }: { readonly client: LiveFerretsC
   const wanted = useMemo(() => [...needing.keys()], [needing]);
   const { read } = useFerretList(client, wanted);
   const ferrets = read.kind === 'ready' ? read.ferrets : undefined;
+  // The same answer the first page uses for a question a ferret asked in the last minute (no line yet), from the list read above: no second
+  // list read. This panel is mounted only while a look is on, so the hook asks (every 5 s while the page is visible) only then.
+  const justAsked = useFerretJustAsked(client, ferrets);
   useEffect(() => {
     if (!isFaceFeed(feed) || ferrets === undefined) return;
     feed.ferrets(ferrets.map(ferret => feedRow(ferret, needing.has(ferret.id))));
     feed.asks(new Map([...needing].map(([key, value]) => [key, value.count])));
   }, [feed, ferrets, needing]);
+  useEffect(() => {
+    if (isFaceFeed(feed)) feed.justAsked(justAsked);
+  }, [feed, justAsked]);
   return null;
 }

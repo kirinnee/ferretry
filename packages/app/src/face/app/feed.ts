@@ -9,6 +9,7 @@
  * A hub, not a store of record: it holds the last thing each plugin said and tells whoever follows that something changed.
  */
 import type { FaceState } from '../../fy-render/bounds.ts';
+import type { JustAsked } from '../../home/just-asked.ts';
 
 /** One ferret as a plugin tells it. `key` is the real id: it never leaves the app. */
 export interface FaceFeedFerret {
@@ -31,6 +32,8 @@ export interface FaceFeedSnapshot {
   readonly needsKnown: boolean;
   /** Open asks per ferret key. */
   readonly asks: ReadonlyMap<string, number>;
+  /** Until the hook has answered it is `unknown`, and the corner then says "? need you", never "nothing". */
+  readonly justAsked: JustAsked;
 }
 
 /** What a panel in `face.feed` is handed, as the one prop `feed`. */
@@ -39,9 +42,11 @@ export interface FaceFeed {
   /** `undefined` = not known (reading, failed, no answer yet). */
   needsYou(count: number | undefined): void;
   asks(perFerret: ReadonlyMap<string, number>): void;
+  /** What `useFerretJustAsked` says about the list the panel already reads. */
+  justAsked(answer: JustAsked): void;
 }
 
-const NOTHING: FaceFeedSnapshot = { ferrets: [], needsYou: 0, needsKnown: false, asks: new Map() };
+const NOTHING: FaceFeedSnapshot = { ferrets: [], needsYou: 0, needsKnown: false, asks: new Map(), justAsked: 'unknown' };
 
 export class FaceFeedHub implements FaceFeed {
   private current: FaceFeedSnapshot = NOTHING;
@@ -73,6 +78,11 @@ export class FaceFeedHub implements FaceFeed {
     this.set({ ...this.current, asks: perFerret });
   }
 
+  justAsked(answer: JustAsked): void {
+    if (answer === this.current.justAsked) return;
+    this.set({ ...this.current, justAsked: answer });
+  }
+
   private set(next: FaceFeedSnapshot): void {
     this.current = next;
     for (const listener of [...this.listeners]) listener();
@@ -86,6 +96,7 @@ export function isFaceFeed(value: unknown): value is FaceFeed {
   return (
     typeof candidate.ferrets === 'function' &&
     typeof candidate.needsYou === 'function' &&
-    typeof candidate.asks === 'function'
+    typeof candidate.asks === 'function' &&
+    typeof candidate.justAsked === 'function'
   );
 }

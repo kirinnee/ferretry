@@ -22,6 +22,7 @@ const snapshot = (ferrets: readonly FaceFeedFerret[], over: Partial<FaceFeedSnap
   needsYou: 0,
   needsKnown: true,
   asks: new Map(),
+  justAsked: 'no',
   ...over,
 });
 

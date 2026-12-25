@@ -73,6 +73,7 @@ const feedPanel = ({ feed }: PanelProps & { readonly feed?: unknown }) => {
     feedNow = feed;
     feed.ferrets(FERRETS);
     feed.needsYou(2);
+    feed.justAsked('no');
   }, [feed]);
   return null;
 };
@@ -155,6 +156,13 @@ describe('with no face chosen', () => {
     const page = await open();
     expect(layer(page)).toBeNull();
     expect(seen.mounts).toBe(0);
+  });
+
+  test('the feed panel (and with it the hook of the first minute, which asks every 5 s) is not mounted', async () => {
+    feedNow = undefined;
+    await open();
+    await pass(300);
+    expect(feedNow).toBeUndefined();
   });
 });
 
@@ -1022,6 +1030,53 @@ describe('the corner button', () => {
     expect(layer(page)).toBeNull();
     expect(lookStore.active()).toBeUndefined();
     expect(lookStore.look()?.file).toBe(FACE);
+  });
+
+  describe('the first minute of a question (the hook of home/just-asked.ts)', () => {
+    const corner = (): string | null => document.querySelector('.fy-face__needs')?.textContent ?? null;
+    const tell = (rows: { needsYou?: number | undefined; asked?: 'yes' | 'no' | 'unknown' }): void => {
+      const feed = feedNow as { needsYou(count: number | undefined): void; justAsked(answer: 'yes' | 'no' | 'unknown'): void };
+      if ('needsYou' in rows) feed.needsYou(rows.needsYou);
+      if (rows.asked !== undefined) feed.justAsked(rows.asked);
+    };
+
+    test('"no": a known zero says nothing is drawn, and only then "Nothing needs you" is the label', async () => {
+      lookStore.choose(FACE);
+      await open();
+      await pass(300);
+      await interact(() => tell({ needsYou: 0, asked: 'no' }));
+      expect(corner()).toBeNull();
+      expect(document.querySelector('.fy-face__corner-button')?.getAttribute('aria-label')).toContain('Nothing needs you');
+    });
+
+    test('"unknown": a known zero says "? need you", never "Nothing needs you"', async () => {
+      lookStore.choose(FACE);
+      await open();
+      await pass(300);
+      await interact(() => tell({ needsYou: 0, asked: 'unknown' }));
+      expect(corner()).toBe('? need you');
+      expect(document.querySelector('.fy-face__corner-button')?.getAttribute('aria-label')).not.toContain('Nothing needs you');
+    });
+
+    test('"yes": the first page\'s own words, as a button to the list; Asks\' own number above 0 stays the number', async () => {
+      lookStore.choose(FACE);
+      await open();
+      await pass(300);
+      await interact(() => tell({ needsYou: 0, asked: 'yes' }));
+      expect(corner()).toBe('A ferret just asked something');
+      expect(document.querySelector('.fy-face__needs')?.tagName).toBe('BUTTON');
+      expect(document.querySelector('.fy-face__corner-button')?.getAttribute('aria-label')).toContain('A ferret just asked something');
+      await interact(() => tell({ needsYou: 3 }));
+      expect(corner()).toBe('3 need you');
+    });
+
+    test('Asks not known yet and the hook says "no": still "? need you"', async () => {
+      lookStore.choose(FACE);
+      await open();
+      await pass(300);
+      await interact(() => tell({ needsYou: undefined, asked: 'no' }));
+      expect(corner()).toBe('? need you');
+    });
   });
 
   test('a number that is not known says "? need you", never nothing; a known zero draws nothing', async () => {

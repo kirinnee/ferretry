@@ -15,6 +15,8 @@ export interface CornerMenuProps {
   readonly compact: boolean;
   /** How many things wait on the person on the computer in front; `undefined` = not known yet (never "nothing"). */
   readonly needsYou: number | undefined;
+  /** A ferret just asked something and has no line yet (its first minute): said in the first page's own words, never "nothing". */
+  readonly asked: boolean;
   readonly onBack: () => void;
   readonly onNormal: () => void;
   /** Deletes everything this device keeps of the face. */
@@ -24,14 +26,19 @@ export interface CornerMenuProps {
   readonly onNeeds: (() => void) | undefined;
 }
 
-function needsWords(count: number | undefined): string {
+/** The first page's own words for a question that has no line yet. */
+const JUST_ASKED_WORDS = 'A ferret just asked something';
+
+function needsWords(count: number | undefined, asked = false): string {
+  if (asked) return JUST_ASKED_WORDS;
   if (count === undefined) return 'Not known yet';
   if (count <= 0) return 'Nothing needs you';
   return count === 1 ? '1 needs you' : `${count} need you`;
 }
 
 /** The words on the corner: the number, or "?" while the answer of Asks is not here. */
-const cornerWords = (count: number | undefined): string => (count === undefined ? '? need you' : needsWords(count));
+const cornerWords = (count: number | undefined, asked: boolean): string =>
+  asked ? JUST_ASKED_WORDS : count === undefined ? '? need you' : needsWords(count);
 
 export function CornerMenu(props: CornerMenuProps) {
   const [open, setOpen] = useState(false);
@@ -67,7 +74,7 @@ export function CornerMenu(props: CornerMenuProps) {
     run?.();
   };
   // Not known is said as not known ("? need you"), never as nothing waiting: the page on security tells a person to trust this number.
-  const waiting = props.needsYou === undefined || props.needsYou > 0;
+  const waiting = props.asked || props.needsYou === undefined || props.needsYou > 0;
   // In the document body, above every cover of ours: the corner and **Normal look** take every press and key, always, whatever the face
   // does. Nothing in it approves anything.
   return createPortal(
@@ -81,11 +88,11 @@ export function CornerMenu(props: CornerMenuProps) {
       {/* The others who need the person: a second, small thing; it opens that list. Nothing is drawn only while the answer is "nothing waits". */}
       {props.compact ? null : waiting && props.onNeeds !== undefined ? (
         <button type="button" className="fy-face__needs" onClick={props.onNeeds}>
-          {cornerWords(props.needsYou)}
+          {cornerWords(props.needsYou, props.asked)}
         </button>
       ) : waiting ? (
         <span className="fy-face__needs" role="status">
-          {cornerWords(props.needsYou)}
+          {cornerWords(props.needsYou, props.asked)}
         </span>
       ) : null}
       <button
@@ -95,7 +102,7 @@ export function CornerMenu(props: CornerMenuProps) {
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
-        aria-label={`Look menu, ${needsWords(props.needsYou)}`}
+        aria-label={`Look menu, ${needsWords(props.needsYou, props.asked)}`}
         onClick={() => setOpen(current => !current)}
       >
         <span aria-hidden="true">⋯</span>
@@ -128,11 +135,11 @@ export function CornerMenu(props: CornerMenuProps) {
           )}
           {waiting && props.onNeeds !== undefined ? (
             <button type="button" role="menuitem" onClick={choose(props.onNeeds)}>
-              {`${needsWords(props.needsYou)} on this computer`}
+              {props.asked ? JUST_ASKED_WORDS : `${needsWords(props.needsYou)} on this computer`}
             </button>
           ) : (
             <p role="none" className="fy-face__menu-line">
-              {`${needsWords(props.needsYou)} on this computer`}
+              {props.asked ? JUST_ASKED_WORDS : `${needsWords(props.needsYou)} on this computer`}
             </p>
           )}
         </div>

@@ -633,7 +633,16 @@ function FaceStage({
     setNotice({ kind: 'left' });
   }, []);
   // Not known is said as not known: never "nothing needs you" without an answer from Asks.
-  const needsYou = snapshot.needsKnown ? snapshot.needsYou : undefined;
+  // Asks' own number when it is above 0; else only the hook of home/just-asked.ts (the first page's) may say anything about the first minute of
+  // a question: "no" = nothing waits, "yes" = the first page's words, "unknown" (or Asks not known) = "?", never "Nothing needs you".
+  const asksNumber = snapshot.needsKnown ? snapshot.needsYou : undefined;
+  const asked = !(asksNumber !== undefined && asksNumber > 0) && snapshot.justAsked === 'yes';
+  const needsYou =
+    asksNumber !== undefined && asksNumber > 0
+      ? asksNumber
+      : asked || asksNumber === undefined || snapshot.justAsked === 'unknown'
+        ? undefined
+        : 0;
 
   return (
     <div
@@ -658,6 +667,7 @@ function FaceStage({
         away={away}
         compact={away || modal}
         needsYou={needsYou}
+        asked={asked}
         onBack={() => setAway(false)}
         onNormal={normal}
         onRemove={remove}
