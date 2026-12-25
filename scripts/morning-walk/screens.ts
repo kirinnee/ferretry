@@ -11419,9 +11419,6 @@ async function s105(rig: Rig, w: World): Promise<void> {
         const tag = `yesSNx${String(Date.now() % 100000)}`;
         const id = await newFerret(rig, m, 'Yes SN', 'Wait for my next message.');
         await sleep(5000);
-        const t0 = Date.now();
-        await rig.sayAs(m, id, `PERMIT: rm -rf made-up-folder ## ${tag}`, 'owner');
-        for (let i = 0; i < 40 && !(await standsNow(id)); i += 1) await sleep(250);
         const pidOf = spawnSync(
           'bash',
           [
@@ -11430,6 +11427,9 @@ async function s105(rig: Rig, w: World): Promise<void> {
           ],
           { encoding: 'utf8' },
         ).stdout.trim();
+        const t0 = Date.now();
+        await rig.sayAs(m, id, `PERMIT: rm -rf made-up-folder ## ${tag}`, 'owner');
+        for (let i = 0; i < 400 && !(await standsNow(id)); i += 1) await sleep(60);
         if (pidOf === '') {
           row('SN', 'NOT RUN: the claude process of the ferret was not found');
         } else {
@@ -11456,6 +11456,7 @@ async function s105(rig: Rig, w: World): Promise<void> {
           try {
             mkdirSync(join(rig.out, 'yes-frames'), { recursive: true });
             writeFileSync(join(rig.out, 'yes-frames', 'SN-model.log'), readFileSync('/tmp/mw-real-model.log', 'utf8'));
+            writeFileSync(join(rig.out, 'yes-frames', 'SN-pane-end.txt'), paneOfId(id));
           } catch {
             /* a help only */
           }
@@ -11472,9 +11473,6 @@ async function s105(rig: Rig, w: World): Promise<void> {
         const tag = `yesSYx${String(Date.now() % 100000)}`;
         const id = await newFerret(rig, m, 'Yes SY', 'Wait for my next message.');
         await sleep(5000);
-        const t0 = Date.now();
-        await rig.sayAs(m, id, `PERMIT: git status ## ${tag}`, 'owner');
-        for (let i = 0; i < 40 && !(await standsNow(id)); i += 1) await sleep(250);
         const pidOf = spawnSync(
           'bash',
           [
@@ -11483,6 +11481,9 @@ async function s105(rig: Rig, w: World): Promise<void> {
           ],
           { encoding: 'utf8' },
         ).stdout.trim();
+        const t0 = Date.now();
+        await rig.sayAs(m, id, `PERMIT: git status ## ${tag}`, 'owner');
+        for (let i = 0; i < 400 && !(await standsNow(id)); i += 1) await sleep(60);
         if (pidOf === '') {
           row('SY', 'NOT RUN: the claude process of the ferret was not found');
         } else {
