@@ -22,6 +22,13 @@ import type {
 const paneLimitHolds = (limit: PaneLimit, nowMs: number): boolean =>
   limit.retryAt === undefined || limit.retryAt > nowMs;
 
+/**
+ * The most a window may have USED, in a reading taken after a limit began, for the reading to count as room. A reading
+ * after the limit that still says 98 or 99 % lags behind the harness or is rounded: that is no room, so only 90 % used
+ * or less is.
+ */
+const ROOM_USED_PERCENT_MAX = 90;
+
 /** At or above this share left, a login has plenty; below {@link LOW_LEFT_PERCENT}, it is low. */
 const PLENTY_LEFT_PERCENT = 50;
 const LOW_LEFT_PERCENT = 20;
@@ -74,21 +81,58 @@ function windowOf(
   };
 }
 
-/** Every window a credential's usage reports, the 5h and weekly first, each label once. */
-function windowsOf(credential: PackCredentialFacts, now: string | undefined): readonly PackQuotaWindow[] {
+/** A window as the credential reported it, before any reset is judged. */
+interface ReportedWindow {
+  readonly label: PackQuotaWindow['label'];
+  readonly usedPercent: number | undefined;
+  readonly resetsAt: string | undefined;
+}
+
+/** Every window a credential's usage reports, the 5h and weekly first, each label once, as reported. */
+function reportedWindowsOf(credential: PackCredentialFacts): readonly ReportedWindow[] {
   const usage = credential.usage;
-  const windows: PackQuotaWindow[] = [];
+  const windows: ReportedWindow[] = [];
   const seen = new Set<string>();
-  const add = (window: PackQuotaWindow): void => {
+  const add = (window: ReportedWindow): void => {
     if (seen.has(window.label) || (window.usedPercent === undefined && window.resetsAt === undefined)) return;
     seen.add(window.label);
     windows.push(window);
   };
-  add(windowOf('5h', usage.fiveHour.usedPercent, usage.fiveHour.resetsAt, now));
-  add(windowOf('week', usage.weekly.usedPercent, usage.weekly.resetsAt, now));
+  add({ label: '5h', usedPercent: usage.fiveHour.usedPercent, resetsAt: usage.fiveHour.resetsAt });
+  add({ label: 'week', usedPercent: usage.weekly.usedPercent, resetsAt: usage.weekly.resetsAt });
   for (const window of usage.provider?.windows ?? [])
-    add(windowOf(window.label, window.usedPercent, window.resetsAt, now));
+    add({ label: window.label, usedPercent: window.usedPercent, resetsAt: window.resetsAt });
   return windows;
+}
+
+/** Every window a credential's usage reports, the 5h and weekly first, each label once. */
+function windowsOf(credential: PackCredentialFacts, now: string | undefined): readonly PackQuotaWindow[] {
+  return reportedWindowsOf(credential).map(window => windowOf(window.label, window.usedPercent, window.resetsAt, now));
+}
+
+/**
+ * Whether a limit that has NO time and is not a spend limit gives way: Claude states no reset time, so a ferret that
+ * sits at the limit after the reset, without going on, would keep the whole login "exhausted". It gives way only on
+ * evidence the login has room, and EVERY whole-login window must show it, each either
+ *  - RESET since the limit began (its reset time lies after `since` and has passed), or
+ *  - at {@link ROOM_USED_PERCENT_MAX} used or less in a reading taken AFTER the limit began.
+ * A reading taken before the limit never shows room (the login may have run out after it), no reading holds the limit,
+ * and so does a limit whose start is unknown (a row of Usage's feed) or that is a spend limit or has a time.
+ */
+function limitGivesWay(limit: PaneLimit, credential: PackCredentialFacts, nowMs: number): boolean {
+  if (limit.retryAt !== undefined || limit.spend || limit.since === undefined) return false;
+  const since = limit.since;
+  const readAt = Date.parse(credential.usage.at ?? credential.usage.provider?.at ?? '');
+  const readAfter = readAt > since;
+  const windows = reportedWindowsOf(credential);
+  return (
+    windows.length > 0 &&
+    windows.every(window => {
+      const resetAt = window.resetsAt === undefined ? Number.NaN : Date.parse(window.resetsAt);
+      if (resetAt > since && resetAt <= nowMs) return true;
+      return readAfter && window.usedPercent !== undefined && window.usedPercent <= ROOM_USED_PERCENT_MAX;
+    })
+  );
 }
 
 const stateOf = (left: number): PackQuotaState =>
@@ -98,7 +142,9 @@ const stateOf = (left: number): PackQuotaState =>
  * A credential's headroom now. No credential, or nothing measured: `unknown`, never full or empty.
  *
  * `limit` is what a ferret's pane proved about the login ("You've hit your org's monthly spend limit"):
- * the login is exhausted until the time the harness gave, whatever its windows last measured.
+ * the login is exhausted until the time the harness gave, whatever its windows last measured — except a limit with no
+ * time that is not a spend limit, which gives way once the login's windows show room after it began
+ * ({@link limitGivesWay}).
  */
 export function quotaOf(
   credential: PackCredentialFacts | undefined,
@@ -106,7 +152,11 @@ export function quotaOf(
   limit?: PaneLimit,
 ): PackQuota {
   if (credential === undefined) return { state: 'unknown', windows: [], summary: 'not measured' };
-  if (limit !== undefined && (now === undefined || paneLimitHolds(limit, Date.parse(now)))) {
+  if (
+    limit !== undefined &&
+    (now === undefined ||
+      (paneLimitHolds(limit, Date.parse(now)) && !limitGivesWay(limit, credential, Date.parse(now))))
+  ) {
     const until = limit.retryAt === undefined ? undefined : new Date(limit.retryAt).toISOString();
     const what = limit.spend ? 'its spend limit' : 'its usage limit';
     return {

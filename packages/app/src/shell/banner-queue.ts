@@ -26,6 +26,8 @@ export const BANNER_ORDER = [
    * a part of a page that wants one confirmation is NOT this banner; it is `confirm`.
    */
   'unlock',
+  /** The relay has no place left for what this page needs, so nothing new arrives on it. */
+  'crowded',
   /** Part of this page wants the person to confirm it is them; the rest works. */
   'confirm',
   /** This device holds no passkey for this machine. */
