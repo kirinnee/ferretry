@@ -117,9 +117,57 @@ An input is the first **Request** the app shows in the one **Requests modal**, a
 
 The dialog is one call site (`requests-host.tsx`); the full-screen variant is a change to that call alone.
 
+## Typed secrets and ordinary rows on one card
+
+A ferret that knows it needs several secrets asks for **all of them in ONE card** (`secret_request`; owner wish, 25 Dec 2026),
+never one card each. Up to **12 rows**; each is a **secret row** or an **ordinary row**:
+
+| Row                    | The ferret says                                                                                                                      | The owner                           | Where the answer goes                                                      |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------- | -------------------------------------------------------------------------- |
+| `secret`               | a name (`DEMO_TOKEN`), a scope (`machine`, `project`, `ferret`; none = its project, else the machine) and one line on what it is for | types the value into a password box | the Vault, by one write per row; **never to the ferret**                   |
+| `text`, `yesno`, `one` | a question (and 2 to 12 options for `one`)                                                                                           | types or picks                      | **the ferret reads it** (the row says so: "The ferret reads this answer.") |
+
+This is the target kind `secrets` of the ordinary input request (the same request record, the same agenda card, the same Requests modal,
+the same deliver route): there is no second path for secrets. A card must have at least one secret row, unique row ids and a
+name asked once. It is NOT a form of the agenda: a request and an agenda item are two different things, and no secret field
+exists in an agenda form ([agenda](agenda.md)).
+
+- **What the card says is true.** The one fixed line is "Goes straight to the Vault. The ferret is not shown it, but can use
+  it in commands." A ferret may use a stored secret in a command it writes itself ([secrets](secrets.md)), so "never sees it" is not claimed.
+  The kind of a row is read from the request's own rows, never from a word the ferret wrote: a plain row is never drawn like a
+  secret row and the other way round. The ferret's one line on a secret is drawn set apart, in quotes, as "the ferret says".
+- **Each row is looked at by the daemon.** For every secret row the card shows whether the scoped name already holds a value
+  (**New**, or amber **Replaces the one you have** with its own "Replace it" tick, off by default) and where it applies in words
+  (machine: amber "Every ferret on this computer can use it"). A narrower name that would hide a wider value he has says so. A new typed
+  secret carries no host limit: the row says "It may be used with any site" and points to the limits in Settings.
+- **The press is tied to what he saw.** The deliver carries the digest of the facts the card was drawn from (every row's id, name,
+  scope and whether it exists). Any difference (a name that gained a value meanwhile) redraws the card with the new facts,
+  empty and unticked, and writes **nothing**. A ferret cannot change a raised request; a changed one is a new request.
+- **One press, many writes, honest halves.** Each secret row is written alone by the same one-turn check-and-write a secure paste
+  uses (`putIf`, with the `exists` he saw): a row that exists is written only if he ticked "Replace it". A row left empty is
+  **not given**; the others are saved. Each row's result (`saved`, `replaced`, `not_given` or `refused` with a fixed sentence) is
+  kept on the request, in the journal, before the next row is written. A press that leaves a row refused leaves the card **open**: saved rows
+  are locked, the ordinary answers stay filled on the screen, and **the ferret is told nothing** until the card is settled whole.
+  A second press never writes a saved row again, whatever the body says. A row that can never be saved (the store is full, a limit is
+  unreadable) does not keep the ferret waiting for ever: he empties that row and presses, and it reads **not given**.
+- **Only the owner.** The deliver route refuses a ferret before it reads a body; the results come only from the Vault's record.
+  A device needs `secrets.configure`, with ONE passkey unlock for the whole press (one card, one press).
+- **No value is kept anywhere.** The values live only in the uncontrolled boxes and the sealed deliver body (padded to a 256-byte
+  bucket); they are in no result, journal event, audit line, push text, error, search or log. A refused step-up, an expired card, a
+  lost network or a 400 keeps nothing and says only the row id. A row's own refusal says a fixed sentence, never a value.
+  No draft of a secret is kept: a reload or a second device shows empty boxes, and a settled card shows only the statuses.
+  Ordinary answers are plain by definition: they go to the ferret in the message that settles the card, and are not stored in the request.
+- **One row takes one value.** Pasting a whole `.env` text into one row is refused for that row in those words. There is no `.env` reading.
+- **After a restart** a card of rows cannot be drawn again (its rows were the ferret's words, kept in the daemon's memory and its
+  request record only): it ends as interrupted, and the ferret is told "some rows may already be saved: ask the owner to check Settings".
+- **A text row that speaks of a password is not guarded.** The card may note that a text row is NOT secret, from a short list of
+  words. It is a help, never a protection: it knows only some words.
+
+Limits are the card's: 12 rows, 3 pending cards for a ferret and 20 raises an hour (today's). A secret row counts as one of the 12.
+
 ## The shapes
 
-- **`InputRaiseSchema`**: what the agent says: the target (`%terminal:<key>` or `%browser:<key>`), a
+- **`InputRaiseSchema`**: what the agent says: the target (`%terminal:<key>`, `%browser:<key>` or, for [a card of many secrets](#typed-secrets-and-ordinary-rows-on-one-card), its rows), a
   prompt of at most 280 characters, a `submit` mode, and EITHER one `sensitivity` (one value) OR up to
   four `fields` (see [inputs of several fields](#inputs-of-several-fields)). Nothing the daemon observes
   is accepted from the agent.
