@@ -1,5 +1,6 @@
 import { defineConfig, defineState } from '@ferretry/kernel/contract';
 export { LadderNudgeSchema, LadderRetrySchema, LadderRestartCountsSchema, type LadderNudge } from './ladder-state.ts';
+import { StopsFileSchema } from './stops-state.ts';
 import {
   EpisodeKeyFileSchema,
   JevChecksFileSchema,
@@ -9,6 +10,7 @@ import {
   wardenLoosens,
   wardenNotes,
 } from './wire.ts';
+import { OnePressPlanFileSchema } from './one-press.ts';
 
 /** `state/warden/state.json`: sweep memory, blessings, the move ledger, daily statistics. */
 export const WARDEN_STATE = defineState({
@@ -37,6 +39,22 @@ export const WARDEN_EPISODE_KEY = defineState({
     narrower: 'the sweeps and the notices go on; command prompts are never approved, and each goes to the notice path',
   },
 });
+/**
+ * `state/warden/stops.json`: the open points of "every stop needs somebody who takes it over". Written BEFORE the act each is about.
+ * A damaged file reads as no open point (the narrower reading: nothing new is asked), and the Warden then asks before an act and does
+ * not stop (`StopLadderService.report` throws while the store cannot be written).
+ */
+export const WARDEN_STOPS = defineState({
+  name: 'stops',
+  path: 'stops.json',
+  store: 'json',
+  format: 1,
+  schema: StopsFileSchema,
+  maxBytes: 1_048_576,
+  onDamaged: {
+    narrower: 'reads as no open stop: nothing new is asked, and the Warden asks before an act and does not stop',
+  },
+});
 /** Investigation reports, one markdown file each (and its provenance sidecar). Read through the guarded `report` route only. */
 export const WARDEN_REPORTS = defineState({ name: 'reports', path: 'reports/*', store: 'opaque', format: 1 });
 /** Jev's checks, one file per UTC day. */
@@ -58,6 +76,20 @@ export const WARDEN_REMEMBERED = defineState({
   format: 1,
   schema: RememberedFileSchema,
   onDamaged: { narrower: 'reads as no blessings: the warden judges every ferret again' },
+});
+
+/**
+ * `state/warden/one-press.json`: the plan of the last one-press save (settings and login marks in one save), so a daemon that
+ * ended part-way can say which files are in effect. Its own small file (a new fact, no format step). Damaged: no report, nothing else stops.
+ */
+export const WARDEN_ONE_PRESS = defineState({
+  name: 'one-press',
+  path: 'one-press.json',
+  store: 'json',
+  format: 1,
+  schema: OnePressPlanFileSchema,
+  maxBytes: 32768,
+  onDamaged: { narrower: 'a save that did not finish is not reported; every file stays as it is' },
 });
 
 /** `config/warden.yaml`: loosening edits (a bigger cap, a new act it may take alone, a layer on) wait for the owner. */

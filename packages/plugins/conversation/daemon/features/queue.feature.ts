@@ -1,4 +1,6 @@
 import {
+  statusOf,
+  TERMINAL_SEND_STATUSES,
   type MailboxHost,
   type MailboxRefusal,
   type QueueRefusal,
@@ -23,7 +25,7 @@ import { EntriesSendEvidence, evidenceName, StateSendChannel, StateSendLedger } 
 import { sentDraftClearer } from '../drafts/lib/mounts/shared-drafts.ts';
 import { StateQueueStore } from '../queue/adapters/index.ts';
 import { tryParseSessionId } from '../seams/ferret-id.ts';
-import { OwnerWordsReader } from '../turns/lib/index.ts';
+import { isACopy, OwnerWordsReader, startedByAPerson } from '../turns/lib/index.ts';
 import type { parseSessionId } from '../seams/ferret-id.ts';
 import { built, type ConversationFeature } from './types.ts';
 
@@ -67,6 +69,8 @@ export default {
       turns: { list: async (id, options) => (await (await turnsOf(id))?.list(options)) ?? [] },
       // An unknown ferret (one the registry has since removed) was not started by a ferret, as today's parent lookup answers.
       startedByFerret: async id => (await ferrets.get(id))?.parent !== undefined,
+      startedByPerson: async id => startedByAPerson(await ferrets.get(id)),
+      isCopy: async id => isACopy(await ferrets.get(id)),
     });
 
     const api: Pick<
@@ -194,7 +198,30 @@ export default {
           clearSentDraft: sentDraftClearer(built(f.late.drafts, 'shared draft')),
         };
         return {
-          'ask.delivery:ferret': askDeliveryOf(api),
+          'ask.delivery:ferret': askDeliveryOf(
+            api,
+            async () => (await ferrets.rosterComplete?.()) === true,
+            async ferret => {
+              const id = tryParseSessionId(ferret);
+              const summary = id === undefined ? undefined : await ferrets.get(id);
+              if (summary === undefined) return { state: 'unknown' as const };
+              return {
+                state: TERMINAL_SEND_STATUSES.has(statusOf(summary)) ? ('stopped' as const) : ('running' as const),
+                since: summary.stateAt,
+                ...(summary.cause === undefined ? {} : { cause: summary.cause.kind }),
+              };
+            },
+            () => Date.parse(clock.now()),
+          ),
+          // What the owner said to a ferret, for the rules a ferret writes down: strict, so a read that fails throws and nothing is confirmed.
+          'ask.owner-words:ferret': {
+            said: async (ferret: string): Promise<readonly string[]> => {
+              const id = tryParseSessionId(ferret);
+              if (id === undefined) throw new Error(`${ferret} is not a ferret id`);
+              // Typed words only: a send that names a part of Ferretry, a burst of ferrets' messages and the voice marks are not what the owner said.
+              return await ownerWords.said(id, { strict: true, typed: true });
+            },
+          },
           // Where the Mailbox keeps a ferret's queue and send ledger: the files stay in this plugin's folder.
           'mailbox.host:ferret': mailboxHost,
           'sitrep.lines': () => [{ id: 'conversation', item: sitrep }],

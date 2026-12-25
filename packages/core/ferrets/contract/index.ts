@@ -15,6 +15,7 @@ export {
 } from '@ferretry/kernel/contract';
 export * from './app-hooks.ts';
 export * from './bash-dialog.ts';
+export * from './tool-dialog.ts';
 export * from './callsign.ts';
 export * from './compaction-text.ts';
 export * from './context-window.ts';
@@ -58,6 +59,7 @@ export * from './fork.ts';
 export * from './move.ts';
 export * from './move-effort.ts';
 export * from './sessions-root.ts';
+export * from './assigned-task.ts';
 
 /**
  * The ferret view (today's session view, moved here whole): what `GET /v1/ferrets/:ferretId` describes for a reader,

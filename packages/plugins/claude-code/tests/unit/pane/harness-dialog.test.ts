@@ -718,7 +718,7 @@ describe('the login-ended line (Claude Code 2.1.327 wording, read off real dead-
     const quotes = [
       '● The error said "Login reached its time limit · Please run /login", so I am checking the login.',
       '● It printed Login reached its time limit · Please run /login on claude-4.',
-      '● Login reached its time limit · Please run /login is what claude-4 shows; claude-atomi is healthy.',
+      '● Login reached its time limit · Please run /login is what claude-4 shows; claude-acorn is healthy.',
       '● "Login reached its time limit · Please run /login"',
     ];
     should(quotes.map(line => kindOf(frameOf('', line, '')))).deepEqual(quotes.map(() => undefined));

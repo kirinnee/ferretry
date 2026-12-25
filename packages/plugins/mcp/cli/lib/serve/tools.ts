@@ -161,7 +161,7 @@ const INPUT_OPTIONS = {
   chain: { type: 'string', description: 'The input this login step follows, like A7.' },
   secretHint: {
     type: 'string',
-    description: 'Account you expect, by handle (SUDO_KIRIN_BOX): a hint only, the owner still taps.',
+    description: 'Account you expect, by handle (SUDO_STUDIO_BOX): a hint only, the owner still taps.',
   },
 };
 

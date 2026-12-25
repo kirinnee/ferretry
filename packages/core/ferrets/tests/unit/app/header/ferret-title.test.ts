@@ -6,7 +6,7 @@ const named = (over: Parameters<typeof ferretSummary>[1]) => ferretSummary('abc1
 
 describe('what a ferret row is titled', () => {
   test('a titled ferret is titled by its task, the ferret second', () => {
-    expect(ferretTitles(named({ title: 'Diene Work' }))).toEqual({ title: 'Diene Work', ferret: 'Hadi' });
+    expect(ferretTitles(named({ title: 'Meadow Work' }))).toEqual({ title: 'Meadow Work', ferret: 'Hadi' });
   });
 
   test('a ferret with no task is titled by its folder, the ferret second', () => {
@@ -45,6 +45,6 @@ describe('what a ferret row is titled', () => {
 
   test('the one-line label is the title alone', () => {
     expect(ferretLabel(named({}))).toBe('home-manager');
-    expect(ferretLabel(named({ title: 'Diene Work' }))).toBe('Diene Work');
+    expect(ferretLabel(named({ title: 'Meadow Work' }))).toBe('Meadow Work');
   });
 });

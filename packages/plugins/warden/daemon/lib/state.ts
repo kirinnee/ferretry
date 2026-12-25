@@ -57,6 +57,7 @@ import type { OrphanMemory } from './orphans.ts';
 import { WardenFailoverPolicySchema, WardenSelectionReasonSchema } from './provenance.ts';
 import type { InboxStuckMemory } from './inbox-stuck.ts';
 import type { StuckInputMemory } from './input-stuck.ts';
+import type { IdleAloneMemory } from './idle-alone.ts';
 import type { OverdueMemory } from './report-overdue.ts';
 import type { ReviveState } from './revive.ts';
 import type { ReviveWatch } from './revive-watch.ts';
@@ -463,6 +464,15 @@ export interface WardenRuntimeState {
    */
   readonly overdue?: OverdueMemory;
   /**
+   * The ferrets that work alone and stopped without saying done, which the Warden pushed once (`idle-alone.ts`), keyed by session id,
+   * kept while each lives: what stops it pushing the same silence again. Optional, so a document written before it reads as none.
+   */
+  readonly idleAlone?: IdleAloneMemory;
+  /** The instants of the pushes of the last hour (ISO): the hour's cap survives a ferret that answered "done" and a daemon restart. */
+  readonly idleAlonePushes?: readonly string[];
+  /** The boot id seen at the last daemon start: a different one at the next means the computer restarted (`idle-alone.ts`). */
+  readonly bootSeen?: string;
+  /**
    * The ferrets the Warden pressed Enter for, or named on the stuck-input notice (`input-stuck.ts`), keyed by
    * session id, kept while each is flagged: what stops it pressing or noticing again every sweep.
    */
@@ -488,6 +498,7 @@ export const ReviveStateSchema = z.object({
         crashRevives: z.number().int().min(0),
         streak: z.object({ login: z.string().min(1).optional(), times: z.array(Instant) }).optional(),
         recent: z.array(Instant).optional(),
+        restarts: z.array(Instant).optional(),
         capNoticedAt: Instant.optional(),
       }),
     )
@@ -578,6 +589,21 @@ const RuntimeStateSchema = z.object({
         toldParentAt: Instant.optional(),
         nudgeFailedAt: Instant.optional(),
         parentFailedAt: Instant.optional(),
+      }),
+    )
+    .optional(),
+  idleAlonePushes: z.array(Instant).optional(),
+  bootSeen: z.string().max(200).optional(),
+  idleAlone: z
+    .record(
+      z.string(),
+      z.object({
+        episode: z.string().min(1),
+        pushedAt: Instant.optional(),
+        pushFailedAt: Instant.optional(),
+        closedAt: Instant.optional(),
+        wayUpAt: Instant.optional(),
+        wayUpFailedAt: Instant.optional(),
       }),
     )
     .optional(),

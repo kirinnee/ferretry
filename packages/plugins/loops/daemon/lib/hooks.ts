@@ -1,22 +1,29 @@
 /**
  * What Loops contributes to the hooks other plugins declare: the live roles of every round (`board.round-roles`), the board
- * scheduler's orders for a make task's rounds (`board.work-dispatch`), and what still runs on a topic from Loops' side
+ * scheduler's orders for a make task's rounds (`board.work-dispatch`), where each task's loop is now for the cards
+ * (`board.loop-now`), and what still runs on a topic from Loops' side
  * (`topic.activity:loops`). One place, so a new hook is one entry here and `index.ts` only passes the parts.
  */
 import type { RoundRunRow } from '../../contract/index.ts';
+import type { LoopNowSource } from '@ferretry/plugin-board/contract';
 import type { RoundStore } from './round-store.ts';
-import { roundRolesSource } from './rounds/round-roles-source.ts';
+import { roundRolesSource, type RuntimeHere } from './rounds/round-roles-source.ts';
 import { workDispatchTaker } from './rounds/work-dispatch-taker.ts';
 
 export function buildHooks(input: {
-  readonly rounds: Pick<RoundStore, 'unendedRoles'>;
+  readonly rounds: Pick<RoundStore, 'unendedRoles' | 'latestRoundMeta'>;
   readonly runs: { get(task: string): Promise<RoundRunRow | undefined> };
   readonly runner: { stopRun(run: RoundRunRow, reason: string): Promise<void> };
+  readonly loopNow: LoopNowSource;
   /** The ids of the tasks whose watch is active. */
   readonly activeWatches: () => Promise<readonly string[]>;
+  /** The machine's runtimes; it throws when they cannot be read. */
+  readonly runtimes?: () => Promise<readonly RuntimeHere[]>;
 }) {
   return {
-    'board.round-roles': () => [{ id: 'loops', item: roundRolesSource(input.rounds) }],
+    'board.round-roles': () => [
+      { id: 'loops', item: roundRolesSource(input.rounds, input.runtimes, input.activeWatches) },
+    ],
     'board.work-dispatch': () => [
       {
         id: 'loops',
@@ -26,6 +33,7 @@ export function buildHooks(input: {
         }),
       },
     ],
+    'board.loop-now': () => [{ id: 'loops', item: input.loopNow }],
     // What still runs on a topic, from Loops' side: the tasks whose watch is active (Asks reads it before archiving a topic).
     'topic.activity:loops': { active: input.activeWatches },
   };

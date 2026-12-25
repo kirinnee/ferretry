@@ -1,3 +1,4 @@
+import { milliseconds } from '@ferretry/std';
 import { MovePreflightRefusal } from '../lib/move-retry.ts';
 import { isOwner } from '@ferretry/core-asks/contract/v2';
 import { type FerretId, recordedFamilyOfKey } from '@ferretry/core-ferrets/contract';
@@ -41,7 +42,7 @@ function register({
   | 'configStore'
   | 'remedies'
   | 'ladderHeld'
-> & { readonly late: Pick<WardenBindings, 'leadMemory' | 'leadTeller' | 'outage'> }) {
+> & { readonly late: Pick<WardenBindings, 'leadMemory' | 'leadTeller' | 'outage' | 'stopLadder'> }) {
   // ── auto-move: a ferret on a login that hit its limit goes to one with room (`auto-move-service.ts`) ────────────────
   // No Jev, no investigation, no spend: a rule over recorded facts and the owner's `autoMove` setting. The act is
   // Ferrets' own move (same session, same conversation), under its own safety check and NEVER forced; the Warden only
@@ -138,17 +139,40 @@ function register({
     settled: async () => await autoMoveFailures.reconcile(),
     proposed: async sessionId => await autoMoveFailures.forget(sessionId),
     lead: async request => await late.leadTeller.tell(request),
+    // A ferret CUT at its limit that no login can take is one open stop of the ladder (056-stops registers after this one, so the
+    // ladder is read at CALL time; absent or off it throws, and the old lead telling stands).
+    stops: {
+      report: async stop => {
+        const ladder = late.stopLadder;
+        if (ladder === undefined) throw new Error('the stops ladder is not there');
+        return await ladder.report(stop);
+      },
+      // Without a ladder there is nothing to settle (a throwing settle would put the ferret's old episode back at every sweep).
+      settle: async (key, why) => await late.stopLadder?.settle(key, why),
+    },
     approvals: async (sessionId, from, sinceMs, askId) => await agenda.moveApprovals(sessionId, from, sinceMs, askId),
     facts: async () => await facts.facts(),
     // The full ladderHeld, failing closed. A Browsers port that is undefined means the plugin is off (no page to hold); a read that fails is held.
     // A ferret Ferrets itself reports as STOPPED (a crashed one, a third death in a row) has no screen a person can hold, so its
     // missing prompt is not read as one; a ferret that cannot be read, or that is live, keeps every check (side terminals, its own
     // screen, the owner's hold) and an unreadable screen holds it.
-    ownerHold: async sessionId =>
+    ownerHold: async (sessionId, kind) =>
       await ladderHeld(
         sessionId,
         (await ferrets.get(sessionId as FerretId).catch(() => undefined))?.state === 'stopped',
+        kind,
       ),
+    // A ferret the owner drives is moved near its limit only while nobody types in its box (the runner's own look; it presses nothing).
+    // The number of a target, asked of Logins only just before a near-limit move (it reads the free usage number, at most once a minute each).
+    after: (delayMs, action) => kernel.clock.after(milliseconds(delayMs), action),
+    refreshNumbers: async loginIds => {
+      await host.logins?.()?.observeForMove?.(loginIds);
+    },
+    drivenQuiet: async sessionId => {
+      const seen = await (await ferrets.harness?.(sessionId as FerretId))?.observe?.().catch(() => undefined);
+      if (seen?.ok !== true) return 'its screen could not be read';
+      return seen.value.typing === true ? 'someone is typing in it' : undefined;
+    },
     // The agent's own background jobs the move's safety check POSITIVELY identifies as background work (a job Ferretry
     // keeps rides the move and is not listed). ADVISORY: a port that is absent or a read that fails throws, and the mover
     // then journals it and goes on to the move, whose own unforced gate stays the final authority.
@@ -169,7 +193,7 @@ function register({
           origin: WARDEN_SWEEP_ORIGIN,
           actor: 'warden',
           movedBy: 'warden',
-          note: request.note,
+          ...(request.note === undefined ? {} : { note: request.note }),
           expectedAgent: request.from,
           // The exact model and effort, held by Ferrets under its move lock: a plan that would change either is refused first.
           model: request.keep.model,
@@ -189,6 +213,7 @@ function register({
     launchOf: async sessionId => {
       return await ferrets.launchFacts(sessionId as FerretId).catch(() => undefined);
     },
+    conversationOf: async sessionId => await ferrets.boundConversation?.(sessionId as FerretId).catch(() => undefined),
     ledger: moveLedger,
     propose: async (proposal, because, reading) => {
       try {

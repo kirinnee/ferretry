@@ -12,7 +12,7 @@ import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
 import type { PlacementApi } from '@ferretry/plugin-terminals/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import type { WorkerDb } from '@ferretry/kernel/worker-db';
-import { seconds } from '@ferretry/std';
+import { milliseconds, seconds } from '@ferretry/std';
 import { LOOP_CEILING_CONFIG, LOOP_PROJECTS_CONFIG } from '../../../contract/index.ts';
 import type { Reconciler } from '../reconcile.ts';
 import type { RoundStore } from '../round-store.ts';
@@ -21,16 +21,25 @@ import {
   boardAdapter,
   ciAdapter,
   commandsAdapter,
+  familyAdapter,
   ferretsAdapter,
   gitAdapter,
   limitsAdapter,
   makersAdapter,
   wakeAdapter,
 } from './adapters.ts';
+import { EndedRuns } from './ended-runs.ts';
 import { judgePassedOn } from './judged.ts';
 import { Ledger } from './ledger.ts';
 import type { WatchService } from '../watch/service.ts';
+import { leadEndedItems } from '../items/lead-ended-items.ts';
+import { stuckRunItems } from '../items/stuck-run-items.ts';
+import { endedLeads, leadNow } from './ended-leads.ts';
 import { RoundDetailService } from './detail-service.ts';
+import { RunFamily } from './run-family.ts';
+import { placementWords } from './lead-words.ts';
+import { readPlacement } from './placement.ts';
+import { LoopNow } from './loop-now.ts';
 import { RunStore } from './run-store.ts';
 import { RoundRunner } from './runner.ts';
 import { RunsService } from './runs-service.ts';
@@ -38,6 +47,8 @@ import { RunsService } from './runs-service.ts';
 /** How often the runner looks at its runs. A step is one row; a kick (a start, a verdict) makes it look now. */
 const ROUNDS_TICK_SECONDS = 15;
 const ROUNDS_JOB = 'loops-rounds';
+/** Tells the Board where each loop is. Its own job: a step of the runner may take minutes, and the cards go on meanwhile. */
+const LOOP_NOW_JOB = 'loops-now';
 
 export interface RoundsWiring {
   readonly service: RunsService;
@@ -47,6 +58,10 @@ export interface RoundsWiring {
   readonly judged: (task: string, head: string) => Promise<boolean>;
   /** The runs the runner keeps: read by the board's scheduler orders (`board.work-dispatch`). */
   readonly runs: RunStore;
+  /** Where each task's loop is now, for the Board's cards (`board.loop-now`). */
+  readonly loopNow: LoopNow;
+  /** Where a PASSED run's work lives, in words (`fy round show`): its branch, whether it is pushed, whether main has it. Undefined when the run did not pass or nothing is known. */
+  readonly placed: (task: string, sha: string) => Promise<string | undefined>;
 }
 
 export function buildRounds(input: {
@@ -69,7 +84,10 @@ export function buildRounds(input: {
     kernel.log.warn(`loops: ${what}`, detail);
   const runs = new RunStore(input.store, input.db);
   const board = boardAdapter(input.board);
-  const ferrets = ferretsAdapter(input.ferrets);
+  const ferrets = ferretsAdapter(input.ferrets, {
+    nowMs: () => kernel.clock.nowMs(),
+    isMember: ferret => input.rounds.isActiveMember(ferret),
+  });
   const limits = limitsAdapter({
     reconciler: input.reconciler,
     machine: () => kernel.config.file(LOOP_CEILING_CONFIG),
@@ -85,6 +103,15 @@ export function buildRounds(input: {
   const ledger = new Ledger(input.store, input.db);
   const git = gitAdapter(host);
   const ci = ciAdapter(input.pulls);
+  // The item's title names the task by its own title (the owner reads only the agenda); a Board that is off leaves the plain sentence.
+  const titleOf = async (task: string): Promise<string | undefined> => (await board.facts(task))?.title;
+  const endedItems = leadEndedItems({
+    asks: input.asks,
+    titleOf,
+    leadNow: async lead => await leadNow(input.ferrets, lead),
+    warn,
+  });
+  const stuckItems = stuckRunItems({ asks: input.asks, warn, titleOf });
   const runner = new RoundRunner({
     rounds: input.rounds,
     runs,
@@ -96,6 +123,15 @@ export function buildRounds(input: {
     commands,
     wake: wakeAdapter(input.conversation, warn),
     limits,
+    family: new RunFamily({
+      ended: new EndedRuns(input.db),
+      active: async () => await runs.active(),
+      family: familyAdapter(input.ferrets),
+      nowMs: () => kernel.clock.nowMs(),
+      after: (ms, fire) => kernel.clock.after(milliseconds(ms), fire),
+      info: (what, detail) => kernel.log.info(`loops: ${what}`, detail),
+      warn,
+    }),
     nowMs: () => kernel.clock.nowMs(),
     warn,
   });
@@ -111,12 +147,45 @@ export function buildRounds(input: {
     nowMs: () => kernel.clock.nowMs(),
     kick: () => kernel.jobs.kick(ROUNDS_JOB),
   });
+  let itemsRunning = false;
   kernel.jobs.add({
     id: ROUNDS_JOB,
     schedule: { every: seconds(ROUNDS_TICK_SECONDS) },
     run: async () => {
       await runner.tick();
+      kernel.jobs.kick(LOOP_NOW_JOB);
+      // The owner's items never stand in the way of the rounds: one pass at a time, not awaited by the tick.
+      if (itemsRunning) return;
+      itemsRunning = true;
+      void (async () => {
+        try {
+          await endedItems.reconcile(await endedLeads({ ledger, ferrets: input.ferrets }));
+          const { stuck, recovered } = runner.stuckRuns();
+          const active = await runs.active().then(
+            list => new Set(list.map(each => each.task)),
+            () => undefined,
+          );
+          await stuckItems.reconcile({ stuck, recovered, active });
+        } catch (error) {
+          warn('the owner items of the rounds could not be updated', { error: String(error) });
+        } finally {
+          itemsRunning = false;
+        }
+      })();
     },
+  });
+  const loopNow = new LoopNow({
+    runs,
+    rounds: input.rounds,
+    ferrets,
+    limits,
+    nowMs: () => kernel.clock.nowMs(),
+    warn,
+  });
+  kernel.jobs.add({
+    id: LOOP_NOW_JOB,
+    schedule: { every: seconds(ROUNDS_TICK_SECONDS) },
+    run: async () => await loopNow.look(),
   });
   const detail = new RoundDetailService({
     rounds: input.rounds,
@@ -133,5 +202,18 @@ export function buildRounds(input: {
       (await input.asks()?.find({ key, state: ['open', 'answered', 'dismissed', 'archived'], limit: 1 }))?.rows[0]
         ?.ref ?? null,
   });
-  return { service, runner, detail, runs, judged: judgePassedOn({ runs, rounds: input.rounds, board, ledger }) };
+  const placed = async (task: string, sha: string): Promise<string | undefined> => {
+    if ((await runs.get(task))?.state !== 'passed') return undefined;
+    const words = placementWords(await readPlacement({ runs, board, git }, task, sha, false));
+    return words === '' ? undefined : words;
+  };
+  return {
+    service,
+    runner,
+    detail,
+    runs,
+    loopNow,
+    placed,
+    judged: judgePassedOn({ runs, rounds: input.rounds, board, ledger }),
+  };
 }

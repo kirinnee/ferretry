@@ -157,6 +157,21 @@ describe('the composer under an open ask', () => {
     expect(root.querySelector('textarea')).toBeNull();
   });
 
+  it('tells the composer who gets an answer pressed on the item: its ferret, the plugin that raised it, or nobody', async () => {
+    const goTo = async (over: Parameters<typeof full>[1]): Promise<unknown> => {
+      const { box } = await open(over);
+      const said = box.props.answersGoTo;
+      release?.();
+      await mounted?.unmount();
+      mounted = null;
+      return said;
+    };
+    expect(await goTo(CHOICE)).toBe('ferret');
+    expect(await goTo({ ...CHOICE, raisedBy: 'daemon', raiser: 'board' })).toBe('plugin');
+    // Answered already: no button is left.
+    expect(await goTo({ ...CHOICE, state: 'answered' })).toBeUndefined();
+  });
+
   it('puts the words in one order: about, background, where we are, what I need, the options, the ferret’s other tabs', async () => {
     const { root } = await open(CHOICE, [
       { name: 'Where we are', body: 'All counted.' },
@@ -754,6 +769,23 @@ describe('the words left in the message box, named before the press (read 2, blo
       },
     };
   };
+
+  it('a to-do is answered too, so its answer goes to its ferret; a round that only says Later answers nobody', async () => {
+    const item = { type: 'agenda', about: { kind: 'machine' } } as never;
+    const ticked = await open(item, undefined, { before: todo });
+    expect(ticked.box.props.answersGoTo).toBe('ferret');
+    release?.();
+    await mounted?.unmount();
+    mounted = null;
+    const later = await open(item, undefined, {
+      before: table => {
+        todo(table);
+        const { page: _page, ...round } = table.world.daemon.agendas.A1 as Record<string, unknown>;
+        table.world.daemon.agendas.A1 = { ...round, action: { type: 'later' } };
+      },
+    });
+    expect(later.box.props.answersGoTo).toBeUndefined();
+  });
 
   it('a to-do says so the moment words are typed in the real box, and not before', async () => {
     const { root, type } = await open(

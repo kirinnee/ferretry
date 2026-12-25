@@ -8,6 +8,7 @@ import {
   OUTAGES_KEPT,
   openOutage,
   silenceFloorOf,
+  silenceOf,
   verdictOf,
 } from '../../daemon/lib/outage.ts';
 
@@ -20,6 +21,23 @@ describe('the verdict of two probes', () => {
 
   it('should be offline only when every host failed at the connection', () => {
     should(verdictOf(['failed', 'failed'])).equal('offline');
+  });
+
+  it('should say a silent test is only unknown: no answer in time proves nothing alone', () => {
+    should(verdictOf(['silent', 'silent'])).equal('unknown');
+    should(verdictOf(['silent', 'failed'])).equal('unknown');
+    should(verdictOf(['silent', 'answered'])).equal('online');
+  });
+
+  it('should read a test as silent only when more than one host was asked, none answered, each failed or timed out, and one timed out', () => {
+    should(silenceOf(['silent', 'silent'])).be.true();
+    should(silenceOf(['silent', 'failed'])).be.true();
+    should(silenceOf(['failed', 'silent'])).be.true();
+    should(silenceOf(['failed', 'failed'])).be.false();
+    should(silenceOf(['silent'])).be.false();
+    should(silenceOf([])).be.false();
+    should(silenceOf(['silent', 'unclear'])).be.false();
+    should(silenceOf(['silent', 'answered'])).be.false();
   });
 
   it('should be unknown when a host proved nothing, or none was asked', () => {

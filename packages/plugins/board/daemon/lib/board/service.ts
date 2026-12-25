@@ -88,6 +88,7 @@ import { returnTask, returnLead } from './return-to-lead.ts';
 import { doneNote } from './signal-done.ts';
 import { defaultVisibility, visibilityVerdict } from './visibility.ts';
 import { linkThread, requireThread } from '../work/threads.ts';
+import type { ReviewMarks } from '../work/review-marks.ts';
 import {
   closedScopeOf,
   daemonStamp,
@@ -129,6 +130,10 @@ export interface BoardServiceDependencies {
    */
   readonly liveness?: FerretLivenessGuard;
   readonly asks: TaskAskLinkSource;
+  /** Which rounds passed a task, so the views can say a built task nobody else looked at. Absent: they say nothing of it. */
+  readonly reviews?: Pick<ReviewMarks, 'standing' | 'snapshot'>;
+  /** Which tasks have a round run now (`round-runs.ts`), so the views read them under Doing. Absent: none is known. */
+  readonly rounds?: { has(id: TaskId): boolean; settling?(): boolean };
   readonly changes: BoardChangeSink;
   readonly clock: BoardClock;
   readonly diagnostics: BoardDiagnostics;
@@ -673,6 +678,11 @@ export class BoardService {
     return outcome;
   }
 
+  /** The owner has the result of this tiny task and its ferret said no done (`tiny-done.ts`): it ends as with one. */
+  async resultTold(id: TaskId): Promise<void> {
+    await this.recorded.told(id);
+  }
+
   /** One action on one task. */
   async act(id: TaskId, request: TaskActionRequest, caller: BoardCaller, requestId?: string): Promise<TaskResponse> {
     // An assign is judged inside the write: a helper that is the task's assignee may hand it down (`decide`).
@@ -986,7 +996,7 @@ export class BoardService {
       ) {
         throw new BoardError(
           error.code,
-          `${error.message}; your lead holds it: claim it first: fy task claim ${formatTaskRef(task)}`,
+          `${error.message}; your lead holds it: claim it first: fy task claim ${task.id}`,
           error.allowed,
         );
       }
@@ -1015,11 +1025,11 @@ export class BoardService {
     return await this.claimCommand(caller, task);
   }
 
-  /** `fy task claim &F12` when the caller may claim the task; `undefined` when it may not. */
+  /** `fy task claim F12` when the caller may claim the task; `undefined` when it may not. */
   private async claimCommand(caller: BoardCaller, task: Task): Promise<string | undefined> {
     if (caller.kind !== 'ferret') return undefined;
     const from = claimableFrom(caller, task, await ancestorsOf(caller.ferret, this.ports.parents));
-    return from === undefined ? undefined : `fy task claim ${formatTaskRef(task)}`;
+    return from === undefined ? undefined : `fy task claim ${task.id}`;
   }
 
   /**
@@ -1221,6 +1231,22 @@ export class BoardService {
         .catch((error: unknown) => this.warn(`could not publish board.changed for ${formatTaskRef(task)}`, error));
     }
     await this.recorded.settled(task);
+  }
+
+  /**
+   * The task's row is written again unchanged, so the change counter moves and a reader of the board's changes (the page) reads the card afresh: the
+   * line of its loop changed. The fleet hears `board.changed`. A task that is gone is left alone.
+   */
+  async relane(id: TaskId): Promise<void> {
+    const held = await this.ports.store.write(
+      id,
+      async current => ({ task: current ?? null, result: current }),
+      undefined,
+      {
+        archived: 'maintain',
+      },
+    );
+    if (held !== undefined) await this.afterWrite({ kind: 'daemon' }, held, [held.projectId]);
   }
 
   /** A daemon write named by its cause `key`: the same event twice is ONE write (the second answers `ifReplayed`). */

@@ -4,6 +4,7 @@ import {
   turnFileInstruction,
   type TranscriptEvent,
 } from '@ferretry/plugin-conversation/contract';
+import { type AgendaFormField, deliveryText } from '@ferretry/core-asks/contract/v2';
 import {
   AGENDA_NUDGE_MARK,
   AGENDA_NUDGE_SETTLE_MS,
@@ -20,6 +21,9 @@ import {
   nudgeSpent,
   openedByOwner,
   raisesAgendaItem,
+  sentByOwner,
+  sentSeveral,
+  silentNudgeMessage,
   startedByNudge,
   writesOnAgenda,
   type FinishedTurn,
@@ -40,7 +44,7 @@ const agendaReMessage = (items: ReadonlyArray<{ id: string; quote: string }>, me
 const agendaDoneMessage = (item: { id: string; quote: string }): string =>
   `${headed('done', [item])} The owner marked this done.`;
 
-const said = (role: 'user' | 'assistant', text: string, inputSource?: 'harness'): TranscriptEvent =>
+const said = (role: 'user' | 'assistant', text: string, inputSource?: 'harness' | 'native-queue'): TranscriptEvent =>
   ({ kind: 'message', role, text, ...(inputSource === undefined ? {} : { inputSource }) }) as TranscriptEvent;
 const call = (name: string, input: unknown, id = 'c1'): TranscriptEvent =>
   ({ kind: 'tool-call', role: 'assistant', call: { id, name, input } }) as TranscriptEvent;
@@ -106,6 +110,8 @@ describe('the last finished turn of a transcript tail', () => {
       wrote: 1,
       discussed: [],
       handled: [],
+      worked: true,
+      staged: false,
     });
   });
 
@@ -127,6 +133,8 @@ describe('the last finished turn of a transcript tail', () => {
       wrote: 0,
       discussed: [],
       handled: [],
+      worked: false,
+      staged: false,
     });
   });
 
@@ -180,8 +188,40 @@ describe('the last finished turn of a transcript tail', () => {
     ).toEqual([]);
   });
 
-  test('is nothing when the turn ended on a tool call or said nothing', () => {
-    expect(finishedTurn([said('user', 'go'), said('assistant', 'ok'), call('Bash', {})])).toBeUndefined();
+  test('a notice Ferretry queues in the middle of the turn does not become its opener (wish 02: the Board’s triage line hid the owner’s first prompt)', () => {
+    const NOTICE =
+      '&F2 is the owner’s own ask, so it is triaged before a helper starts on it: run `fy task triage &F2 --kind make --size tiny --risk low`.';
+    const POINTER = 'Read the file /x/turns/turn-001.md now, then carefully follow every instruction inside it.';
+    const turn = finishedTurn([
+      said('user', POINTER),
+      call('Bash', { command: 'fy task show F2' }, 'c1'),
+      result('c1'),
+      said('user', NOTICE, 'native-queue'),
+      call('Bash', { command: 'fy agenda all' }, 'c2'),
+      result('c2'),
+      said('assistant', 'Fixed. I did not add an agenda item.'),
+    ]);
+    expect(turn?.opener).toBe(POINTER);
+    expect(turn?.wrote).toBe(0);
+  });
+
+  test('an owner’s own words queued in the middle of a turn are still its opener', () => {
+    const turn = finishedTurn([
+      said('user', 'go'),
+      call('Bash', {}, 'c1'),
+      result('c1'),
+      said('user', 'why is the page slow?', 'native-queue'),
+      said('assistant', 'Because the cache is cold.'),
+    ]);
+    expect(turn?.opener).toBe('why is the page slow?');
+  });
+
+  test('is nothing when the turn ran no tool and said nothing; one that ended on a tool call is a turn with no word', () => {
+    expect(finishedTurn([said('user', 'go'), said('assistant', 'ok'), call('Bash', {})])).toMatchObject({
+      opener: 'go',
+      reply: '',
+      worked: true,
+    });
     expect(finishedTurn([said('user', 'go'), said('assistant', '  ')])).toBeUndefined();
     expect(finishedTurn([])).toBeUndefined();
   });
@@ -214,6 +254,8 @@ describe('whether a finished turn gets a nudge', () => {
     wrote: 0,
     discussed: [],
     handled: [],
+    worked: true,
+    staged: false,
     ...over,
   });
 
@@ -822,6 +864,36 @@ describe('an answer that stands only in the chat', () => {
     expect((await run({ events: events('q-nobody'), sends })).sent).toEqual([]);
   });
 
+  test('a queued pointer inside the owner’s turn is judged by the send it names, not by the pointer’s words', async () => {
+    const pointer = (sendId: string) =>
+      queuedMessageInstruction(`/home/x/state/sessions/s1/channel/queued-${sendId}.md`);
+    const ownerOpens = said('user', QUESTION);
+    const reply = said('assistant', ANSWER);
+    const sends = [
+      ownerSend(QUESTION, AT, 'q-owner'),
+      { ...ferretSend('[board] triage this ask'), sendId: 'q-board' },
+      ferretSend('a long note from another ferret', '2026-11-15T09:30:00.000Z', 'q-ferret'),
+    ];
+    // The Board's notice and a ferret's message arrive by pointer inside the owner's turn: neither is the opener, so the owner's
+    // words still are, and the reminder comes.
+    for (const queued of ['q-board', 'q-ferret']) {
+      const { sent } = await run({ events: [ownerOpens, said('user', pointer(queued), 'native-queue'), reply], sends });
+      expect(sent).toHaveLength(1);
+    }
+    // A pointer whose send the ledger does not hold is no opener either.
+    expect(
+      (await run({ events: [ownerOpens, said('user', pointer('q-nobody'), 'native-queue'), reply], sends })).sent,
+    ).toHaveLength(1);
+    // A turn that a ferret's message (or one the ledger does not know) opened by pointer, with no owner's words before it, stays silent.
+    for (const queued of ['q-board', 'q-ferret', 'q-nobody'])
+      expect((await run({ events: [said('user', pointer(queued), 'native-queue'), reply], sends })).sent).toEqual([]);
+    // The owner's OWN long message, queued by pointer, is the opener.
+    expect(
+      (await run({ events: [said('user', 'earlier'), said('user', pointer('q-owner'), 'native-queue'), reply], sends }))
+        .sent,
+    ).toHaveLength(1);
+  });
+
   test('a turn-file pointer finds the send that started that turn; a send of a ferret there says nothing', async () => {
     const pointer = turnFileInstruction('/home/x/state/sessions/s1/turns/turn-007.md');
     const events = [said('user', pointer), said('assistant', ANSWER)];
@@ -957,5 +1029,544 @@ describe('an answer that stands only in the chat', () => {
     expect(openedByOwner(QUESTION, [ownerSend(QUESTION)], 'auto')).toBe(true);
     expect(openedByOwner(QUESTION, [ferretSend(QUESTION)], 'interactive')).toBe(false);
     expect(openedByOwner('', [], 'interactive')).toBe(false);
+  });
+});
+
+describe('the turn-end check stays for a turn of several messages and for words typed on an item', () => {
+  const AT = '2026-12-25T09:00:00.000Z';
+  const ANSWER = 'It is slow because the cache is cold. Warm it first, then retry.';
+  const OWNER = 'why is the first page slow today?';
+  const FERRET = 'The build of the cache finished and the numbers are in the log.';
+  const BANNER =
+    '[message · action from ferret avary (session s-1) — not from the owner] To reply: fy send avary "<reply>"';
+  const PERSON = { senderKind: 'human', by: { kind: 'owner', feature: 'Several' } } as const;
+  const sent = (message: string, over: Partial<NudgeSend> = {}): NudgeSend => ({
+    sendId: 's1',
+    acceptedAt: AT,
+    message,
+    agenda: false,
+    owner: true,
+    ...over,
+  });
+
+  describe('a ferret that works by itself is never reminded', () => {
+    // A turn the owner opened that did its work and ended with no word: the same turn is one reminder for an Interactive ferret and none for an Auto one.
+    const silent = {
+      events: [said('user', OWNER), call('Bash', { command: 'sed -i s/teh/the/ README.md' }, 'c1'), result('c1')],
+      sends: [sent(OWNER)],
+    };
+
+    test('the silent-turn reminder never reaches mode auto, also when the owner opened the turn; the same turn Interactive is told once', async () => {
+      expect(await run({ ...silent, mode: 'auto' })).toEqual([]);
+      expect(await run({ ...silent, mode: 'interactive' })).toEqual([silentNudgeMessage('fy')]);
+    });
+  });
+
+  /** The real check over a transcript and a ledger: what it typed to the ferret. */
+  const run = async (over: {
+    events: TranscriptEvent[];
+    sends: NudgeSend[];
+    typedOn?: (ferret: string, item: string) => Promise<string | undefined>;
+    mark?: NudgeMark;
+    /** The ferret's mode: Interactive unless a row says it works by itself. */
+    mode?: NudgeSubject['mode'];
+  }): Promise<string[]> => {
+    const out: string[] = [];
+    const store = { mark: over.mark };
+    const check = new AgendaTurnNudge(
+      {
+        enabled: () => true,
+        subject: async () => ({ ...subject, mode: over.mode ?? subject.mode }),
+        tail: async () => over.events,
+        sends: async () => over.sends,
+        pause: async () => undefined,
+        now: () => '2026-12-25T10:00:00.000Z',
+        mark: async () => store.mark,
+        reserve: async (_ferret, taken, replacing) => {
+          if (store.mark?.sendId !== replacing) return false;
+          store.mark = taken;
+          return true;
+        },
+        release: async () => undefined,
+        send: async (_ferret, _sendId, message) => void out.push(message),
+        ...(over.typedOn === undefined ? {} : { typedOn: over.typedOn }),
+      },
+      'fy',
+    );
+    await check.check('f1');
+    return out;
+  };
+
+  describe('a turn the ledger records as Several', () => {
+    test('who wrote a send: the owner, and a turn of several messages with a person’s among them; never a ferret, a Ferretry feature or another sender', () => {
+      expect(sentByOwner({ senderKind: 'human' })).toBe(true);
+      expect(sentByOwner({ senderKind: 'human', by: { kind: 'owner' } })).toBe(true);
+      expect(sentByOwner(PERSON)).toBe(true);
+      expect(sentByOwner({ senderKind: 'human', by: { kind: 'owner', feature: 'Board' } })).toBe(false);
+      expect(sentByOwner({ senderKind: 'human', by: { kind: 'owner', feature: 'Asks' } })).toBe(false);
+      // Board after the base merge: its own author, sent by the daemon
+      expect(sentByOwner({ senderKind: 'daemon', by: { kind: 'ferretry', feature: 'Board' } })).toBe(false);
+      expect(sentByOwner({ senderKind: 'agent', from: 'avary', by: { kind: 'ferret' } })).toBe(false);
+      expect(sentByOwner({ senderKind: 'human', from: 'avary' })).toBe(false);
+      expect(sentSeveral(PERSON)).toBe(true);
+      expect(sentSeveral({ by: { kind: 'owner' } })).toBe(false);
+      expect(sentSeveral({})).toBe(false);
+    });
+
+    test('[owner, ferret] and [ferret, owner] are the owner’s turn: the answer that stands only in the chat is checked, once', async () => {
+      const owner = sent(`${OWNER}\n\n${FERRET}`, { several: true });
+      const ownerFirst = await run({
+        events: [said('user', `${OWNER}\n\n${BANNER}\n${FERRET}`), said('assistant', ANSWER)],
+        sends: [owner],
+      });
+      expect(ownerFirst).toHaveLength(1);
+      expect(ownerFirst[0]).toContain('stands only in this chat');
+      const ferretFirst = await run({
+        events: [said('user', `${BANNER}\n${FERRET}\n\n${OWNER}`), said('assistant', ANSWER)],
+        sends: [sent(`${FERRET}\n\n${OWNER}`, { several: true })],
+      });
+      expect(ferretFirst).toHaveLength(1);
+      expect(ferretFirst[0]).toContain('stands only in this chat');
+    });
+
+    test('a turn of ferrets’ messages only is silent, and so is a turn whose ledger row is not marked Several', async () => {
+      const events = [said('user', `${BANNER}\n${FERRET}\n\n${BANNER}\n${FERRET} again`), said('assistant', ANSWER)];
+      expect(await run({ events, sends: [sent(`${FERRET}\n\n${FERRET} again`, { owner: false })] })).toEqual([]);
+      expect(
+        await run({ events, sends: [sent(`${FERRET}\n\n${FERRET} again`, { several: true, owner: false })] }),
+      ).toEqual([]);
+      // the same words, owner-marked but not Several: the banner is a ferret's, so it is not read as the owner's
+      expect(
+        await run({
+          events: [said('user', `${BANNER}\n${FERRET}\n\n${OWNER}`), said('assistant', ANSWER)],
+          sends: [sent(`${FERRET}\n\n${OWNER}`)],
+        }),
+      ).toEqual([]);
+    });
+
+    test('a turn that only looks like it: a Several row whose paragraphs are not all in the opener, one paragraph, or an opener of other words', async () => {
+      const events = [said('user', `${BANNER}\n${FERRET}`), said('assistant', ANSWER)];
+      expect(await run({ events, sends: [sent(`${FERRET}\n\n${OWNER}`, { several: true })] })).toEqual([]);
+      expect(await run({ events, sends: [sent(FERRET, { several: true })] })).toEqual([]);
+      expect(
+        await run({
+          events: [said('user', 'something else entirely, in other words'), said('assistant', ANSWER)],
+          sends: [sent(`${FERRET}\n\n${OWNER}`, { several: true })],
+        }),
+      ).toEqual([]);
+    });
+  });
+
+  describe('an answer on an item', () => {
+    const TYPED = 'Yes, but only on staging and tell me the cost first.';
+    const opener = (text: string) => `[answer to ^A5 «Which region?»] ${text}`;
+    const events = (text: string) => [said('user', opener(text)), said('assistant', ANSWER)];
+
+    test('a bare button press (no typed words on the item) says nothing', async () => {
+      expect(await run({ events: events('Yes, build it'), sends: [], typedOn: async () => undefined })).toEqual([]);
+    });
+
+    test('words the owner typed on the item are checked: the answer that stands only in the chat gets one nudge', async () => {
+      const asked: string[] = [];
+      const out = await run({
+        events: events(TYPED),
+        sends: [],
+        typedOn: async (ferret, item) => {
+          asked.push(`${ferret}:${item}`);
+          return TYPED;
+        },
+      });
+      expect(out).toHaveLength(1);
+      expect(out[0]).toContain('stands only in this chat');
+      expect(asked).toEqual(['f1:A5']);
+    });
+
+    describe('an answer on a ferret’s own item arrives as deliveryText (the words below are made by it, never typed by hand)', () => {
+      // The delivery is typed by the program, so the ledger holds it as NOT the owner's; the turn opens on those words or on a pointer to them.
+      const ledger = (message: string): NudgeSend[] => [
+        { sendId: 'd1', acceptedAt: '2026-11-15T09:00:00.000Z', message, agenda: false, owner: false },
+      ];
+      const inline = (message: string) => ({
+        events: [said('user', message), said('assistant', ANSWER)],
+        sends: ledger(message),
+      });
+      const pointed = (message: string) => ({
+        events: [
+          said('user', queuedMessageInstruction('/home/x/state/sessions/f1/channel/queued-d1.md')),
+          said('assistant', ANSWER),
+        ],
+        sends: ledger(message),
+      });
+      const choice = deliveryText('^A2', 'Which region?', { effect: 'choose', choice: 'yes', text: TYPED }, 'host');
+      const textOnly = deliveryText('^A2', 'Which region?', { effect: 'done', text: TYPED }, 'host');
+      const field = { id: 'why', type: 'text', label: 'Why?' } as unknown as AgendaFormField;
+      const form = deliveryText('^A2', 'Which region?', { effect: 'done', values: { why: TYPED } }, 'host', [field]);
+      const typed = async () => TYPED;
+
+      test('typed words on a choice, a text-only answer and a form are checked, opened inline or by a pointer: the one standing only in the chat gets ONE nudge on that item', async () => {
+        for (const opened of [inline, pointed])
+          for (const message of [choice, textOnly, form]) {
+            const asked: string[] = [];
+            const out = await run({
+              ...opened(message),
+              typedOn: async (ferret, item) => {
+                asked.push(`${ferret}:${item}`);
+                return TYPED;
+              },
+            });
+            expect(out).toHaveLength(1);
+            expect(out[0]).toContain('stands only in this chat');
+            expect(asked).toEqual(['f1:A2']);
+          }
+      });
+
+      test('the owner’s words in the answer to Ferretry’s item reach an Auto ferret and start no turn-end check in it (the same words check an Interactive one)', async () => {
+        for (const opened of [inline, pointed])
+          for (const message of [choice, textOnly, form]) {
+            const asked: string[] = [];
+            const typedOn = async (ferret: string, item: string) => {
+              asked.push(`${ferret}:${item}`);
+              return TYPED;
+            };
+            expect(await run({ ...opened(message), mode: 'auto', typedOn })).toEqual([]);
+            expect(asked).toEqual([]);
+            expect(await run({ ...opened(message), mode: 'interactive', typedOn })).toHaveLength(1);
+          }
+      });
+
+      test('a bare press (the option only), typed words the delivery does not hold, and a read that fails say nothing', async () => {
+        const press = deliveryText('^A2', 'Which region?', { effect: 'choose', choice: 'yes' }, 'host');
+        expect(await run({ ...inline(press), typedOn: async () => undefined })).toEqual([]);
+        expect(await run({ ...inline(press), typedOn: typed })).toEqual([]);
+        expect(
+          await run({
+            ...inline(choice),
+            typedOn: async () => {
+              throw new Error('unreadable');
+            },
+          }),
+        ).toEqual([]);
+        expect(await run(inline(choice))).toEqual([]);
+      });
+
+      test('only the owner: a lead’s answer and a dismissal say nothing', async () => {
+        const lead = deliveryText('^A2', 'Which region?', { effect: 'choose', choice: 'yes', text: TYPED }, 'lilian');
+        const dismissed = deliveryText('^A2', 'Which region?', { effect: 'dismiss', text: TYPED }, 'host');
+        expect(lead.startsWith('Your lead')).toBe(true);
+        expect(await run({ ...inline(lead), typedOn: typed })).toEqual([]);
+        expect(await run({ ...inline(dismissed), typedOn: typed })).toEqual([]);
+      });
+
+      test('a title or typed words that repeat the sentence name no item: the item is the one named first', async () => {
+        const fake = deliveryText(
+          '^A2',
+          'The owner answered ^A9 (x): chose',
+          { effect: 'choose', choice: 'yes', text: `The owner answered ^A9 (y): chose ${TYPED}` },
+          'host',
+        );
+        const asked: string[] = [];
+        await run({
+          ...inline(fake),
+          typedOn: async (_ferret, item) => {
+            asked.push(item);
+            return TYPED;
+          },
+        });
+        expect(asked).toEqual(['A2']);
+        // a message that only QUOTES the sentence further down is not a delivery at all
+        const quoted = `[message · action from ferret f9 (session s9) — not from the owner] Look at this: ${choice}`;
+        const seen: string[] = [];
+        await run({
+          ...inline(quoted),
+          typedOn: async (_ferret, item) => {
+            seen.push(item);
+            return TYPED;
+          },
+        });
+        expect(seen).toEqual([]);
+      });
+
+      test('a turn opened on the file of its turn reads the words of the send that started it; a file nobody knows reads as nothing', async () => {
+        const events = [
+          said('user', turnFileInstruction('/home/x/state/sessions/f1/turns/turn-007.md')),
+          said('assistant', ANSWER),
+        ];
+        const started = { ...ledger(choice)[0], turn: 7 } as NudgeSend;
+        const out = await run({ events, sends: [started], typedOn: typed });
+        expect(out).toHaveLength(1);
+        expect(out[0]).toContain('stands only in this chat');
+        expect(await run({ events, sends: [], typedOn: typed })).toEqual([]);
+      });
+
+      test('a turn that wrote on the agenda has answered where it must: no nudge', async () => {
+        const out = await run({
+          events: [
+            said('user', choice),
+            call('Bash', { command: 'fy agenda done A2' }),
+            result(),
+            said('assistant', ANSWER),
+          ],
+          sends: ledger(choice),
+          typedOn: typed,
+        });
+        expect(out).toEqual([]);
+      });
+    });
+
+    test('a ferret’s own option text, a one- or two-word typed answer, a read that fails and no way to read at all are all silent', async () => {
+      expect(
+        await run({ events: events('Yes, build it'), sends: [], typedOn: async () => 'Yes, but staging.' }),
+      ).toEqual([]);
+      expect(await run({ events: events('Yes please'), sends: [], typedOn: async () => 'Yes please' })).toEqual([]);
+      expect(
+        await run({
+          events: events(TYPED),
+          sends: [],
+          typedOn: async () => {
+            throw new Error('unreadable');
+          },
+        }),
+      ).toEqual([]);
+      expect(await run({ events: events(TYPED), sends: [] })).toEqual([]);
+    });
+
+    test('a turn that wrote on the agenda has answered where it must: no nudge', async () => {
+      const out = await run({
+        events: [
+          said('user', opener(TYPED)),
+          call('Bash', { command: 'fy agenda done A5' }),
+          result(),
+          said('assistant', ANSWER),
+        ],
+        sends: [],
+        typedOn: async () => TYPED,
+      });
+      expect(out).toEqual([]);
+    });
+
+    test('a turn opened by typed words on an item gets ONE voice: the silent-turn reminder when it ended with no word, the chat-only line when it spoke, never both', async () => {
+      const typedOn = async () => TYPED;
+      const worked = [call('Bash', { command: 'ls' }, 'c1'), result('c1')];
+      const silent = await run({ events: [said('user', opener(TYPED)), ...worked], sends: [], typedOn });
+      expect(silent).toEqual([silentNudgeMessage('fy')]);
+      const spoke = await run({
+        events: [said('user', opener(TYPED)), ...worked, said('assistant', ANSWER)],
+        sends: [],
+        typedOn,
+      });
+      expect(spoke).toHaveLength(1);
+      expect(spoke[0]).toContain('stands only in this chat');
+      expect(spoke[0]).not.toBe(silentNudgeMessage('fy'));
+    });
+  });
+});
+
+describe('a turn that did its work and ended with no word', () => {
+  const OWNER = 'please fix the typo in the readme';
+  const AT = '2026-11-15T09:00:00.000Z';
+  const ownerSend: NudgeSend = { sendId: 's-owner', acceptedAt: AT, message: OWNER, agenda: false, owner: true };
+  const worked = (...more: TranscriptEvent[]): TranscriptEvent[] => [
+    said('user', OWNER),
+    call('Bash', { command: 'sed -i s/teh/the/ README.md' }, 'c1'),
+    result('c1'),
+    ...more,
+  ];
+  const nudged = (events: TranscriptEvent[], over: Partial<NudgeSubject> = {}, byOwner = true) => {
+    const finished = finishedTurn(events, [ownerSend]);
+    return finished === undefined
+      ? undefined
+      : attentionNudge(finished, { ...subject, ...over }, 'fy', undefined, byOwner);
+  };
+
+  test('gets the one reminder when the owner opened it and nothing stands on the agenda', () => {
+    const nudge = nudged(worked());
+    expect(nudge?.message).toBe(silentNudgeMessage('fy'));
+    expect(nudge?.message.startsWith(AGENDA_NUDGE_MARK)).toBe(true);
+  });
+
+  test('gets none when it wrote on the agenda, or moved a task to built (the Board tells the owner then), or when the agenda is off', () => {
+    expect(nudged(worked(call('Bash', { command: 'fy agenda add --file f' }, 'c2'), result('c2')))).toBeUndefined();
+    expect(nudged(worked(call('Bash', { command: 'fy task stage F5 built' }, 'c2'), result('c2')))).toBeUndefined();
+    // A stage call the harness refused (no plan, no review yet) moved nothing: the owner still needs the reminder.
+    expect(nudged(worked(call('Bash', { command: 'fy task stage F5 built' }, 'c2'), result('c2', true)))?.message).toBe(
+      silentNudgeMessage('fy'),
+    );
+    expect(nudged(worked(), { agenda: false })).toBeUndefined();
+  });
+
+  test('gets none when the owner did not open it, or it is a helper, or it ran nothing', () => {
+    expect(nudged(worked(), {}, false)).toBeUndefined();
+    expect(nudged(worked(), { parent: true })).toBeUndefined();
+    expect(nudged([said('user', OWNER)])).toBeUndefined();
+  });
+
+  test('is not told when its last words reach the transcript after the first wait', async () => {
+    const sent: string[] = [];
+    let reads = 0;
+    const check = new AgendaTurnNudge(
+      {
+        enabled: () => true,
+        subject: async () => subject,
+        tail: async () => {
+          reads += 1;
+          return reads === 1 ? worked() : worked(said('assistant', 'The typo is fixed in the readme.'));
+        },
+        sends: async () => [ownerSend],
+        turnDocuments: async () => [],
+        pause: async () => undefined,
+        now: () => '2026-11-15T10:00:00.000Z',
+        mark: async () => undefined,
+        reserve: async () => true,
+        release: async () => undefined,
+        send: async (_ferret, _sendId, message) => void sent.push(message),
+      },
+      'fy',
+    );
+    await check.check('nova');
+    expect(reads).toBe(2);
+    expect(sent).not.toContain(silentNudgeMessage('fy'));
+  });
+
+  test('is told by the real check once, and a turn the nudge itself started is left alone', async () => {
+    const sent: string[] = [];
+    let events = worked();
+    const store = { mark: undefined as NudgeMark | undefined };
+    const check = new AgendaTurnNudge(
+      {
+        enabled: () => true,
+        subject: async () => subject,
+        tail: async () => events,
+        sends: async () => [ownerSend],
+        turnDocuments: async () => [],
+        pause: async () => undefined,
+        now: () => '2026-11-15T10:00:00.000Z',
+        mark: async () => store.mark,
+        reserve: async (_ferret, taken, replacing) => {
+          if (store.mark?.sendId !== replacing) return false;
+          store.mark = taken;
+          return true;
+        },
+        release: async () => undefined,
+        send: async (_ferret, _sendId, message) => void sent.push(message),
+      },
+      'fy',
+    );
+    expect(await check.check('nova')).toBe(true);
+    expect(sent).toEqual([silentNudgeMessage('fy')]);
+    expect(await check.check('nova')).toBe(false);
+    events = [...worked(), said('user', silentNudgeMessage('fy')), call('Bash', { command: 'ls' }, 'c3'), result('c3')];
+    expect(await check.check('nova')).toBe(false);
+  });
+});
+
+describe('an owner’s reply on an item that ends in silence', () => {
+  test('gets the discussed-item line, because an empty reply is a turn now', () => {
+    const turn = finishedTurn([
+      said('user', agendaReMessage([{ id: 'A5', quote: 'Region' }], 'EU is fine')),
+      call('Bash', { command: 'ls' }, 'c1'),
+      result('c1'),
+    ]);
+    expect(turn).toMatchObject({ discussed: ['A5'], reply: '' });
+    expect(attentionNudge(turn as FinishedTurn, subject, 'fy')?.message).toBe(discussionNudgeMessage(['A5'], 'fy'));
+  });
+});
+
+describe('the Board’s send-back turn about the owner’s task', () => {
+  const OWNER = 'build the settings page';
+  const BACK = 'You changed files, but &F5 has no plan. Do not build on. Keep what you wrote.';
+  const AT = '2026-11-15T09:00:00.000Z';
+  const ownerSend: NudgeSend = { sendId: 's-owner', acceptedAt: AT, message: OWNER, agenda: false, owner: true };
+
+  test('is a part of the owner’s turn: the owner’s words stay the opener, and what the turn wrote on the agenda counts', () => {
+    const events = [
+      said('user', OWNER),
+      call('Bash', { command: 'sed -i x a.ts' }, 'c1'),
+      result('c1'),
+      said('assistant', 'Done.'),
+      said('user', BACK),
+      call('Bash', { command: 'fy agenda add --file f' }, 'c2'),
+      result('c2'),
+      said('assistant', 'The plan is written.'),
+    ];
+    const turn = finishedTurn(events, [ownerSend]);
+    expect(turn).toMatchObject({ opener: OWNER, wrote: 1, raised: 1 });
+    expect(attentionNudge(turn as FinishedTurn, subject, 'fy', undefined, true)).toBeUndefined();
+  });
+
+  test('ends with no item and no word: the owner’s turn is still told once', () => {
+    const events = [
+      said('user', OWNER),
+      call('Bash', { command: 'sed -i x a.ts' }, 'c1'),
+      result('c1'),
+      said('user', BACK),
+      call('Bash', { command: 'ls' }, 'c2'),
+      result('c2'),
+    ];
+    const turn = finishedTurn(events, [ownerSend]);
+    expect(turn?.opener).toBe(OWNER);
+    expect(attentionNudge(turn as FinishedTurn, subject, 'fy', undefined, true)?.message).toBe(
+      silentNudgeMessage('fy'),
+    );
+  });
+
+  // The message as the Board writes it (built-first.ts builtFirstMessage): a first line, then numbered steps.
+  const REAL = `${BACK}\n1. \`fy task triage F5 --kind make --size small --risk low --loop yes|no --loop-why "<one line>"\`\n2. \`fy task stage F5 spec --reason "the plan comes before the code"\`\n3. \`fy task spec --template make > plan.md\`, then fill that file in.\nOnly if the owner himself told you to build it without a plan: \`fy task stage F5 work --reason 'the owner said: "<his exact words>"'\` instead of the plan.`;
+  const afterBack = (back: TranscriptEvent, sends: NudgeSend[] = [ownerSend]) =>
+    finishedTurn(
+      [
+        said('user', OWNER),
+        call('Bash', { command: 'sed -i x a.ts' }, 'c1'),
+        result('c1'),
+        said('assistant', 'Done.'),
+        back,
+        call('Bash', { command: 'fy agenda add --file f' }, 'c2'),
+        result('c2'),
+        said('assistant', 'The plan is written.'),
+      ],
+      sends,
+    );
+
+  test('is found inside the wrapper Claude records a long message in, with its real steps', () => {
+    const turn = afterBack(said('user', `<pasted_content id="p1">${REAL}</pasted_content>`));
+    expect(turn).toMatchObject({ opener: OWNER, wrote: 1 });
+  });
+
+  test('is found when it comes as a pointer to the turn document or the queued file of its send', () => {
+    const sends = [
+      ownerSend,
+      { sendId: 's-back', acceptedAt: AT, message: REAL, agenda: false, owner: false, turn: 3 },
+    ];
+    expect(
+      afterBack(said('user', turnFileInstruction('/home/x/state/sessions/s1/turns/turn-003.md')), sends)?.opener,
+    ).toBe(OWNER);
+    expect(
+      afterBack(said('user', queuedMessageInstruction('/home/x/state/sessions/s1/channel/queued-s-back.md')), sends)
+        ?.opener,
+    ).toBe(OWNER);
+  });
+
+  test('is no part of a pointer to a send that is not the Board’s', () => {
+    const sends = [
+      ownerSend,
+      {
+        sendId: 's-peer',
+        acceptedAt: AT,
+        message: '[message from ferret maleigha] go on',
+        agenda: false,
+        owner: false,
+        turn: 3,
+      },
+    ];
+    const pointer = turnFileInstruction('/home/x/state/sessions/s1/turns/turn-003.md');
+    expect(afterBack(said('user', pointer), sends)?.opener).toBe(pointer);
+  });
+
+  test('is no part of a peer’s message: a ferret’s own line still opens the turn', () => {
+    const peer = '[message from ferret maleigha] You changed files, but check this.';
+    const turn = finishedTurn(
+      [said('user', OWNER), said('assistant', 'ok'), said('user', peer), said('assistant', 'fine')],
+      [ownerSend],
+    );
+    expect(turn?.opener).toBe(peer);
   });
 });

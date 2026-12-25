@@ -263,12 +263,57 @@ describe('only the one item types into a ferret', () => {
   });
 });
 
+describe('Not needed, with a note', () => {
+  test('what the owner wrote beside "Not needed" is typed into the ferret, with the one line that nothing more is needed', async () => {
+    const rig = await fresh();
+    const first = await rig.service().passToOwner('tess', 'May I?', LABEL);
+    await rig
+      .service()
+      .view('agenda')
+      .close(first.ref, { reason: 'dismissed', note: ' Not now, ask me on Monday. ' }, { requestId: 'c1', ...OWNER });
+    const queued = await rig.db().read<{ payload: string }>('SELECT payload FROM outbox LIMIT 10');
+    const rows = queued.ok ? queued.value.map(row => JSON.parse(row.payload) as { ferret: string; text: string }) : [];
+    expect(rows.map(row => row.ferret)).toEqual(['tess']);
+    expect(rows[0]?.text).toContain('no answer is needed');
+    expect(rows[0]?.text).toContain('Not now, ask me on Monday.');
+  });
+});
+
 describe('what the ferret wrote is quoted', () => {
   test('every line of its words starts with "> ", so nothing it writes reads as Ferretry\'s own word; a blank line stays a bare ">"', () => {
-    expect(passQuoted(' one\ntwo\n\nthree ')).toBe('> one\n> two\n>\n> three');
+    expect(passQuoted(' one\ntwo\n\nthree ')).toBe('> one  \n> two  \n>\n> three');
     // a lone carriage return and a CRLF end a line too: neither steps out of the quote
-    expect(passQuoted('one\rtwo\r\nthree')).toBe('> one\n> two\n> three');
-    expect(passWords(undefined, 'Pick one.\nSay yes.', 'tess')).toBe('tess asks:\n> Pick one.\n> Say yes.');
+    expect(passQuoted('one\rtwo\r\nthree')).toBe('> one  \n> two  \n> three');
+    expect(passWords(undefined, 'Pick one.\nSay yes.', 'tess')).toBe('tess asks:\n> Pick one.  \n> Say yes.');
+  });
+
+  test('a line that another follows ends with a hard break, so the page does not run the lines together; the last line and a blank line do not', () => {
+    const words = passWords(undefined, 'Which port?\nChoices: 8080 / 9090\nRecommended: 8080', 'tess') ?? '';
+    expect(words.split('\n')).toEqual([
+      'tess asks:',
+      '> Which port?  ',
+      '> Choices: 8080 / 9090  ',
+      '> Recommended: 8080',
+    ]);
+    expect(passQuoted('a\n\nb')).toBe('> a  \n>\n> b');
+    expect(passQuoted('one line')).toBe('> one line');
+  });
+
+  test('the hard breaks count in the room, and the same many-line question asked again is still found, not said twice', () => {
+    const many = Array.from({ length: 10 }, (_, index) => `line ${String(index)}`).join('\n');
+    const first = passWords(undefined, many, 'tess') ?? '';
+    expect(first.length).toBe(passHeader('tess').length + 1 + passQuoted(many).length);
+    expect(passQuoted(many).length).toBe(many.length + 2 * 10 + 2 * 9);
+    expect(passWords(first, many, 'tess')).toBe(first);
+    const second = passWords(first, 'Another?', 'tess') ?? '';
+    expect(second).toBe(`${first}\n\n> Another?`);
+    expect(passWords(second, many, 'tess')).toBe(second);
+    // exactly the room fits, one more character does not
+    const fitting = Array.from({ length: 4 }, () => 'a'.repeat(10)).join('\n');
+    const quoted = passQuoted(fitting).length;
+    const padded = `${fitting}${'z'.repeat(passRoom('tess') - quoted)}`;
+    expect(passWords(undefined, padded, 'tess')?.length).toBe(MAX_WHY);
+    expect(passWords(undefined, `${padded}z`, 'tess')).toBeUndefined();
   });
 
   test('a ferret that writes "Ferretry asks:" or an instruction is still quoted, never a line of its own', () => {

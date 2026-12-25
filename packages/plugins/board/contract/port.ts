@@ -60,6 +60,12 @@ export interface BoardApi {
    * caller works cannot make it skip or repeat another (paging with `cardsPage` can). Not limited to a page.
    */
   orphanedCards(): Promise<OrphanedTasks>;
+  /**
+   * When the board's sweep last reminded each open task's ferret (task id to instant): the sweep's own mark, which a reminder that
+   * woke the ferret leaves untouched on the card. A task the sweep never reminded, or that closed, is not in it. A daemon-side read
+   * for the Warden's stuck-work list, no route.
+   */
+  remindedAt(): Promise<Readonly<Record<string, string>>>;
   /** Daemon-only wait-list read: every open card/target pair, without pagination that could falsely close a wait. */
   cardWaits(): Promise<readonly CardWait[]>;
   /**
@@ -107,6 +113,18 @@ export interface BoardApi {
      * clears (a free slot or a new round start does not). Same answer and throw rules as {@link roundPassed}.
      */
     roundTripped(task: TaskId, trip: RoundTrip): Promise<Result<RoundMoved, BoardRefusal>>;
+    /**
+     * Work (the round runs): the tasks that have a round run NOW, the whole set at once (Loops reads it from its own runs and says it every
+     * 15 seconds and at boot). A task at `work` with a run stands under Doing and counts as held; one whose run ended goes back. A caller
+     * that cannot read its runs says nothing: an empty set would put every task back. A throw means the board is not available.
+     */
+    roundsRunning(tasks: readonly TaskId[]): Promise<void>;
+    /**
+     * Loop or no loop (`state/board/loops.json`, decided at triage): `'yes'` or `'no'`, `undefined` when none was decided or the file cannot be read
+     * (then a review is asked for as before). The loops plugin reads it before it starts a run: a `'no'` is the owner's or the ferret's word that no loop
+     * builds this task, so none starts. A run that is active already is not ended by it: whoever says no is told to end it (`fy round stop`).
+     */
+    loopOf(task: TaskId): Promise<'yes' | 'no' | undefined>;
   };
 }
 export const BoardPort = definePort<BoardApi>('board');

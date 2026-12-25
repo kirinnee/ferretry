@@ -562,7 +562,10 @@ describe('ProfilesTab — a new profile', () => {
     expect(q(root, '[data-change-submit]').hasAttribute('disabled')).toBe(true);
     expect(root.querySelector('[data-profile-file]')).toBeNull();
     expect(text(root, '[data-profile-box]')).toContain('this profile');
+    // A typed name alone is unsaved text already: leaving the page asks about it.
+    expect(root.querySelector('[data-unsaved-hint]')).toBeNull();
     await type(root, '[data-profile-name]', 'Default');
+    expect(root.querySelector('[data-unsaved-hint]')).not.toBeNull();
     expect(root.textContent).toContain('You already have a profile called Default.');
     await type(root, '[data-profile-name]', 'Docs');
     expect(text(root, '[data-profile-box]')).toContain('Docs');

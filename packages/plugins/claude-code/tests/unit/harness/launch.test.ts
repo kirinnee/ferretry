@@ -112,7 +112,7 @@ describe('homeText', () => {
         ...(permissionMode === 'skip'
           ? { skipDangerousModePermissionPrompt: true }
           : { skipAutoPermissionPrompt: true }),
-        hooks: withSignalHooks({ ...CLAUDE_COMPACTION_HOOKS }),
+        hooks: withSignalHooks({ ...CLAUDE_COMPACTION_HOOKS }, permissionMode === 'auto'),
       });
       should(JSON.parse(text.claudeJson)).eql({
         hasCompletedOnboarding: true,
@@ -215,6 +215,33 @@ describe('homeText', () => {
       ).equal(250_000);
       // With no `compact` part nothing is written: the harness never invents a window (the launch gate states 1M for a model known to hold it).
       should(overlayOf({})).not.have.property('autoCompactWindow');
+    });
+
+    it('writes a model part as the home’s own `model`, over the settings items, and never into the overlay a project cannot beat', () => {
+      const settings = new Map([['mine', { settings: { model: 'opus[1m]', cleanupPeriodDays: 9 } }]]) as never;
+      const text = homeText({ ...base, settings, parts: [{ kind: 'model', model: 'claude-opus-5-6[1m]' }] });
+      should(JSON.parse(text.settings)).match({ model: 'claude-opus-5-6[1m]', cleanupPeriodDays: 9 });
+      should(JSON.parse(text.overlay)).not.have.property('model');
+      // With no part (a resume, another company's key) the person's own settings stand as they are.
+      should(JSON.parse(homeText({ ...base, settings, parts: [] }).settings).model).equal('opus[1m]');
+    });
+
+    it('leaves the model part out where the settings themselves turn a cloud on, and only there', () => {
+      const modelWith = (value: string, tokenLogin = false) =>
+        JSON.parse(
+          homeText({
+            ...base,
+            settings: new Map([
+              ['mine', { settings: { model: 'mine', env: { CLAUDE_CODE_USE_BEDROCK: value } } }],
+            ]) as never,
+            parts: [{ kind: 'model', model: 'claude-opus-5-6' }],
+            tokenLogin,
+          }).settings,
+        ).model;
+      should(modelWith('1')).equal('mine');
+      for (const off of ['', '0', 'false']) should(modelWith(off)).equal('claude-opus-5-6');
+      // A token launch turns the cloud off itself, so the runtime's default counts there.
+      should(modelWith('1', true)).equal('claude-opus-5-6');
     });
 
     it('carries fast mode and the compaction trigger together in the one overlay, and into no other file; env parts are not in it', () => {
@@ -623,7 +650,9 @@ describe('the question tool (^A527, again 2026-11-17: withheld from EVERY ferret
   // M7: a runtime that turns the tool back on has its open form read off the pane, so the layer writes no hook for it.
   it('writes no PreToolUse hook on AskUserQuestion, so the flag overlay carries the compaction and report hooks alone', () => {
     for (const mode of ['auto', 'skip'] as const) {
-      should(fixedLayer(mode, '/f').overlay.hooks).eql(withSignalHooks({ ...CLAUDE_COMPACTION_HOOKS }));
+      should(fixedLayer(mode, '/f').overlay.hooks).eql(
+        withSignalHooks({ ...CLAUDE_COMPACTION_HOOKS }, mode === 'auto'),
+      );
       should(JSON.stringify(fixedLayer(mode, '/f'))).not.containEql('AskUserQuestion');
     }
   });
@@ -730,4 +759,27 @@ describe('Ferretry’s message channel in a launch (the pure parts)', () => {
     should(off[off.indexOf('--mcp-config') + 1]).equal('/h/mcp.json');
     should(off).not.containEql(FLAG);
   });
+});
+
+describe('an item that sets --permission-mode is dropped at every start, as the held sentence says', () => {
+  const base = {
+    binary: '/opt/bin/claude',
+    home: '/state/claude-code/agent-homes/f1',
+    permissionMode: 'auto' as const,
+    flags: ['--permission-mode', 'bypassPermissions', '--dangerously-skip-permissions'],
+  };
+
+  for (const [name, conversation] of [
+    ['a fresh start', { kind: 'new' as const, id: 'c-1' }],
+    ['a resume', { kind: 'resume' as const, id: 'c-1' }],
+  ] as const) {
+    it(`${name} holds the launch's own permission mode and not the item's`, () => {
+      const argv = launchCommand({ ...base, conversation });
+
+      should(argv.join(' ')).not.containEql('bypassPermissions');
+      should(argv).not.containEql('--dangerously-skip-permissions');
+      should(argv.filter(word => word === '--permission-mode')).eql(['--permission-mode']);
+      should(argv[argv.indexOf('--permission-mode') + 1]).equal('auto');
+    });
+  }
 });

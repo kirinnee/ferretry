@@ -209,7 +209,7 @@ interface Held {
   saved?: string;
   /** The card’s title as raised, so a fresh card for a code the site did not accept reads the same. */
   readonly title?: string;
-  /** The target's key for saved logins (`sudo@kirin-box`), from what the DAEMON saw; never from the agent. */
+  /** The target's key for saved logins (`sudo@studio-box`), from what the DAEMON saw; never from the agent. */
   matchKey?: string;
   /** The browser said this page has no shared profile (secure mode): no saved sign-in is offered, typed by name or filled on it. */
   noSavedSignIns?: true;

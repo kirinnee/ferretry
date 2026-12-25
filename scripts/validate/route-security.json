@@ -1584,7 +1584,6 @@
       "key": "GET /v1/board/projects",
       "minimum": "operator",
       "caller": "any",
-      "noStore": true,
       "guard": "none"
     },
     {
@@ -2190,6 +2189,14 @@
     {
       "table": "route",
       "key": "GET /v1/ferrets/:ferretId/agenda-mode",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "none"
+    },
+    {
+      "table": "route",
+      "key": "GET /v1/ferrets/:ferretId/agenda-rules",
       "minimum": "operator",
       "caller": "any",
       "noStore": true,
@@ -3041,6 +3048,22 @@
       "guard": "secrets",
       "demand": {
         "capability": "terminal",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
+      "key": "GET /v1/ferrets/:ferretId/start-wait",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
         "axis": "use"
       }
     },
@@ -5783,6 +5806,22 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/warden/stops",
+      "minimum": "operator",
+      "caller": "person",
+      "capability": {
+        "capability": "warden",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "secrets",
+      "demand": {
+        "capability": "warden",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "GET /v1/warden/verdicts",
       "minimum": "authenticated",
       "caller": "any",
@@ -7568,6 +7607,14 @@
     {
       "table": "route",
       "key": "POST /v1/ferrets/:ferretId/agenda",
+      "minimum": "operator",
+      "caller": "any",
+      "noStore": true,
+      "guard": "none"
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/ferrets/:ferretId/agenda-rules",
       "minimum": "operator",
       "caller": "any",
       "noStore": true,
@@ -11651,6 +11698,22 @@
       "table": "route",
       "key": "POST /v1/warden/run",
       "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "warden",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "secrets",
+      "demand": {
+        "capability": "warden",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/warden/stops/ack",
+      "minimum": "authenticated",
       "caller": "any",
       "capability": {
         "capability": "warden",

@@ -5,7 +5,30 @@
 import type { RoundRole, RoundRolesSource } from '@ferretry/plugin-board/contract';
 import { type RoundStore, UNENDED_ROLES_MAX } from '../round-store.ts';
 
-export const roundRolesSource = (rounds: Pick<RoundStore, 'unendedRoles'>): RoundRolesSource => ({
+/** One runtime of the machine, and whether it can launch now. */
+export interface RuntimeHere {
+  readonly name: string;
+  readonly usable: boolean;
+}
+
+export const roundRolesSource = (
+  rounds: Pick<RoundStore, 'unendedRoles'> & Partial<Pick<RoundStore, 'latestRoundMeta'>>,
+  /** The machine's runtimes; it throws when they cannot be read. */
+  runtimes?: () => Promise<readonly RuntimeHere[]>,
+  /** The tasks whose watch is active; it throws when they cannot be read. */
+  watched?: () => Promise<readonly string[]>,
+): RoundRolesSource => ({
+  ...(watched === undefined ? {} : { watched }),
+  // A reviewer may not run on the builder's runtime (`RoundRuntimesSchema`): with one runtime no round can start.
+  ...(runtimes === undefined
+    ? {}
+    : {
+        oneRuntime: async () => new Set((await runtimes()).map(each => each.name)).size < 2,
+        runtimes: async () => (await runtimes()).filter(each => each.usable).map(each => each.name),
+      }),
+  ...(rounds.latestRoundMeta === undefined
+    ? {}
+    : { started: async (task: string) => (await rounds.latestRoundMeta?.(task)) !== undefined }),
   async liveRoles(roster: ReadonlySet<string>): Promise<readonly RoundRole[]> {
     const roles = await rounds.unendedRoles();
     // A full page may have left roles out: part of the answer is no answer, so the board treats capacity as unknown.

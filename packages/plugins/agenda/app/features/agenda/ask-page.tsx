@@ -936,6 +936,18 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
       ) : null}
     </>
   );
+  /** Something here answers the item: a held change is only opened, and Later is no answer. */
+  const answerable =
+    open &&
+    !heldChange &&
+    readyRound?.action.type !== 'later' &&
+    (choices.length > 0 ||
+      answersItself ||
+      itemAnswers ||
+      olderForm.state === 'ready' ||
+      readyRound?.action.type === 'form');
+  /** Asks sends an answer to the ferret only for an item the ferret raised itself; every other item answers its plugin. */
+  const answersGoTo = subject.raisedBy === 'agent' && subject.from !== undefined ? 'ferret' : 'plugin';
   const slot: AgendaConversationSlotProps | undefined =
     ferret === undefined
       ? undefined
@@ -945,6 +957,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
           onUsable: setUsable,
           onDraft,
           asked,
+          ...(answerable ? { answersGoTo } : {}),
           topic: plainTitle(subject.title),
           onReplied: () => {
             setHint(
@@ -989,7 +1002,14 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
             <p className="fy-ask-page__meta" data-ask-closed="">
               {approvedStays === null ? closedWord(subject) : `Approved: ${approvedStays}`}
             </p>
-          ) : later === null && subject.waiting === 'snoozed' && subject.snoozedUntil !== undefined ? (
+          ) : null}
+          {/* What the item says about its answer's delivery ("<name> is stopped, so your answer waits ..."): the daemon derives it, the page only draws it. */}
+          {!open && shown?.delivery !== undefined ? (
+            <p className="fy-ask-page__meta" data-ask-delivery="">
+              {shown.delivery}
+            </p>
+          ) : null}
+          {open && later === null && subject.waiting === 'snoozed' && subject.snoozedUntil !== undefined ? (
             <p className="fy-ask-page__meta">snoozed until {pacificMoment(subject.snoozedUntil)}</p>
           ) : null}
         </AskHead>

@@ -7,7 +7,9 @@ import {
   stuckVerdict,
   WardenStuckAsker,
 } from '../../daemon/lib/index.ts';
-import type { JevJudgement } from '../../daemon/lib/jev.ts';
+import { CallBudget } from '../../daemon/lib/decisions.ts';
+import type { OutboundAuthorizerPort } from '../../daemon/lib/jev-ports.ts';
+import { type JevJudgement, JevTriageGuard } from '../../daemon/lib/jev.ts';
 import { enabled, harness, journalTypes, NOW, no, session, yes } from './sweep-harness.ts';
 
 const MINUTE = 60_000;
@@ -140,6 +142,24 @@ describe('the sweep asking the model about a quiet ferret', () => {
     should(subject.judged.length).equal(1);
   });
 
+  it('should still ask when only the load holds optional work, and nothing when the daemon itself is late', async () => {
+    // Arrange
+    const subject = config();
+    let daemonLate = false;
+    const asker = new WardenStuckAsker({ ...subject.ports, investigationsHeld: () => true, jevHeld: () => daemonLate });
+
+    // Act
+    const underLoad = await asker.ask(look());
+    daemonLate = true;
+    const late = await asker.ask(look());
+
+    // Assert
+    should(underLoad.verdict).equal('stuck');
+    should(late).deepEqual({ verdict: 'unavailable' });
+    should(subject.judged.length).equal(1);
+    should(journalTypes(subject).filter(type => type === 'fleet.warden_jev_held').length).equal(1);
+  });
+
   it('should ask nothing when pressure rises while the screen is being scrubbed', async () => {
     // Arrange
     let held = false;
@@ -251,5 +271,62 @@ describe('the sweep asking the model about a quiet ferret', () => {
 
     // Assert
     should(asked.verdict).equal('unsure');
+  });
+});
+
+describe('the money of the one small question', () => {
+  const config = () =>
+    harness({ config: withJev(), fleet: [session({ id: 's1' })], guard: [{ otherwise: yes(0.95) }] });
+
+  it('should hold the 61st question of an hour with one log line, and ask again when the hour has passed', async () => {
+    // Arrange
+    const subject = config();
+    let now = NOW;
+    const asker = new WardenStuckAsker({ ...subject.ports, stuckBudget: new CallBudget(() => now) });
+
+    // Act
+    for (let index = 0; index < 60; index += 1) await asker.ask(look());
+    const sixty = subject.judged.length;
+    const sixtyFirst = await asker.ask(look());
+    now += 61 * MINUTE;
+    const later = await asker.ask(look());
+
+    // Assert
+    should(sixty).equal(60);
+    should(sixtyFirst).deepEqual({ verdict: 'unavailable' });
+    should(subject.judged.length).equal(61);
+    should(later.verdict).equal('stuck');
+    should(
+      subject.journal.filter(entry => entry.type === 'fleet.warden_jev_held' && entry.data.why === 'hourly'),
+    ).have.length(1);
+  });
+
+  it('should grow the day’s dollars on a reply without a count, and make no call once the cap is reached', async () => {
+    // Arrange: the REAL guard over an answer that names no usage, at a price that makes one call cost more than the hour's share
+    const subject = config();
+    let sends = 0;
+    const authorizer: OutboundAuthorizerPort = {
+      send: async () => {
+        sends += 1;
+        return {
+          kind: 'completion',
+          payload: { answers: { [STUCK_QUESTION.id]: { choice: 'no', confidence: 0.95 } } },
+        };
+      },
+    };
+    const asker = new WardenStuckAsker({
+      ...subject.ports,
+      guard: () => new JevTriageGuard(authorizer, { monotonicMs: () => 0 }, { usdPerMillionInputTokens: 3000 }),
+    });
+
+    // Act
+    for (let index = 0; index < 6; index += 1) {
+      const answer = await asker.ask(look());
+      if (answer.judgement !== undefined) await asker.note(answer.judgement);
+    }
+
+    // Assert
+    should(subject.state().triageDay?.jevUsd ?? 0).be.above(0);
+    should(sends).equal(1);
   });
 });

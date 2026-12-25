@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { memoryHeldStore } from '@ferretry/kernel/manifest';
 import {
   approveSpec,
   BoardReadError,
@@ -6,7 +7,7 @@ import {
   REQUEST_ID_HEADER,
   specApprovalRefusal,
 } from '../../../app/lib/board-client.ts';
-import { NO_BOARD_FILTERS, toServerQuery } from '../../../app/lib/board-model.ts';
+import { DESKTOP_PAGE, NO_BOARD_FILTERS, PHONE_PAGE, toServerQuery } from '../../../app/lib/board-model.ts';
 import { boardTask, COUNTS, laptop, PROJECT } from './board-support.ts';
 
 type Call = {
@@ -105,9 +106,27 @@ describe('the board read', () => {
     const again = await port.find(laptop, query, lane);
     expect(asked).toEqual([undefined, '"a"']);
     expect(again.tasks.map(entry => entry.id)).toEqual(first.tasks.map(entry => entry.id));
-    expect((await port.peekFind(laptop, query, lane))?.tasks.map(entry => entry.id)).toEqual(['F1']);
+    expect((await port.peekFind(laptop, query, lane))?.body.tasks.map(entry => entry.id)).toEqual(['F1']);
     // Another page of the same lane is another read: it holds nothing yet.
     expect(await port.peekFind(laptop, query, lane, 'c2')).toBeUndefined();
+  });
+
+  it('peeks the page the other width kept when its own was never read, and its own first', async () => {
+    const answers = [page(['F1']), page(['F2'])];
+    const client = {
+      ...clientOf({}),
+      conditional: async () => ({ status: 200, etag: '"a"', body: answers.shift() }) as never,
+    };
+    const port = clientBoardPort(client as never);
+    const phone = { ...query, limit: PHONE_PAGE };
+    const desktop = { ...query, limit: DESKTOP_PAGE };
+    const peeked = async (asked: typeof phone) =>
+      (await port.peekFind(laptop, asked, lane))?.body.tasks.map(entry => entry.id);
+    await port.find(laptop, phone, lane);
+    expect(await peeked(desktop)).toEqual(['F1']);
+    await port.find(laptop, desktop, lane);
+    expect(await peeked(desktop)).toEqual(['F2']);
+    expect(await peeked(phone)).toEqual(['F1']);
   });
 
   it('peeks the held counts: nothing held is undefined, a held answer is parsed', async () => {
@@ -119,7 +138,52 @@ describe('the board read', () => {
     const port = clientBoardPort(client as never);
     expect(await port.peekCounts(laptop, query)).toBeUndefined();
     await port.counts(laptop, query);
-    expect((await port.peekCounts(laptop, query))?.lanes[PROJECT]).toEqual({ implement: 3 });
+    expect((await port.peekCounts(laptop, query))?.body.lanes[PROJECT]).toEqual({ implement: 3 });
+  });
+
+  it('keeps only the projects’ ids and names, and forgets them when the device may no longer read them', async () => {
+    const removed = '00000000-0000-4000-8000-00000000dead';
+    const atlas = { id: PROJECT, name: 'atlas', path: '/srv/atlas', repoOrder: ['o/r'] };
+    let listed = {
+      projects: [atlas, { id: removed, name: 'shed', path: '/srv/shed', repoOrder: [] }],
+      current: null,
+    };
+    const store = memoryHeldStore();
+    const written: string[] = [];
+    let refused = false;
+    const client = {
+      ...clientOf({}),
+      call: async () => {
+        if (refused) throw Object.assign(new Error('not granted'), { status: 403, code: 'grant_not_granted' });
+        return listed as never;
+      },
+      conditional: async () => ({ status: 200, body: listed }) as never,
+      keeps: () => true,
+      heldStore: {
+        ...store,
+        put: async (key: string, held: { readonly etag: string; readonly body: unknown }) => {
+          written.push(JSON.stringify(held));
+          await store.put(key, held);
+        },
+      },
+    };
+    const port = clientBoardPort(client as never);
+    expect(await port.peekProjectNames(laptop)).toEqual([]);
+    expect(await port.projects(laptop)).toEqual(listed.projects as never);
+    expect(await port.peekProjectNames(laptop)).toEqual([
+      { id: PROJECT, name: 'atlas' },
+      { id: removed, name: 'shed' },
+    ] as never);
+    expect(written).toHaveLength(1);
+    expect(written[0]).not.toContain('/srv');
+    expect(written[0]).not.toContain('o/r');
+    // A project the machine no longer lists: its name leaves the device with that answer.
+    listed = { projects: [atlas], current: null };
+    await port.projects(laptop);
+    expect(await port.peekProjectNames(laptop)).toEqual([{ id: PROJECT, name: 'atlas' }] as never);
+    refused = true;
+    await expect(port.projects(laptop)).rejects.toThrow('not granted');
+    expect(await port.peekProjectNames(laptop)).toEqual([]);
   });
 
   it('reads a person’s press live: the held read has no way to ask for the passkey', async () => {

@@ -47,7 +47,7 @@ ever moves it (the next section's last paragraph).
 ```yaml
 # config/usage.yaml
 budgets:
-  claude-liftoff:
+  claude-office:
     daily: { trigger: 40, hard: 60 } # dollars; either level may be left out
     weekly: { trigger: 150, hard: 200 } # either period may be left out
 timeZone: America/Los_Angeles # IANA; absent: the host's own zone
@@ -123,9 +123,9 @@ A budget can also be taken away without touching `budget:`, so this is held as a
   `credential` re-pointed, or its file deleted. A budget counts the spend of the runtimes on its login and stops their ferrets, so a
   runtime that leaves takes its week of spend and its running ferrets out of the budget's reach.
 
-**Deleting a login** is not held, whatever limits `usage.yaml` names for it: the limit stays in `usage.yaml` attached to that id (the
-meter goes by the stored id), and applies to a login made again with the same id. It was never held for a `usage.yaml` limit; only a
-limit written in the login's own file, which nothing measured, used to hold it.
+**Deleting a login's file** waits for the owner as well, every time: the file judge cannot see whether `usage.yaml` names a limit for
+it. The limit itself stays in `usage.yaml` attached to that id (the meter goes by the stored id), and applies to a login made again with
+the same id.
 
 The owner's own reviewed changes (`fy login rm`, `fy runtime rm`, a runtime's login changed in the app) are
 acknowledged as they are applied and are not asked about again.

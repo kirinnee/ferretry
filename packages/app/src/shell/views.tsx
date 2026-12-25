@@ -1,5 +1,14 @@
 import { skeletonSentence } from '@ferretry/kernel/contract';
-import { Component, type ErrorInfo, type ReactNode, Suspense, useMemo, useRef, useSyncExternalStore } from 'react';
+import {
+  Component,
+  type ErrorInfo,
+  type ReactNode,
+  Suspense,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { insertInDeclaredOrder, type PanelRef, type ScreenRef } from '../layout/engine.ts';
 import { isRequiredPanel, REQUIRED_WHOLE_SLOTS } from '../layout/required-parts.ts';
 import { useRouter } from '../router/router.tsx';
@@ -9,6 +18,7 @@ import { FetchedPanel, FetchedView, inListOrder, useWalledPanels } from '../load
 import { FrameViewSchema } from '../plugin-kit/frame-view.ts';
 import { useOptionalShell, useRuntimeVersion, useShell, WithoutShell } from './context.tsx';
 import { useDaemonChooser } from './daemon-chooser.tsx';
+import { LongWait } from './long-wait.tsx';
 import { identityOf, WithPluginIdentity } from './plugin-identity.tsx';
 import { WithViewPlace } from './view-place.tsx';
 
@@ -39,9 +49,22 @@ export function ShellLine({
  * tab) is the whole area the person is looking at, so it draws the page animation — once, because only one is on
  * screen. Anything smaller (a panel in a slot, a renderer) draws NOTHING of its own and tells the shell's one top bar
  * instead: ten panels waiting on the same daemon are one bar, never ten stacked lines.
+ * `code`: a page waiting for its own code has no answer that could fail, so it says when the wait is long ({@link LongWait}).
  */
-function Waiting({ page, label }: { readonly page: boolean; readonly label: string }) {
-  return <Loading className="fy-loading--fill" kind={page ? 'page' : 'bar'} label={label} />;
+function Waiting({
+  page,
+  label,
+  code = false,
+}: {
+  readonly page: boolean;
+  readonly label: string;
+  readonly code?: boolean;
+}) {
+  return (
+    <Loading className="fy-loading--fill" kind={page ? 'page' : 'bar'} label={label}>
+      {page && code ? <LongWait label={label} /> : null}
+    </Loading>
+  );
 }
 
 /**
@@ -85,7 +108,7 @@ export class ViewBoundary extends Component<
       <Suspense
         fallback={
           fallback === undefined ? (
-            <Waiting page={this.props.page === true} label={`Loading ${this.props.title}…`} />
+            <Waiting code page={this.props.page === true} label={`Loading ${this.props.title}…`} />
           ) : (
             fallback
           )
@@ -321,6 +344,7 @@ export function PanelSlot({
   props,
   phone,
   include,
+  mountEarly,
   onPanelFailed,
 }: {
   readonly daemon: string;
@@ -329,12 +353,21 @@ export function PanelSlot({
   readonly props?: Readonly<Record<string, unknown>>;
   /** Draws only the panels this accepts: a host that splits one slot across two places (the composer's row and its status line). */
   readonly include?: (panel: PanelRef) => boolean;
+  /**
+   * The side column only (`phone` is given): a panel is MOUNTED when it is first on show, not before, so a panel nobody opens asks the
+   * daemon nothing — at phone width the page used to mount every panel of the column, hidden, and each read on its own timer. This says
+   * which panels are mounted from the start anyway: the ones whose own reads fill the tab row (`useWorkspaceInstanceList`: the open
+   * terminals, browser pages and phones are tabs before anybody opens their panel). Once on show a panel stays mounted behind the
+   * others, as before (a terminal keeps its stream).
+   */
+  readonly mountEarly?: (panel: PanelRef) => boolean;
   /** Told `<plugin>.<id>` of a panel that cannot be drawn (it threw, its half did not start, it is blocked). Keep it stable. */
   readonly onPanelFailed?: (panel: string) => void;
   /**
    * On a phone the slot shows ONE panel at a time, full width (`ferret-workspace.tsx`). `active` is the panel on show
-   * (`<plugin>.<id>`), or none while another tab (the chat) is; every panel stays mounted, only the active one is drawn,
-   * so a terminal keeps its stream while another tab is open. `labelledBy` names the chip each panel answers to.
+   * (`<plugin>.<id>`), or none while another tab (the chat) is; a panel is mounted when it is first on show (`mountEarly` names the
+   * few that are mounted from the start) and stays mounted after, only the active one drawn, so a terminal keeps its stream while
+   * another tab is open. `labelledBy` names the chip each panel answers to.
    */
   readonly phone?: {
     readonly active: string | undefined;
@@ -344,6 +377,10 @@ export function PanelSlot({
   // Outside a shell (a plugin's own harness or suite) there is no layout, so no panel is placed.
   const placed: readonly PanelRef[] = useSlotPanels(slot, daemon);
   const panels = include === undefined ? placed : placed.filter(include);
+  // The panels that have been on show: they stay mounted from then on. Adjusted while rendering, so the first showing draws at once.
+  const [shownBefore, setShownBefore] = useState<ReadonlySet<string>>(() => new Set());
+  const onShow = phone?.active;
+  if (onShow !== undefined && !shownBefore.has(onShow)) setShownBefore(new Set([...shownBefore, onShow]));
   if (panels.length === 0) return null;
   return (
     <div className="fy-slot" data-slot={slot} data-phone-active={phone?.active}>
@@ -365,7 +402,10 @@ export function PanelSlot({
                   'data-phone-shown': phone.active === `${panel.plugin}.${panel.id}` ? '' : undefined,
                 })}
           >
-            {panel.walled === true ? (
+            {phone !== undefined &&
+            mountEarly?.(panel) !== true &&
+            !shownBefore.has(`${panel.plugin}.${panel.id}`) &&
+            phone.active !== `${panel.plugin}.${panel.id}` ? null : panel.walled === true ? (
               <FetchedPanel
                 daemon={daemon}
                 panel={panel.id}

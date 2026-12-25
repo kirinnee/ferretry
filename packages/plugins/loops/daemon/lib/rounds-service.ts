@@ -15,6 +15,7 @@ import {
   type RoundsAnswer,
   type VerdictAnswer,
   type VerdictRequest,
+  isSmallNote,
   proofOf,
 } from '../../contract/index.ts';
 import { type LoopCaller, callerKey } from './caller.ts';
@@ -69,7 +70,14 @@ const orLanded = async <T>(
 };
 
 export class RoundsService {
+  /** Where a passed run's work lives, in words (`wiring.ts` binds it once the runner exists, as the owner's items are); until then nothing is said. */
+  #placed: (task: string, sha: string) => Promise<string | undefined> = async () => undefined;
+
   constructor(private readonly deps: RoundsServiceDeps) {}
+
+  bindPlaced(read: (task: string, sha: string) => Promise<string | undefined>): void {
+    this.#placed = read;
+  }
 
   private task(raw: string): string {
     const parsed = RoundTaskSchema.safeParse(raw.startsWith('&') ? raw.slice(1) : raw);
@@ -270,6 +278,18 @@ export class RoundsService {
               throw new ApiError(422, `${why}; open needs: ${open.length === 0 ? 'none' : open.join(', ')}`, 'invalid');
             }
           }
+          // `--blocked` over small notes alone would start a fixer with nothing to fix (the judge never passes on it): the reviewer is told
+          // the one word that is true. A need open from before, or a finding that is more than a small note, keeps `--blocked` as it was.
+          if (request.verdict === 'blocked') {
+            const raised = await store.findings(task, round.n, round.headSha ?? undefined);
+            const stillOpen = [...view.open].some(id => !closed.has(id));
+            if (raised.length > 0 && raised.every(isSmallNote) && !stillOpen)
+              throw new ApiError(
+                422,
+                `${task} round ${String(round.n)} has only small notes, which never block: send --ready (the notes stay written down)`,
+                'invalid',
+              );
+          }
           // One guarded write. The same word again is a success that stamps THIS request (so its retry answers it); another word on
           // the commit, or a round that moved on, is refused whole.
           const written = await store.recordVerdict(
@@ -328,6 +348,8 @@ export class RoundsService {
             findings: [...findings.rows],
             verdicts: [...(await store.verdicts(task, record.n))],
           };
+    const placed =
+      record?.headSha == null ? undefined : await this.#placed(task, record.headSha).catch(() => undefined);
     return {
       task,
       rounds: [...rounds],
@@ -335,6 +357,7 @@ export class RoundsService {
       issues: [...(await store.issues(task))],
       rulings: [...rulings.rows],
       more: { findings: findings.next, rulings: rulings.next },
+      ...(placed === undefined || placed === '' ? {} : { placed }),
     };
   }
 }

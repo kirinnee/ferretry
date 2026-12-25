@@ -20,8 +20,9 @@
  */
 import type { AnyConfigDef as ConfigDef } from './claims.ts';
 import { judgeLoosening, type LooseningPlace } from '../../contract/define.ts';
+import { heldForAgentsSentences } from './held-for-agents.ts';
 import { addedSecretReferenceSentences } from '../secrets.ts';
-import { type ConfigIssue, checkConfigText } from './check.ts';
+import { type ConfigIssue, checkConfigText, keyBesideWordRefusal } from './check.ts';
 
 /** What was put into effect for one file: the text, and its etag. */
 export interface AcceptedConfig {
@@ -163,7 +164,11 @@ export function evaluateConfig(input: EvaluateInput): EvaluatedConfig {
     // A file that was in effect and is gone: a deletion, which is an edit to the defaults.
     const defaults = defaultsOf(def);
     // judged even with no defaults: `after` is `undefined`, so a deletion can be a loosening (K5)
-    const sentences = judgeLoosening(def, previous.value, defaults, input.place);
+    // What a def holds for an agent is asked of a deletion nobody acknowledged too: a removed guard (a hook, a rule) is a loosening.
+    const sentences = [
+      ...judgeLoosening(def, previous.value, defaults, input.place),
+      ...heldForAgentsSentences(def, path, previous.value, undefined),
+    ];
     if (sentences.length > 0)
       return kept('pending', previous, [], {
         etag: heldRemovalEtag(text => input.digest(text), previous.text, sentences),
@@ -177,10 +182,26 @@ export function evaluateConfig(input: EvaluateInput): EvaluatedConfig {
   if (!checked.ok) return kept('invalid', previous, checked.issues);
   const etag = input.digest(disk.text);
   if (etag !== previous?.etag) {
+    // A hand edit (or a file nothing accepted yet) that writes a key beside its word the accepted text does not hold is
+    // refused like any raw secret, and the last good version stays in effect. A file whose etag IS the accepted one is
+    // never judged here: it is what was put into effect before, with every value it has.
+    // Nothing is in effect for a file with no accepted record, so there is no last good version to say keeps running.
+    const refused = keyBesideWordRefusal(
+      path,
+      disk.text,
+      checked.written,
+      previous?.text,
+      input.binary,
+      previous !== undefined,
+    );
+    if (refused !== undefined) return kept('invalid', previous, refused.issues);
     // A file changed on disk that nobody acknowledged (a plugin's own write, a hand edit) and that adds a secret
-    // reference waits for the owner: only an owner-written reference may be resolved by `kernel.secrets` (NN2).
+    // reference waits for the owner: only an owner-written reference may be resolved by `kernel.secrets` (NN2). So does one
+    // that a def holds for an agent (`heldForAgents`: a program that would start in every new ferret): the owner's own writes
+    // and a plugin's own are acknowledged, so a text that reaches here unacknowledged is a hand edit, a copy, or an agent's.
     const sentences = [
       ...judgeLoosening(def, previous?.value, checked.value, input.place),
+      ...heldForAgentsSentences(def, path, previous?.value, checked.value),
       ...addedSecretReferenceSentences(previous?.value, checked.value),
     ];
     if (sentences.length > 0) {

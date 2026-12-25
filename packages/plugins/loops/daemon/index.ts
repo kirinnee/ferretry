@@ -8,9 +8,10 @@ import { buildDefinitions } from './lib/definitions/wiring.ts';
 import { buildHooks } from './lib/hooks.ts';
 import { lazyDb } from './lib/lazy-db.ts';
 import { buildRoundRecords } from './lib/round-records.ts';
-import { boardAdapter, ferretsAdapter } from './lib/rounds/adapters.ts';
+import { boardAdapter, ferretsAdapter, runtimesHere } from './lib/rounds/adapters.ts';
 import { buildRounds } from './lib/rounds/wiring.ts';
 import { buildOwnerItems } from './lib/items/wiring.ts';
+import { buildRunsOn } from './lib/rounds/runs-on.ts';
 import { buildWatches } from './lib/watch/wiring.ts';
 import { loopRoutes } from './routes.ts';
 
@@ -80,6 +81,8 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
         conversation: () => uses.conversation.current(),
       });
       kickItems = ownerItems.kick;
+      records.service.bindPlaced(runner.placed);
+      buildRunsOn({ kernel, runs: runner.runs, board: () => uses.board.current() });
 
       const api = createLoopsApi(definitions.service, store, nowMs, runner.judged);
       return {
@@ -96,9 +99,9 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
         provides: { loops: api },
         hooks: buildHooks({
           rounds: records.rounds,
-          runs: runner.runs,
-          runner: runner.runner,
+          ...runner,
           activeWatches: watches.active,
+          runtimes: async () => await runtimesHere(() => uses.runtimes.current()),
         }),
         beforeListen: async () => {
           await opening;

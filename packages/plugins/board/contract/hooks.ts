@@ -2,6 +2,7 @@ import { defineEvent, defineHook } from '@ferretry/kernel/contract';
 import { z } from 'zod';
 import { WorkLaneIdSchema } from './work-lanes.ts';
 import { CardIdSchema } from './refs.ts';
+import type { LoopNowSource } from './loop-now.ts';
 import { WorkKindSchema } from './work/kinds.ts';
 import { BoardChangedSchema, CardActorSchema } from './wire.ts';
 
@@ -42,6 +43,17 @@ export type RoundRole = z.infer<typeof RoundRoleSchema>;
  */
 export interface RoundRolesSource {
   liveRoles(roster: ReadonlySet<string>): Promise<readonly RoundRole[]>;
+  /**
+   * Whether this machine has NO second runtime to review on, by the round runner's own rule (a reviewer never runs on the builder's).
+   * It throws when it cannot say, and the board then takes rounds as possible. Absent: it cannot say.
+   */
+  oneRuntime?(): Promise<boolean>;
+  /** Whether a round was EVER started for the task, a closed one too. It throws when it cannot say. Absent: it cannot say. */
+  started?(task: string): Promise<boolean>;
+  /** The names of the runtimes that can launch now. It throws when they cannot be read. Absent: it cannot say. */
+  runtimes?(): Promise<readonly string[]>;
+  /** The tasks a watch runs on now, one that waits for the owner's yes too: such a task is not over. It throws when it cannot say. Absent: it cannot say. */
+  watched?(): Promise<readonly string[]>;
 }
 
 /** Every live round ferret, by task: contributed by the round runner and read afresh by each planning tick. */
@@ -86,3 +98,9 @@ export const WorkDispatch = defineHook('board.work-dispatch', {
   mode: 'contribute',
   item: z.custom<WorkDispatchTaker>(),
 });
+
+/**
+ * WHERE EACH TASK'S LOOP IS NOW, for the line "now" on a card and the lane Doing while a run goes on (`LoopNowSource`, contract `loop-now.ts`).
+ * Loops runs the loops; Board never imports Loops, so Board DECLARES this hook (`board.loop-now`) and Loops contributes the source.
+ */
+export const LoopNowSources = defineHook('board.loop-now', { mode: 'contribute', item: z.custom<LoopNowSource>() });

@@ -51,3 +51,54 @@ text (glyphs included) of a live Claude Code 2.1.28x pane while it compacted; th
 frame are filler. The bar-less Claude frame and the Codex frame are reconstructions of the documented
 shapes. If a harness version changes its wording, the tests will not notice; capture a real frame and add
 it before trusting a new version.
+
+## What a ferret reads again after its context is lost
+
+A ferret that loses its context owes the same things afterwards: its assignment, its topics and open items (`fy agenda all`
+prints them on one page), and the messages it still owes a reply to. The text is written once, in
+`packages/core/ferrets/contract/compaction-text.ts`; each harness hands it over its own way.
+
+| Start                                       | Claude Code                                                                              | Codex                                                                                                                                                                                                                                                                                                 |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Compaction                                  | `SessionStart` hook, matcher `compact`: the page, opening "You were just compacted…"     | The compaction prompt ends the summary with the same lines                                                                                                                                                                                                                                            |
+| `/clear`                                    | `SessionStart` hook, matcher `clear`: the same page, opening "Your context was cleared…" | **Nothing** (declared gap): the four Codex hooks Ferretry installs (`Stop`, `PermissionRequest`, `PreCompact`, `PostCompact`) only report and print no text, and it installs no `SessionStart` hook (a unit test pins both). Whether Codex would hand such a hook's text to the model is not measured |
+| Resume (a restart, a copy to another login) | Nothing printed, on purpose                                                              | Nothing printed                                                                                                                                                                                                                                                                                       |
+| First start                                 | Nothing printed (the assignment is the first turn)                                       | Nothing printed                                                                                                                                                                                                                                                                                       |
+
+- **A clear needs no conversation file.** After `/clear` Claude goes on in a NEW conversation file, which Ferretry does not follow
+  for every login (an API-key login included). The hook is Claude's own and runs in the ferret's pane: it asks `fy agenda all`
+  with the ferret's `FY_SESSION_ID`, so it arrives for every login, whichever file Claude writes to.
+- **A resume prints nothing.** A resumed conversation comes back whole, the earlier page included, so a second copy would double it
+  and tell a ferret it lost something it still holds. The one resume that loses its context is a start that finds no conversation to
+  resume: that is a fresh start, and a fresh start prints nothing (a first start must not either; a hook cannot tell the two apart).
+- A hook that cannot reach `fy` (missing, failing, silent for 4 s) prints the plain re-read sentence instead, with the same true
+  opening, and always exits 0.
+
+### What the texts name, and why not `fy logs --turn`
+
+- **The assignment is a file**: the text names `<ferret's session folder>/turns/turn-001.md` (only if it is there: a ferret started by hand
+  may have none). The folder is `FY_HOME` + `state/ferrets/sessions/` + the ferret's id (Claude's hook builds it from `FY_HOME` and
+  `FY_SESSION_ID`; Codex's prompt takes it from the launch's readable folders and says so when a launch has none). `fy logs <id> --turn 1`
+  is NOT named any more: the reader finds a turn only where the transcript says one **started**, which Claude's transcript never does
+  (every Claude ferret got `turn_partition_unavailable`, measured on a server), and it counts from zero where Codex's does, so for Codex
+  `--turn 1` was the second turn, not the assignment.
+- **After a `/clear`, the long messages are files too**: Ferretry follows the ferret into the NEW conversation, so `fy transcript <id> --tail`
+  shows only what came after the clear. The text names `turns/turn-002.md` and later and `channel/queued-*.md` (read the newest first),
+  keeps the transcript line with what it shows, and says plainly that short messages sent before the clear are not listed anywhere. After
+  a compaction the conversation is the same one, so its transcript line is unchanged.
+
+The page `fy agenda all` hands over after a compaction or a `/clear` also holds the owner's rules first (`docs/agenda.md`, "The owner's rules a
+ferret keeps"): they are never the part the 8 KB limit cuts, and a daemon without the route gives the page as it was.
+
+### The texts name the owner's rules
+
+The three texts a ferret reads after it loses its context (the summary request, the re-read list and the page the hook prints) name the
+owner's standing rules beside its topics and items, so a ferret that holds a rule and no topic still knows to look:
+
+- **The summary is asked to keep them**: "the rules in force from the owner (their ids and words)" sits in the keep text, and the re-read sentence
+  says the ferret will read "the agenda, the rules and the owed messages" again.
+- **The re-read list** (Codex always; Claude when the page cannot be had) names `fy agenda all`, which prints the rules first, and
+  `fy agenda rules` for the rules alone.
+- **The page** (Claude, after a compaction and after a `/clear`) says in the item before the last, "Your rules, topics and open agenda items are printed below".
+
+What the page prints when the topics are late is not in this text: `fy agenda all` itself decides it (`packages/core/asks/cli/lib/all.ts`).

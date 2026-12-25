@@ -39,8 +39,8 @@ import {
   requireOwnerOrRaiser,
   SHARED_KEY_PROMOTION,
   sharedProblemKey,
+  deliveryText,
 } from '../../../contract/v2/index.ts';
-import { deliveryText } from '../delivery-text.ts';
 import type { AsksService } from '../service.ts';
 import { type AsksStorePort, unwrap } from '../store/ports.ts';
 import { planAskRow } from '../store/queries.ts';

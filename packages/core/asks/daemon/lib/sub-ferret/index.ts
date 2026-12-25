@@ -74,7 +74,7 @@ const subFerretRefusalMessage = (doing: string, may: string, leadAddress: string
  * The refusal for `sessionId` doing `doing`, or `null` when it is a lead (or nobody the daemon knows has
  * started it). A directory that cannot answer refuses nothing: the limit narrows a ferret that is known to
  * be a sub-ferret, it never locks out one it cannot place. `claim` is the command that takes a card its lead holds
- * (`fy task claim &F12`): given, the refusal sends the caller there instead of to its lead.
+ * (`fy task claim F12`): given, the refusal sends the caller there instead of to its lead.
  */
 export const subFerretRefusal = async (
   directory: SubFerretDirectory,

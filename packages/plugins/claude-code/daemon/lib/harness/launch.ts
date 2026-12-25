@@ -19,6 +19,7 @@ import {
 } from './fixed-layer.ts';
 import { deepMergeSettings, pinnedOverlay } from './settings.ts';
 import { startupModelArguments } from './startup.ts';
+import { ownStatusLine, USAGE_STAMP_FILE, usageStatusLine } from './statusline.ts';
 import { SEND_NOW_KEYBINDINGS } from './send-now.ts';
 
 /**
@@ -64,6 +65,12 @@ export interface HomeInputs {
   readonly channels?: boolean | undefined;
   /** The `fy` executable the tools server runs as (every launch gets the server). */
   readonly fyCommand?: string | undefined;
+  /**
+   * The login the daemon is starting this ferret on, and the ferret's home. With both, the launch overlay carries the status
+   * line that hands the subscription's usage number in (see `statusline.ts`); with either missing there is none.
+   */
+  readonly login?: string | undefined;
+  readonly home?: string | undefined;
 }
 
 /**
@@ -146,6 +153,12 @@ export const TOKEN_LAUNCH_SETTINGS_ENV: Readonly<Record<string, string>> = {
 /** The top-level keys a token launch's overlay pins besides `env`: a repo's `apiKeyHelper` would replace the token with its own key. */
 export const TOKEN_LAUNCH_SETTINGS_KEYS: Readonly<Record<string, string>> = { apiKeyHelper: '' };
 
+/** Whether a settings document's own `env` turns a cloud on (`CLAUDE_CODE_USE_BEDROCK` and its kind); empty or off does not. */
+const onACloud = (document: Readonly<Record<string, unknown>>): boolean =>
+  Object.entries((document.env ?? {}) as Record<string, unknown>).some(
+    ([name, value]) => name.startsWith('CLAUDE_CODE_USE_') && !/^(?:|0|false|no|off)$/iu.test(String(value)),
+  );
+
 /** The text of every file a launch writes into the home. */
 export function homeText(inputs: HomeInputs): HomeText {
   // The compaction hooks carry what a plugin added to them for THIS launch (Board's task lines, while Board is on).
@@ -164,7 +177,16 @@ export function homeText(inputs: HomeInputs): HomeText {
     // channel is loaded from, with its marker only when the channel is on).
     [FERRETRY_MCP_SERVER]: toolsServer(inputs.fyCommand ?? 'fy', inputs.channels === true) as never,
   };
-  const settings = deepMergeSettings(settingsDocument(inputs), fixed.settings);
+  // The runtime's default model (a `model` part) stands where the person's own `model` would: the runtime was published with
+  // that one already weighed (`runtimeModels`), and here a project's settings and a resumed conversation still win over it. Where
+  // the settings themselves send Claude to a cloud it is left out: a cloud's model names are the person's own.
+  const own = settingsDocument(inputs);
+  // (A token launch turns every cloud off in its overlay below, so there the settings' switch says nothing.)
+  const model =
+    inputs.tokenLogin !== true && onACloud(own)
+      ? undefined
+      : inputs.parts.flatMap(part => (part.kind === 'model' ? [part.model] : [])).at(-1);
+  const settings = deepMergeSettings({ ...own, ...(model === undefined ? {} : { model }) }, fixed.settings);
   // The compaction trigger a login publishes (a `compact` part), where Claude reads it: `autoCompactWindow`.
   const compactAt = inputs.parts.flatMap(part => (part.kind === 'compact' ? [part.at] : [])).at(-1);
   const ownOverlay = {
@@ -176,7 +198,25 @@ export function homeText(inputs: HomeInputs): HomeText {
   // The repository's approved settings ride in THIS file (Claude takes one `--settings`; measured), under the launch's own
   // keys, so a pinned launch reads the project's settings from nowhere else.
   const pin = projectPinOf(inputs.parts);
-  const overlay = pin === undefined ? ownOverlay : pinnedOverlay(pin.documents, ownOverlay);
+  // The person's own status line (their settings, else the approved project's last one) is chained, never replaced.
+  const ownLine = (pin?.documents ?? []).reduce<ReturnType<typeof ownStatusLine>>(
+    (found, document) => ownStatusLine(document) ?? found,
+    ownStatusLine(own),
+  );
+  const withUsage =
+    inputs.login === undefined || inputs.login === '' || inputs.home === undefined || inputs.home === ''
+      ? ownOverlay
+      : {
+          ...ownOverlay,
+          statusLine: usageStatusLine({
+            fyCommand: inputs.fyCommand ?? 'fy',
+            login: inputs.login,
+            stamp: `${inputs.home}/${USAGE_STAMP_FILE}`,
+            own: ownLine?.command,
+            extra: ownLine?.extra,
+          }),
+        };
+  const overlay = pin === undefined ? withUsage : pinnedOverlay(pin.documents, withUsage);
   return {
     memory: memory === '' ? '' : `${memory}\n`,
     settings: `${JSON.stringify(settings, null, 2)}\n`,

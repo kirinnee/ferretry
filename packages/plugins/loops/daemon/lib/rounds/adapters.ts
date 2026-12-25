@@ -4,13 +4,20 @@
  * missing answer as "no" (a run is stopped only on a fact, never on an absence).
  */
 import { type BoardApi, type TaskView, livePrs } from '@ferretry/plugin-board/contract';
-import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
+import {
+  type FerretId,
+  type FerretsApi,
+  RESUME_LEFT_TO_WARDEN,
+  STOP_DECLINED,
+  STOP_LAUNCH_MOVED,
+} from '@ferretry/core-ferrets/contract';
 import { clipLines } from '@ferretry/core-asks/contract/v2';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { PullsApi } from '@ferretry/plugin-pulls/contract';
 import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
+import type { RuntimeHere } from './round-roles-source.ts';
 import type { PlacementApi } from '@ferretry/plugin-terminals/contract';
-import type { ChildHandle, Clock, RootHandle, SpawnPort } from '@ferretry/kernel/contract';
+import { ApiError, type ChildHandle, type Clock, type RootHandle, type SpawnPort } from '@ferretry/kernel/contract';
 import { createHash } from 'node:crypto';
 import { milliseconds, err, ok, type Result } from '@ferretry/std';
 import {
@@ -21,6 +28,9 @@ import {
 } from '../../../contract/index.ts';
 import type { Reconciler } from '../reconcile.ts';
 import { leadStandingOf } from '../lead-standing.ts';
+import type { RoundFamily } from './run-family.ts';
+import { standingAfterRestart } from './restart-wait.ts';
+import { ownerWordsOf } from './owner-words.ts';
 import type {
   CommandResult,
   CommandSnapshot,
@@ -53,6 +63,7 @@ export const factsOf = (view: TaskView): TaskFacts => {
   return {
     task: view.id,
     title: view.title,
+    branch: view.links.branch ?? undefined,
     project: view.projectId,
     stage: work?.stage,
     kind: work?.kind,
@@ -100,6 +111,13 @@ export function boardAdapter(board: () => BoardApi | undefined): RoundBoard {
       const view = await present('the Board', board()).card(task as never);
       return view === undefined ? undefined : factsOf(view);
     },
+    loopOf: async task => await board()?.work?.loopOf(task as never),
+    words: async task => {
+      const api = present('the Board', board());
+      const view = await api.card(task as never);
+      if (view === undefined) throw new Error(`${task} is gone from the board`);
+      return await ownerWordsOf(view, async id => await api.card(id));
+    },
     // The outcome is the BOARD's to apply, through its own stage rules (waits, deadline, spec version). A Board that is off, or one
     // without the round operations, THROWS: the outbox row stays owed and is tried again, never read as "refused".
     built: async (task, sha, spec) => {
@@ -133,7 +151,26 @@ export function boardAdapter(board: () => BoardApi | undefined): RoundBoard {
 
 // ── ferrets ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-export function ferretsAdapter(ferrets: FerretsApi): RoundFerrets {
+/** Ferrets' own codes of a refusal that waiting never clears. Any other code (and a code this build does not know) is NOT certain. */
+const CERTAIN_REFUSALS: ReadonlySet<string> = new Set([
+  'harness_not_installed',
+  'harness_no_member',
+  'unservable_model',
+  'folder',
+  'state_home',
+  'state_home_unresolved',
+]);
+
+/** What the look needs to know to wait for a restart's member: the clock, and whether a run names the ferret as one of its roles. */
+export interface RestartWatch {
+  readonly nowMs: () => number;
+  readonly isMember: (ferret: string) => Promise<boolean>;
+}
+
+export function ferretsAdapter(ferrets: FerretsApi, restart?: RestartWatch): RoundFerrets {
+  // When this daemon came up: only a restart's own settle (at or after this) can be waited for, never one terminal that died on a
+  // running machine (nothing of ours brings that one back). Without a `restart` there is no waiting at all: today's behaviour.
+  const bootedAtMs = restart?.nowMs();
   return {
     start: async request => {
       const started = await ferrets.start(
@@ -149,17 +186,97 @@ export function ferretsAdapter(ferrets: FerretsApi): RoundFerrets {
         { kind: 'agent', ferret: request.lead as FerretId },
         { requestId: request.requestId },
       );
-      return started.ok ? ok({ ferret: started.value }) : err(started.error.reason);
+      if (started.ok) return ok({ ferret: started.value });
+      const sentence = started.error.reason;
+      return err(
+        'over' in started.error && started.error.over === true
+          ? { over: true as const, sentence }
+          : CERTAIN_REFUSALS.has(started.error.code)
+            ? { certain: true as const, sentence }
+            : sentence,
+      );
     },
     standing: async (ferret): Promise<RoleStanding> => {
       const summary = await ferrets.get(ferret as FerretId);
       if (summary === undefined) return 'gone';
-      return summary.state === 'stopped' ? 'ended' : 'live';
+      if (summary.state !== 'stopped') return 'live';
+      // Only a member whose terminal vanished can still be on its way back. A person's stop, a limit, a crash or a clean end is final.
+      // standing() is also asked about ferrets that are no role of any run (a lead's own helper): those are left exactly as they are.
+      if (restart === undefined || bootedAtMs === undefined || summary.cause?.kind !== 'terminal_gone') return 'ended';
+      if (!(await restart.isMember(ferret))) return 'ended';
+      const endedAtMs = Date.parse(summary.stateAt);
+      return await standingAfterRestart({
+        cause: summary.cause.kind,
+        endedAtMs,
+        nowMs: restart.nowMs(),
+        bootedAtMs,
+        // Ferretry's resume writes its report at its END, so a final no for this ferret counts only then, and only a report made after
+        // this ferret's end (never an older pass's). A ferret left to the Warden is on its way back: that is no "no".
+        resumeSaidNo: async () => {
+          const report = await ferrets.lastAutoResume?.().catch(() => undefined);
+          return (
+            report !== undefined &&
+            report !== null &&
+            Date.parse(report.at) >= endedAtMs &&
+            report.skipped.some(each => each.sessionId === ferret && each.reason !== RESUME_LEFT_TO_WARDEN)
+          );
+        },
+        stop: async () =>
+          await ferrets.stop(ferret as FerretId, 'polite', 'it did not come back after its terminal ended'),
+      });
     },
     stop: async (ferret, reason) => {
       await ferrets.stop(ferret as FerretId, 'polite', reason);
     },
     leadStanding: lead => leadStandingOf(ferrets, lead),
+  };
+}
+
+/** Who lives, who was started below whom and by whom, for the end of a loop (`run-family.ts`). */
+export function familyAdapter(
+  ferrets: Pick<FerretsApi, 'list' | 'mayTouch' | 'causes' | 'handle' | 'stop'>,
+): RoundFamily {
+  return {
+    living: async () =>
+      (await ferrets.list({ live: true })).map(each => ({
+        id: each.id,
+        name: each.name,
+        folder: each.folder,
+        person: each.birth === 'person',
+      })),
+    below: (root, ferret) => ferrets.mayTouch(root as FerretId, ferret as FerretId),
+    lastStart: async ferret => {
+      const read = await ferrets.causes?.(ferret as FerretId);
+      if (read?.kind !== 'read') return { kind: 'unknown', why: read?.kind ?? 'unavailable' };
+      const starts = read.causes.filter(each => each.act !== 'stop');
+      const asked = starts.findLast(
+        ({ act, actor }) => act === 'start' || !['daemon', 'warden', 'reboot'].includes(actor.kind),
+      );
+      const last = asked ?? starts[0];
+      if (last === undefined) return { kind: 'unknown', why: 'no start among its latest causes' };
+      const { act, actor } = last;
+      const machine = act === 'start' ? 'machine' : actor.kind === 'plugin' ? 'plugin' : 'recovered';
+      return {
+        kind: 'known',
+        at: Date.parse(last.at),
+        by: actor.kind === 'owner' ? 'owner' : actor.kind === 'ferret' ? { ferret: actor.id } : machine,
+      };
+    },
+    stop: async (ferret, reason, still) => {
+      const id = ferret as FerretId;
+      const launch = await ferrets.handle(id);
+      try {
+        // One that waits to start has no launch to name: it is asked once more here, then its wait is cancelled.
+        if (launch === undefined && !(await still())) return false;
+        await ferrets.stop(id, 'polite', reason, launch === undefined ? undefined : { launch, confirm: still });
+        return true;
+      } catch (error) {
+        // Somebody started it again between the look and the stop: the next look reads who.
+        if (error instanceof ApiError && (error.code === STOP_DECLINED || error.code === STOP_LAUNCH_MOVED))
+          return false;
+        throw error;
+      }
+    },
   };
 }
 
@@ -179,6 +296,10 @@ export const makersAdapter = (runtimes: () => RuntimesApi | undefined): RoundMak
     return view === undefined ? undefined : (view.models?.catalog.id ?? view.harness);
   },
 });
+
+/** Every runtime on this machine and whether it can launch now; it throws while Runtimes is off or cannot say. */
+export const runtimesHere = async (runtimes: () => RuntimesApi | undefined): Promise<readonly RuntimeHere[]> =>
+  (await present('Runtimes', runtimes()).list()).map(each => ({ name: each.id, usable: each.launch.available }));
 
 // ── waking a ferret ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -212,7 +333,11 @@ export const limitsAdapter = (sources: LimitSources): RoundLimits => ({
     machine: (sources.machine() ?? DEFAULT_MACHINE_LOOP_CEILING).concurrentRuns,
     project: (sources.project(project) ?? DEFAULT_PROJECT_LOOP_SETTINGS).concurrentRuns,
   }),
-  roleMs: project => (sources.project(project) ?? DEFAULT_PROJECT_LOOP_SETTINGS).run.minutes * 60_000,
+  // A project file that does not NAME `run.minutes` bounds no role (its own clock, 90 or 45 minutes, is the only one).
+  roleMs: project => {
+    const named = sources.project(project)?.run.minutes;
+    return named === undefined ? Number.POSITIVE_INFINITY : named * 60_000;
+  },
 });
 
 // ── git head and commands ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -278,6 +403,40 @@ export function gitAdapter(host: Pick<HostDeps, 'spawn' | 'work'>): RoundGit {
       return run.exitCode === 0 && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(sha)
         ? ok(sha)
         : err(`git could not read the head (${run.stderr.trim().slice(0, 200)})`);
+    },
+    // Reads only, in the sealed environment, from what this folder already knows (no fetch, no network): a remote branch that holds the
+    // commit means it is pushed; the main branch (the remote's or the local one, whichever exist) holding it means it is in main. A
+    // read that fails leaves its fact out: the lead is told only what git said.
+    placed: async (lead, folder, sha) => {
+      const cwd = underRoot(host.work(lead as FerretId), folder);
+      if (!cwd.ok || !/^[0-9a-f]{40,64}$/u.test(sha)) return {};
+      const git = async (args: readonly string[]) =>
+        await host.spawn.run('git', args, { cwd: cwd.value as never, sealed: true }).catch(() => undefined);
+      const remotes = await git([
+        'for-each-ref',
+        '--contains',
+        sha,
+        '--count=1',
+        '--format=%(refname)',
+        'refs/remotes',
+      ]);
+      const pushed = remotes?.exitCode === 0 ? remotes.stdout.trim() !== '' : undefined;
+      const mains: boolean[] = [];
+      for (const name of [
+        'refs/remotes/origin/main',
+        'refs/remotes/origin/master',
+        'refs/heads/main',
+        'refs/heads/master',
+      ]) {
+        const there = await git(['rev-parse', '--verify', '--quiet', `${name}^{commit}`]);
+        if (there?.exitCode !== 0) continue;
+        const holds = await git(['merge-base', '--is-ancestor', sha, name]);
+        // 0: an ancestor (main holds it); 1: not one; anything else: git could not say.
+        if (holds?.exitCode === 0) mains.push(true);
+        else if (holds?.exitCode === 1) mains.push(false);
+      }
+      const mainHas = mains.length === 0 ? undefined : mains.includes(true);
+      return { ...(pushed === undefined ? {} : { pushed }), ...(mainHas === undefined ? {} : { mainHas }) };
     },
   };
 }

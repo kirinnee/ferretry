@@ -733,6 +733,12 @@ export class ShellRuntime {
     );
   }
 
+  /** Whether this machine was away when the page opened, and still is: the page draws only what this device kept of it. */
+  openedAway(daemon: string): boolean {
+    const connection = this.#connections.get(daemon);
+    return connection?.kind === 'connected' && connection.client.away;
+  }
+
   /** Whether too many pages of this machine are open for this one to have its requests, news and rows. */
   crowded(daemon: string): boolean {
     const connection = this.#connections.get(daemon);
@@ -949,12 +955,23 @@ export class ShellRuntime {
         ),
       onListChanged: listener => client.forPackage('plugin-host').subscribe(PluginListChanged, () => listener()),
     });
+    let listWaits = false;
     client.onChange(() => {
       if (blockedWhole()) {
         // A daemon blocked whole is asked nothing more, and no fetched half may send a frame through it.
         client.setFetched([]);
       } else if (!saidNothing(client.inventory)) {
-        void this.loading.loaderOf(paired.daemon)?.refresh();
+        const loader = this.loading.loaderOf(paired.daemon);
+        // THE FIRST LIST OF A PAGE GOES LAST: it is by far the largest answer of an opening page, and nothing it names runs yet.
+        // A later one (a reconnect) goes at once: it may take away what runs now.
+        if (loader?.snapshot.status !== 'unread') void loader?.refresh();
+        else if (!listWaits) {
+          listWaits = true;
+          void client.firstAnswers().then(() => {
+            listWaits = false;
+            if (this.loading.loaderOf(paired.daemon) === loader) void loader.refresh();
+          });
+        }
       }
       const live = standingsKey(this.surfaces, id => client.standing(id));
       // A read that got no answer (a daemon restarting) says nothing about any plugin: what is held stays, and the next
@@ -975,6 +992,7 @@ export class ShellRuntime {
     });
     // The version the health read learned arrives beside the list, not before it: the shell draws what it now says.
     client.onVersion(() => this.#changed());
+    client.onAway(() => this.#changed());
     // A sealed session-end refused this device (S12). Keep the pairing and its key until the person removes it;
     // this page stops dialling and offers "Pair again". A reload asks the daemon again.
     client.onRefused(why => {

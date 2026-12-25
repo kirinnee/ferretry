@@ -367,6 +367,30 @@ describe('closing rows with the real pages: the default words only after a save 
     });
   });
 
+  it('a write the machine never answers is left for later after 30 seconds, and still counts when it lands after that', async () => {
+    let release: () => void = () => undefined;
+    fresh(
+      new Promise<void>(resolve => {
+        release = resolve;
+      }),
+    );
+    await walk(machineWith('warden', 'warden', 'daemon'));
+    await later(29_000);
+    expect(view?.container.querySelector('[data-defaults-pending]')).not.toBeNull();
+    await later(1_100);
+    for (let round = 0; round < 4; round += 1) await settle();
+    expect(view?.container.querySelector('[data-defaults-pending]')).toBeNull();
+    expect(row('warden.warden')?.ticked).toBe(false);
+    expect(world.order).toEqual(['recorded later']);
+    release();
+    for (let round = 0; round < 6; round += 1) await settle();
+    expect(world.order).toEqual(['recorded later', 'written', 'recorded done']);
+    expect(row('warden.warden')).toEqual({
+      ticked: true,
+      words: 'Watches your ferrets with rules only: free, and no key needed.',
+    });
+  });
+
   for (const { plugin, id, side, saves } of DEFAULTS.filter(entry => entry.realPage !== false))
     it(`${plugin}.${id}: ${saves === true ? 'recorded done only after its default was written' : `has no save (${saves})`}`, async () => {
       expect(await registersASave(`${plugin}.${id}`)).toBe(saves === true);

@@ -51,7 +51,11 @@ test('an edit that is not the owner’s (false → true) is HELD: the login stay
   const outcome = await w.port.write(LOGINS_CONFIG, 'work', { patch: { allowAutoMove: true } });
 
   expect(outcome.kind).toBe('held');
-  if (outcome.kind === 'held') expect(outcome.sentences[0]).toContain('is allowed for automatic moves');
+  // The card names the login by its OWN name: the kernel gives a collection's rule the item's name.
+  if (outcome.kind === 'held') {
+    expect(outcome.sentences[0]).toContain('login "work" is allowed for automatic moves');
+    expect(outcome.sentences.join(' ')).not.toContain('this login');
+  }
   expect(w.marked()).toBeUndefined();
   expect(w.state().state).toBe('held');
   expect(w.state().inEffect).toBe(true);
@@ -112,4 +116,15 @@ test('a login file that does not check is not a mark, whatever it says', async (
 
   // The kernel keeps the last good version in effect; the state says the file is broken, which Logins reads as unmarked.
   expect(w.state().state).toBe('invalid');
+});
+
+test('a hand edit and a removal are held under the login’s own name too, never "this login"', async () => {
+  const w = await world(UNMARKED, false);
+
+  w.fs.seed(FILE, MARKED);
+  await w.files.reload();
+
+  const held = w.files.status().held.flatMap(entry => entry.sentences);
+  expect(held.join(' ')).toContain('login "work" is allowed for automatic moves');
+  expect(held.join(' ')).not.toContain('this login');
 });
