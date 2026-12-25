@@ -99,6 +99,27 @@ export interface ConversationRowEntry {
    * is a send a ferret made.
    */
   readonly tools?: readonly ConversationRowToolCall[];
+  /**
+   * The commands of this `tool` row that ask for a card (`fy show …`, `fy setting set …`), in the order they stand, for the
+   * plugin that draws it. Unlike `tools` they are found inside a mixed script too, so ONLY their own words are offered:
+   * never the script, another command or what was printed. A ferret wrote the words: check each one against your own list,
+   * read the present state yourself, and act only on the person's press. Absent when the row has none.
+   */
+  readonly fyCommands?: readonly ConversationRowFyCommand[];
+}
+
+/** One `fy` command that asks for a card, as its checked words. */
+export interface ConversationRowFyCommand {
+  /** Stable across re-reads, and one per command: the call's key and the command's place in its script. */
+  readonly key: string;
+  /** ISO instant the call started, when known. */
+  readonly ts?: string;
+  /** Everything after `fy`, exactly as it was typed; a command with a word the shell would expand is not offered. */
+  readonly words: readonly string[];
+  /** The script was this command and no other. */
+  readonly alone: boolean;
+  /** How the whole SCRIPT stands: `failed` proves that this command failed only when it was `alone`. */
+  readonly state: 'running' | 'ended' | 'failed';
 }
 
 /** One shell command a `tool` row ran, as far as a contributor may rely on it. */

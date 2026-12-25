@@ -5,6 +5,7 @@ import type { DeclaredFragment, FragmentDecl } from '../router/address.ts';
 import type { ScreenRef } from '../layout/engine.ts';
 import type { PluginCommandSource } from '../shell/command-sources.ts';
 import type { AppHookContext, AppHookProviders } from '../surfaces/app-hooks.ts';
+import type { SettingBindingsProvider } from '../shell/setting-bindings.ts';
 import type { View } from '../surfaces/halves.ts';
 import type { DaemonList, PairedDaemon } from '../daemons/daemon-list.ts';
 import type { RelayPairingOutcome, SessionDeviceClaim } from '../session/session-client.ts';
@@ -407,6 +408,12 @@ export interface ShellProvides {
    */
   readonly hooks?: AppHookProviders;
   /**
+   * Any plugin: how each setting its manifest declares in `ui.settables` is read, written and put back on this device, for a
+   * person who asked a ferret for it (`shell/setting-bindings.ts`). Built like `hooks`; a name the manifest does not declare is
+   * never asked for, and a test fails a declared one with no binding.
+   */
+  readonly settings?: SettingBindingsProvider;
+  /**
    * Any plugin: the views of the screens its manifest declares `daemonless: true`, built once before any daemon is
    * contacted, over the {@link DaemonlessPorts} and nothing else. A screen id the manifest does not declare as
    * daemon-less is ignored, so a per-daemon screen can never be mounted without its daemon this way.
@@ -759,6 +766,16 @@ export function registeredNavBadges(surfaces: readonly SurfaceEntry[]): readonly
       withNav.has(screen) ? [{ plugin: entry.id, screen, provide }] : [],
     );
   });
+}
+
+/** How one plugin's half binds the settings it declares, or `undefined` when it gives none. */
+export function registeredSettingBindings(
+  surfaces: readonly SurfaceEntry[],
+  plugin: string,
+): SettingBindingsProvider | undefined {
+  const entry = surfaces.find(each => each.id === plugin);
+  const provide = entry === undefined ? undefined : shellProvidesOf(entry)?.settings;
+  return typeof provide === 'function' ? provide : undefined;
 }
 
 /** Every compiled half's optional bottom-bar source; a skeleton half contributes nothing. */
