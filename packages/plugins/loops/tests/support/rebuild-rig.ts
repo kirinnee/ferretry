@@ -75,6 +75,8 @@ export class LoopFakes extends Fakes {
   red: (commit: string) => boolean = () => false;
   landed: string[] = [];
   closedFolders: string[] = [];
+  /** The folders that stand. */
+  readonly folders = new Set<string>();
   resets: number[] = [];
   results: string[] = [];
   /** The Board cannot take a result yet. */
@@ -150,6 +152,7 @@ export class LoopFakes extends Fakes {
     open: async run => {
       if (this.folderError !== undefined) return err(this.folderError);
       const path = `/loops/${run.task}-g${String(run.generation)}`;
+      this.folders.add(path);
       return ok({
         path,
         reset: async n => {
@@ -175,8 +178,10 @@ export class LoopFakes extends Fakes {
       if (this.landed.at(-1) !== commit) this.landed.push(commit);
       return this.after(ok({ branch: `loop/${run.task}`, ...(this.landedElsewhere === undefined ? {} : { standsElsewhere: { ref: this.landedElsewhere } }) }));
     },
+    stands: async run => this.folders.has(`/loops/${run.task}-g${String(run.generation)}`),
     close: async run => {
       if (this.closeError !== undefined) return err(this.closeError);
+      this.folders.delete(`/loops/${run.task}-g${String(run.generation)}`);
       this.closedFolders.push(`${run.task}-g${String(run.generation)}`);
       return ok({ kept: this.kept });
     },

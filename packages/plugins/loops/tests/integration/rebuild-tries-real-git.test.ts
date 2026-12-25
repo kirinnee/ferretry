@@ -168,16 +168,19 @@ describe('the loop’s folder', () => {
     ]);
   });
 
-  test('the next start takes away what an ended run of the same task left (a crash), and only a folder of this repository', async () => {
+  test('the next run of the task leaves the older folder as it is; its own close saves what it holds and then takes it away', async () => {
     const f = fixture();
     const old = await opened(f);
-    const stranger = join(f.wt, 'loops', 'F12-g0');
-    mkdirSync(stranger);
-    writeFileSync(join(stranger, 'note.txt'), 'not ours\n');
+    writeFileSync(join(old.path, 'half.txt'), 'work\n');
     const next = await opened(f, { ...f.run, generation: 2 });
-    expect(existsSync(old.path)).toBe(false);
+    expect(readFileSync(join(old.path, 'half.txt'), 'utf8')).toBe('work\n');
+    expect(await f.tries.stands(f.run)).toBe(true);
+
+    expect((await f.tries.close(f.run)).ok).toBe(true);
+
+    expect(await f.tries.stands(f.run)).toBe(false);
     expect(existsSync(next.path)).toBe(true);
-    expect(existsSync(join(stranger, 'note.txt'))).toBe(true);
+    expect(git(f.folder, 'show', 'refs/ferretry/loops/F12/g1/try-end:half.txt')).toBe('work');
   });
 
   test('the clean copy of the checks inside it is never part of a commit, also when a crash left it', async () => {
@@ -410,6 +413,8 @@ describe('what goes wrong', () => {
     expect(!opened.ok && opened.error).toContain('could not be made');
     // It cannot even look at the folder, so it cannot say it was saved: the answer is a sentence and nothing was removed.
     expect((await f.tries.close(f.run)).ok).toBe(false);
+    expect(await f.tries.stands(f.run)).toBe(true);
+    expect(await f.tries.stands({ ...f.run, task: '../x' })).toBe(false);
   });
 
   test('a git that cannot start says so instead of throwing', async () => {
@@ -465,16 +470,6 @@ describe('nothing may be lost in git', () => {
     expect((await again.reset(2)).ok).toBe(true);
     expect(await f.tries.close(f.run)).toEqual({ ok: true, value: { kept: 'refs/ferretry/loops/F12/g1/try-1' } });
     expect(existsSync(folder.path)).toBe(false);
-  });
-
-  test('the next run of the task keeps what the older folder still held', async () => {
-    const f = fixture();
-    const old = await opened(f);
-    writeFileSync(join(old.path, 'half.txt'), 'work\n');
-    await opened(f, { ...f.run, generation: 2 });
-    expect(existsSync(old.path)).toBe(false);
-    expect(refs(f.folder, 'refs/ferretry/loops/F12/g1')).toContain('refs/ferretry/loops/F12/g1/try-end');
-    expect(git(f.folder, 'show', 'refs/ferretry/loops/F12/g1/try-end:half.txt')).toBe('work');
   });
 
   test('when the save fails the folder stays with all its files, and the answer says why', async () => {
@@ -535,6 +530,7 @@ describe('nothing may be lost in git', () => {
     const mine = git(other, 'rev-parse', 'HEAD');
     renameSync(other, away);
     const folder = await opened(f);
+    await f.tries.close(f.run);
     await opened(f, { ...f.run, generation: 2 });
     await f.tries.close({ ...f.run, generation: 2 });
     renameSync(away, other);

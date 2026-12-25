@@ -140,8 +140,8 @@ interface Judged {
 export class RebuildEngine {
   private readonly keeper: Seats;
   private readonly history: History;
-  /** The runs a step is under way for, and whether somebody asked again meanwhile. */
-  private readonly driving = new Map<string, { again: boolean; readonly done: Promise<void> }>();
+  /** The tasks a step is under way for, of which run, and whether somebody asked again meanwhile. */
+  private readonly driving = new Map<string, { again: boolean; generation?: number; readonly done: Promise<void> }>();
   private sweeping: Promise<void> | undefined;
   /** The finished runs whose folder is gone; after a restart each is asked for once more, which changes nothing. */
   private readonly emptied = new Set<string>();
@@ -194,7 +194,7 @@ export class RebuildEngine {
             break;
           }
           const under = this.driving.get(task);
-          if (under !== undefined) under.again = false;
+          if (under !== undefined) [under.again, under.generation] = [false, run.generation];
           const trouble = this.troubles.get(task);
           if (trouble !== undefined) trouble.now = false;
           const went = await this.step(run);
@@ -964,31 +964,40 @@ export class RebuildEngine {
     await this.stopLeft();
     // The first look of a daemon goes back to the beginning: it may have been off for days since the end it did not finish clearing.
     const since = this.lookedBack ? nowMs() - FOLDER_LOOK_MS : 0;
-    for (const { task, generation } of await seats.endedSince(since)) {
+    for (const { task, generation } of await seats.finishedSince(since)) {
       const key = `${task}:${String(generation)}`;
-      if (this.driving.has(task) || this.emptied.has(key)) continue;
+      // A step of this very run may still be at work in its folder, also when a newer run has begun.
+      if (this.driving.get(task)?.generation === generation || this.emptied.has(key)) continue;
       const run = await runs.get(task);
-      const ours = run?.generation === generation && run.state !== 'active' && RebuildEngine.owns(run);
-      if (!ours || (await this.givesBack(run))) this.emptied.add(key);
+      if (run === undefined || (await this.isEmptied(run, generation))) this.emptied.add(key);
     }
     this.lookedBack = true;
   }
 
+  /** Whether nothing of that run's folder is left to take away; `run` is the task's newest one. */
+  private async isEmptied(run: RoundRunRow, generation: number): Promise<boolean> {
+    // How an earlier run ended is not known any more, only whether its folder is there.
+    if (generation !== run.generation)
+      return !(await this.deps.tries.stands(tryRunOf({ ...run, generation }))) || (await this.givesBack({ ...run, generation }, true));
+    return run.state === 'active' || !RebuildEngine.owns(run) || (await this.givesBack(run, false));
+  }
+
   /** The folder of a finished run is saved and removed, and the lead hears where a build that did not pass is kept. `false`: ask again. */
-  private async givesBack(run: RoundRunRow): Promise<boolean> {
+  private async givesBack(run: RoundRunRow, isEarlier: boolean): Promise<boolean> {
     const { tries, seats, ferrets, nowMs, warn } = this.deps;
     // One that could not be stopped, or that somebody woke again after the end, still works in it.
     for (const ferret of await seats.ferretsOf(run.task, run.generation)) if ((await ferrets.living(ferret)) > 0) return false;
     const closed = await tries.close(tryRunOf(run));
-    const isNews = run.state !== 'passed' && nowMs() - (run.endedAt ?? 0) <= FOLDER_LOOK_MS;
+    const isNews = isEarlier || (run.state !== 'passed' && nowMs() - (run.endedAt ?? 0) <= FOLDER_LOOK_MS);
+    const whose = isEarlier ? 'From an earlier loop of this task: ' : '';
     if (!closed.ok) {
       const key = `${run.task}:${String(run.generation)}`;
       if (!this.stays.has(key)) warn('the folder of a finished loop still stands', { task: run.task, error: closed.error });
       this.stays.add(key);
       if (isNews)
-        await seats.tellAfter(run, 'stays', `What was built last could not be saved (${closed.error}), so the loop’s folder stays where it is.`, nowMs());
+        await seats.tellAfter(run, 'stays', `${whose}What was built last could not be saved (${closed.error}), so the loop’s folder stays where it is.`, nowMs());
     } else if (isNews && closed.value.kept !== undefined)
-      await seats.tellAfter(run, 'kept', `What was built so far is kept: ${closed.value.kept}`, nowMs());
+      await seats.tellAfter(run, 'kept', `${whose}What was built so far is kept: ${closed.value.kept}`, nowMs());
     return closed.ok;
   }
 }

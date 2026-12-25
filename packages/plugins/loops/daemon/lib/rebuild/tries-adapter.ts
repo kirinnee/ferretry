@@ -171,19 +171,6 @@ export function triesAdapter(host: TriesHost): Tries {
     return ok({ kept: saved ?? (await newestTry(at, run)) });
   };
 
-  /** What an ended run of the same task left after a crash: an older generation can never be the one that runs now. Each folder is saved first and only one proved to be this repository's own is taken. */
-  const dropOlderRuns = async (at: Reach, run: TryRun): Promise<void> => {
-    const loops = host.worktrees().resolve(LOOPS_FOLDER);
-    if (!loops.ok || (await host.worktrees().stat(loops.value)) === undefined) return;
-    const same = new RegExp(`^${run.task.replaceAll('.', '\\.')}-g([0-9]+)$`, 'u');
-    for (const name of await host.worktrees().list(loops.value)) {
-      const older = same.exec(name);
-      if (older === null || Number(older[1]) >= run.generation) continue;
-      // One that cannot be saved or is not ours stays; the run that begins goes on all the same.
-      await dropFolder(at, { ...run, generation: Number(older[1]) });
-    }
-  };
-
   const folderFor = (run: TryRun, base: string, git: TryGit): TryFolder => ({
     path: git.cwd,
     reset: async n => {
@@ -229,7 +216,6 @@ export function triesAdapter(host: TriesHost): Tries {
       const dir = folderOf(run);
       if (!dir.ok) return err(dir.error);
       try {
-        await dropOlderRuns(at.value, run);
         const git = tryGit(host, dir.value);
         // Git makes the folders above it; the worktrees root is the only place it is ever made in.
         if ((await host.worktrees().lstat(dir.value)) === undefined) {
@@ -280,6 +266,18 @@ export function triesAdapter(host: TriesHost): Tries {
         return err(`${branch} is checked out in a folder, so it is left as it is`);
       const moved = await git.must(['update-ref', ref, commit, current ?? '']);
       return moved.ok ? ok({ branch }) : moved;
+    },
+    stands: async run => {
+      const dir = checkRun(run).ok ? folderOf(run) : undefined;
+      if (dir?.ok !== true) return false;
+      // One that cannot be looked at counts as standing: `close` says why.
+      return await host
+        .worktrees()
+        .lstat(dir.value)
+        .then(
+          seen => seen !== undefined,
+          () => true,
+        );
     },
     close: async run => {
       try {

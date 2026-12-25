@@ -691,6 +691,33 @@ describe('what an ended loop leaves', () => {
     expect(r.fakes.closedFolders).toEqual(['F12-g1']);
   });
 
+  it('should leave the folder of an earlier loop to whoever works in it, build beside it, and take it when that one is done', async () => {
+    const r = await rebuildRig(fakes => {
+      fakes.closeError = 'not yet';
+    });
+    await r.tick();
+    await r.stop('enough');
+    const [builder] = r.fakes.seated;
+    if (builder === undefined) throw new Error('nobody was started');
+    builder.state = 'live';
+    r.fakes.closeError = undefined;
+    r.fakes.kept = KEPT;
+
+    await r.start('start-2');
+    await r.tick();
+    await r.tick();
+    expect(r.fakes.closedFolders).toEqual([]);
+    expect(r.fakes.live('builder').map(each => each.folder)).toEqual(['/loops/F12-g1', '/loops/F12-g2']);
+
+    builder.state = 'ended';
+    r.restart();
+    await r.tick();
+
+    expect(await r.run()).toMatchObject({ state: 'active', generation: 2 });
+    expect(r.fakes.closedFolders).toEqual(['F12-g1']);
+    expect((await r.told()).filter(text => text.includes(KEPT))).toEqual([`From an earlier loop of this task: What was built so far is kept: ${KEPT}`]);
+  });
+
   it('should say that the folder stays when its files cannot be saved, and take it away when they can', async () => {
     const r = await rebuildRig(fakes => {
       fakes.closeError = 'a lock is held';

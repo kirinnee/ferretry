@@ -64,7 +64,10 @@ export interface TryFolder {
 }
 
 export interface Tries {
-  /** The loop's own folder on `base`: made the first time, the SAME one every time after, its files untouched (a restart goes on in it). */
+  /**
+   * The loop's own folder on `base`: made the first time, the SAME one every time after, its files untouched (a restart goes on in it).
+   * It never takes another run's folder away: somebody may work there, and only the engine's look at finished runs asks who does.
+   */
   open(run: TryRun, base: string): Promise<Result<TryFolder, string>>;
   /**
    * `loop/<task>` stands on `sha` (new, or forward, never back). `standsElsewhere`: the branch has gone on past `sha` already, so it is left and
@@ -74,6 +77,8 @@ export interface Tries {
     run: TryRun,
     sha: string,
   ): Promise<Result<{ readonly branch: string; readonly standsElsewhere?: { readonly ref: string } }, string>>;
+  /** Whether the run's folder is there. Never throws. */
+  stands(run: TryRun): Promise<boolean>;
   /**
    * Saves what stands in the run's folder under a ref and only then removes it; an error means the folder still stands. `kept` is the ref
    * of the run's newest saved try, whether or not the folder was still there: a second call after a crash answers the same. Needs no
