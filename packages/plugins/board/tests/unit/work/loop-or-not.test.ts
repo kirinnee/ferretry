@@ -10,7 +10,15 @@ import {
 } from '../../../contract/index.ts';
 import type { LoopDecision } from '../../../contract/loops-file.ts';
 import { BoardError } from '../../../daemon/lib/board/index.ts';
-import { LOOP_ASKED_WORDS, loopChange, loopLine } from '../../../daemon/lib/work/loop-decisions.ts';
+import {
+  CHANGE_FOR_LOOP,
+  DONE_BY_MERGE,
+  LOOP_ASKED_WORDS,
+  LOOP_BUT_MERGE,
+  loopChange,
+  loopLine,
+  OWNER_WANTS_LOOP,
+} from '../../../daemon/lib/work/loop-decisions.ts';
 import {
   type ReviewStanding,
   reviewRefusal,
@@ -555,6 +563,82 @@ describe('once the plan is before the owner, a ferret turns the loop answer roun
     );
   });
 
+  const merged = plan.replace(/## Built check\n[\s\S]*?(?=\n## |$)/u, '## Built check\nmerged green\n');
+
+  it('should promise no check for a plan that is built by its merge, whatever the loop answer is, and say why there is none', async () => {
+    const topic = { ferret: 'lead', id: 'A7' };
+    for (const [decision, line, reason] of [
+      [ferretSaid('yes'), `Loop: yes. easy to see. ${LOOP_BUT_MERGE} ${CHANGE_FOR_LOOP}`, DONE_BY_MERGE],
+      // The owner is never asked to say "loop" a second time. (Where rounds are in use such a plan is refused: the next row.)
+      [ownerSaid('yes', 'loop it'), `Loop: yes. You said: "loop it". ${LOOP_BUT_MERGE}`, DONE_BY_MERGE],
+      [undefined, undefined, DONE_BY_MERGE],
+      [ferretSaid('no'), 'Loop: no. easy to see.', 'Loop: no. easy to see.'],
+    ] as const) {
+      const loops = new MemoryLoopDecisions('on');
+      if (decision !== undefined) loops.rows.set('F12', decision);
+      const world = workWorld([fresh({ stage: 'spec', triage: small, topic }, { askedBy: 'person' })], { loops });
+      await world.spec.write(F12, { markdown: merged }, LEAD);
+      const [draft] = world.raised.approvals;
+      should(draft?.byMerge).equal(true);
+      should(draft?.loop).equal(line);
+      const { reasons } = await world.spec.approvalState(F12, OWNER);
+      should(reasons.filter(each => each.code === 'no-loop')).eql([{ code: 'no-loop', text: reason }]);
+    }
+    const { world } = await written('yes');
+    should(world.raised.approvals[0]?.byMerge).be.undefined();
+  });
+
+  it('should refuse a plan no loop can read when the OWNER wants a loop, and take one that names a check', async () => {
+    const readable = merged
+      .replace(/## Done when\n[\s\S]*?(?=\n## |$)/u, '## Done when\n- G1: it is so\n')
+      .replace('merged green', '- run: bun test packages/x (proves G1)');
+    const topic = { ferret: 'lead', id: 'A7' };
+    for (const [decision, refused] of [
+      [ownerSaid('yes', 'use a loop'), true],
+      [ferretSaid('yes'), false],
+      [undefined, false],
+    ] as const) {
+      const loops = new MemoryLoopDecisions('on');
+      if (decision !== undefined) loops.rows.set('F12', decision);
+      const world = workWorld([fresh({ stage: 'spec', triage: small, topic }, { askedBy: 'person' })], {
+        loops,
+        roundsInUse: true,
+      });
+      if (refused) {
+        const answer = await refusalOf(world.spec.write(F12, { markdown: merged }, LEAD));
+        should(answer.message).containEql(OWNER_WANTS_LOOP);
+        should(world.raised.approvals).have.length(0);
+        await world.spec.write(F12, { markdown: readable }, LEAD);
+        should(world.raised.approvals[0]?.byMerge).be.undefined();
+      } else await world.spec.write(F12, { markdown: merged }, LEAD);
+      should(world.raised.approvals).have.length(1);
+    }
+  });
+
+  it('should tell the ferret, not the owner, when the owner wants a loop while a plan no loop can read waits', async () => {
+    const topic = { ferret: 'lead', id: 'A7' };
+    // Whatever its ferret had answered: a yes of the ferret's is no reason to leave "press Change" before an owner who said it.
+    for (const prior of ['yes', 'no'] as const) {
+      const loops = new MemoryLoopDecisions('on');
+      loops.rows.set('F12', ferretSaid(prior));
+      const world = workWorld([fresh({ stage: 'spec', triage: small, topic }, { askedBy: 'person' })], {
+        loops,
+        roundsInUse: true,
+      });
+      await world.spec.write(F12, { markdown: merged }, LEAD);
+      const said = { loop: { answer: 'yes', why: 'said so', said: 'use a loop' } } as const;
+      const refused = await refusalOf(world.work.triage(F12, said, LEAD));
+      should(refused.message).containEql(
+        'the loop answer of &F12 is written, but its plan is not before the owner now',
+      );
+      should(refused.message).containEql(OWNER_WANTS_LOOP);
+      should(loops.rows.get('F12')).containEql({ loop: 'yes', by: 'owner' });
+      should(world.loopNotes).have.length(1);
+      should(world.raised.approvals).have.length(1);
+      should((await world.spec.approvalState(F12, OWNER)).agenda).be.undefined();
+    }
+  });
+
   it('should leave the item as it is when the owner’s words say what it says already, or when no item is open', async () => {
     const { world, answer } = await written('yes');
     await world.work.triage(F12, { loop: { answer: 'yes', why: 'said so', said: 'yes, loop it' } }, LEAD);
@@ -581,6 +665,49 @@ describe('once the plan is before the owner, a ferret turns the loop answer roun
     should(loops.rows.get('F12')?.loop).equal('no');
     should(world.raised.approvals).have.length(1);
     should(world.loopNotes).eql([]);
+  });
+
+  it('should tell the ferret when the plan could not be put before the owner again, and ask with the next version', async () => {
+    const loops = new MemoryLoopDecisions('on');
+    loops.rows.set('F12', ferretSaid('no'));
+    const topic = { ferret: 'lead', id: 'A7' };
+    const world = workWorld([fresh({ stage: 'spec', triage: small, topic }, { askedBy: 'person' })], {
+      loops,
+      askedAnewFails: 'Asks is down',
+    });
+    await world.spec.write(F12, { markdown: plan }, LEAD);
+    const said = { loop: { answer: 'yes', why: 'said so', said: 'loop it' } } as const;
+    const refused = await refusalOf(world.work.triage(F12, said, LEAD));
+    should(refused.message).containEql('is written, but its plan is not before the owner now');
+    should(refused.message).containEql('fy task spec');
+    // The answer stands, its history line too, and no item is open.
+    should(loops.rows.get('F12')?.loop).equal('yes');
+    should(world.loopNotes).have.length(1);
+    should((await world.spec.approvalState(F12, OWNER)).agenda).be.undefined();
+    // What the ferret is told to do puts it before the owner.
+    await world.spec.write(F12, { markdown: plan }, LEAD);
+    should(world.raised.approvals.at(-1)).containEql({ version: 2, loop: 'Loop: yes. You said: "loop it".' });
+    should((await world.spec.approvalState(F12, OWNER)).agenda).be.a.String();
+  });
+
+  it('should tell the ferret when the item was taken back and the plan needs no yes any more: it does not stand still in silence', async () => {
+    const loops = new MemoryLoopDecisions('on');
+    loops.rows.set('F12', ferretSaid('no'));
+    const topics: Record<string, { autonomy: 'ask' | 'own'; pinned: [] }> = { A7: { autonomy: 'ask', pinned: [] } };
+    const topic = { ferret: 'lead', id: 'A7' };
+    const world = workWorld([fresh({ stage: 'spec', triage: small, topic }, { askedBy: 'agent' })], { loops, topics });
+    await world.spec.write(F12, { markdown: plan }, LEAD);
+    should(world.raised.approvals).have.length(1);
+    // Meanwhile the topic may run on its own.
+    topics.A7 = { autonomy: 'own', pinned: [] };
+    const said = { loop: { answer: 'yes', why: 'said so', said: 'loop it' } } as const;
+    const refused = await refusalOf(world.work.triage(F12, said, LEAD));
+    should(refused.message).containEql('is written, but its plan is not before the owner now');
+    should(refused.message).containEql('then it goes on, or the owner is asked if a yes is needed');
+    should(world.raised.approvals).have.length(1);
+    // Written again as it is told, the plan goes on.
+    await world.spec.write(F12, { markdown: plan }, LEAD);
+    should(world.store.cards.get(F12)?.work?.spec?.approved).containEql({ via: 'none' });
   });
 
   it('should ask with the answer that stands when the new one cannot be written', async () => {
