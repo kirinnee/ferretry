@@ -43,6 +43,7 @@
       crossorigin
     />
     <link rel="stylesheet" href="/landing/landing.css" />
+    <link rel="stylesheet" href="/landing/alive.css" />
   </head>
   <body>
     <a class="skip-link" href="#main">Skip to content</a>
@@ -169,7 +170,7 @@
           <img class="paint" src="/landing/ridge3.webp" alt="" width="1600" height="460" />
         </div>
         <div class="hill" style="top: calc(var(--h) + 318px); height: 420px">
-          <span class="pop" style="left: 635px; top: -215px; width: 330px; height: 365px; --d: 0.35s"
+          <span class="pop" data-big style="left: 635px; top: -215px; width: 330px; height: 365px; --d: 0.35s"
             ><img src="/landing/f-wave.svg" alt="" width="904" height="1000" style="--b: 3.9s"
           /></span>
           <img class="paint" src="/landing/ridge4.webp" alt="" width="1600" height="420" />
@@ -191,6 +192,91 @@
           <div class="win" data-t="release" style="--r: 6deg; left: 12%; top: 40%">connection lost</div>
           <div class="win" data-t="design" style="--r: -5deg; left: 46%; top: 52%">waiting for you</div>
           <img src="/landing/f-worried.svg" alt="A worried ferret" width="904" height="1000" loading="lazy" />
+        </div>
+      </section>
+
+      <section class="swarm" id="swarm" aria-labelledby="swarm-title">
+        <div class="say">
+          <h2 id="swarm-title">Give one order. A whole pack gets to work.</h2>
+          <p>
+            Tell one ferret what you want. It starts helpers, each with its own job. They check each other’s work, then
+            come back when it is done, or when they need you.
+          </p>
+          <ul class="tick">
+            <li><b>One order</b> starts the whole pack.</li>
+            <li><b>Every ferret has a job,</b> and they check each other.</li>
+            <li><b>Results land on your agenda.</b> Questions do too.</li>
+            <li><b>Big steps wait for your yes:</b> signing in, spending money, deleting, going live.</li>
+          </ul>
+          <button class="btn alt sm" type="button" data-replay hidden>Watch it again</button>
+        </div>
+        <div
+          class="stage"
+          role="img"
+          aria-label="One order goes to a lead ferret. Four helper ferrets pop up, each with a job on a sign: find the bug, write the fix, run the tests and check the work. They check each other, and a done card comes back that waits for your yes to go live."
+        >
+          <div class="order"><small>Your order</small>Fix the login bug, then get it ready to ship.</div>
+          <span class="note" aria-hidden="true"></span>
+          <div class="lead-say">Four jobs. Let’s go!</div>
+          <div class="done">
+            <b><i aria-hidden="true">✓</i> Done</b>
+            <span>Login bug fixed and checked. Going live waits for your yes.</span>
+            <em><u>Yes, go live</u><u class="no">Not yet</u></em>
+          </div>
+          <img
+            class="sf lead"
+            src="/landing/f-wave-headset-teal.svg"
+            alt=""
+            width="904"
+            height="1000"
+            loading="lazy"
+            style="--x: 4%; --w: 25%; --at: 2.1s"
+          />
+          <img
+            class="sf"
+            src="/landing/f-sit-browser-plum.svg"
+            alt=""
+            width="904"
+            height="1000"
+            loading="lazy"
+            style="--x: 34%; --w: 15%; --at: 3.2s; --i: 1"
+          />
+          <img
+            class="sf"
+            src="/landing/f-sit-laptop-cinnamon.svg"
+            alt=""
+            width="904"
+            height="1000"
+            loading="lazy"
+            style="--x: 50%; --w: 15%; --at: 3.9s; --i: 2"
+          />
+          <img
+            class="sf"
+            src="/landing/f-sit-terminal-teal.svg"
+            alt=""
+            width="904"
+            height="1000"
+            loading="lazy"
+            style="--x: 66%; --w: 15%; --at: 4.6s; --i: 3"
+          />
+          <img
+            class="sf"
+            src="/landing/f-think-silver.svg"
+            alt=""
+            width="904"
+            height="1000"
+            loading="lazy"
+            style="--x: 82%; --w: 15%; --at: 5.3s; --i: 4"
+          />
+          <div class="ground g2"></div>
+          <div class="ground"></div>
+          <span class="sign" style="--x: 4%; --w: 25%; --at: 2.5s; --i: 0">Lead</span>
+          <span class="sign" style="--x: 34%; --w: 15%; --at: 3.6s; --i: 1">Find the bug</span>
+          <span class="sign" style="--x: 50%; --w: 15%; --at: 4.3s; --i: 2">Write the fix</span>
+          <span class="sign" style="--x: 66%; --w: 15%; --at: 5s; --i: 3">Run the tests</span>
+          <span class="sign" style="--x: 82%; --w: 15%; --at: 5.7s; --i: 4">Check the work</span>
+          <span class="chk c3">Tests pass ✓</span>
+          <span class="chk c4">Looks good ✓</span>
         </div>
       </section>
 
@@ -603,6 +689,7 @@
       <span>Ferretry v%FY_RELEASE_VERSION%</span>
       <span>Runs on your own machines</span>
     </footer>
+    <script src="/landing/alive.js" defer></script>
     <script>
       !(function () {
         var start = document.querySelector('.persistent-start');

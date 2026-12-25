@@ -11,6 +11,7 @@ import { Arm, Defs, Head, Joint, ledgeClip, type Paint, Paw, ThinkArm, Tail, Tor
 import { Mirror } from '../src/ui/ferret/mirror.tsx';
 import { type Joint as JointName, type PoseName, POSES, type PoseSpec } from '../src/ui/ferret/poses.ts';
 import { type CoatName, wearCoat } from './ferret-coats.ts';
+import { ferretMotionCss } from './ferret-motion.ts';
 import { PROPS, type PropName } from './ferret-props.tsx';
 
 interface LandingFerret {
@@ -100,7 +101,9 @@ function ferretPictureSvg(ferret: LandingFerret): string {
       <Figure ferret={ferret} />
     </svg>,
   );
-  return ferret.coat === undefined ? text : wearCoat(text, ferret.coat);
+  const coated = ferret.coat === undefined ? text : wearCoat(text, ferret.coat);
+  // The picture lives by itself: its own style, placed first, so the parts it names are found as they are drawn.
+  return coated.replace('<defs>', `<style>${ferretMotionCss(ferretFileName(ferret), ferret.pose)}</style><defs>`);
 }
 
 /** Every picture the page shows. */
