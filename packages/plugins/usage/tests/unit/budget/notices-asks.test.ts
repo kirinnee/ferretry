@@ -1,0 +1,114 @@
+import { describe, it } from 'bun:test';
+import should from 'should';
+import { budgetNoticesOnAsks } from '../../../daemon/lib/budget/notices-asks.ts';
+import { parseNoticeRef, staleNoticeRefs } from '../../../daemon/lib/budget/notice-standing.ts';
+import type { LoginBudgetState } from '../../../daemon/lib/budget/state.ts';
+
+type Api = NonNullable<Parameters<typeof budgetNoticesOnAsks>[0] extends () => infer A ? A : never>;
+
+const DAY = Date.parse('2026-10-31T00:00:00Z');
+const REF = 'budget:liftoff:daily:2026-10-31T00:00:00.000Z';
+
+function fakeAsks(rows: readonly { id: string; key: string | undefined }[], pages = 1) {
+  const seen: { find: unknown[]; close: unknown[] } = { find: [], close: [] };
+  const api = {
+    find: async (query: { cursor?: string }) => {
+      seen.find.push(query);
+      const page = query.cursor === undefined ? 0 : Number(query.cursor);
+      const size = Math.ceil(rows.length / pages);
+      return { rows: rows.slice(page * size, (page + 1) * size), next: page + 1 < pages ? String(page + 1) : null };
+    },
+    show: async (id: string) => {
+      const row = rows.find(entry => entry.id === id);
+      return row === undefined ? undefined : { raiseKey: row.key };
+    },
+    close: async (id: string, input: unknown, meta: unknown) => {
+      seen.close.push({ id, input, meta });
+    },
+  } as unknown as Api;
+  return { api, seen };
+}
+
+describe('budgetNoticesOnAsks', () => {
+  it('should list only OPEN items under the budget: key, with their keys, across pages', async () => {
+    const { api, seen } = fakeAsks(
+      [
+        { id: 'A1', key: `${REF}:h6000` },
+        { id: 'A2', key: undefined },
+        { id: 'A3', key: `${REF.replace('liftoff', 'home')}:h6000` },
+      ],
+      2,
+    );
+    const open = await budgetNoticesOnAsks(() => api).open();
+    should(open).eql([
+      { id: 'A1', ref: `${REF}:h6000` },
+      { id: 'A3', ref: `${REF.replace('liftoff', 'home')}:h6000` },
+    ]);
+    should(seen.find[0]).match({ keyPrefix: 'budget:', state: ['open'] });
+  });
+
+  it('should close an item as withdrawn, once per item, and do nothing without Asks', async () => {
+    const { api, seen } = fakeAsks([{ id: 'A1', key: `${REF}:h6000` }]);
+    const port = budgetNoticesOnAsks(() => api);
+    await port.close('A1');
+    should(seen.close).have.length(1);
+    should(seen.close[0]).match({ id: 'A1', input: { reason: 'withdrawn' }, meta: { requestId: 'usage.budget-closed:A1' } });
+    const none = budgetNoticesOnAsks(() => undefined);
+    should(await none.open()).eql([]);
+    await none.close('A1');
+  });
+});
+
+describe('parseNoticeRef', () => {
+  it('should read the login, period, reset and limit, and a reference from before the limit was part of it', () => {
+    should(parseNoticeRef(`${REF}:h6000`)).eql({ login: 'liftoff', period: 'daily', resetsAtMs: DAY, hardCents: 6000 });
+    should(parseNoticeRef(REF)).eql({ login: 'liftoff', period: 'daily', resetsAtMs: DAY });
+    should(parseNoticeRef('budget:a.b-c_d:weekly:2026-10-31T00:00:00.000Z:h50')).match({ login: 'a.b-c_d', period: 'weekly' });
+  });
+
+  it('should read nothing from a key that is not a limit notice', () => {
+    should(parseNoticeRef('budget:liftoff')).equal(undefined);
+    should(parseNoticeRef('standing:budget:x:daily:2026-10-31T00:00:00.000Z')).equal(undefined);
+    should(parseNoticeRef('budget:liftoff:monthly:2026-10-31T00:00:00.000Z:h1')).equal(undefined);
+  });
+});
+
+const state = (over: Partial<LoginBudgetState['periods']['daily'] & object> & { partial?: boolean } = {}): LoginBudgetState =>
+  ({
+    id: 'liftoff',
+    agents: ['liftoff'],
+    timeZone: 'UTC',
+    timeZoneSet: false,
+    level: 'ok',
+    periods: {
+      daily: {
+        limit: { trigger: 80, hard: 100 },
+        span: { startMs: DAY - 86_400_000, endMs: DAY },
+        spentUsd: 10,
+        unpriced: 0,
+        requests: 1,
+        partial: false,
+        level: 'ok',
+        ...over,
+      },
+    },
+  }) as unknown as LoginBudgetState;
+
+describe('staleNoticeRefs', () => {
+  it('should name a notice of a limit that is not the login\'s limit any more, and keep one that still holds', () => {
+    const states = new Map([['liftoff', state({ level: 'over_hard', limit: { trigger: 80, hard: 100 }, spentUsd: 120 })]]);
+    should(staleNoticeRefs([`${REF}:h10000`, `${REF}:h6000`], states, true)).eql([`${REF}:h6000`]);
+  });
+
+  it('should keep every item when nothing has been measured, and when the reading is partial and not over the limit', () => {
+    const under = new Map([['liftoff', state()]]);
+    should(staleNoticeRefs([`${REF}:h6000`], under, false)).eql([]);
+    const partial = new Map([['liftoff', state({ partial: true })]]);
+    should(staleNoticeRefs([`${REF}:h6000`], partial, true)).eql([]);
+  });
+
+  it('should leave a key it does not know, and name the item of a login that has no budget', () => {
+    should(staleNoticeRefs(['budget:strange'], new Map(), true)).eql([]);
+    should(staleNoticeRefs([`${REF}:h6000`], new Map(), false)).eql([`${REF}:h6000`]);
+  });
+});
