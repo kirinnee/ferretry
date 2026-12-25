@@ -30,9 +30,9 @@ export class SettingsUnreadNotice {
         {
           title: 'Warden cannot read its settings',
           subject: 'warden.yaml cannot be read, and no good earlier copy of it is kept.',
-          why: 'Until the file is fixed the Warden moves, restarts and stops nobody by itself and starts no paid check; it only looks and tells.',
+          why: 'Until the file is fixed, the Warden moves, restarts, stops and nudges no ferret, answers no prompt and starts no paid check. It still watches and tells the leads.',
           howToResolve:
-            'Run fy config check to see which line is wrong, then fix or remove it. This clears by itself once the file reads.',
+            'Open Settings › Files: it shows the line that is wrong. Fix or remove it. This clears by itself once the file reads.',
           notice: true,
         },
         [SETTINGS_UNREAD_REF],
