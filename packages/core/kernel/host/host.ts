@@ -54,7 +54,7 @@ import { type ConfigFileMove, configChangedPayload } from './config/state-change
 import { CONFIG_FILE_READ, configFrameShown } from './config/bus-frame.ts';
 import { HeldRequestAsksPort, heldRequests } from './config/held-requests.ts';
 import { claimedOwnSaves, configWriteJudge } from './config/own-save.ts';
-import { CORE_IDS, type FerretId, type PluginId } from '../contract/ids.ts';
+import { CORE_IDS, SPLIT_OUT_PLUGINS, type FerretId, type PluginId } from '../contract/ids.ts';
 import { runBeforeListenHooks } from './before-listen.ts';
 import { type BootPhases, createBootPhases } from './boot-phases.ts';
 import { type HomeLockLease, StateHomeLockedError } from './state/home-lock.ts';
@@ -764,7 +764,11 @@ async function bootLocked(
       // `work` not on, Board and Agenda stay off here too. A work plugin's OWN `off` line is recovered like any other.
       const workOn = pluginsYaml?.work === 'on';
       const fallback = (id: string): boolean =>
-        isCore(id) || (accepted.has(id) && (workOn || !WORK_PLUGINS.includes(id)) && simpleKeeps(id));
+        isCore(id) ||
+        // A plugin split out of Asks is not in a set an older build wrote: it stays ON there unless the owner's own line says `off`.
+        ((accepted.has(id) || (SPLIT_OUT_PLUGINS.includes(id) && pluginsYaml?.plugins[id] !== 'off')) &&
+          (workOn || !WORK_PLUGINS.includes(id)) &&
+          simpleKeeps(id));
       const kept = planWith(fallback);
       if (kept.stranded.length === 0) {
         const turnedOff = manifests.filter(

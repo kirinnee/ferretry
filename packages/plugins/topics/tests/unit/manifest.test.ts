@@ -7,7 +7,9 @@ describe('the Topics manifest', () => {
     expect(manifest.actions.routes.map(route => route.key).sort()).toEqual([...TOPIC_ROUTE_KEYS].sort());
   });
   test('a write is applied once per request id and reconciles by reading the topic, as before', () => {
-    const byKey = new Map(manifest.actions.routes.map(route => [route.key, route]));
+    const byKey = new Map<string, (typeof manifest.actions.routes)[number]>(
+      manifest.actions.routes.map(route => [route.key, route]),
+    );
     expect(byKey.get('POST /v1/topics')?.idempotent).toMatchObject({
       via: 'kernel',
       windowHours: 168,
@@ -21,9 +23,12 @@ describe('the Topics manifest', () => {
     for (const key of ['GET /v1/topics', 'GET /v1/topics/:id', 'GET /v1/topics/:id/previous'])
       expect(byKey.get(key)?.idempotent).toBeUndefined();
   });
+  test('stays on in simple mode until step 7 (a chat-set plugin), so no home loses topics by itself', () => {
+    expect(manifest.chatSet).toBe(true);
+  });
   test('needs Asks and has no verb or capability of its own yet', () => {
     expect(Object.keys(manifest.needs ?? {})).toEqual(['asks']);
-    expect(manifest.actions.cli).toEqual([]);
+    expect('cli' in manifest.actions).toBe(false);
     expect(manifest.actions.routes.every(route => route.capability === undefined)).toBe(true);
   });
 });

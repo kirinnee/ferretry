@@ -21,6 +21,13 @@ export type CoreId = (typeof CORE_IDS)[number];
 export const WORK_PLUGINS: readonly string[] = ['board', 'agenda'];
 
 /**
+ * Plugins that were a part of Asks before they became plugins of their own. An accepted set an older build wrote does not name them, and
+ * a boot that falls back on that set keeps them ON unless the owner's own line says `off`: no home loses one by an update (the rows are
+ * still there when it is switched on again). Any other plugin missing from that set stays off, as before.
+ */
+export const SPLIT_OUT_PLUGINS: readonly string[] = ['topics'];
+
+/**
  * The kinds of item a plugin's items can be (`permissions.spawn: [{ items: 'mcp' }]`, a config collection's
  * `itemKind`). Here because a contract names it (`defineConfig`); the manifest re-exports it.
  */

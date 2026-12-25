@@ -16,7 +16,7 @@ const topicsOn = implementDaemon(
     kinds: [],
     hooks: { takes: [{ hook: TopicsLive, key: 'topics' }] },
   }),
-  { build: () => ({ hooks: { 'topics.live:topics': { live: true } } }) },
+  { build: () => ({ hooks: { 'topics.live:topics': { live: true as const } } }) },
 );
 
 test('the composed startup, held-delivery and archive jobs retain an ask by reference', async () => {

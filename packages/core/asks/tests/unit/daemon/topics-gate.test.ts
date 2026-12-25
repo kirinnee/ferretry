@@ -16,7 +16,7 @@ const topicsOn = implementDaemon(
     kinds: [],
     hooks: { takes: [{ hook: TopicsLive, key: 'topics' }] },
   }),
-  { build: () => ({ hooks: { 'topics.live:topics': { live: true } } }) },
+  { build: () => ({ hooks: { 'topics.live:topics': { live: true as const } } }) },
 );
 
 /** A topic whose owner answered "keep going on its own", and the call that stores it. */

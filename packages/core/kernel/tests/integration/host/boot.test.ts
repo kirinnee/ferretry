@@ -558,7 +558,7 @@ describe('config/plugins.yaml `work`: the one switch for Board and Agenda (O8-14
      * A daemon on a home that carries a pre-P2 accepted graph (Board and Agenda in it) and a plugins.yaml that strands
      * an UNRELATED plugin (Pulls needs Accounts, which the file turns off), so boot takes the recovery path.
      */
-    async function recovering(yaml: string, confirmedWorkOn = false) {
+    async function recovering(yaml: string, confirmedWorkOn = false, withTopics = false) {
       const home = await freshHome();
       // a home is only made by a boot, so it is booted bare once and then given the pre-P2 files
       const bare = await bootRaw(home, ownerJudge(), []);
@@ -605,6 +605,22 @@ describe('config/plugins.yaml `work`: the one switch for Board and Agenda (O8-14
         implementations: [
           ...plugins(recordingAdmission(), []),
           implementDaemon(accounts, { build: () => ({ provides: { accounts: { ready: () => true } } }) }),
+          ...(withTopics
+            ? [
+                implementDaemon(
+                  definePlugin({
+                    id: 'topics',
+                    title: 'Topics',
+                    version: '5.0.0',
+                    api: 5,
+                    core: false,
+                    kinds: [],
+                    chatSet: true,
+                  }),
+                  { build: () => ({}) },
+                ),
+              ]
+            : []),
           implementDaemon(pulls, {
             build: () => ({ routes: { 'GET /v1/pulls': async () => jsonResponse({ pulls: 0 }) } }),
           }),
@@ -620,6 +636,7 @@ describe('config/plugins.yaml `work`: the one switch for Board and Agenda (O8-14
         board: await status('/v1/board'),
         agenda: await status('/v1/agenda'),
         pulls: await status('/v1/pulls'),
+        topics: host.plugins.get('topics')?.status,
       };
     }
 
@@ -647,6 +664,23 @@ describe('config/plugins.yaml `work`: the one switch for Board and Agenda (O8-14
       expect(pulls).toBe(200);
       expect(board).toBe(404);
       expect(agenda).toBe(404);
+    });
+
+    // Until step 7 no home loses topics by itself: an accepted set an older build wrote does not name them, and only the owner's own line turns them off.
+    test('topics are not in the accepted set an older build wrote, and no line turns them off: they stay ON', async () => {
+      const { topics } = await recovering('plugins:\n  accounts: off\n', false, true);
+      expect(topics).toBe('serving');
+    });
+
+    test('the owner\u2019s own line `topics: off` keeps them off, and any other plugin missing from that set stays off as before', async () => {
+      const { topics, host } = await recovering('plugins:\n  accounts: off\n  topics: off\n', false, true);
+      expect(topics).toBe('off');
+      expect(host.plugins.get('voice')?.status).not.toBe('serving');
+    });
+
+    test('simple mode (no work: on) keeps topics on, even on the recovered set', async () => {
+      const { topics } = await recovering('simple: on\nplugins:\n  accounts: off\n', false, true);
+      expect(topics).toBe('serving');
     });
 
     test('`work: on`: the recovered set keeps Board and Agenda, as before', async () => {
