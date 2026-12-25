@@ -49,9 +49,19 @@ import { type ObjectDb, type ObjectWrite, planObject, wordingOfObject } from './
 import { numberOf, whoOf, type StoredAgenda } from './service-parts.ts';
 import { topicRowOf, fitsOrRefuse, requestOfStored, objectOf, createdOf, replacedOf } from './write-parts.ts';
 import { createTopic, nearOpen, replaceTopic } from './topic-writes.ts';
-import type { TopicsContext } from './context.ts';
+import { type TopicsContext, topicsOff } from './context.ts';
+import {
+  NAME_THE_AGENDAS_TOPIC,
+  NO_TOPIC,
+  type NewObjectWrite,
+  requireNoneAllowed,
+  requireSameTopic,
+} from './no-topic.ts';
 
-/** Creates an agenda on a topic: the topic must exist and be open, and the writer is the owner, the topic's lead or the topic's own raiser. */
+/**
+ * Creates an agenda on a topic: the topic must exist and be open, and the writer is the owner, the topic's lead or the topic's own raiser.
+ * With no topic named it is on none (`no-topic.ts`): while topics are off, and from a daemon part at any time.
+ */
 export async function createAgenda(
   ctx: TopicsContext,
   caller: string,
@@ -68,16 +78,21 @@ export async function createAgenda(
   const by = actorOf(caller, meta.by, 'raise');
   const who = whoOf(by, caller);
   checkRaiseAuthority(who, by, caller);
-  const topic = await topicRowOf(ctx, parsed.agenda.topic);
+  const named = parsed.agenda.topic;
+  // A repeat of a request that made one while topics were off is answered from its stamp (`createdOf`), not refused.
+  if (named === undefined && (await ctx.deps.store.seen(by, requestId)) === undefined)
+    requireNoneAllowed(topicsOff(ctx), who, NAME_THE_AGENDAS_TOPIC);
+  const topic = named === undefined ? undefined : await topicRowOf(ctx, named);
   const mayWrite =
+    topic === undefined ||
     isOwner(by) ||
     topic.raiser === by ||
     topic.from_ferret === by ||
     (options.plugin === true && who.raisedBy === 'daemon');
-  if (!mayWrite) throw new AskForbiddenError(`"${by}" is neither the owner nor the lead of ${parsed.agenda.topic}`);
+  if (!mayWrite) throw new AskForbiddenError(`"${by}" is neither the owner nor the lead of ${named}`);
   const { agenda } = parsed;
   const tabbed = options.tabs === undefined ? undefined : raisedWithTabs(agenda, options.tabs);
-  const write: ObjectWrite = {
+  const write: NewObjectWrite = {
     kind: 'agenda',
     title: agenda.title,
     premise: agenda.premise,
@@ -88,7 +103,7 @@ export async function createAgenda(
       links: agenda.links,
       ...(tabbed === undefined ? {} : { page: tabbed.page }),
     },
-    topicId: topic.id,
+    topicId: topic?.id ?? NO_TOPIC,
     urgency: parsed.urgency,
     ...(parsed.request === undefined
       ? {}
@@ -121,17 +136,17 @@ export async function createAgenda(
     write,
     who,
     {
-      wake: topic.kind === 'topic' ? topic.id : undefined,
+      wake: topic?.kind === 'topic' ? topic.id : undefined,
       raiseKey,
       ...(near
         ? {
             near: {
               reason: parsed.newItem?.reason,
-              scope: agenda.topic,
+              ...(named === undefined ? {} : { scope: named }),
               sentence: async () => {
                 const verdict = nearItem(
-                  { title: agenda.title, ask: agenda.premise, from: by, card: agenda.topic },
-                  await nearOpen(ctx, by, 'agenda', agenda.topic),
+                  { title: agenda.title, ask: agenda.premise, from: by, card: named },
+                  await nearOpen(ctx, by, 'agenda', named),
                 );
                 return verdict === undefined
                   ? undefined
@@ -191,7 +206,8 @@ export async function raiseAgenda(
  * {@link oneOffKey}, so its producer finds it again (`find({ key })`) to close it when the request ends; the request itself stays
  * with the producer. The topic is made under a key of its own too ({@link oneOffTopicKey}), so a create that stopped after the topic
  * is finished by the next call for the same key: the topic found, its words written whole again when the retry words it differently
- * (never a second topic), and the agenda made on it.
+ * (never a second topic), and the agenda made on it. While topics are off the agenda is made alone, on no topic, under the same key: made
+ * once, whatever the switch says when it is raised again.
  */
 export async function oneOff(
   ctx: TopicsContext,
@@ -209,14 +225,14 @@ export async function oneOff(
     return { topic: idText(found.topic_id as number), agenda: idText(known.id) };
   }
   const by = meta.by === undefined ? {} : { by: meta.by };
-  const topic = await oneOffTopicOf(ctx, caller, parsed, hash, by);
+  const topic = topicsOff(ctx) ? undefined : (await oneOffTopicOf(ctx, caller, parsed, hash, by)).id;
   const agenda = await createAgenda(
     ctx,
     caller,
     {
       agenda: {
         title: parsed.title,
-        topic: topic.id,
+        ...(topic === undefined ? {} : { topic }),
         premise: parsed.premise,
         context: parsed.context,
         whereWeAre: parsed.premise,
@@ -228,7 +244,7 @@ export async function oneOff(
     { requestId: `oneoff:${hash}:agenda`, ...by },
     key,
   );
-  return { topic: topic.id, agenda: agenda.id };
+  return { topic: topic ?? agenda.id, agenda: agenda.id };
 }
 
 /**
@@ -316,8 +332,10 @@ export async function replaceAgenda(
       // The round is being answered (the raiser is applying the owner's reply): a whole write now could replace the round it answers.
       if (object.answering !== null)
         throw new AskRefusedError('an answer is being applied; read it again shortly', 'busy');
-      if (object.topic_id === null || idText(object.topic_id) !== parsed.agenda.topic)
-        throw new AskRefusedError('the topic of an agenda cannot change', 'invalid');
+      requireSameTopic(object, parsed.agenda.topic, topicsOff(ctx), {
+        moved: 'the topic of an agenda cannot change',
+        unnamed: NAME_THE_AGENDAS_TOPIC,
+      });
       const stored = JSON.parse(object.body_json) as StoredAgenda;
       const answered = row.state === 'answered';
       // An item with a page is refused for a changed old-shape write further down (naming the `fy agenda` verbs): its still-true sentence would send the ferret in a circle.
@@ -435,7 +453,7 @@ export async function replaceAgenda(
           `${ref} is an item with a page (steps, his ticks): write it as one file with \`fy agenda show ${ref} --yaml > f\`, edit f, \`fy agenda put ${ref} --file f\`; this older way would drop the page and his ticks`,
           'invalid',
         );
-      const parent = movesOn ? await ctx.deps.store.ask(object.topic_id) : undefined;
+      const parent = movesOn && object.topic_id !== null ? await ctx.deps.store.ask(object.topic_id) : undefined;
       return { write, reopen: movesOn, wake: parent?.kind === 'topic' ? parent.id : undefined };
     },
   );
@@ -463,21 +481,20 @@ async function pageTitlesOf(ctx: TopicsContext, topic: number): Promise<Readonly
   return Object.fromEntries(tabs.map(tab => [tab.id, tab.title]));
 }
 
-/** The projection of an item on a topic, or the sentence that refuses it: every page it shows must be one the topic has, and the plain version must fit. */
+/** The projection of an item, or the sentence that refuses it: every page of its topic it shows must be one the topic has (an item on none shows none: the shape refuses it), and the plain version must fit. */
 export async function projectedOf(
   ctx: TopicsContext,
   item: ItemDocument,
-  topic: AskId,
-  topicNumber: number,
+  topic: AskId | undefined,
 ): Promise<Projection> {
-  const titles = await pageTitlesOf(ctx, topicNumber);
+  const titles = topic === undefined ? {} : await pageTitlesOf(ctx, numberOf(topic));
   for (const tab of item.tabs === NOT_NEEDED ? [] : item.tabs)
     if ('from-topic' in tab && titles[tab['from-topic']] === undefined)
       throw new AskRefusedError(
         `${topic} has no page "${tab['from-topic']}" to show: name one of its pages`,
         'invalid',
       );
-  const projection = projectItem(item, { topic, tabTitles: titles });
+  const projection = projectItem(item, { topic: topic ?? '', tabTitles: titles });
   if (projection.context.length > MAX_CONTEXT)
     throw new AskRefusedError(
       `the plain version of this item is ${projection.context.length} characters and holds at most ${MAX_CONTEXT}: shorten it`,

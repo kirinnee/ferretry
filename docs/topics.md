@@ -61,6 +61,11 @@ applied again by a queued act: that act is refused 409 and the landing commits f
 
 - Names its **topic**; has a **premise**, **context** and **whereWeAre** (Durian Markdown), **links** (tasks `F12`, artifacts: spec, plan, result)
   and a thread of **rounds** `{action, after}`. The current action is the last round's, so it is stored once.
+- **With the Topics plugin off an item is on no topic.** It is stored under its OWN id (`topic_id` = the item's id, never empty: an older build
+  refuses a rewrite of an empty one), so every read still answers a `topic` and `topic === id` means "none". No topic is made: a file that says
+  `newTopic` is taken without it, a Request and a one-off are the item alone. A topic that exists keeps its link when an item names it, and an
+  item written on an archived one still opens it. Nothing moves when topics are switched; a request sent again after the switch finds what it made. While
+  topics are on, a ferret's or the owner's new item names one, as before; a daemon part's question is taken without.
 - The **action** is always present: `got-it`, `later` (today's snooze), `choice` `{options[{id,label,detail}], recommended, why}` or `form` `{fields}`.
   A choice without options and a recommendation is refused.
 - Written WHOLE (`PUT /v1/agendas/:id`). Earlier rounds are history and cannot change. While the last round waits it is rewritten in

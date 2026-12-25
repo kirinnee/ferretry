@@ -2,7 +2,7 @@ import { InMemoryReceipts } from '../../../contract/v2/index.ts';
 import { KeyedQueue } from '../keyed-queue.ts';
 import * as agendaWrites from './agenda-writes.ts';
 import * as answers from './answers.ts';
-import type { Rest, TopicsContext, TopicsServiceDeps } from './context.ts';
+import { type Rest, type TopicsContext, type TopicsServiceDeps, topicsOff } from './context.ts';
 import * as itemWrites from './item-writes.ts';
 import * as lifecycle from './lifecycle.ts';
 import * as reads from './reads.ts';
@@ -25,6 +25,11 @@ export class TopicsService {
 
   constructor(deps: TopicsServiceDeps) {
     this.#ctx = { deps, creates: new KeyedQueue(), receipts: new InMemoryReceipts<unknown>() };
+  }
+
+  /** Whether topics are off, asked at each call: a Request is then made with no topic. */
+  topicsOff(): boolean {
+    return topicsOff(this.#ctx);
   }
 
   createTopic(...args: Rest<typeof topicWrites.createTopic>) {
