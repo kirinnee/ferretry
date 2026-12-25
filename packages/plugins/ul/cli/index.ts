@@ -48,7 +48,7 @@ export default implementCli(manifest, {
     };
     return {
       verbs: {
-        ul: run(async invocation => {
+        'ul show': run(async invocation => {
           const answer = await api.words({ params: { kind: 'item', id: itemOf(invocation) } });
           io.out(invocation.options.json === true ? `${JSON.stringify(answer)}\n` : said(answer.words));
         }),

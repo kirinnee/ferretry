@@ -21,7 +21,7 @@ item's list yet.
 ## Who writes them
 
 - A ferret, when it raises an item: `fy agenda add … --term "WORD=meaning"`. Asks keeps no words; it hands them over (`agenda.words`).
-- The ferret that raised an item, or the owner, later: `fy ul A12`, `fy ul set A12 "WORD|other name=meaning"`, `fy ul remove A12 WORD`.
+- The ferret that raised an item, or the owner, later: `fy ul show A12`, `fy ul set A12 "WORD|other name=meaning"`, `fy ul remove A12 WORD`.
 - Another ferret is told that the item is not there. Only the owner writes for a whole project.
 
 With UL off, the advice an item gets on its writing still names unexplained capitals, because nobody would show their meaning.

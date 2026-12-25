@@ -24,7 +24,16 @@ describe('a damaged file of words', () => {
   });
 
   test('a place with no file has no words', async () => {
-    const files = new WordFiles({ read: async () => ok(undefined) } as unknown as StatePort);
-    expect(await files.read({ kind: 'item', id: 'A1' })).toEqual([]);
+    const files = (there: boolean) =>
+      new WordFiles({
+        read: async () => ok(undefined),
+        version: async () => (there ? { size: 9, etag: 'e' } : undefined),
+      } as unknown as StatePort);
+    expect(await files(false).read({ kind: 'item', id: 'A1' })).toEqual([]);
+    // The real port answers a damaged file so: nothing read, though the file stands there.
+    await expect(files(true).read({ kind: 'item', id: 'A1' })).rejects.toMatchObject({
+      status: 503,
+      code: 'store_damaged',
+    });
   });
 });

@@ -20,7 +20,7 @@ const rig = (
     client,
     io: { out: (text: string) => out.push(text), err: (text: string) => err.push(text) },
   } as never);
-  const run = async (verb: 'ul' | 'ul set' | 'ul remove', args: string[], options: Record<string, unknown> = {}) =>
+  const run = async (verb: 'ul show' | 'ul set' | 'ul remove', args: string[], options: Record<string, unknown> = {}) =>
     await half.verbs[verb]({ args, options } as never);
   return { run, calls, out, err };
 };
@@ -28,16 +28,16 @@ const rig = (
 describe('fy ul', () => {
   test('prints the words of an item, as lines or as JSON, and says when there is none', async () => {
     const t = rig();
-    expect(await t.run('ul', ['!A12'])).toBe(0);
+    expect(await t.run('ul show', ['!A12'])).toBe(0);
     expect(t.out).toEqual(['NAS: The disk at home\n']);
     expect(t.calls[0]).toMatchObject({
       route: 'GET /v1/ul/words/:kind/:id',
       init: { params: { kind: 'item', id: 'A12' } },
     });
-    await t.run('ul', ['A12'], { json: true });
+    await t.run('ul show', ['A12'], { json: true });
     expect(JSON.parse(t.out[1] ?? '')).toMatchObject({ words: [{ term: 'NAS' }] });
     const none = rig(() => ({ words: [] }));
-    await none.run('ul', ['A12']);
+    await none.run('ul show', ['A12']);
     expect(none.out).toEqual(['No word is explained there.\n']);
   });
 
@@ -61,11 +61,11 @@ describe('fy ul', () => {
     const t = rig(() => {
       throw new ApiError(404, 'there is no such item', 'not_found');
     });
-    expect(await t.run('ul', ['twelve'])).toBe(1);
+    expect(await t.run('ul show', ['twelve'])).toBe(1);
     expect(await t.run('ul set', ['A12'])).toBe(1);
     expect(await t.run('ul set', ['A12', 'NAS'])).toBe(1);
     expect(t.calls).toEqual([]);
-    expect(await t.run('ul', ['A12'])).toBe(1);
+    expect(await t.run('ul show', ['A12'])).toBe(1);
     expect(t.err.join('')).toContain('name the item: A12');
     expect(t.err.join('')).toContain('name at least one word');
     expect(t.err.join('')).toContain('"NAS": it needs "WORD=meaning"');

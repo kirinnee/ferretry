@@ -12,7 +12,15 @@ export class WordFiles implements WordStore {
   async read(space: WordSpace): Promise<readonly Word[]> {
     const read = await this.state.read(WORDS, nameOf(space));
     if (!read.ok) throw damaged(read.error);
-    return read.value?.words ?? [];
+    if (read.value !== undefined) return read.value.words;
+    // The state port answers a damaged file of this kind as an absent one (`onDamaged.narrower`), so a file that stands there and says nothing is damaged.
+    if ((await this.state.version(WORDS, nameOf(space))) !== undefined)
+      throw new ApiError(
+        503,
+        `the words of ${space.kind} ${space.id} cannot be read; nothing was changed`,
+        'store_damaged',
+      );
+    return [];
   }
 
   async update(space: WordSpace, change: (words: readonly Word[]) => readonly Word[]): Promise<readonly Word[]> {

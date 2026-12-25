@@ -41,7 +41,7 @@ export default definePlugin({
       }),
     ],
     cli: [
-      verb('ul', {
+      verb('ul show', {
         summary: 'print the words explained on an item, and what each means',
         args: [{ name: 'item', help: 'the item (A12)' }],
         options: [{ flag: '--json', help: 'print the answer as JSON' }],
