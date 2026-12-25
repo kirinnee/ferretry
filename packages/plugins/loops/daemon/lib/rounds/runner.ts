@@ -54,6 +54,7 @@ import {
   OWNER_CHOICES,
   evaluateBreaker,
   readMakeSpec,
+  smallNotesOf,
   stepBackLine,
 } from '../../../contract/index.ts';
 import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
@@ -94,7 +95,9 @@ import {
   headMovedLine,
   reviewerPrompt,
 } from './prompts.ts';
+import { withOwnerWords } from './owner-words.ts';
 import { type DesignDecision, isAnswered, MAX_LAUNCH_FAILURES } from './design-store.ts';
+import type { RunFamily } from './run-family.ts';
 import type { RunStore } from './run-store.ts';
 import type { LoopElsewhere } from '../rebuild/ports.ts';
 
@@ -109,8 +112,13 @@ export interface RunnerDeps {
   readonly commands: RoundCommands;
   readonly wake: RoundWake;
   readonly limits: RoundLimits;
+<<<<<<< fea387ad54f4dd5a8f5acaca6e0137c62f459a66
   /** The rebuild loop (`../rebuild/`): it steps and stops the runs it owns; this runner only delivers their lines. */
   readonly elsewhere?: LoopElsewhere | undefined;
+=======
+  /** Stops what an ended run leaves behind: its roles and everybody started below them (`run-family.ts`). */
+  readonly family: Pick<RunFamily, 'look' | 'helpersOf'>;
+>>>>>>> 9a6ba4d56571c8da5466792f4225892cc4cec86a
   readonly nowMs: () => number;
   readonly warn: (what: string, detail: Readonly<Record<string, string | number | boolean | null | undefined>>) => void;
 }
@@ -316,7 +324,7 @@ export const readReviewerGate = async (
 export class RoundRunner {
   constructor(private readonly deps: RunnerDeps) {}
 
-  /** One pass over every active run, then the outbox. A run that fails is warned about and left for the next tick; the others still move. */
+  /** One pass over every active run, then the outbox, beside a look at the ferrets of the runs that ended. A run that fails is warned about and left for the next tick; the others still move. */
   async tick(): Promise<void> {
     for (const run of await this.deps.runs.active()) {
       if (this.deps.elsewhere?.owns(run) === true) continue;
@@ -326,7 +334,10 @@ export class RoundRunner {
         this.deps.warn('a round step failed', { task: run.task, error: String(error) });
       }
     }
+    // Beside each other: a helper that is slow to stop never makes the lead wait for the news.
+    const stops = this.deps.family.look();
     await this.deliverOutbox();
+    await stops;
   }
 
   // ── one step of one run ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -557,7 +568,11 @@ export class RoundRunner {
       message.unverified === 0
         ? ''
         : ` ${String(message.unverified)} finding(s) were code reading only and a verifier could not turn them into a test or an input, so they are notes: read them with \`${SHOWN_COMMANDS.roundShow(entry.task)}\`.`;
-    return `Rounds passed on ${message.sha} (round ${String(entry.round)}). ${board} ${where} Auto-merge is not armed. Merge only this exact commit: your topic's grant covers it, or the owner is asked (\`gh pr merge --squash --match-head-commit ${message.sha}\`); otherwise tell the owner it is ready.${verify}`;
+    const smallNotes =
+      (message.small ?? 0) === 0
+        ? ''
+        : ` ${String(message.small)} small note(s) were written down and not fixed (they do not block; the owner can have them repaired in one go): read them with \`${SHOWN_COMMANDS.roundShow(entry.task)}\`.`;
+    return `Rounds passed on ${message.sha} (round ${String(entry.round)}). ${board} ${where} Auto-merge is not armed. Merge only this exact commit: your topic's grant covers it, or the owner is asked (\`gh pr merge --squash --match-head-commit ${message.sha}\`); otherwise tell the owner it is ready.${verify}${smallNotes}`;
   }
 
   // ── opening a round and starting its roles ──────────────────────────────────────────────────────────────────────────────
@@ -675,14 +690,10 @@ export class RoundRunner {
     const made = await make();
     if (made === undefined) return;
     const intent = {
-      slot: seat.slot,
-      visit: seat.visit,
-      role: seat.role,
-      requestId: made.requestId,
-      runtime: made.runtime,
+      ...seat,
+      ...made,
       title: `${seat.role} · ${run.task} round ${String(round.n)}`,
-      prompt: made.prompt,
-      baseSha: made.baseSha,
+      prompt: withOwnerWords(made.prompt, seat, run.task, await this.deps.board.words(run.task)),
     };
     if (!(await this.deps.ledger.intend(epochOf(step), intent, this.deps.nowMs()))) return;
     const { prompt, ...seated } = intent;
@@ -801,6 +812,8 @@ export class RoundRunner {
     const moved = await this.checkpoint(step, head, visit + 1);
     if (moved === undefined) return;
     const { open } = await this.ledgerOf(run, step.facts);
+    const words = await this.deps.board.words(run.task);
+    const text = withOwnerWords(headMovedLine(run.task, head, open), { role: 'reviewer' }, run.task, words);
     const wakes: OutboxEntry[] = [];
     for (const role of await this.deps.rounds.roles(run.task, round.n))
       if (role.role === 'reviewer' && (await this.deps.ferrets.standing(role.ferret)) === 'live')
@@ -810,7 +823,7 @@ export class RoundRunner {
           kind: `moved:${role.ferret}`,
           terminal: false,
           recipient: role.ferret,
-          message: { type: 'text', text: headMovedLine(run.task, head, open), note: false, wake: true },
+          message: { type: 'text', text, note: false, wake: true },
         });
     const landed = await this.write(
       step,
@@ -1035,8 +1048,9 @@ export class RoundRunner {
     if (!after.ok) return await this.headUnreadable(step, checkpoint.visit, after.error);
     if (headWaitReason(after.value, head) !== undefined) return;
     const unverified = (judgement.round?.verify ?? []).length;
+    const small = smallNotesOf(ledger.rounds).length;
     const { outcome } = judgement;
-    if (outcome.outcome === 'pass') return await this.passed(step, checkpoint.visit, head, unverified);
+    if (outcome.outcome === 'pass') return await this.passed(step, checkpoint.visit, head, unverified, small);
     if (outcome.outcome === 'stop') return await this.tripped(step, checkpoint.visit, outcome.reason);
     // The 3rd CHANGES verdict in different code paths: a design review instead of the next fix round (the breaker, read first, did not trip).
     // The open-needs snapshot is stored with the move, in the same transaction.
@@ -1195,7 +1209,7 @@ export class RoundRunner {
 
   // ── how a round ends ────────────────────────────────────────────────────────────────────────────────────────────────────
 
-  private async passed(step: Step, visit: number, head: string, unverified: number): Promise<void> {
+  private async passed(step: Step, visit: number, head: string, unverified: number, small: number): Promise<void> {
     const epoch = epochOf(step);
     // The guard, then the ONE transaction: the run's pass, the round's close and the outbox row that tells it (the Board's move
     // included, which is made from the outbox, after the spec is read once more).
@@ -1216,9 +1230,11 @@ export class RoundRunner {
             sha: head,
             spec: step.digest,
             unverified,
+            ...(small === 0 ? {} : { small }),
             ...passPull(step.facts.prs, step.run.config, head),
           },
         },
+        ...(await this.helpersLine(step.run, { round: step.round.n, visit })),
       ],
     );
   }
@@ -1231,8 +1247,31 @@ export class RoundRunner {
       step.run,
       step.round.state === 'closed' ? undefined : epoch,
       { state: 'tripped', reason: tripOutcome(trip).text, at: this.deps.nowMs() },
-      [tripLine({ round: step.round.n, visit, recipient: step.run.lead }, trip)],
+      [
+        tripLine({ round: step.round.n, visit, recipient: step.run.lead }, trip),
+        ...(await this.helpersLine(step.run, { round: step.round.n, visit })),
+      ],
     );
+  }
+
+  /** Told ONCE, in the same write as the run's end: which helpers stop with it and where their work is. Nobody to stop: no line. */
+  private async helpersLine(
+    run: RoundRunRow,
+    at: Pick<OutboxEntry, 'round' | 'visit'>,
+  ): Promise<readonly OutboxEntry[]> {
+    const helpers = await this.deps.family.helpersOf(run);
+    if (helpers.length === 0) return [];
+    const named = helpers.map(each => (each.folder === undefined ? each.name : `${each.name} (${each.folder})`));
+    const text = `The loop is over, so the ferrets its workers started stop too: ${named.join(', ')}. Their work stays in their folders. To go on with one, start it with \`${SHOWN_COMMANDS.ferretResume()}\`: one that only gets a message is stopped again.`;
+    return [
+      {
+        ...at,
+        kind: 'helpers',
+        terminal: true,
+        recipient: run.lead,
+        message: { type: 'text', text, note: true, wake: true },
+      },
+    ];
   }
 
   /** A round in which a role never came back. It costs no round against the cap, but two of them trip the breaker. */
@@ -1288,8 +1327,9 @@ export class RoundRunner {
   // ── ending a run ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
   /**
-   * Ends a run by its own decision (a stop, a deadline, a spec that is gone or changed): every live role of the open round is
-   * asked to stop, then the run's end, the round's close and the two lines that tell it are ONE transaction.
+   * Ends a run by its own decision (a stop, a deadline, a spec that is gone or changed): the run's end, the round's close and the
+   * lines that tell it are ONE transaction. Its ferrets are stopped AFTER that (`RunFamily.look`): one that cannot be stopped now never
+   * holds the end back.
    */
   private async end(
     run: RoundRunRow,
@@ -1298,11 +1338,6 @@ export class RoundRunner {
     trip?: BreakerTrip,
   ): Promise<void> {
     const before = await this.deps.rounds.latestRoundMeta(run.task);
-    const open = before !== undefined && before.generation === run.generation && before.state !== 'closed';
-    if (open)
-      for (const role of await this.deps.rounds.roles(run.task, before.n))
-        if ((await this.deps.ferrets.standing(role.ferret)) === 'live')
-          await this.deps.ferrets.stop(role.ferret, `rounds ended: ${reason}`);
     const at = (before: RoundMeta | undefined): Pick<OutboxEntry, 'round' | 'visit' | 'terminal' | 'recipient'> => ({
       round: before?.n ?? 0,
       visit: before?.visit ?? 0,
@@ -1319,13 +1354,15 @@ export class RoundRunner {
             },
           ]
         : [tripLine(at(before), trip)];
+    lines.push(...(await this.helpersLine(run, at(before))));
     await this.deps.ledger.decide(run, undefined, { state, reason, at: this.deps.nowMs() }, lines);
   }
 
-  /** The lead's own stop (`fy round stop`): every live role is asked to stop and the run ends `stopped`. */
+  /** The lead's own stop (`fy round stop`): the run ends `stopped` and its ferrets are asked to stop now, not at the next tick. */
   async stopRun(run: RoundRunRow, reason: string): Promise<void> {
     if (this.deps.elsewhere?.owns(run) === true) return await this.deps.elsewhere.stop(run, reason);
     await this.end(run, 'stopped', reason);
+    await this.deps.family.look();
   }
 
   /** What `start` may say about whether a config can run (the round-start rules that need no I/O). */
