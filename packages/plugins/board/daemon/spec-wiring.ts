@@ -17,7 +17,7 @@ import {
   isOwner,
 } from '@ferretry/core-asks/contract/v2';
 import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
-import { type BoardProjectId, formatTaskRef, type TaskId } from '../contract/index.ts';
+import { type BoardProjectId, formatTaskRef, type Task, type TaskId } from '../contract/index.ts';
 import {
   AUTONOMY_ASK,
   AUTONOMY_OWN,
@@ -60,6 +60,8 @@ export interface SpecWiringPorts {
   readonly dispatching?: () => boolean;
   /** Whether rounds are in use (Loops is on): a make spec they cannot read is refused when it is written. */
   readonly rounds?: SpecRounds;
+  /** Whether it is KNOWN that no rounds can run for the task here (nobody else to review it). */
+  readonly noRounds?: (task: Task) => Promise<boolean>;
   /** A note on a task by the board, once per `requestId`: where the owner's word is written when no lead can be told. */
   readonly note?: (task: TaskId, text: string, requestId: string) => Promise<void>;
   /** A project's name, for the title of its standing approvals topic (its id when none is known). */
@@ -133,6 +135,15 @@ const leadLine = (told: SpecTold, boardStarts: boolean, rounds: boolean, noLoop:
 };
 
 export function specWiring(wiring: SpecWiringPorts) {
+  /** The words the owner's yes gives a lead that starts the rounds, for a plan that was taken with no word of the owner's now. */
+  const nextStep = async (task: Task, ferret: string): Promise<string | undefined> => {
+    if (wiring.dispatching?.() === true || wiring.rounds?.inUse() !== true) return undefined;
+    if (!startsItsRounds(task) || task.owner !== ferret || asksMergedGreen(task.work.spec?.markdown)) return undefined;
+    const decision = await wiring.ports.loops?.of(task.id);
+    if (decision === undefined || decision === 'unreadable' || decision.loop !== 'yes') return undefined;
+    return (await wiring.noRounds?.(task)) === true ? undefined : `Now ${roundsByHand(task)}`;
+  };
+
   /**
    * The owner's word on a plan reaches the task's LEAD once, through Asks' own `tell` (its outbox: one row per send id, kept across restarts,
    * sent until it is taken). A line there speaks as the owner and starts a stopped ferret, so `lines` says first whether it may be sent now. It is written before the answers feed moves its cursor past the answer, and a
@@ -178,7 +189,7 @@ export function specWiring(wiring: SpecWiringPorts) {
     wiring.host,
     new AsksSpecTopics(wiring.asks, wiring.projectName),
     new AsksSpecAsks(wiring.asks),
-    { ...wiring.effects, told, ...(wiring.rounds === undefined ? {} : { rounds: wiring.rounds }) },
+    { ...wiring.effects, told, nextStep, ...(wiring.rounds === undefined ? {} : { rounds: wiring.rounds }) },
   );
 
   const refused = (refusal: string, kind: 'gone' | 'transient' | 'final'): SpecApplied => ({ refused: refusal, kind });

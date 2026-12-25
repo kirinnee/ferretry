@@ -1160,6 +1160,9 @@ first write, the board's lane-move hook is asked of every lane change, and the c
     built, so a `build-after` wait on one would read DANGLING and never free the parent.
   - For a `make` task that needs a plan the answer of `fy task triage` says FIRST "Change no file yet. The plan comes first; …" and, where a tiny task would go straight to work (the owner's own top task, low risk, no loop, nothing said that the command would drop), the command that triages it
     again as tiny when it is only minutes of work (`planFirst`, `cli/lib/work-commands.ts`): a fast ferret that read only "next: spec" built at once.
+  - The answer to a plan that is taken at once (`fy task spec`, or a lead's `fy task approve`) names the step after it when a loop was decided and one can run: "Now start the rounds of &F12 and build
+    nothing yourself: fy round start F12 …", the words the owner's yes gives a lead (`nextStep`, `daemon/spec-wiring.ts`). Nothing is said when the Board starts the task itself, the merge builds it, or no rounds can run.
+    A `fy task loop` whose answer was written ends well (exit 0) also when the plan has to be written again; the same `next` line says so.
   - `--title "<2 to 5 words>"` names the task with its triage (the owner reads "Approve the plan: <title>"). The daemon takes it only while the title is still
     the one it cut from the wish (`isBornTitle`), inside the triage's own write; a title somebody set stays and the answer says so in one line. No `--title` changes nothing.
   - A task triaged once is triaged again only while it is at `triage` and nothing live was made under it (a live task its triage
