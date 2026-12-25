@@ -52,6 +52,12 @@ const PHONE_APPROVAL_POLL_MS = 1_000;
 const PHONE_APPROVAL_MAX_WAITING_PER_SESSION = 2;
 const PHONE_APPROVAL_MAX_RAISES_PER_HOUR = 10;
 const HOUR_MS = 3_600_000;
+
+/** How long an approval still stands, in words for a lead ("10 minutes"). */
+const minutesOf = (approval: PhoneApproval, now: number): string => {
+  const minutes = Math.max(1, Math.round((Date.parse(approval.expiresAt) - now) / 60_000));
+  return `${String(minutes)} minute${minutes === 1 ? '' : 's'}`;
+};
 const WAIT_CEILING_MS = 600_000;
 
 /** Who is calling: the owner (a paired device, or the machine) by who they are, or the ferret itself. */
@@ -66,6 +72,8 @@ interface PhoneApprovalReach {
   byItself(ferret: string): Promise<{ readonly lead?: string } | undefined>;
   /** One message to a ferret that runs (never starts a stopped one). Total. */
   tell(lead: string, text: string, sendId: string): Promise<void>;
+  /** Ferretry's own item, in words, for a ferret with nobody live above it (a question: never a number or a value). Total. */
+  passToOwner?(ferret: string, question: string): Promise<void>;
 }
 
 export interface PhoneApprovalDependencies {
@@ -96,6 +104,8 @@ export interface PhoneApprovalDependencies {
 
 interface Held {
   approval: PhoneApproval;
+  /** Set when this ferret works by itself (no push was sent): who is above it, so an expiry says so once. */
+  byItself?: { readonly lead?: string } | undefined;
   /** The lead that asked on behalf of this ferret, if any: it may wait on the approval, state only. */
   readonly askedBy?: string;
   readonly askId: string;
@@ -258,6 +268,7 @@ export class PhoneApprovalService {
       .catch(() => undefined);
     // A ferret that works by itself sends no push: the card stands, and its lead hears of it once.
     const by = await this.deps.reach?.byItself(ferret).catch((): { readonly lead?: string } => ({}));
+    kept.byItself = by;
     if (by === undefined) await this.buzz(kept);
     else if (askedBy === undefined) await this.tellLead(kept, by.lead);
     return this.view(kept);
@@ -270,9 +281,30 @@ export class PhoneApprovalService {
     await this.deps.reach
       ?.tell(
         lead,
-        `${held.approval.agentName} is waiting for the owner to approve a sign-in on their phone (${words.placeLine}). It is on the owner's list as Ferretry's own item and no push was sent. ` +
-          `The helper waits with input_wait on ${held.approval.id}; you need do nothing.`,
+        `${held.approval.agentName} is waiting for the owner to approve a sign-in on their phone (${words.placeLine}). It is on the owner's list as Ferretry's own item and no push was sent; it stands for ${minutesOf(held.approval, this.deps.clock.now())}. ` +
+          `The helper waits with input_wait on ${held.approval.id}; you need do nothing. If it runs out unanswered you are told once.`,
         `phone-lead-${held.approval.id}`,
+      )
+      .catch(() => undefined);
+  }
+
+  /** The approval ran out unanswered: nothing ends unseen. Its lead is told once; with nobody above, Ferretry's item says it in words. Never a number. Total. */
+  private async expiredAlone(held: Held, lead: string | undefined): Promise<void> {
+    const words = phoneApprovalWords(held.approval);
+    if (lead !== undefined) {
+      await this.deps.reach
+        ?.tell(
+          lead,
+          `${held.approval.agentName}'s sign-in approval (${words.placeLine}) ended: the owner did not approve it in time. The helper's request is over; if it still needs it, it asks again, and you decide how urgent that is.`,
+          `phone-lead-${held.approval.id}-expired`,
+        )
+        .catch(() => undefined);
+      return;
+    }
+    await this.deps.reach
+      ?.passToOwner?.(
+        held.approval.sessionId,
+        `${held.approval.agentName} could not sign in (${words.placeLine}): it needs you at your phone, and the approval ended unanswered. If it is still needed, say so here and it asks again.`,
       )
       .catch(() => undefined);
   }
@@ -536,6 +568,7 @@ export class PhoneApprovalService {
     await this.deps.push.clear(sessionId, held.approval.id).catch(() => undefined);
     for (const wake of held.waiters) wake();
     held.waiters.clear();
+    if (state === 'timed-out' && held.byItself !== undefined) await this.expiredAlone(held, held.byItself.lead);
     if (state === 'refused')
       await this.deps.notifier
         ?.tell(

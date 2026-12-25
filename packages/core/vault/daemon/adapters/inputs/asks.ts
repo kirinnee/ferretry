@@ -174,6 +174,12 @@ const desiredOf = (sessionId: string, card: InputCard): DesiredOneOff => {
 const QUESTION_LENGTH = 1_200;
 
 /** The send id of the one message that tells a lead its helper needs the owner for a request: once per request, however often it is raised. */
+/** How long a card stands, in a lead's words ("; it stands for 10 minutes"); nothing when it is not known. */
+const standsWords = (standsMs: number | undefined): string =>
+  standsMs === undefined
+    ? ''
+    : `; it stands for ${String(Math.max(1, Math.round(standsMs / 60_000)))} minute${Math.round(standsMs / 60_000) <= 1 ? '' : 's'}`;
+
 export const leadTellSendId = (ferret: string, requestId: string): string => `input-lead-${ferret}-${requestId}`;
 
 export class InputAsksAdapter implements InputAgendaPort {
@@ -183,7 +189,7 @@ export class InputAsksAdapter implements InputAgendaPort {
 
   constructor(
     private readonly asks: Pick<AsksApiV2, 'raise' | 'close' | 'show' | 'find' | 'oneOff'> &
-      Partial<Pick<AsksApiV2, 'notify' | 'ownerReach' | 'tell'>>,
+      Partial<Pick<AsksApiV2, 'notify' | 'ownerReach' | 'passToOwner' | 'tell'>>,
     private readonly records: InputPromptSource,
   ) {}
 
@@ -231,22 +237,55 @@ export class InputAsksAdapter implements InputAgendaPort {
    * the service), so nothing else is raised here: the nearest live lead is told once, in one message, and nobody is woken (a stopped lead is
    * passed over by the rule). A ferret the owner drives is left alone. The words are the card's own, never a value. Total.
    */
-  async reachOwner(sessionId: string, card: InputCard, id: AgendaId): Promise<void> {
+  async reachOwner(sessionId: string, card: InputCard, id: AgendaId, standsMs?: number): Promise<void> {
     try {
       const reach = await this.asks.ownerReach?.(sessionId);
       // A lead that asked for its helper's place knows: it is not told of its own ask.
-      if (card.askedBy !== undefined || reach === undefined || reach.allowed || reach.lead === undefined) return;
+      // `tell` takes the lead's ID (`lead` is the call name for the sentence): a ferret whose name is not its id is told by its id.
+      if (card.askedBy !== undefined || reach === undefined || reach.allowed || reach.leadId === undefined) return;
       const words = clipAtWord(oneLine(card.ask), QUESTION_LENGTH);
       await this.asks
         .tell?.(
-          reach.lead,
-          `${words} It is on the owner's list as Ferretry's own item (${String(id)}): the owner types the value there, and neither of you sees it. ` +
-            `The helper waits for it with input_wait on ${String(id)}; you need do nothing.`,
+          reach.leadId,
+          `${words} It is on the owner's list as Ferretry's own item (${String(id)})${standsWords(standsMs)}. The owner answers it there; ` +
+            `a password, a code or a paste goes straight to its place and is never shown to you. ` +
+            `The helper waits for it with input_wait on ${String(id)}; you need do nothing. If it runs out unanswered you are told once.`,
           leadTellSendId(sessionId, card.requestId),
         )
         .catch(() => undefined);
     } catch {
       // The card is raised and the value goes to its place whatever happens here; a missed note never fails the request.
+    }
+  }
+
+  /**
+   * The card ran out unanswered: nothing ends unseen. The nearest live lead is told ONCE; with nobody live above, Ferretry's own item says it in words
+   * (a question, so the owner's answer is typed to the ferret as text: never a password). Never a value. Total.
+   */
+  async expired(sessionId: string, card: InputCard, id: AgendaId): Promise<void> {
+    try {
+      const reach = await this.asks.ownerReach?.(sessionId);
+      if (card.askedBy !== undefined || reach === undefined || reach.allowed) return;
+      const words = clipAtWord(oneLine(card.ask), QUESTION_LENGTH);
+      if (reach.leadId !== undefined) {
+        await this.asks
+          .tell?.(
+            reach.leadId,
+            `${words} Nobody answered in time, so the task (${String(id)}) has ended. The helper's request is over: if it still needs this it will raise it again, and you decide how urgent that is.`,
+            `${leadTellSendId(sessionId, card.requestId)}:expired`,
+          )
+          .catch(() => undefined);
+        return;
+      }
+      if (reach.lead !== undefined) return; // somebody is above but cannot be told by id: nothing to say to a stranger
+      await this.asks
+        .passToOwner?.(
+          sessionId,
+          `${words} The task ended unanswered, so this has NOT been done. If it is still needed, say so here and the ferret asks again.`,
+        )
+        .catch(() => undefined);
+    } catch {
+      // The request has already ended; a note that cannot be made never fails that.
     }
   }
 

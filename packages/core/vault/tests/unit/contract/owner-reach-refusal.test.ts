@@ -48,6 +48,23 @@ describe('ownerReachRefusal', () => {
     expect(failing).not.toContain('lead needs to hear');
   });
 
+  test("Asks' own refusal (a question of its is still waiting) is told to the ferret as it is, and any other failure says nothing of why", async () => {
+    const refused = Object.assign(
+      new Error('your earlier question is still waiting for the owner: wait for the answer, then ask again'),
+      {
+        name: 'AskRefusedError',
+      },
+    );
+    const said = await ownerReachRefusal(ALONE, WORDS, async () => {
+      throw refused;
+    });
+    expect(said).toBe(`${ALONE.sentence} ${refused.message}`);
+    const other = await ownerReachRefusal(ALONE, WORDS, async () => {
+      throw new Error('SQLITE_BUSY at /home/kirin/asks.sqlite');
+    });
+    expect(other).toBe(ALONE.sentence);
+  });
+
   test("a rule that cannot be read refuses, passes nothing on (nothing says the ferret is not the owner's own), and keeps the lead words", async () => {
     const passed: string[] = [];
     const said = await ownerReachRefusal(undefined, WORDS, async question => void passed.push(question));

@@ -83,6 +83,7 @@ import type {
   InputAudit,
   InputCaller,
   InputChoicePort,
+  InputCard,
   InputClock,
   InputFieldValue,
   InputIds,
@@ -180,6 +181,8 @@ interface Held {
   ask?: string;
   /** Whether the card blocks its ferret (how urgent the owner's item is). */
   blocking?: boolean;
+  /** The card as Ferretry's own item was made of it (set once the owner is really needed): what an expiry tells the lead. */
+  reached?: { readonly card: InputCard; readonly id: AgendaId };
   /**
    * What the FERRET reads while a grant fills its card on its own (secrev-1282b F1): the request as it stood when the
    * attempt began. A fill passes through states a card no grant was about never shows (`delivering`, a longer lock)
@@ -1082,19 +1085,22 @@ export class InputRequestService {
   private async reachOwner(held: Held): Promise<void> {
     const { request } = held;
     if (request.state !== 'pending' || held.ask === undefined) return;
+    const card = {
+      requestId: request.id,
+      title: held.title ?? 'Input request',
+      ask: held.ask,
+      prompt: request.prompt,
+      blocking: held.blocking ?? false,
+      expiresAt: request.expiresAt,
+      ...(held.askedBy === undefined ? {} : { askedBy: held.askedBy }),
+    };
+    held.reached = { card, id: request.agendaItemId as AgendaId };
     await this.deps.agenda
       .reachOwner?.(
         request.sessionId,
-        {
-          requestId: request.id,
-          title: held.title ?? 'Input request',
-          ask: held.ask,
-          prompt: request.prompt,
-          blocking: held.blocking ?? false,
-          expiresAt: request.expiresAt,
-          ...(held.askedBy === undefined ? {} : { askedBy: held.askedBy }),
-        },
+        card,
         request.agendaItemId as AgendaId,
+        Math.max(0, Date.parse(request.expiresAt) - this.deps.clock.now()),
       )
       .catch(() => undefined);
   }
@@ -2982,6 +2988,9 @@ export class InputRequestService {
         noteOf(state, reason, request.target.kind, options.unsettled === true) +
           (options.restoration === undefined ? '' : ` ${options.restoration}`),
       );
+    // Nothing ends unseen: a card of a ferret that works by itself that ran out unanswered is told to its lead once, or said in words.
+    if (state === 'expired' && held.reached !== undefined)
+      await this.deps.agenda.expired?.(request.sessionId, held.reached.card, held.reached.id).catch(() => undefined);
     if (options.tellAgent)
       await this.deps.notifier.tell(
         request.sessionId,

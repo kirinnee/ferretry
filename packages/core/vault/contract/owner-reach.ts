@@ -12,6 +12,8 @@ export type OwnerReachView =
       readonly sentence: string;
       /** What `fy send` takes for the nearest ferret above that still runs; absent when none does. */
       readonly lead?: string;
+      /** The id of that same ferret: what `tell` takes (`lead` is the call name, for the sentence and `fy send` only). */
+      readonly leadId?: string;
       readonly interactiveAbove?: boolean;
     };
 
@@ -36,15 +38,17 @@ export async function ownerReachRefusal(
   if (reach.lead !== undefined) return `${reach.sentence}\nWhat your lead needs to hear: ${wording.lead}`;
   // NOBODY LIVE ABOVE: the question is not lost. Ferretry puts it on the owner's list as its own ONE item (a question in words; a
   // value, a code or a phone approval never goes this way), and the ferret reads that it was passed on, not a lead it does not have.
-  if (
-    passToOwner !== undefined &&
-    (await passToOwner(wording.lead).then(
-      () => true,
-      () => false,
-    ))
-  )
+  if (passToOwner === undefined) return reach.sentence;
+  try {
+    await passToOwner(wording.lead);
     return PASSED_ON;
-  return reach.sentence;
+  } catch (error) {
+    // Asks' own refusal is worded for the ferret ("your earlier question is still waiting ... wait for the answer"): it is told as it is.
+    // Anything else says the sentence alone: nothing about why is guessed.
+    return error instanceof Error && error.name === 'AskRefusedError'
+      ? `${reach.sentence} ${error.message}`
+      : reach.sentence;
+  }
 }
 
 /** What a ferret with nobody above it reads once Ferretry has put its question on the owner's list. */

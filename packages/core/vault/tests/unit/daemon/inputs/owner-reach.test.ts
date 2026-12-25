@@ -153,6 +153,27 @@ describe("a lead asks for its helper's place: the request is the helper's, the l
   });
 });
 
+describe('nothing ends unseen: a card of a ferret by itself that runs out unanswered', () => {
+  it('should tell the service so once, when the card expires, and only when the owner was really needed', async () => {
+    const w = world({ facts: page(), byItself: { name: 'Willow' } });
+    await w.service.raise(SESSION, PAGE_LOGIN);
+    w.clock.ms += 3_600_000;
+    await w.service.sweep();
+    should(w.expiredCards).have.length(1);
+    should(w.expiredCards[0]?.ask.startsWith('Ferretry asks for Willow')).equal(true);
+    await w.service.sweep();
+    should(w.expiredCards).have.length(1);
+  });
+
+  it("should say nothing for the owner's own ferret's card that expires", async () => {
+    const w = world({ facts: page() });
+    await w.service.raise(SESSION, PAGE_LOGIN);
+    w.clock.ms += 3_600_000;
+    await w.service.sweep();
+    should(w.expiredCards).eql([]);
+  });
+});
+
 describe('the adapter tells the nearest live lead once and raises nothing else', () => {
   const CARD: InputCard = {
     requestId: 'a'.repeat(32),
@@ -163,20 +184,25 @@ describe('the adapter tells the nearest live lead once and raises nothing else',
     expiresAt: '2099-01-01T00:00:00.000Z',
   };
   const ID = 'A7' as AgendaId;
+  /** A lead whose call name is not its id: `tell` must get the id. */
   const byItself = (lead?: string): OwnerReach => ({
     allowed: false,
     sentence: 'x',
-    ...(lead === undefined ? {} : { lead }),
+    ...(lead === undefined ? {} : { lead: `name-of-${lead}`, leadId: lead }),
     interactiveAbove: false,
   });
 
   function adapter(reach: OwnerReach | undefined, over: { tellFails?: boolean } = {}) {
     const told: { ferret: string; text: string; sendId: string }[] = [];
     const raised: string[] = [];
+    const passed: { ferret: string; question: string }[] = [];
     const asks = {
       ownerReach: async () => reach,
-      // Anything that would put a second item on the owner's list: it must never be called.
-      passToOwner: async () => void raised.push('passToOwner'),
+      // Anything that would put a second item on the owner's list: reachOwner must never call it (only an expiry with nobody above may).
+      passToOwner: async (ferret: string, question: string) => {
+        raised.push('passToOwner');
+        passed.push({ ferret, question });
+      },
       raise: async () => void raised.push('raise'),
       notify: async () => void raised.push('notify'),
       oneOff: async () => void raised.push('oneOff'),
@@ -186,7 +212,7 @@ describe('the adapter tells the nearest live lead once and raises nothing else',
         return 'queued' as const;
       },
     };
-    return { adapter: new InputAsksAdapter(asks as unknown as AsksApiV2, {} as never), told, raised };
+    return { adapter: new InputAsksAdapter(asks as unknown as AsksApiV2, {} as never), told, raised, passed };
   }
 
   it('should tell the lead once, naming the helper by its name and the card, and raise nothing', async () => {
@@ -216,6 +242,38 @@ describe('the adapter tells the nearest live lead once and raises nothing else',
     const w = adapter(byItself('lead-1'));
     await w.adapter.reachOwner('helper-1', { ...CARD, askedBy: 'lead-1' }, ID);
     should([w.told, w.raised]).eql([[], []]);
+  });
+
+  it('should say how long the card stands, and that a password or code is never shown to the lead', async () => {
+    const w = adapter(byItself('lead-1'));
+    await w.adapter.reachOwner('helper-1', CARD, ID, 600_000);
+    should(w.told[0]?.text).containEql('it stands for 10 minutes');
+    should(w.told[0]?.text).containEql('never shown to you');
+    should(w.told[0]?.text).not.containEql('neither of you sees it');
+  });
+
+  it('should tell the lead once when the card runs out, naming the card, and never carry a value', async () => {
+    const w = adapter(byItself('lead-1'));
+    await w.adapter.expired('helper-1', CARD, ID);
+    should(w.told).have.length(1);
+    should(w.told[0]?.ferret).equal('lead-1');
+    should(w.told[0]?.sendId).equal(`${leadTellSendId('helper-1', CARD.requestId)}:expired`);
+    should(w.told[0]?.text).containEql('Nobody answered in time');
+    should(w.raised).eql([]);
+  });
+
+  it("should put the expiry in Ferretry's own item, in words, when nobody live is above, and do nothing for an allowed ferret or a lead's own ask", async () => {
+    const none = adapter(byItself(undefined));
+    await none.adapter.expired('helper-1', CARD, ID);
+    should(none.told).eql([]);
+    should(none.passed).have.length(1);
+    should(none.passed[0]?.question).containEql('has NOT been done');
+    const allowed = adapter({ allowed: true } as OwnerReach);
+    await allowed.adapter.expired('helper-1', CARD, ID);
+    should([allowed.told, allowed.passed]).eql([[], []]);
+    const asked = adapter(byItself('lead-1'));
+    await asked.adapter.expired('helper-1', { ...CARD, askedBy: 'lead-1' }, ID);
+    should([asked.told, asked.passed]).eql([[], []]);
   });
 
   it('should never throw when the lead cannot be told', async () => {

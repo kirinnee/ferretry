@@ -130,6 +130,7 @@ export async function phoneWorld(options: WorldOptions = {}) {
   const asked: { ferret: string; kind: string; since: number }[] = [];
   const told: { ferret: string; approvalId: string; message: string }[] = [];
   const leadTold: { lead: string; text: string; sendId: string }[] = [];
+  const passedOn: { ferret: string; question: string }[] = [];
   let next = 0;
   const service = new PhoneApprovalService({
     pages: {
@@ -184,6 +185,9 @@ export async function phoneWorld(options: WorldOptions = {}) {
             tell: async (lead: string, text: string, sendId: string) => {
               leadTold.push({ lead, text, sendId });
             },
+            passToOwner: async (ferret: string, question: string) => {
+              passedOn.push({ ferret, question });
+            },
           },
         }),
     ...(options.callsign === undefined ? {} : { nameOf: async () => options.callsign }),
@@ -220,6 +224,7 @@ export async function phoneWorld(options: WorldOptions = {}) {
     asked,
     told,
     leadTold,
+    passedOn,
     /** A browser raise on the page named `login`, as the Vault hands it. */
     raiseBrowser: async (ferret = FERRET, extra: Record<string, unknown> = {}) =>
       await service.raise(

@@ -24,6 +24,7 @@ import {
 } from './adapters/pending-reads.ts';
 import { machineName } from './adapters/host.ts';
 import { PhoneApprovalAuditAdapter } from './adapters/phone-approval/audit.ts';
+import { phoneReachOf } from './adapters/phone-approval/reach.ts';
 import { AsksPhoneApprovalNotifier } from './adapters/phone-approval/notifier.ts';
 import { AccessPhoneApprovalPush } from './adapters/phone-approval/push.ts';
 import { VaultPhoneLooks } from './adapters/phone-approval/vault-reach.ts';
@@ -267,13 +268,12 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     // A ferret that works by itself sends no push and its lead is told once (Asks' one rule through this plugin's own view).
     reach: {
       byItself: async ferret => {
-        const reach = await ctx.needs.asks.ownerReach?.(ferret).catch(() => undefined);
-        if (reach?.allowed === true) return undefined;
-        return reach === undefined || reach.lead === undefined ? {} : { lead: reach.lead };
+        return phoneReachOf(await ctx.needs.asks.ownerReach?.(ferret).catch(() => undefined));
       },
       tell: async (lead, text, sendId) => {
         await ctx.needs.asks.tell?.(lead, text, sendId).catch(() => undefined);
       },
+      passToOwner: async (ferret, question) => await passOn(ferret, question),
     },
     // "Not me" reaches the ferret's terminal through Asks' `tell`, which the view handed to Accounts carries.
     notifier: new AsksPhoneApprovalNotifier(ctx.needs.asks),

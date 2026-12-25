@@ -721,6 +721,42 @@ describe('a ferret that works by itself sends the owner no push, and its lead is
     should(JSON.stringify(w.leadTold)).not.containEql('77');
   });
 
+  it('should say how long the approval stands, and that the lead hears again only if it runs out', async () => {
+    const w = await phoneWorld({ reach: { lead: 'lead-1' }, callsign: 'Willow' });
+    await w.raiseBrowser(FERRET, { waitSeconds: 120 });
+    should(w.leadTold[0]?.text).containEql('stands for 2 minutes');
+    should(w.leadTold[0]?.text).containEql('told once');
+  });
+
+  it("should tell the lead ONCE when the approval runs out unanswered, never a number, and say nothing when the owner's own ferret's runs out", async () => {
+    const w = await phoneWorld({ reach: { lead: 'lead-1' }, callsign: 'Willow' });
+    const view = await w.raiseBrowser(FERRET, { waitSeconds: 30 });
+    await w.time.advance(31_000);
+    await w.time.advance(5_000);
+    should(w.leadTold).have.length(2);
+    should(w.leadTold[1]?.lead).equal('lead-1');
+    should(w.leadTold[1]?.sendId).equal(`phone-lead-${view.id}-expired`);
+    should(w.leadTold[1]?.text).containEql('did not approve it in time');
+    should(JSON.stringify(w.leadTold)).not.containEql('77');
+    should(w.passedOn).eql([]);
+    const own = await phoneWorld({ reach: 'own' });
+    await own.raiseBrowser(FERRET, { waitSeconds: 30 });
+    await own.time.advance(36_000);
+    should(own.leadTold).eql([]);
+    should(own.passedOn).eql([]);
+  });
+
+  it("should say it in Ferretry's own words when it runs out and nobody live is above, and when it is answered tell nobody", async () => {
+    const w = await phoneWorld({ reach: {}, callsign: 'Willow' });
+    await w.raiseBrowser(FERRET, { waitSeconds: 30 });
+    await w.time.advance(36_000);
+    should(w.leadTold).eql([]);
+    should(w.passedOn).have.length(1);
+    should(w.passedOn[0]?.question).containEql('Willow could not sign in');
+    should(w.passedOn[0]?.question).containEql('at your phone');
+    should(JSON.stringify(w.passedOn)).not.containEql('77');
+  });
+
   it('should send no push and tell nobody when no live ferret is above, or when the rule cannot be read', async () => {
     for (const reach of [{}, 'unreadable'] as const) {
       const w = await phoneWorld({ reach });
