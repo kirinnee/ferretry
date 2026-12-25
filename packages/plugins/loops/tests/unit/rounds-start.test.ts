@@ -102,22 +102,16 @@ describe('the pull requests a loop reads of a task', () => {
     work: { kind: 'make', stage: 'work', spec: { version: 2, bytes: 3, markdown: 'abc' } },
   });
 
-  test('every live PR is handed over with its repository and branch, none is chosen here', () => {
+  test('every live PR is handed over with where it stands, none is chosen here', () => {
     const read = factsOf(
       view([
         link('https://github.com/o/other/pull/8', { specVersion: 2 }),
-        link('https://github.com/o/r/pull/9', { specVersion: 2, changesRevision: 'a'.repeat(40) }),
+        link('https://github.com/o/r/pull/9', { specVersion: 2, state: 'merged' }),
       ]) as never,
     );
     expect(read.prs).toEqual([
-      {
-        url: 'https://github.com/o/other/pull/8',
-        repo: 'o/other',
-        state: 'open',
-        headRef: 'work/x',
-        revision: undefined,
-      },
-      { url: 'https://github.com/o/r/pull/9', repo: 'o/r', state: 'open', headRef: 'work/x', revision: 'a'.repeat(40) },
+      { url: 'https://github.com/o/other/pull/8', state: 'open' },
+      { url: 'https://github.com/o/r/pull/9', state: 'merged' },
     ]);
   });
 

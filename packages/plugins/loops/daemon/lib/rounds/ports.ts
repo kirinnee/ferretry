@@ -12,16 +12,10 @@ import type { OwnerWords } from './owner-words.ts';
 /** One live pull request of a task. */
 export interface TaskPr {
   readonly url: string;
-  /** `owner/name`, as the link names it. */
-  readonly repo: string;
   readonly state: 'open' | 'closed' | 'merged' | 'unknown';
-  /** The branch it was opened from; absent on a link the watcher has not read yet. */
-  readonly headRef: string | undefined;
-  /** The commit the watcher last read it at (the head while open); absent when none was read. */
-  readonly revision: string | undefined;
 }
 
-/** What the runner reads of a make task: only what it decides on. */
+/** What a loop reads of a make task: only what it decides on. */
 export interface TaskFacts {
   readonly task: string;
   /** The task's own title, for the words the owner reads. */
