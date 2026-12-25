@@ -99,8 +99,8 @@ describe('budgetZoneWords: the hour the day ends, in the reader’s own zone', (
       daily: {
         spentUsd: 1,
         level: 'ok',
-        startsAt: '2026-12-25T16:00:00.000Z',
-        resetsAt: '2026-12-26T09:00:00.000Z',
+        startsAt: instantFromEpochMs(Date.parse('2026-12-25T16:00:00.000Z')),
+        resetsAt: instantFromEpochMs(Date.parse('2026-12-26T09:00:00.000Z')),
       },
     });
     expect(budgetZoneWords(own, 'UTC', undefined, false, WINTER)).toMatch(/^The day ends at 9:00 AM\. /u);

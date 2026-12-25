@@ -3,7 +3,7 @@
  * the store reads keys per raiser) and closed as `withdrawn` (the raiser takes it back: the owner's own answer or dismissal is another
  * state and is never listed). Asks that is not there lists nothing and closes nothing.
  */
-import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import { AskIdSchema, type AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import type { BudgetServicePorts } from './service.ts';
 
 type NoticesAsks = Pick<AsksApiV2, 'find' | 'show' | 'close'>;
@@ -36,7 +36,7 @@ export function budgetNoticesOnAsks(asks: () => NoticesAsks | undefined): NonNul
       return found;
     },
     close: async id => {
-      await asks()?.close(id, { reason: 'withdrawn' }, { requestId: `usage.budget-closed:${id}` });
+      await asks()?.close(AskIdSchema.parse(id), { reason: 'withdrawn' }, { requestId: `usage.budget-closed:${id}` });
     },
   };
 }
