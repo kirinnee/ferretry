@@ -25,14 +25,15 @@ describe('the Asks instructions', () => {
       ['agenda-topics', 'agenda-topics.md', { role: 'lead', withPlugin: 'agenda' }],
       ['topics', 'topics.md', { role: 'lead' }],
       ['writing', 'writing.md', { role: 'lead' }],
-      ['notify', 'notify.md', { role: 'lead' }],
+      ['notify', 'notify.md', { role: 'lead', withoutPlugin: 'agenda' }],
     ]);
   });
 
   test('the agenda text: split a message, look at everything open, place every wish, and the answer on an item', () => {
     for (const word of [
       '## The owner reads only the agenda',
-      'They do not read this chat',
+      'Only what stands on the agenda is guaranteed to reach the owner. What you write in this chat may never be read.',
+      'a blocker, a decision you made for them, and all they must do, is an agenda item',
       'Split it into its wishes',
       '`fy agenda all`',
       'Place every wish',

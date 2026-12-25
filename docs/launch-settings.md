@@ -329,7 +329,7 @@ switches (`LaunchPartSource.after`, Ferrets), and reads them as the wrapper did:
 
 - **Agenda mode has no text at launch.** Its old words taught verbs and an item shape 5.0 does not have. `FY_AGENDA` is not a
   permission and withholds no instruction: the chat draws the ferret's agenda line, and the reminder at the end of a turn says to raise
-  an item (on) or send a notice (off). The rules for asking are the Asks instructions (`agenda.md`, or `chat.md` with the agenda off, and `notify.md`), which reach a lead
+  an item (on) or send a notice (off). The rules for asking are the Asks instructions (`agenda.md`, or `chat.md` and `notify.md` with the agenda off), which reach a lead
   whatever the switch says. `fy instructions` says this on the Agenda line, and tells a helper (`FY_SUB_FERRET=1`): "not for a helper;
   report to your lead". A new section added to the wrapper's lists must be said here or named in
   `NOT_SAID_AT_LAUNCH`: the launch test walks both lists.

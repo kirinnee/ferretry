@@ -67,6 +67,12 @@ describe('the texts a lead ferret reads', async () => {
           expect([part.plugin, part.id, WORDS[id].exec(part.text)?.[0]]).toEqual([part.plugin, part.id, undefined]);
     });
 
+    // The owner, 25 Dec 2026: "when agenda goes on, convert all notifications to agenda".
+    test(`${name}: a notice is taught only while the agenda is off`, () => {
+      const taught = partsWith(on).filter(part => part.text.includes('fy notify'));
+      expect(taught.map(part => part.id)).toEqual((on as readonly string[]).includes('agenda') ? [] : ['notify']);
+    });
+
     test(`${name}: each part and each line stands once, and the whole is at most ${String(LIMIT)} characters`, () => {
       const parts = partsWith(on);
       const ids = parts.map(part => part.id);

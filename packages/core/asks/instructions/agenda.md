@@ -1,6 +1,6 @@
 ## The owner reads only the agenda
 
-They do not read this chat. Every answer, result and question for them, and all they must do, is an agenda item; the chat gets one line that names it. Only a sign-in or a setting they asked for is pressed in the chat.
+Only what stands on the agenda is guaranteed to reach the owner. What you write in this chat may never be read. Every answer, result and question for them, a blocker, a decision you made for them, and all they must do, is an agenda item; the chat gets one line that names it. Only a sign-in or a setting they asked for is pressed in the chat.
 
 - **Each message from the owner, before the work:**
   1. Split it into its wishes: every order, question and thing to remember is one. "Fix the bug, why is the test slow, always use metric" is three.
