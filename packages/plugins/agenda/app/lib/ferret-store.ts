@@ -36,9 +36,10 @@ export class AgendaFerretStore {
     private readonly client: AgendaCall,
     private readonly connection: DaemonConnection,
     environment: ListRefreshEnvironment = browserListRefreshEnvironment,
+    minMs = FERRET_REFRESH_MIN_MS,
   ) {
     this.#snapshot = this.#build();
-    this.#list = new ListRefresh(() => this.#readList(), environment, FERRET_REFRESH_MIN_MS);
+    this.#list = new ListRefresh(() => this.#readList(), environment, minMs);
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -49,7 +50,7 @@ export class AgendaFerretStore {
 
   getSnapshot = (): FleetSnapshot => this.#snapshot;
 
-  /** Reads Ferrets' list (at most once per {@link FERRET_REFRESH_MIN_MS}). */
+  /** Reads Ferrets' list (at most once per `minMs`, {@link FERRET_REFRESH_MIN_MS} unless the reader asks for less). */
   refresh(): Promise<void> {
     return this.#list.request();
   }

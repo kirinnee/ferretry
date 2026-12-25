@@ -37,12 +37,26 @@
   color: var(--fg-soft);
   line-height: 1.5;
 }
+/* The command and its one copy button side by side; the line wraps inside the card, so a long line never scrolls the page sideways. */
+.fy-stop__commandrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
 .fy-stop__command {
+  flex: 1 1 12rem;
+  min-width: 0;
   padding: 6px 10px;
   border: var(--border-width) solid var(--border);
   border-radius: var(--radius-input, 6px);
   background: var(--surface-2);
   font-size: 0.95em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: all;
 }
 .fy-stop__main {
   margin-top: 8px;

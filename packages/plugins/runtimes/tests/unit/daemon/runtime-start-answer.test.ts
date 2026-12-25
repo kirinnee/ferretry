@@ -140,6 +140,39 @@ describe('runtimeStartAnswer', () => {
     });
   });
 
+  test('a derived runtime whose first file waits for the owner says that too; one with a file of its own never does', async () => {
+    const waiting = (name: string) => name === 'rt';
+    const derived = resolving({ ...READY, derived: true } as ResolveResult).resolve;
+    expect(await runtimeStartAnswer({ resolve: derived, waiting, logins: listing(OK) }).resolve('rt')).toMatchObject({
+      derived: true,
+      waiting: true,
+    });
+    const own = await runtimeStartAnswer({ ...resolving(READY), waiting, logins: listing(OK) }).resolve('rt');
+    expect(own).not.toHaveProperty('waiting');
+  });
+
+  test('a runtime that cannot start says when a change to it waits for the owner, and nothing more when none does', async () => {
+    const signedOut = resolving({
+      ok: false,
+      refusal: 'not_signed_in',
+      sentence: 'Login oauth needs sign-in',
+    } as ResolveResult).resolve;
+    const over = login('oauth', { disabled: { reason: 'spare' } });
+    for (const [resolve, logins, why] of [
+      [signedOut, listing(OK), 'Login oauth needs sign-in'],
+      [resolving(READY).resolve, listing(over), 'login oauth is switched off (spare)'],
+    ] as const) {
+      const said = async (waits: boolean) => {
+        const answer = await runtimeStartAnswer({ resolve, waiting: () => waits, logins }).resolve('rt');
+        return answer.ok ? '' : answer.sentence;
+      };
+      const today = await said(false);
+      expect(today).toStartWith(`runtime rt was not started: ${why}; `);
+      expect(today).not.toContain('Needs you');
+      expect(await said(true)).toBe(`${today}. A change to this runtime waits for your yes under Needs you.`);
+    }
+  });
+
   test('every refusal Runtimes gives becomes a sentence naming the runtime, its reason and the way forward', async () => {
     const refusals: ResolveResult[] = [
       { ok: false, refusal: 'unknown', sentence: 'no runtime ghost exists on this machine' },

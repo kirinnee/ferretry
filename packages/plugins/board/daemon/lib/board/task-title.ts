@@ -103,6 +103,9 @@ function fallbackTaskTitle(label: string, brief: string): string {
   return `${named} ${briefHash(brief)}`;
 }
 
+/** What a task is called before anything says what it is about. */
+export const NEW_WORK_TITLE = 'New work';
+
 /** The title for a brief nobody named: what it says, else a labelled hash. Never its raw first words. */
 export function taskTitleFor(brief: string, label: string): string {
   return deriveTaskTitle(brief) ?? fallbackTaskTitle(label, brief);
