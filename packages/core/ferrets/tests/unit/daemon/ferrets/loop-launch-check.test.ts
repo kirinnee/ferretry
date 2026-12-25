@@ -3,7 +3,7 @@ import { MemoryStateFolder } from '@ferretry/kernel/testing';
 import type { MachineHold } from '@ferretry/kernel/contract';
 import { AGENT_ORIGIN, FerretLoopRunFiles, type FerretId, type StartRequest } from '../../../../contract/index.ts';
 import type { QueuedStart } from '../../../../contract/state/start-queue.state.ts';
-import { ferretId, T0 } from '../../../../contract/testing/index.ts';
+import { FAKE_HARNESS_FACTS, FakeHarness, ferretId, T0 } from '../../../../contract/testing/index.ts';
 import { loopStampStore } from '../../../../daemon/lib/ferrets/loop-stamp.ts';
 import { StartLine } from '../../../../daemon/lib/ferrets/start-line.ts';
 import { StartQueueTick } from '../../../../daemon/lib/ferrets/start-queue-tick.ts';
@@ -252,4 +252,21 @@ test('a member the money door holds says so in its waiting words (memory only), 
   expect(JSON.stringify([...w.files.values()])).not.toContain('money check');
   await w.f.service.releaseOrStay(kid(1));
   expect(w.shown.has('kid1')).toBe(false);
+});
+
+test('a start of a loop member on a harness that does not say what its agents do is refused with its OWN code (certain, never a money wait), and Loops is not asked', async () => {
+  const w = world({});
+  const { agentsInside: _a, spendLive: _l, ...silent } = FAKE_HARNESS_FACTS;
+  const quiet = new FakeHarness('claude-code', '/home/agent-homes', silent);
+  w.f.ports.harness = () => quiet;
+  const answer = await w.f.service.start(ASK, AGENT_ORIGIN, { loopRun: run });
+  expect(answer.ok).toBe(false);
+  if (!answer.ok) {
+    expect(answer.error.code).toBe('harness_no_member');
+    expect(answer.error.reason).toContain('cannot be used in a loop yet');
+    expect('money' in answer.error).toBe(false);
+  }
+  expect(w.asked('kid1')).toBe(0);
+  // The same start outside a run is untouched.
+  expect((await w.f.service.start(ASK, AGENT_ORIGIN)).ok).toBe(true);
 });

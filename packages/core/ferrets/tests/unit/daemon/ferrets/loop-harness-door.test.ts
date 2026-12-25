@@ -17,15 +17,15 @@ const DECLARED: Readonly<Record<string, 'member' | 'refused'>> = {
   'opencode/daemon/lib/home.ts': 'refused',
   'kiro/daemon/lib/home.ts': 'refused',
   'dsh/daemon/lib/home.ts': 'refused',
+  'antigravity/daemon/lib/home.ts': 'refused',
+  'copilot/daemon/lib/home.ts': 'refused',
+  'acp/daemon/lib/harness.ts': 'refused',
 };
 
 const declaring = (): string[] =>
   [...new Glob('*/daemon/**/*.ts').scanSync({ cwd: PLUGINS })]
-    .filter(file =>
-      /(: HarnessFacts\s*=\s*\{|\): HarnessFacts\s*\{|Record<AgentMode, HarnessFacts>)/u.test(
-        readFileSync(PLUGINS + file, 'utf8'),
-      ),
-    )
+    // A facts literal always holds its catalog half: every file that writes one is found, typed or not.
+    .filter(file => /catalogHalf:/u.test(readFileSync(PLUGINS + file, 'utf8')))
     .sort();
 
 describe('which harnesses may be a member of a loop run', () => {

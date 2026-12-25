@@ -236,6 +236,7 @@ for (const [key, mode, name, permissions] of [
         mcp: { format: 'json', file: 'mcp.json', acp: true },
         transcriptFormat: 'acp-v1',
         catalogHalf: 'ferretry',
+        agentsInside: 'none',
         protocol: {
           kind: 'acp',
           streams: true,
