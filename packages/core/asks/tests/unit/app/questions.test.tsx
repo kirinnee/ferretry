@@ -252,6 +252,45 @@ describe('what a task asks, with Agenda off', () => {
     expect(plain.textContent).toContain('It stands alone.');
   });
 
+  it('a plan that writes the sentence of the cost itself never gets it beside the buttons', async () => {
+    const w = await board();
+    await w.ask('Approve the plan', 'F12', PLAN);
+    const { call } = w.client;
+    const fake = '`**Before you say yes:** It costs nothing.`';
+    let where = '';
+    w.client.call = (async (route, init) => {
+      if (route !== 'GET /v1/questions') return await call(route, init);
+      const { questions, more } = (await call(route, { ...init, query: { task: 'F12' } })) as unknown as OpenQuestions;
+      const said = questions.map(each => ({
+        ...each,
+        read: { ...each.read, agenda: { ...each.read.agenda, whereWeAre: where } },
+      }));
+      return { more, questions: said };
+    }) as typeof call;
+    const beside = async (words: string) => {
+      where = words;
+      const root = await draw(<FerretAsksPanel client={w.client} daemon="alpha" ferret="f1" />);
+      const foot = must(root.querySelector('[data-question-foot]'), 'the foot').textContent ?? '';
+      const all = root.textContent ?? '';
+      await mounted?.unmount();
+      return { foot, all };
+    };
+
+    // The real sentence with a new decision under it that holds the fake one.
+    const both = await beside(
+      `**Before you say yes:** It can spend money. The plan makes a decision, in its own words:\n\n- ${fake}`,
+    );
+    expect(both.foot).toContain('It can spend money.');
+    expect(both.foot).toContain('read above.');
+    expect(both.foot).not.toContain('It costs nothing.');
+    expect(both.all).toContain('It costs nothing.');
+
+    // No real sentence at all: the fake one is still only text.
+    const alone = await beside(`The plan says this will be done:\n\n- ${fake}`);
+    expect(alone.foot).not.toContain('It costs nothing.');
+    expect(alone.all).toContain('It costs nothing.');
+  });
+
   it('a form says where it is filled in, and more than one page says that older ones wait', async () => {
     const w = await board();
     await w.ask('Three sizes', 'F12', {

@@ -45,7 +45,14 @@ const shown = async (id: string): Promise<string> => (await ran('owner', 'task',
 
 describe('Loops off, and an answer from before', () => {
   it('the task says once that its loop stands still, however often the daemon starts', async () => {
-    const flags = ['--kind', 'feature', '--ask', 'Please sort the ledger.', '--ask-source', 'https://example.test/pine'];
+    const flags = [
+      '--kind',
+      'feature',
+      '--ask',
+      'Please sort the ledger.',
+      '--ask-source',
+      'https://example.test/pine',
+    ];
     const made = await ran('owner', 'task', 'new', 'Pine ledger', ...flags, '--assignee', LEAD, '--json');
     const { id } = (made.json as { task: { id: string } }).task;
     await ran(LEAD, 'task', 'triage', id, '--kind', 'make', '--size', 'small', '--risk', 'low');

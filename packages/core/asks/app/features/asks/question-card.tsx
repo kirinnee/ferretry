@@ -24,7 +24,8 @@ export interface QuestionCardProps {
   readonly pinned?: boolean;
 }
 
-const FOOT = 'sticky bottom-0 z-10 flex min-w-0 flex-col gap-2 border-t border-border bg-surface py-2';
+/** `-bottom-4`: as deep as the view's own lower padding (`ferret-asks-panel.tsx`), so no line of the text scrolls by under the buttons. */
+const FOOT = 'sticky -bottom-4 z-10 flex min-w-0 flex-col gap-2 border-t border-border bg-surface py-2';
 const LINE = 'm-0 min-w-0 break-words text-cell leading-base text-muted';
 
 /** The most lines of context that stand open: a short one holds what counts for the answer (it is about money, the commit). */
@@ -33,14 +34,18 @@ const isShort = (text: string): boolean => text.split('\n').filter(line => line.
 
 /** How a plan's words name what its yes costs (Board, `plan-item.ts`). Words without it lose nothing: the line then stays in the text. */
 const COST = '**Before you say yes:**';
-/** The words where the work is, parted into the text and the sentence of what a yes costs. A list that belongs to the sentence stays in the text. */
+/**
+ * The words where the work is, parted into the text and the sentence of what a yes costs. A list that belongs to the sentence stays in the text.
+ * Only a paragraph that STARTS with the words is the sentence: what a ferret wrote stands behind a list mark or inside a paragraph, so a plan that
+ * holds the same words never puts its own beside the buttons.
+ */
 const partedOf = (now: string): { readonly text: string; readonly cost: string } => {
-  const at = now.lastIndexOf(COST);
-  if (at === -1) return { text: now, cost: '' };
-  const tail = now.slice(at);
-  const [cost = ''] = tail.split('\n\n');
-  return cost === tail
-    ? { text: now.slice(0, at).trim(), cost }
+  const paragraphs = now.split('\n\n');
+  const at = paragraphs.findLastIndex(each => each.startsWith(COST));
+  const cost = paragraphs[at];
+  if (cost === undefined) return { text: now, cost: '' };
+  return at === paragraphs.length - 1
+    ? { text: paragraphs.slice(0, at).join('\n\n').trim(), cost }
     : { text: now, cost: cost.replace(/:$/u, ': read above.') };
 };
 
@@ -87,7 +92,7 @@ export function QuestionCard({ question, answer, onTask = false, pinned = false 
       disabled={busy !== null}
       maxLength={2048}
       onChange={event => setWords(event.target.value)}
-      placeholder="Words to go with your answer (you may leave this empty)"
+      placeholder="Words with your answer (optional)"
       rows={pinned ? 1 : 2}
       value={words}
     />

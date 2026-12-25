@@ -67,7 +67,9 @@ const parts = (over: {
         file: () => ({ build: { rounds: 4 } }),
         collection: () => ({
           get: (project: string) =>
-            project === 'main' && over.projectRounds !== undefined ? { build: { rounds: over.projectRounds } } : undefined,
+            project === 'main' && over.projectRounds !== undefined
+              ? { build: { rounds: over.projectRounds } }
+              : undefined,
         }),
       },
     },
@@ -76,8 +78,7 @@ const parts = (over: {
     needs: { ferrets: { get: async () => ({ model: 'made-up-model' }) } },
     uses: {
       usage: {
-        current: () =>
-          over.usage === 'on' ? { sessionSpend: async () => new Map([['f-b', sweetSpend]]) } : undefined,
+        current: () => (over.usage === 'on' ? { sessionSpend: async () => new Map([['f-b', sweetSpend]]) } : undefined),
       },
     },
     ...(over.waitsFor === undefined ? {} : { waitsFor: over.waitsFor }),

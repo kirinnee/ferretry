@@ -134,7 +134,7 @@ describe('WorkController.triage', () => {
       return output.lines.join('\n');
     };
     const plan =
-      'Change no file yet. Write the plan now, in this same turn: `fy task stage F7 spec --reason "the plan comes before the code"`, then `fy task spec --template make > /tmp/plan-F7.md`, fill that file in, then `fy task spec F7 --file /tmp/plan-F7.md`. If it needs the owner\'s yes, the Board asks for it by itself. The answer to the last command says which: approved means go on and build it now.\n';
+      'Change no file yet. Write the plan now, in this same turn: `fy task stage F7 spec --reason "the plan comes before the code"`, then `fy task spec --template make > /tmp/plan-F7.md`, fill that file in, then `fy task spec F7 --file /tmp/plan-F7.md`. If it needs the owner\'s yes, the Board asks for it by itself. The answer to the last command says which: approved means go on with it now.\n';
     const again =
       'Or, if it is only minutes of work, triage it again as tiny and do it: `fy task triage F7 --kind make --size tiny --risk low`\n';
     const next = '&F7 triaged — next: spec. Move it with `fy task stage F7 <stage>`';
@@ -173,6 +173,13 @@ describe('WorkController.triage', () => {
     should(said).containEql('a task at triage cannot move to done');
     should(said).containEql('fy task stage F7 spec --reason "the plan comes before the code"');
     should(said).containEql('fy task spec F7 --file /tmp/plan-F7.md');
+    // At spec there is no stage to go to and a written plan waits for the owner: the words say so, and never "stage F7 spec".
+    gateway.failure = Object.assign(new Error('a task at spec cannot move to done'), { code: 'blocked-by' });
+    const atSpec = await refusal(work.stage('F7', 'done', STAGE_FLAGS));
+    should(atSpec).containEql('a task at spec cannot move to done');
+    should(atSpec).not.containEql('task stage F7 spec');
+    should(atSpec).not.containEql('Write it now');
+    should(atSpec).containEql("it waits for the owner's yes; do not write it again, end your turn");
     // A refusal that is not this one stays as it was.
     gateway.failure = Object.assign(new Error('a make task is built first, then done'), { code: 'blocked-by' });
     should(await refusal(work.stage('F7', 'done', STAGE_FLAGS))).not.containEql('Write it now');

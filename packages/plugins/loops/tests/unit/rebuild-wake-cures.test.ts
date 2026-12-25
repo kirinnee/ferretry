@@ -146,16 +146,19 @@ describe('an old builder that still lives when it is to be woken', () => {
     const look = r.fakes.loopFerrets.look;
     const stopAll = r.fakes.loopFerrets.stopAll;
     let looks = 0;
+    let stopped = false;
     r.fakes.loopFerrets.look = async ferret => {
       if (ferret === old.ferret) {
         looks += 1;
-        if (looks === 2) return { standing: 'live' };
+        if (looks >= 2 && !stopped) return { standing: 'live' };
       }
       return await look(ferret);
     };
     r.fakes.loopFerrets.stopAll = async (ferret, why) => {
       if (why.includes('woken')) order.push('stop');
-      return cannotStop && why.includes('woken') ? 1 : await stopAll(ferret, why);
+      if (cannotStop && why.includes('woken')) return 1;
+      stopped = stopped || why.includes('woken');
+      return await stopAll(ferret, why);
     };
     r.fakes.loopFerrets.wake = async ferret => {
       order.push('wake');

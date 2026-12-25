@@ -75,7 +75,7 @@ export interface EngineDeps {
   readonly leadFolder: LeadFolder;
   /** The clean copy is made inside the try folder (`checks.ts`). */
   readonly commands: RoundCommands;
-  readonly limits: Pick<RoundLimits, 'gate'>;
+  readonly limits: Pick<RoundLimits, 'gate' | 'ceiling'>;
   readonly tries: Tries;
   readonly words: SeatWords;
   readonly results: LoopResults;
@@ -371,7 +371,7 @@ export class RebuildEngine {
       await this.tell(
         step,
         `second-builder:${String(seat.round)}:${seat.ferret}`,
-        `The builder of round ${String(seat.round)} was started again while a newer one works in the same folder, so it was stopped; what it wrote is kept in its folder.`,
+        `The builder of round ${String(seat.round)} was started again while a newer one works in the same folder, so it was stopped. Anything it changed since then lies in that same folder: look at it before you take the result.`,
       );
     }
   }
@@ -537,6 +537,8 @@ export class RebuildEngine {
         );
       return await this.waitsFor(step, 'builder', `its login has to start again first (${woken.error})`);
     }
+    // The words went out: what ends next is a real end of this builder, counted as one.
+    seen.failed = false;
     if (!(await this.deps.seats.resumed(row, ended.ferret, this.deps.nowMs())))
       await this.deps.ferrets.stopAll(ended.ferret, 'the loop ended while it was woken');
     return 'waits';
@@ -1002,10 +1004,27 @@ export class RebuildEngine {
       folder,
       shut: async () => {
         const gate = await this.deps.limits.gate(step.run.project);
-        return gate.open ? undefined : gate.reason;
+        return gate.open ? await this.full(step.run.project) : gate.reason;
       },
       holds: async () => await this.holds(step),
     };
+  }
+
+  /**
+   * The owner's cap on living loop ferrets (`concurrentRuns`), counted before EVERY start and every wake: each role that still lives on the
+   * machine and in the project. Full = the seat waits with these words and no round is used up. A role seen not live is marked once.
+   */
+  private async full(project: string): Promise<string | undefined> {
+    const ceiling = this.deps.limits.ceiling(project);
+    const live: string[] = [];
+    for (const role of await this.deps.rounds.unendedRoles()) {
+      if ((await this.deps.ferrets.look(role.ferret)).standing === 'live') live.push(role.project);
+      else await this.deps.rounds.roleEnded(role.task, role.round, role.ferret, this.deps.nowMs());
+    }
+    if (live.length >= ceiling.machine) return 'the machine is at its limit of live loop ferrets';
+    if (live.filter(each => each === project).length >= ceiling.project)
+      return `project ${project} is at its limit of live loop ferrets`;
+    return undefined;
   }
 
   private seatFacts(step: Step, folder: TryFolder, base: string, minutes: number): SeatFacts {
