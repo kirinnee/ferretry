@@ -125,7 +125,7 @@ describe('GPT 2: a revoked or re-versioned spec voids the pass, the checkpoint a
     await r.ticks(1);
     expect((await r.run())?.state).toBe('passed');
     expect(r.fakes.moved).toEqual([]);
-    expect(toLead(r).join('\n')).toContain('NOT moved to built (the approved spec changed after the rounds passed)');
+    expect(toLead(r).join('\n')).toContain('NOT built (the approved spec changed after the rounds passed)');
   });
 });
 
