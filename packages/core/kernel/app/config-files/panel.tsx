@@ -295,6 +295,12 @@ type StatusLoad =
   | { readonly status: 'ready'; readonly view: ConfigStatusView }
   | { readonly status: 'failed'; readonly sentence: string };
 
+/** The file an address asks to open (`?file=logins/work.yaml`): another screen's link to ONE file, such as Settings › Runtimes' card of login files. */
+const requestedFile = (): string | null => {
+  const asked = new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search).get('file');
+  return asked === null || asked === '' ? null : asked;
+};
+
 /** Settings › Files for one daemon: the status read, kept fresh, and the editor sheet over it. */
 export function ConfigFilesSurface({
   client,
@@ -309,6 +315,14 @@ export function ConfigFilesSurface({
   // passkey again after a Cancel; a read the page makes by itself never does.
   const pressed = useRef(false);
   const [editing, setEditing] = useState<string | null>(null);
+  // The file the address names opens once, when the status says the machine has it: an address cannot open a path nobody has.
+  const asked = useRef<string | null>(requestedFile());
+  useEffect(() => {
+    if (load.status !== 'ready' || asked.current === null) return;
+    const wanted = asked.current;
+    asked.current = null;
+    if (load.view.files.some(file => file.path === wanted)) setEditing(wanted);
+  }, [load]);
   const [confirming, setConfirming] = useState<Readonly<Record<string, ConfirmState>>>({});
   const [discarding, setDiscarding] = useState<Readonly<Record<string, ConfirmState>>>({});
 
