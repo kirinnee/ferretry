@@ -11,7 +11,7 @@ The stop is polite. The folder, the branch and files not saved yet stay.
 ## Who is left alone
 
 - A ferret a person started, or that the owner started or resumed last, whenever that was.
-- A ferret that somebody outside the family started again **after** the end. For a lead that is `fy resume <name>`. A message is not enough: a ferret that a waiting message, the daemon or the Warden woke is stopped again.
+- A ferret that somebody outside the family started again **after** the end. For a lead that is `fy resume <name>`: a message alone does not start a stopped ferret, only the owner's own does. What such a ferret starts then stays with it. When the daemon, a reboot or the Warden bring a ferret back later, the start before that decides.
 - A member that leads another run which goes on, or which ended later, with everybody below it. That run answers for them, and a lead that was just told how its own run ended can still finish: merge, or tell the owner.
 - A helper whose start and stop record cannot be read. The daemon log says so once. The others still stop. (A role ferret in that state is still stopped within a minute of the end.)
 
@@ -19,7 +19,7 @@ The stop is polite. The folder, the branch and files not saved yet stay.
 
 1. The end is written first, in one transaction with the line for the lead: which helpers stop, by name, and the folder of each. The lead is told once.
 2. Then the ferrets are stopped, side by side. One that is slow or fails holds back neither the end nor the others. `fy round stop` waits for them, 15 seconds at most.
-3. Every look of the rounds (15 seconds) looks again at the runs that ended in the last 24 hours. So a failed stop, a restart of the daemon and a new run of the same task are all caught. Nothing extra is stored for it.
+3. Every look of the rounds (15 seconds) looks again at the runs that ended in the last 24 hours. So a failed stop, a restart of the daemon and a new run of the same task are all caught. Nothing extra is stored for it. The daemon log names whom a look stopped.
 
 Right before a stop, who started the ferret last is read once more, in that ferret's own queue. If the lead or the owner started it meanwhile, it is not stopped.
 

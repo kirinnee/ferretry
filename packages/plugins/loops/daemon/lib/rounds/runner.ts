@@ -1248,7 +1248,7 @@ export class RoundRunner {
     const helpers = await this.deps.family.helpersOf(run);
     if (helpers.length === 0) return [];
     const named = helpers.map(each => (each.folder === undefined ? each.name : `${each.name} (${each.folder})`));
-    const text = `The loop is over, so the ferrets its workers started stop too: ${named.join(', ')}. Their work stays in their folders. To go on with one, start it with \`${SHOWN_COMMANDS.ferretResume()}\`: one that only gets a message is stopped again.`;
+    const text = `The loop is over, so the ferrets its workers started stop too: ${named.join(', ')}. Their work stays in their folders. To go on with one, start it with \`${SHOWN_COMMANDS.ferretResume()}\`: a message alone does not start it.`;
     return [
       {
         ...at,

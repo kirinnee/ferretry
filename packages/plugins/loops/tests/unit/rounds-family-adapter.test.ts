@@ -24,12 +24,27 @@ describe('who started it last', () => {
       ),
     ).toEqual({ kind: 'known', at: Date.parse(later), by: 'owner' });
   });
-  test('a ferret is named; a waiting message, the daemon and the Warden are the machine', async () => {
+  test('a revive by the daemon, the Warden or a reboot is passed over: the start before it decides', async () => {
+    const later = '2026-12-24T22:05:00.000Z';
+    for (const kind of ['daemon', 'warden', 'reboot'])
+      expect(
+        await lastOf(read(cause('revive', { kind: 'ferret', id: 'fy-lead' }), cause('revive', { kind }, later))),
+      ).toEqual({ kind: 'known', at: Date.parse(AT), by: { ferret: 'fy-lead' } });
+    expect(await lastOf(read(cause('revive', { kind: 'daemon' }), cause('revive', { kind: 'warden' }, later)))).toEqual(
+      {
+        kind: 'known',
+        at: Date.parse(AT),
+        by: 'recovered',
+      },
+    );
+  });
+  test('a ferret is named; a first start by a plugin is the machine, a revive by one is the plugin', async () => {
     expect(await lastOf(read(cause('revive', { kind: 'ferret', id: 'fy-lead' })))).toMatchObject({
       by: { ferret: 'fy-lead' },
     });
-    for (const actor of [{ kind: 'plugin', id: 'mailbox' }, { kind: 'daemon' }, { kind: 'warden' }, { kind: 'reboot' }])
-      expect(await lastOf(read(cause('revive', actor)))).toMatchObject({ kind: 'known', by: 'machine' });
+    for (const actor of [{ kind: 'plugin', id: 'pack' }, { kind: 'daemon' }, { kind: 'warden' }])
+      expect(await lastOf(read(cause('start', actor)))).toMatchObject({ kind: 'known', by: 'machine' });
+    expect(await lastOf(read(cause('revive', { kind: 'plugin', id: 'board' })))).toMatchObject({ by: 'plugin' });
   });
   test('anything that cannot be read whole is unknown, and says why', async () => {
     expect(await lastOf({ kind: 'damaged', causes: [cause('start', { kind: 'owner' })], unreadable: 1 })).toEqual({
@@ -68,7 +83,7 @@ describe('the stop', () => {
   test('names the launch it saw and asks once more in the ferret’s own queue', async () => {
     const stops: unknown[][] = [];
     const port = over({ handle: async () => '%7', stop: async (...asked: unknown[]) => void stops.push(asked) });
-    await port.stop('oak', 'over', still);
+    expect(await port.stop('oak', 'over', still)).toBe(true);
     expect(stops).toEqual([['oak', 'polite', 'over', { launch: '%7', confirm: still }]]);
   });
   test('one that still waits to start has no launch: its wait is cancelled', async () => {
@@ -76,7 +91,7 @@ describe('the stop', () => {
     const port = over({ handle: async () => undefined, stop: async (...asked: unknown[]) => void stops.push(asked) });
     await port.stop('oak', 'over', still);
     expect(stops).toEqual([['oak', 'polite', 'over', undefined]]);
-    await port.stop('oak', 'over', async () => false);
+    expect(await port.stop('oak', 'over', async () => false)).toBe(false);
     expect(stops).toHaveLength(1);
   });
   test('called off because somebody started it again is no failure; anything else is', async () => {
@@ -87,8 +102,8 @@ describe('the stop', () => {
           throw error;
         },
       }).stop('oak', 'over', still);
-    await failing(new ApiError(409, 'called off', STOP_DECLINED));
-    await failing(new ApiError(409, 'moved', STOP_LAUNCH_MOVED));
+    expect(await failing(new ApiError(409, 'called off', STOP_DECLINED))).toBe(false);
+    expect(await failing(new ApiError(409, 'moved', STOP_LAUNCH_MOVED))).toBe(false);
     expect(failing(new ApiError(409, 'busy', 'conflict'))).rejects.toThrow('busy');
     expect(failing(new Error('away'))).rejects.toThrow('away');
   });

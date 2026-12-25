@@ -7,8 +7,9 @@
  *
  * LEFT ALONE is only:
  *  - a ferret a person started, or whose newest start or revive is the owner's, whenever that was;
- *  - one that somebody OUTSIDE the family (the lead, with resume) started or revived AFTER the end. A member that starts another one, a
- *    waiting message, the daemon's recovery and the Warden are not that: the ACTOR decides, not only the time;
+ *  - one that somebody OUTSIDE the family (the lead with resume, the Board) started again AFTER the end. The ACTOR decides, not only the
+ *    time: one a MEMBER started after the end stays only if that member stays. The daemon's recovery, a reboot and the Warden only bring
+ *    back what was: the start before theirs decides. A message starts nobody but the owner's own, and that is the owner;
  *  - one that leads a run that goes on, or that ended later, with everybody below it: that run answers for them, and a lead is not cut off
  *    at the moment it is told how its own run ended;
  *  - a helper whose causes cannot be read: that one alone, and it is logged. Doubt about one ferret never spares the others.
@@ -29,9 +30,16 @@ export interface LivingFerret {
   readonly person: boolean;
 }
 
-/** Who started or revived a ferret last. `machine`: a plugin (a message that waited included), the daemon, the Warden or a reboot. */
+/**
+ * Who started or revived a ferret last; a revive by the daemon, the Warden or a reboot is passed over. `machine`: a FIRST start by a plugin
+ * or the daemon. `plugin`: a plugin (the Board) revived it. `recovered`: only such passed-over revives can be seen, the oldest at `at`.
+ */
 export type LastStart =
-  | { readonly kind: 'known'; readonly at: number; readonly by: 'owner' | 'machine' | { readonly ferret: string } }
+  | {
+      readonly kind: 'known';
+      readonly at: number;
+      readonly by: 'owner' | 'machine' | 'plugin' | 'recovered' | { readonly ferret: string };
+    }
   | { readonly kind: 'unknown'; readonly why: string };
 
 export interface RoundFamily {
@@ -39,8 +47,8 @@ export interface RoundFamily {
   /** Whether `ferret` is `root` or was started below it, archived ferrets in between included. */
   below(root: string, ferret: string): boolean;
   lastStart(ferret: string): Promise<LastStart>;
-  /** Stops it politely. `still` is asked again right before, in the ferret's own queue: anything but yes stops nothing. */
-  stop(ferret: string, reason: string, still: () => Promise<boolean>): Promise<void>;
+  /** Stops it politely. `still` is asked again right before, in the ferret's own queue: anything but yes stops nothing. Answers whether it stopped. */
+  stop(ferret: string, reason: string, still: () => Promise<boolean>): Promise<boolean>;
 }
 
 export interface RunFamilyDeps {
@@ -50,6 +58,8 @@ export interface RunFamilyDeps {
   readonly nowMs: () => number;
   /** Calls `fire` after `ms`; answers how to call it off. */
   readonly after: (ms: number, fire: () => void) => () => void;
+  /** One log line that is no warning. */
+  readonly info: RunFamilyDeps['warn'];
   readonly warn: (what: string, detail: Readonly<Record<string, string | number | boolean | null | undefined>>) => void;
 }
 
@@ -90,7 +100,12 @@ export class RunFamily {
       const looks = ended.map(async run => {
         const newer = ended.flatMap(other => (other.lead !== null && other.endedAt > run.endedAt ? [other.lead] : []));
         const family = this.familyOf(run, await this.deps.ended.roles(run), [...active, ...newer]);
-        await Promise.all(living.filter(each => family.has(each.id)).map(async each => await this.stop(family, each)));
+        const members = living.filter(each => family.has(each.id));
+        const stops = await Promise.all(members.map(async each => await this.stop(family, each)));
+        const names = members.filter((_each, at) => stops[at] === true).map(each => each.name);
+        // The lead is told at the end; a stop at a later look (after a restart or an update too) is found here.
+        if (names.length > 0)
+          this.deps.info('ferrets of an ended loop were stopped', { task: run.task, ferrets: names.join(', ') });
       });
       await this.within(STOPS_WAIT_MS, Promise.allSettled(looks).then(this.report));
     } catch (error) {
@@ -139,12 +154,13 @@ export class RunFamily {
     };
   }
 
-  private async stop(family: Family, ferret: LivingFerret): Promise<void> {
-    if (this.#stopping.has(ferret.id)) return;
+  /** Whether it was stopped now. */
+  private async stop(family: Family, ferret: LivingFerret): Promise<boolean> {
+    if (this.#stopping.has(ferret.id)) return false;
     this.#stopping.add(ferret.id);
     try {
-      if (await this.goes(family, ferret))
-        await this.deps.family.stop(ferret.id, STOPPED_WITH_RUN, async () => await this.goes(family, ferret));
+      if (!(await this.goes(family, ferret))) return false;
+      return await this.deps.family.stop(ferret.id, STOPPED_WITH_RUN, async () => await this.goes(family, ferret));
     } catch (error) {
       // The run's end stands and the others are stopped; the next tick asks again.
       this.warnOnce(`stop:${ferret.id}`, 'a ferret of an ended loop could not be stopped yet; it is tried again', {
@@ -152,6 +168,7 @@ export class RunFamily {
         ferret: ferret.id,
         error: String(error),
       });
+      return false;
     } finally {
       this.#stopping.delete(ferret.id);
     }
@@ -159,24 +176,31 @@ export class RunFamily {
 
   /** Whether the ended run takes this member with it (see LEFT ALONE above). */
   private async goes(family: Family, ferret: LivingFerret): Promise<boolean> {
-    if (ferret.person) return false;
-    const last = await this.deps.family.lastStart(ferret.id);
-    if (last.kind === 'unknown') {
-      if (family.isRole(ferret.id) && this.deps.nowMs() - family.run.endedAt <= FRESH_END_MS) return true;
+    return !ferret.person && (await this.wentWith(family, ferret.id, new Set()));
+  }
+
+  /** The same by the records alone, so it can be asked about the member that started another one. */
+  private async wentWith(family: Family, ferret: string, asked: Set<string>): Promise<boolean> {
+    asked.add(ferret);
+    const { endedAt } = family.run;
+    const last = await this.deps.family.lastStart(ferret);
+    if (last.kind === 'unknown' || (last.by === 'recovered' && last.at > endedAt)) {
+      if (family.isRole(ferret) && this.deps.nowMs() - endedAt <= FRESH_END_MS) return true;
       this.warnOnce(
-        `causes:${ferret.id}`,
+        `causes:${ferret}`,
         'a helper of an ended loop is left running: who started it last cannot be read',
         {
           task: family.run.task,
-          ferret: ferret.id,
-          why: last.why,
+          ferret,
+          why: last.kind === 'unknown' ? last.why : 'only recoveries after the end are kept',
         },
       );
       return false;
     }
     if (last.by === 'owner') return false;
-    if (last.by === 'machine') return true;
-    return last.at <= family.run.endedAt || family.has(last.by.ferret);
+    if (last.by === 'machine' || last.at <= endedAt) return true;
+    if (typeof last.by === 'string' || !family.has(last.by.ferret)) return false;
+    return asked.has(last.by.ferret) || (await this.wentWith(family, last.by.ferret, asked));
   }
 
   private warnOnce(key: string, ...said: Parameters<RunFamilyDeps['warn']>): void {

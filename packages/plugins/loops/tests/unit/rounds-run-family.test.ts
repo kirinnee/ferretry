@@ -4,6 +4,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { HEAD_A } from '../support/rounds-facts.ts';
+import type { LastStart } from '../../daemon/lib/rounds/run-family.ts';
 import { CONFIG, review, rig, toReviewing } from '../support/rounds-rig.ts';
 
 type Rig = Awaited<ReturnType<typeof rig>>;
@@ -201,7 +202,7 @@ describe('an end stands whatever a stop does', () => {
 });
 
 describe('the actor decides who was started again', () => {
-  const again = async (by: 'owner' | 'machine' | { readonly ferret: string }) => {
+  const again = async (by: Extract<LastStart, { kind: 'known' }>['by']) => {
     const { r } = await atWork();
     await stop(r);
     r.fakes.stopped.length = 0;
@@ -211,8 +212,68 @@ describe('the actor decides who was started again', () => {
     await r.ticks(3);
     return r.fakes.stopped.includes('oak');
   };
-  test('a message that waited, the daemon or the Warden: stopped again', async () =>
-    expect(await again('machine')).toBe(true));
+  test('a new one a plugin started for a member: stopped too', async () => expect(await again('machine')).toBe(true));
+  test('the Board resumed it: it stays', async () => expect(await again('plugin')).toBe(false));
+  test('only recoveries after the end can be seen: left alone, said once', async () => {
+    const { r } = await atWork();
+    await stop(r);
+    r.fakes.stopped.length = 0;
+    r.fakes.advance(60_000);
+    r.fakes.standings.set('oak', 'live');
+    r.fakes.starts.set('oak', { kind: 'known', at: r.fakes.now, by: 'recovered' });
+    await r.ticks(3);
+    expect(r.fakes.stopped).toEqual([]);
+    expect(r.fakes.warnings.filter(each => each.includes('only recoveries after the end'))).toHaveLength(1);
+  });
+  test('only recoveries can be seen, the oldest during the run: stopped', async () => {
+    const { r } = await atWork();
+    r.fakes.starts.set('oak', { kind: 'known', at: r.fakes.now, by: 'recovered' });
+    r.fakes.advance(1_000);
+    await stop(r);
+    expect(r.fakes.stopped).toContain('oak');
+  });
+
+  test('ten minutes later the lead resumes the builder, and the builder starts a helper: both stay for the whole day', async () => {
+    const { r, builder } = await atWork();
+    await stop(r);
+    r.fakes.stopped.length = 0;
+    r.fakes.advance(10 * 60_000);
+    r.fakes.standings.set(builder, 'live');
+    r.fakes.starts.set(builder, { kind: 'known', at: r.fakes.now, by: { ferret: 'fy-lead' } });
+    r.fakes.advance(60_000);
+    helper(r, 'fir', builder);
+    helper(r, 'yew', 'fir');
+    await r.ticks(25);
+    r.fakes.advance(12 * HOUR);
+    await r.ticks(2);
+    expect(r.fakes.stopped).toEqual([]);
+  });
+
+  test('two members that started each other after the end: stopped, and the look comes back', async () => {
+    const { r } = await atWork();
+    await stop(r);
+    r.fakes.stopped.length = 0;
+    r.fakes.advance(1_000);
+    for (const [id, by] of [
+      ['oak', 'elm'],
+      ['elm', 'oak'],
+    ] as const) {
+      r.fakes.standings.set(id, 'live');
+      r.fakes.starts.set(id, { kind: 'known', at: r.fakes.now, by: { ferret: by } });
+    }
+    await r.ticks(2);
+    expect(r.fakes.stopped).toEqual(expect.arrayContaining(['oak', 'elm']));
+  });
+
+  test('whom a look stopped is one log line with the names, and nothing is said when nobody was', async () => {
+    const { r } = await atWork();
+    await stop(r);
+    await r.ticks(4);
+    const said = r.fakes.said.filter(each => each.includes('were stopped'));
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain('oak, elm');
+  });
+
   test('another member of the family: stopped again', async () => expect(await again({ ferret: 'elm' })).toBe(true));
   test('the lead: it stays', async () => expect(await again({ ferret: 'fy-lead' })).toBe(false));
   test('the owner: it stays', async () => expect(await again('owner')).toBe(false));

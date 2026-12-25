@@ -105,6 +105,7 @@ export function buildRounds(input: {
       family: familyAdapter(input.ferrets),
       nowMs: () => kernel.clock.nowMs(),
       after: (ms, fire) => kernel.clock.after(milliseconds(ms), fire),
+      info: (what, detail) => kernel.log.info(`loops: ${what}`, detail),
       warn,
     }),
     nowMs: () => kernel.clock.nowMs(),

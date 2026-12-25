@@ -63,6 +63,8 @@ export class Fakes {
   checks: ChecksRead = { kind: 'read', checks: [] };
   required: RequiredChecks = { kind: 'unprotected' };
   warnings: string[] = [];
+  /** The log lines that are no warning. */
+  said: string[] = [];
 
   board: RoundBoard = {
     facts: async () => this.task,
@@ -123,7 +125,9 @@ export class Fakes {
     lastStart: async ferret => this.starts.get(ferret) ?? { kind: 'known', at: 0, by: 'machine' },
     stop: async (ferret, reason, still) => {
       await this.beforeStop(ferret);
-      if (await still()) await this.ferrets.stop(ferret, reason);
+      if (!(await still())) return false;
+      await this.ferrets.stop(ferret, reason);
+      return true;
     },
   };
   /** The timers a look waits by; a test fires them by hand. */
@@ -221,6 +225,7 @@ export async function rig(config: RoundRunConfig = CONFIG, setup?: (fakes: Fakes
         ended: new EndedRuns(w.db),
         active: async () => await runs.active(),
         family: fakes.family,
+        info: (what, detail) => fakes.said.push(`${what} ${JSON.stringify(detail)}`),
         nowMs: () => fakes.now,
         after: (_ms, fire) => {
           fakes.timers.add(fire);

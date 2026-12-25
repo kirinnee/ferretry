@@ -180,13 +180,18 @@ export function familyAdapter(
     lastStart: async ferret => {
       const read = await ferrets.causes?.(ferret as FerretId);
       if (read?.kind !== 'read') return { kind: 'unknown', why: read?.kind ?? 'unavailable' };
-      const last = read.causes.findLast(each => each.act !== 'stop');
+      const starts = read.causes.filter(each => each.act !== 'stop');
+      const asked = starts.findLast(
+        ({ act, actor }) => act === 'start' || !['daemon', 'warden', 'reboot'].includes(actor.kind),
+      );
+      const last = asked ?? starts[0];
       if (last === undefined) return { kind: 'unknown', why: 'no start among its latest causes' };
-      const { actor } = last;
+      const { act, actor } = last;
+      const machine = act === 'start' ? 'machine' : actor.kind === 'plugin' ? 'plugin' : 'recovered';
       return {
         kind: 'known',
         at: Date.parse(last.at),
-        by: actor.kind === 'owner' ? 'owner' : actor.kind === 'ferret' ? { ferret: actor.id } : 'machine',
+        by: actor.kind === 'owner' ? 'owner' : actor.kind === 'ferret' ? { ferret: actor.id } : machine,
       };
     },
     stop: async (ferret, reason, still) => {
@@ -194,11 +199,13 @@ export function familyAdapter(
       const launch = await ferrets.handle(id);
       try {
         // One that waits to start has no launch to name: it is asked once more here, then its wait is cancelled.
-        if (launch === undefined && !(await still())) return;
+        if (launch === undefined && !(await still())) return false;
         await ferrets.stop(id, 'polite', reason, launch === undefined ? undefined : { launch, confirm: still });
+        return true;
       } catch (error) {
         // Somebody started it again between the look and the stop: the next look reads who.
-        if (error instanceof ApiError && (error.code === STOP_DECLINED || error.code === STOP_LAUNCH_MOVED)) return;
+        if (error instanceof ApiError && (error.code === STOP_DECLINED || error.code === STOP_LAUNCH_MOVED))
+          return false;
         throw error;
       }
     },
