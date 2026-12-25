@@ -108,16 +108,19 @@ export class ReadFlights {
     work
       .then(value => {
         const entry = track.out.get(id);
-        // The answer of one that was let go is never used; one that came after its caller gave up is kept for the next minute.
-        if (entry === undefined || entry.dead || !keepLate || !gaveUp) return;
-        // Never over a newer one, by construction: a second call starts only after the first has answered or been let go, and the answer of one
-        // that was let go is dropped just above.
-        track.kept = { value, atMs: this.clock.nowMs() };
+        // The answer of one that was let go has no effect. One that came after its caller gave up is still an ANSWER: the key is alive.
+        if (entry === undefined || entry.dead || !gaveUp) return;
+        if (track.strikes > 0) {
+          this.log?.(`usage budget: the wait "${key}" answers again, but late`);
+          track.strikes = 0;
+        }
         track.lateRun += 1;
         if (track.lateRun === LATE_RUN_SAID)
           this.log?.(
-            `usage budget: the wait "${key}" has answered after its ${String(Math.round(limitMs / 1_000))} s limit ${String(LATE_RUN_SAID)} times in a row; the last answer is used`,
+            `usage budget: the wait "${key}" has answered after its ${String(Math.round(limitMs / 1_000))} s limit ${String(LATE_RUN_SAID)} times in a row; ${keepLate ? 'the last answer is used' : 'it is not used, so nothing of it is acted on'}`,
           );
+        // Only the waits that keep one: never over a newer one, by construction (a second call starts only after the first has answered or been let go).
+        if (keepLate) track.kept = { value, atMs: this.clock.nowMs() };
       })
       .catch(() => undefined)
       .finally(() => {
