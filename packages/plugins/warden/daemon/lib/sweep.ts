@@ -2668,7 +2668,6 @@ export class WardenSweepService {
     return await this.ports.autoMove.moveCandidates(
       fleet.filter(session => flagged.has(session.config.id)),
       config,
-      { onlyMarked: true },
     );
   }
 
