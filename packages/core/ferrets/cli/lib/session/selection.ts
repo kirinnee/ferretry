@@ -32,6 +32,11 @@ export function selectSessions<View extends FerretSummary>(
     return { sessions, emptyMessage: `no ferrets with label "${filter.label}"` };
   if (filter.pack !== undefined && packed.length === 0)
     return { sessions, emptyMessage: `no ferrets in pack "${filter.pack}"` };
-  if (packed.length > 0) return { sessions, emptyMessage: 'no running ferrets (use -a to show stopped ones)' };
+  // Said with a number: after a restart of the computer every ferret is stopped, and an empty list looked as if they were lost.
+  if (packed.length > 0)
+    return {
+      sessions,
+      emptyMessage: `no running ferrets; ${packed.length === 1 ? '1 is' : `${packed.length} are`} stopped (use -a to show ${packed.length === 1 ? 'it' : 'them'})`,
+    };
   return { sessions, emptyMessage: 'no ferrets' };
 }
