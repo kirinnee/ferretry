@@ -134,7 +134,7 @@ describe('the job of the rounds: the owner items never stand in the way', () => 
     });
     const job = jobs[0];
     if (job === undefined) throw new Error('the rounds registered no job');
-    return { warns, run: job.run };
+    return { warns, run: job.run, db: w.db };
   };
   const settle = async (until: () => boolean) => {
     for (let spent = 0; spent < 100 && !until(); spent += 1) await new Promise(resolve => setTimeout(resolve, 10));
@@ -150,6 +150,18 @@ describe('the job of the rounds: the owner items never stand in the way', () => 
     await run();
     await settle(() => warns.length > 1);
     expect(warns).toHaveLength(2);
+  });
+
+  test('a run a newer program wrote is told once in the log, however often the job looks', async () => {
+    const { warns, run, db } = await wire(() => undefined);
+    const config = { folder: '/w', runtimes: { builder: 'a', reviewers: ['b'] }, loop: 'another' };
+    db.exec(
+      "INSERT INTO round_runs (task, project, lead, state, reason, config, started_at, ended_at) VALUES ('F9', 'unfiled', 'fy-lead', 'active', NULL, ?, 1, NULL)",
+      [JSON.stringify(config)],
+    );
+    await run();
+    await run();
+    expect(warns).toEqual(['loops: a run was written by a newer program and is left as it is']);
   });
 
   test('the list of active runs that cannot be read is no list: the items pass goes on without it', async () => {
