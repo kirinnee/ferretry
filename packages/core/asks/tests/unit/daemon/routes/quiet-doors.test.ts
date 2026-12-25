@@ -153,7 +153,7 @@ describe('agenda add (with flags)', () => {
     const out = await add('solo');
     expect(out.status).toBe(403);
     expect(out.body).toContain('Ferretry has put your question on the owner');
-    expect(held).toEqual([['solo', 'Ship it?\nThe release is ready.\nAnswer yes or no.']]);
+    expect(held).toEqual([['solo', 'Ship it?\nWhy: The release is ready.\nWhat to do: Answer yes or no.']]);
   });
 
   test('the WHOLE question goes on: the choices and the form fields stand in it as plain lines', async () => {
@@ -163,7 +163,7 @@ describe('agenda add (with flags)', () => {
       ask: { kind: 'multiple-choice', options: [{ label: 'Yes' }, { label: 'Later' }] },
     });
     expect(out.status).toBe(403);
-    expect(held[0]?.[1]).toContain('Choices: Yes / Later');
+    expect(held[0]?.[1]).toContain('Ask:\n  Choices: Yes / Later');
   });
 
   test('the owner’s own ferret is allowed, and an interactive helper of an autonomous one is refused like it', async () => {
@@ -214,6 +214,43 @@ describe('POST /v1/topics, POST /v1/agendas with an item, POST /v1/agendas with 
       expect(created).toEqual([kind]);
     });
   }
+
+  test('a CHOICE item, a topic with context and a premise-and-recommendation add reach the owner WITH what they offer', async () => {
+    held.length = 0;
+    const choice = {
+      item: {
+        topic: 'A1',
+        title: 'Which port?',
+        type: 'choice',
+        about: 'The shed needs a door.',
+        where: 'The frame is up.',
+        need: 'Pick one.',
+        tabs: 'not-needed',
+        options: [{ label: '8080', detail: 'the usual' }, { label: '9090' }],
+        recommended: '8080',
+        why: 'It is free.',
+        after: 'Then the roof.',
+      },
+    };
+    expect((await post(topic, '/v1/agendas', 'solo', choice)).status).toBe(403);
+    const words = held[0]?.[1] ?? '';
+    expect(words).toContain('Choices: 8080 (the usual) / 9090');
+    expect(words).toContain('Recommended: 8080');
+    expect(words).toContain('Why: It is free.');
+    held.length = 0;
+    const withContext = { topic: { title: 'Shed', premise: 'Build it.', context: 'Garden, south side.', tabs: [] } };
+    expect((await post(topic, '/v1/topics', 'solo', withContext)).status).toBe(403);
+    expect(held[0]?.[1]).toContain('Context: Garden, south side.');
+    held.length = 0;
+    const withRecommendation = {
+      ...ADD,
+      premise: '- the shed is up',
+      recommendation: { decision: 'Yes', why: 'It is dry.' },
+    };
+    expect((await add('solo', withRecommendation)).status).toBe(403);
+    expect(held[0]?.[1]).toContain('Premise: - the shed is up');
+    expect(held[0]?.[1]).toContain('Decision: Yes');
+  });
 
   test('the owner is never asked', async () => {
     created.length = 0;

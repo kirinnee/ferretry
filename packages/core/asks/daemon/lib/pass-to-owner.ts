@@ -53,6 +53,14 @@ export const passTitle = (name: string, job: string | undefined): string =>
 /** The line the ferret's words stand under, so what a ferret wrote is never read as Ferretry's own voice. */
 export const passHeader = (name: string): string => `${name} asks:`;
 
+/** The ferret's words, every line quoted ("> "), so nothing it writes can read as Ferretry's own word. */
+export const passQuoted = (question: string): string =>
+  question
+    .trim()
+    .split('\n')
+    .map(line => `> ${line}`.trimEnd())
+    .join('\n');
+
 /** The most characters of a question the item can carry beside its header: the item's words are `MAX_WHY` at most. */
 export const passRoom = (name: string): number => MAX_WHY - passHeader(name).length - 1;
 
@@ -63,7 +71,7 @@ export const passRoom = (name: string): number => MAX_WHY - passHeader(name).len
  * question says the owner's answer is pending and the ferret must wait).
  */
 export const passWords = (open: string | undefined, question: string, name: string): string | undefined => {
-  const asked = question.trim();
+  const asked = passQuoted(question);
   const header = passHeader(name);
   if (open === undefined) {
     const first = `${header}\n${asked}`;

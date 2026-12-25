@@ -144,6 +144,7 @@ import {
   PASS_SAFETY_LINE,
   passedFerret,
   passKey,
+  passQuoted,
   passRequestId,
   passRoom,
   passTitle,
@@ -424,7 +425,7 @@ export class AsksService {
       if (words === undefined) {
         if (!open)
           throw new AskRefusedError(
-            `your question is ${String(question.trim().length)} characters and the owner's item holds ${String(passRoom(label.name))}: shorten it and ask again`,
+            `your question is ${String(passQuoted(question).length)} characters (each line is quoted) and the owner's item holds ${String(passRoom(label.name))}: shorten it and ask again`,
             'invalid',
           );
         throw new AskRefusedError(

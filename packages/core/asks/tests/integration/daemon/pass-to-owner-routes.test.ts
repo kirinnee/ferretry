@@ -56,7 +56,7 @@ describe('the item is on the ferret’s own list, with a box to write in', () =>
     const item = board.items.find(each => each.id === r.id);
     expect(item).toMatchObject({ kind: 'reply', ask: { kind: 'open-question' }, raisedBy: 'daemon' });
     expect(item?.subject).toBe('tess works by itself and needs you');
-    expect(item?.why).toBe('tess asks:\nMay I delete the old build?');
+    expect(item?.why).toBe('tess asks:\n> May I delete the old build?');
   });
 });
 
