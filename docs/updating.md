@@ -141,10 +141,39 @@ The test build turns the passkey off, keeps pairing codes for two hours and star
 
 ### Going back to an older build
 
-A newer build may change the shape of a database in your Ferretry folder, for example by adding a table. An older build then refuses that database and leaves it as it is, and the part of Ferretry that needs it does not work.
-Putting the old programs back is therefore not enough.
+A newer build may change the shape of a database in your Ferretry folder, for example by adding a table. An older build then refuses that database and leaves it as it is, and the part of Ferretry that needs it does not work. Putting the old programs back is therefore not enough, and Ferretry makes the copy itself.
 
-To go back you need a copy of the Ferretry folder (`~/.ferretry`, or the folder `FY_HOME` names) made **before** the update, with the daemon stopped. What you did after the copy is not in it.
+**The copy before an update.** A daemon whose build is not the one that had the folder last copies it, under the folder's lock and before it opens a single file, into `backups/<time>-<version it came from>-<commit stamp>/` inside the Ferretry folder. It is the same code however the daemon was started (`fy update`, a package manager, a service restart).
+
+- **What it holds:** `state/`, `config/` and `home.json`, databases whole with their `-wal`. A `copy.json` inside lists every file with its size, the rules the copy followed and what they left out.
+- **What it never holds:** whatever a plugin declares private (sign-ins, device keys, tokens, the vault, ledgers of money spent, the daemon's identity), because a copy would be a second place a credential lies and an old device list would let a revoked device in again; and whatever another program writes (a harness's own home, the shared chat history pool, the conversation leases `fy history claim` writes), because a copy of a file somebody keeps writing is stale the moment it is made. One list, `composeCopySkips`, built from the plugins' own declarations.
+- **Who can read it:** it holds your chats and settings, so it is a second place they lie. Folders are `0700`, files `0600`: you alone. To remove a copy, delete its folder; `fy update` and the daemon's log say where it lies.
+- **Whole before it has a name:** it is written under a temporary name; the file count and sizes must equal the list, and every database must open from the copy and pass `PRAGMA quick_check`. Otherwise it is removed and the start is refused with one sentence; nothing in the folder was changed. A database another program has open is waited for about ten seconds, then named with its process id (Linux; macOS has no way to ask).
+- **Room is counted first:** copy + reserve (the biggest file plus 64 MB). Not enough and the stored forms differ from the last build's: the start is refused with the number to free. Not enough but the forms are the same: it starts without a copy and says so in the log. `fy update` counts this with the same function and sentence before it swaps anything, from the rules the running daemon last wrote (`state/kernel/copy-rules.json`); a daemon that never wrote them is not counted for, and the new daemon decides.
+- **A refused start, or one that went on with no copy, says so where you look.** The sentence is on the error stream and in the log, and the daemon leaves it in `backups/last-start.json` (owner-only), so `fy daemon status` repeats it when no daemon answers ("the last start was refused: …") and while one does ("start    the last start went on without a copy of your data: …"). The next start that copied, or needed no copy, removes it. Under systemd a refused start is not restarted (the unit says `RestartPreventExitStatus=78`), so it is not a loop; under launchd the daemon waits idle instead of exiting.
+- **Once per home as it lies:** a record of the build that opened the folder last (`state/kernel/last-build.json`: version, commit stamp, a digest of every stored form, whether it ever served) is written right after the copy is whole and before the folder opens. A start that dies after it copies nothing more; one that dies before it copies again (still one copy of that pair). A copy is never reused: it is only ever of the folder as it lies now.
+- **Two copies are kept.** An older one goes only after the new build served, and the newest copy of a folder whose build had served is never removed by the program.
+
+**The way back.** `fy update` calls the new build healthy when it reports the right version **and** refuses no more stores than the old one did (`/healthz` says `refusedStores`, a number). Otherwise it stops the new daemon, puts the old programs back, leaves **one request** (`backups/put-back-request.json`) naming the copy THIS update's new daemon made, and starts the old daemon, which at its start, under the lock, before it opens anything:
+
+- looks first at every private file it can read and at every configuration file it declares: one the newer build wrote in a form this build cannot read (and, for configuration, that differs from the copy) stops the put-back **before anything moves**, with the names; the start is refused and the one thing to do is to start the newer build again. A stop **keeps the request**: its sentence tells you to do one thing and start again, and with the request gone the old build would serve on what the new one touched without a word. A request meant for another build is removed by the build that finds it, so starting the newer one ends it;
+- counts the room it needs (the files it writes, counted like a copy of them: the set-asides are renames and free nothing) **before the first move**, and stops with the same kind of sentence as a copy when there is not enough; free the room and start again;
+- waits about ten seconds for a program that has a database open and then names it and its process id; end it and start again: the request is still there, so the data is put back then;
+- sets aside, never deletes: what the new build changed or added in `state/` goes whole into `backups/undone-<time>/`, and the copy's `state/` takes its place; a database goes back as one unit (main file, `-wal`, `-shm`; a `-wal` the copy lacks is set aside too);
+- leaves exactly as they are: every private place, every place another program writes, and all of `config/` (a right narrowed a minute ago must not become wide again by itself);
+- keeps a journal (`backups/put-back-journal.json`), so a start that dies halfway is finished by the next one and no start serves a half put-back folder. A rename is not durable until its folder is synced, and the journal says "done up to here", so every folder a rename changed is synced **before** each journal write and before the end, and `backups/` after the journal is removed: a power loss never leaves a journal ahead of its renames. A newer build that finds a journal under way says which version can finish it and moves nothing. A name in the request or the journal is input: one plain copy name inside `backups/`, never a link, made from this very build; a path outside `state/` is refused.
+
+It says "rolled back to X, which is serving" only when the programs, the data and the serving all proved (the same `refusedStores` measure holds); otherwise one sentence with one way out. The health deadline of 30 seconds does not count a start that is copying or putting back while it keeps making progress (at most thirty minutes more; measured on a server, with 16 files written and synced side by side, the copy of 10 MB in 615 files took 0.9 s, 100 MB in 6 108 files 5.5 s and 1 GB in 61 040 small files 71 s; one file at a time it was 11 s, 40 s and 6 minutes. A start that is dead, hung, or not copying anything never gets the extra time: only a copy that is seen to grow, or a put-back that is seen to move, does). The way back is automatic only inside the update's own run, only when the new daemon was never healthy, and only for a copy that update's new daemon made.
+
+**What this does not do.**
+
+- **What you did after the copy is not in it.** It is set aside in `backups/undone-<time>/`, never deleted by Ferretry. It can hold whole chats, only you can read it (`0700`/`0600`), and you may delete that folder when you no longer need it: the sentence after a put-back says where it is and says this.
+- **Going back by hand with an older `config/` can bring back a wider right** than you have now. The copy keeps the older files; put one back only after reading it.
+- **Homebrew keeps no previous version**, so there are no old programs to put the data back for: the sentence says so and where the copy lies.
+- **The first update onto a build that has this** cannot put data back: the old build has no put-back code. The sentence says so.
+- **A build older than this piece writes no record**, so B → such a build → B makes no new copy.
+- **An undeclared secret with an innocent name** in a file no plugin declares is in neither list ([Security](security/update-copy.md)).
+- **macOS** has no `/proc`: nobody can prove no other program has a database open, so the copy does not try.
 
 Without a copy there is no safe way back. Keep your folder as it is and install the build that wrote it, or a newer one: a database that was only refused is still whole.
 
@@ -318,8 +347,7 @@ Every self-update is the same transaction:
    report that installed version within 30 seconds. Wrong, unreadable or older versions fail validation.
    A newly discovered newer major leaves the running daemon up and prints recovery instructions.
 6. **Roll back** when it does not: `nix profile rollback`, or putting the previous standalone binary
-   back, then try to restart and check whether the previous version serves. That puts back the programs only, and a version that answers does not prove that every database
-   opened: see [Going back to an older build](#going-back-to-an-older-build).
+   back, then restart the old daemon, which puts the copy of your data back (the new daemon made it before it opened the folder) and is judged by the same measure as the new one: right version, no more refused stores than before. Homebrew has no old programs: see [Going back to an older build](#going-back-to-an-older-build).
 7. **Report** the outcome. The new daemon reads the report file and shows it in the app.
 
 The restart in step 4 is made by the `fy` that is running the update — the **previous** release — so

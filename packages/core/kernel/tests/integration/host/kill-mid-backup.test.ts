@@ -106,6 +106,7 @@ for (const killAfter of [1, 5, 40]) {
       skips: SKIPS,
       formats: [],
       configs: [],
+      binary: 'fy',
       nowMs: NOW + 600_000,
       disk: nodeCopyDisk(),
     });
@@ -122,6 +123,7 @@ for (const killAfter of [1, 5, 40]) {
       skips: SKIPS,
       formats: [],
       configs: [],
+      binary: 'fy',
       nowMs: NOW + 700_000,
       disk: nodeCopyDisk(),
     });
