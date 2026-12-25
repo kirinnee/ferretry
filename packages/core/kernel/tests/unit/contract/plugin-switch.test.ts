@@ -7,7 +7,6 @@ import {
   PluginSwitchAnswerSchema,
   PluginSwitchBodySchema,
   planSwitch,
-  shownOnSwitch,
   SIMPLE_MODE_ON_NOTE,
   SimpleModePlanSchema,
   simpleModeOf,
@@ -55,29 +54,18 @@ describe('planSwitch', () => {
     });
     expect(plan).toEqual({ kind: 'refused', refusal: { kind: 'core', title: 'GATE' } });
   });
-  test('topics ride the work switch: turning them on says all three, turning them off says only them', () => {
+  test('a work plugin is switched alone: turning it on says only it, never the other two', () => {
     const base = { graph, running: running({}), withDependents: false, withNeeds: false } as const;
     expect(planSwitch({ ...base, subject: subject('topics'), to: 'on' })).toEqual({
       kind: 'ok',
       ids: ['topics'],
-      shown: ['board', 'agenda', 'topics'],
-      together: true,
+      shown: ['topics'],
     });
     expect(planSwitch({ ...base, subject: subject('topics'), to: 'off' })).toEqual({
       kind: 'ok',
       ids: ['topics'],
       shown: ['topics'],
-      together: false,
     });
-  });
-  test('what is said to start leaves out a work plugin its own off line keeps off, never one the switch writes', () => {
-    const plan = { ids: ['board'], shown: ['board', 'agenda', 'topics'] };
-    expect(shownOnSwitch(plan, 'work: on\n')).toEqual(['board', 'agenda', 'topics']);
-    expect(shownOnSwitch(plan, 'plugins:\n  topics: off\n')).toEqual(['board', 'agenda']);
-    expect(
-      shownOnSwitch({ ids: ['topics'], shown: ['board', 'agenda', 'topics'] }, 'plugins:\n  topics: off\n'),
-    ).toEqual(['board', 'agenda', 'topics']);
-    expect(shownOnSwitch(plan, 'work: [')).toEqual(['board', 'agenda', 'topics']);
   });
   test('off: what is running and needs it is named first; confirmed, it goes along; stopped ones are not named', () => {
     const base = {
@@ -95,7 +83,6 @@ describe('planSwitch', () => {
       kind: 'ok',
       ids: ['base', 'mid'],
       shown: ['base', 'mid'],
-      together: false,
     });
     expect(planSwitch({ ...base, running: running({}), withDependents: false })).toMatchObject({
       kind: 'ok',
@@ -120,22 +107,6 @@ describe('planSwitch', () => {
       ids: ['mid'],
     });
   });
-  test('turning any work plugin on says all three, because Work comes on as one; off says only the one', () => {
-    const base = { graph, running: running({}), withDependents: false, withNeeds: false } as const;
-    expect(planSwitch({ ...base, subject: subject('board'), to: 'on' })).toEqual({
-      kind: 'ok',
-      ids: ['board'],
-      shown: ['board', 'agenda', 'topics'],
-      together: true,
-    });
-    expect(planSwitch({ ...base, subject: subject('agenda'), to: 'off' })).toMatchObject({
-      shown: ['agenda'],
-      together: false,
-    });
-  });
-});
-
-describe('the plugins.yaml text a switch leaves', () => {
   test('an unreadable file, or one that is not a map of on/off, is "unreadable"', () => {
     expect(switchedPluginsText('plugins: [oops\n', ['a'], 'off')).toEqual({ kind: 'unreadable' });
     expect(switchedPluginsText('plugins:\n  a: maybe\n', ['a'], 'off')).toEqual({ kind: 'unreadable' });
@@ -160,6 +131,48 @@ describe('the plugins.yaml text a switch leaves', () => {
     expect(switchedPluginsText('', ['board'], 'off')).toEqual({ kind: 'same' });
     const off = switchedPluginsText('work: on\n', ['board'], 'off');
     expect(off.kind === 'text' ? off.text : '').toContain('board: off');
+  });
+});
+
+describe('three independent work plugins on one work line', () => {
+  const on = (existing: string, id: string): Record<string, unknown> => {
+    const edit = switchedPluginsText(existing, [id], 'on');
+    return edit.kind === 'text'
+      ? ((parsePluginsFile(edit.text) as Record<string, unknown> | undefined) ?? {})
+      : { same: true };
+  };
+  test.each(['board', 'agenda', 'topics'])(
+    'from an empty file, turning %s on writes work: on and an off line for the other two',
+    id => {
+      const file = on('', id) as { work?: string; plugins: Record<string, string> };
+      expect(file.work).toBe('on');
+      const others = ['board', 'agenda', 'topics'].filter(other => other !== id);
+      expect(others.map(other => file.plugins[other])).toEqual(['off', 'off']);
+      expect(file.plugins[id]).toBeUndefined();
+    },
+  );
+  test('with work on and one plugin off by its own line, turning that one on only turns its line to on; the others are not touched', () => {
+    const file = on('work: on\nplugins:\n  agenda: off # mine\n  topics: off\n', 'agenda') as {
+      work?: string;
+      plugins: Record<string, string>;
+    };
+    expect(file).toMatchObject({ work: 'on', plugins: { agenda: 'on', topics: 'off' } });
+    const edit = switchedPluginsText('work: on\nplugins:\n  agenda: off # mine\n', ['agenda'], 'on');
+    expect(edit.kind === 'text' ? edit.text : '').toContain('# mine');
+  });
+  test('with work on and no line, turning one on is the same: the others are already on', () => {
+    expect(switchedPluginsText('work: on\n', ['board'], 'on')).toEqual({ kind: 'same' });
+  });
+  test('turning a second one on later turns its off line to on, and the first stays on', () => {
+    const first = switchedPluginsText('', ['board'], 'on');
+    const text = first.kind === 'text' ? first.text : '';
+    const file = on(text, 'topics') as { work?: string; plugins: Record<string, string> };
+    expect(file).toMatchObject({ work: 'on', plugins: { agenda: 'off', topics: 'on' } });
+    expect(file.plugins.board).toBeUndefined();
+  });
+  test('an off line a person left with work off is kept as off when the other one comes on', () => {
+    const file = on('plugins:\n  board: on\n', 'agenda') as { work?: string; plugins: Record<string, string> };
+    expect(file).toMatchObject({ work: 'on', plugins: { board: 'off', topics: 'off' } });
   });
 });
 
