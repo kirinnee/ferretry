@@ -78,6 +78,19 @@ describe('done --result on an agenda', () => {
     expect(after.agenda.whereWeAre).toContain('We went with the small one.');
   });
 
+  test('a long result is cut at a word and says where the rest is', async () => {
+    const lead = agentIn('f-fin-long');
+    const topic = await topicOf(lead, 'Finish long');
+    const id = await raise(lead, item(topic, 'Say it long', {}));
+    const long = 'The change is in and the checks all passed. '.repeat(20).trim();
+    await topics.finishAgenda(id as never, long, { requestId: 'fin-long', by: 'f-fin-long' });
+    const tail = '… The rest is in the tab What came out.';
+    const where = (await readOf(id)).agenda.whereWeAre;
+    expect(where.length).toBeLessThanOrEqual(320);
+    expect(where.endsWith(tail)).toBe(true);
+    expect(where.slice(0, -tail.length)).toMatch(/passed\.$/u);
+  });
+
   test('the same words again are one write', async () => {
     const lead = agentIn('f-fin-2');
     const topic = await topicOf(lead, 'Finish twice');

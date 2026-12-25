@@ -50,6 +50,8 @@ const LONG_ENOUGH_MS = 5 * 60_000;
 const RECENT_MS = 60 * 60_000;
 /** After a turn ends the agenda reminder may still send the ferret to raise its own item; the Board waits this long before it speaks for it. */
 const GRACE_MS = 30_000;
+/** However busy its ferret is, the Board tells the owner once this long has passed since the job finished (a lead whose turns never leave a quiet half minute). */
+const UPPER_MS = 30 * 60_000;
 
 const said = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -95,13 +97,16 @@ export class ResultService {
         return;
       }
       const ferret = effectiveAssignee(task);
+      const overdue = this.ports.now() - Date.parse(finish.at) >= UPPER_MS;
       const endedAt = this.ended.get(ferret);
       // The five minutes count from the later of the finish and the ferret's last turn end: a ferret that is writing its own item in the turn the
       // reminder opened is working, however long ago the job was finished.
       const late = this.ports.now() - Math.max(Date.parse(finish.at), endedAt ?? 0) >= LONG_ENOUGH_MS;
       // The quiet since its last turn ended holds even for a job finished long ago: the reminder is still on its way.
-      if (endedAt !== undefined && this.ports.now() - endedAt < GRACE_MS) return;
-      if (!late && (await this.ports.working(ferret))) return;
+      if (!overdue) {
+        if (endedAt !== undefined && this.ports.now() - endedAt < GRACE_MS) return;
+        if (!late && (await this.ports.working(ferret))) return;
+      }
       await this.tellOnce(task, finish, ferret);
       this.waiting.delete(id);
     } catch (error) {
