@@ -1228,7 +1228,8 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
 
   The words that wait (`state/board/held-lines.json`, `lib/work/lead-lines.ts`) go out once, as soon as the ferret runs again by whatever way; a newer plan, a newer answer or a task that is over
   drops them. The question starts nothing: it shows the way by the ferret's own page. One the owner closed does not come back for the same stop; another answer of theirs asks again. While the
-  ferrets are not all read yet (right after a start, or with a damaged record) nobody is called gone: the words wait, with the note on the task. GAP: such a wait has no question, however long it lasts;
+  ferrets are not all read yet (right after a start, or with a damaged record) nobody is called gone: the words wait, with the note on the task. If the file itself is damaged it stays as it is and nothing is kept: the
+  answer still counts, the note and the question say that it could not be kept, and the owner writes the ferret a line. GAP: such a wait has no question, however long it lasts;
   a ferret stopped between the look and the send (about a
   second), or while Asks tries a send again, is started all the same; and the board's other messages (reminders, notices) still speak as the owner. Both need a kind of caller of the board's own
   in Mailbox.

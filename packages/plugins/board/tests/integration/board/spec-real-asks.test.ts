@@ -109,6 +109,8 @@ const rigged = async (
     ferret?: Extract<LineFacts['lead'], object> | 'running';
     /** The records of the ferrets are not all read yet: nobody is found. */
     loading?: boolean;
+    /** Nobody knows a name for the ferret. */
+    nameless?: boolean;
   } = {},
 ) => {
   const made = await topics.createTopic(
@@ -166,6 +168,7 @@ const rigged = async (
       },
     } as never,
     store: world.store,
+    names: { nameOf: async ferret => (options.nameless === true ? ferret : 'nova') },
     machineId: world.ports.machineId as never,
     serial: new KeyedSerial(),
     diagnostics: { warn: message => void warned.push(message) },
@@ -772,7 +775,13 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
     return await Promise.all(
       found.rows.map(async row => {
         const read = await topics.readAgenda(row.id as never, { existing: false });
-        return { id: row.id, etag: read?.etag, context: read?.agenda.context ?? '', round: read?.agenda.rounds.at(-1) };
+        return {
+          title: read?.agenda.title,
+          id: row.id,
+          etag: read?.etag,
+          context: read?.agenda.context ?? '',
+          round: read?.agenda.rounds.at(-1),
+        };
       }),
     );
   };
@@ -926,7 +935,8 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
     const [item] = await lineItems(set, task);
     expect(item?.context).toContain('the Warden stopped its ferret');
     expect(item?.round?.action).toEqual({ type: 'got-it' });
-    expect(item?.round?.after).toContain('on its own page');
+    expect(item?.round?.after).toContain('Start Nova on its own page');
+    expect(item?.title).toBe('Nova has stopped.');
     const reply = { etag: item?.etag as never, reply: { type: 'got-it' } } as const;
     await topics.answerAgenda('asks', item?.id as never, reply, { ...meta(), by: 'host' });
     await set.drain();
@@ -960,6 +970,37 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
     expect((await toldAbout(task)).map(line => line.text)).toEqual([
       'The owner approved the spec of &F322 (version 1): go on with it.',
     ]);
+  });
+
+  test('without a name, or gone for good, the item says whose ferret it is', async () => {
+    const nameless = await raised(id(340), 'lead-340', { ferret: BY_WARDEN as never, nameless: true });
+    await nameless.reply(nameless.agenda, 'approve');
+    await nameless.drain();
+    expect((await lineItems(nameless, id(340))).map(each => each.title)).toEqual([
+      'The ferret of Task F340 has stopped.',
+    ]);
+    const gone = { ended: 'gone', causes: { kind: 'absent' } };
+    const lost = await raised(id(341), 'lead-341', { ferret: gone as never });
+    await lost.reply(lost.agenda, 'approve');
+    await lost.drain();
+    expect((await lineItems(lost, id(341)))[0]?.round?.after).not.toContain('Start');
+    expect((await lineItems(lost, id(341))).map(each => each.title)).toEqual(['Find a new ferret for Task F341']);
+  });
+
+  test('they closed the question, and for one look nobody can tell who stopped it: the closed one does not come back', async () => {
+    const task = id(342);
+    const set = await raised(task, 'lead-342', { ferret: BY_WARDEN as never });
+    await set.reply(set.agenda, 'approve');
+    await set.drain();
+    const [item] = await lineItems(set, task);
+    const reply = { etag: item?.etag as never, reply: { type: 'got-it' } } as const;
+    await topics.answerAgenda('asks', item?.id as never, reply, { ...meta(), by: 'host' });
+    await set.drain();
+    set.options.ferret = { ended: 'stopped', causes: { kind: 'unavailable' } } as never;
+    await set.lead.look();
+    set.options.ferret = BY_WARDEN as never;
+    for (let look = 0; look < 3; look += 1) await set.lead.look();
+    expect(await lineItems(set, task)).toEqual([]);
   });
 
   test('who stopped it cannot be read for one look: the same question is open again after it', async () => {

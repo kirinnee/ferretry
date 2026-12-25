@@ -23,13 +23,14 @@ export interface LeadLinesPorts {
   readonly lead: (ferret: string) => Promise<LineFacts['lead']>;
   readonly held: {
     lines(): Promise<readonly HeldLine[]>;
-    keep(task: TaskId, line: HeldLine | undefined): Promise<void>;
+    /** `false`: it could not be kept, and trying again does not help. */
+    keep(task: TaskId, line: HeldLine | undefined): Promise<boolean>;
   };
   /** Sends as the owner: it starts a stopped ferret. The same send id is one line. */
   readonly tell: (ferret: string, line: string, sendId: string) => Promise<void>;
   readonly note: (task: TaskId, text: string, requestId: string) => Promise<void>;
-  /** Asks the owner about it and answers the question's key; the same trouble is one question. */
-  readonly ask: (task: Task, held: HeldLine, stop: LeadStop) => Promise<string>;
+  /** Asks the owner about it and answers the question's key; the same trouble is one question. `kept`: whether the words go out by themselves later. */
+  readonly ask: (task: Task, held: HeldLine, stop: LeadStop, kept: boolean) => Promise<string>;
   readonly close: (key: string) => Promise<void>;
   readonly warn: (message: string) => void;
 }
@@ -62,9 +63,12 @@ export class LeadLines {
       if (rule.do === 'hold' && verb !== 'park') {
         const { version, line, sendId } = said;
         const held: HeldLine = { task: id, version, verb, line, sendId };
-        await this.ports.held.keep(id, held);
-        await this.note(said, 'it waits until its ferret runs again');
-        await this.askAbout(held, rule.stop).catch((error: unknown) => this.later(held, error));
+        const kept = await this.ports.held.keep(id, held);
+        await this.note(
+          said,
+          kept ? 'it waits until its ferret runs again' : 'it could not be kept for its ferret: tell it yourself',
+        );
+        await this.askAbout(held, rule.stop, kept).catch((error: unknown) => this.later(held, error));
       } else await this.note(said, 'its ferret does not run, so it was not told');
       return 'done';
     });
@@ -90,13 +94,13 @@ export class LeadLines {
     if (rule.do === 'hold') await this.askAbout(held, rule.stop);
   }
 
-  private async askAbout(held: HeldLine, stop: LeadStop | undefined): Promise<void> {
+  private async askAbout(held: HeldLine, stop: LeadStop | undefined, kept = true): Promise<void> {
     if (stop === undefined) return;
     if (held.asked?.code === stop.code && held.asked.at === stop.at) return;
     const task = await this.ports.task(held.task);
     if (!stillMeant(task, held)) return;
     const { asked: before } = held;
-    const key = await this.ports.ask(task, held, stop);
+    const key = await this.ports.ask(task, held, stop, kept);
     if (before !== undefined && before.key !== key) await this.ports.close(before.key);
     const asked = { key, code: stop.code, ...(stop.at === undefined ? {} : { at: stop.at as Instant }) };
     await this.ports.held.keep(held.task, { ...held, asked });

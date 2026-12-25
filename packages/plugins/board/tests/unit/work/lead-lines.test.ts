@@ -33,6 +33,8 @@ const played = () => {
   const state = {
     read: async () => kept,
     write: async (_file: unknown, value: HeldLinesFile) => {
+      // As the kernel does it: a damaged file is never written over.
+      if (!kept.ok) throw new Error('store_damaged');
       kept = { ok: true, value };
     },
   };
@@ -57,12 +59,12 @@ const played = () => {
       seen.told.push(`${ferret} ${sendId}: ${line}`);
     },
     note: async (_task, text) => void seen.notes.push(text),
-    ask: async (_task, line, { code }) => {
+    ask: async (_task, line, { code }, kept) => {
       if (set.askFails > 0) {
         set.askFails -= 1;
         throw new Error('Asks is off');
       }
-      seen.asked.push(code);
+      seen.asked.push(kept ? code : `${code} not kept`);
       return `key-${String(line.version)}-${code}`;
     },
     close: async key => void seen.closed.push(key),
@@ -175,6 +177,20 @@ describe('a line for a stopped ferret', () => {
     await p.lines.look();
     expect(p.seen.told).toEqual(['lead-2 spec-answer-a1: go on with it.']);
   });
+});
+
+test('the file of the kept lines is damaged: the answer is over, its note says that nothing was kept, and it is asked about', async () => {
+  const p = played();
+  p.damage();
+  expect(await p.say()).toBe('done');
+  expect(await p.say({ task: { id: 'F3' as never, owner: 'lead-1' }, sendId: 'spec-answer-a2' })).toBe('done');
+  expect(p.seen.notes).toHaveLength(2);
+  expect(p.seen.notes[0]).toContain('it could not be kept for its ferret: tell it yourself');
+  expect(p.seen.asked).toEqual(['warden not kept', 'warden not kept']);
+  p.set.lead = 'running';
+  await p.lines.look();
+  expect(p.seen.told).toEqual([]);
+  expect(await p.say({ sendId: 'spec-answer-a3' })).toBe('tell');
 });
 
 test('the kept lines: one for each task, and a damaged file reads as none and says so', async () => {

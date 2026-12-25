@@ -364,6 +364,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     asks,
     ferrets,
     store,
+    names,
     machineId,
     serial,
     diagnostics,

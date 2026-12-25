@@ -25,14 +25,17 @@ export class HeldLines {
     return (await this.read()).lines;
   }
 
-  /** Keeps this line as the only one of its task, or none. */
-  async keep(task: HeldLine['task'], line: HeldLine | undefined): Promise<void> {
-    const now = await this.read();
+  /** Keeps this line as the only one of its task, or none. `false`: the file is damaged, so nothing is kept and the file stays as it is. */
+  async keep(task: HeldLine['task'], line: HeldLine | undefined): Promise<boolean> {
+    const read = await this.state.read(this.file);
+    if (!read.ok) return false;
+    const now = read.value ?? NONE;
     const others = now.lines.filter(each => each.task !== task);
-    if (line === undefined && others.length === now.lines.length) return;
+    if (line === undefined && others.length === now.lines.length) return true;
     await this.state.write(this.file, {
       ...now,
       lines: [...others, ...(line === undefined ? [] : [line])].slice(-KEPT),
     });
+    return true;
   }
 }

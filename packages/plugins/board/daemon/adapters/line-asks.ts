@@ -11,11 +11,20 @@ export const isLineEntry = (entry: string): boolean => entry.startsWith(LINES);
 const requestIdOf = (verb: string, key: string): string =>
   `board.${verb}.${createHash('sha256').update(key).digest('hex').slice(0, 40)}`;
 
+const NOT_KEPT = 'and write it what you decided, because your answer could not be kept for it';
+
 /** The one question about a ferret that is stopped while the owner's answer waits for it. It shows the way; nothing starts by it. */
 export class LineAsks {
   constructor(private readonly asks: Pick<AsksApiV2, 'raiseAgenda' | 'find' | 'show' | 'close'>) {}
 
-  async ask(task: Task, held: HeldLine, topic: AskRef, stop: LeadStop): Promise<string> {
+  /** `ferret`: its name, when it has one. `kept`: whether the answer goes to it by itself once it runs. */
+  async ask(
+    task: Task,
+    held: HeldLine,
+    topic: AskRef,
+    stop: LeadStop,
+    { ferret, kept }: { readonly ferret: string | undefined; readonly kept: boolean },
+  ): Promise<string> {
     const when = stop.at === undefined ? '' : `:${String(Date.parse(stop.at))}`;
     const trunk = boardKeyOf(`${LINES}${held.task}:v${String(held.version)}:${stop.code}${when}:n`);
     const last = (await this.known(trunk)).at(-1);
@@ -29,9 +38,12 @@ export class LineAsks {
     await this.asks.raiseAgenda(
       {
         agenda: {
-          title: `Start the ferret of ${clipAtWord(task.title, 28)}`,
+          title:
+            stop.code === 'gone'
+              ? `Find a new ferret for ${clipAtWord(task.title, 28)}`
+              : `${ferret ?? `The ferret of ${clipAtWord(task.title, 24)}`} has stopped.`,
           topic: AskIdSchema.parse(topic.id),
-          premise: `${did} ${name}, but its ferret does not run.`,
+          premise: `${did} ${name}, but ${ferret ?? 'its ferret'} ${stop.code === 'gone' ? 'is gone' : 'does not run'}.`,
           context: `Task: ${formatTaskRef(task)}\nWhy: ${stop.why}.`,
           whereWeAre: `${name} waits: ${stop.why}.`,
           rounds: [
@@ -39,8 +51,8 @@ export class LineAsks {
               action: { type: 'got-it' },
               after:
                 stop.code === 'gone'
-                  ? 'Nothing starts by this answer. Ask any ferret to take over this task: it goes on from where it stands.'
-                  : 'Nothing starts by this answer. Start its ferret on its own page: it then gets your answer and goes on.',
+                  ? 'Nothing starts by this answer. Ask a ferret you started yourself in this project to take this task over: it goes on from where it stands.'
+                  : `Nothing starts by this answer. Start ${ferret ?? 'its ferret'} on its own page: ${kept ? 'it then gets your answer and goes on' : NOT_KEPT}.`,
             },
           ],
           links: { tasks: [task.id], artifacts: [] },
