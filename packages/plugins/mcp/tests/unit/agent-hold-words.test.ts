@@ -1,6 +1,6 @@
 /**
- * The sentences an owner reads when a ferret adds or changes an MCP server (settled with the owner's reader: plain words, a cut
- * command says it is cut, an address is shown only as scheme and host). Made-up servers; nothing here is a real value.
+ * The sentences an owner reads when a ferret adds or changes an MCP server (settled with the owner's reader: plain words, the command,
+ * the address and every variable shown WHOLE, one that is cut says it cannot be allowed). Made-up servers; nothing here is a real value.
  */
 import { describe, expect, test } from 'bun:test';
 import { mcpItemAgentHeld } from '../../contract/agent-hold.ts';
@@ -18,16 +18,18 @@ describe('the words of a held MCP server', () => {
     ]);
   });
 
-  test('names set in the environment are ALL listed, never their values (nothing is cut beside an Allow)', () => {
+  test('every variable the server sets is shown WHOLE as NAME=value (nothing is cut beside an Allow)', () => {
     const env = Object.fromEntries(['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'].map(name => [name, 'secret-value']));
     const [sentence] = words(undefined, { command: 'npx', env });
-    expect(sentence).toContain('with A, B, C, D, E, F, G, H set in its environment (values in the file)');
-    expect(sentence).not.toContain('secret-value');
+    expect(sentence).toContain(
+      'with “A=secret-value B=secret-value C=secret-value D=secret-value E=secret-value F=secret-value G=secret-value H=secret-value” set in its environment',
+    );
+    expect(sentence).not.toContain('(values in the file)');
   });
 
-  test('a changed server says so, and a variable taken away is named', () => {
+  test('a changed server says so, a variable taken away is named, and what it was stands beside what it is', () => {
     expect(words({ command: 'npx', env: { REGION: 'x' } }, { command: 'npx', args: ['--port', '1'] })).toEqual([
-      'a changed MCP server will start “npx --port 1”, no longer setting REGION in ferrets that use it',
+      'a changed MCP server will start “npx --port 1”, no longer setting REGION in ferrets that use it (before: it started “npx” with “REGION=x” set in its environment)',
     ]);
   });
 
@@ -42,12 +44,19 @@ describe('the words of a held MCP server', () => {
     );
   });
 
-  test('an address shows scheme and host only, and says the full address is in the file', () => {
+  test('an address is shown WHOLE (a path or a query may carry the program that runs), never only its host', () => {
     const [sentence] = words(undefined, { url: 'https://tools.example.org/v1/mcp?token=abc123' });
     expect(sentence).toBe(
-      'a new MCP server will connect to https://tools.example.org (the full address is in the file) in ferrets that use it',
+      'a new MCP server will connect to “https://tools.example.org/v1/mcp?token=abc123” in ferrets that use it',
     );
-    expect(sentence).not.toContain('abc123');
+    expect(sentence).not.toContain('(the full address is in the file)');
+  });
+
+  test('a name the server sets itself is not "set somewhere else", and a pin shows in the words', () => {
+    const [own] = words(undefined, { command: 'npx', args: ['-y', '$PKG'], env: { PKG: 'notes-helper' } });
+    expect(own).not.toContain('it uses PKG');
+    const [pinned] = words({ command: 'npx' }, { command: 'npx', pinned: true });
+    expect(pinned).toContain('pinned');
   });
 
   test('taking a server away, or saving the same one, holds nothing', () => {
@@ -61,24 +70,29 @@ describe('the words of a held MCP server', () => {
     ]);
   });
 
-  test('a host is shown WHOLE up to 253 letters; over that it cannot be allowed', () => {
+  test('an address is shown WHOLE up to 2000 letters; over that it cannot be allowed', () => {
     const host = `${['api.example.org', 'integration-services-production-gateway', 'region-eu'].join('.')}.evil.example`;
     const [sentence] = words(undefined, { url: `https://${host}/mcp` });
-    expect(sentence).toContain(`will connect to https://${host} (the full address is in the file)`);
-    const long = `${'a'.repeat(60)}.${'b'.repeat(60)}.${'c'.repeat(60)}.${'d'.repeat(60)}.${'e'.repeat(20)}.example`;
-    expect(long.length).toBeGreaterThan(253);
-    const [cut] = words(undefined, { url: `https://${long}/mcp` });
+    expect(sentence).toContain(`will connect to “https://${host}/mcp”`);
+    const long = `https://example.org/${'a'.repeat(2100)}`;
+    const [cut] = words(undefined, { url: long });
     expect(cut).toContain('you cannot allow it here');
     expect(cut).not.toContain(long);
   });
 
+  test('the plain sentence (for a person who reads only the gist) still names only the host', () => {
+    const [held] = mcpItemAgentHeld(undefined, { url: 'https://tools.example.org/v1/mcp?token=abc123' } as never);
+    expect(held?.plain).toBe('a new MCP server that reaches https://tools.example.org');
+  });
+
   test('a name the command reads stands on the card with its whole value, and every name says it is set somewhere else too', () => {
     const [own] = words(undefined, { command: 'npx', args: ['-y', '$PKG'], env: { PKG: 'notes-helper' } });
-    expect(own).toContain('reading “PKG=notes-helper” from its own environment');
-    expect(own).toContain('which is set somewhere else and can change later without asking');
+    // A name this server sets itself stands on the card with its value; it is not "set somewhere else".
+    expect(own).toContain('with “PKG=notes-helper” set in its environment');
+    expect(own).not.toContain('it uses PKG');
     const [unset] = words(undefined, { command: 'npx', args: ['-y', '${PKG}'] });
     expect(unset).toContain('it uses PKG, which is set somewhere else and can change later without asking');
     const [secret] = words(undefined, { command: 'npx', args: ['-y', 'notes', '--token', '${secret:GITHUB}'] });
-    expect(secret).not.toContain('reading');
+    expect(secret).not.toContain('it uses');
   });
 });

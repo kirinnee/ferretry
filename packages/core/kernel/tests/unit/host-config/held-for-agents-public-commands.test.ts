@@ -6,6 +6,8 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { cannotBeAllowed, heldForAgentsSentences } from '../../../host/config/held-for-agents.ts';
+import { mcpItemAgentHeld } from '../../../../../plugins/mcp/contract/agent-hold.ts';
+import type { McpItem } from '../../../../../plugins/mcp/contract/wire.ts';
 
 const SHA40 = ['3f2a9c1d8e', '7b6a5f4e3d', '2c1b0a9f8e', '7d6c5b4a39'].join('');
 const DIGEST = ['9a8b7c6d5e4f3a2b', '1c0d9e8f7a6b5c4d', '3e2f1a0b9c8d7e6f', '5a4b3c2d1e0f9a8b'].join('');
@@ -61,14 +63,15 @@ const USUAL: readonly string[] = [
   'npx -y notes-helper --token ${secret:NOTES}',
   'tool --token-file /run/secrets/notes',
   'tool --token $NOTES_TOKEN',
+  `nix run github:NixOS/nixpkgs/${SHA40}#hello`,
 ];
 
 /**
  * KNOWN LOST (counted, not hidden): a command that the shared masking rule (`credential-words`, std) reads as a key by its look
- * and not by a credential word. One of 47 public commands today: a 40-letter commit sha glued into a flake reference. The cure
- * is a look-of-a-key change in the shared rule, not in this one (lizzette: more than 2 would mean the rule costs too much).
+ * and not by a credential word. None of 47 public commands today: round T's rule "a 40-letter hex word is a version" shows the
+ * flake reference with a commit sha whole, so that command is in USUAL now. A command that loses its Allow again is listed here.
  */
-const KNOWN_LOST: readonly string[] = [`nix run github:NixOS/nixpkgs/${SHA40}#hello`];
+const KNOWN_LOST: readonly string[] = [];
 
 const sentenceOf = (command: string): string => {
   const [sentence] = heldForAgentsSentences(
@@ -92,9 +95,80 @@ describe('the usual public commands keep their Allow', () => {
       expect(sentence).toContain(command);
     });
   }
-  test('the count: only the known one lost its Allow, 1 of 47', () => {
+  test('the count: none of 47 lost its Allow', () => {
     const lost = [...USUAL, ...KNOWN_LOST].filter(command => cannotBeAllowed(sentenceOf(command)));
     expect(lost).toEqual([...KNOWN_LOST]);
     expect(USUAL.length + KNOWN_LOST.length).toBeGreaterThanOrEqual(40);
+  });
+});
+
+/**
+ * The same, with the ENVIRONMENT and the ADDRESS a real server carries (yasmina): an ordinary server that sets `NODE_ENV=production`,
+ * a region, a log level or a `${secret:NAME}` keeps its Allow, and an ordinary address (path, query, port) is shown whole with one.
+ * Made-up hosts and ids. These go through the real MCP words, not a sentence written here.
+ */
+const ENV_SERVERS: readonly McpItem[] = [
+  {
+    command: 'npx',
+    args: ['-y', '@modelcontextprotocol/server-github'],
+    env: { GITHUB_PERSONAL_ACCESS_TOKEN: '${secret:GITHUB}' },
+  },
+  { command: 'npx', args: ['-y', '@notionhq/notion-mcp-server'], env: { NODE_ENV: 'production' } },
+  {
+    command: 'npx',
+    args: ['-y', 'notes-helper'],
+    env: { LOG_LEVEL: 'debug', NODE_ENV: 'production', TZ: 'America/Los_Angeles' },
+  },
+  { command: 'uvx', args: ['mcp-server-fetch'], env: { NOTES_REGION: 'eu-west-1' } },
+  { command: 'uvx', args: ['--python', '3.12', 'mcp-server-git'], env: { PYTHONUNBUFFERED: '1' } },
+  {
+    command: 'npx',
+    args: ['-y', '@modelcontextprotocol/server-brave-search'],
+    env: { BRAVE_API_KEY: '${secret:BRAVE}' },
+  },
+  { command: 'node', args: ['/Users/name/tools/server.js'], env: { HOME: '/Users/name', DEBUG: 'mcp:*' } },
+  { command: 'npx', args: ['-y', 'notes-helper'], env: { npm_config_registry: 'https://registry.npmjs.org/' } },
+  { command: 'docker', args: ['run', '-i', '--rm', `ghcr.io/example/mcp@sha256:${DIGEST}`], env: { TZ: 'UTC' } },
+  { command: 'bun', args: ['x', 'notes-helper'], env: { PATH: '/usr/local/bin:/usr/bin:/bin' } },
+];
+const ADDRESSES: readonly string[] = [
+  'https://mcp.example.com/sse',
+  'https://api.example.com/v1/mcp',
+  'http://localhost:3000/mcp',
+  'https://example.com/mcp?tools=files,search',
+  'https://mcp.example.com:8443/mcp',
+];
+/** KNOWN LOST (counted, not hidden): an address with a uuid in its path reads as a key by its look in the shared rule (the same point as the nix sha). */
+const KNOWN_LOST_ADDRESSES: readonly string[] = [`https://mcp.example.com/v1/${UUID}/sse`];
+const mcpWords = (item: McpItem): string => {
+  const [sentence] = heldForAgentsSentences(
+    { heldForAgents: () => mcpItemAgentHeld(undefined, item) },
+    'mcp/x.yaml',
+    undefined,
+    {},
+  );
+  return sentence ?? '';
+};
+
+describe('ordinary servers keep their Allow with their environment and their address', () => {
+  for (const server of ENV_SERVERS) {
+    test(`allowed, environment shown whole: ${server.command} ${(server.args ?? []).join(' ').slice(0, 50)} ${Object.keys(server.env ?? {}).join(',')}`, () => {
+      const sentence = mcpWords(server);
+      expect(cannotBeAllowed(sentence)).toBe(false);
+      for (const [name, value] of Object.entries(server.env ?? {})) expect(sentence).toContain(`${name}=${value}`);
+    });
+  }
+  for (const url of ADDRESSES) {
+    test(`allowed, address shown whole: ${url}`, () => {
+      const sentence = mcpWords({ url });
+      expect(cannotBeAllowed(sentence)).toBe(false);
+      expect(sentence).toContain(url);
+    });
+  }
+  test(`the count with environment and address: ${String(ENV_SERVERS.length)} servers and ${String(ADDRESSES.length + KNOWN_LOST_ADDRESSES.length)} addresses, only the known one lost`, () => {
+    const lostServers = ENV_SERVERS.filter(server => cannotBeAllowed(mcpWords(server)));
+    const lostAddresses = [...ADDRESSES, ...KNOWN_LOST_ADDRESSES].filter(url => cannotBeAllowed(mcpWords({ url })));
+    expect(lostServers).toEqual([]);
+    expect(lostAddresses).toEqual([...KNOWN_LOST_ADDRESSES]);
   });
 });

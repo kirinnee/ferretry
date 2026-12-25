@@ -328,6 +328,23 @@ describe('WorkService.move', () => {
     should(stored(world, F1).work?.stage).equal('work');
   });
 
+  it('should say what else holds a task back from built, and nothing when only the review is missing', async () => {
+    // Arrange
+    const free = at('work');
+    const waiting = { ...at('work'), dependsOn: [{ task: { id: 'F2' }, until: 'shipped' as const }] };
+    const world = workWorld([waiting, boardTask({ id: 'F2' })]);
+
+    // Act
+    const nothing = await world.work.otherwiseRefused(free);
+    const other = await world.work.otherwiseRefused(waiting);
+
+    // Assert
+    should(nothing).be.undefined();
+    should(other?.code).equal('blocked-by');
+    should(other?.message).containEql('&F2');
+    should(stored(world, F1).work?.stage).equal('work');
+  });
+
   it('should refuse the start of the work while what the task waits on is not done, and allow parking', async () => {
     // Arrange
     const waiting = { ...at('spec'), dependsOn: [{ task: { id: 'F2' }, until: 'shipped' as const }] };
@@ -360,8 +377,8 @@ describe('WorkService.move', () => {
     await world.work.move(F1, { stage: 'work' }, OWNER);
     await world.work.move(F2, { stage: 'work' }, OWNER);
 
-    // Assert: raised exactly once for the topic, and no approval was asked for either task
-    should(world.raised.autonomy.map(draft => draft.topic)).deepEqual([TOPIC]);
+    // Assert: starting work raises no topic question (it follows the owner's yes to a second plan), and no approval was asked
+    should(world.raised.autonomy).have.length(0);
     should(world.raised.approvals).have.length(0);
   });
 

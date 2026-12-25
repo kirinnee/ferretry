@@ -1,0 +1,30 @@
+
+  >_ OpenAI Codex (v0.170.0)
+     ~/project
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› | name | size |
+  | --- | --- |
+  | ant | 3 |
+
+  made-up default · ~/project
+                                                       ⚠ 1 warning · f2 to view

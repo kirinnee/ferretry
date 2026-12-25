@@ -20,7 +20,7 @@
  * already has its focus task, and a start refused earlier leaves no task behind. **A board failure never
  * fails a start**: the session starts, and what could not be done is said (`notes`) instead.
  */
-import { taskTitleFor, deriveTaskTitle } from './task-title.ts';
+import { deriveTaskTitle, NEW_WORK_TITLE, taskTitleFor } from './task-title.ts';
 import {
   type BoardProjectId,
   type Task,
@@ -35,12 +35,15 @@ import {
   UNFILED_PROJECT_ID,
 } from '../../../contract/index.ts';
 import type { BoardSwitchReader } from '../projects/board-switch.ts';
+import type { AlertAbout } from './alert-sends.ts';
 import { effectiveAssignee } from './authority.ts';
 import { BoardError } from './errors.ts';
 import { taskCategory } from './graph.ts';
 import type { BoardDiagnostics, ProjectBoards, ProjectAdopter, FerretFocus } from './ports.ts';
 import type { BoardService, TaskHolders, SignalDoneOutcome } from './service.ts';
 import { clip } from './signal-done.ts';
+import { roundStartLine, standingKey, unreviewedDoneWords } from '../work/review-gate.ts';
+import { type ReviewMarks, reviewStandingOf } from '../work/review-marks.ts';
 
 /** The longest ask a task keeps; a longer brief is cut, and the brief field says so. */
 const MAX_ASK_LENGTH = MAX_TASK_BRIEF_LENGTH;
@@ -92,7 +95,11 @@ export interface FerretTasksPorts {
   /** The shipped command name, so every command a note prints exists after a rename. */
   readonly bin: string;
   /** Says something to a ferret as the board (Conversation, when it is on); `key` makes a resend one message. Absent: it is only logged. */
-  readonly tell?: (ferret: string, message: string, key: string) => Promise<void>;
+  readonly tell?: (ferret: string, message: string, key: string, about?: AlertAbout) => Promise<void>;
+  /** Which tasks a round passed: a done at work with no pass is told the one next step (absent: nothing is asked). */
+  readonly reviews?: Pick<ReviewMarks, 'standing'>;
+  /** Asks the owner about a task no review can run for, BEFORE the gate is read; `words` when the gate's own sentence would not be true. */
+  readonly unreviewed?: (task: TaskId) => Promise<{ readonly words?: string; readonly key?: string }>;
 }
 
 /** Where a delegated task's parent came from: the brief that names it, or the lead's explicit focus task. */
@@ -154,6 +161,8 @@ const normalisedTitle = (title: string): string =>
 export interface StartedFerret {
   readonly ferret: string;
   readonly name?: string | undefined;
+  /** The title the ferret itself was started with (`--name`): the owner's or the lead's own words for the work. */
+  readonly title?: string | undefined;
   /** The brief as given; a `fy new`'s is its delegation's. */
   readonly brief: string;
   /** The starting ferret (`config.parent`); absent when the owner started it. */
@@ -177,6 +186,14 @@ export interface OpenedTask {
 /** A task's title: the session's name, else the brief's own, never its raw first words. */
 export const taskTitle = (name: string | undefined, brief: string): string =>
   (name === undefined ? null : deriveTaskTitle(name)) ?? taskTitleFor(brief, 'Task');
+
+/**
+ * The title a task is BORN with when a session starts with no task of its own named: the title the ferret was started with (`--name`),
+ * else what the brief says, else "New work". A ferret's name (what the start event carries as `name`) is its callsign, never a title: the
+ * owner reads a title as the work, and a callsign told him nothing about it ("Approve the plan: Maelee"). The lead names the task properly later.
+ */
+export const bornTitle = (brief: string, title?: string): string =>
+  (title === undefined ? null : deriveTaskTitle(title)) ?? deriveTaskTitle(brief) ?? NEW_WORK_TITLE;
 
 /** A brief as a task's ask: verbatim, cut only at the field's limit. */
 export const askOf = (text: string, source: string): TaskMessage => ({ text: clip(text, MAX_ASK_LENGTH), source });
@@ -462,7 +479,7 @@ export class FerretTasks {
       const task = await this.ports.board.spawn(
         id,
         startRequest({
-          title: taskTitle(start.name, brief),
+          title: bornTitle(brief, start.title),
           brief,
           ask: askOf(
             brief,
@@ -542,9 +559,11 @@ export class FerretTasks {
   private finishWords(task: Task, bin: string, ref: string): string {
     if (livePrs(task).some(pr => pr.state !== 'merged' && pr.state !== 'closed'))
       return `its PR is still open: wait for the merge (a green merge moves it to built), then \`${bin} task stage ${ref} done\``;
-    return task.work.kind === 'make'
+    if (task.work.kind !== 'make') return `\`${bin} task stage ${ref} done\``;
+    // A helper's task under the owner's ask takes the quick path once that ask is triaged: built, then done. The owner's own ask is judged by its triage.
+    return task.parent !== null
       ? `\`${bin} task stage ${ref} built\`, and then \`${bin} task stage ${ref} done\``
-      : `\`${bin} task stage ${ref} done\``;
+      : `if you triaged it tiny: \`${bin} task stage ${ref} built\`, and then \`${bin} task stage ${ref} done\`; otherwise its plan, a yes, and its rounds build it (${roundStartLine(task.id)})`;
   }
 
   /**
@@ -560,6 +579,9 @@ export class FerretTasks {
         to,
         `${formatTaskRef(task)} is still in New, so ${ferret}'s done moves nothing${held.kind === 'spec' ? '' : ' yet'}. ${held.sentence}${this.doneAgain(held.kind, task, to === ferret)}`,
         `still-new-${task.id}-${held.kind}`,
+        // The ferret that said done has ended its launch by that very done: this notice is what wakes it to triage the task, so it
+        // starts an ended ferret again (never one the owner or the Warden stopped: then it is a note on the task).
+        { task: task.id, start: true },
       );
     } catch (error) {
       this.ports.diagnostics.warn(`could not say that ${formatTaskRef(task)} is still in New: ${said(error)}`);
@@ -611,8 +633,35 @@ export class FerretTasks {
       this.ports.diagnostics.warn(`could not record ${ferret}'s done on its task: ${said(error)}`);
       return null;
     }
-    if (outcome !== null) await this.stillNew(ferret, outcome.task);
+    if (outcome !== null) {
+      await this.stillNew(ferret, outcome.task);
+      await this.stillUnreviewed(ferret, outcome.task);
+    }
     return outcome;
+  }
+
+  /**
+   * A done on a make task at work that no round passed moves nothing: say so to the ferret that signalled it or, for a helper's task,
+   * to its owner, with the one next step (the rounds), so it is never silent. Never rejects.
+   */
+  private async stillUnreviewed(ferret: string, task: Task): Promise<void> {
+    try {
+      if (this.ports.reviews === undefined || this.ports.tell === undefined) return;
+      const asked = await this.ports.unreviewed?.(task.id);
+      const standing = await reviewStandingOf(task, this.ports.reviews);
+      const words = unreviewedDoneWords(task, standing);
+      if (words === null) return;
+      const to = task.owner === ferret ? ferret : task.owner;
+      await this.ports.tell(
+        to,
+        `${ferret}'s done leaves ${formatTaskRef(task)} at work: ${asked?.words ?? words}`,
+        `unreviewed-done-${task.id}-v${String(task.work.spec?.version ?? 0)}-${asked?.key ?? standingKey(standing)}`,
+        // As `stillInNew`: the done itself ended it, so the next step starts it again. Where the owner is asked instead, it waits for him.
+        { task: task.id, start: asked?.key === undefined },
+      );
+    } catch (error) {
+      this.ports.diagnostics.warn(`could not say that ${formatTaskRef(task)} was not reviewed: ${said(error)}`);
+    }
   }
 
   /** The repository's board for a session on the Unfiled board; `null` when it stays where it is. */

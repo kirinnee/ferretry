@@ -11,6 +11,49 @@ const FAKE_KEY =
 
 const defSaying = (words: string, plain: string) => ({ heldForAgents: () => [{ words, plain }] });
 
+describe('a value under a key-like name in a hook is hidden, and so are the invisible marks', () => {
+  const V = 'kettle-sofa';
+  test.each([
+    [
+      'a header in JSON',
+      { hooks: { Stop: [{ type: 'http', url: 'https://hooks.example.org/n', headers: { 'X-Api-Key': V } }] } },
+    ],
+    ['an env in JSON', { hooks: { Stop: [{ type: 'command', command: 'x.sh', env: { MY_TOKEN: V } }] } }],
+    [
+      'an object in a list',
+      { hooks: { Stop: [{ type: 'http', url: 'https://hooks.example.org/n', headers: [{ Cookie: V }] }] } },
+    ],
+    ['a name with a dot', { hooks: { Stop: [{ type: 'command', command: 'x.sh', env: { 'corp.token': V } }] } }],
+  ])('%s: not in the words, new or old, and no Allow', (_name, item) => {
+    const def = {
+      heldForAgents: (_before: unknown, after: unknown) => [{ words: JSON.stringify(after), plain: 'a hook' }],
+    };
+    for (const [before, after] of [
+      [undefined, item],
+      [item, { ...item, extra: 1 }],
+    ] as const) {
+      const [sentence] = heldForAgentsSentences(def, 'hooks/x.yaml', before, after);
+      expect(sentence).not.toContain(V);
+      expect(cannotBeAllowed(sentence ?? '')).toBe(true);
+    }
+  });
+  test.each(['\uFE0F', '\u034F', '\u17B4'])('the invisible mark %j has no Allow', mark => {
+    expect(hideCredentialValues(`notes${mark}x`)).toBeUndefined();
+  });
+  test('a header with a secret name keeps its Allow', () => {
+    const item = {
+      hooks: {
+        Stop: [{ type: 'http', url: 'https://hooks.example.org/n', headers: { Authorization: 'Bearer ${secret:X}' } }],
+      },
+    };
+    const def = {
+      heldForAgents: (_before: unknown, after: unknown) => [{ words: JSON.stringify(after), plain: 'a hook' }],
+    };
+    const [sentence] = heldForAgentsSentences(def, 'hooks/x.yaml', undefined, item);
+    expect(cannotBeAllowed(sentence ?? '')).toBe(false);
+  });
+});
+
 describe('what an owner reads of a hold passes the kernel’s own masking first', () => {
   test('words that carry nothing a rule hides are shown as the rule wrote them', () => {
     const [sentence] = heldForAgentsSentences(
@@ -400,5 +443,27 @@ describe('a value after a credential word is hidden, and only a plain key is hid
       text: 'Authorization: Bearer ••••',
       hidden: true,
     });
+  });
+});
+
+describe('a value behind a flag inside a JSON list is hidden, and the name of a secret there keeps its Allow', () => {
+  const V = 'kettle-sofa';
+  const def = {
+    heldForAgents: (_before: unknown, after: unknown) => [{ words: JSON.stringify(after), plain: 'a hook' }],
+  };
+  const hook = (args: readonly string[]) => ({ hooks: { Stop: [{ type: 'command', command: 'tool', args }] } });
+  test.each([[['--api-key', V]]])('%j: not in the words, new or old, and no Allow', args => {
+    for (const [before, after] of [
+      [undefined, hook(args)],
+      [hook(args), hook([...args, 'more'])],
+    ] as const) {
+      const [sentence] = heldForAgentsSentences(def, 'hooks/x.yaml', before, after);
+      expect(sentence).not.toContain(V);
+      expect(cannotBeAllowed(sentence ?? '')).toBe(true);
+    }
+  });
+  test.each([[['--api-key', '${secret:X}']], [['--wide', 'x']], [['--port', '4000']]])('%j keeps its Allow', args => {
+    const [sentence] = heldForAgentsSentences(def, 'hooks/x.yaml', undefined, hook(args));
+    expect(cannotBeAllowed(sentence ?? '')).toBe(false);
   });
 });

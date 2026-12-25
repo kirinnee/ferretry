@@ -5,7 +5,7 @@ import { StateMachineMembers, StateOutageStore, StateWardenJevCheckLog } from '.
 import { exchangeSends, limitedFerrets, withLiveness, withRateLimited } from '../fleet.ts';
 import { onceFiled } from '../lib/filed-reports.ts';
 import { fleetAccountHealth } from '../lib/fleet-account-health.ts';
-import { conversationStuckInbox, conversationStuckInput } from '../stuck-ports.ts';
+import { conversationStuckInbox, conversationStuckInput, drivenFerrets } from '../stuck-ports.ts';
 import { keptJobsSection } from '../lib/focus-task.ts';
 import { INBOX_STUCK_REF, StuckInboxList } from '../lib/inbox-stuck-list.ts';
 import { INPUT_STUCK_REF, StuckInputList } from '../lib/input-stuck-list.ts';
@@ -76,6 +76,7 @@ function register({
     | 'loop'
     | 'outage'
     | 'mcpOutdated'
+    | 'driven'
   >;
 }) {
   /** The board as the Warden reads it (the sweep and the done check): off, no port. */
@@ -168,20 +169,19 @@ function register({
     inboxFix: late.inboxFix,
     // Board off (or not loaded): no port, so no card is reported orphaned and none is cleared.
     board: wardenBoard,
-    // The send ledgers: a sub-ferret overdue on a report its parent asked for is flagged `report_overdue`, nudged
-    // once, and its parent told (a ferret that declared a wait or said `signal done` is skipped).
+    // The send ledgers: an overdue sub-ferret is flagged `report_overdue`, nudged once, its parent told (waiting or done ferrets are skipped).
     exchanges: { sends: async ferret => await exchangeSends(conversation, ferret as FerretId) },
-    // A message of ours typed and never sent, and a queue stuck far past due (B187): both checks read Conversation's
-    // ledger and queue, act only through its verified paths, and list a ferret on ONE machine notice each.
+    // Our typed-and-unsent message and a queue stuck past due (B187): read from Conversation, acted on only through its verified paths, ONE notice each.
     stuckInput: conversationStuckInput(
       conversation,
       new StuckInputList(new StateMachineMembers(kernel.state, INPUT_STUCK_REF), machineNotices, nowIso),
       { record: (type, data) => kernel.log.info(type, data) },
-      ferrets,
+      drivenFerrets(ferrets, late),
     ),
     stuckInbox: conversationStuckInbox(
       conversation,
       new StuckInboxList(new StateMachineMembers(kernel.state, INBOX_STUCK_REF), machineNotices, nowIso),
+      drivenFerrets(ferrets, late),
     ),
     nowMs,
     capabilities: () => `${crypto.randomUUID()}${crypto.randomUUID().replaceAll('-', '')}`,

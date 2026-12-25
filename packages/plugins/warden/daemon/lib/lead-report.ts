@@ -31,10 +31,13 @@ export interface LeadFerret {
 /** Why a dead ferret was not started again. Each is a sentence the Warden already holds. */
 export type LeftWhy =
   | { readonly code: 'stopped' }
-  | { readonly code: 'hourly_cap'; readonly times: number; readonly cap: number }
+  | { readonly code: 'hourly_cap'; readonly times: number; readonly cap: number; readonly restart?: true }
   | { readonly code: 'breaker_open'; readonly until?: string }
   | { readonly code: 'cooldown' }
   | { readonly code: 'too_old' }
+  | { readonly code: 'held_too_long' }
+  | { readonly code: 'machine_busy' }
+  | { readonly code: 'internet_down' }
   | { readonly code: 'parent_stopped' }
   | { readonly code: 'crash_repeat' }
   | { readonly code: 'lease_held' }
@@ -51,7 +54,8 @@ type MoveRejectedWhy =
   | { readonly code: 'no_fresh_reading'; readonly reading: string }
   | { readonly code: 'cap'; readonly moves: number; readonly max: number }
   /** `approved`: the owner's approval was being carried out (it stays open and needs a new click), not a scheduled move. */
-  | { readonly code: 'jobs'; readonly jobs: string; readonly approved?: true }
+  /** `waitedMinutes`: how long the Warden gave them to end by themselves first (a scheduled move only; an approval cannot wait). */
+  | { readonly code: 'jobs'; readonly jobs: string; readonly approved?: true; readonly waitedMinutes?: number }
   | { readonly code: 'survivors'; readonly jobs: string }
   | { readonly code: 'refused'; readonly reason: string; readonly approved?: true }
   | { readonly code: 'proposal_refused'; readonly reason: string };
@@ -268,6 +272,8 @@ const refusal = (why: LeftWhy): string => {
     case 'stopped':
       return 'It was stopped on purpose (a person or a stop command), not by a crash, and the Warden never undoes a stop.';
     case 'hourly_cap':
+      if (why.restart === true)
+        return `The computer restarted, and the Warden had already started it again after a restart ${why.times} times in the last hour; it does that at most ${why.cap} times an hour, so a ferret that takes the computer down cannot loop.`;
       return `It was already started again ${why.times} times in the last hour; the Warden starts one ferret at most ${why.cap} times an hour so a crash cannot become a loop.`;
     case 'breaker_open': {
       const until = when(why.until);
@@ -277,6 +283,12 @@ const refusal = (why: LeftWhy): string => {
       return 'It was started again a moment ago, and the Warden waits before it starts the same ferret twice.';
     case 'too_old':
       return 'It died too long ago for the Warden to treat it as this crash.';
+    case 'held_too_long':
+      return 'The computer stayed too busy to start it for two hours, so the Warden left it.';
+    case 'machine_busy':
+      return 'The computer is busy, so it waits; the Warden starts it by itself when the computer is less busy.';
+    case 'internet_down':
+      return 'The internet is down, so it waits; the Warden starts it by itself when the internet is back.';
     case 'parent_stopped':
       return 'A ferret above it was stopped (or is gone), so a helper is not started again under it.';
     case 'crash_repeat':
@@ -340,6 +352,23 @@ function diedReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'died'
       ],
     };
   const { why } = cause.outcome;
+  if (why.code === 'machine_busy' || why.code === 'internet_down') {
+    const reason = why.code === 'machine_busy' ? 'the computer is busy' : 'the internet is down';
+    return {
+      kind: 'died',
+      ferret,
+      ownerLine: `It waits because ${reason}. It starts by itself.`,
+      happened: `${ferret.name} ${dying}. It waits because ${reason} and starts by itself.`,
+      why: refusal(why),
+      options: [
+        {
+          label: `Leave it: it starts by itself when ${why.code === 'machine_busy' ? 'the computer is less busy' : 'the internet is back'}`,
+          commands: [],
+        },
+        { label: 'Start it now yourself', commands: [resume(ferret)] },
+      ],
+    };
+  }
   const until = why.code === 'breaker_open' ? when(why.until) : undefined;
   const unknownStart = why.code === 'refused' && cause.doubt === 'start_unknown';
   const ownerLine = unknownStart
@@ -419,7 +448,7 @@ const moveRejectedWhy = (cause: Extract<LeadCause, { kind: 'move_rejected' }>): 
     case 'jobs':
       return why.approved === true
         ? `Its background jobs are still running (${why.jobs}). The Warden does not stop a ferret's background jobs yet, so approving it did not move it: the owner must approve again once they have ended.`
-        : `Its background jobs are still running (${why.jobs}). The Warden does not stop a ferret's background jobs yet, so it left it where it is and will check again.`;
+        : `Its background jobs are still running (${why.jobs})${why.waitedMinutes === undefined ? '' : ` after the Warden waited ${why.waitedMinutes} minutes for them to end`}. The Warden does not stop a ferret's background jobs yet, so it left it where it is and will check again.`;
     case 'survivors':
       return `These background jobs were still running after the Warden stopped them: ${why.jobs}.`;
     case 'proposal_refused':

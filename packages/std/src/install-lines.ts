@@ -11,8 +11,12 @@
  * all give version 4: no line here may use them.
  */
 
-/** The Homebrew cask of the 5.x line. */
-export const BREW_CASK = 'ferretry@5';
+/**
+ * The Homebrew cask of the 5.x line, by its FULL name (tap and cask). Homebrew 7 refuses the short name (`ferretry@5`) from a tap
+ * a person has not trusted ("Refusing to load cask ... from untrusted tap") and installs nothing; the full name trusts this one
+ * cask by itself and asks nothing. Seen on a fresh Mac, 2026-12-24.
+ */
+export const BREW_CASK = 'kirinnee/ferretry/ferretry@5';
 
 /** The release a tag names (`v5.0.1` -> `5.0.1`), or `undefined` for the preview, an rc, an unset tag or a spelling without the v. */
 export const releaseVersionOfTag = (tag: string | undefined): string | undefined =>
@@ -64,13 +68,51 @@ const optionsLead = (tag: string | undefined): string =>
 const GOING_BACK_ANCHOR = 'going-back-to-an-older-build';
 
 /**
+ * The commit of `scripts/release/nix-update.sh` that both lines below run: 40 lower-case hex characters, so the line runs
+ * exactly the script that was walked and never a later one.
+ *
+ * It is the one place that names the commit.
+ */
+export const NIX_UPDATE_SCRIPT_COMMIT = '7501aaf593e53264df862d04027cfa384eaded67';
+
+/** The script's address at that commit, on the repository the other lines of this file already name. */
+const nixUpdateScript = (): string =>
+  `https://raw.githubusercontent.com/kirinnee/ferretry/${NIX_UPDATE_SCRIPT_COMMIT}/scripts/release/nix-update.sh`;
+
+/** `entry` is the name of the profile entry on the machine (`v5`, or whatever it has). It lands in a line people paste into a shell. */
+const checkedEntry = (entry: string): string => {
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(entry))
+    throw new Error(
+      'a profile entry name begins with a letter or digit and holds only letters, digits, dot, underscore and hyphen',
+    );
+  return entry;
+};
+
+const nixScriptLine = (verb: 'update' | 'back', entry: string): string =>
+  `bash <(curl -fsSL --connect-timeout 30 --max-time 60 ${nixUpdateScript()}) ${verb} ${checkedEntry(entry)}`;
+
+/**
+ * THE ONE LINE that updates a Nix profile entry with a copy of the Ferretry folder first. The page note and
+ * docs/updating.md both show exactly this string, and a test holds the two equal, so a later change is this string and
+ * the doc line. The entry name must begin with a letter or digit (a leading dash would be an option) and hold only
+ * letters, digits, dot, underscore and hyphen; anything else throws.
+ */
+export const nixUpdateWithCopy = (entry: string): string => nixScriptLine('update', entry);
+
+/** The line that goes back to the copy the update made: the same script, the same entry check. docs/updating.md shows it. */
+export const nixBackToCopy = (entry: string): string => nixScriptLine('back', entry);
+
+const htmlText = (text: string): string =>
+  text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+
+/**
  * What the Nix tab says about updating: true for the line that is shown (docs/updating.md, "the rolling preview").
- * A newer build may change the files in the Ferretry folder and an older build can refuse a database that a newer one has changed, so the note promises
- * no way back by rolling the programs back: it asks for a copy of the folder first and links the section.
+ * A newer build may change the files in the Ferretry folder, and an older build can refuse a database that a newer one has changed,
+ * so the note promises no way back by rolling the programs back: it asks for a copy of the folder first, gives the one line and links the section.
  */
 const nixNote = (tag: string | undefined): string =>
   releaseVersionOfTag(tag) === undefined
-    ? `Before you take a newer build, stop the daemon (<code>fy daemon stop</code>) and copy your Ferretry folder: an older build can refuse a database that a newer one has changed. Then run <code>nix profile upgrade --refresh ${nixPackage(tag)}</code>, then <code>fy daemon restart</code>. <a href="https://github.com/kirinnee/ferretry/blob/rebuild/preview/docs/updating.md#${GOING_BACK_ANCHOR}">Going back to an older build</a>.`
+    ? `Before you take a newer build, copy your Ferretry folder: an older build can refuse a database that a newer one has changed. This line stops the daemon, makes the copy, updates and restarts the daemon: <code class="line">${htmlText(nixUpdateWithCopy(nixPackage(tag)))}</code> <a href="https://github.com/kirinnee/ferretry/blob/rebuild/preview/docs/updating.md#${GOING_BACK_ANCHOR}">Going back to an older build</a>.`
     : 'Updates with <code>fy update</code>, no config to edit.';
 
 /**
