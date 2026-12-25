@@ -125,7 +125,7 @@ import { recordWardenAsk, recordWardenJevCheck, wardenAskActor, wardenHistory, w
 import type { WardenAnomaly, WardenDetectResult } from './detect.ts';
 import type { WardenReadScope } from './ferret-view.ts';
 import { detectAnomalies, fingerprintAnomalies, isWardenScannableStatus } from './detect.ts';
-import { type DrivenSighting, drivenSightings } from './driven-sightings.ts';
+import { type DrivenLook, type DrivenSighting, drivenSightings } from './driven-sightings.ts';
 import {
   planWardenEscalations,
   planWardenRemedy,
@@ -1188,10 +1188,19 @@ export class WardenSweepService {
     nowMs: number,
     config: WardenConfig,
     fleet: readonly WardenFleetSession[],
+    look: DrivenLook,
   ): Promise<void> {
     if (this.ports.driven === undefined) return;
     try {
-      await this.ports.driven.tell(drivenSightings(scannable, nowMs, wardenDetectOptions(config), fleet));
+      await this.ports.driven.tell(
+        drivenSightings(
+          scannable,
+          nowMs,
+          { ...wardenDetectOptions(config), loadFactor: loadFactor(this.ports.fleet.hostLoad?.()) },
+          fleet,
+          look,
+        ),
+      );
     } catch (error) {
       this.ports.journal.record('fleet.warden_driven_unread', {
         reason: error instanceof Error ? error.message : String(error),
@@ -1223,7 +1232,6 @@ export class WardenSweepService {
       { ...wardenDetectOptions(config), loadFactor: loadFactor(this.ports.fleet.hostLoad?.()) },
       fleet,
     );
-    if (options.force || config.enabled) await this.tellDriven(scannable, nowMs, config, fleet);
     const unwatched = !this.settings.supervisesMonitors
       ? 'unsupervised'
       : this.ports.fleet.monitorStalled?.() === true
@@ -1272,6 +1280,13 @@ export class WardenSweepService {
     state = reviveRun.state;
     const moveRun = await this.moveLimited(state, fleet, config, nowMs);
     state = moveRun.state;
+    // After the revive and the move, and after the machine's one unwatched line is known: what they started or moved is no longer
+    // what was seen, and a stalled monitor is no ferret's fault.
+    if (options.force || config.enabled)
+      await this.tellDriven(scannable, nowMs, config, fleet, {
+        unwatched: unwatched !== undefined,
+        handled: new Set([...reviveRun.revived, ...moveRun.moved]),
+      });
     const anomalies = detected.anomalies.filter(
       anomaly =>
         !reviveRun.revived.has(anomaly.sessionId) &&

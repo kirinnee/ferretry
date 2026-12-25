@@ -42,7 +42,7 @@ describe('the table', () => {
       'known-screens',
       'safe-command-question',
       'start-again',
-      'dead-monitor-waits-wreckage',
+      'dead-monitor-and-waits',
     ]);
     should(by('never')).eql([
       'idle',
