@@ -76,9 +76,11 @@ const parseStatus = (text: string): readonly string[] => {
 };
 
 /** The command words that mean "a commit was made or brought here by hand", and those a pull writes (other people's work). */
-const MADE = /^(?:commit|cherry-pick|revert|am)\b/u;
+const MADE = /^(?:commit(?! \(merge\))|cherry-pick|revert|am)\b/u;
 const REPLAYED = /\((?:pick|reword|squash|fixup|edit)\)/u;
-const JOINED = /^merge (?!origin\/|upstream\/|FETCH_HEAD)/u;
+/** A merge by hand, one with conflicts too; never one of a remote's branch, which brings other people's work. */
+const JOINED =
+  /^(?:merge (?!origin\/|upstream\/|FETCH_HEAD)|commit \(merge\): (?!.*(?:remote-tracking|' of |origin\/|upstream\/)))/u;
 
 class NotNow extends Error {}
 
@@ -108,7 +110,7 @@ export class GitChangeRead {
         // Only git's own words for it are "no git": a folder it will not open (another owner, a broken repository) may still have one.
         return inside.stderr.includes('not a git repository')
           ? { kind: 'unread', lacks: 'git', why: 'the folder has no git' }
-          : { kind: 'unread', lacks: 'log', why: 'git cannot open the folder' };
+          : { kind: 'unread', lacks: 'folder', why: 'git cannot open the folder' };
       }
       if (inside.stdout.trim() !== 'true')
         return { kind: 'unread', lacks: 'log', why: 'the folder is not a working copy' };

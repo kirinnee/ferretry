@@ -154,6 +154,21 @@ describe('the real change of a folder since a task began', () => {
     expect(await world.read()).toMatchObject({ commits: [side], files: [{ path: 'b.ts', lines: 1 }] });
   });
 
+  test('leaves out a merge with conflicts that brought other people’s work, and counts one of a side branch', async () => {
+    const world = await folderWith();
+    const other = join(parent, `${String(made)}-theirs`);
+    await run('git', ['clone', '-q', world.folder, other]);
+    await writeFile(join(other, 'src/badge.ts'), 'THEIRS\ntwo\nthree\n');
+    await world.git(AFTER, '-C', other, 'commit', '-q', '-am', 'theirs');
+    await world.write('src/badge.ts', 'MINE\ntwo\nthree\n');
+    const mine = await world.commit(AFTER, 'mine');
+    await expect(world.git(AFTER, 'pull', '-q', '--no-rebase', '--no-edit', other, 'main')).rejects.toThrow();
+    await world.write('src/badge.ts', 'BOTH\ntwo\nthree\n');
+    await world.git(AFTER, 'add', '-A');
+    await world.git(AFTER, 'commit', '-q', '--no-edit');
+    expect(await world.read()).toMatchObject({ commits: [mine], files: [{ path: 'src/badge.ts', lines: 2 }] });
+  });
+
   test('counts only the linked commits when some are linked, and names the rest', async () => {
     const world = await folderWith();
     await world.write('a.ts', 'a\n');
@@ -191,7 +206,7 @@ describe('the real change of a folder since a task began', () => {
     expect(await empty.read()).toMatchObject({ commits: [first], files: [{ path: 'a.ts', lines: 1 }] });
     const broken = await folderWith();
     await writeFile(join(broken.folder, '.git/config'), '[core\n');
-    expect(await broken.read()).toMatchObject({ kind: 'unread', lacks: 'log' });
+    expect(await broken.read()).toMatchObject({ kind: 'unread', lacks: 'folder' });
   });
 
   test('says "not now" when git takes too long or cannot start, and nothing about the change', async () => {

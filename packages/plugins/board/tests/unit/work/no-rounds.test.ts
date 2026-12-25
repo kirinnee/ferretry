@@ -1,7 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { type Task, type WorkBlock, workSpecOf } from '../../../contract/index.ts';
-import { whyNoRounds } from '../../../daemon/lib/work/no-rounds.ts';
+import { roundsHere } from '../../../daemon/lib/work/no-rounds.ts';
 import { named, plural, type RealChange } from '../../../daemon/lib/work/real-change.ts';
 import { workTask } from '../../support/work.ts';
 
@@ -18,74 +18,78 @@ const SPLIT = workSpecOf({ version: 1, markdown: '## Goal\n\nsaid\n\n## Plans\n\
 const child = (stage: WorkBlock['stage'], over: Partial<Task> = {}): Task =>
   workTask({ stage }, { id: 'F2' as never, ...over });
 
-const ask = async (over: {
-  task?: Task | undefined;
+const PARENT = workTask({ spec: SPLIT }, { id: 'F1' as never });
+const linkedTo = (task: Task, links: Partial<Task['links']>): Task => ({ ...task, links: { ...task.links, ...links } });
+
+const look = async (over: {
+  task?: Task;
   children?: readonly Task[];
   change?: RealChange;
   oneRuntime?: () => Promise<boolean | undefined>;
 }) =>
-  await whyNoRounds({
-    get: async () => ('task' in over ? over.task : workTask({ spec: SPLIT }, { id: 'F1' as never })),
+  await roundsHere({
     childrenOf: async () => over.children ?? [],
     change: async () => over.change ?? read(),
     oneRuntime: over.oneRuntime ?? (async () => false),
-    nowMs: () => 0,
-  })('F1' as never);
+  })(over.task ?? PARENT);
 
-describe('why no review can run for a task', () => {
-  it('should say each of the three reasons when it is known', async () => {
-    should(await ask({ change: { kind: 'unread', lacks: 'git', why: 'no git' } })).equal('no-git');
-    should(await ask({ oneRuntime: async () => true })).equal('one-runtime');
-    should(await ask({ children: [child('built'), child('done')] })).equal('empty-part');
-  });
-
-  it('should never guess: what cannot be read leaves rounds possible', async () => {
-    should(await ask({ task: undefined })).be.undefined();
-    should(await ask({ change: { kind: 'later', why: 'git took too long' } })).be.undefined();
-    should(await ask({ change: { kind: 'unread', lacks: 'log', why: 'no log' } })).be.undefined();
-    should(await ask({ oneRuntime: async () => undefined })).be.undefined();
-    should(
-      await ask({
-        oneRuntime: async () => {
-          throw new Error('Runtimes is off');
-        },
-      }),
-    ).be.undefined();
-  });
-
-  it('should call a part empty only when the plan was split, every part is finished and nothing of its own is there', async () => {
-    const done = [child('built')];
-    should(await ask({ children: [] })).be.undefined();
-    should(await ask({ children: [child('built'), child('work')] })).be.undefined();
-    should(await ask({ children: [child('built', { dropped: { at: 'x' } as never })] })).be.undefined();
-    should(await ask({ children: done, change: read({ commits: [SHA] }) })).be.undefined();
-    should(await ask({ children: done, change: read({ uncommitted: ['src/a.ts'] }) })).be.undefined();
-    should(await ask({ children: done, task: workTask({}, { id: 'F1' as never }) })).be.undefined();
-    // A commit linked to a finished part, in a folder they share, is that part's own work.
-    const linked = child('built');
-    const theirs = { ...linked, links: { ...linked.links, commits: [SHA.slice(0, 12)] } };
-    should(await ask({ children: [theirs], change: read({ commits: [SHA] }) })).equal('empty-part');
-  });
-
-  it('should ask once for a refusal, and again a few seconds later', async () => {
-    let now = 0;
-    let asked = 0;
-    const why = whyNoRounds({
-      get: async () => workTask({}, { id: 'F1' as never }),
-      childrenOf: async () => [],
-      change: async () => {
-        asked += 1;
-        return read();
-      },
-      oneRuntime: async () => true,
-      nowMs: () => now,
+describe('whether a review can run for a task', () => {
+  it('should say each of the three reasons when it is known, with the change it saw in the same look', async () => {
+    const noGit = { kind: 'unread', lacks: 'git', why: 'no git' } as const;
+    should(await look({ change: noGit })).deepEqual({ kind: 'none', why: 'no-git', change: noGit });
+    should(await look({ oneRuntime: async () => true })).deepEqual({
+      kind: 'none',
+      why: 'one-runtime',
+      change: read(),
     });
-    await why('F1' as never);
-    await why('F1' as never);
-    should(asked).equal(1);
-    now = 5_000;
-    should(await why('F1' as never)).equal('one-runtime');
-    should(asked).equal(2);
+    should(await look({ children: [child('built'), child('done')] })).have.property('why', 'empty-part');
+    should(await look({})).deepEqual({ kind: 'possible' });
+    should(await look({ change: { kind: 'unread', lacks: 'log', why: 'no log' } })).deepEqual({ kind: 'possible' });
+  });
+
+  it('should never take "not known" for "a review can run", and tell what passes by itself apart', async () => {
+    should(await look({ change: { kind: 'later', why: 'git took too long' } })).deepEqual({
+      kind: 'unknown',
+      why: 'git took too long',
+      later: true,
+    });
+    const down = async (): Promise<boolean> => {
+      throw new Error('Runtimes is not up');
+    };
+    should(await look({ oneRuntime: down })).deepEqual({
+      kind: 'unknown',
+      why: 'Runtimes is not up',
+      later: true,
+    });
+    should(await look({ oneRuntime: async () => undefined })).containEql({ kind: 'unknown', later: false });
+    should(await look({ change: { kind: 'unread', lacks: 'folder', why: 'gone' } })).deepEqual({
+      kind: 'unknown',
+      why: 'gone',
+      later: false,
+    });
+    const noLog = { kind: 'unread', lacks: 'log', why: 'no log' } as const;
+    should(await look({ change: noLog, children: [child('built')] })).containEql({ kind: 'unknown', later: false });
+  });
+
+  it('should call a part empty only when the plan was split, every part is finished and nothing of its own is known', async () => {
+    const done = [child('built')];
+    const possible: Parameters<typeof look>[0][] = [
+      { children: [child('built'), child('work')] },
+      { children: [child('built', { dropped: { at: 'x' } as never })] },
+      { children: done, change: read({ commits: [SHA] }) },
+      { children: done, change: read({ uncommitted: ['src/a.ts'] }) },
+      { children: done, task: workTask({}, { id: 'F1' as never }) },
+      // Work it made in another folder: known by its link alone.
+      { children: done, task: linkedTo(PARENT, { commits: ['b'.repeat(12)] }) },
+      {
+        children: done,
+        task: linkedTo(PARENT, { prs: [{ url: 'https://github.com/o/r/pull/1', state: 'open' } as never] }),
+      },
+    ];
+    for (const each of possible) should(await look(each)).deepEqual({ kind: 'possible' });
+    // A commit linked to a finished part, in a folder they share, is that part's own work.
+    const theirs = linkedTo(child('built'), { commits: [SHA.slice(0, 12)] });
+    should(await look({ children: [theirs], change: read({ commits: [SHA] }) })).have.property('why', 'empty-part');
   });
 });
 

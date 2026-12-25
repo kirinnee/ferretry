@@ -86,7 +86,7 @@ import { WorkService } from './lib/work/stage-service.ts';
 import { specWiring } from './spec-wiring.ts';
 import { startWiring } from './start-wiring.ts';
 import { reviewStandingOf } from './lib/work/review-marks.ts';
-import { changeOf, noRoundsOf, unreviewedWiring } from './unreviewed-wiring.ts';
+import { changeOf, unreviewedWiring } from './unreviewed-wiring.ts';
 import { githubWatchJob, type GithubWatch } from './lib/github/index.ts';
 import {
   BoardSwitchService,
@@ -336,14 +336,13 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   });
   // Work (E2): triage and stage moves, over the same ports and the board service's own task write.
   // Which tasks a round passed (`state/board/reviews.json`); with Loops off it holds nobody (there are no rounds).
-  const change = changeOf(kernel, ferrets);
   const reviews = new KernelReviewMarks(
     kernel.state,
     defs.reviews,
     () => needs.roundRoles().length > 0,
     async id => await store.get(id),
     diagnostics,
-    noRoundsOf({ store, change, roundRoles: needs.roundRoles, nowMs: () => kernel.clock.nowMs() }),
+    async id => await unreviewed.owned(id),
   );
   const workPorts = {
     store,
@@ -387,7 +386,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   // Work nobody else has looked at and no review can run for: the owner's one item about it.
   const unreviewed = unreviewedWiring({
     ports: workPorts,
-    change,
+    change: changeOf(kernel, ferrets),
+    roundRoles: needs.roundRoles,
     standing: async task => await reviewStandingOf(task, reviews),
     asks,
     projectName,

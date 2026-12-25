@@ -20,8 +20,8 @@ export type RealChange =
     }
   /** It could not be read this time (git timed out): ask again, nothing moves. */
   | { readonly kind: 'later'; readonly why: string }
-  /** It cannot be read at all: no git in the folder, or git keeps no log of it. */
-  | { readonly kind: 'unread'; readonly lacks: 'git' | 'log'; readonly why: string };
+  /** It cannot be read at all: no git in the folder, git keeps no log of it, or the folder itself cannot be found or opened. */
+  | { readonly kind: 'unread'; readonly lacks: 'git' | 'log' | 'folder'; readonly why: string };
 
 const SHORT_SHA = 10;
 export const shortSha = (sha: string): string => sha.slice(0, SHORT_SHA);

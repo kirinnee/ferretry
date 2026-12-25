@@ -1207,12 +1207,13 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   line and no revert sentence. Declared gaps: the words "Built, not reviewed" on the pages are a later piece; after a pass that a wait refused, the lead may commit more and then move the task by hand (the mark keeps the sha it passed on, for that later piece).
 
 - **No review can run here: the owner gets ONE item (`daemon/lib/work/no-review-service.ts`).** A make task that can have no rounds must not stand before a locked door. The three
-  reasons are read, never guessed (`no-rounds.ts`; what cannot be read counts as "rounds are possible"): `no-git` (git itself says the lead's folder is no repository),
-  `one-runtime` (whoever runs the rounds says so through `board.round-roles`, `oneRuntime`) and `empty-part` (the plan was split, every part is finished, nothing was committed for
-  the task itself). When a ferret then moves the task to built, or says done on it, the Board first raises "Built, not reviewed: <title>" and then refuses: what git says was committed
-  since the task began, why no review can run, how to get reviews, and two presses. **Accept without a review** moves the task to built as the OWNER's act; **Leave it open** moves nothing
+  reasons are read, never guessed (`no-rounds.ts`): `no-git` (git itself says the lead's folder is no repository),
+  `one-runtime` (whoever runs the rounds says so through `board.round-roles`, `oneRuntime`) and `empty-part` (the plan was split, every part is finished, and no commit or pull request of
+  the task itself is known). **Not known** (git too slow, the runtimes not up yet, the folder gone) is an answer of its own: an item the owner has stays open, he is not asked anew, and the ferret
+  reads that it is not known, never the step that takes its commits back. When a ferret then moves the task to built, or says done on it, the Board first raises "Built, not reviewed: <title>" and then refuses: what git says was committed
+  since the task began, why no review can run, how to get reviews, and two presses. The gate says "the owner gets an item" only after the item was found open, from that one look. **Accept without a review** moves the task to built as the OWNER's act (the reason names the newest commit he was asked about; if a wait or a hold came in between, he is asked once more); **Leave it open** moves nothing
   and writes on the task why it stands. The item belongs to one case (its raise key carries the plan's version, the reason and the newest commit), so a repeat finds it, and after "Leave it open"
-  only a new commit or another reason asks again. When a review has become possible (a second runtime was added) the open item closes itself on the Board's clock and the lead reads
+  only a new commit or another reason asks again (where git can show no commit, only a new version of the plan). When a review has become possible (a second runtime was added) the open item closes itself on the Board's clock and the lead reads
   "start its rounds". Nothing is stored for any of this. An item that could not be raised is said to the ferret as that, never as "the owner has it".
   **What was changed** (`daemon/adapters/change-read.ts`) is read from git's own log of the folder: the commits made there since the task (or its ferret) began, not those a pull brought; with
   commits linked to the task only those count. It cannot tell who made a commit in a folder several share, so the item says "in its folder since the task began". Declared gaps: commits a

@@ -97,7 +97,7 @@ export interface FerretTasksPorts {
   readonly tell?: (ferret: string, message: string, key: string) => Promise<void>;
   /** Which tasks a round passed: a done at work with no pass is told the one next step (absent: nothing is asked). */
   readonly reviews?: Pick<ReviewMarks, 'standing'>;
-  /** Asks the owner about a task no review can run for; `words` when the gate's own sentence would not be true. */
+  /** Asks the owner about a task no review can run for, BEFORE the gate is read; `words` when the gate's own sentence would not be true. */
   readonly unreviewed?: (task: TaskId) => Promise<{ readonly words?: string; readonly key?: string }>;
 }
 
@@ -633,10 +633,10 @@ export class FerretTasks {
   private async stillUnreviewed(ferret: string, task: Task): Promise<void> {
     try {
       if (this.ports.reviews === undefined || this.ports.tell === undefined) return;
+      const asked = await this.ports.unreviewed?.(task.id);
       const standing = await reviewStandingOf(task, this.ports.reviews);
       const words = unreviewedDoneWords(task, standing);
       if (words === null) return;
-      const asked = await this.ports.unreviewed?.(task.id);
       const to = task.owner === ferret ? ferret : task.owner;
       await this.ports.tell(
         to,

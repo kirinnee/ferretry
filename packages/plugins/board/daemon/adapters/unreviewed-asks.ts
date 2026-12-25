@@ -7,7 +7,7 @@ import {
   NOTICE_TITLE_LENGTH,
 } from '@ferretry/core-asks/contract/v2';
 import type { Task } from '../../contract/index.ts';
-import type { ItemState, OpenItem } from '../lib/work/no-review-service.ts';
+import { type ItemState, LEAVE_OPEN, type OpenItem } from '../lib/work/no-review-service.ts';
 import { allRows, boardKeyOf, entryOfKey } from './asks.ts';
 
 /** One press of the item, and what it does in a few words. */
@@ -74,14 +74,16 @@ export class UnreviewedAsks {
     );
   }
 
-  /** Whether the entry's item was ever raised, and whether it waits, was answered, or closed without an answer. */
+  /** How the entry's item stands ({@link ItemState}); `none` when it was never raised. */
   async state(entry: string): Promise<ItemState> {
     // Every state: a Find names only the open ones unless it is asked for the others.
     const [row] = (await this.asks.find({ key: boardKeyOf(entry), state: [...ASK_STATES], limit: 1 })).rows;
     if (row === undefined) return 'none';
     if (row.state === 'open') return 'open';
-    // Closed by the board itself (a review was possible for a while) is no answer; anything else is the owner's word, a dismissal too.
-    return (await this.asks.show(row.id))?.closeReason === 'withdrawn' ? 'closed' : 'answered';
+    const full = await this.asks.show(row.id);
+    const answer = full?.answer as { readonly effect?: unknown; readonly choice?: unknown } | undefined;
+    const settled = full?.closeReason === 'dismissed' || answer?.effect === 'dismiss' || answer?.choice === LEAVE_OPEN;
+    return settled ? 'answered' : 'again';
   }
 
   /** The open items whose entry starts with `prefix`, each with its close. */

@@ -15,7 +15,7 @@ import { as, boot, makeTask } from './harness.ts';
 const TOPIC = { ferret: 'f1', id: 'A7' };
 
 const world = async () => {
-  const machine = { oneRuntime: true };
+  const machine = { oneRuntime: true, down: false };
   const rounds = implementDaemon(
     definePlugin({
       id: 'rounds',
@@ -30,7 +30,16 @@ const world = async () => {
       build: () => ({
         hooks: {
           'board.round-roles': () => [
-            { id: 'rounds', item: { liveRoles: async () => [], oneRuntime: async () => machine.oneRuntime } },
+            {
+              id: 'rounds',
+              item: {
+                liveRoles: async () => [],
+                oneRuntime: async () => {
+                  if (machine.down) throw new Error('Runtimes is not up');
+                  return machine.oneRuntime;
+                },
+              },
+            },
           ],
         },
       }),
@@ -107,7 +116,10 @@ describe('a task no review can run for', () => {
     expect(built?.work?.stage).toBe('built');
     const moves = built?.history.filter(event => event.type === 'staged' && 'to' in event && event.to === 'built');
     expect(moves).toHaveLength(1);
-    expect(moves?.[0]).toMatchObject({ actor: { kind: 'owner' }, reason: 'the owner accepted it without a review' });
+    expect(moves?.[0]).toMatchObject({
+      actor: { kind: 'owner' },
+      reason: 'the owner accepted it without a review, at aaaaaaaaaa',
+    });
     await w.host.stop();
   });
 
@@ -139,6 +151,21 @@ describe('a task no review can run for', () => {
     expect(refused.status).toBe(409);
     expect(refused.body).toContain(`fy round start ${w.id}`);
     expect(w.items()).toHaveLength(0);
+    await w.host.stop();
+  });
+
+  test('his item stays while nobody can say, closes itself once a second runtime is there, and the lead reads what comes next', async () => {
+    const w = await world();
+    await w.build();
+    w.machine.down = true;
+    await w.jobs.get('board-sweep')?.run(new AbortController().signal);
+    expect(w.items()[0]?.state).toBe('open');
+    expect((await w.build()).body).toContain('The owner gets an item');
+    w.machine.down = false;
+    w.machine.oneRuntime = false;
+    expect((await w.build()).body).toContain(`fy round start ${w.id}`);
+    expect(w.items()[0]?.state).not.toBe('open');
+    expect(w.items()).toHaveLength(1);
     await w.host.stop();
   });
 

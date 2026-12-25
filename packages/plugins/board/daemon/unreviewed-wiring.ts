@@ -18,18 +18,18 @@ import { GitChangeRead } from './adapters/change-read.ts';
 import { AsksSpecTopics } from './adapters/spec-topics.ts';
 import { UnreviewedAsks } from './adapters/unreviewed-asks.ts';
 import type { BoardCaller } from './lib/board/index.ts';
-import { type DependencyPorts, waitingOn } from './lib/work/dependencies.ts';
 import {
   ACCEPT,
+  asksAgainWords,
   type ItemApplied,
   LEAVE_OPEN,
   type NoReviewItems,
   NoReviewService,
   parseNoReviewEntry,
 } from './lib/work/no-review-service.ts';
-import { whyNoRounds } from './lib/work/no-rounds.ts';
+import { roundsHere } from './lib/work/no-rounds.ts';
 import { named, plural, type RealChange, shortSha } from './lib/work/real-change.ts';
-import { NO_ROUNDS_REASON, type NoRoundsWhy, type ReviewStanding, type WhyNoRounds } from './lib/work/review-gate.ts';
+import { NO_ROUNDS_REASON, type NoRoundsWhy, type ReviewStanding } from './lib/work/review-gate.ts';
 
 type Ferrets = Pick<FerretsApi, 'get' | 'workFolder'>;
 
@@ -43,7 +43,7 @@ export const changeOf = (kernel: Pick<KernelPorts, 'spawn' | 'roots'>, ferrets: 
         ? await Promise.all([ferrets.get(holder.data), ferrets.workFolder(holder.data)])
         : [];
       if (ferret === undefined || place === undefined)
-        return { kind: 'unread', lacks: 'log', why: 'its folder cannot be found' };
+        return { kind: 'unread', lacks: 'folder', why: 'its folder cannot be found' };
       const since = Date.parse(ferret.createdAt) > Date.parse(task.createdAt) ? ferret.createdAt : task.createdAt;
       return await reader.read(
         place.folder,
@@ -57,32 +57,17 @@ export const changeOf = (kernel: Pick<KernelPorts, 'spawn' | 'roots'>, ferrets: 
   };
 };
 
-/** The answer to "can this task have rounds, and if not, why", for the review gate. */
-export const noRoundsOf = (needs: {
-  readonly store: {
-    get(id: TaskId): Promise<Task | undefined>;
-    childrenOf(ids: readonly TaskId[]): Promise<readonly Task[]>;
-  };
-  readonly change: (task: Task) => Promise<RealChange>;
-  readonly roundRoles: () => readonly RoundRolesSource[];
-  readonly nowMs: () => number;
-}): WhyNoRounds =>
-  whyNoRounds({
-    get: async id => await needs.store.get(id),
-    childrenOf: async ids => await needs.store.childrenOf(ids),
-    change: needs.change,
-    oneRuntime: async () => {
-      const [source] = needs.roundRoles();
-      return await source?.oneRuntime?.();
-    },
-    nowMs: needs.nowMs,
-  });
-
 /** How the owner gets reviews here, for each reason there are none. */
 const HOW_TO_GET_REVIEWS: Readonly<Record<NoRoundsWhy, string>> = {
   'one-runtime': 'To get reviews here, add a second runtime in Settings.',
   'no-git': 'To get reviews here, the folder has to be a git repository.',
-  'empty-part': 'Its work stands in the tasks it was split into: those are reviewed on their own.',
+  'empty-part': 'The work of the tasks it was split into is reviewed there, on its own.',
+};
+
+/** Why no review can run, for the owner. An empty part is only as empty as this folder and the task's links show. */
+const WHY: Readonly<Record<NoRoundsWhy, string>> = {
+  ...NO_ROUNDS_REASON,
+  'empty-part': 'no commit was found for its own part of the plan',
 };
 
 const asCode = (name: string): string => `\`${name}\``;
@@ -108,11 +93,16 @@ const changeWords = (change: RealChange): string => {
 };
 
 export interface UnreviewedNeeds {
-  readonly ports: DependencyPorts & {
-    readonly store: { get(id: TaskId): Promise<Task | undefined> };
+  readonly ports: {
+    readonly store: {
+      get(id: TaskId): Promise<Task | undefined>;
+      childrenOf(ids: readonly TaskId[]): Promise<readonly Task[]>;
+    };
     readonly clock: { now(): string };
   };
   readonly change: (task: Task) => Promise<RealChange>;
+  /** Whoever runs the rounds: it says whether this machine has a second runtime to review on. */
+  readonly roundRoles: () => readonly RoundRolesSource[];
   readonly standing: (task: Task) => Promise<ReviewStanding>;
   readonly asks: Pick<AsksApiV2, 'raiseAgenda' | 'find' | 'show' | 'close' | 'topicFields' | 'standingTopic'>;
   /** One message to a ferret, typed once per key. */
@@ -142,22 +132,28 @@ export function unreviewedWiring(needs: UnreviewedNeeds) {
   const items: NoReviewItems = {
     raise: async (entry, task, why, change) => {
       const ref = formatTaskRef(task);
+      const again = asksAgainWords(parseNoReviewEntry(entry)?.at ?? '').replace('the owner', 'you');
+      const found = change.kind === 'read' ? change.commits : [];
+      const lost = task.links.commits.filter(commit => !found.some(sha => sha.startsWith(commit)));
+      const linked =
+        lost.length === 0 ? '' : `Linked to it, but not found in its folder: ${named(lost.map(shortSha).map(asCode))}.`;
       await asks.raise(entry, {
         task,
         topic: await topicOf(task),
         about: 'Built, not reviewed',
-        premise: `Its ferret says ${ref} is built; nobody else has looked. No review can run here: ${NO_ROUNDS_REASON[why]}.`,
-        context: [`Task: ${ref}`, changeWords(change), HOW_TO_GET_REVIEWS[why]].filter(line => line !== '').join('\n'),
+        premise: `Its ferret says ${ref} is built; nobody else has looked. No review can run here: ${WHY[why]}.`,
+        context: [`Task: ${ref}`, changeWords(change), linked, HOW_TO_GET_REVIEWS[why]]
+          .filter(line => line !== '')
+          .join('\n'),
         whereWeAre: `${ref} waits at work until you accept it, or until a review can run.`,
         presses: [
           { id: ACCEPT, label: 'Accept without a review', detail: 'It counts as built on your word.' },
-          { id: LEAVE_OPEN, label: 'Leave it open', detail: 'It stays at work. A new commit asks you again.' },
+          { id: LEAVE_OPEN, label: 'Leave it open', detail: `It stays at work, and ${again}.` },
         ],
-        // An empty part holds nothing to review; anything else was checked by nobody but its own ferret.
-        recommended: why === 'empty-part' ? ACCEPT : LEAVE_OPEN,
+        recommended: LEAVE_OPEN,
         why:
           why === 'empty-part'
-            ? 'Nothing was made in this part itself, so there is nothing in it to review.'
+            ? 'It may have worked in another folder that is not linked to the task, so look before you accept it.'
             : 'Nobody but its own ferret has checked it, so look at it yourself before you accept it.',
         after: 'Accept moves the task to Built and tells its ferret. Leave it open changes nothing.',
       });
@@ -169,9 +165,12 @@ export function unreviewedWiring(needs: UnreviewedNeeds) {
   const service = new NoReviewService({
     get: async id => await needs.ports.store.get(id),
     standing: needs.standing,
-    change: needs.change,
+    rounds: roundsHere({
+      childrenOf: async ids => await needs.ports.store.childrenOf(ids),
+      change: needs.change,
+      oneRuntime: async () => await needs.roundRoles()[0]?.oneRuntime?.(),
+    }),
     otherwiseRefused: needs.otherwiseRefused,
-    waitsFor: async task => (await waitingOn(task, needs.ports)).map(each => formatTaskRef(each.ref)),
     items,
     moveAsOwner: async (id, request, requestId) => await needs.move(id, request, { kind: 'owner' }, requestId),
     note: needs.note,
@@ -180,6 +179,8 @@ export function unreviewedWiring(needs: UnreviewedNeeds) {
   });
 
   return {
+    /** For the review gate: why no review can run for a task, only while the owner has the item that asks him about it. */
+    owned: async (id: TaskId): Promise<NoRoundsWhy | undefined> => service.owned(id),
     /** Before a ferret's stage move: raises what the owner has to be asked, so the refusal that follows is true. */
     beforeMove: async (id: TaskId, request: WorkStageRequest, caller: BoardCaller): Promise<void> =>
       await service.beforeMove(id, request, caller),
@@ -201,12 +202,18 @@ export function unreviewedWiring(needs: UnreviewedNeeds) {
     apply: async (entry: string, answer: ApplyingAnswer, committed: boolean): Promise<ItemApplied | undefined> => {
       const item = parseNoReviewEntry(entry);
       if (item === undefined) return undefined;
-      if (answer.answer.effect !== 'choose') return 'applied';
+      const { effect, text } = answer.answer;
+      if (effect !== 'choose') {
+        // Written instead of pressed: it settles nothing, and it reaches the task's lead.
+        if (committed && effect !== 'dismiss' && text !== undefined)
+          await service.wrote(item.id, text, answer.answerId);
+        return 'applied';
+      }
       if (!isOwner(answer.by)) return { refused: 'only the owner accepts work without a review', kind: 'final' };
       const choice = answer.answer.choice;
       if (choice !== ACCEPT && choice !== LEAVE_OPEN)
         return { refused: 'that is not one of the answers this question offers', kind: 'final' };
-      return await service.answered(item.id, item.version, choice, answer.answerId, committed);
+      return await service.answered(item, choice, answer.answerId, committed);
     },
   };
 }
