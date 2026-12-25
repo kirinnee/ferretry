@@ -1,10 +1,10 @@
 import { afterAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gate, refusal, repository } from './release-guards-kit.ts';
 
-// release-guards.sh: the deploy job's re-check against the Pages API and the token rules of both PWA deploy workflows (split out of release-guards.test.ts).
+// release-guards.sh: the deploy job's re-check against the Pages API and the token rules of the PWA deploy workflows (split out of release-guards.test.ts).
 
 // Every test runs the whole gate (yq and jq over every workflow) at least once, and a loaded host takes seconds for it.
 setDefaultTimeout(120_000);
@@ -96,11 +96,18 @@ describe.concurrent('the deploy job re-checks, before the upload and on every at
     verifies?: boolean;
     after: string;
     sequence?: number;
+    /** The way in of the run (default preview) and the tag a release run is for. */
+    mode?: string;
+    tag?: string;
   };
 
   /** Runs step 1 (with the token) and, if it passes, step 2 (without any), as GitHub would, with fake curl. */
   function run(directory: string, spec: Spec) {
     for (const dir of ['scripts/ci', '.bin', '.runner']) mkdirSync(join(directory, dir), { recursive: true });
+    copyFileSync(
+      join(repository, 'scripts/ci/pwa-live-is-newer-release.sh'),
+      join(directory, 'scripts/ci/pwa-live-is-newer-release.sh'),
+    );
     writeFileSync(
       join(directory, 'scripts/ci/hosted-app-origin.sh'),
       `#!/bin/sh\nenv > .seen-by-origin\necho https://${ALIAS_HOST}\n`,
@@ -151,6 +158,7 @@ describe.concurrent('the deploy job re-checks, before the upload and on every at
       PATH: `${join(directory, '.bin')}:${process.env.PATH ?? ''}`,
       GITHUB_OUTPUT: output,
       GITHUB_RUN_ID: '99',
+      FY_APP_MAJOR: '5',
       RUNNER_TEMP: join(directory, '.runner'),
     };
     delete base.CLOUDFLARE_API_TOKEN;
@@ -164,13 +172,31 @@ describe.concurrent('the deploy job re-checks, before the upload and on every at
     }
     const second = Bun.spawnSync(['bash', '-c', decide.script], {
       cwd: directory,
-      env: { ...base, AFTER: spec.after, SEQUENCE: String(spec.sequence ?? 10), ATTEMPT: '1' },
+      env: {
+        ...base,
+        AFTER: spec.after,
+        SEQUENCE: String(spec.sequence ?? 10),
+        ATTEMPT: '1',
+        MODE: spec.mode ?? 'preview',
+        TAG: spec.tag ?? 'rebuild/preview',
+      },
     });
     return {
       step: 2,
       status: second.exitCode,
       err: second.stderr.toString(),
-      out: readFileSync(output, 'utf8').trim(),
+      // The `deployment=` line (the id this job approved, for the last look in deploy) is read on its own: `out` is the skip decision.
+      out: readFileSync(output, 'utf8')
+        .split('\n')
+        .filter(line => line.startsWith('skip='))
+        .join('\n'),
+      deployment: readFileSync(output, 'utf8')
+        .split('\n')
+        .find(line => line.startsWith('deployment=')),
+      // The commit that must be live after this run (`served-app` checks the live site against it): every line written, in order.
+      serves: readFileSync(output, 'utf8')
+        .split('\n')
+        .filter(line => line.startsWith('serves=')),
     };
   }
 
@@ -205,11 +231,43 @@ describe.concurrent('the deploy job re-checks, before the upload and on every at
     expect(result.err).toContain('is not an ancestor');
   });
 
+  test('a RELEASE whose commit is diverged from the live app is RED, with the way out', async () => {
+    const r = repo();
+    const result = run(r.directory, { ...live(r.c3), after: r.d, mode: 'release', tag: 'v5.0.0' });
+    expect(result.status).toBe(1);
+    expect(result.err).toContain('is not an ancestor');
+    expect(result.err).toContain('merge the live commit into main by a normal pull request titled fix:');
+  });
+
+  test('a RELEASE older than a release that is live already is green and uploads nothing', async () => {
+    const r = repo();
+    git(r.directory, 'tag', 'v5.1.0', r.c3);
+    const result = run(r.directory, { ...live(r.c3), after: r.d, mode: 'release', tag: 'v5.0.0' });
+    expect(result).toMatchObject({ status: 0, out: 'skip=true' });
+    // Overtaken: nothing is uploaded and the NEWER live commit must stay live, so that is what served-app asks for (never this run's own commit).
+    expect(result.serves).toEqual([`serves=${r.c3}`]);
+  });
+
+  test('a RELEASE whose live commit carries only an OLDER or an rc tag is still red', async () => {
+    const r = repo();
+    git(r.directory, 'tag', 'v5.0.0-rc.1', r.c3);
+    git(r.directory, 'tag', 'v5.0.0', r.c3);
+    const result = run(r.directory, { ...live(r.c3), after: r.d, mode: 'release', tag: 'v5.1.0' });
+    expect(result.status).toBe(1);
+  });
+
+  test('a PREVIEW run behind or diverged keeps its refusal (the gate skips it quietly before)', async () => {
+    const r = repo();
+    git(r.directory, 'tag', 'v5.1.0', r.c3);
+    expect(run(r.directory, { ...live(r.c3), after: r.d }).status).toBe(1);
+  });
+
   test('a descendant of the live commit with a higher sequence deploys; one that does not exceed the live sequence is refused', async () => {
     const r = repo();
     expect(run(r.directory, { ...live(r.c2, 5), after: r.c3, sequence: 6 })).toMatchObject({
       status: 0,
       out: 'skip=false',
+      serves: [`serves=${r.c3}`],
     });
     for (const sequence of [5, 4]) {
       const result = run(r.directory, { ...live(r.c2, 5), after: r.c3, sequence });
@@ -223,12 +281,25 @@ describe.concurrent('the deploy job re-checks, before the upload and on every at
     expect(run(r.directory, { ...live(r.c3, 5), after: r.c3, sequence: 6 })).toMatchObject({
       status: 0,
       out: 'skip=true',
+      serves: [`serves=${r.c3}`],
     });
   });
 
   test('the first deploy ever (the API shows no production deployment) deploys, and needs no record', async () => {
     const r = repo();
-    expect(run(r.directory, { api: project(null), after: r.c1 })).toMatchObject({ status: 0, out: 'skip=false' });
+    expect(run(r.directory, { api: project(null), after: r.c1 })).toMatchObject({
+      status: 0,
+      out: 'skip=false',
+      serves: [`serves=${r.c1}`],
+    });
+  });
+
+  test('verify hands on the id of the deployment it approved (\"none\" before the first deploy): deploy compares it right before the upload', async () => {
+    const r = repo();
+    expect(run(r.directory, { api: project(null), after: r.c1 })).toMatchObject({ deployment: 'deployment=none' });
+    expect(run(r.directory, { api: project(deployedAt(r.c1)), after: r.c2 })).toMatchObject({
+      deployment: `deployment=${ID}`,
+    });
   });
 
   test('step 1 fails on an API error, an unreadable or unparseable answer, or a project without the production field', async () => {
@@ -377,7 +448,7 @@ describe.concurrent('the deploy job re-checks, before the upload and on every at
     expect(at('name: Deploy production bundle')).toBeGreaterThan(at('name: Refuse a stale commit'));
     // A no-op decision ("already live") skips the hand-off upload and, in deploy, the download, the install and the upload.
     expect(text).toContain("if: steps.live.outputs.skip != 'true'");
-    expect(text.match(/if: needs\.verify\.outputs\.skip != 'true'/gu)).toHaveLength(3);
+    expect(text.match(/if: needs\.verify\.outputs\.skip != 'true'/gu)).toHaveLength(4);
     expect(text).toContain('--commit-hash="${GITHUB_SHA}"');
     expect(read.script).toContain('--header @-');
   });
@@ -410,9 +481,8 @@ describe.concurrent('the deploy job re-checks, before the upload and on every at
   });
 });
 
-describe.concurrent('the Cloudflare token never meets checkout code (both PWA deploy workflows)', () => {
+describe.concurrent('the Cloudflare token never meets checkout code (the PWA deploy workflows)', () => {
   const workflows = [
-    { file: '.github/workflows/pwa-pages.yaml', tokenJob: 'deploy', secret: 'secrets.CLOUDFLARE_API_TOKEN' },
     {
       file: '.github/workflows/pwa-pages-v5.yaml',
       tokenJob: 'deploy',
@@ -421,7 +491,7 @@ describe.concurrent('the Cloudflare token never meets checkout code (both PWA de
   ];
   const message = 'the token must never meet checkout code';
 
-  test('this checkout passes, and the token-holding jobs are the two that were meant to hold it', async () => {
+  test('this checkout passes, and the token-holding jobs are the ones that were meant to hold it', async () => {
     expect(await gate(checkout())).toMatchObject({ status: 0 });
     for (const { file, secret } of workflows) {
       const text = readFileSync(join(repository, file), 'utf8');
@@ -508,7 +578,7 @@ describe.concurrent('the Cloudflare token never meets checkout code (both PWA de
     const addJob = (name: string, body: string) => (text: string) => {
       const at = tokenJobStart(text);
       const guard = file.includes('-v5')
-        ? "github.ref == 'refs/heads/rebuild/preview'"
+        ? "(github.ref == 'refs/heads/rebuild/preview' || (github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-')))"
         : "github.ref == 'refs/heads/main'";
       return `${text.slice(0, at)}  ${name}:\n    if: ${guard}\n${body}\n${text.slice(at)}`;
     };
@@ -630,10 +700,10 @@ describe.concurrent('the Cloudflare token never meets checkout code (both PWA de
     });
   }
 
-  test('the two workflows must pin the same wrangler', async () => {
+  test('the token workflows must pin the same wrangler', async () => {
     const result = await refusal(
       checkout(p =>
-        edit(p('.github/workflows/pwa-pages.yaml'), /WRANGLER_VERSION: [^\n]+/u, 'WRANGLER_VERSION: 4.92.0'),
+        edit(p('.github/workflows/relay-hosted.yaml'), /WRANGLER_VERSION: [^\n]+/u, 'WRANGLER_VERSION: 4.92.0'),
       ),
       ['pin different wrangler versions'],
     );
@@ -643,7 +713,7 @@ describe.concurrent('the Cloudflare token never meets checkout code (both PWA de
 
   test('a token secret read in no job at all fails the check instead of passing it vacuously', async () => {
     const result = await gate(
-      checkout(p => edit(p('.github/workflows/pwa-pages.yaml'), /secrets\.CLOUDFLARE_/gu, 'secrets.RENAMED_')),
+      checkout(p => edit(p('.github/workflows/pwa-pages-v5.yaml'), /secrets\.CLOUDFLARE_/gu, 'secrets.RENAMED_')),
     );
     expect(result.status).toBe(1);
     expect(result.err).toContain('no job reads a CLOUDFLARE secret');
@@ -663,8 +733,8 @@ describe.concurrent('the Cloudflare token never meets checkout code (both PWA de
       checkout(p =>
         edit(
           p(file),
-          'needs: [gate, build, sign, project, verify, public-build]',
-          'needs: [gate, build, sign, project, public-build]',
+          'needs: [gate, build, sign, project, verify, public-build, wait-release]',
+          'needs: [gate, build, sign, project, public-build, wait-release]',
         ),
       ),
       ['deploy must need both'],

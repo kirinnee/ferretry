@@ -200,12 +200,29 @@ const partlyAppliedOf = (error: unknown): PartlyApplied | null => {
   return landed.length === 0 ? null : { landed, notLanded: words((body as { notLanded?: unknown }).notLanded) };
 };
 
+/**
+ * What every Runtimes page says when the passkey step was asked for and not answered (Cancel, a timeout, no passkey on this
+ * device): the daemon refused with `403 grant_step_up_required` and nothing was written. One sentence, true for each cause.
+ */
+const NOT_CONFIRMED_SENTENCE = 'Nothing was changed, because it was not confirmed with a passkey.';
+
+/**
+ * The code of the daemon's `403` that asks for a passkey. It is Gate's `STEP_UP_REQUIRED_CODE`, written out here because this
+ * app half does not declare consuming Gate's contract; the rows that throw the real refusal build it from Gate's constant, so
+ * a changed value turns them red.
+ */
+const STEP_UP_REQUIRED_CODE = 'grant_step_up_required';
+
+/** True when an apply ended because the passkey was not given, decided by the daemon's code, never by its words. */
+export const isNotConfirmed = (result: { readonly kind: string; readonly code?: string }): boolean =>
+  result.kind === 'refused' && result.code === STEP_UP_REQUIRED_CODE;
+
 const refused = (error: unknown): Extract<ChangeResult, { kind: 'refused' }> => {
   const code = daemonRefusal(error)?.code;
   const partly = partlyAppliedOf(error);
   return {
     kind: 'refused',
-    sentence: changeRefusalSentence(error),
+    sentence: code === STEP_UP_REQUIRED_CODE ? NOT_CONFIRMED_SENTENCE : changeRefusalSentence(error),
     ...(typeof code === 'string' ? { code } : {}),
     ...(partly === null ? {} : { partly }),
   };

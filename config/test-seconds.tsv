@@ -2509,6 +2509,7 @@ unit	0.0	packages/plugins/board/tests/unit/app/board-detail-sections.test.tsx
 unit	0.0	packages/plugins/board/tests/unit/app/board-detail.test.ts
 unit	0.0	packages/plugins/board/tests/unit/app/board-human.test.ts
 unit	0.0	packages/plugins/board/tests/unit/app/board-model.test.ts
+unit	0.1	packages/plugins/board/tests/unit/app/board-page-newer-file.test.tsx
 unit	0.1	packages/plugins/board/tests/unit/app/board-page-pinned.test.tsx
 unit	0.0	packages/plugins/board/tests/unit/app/board-phone.test.ts
 unit	0.0	packages/plugins/board/tests/unit/app/board-present.test.ts
@@ -7210,6 +7211,7 @@ int	0.0	packages/plugins/board/tests/integration/daemon/conversation-adapters.te
 int	0.7	packages/plugins/board/tests/integration/daemon/daemon.test.ts
 int	0.5	packages/plugins/board/tests/integration/daemon/ferret-done.test.ts
 int	0.1	packages/plugins/board/tests/integration/daemon/home-link.test.ts
+int	0.0	packages/plugins/board/tests/integration/daemon/newer-file-words.test.ts
 int	0.1	packages/plugins/board/tests/integration/daemon/planning-skill-home.test.ts
 int	0.3	packages/plugins/board/tests/integration/daemon/project-needs-route.test.ts
 int	0.9	packages/plugins/board/tests/integration/daemon/project-needs.test.ts
@@ -7403,7 +7405,7 @@ int	6.9	packages/plugins/conversation/tests/integration/app/fy-render-html.secur
 int	7.5	packages/plugins/conversation/tests/integration/app/fy-render-sandbox.security.test.ts
 int	27.5	packages/plugins/conversation/tests/integration/app/hypermedia-csp.visual.test.ts
 int	3.8	packages/plugins/conversation/tests/integration/app/hypermedia-fy-render.visual.test.ts
-int	1.1	packages/plugins/conversation/tests/integration/app/image-viewer.visual.test.ts
+int	1.5	packages/plugins/conversation/tests/integration/app/image-viewer.visual.test.ts
 int	2.1	packages/plugins/conversation/tests/integration/app/large-media.visual.test.ts
 int	2.5	packages/plugins/conversation/tests/integration/app/lazy-piece-failure.visual.test.ts
 int	5.5	packages/plugins/conversation/tests/integration/app/mcp-app.mount.test.ts

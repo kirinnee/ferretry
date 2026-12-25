@@ -114,6 +114,18 @@ const store = (key: string, words: string): void => {
   if (timer === undefined) timer = setTimeout(flushKept, WRITE_AFTER_MS);
 };
 
+/** What is kept under `key` right now (this page load, what waits to be written, or the device), without starting to keep anything. */
+export const peekKept = (owner: object, key: string): string =>
+  keptOf(owner).get(key) ?? waiting.get(key) ?? readStored().kept[key]?.text ?? '';
+
+/** Puts words back under `key` (an Undo of {@link forgetKept}): in memory and on the device, as if they had never been forgotten. */
+export const putKept = (owner: object, key: string, words: string): void => {
+  if (words === '') return;
+  keptOf(owner).set(key, words);
+  store(key, words);
+  flushKept();
+};
+
 /** A text kept under `key`, wherever it was kept: gone from memory and from the device now (the machine has taken the answer). */
 export const forgetKept = (owner: object, key: string): void => {
   keptOf(owner).delete(key);

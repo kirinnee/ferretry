@@ -18,6 +18,19 @@ import { z } from 'zod';
 import { FerretIdSchema, FerretStateSchema } from '@ferretry/core-ferrets/contract';
 import { DecisionApiFileSchema, decisionApiLoosens } from './decision-config.ts';
 import { WARDEN_JEV_KEY_REFERENCE } from './jev-key.ts';
+import {
+  barWords,
+  dollars,
+  everyMinutes,
+  investigationsWords,
+  JEV_ACT_WORDS,
+  listWords,
+  MAY_ACT_ALONE_WORDS,
+  minutesWords,
+  movesWords,
+  percent,
+  secondsWords,
+} from './held-words.ts';
 
 export { WARDEN_JEV_KEY_REFERENCE };
 
@@ -117,8 +130,9 @@ export const WardenAutoMoveConfigSchema = z.strictObject({
   minHeadroomPercent: z.number().int().min(0).max(90),
 });
 /**
- * ON by default (owner ruling 2026-11-15, !A527; v4 shipped it off): a ferret that runs out of tokens is PROPOSED a login with
- * room (the owner approves the move; the Warden never changes a ferret's login by itself), or waits and resumes at the reset. An explicit `autoMove.enabled: false` in `warden.yaml` is kept as written, and
+ * ON by default (owner ruling 2026-11-15, !A527; v4 shipped it off): a ferret that runs out of tokens is moved to a login with
+ * room BY ITSELF between two logins the owner marked "Allow automatic moves" (auto-move-allowed.ts, owner decision 17 Dec), and
+ * PROPOSED to the owner for any other pair (the owner approves the move), or waits and resumes at the reset. An explicit `autoMove.enabled: false` in `warden.yaml` is kept as written, and
  * `targets` is a hard list: a non-empty one is the only place a ferret may be moved to.
  */
 export const DEFAULT_WARDEN_AUTO_MOVE = {
@@ -298,7 +312,7 @@ export function wardenNotes(written: unknown): readonly string[] {
     ...(jobKeys.length === 0
       ? []
       : [
-          `Not in effect yet, so a change does nothing: ${jobKeys.join('; ')}. The Warden does not stop a ferret’s background jobs and does not move a ferret while background jobs that block the move are running.`,
+          `Not in effect yet: ${jobKeys.join('; ')}. ${jobKeys.length === 1 ? 'This version does not use it; a later update may, with the value that stands here.' : 'This version does not use them; a later update may, with the values that stand here.'} The Warden does not stop a ferret’s background jobs and does not move a ferret while background jobs that block the move are running.`,
         ]),
     ...(Array.isArray(when) && when.some(trigger => NOT_ACTIVE_TRIGGERS.some(inactive => inactive === trigger))
       ? [
@@ -317,39 +331,69 @@ export function wardenLoosens(before: WardenFile | undefined, after: WardenFile)
   const was = effectiveWardenConfig(before ?? {});
   const now = effectiveWardenConfig(after);
   const out: string[] = [];
-  if (!was.enabled && now.enabled) out.push('the warden is switched on');
+  if (!was.enabled && now.enabled) out.push('The Warden is switched on');
   for (const act of Object.keys(now.mayActAlone) as (keyof WardenConfig['mayActAlone'])[])
-    if (!was.mayActAlone[act] && now.mayActAlone[act]) out.push(`the warden may ${act} alone`);
-  for (const layer of ['jev', 'llm'] as const)
-    if (!was.layers[layer] && now.layers[layer]) out.push(`${layer} triage is switched on`);
-  for (const cap of ['jevUsdPerDay', 'investigationUsdPerDay', 'maxInvestigationsPerHour'] as const)
-    if (now.caps[cap] > was.caps[cap]) out.push(`the ${cap} cap is raised`);
+    if (!was.mayActAlone[act] && now.mayActAlone[act]) out.push(MAY_ACT_ALONE_WORDS[act]);
+  if (!was.layers.jev && now.layers.jev)
+    out.push(
+      `Jev (TypeSafe AI) may look at ferrets that look stuck: it gets their last turns and screen, may act where the Warden may, and ${
+        now.guard.usdPerMillionInputTokens === 0
+          ? 'has no daily limit'
+          : `may spend up to ${dollars(now.caps.jevUsdPerDay)} a day`
+      }`,
+    );
+  if (!was.layers.llm && now.layers.llm)
+    out.push(
+      `An AI on your own login may investigate ferrets that look stuck; no new one starts after ${dollars(now.caps.investigationUsdPerDay)} in a day`,
+    );
+  if (now.caps.jevUsdPerDay > was.caps.jevUsdPerDay)
+    out.push(`Jev may spend ${dollars(now.caps.jevUsdPerDay)} a day (was ${dollars(was.caps.jevUsdPerDay)})`);
+  if (now.caps.investigationUsdPerDay > was.caps.investigationUsdPerDay)
+    out.push(
+      `No new investigation starts after ${dollars(now.caps.investigationUsdPerDay)} in a day (was ${dollars(was.caps.investigationUsdPerDay)})`,
+    );
+  if (now.caps.maxInvestigationsPerHour > was.caps.maxInvestigationsPerHour)
+    out.push(
+      `Up to ${investigationsWords(now.caps.maxInvestigationsPerHour)} may start an hour (was ${String(was.caps.maxInvestigationsPerHour)})`,
+    );
   for (const act of Object.keys(now.jevActs) as (keyof WardenConfig['jevActs'])[])
-    if (now.jevActs[act] < was.jevActs[act]) out.push(`the confidence needed to ${act} is lowered`);
-  if (now.guard.threshold < was.guard.threshold) out.push('the guard threshold is lowered');
-  if (!was.autoMove.enabled && now.autoMove.enabled) out.push('the warden may move ferrets between logins');
-  if (now.autoMove.maxMovesPerHour > was.autoMove.maxMovesPerHour) out.push('more moves per hour are allowed');
-  if (now.maxAssignedWardens > was.maxAssignedWardens) out.push('more wardens may run at once');
+    if (now.jevActs[act] < was.jevActs[act])
+      out.push(
+        `Jev needs to be ${percent(now.jevActs[act])} sure to ${JEV_ACT_WORDS[act]} (was ${barWords(was.jevActs[act])})`,
+      );
+  if (now.guard.threshold < was.guard.threshold)
+    out.push(
+      `Jev’s word that a ferret can be left alone, or is stuck, counts from ${percent(now.guard.threshold)} sure (was ${percent(was.guard.threshold)})`,
+    );
+  if (!was.autoMove.enabled && now.autoMove.enabled) out.push(AUTO_MOVE_WORDS);
+  if (now.autoMove.maxMovesPerHour > was.autoMove.maxMovesPerHour)
+    out.push(
+      `Up to ${movesWords(now.autoMove.maxMovesPerHour)} an hour for one ferret (was ${String(was.autoMove.maxMovesPerHour)})`,
+    );
+  if (now.maxAssignedWardens > was.maxAssignedWardens)
+    out.push(
+      `Up to ${investigationsWords(now.maxAssignedWardens)} may run at once (was ${String(was.maxAssignedWardens)})`,
+    );
   if (now.staleAfterMs > was.staleAfterMs)
     out.push(
-      `the age at which a usage reading counts as unknown goes up from ${String(was.staleAfterMs)} to ${String(now.staleAfterMs)} ms`,
+      `A login’s usage reading counts as current for ${secondsWords(now.staleAfterMs)} (was ${secondsWords(was.staleAfterMs)})`,
     );
   out.push(
     ...spendPaceLoosens(was, now),
     ...autoMoveLoosens(was, now),
     ...decisionApiLoosens(before?.decisionApi, after.decisionApi),
   );
-  if (
-    now.accounts.some(
-      account => !was.accounts.some(known => known.agent === account.agent && known.model === account.model),
-    )
-  )
-    out.push('a login is added to the warden’s failover list');
+  const added = now.accounts.filter(
+    account => !was.accounts.some(known => known.agent === account.agent && known.model === account.model),
+  );
+  if (added.length > 0)
+    out.push(
+      `Investigations may also run on the ${added.length === 1 ? 'login' : 'logins'} ${listWords(
+        added.map(account => (account.model === undefined ? account.agent : `${account.agent} (${account.model})`)),
+      )}`,
+    );
   return out;
 }
-
-const goesDown = (before: number, after: number, what: string): readonly string[] =>
-  after < before ? [`${what} goes down from ${String(before)} to ${String(after)}`] : [];
 
 /**
  * A lower Jev price makes the dollar cap count less than is really spent; a shorter sweep or spawn gap makes the
@@ -357,15 +401,30 @@ const goesDown = (before: number, after: number, what: string): readonly string[
  */
 function spendPaceLoosens(was: WardenConfig, now: WardenConfig): readonly string[] {
   return [
-    ...goesDown(
-      was.guard.usdPerMillionInputTokens,
-      now.guard.usdPerMillionInputTokens,
-      'the Jev price the cap counts with',
-    ),
-    ...goesDown(was.intervalMinutes, now.intervalMinutes, 'the minutes between Warden sweeps'),
-    ...goesDown(was.minSpawnGapMinutes, now.minSpawnGapMinutes, 'the minutes between two Warden investigations'),
+    ...(now.guard.usdPerMillionInputTokens < was.guard.usdPerMillionInputTokens
+      ? [
+          `The Jev cap counts ${dollars(now.guard.usdPerMillionInputTokens)} per million tokens read (was ${dollars(was.guard.usdPerMillionInputTokens)}), so it ${now.guard.usdPerMillionInputTokens === 0 ? 'never stops' : 'stops'} Jev${now.guard.usdPerMillionInputTokens === 0 ? '' : ' later'}`,
+        ]
+      : []),
+    ...(now.intervalMinutes < was.intervalMinutes
+      ? [`The Warden checks ${everyMinutes(now.intervalMinutes)} (was ${everyMinutes(was.intervalMinutes)})`]
+      : []),
+    ...(now.minSpawnGapMinutes < was.minSpawnGapMinutes
+      ? [
+          now.minSpawnGapMinutes === 0
+            ? `Investigations may start with no wait between them (was ${minutesWords(was.minSpawnGapMinutes)})`
+            : `Investigations may start ${minutesWords(now.minSpawnGapMinutes)} apart (was ${minutesWords(was.minSpawnGapMinutes)})`,
+        ]
+      : []),
   ];
 }
+
+/**
+ * Between two logins the owner marked "Allow automatic moves" the Warden moves a ferret by itself; any other move it asks
+ * for first (auto-move-allowed.ts, owner decision 17 Dec).
+ */
+const AUTO_MOVE_WORDS =
+  'The Warden may move a ferret to another login: by itself between logins you marked "Allow automatic moves", otherwise it asks you';
 
 /** Moving a ferret acts only while the warden is on AND moving is. */
 const movesOn = (config: WardenConfig): boolean => config.enabled && config.autoMove.enabled;
@@ -386,23 +445,23 @@ function autoMoveLoosens(was: WardenConfig, now: WardenConfig): readonly string[
   const after = now.autoMove;
   return [
     ...(!(movesOn(was) && before.forceStopBackground) && movesOn(now) && after.forceStopBackground
-      ? ["the Warden may now stop a ferret's own background jobs to move it"]
+      ? ["The Warden may stop a ferret's background jobs to move it (not built yet)"]
       : []),
     // A trigger nothing acts on yet widens nothing: a file that still names it is never held for the owner.
     ...after.when
       .filter(trigger => !before.when.includes(trigger) && !NOT_ACTIVE_TRIGGERS.includes(trigger))
-      .map(trigger => `the Warden now also moves a ferret ${AUTO_MOVE_TRIGGER_WORDS[trigger]}`),
+      .map(trigger => `The Warden may also move a ferret ${AUTO_MOVE_TRIGGER_WORDS[trigger]}`),
     ...after.targets
       .filter(target => !before.targets.includes(target))
-      .map(target => `the Warden may now move ferrets onto ${target}`),
+      .map(target => `The Warden may move ferrets onto ${target}`),
     ...(before.targets.length > 0 && after.targets.length === 0
-      ? ['the Warden may now move ferrets onto any ready login of the same harness and provider']
+      ? ['The Warden may move ferrets onto any ready login of the same kind']
       : []),
-    ...goesDown(
-      before.minHeadroomPercent,
-      after.minHeadroomPercent,
-      'the share a login must have left to be moved onto',
-    ),
+    ...(after.minHeadroomPercent < before.minHeadroomPercent
+      ? [
+          `A login needs only ${String(after.minHeadroomPercent)}% left to be moved onto (was ${String(before.minHeadroomPercent)}%)`,
+        ]
+      : []),
   ];
 }
 

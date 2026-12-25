@@ -54,7 +54,7 @@ import type { FerretLaunchLeases } from './launch-leases.ts';
 import { type FollowedRecordChange, withFollowedConversation } from './followed-record.ts';
 import { withLaunch } from './launch-evidence.ts';
 import { beforePane, type LaunchGuard, type LaunchSteps, paneOpened, paneVariables, released } from './launch-steps.ts';
-import { paneEnvironment, pathBehindShell } from './pane-env.ts';
+import { paneEnvironment, partEnvironment, pathBehindShell } from './pane-env.ts';
 import type { SessionCutOffMark } from '../tokens/cut-off-mark.ts';
 import { type BoundRemote, type MachineSeat, resumeOnMachine, startOnMachine, stopOnMachine } from '../remote/index.ts';
 import { ambiguousAgentAddressMessage, resolveAgentAddress } from '../../../contract/agent-address.ts';
@@ -3615,16 +3615,14 @@ export class FerretsService
       if (part.kind !== 'env' && part.kind !== 'shell') continue;
       // A shell's `PATH` goes in FRONT of the pane's, never in its place: its tools win, and `fy` (the daemon's own
       // folders) stays found behind them. A shell that sets none leaves the pane's as it was.
-      const own = part.kind === 'shell' ? part.env['PATH'] : undefined;
+      // An `env` part that comes after a shell and sets `PATH` still replaces it whole.
+      const set = partEnvironment(part);
+      const own = part.kind === 'shell' ? set['PATH'] : undefined;
       const had = env['PATH'];
-      Object.assign(env, part.env);
+      Object.assign(env, set);
       if (own !== undefined && own !== '')
         env['PATH'] = pathBehindShell(own, had === undefined || had === '' ? this.ports.daemonPath?.() : had);
     }
-    // Ferretry's own `FY_*` switches (set by a plugin's `env` part) win over a person's shell export of the same name.
-    for (const part of parts)
-      if (part.kind === 'env')
-        for (const [name, value] of Object.entries(part.env)) if (name.startsWith('FY_')) env[name] = value;
     // What a plugin gives THIS pane (the Git account's ssh-agent and git settings): judged by name, refused naming the plugin.
     // A `pathPrepend` goes in front of the PATH this pane ALREADY has (a login's, or a shell part's: the devshell's tools), and only
     // when it has none, in front of the daemon's own.
@@ -3653,7 +3651,9 @@ export class FerretsService
     // Feature pane variables are last; refuse an incompletely registered launch.
     const steps = this.ports.launchSteps;
     if (steps !== undefined && !steps.sealed()) return err(LAUNCH_STEPS_UNSEALED);
-    Object.assign(env, await paneVariables(steps?.stores() ?? [], ferret));
+    const located = await paneVariables(steps?.stores() ?? [], ferret);
+    if (!located.ok) return located;
+    Object.assign(env, located.value);
     reserveForLogin(env, login, loginOwnedEnv); // the login's value or none, whoever wrote it above
     await this.ports.recordLaunchSecrets?.(ferret, secretReferencesIn(JSON.stringify([parts, env])));
     // THE PROGRAM THIS LAUNCH RUNS, told to the Vault so a secret a reference resolves to is asked its own program limit.

@@ -34,7 +34,8 @@ import {
 import type { CapabilityAxis } from '@ferretry/kernel/contract';
 import { SettingGroup, SettingRow } from '@ferretry/app';
 import { CircleAlert, Fingerprint } from 'lucide-react';
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useId, useState } from 'react';
+import { useQuietRead } from '../../hooks/use-quiet-read.ts';
 import type { CapabilityGrantView, GrantsView } from '../../../contract/index.ts';
 import { type DaemonConnection, FyHttpError, useDaemonClient, useStepUpRequest } from '../../shell-grants.ts';
 import {
@@ -378,37 +379,20 @@ export function GrantsSurface({
   const createClient = injectedClient ?? routedClient;
   const appStepUp = useStepUpRequest();
   const requestStepUp = injectedStepUp ?? appStepUp;
-  const [client, setClient] = useState<GrantClient | null>(null);
-  const [loaded, setLoaded] = useState<{
-    readonly daemonId: DaemonConnection['daemonId'];
-    readonly view: GrantsView;
-  } | null>(null);
-  const [loadFailure, setLoadFailure] = useState<{
-    readonly daemonId: DaemonConnection['daemonId'];
-    readonly reason: string;
-  } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [changeFailure, setChangeFailure] = useState<string | null>(null);
-  useEffect(() => {
-    let current = true;
-    setClient(null);
-    setLoaded(null);
-    setLoadFailure(null);
-    setChangeFailure(null);
-    void createClient(connection)
-      .then(async next => {
-        const view = await readGrants(next);
-        if (!current) return;
-        setClient(next);
-        setLoaded({ daemonId: connection.daemonId, view });
-      })
-      .catch(cause => {
-        if (current) setLoadFailure({ daemonId: connection.daemonId, reason: message(cause) });
-      });
-    return () => {
-      current = false;
-    };
+  // Read on the triggers it always was, but BEHIND what stands: nothing is emptied while the machine is asked again,
+  // and what it now says replaces what is drawn (a right taken away elsewhere shows after the next read).
+  const read = useCallback(async () => {
+    const next = await createClient(connection);
+    return { client: next, view: await readGrants(next) };
   }, [connection, createClient]);
+  const page = useQuietRead(String(connection.daemonId), read);
+  const client: GrantClient | null = page.state.kind === 'ready' ? page.state.value.client : null;
+  const loaded = page.state.kind === 'ready' ? { daemonId: connection.daemonId, view: page.state.value.view } : null;
+  const loadFailure =
+    page.state.kind === 'failed' ? { daemonId: connection.daemonId, reason: message(page.state.cause) } : null;
+  const { begin, commit } = page;
+  const [changeFailure, setChangeFailure] = useState<string | null>(null);
 
   const change = useCallback(
     async (capability: CapabilityName, axis: CapabilityAxis, next: boolean) => {
@@ -419,15 +403,17 @@ export function GrantsSurface({
       if (grantAlreadyReads(view, capability, axis, next)) return;
       setBusy(true);
       setChangeFailure(null);
+      const ticket = begin();
       try {
         const updated = await changeGrants(client, grantPatch(capability, axis, next));
-        setLoaded({ daemonId: connection.daemonId, view: updated });
+        commit(ticket, { client, view: updated });
       } catch (cause) {
         // The setting changed: say so in the one sentence, and read it again so the page shows what holds.
         if (cause instanceof FyHttpError && cause.code === SETTING_MOVED_CODE) {
           setChangeFailure(SETTING_MOVED_SENTENCE);
+          const again = begin();
           await readGrants(client).then(
-            fresh => setLoaded({ daemonId: connection.daemonId, view: fresh }),
+            fresh => commit(again, { client, view: fresh }, false),
             () => undefined,
           );
         } else setChangeFailure(message(cause));
@@ -435,7 +421,7 @@ export function GrantsSurface({
         setBusy(false);
       }
     },
-    [client, connection.daemonId, loaded],
+    [client, connection.daemonId, loaded, begin, commit],
   );
 
   /**
@@ -450,13 +436,16 @@ export function GrantsSurface({
     setBusy(true);
     setChangeFailure(null);
     try {
-      if (await requestStepUp(connection)) setLoaded({ daemonId: connection.daemonId, view: await readGrants(client) });
+      if (await requestStepUp(connection)) {
+        const ticket = begin();
+        commit(ticket, { client, view: await readGrants(client) }, false);
+      }
     } catch (cause) {
       setChangeFailure(message(cause));
     } finally {
       setBusy(false);
     }
-  }, [client, connection, loaded?.daemonId, requestStepUp]);
+  }, [client, connection, loaded?.daemonId, begin, commit, requestStepUp]);
 
   if (loaded?.daemonId === connection.daemonId)
     return (

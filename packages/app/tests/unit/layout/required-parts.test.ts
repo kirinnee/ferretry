@@ -6,6 +6,7 @@ import { chooseLayout, layoutCandidates, LayoutSchema, resolveLayout } from '../
 import {
   GUARDED_SLOTS,
   isRequiredPanel,
+  leftOutSays,
   MAY_BE_HIDDEN,
   REQUIRED_PARTS,
   REQUIRED_WHOLE_SLOTS,
@@ -79,12 +80,13 @@ describe('the two files that used to hide what must be seen', () => {
   const noCards = mine({ 'conversation.above-composer': [] });
   const noNeeds = mine({ 'home.needs': [] });
 
-  test('an empty list above the composer still draws the permission prompt, the questions and the agenda line, not the optional ones', () => {
+  test('an empty list above the composer still draws the permission prompt, the sign-in, the questions and the agenda line, not the optional ones', () => {
     const above = drawn(noCards, 'conversation.above-composer');
     expect(above).toEqual(
       expect.arrayContaining([
         'claude-code.permission-request',
         'claude-code.harness-dialog',
+        'logins.ferret-sign-in',
         'asks.ferret-asks',
         'agenda.ferret-agenda-line',
       ]),
@@ -105,25 +107,45 @@ describe('the two files that used to hide what must be seen', () => {
     );
   });
 
-  test('the check says one plain sentence for each, and the file still loads', () => {
-    const notes = planFrame(resolveLayout(noCards, 'wide'), views).notes;
-    expect(notes).toContain(
-      'The layout leaves out a notice above the message box (claude-code.permission-request); it is shown anyway.',
+  test('the check names each part, says one plain sentence, and the file still loads', () => {
+    const left = planFrame(resolveLayout(noCards, 'wide'), views).leftOut;
+    expect(left).toContain('a notice above the message box (claude-code.permission-request)');
+    // The sentence names the first two REAL parts, without the plugin ids, whatever they are.
+    expect(leftOutSays(['a line in "Needs you" (asks.home-needs)', 'the way to Settings', 'x'])).toBe(
+      'This layout leaves out 3 parts that must be seen, such as a line in "Needs you" and the way to Settings. They are shown anyway.',
     );
-    expect(
-      notes.every(note => note.startsWith('The layout leaves out ') && note.endsWith('; it is shown anyway.')),
-    ).toBe(true);
+    expect(leftOutSays(['the update line', 'the connection line'])).toBe(
+      'This layout leaves out 2 parts that must be seen, such as the update line and the connection line. They are shown anyway.',
+    );
+    expect(leftOutSays(['the way to Settings'])).toBe(
+      'This layout leaves out 1 part that must be seen. It is shown anyway.',
+    );
+    expect(leftOutSays(left)).not.toContain('(');
     for (const file of [noCards, noNeeds]) {
       expect(chooseLayout(layoutCandidates(file, {}), views.installed)).toEqual({ kind: 'applied', layout: file });
     }
   });
 
+  test('the sentence names each kind once: a whole slot of one name is not said twice', () => {
+    const left = planFrame(resolveLayout(noNeeds, 'wide'), views).leftOut;
+    expect(left.length).toBeGreaterThan(1);
+    const says = leftOutSays(left);
+    expect(says).toContain('such as a line in "Needs you". They are shown anyway.');
+    expect(says).not.toContain('"Needs you" and a line in');
+  });
+
   test('a layout that lists every required part says nothing', () => {
     const whole = mine({
-      'conversation.above-composer': ['permission-request', 'harness-dialog', 'ferret-asks', 'ferret-agenda-line'],
+      'conversation.above-composer': [
+        'permission-request',
+        'harness-dialog',
+        'ferret-sign-in',
+        'ferret-asks',
+        'ferret-agenda-line',
+      ],
       'home.needs': [...new Set(declared('home.needs').map(panel => panel.id))],
     });
-    expect(planFrame(resolveLayout(whole, 'wide'), views).notes).toEqual([]);
+    expect(planFrame(resolveLayout(whole, 'wide'), views).leftOut).toEqual([]);
   });
 });
 

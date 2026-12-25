@@ -105,10 +105,20 @@ describe('a login whose key the provider refused', () => {
           list = loginList(answered('A local model has no quota and no bill.'));
           return {};
         },
+        // A ferret that was running keeps the key it was started with: the daemon says so once the new one is stored.
+        'GET /v1/restarts': () => ({
+          outdated:
+            posts(calls).length === 0
+              ? []
+              : [{ id: 'f1', name: 'lea', reasons: [{ kind: 'login', words: 'the key of glm-env changed' }] }],
+          queued: [],
+        }),
+        'GET /v1/ferrets': [{ id: 'f1', name: 'lea', login: 'glm-env' }],
       },
       calls,
     );
     const status = () => c.querySelector('[data-login-status]')?.textContent ?? '';
+    expect(c.querySelector('[data-login-old-key]')).toBeNull();
     expect(status()).toContain('Key refused');
     expect(status()).toContain('The provider refused this key when asked for its usage. Paste a new one.');
     expect(status()).toContain('New GLM / Z.ai key');
@@ -121,6 +131,8 @@ describe('a login whose key the provider refused', () => {
     expect(posts(calls).map(call => call.body)).toEqual([{ name: 'GLM_WORK', value: KEY }]);
     expect(status()).toContain('Ready');
     expect(status()).not.toContain('Key refused');
+    await until(() => c.querySelector('[data-login-old-key]') !== null, 'the ferret on the old key');
+    expect(c.querySelector('[data-login-old-key]')?.textContent).toContain('still uses the old key: lea.');
     await view.unmount();
   });
 

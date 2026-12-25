@@ -59,6 +59,13 @@ export interface AccountInventoryPort<Account> {
 
 /** Applies exclusively, reads between applies. */
 export class FleetPublication {
+  /**
+   * Whether every plugin has started, set by the publish the daemon does after its start. Until then a harness's plugin that
+   * does not answer has not started yet; from then on it is off, or damaged.
+   */
+  everyPluginStarted = false;
+  /** Told when a tool nothing could be said of answers again: the rows of its runtimes are published anew. */
+  pluginBack: () => void = () => {};
   /** Applies queued or running. While any is, no new read is admitted. */
   #applies = 0;
   /** Reads admitted and not yet finished. An apply starts only once this is zero. */

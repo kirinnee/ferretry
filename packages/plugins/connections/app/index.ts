@@ -68,6 +68,8 @@ export interface ConnectionMeasurements {
   connecting?(daemonId: string): boolean;
   /** Walks this machine's carriers again from the top, for a page that should take a carrier that has just appeared. */
   rewalk?(daemonId: string): void;
+  /** A person asked to retry now: what a carrier answered before that is not believed any more. */
+  dialAgain?(daemonId: string): void;
   /** The line to say while the paired direct address stands in for an unreachable relay; `undefined` otherwise. */
   relayFallback?(daemonId: string): string | undefined;
   subscribe(listener: () => void): () => void;
@@ -166,6 +168,7 @@ export function buildConnect(
   const stats = new ConnectionStatsLog({ now: ports.now, drops });
   const router = new CarrierRouter({
     health,
+    outages: health,
     drops,
     rtt: linkMode.rtt,
     stats,
@@ -184,6 +187,7 @@ export function buildConnect(
     ...(webrtc === undefined ? {} : { webrtc }),
     introduce: daemonId => introducers.request(daemonId),
     stored: daemonId => ports.daemons.get(daemonId),
+    introducerLock: daemonId => introducers.lock(daemonId),
     // What a "Tunnel only" walk learned by asking the daemon is kept exactly as a refresh's tunnel is.
     learned: (daemonId, tunnel) => void carrierSets.replaceTunnel(daemonId, tunnel),
     tunnelSwitchedOff: daemonId => {
@@ -207,12 +211,17 @@ export function buildConnect(
   // WebRTC path (R685: no ICE restart; the next dial negotiates afresh over the network the device is on now).
   watchConnectionSignals(signals, {
     reconnecting: () => health.reconnecting(),
-    retryNow: daemonId => health.retryNow(daemonId),
+    retryNow: daemonId => {
+      router.dialAgain(daemonId);
+      health.retryNow(daemonId);
+    },
     networkChanged: () => webrtc?.networkChanged(),
     checkLiveness: () => router.checkLiveness(),
   });
   ports.daemons.registerCache({
     clearDaemon: daemonId => {
+      // First: nothing the router ends may ask through a client of the pairing that is over.
+      introducers.clearDaemon(daemonId);
       router.clearDaemon(daemonId);
       health.clearDaemon(daemonId);
       stats.clearDaemon(daemonId);
@@ -452,7 +461,14 @@ export function buildConnectionsApp(
       health: outage,
       now,
       // Retry THIS machine's loop at once (the same call a back-online signal makes).
-      ...(health === undefined || daemonId === undefined ? {} : { onRetry: () => health.retryNow(daemonId) }),
+      ...(health === undefined || daemonId === undefined
+        ? {}
+        : {
+            onRetry: () => {
+              measurements.dialAgain?.(daemonId);
+              health.retryNow(daemonId);
+            },
+          }),
       // A relay-only pairing cannot tell a replaced machine from an asleep one, so after a long outage the person is
       // offered pairing again and decides: nothing here changes or removes the stored pairing.
       ...(router === null || daemonId === undefined || !relayOnly(stored?.get(daemonId))
@@ -514,8 +530,8 @@ export function carrierWriteBackView(
     useEffect(() => {
       const held = asks();
       // The router asks this machine through this client (the tunnel lookup, WebRTC's signalling) for as long as it is
-      // paired: the background view is mounted once per paired daemon, whatever screen is open.
-      const release = held?.introducers.attach(daemon, client);
+      // paired, also while this view is unmounted (`IntroducerRegistry.attach`).
+      held?.introducers.attach(daemon, client);
       const writer = writeBack();
       const stop = watchCarriers({
         client,
@@ -528,10 +544,7 @@ export function carrierWriteBackView(
             void held?.tunnelSwitch.refresh({ daemonId: daemon });
         },
       });
-      return () => {
-        stop();
-        release?.();
-      };
+      return stop;
     }, [client, daemon]);
     return null;
   };
