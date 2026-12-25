@@ -1,3 +1,4 @@
+import type { PlaceVerb, PlacesApi } from '@ferretry/core-asks/contract';
 import { headerValue, queryValue, type RouteHandler } from '@ferretry/kernel/contract';
 import {
   parseTaskRef,
@@ -92,6 +93,33 @@ export const workSubsystem = (
   openWork: (id, options) => spec.openWork(id, options),
   supersede: (id, request, caller, requestId) => spec.supersede(id, request, caller, requestId),
 });
+
+/**
+ * The verbs a ferret calls, with what other plugins add to their answers (`places`): asked only once the write has landed, so a sentence can
+ * neither stop nor change it, and joined to the answer here, never to the one that is kept for a repeated call.
+ */
+export const withPlaces = (work: WorkSubsystem, places: Pick<PlacesApi, 'says'>): WorkSubsystem => {
+  const joined = async <T extends WorkMoveResponse>(verb: PlaceVerb, moved: T, caller: BoardCaller): Promise<T> => {
+    const says = await places.says({
+      verb,
+      task: { kind: 'task', id: moved.card.id, project: moved.card.projectId },
+      ...(caller.kind === 'ferret' ? { ferret: caller.ferret } : {}),
+    });
+    return says.length === 0 ? moved : { ...moved, says: [...says] };
+  };
+  return {
+    ...work,
+    triage: async (id, request, caller, requestId) =>
+      await joined('triage', await work.triage(id, request, caller, requestId), caller),
+    writeSpec: async (id, request, caller, requestId) =>
+      await joined('spec', await work.writeSpec(id, request, caller, requestId), caller),
+    move: async (id, request, caller, requestId) => {
+      const moved = await work.move(id, request, caller, requestId);
+      const { stage } = moved.card.work;
+      return stage === 'built' || stage === 'done' ? await joined(stage, moved, caller) : moved;
+    },
+  };
+};
 
 /**
  * `operator` throughout, plus the `fleet` capability (the manifest), like every other write of a task. WHO may write WHICH

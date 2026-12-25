@@ -1,4 +1,4 @@
-import { defineHook } from '@ferretry/kernel/contract';
+import { defineHook, definePort } from '@ferretry/kernel/contract';
 import { z } from 'zod';
 
 /**
@@ -149,3 +149,43 @@ export const placeKey = (thing: Pick<PlaceThing, 'kind' | 'id'>): string => `${t
 
 /** Every plugin that adds something to a task, a topic, an item or a plan, in the order of their contributions. */
 export const Places = defineHook('places', { mode: 'contribute', item: z.custom<PlaceSource>() });
+
+/** A part as a page, a plan or a verb shows it: with the plugin it comes from (`by`, the id of its contribution). */
+export type ShownTag = PlaceTag & { readonly by: string };
+export type ShownSegment = PlaceSegment & { readonly by: string };
+export type ShownPlanLine = PlacePlanLine & { readonly by: string };
+
+/** What Board, Agenda and Topics read the places through. No call throws, and none waits longer than `PLACE_LIMITS.waitMs`. */
+export interface PlacesApi {
+  /** The tags of each thing that has any, by {@link placeKey}; things past `PLACE_LIMITS.things` are not asked for. */
+  tags(things: readonly PlaceThing[]): Promise<ReadonlyMap<string, readonly ShownTag[]>>;
+  segments(thing: PlaceThing): Promise<readonly ShownSegment[]>;
+  planLines(plan: PlacePlan): Promise<readonly ShownPlanLine[]>;
+  /** Every plugin's border text as one, within `PLACE_LIMITS.bordersBytes`; `undefined` when there is none. */
+  border(thing: PlaceThing, reader: PlaceBorderFor): Promise<string | undefined>;
+  says(said: PlaceSaid): Promise<readonly string[]>;
+}
+export const PlacesPort = definePort<PlacesApi>('asks.places');
+
+/**
+ * What the pages read, from two routes of their own: no answer of Board, Agenda or Topics gets a field, so a page opened before an update reads
+ * them as ever. Read loosely (a newer daemon may say more).
+ *
+ * - `GET /v1/places/tags?on=task:F12&on=topic:A3`: the tags of a page of rows; a thing with none is absent.
+ * - `GET /v1/places/:kind/:id`: one thing's tags and segments.
+ */
+export const PlaceTagsAnswerSchema = z.object({
+  tags: z.record(z.string(), z.array(z.object({ ...PlaceTagSchema.shape, by: z.string() }))),
+});
+export type PlaceTagsAnswer = z.infer<typeof PlaceTagsAnswerSchema>;
+export const PlacesOfAnswerSchema = z.object({
+  tags: z.array(z.object({ ...PlaceTagSchema.shape, by: z.string() })),
+  segments: z.array(
+    z.object({
+      title: PlaceSegmentSchema.shape.title,
+      lines: z.array(z.object(PlaceLineSchema.shape)),
+      by: z.string(),
+    }),
+  ),
+});
+export type PlacesOfAnswer = z.infer<typeof PlacesOfAnswerSchema>;

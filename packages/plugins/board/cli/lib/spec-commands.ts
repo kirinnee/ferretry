@@ -20,6 +20,7 @@ import {
   TINY_TEMPLATE_NAME,
   tinySpecTemplate,
   workWire,
+  saysLines,
 } from '../../contract/index.ts';
 import { explainingRefusals } from './board-refusal.ts';
 import { requireTaskRef } from './board-request.ts';
@@ -149,7 +150,7 @@ export class SpecController {
     const his =
       state === 'approved' && approver === 'owner' ? `: ${reasons.map(reason => reason.text).join('; ')}` : '';
     this.deps.output.success(
-      `${formatTaskRef(response.card)} spec version ${String(response.card.work?.spec?.version ?? 1)} written: ${approvalLine(response)}${his}${nextLine(response)}`,
+      `${formatTaskRef(response.card)} spec version ${String(response.card.work?.spec?.version ?? 1)} written: ${approvalLine(response)}${his}${nextLine(response)}${saysLines(response)}`,
     );
   }
 

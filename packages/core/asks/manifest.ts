@@ -1,7 +1,7 @@
 import { GatePort } from '@ferretry/core-gate/contract';
 import { SyncObjects } from '@ferretry/kernel/contract';
 import { definePlugin, route } from '@ferretry/kernel/manifest';
-import { AgendaContext, AskDeliveries, Places } from './contract/index.ts';
+import { AgendaContext, AskDeliveries, Places, PlacesPort } from './contract/index.ts';
 import {
   AskAnsweredV2,
   AskArchivedV2,
@@ -41,7 +41,7 @@ export default definePlugin({
     { word: 'answer', means: 'your reply to an ask', insteadOf: ['response'] },
   ],
   needs: { gate: GatePort },
-  provides: { asksV2: AsksPortV2 },
+  provides: { asksV2: AsksPortV2, places: PlacesPort },
   workers: ['asks-db'],
   ui,
   data: {
@@ -121,6 +121,9 @@ export default definePlugin({
         ...read,
         idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/agendas/:id' },
       }),
+      // What the plugins add to a task, a topic or an item (`contract/places.ts`): their words, read afresh at each call.
+      route('GET /v1/places/tags', read),
+      route('GET /v1/places/:kind/:id', read),
       ...generated.routes,
     ],
   },

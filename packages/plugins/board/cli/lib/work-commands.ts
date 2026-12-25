@@ -18,6 +18,7 @@ import {
   WorkStageRequestSchema,
   WorkTriageRequestSchema,
   workWire,
+  saysLines,
 } from '../../contract/index.ts';
 import { explainingRefusals } from './board-refusal.ts';
 import { requireTaskRef } from './board-request.ts';
@@ -264,10 +265,10 @@ export class WorkController {
     // A tiny ask of his goes to work in the same write: there is no spec to write, so say that instead of "next: spec".
     if (response.card.work.stage === 'work') {
       return this.deps.output.success(
-        `${formatTaskRef(response.card)} triaged — tiny, low risk and clear: it is at work (lane ${response.card.lane}), no spec; do it, check it yourself, then put the result on ONE item (\`${this.deps.binary} agenda add --file f\`). The item says whether the change is committed; if not: "It lies in the folder, not committed", with the choice "Commit it". Commit it yourself only where the project's or the owner's rules allow it. If the owner asked for a loop and none could run here, say so on that item: "You asked for a loop. None could run: <why>."${made}.${endRoundsLine(response)}${titleStays(response, title)}`,
+        `${formatTaskRef(response.card)} triaged — tiny, low risk and clear: it is at work (lane ${response.card.lane}), no spec; do it, check it yourself, then put the result on ONE item (\`${this.deps.binary} agenda add --file f\`). The item says whether the change is committed; if not: "It lies in the folder, not committed", with the choice "Commit it". Commit it yourself only where the project's or the owner's rules allow it. If the owner asked for a loop and none could run here, say so on that item: "You asked for a loop. None could run: <why>."${made}.${endRoundsLine(response)}${titleStays(response, title)}${saysLines(response)}`,
       );
     }
-    const moveLine = `${planFirst(response, request.loop?.answer === 'yes', this.deps.binary)}${formatTaskRef(response.card)} triaged — next: ${response.route ?? 'spec'}${made}. Move it with \`${this.deps.binary} task stage ${response.card.id} <stage>\`${response.rounds === undefined ? '' : `.${endRoundsLine(response)}`}${titleStays(response, title)}`;
+    const moveLine = `${planFirst(response, request.loop?.answer === 'yes', this.deps.binary)}${formatTaskRef(response.card)} triaged — next: ${response.route ?? 'spec'}${made}. Move it with \`${this.deps.binary} task stage ${response.card.id} <stage>\`${response.rounds === undefined ? '' : `.${endRoundsLine(response)}`}${titleStays(response, title)}${saysLines(response)}`;
     // A make task going to its spec is handed the open work its plan must say how it fits (`## Fits with the open work`).
     this.deps.output.success(
       response.openWork === undefined
@@ -286,7 +287,7 @@ export class WorkController {
     });
     if (flags.json === true) return this.deps.output.success(asJson(workWire(response)));
     this.deps.output.success(
-      `${formatTaskRef(response.card)} is at ${response.card.work.stage} (lane ${response.card.lane})`,
+      `${formatTaskRef(response.card)} is at ${response.card.work.stage} (lane ${response.card.lane})${saysLines(response)}`,
     );
   }
 }

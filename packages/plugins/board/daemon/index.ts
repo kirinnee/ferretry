@@ -30,7 +30,7 @@ import { assemble, type BoardDefs, machineIdOf } from './wiring.ts';
 import { type BoardCaller, BoardError, BOARD_SWEEP_INTERVAL_MS, cardWaits } from './lib/board/index.ts';
 import { boardRoutes } from './routes/board.ts';
 import { topicRoutes } from './routes/topics.ts';
-import { workRoutes, workSubsystem } from './routes/work.ts';
+import { withPlaces, workRoutes, workSubsystem } from './routes/work.ts';
 import { findRoutes } from './routes/find.ts';
 import { workPlanRoutes } from './routes/work-plan.ts';
 import { workUnitsRoutes } from './routes/work-units.ts';
@@ -332,7 +332,7 @@ export default implementDaemon(manifest, {
     return {
       routes: {
         ...boardRoutes(acting),
-        ...workRoutes(workSubsystem(world.work, world.spec)),
+        ...workRoutes(withPlaces(workSubsystem(world.work, world.spec), ctx.needs.places)),
         ...findRoutes({
           page: query => world.find.page(query),
           delta: query => world.find.delta(query),
