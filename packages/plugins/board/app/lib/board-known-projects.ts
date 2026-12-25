@@ -5,7 +5,7 @@
  */
 
 import { type BoardProjectId, type BoardStateFilter, WORK_LANES } from '../../contract/index.ts';
-import { type BoardFilters, type BoardMachineData, type BoardModel, laneKeyOf } from './board-model.ts';
+import { type BoardFilters, type BoardMachineData, type BoardModel, compareTasks, laneKeyOf } from './board-model.ts';
 import { showsCategory, workColumns } from './board-work-lanes.ts';
 import type { DaemonId } from './machine.ts';
 
@@ -64,7 +64,7 @@ export const withKnownProjects = (
             hasMore: lane => oneLane && lanes?.moreLanes.has(laneKeyOf(projectId, lane)) === true,
             read: lane => lanes?.readLanes?.has(laneKeyOf(projectId, lane)) === true,
           },
-          () => 0,
+          compareTasks,
         ),
       });
     }
