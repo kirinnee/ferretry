@@ -65,8 +65,22 @@ describe('a task whose rounds run stands under Doing', () => {
     should(world.roundRuns.has('F12' as TaskId)).be.true();
 
     // a run that ended any way at all (a pass, a trip, a money stop, a drop, a restart) is simply no longer in the set
+    await world.rounds.running(['F12' as TaskId]);
     await world.rounds.running([]);
     should(lane(world)).equal('ready');
+    // Said when it began and when it ended, not at each look.
+    should(world.marked).eql([
+      { task: 'F12', runs: true },
+      { task: 'F12', runs: false },
+    ]);
+  });
+
+  it('should look at every task at work with the first set after a start: a loop may have ended untold', async () => {
+    const world = workWorld([atWork()]);
+    await world.rounds.running([]);
+    should(world.marked).eql([{ task: 'F12', runs: false }]);
+    await world.rounds.running([]);
+    should(world.marked).have.length(1);
   });
 
   it('should leave a task that is not at work, and a task nobody ran, as it was', async () => {

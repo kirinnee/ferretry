@@ -44,14 +44,13 @@ class FakeWork {
   }
 }
 
-const controller = (files: Record<string, string> = {}, loopsOff = false, agendaOff = false) => {
+const controller = (files: Record<string, string> = {}, agendaOff = false) => {
   const gateway = new FakeWork();
   const output = new CapturingOutput();
   const work = new WorkController({
     gateway,
     output,
     binary: 'fy',
-    loopsOff: async () => loopsOff,
     agendaOff: async () => agendaOff,
     files: {
       readText: async path => {
@@ -126,11 +125,11 @@ describe('WorkController.triage', () => {
   });
 
   it('should say first that no file changes before the plan, and how to say it is only minutes of work', async () => {
-    const said = async (work: object, card: object = {}, extra: Partial<WorkMoveResponse> = {}, flags: object = {}) => {
+    const said = async (work: object, card: object = {}, extra: Partial<WorkMoveResponse> = {}) => {
       const { gateway, output, work: commands } = controller();
       const answer = moveOf({ kind: 'make', stage: 'triage', ...work }, { route: 'spec', ...extra });
       gateway.answer = { ...answer, card: { ...answer.card, askedBy: 'person', parent: null, ...card } };
-      await commands.triage('F7', { ...FLAGS, ...flags });
+      await commands.triage('F7', { ...FLAGS });
       return output.lines.join('\n');
     };
     const plan = "Change no file yet. The plan comes first; the answer to it says whether the owner's yes is needed.\n";
@@ -140,11 +139,9 @@ describe('WorkController.triage', () => {
 
     should(await said({ triage: triage() })).equal(plan + again + next);
     should(await said({ triage: triage({ size: 'medium' }) })).equal(plan + again + next);
-    should(await said({ triage: triage() }, {}, {}, { loop: 'no', loopWhy: 'easy to see' })).equal(plan + again + next);
-    // Not offered where a tiny task would not go straight to work: a ferret's own task, a part of another one, a loop, a risk.
+    // Not offered where a tiny task would not go straight to work: a ferret's own task, a part of another one, a risk.
     should(await said({ triage: triage() }, { askedBy: 'agent' })).equal(plan + next);
     should(await said({ triage: triage() }, { parent: { id: 'F1' } })).equal(plan + next);
-    should(await said({ triage: triage() }, {}, {}, { loop: 'yes', loopWhy: 'it hurts' })).equal(plan + next);
     should(await said({ triage: triage({ risk: { level: 'medium', tags: [] } }) })).equal(plan + next);
     should(await said({ triage: triage({ risk: { level: 'low', tags: ['data'] } }) })).equal(plan + next);
     should(await said({ triage: triage({ size: 'tiny' }) })).equal(plan + next);
@@ -178,11 +175,10 @@ describe('WorkController.triage', () => {
     should(output.lines[0]).not.containEql('hand it on');
     should(output.lines[0]).containEql('It lies in the folder, not committed');
     should(output.lines[0]).containEql('Commit it');
-    should(output.lines[0]).containEql('rules allow it. If the owner asked for a loop and none could run here');
   });
 
   it('should say no word of an agenda or an item there while the Agenda is off: the result goes in the last message', async () => {
-    const { gateway, output, work } = controller({}, false, true);
+    const { gateway, output, work } = controller({}, true);
     gateway.answer = moveOf({ kind: 'make', stage: 'work' }, { route: 'spec' });
 
     await work.triage('F7', { ...FLAGS, size: 'tiny' });
@@ -190,31 +186,18 @@ describe('WorkController.triage', () => {
     should(output.lines[0]).containEql(
       'then finish it with `fy task stage F7 done --reason "<the result in one line>"` and say the result in your last message, in plain words: the owner gets it from there',
     );
-    should(output.lines[0]).containEql('say so in that message: "You asked for a loop.');
     should(output.lines[0]).not.match(/agenda|item/iu);
     should(output.lines[0]).not.containEql('shown to the owner on the task');
   });
 
-  it('should say no word of a loop there while Loops is off', async () => {
-    const { gateway, output, work } = controller({}, true);
+  it('should say no word of a loop there', async () => {
+    const { gateway, output, work } = controller();
     gateway.answer = moveOf({ kind: 'make', stage: 'work' }, { route: 'spec' });
 
     await work.triage('F7', { ...FLAGS, size: 'tiny' });
 
     should(output.lines[0]).endWith("Commit it yourself only where the project's or the owner's rules allow it.");
     should(output.lines[0]).not.match(/loop|round/iu);
-  });
-
-  it('should send loop or no loop with its one line why, and his own words only when they were given', async () => {
-    const { gateway, work } = controller();
-
-    await work.triage('F7', { ...FLAGS, loop: 'no', loopWhy: 'one wording, easy to undo' });
-    await work.triage('F7', { ...FLAGS, loop: 'yes', loopWhy: 'he asked for it', loopSaid: 'let two look at it' });
-
-    should(gateway.triages.map(each => each.request.loop)).eql([
-      { answer: 'no', why: 'one wording, easy to undo' },
-      { answer: 'yes', why: 'he asked for it', said: 'let two look at it' },
-    ]);
   });
 
   it('should leave the loop out of the request when no flag names it', async () => {
@@ -259,22 +242,6 @@ describe('WorkController.triage', () => {
     const { gateway, work } = controller();
 
     should(await refusal(work.triage('F7', { ...FLAGS, title: 'one two three four five six' }))).containEql('6 words');
-
-    should(gateway.triages).be.empty();
-  });
-
-  it('should refuse a loop answer that is no yes or no, one without a why, and a why or his words without an answer', async () => {
-    const { gateway, work } = controller();
-    const cases: readonly (readonly [Partial<TriageFlags>, string])[] = [
-      [{ loop: 'maybe', loopWhy: 'who knows' }, '--loop takes yes or no, not "maybe"'],
-      [{ loop: 'yes' }, 'say why: --loop-why'],
-      [{ loop: 'no', loopWhy: '  ' }, 'say why: --loop-why'],
-      [{ loopWhy: 'one wording' }, '--loop-why and --loop-said go with --loop yes|no'],
-      [{ loopSaid: 'just do it' }, '--loop-why and --loop-said go with --loop yes|no'],
-    ];
-
-    for (const [flags, words] of cases)
-      should(await refusal(work.triage('F7', { ...FLAGS, ...flags }))).containEql(words);
 
     should(gateway.triages).be.empty();
   });
@@ -425,69 +392,6 @@ describe('WorkController.triage', () => {
 
     // Assert
     should((error as Error).message).equal('socket closed');
-  });
-});
-
-describe('WorkController.loop', () => {
-  it('should send the answer alone, with its why, and keep his words only when they were given', async () => {
-    const { gateway, output, work } = controller();
-
-    await work.loop('&f7', 'no', { why: 'one wording, easy to undo' });
-    await work.loop('F7', 'yes', { why: 'he asked for it', said: 'let two look at it' });
-
-    should(gateway.triages).eql([
-      { id: 'F7', request: { loop: { answer: 'no', why: 'one wording, easy to undo' } } },
-      { id: 'F7', request: { loop: { answer: 'yes', why: 'he asked for it', said: 'let two look at it' } } },
-    ]);
-    should(output.lines).eql(['&F7: loop no.', '&F7: loop yes (his words kept).']);
-  });
-
-  it('should end well and say what is left when the answer is written and the plan has to be written again', async () => {
-    const { gateway, output, work } = controller();
-    gateway.answer = moveOf(
-      { kind: 'make', stage: 'spec' },
-      { next: 'The answer is written, but write the plan again.' },
-    );
-
-    await work.loop('F7', 'yes', { why: 'he said so', said: 'loop it' });
-
-    should(output.lines).eql(['&F7: loop yes (his words kept). The answer is written, but write the plan again.']);
-  });
-
-  it('should say how to end the rounds that still run, with the real id, and nothing when none does', async () => {
-    const { gateway, output, work } = controller();
-    gateway.answer = moveOf({ kind: 'make', stage: 'work' }, { rounds: 'running' });
-    await work.loop('F7', 'no', { why: 'he said so', said: 'no loop' });
-    gateway.answer = moveOf({ kind: 'make', stage: 'work' }, { rounds: 'not-known' });
-    await work.loop('F7', 'no', { why: 'one wording' });
-    gateway.answer = moveOf({ kind: 'make', stage: 'spec' }, { route: 'spec', rounds: 'running' });
-    await work.triage('F7', { ...FLAGS, loop: 'no', loopWhy: 'one wording' });
-    gateway.answer = moveOf({ kind: 'make', stage: 'work' });
-    await work.loop('F7', 'no', { why: 'one wording' });
-
-    const end = 'them now with `fy round stop F7`, then build it yourself.';
-    should(output.lines[0]).equal(`&F7: loop no (his words kept). Its rounds still run: end ${end}`);
-    should(output.lines[1]).equal(`&F7: loop no. If its rounds still run, end ${end}`);
-    should(output.lines[2]).endWith(`<stage>\`. Its rounds still run: end ${end}`);
-    should(output.lines[3]).equal('&F7: loop no.');
-  });
-
-  it('should print what the daemon answered with --json', async () => {
-    const { output, work } = controller();
-
-    await work.loop('F7', 'no', { why: 'one wording', json: true });
-
-    should(JSON.parse(output.lines[0] ?? '')).have.properties(['task', 'made']);
-  });
-
-  it('should refuse an answer that is no yes or no, and one without a why or with a blank one', async () => {
-    const { gateway, work } = controller();
-
-    should(await refusal(work.loop('F7', 'maybe', { why: 'who knows' }))).containEql('say yes or no: fy task loop F7');
-    should(await refusal(work.loop('F7', 'yes', {}))).containEql('say why: --why');
-    should(await refusal(work.loop('F7', 'no', { why: '  ' }))).containEql('say why: --why');
-
-    should(gateway.triages).be.empty();
   });
 });
 

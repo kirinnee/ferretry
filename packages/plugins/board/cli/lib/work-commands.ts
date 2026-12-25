@@ -49,13 +49,6 @@ export class ClientWorkGateway implements WorkGateway {
   }
 }
 
-/** `fy task loop`'s flags. */
-export interface LoopFlags {
-  readonly json?: boolean | undefined;
-  readonly why?: string | undefined;
-  readonly said?: string | undefined;
-}
-
 export interface TriageFlags {
   readonly json?: boolean | undefined;
   readonly file?: string | undefined;
@@ -72,11 +65,6 @@ export interface TriageFlags {
   readonly emergency?: boolean | undefined;
   readonly perf: readonly string[];
   readonly perfMode?: string | undefined;
-  /** Loop or no loop: `yes` (rounds build it) or `no` (the ferret builds it, runs its checks and reports), with the one line why. */
-  readonly loop?: string | undefined;
-  readonly loopWhy?: string | undefined;
-  /** The owner's own words, when he said it: his word wins from then on. */
-  readonly loopSaid?: string | undefined;
   /** A name for the task; the Board takes it only while the title is still cut from the wish. */
   readonly title?: string | undefined;
 }
@@ -110,12 +98,6 @@ const triageRequestFromFlags = (flags: TriageFlags): WorkTriageRequestInput => {
   if (flags.size === undefined) refuse('say how big it is: --size tiny | small | medium | large');
   if (flags.risk === undefined) refuse('say how risky it is: --risk low | medium | high');
   const answers = Object.fromEntries(QUESTIONS.map(question => [question, !flags.no.includes(question)]));
-  if (flags.loop !== undefined && flags.loop !== 'yes' && flags.loop !== 'no')
-    refuse(`--loop takes yes or no, not "${flags.loop}"`);
-  if (flags.loop !== undefined && (flags.loopWhy ?? '').trim() === '')
-    refuse('say why: --loop-why "<one line>" (does a mistake here hurt?)');
-  if (flags.loop === undefined && (flags.loopWhy !== undefined || flags.loopSaid !== undefined))
-    refuse('--loop-why and --loop-said go with --loop yes|no');
   const perf =
     flags.perf.length === 0 ? {} : { performance: { params: [...flags.perf], mode: flags.perfMode ?? 'absolute' } };
   return {
@@ -132,15 +114,6 @@ const triageRequestFromFlags = (flags: TriageFlags): WorkTriageRequestInput => {
       emergency: flags.emergency === true,
       ...perf,
     },
-    ...(flags.loop === undefined
-      ? {}
-      : {
-          loop: {
-            answer: flags.loop,
-            why: flags.loopWhy ?? '',
-            ...(flags.loopSaid === undefined ? {} : { said: flags.loopSaid }),
-          },
-        }),
   } as WorkTriageRequestInput;
 };
 
@@ -186,18 +159,12 @@ const stageRequestFrom = (stage: string, flags: StageFlags, file: string | undef
 
 const asJson = (value: unknown): string => JSON.stringify(value, null, 2);
 
-/** "No loop" ends no round by itself: said to whoever gave the answer, with the command that does. */
-const endRoundsLine = ({ card, rounds }: WorkMoveResponse): string =>
-  rounds === undefined
-    ? ''
-    : ` ${rounds === 'running' ? 'Its rounds still run: end' : 'If its rounds still run, end'} them now with \`fy round stop ${card.id}\`, then build it yourself.`;
-
 /**
  * What a ferret reads FIRST when its make task needs a plan. A fast ferret read "next: spec" and changed the files at once (2 of 2 with
  * "small", never with "tiny"), and the owner was then asked for a yes to work already done. The size stays the ferret's word: when it is
  * only minutes of work, the line names the command that says so. No `&` in a command: a shell cuts the line there.
  */
-const planFirst = ({ card, route, made }: WorkMoveResponse, looped: boolean, binary: string): string => {
+const planFirst = ({ card, route, made }: WorkMoveResponse, binary: string): string => {
   const { kind, triage } = card.work;
   if (kind !== 'make' || triage === undefined || (route ?? 'spec') !== 'spec') return '';
   // Offered only where a tiny task goes straight to work (`tinyAskPromotion`: the owner's own top task, low risk, no loop), and where the
@@ -207,7 +174,6 @@ const planFirst = ({ card, route, made }: WorkMoveResponse, looped: boolean, bin
     card.askedBy === 'person' &&
     card.parent === null &&
     triage.size !== 'tiny' &&
-    !looped &&
     risk.level === 'low' &&
     risk.tags.length === 0 &&
     !clarity.goalUnclear &&
@@ -224,30 +190,12 @@ export interface WorkDeps {
   readonly output: BoardOutput;
   readonly files: TextFiles;
   readonly binary: string;
-  /** Whether Loops is off on this machine: then no answer says a word of a loop. Absent: it is on. */
-  readonly loopsOff?: (() => Promise<boolean>) | undefined;
   /** Whether the Agenda is off on this machine: then no answer names an agenda or an item. Absent: it is on. */
   readonly agendaOff?: (() => Promise<boolean>) | undefined;
 }
 
 export class WorkController {
   constructor(private readonly deps: WorkDeps) {}
-
-  /** `fy task loop F12 yes|no --why "<line>" [--said "<his words>"]`: the loop answer alone, for a make task past triage (the plan item shows it; the owner answers there). */
-  async loop(idText: string, answerText: string, flags: LoopFlags): Promise<void> {
-    const ref = requireTaskRef(idText);
-    if (answerText !== 'yes' && answerText !== 'no')
-      refuse(`say yes or no: fy task loop ${idText} yes|no --why "<one line>"`);
-    if ((flags.why ?? '').trim() === '') refuse('say why: --why "<one line>" (does a mistake here hurt?)');
-    const request = {
-      loop: { answer: answerText, why: flags.why ?? '', ...(flags.said === undefined ? {} : { said: flags.said }) },
-    } as WorkTriageRequestInput;
-    const response = await explainingRefusals(async () => await this.deps.gateway.triage(ref.id, request));
-    if (flags.json === true) return this.deps.output.success(asJson(workWire(response)));
-    this.deps.output.success(
-      `${formatTaskRef(response.card)}: loop ${answerText}${flags.said === undefined ? '' : ' (his words kept)'}.${endRoundsLine(response)}${response.next === undefined ? '' : ` ${response.next}`}`,
-    );
-  }
 
   async triage(idText: string, flags: TriageFlags): Promise<void> {
     const ref = requireTaskRef(idText);
@@ -268,20 +216,15 @@ export class WorkController {
     // A tiny ask of his goes to work in the same write: there is no spec to write, so say that instead of "next: spec".
     if (response.card.work.stage === 'work') {
       const agendaOff = (await this.deps.agendaOff?.()) === true;
-      const here = agendaOff ? 'in that message' : 'on that item';
-      const asked =
-        (await this.deps.loopsOff?.()) === true
-          ? ''
-          : `. If the owner asked for a loop and none could run here, say so ${here}: "You asked for a loop. None could run: <why>."`;
       // With the agenda on the ferret puts its result on ONE item; with it off there is no item to put it on: it says it in its last message.
       const result = agendaOff
         ? `finish it with \`${this.deps.binary} task stage ${response.card.id} done --reason "<the result in one line>"\` and say the result in your last message, in plain words: the owner gets it from there. If the change is not committed, say that too`
         : `put the result on ONE item (\`${this.deps.binary} agenda add --file f\`). The item says whether the change is committed; if not: "It lies in the folder, not committed", with the choice "Commit it"`;
       return this.deps.output.success(
-        `${formatTaskRef(response.card)} triaged — tiny, low risk and clear: it is at work (lane ${response.card.lane}), no spec; do it, check it yourself, then ${result}. Commit it yourself only where the project's or the owner's rules allow it${asked}${made}.${endRoundsLine(response)}${titleStays(response, title)}`,
+        `${formatTaskRef(response.card)} triaged — tiny, low risk and clear: it is at work (lane ${response.card.lane}), no spec; do it, check it yourself, then ${result}. Commit it yourself only where the project's or the owner's rules allow it${made}.${endRoundsLine(response)}${titleStays(response, title)}`,
       );
     }
-    const moveLine = `${planFirst(response, request.loop?.answer === 'yes', this.deps.binary)}${formatTaskRef(response.card)} triaged — next: ${response.route ?? 'spec'}${made}. Move it with \`${this.deps.binary} task stage ${response.card.id} <stage>\`${response.rounds === undefined ? '' : `.${endRoundsLine(response)}`}${titleStays(response, title)}`;
+    const moveLine = `${planFirst(response, this.deps.binary)}${formatTaskRef(response.card)} triaged — next: ${response.route ?? 'spec'}${made}. Move it with \`${this.deps.binary} task stage ${response.card.id} <stage>\`${titleStays(response, title)}`;
     // A make task going to its spec is handed the open work its plan must say how it fits (`## Fits with the open work`).
     this.deps.output.success(
       response.openWork === undefined
