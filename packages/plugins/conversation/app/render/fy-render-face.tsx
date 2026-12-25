@@ -70,11 +70,11 @@ const TICK_MS = 1_000;
 const OPEN_NOTE = 'Here the real chat opens.';
 
 const END_WORDS: Readonly<Record<FaceEnd, string>> = {
-  failed: 'The face did not start.',
-  silent: 'The face stopped answering.',
-  flood: 'The face sent too many messages.',
-  slow: 'The face made the page slow.',
-  left: 'The face left its frame.',
+  failed: 'The look did not start.',
+  silent: 'The look stopped answering.',
+  flood: 'The look sent too many messages.',
+  slow: 'The look made the page slow.',
+  left: 'The look left its frame.',
   closed: 'The preview could not start.',
 };
 
@@ -314,7 +314,7 @@ export function FyRenderFace({ source, alt, paint, actions }: FyRenderFaceProps)
                   onProblem={onProblem}
                   paint={colours}
                   shown
-                  title={`Preview of a face, with made-up ferrets: ${alt}`}
+                  title={`Preview of a look, with made-up ferrets: ${alt}`}
                   world={world}
                 />
               )}
