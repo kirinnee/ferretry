@@ -192,7 +192,10 @@ export class StopLadderService {
               })(),
               isAbove: (asked: string) => fleet !== undefined && isAncestorOf(caller.id, asked, fleet),
             } as const);
-      const done = ackStops(memory, request, who, nowMs);
+      // The words are typed by a ferret or a person and sit in the owner's item and the next one's question: masked like every stop line,
+      // and when they cannot be masked they are not kept.
+      const words = await this.ports.mask(request.words).catch(() => 'words withheld: they could not be checked for secrets');
+      const done = ackStops(memory, { ...request, words }, who, nowMs);
       if (done.taken.length > 0) await this.ports.memory.write(done.memory);
       this.ports.journal.record('fleet.warden_stop_acked', {
         by: caller.kind === 'owner' ? 'owner' : caller.id,
@@ -370,7 +373,10 @@ export class StopLadderService {
 
   /** Whether any point (live or not) was opened for the keys that start like this: the Warden's old message for it then stays quiet. */
   async hasPoint(prefix: string): Promise<boolean> {
-    return Object.keys((await this.load()).points).some(key => key.startsWith(prefix));
+    // A point settled as "it did not happen" (the act failed) is no stop: the old message must still go.
+    return Object.entries((await this.load()).points).some(
+      ([key, point]) => key.startsWith(prefix) && !(point.state === 'settled' && point.settled === 'it did not happen'),
+    );
   }
 
   private async tellOwner(memory: StopsMemory): Promise<StopsMemory> {
