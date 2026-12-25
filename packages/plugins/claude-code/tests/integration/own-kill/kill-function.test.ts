@@ -51,12 +51,15 @@ const sleeper = (): number => {
 
 /**
  * A made-up child that stands alone in its own process group (its number is its group's) and writes "T" to `mark` when it is sent
- * TERM; a KILL ends it with no mark.
+ * TERM; a KILL ends it with no mark. It waits for its `sleep` (never runs it in front), so the trap answers at once, not after a second.
  */
 const trapper = (mark: string): number => {
-  const child = Bun.spawn(['setsid', 'sh', '-c', `trap 'echo T > "${mark}"; exit 0' TERM; while :; do sleep 1; done`], {
-    stdio: ['ignore', 'ignore', 'ignore'],
-  });
+  const child = Bun.spawn(
+    ['setsid', 'sh', '-c', `trap 'echo T > "${mark}"; exit 0' TERM; while :; do sleep 1 & wait $!; done`],
+    {
+      stdio: ['ignore', 'ignore', 'ignore'],
+    },
+  );
   kids.push(child);
   return child.pid;
 };
