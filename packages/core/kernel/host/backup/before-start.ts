@@ -43,7 +43,16 @@ export interface BeforeStartInput {
   readonly skips: readonly CopySkip[];
   readonly nowMs: number;
   readonly disk: CopyDisk;
+  /** Waits `ms`; the one real clock of this step. Absent: a real timer. */
+  readonly sleep?: (ms: number) => Promise<void>;
 }
+
+/**
+ * A database another program has open is given this long to be closed before the start is refused: the unit stops only
+ * the daemon (`KillMode=process`), so a worker child of the old one can outlive it by a few seconds.
+ */
+const HELD_WAIT_MS = 10_000;
+const HELD_POLL_MS = 500;
 
 export type BeforeStart =
   /** Same build, or a home that did not exist yet. */
@@ -191,10 +200,16 @@ async function copyStep(input: BeforeStartInput): Promise<BeforeStart> {
 
   // Nobody else may have a database open: a copy of a file somebody is writing is not a copy.
   const databases = made.files.map(file => file.path).filter(path => DATABASE.test(path.replace(SIDECAR, '')));
-  const held = await disk.heldOpen(databases.map(path => `${home}/${path}`));
-  if (held !== undefined && held.length > 0)
+  const sleep = input.sleep ?? ((ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms)));
+  let held = await disk.heldOpen(databases.map(path => `${home}/${path}`));
+  for (let waited = 0; held !== undefined && held.length > 0 && waited < HELD_WAIT_MS; waited += HELD_POLL_MS) {
+    await sleep(HELD_POLL_MS);
+    held = await disk.heldOpen(databases.map(path => `${home}/${path}`));
+  }
+  const first = held?.[0];
+  if (first !== undefined)
     return refusal(
-      `Another program has ${held[0]?.slice(home.length + 1) ?? 'a database'} open, so Ferretry cannot make a safe copy of your data and did not start. Close that program (or end the old Ferretry daemon) and start again. Nothing was changed.`,
+      `${first.program} (process ${first.pid}) has ${first.path.slice(home.length + 1)} open, so Ferretry cannot make a safe copy of your data and did not start. End that program and start Ferretry again. Nothing was changed.`,
     );
 
   const backups = `${home}/${BACKUPS_FOLDER}`;

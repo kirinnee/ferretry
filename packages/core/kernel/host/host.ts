@@ -571,9 +571,13 @@ async function bootLocked(
           version: options.version,
           buildTime: options.buildTime ?? BUILD_TIME,
           manifests: copyManifests,
-          workers: options.implementations.flatMap(impl =>
-            Object.entries(impl.workers ?? {}).map(([name, url]) => ({ plugin: impl.manifest.id, name, url })),
-          ),
+          workers: [
+            // The kernel's own receipts database is a worker program too, declared by no plugin.
+            { plugin: 'kernel', name: 'receipts', url: RECEIPTS_WORKER_URL },
+            ...options.implementations.flatMap(impl =>
+              Object.entries(impl.workers ?? {}).map(([name, url]) => ({ plugin: impl.manifest.id, name, url })),
+            ),
+          ],
           disk: adapters.copyDisk,
           nowMs: () => clock.nowMs(),
         });
