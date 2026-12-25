@@ -104,6 +104,7 @@ export interface WardenBindings {
   moveList: AutoMoveFailures;
   inboxFix: WardenInboxFix;
   investigationsHeld: () => boolean;
+  jevHeld: () => boolean;
   stuckPorts: StuckAskerPorts;
   stuckAsker: WardenStuckAsker;
   stuckLadder: WardenStuckLadder;
