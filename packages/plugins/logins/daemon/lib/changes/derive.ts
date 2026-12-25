@@ -76,14 +76,11 @@ export const inUseSentence = (users: readonly string[]): string =>
   `${String(users.length)} runtime${users.length === 1 ? '' : 's'} still ${users.length === 1 ? 'uses' : 'use'} this login (${users.join(', ')}). Move ${users.length === 1 ? 'it' : 'them'} to another login first.`;
 
 /**
- * A login removal is NEVER held for the owner. Removing a login that has a budget lifts that budget, which the kernel
- * holds for a caller it governs; a held removal would leave the login in effect and be put through later by a path
- * that does not ask what uses it. So the removal is made with `refuseIfHeld`: whoever the kernel lets lift a budget
- * (the owner, or a confirmed step-up) removes the login in one step, and a caller it would hold is refused with this
- * sentence naming both steps. The refusal is the kernel's answer at apply, never a second copy of its rule here.
+ * A caller the kernel would hold (a ferret, anything that is not the owner's own act) is refused, with nothing removed and nothing
+ * left waiting. The refusal is the kernel's answer at apply, never a second copy of its rule here.
  */
-export const BUDGET_FIRST_SENTENCE =
-  'This login has a budget, so it was not removed: first drop its budget (you confirm that), then remove the login.';
+export const OWNER_REMOVES_SENTENCE =
+  'This login was not removed: a budget may count on it, so only you can remove it. Do it in Ferretry and confirm it there.';
 
 /** A removal needs to know nothing uses the login; when that cannot be known it does not go ahead. */
 export const USERS_UNKNOWN_SENTENCE = 'Ferretry cannot check what uses this login right now, so it was not removed.';
