@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { implementApp } from '@ferretry/kernel/manifest';
 import { lazy, type ReactElement, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -446,6 +447,7 @@ describe('the box holds the height the document had last time while its text is 
     const screen = measuring(120, 0);
     // The area that holds the box scrolls, and is 320 wide whatever the box inside wraps to; the window is another width.
     const rects = HTMLElement.prototype.getBoundingClientRect;
+    const putRectBack = rememberOwn(HTMLElement.prototype, 'getBoundingClientRect');
     HTMLElement.prototype.getBoundingClientRect = function sized(this: HTMLElement) {
       return { ...rects.call(this), height: 120, width: this.dataset.scroller === undefined ? 77 : 320 } as DOMRect;
     };
@@ -465,7 +467,7 @@ describe('the box holds the height the document had last time while its text is 
       expect(heights.get(heightKey('d1\u0000a', 77))).toBeUndefined();
       expect(heights.get(heightKey('d1\u0000a', 999))).toBeUndefined();
     } finally {
-      HTMLElement.prototype.getBoundingClientRect = rects;
+      putRectBack();
     }
   });
 

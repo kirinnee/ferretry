@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
-import { rememberOwn } from '../../support/own-property.ts';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { PUSH_TAP_SCREENS, ScreenHrefProvider, UnsavedChangesGuard, routeTable, useReportUnsaved } from '@ferretry/app';
 import { RouterProvider } from '@ferretry/app/testing';
 import { act, type ComponentType, type ReactNode } from 'react';

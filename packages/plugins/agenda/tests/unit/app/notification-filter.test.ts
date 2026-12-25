@@ -347,6 +347,30 @@ describe('DeviceNotificationFilterStore', () => {
     expect(store.set({ categories: { failed: false } }).categories.failed).toBe(false);
   });
 
+  it('reload takes on what storage holds, keeps what it holds when storage cannot be read, and does nothing without storage', () => {
+    let raw: string | null = null;
+    let broken = false;
+    const flaky = {
+      getItem: () => {
+        if (broken) throw new Error('denied');
+        return raw;
+      },
+      setItem: (_key: string, value: string) => {
+        raw = value;
+      },
+    };
+    const mine = new DeviceNotificationFilterStore(flaky);
+    const theirs = new DeviceNotificationFilterStore(flaky);
+    theirs.set({ categories: { failed: false } });
+    mine.reload();
+    expect(mine.get().categories.failed).toBe(false);
+    mine.set({ categories: { finished: false } });
+    broken = true;
+    mine.reload();
+    expect(mine.get().categories.finished).toBe(false);
+    new DeviceNotificationFilterStore().reload();
+  });
+
   it('mirrors every change for the service worker as the v2 document, fire-and-forget', async () => {
     const written: NotificationFilterDocument[] = [];
     const mirror = { write: async (value: NotificationFilterDocument) => void written.push(value) };
