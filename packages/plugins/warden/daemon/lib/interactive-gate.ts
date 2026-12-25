@@ -174,8 +174,8 @@ export const CHECKS: readonly Check[] = [
   },
   {
     id: 'no-sign-of-life',
-    driven: 'later',
-    said: 'No sign of life in the middle of a turn: nudge, Escape, restart, the end a word to the owner and never a stop (dominik, condition 1: goes live last)',
+    driven: 'runs',
+    said: `No sign of life in the middle of a turn: SEEN and TOLD to the owner, nothing typed, pressed, started or stopped (${OWNER_WORDS}; dominik, condition 1; the ferret's own work is the clock, never the owner's typing; \`liveness-monitor.ts\`, \`driven-sightings.ts\`)`,
     date: SAID,
   },
   {

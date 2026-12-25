@@ -44,6 +44,7 @@ describe('the table', () => {
       'safe-command-question',
       'start-again',
       'dead-monitor-and-waits',
+      'no-sign-of-life',
     ]);
     should(by('never')).eql([
       'idle',
@@ -53,13 +54,7 @@ describe('the table', () => {
       'unanswered-question',
       'leftover-browsers',
     ]);
-    should(by('later')).eql([
-      'go-on-after-signin',
-      'trust-folder',
-      'press-enter-no-choice',
-      'no-sign-of-life',
-      'circles-cut-internet',
-    ]);
+    should(by('later')).eql(['go-on-after-signin', 'trust-folder', 'press-enter-no-choice', 'circles-cut-internet']);
   });
 
   it('should run every check for an autonomous ferret, and only a `runs` row for a driven one, a missing mode included', () => {
