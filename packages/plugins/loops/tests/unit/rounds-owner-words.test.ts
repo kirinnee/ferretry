@@ -281,6 +281,21 @@ describe('through the runner', () => {
     expect(moved).toContain('BEFORE ANYTHING ELSE');
   });
 
+  test("a message to a reviewer is never cut: 2,000 characters of the owner's words arrive whole", async () => {
+    const r = await rig();
+    const long = `${'a long wish of the owner. '.repeat(80)}END`;
+    r.fakes.words = wishOf('first');
+    const reviewer = await toReviewing(r, HEAD_A);
+    await review(r, reviewer, 1, HEAD_A, 'ready');
+    r.fakes.words = wishOf('first', long);
+    r.fakes.head = { ok: true, value: HEAD_B };
+    await r.ticks(1);
+    const moved = r.fakes.sent.find(each => each.ferret === reviewer && each.message.includes(HEAD_B))?.message ?? '';
+    expect(long.length).toBeGreaterThan(2000);
+    expect(moved).toContain(long);
+    expect(moved.endsWith('…')).toBe(false);
+  });
+
   test('a Board that cannot say the words starts nobody: the role starts on a later tick, with them', async () => {
     const r = await rig();
     r.fakes.words = wishOf('Shorten long slugs.');

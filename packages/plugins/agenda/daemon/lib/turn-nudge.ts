@@ -100,8 +100,15 @@ const discussedIn = (opener: string): string[] => {
  * message; the harness's own records (`inputSource: 'harness'`) and tool results are not openers.
  */
 export function finishedTurn(events: readonly TranscriptEvent[]): FinishedTurn | undefined {
+  // A message Ferretry queues while the ferret is busy (the Board's triage line, a notice) arrives INSIDE the turn the owner's words opened: it
+  // is not the opener, or the owner's first prompt would be hidden and the turn judged as no one's (wish 02 ended with no item). The
+  // owner's own queued words are still an opener.
   const start = events.findLastIndex(
-    event => event.kind === 'message' && event.role === 'user' && event.inputSource !== 'harness',
+    event =>
+      event.kind === 'message' &&
+      event.role === 'user' &&
+      event.inputSource !== 'harness' &&
+      !(event.inputSource === 'native-queue' && !mayBeOwners(event.text)),
   );
   const opening = events[start];
   const opener = opening?.kind === 'message' ? opening.text : '';

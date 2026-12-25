@@ -6,6 +6,7 @@ import {
   type SitrepLine,
 } from '@ferretry/core-ferrets/contract';
 import { ferretLife, type FerretLife } from './ferret-tasks-wiring.ts';
+import { LoopNowBoard } from './lib/work/loop-now.ts';
 import { type ProjectId, resolvedHome } from '@ferretry/plugin-projects/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { Archivable, ConfigFileDef, HookDecision, KernelPorts, StateFileDef } from '@ferretry/kernel/contract';
@@ -32,7 +33,9 @@ import { AnswerFeed, type FeedOutcome } from './adapters/answer-feed.ts';
 import { assembleTopics, type BoardTopics, topicAttached, topicsWiring } from './topics-wiring.ts';
 import type { TopicsService } from './lib/work/topics-service.ts';
 import { KernelAnswerLog } from './adapters/store/answer-log.ts';
+import { KernelLoopDecisions } from './adapters/store/loop-decisions.ts';
 import { KernelReviewMarks } from './adapters/store/review-marks.ts';
+import type { LoopsFile } from '../contract/loops-file.ts';
 import type { ReviewsFile } from '../contract/reviews-file.ts';
 import { FerretsHelpers, FerretsLiveness, FerretsNames, FerretsParents } from './adapters/ferrets.ts';
 import { GhSpawnRunner, GitSpawnCopies } from './adapters/github.ts';
@@ -114,6 +117,7 @@ export interface BoardDefs {
   readonly answers: StateFileDef<string, AnswersFile>;
   readonly heldLines: StateFileDef<string, HeldLinesFile>;
   readonly reviews: StateFileDef<string, ReviewsFile>;
+  readonly loops: StateFileDef<string, LoopsFile>;
   readonly config: ConfigFileDef<BoardConfig>;
 }
 
@@ -140,6 +144,10 @@ export interface BoardWiringNeeds {
 
 /** Everything the plugin assembles, so `index.ts` stays a table of what is provided. */
 export interface BoardWorld {
+  /** Where each task's loop is, as Loops told it: the words of the line "now" on a card. */
+  readonly loopNow: LoopNowBoard;
+  /** Writes a task's row again so a card is read afresh. */
+  readonly relane: (task: string) => Promise<void>;
   /** The board's topics: a topic's tree and to-do list, a split's move and the ranked decisions (Work wiring E7b). */
   readonly topics: TopicsService;
   readonly topicHooks: BoardTopics;
@@ -320,8 +328,12 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   // the stack keeper writes through the service, so the service reaches it late (the merge gate asks it before it answers).
   let stackKeeper: StackKeeper | undefined;
   const askLinks = new TaskAskLinks(new AsksTaskAskReader(asks), diagnostics);
-  const activity = new LivenessActivityDeriver({ sessions: liveness, clock });
+  // Where each task's loop is (told by Loops, held in memory, asked again at a boot): the words of the line "now" on its card.
+  const loopNow = new LoopNowBoard();
+  const activity = new LivenessActivityDeriver({ sessions: liveness, clock, loop: loopNow });
   const names = new FerretsNames(ferrets);
+  // Loop or no loop, decided at triage (`state/board/loops.json`): a task decided no loop is held back by nothing.
+  const loops = new KernelLoopDecisions(kernel.state, defs.loops, () => needs.roundRoles().length > 0, diagnostics);
   // Which tasks a round passed (`state/board/reviews.json`); with Loops off it holds nobody (there are no rounds).
   const reviews = new KernelReviewMarks(
     kernel.state,
@@ -330,6 +342,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     async id => await store.get(id),
     diagnostics,
     async id => await unreviewed.owned(id),
+    loops,
   );
   const service = new BoardService({
     store,
@@ -380,6 +393,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     actorOf: (caller: BoardCaller) => actorOf(caller, names),
     reviews,
     rounds,
+    loops,
+    loopNote: async (task: TaskId, text: string, requestId: string) => await note(task, text, requestId),
   };
   const projectName = async (project: BoardProjectId) => (await projectBoards.project(project))?.name ?? project;
   const note = async (task: TaskId, text: string, requestId: string): Promise<void> => {
@@ -596,6 +611,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     },
     unreviewed,
     standing: async task => await reviewStandingOf(task, reviews),
+    // The result item also comes for a bigger task decided no loop (`loops.json`): nobody else will look at it, so the item is the report.
+    withoutLoop: async task => await loops.withoutLoop(task.id),
   });
   const turnEnded = async (ferret: string): Promise<void> => {
     await builtFirst
@@ -709,7 +726,11 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     nowMs: () => kernel.clock.nowMs(),
   });
 
+  /** Writes a task's row again, unchanged, so the card is read afresh: the line of its loop changed. */
+  const relane = async (task: string): Promise<void> => await service.relane(task as TaskId);
   return {
+    loopNow,
+    relane,
     topics: assembleTopics({
       asks,
       db: cardsDb,

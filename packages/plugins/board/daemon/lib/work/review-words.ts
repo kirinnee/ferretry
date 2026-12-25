@@ -1,4 +1,4 @@
-import { type Task, type TaskId } from '../../../contract/index.ts';
+import type { Task, TaskId } from '../../../contract/index.ts';
 import { needsRounds } from './needs-rounds.ts';
 import type { ReviewMarks } from './review-marks.ts';
 import { reviewStandingOf } from './review-marks.ts';
@@ -14,7 +14,7 @@ const isBuilt = (task: Task): boolean => task.dropped === null && BUILT_STAGES.h
 /**
  * What the pages say of tasks that are built, proven or done: `not-reviewed` for a make task no round passed for the plan that stands
  * (a merge or a hand move built it). A quick task wears no word (owner, 24 Dec 9:47 PM: a task that is tiny IS tiny). A task is left out when it was reviewed, when it is not built, when it is quick, when
- * it is a helper's task (a sub-card; its parent's review judges it), when Loops is not live, or when the marks cannot be read: whether it was looked at is then not known, so the pages say nothing by guess.
+ * it is a helper's task (a sub-card; its parent's review judges it), when it was decided that no loop builds it, when Loops is not live, or when the marks cannot be read: whether it was looked at is then not known, so the pages say nothing by guess.
  */
 export const reviewWordsOf = async (
   tasks: readonly Task[],
@@ -30,7 +30,8 @@ export const reviewWordsOf = async (
     if (!needsRounds(task)) continue;
     marks ??= (await reviews.snapshot?.().catch(() => undefined)) ?? reviews;
     const standing = await reviewStandingOf(task, marks).catch(() => undefined);
-    if (standing?.kind === 'none' || standing?.kind === 'merge-built') words.set(task.id, 'not-reviewed');
+    if (standing?.kind === 'none' || (standing?.kind === 'merge-built' && standing.noLoop !== true))
+      words.set(task.id, 'not-reviewed');
   }
   return words;
 };

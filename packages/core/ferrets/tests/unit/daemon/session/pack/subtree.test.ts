@@ -156,6 +156,29 @@ describe('the subtree table', () => {
     expect(b?.pr).toBeUndefined();
   });
 
+  it("should show a helper that waits in the start line as WAITING, with the line's own words as its last line, never as running", async () => {
+    const registry = new FerretRegistry([
+      ferret('root'),
+      ferret('a', { parent: 'root', state: 'starting' }),
+      ferret('b', { parent: 'root', state: 'starting' }),
+      ferret('c', { parent: 'root', state: 'working' }),
+    ]);
+    const words = 'waits for memory, 2 ahead of it, starts by itself';
+    registry.putQueued('a' as FerretId, { since: at(3), condition: words } as never);
+    const view = await new SubtreeService(registry, ports({ a: [line('an old note', 1)] })).view('root' as FerretId);
+    const [a, b, c] = view?.rows ?? [];
+    expect(a).toMatchObject({
+      id: 'a',
+      state: 'waiting',
+      ferretState: 'starting',
+      last: { at: at(3), kind: 'note', text: words },
+    });
+    // one that is only starting (not in the line) and one that works still run
+    expect(b).toMatchObject({ id: 'b', state: 'running' });
+    expect(b?.last).toBeUndefined();
+    expect(c).toMatchObject({ id: 'c', state: 'running' });
+  });
+
   it('should read a task line, and the former card kind, as the row’s task', async () => {
     const registry = new FerretRegistry([
       ferret('root'),

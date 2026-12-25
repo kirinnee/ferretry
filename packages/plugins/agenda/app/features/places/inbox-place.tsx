@@ -8,7 +8,7 @@ import { useCallback, useRef, useState } from 'react';
 import type { AskRow } from '../../../contract/index.ts';
 import { useAskList, type ShownAskList } from '../../hooks/use-ask-list.ts';
 import { useJustAsked } from '../../hooks/use-just-asked.ts';
-import { agendaInPlace, replyToAgenda, ROUND_CHANGED } from '../../lib/agenda-reply.ts';
+import { agendaInPlace, needsALook, replyToAgenda, ROUND_CHANGED } from '../../lib/agenda-reply.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { ferretLabel } from '../../lib/ferret-names.ts';
 import {
@@ -85,6 +85,12 @@ export function InboxPlace({
   const [refusals, setRefusals] = useState<ReadonlyMap<string, string>>(new Map());
   const sending = useRef(new Set<string>());
 
+  /** What a row says instead of an answer it must not give; it then opens the item. */
+  const insteadOf = (row: AskRow): ReturnType<typeof opensInstead> => {
+    const shown = topics.shown.get(row.id);
+    return opensInstead(row, shown !== undefined, needsALook(row, shown));
+  };
+
   /** What a row offers on its face: an old ask's one-tap answer, or an agenda's got-it or recommended option. */
   const offered = (row: AskRow): { readonly key: string; readonly label: string } | undefined => {
     const ask = inPlaceAnswer(row);
@@ -93,7 +99,7 @@ export function InboxPlace({
     const agenda = agendaInPlace(row, shown);
     if (agenda !== undefined) return { key: 'agenda', label: agenda.label };
     // A raiser that does not act on the answer: the row opens the item instead of giving a button that changes nothing.
-    const opens = opensInstead(row, shown !== undefined);
+    const opens = insteadOf(row);
     return opens === undefined ? undefined : { key: 'open', label: opens };
   };
 
@@ -173,7 +179,7 @@ export function InboxPlace({
             from={ferretLabel(open.names, row.from)}
             held={showing.list.held}
             key={row.id}
-            onAnswer={opensInstead(row, topics.shown.has(row.id)) === undefined ? answer : onOpen}
+            onAnswer={insteadOf(row) === undefined ? answer : onOpen}
             reserve={filter !== 'done' && row.type === 'agenda' && row.state === 'open' && row.waiting === 'owner'}
             onOpen={onOpen}
             onOpenTopic={onOpenTopic}

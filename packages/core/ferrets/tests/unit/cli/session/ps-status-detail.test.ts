@@ -51,10 +51,15 @@ describe('fy ps tells a finished, a failed, a waiting and a stopped ferret apart
   });
 
   test('a ferret in the start line says what it waits for and where it stands, in the state cell and the detail block', () => {
-    const waiting = { since: '2026-12-22T10:00:00.000Z', condition: 'waiting for memory: 2 ahead of you' } as never;
-    expect(state({ state: 'starting', waiting })).toBe('waiting for memory: 2 ahead of you');
+    const waiting = {
+      since: '2026-12-22T10:00:00.000Z',
+      condition: 'waits for memory, 2 ahead of it, starts by itself',
+    } as never;
+    expect(state({ state: 'starting', waiting })).toBe('waits for memory, 2 ahead of it, starts by itself');
     expect(state({ state: 'starting' })).toBe('starting');
-    expect(renderFerret(sessionView({ state: 'starting', waiting }))).toContain('  waiting for memory: 2 ahead of you');
+    expect(renderFerret(sessionView({ state: 'starting', waiting }))).toContain(
+      '  waits for memory, 2 ahead of it, starts by itself',
+    );
     expect(renderFerret(sessionView({ state: 'starting', waiting })).join('\n')).not.toContain('waiting on');
   });
 
