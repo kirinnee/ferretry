@@ -18,6 +18,30 @@ test('launch facts are a fresh session read through the port, never the registry
   expect(await ferretsPort(unbound.service, 'warden').launchFacts(unbound.id)).toBeUndefined();
 });
 
+test('endedBetweenTurns says yes only for a ferret whose last reported state was between turns; every doubt is unknown', async () => {
+  let from: string | undefined = 'awaiting_user';
+  let throws = false;
+  const f = additivesFixture({
+    session: {
+      exitedFrom: async () => {
+        if (throws) throw new Error('the journal could not be read');
+        return from;
+      },
+    } as never,
+  });
+  const port = ferretsPort(f.service, 'warden');
+
+  expect(await port.endedBetweenTurns!(f.id)).toBe(true);
+  from = 'tool_running';
+  expect(await port.endedBetweenTurns!(f.id)).toBe(false);
+  from = undefined;
+  expect(await port.endedBetweenTurns!(f.id)).toBeUndefined();
+  throws = true;
+  expect(await port.endedBetweenTurns!(f.id)).toBeUndefined();
+  const unbound = additivesFixture();
+  expect(await ferretsPort(unbound.service, 'warden').endedBetweenTurns!(unbound.id)).toBeUndefined();
+});
+
 test('through the port, a live ferret keeps its pane and runtime even when a plugin passes the move’s options anyway', async () => {
   const f = additivesFixture();
   await f.service.resume(f.id, undefined, { origin: PERSON_ORIGIN });
@@ -128,6 +152,7 @@ test('through the port, the service’s own members are not there: revokeToken, 
       'children',
       'compactAt',
       'effectiveLimits',
+      'endedBetweenTurns',
       'exclusive',
       'get',
       'handle',

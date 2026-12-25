@@ -1,6 +1,6 @@
 import { PERSON_ORIGIN, type RunnerHandle } from '../../../../contract/index.ts';
 import { afterEach, describe, expect, test } from 'bun:test';
-import { chmod, lstat, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import type { RootHandle, RootName, RootsPort } from '@ferretry/kernel/contract';
 import { diskRoot, diskSessionsRoot } from '@ferretry/kernel/testing';
@@ -9,6 +9,7 @@ import {
   FileSessionEnvironmentStore,
   FileSessionTaskStore,
 } from '../../../../daemon/adapters/session/lifecycle/index.ts';
+import { SAY_NOTHING } from '../../../../contract/index.ts';
 import { SessionFiles, type SessionFilesDeps } from '../../../../daemon/modules/session-files.ts';
 import { parseSessionId } from '../../../../daemon/lib/session-id.ts';
 import { SessionConfigSchema } from '../../../../daemon/lib/protocol/session.ts';
@@ -1028,4 +1029,74 @@ test('a fenced ferret with no pane to stop through keeps its fence and says why'
   } finally {
     await world.close();
   }
+});
+
+describe('a revive that has nothing to type writes no turn (the silent return of a finished turn)', () => {
+  const turnFiles = async (folder: string): Promise<readonly string[]> =>
+    await readdir(`${folder}/turns`).catch(() => []);
+
+  const revived = async (request: { readonly message?: string; readonly mode: 'auto' | 'interactive' }) => {
+    const kernel = await wired();
+    const { subject, storage } = await files(kernel.roots);
+    await storage.writeConfig(FERRET, sessionConfig(FERRET, {}));
+    await storage.upsertState(FERRET, () => ({ id: FERRET, status: 'stopped', turn: 0 }));
+    await subject.port.prepare(ferretId(FERRET));
+    const turn = await subject.port.revive?.(ferretId(FERRET), request);
+    return { turn, turns: await turnFiles(kernel.first.folder) };
+  };
+
+  test('an auto ferret resumed with NO message still gets the default turn (undefined is not the same as nothing)', async () => {
+    const { turn, turns } = await revived({ mode: 'auto' });
+
+    expect(turn).toBeDefined();
+    expect(turns.length).toBeGreaterThan(0);
+  });
+
+  test('an auto ferret resumed with SAY_NOTHING comes back with no turn written and none typed', async () => {
+    const { turn, turns } = await revived({ message: SAY_NOTHING, mode: 'auto' });
+
+    expect(turn).toBeUndefined();
+    expect(turns).toEqual([]);
+  });
+
+  test('an auto ferret resumed with a text still gets that text as its turn', async () => {
+    const { turn } = await revived({
+      message: 'Ferretry resumed you after the machine restarted mid-turn.',
+      mode: 'auto',
+    });
+
+    expect(turn).toBeDefined();
+  });
+
+  test('an interactive ferret resumed with no message gets no turn, as before', async () => {
+    const { turn } = await revived({ mode: 'interactive' });
+
+    expect(turn).toBeUndefined();
+  });
+});
+
+describe('the last state a ferret reported before it ended (the journal event session.exited)', () => {
+  const NOTHING = undefined;
+
+  const exitedWith = async (events: readonly { readonly type: string; readonly data: unknown }[]) => {
+    const kernel = await wired();
+    const { subject, storage } = await files(kernel.roots);
+    await storage.writeConfig(FERRET, sessionConfig(FERRET, {}));
+    for (const event of events) await storage.append(FERRET, event.type, event.data);
+    return await subject.port.exitedFrom?.(ferretId(FERRET));
+  };
+
+  test('is the status the latest session.exited said the ferret was in', async () => {
+    expect(
+      await exitedWith([
+        { type: 'session.exited', data: { from: 'running', status: 'failed' } },
+        { type: 'session.exited', data: { from: 'awaiting_user', status: 'failed' } },
+      ]),
+    ).toBe('awaiting_user');
+  });
+
+  test('is unknown when there is no session.exited, or it names no status', async () => {
+    expect(await exitedWith([])).toBe(NOTHING);
+    expect(await exitedWith([{ type: 'session.exited', data: { status: 'failed' } }])).toBe(NOTHING);
+  });
 });

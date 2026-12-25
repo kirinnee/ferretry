@@ -189,6 +189,13 @@ export interface ReadsApi {
    */
   bootId?(): Promise<string | undefined>;
   /**
+   * Whether the ferret's turn was FINISHED when it last ended: `true` when it sat at its prompt (so a restart can bring it back
+   * with nothing typed, `SAY_NOTHING`), `false` when it was somewhere else (mid-turn, retrying, rate limited), `undefined` when
+   * that cannot be said (no such ferret, no journal, a read that fails): a caller then keeps what it said before. Read only.
+   * Additive and optional.
+   */
+  endedBetweenTurns?(ferret: FerretId): Promise<boolean | undefined>;
+  /**
    * One folder of a ferret's work tree, listed the way the file browser lists it (`GET /v1/ferrets/:ferretId/fs`), so
    * the composer's `@` menu offers exactly what the browser would. Additive, read only, names only.
    *
