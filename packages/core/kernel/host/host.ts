@@ -561,7 +561,8 @@ async function bootLocked(
     kernelManifest,
     ...options.implementations.map(impl => impl.manifest).filter(manifest => manifest.id !== 'kernel'),
   ];
-  phases.mark('copy');
+  // A host with no copy disk (a suite's own home) has no such phase either: nothing in its trace or its clock changes.
+  if (adapters.copyDisk !== undefined) phases.mark('copy');
   const bootCopy =
     adapters.copyDisk === undefined
       ? undefined
