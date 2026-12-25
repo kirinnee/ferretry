@@ -129,14 +129,16 @@ describe('the words', () => {
     const task = workTask({ stage: 'triage' });
     const text = builtFirstMessage('before', task, FACTS);
     const ref = `&${task.id}`;
-    expect(text).toBe(
+    const [steps = '', go = ''] = text.split('\nOnly if ');
+    expect(go).toContain(`fy task stage ${task.id} work --reason 'the owner said: "<his exact words>"'`);
+    expect(steps).toBe(
       [
         `You changed files, but ${ref} has no plan the owner said yes to, and nobody has reviewed it. Do not build on. Keep what you wrote.`,
-        `1. \`fy task triage ${ref} --kind make --size small --risk low\` (say the true size and risk: tiny, small, medium or large; low, medium or high). When the answer says it is at work, skip steps 2 to 4.`,
-        `2. \`fy task stage ${ref} spec --reason "the plan comes before the code"\``,
+        `1. \`fy task triage ${task.id} --kind make --size small --risk low\` (say the true size and risk: tiny, small, medium or large; low, medium or high). When the answer says it is at work, skip steps 2 to 4.`,
+        `2. \`fy task stage ${task.id} spec --reason "the plan comes before the code"\``,
         `3. \`fy task spec --template make > /tmp/plan-${task.id}.md\`, then fill that file in: what you built already, and what is still missing.`,
-        `4. \`fy task spec ${ref} --file /tmp/plan-${task.id}.md\` (the owner gets it by itself; raise no item).`,
-        `5. Wait for the owner's yes. Then start its rounds: \`${FACTS.roundStart}\``,
+        `4. \`fy task spec ${task.id} --file /tmp/plan-${task.id}.md\` (the owner gets it by itself; raise no item).`,
+        `5. Wait for the owner's yes. Then start its rounds: \`${FACTS.roundStart}\` (or another reviewer from \`fy recommend\`).`,
       ].join('\n'),
     );
   });
@@ -146,7 +148,7 @@ describe('the words', () => {
     expect(triaged).toContain('\n1. `fy task stage');
     const planning = builtFirstMessage('before', workTask({ stage: 'spec', triage: triage() }), FACTS);
     expect(planning).toContain('\n1. `fy task spec --template make');
-    expect(planning).not.toContain('fy task stage');
+    expect(planning).not.toContain(' spec --reason');
   });
 
   test('where no review can run the last step is to finish it, and why', () => {
@@ -158,6 +160,14 @@ describe('the words', () => {
     expect(off).toContain('Raise none yourself.');
   });
 
+  test('no command holds a bare "&F7": in a shell that ends the command before it', () => {
+    for (const task of [workTask({ stage: 'triage' }), workTask()])
+      for (const kind of ['before', 'work'] as const)
+        for (const facts of [FACTS, { ...FACTS, noRounds: 'off' as const }])
+          for (const [, command] of builtFirstMessage(kind, task, facts).matchAll(/`([^`]+)`/gu))
+            expect(command).not.toContain('&');
+  });
+
   test('at work: the filled-in start of the rounds', () => {
     expect(builtFirstMessage('work', workTask(), FACTS)).toContain(`1. \`${FACTS.roundStart}\``);
   });
@@ -165,9 +175,12 @@ describe('the words', () => {
   test('a later turn knows our message, and only for its own task', () => {
     const task = workTask({ stage: 'triage' });
     const turn = lastTurn([person(builtFirstMessage('before', task, FACTS))]);
-    expect(openedByUs(turn, task)).toBe(true);
-    expect(openedByUs(turn, { id: 'F999' as Task['id'] })).toBe(false);
-    expect(openedByUs(lastTurn([person('fix it')]), task)).toBe(false);
+    expect(openedByUs(turn, task, 'before')).toBe(true);
+    expect(openedByUs(turn, task, 'work')).toBe(false);
+    expect(openedByUs(turn, { id: 'F999' as Task['id'] }, 'before')).toBe(false);
+    expect(openedByUs(lastTurn([person('fix it')]), task, 'before')).toBe(false);
+    const pasted = `<pasted_content id="p1">\n${builtFirstMessage('work', task, FACTS)}\n</pasted_content id="p1">`;
+    expect(openedByUs({ opener: pasted }, task, 'work')).toBe(true);
   });
 });
 

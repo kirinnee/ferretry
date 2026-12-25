@@ -14,7 +14,12 @@ const read = (over: Partial<Extract<RealChange, { kind: 'read' }>> = {}): RealCh
   others: [],
   ...over,
 });
-const SPLIT = workSpecOf({ version: 1, markdown: '## Goal\n\nsaid\n\n## Plans\n\n- one\n- two\n' });
+const YES = { via: 'owner', at: '2026-12-01T00:00:00.000Z' } as const;
+const SPLIT = {
+  ...workSpecOf({ version: 1, markdown: '## Goal\n\nsaid\n\n## Plans\n\n- one\n- two\n' }),
+  approved: YES,
+};
+const WHOLE = { ...workSpecOf({ version: 1, markdown: '## Goal\n\nsaid\n' }), approved: YES };
 const child = (stage: WorkBlock['stage'], over: Partial<Task> = {}): Task =>
   workTask({ stage }, { id: 'F2' as never, ...over });
 
@@ -45,6 +50,13 @@ describe('whether a review can run for a task', () => {
     should(await look({ children: [child('built'), child('done')] })).have.property('why', 'empty-part');
     should(await look({})).deepEqual({ kind: 'possible' });
     should(await look({ change: { kind: 'unread', lacks: 'log', why: 'no log' } })).deepEqual({ kind: 'possible' });
+  });
+
+  it('should say that a task at work without an approved plan has nothing to be reviewed against', async () => {
+    const { approved: _yes, ...waiting } = SPLIT;
+    for (const task of [workTask({}), workTask({ spec: waiting })])
+      should(await look({ task })).deepEqual({ kind: 'none', why: 'no-plan', change: read() });
+    should(await look({ task: workTask({ stage: 'built' }) })).deepEqual({ kind: 'possible' });
   });
 
   it('should never take "not known" for "a review can run", and tell what passes by itself apart', async () => {
@@ -78,7 +90,7 @@ describe('whether a review can run for a task', () => {
       { children: [child('built', { dropped: { at: 'x' } as never })] },
       { children: done, change: read({ commits: [SHA] }) },
       { children: done, change: read({ uncommitted: ['src/a.ts'] }) },
-      { children: done, task: workTask({}, { id: 'F1' as never }) },
+      { children: done, task: workTask({ spec: WHOLE }, { id: 'F1' as never }) },
       // Work it made in another folder: known by its link alone.
       { children: done, task: linkedTo(PARENT, { commits: ['b'.repeat(12)] }) },
       {

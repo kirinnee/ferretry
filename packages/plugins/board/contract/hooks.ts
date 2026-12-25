@@ -49,7 +49,7 @@ export interface RoundRolesSource {
   oneRuntime?(): Promise<boolean>;
   /** Whether a round was EVER started for the task, a closed one too. It throws when it cannot say. Absent: it cannot say. */
   started?(task: string): Promise<boolean>;
-  /** The names of the runtimes a round may name. It throws when they cannot be read. Absent: it cannot say. */
+  /** The names of the runtimes that can launch now. It throws when they cannot be read. Absent: it cannot say. */
   runtimes?(): Promise<readonly string[]>;
 }
 

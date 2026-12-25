@@ -30,10 +30,16 @@ export const builtFirstOf = (task: Pick<Task, 'work' | 'dropped'>): BuiltFirst |
   return task.work.stage === 'work' && needsRounds(task) ? 'work' : undefined;
 };
 
-/** The words every message of this check starts with: how a later turn knows which message opened it. */
+/** The words every message of this check starts with, up to what tells the two cases apart. */
 const OPENING = 'You changed files, but ';
-export const openedByUs = (turn: Turn, task: Pick<Task, 'id'>): boolean =>
-  turn.opener.trimStart().startsWith(`${OPENING}${formatTaskRef(task)} `);
+const CASE: Readonly<Record<BuiltFirst, string>> = { before: 'has no plan', work: 'is at work' };
+const folded = (text: string): string => text.replace(/\s+/gu, ' ');
+/**
+ * Whether our own message about this case opened the turn. The words may stand anywhere in the opener: a harness records a long
+ * paste inside a wrapper of its own. An opener that only points at a file is told by its send id (`ConversationLedger.pointsAt`).
+ */
+export const openedByUs = (turn: Pick<Turn, 'opener'>, task: Pick<Task, 'id'>, kind: BuiltFirst): boolean =>
+  folded(turn.opener).includes(`${OPENING}${formatTaskRef(task)} ${CASE[kind]}`);
 
 /** What a turn wrote: the files its edit tools named, and its shell commands that write. */
 export interface TurnWrites {
@@ -117,24 +123,31 @@ export interface CaseFacts {
 const noRoundsWords = (why: NoRoundsWhy | 'off'): string =>
   why === 'off' ? 'rounds are switched off' : NO_ROUNDS_REASON[why];
 
+/** Which runtime has quota left is not known here, and `fy recommend` says it. */
+const OTHER_REVIEWER = '(or another reviewer from `fy recommend`).';
+
 const step = (index: number, words: string): string => `${String(index + 1)}. ${words}`;
 
-/** The steps from a change nobody planned to its yes: every command filled in, one step a line, for a small model too. */
+/**
+ * The steps from a change nobody planned to its yes: every command filled in, one step a line, for a small model too. A command names
+ * the task by its id alone: in a shell a bare `&F7` ends the command before it.
+ */
 const planSteps = (task: Task, facts: CaseFacts): string => {
-  const ref = formatTaskRef(task);
   const file = `/tmp/plan-${task.id}.md`;
   return [
     ...(task.work.triage === undefined
       ? [
-          `\`fy task triage ${ref} --kind make --size small --risk low\` (say the true size and risk: tiny, small, medium or large; low, medium or high). When the answer says it is at work, skip steps 2 to 4.`,
+          `\`fy task triage ${task.id} --kind make --size small --risk low\` (say the true size and risk: tiny, small, medium or large; low, medium or high). When the answer says it is at work, skip steps 2 to 4.`,
         ]
       : []),
-    ...(task.work.stage === 'spec' ? [] : [`\`fy task stage ${ref} spec --reason "the plan comes before the code"\``]),
+    ...(task.work.stage === 'spec'
+      ? []
+      : [`\`fy task stage ${task.id} spec --reason "the plan comes before the code"\``]),
     `\`fy task spec --template make > ${file}\`, then fill that file in: what you built already, and what is still missing.`,
-    `\`fy task spec ${ref} --file ${file}\` (the owner gets it by itself; raise no item).`,
+    `\`fy task spec ${task.id} --file ${file}\` (the owner gets it by itself; raise no item).`,
     facts.noRounds === undefined
-      ? `Wait for the owner's yes. Then start its rounds: \`${facts.roundStart}\``
-      : `Wait for the owner's yes. No review can run here (${noRoundsWords(facts.noRounds)}), so after the yes you finish it yourself and run \`fy task stage ${ref} built --reason "…"\`.`,
+      ? `Wait for the owner's yes. Then start its rounds: \`${facts.roundStart}\` ${OTHER_REVIEWER}`
+      : `Wait for the owner's yes. No review can run here (${noRoundsWords(facts.noRounds)}), so after the yes you finish it yourself and run \`fy task stage ${task.id} built --reason "…"\`.`,
   ]
     .map((words, index) => step(index, words))
     .join('\n');
@@ -142,7 +155,7 @@ const planSteps = (task: Task, facts: CaseFacts): string => {
 
 const roundSteps = (facts: CaseFacts): string =>
   [
-    `\`${facts.roundStart}\``,
+    `\`${facts.roundStart}\` ${OTHER_REVIEWER}`,
     'Is your change committed already? Then first take back your own commits of this task (git revert, by name; never a reset): the rounds build it from the plan and move the task to built when they pass.',
   ]
     .map((words, index) => step(index, words))
@@ -152,16 +165,20 @@ const roundSteps = (facts: CaseFacts): string =>
 export const builtFirstSteps = (kind: BuiltFirst, task: Task, facts: CaseFacts): string =>
   kind === 'before' ? planSteps(task, facts) : roundSteps(facts);
 
-/** The message that sends a lead back. It starts with {@link OPENING} and the task, so the turn it opens is known. */
+/** The message that sends a lead back. It starts with {@link OPENING}, the task and its case, so the turn it opens is known. */
 export const builtFirstMessage = (kind: BuiltFirst, task: Task, facts: CaseFacts): string => {
   const ref = formatTaskRef(task);
   if (kind === 'work' && facts.noRounds !== undefined)
-    return `${OPENING}${ref} is at work and nobody else looks at it: no review can run here (${noRoundsWords(facts.noRounds)}). When it is finished and committed, run \`fy task stage ${ref} built --reason "…"\`: the owner then gets an item to accept it without a review. Raise none yourself.`;
+    return `${OPENING}${ref} ${CASE.work} and nobody else looks at it: no review can run here (${noRoundsWords(facts.noRounds)}). When it is finished and committed, run \`fy task stage ${task.id} built --reason "…"\`: the owner then gets an item to accept it without a review. Raise none yourself.`;
   const why =
     kind === 'before'
-      ? 'has no plan the owner said yes to, and nobody has reviewed it'
-      : 'is at work and its rounds were never started, so nobody has reviewed it';
-  return `${OPENING}${ref} ${why}. Do not build on. Keep what you wrote.\n${builtFirstSteps(kind, task, facts)}`;
+      ? `${CASE.before} the owner said yes to, and nobody has reviewed it`
+      : `${CASE.work} and its rounds were never started, so nobody has reviewed it`;
+  const go =
+    kind === 'before'
+      ? `\nOnly if the owner himself told you to build it without a plan: \`fy task stage ${task.id} work --reason 'the owner said: "<his exact words>"'\` instead of the plan. The words are looked up in his messages.`
+      : '';
+  return `${OPENING}${ref} ${why}. Do not build on. Keep what you wrote.\n${builtFirstSteps(kind, task, facts)}${go}`;
 };
 
 /** How often one task is told about one case before the owner is asked. */

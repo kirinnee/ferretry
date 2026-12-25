@@ -8,7 +8,7 @@ import { buildDefinitions } from './lib/definitions/wiring.ts';
 import { buildHooks } from './lib/hooks.ts';
 import { lazyDb } from './lib/lazy-db.ts';
 import { buildRoundRecords } from './lib/round-records.ts';
-import { boardAdapter, ferretsAdapter, runtimeNames } from './lib/rounds/adapters.ts';
+import { boardAdapter, ferretsAdapter, runtimesHere } from './lib/rounds/adapters.ts';
 import { buildRounds } from './lib/rounds/wiring.ts';
 import { buildOwnerItems } from './lib/items/wiring.ts';
 import { buildWatches } from './lib/watch/wiring.ts';
@@ -98,7 +98,7 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
           rounds: records.rounds,
           ...runner,
           activeWatches: watches.active,
-          runtimes: async () => await runtimeNames(() => uses.runtimes.current()),
+          runtimes: async () => await runtimesHere(() => uses.runtimes.current()),
         }),
         beforeListen: async () => {
           await opening;
