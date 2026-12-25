@@ -127,7 +127,8 @@ export async function boardSteps(daemon: RealDaemon, scratch: string): Promise<s
   expect((await fy('fx-lead', ['task', 'stage', wishId, 'spec', '--reason', 'triaged'])).code).toBe(0);
   const planned = await fy('fx-lead', ['task', 'spec', wishId, '--file', file]);
   expect(planned.code, planned.err).toBe(0);
-  expect((await fy('fx-lead', ['agenda', 'all'])).out).toContain('Approve the plan: Search finds counts');
+  // The wish has no topic, so the Board asks on its own: the item is on the owner's agenda, not in the ferret's list.
+  expect((await daemon.call('GET', '/v1/agendas')).text).toContain('Approve the plan: Search finds counts');
 
   // The rest of the words the text gives a lead (`## Board: the work behind the agenda`): read the board, read the task whole, rewrite its
   // stale parts and write the document back, wait on another task, block one, make a child under your own task, ask on the owner's yes, keep a
