@@ -5,7 +5,7 @@ import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import type { Instant } from '@ferretry/std';
-import { RoundRoles } from '../../../contract/index.ts';
+import { Course, RoundRoles } from '../../../contract/index.ts';
 import { triage } from '../../unit/work/fixtures.ts';
 import { as, boot, makeTask } from './harness.ts';
 
@@ -31,14 +31,13 @@ const loopsSaying = (watched: () => readonly string[]) =>
   implementDaemon(
     definePlugin({
       ...{ id: 'rounds', title: 'Rounds (fake)', version: '5.0.0', api: 5, core: false, kinds: [] },
-      hooks: { takes: [{ hook: RoundRoles }] },
+      hooks: { takes: [{ hook: RoundRoles }, { hook: Course }] },
     }),
     {
       build: () => ({
         hooks: {
-          'board.round-roles': () => [
-            { id: 'rounds', item: { liveRoles: async () => [], watched: async () => watched() } },
-          ],
+          'board.round-roles': () => [{ id: 'rounds', item: {} }],
+          'board.course': () => [{ id: 'rounds', item: { open: async () => watched() } }],
         },
       }),
     },
@@ -299,6 +298,15 @@ describe('a tiny job', () => {
     expect(await w.stageNow()).toBe('done');
     await w.sweep();
     expect(w.items()).toHaveLength(0);
+    await w.host.stop();
+  });
+
+  test('with Loops switched off nothing can watch it: it ends by itself just the same', async () => {
+    const w = await world('make', 'tiny', [], true);
+    await w.raisesItself();
+    await w.turnEnds();
+    await w.quiet();
+    expect(await w.stageNow()).toBe('done');
     await w.host.stop();
   });
 

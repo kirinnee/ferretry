@@ -20,30 +20,11 @@ export const CardMoved = defineEvent(
 );
 export const BoardChanged = defineEvent('board.changed', BoardChangedSchema);
 
-/** One live ferret of a task's rounds (the builder, a reviewer, the fixer): the task, the ferret and the project it works in. */
-export const RoundRoleSchema = z.strictObject({
-  task: CardIdSchema,
-  ferret: z.string().min(1),
-  project: z.string().min(1),
-  /**
-   * `false` when the ferret belongs to a round that has CLOSED (a reviewer still winding down): it still holds its place, but it no longer fills the
-   * run's reservation for the places its NEXT round will launch. Absent: its round is the open one.
-   */
-  open: z.boolean().optional(),
-});
-export type RoundRole = z.infer<typeof RoundRoleSchema>;
-
 /**
- * The live ferrets of a task's rounds (the scheduler counts every ferret, so a make task in a round weighs its builder or fixer
- * and its reviewers). The round runner (Loops) knows them; Board never imports Loops, so Board DECLARES this source (the hook
- * `board.round-roles`) and Loops provides it.
- *
- * `roster` is the ONE snapshot of live ferrets the board took for this tick: a source answers only the role ferrets in it, one
- * row each (never a bare count). A source that cannot answer for EVERY role (it fails, or its list may be cut short) must throw:
- * the board then treats capacity as unknown for the tick and plans nothing, never as "no rounds".
+ * What the Board still asks of whoever runs a task's rounds, for the words about a review (the hook `board.round-roles`; Loops provides it).
+ * Who works on a task and what is open on it is asked through `board.course`.
  */
 export interface RoundRolesSource {
-  liveRoles(roster: ReadonlySet<string>): Promise<readonly RoundRole[]>;
   /**
    * Whether this machine has NO second runtime to review on, by the round runner's own rule (a reviewer never runs on the builder's).
    * It throws when it cannot say, and the board then takes rounds as possible. Absent: it cannot say.
@@ -53,11 +34,9 @@ export interface RoundRolesSource {
   started?(task: string): Promise<boolean>;
   /** The names of the runtimes that can launch now. It throws when they cannot be read. Absent: it cannot say. */
   runtimes?(): Promise<readonly string[]>;
-  /** The tasks a watch runs on now, one that waits for the owner's yes too: such a task is not over. It throws when it cannot say. Absent: it cannot say. */
-  watched?(): Promise<readonly string[]>;
 }
 
-/** Every live round ferret, by task: contributed by the round runner and read afresh by each planning tick. */
+/** Contributed while rounds can run on this machine; read afresh each time. */
 export const RoundRoles = defineHook('board.round-roles', { mode: 'contribute', item: z.custom<RoundRolesSource>() });
 
 /**
