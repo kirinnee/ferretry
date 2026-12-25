@@ -41,6 +41,10 @@ export const COVERED: Readonly<Record<string, Covered>> = {
     tests: [`${P}plugins/board/tests/integration/daemon/built-first.test.ts`],
     via: 'board.built-first:',
   },
+  [`${P}plugins/board/daemon/job-result-wiring.ts`]: {
+    tests: [`${P}plugins/board/tests/integration/daemon/job-result.test.ts`],
+    via: 'board.result:',
+  },
   [`${P}plugins/board/daemon/unreviewed-wiring.ts`]: {
     tests: [`${P}plugins/board/tests/integration/daemon/no-review.test.ts`],
     via: 'board.no-review:',
@@ -178,6 +182,10 @@ export const DELEGATES: Readonly<Record<string, Delegates>> = {
   [`${P}plugins/board/daemon/lib/work/built-first-service.ts`]: {
     to: `${P}plugins/board/daemon/built-first-wiring.ts`,
     reason: 'hands the case to its items port; the words are made in built-first-wiring.ts',
+  },
+  [`${P}plugins/board/daemon/lib/work/job-result-service.ts`]: {
+    to: `${P}plugins/board/daemon/job-result-wiring.ts`,
+    reason: 'hands the case to its items port; the words are made in job-result-wiring.ts',
   },
   [`${P}plugins/board/daemon/lib/work/no-review-service.ts`]: {
     to: `${P}plugins/board/daemon/unreviewed-wiring.ts`,
