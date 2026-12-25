@@ -175,9 +175,47 @@ export function jevUsdThisHour(today: WardenTriageDay, nowMs: number): number {
   return today.jevHour === utcHour(nowMs) ? (today.jevHourUsd ?? 0) : 0;
 }
 
-/** Whether Jev may be called now: under its daily cap, and under its share of it for this hour. */
-export function jevWithinBudget(today: WardenTriageDay, caps: WardenCaps, nowMs: number): boolean {
-  return today.jevUsd < caps.jevUsdPerDay && jevUsdThisHour(today, nowMs) < caps.jevUsdPerDay * HOURLY_CAP_SHARE;
+/**
+ * What an ask to Jev is expected to cost BEFORE it is sent: the length of what will be sent (characters / 3, rounded up, the same
+ * count a reply without a number is charged by) at the guard's price. Every Jev ask is checked with this, in {@link jevAskFits}.
+ */
+export function estimateAskUsd(chars: number, usdPerMillionInputTokens: number): number {
+  return (Math.ceil(chars / 3) / 1_000_000) * usdPerMillionInputTokens;
+}
+
+/**
+ * THE ONE PLACE that says whether an ask fits the stop: what is spent today, in this hour, and on its way, PLUS this ask's own
+ * estimate, must stay within the day's dollars, and within the hour's share of them. An ask is never let through because the
+ * day was still under the stop BEFORE it: the worst day is the stop itself. With an estimate of nothing it is the old rule
+ * (strictly under both).
+ */
+export function jevAskFits(
+  spent: { readonly dayUsd: number; readonly hourUsd: number },
+  capUsd: number,
+  estimateUsd: number,
+): boolean {
+  const hourCap = capUsd * HOURLY_CAP_SHARE;
+  return (
+    spent.dayUsd < capUsd &&
+    spent.hourUsd < hourCap &&
+    spent.dayUsd + estimateUsd <= capUsd &&
+    spent.hourUsd + estimateUsd <= hourCap
+  );
+}
+
+/** Whether an ask could not be sent even on an empty day: it is bigger than the hour's share of the stop (the smaller bound). */
+export function jevAskNeverFits(capUsd: number, estimateUsd: number): boolean {
+  return estimateUsd > capUsd * HOURLY_CAP_SHARE;
+}
+
+/** Whether Jev may be called now: under its daily cap, and under its share of it for this hour; with `estimateUsd`, this ask's own cost fits as well. */
+export function jevWithinBudget(
+  today: WardenTriageDay,
+  caps: WardenCaps,
+  nowMs: number,
+  estimateUsd = 0,
+): boolean {
+  return jevAskFits({ dayUsd: today.jevUsd, hourUsd: jevUsdThisHour(today, nowMs) }, caps.jevUsdPerDay, estimateUsd);
 }
 
 /** Investigations started within the hour before `nowMs`. */

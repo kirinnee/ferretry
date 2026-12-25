@@ -22,7 +22,7 @@ import {
   type DecisionApiSettings,
   type DecisionRequest,
 } from '../../contract/index.ts';
-import { JevTriageGuard, type JevQuestionSet, type TriageStopwatch } from './jev.ts';
+import { JevTriageGuard, type JevQuestionSet, judgeAskChars, type TriageStopwatch } from './jev.ts';
 import type { OutboundAuthorizerPort } from './jev-ports.ts';
 import { redactTriageSnapshot, type WardenTextRedactor } from './triage.ts';
 
@@ -155,7 +155,7 @@ export class WardenDecisions implements DecisionApi {
       // The day's dollars first: a closed day answers "not sure" without burning an hour's ask. A day that cannot be read is closed
       // too (fail closed); only a stop that was never bound (no Warden state) lets an ask through unmetered.
       if (this.#spend !== undefined) {
-        ticket = await this.#spend.claim(JSON.stringify(set).length);
+        ticket = await this.#spend.claim(judgeAskChars(set, model));
         if (ticket === undefined) return null;
       }
       if (!this.deps.budget.take(settings.callsPerHour)) {

@@ -7,14 +7,18 @@
 
 import type { JevJudgement, TriageDecision } from './jev.ts';
 import { parseStoredWardenConfig } from './config.ts';
+import { judgeAskChars } from './jev.ts';
 import { jevHeldBy } from './jev-memory.ts';
 import type { SpendStopDay } from './spend-stop.ts';
 import { parseWardenRuntimeState } from './state.ts';
 import { STUCK_QUESTION, type StuckLook, type StuckVerdict, stuckSnapshot, stuckVerdict } from './stuck-judge.ts';
 import type { WardenSweepPorts } from './sweep.ts';
 import {
+  estimateAskUsd,
   guardBackingOff,
   guardHealthAfter,
+  jevAskFits,
+  jevAskNeverFits,
   jevUsdThisHour,
   jevWithinBudget,
   recordGuardDecision,
@@ -41,11 +45,32 @@ export interface StuckAnswer {
   readonly judgement?: JevJudgement;
 }
 
+/** How long the estimate of an ask on its way is kept when nobody counts its reply (a caller that dies between the ask and the note). */
+const RESERVATION_MS = 120_000;
+
 export class WardenStuckAsker {
+  /**
+   * What the asks on their way are estimated at, by the judgement they will come back with: the reservation lasts from the check that
+   * lets an ask through until its cost is stored (`note`), so two asks at the same moment with room for one make one call.
+   */
+  readonly #reserved = new Map<object, { readonly usd: number; readonly at: number }>();
+  /** Reservations whose judgement has not come back yet (the call is still out): by a token, then moved to the judgement. */
+  #unsettledUsd = 0;
+
   constructor(private readonly ports: StuckAskerPorts) {}
 
+  /** The sum of the estimates of asks that have passed the check and whose cost is not stored yet. Old ones are dropped. */
+  #reservedUsd(nowMs: number): number {
+    let sum = this.#unsettledUsd;
+    for (const [key, entry] of this.#reserved) {
+      if (nowMs - entry.at > RESERVATION_MS) this.#reserved.delete(key);
+      else sum += entry.usd;
+    }
+    return sum;
+  }
+
   /** Held because the daemon itself is busy: ONE log line (the ladder's own pause keeps it from repeating) so the owner can find why Jev was not asked. */
-  private heldAnswer(look: StuckLook, why: 'busy' | 'hourly' = 'busy'): StuckAnswer {
+  private heldAnswer(look: StuckLook, why: 'busy' | 'hourly' | 'too_big' = 'busy'): StuckAnswer {
     this.ports.journal.record('fleet.warden_jev_held', {
       sessionId: look.sessionId,
       kind: 'reflex_quiet',
@@ -80,20 +105,45 @@ export class WardenStuckAsker {
     }
     // Read again: pressure may have risen while the settings, the state and the screen were read.
     if (jevHeldBy(this.ports)) return this.heldAnswer(look);
+    // This ask's own estimate must fit the day and the hour with what is spent: the first ask is no exception to the stop. One that
+    // could not fit even on an empty day is not sent and is said once in the journal; one that does not fit now is judged again later.
+    const estimate = estimateAskUsd(
+      judgeAskChars({ snapshot, questions: [STUCK_QUESTION] }, config.guard.model),
+      config.guard.usdPerMillionInputTokens,
+    );
+    const today = triageDayFor(state.triageDay, nowMs);
+    const onItsWay = this.#reservedUsd(nowMs);
+    if (
+      !jevAskFits(
+        { dayUsd: today.jevUsd + onItsWay, hourUsd: jevUsdThisHour(today, nowMs) + onItsWay },
+        config.caps.jevUsdPerDay,
+        estimate,
+      )
+    )
+      return jevAskNeverFits(config.caps.jevUsdPerDay, estimate) ? this.heldAnswer(look, 'too_big') : { verdict: 'unavailable' };
     // This question's own hourly count, taken just before the call that costs: past it the ferret is judged anew at a later look.
     if (this.ports.stuckBudget?.take(STUCK_QUESTIONS_PER_HOUR) === false) return this.heldAnswer(look, 'hourly');
-    const judgement: JevJudgement = await this.ports
-      .guard(config.guard)
-      .judge({ snapshot, questions: [STUCK_QUESTION] })
-      .catch(
-        (): JevJudgement => ({
-          answers: {},
-          model: config.guard.model,
-          inputTokens: 0,
-          latencyMs: 0,
-          failure: { code: 'provider_error' },
-        }),
-      );
+    // On its way from here (nothing is awaited between the check above and this line): counted by every ask until its cost is stored.
+    this.#unsettledUsd += estimate;
+    let judgement: JevJudgement;
+    try {
+      judgement = await this.ports
+        .guard(config.guard)
+        .judge({ snapshot, questions: [STUCK_QUESTION] })
+        .catch(
+          (): JevJudgement => ({
+            answers: {},
+            model: config.guard.model,
+            inputTokens: 0,
+            latencyMs: 0,
+            failure: { code: 'provider_error' },
+          }),
+        );
+    } finally {
+      this.#unsettledUsd -= estimate;
+    }
+    // The reply is in hand: the reservation now waits for the judgement to be counted (`note`), or goes after {@link RESERVATION_MS}.
+    this.#reserved.set(judgement, { usd: estimate, at: this.ports.nowMs() });
     const verdict = stuckVerdict(judgement, config.guard.threshold);
     this.ports.journal.record('fleet.warden_stuck_asked', {
       sessionId: look.sessionId,
@@ -109,9 +159,11 @@ export class WardenStuckAsker {
     const nowMs = this.ports.nowMs();
     const state = parseWardenRuntimeState(await this.ports.state.read());
     const today = triageDayFor(state.triageDay, nowMs);
+    // The stuck questions on their way are part of the day too: the decision API's stop must not count only what is stored.
+    const onItsWay = this.#reservedUsd(nowMs);
     return {
-      usd: today.jevUsd,
-      hourUsd: jevUsdThisHour(today, nowMs),
+      usd: today.jevUsd + onItsWay,
+      hourUsd: jevUsdThisHour(today, nowMs) + onItsWay,
       capUsd: config.caps.jevUsdPerDay,
       usdPerMillionInputTokens: config.guard.usdPerMillionInputTokens,
     };
@@ -134,6 +186,14 @@ export class WardenStuckAsker {
    * exclusive section.
    */
   async note(judgement: JevJudgement): Promise<void> {
+    try {
+      await this.#note(judgement);
+    } finally {
+      this.#reserved.delete(judgement);
+    }
+  }
+
+  async #note(judgement: JevJudgement): Promise<void> {
     const nowMs = this.ports.nowMs();
     const state = parseWardenRuntimeState(await this.ports.state.read());
     const decision: TriageDecision = {
