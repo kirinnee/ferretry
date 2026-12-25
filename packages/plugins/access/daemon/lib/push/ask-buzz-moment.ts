@@ -17,7 +17,7 @@ export type BuzzableAsk = Pick<
 > & { readonly decision?: BuzzDecision | undefined };
 
 /** An item in which the owner decides about a task (Asks' `decisionOf`), and where its buttons stand now. */
-export interface BuzzDecision {
+interface BuzzDecision {
   /** The ferret of the task: with Agenda off the question stands in its chat. */
   readonly ferret?: string;
   readonly agendaOn: boolean;
