@@ -12451,6 +12451,60 @@ async function s106(rig: Rig, w: World): Promise<void> {
   );
 }
 
+async function s107(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S107',
+    'SETTINGS > FILES: a file open in the editor sheet, 390 and 1280 (the blue border under the round corners)',
+    async api => {
+      const { m } = w;
+      api.seen(`${STAND_IN}; build ${rig.build}; sha ${rig.sha}; MODEL: made up`);
+      for (const { p, width } of [
+        { p: w.phone, width: 390 },
+        { p: w.desk, width: 1280 },
+      ]) {
+        let found = false;
+        for (const path of ['settings/machine/files', 'settings/files', 'settings/device/files']) {
+          await go(p, m, path, 5000);
+          if (
+            (await p.page
+              .locator('[data-config-files-panel]')
+              .count()
+              .catch(() => 0)) > 0
+          ) {
+            found = true;
+            api.seen(`w${String(width)}: Files page at ${path}`);
+            break;
+          }
+        }
+        if (!found) {
+          api.seen(
+            `w${String(width)}: NOT PROVED, the Files page was not found under settings/machine|files|device/files: ${flat(await bodyText(p)).slice(0, 160)}`,
+          );
+          continue;
+        }
+        api.picture(await rig.shot(p, `S107-1-files-w${String(width)}`));
+        const edit = p.page.locator('[data-config-edit]').first();
+        const clicked = await edit
+          .click({ timeout: 6000 })
+          .then(() => true)
+          .catch(() => false);
+        await sleep(3500);
+        const sheet = await p.page.evaluate(() => {
+          const dlg = document.querySelector('[role="dialog"]');
+          if (dlg === null) return 'no dialog element';
+          const r = dlg.getBoundingClientRect();
+          const cs = getComputedStyle(dlg);
+          return `dialog box ${String(Math.round(r.left))},${String(Math.round(r.top))} ${String(Math.round(r.width))}x${String(Math.round(r.height))}; border-radius ${cs.borderTopLeftRadius}/${cs.borderTopRightRadius}; border ${cs.borderTopWidth} ${cs.borderTopColor}; outline ${cs.outlineWidth} ${cs.outlineColor}`;
+        });
+        api.seen(`w${String(width)}: Edit as YAML pressed: ${String(clicked)} | ${sheet}`);
+        api.picture(await rig.shot(p, `S107-2-editor-sheet-w${String(width)}`));
+        await p.page.keyboard.press('Escape').catch(() => undefined);
+        await sleep(800);
+      }
+    },
+  );
+}
+
 async function s104(rig: Rig, w: World): Promise<void> {
   await rig.step(
     'S104',
@@ -13865,6 +13919,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S102')) await s102(rig, w);
     if (only?.includes('S104')) await s104(rig, w);
     if (only?.includes('S106')) await s106(rig, w);
+    if (only?.includes('S107')) await s107(rig, w);
     if (only?.includes('S105')) await s105(rig, w);
     if (only?.includes('S103')) await s103(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
@@ -13942,6 +13997,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S102')) await s102(rig, w);
     if (only?.includes('S104')) await s104(rig, w);
     if (only?.includes('S106')) await s106(rig, w);
+    if (only?.includes('S107')) await s107(rig, w);
     if (only?.includes('S105')) await s105(rig, w);
     if (only?.includes('S103')) await s103(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
