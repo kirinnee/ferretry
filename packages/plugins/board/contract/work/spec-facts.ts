@@ -302,7 +302,31 @@ export interface ApprovalFacts {
   readonly crossedBound: boolean;
   /** The task is the mitigation an emergency's triage made (E2's recorded `origin`). */
   readonly mitigation: boolean;
+  /** A make task that is {@link tinyAndClear} and whose loop decision says yes (the service reads the decision file). */
+  readonly tinyWithLoop?: boolean;
 }
+
+/** The triage facts the tiny test reads (a stored triage record has more). */
+export interface TinyFacts {
+  readonly size: string;
+  readonly risk: { readonly level: string; readonly tags: readonly unknown[] };
+  readonly emergency: boolean;
+  readonly discovery: unknown;
+  readonly assumptions: readonly { readonly blocking: boolean }[];
+}
+
+/**
+ * Tiny, low risk, no risk tag, no emergency, no discovery and no blocking assumption: the one test both the quick path (no loop) and
+ * the tiny-with-loop path (a three-line plan, no yes) stand on. An unreadable fact never counts as tiny.
+ */
+export const tinyAndClear = (triage: TinyFacts | undefined): boolean =>
+  triage !== undefined &&
+  triage.size === 'tiny' &&
+  triage.risk.level === 'low' &&
+  triage.risk.tags.length === 0 &&
+  !triage.emergency &&
+  triage.discovery === null &&
+  !triage.assumptions.some(assumption => assumption.blocking);
 
 /** The approval input for a spec: the task's facts plus everything the text says. Nothing here comes from the caller's claim. */
 export const approvalInputOf = (facts: ApprovalFacts, markdown: string): ApprovalInput => ({
@@ -316,4 +340,5 @@ export const approvalInputOf = (facts: ApprovalFacts, markdown: string): Approva
   riskTags: [...facts.riskTags],
   boundStated: facts.kind === 'find-out' && boundStatedIn(markdown),
   mitigation: facts.mitigation,
+  ...(facts.tinyWithLoop === true ? { tinyWithLoop: true } : {}),
 });

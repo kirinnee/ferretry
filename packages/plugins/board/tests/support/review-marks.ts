@@ -1,6 +1,6 @@
 import type { TaskId } from '../../contract/index.ts';
 import type { ReviewMark } from '../../contract/reviews-file.ts';
-import type { ReviewStanding } from '../../daemon/lib/work/review-gate.ts';
+import type { NoRoundsWhy, ReviewStanding } from '../../daemon/lib/work/review-gate.ts';
 import type { ReviewMarks } from '../../daemon/lib/work/review-marks.ts';
 
 /**
@@ -9,13 +9,16 @@ import type { ReviewMarks } from '../../daemon/lib/work/review-marks.ts';
  */
 export class MemoryReviewMarks implements ReviewMarks {
   readonly rows = new Map<string, ReviewMark>();
+  /** Set: it is KNOWN that no review can run here, for the reason named (a standing of "none" then carries it). */
+  noRounds: NoRoundsWhy | undefined = undefined;
   constructor(public mode: 'off' | 'on' | 'unreadable' | 'write-fails' = 'off') {}
 
   async standing(task: TaskId, _stands?: number): Promise<ReviewStanding> {
     if (this.mode === 'off') return { kind: 'off' };
     if (this.mode === 'unreadable') return { kind: 'unreadable' };
     const row = this.rows.get(task);
-    return row === undefined ? { kind: 'none' } : { kind: 'passed', specVersion: row.specVersion };
+    if (row !== undefined) return { kind: 'passed', specVersion: row.specVersion };
+    return this.noRounds === undefined ? { kind: 'none' } : { kind: 'none', noRounds: this.noRounds };
   }
 
   async mark(task: TaskId, mark: ReviewMark): Promise<void> {

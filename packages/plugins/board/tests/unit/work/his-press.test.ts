@@ -77,6 +77,8 @@ describe('which plan may take his press', () => {
   test('the first plan of a small, safe task that is asked about only because the wish was his', () => {
     expect(takesHisPress(task(), 1, wish, press())).toBe(true);
     expect(takesHisPress(task(), 1, [{ code: 'topic-asks' }], press())).toBe(true);
+    // A tiny, clear task with "loop: yes" that has one "(new)" line: the only rule left is the one that goes straight on, so he is told, not asked.
+    expect(takesHisPress(task(), 1, [{ code: 'tiny-with-loop' }], press())).toBe(true);
     expect(takesHisPress(task({}, { triage: triage({ size: 'tiny' }) }), 1, wish, press())).toBe(true);
   });
 
