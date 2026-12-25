@@ -146,6 +146,17 @@ describe('the link that STARTED the app is queued once more by the browser', () 
     expect(through('/pair', ['/join#v1;code=x']).moved).toEqual(['/join']);
   });
 
+  test('a slow phone: the launch is judged when it ARRIVES, so a router that subscribes 10 s later still drops the repeat', () => {
+    let now = 0;
+    const clock = { now: () => now, after: () => {} };
+    const inbox = new LaunchInbox(ORIGIN, clock, '/d/m1/ferrets/f1/chat');
+    inbox.receive({ targetURL: `${ORIGIN}/d/m1/ferrets/f1/chat` }); // ms after setConsumer
+    now = 10_000; // the app only mounts now
+    const seen: LaunchOpen[] = [];
+    inbox.subscribe(open => void seen.push(open));
+    expect(seen.map(open => open.repeat)).toEqual([true]);
+  });
+
   test('a tap on the same address after the boot window is a person’s: it opens (the second try after a failure)', () => {
     let now = 10_000;
     const clock = { now: () => now, after: () => {} };

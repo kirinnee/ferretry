@@ -387,10 +387,12 @@ describe('the /pair page', () => {
     expect(must(view, 'the page').container.innerHTML).not.toContain(FAKE_CODE);
   });
 
-  it('after a SUCCESS a waiting link does not replace the success screen (its passkey offer is not cut off)', async () => {
+  it('after a SUCCESS a waiting link opens only when the screen goes on (here: no offer to make, so at once), never before', async () => {
     const { text, finish } = await exchangeHeldOpen();
     await finish('paired');
-    expect(text()).not.toContain('other.example.test');
+    // The screen went on by itself (no passkey offer was to be made): the waiting link opened INSTEAD of a reload.
+    expect(loads).toEqual([]);
+    expect(text()).toContain('other.example.test');
     expect(must(view, 'the page').container.innerHTML).not.toContain(FAKE_CODE);
   });
 

@@ -44,8 +44,8 @@ describe('the front page reads launchQueue', () => {
   test('two links: both are replaced to in order, so the latest wins', () => {
     const { replaced, launch } = withQueue();
     launch(`${ORIGIN}/pair#v1;code=first`);
-    launch(`${ORIGIN}/share#v1;code=second`);
-    expect(replaced).toEqual(['/pair#v1;code=first', '/share#v1;code=second']);
+    launch(`${ORIGIN}/join#v1;code=second`);
+    expect(replaced).toEqual(['/pair#v1;code=first', '/join#v1;code=second']);
   });
 
   test('every kind of link keeps its path, query and fragment', () => {
