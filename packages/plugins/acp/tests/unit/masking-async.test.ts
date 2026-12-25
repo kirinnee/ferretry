@@ -62,7 +62,13 @@ describe('CORE-4c-3: the ACP masking calls go through the scope’s sliced textA
         },
       },
     );
-    await files.append('a', [tree('x') as AcpRecord]);
-    expect(written).toEqual([]);
+    try {
+      await files.append('a', [tree('x') as AcpRecord]);
+      expect(written).toEqual([]);
+    } finally {
+      // A record the masker refused is HELD and tried again after 250 ms on the real clock (then 1 s, 4 s ...): left alone, that timer outlives this
+      // test and the unit guard charges it to whichever test is running a quarter of a second later. `stop()` lets the held records go and cancels it.
+      files.stop();
+    }
   });
 });
