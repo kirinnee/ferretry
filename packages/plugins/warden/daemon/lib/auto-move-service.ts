@@ -100,6 +100,10 @@ export { moveNote } from './auto-move-words.ts';
 /** No login could take the ferret: a DEFINITE answer, reached only after every guard of `failover` (identity, hold, open approval). */
 export class NoMoveTargetError extends Error {}
 
+/** What the lead (else the owner's quiet list) is told about a ferret whose login ended before it ever answered. */
+const noConversationWords = (login: string): string =>
+  `Its login ${login} ended before its first answer, so there is nothing to move. Sign in to ${login} again, or start it again on another login.`;
+
 export class WardenAutoMoveService {
   /**
    * The one lock every move runs under — a sweep's and a budget stop's alike. The ledger is read and written only
@@ -712,6 +716,18 @@ export class WardenAutoMoveService {
     if (owner !== undefined)
       return this.hold(subject, memory, nowMs, 'owner', `Not moved although ${because}: ${owner}.`);
 
+    // A ferret whose login ended BEFORE ITS FIRST ANSWER has no conversation: there is nothing a move could resume, so no question
+    // is put to the owner and no move is tried; the lead (else the owner's quiet list) hears it once.
+    if (subject.trigger === 'login_ended' && (await this.nothingToResume(subject.id))) {
+      const words = noConversationWords(subject.agent);
+      return await this.holdAndLead(subject, memory, nowMs, 'no_conversation', `Not moved: ${words}`, {
+        kind: 'cannot_move',
+        from: subject.agent,
+        because,
+        why: { code: 'unexpected', reason: words },
+      });
+    }
+
     const moves = movesInLastHour(memory, subject.id, nowMs);
     if (moves >= settings.maxMovesPerHour)
       return await this.holdAndTell(
@@ -954,6 +970,8 @@ export class WardenAutoMoveService {
         if (current !== proposal.from) return { refused: `it is no longer on ${proposal.from}, so it was not moved` };
         const blocked = await this.holdNow(proposal.sessionId, proposal.trigger === 'login_ended');
         if (blocked !== undefined) return { refused: `not moved: ${blocked}` };
+        if (proposal.trigger === 'login_ended' && (await this.nothingToResume(proposal.sessionId)))
+          return { refused: `not moved: ${noConversationWords(proposal.from)}` };
         const facts = await this.ports.facts();
         const own = facts.runtimes.find(runtime => runtimeNamed(runtime, proposal.from));
         if (own === undefined) return { refused: `${proposal.from} is not a login on this machine any more` };
@@ -1610,6 +1628,15 @@ export class WardenAutoMoveService {
   }
 
   /** Record a reason the ferret was not moved, once per episode. */
+  /**
+   * Whether the ferret has NO conversation a move could resume: none recorded, or its absence proved (the read a move judges first).
+   * Only that counts: a read that fails, a harness that cannot tell, or a port that is not served never blocks anything.
+   */
+  private async nothingToResume(sessionId: string): Promise<boolean> {
+    const read = await this.ports.conversationOf?.(sessionId).catch(() => undefined);
+    return read !== undefined && (read.id === undefined || read.present === false);
+  }
+
   private hold(
     subject: AutoMoveSubject,
     memory: AutoMoveMemory,
