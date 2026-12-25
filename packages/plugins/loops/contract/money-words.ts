@@ -166,9 +166,15 @@ export const settingsItemContext = (file: string): string =>
  * the ferret out of the run, or press Go on.
  */
 export const moneyInnerAgentsStopSentence = (names: readonly string[]): string =>
-  `Stopped: ${nameList(names)} started agents of its own, and we cannot see what they spent. Take ${names.length > 1 ? 'them' : 'it'} out of this run, then press Go on.`;
+  `Stopped: ${nameList(names)} started agents of ${names.length > 1 ? 'their' : 'its'} own, and we cannot see what they spent. Take ${names.length > 1 ? 'them' : 'it'} out of this run, then press Go on.`;
 export const moneyInnerAgentsSentence = (names: readonly string[]): string =>
-  `${nameList(names)} started agents of its own, and we cannot see what they spent. No new ferret may start until that is settled.`;
+  `${nameList(names)} started agents of ${names.length > 1 ? 'their' : 'its'} own, and we cannot see what they spent. No new ferret may start until that is settled.`;
+/** The files that would show such agents cannot be read: nobody knows whether there are any. It may heal, so only the stop says what to do. */
+const agentsUnread = (names: readonly string[]): string =>
+  `could not read whether ${nameList(names)} started agents of ${names.length > 1 ? 'their' : 'its'} own.`;
+export const moneyAgentsUnreadSentence = (names: readonly string[]): string => `We ${agentsUnread(names)}`;
+export const moneyAgentsUnreadStopSentence = (names: readonly string[]): string =>
+  `Stopped: we ${agentsUnread(names)} Take ${names.length > 1 ? 'them' : 'it'} out of this run, then press Go on.`;
 
 export const MONEY_RAISE_LIMIT = 'Or ask a ferret to raise the limit: you confirm it here in the app.';
 

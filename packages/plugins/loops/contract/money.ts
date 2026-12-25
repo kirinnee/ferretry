@@ -29,6 +29,7 @@ const MoneyUnknownBecauseSchema = z.enum([
   'price',
   'price-list',
   'inner-agents',
+  'agents-unread',
   'record-unread',
   'cannot-end',
 ]);

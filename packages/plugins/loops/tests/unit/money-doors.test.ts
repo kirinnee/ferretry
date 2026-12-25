@@ -680,3 +680,131 @@ describe('a ferret whose record is damaged (Ferrets leaves it out and its list i
     expect((await page(w.money)).runs[0]?.sentence).not.toContain('could not end');
   });
 });
+
+describe('the card names the ferret that holds it NOW, and only one of its own run can be taken out there', () => {
+  const inner: Partial<MoneySession> = { usdMicros: 600_000, unknown: 'agents', because: 'inner-agents' };
+  const next = { ...run, generation: run.generation + 1 };
+
+  test('another task’s ferret whose run has the same number is not offered', () => {
+    const damaged: Partial<MoneySession> = { usdMicros: 100_000, unknown: 'damaged', because: 'record-unread' };
+    for (const what of [inner, damaged]) {
+      const mine = refusal({
+        run: next,
+        sessions: [ferret('peggie', { ...what, task: run.task, generation: run.generation })],
+        next: 'card',
+      });
+      const theirs = refusal({
+        run: next,
+        sessions: [ferret('peggie', { ...what, task: 'F99', generation: run.generation })],
+        next: 'card',
+      });
+      expect(mine.sentence).toContain('out of this run');
+      expect(theirs.sentence).toContain('peggie');
+      expect(theirs.sentence).not.toContain('out of this run');
+    }
+  });
+
+  type World = Awaited<ReturnType<typeof moneyWorld>>;
+  const world = async (): Promise<World> => {
+    const w = await moneyWorld();
+    const known = await w.deps.facts('F12');
+    if (known === undefined) throw new Error('no facts');
+    w.deps.facts = async () => ({ ...known, specVersion: 1, specDigest: '1:invented', specApproved: true });
+    return w;
+  };
+  const card = async (w: World): Promise<string | undefined> => {
+    const [stop] = await w.store.stops();
+    const page = await moneyRecovery({
+      money: w.money,
+      store: w.store,
+      runs: w.r.runs,
+      ferrets: w.ferrets,
+      board: {
+        facts: w.deps.facts,
+        hold: async () => ({
+          stage: 'stalled',
+          title: 'Sort the pine ledger',
+          hold: { ask: 'loops.trip:F12:g1:1', words: 'The money limit stopped the run.' },
+        }),
+      },
+    }).read(stop?.key ?? '');
+    return page.runs[0]?.sentence;
+  };
+  const called = (w: World, id: string): void => {
+    const record = w.records.get(id);
+    if (record !== undefined) w.records.set(id, { ...record, name: id });
+  };
+
+  test('a stop at the amount does not hide that a ferret started agents of its own', async () => {
+    const w = await world();
+    await w.add('peggie', 3.1);
+    called(w, 'peggie');
+    w.inner.set('peggie', { files: 1, lastUsageAtMs: w.r.fakes.now + 1_000 });
+    await w.money.tick();
+    expect((await w.store.stops())[0]?.scope).toBe('run');
+    expect(await card(w)).toBe(
+      'peggie started agents of its own, and we cannot see what they spent. No new ferret may start until that is settled. Take it out of this run to go on.',
+    );
+  });
+
+  test('taken out: the card no longer names it, but the ferret of another task that holds it now', async () => {
+    const w = await world();
+    await w.add('peggie', 0.5);
+    called(w, 'peggie');
+    w.inner.set('peggie', { files: 1, lastUsageAtMs: w.r.fakes.now + 1_000 });
+    await elapse(w, 5 * 60_000 + 30_000, async () => await w.money.tick());
+    await w.money.tick();
+    expect((await w.store.stops())[0]).toMatchObject({ because: 'inner-agents', ferrets: ['peggie'] });
+    expect(await card(w)).toContain('Take it out of this run, then press Go on.');
+    await w.add('wren', 0.1);
+    called(w, 'wren');
+    const wren = w.records.get('wren');
+    if (wren === undefined) throw new Error('no wren');
+    await w.store.closeMembership({ ...(await w.store.member('wren')) } as never, 100_000, false, true);
+    w.records.set('wren', { ...wren, name: 'wren', loopRun: { task: 'F99', generation: w.run.generation } } as never);
+    await w.store.admit({
+      id: 'wren',
+      task: 'F99',
+      generation: w.run.generation,
+      project: w.run.project,
+      startedAt: w.r.fakes.now,
+      endedAt: null,
+      live: true,
+    });
+    w.inner.set('wren', { files: 1, lastUsageAtMs: w.r.fakes.now + 1_000 });
+    await w.money.detach('F12', await w.money.snapshot('F12'), 'peggie');
+    const now = await card(w);
+    expect(now).toContain('wren started agents of its own');
+    expect(now).not.toContain('peggie');
+    expect(now).not.toContain('out of this run');
+  });
+
+  test('while a ferret of the run still works, the card says "Stopping" as a fact of its own', async () => {
+    const w = await world();
+    await w.add('peggie', 3.1);
+    (w.ferrets as { stop: unknown }).stop = async () => {};
+    await w.money.tick();
+    expect(await w.money.snapshot('F12')).toMatchObject({
+      stopping: true,
+      allowAvailable: false,
+      sentence: 'Stopping. This takes a few seconds.',
+    });
+  });
+
+  test('closed with a whole figure and damaged later: its end was seen, so nothing is "Stopping" for ever', async () => {
+    const w = await world();
+    await w.add('peggie', 3.1);
+    await w.money.tick();
+    w.r.fakes.advance(1_000);
+    w.spends.set('peggie', { ...(w.spends.get('peggie') as object), readAtMs: w.r.fakes.now } as never);
+    await elapse(w, 60_000, async () => await w.money.tick());
+    await w.money.tick();
+    const closed = await w.store.member('peggie');
+    expect(closed).toMatchObject({ closed: true, finalPartial: false });
+    w.ferrets.get = async () => undefined;
+    (w.ferrets as { rosterComplete: unknown }).rosterComplete = async () => false;
+    const snapshot = await w.money.snapshot('F12');
+    expect(snapshot.stopping).toBeUndefined();
+    expect(snapshot.allowAvailable).toBe(true);
+  });
+});

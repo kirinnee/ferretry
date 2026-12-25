@@ -9,6 +9,8 @@ import {
   moneyKeptSentence,
   moneyLimitSentence,
   moneyNearSentence,
+  moneyAgentsUnreadSentence,
+  moneyAgentsUnreadStopSentence,
   moneyInnerAgentsSentence,
   moneyInnerAgentsStopSentence,
   type MoneyNext,
@@ -105,6 +107,8 @@ export type MoneyDecision =
       readonly observeUnknown?: true;
       /** The named reason it is unknown. `left-unread`: a ferret of this task left without a figure; nobody reads it again, so it holds until the day turns. */
       readonly because?: MoneyUnknownBecause;
+      /** The ids of the ferrets `because` speaks of: a stop keeps them, so its words are shown only while they are still true. */
+      readonly ferrets?: readonly string[];
       readonly refusal: LoopMoneyRefusal;
       /** A stop made just under the limit: it stops THIS run only, whatever the scope of the limit. */
       readonly onlyThisRun?: true;
@@ -155,11 +159,15 @@ const moneyOnDay = (session: MoneySession, day: NonNullable<MoneyInput['day']>):
 const UNTIL_KNOWN = 'No new ferret may start until spend is known.';
 const DAY_UNREAD = 'Usage’s day and spend could not be read.';
 /** What a person can settle, in the order it is said. */
-const TO_SETTLE = ['price', 'price-list', 'inner-agents', 'record-unread'] as const;
+const TO_SETTLE = ['price', 'price-list', 'inner-agents', 'agents-unread', 'record-unread'] as const;
+
+/** Of these: what never gets a figure while that ferret is in the run, so taking it out is what helps. */
+const NAMED_FERRET: readonly MoneyUnknownBecause[] = ['inner-agents', 'agents-unread', 'record-unread'];
 
 /** The ferrets that keep the spend from being known, as ONE reason: who, the words while it waits, and the words of the stop. */
 interface Unread {
   readonly because?: MoneyUnknownBecause;
+  readonly ids?: readonly string[];
   readonly who: readonly string[];
   readonly waits: string;
   readonly stops: string;
@@ -200,14 +208,25 @@ const unreadOf = (flagged: readonly MoneySession[]): Unread => {
     if (because === 'record-unread')
       return {
         because,
+        ids: those.map(each => each.id),
         who,
         waits: `${UNTIL_KNOWN} ${recordUnreadWords(who)}`,
         stops: `Stopped. ${cannotEndWords([...new Map(those.map(session => [session.id, session])).values()])}`,
         old: false,
       };
+    if (because === 'agents-unread')
+      return {
+        because,
+        ids: those.map(each => each.id),
+        who,
+        waits: `${UNTIL_KNOWN} ${moneyAgentsUnreadSentence(who)}`,
+        stops: moneyAgentsUnreadStopSentence(who),
+        old: false,
+      };
     if (because === 'inner-agents')
       return {
         because,
+        ids: those.map(each => each.id),
         who,
         waits: moneyInnerAgentsSentence(who),
         stops: moneyInnerAgentsStopSentence(who),
@@ -339,12 +358,13 @@ export function decideMoney(input: MoneyInput): MoneyDecision {
       input.next === 'card' &&
       flagged.every(
         session =>
-          (session.closed !== true && session.because !== 'record-unread') || session.generation === run.generation - 1,
+          (session.closed !== true && !NAMED_FERRET.some(each => each === session.because)) ||
+          (session.task === run.task && session.generation === run.generation - 1),
       );
     const nextWords = (): string => {
       if (input.next === undefined || because === 'settings') return '';
       if (because === 'left-unread') return takeOut ? takeOutWords(unread.who) : moneyNextWords(input.next, 'midnight');
-      if (because === 'record-unread' && takeOut) return cannotEndNextWords(unread.who.length);
+      if (NAMED_FERRET.some(each => each === because) && takeOut) return cannotEndNextWords(unread.who.length);
       // Agents of its own never become known by themselves: to the lead nothing is promised.
       return because === 'inner-agents' && input.next === 'lead' ? '' : moneyNextWords(input.next, 'soon');
     };
@@ -353,6 +373,7 @@ export function decideMoney(input: MoneyInput): MoneyDecision {
       unknown: true,
       ...(observed ? { observeUnknown: true as const } : {}),
       ...(because === undefined ? {} : { because }),
+      ...(unread.ids === undefined ? {} : { ferrets: unread.ids }),
       // Unread spend passes by itself while it is only waited for; after five minutes it is a stop and final. What left never passes before the day turns.
       refusal: stopNow || because === 'left-unread' ? { kind: 'unknown' } : { kind: 'unknown', passes: true },
       unknownForMs: input.unknownForMs,

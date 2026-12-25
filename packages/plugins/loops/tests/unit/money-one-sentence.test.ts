@@ -38,6 +38,8 @@ const RECORD =
   'Stopped. We could not end Invented (`builder`): its record cannot be read. It may still run and spend. Take it out of this run to go on.';
 const AGENTS =
   'Stopped: Invented started agents of its own, and we cannot see what they spent. Take it out of this run, then press Go on.';
+const AGENTS_UNREAD =
+  'Stopped: we could not read whether Invented started agents of its own. Take it out of this run, then press Go on.';
 const kinds: readonly [string, string, (w: World) => Promise<void>][] = [
   [
     'the limit of one run is reached',
@@ -164,6 +166,17 @@ const kinds: readonly [string, string, (w: World) => Promise<void>][] = [
     },
   ],
   [
+    'the files that would show agents of its own cannot be read',
+    AGENTS_UNREAD,
+    async w => {
+      await w.add('builder', 0.5);
+      w.inner.set('builder', { files: 0, unreadable: true });
+      await w.money.tick();
+      await elapse(w, 5 * 60_000 + 30_000, async () => await w.money.tick());
+      await w.money.tick();
+    },
+  ],
+  [
     'the settings of the limits cannot be read for five minutes',
     'Stopped: the settings for the loop limits could not be read for five minutes (loops.yaml). Repair the file, then press Go on.',
     async w => {
@@ -206,7 +219,7 @@ describe('the item, the card and the message to the lead say one sentence', () =
       const row = (await asks.find({ state: ['open'] })).rows[0];
       const item = row === undefined ? undefined : await asks.show(row.id);
       expect(item?.context?.split('\n')[0], 'the item').toBe(sentence);
-      if (sentence === RECORD || sentence === AGENTS || sentence.includes('settings for the loop limits'))
+      if ([RECORD, AGENTS, AGENTS_UNREAD].includes(sentence) || sentence.includes('settings for the loop limits'))
         expect(item?.context, 'Usage has nothing to show for it').not.toContain('Usage');
 
       await w.r.ticks(1);

@@ -63,11 +63,17 @@ export function moneyItems(input: {
             ...stop.runs.map(run => `Task ${run.task}: work is kept in \`${run.folder}\`.`),
             ...(stop.setBy === 'spec'
               ? [SPEC_MONEY_RECOVERY]
-              : stop.because === 'settings'
-                ? [] // The sentence above names the file and the way on; Usage has nothing to show for it.
-                : stop.because === 'record-unread' || stop.because === 'inner-agents'
-                  ? [] // The sentence above names the ferret and the way on; Usage has nothing to show for it.
-                  : unknown
+              : stop.because === 'settings' ||
+                  stop.because === 'record-unread' ||
+                  stop.because === 'inner-agents' ||
+                  stop.because === 'agents-unread'
+                ? [] // The sentence above names the ferret and the way on; Usage has nothing to show for it.
+                : unknown
+                  ? [
+                      'Open Usage and check the transcript and the model’s price in the price list, then allow the run again from the app on a paired device.',
+                      'If it cannot be read at all, take that ferret out of the run there: then the task can go on at once.',
+                    ]
+                  : day
                     ? [
                         'Open Usage and check the transcript and the model’s price in the price list, then allow the run again from the app on a paired device.',
                         'If it cannot be read at all, take that ferret out of the run there: then the task can go on at once.',

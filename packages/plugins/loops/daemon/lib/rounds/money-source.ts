@@ -169,7 +169,9 @@ export function moneySource(input: {
             ...(inner === 'agents' && !named
               ? { ...OTHER_REASON, unknown: INNER_AGENTS_UNKNOWN, because: 'inner-agents' as const }
               : {}),
-            ...(inner === 'unread' && !named ? { ...OTHER_REASON, unknown: INNER_AGENTS_UNREAD } : {}),
+            ...(inner === 'unread' && !named
+              ? { ...OTHER_REASON, unknown: INNER_AGENTS_UNREAD, because: 'agents-unread' as const }
+              : {}),
             usdMicros: raw === undefined ? undefined : Math.max(0, raw - baseline),
             ...(inner === undefined &&
             !member.live &&

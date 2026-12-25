@@ -602,6 +602,7 @@ export class MoneyService implements RoundMoney {
           resetsAtMs: day?.endMs ?? now,
           timeZone: zone ?? this.deps.hostTimeZone(),
           ...(decision.because === undefined ? {} : { because: decision.because }),
+          ...(decision.ferrets === undefined ? {} : { ferrets: decision.ferrets }),
           ...(decision.bound === undefined
             ? {}
             : {
@@ -773,6 +774,8 @@ export class MoneyService implements RoundMoney {
       if (!same(member, run) || member.detached) continue;
       const found = await this.deps.ferrets.get(member.id as FerretId);
       if (found?.state === 'stopped') continue;
+      // Closed with a whole figure: its end was seen, so a record that is damaged since holds nothing. (One that works again has a record.)
+      if (found === undefined && member.closed === true && member.finalPartial !== true) continue;
       if (
         found === undefined &&
         (await this.deps.ferrets.rosterComplete?.()) === true &&
@@ -852,7 +855,11 @@ export class MoneyService implements RoundMoney {
       } else if (stop?.setBy === 'spec')
         sentence = `May use up to $${leftUsd?.toFixed(2)} more. Press Go on here. What this task used today counts toward the new amount.`;
       // The ferret is taken out, or its record can be read again: "take it out" is over, so what helps now is said.
-      else if (stop?.because === 'record-unread' || stop?.because === 'inner-agents')
+      else if (
+        stop?.because === 'record-unread' ||
+        stop?.because === 'inner-agents' ||
+        stop?.because === 'agents-unread'
+      )
         sentence = `May use up to $${leftUsd?.toFixed(2)} more. Press Go on here.`;
     }
     return {

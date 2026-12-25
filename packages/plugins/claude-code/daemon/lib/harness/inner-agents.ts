@@ -4,11 +4,11 @@
  * compaction records), and neither does an empty file or one that was copied: only a record of type `assistant` with usage
  * counts, and its time is the one written INSIDE the record, never the file's date.
  */
-/** The most agent files looked at for one ferret, and the bytes read from the end of each. */
 /** The most files READ (their end taken) in one look; a file seen at the same size costs none. More than this left = `unreadable` for now. */
 const INNER_READS = 200;
 /** The most files one look walks at all; more files than this = `unreadable` (the rest is not looked at, and that is said). */
 const INNER_NAMES = 2_000;
+/** The bytes read from the end of each agent file. */
 const INNER_TAIL_BYTES = 256 * 1024;
 
 /** The newest time (epoch ms) of a record that carries usage, in the end of an agent file; `undefined` when none does. */
