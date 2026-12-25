@@ -1,0 +1,234 @@
+/**
+ * TOPICS SWITCHED OFF ON A MACHINE: the Agenda offers no Topics place, chip, filter or word, asks the machine for no topic, and an old link
+ * or a topic's page inside an item says ONE true sentence. The Inbox keeps its answers. On, or on a machine that never heard of the plugin,
+ * everything is as it was. The shell here is a stand-in that only says which plugins are listed.
+ */
+
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { ensureDom, type Mounted, ShellContext } from '@ferretry/app/testing';
+import type { ScreenProps } from '@ferretry/kernel/manifest';
+import type { ReactNode } from 'react';
+import { AskPage } from '../../../app/features/agenda/ask-page.tsx';
+import { ItemRound } from '../../../app/features/agenda/item/item-round.tsx';
+import { PlacesPage } from '../../../app/features/places/places-page.tsx';
+import { TOPICS_OFF_LINE, TOPICS_OFF_PAGE_LINE } from '../../../app/hooks/use-topics-off.ts';
+import type { Place } from '../../../app/lib/places.ts';
+import { createAgendaTopicScreen } from '../../../app/views/agenda-topic-screen.tsx';
+import {
+  AGENDA_SCREENS,
+  click,
+  goTo,
+  here,
+  mountShell,
+  spin,
+  tableOf,
+  typeInto,
+} from '../../support/app/agenda-mount.tsx';
+import { full, row } from '../../support/app/ask-world.ts';
+import { calledOn, placesWorld } from '../../support/app/places-world.ts';
+import { topicRead, topicWorld } from '../../support/app/topic-world.ts';
+
+ensureDom();
+
+let mounted: Mounted | null = null;
+beforeEach(() => goTo('/d/x/agenda'));
+afterEach(async () => {
+  await mounted?.unmount();
+  mounted = null;
+});
+
+type Says = 'on' | 'off' | 'never heard of it';
+
+/** A shell whose machine has the plugin on, off, or not in its list at all (an older Ferretry). */
+const shell = (says: Says) => {
+  const topics = { id: 'topics' };
+  return {
+    runtime: {
+      surfaces: [topics],
+      listedSurfaces: () => (says === 'off' ? [] : [topics]),
+      standing: () =>
+        says === 'on' ? { state: 'allowed' } : { state: 'blocked', reason: says === 'off' ? 'off' : 'missing' },
+      appHook: (): unknown => undefined,
+      subscribe: () => () => undefined,
+      version: () => 0,
+      titleOf: (plugin: string) => plugin,
+      blockedLine: () => undefined,
+      connection: () => ({ kind: 'connected' }),
+      reach: () => ({}),
+      place: () => null,
+    },
+    views: { screens: new Map() },
+    routes: { href: () => undefined },
+    plan: { named: () => undefined, panels: () => [] },
+  } as never;
+};
+
+const draw = async (says: Says, view: ReactNode): Promise<HTMLElement> => {
+  mounted = await mountShell(<ShellContext.Provider value={shell(says)}>{view}</ShellContext.Provider>, AGENDA_SCREENS);
+  await spin();
+  return mounted.container as HTMLElement;
+};
+
+const TOPIC = row(40, { type: 'topic', title: 'Release', from: 'lead' });
+
+const places = async (says: Says, place: Place) => {
+  const world = placesWorld({
+    open: [row(1, { type: 'agenda', waiting: 'owner', title: 'Ship it' })],
+    topics: [TOPIC],
+    closed: [row(11, { state: 'answered', title: 'Spec approved', at: '2026-12-09T10:30:00.000Z' })],
+    archived: [row(41, { type: 'topic', state: 'archived', title: 'Old topic' })],
+  });
+  world.daemon.routes = {
+    'GET /v1/topics/:id': () => ({
+      id: 'A40',
+      agendas: [{ id: 'A1', state: 'open', waiting: 'owner', action: 'got-it' }],
+    }),
+    'GET /v1/audit': () => ({ records: [] }),
+  };
+  world.daemon.agendas.A1 = {
+    id: 'A1',
+    etag: 'e1',
+    agenda: { title: 'Ship it', premise: 'p', whereWeAre: 'w', links: { tasks: [] }, rounds: [] },
+    action: { type: 'got-it' },
+  };
+  const root = await draw(
+    says,
+    <PlacesPage
+      onOpen={() => undefined}
+      onOpenCard={() => undefined}
+      onPlace={() => undefined}
+      place={place}
+      runtime={tableOf(world).runtime}
+    />,
+  );
+  return { root, world };
+};
+
+const tabs = (root: ParentNode) =>
+  [...root.querySelectorAll('[data-places-nav] [data-place]')].map(each => each.getAttribute('data-place'));
+const topicReads = (world: ReturnType<typeof placesWorld>) =>
+  calledOn(world, 'GET /v1/topics/:id').length +
+  world.daemon.asked.filter(each => (each.init as { query?: { type?: string } } | undefined)?.query?.type === 'topic')
+    .length;
+
+describe('the places while topics are off', () => {
+  it('has no Topics tab, no chip and no topic word, reads no topic, and an old link to the place is the Inbox', async () => {
+    const { root, world } = await places('off', 'topics');
+    expect(tabs(root)).toEqual(['requests', 'inbox', 'log']);
+    expect(root.querySelector('[data-place-body="inbox"]')).not.toBeNull();
+    expect(root.querySelector('[data-topic-chip]')).toBeNull();
+    expect(root.textContent?.toLowerCase()).not.toContain('topic');
+    expect(topicReads(world)).toBe(0);
+  });
+
+  it('keeps the answer on an Inbox row', async () => {
+    const { root } = await places('off', 'inbox');
+    expect(root.querySelector('[data-ask="A1"] [data-row-answer]')?.textContent).toBe('Got it');
+  });
+
+  it('does not tell of topics in the Log or in the search box, and the Log still reads to its end', async () => {
+    const { root } = await places('off', 'log');
+    expect([...root.querySelectorAll('.fy-ask-row__title')].map(each => each.textContent)).toEqual(['Spec approved']);
+    expect(root.querySelector('[data-asks-reading]')).toBeNull();
+    const box = root.querySelector('[data-place-search] input') as HTMLInputElement;
+    expect(box.placeholder).toBe('Search agendas and tasks');
+    await typeInto(box, 'ship');
+    expect(root.querySelector('[data-search-filter="kind:ask"]')?.textContent).toBe('Agendas');
+    expect(root.querySelector('[data-search-filters]')?.textContent?.toLowerCase()).not.toContain('topic');
+  });
+
+  for (const says of ['on', 'never heard of it'] as const)
+    it(`has them all on a machine where the plugin is ${says}`, async () => {
+      const { root, world } = await places(says, 'topics');
+      expect(tabs(root)).toEqual(['requests', 'inbox', 'topics', 'log']);
+      expect(root.querySelector('[data-place-body="topics"]')?.textContent).toContain('Release');
+      expect(root.querySelector<HTMLInputElement>('[data-place-search] input')?.placeholder).toBe(
+        'Search agendas, topics and tasks',
+      );
+      expect(topicReads(world)).toBeGreaterThan(0);
+    });
+});
+
+describe('an old link to a topic', () => {
+  const screen = async (says: Says) => {
+    goTo('/d/x/topic/A1');
+    const world = topicWorld();
+    const Screen = createAgendaTopicScreen(world.runtime);
+    return { world, root: await draw(says, <Screen {...({ params: { topic: 'A1' } } as unknown as ScreenProps)} />) };
+  };
+
+  it('says one sentence, with the way back, and asks the machine nothing', async () => {
+    const { root, world } = await screen('off');
+    expect(root.querySelector('[data-topics-off] [role="status"]')?.textContent).toBe(TOPICS_OFF_LINE);
+    expect(world.asked).toEqual([]);
+    await click(root, { text: 'Back' });
+    expect(here()).toContain('/agenda');
+  });
+
+  it('is the topic when they are on', async () => {
+    const { root } = await screen('on');
+    expect(root.querySelector('[data-topics-off]')).toBeNull();
+    expect(root.querySelector('[data-topic="A1"]')?.textContent).toContain('Ship the topic page');
+  });
+
+  it('says the same where a topic opens as an ask, and shows nothing of the topic', async () => {
+    const world = placesWorld({});
+    world.daemon.asks.A40 = full(40, { type: 'topic', title: 'Release', why: 'The words of the topic' });
+    const root = await draw('off', <AskPage ask="A40" onBack={() => undefined} runtime={tableOf(world).runtime} />);
+    expect(root.querySelector('[data-topics-off]')?.textContent).toBe(TOPICS_OFF_LINE);
+    expect(root.textContent).not.toContain('The words of the topic');
+  });
+});
+
+describe('a page of a topic inside an item', () => {
+  const read = {
+    id: 'A9',
+    etag: 'etag-1',
+    state: 'open',
+    waiting: 'owner',
+    topic: 'A7',
+    agenda: {
+      title: 'Garden chores',
+      topic: 'A7',
+      premise: 'The garden needs a chore.',
+      context: '',
+      whereWeAre: 'It is open.',
+      links: { tasks: [], artifacts: [] },
+      rounds: [{ action: { type: 'got-it' }, after: 'Then it is done.' }],
+    },
+    action: { type: 'got-it' },
+    page: { type: 'got-it', need: 'Look at the garden.', leftOut: [], tabs: [{ id: 'garden', fromTopic: 'status' }] },
+  } as unknown as Parameters<typeof ItemRound>[0]['read'];
+
+  const item = async (says: Says) => {
+    const world = topicWorld();
+    world.topic = topicRead();
+    const root = await draw(
+      says,
+      <ItemRound
+        disabled={false}
+        onAnswer={() => undefined}
+        onRefresh={() => undefined}
+        pressed={null}
+        read={read}
+        runtime={world.runtime}
+        wordsStay={false}
+      />,
+    );
+    await click(root, '[data-item-tab="garden"]');
+    return { root, world };
+  };
+
+  it('says topics are switched off, never that the topic is gone, and does not ask for it', async () => {
+    const { root, world } = await item('off');
+    expect(root.querySelector('[data-item-topics-off]')?.textContent).toBe(TOPICS_OFF_PAGE_LINE);
+    expect(root.textContent).not.toContain('any more');
+    expect(world.asked.filter(each => each.route === 'GET /v1/topics/:id')).toEqual([]);
+  });
+
+  it('is the topic’s page when they are on', async () => {
+    const { root } = await item('on');
+    expect(root.querySelector('[data-item-topics-off]')).toBeNull();
+    expect(root.textContent).toContain('Building.');
+  });
+});
