@@ -1281,6 +1281,24 @@ describe('the words of a proposal raised for a reason that is not an investigati
     should(recorded.leads).have.length(2);
   });
 
+  it('should tell the lead alone that the owner said No, and that a question stands: never the owner\u2019s list of ferrets that could not switch', async () => {
+    // Arrange: a ferret without a lead is asked
+    const { service, recorded } = subject();
+    await service.failover(
+      { sessionId: 's1', source: { agent: 'claude-a-wrapper', harness: 'claude' }, named: '' },
+      config(),
+      NOW,
+    );
+    const asked = recorded.proposed.at(-1) as (typeof recorded.proposed)[number];
+
+    // Act: the owner says No
+    await service.declined({ ...asked });
+
+    // Assert: every line to the lead about the question is for the lead alone
+    should(recorded.leads.length).be.above(1);
+    should(recorded.leads.every(lead => lead.leadOnly === true)).be.true();
+  });
+
   it('should still say investigation for a verdict that gave no reason of its own', async () => {
     // Arrange
     const { service, recorded } = subject();
@@ -4200,6 +4218,26 @@ describe('the No to a question at a full login is kept for the login and its lim
       tools: [tool('claude', true)],
       now: new Date(NOW).toISOString(),
     });
+
+  it('should say on a ferret\u2019s own Activity, once, why it stands behind the owner\u2019s No, though it has no lead', async () => {
+    // Arrange: f1 is asked; the owner says No; f1 stops before a look read it
+    const first = subject();
+    for (const id of ['f1', 'f2']) first.recorded.agents.set(id, 'claude-a-wrapper');
+    await first.sweep(NOW, config(), fleetOf('f1', 'f2'));
+    const gone = subject({ ledger: first.recorded.ledger, approvals: says });
+    for (const id of ['f2', 'f3']) gone.recorded.agents.set(id, 'claude-a-wrapper');
+
+    // Act
+    const look = await gone.sweep(NOW + MINUTE, config(), fleetOf('f2', 'f3'));
+    const again = await gone.sweep(NOW + 2 * MINUTE, config(), fleetOf('f2', 'f3'));
+
+    // Assert: one line each on f2 and f3 (they have no lead), none the second time
+    const lines = (result: typeof look, id: string) => result.actions.filter(action => action.sessionId === id);
+    should(lines(look, 'f2')).have.length(1);
+    should(lines(look, 'f2')[0]?.detail).match(/Waits where it is.*said No/);
+    should(lines(look, 'f3')).have.length(1);
+    should(lines(again, 'f2')).deepEqual([]);
+  });
 
   it('should put no ferret on the owner\u2019s list of ferrets that could not switch, once the owner said No and two more ferrets run into it', async () => {
     // Arrange: f1 is asked (a ferret without a lead), the owner says No, the look reads it; f2 and f3 then run into the same limit

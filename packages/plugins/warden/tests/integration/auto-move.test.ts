@@ -339,9 +339,10 @@ describe('the warden moving a ferret whose login hit its limit', () => {
     await w.reject(asked!.ref);
     await w.sweep();
     const notices = await daemonNotices(w.asks);
-    // The ferret is on the ONE list notice of ferrets that could not be moved, not on a card of its own.
+    // The owner's own No is no news to them: no card of its own, and the ferret is NOT put on the owner's list of ferrets that could not
+    // be moved (the lead alone hears it; the ferret's own Activity says why it stands).
     should(notices.some(notice => notice.title.includes('was not moved'))).equal(false);
-    should(JSON.stringify(await Promise.all(notices.map(n => w.asks.show(n.id as AskRef))))).containEql(
+    should(JSON.stringify(await Promise.all(notices.map(n => w.asks.show(n.id as AskRef))))).not.containEql(
       'warden:auto-move-failed',
     );
   });
