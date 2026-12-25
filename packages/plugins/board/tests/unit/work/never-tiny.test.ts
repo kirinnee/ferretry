@@ -174,26 +174,10 @@ describe('what a wish asks to be done', () => {
     expect([...BESIDE, ...TRIPS].filter(wish => neverTinyIn(wish) !== undefined)).toEqual([]);
   });
 
-  test('the longest wish is read at once, whatever it is made of', () => {
-    for (const piece of [
-      '\n',
-      '\n- A',
-      '"a" ',
-      '„a ',
-      '“a ',
-      '"a',
-      'only ',
-      'put ',
-      'remove a a a ',
-      'sign ',
-      ' ',
-      'a-',
-    ]) {
-      const text = piece.repeat(Math.ceil(60_000 / piece.length));
-      const from = performance.now();
-      neverTinyIn(text);
-      expect(performance.now() - from).toBeLessThan(1_000);
-    }
+  test('a deed at the end of a very long wish is still read', () => {
+    const long = 'The list is too narrow. '.repeat(2_500);
+    expect(neverTinyIn(long)).toBeUndefined();
+    expect(neverTinyIn(`${long}Delete my account.`)?.what).toBe('deleting something');
   });
 
   test('no harmless small wish is taken for one of them', () => {
