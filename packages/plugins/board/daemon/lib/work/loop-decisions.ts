@@ -32,6 +32,9 @@ export type LoopChange =
  * `ran`: a round of the task has run already. From then on a ferret's own yes is no longer its to take back: the ferret whose work a round
  * sent back would switch the review off. No to yes stays free, and the owner's word counts at any time. `not-known`: the Board started a moment ago and Loops has not yet said which
  * runs there are, so a yes waits that moment (a first answer does not: every triage would).
+ * `hisPlan`: the plan with this answer was put before the owner or has the owner's yes. The answer is then part of what the owner says yes to, so a
+ * ferret turns it round in neither direction: no to yes would start paid rounds against that yes, yes to no would drop the check it promises. No
+ * answer yet reads as a yes, since the plan then promises the check.
  */
 export const loopChange = (
   prior: LoopDecision | undefined,
@@ -39,6 +42,7 @@ export const loopChange = (
   caller: 'ferret' | 'owner',
   now: string,
   ran: boolean | 'not-known' = false,
+  hisPlan = false,
 ): LoopChange => {
   const fromOwner = caller === 'owner' || answer.said !== undefined;
   if (prior !== undefined && prior.loop === answer.answer && (prior.by === 'owner' || !fromOwner))
@@ -47,6 +51,11 @@ export const loopChange = (
     return {
       ok: false,
       words: `the owner decided "loop: ${prior.loop}"${prior.words === undefined ? '' : ` (his words: "${prior.words}")`}: only new words of his turn it round, so add --loop-said "<his own words>" if he said it again`,
+    };
+  if (hisPlan && !fromOwner && answer.answer !== (prior?.loop ?? 'yes'))
+    return {
+      ok: false,
+      words: `the plan of this task says "loop: ${prior?.loop ?? 'yes'}", and the owner reads it or has approved it: it is not yours to change now. Ask the owner on the agenda; if the owner says so, add the owner’s own words (--said on \`fy task loop\`, --loop-said on \`fy task triage\`)`,
     };
   if (ran === 'not-known' && prior?.loop === 'yes' && answer.answer === 'no' && !fromOwner)
     return {
