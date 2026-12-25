@@ -1,7 +1,7 @@
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { milliseconds } from '@ferretry/std';
 import { livenessTargets } from '../fleet.ts';
-import { readToolLoop } from '../adapters/loop-transcript.ts';
+import { LoopReadGuard } from '../adapters/loop-read-guard.ts';
 import { WardenLoopDetector } from '../lib/loop-detector-service.ts';
 import { WARDEN_LIVENESS_TICK_SECONDS } from './shared.ts';
 import type { WardenFeature } from './types.ts';
@@ -23,6 +23,8 @@ export default {
     lifecycleOrder: 1,
     arm: stopped => {
       let judgmentLaunches = 0;
+      // One read per ferret, and only while its conversation moved (`adapters/loop-read-guard.ts`).
+      const guard = new LoopReadGuard({ conversation, liveness: late.liveness, nowMs });
       // Construct after the shared state and durable lead outbox are registered.
       const detector = new WardenLoopDetector({
         state: late.stuckPorts.state,
@@ -49,8 +51,7 @@ export default {
           (await launchKey(target.id)) === target.launch &&
           (await conversation.currentTurn(target.id as FerretId)) === target.turnId &&
           judgmentLaunches === launches.announcements,
-        read: async (target, previous) =>
-          await readToolLoop(conversation, target.id, Date.parse(target.turnStartedAt ?? ''), nowMs(), previous),
+        read: guard.read,
         nowMs,
       });
       let looking = false;
