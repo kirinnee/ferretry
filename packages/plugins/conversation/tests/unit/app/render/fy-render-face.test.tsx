@@ -7,17 +7,18 @@ import { afterEach, describe, test } from 'bun:test';
 import type { ReactElement } from 'react';
 import type { ReactTestInstance, ReactTestRenderer } from 'react-test-renderer';
 import should from 'should';
-import { MADE_UP_COUNTS, madeUpWorld } from '@ferretry/app';
-import { ensureDom, render as mountTree, run } from '@ferretry/app/testing';
+import { chooseFace, MADE_UP_COUNTS, madeUpWorld, undoFace } from '@ferretry/app';
+import { ensureDom, installManualClock, render as mountTree, run } from '@ferretry/app/testing';
 
 ensureDom();
-import { FyRenderFace, type FyRenderFaceActions, previewWorld } from '../../../../app/render/fy-render-face.tsx';
+import { fitScale, FyRenderFace, type FyRenderFaceActions, MAY_FLASH, PREVIEW_STARTS_BY_PRESS_FOR_EVERYONE, previewWorld } from '../../../../app/render/fy-render-face.tsx';
 import type { FyRenderHtmlPaint } from '../../../../app/render/fy-render-html-frame.tsx';
 import { faceWorldProblem } from '../../../../contract/index.ts';
 
 const PAINT: FyRenderHtmlPaint = { scheme: 'light', tokens: {} };
 const mounted: ReactTestRenderer[] = [];
 afterEach(() => {
+  globalThis.localStorage?.clear();
   while (mounted.length > 0) {
     try {
       run(() => mounted.pop()?.unmount());
@@ -40,9 +41,16 @@ interface Calls {
   readonly undone: number[];
 }
 
+/** The app's own two presses, with a note of each: the line under the preview follows the app's store of the look, not these notes. */
 const actions = (calls: Calls): FyRenderFaceActions => ({
-  use: file => void calls.used.push(file),
-  undo: () => void calls.undone.push(1),
+  use: file => {
+    calls.used.push(file);
+    chooseFace(file);
+  },
+  undo: () => {
+    calls.undone.push(1);
+    undoFace();
+  },
 });
 
 const calls = (): Calls => ({ used: [], undone: [] });
@@ -90,12 +98,101 @@ describe('using a face', () => {
     should(only(tree, 'Use this look')).be.ok();
   });
 
+  test('the line follows what is really in use: another way back (the corner, Undo elsewhere) puts the button back', () => {
+    const seen = calls();
+    const tree = mount(element(GOOD, actions(seen)));
+    press(only(tree, 'Use this look'));
+    should(text(tree)).containEql('This look is in use.');
+    run(() => undoFace());
+    should(text(tree)).not.containEql('This look is in use.');
+    should(only(tree, 'Use this look')).be.ok();
+  });
+
+  test('a look that was already in use before this message shows as in use, with no press here', () => {
+    chooseFace(GOOD);
+    const tree = mount(element(GOOD, actions(calls())));
+    should(text(tree)).containEql('This look is in use.');
+  });
+
   test('a "Use this look" painted inside the face is not ours: the face is in a frame, so our tree holds exactly one such button', () => {
     const seen = calls();
     const tree = mount(element(GOOD, actions(seen)));
     // The face's own button lives in the frame's page, never in this document: in OUR tree there is exactly one.
     should(named(tree, 'Use this look').length).equal(1);
     should(seen.used).eql([]);
+  });
+
+  test('the button waits 750 ms after the preview first shows, and the words have a place that is always there', () => {
+    ensureDom();
+    const clock = installManualClock();
+    try {
+      const tree = mount(element(GOOD, actions(calls())));
+      should(only(tree, 'Use this look').props.disabled).equal(true);
+      should(tree.root.findAllByProps({ 'data-fy-face-preview-says': 'true' }).length).equal(1);
+      run(() => clock.advance(700));
+      should(only(tree, 'Use this look').props.disabled).equal(true);
+      run(() => clock.advance(100));
+      should(only(tree, 'Use this look').props.disabled).equal(false);
+    } finally {
+      clock.restore();
+    }
+  });
+
+  test('a stage in a column of 700 px keeps its scale after ten rounds of the observer: it is read from the column, not from the stage', () => {
+    // The stage is as wide as its scale says, and has a border of 1 px each side. The old read took the stage's own width.
+    let scale = 1;
+    const wide = 1000;
+    for (let round = 0; round < 10; round += 1) {
+      scale = fitScale(700, wide, scale);
+    }
+    should(scale).equal(0.698);
+    const first = scale;
+    for (let round = 0; round < 10; round += 1) scale = fitScale(700, wide, scale);
+    should(scale).equal(first);
+    // A column that is not laid out (0) leaves the stage at its own size, and a change of a hair is no change.
+    should(fitScale(0, wide, 1)).equal(1);
+    should(fitScale(700.3, wide, 0.698)).equal(0.698);
+    should(fitScale(1200, wide, 0.698)).equal(1);
+  });
+
+  test('only a device that asks for less motion gets our line about it', () => {
+    const matchMedia = (globalThis as { matchMedia?: unknown }).matchMedia;
+    const ask = (reduce: boolean): void => {
+      (globalThis as { matchMedia?: unknown }).matchMedia = (query: string) => ({ matches: reduce && query.includes('reduce'), media: query });
+    };
+    try {
+      ask(false);
+      should(text(mount(element(GOOD, actions(calls()))))).not.containEql(MAY_FLASH);
+      ask(true);
+      should(text(mount(element(GOOD, actions(calls()))))).containEql(MAY_FLASH);
+    } finally {
+      (globalThis as { matchMedia?: unknown }).matchMedia = matchMedia;
+    }
+  });
+
+  test('a device that asks for less motion shows no preview until "Show it" is pressed, and "Use this look" waits too', () => {
+    const matchMedia = (globalThis as { matchMedia?: unknown }).matchMedia;
+    (globalThis as { matchMedia?: unknown }).matchMedia = (query: string) => ({ matches: query.includes('reduce'), media: query });
+    try {
+      const given = calls();
+      const tree = mount(element(GOOD, actions(given)));
+      should(text(tree)).containEql(MAY_FLASH);
+      should(tree.root.findAll(one => one.props['data-fy-face-preview-view'] !== undefined)).have.length(0);
+      should(only(tree, 'Use this look').props.disabled).equal(true);
+      press(only(tree, 'Show it'));
+      should(tree.root.findAll(one => one.props['data-fy-face-preview-view'] !== undefined).length).be.above(0);
+      should(text(tree)).containEql(MAY_FLASH);
+      should(text(tree)).not.containEql('Show it');
+    } finally {
+      (globalThis as { matchMedia?: unknown }).matchMedia = matchMedia;
+    }
+  });
+
+  test('a device that does not ask for less motion starts the preview by itself (the one switch is off)', () => {
+    should(PREVIEW_STARTS_BY_PRESS_FOR_EVERYONE).equal(false);
+    const tree = mount(element(GOOD, actions(calls())));
+    should(text(tree)).not.containEql('Show it');
+    should(tree.root.findAll(one => one.props['data-fy-face-preview-view'] !== undefined).length).be.above(0);
   });
 
   test('with no use given the button cannot be pressed, so it never claims a look is in use', () => {
