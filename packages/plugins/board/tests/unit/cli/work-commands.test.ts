@@ -137,6 +137,42 @@ describe('WorkController.triage', () => {
     should(output.lines[0]).not.containEql('next: spec');
   });
 
+  it('should send loop or no loop with its one line why, and his own words only when they were given', async () => {
+    const { gateway, work } = controller();
+
+    await work.triage('F7', { ...FLAGS, loop: 'no', loopWhy: 'one wording, easy to undo' });
+    await work.triage('F7', { ...FLAGS, loop: 'yes', loopWhy: 'he asked for it', loopSaid: 'let two look at it' });
+
+    should(gateway.triages.map(each => each.request.loop)).eql([
+      { answer: 'no', why: 'one wording, easy to undo' },
+      { answer: 'yes', why: 'he asked for it', said: 'let two look at it' },
+    ]);
+  });
+
+  it('should leave the loop out of the request when no flag names it', async () => {
+    const { gateway, work } = controller();
+
+    await work.triage('F7', FLAGS);
+
+    should(Object.keys(gateway.triages[0]?.request ?? {})).eql(['triage']);
+  });
+
+  it('should refuse a loop answer that is no yes or no, one without a why, and a why or his words without an answer', async () => {
+    const { gateway, work } = controller();
+    const cases: readonly (readonly [Partial<TriageFlags>, string])[] = [
+      [{ loop: 'maybe', loopWhy: 'who knows' }, '--loop takes yes or no, not "maybe"'],
+      [{ loop: 'yes' }, 'say why: --loop-why'],
+      [{ loop: 'no', loopWhy: '  ' }, 'say why: --loop-why'],
+      [{ loopWhy: 'one wording' }, '--loop-why and --loop-said go with --loop yes|no'],
+      [{ loopSaid: 'just do it' }, '--loop-why and --loop-said go with --loop yes|no'],
+    ];
+
+    for (const [flags, words] of cases)
+      should(await refusal(work.triage('F7', { ...FLAGS, ...flags }))).containEql(words);
+
+    should(gateway.triages).be.empty();
+  });
+
   it('should default what the flags leave out: no performance, absolute mode, no discovery, not an emergency', async () => {
     // Arrange
     const { gateway, work } = controller();
