@@ -368,7 +368,12 @@ describe('PairingScreen exchange', () => {
 
     expect(screen.container.querySelector('[data-pairing-failure="refusal"]')).not.toBeNull();
     expect(screen.container.textContent).toContain('Pairing codes are single-use and short-lived.');
+    // One sentence for wrong, expired, used and replaced: the program cannot tell them apart, so neither does the page.
+    expect(screen.container.textContent).toContain('Ask for a fresh link');
     expect(screen.container.textContent).not.toContain('its code is probably still good');
+    expect(screen.container.textContent).not.toContain('the link is probably still good');
+    // A judged code stays judged: no second press on the same link.
+    expect([...screen.container.querySelectorAll('button')].some(b => b.textContent === 'Try again')).toBe(false);
     await screen.unmount();
   });
 
@@ -409,6 +414,61 @@ describe('PairingScreen exchange', () => {
     );
     expect(screen.container.textContent).not.toContain('Check that the machine is awake');
     await screen.unmount();
+  });
+
+  it('asks the same link again when the machine could not be reached, and connects the second time', async () => {
+    let calls = 0;
+    const seen: string[] = [];
+    const screen = await screenWith({
+      arrival: PREFILLED,
+      onPair: async seed => {
+        calls += 1;
+        seen.push(seed.daemonId);
+        if (calls === 1) throw new Error('Failed to fetch');
+      },
+    });
+
+    await interact(() => buttonNamed(screen.container, 'Connect').click());
+    expect(screen.container.querySelector('[data-pairing-failure="transport"]')).not.toBeNull();
+    await interact(() => buttonNamed(screen.container, 'Try again').click());
+
+    expect(calls).toBe(2);
+    expect(seen[1]).toBe(seen[0]);
+    expect(screen.container.querySelector('[data-pairing-stage="paired"]')).not.toBeNull();
+    await screen.unmount();
+  });
+
+  it('offers Try again for a machine with every place taken, beside the way back, with no network advice', async () => {
+    const screen = await screenWith({
+      arrival: PREFILLED,
+      onPair: async () => {
+        throw Object.assign(new Error('Too many pages of this machine are open.'), { stated: true });
+      },
+    });
+
+    await interact(() => buttonNamed(screen.container, 'Connect').click());
+
+    expect(buttonNamed(screen.container, 'Try again').disabled).toBe(false);
+    expect(buttonNamed(screen.container, 'Start over')).not.toBeNull();
+    expect(screen.container.textContent).not.toContain('Check that the machine is awake');
+    await screen.unmount();
+  });
+
+  it('offers no Try again to a browser that cannot make the key, or to a link that is damaged', async () => {
+    const unsupported = await screenWith({
+      arrival: PREFILLED,
+      onPair: async () => {
+        throw new DeviceKeyUnsupportedError();
+      },
+    });
+    await interact(() => buttonNamed(unsupported.container, 'Connect').click());
+    expect([...unsupported.container.querySelectorAll('button')].some(b => b.textContent === 'Try again')).toBe(false);
+    await unsupported.unmount();
+
+    const damaged = await screenWith({ arrival: { kind: 'unreadable', reason: 'it is cut short' } });
+    expect(damaged.container.textContent).toContain('This pairing link is damaged');
+    expect([...damaged.container.querySelectorAll('button')].some(b => b.textContent === 'Try again')).toBe(false);
+    await damaged.unmount();
   });
 
   it('shows what was tried as short lines and the likely fixes as a numbered list', async () => {
@@ -457,7 +517,8 @@ describe('PairingScreen exchange', () => {
     // One remedy per reason: nothing reached the daemon, so the code is probably still good and
     // telling this reader to mint another would send them to redo the step that was working.
     expect(screen.container.querySelector('[data-pairing-failure="transport"]')).not.toBeNull();
-    expect(screen.container.textContent).toContain('its code is probably still good');
+    expect(screen.container.textContent).toContain('This computer could not be reached from here');
+    expect(screen.container.textContent).toContain('the link is probably still good');
     expect(screen.container.querySelector('h1')?.textContent).toBe('Pairing failed');
 
     await interact(() => buttonNamed(screen.container, 'Start over').click());

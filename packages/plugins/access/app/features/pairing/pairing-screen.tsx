@@ -139,7 +139,13 @@ type Stage =
   | { readonly kind: 'confirm'; readonly seed: PairingSeed }
   | { readonly kind: 'pairing'; readonly seed: PairingSeed }
   | { readonly kind: 'paired'; readonly path: DaemonPath; readonly connection?: DaemonConnection }
-  | { readonly kind: 'failed'; readonly message: string; readonly cause: PairingFailureCause };
+  | {
+      readonly kind: 'failed';
+      readonly message: string;
+      readonly cause: PairingFailureCause;
+      /** The link of an attempt that never reached the daemon: kept, so "Try again" asks the same question without a new link. */
+      readonly retry?: PairingSeed;
+    };
 
 /**
  * WHY A REDEMPTION FAILED, AS THE ONLY TWO ANSWERS THAT LEAD ANYWHERE DIFFERENT.
@@ -296,6 +302,11 @@ export function PairingScreen({
         // network that went away mid-attempt — is transport, and a reader whose real problem is
         // their network must not be told to go and mint another code.
         cause: failureCause(reason),
+        // The daemon judged the code (a refusal) or this browser cannot pair at all: a second press changes nothing.
+        // Every other failure never reached the daemon, so the same link is still the right thing to try again.
+        ...(reason instanceof RelayPairingRefusedError || reason instanceof DeviceKeyUnsupportedError
+          ? {}
+          : { retry: seed }),
       });
     }
   };
@@ -329,14 +340,27 @@ export function PairingScreen({
   }
 
   if (stage.kind === 'failed') {
+    const leave = { label: connections.length > 0 ? 'Back to my daemons' : 'Start over', onClick: startOver };
+    const again = stage.retry;
+    const sendable = normalizedDeviceName(deviceName);
+    // A link that never reached the daemon keeps its code: "Try again" is the way on and leaving is the quiet way back.
+    // Anything else has only the way back to the start, because a second press on a judged code asks the same question.
+    const failedActions =
+      again === undefined
+        ? { next: leave }
+        : {
+            next: {
+              label: 'Try again',
+              disabled: sendable === undefined,
+              onClick: () => {
+                if (sendable !== undefined) void pair(again, sendable);
+              },
+            },
+            back: leave,
+          };
     return (
       <PairingMain stage="failed">
-        <StepPageFrame
-          page="failed"
-          title="Pairing failed"
-          pose="worried"
-          next={{ label: connections.length > 0 ? 'Back to my daemons' : 'Start over', onClick: startOver }}
-        >
+        <StepPageFrame page="failed" title="Pairing failed" pose="worried" {...failedActions}>
           <FailureMessage message={stage.message} cause={stage.cause} />
           {/*
             ONE REMEDY PER REASON, which is this repository's doctrine and here it is also §14's.
@@ -348,13 +372,13 @@ export function PairingScreen({
             <p className="m-0 mt-2 text-meta leading-base text-muted">
               {stage.cause === 'refusal' ? (
                 <>
-                  Pairing codes are single-use and short-lived. Run <code className="font-mono">fy pair</code> again for
-                  a fresh one.
+                  Pairing codes are single-use and short-lived. Ask for a fresh link: run{' '}
+                  <code className="font-mono">fy pair</code> again.
                 </>
               ) : (
                 <>
-                  Nothing reached that daemon, so its code is probably still good. Check that the machine is awake and
-                  on a network this device can reach, then try the same link again.
+                  This computer could not be reached from here, so the link is probably still good. Check that the
+                  machine is awake and on a network this device can reach, then press Try again.
                 </>
               )}
             </p>
