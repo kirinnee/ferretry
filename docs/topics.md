@@ -170,33 +170,41 @@ No row is rewritten. A topic operation on an existing item works under its exist
 
 ## One-off requests
 
-A GitHub code, a sign-in, a full disk each get their OWN small topic and one agenda, pruned like any other (there is no standing machine
-topic): `AsksApiV2.oneOff({key, title, premise, context, after, urgency})` makes both once per `key` and answers the same two ids on a
-repeat, even after a crash between the two writes: the topic is made under its own key `oneoft:<key>` (`oneOffTopicKey`, which does not start
-with `oneoff:`), so a retry after a crash finds the topic a stopped create left alone, writes the retry's words onto it whole when it words
-the request differently (never a second topic, never a refusal), and makes the agenda on it. The `key` is the PRODUCER's durable key for its thing (at most 185 characters). The agenda
-carries the raise key `oneoff:<key>` (`oneOffKey`), which spells the key out; its request ids are made from a hash of the key, so a key with
-a slash, or a long one, fits every limit. The producer closes the agenda when its thing ends, and **finds its own again by the start of the key**
-(`find({keyPrefix})`, per raiser, like `key`): `openRequests(asks, prefix, kinds)` lists the requests still open, whether their ask or
-only their agenda is left, and `closeRequest(asks, key, close, requestId)` ends the ask and the agenda by their keys, each only when open.
-So a restart reconciles by KEY, never through the notice: a notice the owner dismissed, or an agenda closed first, leaves a half that is
-still found and closed (either interrupted close order finishes on the next call). A restart sweep never decides from a list: Vault reconciles **desired against actual**: the request record says which generation's ask and agenda should be open, the pass closes every other piece under the key and makes the missing ones, and it runs at the raise, at **every end of the request** (the owner's dismissal, expiry, a cancel, an answer) and at start, so repeating it changes nothing. Every producer runs the raise, the end and the sweep of a request key in ONE queue per key (`RequestLine`), a sweep asks the producer whether the key is live when its turn comes (the producer's own word: the request held in memory, or its durable pending row; a line that `holdsRaises` also keeps a request this process raised until this process ends it, which covers the span between the request being raised and the producer holding it) and closes it only if it is not, and a raise of a key while a sweep of it is queued cancels that sweep. There is no cutoff number and no ordering of a listing against a raise. The request itself stays with its owner (a Vault input
-is typed on its own form; a phone approval ends on the phone); the agenda is only the owner's "this is waiting" on the topic list.
+A code to type, a sign-in to approve, a login that ended: each is **said once**, by the request itself. No producer makes a topic or an agenda
+beside it (the owner, 25 Dec 2026: "make sure requests and agendas are two different things"), and a Request raised with
+`AsksApiV2.raiseRequest` that names no topic is on none.
+
+**What an older build made.** Beside each request it made a small agenda (raise key `oneoff:<key>`, `oneOffKey`) and a topic
+(`oneoft:<key>`, `oneOffTopicKey`); a held setting and a sign-in ahead of time got a topic with no key.
+
+- `closeTwin(asks, key)` closes that agenda **only while the request itself is open and can be read**, and never writes the request. When the
+  agenda is the only one left to say it, or something cannot be read, it stays.
+- Vault runs it for each pending request at start, Logins at each pass over an ended login. Accounts needs none: no approval outlives a
+  restart, and its sweep closes both. A second start writes nothing.
+- The topics are in no list of topics, and the ordinary prune archives them seven days after their last agenda ended.
+- **Going back to an older build:** a request whose agenda was closed stays open, but with the Agenda off that build does not show an approval or an
+  ended login on its "Waiting on you" page, because there only the agenda said it. It is there again with the newer build. It makes no new agenda for
+  a request that already had one.
+
+**Finding and ending a request.** The `key` is the producer's durable key for its thing. `openRequests(asks, prefix, kinds)` lists the requests still
+open, whether the request or only its old agenda is left, and `closeRequest(asks, key, close, requestId)` ends both by their keys, each only when
+open. A restart reconciles by KEY and never decides from a list: Vault makes what is open match its request records (at the raise, at every end and
+at start). Every producer runs the raise, the end and the sweep of a request key in ONE queue per key (`RequestLine`): a sweep asks the producer
+whether the key is live when its turn comes and closes it only if it is not, and a raise of a key while a sweep of it is queued cancels that sweep.
 
 Every producer of a one-off request, its key and how it ends:
 
 | Producer                        | Key                                    | Closed by                                                                                  | After a restart                                                                                                                                                                         |
 | ------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Vault input request             | `vault.input:<request>:<n>`            | every way the request ends (the journal's final write reconciles it, a dismissal included) | the inputs restore, after its replay, makes the pieces match the request records: it closes every one no pending request waits on and re-creates a missing ask or agenda of one that is |
+| Vault input request             | `vault.input:<request>:<n>`            | every way the request ends (the journal's final write reconciles it, a dismissal included) | the inputs restore, after its replay, makes what is open match the request records: it closes every one no pending request waits on and raises again a missing one                      |
 | Accounts phone approval         | `accounts.phone-approval:<id>`         | `PhoneApprovalAsksAdapter.close` (answered, expired, withdrawn)                            | `accounts.phone-approvals-restore` closes every one no approval holds (none outlives a restart)                                                                                         |
 | Accounts device code            | `accounts.device-code:<id>`            | `DeviceCodeAsksAdapter.close` (used, expired, refused, its ferret ended)                   | `accounts.device-codes-restore` closes every one still open (none outlives a restart)                                                                                                   |
 | Accounts sign-in plan           | `accounts.task-plan:<id>`              | `TaskPlanAsksAdapter.close` (answered, revoked, expired, session ended)                    | `accounts.task-plans-restore` closes every one no plan holds (plans live in memory)                                                                                                     |
 | Logins "needs signing in again" | `logins.login-ended:<login>:<sign-in>` | the notice pass, when that sign-in is no longer the login's ended one                      | every pass sweeps the open requests by `logins.login-ended:`; a login not read keeps its request                                                                                        |
 
-Not one-off requests, so plain asks (no topic): Accounts rule suggestions, recipe proposals, identity re-link questions and the 2FA seed
+Plain asks, not one-off requests: Accounts rule suggestions, recipe proposals, identity re-link questions and the 2FA seed
 stage (standing proposals and decisions of the owner's, each with its own lifecycle), Logins reminders, the Warden's escalations and the
-Board's gates. No disk alert producer exists in this repo yet; it calls the same path. Each producer wires it best effort: a topic that
-cannot be made never fails the ask.
+Board's gates.
 
 ## The topic page (E16)
 

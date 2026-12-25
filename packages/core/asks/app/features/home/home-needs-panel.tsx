@@ -57,7 +57,7 @@ export function HomeNeeds({ daemon }: { readonly daemon: string | undefined }) {
     sure && read.status === 'ready' && asked.status === 'ready'
       ? Math.max(0, unexplainedBy(read.cards, asked.others) - standFor)
       : undefined;
-  // The small agenda of a one-off request is said by that request's own line. When NO line stands anywhere (this device may not read the
+  // A request stored as a notice is said by that request's own line. When NO line stands anywhere (this device may not read the
   // codes, say) nobody says it, so it is said here: the page is never empty while the machine counts something.
   const somethingStands =
     lines.length + questions > 0 ||

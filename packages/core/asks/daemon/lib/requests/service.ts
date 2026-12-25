@@ -66,7 +66,7 @@ import {
 
 export interface RequestsServiceDeps {
   readonly store: AsksStorePort;
-  readonly topics: Pick<TopicsService, 'createTopic' | 'createAgenda' | 'topicsOff'>;
+  readonly topics: Pick<TopicsService, 'createAgenda' | 'topicsOff'>;
   /** The asks service's own queue (one act at a time per ask) and its `close`: the exactly-once path a Request ends by. */
   readonly asks: Pick<AsksService, 'exclusive' | 'settleOverdue'>;
   readonly lineage: AskLineage;
@@ -156,38 +156,21 @@ export class RequestsService {
         : undefined;
     if (unfit !== undefined) throw new AskRefusedError(unfit, 'invalid');
     return await this.#keyed(parsed.request.problemKey, async () => {
-      const topic = parsed.topic ?? (await this.#topicFor(caller, parsed, requestId, receipt?.result));
+      const topic = parsed.topic ?? (await this.#topicFor(parsed, receipt?.result));
       const agenda = this.#agendaOf(parsed, topic);
       return (await this.#createLocked(caller, agenda, meta, parsed.raiseKey, parsed.waiting)) as RequestRaised;
     });
   }
 
   /**
-   * The topic a raise that names none lands on: the one the stamped raise answered with is on (so a replay never makes a topic of its own), or the
-   * open Request's when the problem is already raised, else a small one made for it (D19). `undefined` is NO topic: that Request is on none, or
-   * topics are off. The topic is part of the words a repeat is compared by, so a Request made while topics were off is found by the same raise
-   * after they are on, and the other way round.
+   * The topic a raise that names none lands on: NONE, a Request makes no topic. Only one made by an older build, or while its raiser named a
+   * topic, has one: a repeat of its raise lands where that Request is, because the topic is part of the words a repeat is compared by.
    */
-  async #topicFor(
-    caller: string,
-    raise: RequestRaise,
-    requestId: string,
-    stamped: string | undefined,
-  ): Promise<AskId | undefined> {
+  async #topicFor(raise: RequestRaise, stamped: string | undefined): Promise<AskId | undefined> {
     const found =
       (stamped === undefined ? undefined : await this.#stampedRequest(stamped)) ??
       (await this.#joinable(raise.request.problemKey, 'part'));
-    if (found?.topic_id != null) return topicOf(found);
-    if (this.deps.topics.topicsOff()) return undefined;
-    const made = await this.deps.topics.createTopic(
-      caller,
-      {
-        topic: { title: raise.title, premise: raise.premise, context: raise.context, tabs: [] },
-        urgency: raise.urgency,
-      },
-      { requestId: `${requestId}:topic` },
-    );
-    return made.id;
+    return found === undefined ? undefined : topicOf(found);
   }
 
   /** The Request a stamped raise answered with, as it is stored: `undefined` when it names none, or it is gone. */
