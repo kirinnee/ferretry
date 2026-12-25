@@ -260,10 +260,10 @@ describe('the apply pipeline over a fake config writer', () => {
   });
 
   it('C1 should refuse an apply when a part stands in on the read made just before the write, and write nothing', async () => {
-    // Arrange: a clean plan; the first two reads of the apply (the early check before the passkey, then the staleness check) are clean, the last look before the write is not.
+    // Arrange: a clean plan; the first read of the apply (the staleness check) is clean, the last look before the write is not.
     const w = world();
     const staged = await w.service.propose(CHANGE);
-    w.readings = [{}, {}, { unreadable: STANDING_IN }];
+    w.readings = [{}, { unreadable: STANDING_IN }];
 
     // Act
     const failure = await refusedApply(w, staged.id);
@@ -502,15 +502,15 @@ describe('the apply pipeline over a fake config writer', () => {
     const LATE = ['the mcp component "github" could not be read from the part of Ferretry that owns it'];
 
     it('BG-027 PR1b should keep a proposal refused for a stand-in seen only on the last look, and apply it once when that clears', async () => {
-      // Arrange: the early and the staleness checks are clean; the last look before the write is not.
+      // Arrange: the staleness check is clean; the last look before the write is not.
       const w = world();
       const staged = await w.service.propose(CHANGE);
-      w.readings = [{}, {}, { unreadable: LATE }];
+      w.readings = [{}, { unreadable: LATE }];
 
       // Act + Assert: refused, nothing written, and the retry is refused the same true way (not "already applied").
       const first = await settle(w, staged.id);
       should(first.ok ? '' : first.error.code).equal('fleet_change_refused');
-      w.readings = [{}, {}, { unreadable: LATE }];
+      w.readings = [{}, { unreadable: LATE }];
       const retry = await settle(w, staged.id);
       should(retry.ok ? '' : retry.error.code).equal('fleet_change_refused');
       should(w.written).have.length(0);

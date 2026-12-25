@@ -690,7 +690,14 @@ describe('what a change asks the person to confirm', () => {
     const { service } = world({
       overrides: { document: async () => ({ ...(await first.deps.document()), revision }) },
     });
-    const staged = await service.propose({ kind: 'runtime.remove', name: 'second' });
+    const staged = await service.propose({
+      kind: 'runtime.put',
+      name: 'claude-default',
+      credential: 'claude-two',
+      profile: 'default',
+      create: false,
+      addAnother: true,
+    });
     revision = 'rev-2';
     const opened: unknown[] = [];
     const error = await rejection(

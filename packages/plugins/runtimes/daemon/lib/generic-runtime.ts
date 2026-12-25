@@ -1127,9 +1127,12 @@ export class GenericRuntimes {
                   );
                 }
               }
+              // Read what the set would hold FIRST (it asks Logins for its list), then check the request is still live with nothing
+              // awaited before the open: a request that ended in between never uses its proof.
+              const asks = await this.wouldHold(record.payload.documents);
               assertRequestLive(bracket);
               // Asked here, in the serialised section, for the change as it is now: with no proof nothing is written and it stays pending.
-              act = bracket?.open?.(mutation.kind, await this.wouldHold(record.payload.documents));
+              act = bracket?.open?.(mutation.kind, asks);
               const outcome = await this.deps.kernel.config.writeAll([
                 ...record.payload.documents,
                 ...record.payload.dependencies,

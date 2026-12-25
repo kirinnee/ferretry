@@ -2305,6 +2305,22 @@ describe('native tools: a governed device removes or moves a runtime with ONE pa
     });
     governed.fresh = 1;
     expect((await f.apply(id)).status).toBe(200);
+    expect(f.kernel.config.collection(RUNTIME_ITEMS as never).get('custom')).toMatchObject({ login: 'solo' });
+  });
+
+  test('a stale change of an other tool is refused (409) BEFORE the passkey: the proof stays fresh and the file is not written', async () => {
+    const governed = { fresh: 1 };
+    const f = await fixture({ governed });
+    const staged = await f.proposal({ kind: 'runtime.remove', name: 'custom' });
+    expect(staged.status).toBe(200);
+    // The file changes on the machine after the staging.
+    f.host.setConfig('runtimes', {
+      custom: { harness: 'fourth', login: 'key', profile: 'plain', label: 'Changed by hand' },
+    });
+    const applied = await f.apply(staged.json<{ id: string }>().id);
+    expect(applied.status).toBe(409);
+    expect(governed.fresh).toBe(1);
+    expect(await f.api.get(RuntimeIdSchema.parse('custom'))).toBeDefined();
   });
 
   test('a label asks nothing; off and on are not changes of a native tool here (staging answers 409, no passkey question)', async () => {

@@ -8,6 +8,7 @@
 import { type FormEvent, useId, useRef, useState } from 'react';
 import type { FerretSummary } from '../../../contract/index.ts';
 import { shortFerretId } from '../../lib/callsign.ts';
+import { useDrawn } from '../../lib/use-drawn.ts';
 import { FormFailure, FormField, FormFoot } from '../../ui.ts';
 import { renameErrorsFor, renamePatch } from './rename-model.ts';
 import type { FerretActionFormHost } from './registry.ts';
@@ -18,10 +19,13 @@ export function RenameForm({
   ferret,
   host,
   rename,
+  gone,
 }: {
   readonly ferret: FerretSummary;
   readonly host: FerretActionFormHost;
   readonly rename: RenameFerret;
+  /** Hears a refusal that came after the form was put away, where no field can show it. */
+  readonly gone?: (reason: unknown) => void;
 }) {
   const id = useId();
   const [name, setName] = useState(ferret.name);
@@ -29,6 +33,7 @@ export function RenameForm({
   const [submitting, setSubmitting] = useState(false);
   const [errors, setErrors] = useState<ReturnType<typeof renameErrorsFor>>({});
   const lock = useRef(false);
+  const drawn = useDrawn();
   const patch = renamePatch(ferret, title, name);
   const changed = Object.keys(patch).length > 0;
 
@@ -51,7 +56,8 @@ export function RenameForm({
       await rename(patch);
       host.close();
     } catch (reason) {
-      setErrors(renameErrorsFor(reason));
+      if (drawn.current) setErrors(renameErrorsFor(reason));
+      else gone?.(reason);
     } finally {
       lock.current = false;
       setSubmitting(false);
