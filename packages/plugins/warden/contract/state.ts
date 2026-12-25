@@ -1,5 +1,6 @@
 import { defineConfig, defineState } from '@ferretry/kernel/contract';
 export { LadderNudgeSchema, LadderRetrySchema, LadderRestartCountsSchema, type LadderNudge } from './ladder-state.ts';
+import { StopsFileSchema } from './stops-state.ts';
 import {
   EpisodeKeyFileSchema,
   JevChecksFileSchema,
@@ -35,6 +36,22 @@ export const WARDEN_EPISODE_KEY = defineState({
   mode: 0o600,
   onDamaged: {
     narrower: 'the sweeps and the notices go on; command prompts are never approved, and each goes to the notice path',
+  },
+});
+/**
+ * `state/warden/stops.json`: the open points of "every stop needs somebody who takes it over". Written BEFORE the act each is about.
+ * A damaged file reads as no open point (the narrower reading: nothing new is asked), and the Warden then asks before an act and does
+ * not stop (`StopLadderService.report` throws while the store cannot be written).
+ */
+export const WARDEN_STOPS = defineState({
+  name: 'stops',
+  path: 'stops.json',
+  store: 'json',
+  format: 1,
+  schema: StopsFileSchema,
+  maxBytes: 1_048_576,
+  onDamaged: {
+    narrower: 'reads as no open stop: nothing new is asked, and the Warden asks before an act and does not stop',
   },
 });
 /** Investigation reports, one markdown file each (and its provenance sidecar). Read through the guarded `report` route only. */

@@ -8,6 +8,7 @@ import { reviveEventsOf, wardenFleetSession } from '../fleet.ts';
 import { maskedRedactor } from '../lib/masked-redactor.ts';
 import { WardenReviveService } from '../lib/revive-service.ts';
 import { reviveNoticeWords } from '../lib/revive-notice.ts';
+import { notRestartedWords, recordOwnStop } from '../lib/stop-acts.ts';
 import { type WardenContext, type WardenBindings, scalars } from './shared.ts';
 import type { WardenFeature } from './types.ts';
 
@@ -22,6 +23,7 @@ function register({
   bootRecovery,
   automaticResume,
   pulse,
+  ownStops,
   late,
 }: Pick<
   WardenContext,
@@ -35,6 +37,7 @@ function register({
   | 'bootRecovery'
   | 'automaticResume'
   | 'pulse'
+  | 'ownStops'
 > & { readonly late: Pick<WardenBindings, 'facts' | 'leadTeller' | 'autoMove' | 'outage'> }) {
   // ── auto-revive: today's default-on revive, resuming through Ferrets under today's automatic refusals ─────────────
   // It revives only a ferret that DIED (status `failed`, its last terminal event an abnormal exit: `classifyEnd`). What
@@ -123,7 +126,29 @@ function register({
       });
     },
     journal: { record: (type, data) => kernel.log.info(type, scalars(data)) },
-    lead: async request => await late.leadTeller.tell(request),
+    lead: async request => {
+      // A ferret that died and was NOT started again, with somebody to decide, is a stop that needs somebody to take it over (once per
+      // death). Not those that start by themselves (machine busy, internet down), not a stop somebody made on purpose, and not one where
+      // it is not known whether it runs: the old notice stays for those. Where a point is open, only the ladder speaks.
+      const { cause } = request;
+      if (
+        cause.kind === 'died' &&
+        cause.outcome.status === 'left' &&
+        cause.doubt === undefined &&
+        !['machine_busy', 'internet_down', 'stopped'].includes(cause.outcome.why.code)
+      ) {
+        const lease = cause.outcome.why.code === 'lease_held';
+        const key = await recordOwnStop(ownStops, {
+          ferret: request.sessionId,
+          kind: 'died',
+          reason: `${cause.dying}; it was not started again because ${notRestartedWords(cause.outcome.why)}`,
+          onceKey: request.causeKey,
+          ...(lease ? { canDo: ['look at it, then at the other writer that holds its conversation'] } : {}),
+        });
+        if (key !== undefined) return 'already';
+      }
+      return await late.leadTeller.tell(request);
+    },
   });
 
   return { bindings: { revive } };
