@@ -537,6 +537,8 @@ export class RebuildEngine {
         );
       return await this.waitsFor(step, 'builder', `its login has to start again first (${woken.error})`);
     }
+    // The words went out: what ends next is a real end of this builder, counted as one.
+    seen.failed = false;
     if (!(await this.deps.seats.resumed(row, ended.ferret, this.deps.nowMs())))
       await this.deps.ferrets.stopAll(ended.ferret, 'the loop ended while it was woken');
     return 'waits';

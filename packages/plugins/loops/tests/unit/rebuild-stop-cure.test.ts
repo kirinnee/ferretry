@@ -55,6 +55,25 @@ describe('a builder the login limit stopped', () => {
     expect(builder.state).toBe('ended');
   });
 
+  it('should count the ends after a refused wake like any other: three in a row that changed nothing', async () => {
+    const r = await rebuildRig();
+    await r.tick();
+    stopBuilder(r, LIMIT);
+    r.fakes.wakeRefused = 'its login is paused';
+    await r.tick();
+    r.fakes.wakeRefused = undefined;
+    r.fakes.advance(MINUTE);
+    await r.tick();
+    for (let cycle = 0; cycle < 3; cycle += 1) {
+      stopBuilder(r, LIMIT);
+      r.fakes.advance(MINUTE);
+      await r.tick();
+    }
+
+    expect((await r.rounds.round('F12', 1))?.missed).toBe(true);
+    expect((await r.told()).some(line => line.includes('3 times in a row'))).toBe(true);
+  });
+
   it('should leave the round unfinished after three wakes in a row that changed nothing', async () => {
     const r = await rebuildRig();
     await r.tick();
