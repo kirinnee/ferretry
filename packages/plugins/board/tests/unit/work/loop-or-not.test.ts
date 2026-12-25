@@ -617,7 +617,7 @@ describe('once the plan is before the owner, a ferret turns the loop answer roun
 
   it('should refuse a plan no loop can read for what always gets a second look, and say one plain sentence on the item of the next', async () => {
     const topic = { ferret: 'lead', id: 'A7' };
-    const paid = { askedBy: 'person', title: 'Raise the price to 6 dollars' } as const;
+    const paid = { askedBy: 'person', title: 'Set it to 6 dollars' } as const;
     const worldWith = (decision: LoopDecision) => {
       const loops = new MemoryLoopDecisions('on');
       loops.rows.set('F12', decision);

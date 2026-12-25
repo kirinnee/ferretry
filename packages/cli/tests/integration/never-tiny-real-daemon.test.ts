@@ -19,7 +19,10 @@ beforeAll(async () => {
 afterAll(async () => await daemon?.dispose());
 
 interface Shown {
-  readonly task: { readonly id: string; readonly work?: { readonly stage: string } };
+  readonly task: {
+    readonly id: string;
+    readonly work?: { readonly stage: string; readonly topic?: { readonly id: string } };
+  };
 }
 
 const ran = async (who: string, ...args: string[]) => {
@@ -27,8 +30,8 @@ const ran = async (who: string, ...args: string[]) => {
   expect(done.code, done.err).toBe(0);
   return done;
 };
-const stageOf = async (id: string) =>
-  ((await ran('owner', 'task', 'show', id, '--json')).json as Shown).task.work?.stage;
+const workOf = async (id: string) => ((await ran('owner', 'task', 'show', id, '--json')).json as Shown).task.work;
+const stageOf = async (id: string) => (await workOf(id))?.stage;
 
 /** The owner's own ask, held by `f1`. */
 const wish = async (title: string, ask: string): Promise<string> => {
@@ -71,10 +74,12 @@ describe('what is never tiny', () => {
     await ran('f1', 'task', 'spec', id, '--file', file);
     should(await stageOf(id)).equal('spec');
 
-    const list = await ran('owner', 'agenda', 'ls', '--ferret', 'f1');
+    // The item lies on the topic the Board gave the task.
+    const topic = (await workOf(id))?.topic?.id ?? '';
+    const list = await ran('owner', 'topic', 'agenda', 'ls', '--topic', topic);
     const ours = list.out.split('\n').filter(line => line.includes('Approve the plan'));
     expect(ours, list.out).toHaveLength(1);
-    const item = await ran('owner', 'agenda', 'show', /A\d+/u.exec(ours[0] ?? '')?.[0] ?? '');
+    const item = await ran('owner', 'topic', 'agenda', 'show', /A\d+/u.exec(ours[0] ?? '')?.[0] ?? '');
     should(item.out).containEql(
       'This is about the sign-in, so I show you the plan first, and another ferret checks it.',
     );

@@ -106,7 +106,7 @@ describe('SpecService.write', () => {
     }
     const his = new MemoryLoopDecisions('on');
     his.rows.set('F1', { loop: 'no', why: 'so said', by: 'owner', words: 'no loop', at: NOW });
-    const door = workWorld([atSpec(record, { title: 'Stay signed in for a month' })], { loops: his });
+    const door = workWorld([atSpec(record, { title: 'Stay signed in for weeks' })], { loops: his });
     await door.spec.write(F1, { markdown: spec(record) }, LEAD);
     should(door.raised.approvals[0]?.loop).equal(
       'This is about the sign-in, so I show you the plan first. Loop: no. You said: "no loop".',
