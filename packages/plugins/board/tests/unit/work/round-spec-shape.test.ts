@@ -513,6 +513,28 @@ describe('shapeMakeSpec: the stricter reading of what is a command', () => {
   });
 });
 
+describe('shapeMakeSpec: a code block of commands under Built check', () => {
+  test('is a set of run lines when nothing stands beside it, or a sentence of the closed list', () => {
+    for (const above of ['', 'these pass:\n\n', 'All green:\n\n']) {
+      const shaped = shapeMakeSpec(spec('- G1: a', `${above}\`\`\`\nbun test\n\`\`\``));
+      expect(checksOf(shaped.markdown).checks).toEqual([{ kind: 'run', command: 'bun test', proves: ['G1'] }]);
+    }
+  });
+
+  test('is never run when a sentence beside it turns it round: "Never run this:", "Kirin runs this on Friday:", or one below', () => {
+    for (const sentence of ['Never run this:\n\n', 'Kirin runs this on Friday:\n\n', 'Do it only by hand:\n\n']) {
+      const plan = spec('- G1: a', `${sentence}\`\`\`\nmake deploy\n\`\`\``);
+      expect(shapeMakeSpec(plan).markdown).not.toContain('- run:');
+      expect(readMakeSpec(shapeMakeSpec(plan).markdown).ok).toBe(false);
+      const refusal = readyForRounds(plan).refusal ?? '';
+      expect(refusal.split('\n').filter(line => line.trimStart().startsWith('- run: make deploy'))).toEqual([]);
+    }
+    const below = spec('- G1: a', '```\nmake deploy\n```\n\nKirin runs this on Friday.');
+    expect(shapeMakeSpec(below).markdown).not.toContain('- run:');
+    expect(readMakeSpec(shapeMakeSpec(below).markdown).ok).toBe(false);
+  });
+});
+
 describe('shapeMakeSpec: a run of more than 200 spaces is refused before any pattern reads the line (its speed is in the perf tier)', () => {
   test('150 spaces in a check line change none of its words', () => {
     const spaces = ' '.repeat(150);

@@ -109,6 +109,7 @@ const AROUND_WORDS = new Set([
   'error',
   'and',
   'see',
+  'these',
   'the',
   'a',
   'then',
@@ -207,6 +208,10 @@ const fencedChecks = (
   const delimiters = scanned.filter(line => line.delimiter);
   const content = scanned.filter(line => line.fenced && !line.delimiter && line.text.trim() !== '');
   if (delimiters.length !== 2 || content.length === 0) return undefined;
+  // A sentence in the section above or below the block ("Never run this:", "Kirin runs this on Friday:") may turn the block round: the block
+  // counts only when every such sentence is on the closed list ("these pass:", "all green:") or nothing else stands in the section.
+  const around = scanned.filter(line => !line.fenced && !line.delimiter && line.text.trim() !== '');
+  if (!around.every(line => aroundIsClosed(line.text.replace(/^\s*(?:[-*+]\s+)?/u, '')))) return undefined;
   const commands = content.map(line => line.text.trim().replace(/^\$\s+/u, ''));
   if (!commands.every(command => (guess ? true : isMarked(command)))) return undefined;
   const checks: Check[] = content.map((line, at) => ({
@@ -214,12 +219,13 @@ const fencedChecks = (
     subject: commands[at] ?? '',
     lead: '- ',
     index: line.index,
-    details: [],
+    // The sentence of the closed list beside the block ("these pass:") stays under the first run line, whole.
+    details: at === 0 ? around.map(sentence => sentence.text.trim()) : [],
     proves: [],
     touched: true,
     loose: false,
   }));
-  return { checks, drop: delimiters.map(line => line.index) };
+  return { checks, drop: [...delimiters, ...around].map(line => line.index) };
 };
 
 /** The plan with its goals numbered and its checks in the form; `markdown` unchanged when there was nothing to put right. */
