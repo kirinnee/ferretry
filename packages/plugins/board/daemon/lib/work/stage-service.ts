@@ -60,7 +60,13 @@ import { chainOf, holdSentence, isHisAsk, tinyAskPromotion, waitsSentence } from
 import { admitted } from './stage-admission.ts';
 import { claimedGo, startedOnHisWord } from './owner-go.ts';
 import { builtByMerge } from './github-moves.ts';
-import { type LoopDecisions, LOOP_ASKED_WORDS, loopChange, OWNER_WANTS_LOOP } from './loop-decisions.ts';
+import {
+  type LoopDecisions,
+  LOOP_ASKED_WORDS,
+  LOOPS_OFF_WORDS,
+  loopChange,
+  OWNER_WANTS_LOOP,
+} from './loop-decisions.ts';
 import { neverTinyNoLoop, neverTinyRefusal } from './never-tiny.ts';
 import type { LoopAnswer, LoopDecision } from '../../../contract/loops-file.ts';
 import { type ReviewMarks, reviewStandingOf } from './review-marks.ts';
@@ -326,13 +332,14 @@ export class WorkService {
    */
   private async loopOf(id: TaskId, record: TriageRecord, answer: LoopAnswer | undefined, caller: BoardCaller) {
     const loops = this.ports.loops;
-    if (loops === undefined || record.kind !== 'make') return undefined;
+    // Loops off: nothing is asked, and an answer given all the same is not written.
+    if (loops === undefined || !loops.asked() || record.kind !== 'make') return undefined;
     const prior = await loops.of(id);
     // A file that cannot be read asks nothing and writes nothing: a review is asked for as before (the file's own promise).
     if (prior === 'unreadable') return undefined;
     if (answer === undefined) {
-      if (prior === undefined && loops.asked()) throw new BoardError('invalid', LOOP_ASKED_WORDS);
-      return prior === undefined ? undefined : ({ ok: true, decision: prior, changed: false } as const);
+      if (prior === undefined) throw new BoardError('invalid', LOOP_ASKED_WORDS);
+      return { ok: true, decision: prior, changed: false } as const;
     }
     const change = this.loopChanged(await this.requireTask(id), prior, answer, caller);
     if (!change.ok) throw new BoardError('forbidden', change.words);
@@ -361,6 +368,7 @@ export class WorkService {
     const loops = this.ports.loops;
     if (answer === undefined || loops === undefined)
       throw new BoardError('invalid', 'there is no loop decision to make here');
+    if (!loops.asked()) throw new BoardError('invalid', LOOPS_OFF_WORDS);
     const task = await this.requireTask(id);
     await this.requireMayMove(caller, task);
     if (caller.kind === 'ferret') {
