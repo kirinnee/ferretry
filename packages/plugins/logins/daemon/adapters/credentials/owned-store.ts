@@ -93,6 +93,9 @@ function fileFailure(error: unknown): string {
   return `the file could not be read (${code ?? 'an unknown error'})`;
 }
 
+/** A login id that is one plain path segment: the only kind a usage folder is made for (an id from anywhere else never becomes a path). */
+const PLAIN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
+
 export class OwnedLoginStore {
   readonly #base: string;
   readonly #emails = new Map<string, { readonly stamp: string; readonly email: string | undefined }>();
@@ -363,20 +366,35 @@ export class OwnedLoginStore {
   }
 
   /**
-   * Records a login's passive reading where `passiveUsage` reads it: `<its owned directory>/usage.json`, exactly the
-   * file `fy statusline` writes for a Claude login (one JSON line, replaced whole, `0600`). A login this daemon does
-   * not own has no such file, so nothing is written for it.
+   * The folder a login's passive reading lives in: its owned directory, or, for a login shared with the person's terminal
+   * (`store: host`), a folder of its own by its id beside the owned ones. Only the reading is ever kept there: never a token,
+   * never a copy of the sign-in (the sign-in stays where the terminal keeps it). `undefined`: an environment login, a store
+   * that cannot be reached, or an id that is not one plain segment, so the login has no such file.
+   */
+  #usageFolder(subject: CredentialSubject): string | undefined {
+    const resolution = subject.resolution;
+    if ('unavailable' in resolution) return undefined;
+    if (resolution.store === 'ferretry') return resolution.ownedDirectory;
+    if (resolution.store === 'host') return PLAIN_ID.test(subject.id) ? `${this.#base}/${subject.id}` : undefined;
+    return undefined;
+  }
+
+  /**
+   * Records a login's passive reading where `passiveUsage` reads it: `<its usage folder>/usage.json`, exactly the file
+   * `fy statusline` writes for a Claude login (one JSON line, replaced whole, `0600`; the folder `0700`). The login is the
+   * SUBJECT the caller hands in, which the daemon takes from the ferret it started, never from a name in the reading: a
+   * login with no usage folder gets nothing written.
    */
   async recordPassiveUsage(subject: CredentialSubject, record: PassiveUsageRecord): Promise<void> {
-    const resolution = subject.resolution;
-    if (resolution.store !== 'ferretry' || 'unavailable' in resolution || resolution.ownedDirectory === undefined)
-      return;
-    const path = this.#path(`${resolution.ownedDirectory}/usage.json`);
+    const folder = this.#usageFolder(subject);
+    if (folder === undefined) return;
+    if (subject.resolution.store === 'host') await this.root.ensurePrivateDirectory(this.#path(folder));
+    const path = this.#path(`${folder}/usage.json`);
     // Serialised per file, so two writers cannot both read the same older record and the slower one replace the newer.
     const before = this.#passiveWrites.get(path) ?? Promise.resolve();
     const turn = before.then(async () => {
       // An older reading never replaces a newer persisted one (an exhausted login must not read as free after a restart).
-      const kept = await this.#readPassive(`${resolution.ownedDirectory}/usage.json`);
+      const kept = await this.#readPassive(`${folder}/usage.json`);
       if (kept !== undefined && kept.at >= record.at) return;
       await this.root.writeText(path, `${JSON.stringify(record)}\n`);
     });
@@ -421,9 +439,8 @@ export class OwnedLoginStore {
     return {
       local: resolution => this.local(resolution),
       passiveUsage: async subject => {
-        const resolution = subject.resolution;
-        if (resolution.store !== 'ferretry' || 'unavailable' in resolution) return undefined;
-        return await this.#readPassive(`${resolution.ownedDirectory}/usage.json`);
+        const folder = this.#usageFolder(subject);
+        return folder === undefined ? undefined : await this.#readPassive(`${folder}/usage.json`);
       },
       activeUsage:
         options.activeUsage ??

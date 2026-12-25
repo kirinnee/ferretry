@@ -8,8 +8,8 @@ const CREDENTIAL = 'claude-main';
 const PAYLOAD = JSON.stringify({
   model: { id: 'claude-opus-5-5' },
   rate_limits: {
-    five_hour: { used_percentage: 41.5, resets_at: 1_800_000_000 },
-    seven_day: { used_percentage: 12, resets_at: 1_800_500_000 },
+    five_hour: { used_percentage: 41.5, resets_at: 1_700_010_000 },
+    seven_day: { used_percentage: 12, resets_at: 1_700_400_000 },
   },
 });
 
@@ -60,8 +60,8 @@ describe('fy statusline', () => {
           version: 1,
           source: 'claude-statusline',
           at: 1_700_000_000_000,
-          fiveHour: { usedPercent: 41.5, resetAt: 1_800_000_000_000 },
-          weekly: { usedPercent: 12, resetAt: 1_800_500_000_000 },
+          fiveHour: { usedPercent: 41.5, resetAt: 1_700_010_000_000 },
+          weekly: { usedPercent: 12, resetAt: 1_700_400_000_000 },
         },
       },
     ]);
@@ -114,7 +114,7 @@ describe('fy statusline', () => {
     const iso = harness({
       stdin: JSON.stringify({
         rate_limits: {
-          five_hour: { used_percentage: 20, resets_at: '2027-01-15T08:00:00.000Z' },
+          five_hour: { used_percentage: 20, resets_at: '2023-11-15T08:00:00.000Z' },
           seven_day: { used_percentage: 30, resets_at: 'next tuesday' },
         },
       }),
@@ -123,7 +123,7 @@ describe('fy statusline', () => {
     should(await runFy(['statusline'], iso.world)).equal(0);
 
     should(iso.written.length).equal(1);
-    should(iso.written[0]?.record.fiveHour).eql({ usedPercent: 20, resetAt: Date.parse('2027-01-15T08:00:00.000Z') });
+    should(iso.written[0]?.record.fiveHour).eql({ usedPercent: 20, resetAt: Date.parse('2023-11-15T08:00:00.000Z') });
     should(iso.written[0]?.record.weekly?.usedPercent).equal(30);
     should(iso.written[0]?.record.weekly?.resetAt).equal(undefined);
   });
@@ -136,5 +136,36 @@ describe('fy statusline', () => {
     should(h.chained).eql([{ command: 'my-line', stdin: PAYLOAD }]);
     should(h.written.length).equal(1);
     should(h.written[0]?.record.fiveHour?.usedPercent).equal(41.5);
+  });
+
+  it('should drop a window whose reset is more than 8 days ahead, and keep the other', async () => {
+    const day = 24 * 60 * 60;
+    const now = 1_700_000_000;
+    const h = harness({
+      stdin: JSON.stringify({
+        rate_limits: {
+          five_hour: { used_percentage: 96, resets_at: now + 9 * day },
+          seven_day: { used_percentage: 12, resets_at: now + 7 * day },
+        },
+      }),
+    });
+
+    should(await runFy(['statusline'], h.world)).equal(0);
+
+    should(h.written.length).equal(1);
+    should(h.written[0]?.record.fiveHour).equal(undefined);
+    should(h.written[0]?.record.weekly).eql({ usedPercent: 12, resetAt: (now + 7 * day) * 1000 });
+  });
+
+  it('should record nothing when the only window has a reset more than 8 days ahead', async () => {
+    const h = harness({
+      stdin: JSON.stringify({
+        rate_limits: { five_hour: { used_percentage: 99, resets_at: 1_700_000_000 + 30 * 24 * 60 * 60 } },
+      }),
+    });
+
+    should(await runFy(['statusline'], h.world)).equal(0);
+
+    should(h.written).eql([]);
   });
 });

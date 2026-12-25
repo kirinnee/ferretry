@@ -21,6 +21,8 @@ import type { ShellContext, ShellVerb } from '../shell-context.ts';
 const CREDENTIAL_ENV = 'FY_CREDENTIAL';
 /** The most of stdin a status line reads. Claude's payload is a few kilobytes. */
 const INPUT_LIMIT = 1024 * 1024;
+/** A window's reset further ahead than this is not a real reset (a forged or broken number): the whole window is dropped. */
+const MAX_RESET_AHEAD_MS = 8 * 24 * 60 * 60 * 1000;
 
 interface StatuslineWindow {
   readonly usedPercent?: number;
@@ -65,10 +67,12 @@ function resetAt(value: unknown): number | undefined {
   return Math.trunc(milliseconds);
 }
 
-function windowOf(raw: unknown): { readonly window?: StatuslineWindow; readonly measured: boolean } {
+function windowOf(raw: unknown, at: number): { readonly window?: StatuslineWindow; readonly measured: boolean } {
   const record = asRecord(raw);
   const usedPercent = percent(record.used_percentage);
-  const reset = resetAt(record.resets_at);
+  const claimed = resetAt(record.resets_at);
+  if (claimed !== undefined && claimed > at + MAX_RESET_AHEAD_MS) return { measured: false };
+  const reset = claimed;
   if (usedPercent === undefined && reset === undefined) return { measured: false };
   return {
     window: {
@@ -88,8 +92,8 @@ function statuslineUsageRecord(payload: string, at: number): StatuslineUsageReco
     return undefined;
   }
   const limits = asRecord(asRecord(parsed).rate_limits);
-  const short = windowOf(limits.five_hour);
-  const long = windowOf(limits.seven_day);
+  const short = windowOf(limits.five_hour, at);
+  const long = windowOf(limits.seven_day, at);
   if (!short.measured && !long.measured) return undefined;
   return {
     version: 1,
