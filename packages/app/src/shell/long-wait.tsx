@@ -1,14 +1,13 @@
 import { useEffect, useState } from 'react';
-import { Button } from '../ui/primitives.tsx';
+import { TryAgain } from './try-again.tsx';
 
 /**
  * A PAGE'S LOADER IS NEVER THE LAST WORD. A view's code may never come: a file no one answers, a stylesheet whose load is never
  * told, a draw React does not take up again. None of these fails, so no error is ever drawn, and the person would look at
  * "Loading Conversation…" for ever. After {@link LONG_WAIT_MS} this says so in one sentence and offers the one thing that helps.
  *
- * THE WAY ON IS A RELOAD, NOT A SECOND IMPORT: a browser answers a second `import()` of the same file with the first one's promise,
- * so asking again inside the page would wait for the same nothing. Unsent words are kept: they are written on `pagehide`.
- * The view is still being waited for: if it comes after all, it takes this sentence's place.
+ * The way on is a page load ({@link TryAgain} says why). The view is still being waited for: if it comes after all, it takes this
+ * sentence's place.
  */
 
 /** How long a page may wait before it says so. */
@@ -43,7 +42,7 @@ export interface LongWaitProps {
 }
 
 /** The sentence and the button under a page loader, once the wait is long. Its place under the words is held by no one: nothing moves. */
-export function LongWait({ label, afterMs = LONG_WAIT_MS, reload = () => window.location.reload() }: LongWaitProps) {
+export function LongWait({ label, afterMs = LONG_WAIT_MS, reload }: LongWaitProps) {
   const [long, setLong] = useState(false);
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -58,7 +57,7 @@ export function LongWait({ label, afterMs = LONG_WAIT_MS, reload = () => window.
   return (
     <span className="fy-loading__long" data-long-wait="">
       <span>This is taking longer than usual.</span>
-      <Button onClick={reload}>Try again</Button>
+      <TryAgain reload={reload} />
     </span>
   );
 }

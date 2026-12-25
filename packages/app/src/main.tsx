@@ -1,9 +1,7 @@
 /**
  * THE BROWSER ENTRY POINT — wiring only (≤150 lines, §10.3). Every decision is in `src/` behind a port; every browser
  * object is bound here, once: storage, IndexedDB, WebCrypto, the WebSocket, the timer, the clock, the document.
- *
  * Load order: index.html → public/pre-paint.js (theme before first paint) → this file → <App />.
- *
  * NO GLOBAL NETWORK FUNCTION reaches the app: the only way to a daemon is the sealed session over the WebSocket bound
  * below, behind the generated client's hash guard (§9.6). Access supplies the device claims and Connections the
  * carriers (`src/connect/provides.ts`); with neither built, every daemon reads "cannot reach yet", nothing is sent.
@@ -24,6 +22,7 @@ import { trustedWorkerUrl } from './security/trusted-types.ts';
 import { directDial, type SocketLike } from './session/direct-dial.ts';
 import { WebCryptoRelayCrypto } from './session/webcrypto.ts';
 import { App } from './shell/app.tsx';
+import { watchFailedLoads } from './shell/failed-loads.ts';
 import { createBrowserInstallPrompt } from './shell/install-prompt.ts';
 import { ShellRuntime } from './shell/runtime.ts';
 import { browserDeviceStores } from './shell/device-sync.ts';
@@ -137,6 +136,7 @@ const layouts = new DeviceLayoutStore(storage);
 window.addEventListener('storage', () => [themes, layouts, daemons, runtime.home].forEach(store => void store.adopt()));
 keepStorageAtStart(daemons, navigator); // ask the browser to keep the pairings (a request, never a gate)
 preloadThemeFonts(themes.snapshot().style);
+watchFailedLoads(window); // before the first view: a page whose file failed says so
 installPortraitLock(window, document); // a phone held sideways gets today's portrait gate
 themes.subscribe(() => preloadThemeFonts(themes.snapshot().style));
 // The signed-release service worker (docs/pwa-release-signing.md; absent in `vite dev`), URL via the `fy-worker` policy.

@@ -37,10 +37,10 @@ const PAGE_LOADS: Readonly<Record<string, PageLoad>> = {
     places: 1,
     reason: 'handing an external link to the real browser (installed iOS app): the address is not a page of this app',
   },
-  'packages/app/src/shell/long-wait.tsx': {
+  'packages/app/src/shell/try-again.tsx': {
     places: 1,
     reason:
-      'a view whose code never came: a second import() is answered with the first promise, so only a new document asks again; made only by the person\'s press on "Try again"',
+      'a page whose code never came or failed: a second import() is answered with the first promise, so only a new document asks again; made only by the person\'s press on "Try again"',
   },
   'packages/app/src/shell/machine-stop-page.tsx': {
     places: 1,

@@ -29,6 +29,13 @@ describe('the app shell shape', () => {
     expect(capture).toBeLessThan(main.indexOf('createRoot('));
   });
 
+  test('main.tsx hears of failed files before anything renders, so a page can say it was not loaded', () => {
+    const main = readFileSync(join(SRC, 'main.tsx'), 'utf8');
+    const heard = main.indexOf('watchFailedLoads(window)');
+    expect(heard).toBeGreaterThan(-1);
+    expect(heard).toBeLessThan(main.indexOf('createRoot('));
+  });
+
   test('no source binds a global network function', () => {
     const offenders = sources(SRC).filter(path => /(=|\?\?|:)\s*fetch\b/u.test(readFileSync(path, 'utf8')));
     expect(offenders.map(path => relative(SRC, path))).toEqual([]);

@@ -9,8 +9,10 @@ import { FetchedPanel, FetchedView, inListOrder, useWalledPanels } from '../load
 import { FrameViewSchema } from '../plugin-kit/frame-view.ts';
 import { useOptionalShell, useRuntimeVersion, useShell, WithoutShell } from './context.tsx';
 import { useDaemonChooser } from './daemon-chooser.tsx';
+import { isFailedLoad } from './failed-loads.ts';
 import { LongWait } from './long-wait.tsx';
 import { identityOf, WithPluginIdentity } from './plugin-identity.tsx';
+import { TryAgain } from './try-again.tsx';
 import { WithViewPlace } from './view-place.tsx';
 
 /**
@@ -59,6 +61,22 @@ function Waiting({
 }
 
 /**
+ * A PAGE THAT DID NOT COME OR BROKE: one sentence that says which, in the middle of the page's area, and the way on. A panel keeps its
+ * one quiet line: the page around it works. It is an alert: it takes the page's place, and a reader hears a status only when one that
+ * was there already changes.
+ */
+function FailedPage({ title, unloaded }: { readonly title: string; readonly unloaded: boolean }) {
+  return (
+    <div className="fy-page-failed" data-page-failed={unloaded ? 'file' : 'view'} role="alert">
+      <p className="fy-shell-line fy-shell-line--warn">
+        {unloaded ? 'This page could not be loaded.' : `${title} stopped working on this screen.`}
+      </p>
+      <TryAgain />
+    </div>
+  );
+}
+
+/**
  * A view that throws while rendering is contained to its own box, and one that SUSPENDS (a lazy half's first draw) is
  * too: only its own box shows "Loading {title}…" until its chunk arrives, and the frame around it is never blanked (S10).
  */
@@ -71,15 +89,23 @@ export class ViewBoundary extends Component<
     readonly page?: boolean;
     /** A panel of a slot: the SLOT holds one `Suspense` for all of them, so none draws before the rest (one readiness gate). */
     readonly shared?: boolean;
+    /** Which view this is. Another one starts afresh: what failed was the one before it, not this one. */
+    readonly place?: string;
     /** Told once when the view throws, so a host that replaced the page can put it back. */
     readonly onFailed?: (reason: string) => void;
   },
-  { failed: boolean }
+  { failed: boolean; unloaded: boolean }
 > {
-  override state = { failed: false };
+  override state = { failed: false, unloaded: false };
 
-  static getDerivedStateFromError(): { failed: boolean } {
-    return { failed: true };
+  static getDerivedStateFromError(error: unknown): { failed: boolean; unloaded: boolean } {
+    return { failed: true, unloaded: isFailedLoad(error) };
+  }
+
+  /** Only what had failed BEFORE the place changed is forgotten; a new view that fails in that very draw stays failed. Nothing is remounted. */
+  override componentDidUpdate(previous: { readonly place?: string }, before: { readonly failed: boolean }): void {
+    if (this.state.failed && before.failed && previous.place !== this.props.place)
+      this.setState({ failed: false, unloaded: false });
   }
 
   override componentDidCatch(_error: unknown, _info: ErrorInfo): void {
@@ -91,6 +117,7 @@ export class ViewBoundary extends Component<
     const { fallback } = this.props;
     if (this.state.failed) {
       if (fallback !== undefined) return <>{fallback}</>;
+      if (this.props.page === true) return <FailedPage title={this.props.title} unloaded={this.state.unloaded} />;
       return <ShellLine tone="warn">{this.props.title} stopped working on this screen.</ShellLine>;
     }
     // A panel of a slot is drawn under the slot's own Suspense: the slot is one readiness gate, so no panel draws before the rest.
@@ -223,6 +250,7 @@ export function PluginView({
         title={title}
         fallback={fallback}
         page={page}
+        place={at}
         shared={shared === true}
         {...(onUnavailable === undefined ? {} : { onFailed: onUnavailable })}
       >
@@ -276,7 +304,7 @@ function DaemonlessScreen({
   if (View === undefined) return <ShellLine>{skeletonSentence(screen.label)}</ShellLine>;
   return (
     <>
-      <ViewBoundary title={runtime.titleOf(screen.plugin)} page>
+      <ViewBoundary title={runtime.titleOf(screen.plugin)} page place={`${screen.plugin}\n${screen.id}`}>
         <WithPluginIdentity identity={identity}>
           <WithoutShell>
             <View params={params} navigate={router.navigate} location={runtime.location} chooseDaemon={chooseDaemon} />

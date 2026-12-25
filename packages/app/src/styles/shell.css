@@ -280,6 +280,22 @@
 .fy-shell-line--warn {
   color: var(--err);
 }
+/* A page that did not load or broke (`views.tsx`): its sentence and the way on stand where the page's loader stood. */
+.fy-page-failed {
+  align-items: center;
+  box-sizing: border-box;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 12px;
+  justify-content: center;
+  min-height: 100%;
+  padding: 32px 16px;
+  text-align: center;
+}
+.fy-page-failed > .fy-shell-line {
+  margin: 0;
+}
 
 /* THE LAYERS (one scale; Tailwind's z-40 sheets and z-50 dialogs are the two it sits between): an anchored popover — the item
    menu — paints above the page and its own item view (z-40) and below every dialog and its scrim (z-50), so a dialog that
