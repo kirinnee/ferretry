@@ -398,10 +398,7 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
   ownRead.catch(() => undefined);
   // What the Board and other plugins asked the owner about this ferret's tasks: not on its own topics, so the page would say "0 open items" and the
   // ferret would ask the same thing again. Read-only: the title and the task, never what waits behind it.
-  const asked = client
-    .call('GET /v1/questions', { query: { ferret }, signal })
-    .then(answer => (answer as { questions?: readonly AskedQuestion[] }).questions ?? [])
-    .catch(() => [] as readonly AskedQuestion[]);
+  // It is asked only AFTER the first read has come back: beside it, a busy machine could make that first read fail and the whole page would be lost.
   const mine: TopicRow[] = [];
   const readsById = new Map<string, TopicReadShape>();
   let topicsFailure: unknown;
@@ -413,6 +410,11 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
     if (read.rules.length === 0) throw new Error('the daemon did not answer in time');
     return [head, ...rulePage(read), 'Your topics could not be read in time: run `fy agenda all` again.'].join('\n');
   }
+  const asked = client
+    .call('GET /v1/questions', { query: { ferret }, signal })
+    .then(answer => (answer as { questions?: readonly AskedQuestion[] }).questions ?? [])
+    .catch(() => [] as readonly AskedQuestion[]);
+  asked.catch(() => undefined);
   if (ownList.topics === undefined) {
     topicsFailure = new Error(ownList.topicsState === 'off' ? 'topics are off' : 'the daemon gave no topics');
   } else {
