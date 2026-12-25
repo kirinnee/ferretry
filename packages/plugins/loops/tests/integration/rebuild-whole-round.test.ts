@@ -116,6 +116,11 @@ async function whole() {
       return player === undefined ? undefined : { id, state: player.state, parent: 'fy-lead' };
     },
     children: () => [],
+    // What the look at the ferrets of ended runs reads: everybody was started by the lead, long before any end.
+    list: async () => players.filter(each => each.state === 'running').map(({ id, folder }) => ({ id, name: id, folder, birth: 'agent' })),
+    mayTouch: (root: string, id: string) => root === id || root === 'fy-lead',
+    causes: async () => ({ kind: 'read', causes: [{ act: 'start', at: '2020-01-01T00:00:00Z', actor: { kind: 'ferret', id: 'fy-lead' } }] }),
+    handle: async () => undefined,
     start: async (request: { folder: string; prompt: string }, _origin: unknown, { requestId }: { requestId: string }) => {
       const id = `fy-${requestId.replaceAll(':', '-')}`;
       const [, , , round, ...slot] = requestId.split(':');
