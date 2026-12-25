@@ -192,7 +192,7 @@ function longSentence(input: {
   const how =
     input.reading === 'loop'
       ? 'it keeps printing the same lines again and again (only numbers and clocks change), or it only waits for something elsewhere: look before you stop it'
-      : 'it used no processor time, printed nothing and changed no file in its folder over the last two looks, or it only waits for something elsewhere: look before you stop it';
+      : 'it used no processor time and printed nothing over the last two looks, or it only waits for something elsewhere: look before you stop it';
   return `\`${input.command}\` has run for ${String(minutes(input.nowMs - input.sinceMs))} min and looks broken: ${how}.`;
 }
 
