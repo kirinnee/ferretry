@@ -27,6 +27,7 @@ import {
 } from './wire.ts';
 import { settingsAddressSentences } from './address-facts.ts';
 import { launchFlagsLoosen } from './launch-flags.ts';
+import { settingsItemAgentHeld } from './settings-hold.ts';
 
 export * from './wire.ts';
 export type * from './link.ts';
@@ -315,6 +316,7 @@ export const CODEX_SETTINGS = configDef(
     schema: SettingsItemSchema,
     axis: 'configure',
     loosens: settingsItemLoosens,
+    heldForAgents: settingsItemAgentHeld,
   }),
 );
 

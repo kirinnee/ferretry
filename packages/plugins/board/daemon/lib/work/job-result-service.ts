@@ -8,6 +8,7 @@
  */
 import { formatTaskRef, type Task, type TaskId } from '../../../contract/index.ts';
 import { effectiveAssignee } from '../board/index.ts';
+import type { NoRoundsWhy } from './review-gate.ts';
 import {
   closingWords,
   type Finish,
@@ -27,6 +28,8 @@ export interface ResultPorts {
   readonly now: () => number;
   /** Whether it was decided that this task needs no loop. */
   readonly withoutLoop: (task: Task) => Promise<boolean>;
+  /** Why no loop could run, when the OWNER said loop for this task and none can; absent or `undefined`: nothing to add. */
+  readonly askedLoopNone?: (task: Task) => Promise<NoRoundsWhy | undefined>;
   /** Whether a round passed it, for the plan that stands. */
   readonly reviewed: (task: Task) => Promise<boolean>;
   readonly nameOf: (ferret: string) => Promise<string>;
@@ -50,6 +53,8 @@ const LONG_ENOUGH_MS = 5 * 60_000;
 const RECENT_MS = 60 * 60_000;
 /** After a turn ends the agenda reminder may still send the ferret to raise its own item; the Board waits this long before it speaks for it. */
 const GRACE_MS = 30_000;
+/** However busy its ferret is, the Board tells the owner once this long has passed since the job finished (a lead whose turns never leave a quiet half minute). */
+const UPPER_MS = 30 * 60_000;
 
 const said = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -95,13 +100,16 @@ export class ResultService {
         return;
       }
       const ferret = effectiveAssignee(task);
+      const overdue = this.ports.now() - Date.parse(finish.at) >= UPPER_MS;
       const endedAt = this.ended.get(ferret);
       // The five minutes count from the later of the finish and the ferret's last turn end: a ferret that is writing its own item in the turn the
       // reminder opened is working, however long ago the job was finished.
       const late = this.ports.now() - Math.max(Date.parse(finish.at), endedAt ?? 0) >= LONG_ENOUGH_MS;
       // The quiet since its last turn ended holds even for a job finished long ago: the reminder is still on its way.
-      if (endedAt !== undefined && this.ports.now() - endedAt < GRACE_MS) return;
-      if (!late && (await this.ports.working(ferret))) return;
+      if (!overdue) {
+        if (endedAt !== undefined && this.ports.now() - endedAt < GRACE_MS) return;
+        if (!late && (await this.ports.working(ferret))) return;
+      }
       await this.tellOnce(task, finish, ferret);
       this.waiting.delete(id);
     } catch (error) {
@@ -120,7 +128,13 @@ export class ResultService {
     if ((await this.ports.items.own(ferret, task.id)).some(item => tellsResult(task.id, finish, item))) return;
     const words = closingWords(task, finish, await this.ports.lastWords(ferret));
     const by = await this.ports.nameOf(ferret);
-    await this.ports.items.raise(entry, { task, by, words, reviewed: await this.ports.reviewed(task) }, task);
+    const reviewed = await this.ports.reviewed(task);
+    const askedLoopNone = reviewed ? undefined : await this.ports.askedLoopNone?.(task);
+    await this.ports.items.raise(
+      entry,
+      { task, by, words, reviewed, ...(askedLoopNone === undefined ? {} : { askedLoopNone }) },
+      task,
+    );
   }
 
   /** The owner wrote something instead of pressing Got it: his words reach its ferret. */
