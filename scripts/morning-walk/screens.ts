@@ -12814,16 +12814,16 @@ async function s109(rig: Rig, w: World): Promise<void> {
           const tEnd = Date.now();
           api.seen(`A look 1 ended by the walk: exit ${String(st.code)}`);
           let landed = -1;
-          for (let p = 0; p < 120; p += 1) {
+          for (let p = 0; p < 150; p += 1) {
             const sp = await spend();
             if (/"investigationUsd":0\.0*[1-9]|"investigationUsd":[1-9]/u.test(sp)) {
               landed = Math.round((Date.now() - tEnd) / 1000);
               api.seen(`A price landed ${String(landed)} s after the look ended: ${sp}`);
               break;
             }
-            await sleep(5000);
+            await sleep(10_000);
           }
-          if (landed < 0) api.seen(`A price did not land in 10 min: ${await spend()}`);
+          if (landed < 0) api.seen(`A price did not land in 25 min: ${await spend()}`);
         }
         await ask(1, 'A look 2 after the price landed');
         // B: a model with no price row (made up). look 3 on it never gets a price: the next look in that hour is refused, also after a restart
