@@ -11,7 +11,8 @@ if [ "$CASE" = rpm ]; then A rpm; RT=/usr/bin/fyw; else ssh $O root@127.0.0.1 'c
 R model $RT; A first; A ferret
 boot(){ B0=$(ssh $O root@127.0.0.1 cat /proc/sys/kernel/random/boot_id); printf '\n######## REAL RESTART of the computer: %s  [%s]\n' "$1" "$(date -u +%T)"; ssh $O root@127.0.0.1 'systemctl reboot' 2>/dev/null; sleep 12; wait_ssh || return 1; B1=$(ssh $O root@127.0.0.1 cat /proc/sys/kernel/random/boot_id); [ "$B0" != "$B1" ] && echo "proved: another boot id" || echo "NOT RESTARTED"; }
 if [ "$CASE" = arm ]; then
-  printf '\n######## NO REAL RESTART on this runner. Stand-in: log out and in (the user manager of anna ends and starts)\n'; sleep 150; ssh $O root@127.0.0.1 'loginctl enable-linger anna; systemctl restart user@$(id -u anna)'; sleep 60; R outside; A wait; A look after-login; A send two
+  printf '\n######## NO REAL RESTART on this runner. Stand-in 1: a real log-out (no linger), then a new sign-in\n'; sleep 60; R outside; (ssh $O anna@127.0.0.1 'sleep 420' &) ; sleep 5; A wait; A look after-login; A send two
+  printf '\n######## Stand-in 2: linger on, then the user manager of anna ends and starts, as at a start of the computer\n'; ssh $O root@127.0.0.1 'loginctl enable-linger anna'; sleep 200; ssh $O root@127.0.0.1 'systemctl restart user@$(id -u anna) || journalctl -u user@$(id -u anna) -n 25 --no-pager'; sleep 60; R outside; A wait; A look after-restart-of-the-user-manager; A send three
 else
   sleep 150; boot "without linger" || exit 1; sleep 60; R outside
   echo "--- now anna signs in and stays"; (ssh $O anna@127.0.0.1 'sleep 400' &) ; sleep 5; A wait; A look "after the first restart, anna signed in"; A send two

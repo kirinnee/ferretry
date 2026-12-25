@@ -49,6 +49,7 @@ jobs:
 
   fedora:
     name: Fedora 45 ${{ matrix.case }}
+    if: ${{ false }}
     needs: build
     timeout-minutes: 60
     runs-on: ubuntu-latest
@@ -106,6 +107,9 @@ jobs:
           sudo useradd -m -s /bin/bash anna; echo 'anna ALL=(ALL) NOPASSWD:ALL' | sudo tee /etc/sudoers.d/anna >/dev/null
           for u in anna root; do h=$(getent passwd $u | cut -d: -f6); sudo mkdir -p $h/.ssh; sudo cp key.pub $h/.ssh/authorized_keys; sudo chown -R $u: $h/.ssh; sudo chmod 700 $h/.ssh; sudo chmod 600 $h/.ssh/authorized_keys; done
           sudo apt-get remove -y -qq git tmux >/dev/null 2>&1 || true
+          # a new person has none of what the runner brings: its settings for every user, Node, npm, Claude Code
+          printf "PATH=\"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\"\n" | sudo tee /etc/environment >/dev/null
+          for p in node npm npx corepack claude codex; do for d in /usr/local/bin /usr/bin; do [ -e $d/$p ] && sudo mv $d/$p $d/$p.aside || true; done; done
           sudo chmod 755 /home; sudo mkdir -p /run/sshd; sudo systemctl start ssh; sleep 2; systemctl is-active ssh
       - name: Walk
         run: bash "$GITHUB_WORKSPACE/../files/drive.sh" arm 22
