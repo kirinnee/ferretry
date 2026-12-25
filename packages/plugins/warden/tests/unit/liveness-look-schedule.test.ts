@@ -33,14 +33,15 @@ describe('how much each look of the Warden reads', () => {
     const host = livenessHost({ state: 'idle', sample: () => still });
     const disarm = host.arm();
 
-    // Act: three minutes at 15 s a look, the idle ferret being looked at every second look.
+    // Act: three minutes at 15 s a look, the idle ferret being looked at every second look (and in the very first look, as it
+    // is not seen yet).
     await host.ticks(6);
     disarm();
 
     // Assert: the whole looks stand 60 s apart (the 30 s looks between are the screen alone).
     const kinds = host.lookKinds();
     should(kinds.filter(kind => kind === 'full').length).equal(3);
-    should(kinds.length).equal(6);
+    should(kinds.length).equal(7);
     should(kinds.slice(0, 2)).eql(['full', 'screen']);
   });
 

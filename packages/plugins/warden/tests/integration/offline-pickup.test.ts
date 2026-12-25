@@ -7,7 +7,6 @@ import { endTurns, STUCK, world } from './offline-world.ts';
 
 /** Feature 190 through the real subsystem, over fakes (the world is `offline-world.ts`): the pick-up after a ten-minute cut. */
 
-/** A ferret at "your turn" is looked at once a minute (not every 30 s), so a pick-up waits one look: rows that restore() then wait pass(60). */
 describe('the fleet-wide pick-up after a ten-minute cut', () => {
   it('should pick up eight cut turns exactly once on the real ladder, leads first, and leave no row behind', async () => {
     const w = world({ extra: true });
@@ -129,7 +128,7 @@ describe('the fleet-wide pick-up after a ten-minute cut', () => {
     await w.pass(30);
     endTurns(w, STUCK);
     w.restore();
-    await w.pass(60);
+    await w.pass(30);
     const first = [...w.sent];
     should(first.length).be.within(1, 3);
     w.restart();
@@ -168,7 +167,7 @@ describe('the fleet-wide pick-up after a ten-minute cut', () => {
       return answer;
     };
     w.restore();
-    await w.pass(60);
+    await w.pass(30);
     w.disarm();
     should(w.sent).have.length(1);
   });
@@ -179,7 +178,7 @@ describe('the fleet-wide pick-up after a ten-minute cut', () => {
     await w.pass(30);
     endTurns(w, ['f1', 'f2', 'f3', 'f4']);
     w.restore();
-    await w.pass(60);
+    await w.pass(30);
     should(w.sent).have.length(3);
     w.net['api.anthropic.com'] = 'hang';
     w.net['api.openai.com'] = 'hang';
@@ -194,13 +193,13 @@ describe('the fleet-wide pick-up after a ten-minute cut', () => {
     await w.pass(30);
     endTurns(w, ['f1']);
     w.restore();
-    await w.pass(60);
+    await w.pass(30);
     should(await w.typedTo('f1')).eql(['continue']);
     w.cut();
     await w.pass(30);
     should(await w.outages()).have.length(2);
     w.restore();
-    await w.pass(60);
+    await w.pass(30);
     w.disarm();
     should(await w.typedTo('f1')).eql(['continue']);
   });
@@ -370,7 +369,7 @@ describe('the last check before the Mailbox submit', () => {
         return result;
       };
       w.restore();
-      await w.pass(60);
+      await w.pass(30);
       w.disarm();
       should(changed).be.true();
       should(await w.typedTo('f1')).eql([]);
