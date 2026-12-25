@@ -368,7 +368,40 @@ takes the spec. Anything else takes the normal spec and his yes. Its intent stan
 `TINY_ASK_PATH` (`daemon/lib/work/triage-first.ts`) is the one constant that turns the tiny path off: with `false` every ask of his
 gets a spec and his yes first. A task already at work before this rule keeps its mark and goes on to built and done as before.
 
-**Not covered:** a tiny ask that grows is **not stopped yet** (a second task under it, or a new triage that no longer says tiny; a
+**A tiny task is judged by its real change** (`daemon/lib/work/tiny-change.ts`, `tiny-service.ts`). A ferret's word makes his ask tiny; the Board decides from what git says was committed, when the
+ferret asks for the stage, says done, or its turn ends (the last one catches a change nobody says done about). It is judged until it is done, at work and at built, so what a ferret changes after the
+owner answered in words is judged like the first change. A task the owner himself moved to built is left alone.
+
+- **Not tiny:** more than `TINY_LINES` (10) lines or `TINY_FILES` (2) files outside tests, or anything that touches sign-in, money, stored data or the deploy. That is told by the words of a file's path
+  **and by the changed lines with the function they stand in** (a small project has its sign-in in `server.js`); only the matched word is ever shown, never the line. `tiny-limits.ts` is the one list; it
+  errs on the side of asking. Renames count as files, not lines; pictures, style sheets and prose are no kind of their own.
+  **What runs on the owner's computer or tells ferrets what to do is never tiny, in tests and prose too:** package and lock files, build files, scripts, hooks, `.github/`, `CLAUDE.md`, `AGENTS.md`,
+  skills, `.mcp.json`. Neither is what nobody can read: a binary that is no picture, a submodule, a line of more than `TINY_LINE_LENGTH` (500) characters.
+  The task goes back to its spec in one write (quick mark off, `small`, a `make` task, the kind as its risk tag) and the ferret reads why, then the numbered steps to a plan of "Built before the task is
+  at work". The rounds build from the plan, so the words say to take its own commits back first with `git revert`: the command is filled in only with commits LINKED to the task (others made in the folder
+  may be the owner's), never a reset, and a revert that clashes is aborted and said. From there the review gate below holds it.
+- **Not committed:** not finished, no built and no done, one line. The folder may be the owner's own, so the words are "commit the ones YOU changed, by name, and leave the others", and
+  `--reason "not mine"` is the way out. Uncommitted files are only named, never judged.
+- **More lies beside a small commit** (not committed, or commits not linked while others are): the ferret is asked ONCE whose it is (a line in the task's history remembers it). With no answer the item names it.
+- **Nothing of it is here** (a `make` task with no change in its folder, or an `act` whose ferret was seen working): it is asked to link the commits, which are then judged. A linked commit made in another
+  folder (a worktree) stands for its whole branch since the task began, because a ferret links the last one. `--reason "nothing changed"` is the way out, and the owner's item says that this is only the
+  ferret's word, recommends nothing and offers no review.
+- **`fy signal done` takes the same way**, so no `make` task the owner asked for comes to done on the bare word: it needs the item or a passed round. A done while the task waits on another one is not taken,
+  and one by a ferret that does not hold the task is noted and finishes nothing.
+- **Tiny and committed:** it stands at Built with ONE item from the Board, "Small change done": the lines, the files, the commit, "Nobody else looked at it." **Got it** finishes it. **Have it
+  reviewed** sends it back to its spec as above; the press says so before it is pressed. Where no review can run (rounds off, one runtime), or nothing is committed, there is only Got it. The ferret's own done waits for the owner.
+- **More work after the item:** an item belongs to the newest commit it was raised about, and the newest beside it that is not linked. A Got it for less than what stands there is refused with the reason, its ferret is told to say built again, and the
+  new item takes the old one's place. Past the limits the item closes itself and the task goes back to its spec.
+- **Nothing changed by an answer or a look-up:** as before, no item. An `act` that changed files is a `make` task from then on.
+- **Git cannot say:** a timeout moves nothing ("say it again"). No git and an edit seen in its tool calls: finished with an item that says nobody can say what changed.
+- `fy task stage F1 spec` by its ferret is the way back when it meets a choice the owner could want differently.
+- **The one switch** is `TINY_JOB` in `tiny-limits.ts`: `note` (the default, all of the above) or `review` (a small change goes to a plan and the rounds like every other).
+
+Only his own top ask that a triage called tiny is judged: a helper's task and one a ferret started without triage carry the same mark and go on as before. Nothing new is stored for any of this.
+**Declared gaps:** a line that touches sign-in or money and says no word of it; files that were only deleted and not committed; a merged green pull request finishes a tiny task as before, whatever its
+size; in a folder several share, everybody's commits since the task began count unless some are linked to the task.
+
+**Not covered:** a tiny ask that grows by other work is **not stopped yet** (a second task under it, or a new triage that no longer says tiny; a
 done said before the triage is not kept either: the ferret says it again; both are a separate change); a ferret that changes the work without a new triage; a plain
 `fy new` under a quick ask; the children of a bigger ask before his yes (a triaged `medium` ask holds nothing under it, which needs a
 rule for find-out children first: Work 5).
