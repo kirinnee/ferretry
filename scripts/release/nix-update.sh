@@ -169,11 +169,11 @@ is_starting() {
 }
 
 # `run/` changes at every start and stop of the daemon: this sees one that came and went, and one that does not answer yet.
-# By the change time, not the write time: a daemon that takes its lock only sets the rights of that file.
+# By the write time and the change time: a daemon that takes its lock only sets the rights of that file.
 # One that starts this very moment writes there a little later, so the look waits for it.
 still_stopped() {
   sleep 3
-  if is_running || is_starting || [ -n "$(find "${home}/run" -newercm "${scratch}/stopped" 2>/dev/null)" ]; then
+  if is_running || is_starting || [ -n "$(find "${home}/run" \( -newer "${scratch}/stopped" -o -newercm "${scratch}/stopped" \) 2>/dev/null)" ]; then
     fail "${meanwhile}"
   fi
 }

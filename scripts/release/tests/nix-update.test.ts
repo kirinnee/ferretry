@@ -340,7 +340,11 @@ describe('update', () => {
   });
 
   test('a daemon that took its lock and is gone again: seen by the change time of the lock file', () => {
-    const it = machine({ before: { 'fy daemon status': 'chmod 600 "$HOME/.ferretry/run/daemon.lock"' } });
+    // Until the file's change time is past the mark of the stop: file times go in whole ticks, and both can fall into one.
+    const lock = '"$HOME/.ferretry/run/daemon.lock"';
+    const takesTheLock = `m=$(find "$TMPDIR" -maxdepth 2 -name stopped)
+      [ -z "$m" ] || until [ -n "$(find ${lock} -newercm "$m")" ]; do chmod 600 ${lock}; done`;
+    const it = machine({ before: { 'fy daemon status': takesTheLock } });
     writeFileSync(join(it.home, 'run/daemon.lock'), '');
     const ran = it.run(['update']);
     expect(ran.code).toBe(1);
