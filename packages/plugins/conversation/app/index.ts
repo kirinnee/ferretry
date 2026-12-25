@@ -40,7 +40,13 @@ type Surfaces = {
  * The view module (React), loaded on first use. The specifier is a Vite dynamic-import variable, which keeps this file
  * free of React so anything that only inspects the half (the registry generator, `manifest-match`) can load it.
  */
-const loadSurfaces = (): Promise<Record<string, unknown>> => import(`./${'surfaces'}.tsx`);
+const mark = (name: string): void => void ((globalThis as unknown as { fyLoads?: unknown[] }).fyLoads ??= []).push({ at: Math.round(performance.now()), name });
+const loadSurfaces = (): Promise<Record<string, unknown>> => {
+  mark('surfaces asked');
+  const come = import(`./${'surfaces'}.tsx`);
+  come.then(() => mark('surfaces in'), () => mark('surfaces FAILED'));
+  return come;
+};
 
 /** A `device.settings` panel (no daemon, no client), loaded on first use with the rest of the surfaces. */
 const deviceSetting = (id: 'chat-width' | 'message-marks') =>
@@ -67,9 +73,11 @@ export default provideToShell(
     build: ({ client }) => {
       let surfaces: Promise<Surfaces> | undefined;
       const surfacesOf = (): Promise<Surfaces> => {
-        surfaces ??= loadSurfaces().then(module =>
-          (module.createSurfaces as (client: PluginClient) => Surfaces)(client),
-        );
+        surfaces ??= loadSurfaces().then(module => {
+          const made = (module.createSurfaces as (client: PluginClient) => Surfaces)(client);
+          mark('surfaces made');
+          return made;
+        });
         return surfaces;
       };
       const screen = (id: 'chat' | 'queues') =>
