@@ -1791,16 +1791,16 @@ describe('WardenAutoMoveService: nowhere to go, so wait and resume at the reset'
     should(recorded.resumed).deepEqual([]);
   });
 
-  it('should still resume a ferret at its reset while a move to another login is only proposed', async () => {
+  it('should resume a ferret whose limit has already reset, never move it and never ask about it', async () => {
     // Arrange
     const { recorded, sweepAt } = subject();
 
     // Act
     const result = await sweepAt(RESET_PAST);
 
-    // Assert: it was proposed (not moved), so it waits on its own login and carries on there at the reset.
+    // Assert: a limit that has already reset is no reason to move or to ask the owner: it carries on where it is.
     should(recorded.moves).deepEqual([]);
-    should(recorded.proposed).have.length(1);
+    should(recorded.proposed).have.length(0);
     should(recorded.resumed).deepEqual(['s1']);
     should([...result.resumed]).deepEqual(['s1']);
   });
@@ -3606,5 +3606,133 @@ describe('autoMove.waitMinutes: a move by itself waits for the ferret’s jobs',
     });
     await sweep(NOW, config());
     should(recorded.moves).have.length(1);
+  });
+});
+
+describe('what one look may move and ask, however many ferrets stand at a limit', () => {
+  const IDS = Array.from({ length: 12 }, (_, index) => `f${String(index + 1)}`);
+  const marked = (id: string, usedPercent?: number) =>
+    credential(`${id}-login`, {
+      allowAutoMove: true,
+      ...(usedPercent === undefined ? {} : { usage: { fiveHour: { usedPercent }, weekly: {} } }),
+    });
+
+  /** Twelve ferrets of one full login, two free logins that both carry the owner's mark and fill as ferrets arrive. */
+  function herd(marks: boolean) {
+    const holder: { rig?: ReturnType<typeof subject> } = {};
+    const onLogin = (wrapper: string) => IDS.filter(id => holder.rig?.recorded.agents.get(id) === wrapper).length;
+    const rig = subject({
+      // The owner is asked once PER FERRET here (the default rig keys an approval by the login alone, which would hide the herd).
+      approvals: sessionId => {
+        const row = holder.rig?.recorded.proposed.find(proposal => proposal.sessionId === sessionId);
+        const at = holder.rig?.ledger().sessions[sessionId]?.proposed?.at ?? new Date(NOW).toISOString();
+        return row === undefined
+          ? { open: 0, rejected: false }
+          : {
+              open: 1,
+              rejected: false,
+              approval: { askId: `A-${sessionId}`, at, from: row.from, trigger: row.trigger },
+            };
+      },
+      facts: async () =>
+        facts({
+          runtimes: [runtime('claude-a'), runtime('claude-b'), runtime('claude-c')],
+          credentials: marks
+            ? [
+                marked('claude-a'),
+                marked('claude-b', 40 + 5 * onLogin('claude-b-wrapper')),
+                marked('claude-c', 40 + 5 * onLogin('claude-c-wrapper')),
+              ]
+            : [
+                credential('claude-a-login'),
+                credential('claude-b-login', { usage: { fiveHour: { usedPercent: 40 }, weekly: {} } }),
+                credential('claude-c-login', { usage: { fiveHour: { usedPercent: 40 }, weekly: {} } }),
+              ],
+          tools: [tool('claude', true)],
+        }),
+    });
+    holder.rig = rig;
+    for (const id of IDS) rig.recorded.agents.set(id, 'claude-a-wrapper');
+    const atLimit = (): readonly WardenSessionView[] =>
+      IDS.filter(id => rig.recorded.agents.get(id) === 'claude-a-wrapper').map(id =>
+        limited(id, 'rate_limited', 'claude-a-wrapper'),
+      );
+    return { ...rig, atLimit, onLogin };
+  }
+
+  it('should move at most three ferrets in one look and send them over BOTH free logins, never all to the roomiest', async () => {
+    const { sweep, atLimit, onLogin, recorded } = herd(true);
+    await sweep(NOW, config({ maxMovesPerHour: 1 }), atLimit());
+    should(recorded.moves).have.length(3);
+    should(onLogin('claude-b-wrapper')).be.above(0);
+    should(onLogin('claude-c-wrapper')).be.above(0);
+  });
+
+  it('should have moved all twelve after four looks, and never more than three in one', async () => {
+    const { sweep, atLimit, onLogin, recorded } = herd(true);
+    for (let look = 1; look <= 4; look += 1) {
+      const before = recorded.moves.length;
+      await sweep(NOW, config({ maxMovesPerHour: 1 }), atLimit());
+      should(recorded.moves.length - before).be.belowOrEqual(3);
+    }
+    should(recorded.moves).have.length(12);
+    should(onLogin('claude-b-wrapper') + onLogin('claude-c-wrapper')).equal(12);
+    should(Math.abs(onLogin('claude-b-wrapper') - onLogin('claude-c-wrapper'))).be.belowOrEqual(4);
+  });
+
+  it('should ask the owner ONE question for twelve ferrets of one login that is not marked, then none in later looks', async () => {
+    const { sweep, atLimit, recorded } = herd(false);
+    await sweep(NOW, config(), atLimit());
+    should(recorded.proposed).have.length(1);
+    await sweep(NOW, config(), atLimit());
+    await sweep(NOW, config(), atLimit());
+    should(recorded.proposed).have.length(1);
+    should(recorded.moves).have.length(0);
+  });
+
+  it('should leave a limit whose reset has already passed to be resumed: it is never moved and never asked about', async () => {
+    const { sweep, recorded } = herd(true);
+    await sweep(NOW, config(), [limited('f1', 'rate_limited', 'claude-a-wrapper', NOW - HOUR)]);
+    should(recorded.moves).have.length(0);
+    should(recorded.proposed).have.length(0);
+  });
+});
+
+describe('a ferret Ferrets will not move to another account (unresumable: nothing changed)', () => {
+  it('should hold it where it is, tell the lead once, try no second login and not try again in the window', async () => {
+    const tried: string[] = [];
+    const holder: { rig?: ReturnType<typeof subject> } = {};
+    const marked = (id: string, usedPercent?: number) =>
+      credential(`${id}-login`, {
+        allowAutoMove: true,
+        ...(usedPercent === undefined ? {} : { usage: { fiveHour: { usedPercent }, weekly: {} } }),
+      });
+    const rig = subject({
+      facts: async () =>
+        facts({
+          runtimes: [runtime('claude-a'), runtime('claude-b'), runtime('claude-c')],
+          credentials: [marked('claude-a'), marked('claude-b', 20), marked('claude-c', 20)],
+          tools: [tool('claude', true)],
+        }),
+      move: () => {
+        tried.push(holder.rig?.nextTarget() ?? '');
+        throw new MovePreflightRefusal({
+          code: 'unresumable',
+          reason:
+            'this conversation ran a subagent whose separate transcript cannot be copied to the other Claude account',
+        });
+      },
+    });
+    holder.rig = rig;
+    await rig.sweep(NOW);
+    await rig.sweep(NOW + MINUTE);
+    await rig.sweep(NOW + 2 * MINUTE);
+    // One try, on one login: the second login is never tried, and the window's later looks try nothing.
+    should(tried).have.length(1);
+    should(rig.recorded.moves).have.length(0);
+    should(rig.recorded.agents.get('s1')).equal('claude-a-wrapper');
+    // Said once to the lead, with the refusal's own words.
+    should(rig.recorded.leads).have.length(1);
+    should(JSON.stringify(rig.recorded.leads[0]?.cause)).containEql('subagent');
   });
 });
