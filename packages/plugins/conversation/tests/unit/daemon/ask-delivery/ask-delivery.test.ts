@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { AskNotTypedError } from '@ferretry/core-asks/contract/v2';
+import { AskFerretGoneError, AskNotTypedError } from '@ferretry/core-asks/contract/v2';
 import { err, ok } from '@ferretry/std';
 import { askDeliveryOf } from '../../../../daemon/delivery/adapters/ask-delivery.ts';
 
@@ -37,6 +37,23 @@ describe('B3 R-0334 ask.delivery:ferret over Conversation', () => {
     const failed = askDeliveryOf(api).send(FERRET, 'x', 's');
     await expect(failed).rejects.toThrow('no such ferret');
     await failed.catch((e: unknown) => expect(e).not.toBeInstanceOf(AskNotTypedError));
+  });
+
+  test('not_found is "gone" ONLY when Ferrets says its roster is whole; a roster that is not whole (a damaged record) is an ordinary refusal, retried', async () => {
+    const { api } = apiOf({ send: async () => err({ code: 'not_found', message: 'session not found' }) });
+    await expect(askDeliveryOf(api, async () => true).send(FERRET, 'x', 's')).rejects.toBeInstanceOf(AskFerretGoneError);
+    for (const roster of [undefined, async () => false, async () => Promise.reject(new Error('unreadable'))]) {
+      const failed = askDeliveryOf(api, roster).send(FERRET, 'x', 's');
+      await expect(failed).rejects.toThrow('session not found');
+      await failed.catch((e: unknown) => expect(e).not.toBeInstanceOf(AskFerretGoneError));
+    }
+  });
+
+  test('any other code is never gone, even with a whole roster', async () => {
+    const { api } = apiOf({ send: async () => err({ code: 'send_refused', message: 'the ferret could not be revived: a money limit' }) });
+    const failed = askDeliveryOf(api, async () => true).send(FERRET, 'x', 's');
+    await expect(failed).rejects.toThrow('money limit');
+    await failed.catch((e: unknown) => expect(e).not.toBeInstanceOf(AskFerretGoneError));
   });
 
   test('the queue owns ordering, so the composer reads empty', async () => {

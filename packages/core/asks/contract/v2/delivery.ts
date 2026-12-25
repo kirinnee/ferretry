@@ -14,6 +14,15 @@ export class AskNotTypedError extends Error {
   override readonly name = 'AskNotTypedError';
 }
 
+/**
+ * Thrown by a delivery when the ferret is GONE for good (deleted, forgotten: the send path answered `not_found`): trying again
+ * can never work, so the drainer ends the answer's outbox row and says on the item that it did not arrive. Any other refusal,
+ * a stopped ferret included, is retried without end: an answer of the owner is never given up.
+ */
+export class AskFerretGoneError extends Error {
+  override readonly name = 'AskFerretGoneError';
+}
+
 /** What a ferret's composer holds: nothing (a dim ghost suggestion is nothing), text, or no reading. */
 export type AskComposerState = 'empty' | 'occupied' | 'unreadable';
 
@@ -32,7 +41,8 @@ export type AskReceipt =
 export interface AskDelivery {
   /**
    * Resolves once the send path has ACCEPTED the message — not once it arrived. Rejects with {@link AskNotTypedError}
-   * when nothing was typed and it may be tried again, and with any other error when the send was refused outright.
+   * when nothing was typed and it may be tried again, with {@link AskFerretGoneError} when the ferret is gone for good (never
+   * tried again), and with any other error when the send was refused outright (tried again, without end, with a warning).
    */
   send(ferret: string, message: string, sendId: string): Promise<void>;
   /** Read before anything is typed; absent, the composer is taken as empty. */

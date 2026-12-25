@@ -1,5 +1,5 @@
 import type { LeasedEffect } from '@ferretry/kernel/worker-db';
-import { type AskDelivery, AskNotTypedError } from '../../contract/v2/index.ts';
+import { type AskDelivery, AskFerretGoneError, AskNotTypedError } from '../../contract/v2/index.ts';
 import { type AsksStorePort, unwrap } from './store/ports.ts';
 
 export interface DrainerDeps {
@@ -8,6 +8,11 @@ export interface DrainerDeps {
   readonly delivery: () => AskDelivery | undefined;
   readonly nowMs: () => number;
   readonly warn: (message: string) => void;
+  /**
+   * Told, BEFORE the row is ended, that an answer can never arrive because its ferret is gone for good: the item says so. A throw
+   * leaves the row where it was, so the sentence is never lost. Absent: the row is ended with the warning only.
+   */
+  readonly gone?: (effect: { readonly effectId: string; readonly ferret: string }) => Promise<void>;
 }
 
 /** How long a claimed effect is this drainer's: past it, another claim may take the effect (a crash mid-send). */
@@ -17,23 +22,49 @@ const BATCH = 20;
 const MAX_BATCHES = 5;
 const BACKOFF_FIRST_MS = 5_000;
 const BACKOFF_MAX_MS = 5 * 60_000;
+/** A ferret is called gone only after the send path said so this many times (one look can be a start-up gap), each at the retry wait. */
+export const GONE_LOOKS = 3;
+/** A stopped ferret keeps its answer for as long as it takes, so the log hears of it at the first try and then once a day per effect. */
+export const WARN_EVERY_MS = 24 * 60 * 60 * 1_000;
 
 /** The retry time of try number `attempts`: 5 s, doubling, at most 5 minutes. */
 export const retryAfterMs = (attempts: number): number =>
-  Math.min(BACKOFF_MAX_MS, BACKOFF_FIRST_MS * 2 ** Math.max(0, attempts - 1));
+  Math.min(BACKOFF_MAX_MS, BACKOFF_FIRST_MS * 2 ** Math.max(0, Math.min(attempts, 64) - 1));
 
 interface Delivered {
   readonly ferret: string;
   readonly text: string;
 }
 
+/** The payload an effect carries, or `undefined` when it is not `{ ferret, text }` (nobody can read it, now or ever). */
+const readable = (payload: string): Delivered | undefined => {
+  try {
+    const parsed = JSON.parse(payload) as Partial<Delivered> | null;
+    return typeof parsed?.ferret === 'string' && typeof parsed.text === 'string'
+      ? { ferret: parsed.ferret, text: parsed.text }
+      : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 /**
  * Types the owner's answers (and a `tell`) into their ferrets, ONCE (PLAN §4): the outbox row is written in the same
  * transaction as the answer; here it is claimed under a lease, sent with its effect id as the send id (Mailbox dedupes
  * on it: "the same key twice is ONE message"), then completed. A crash between send and complete re-sends the SAME id.
  * With no delivery provider nothing is claimed: the effects stay held, never burned.
+ *
+ * AN ANSWER IS NEVER GIVEN UP. The asks database is opened with no limit of tries (`daemon/lib/store/outbox-tries.ts`), so a
+ * ferret that is stopped (a money limit, a person) keeps its answers, retried at 5 s doubling to 5 minutes, until it runs
+ * again. Only two things end a row without a delivery, each said out loud: a payload nobody can read (warned once, ended:
+ * retrying it would spin), and a ferret that is gone for good ({@link AskFerretGoneError}, said on the item).
  */
 export class OutboxDrainer {
+  /** How often each effect's ferret was reported gone in a row (in memory: a restart looks again, the cautious way). */
+  readonly #goneLooks = new Map<string, number>();
+  /** When each effect last warned (in memory): the first failure warns, then at most one a day. */
+  readonly #warnedAt = new Map<string, number>();
+
   constructor(private readonly deps: DrainerDeps) {}
 
   /** Delivers what is due; the number of effects completed. */
@@ -57,24 +88,57 @@ export class OutboxDrainer {
 
   async #send(delivery: AskDelivery, effect: LeasedEffect, nowMs: () => number): Promise<boolean> {
     const { store, warn } = this.deps;
-    let target: Delivered;
-    try {
-      target = JSON.parse(effect.payload) as Delivered;
-    } catch {
-      // A payload no one can read is never going to send: dead-letter it by running its tries out quickly.
-      await this.#release(effect, nowMs());
+    const target = readable(effect.payload);
+    if (target === undefined) {
+      // Never going to send, and with no limit of tries it would come back every few seconds for ever: end it, say so once.
+      warn(`asks: ${effect.effectId} carries a payload nobody can read, so it was ended without a delivery`);
+      await store.db.complete(effect.effectId, effect.attempts);
       return false;
     }
     try {
       await delivery.send(target.ferret, target.text, effect.effectId);
     } catch (error) {
-      if (!(error instanceof AskNotTypedError)) warn(`asks: delivering ${effect.effectId} failed: ${String(error)}`);
+      if (error instanceof AskFerretGoneError && (await this.#gone(effect, target, error))) return false;
+      if (!(error instanceof AskNotTypedError) && !(error instanceof AskFerretGoneError) && this.#due(effect.effectId, nowMs()))
+        warn(`asks: delivering ${effect.effectId} failed: ${String(error)}`);
       await this.#release(effect, nowMs() + retryAfterMs(effect.attempts));
       return false;
     }
+    this.#goneLooks.delete(effect.effectId);
+    this.#warnedAt.delete(effect.effectId);
     const completed = await store.db.complete(effect.effectId, effect.attempts);
     // `lease-lost`: another holder owns it now and its send carries the same id, so nothing more to do here.
     return completed.ok;
+  }
+
+  /** The ferret was reported gone: true when this was the last look and the row is ended (the item told first). */
+  async #gone(effect: LeasedEffect, target: Delivered, error: AskFerretGoneError): Promise<boolean> {
+    const { store, warn } = this.deps;
+    const looks = (this.#goneLooks.get(effect.effectId) ?? 0) + 1;
+    if (looks < GONE_LOOKS) {
+      this.#goneLooks.set(effect.effectId, looks);
+      return false;
+    }
+    try {
+      await this.deps.gone?.({ effectId: effect.effectId, ferret: target.ferret });
+    } catch (failure) {
+      // The item could not be told: the row stays, and the next retry tells it again.
+      warn(`asks: ${effect.effectId} could not be marked as not delivered: ${String(failure)}`);
+      return false;
+    }
+    warn(`asks: ${effect.effectId} was ended: its ferret is gone (${error.message})`);
+    this.#goneLooks.delete(effect.effectId);
+    this.#warnedAt.delete(effect.effectId);
+    await store.db.complete(effect.effectId, effect.attempts);
+    return true;
+  }
+
+  /** True (and noted) when this effect has not warned yet, or last did a day ago. */
+  #due(effectId: string, now: number): boolean {
+    const last = this.#warnedAt.get(effectId);
+    if (last !== undefined && now - last < WARN_EVERY_MS) return false;
+    this.#warnedAt.set(effectId, now);
+    return true;
   }
 
   async #release(effect: LeasedEffect, retryAt: number): Promise<void> {
