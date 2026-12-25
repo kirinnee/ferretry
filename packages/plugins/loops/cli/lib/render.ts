@@ -62,7 +62,7 @@ export const renderSettings = (answer: LoopSettingsAnswer): string => {
   // A project whose file names no `run.minutes` bounds no round role: say so, instead of a number that does not hold.
   const unset =
     answer.scope !== 'machine' && (answer.settings.run as { minutes?: unknown } | undefined)?.minutes === undefined
-      ? ['  run.minutes: not set (a builder has 90 minutes, a reviewer 45)']
+      ? ['  run.minutes: not set (a builder has 90 minutes, a reviewer 45, a repeating loop 30)']
       : [];
   const verdict =
     answer.outcome === undefined
