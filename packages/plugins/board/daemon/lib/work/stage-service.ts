@@ -57,6 +57,7 @@ import { type Holds, holdsOf } from './holds.ts';
 import { isUntriaged, quickStart, quickStartRefusal } from './quick-path.ts';
 import { chainOf, holdSentence, isHisAsk, tinyAskPromotion, waitsSentence } from './triage-first.ts';
 import { admitted } from './stage-admission.ts';
+import { type ReviewMarks, reviewStandingOf } from './review-marks.ts';
 import {
   NEEDS_UNBLOCKED,
   stagedWork,
@@ -100,6 +101,8 @@ export type WorkPorts = Pick<
   readonly valid: (task: Task) => Task;
   /** The actor a caller is recorded as. */
   readonly actorOf: (caller: BoardCaller) => Promise<Task['createdBy']>;
+  /** Which tasks a round passed: read by a ferret's move to built, written by the rounds' pass. */
+  readonly reviews: ReviewMarks;
 };
 
 /** What each choice on a stop the rounds made is called in the task's history. */
@@ -351,7 +354,20 @@ export class WorkService {
           // What the task waits on is read on the task this write holds, so a dependency added a moment ago still counts.
           const waiting = await waitingOn(held, this.ports);
           const fannedInto = await this.fannedInto(held, request);
-          const decided = stagedWork(held, request, now, waiting, await this.holdsOn(held), caller.kind === 'owner');
+          // Only a FERRET's move to built waits for a passed round: the owner and the daemon are not asked.
+          const review =
+            caller.kind === 'ferret' && request.stage === 'built'
+              ? await reviewStandingOf(held, this.ports.reviews)
+              : undefined;
+          const decided = stagedWork(
+            held,
+            request,
+            now,
+            waiting,
+            await this.holdsOn(held),
+            caller.kind === 'owner',
+            review,
+          );
           if (!decided.ok) throw refusal(decided.error);
           const { work, from, to, reason } = decided.value;
           const lane = workLaneOfTask({ work, assignee: held.assignee });

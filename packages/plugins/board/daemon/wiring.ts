@@ -2,12 +2,11 @@ import type { ApplyingAnswer, AsksApiV2 } from '@ferretry/core-asks/contract/v2'
 import {
   FerretIdSchema,
   type FerretsApi,
-  PERSON_ORIGIN,
   type StartDecideInput,
   type SitrepLine,
 } from '@ferretry/core-ferrets/contract';
 import { ferretLife, type FerretLife } from './ferret-tasks-wiring.ts';
-import { ProjectIdSchema, type ProjectId, resolvedHome } from '@ferretry/plugin-projects/contract';
+import { type ProjectId, resolvedHome } from '@ferretry/plugin-projects/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { Archivable, ConfigFileDef, HookDecision, KernelPorts, StateFileDef } from '@ferretry/kernel/contract';
 import {
@@ -16,7 +15,6 @@ import {
   type BoardFileSchema,
   BoardChanged,
   type TaskId,
-  type TaskRef,
   type TaskView,
   type FocusTask,
   type OrphanedTasks,
@@ -31,6 +29,8 @@ import { AnswerFeed, type FeedOutcome } from './adapters/answer-feed.ts';
 import { assembleTopics, type BoardTopics, topicAttached, topicsWiring } from './topics-wiring.ts';
 import type { TopicsService } from './lib/work/topics-service.ts';
 import { KernelAnswerLog } from './adapters/store/answer-log.ts';
+import { KernelReviewMarks } from './adapters/store/review-marks.ts';
+import type { ReviewsFile } from '../contract/reviews-file.ts';
 import { FerretsHelpers, FerretsLiveness, FerretsNames, FerretsParents } from './adapters/ferrets.ts';
 import { GhSpawnRunner, GitSpawnCopies } from './adapters/github.ts';
 import {
@@ -66,14 +66,10 @@ import {
   BoardSweep,
   requireValidTask,
   TaskAskLinks,
-  TaskStartRefused,
   type FerretRoster,
   LivenessActivityDeriver,
-  ferretStartOf,
-  startOnTask,
-  type StartOnTaskPorts,
+  type startOnTask,
   BoardError,
-  ownerDelegation,
   FindViews,
   BoardTurnCheck,
   FerretTasks,
@@ -81,13 +77,12 @@ import {
 } from './lib/board/index.ts';
 import type { ArchivedBoards } from './lib/board/archived.ts';
 import { admitNamedTask } from './lib/board/start-hooks.ts';
-import { ownNoteLine } from './lib/board/own-note-line.ts';
-import { workLaneName } from '../contract/index.ts';
-import { prOf } from './lib/board/task-pr.ts';
+import { sitrepLines } from './lib/board/sitrep-lines.ts';
 import { WorkOutcomes } from './lib/work/work-outcomes.ts';
 import { StackKeeper } from './lib/work/index.ts';
 import { WorkService } from './lib/work/stage-service.ts';
 import { specWiring } from './spec-wiring.ts';
+import { startWiring } from './start-wiring.ts';
 import { githubWatchJob, type GithubWatch } from './lib/github/index.ts';
 import {
   BoardSwitchService,
@@ -99,13 +94,13 @@ import {
   ProjectAdoption,
   expandProjectRoots,
 } from './lib/projects/index.ts';
-import { prHistory } from '../contract/pr-selection.ts';
 
 /** The state files and config this half reads, from the manifest's own declarations. */
 export interface BoardDefs {
   readonly boards: StateFileDef<string, z.infer<typeof BoardFileSchema>>;
   readonly sweep: StateFileDef<string, SweepFile>;
   readonly answers: StateFileDef<string, AnswersFile>;
+  readonly reviews: StateFileDef<string, ReviewsFile>;
   readonly config: ConfigFileDef<BoardConfig>;
 }
 
@@ -121,6 +116,8 @@ export interface BoardWiringNeeds {
   /** Publishes `board.card-moved` once a lane change landed. */
   readonly moved: NonNullable<import('./lib/board/index.ts').BoardServiceDependencies['moved']>;
   readonly product: string;
+  /** Whether a plugin that runs rounds (Loops) is on. */
+  readonly rounds: () => boolean;
   readonly defs: BoardDefs;
   /** Told after every board write that published `board.changed`: the planner is kicked to look again. */
   readonly onChanged?: () => void;
@@ -213,8 +210,6 @@ export const machineIdOf = (kernel: KernelPorts): string | undefined => {
   const identity = (kernel as KernelPorts & { readonly identity?: { readonly daemonId?: unknown } }).identity;
   return typeof identity?.daemonId === 'string' && identity.daemonId !== '' ? identity.daemonId : undefined;
 };
-
-const KEPT_START_KEYS = 256;
 
 export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const { kernel, asks, ferrets, defs } = needs;
@@ -338,6 +333,14 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     githubWatching: () => kernel.config.file(defs.config)?.github.watch ?? true,
   });
   // Work (E2): triage and stage moves, over the same ports and the board service's own task write.
+  // Which tasks a round passed (`state/board/reviews.json`); with Loops off it holds nobody (there are no rounds).
+  const reviews = new KernelReviewMarks(
+    kernel.state,
+    defs.reviews,
+    needs.rounds,
+    async id => await store.get(id),
+    diagnostics,
+  );
   const workPorts = {
     store,
     clock,
@@ -348,6 +351,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     archived,
     valid: requireValidTask,
     actorOf: (caller: BoardCaller) => actorOf(caller, names),
+    reviews,
   };
   // The spec (E3'): its three writes, the asks they raise and what the owner's answer to them comes to.
   const specs = specWiring({
@@ -381,69 +385,16 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     diagnostics,
   });
   stackKeeper = stack;
-  const startResults = new Map<string, import('../contract/index.ts').TaskStartResponse>();
-  const startPorts: StartOnTaskPorts = {
-    card: async id => await service.card(id),
-    heldIn: async id => {
-      const held = await service.heldInNew(id);
-      // A task only assigned waits on nothing: the first turn speaks of New only when his ask is not triaged yet or needs its spec.
-      return held?.kind === 'waits' ? undefined : held?.sentence;
-    },
-    mergeTargetOf: async id => await stack.mergeTarget(id),
-    folderOf: async task => {
-      const project = ProjectIdSchema.safeParse(task.projectId);
-      return project.success ? (await needs.projects()?.find(project.data))?.path : undefined;
-    },
-    live: async () => {
-      const all = await ferrets.list();
-      const out = new Map<string, TaskId | null>();
-      for (const each of all)
-        if (each.state !== 'stopped') out.set(each.id, (await focus.focusOf(each.id))?.id ?? null);
-      return out;
-    },
-    // Ferrets has no `kill_failed` state: a pane that would not stop reads as stopped (GAP).
-    stuck: async () => new Map(),
-    exclusive: async (id, work) => await serial.run(`board:start:${id}`, work),
-    start: async ({ card: task, folder, title, prompt }) => {
-      // Only the owner reaches this (`startOnTask` refuses any other caller before the port is asked), so it is a person's start.
-      // The dependency admission runs BEFORE the launch (a blocked task launches nothing); the assignment re-judges it in its write.
-      await service.requireHandOver(task.id);
-      // The task's title is the session's TITLE (free-form, cut to its 120): no callsign is asked for, so the ferret gets a free name
-      // and a title with a space, an emoji or a twin on another task starts.
-      const started = await ferrets.start(ferretStartOf({ folder, prompt, title }), PERSON_ORIGIN);
-      if (!started.ok) {
-        // ONE line for the log: the task and the reason, never its title.
-        kernel.log.warn(`no ferret started on ${task.id}: ${started.error.reason}`);
-        throw new TaskStartRefused(started.error.reason);
-      }
-      const ferret = started.value;
-      // The new ferret holds the task from the first turn: assigned as the owner's act, and its focus.
-      await service
-        .assignForOwner(task.id, ferret, ownerDelegation(task).held ?? { owner: task.owner, assignee: task.assignee })
-        .catch(async (error: unknown) => {
-          // The race lost after the launch (a dependency, a drop): no ferret is left running on a task it was not given.
-          await ferrets
-            .stop(ferret, 'now', `${task.id} could not be assigned: ${String(error)}`)
-            .catch(() => undefined);
-          throw error;
-        });
-      await focus.setFocus(ferret, { id: task.id } as TaskRef, task.title, { anchor: true });
-      // His Start IS the work starting, as a start by a ferret is: a task nobody triaged takes the quick path (his own untriaged ask
-      // stays in New and the ferret is told). Best effort: the ferret is already running on the task.
-      await work.quickStart(task.id, { kind: 'ferret', ferret }).catch(() => null);
-      return { ferret, status: 'started' as const };
-    },
-    recall: key => startResults.get(key),
-    remember: (key, result) => {
-      startResults.set(key, result);
-      if (startResults.size > KEPT_START_KEYS) startResults.delete(startResults.keys().next().value as string);
-    },
-    stop: async (ferret, reason) => {
-      kernel.log.warn(`stopping ferret ${ferret}: ${reason}`);
-      await ferrets.stop(FerretIdSchema.parse(ferret), 'now');
-    },
-    bin: 'fy',
-  };
+  const start = startWiring({
+    service,
+    stack,
+    work,
+    focus,
+    serial,
+    ferrets,
+    projects: needs.projects,
+    log: kernel.log,
+  });
 
   // ── the GitHub watch and the sweep ────────────────────────────────────────────────────────────────────────────
   let seed = kernel.clock.nowMs() % 2147483647 || 1;
@@ -599,6 +550,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     diagnostics,
     bin: 'fy',
     tell: tellFerret,
+    reviews,
   });
   const { ferretStarted, ferretDone } = ferretLife(ferretTasks, ferrets, kernel.log, tellFerret);
 
@@ -720,7 +672,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     focus,
     watch,
     sweep,
-    start: async (id, caller, key) => await startOnTask(startPorts, id, caller, key),
+    start,
     helpers,
     liveness,
     parents,
@@ -745,23 +697,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       await sweep.tick(signal);
       await drainWithoutHalting(signal);
     },
-    lines: async ferret => {
-      const held = await heldBy(ferret);
-      if (held.length === 0) return [];
-      const note = ownNoteLine(ferret, held);
-      const tasks = held.map(task => {
-        const lane = workLaneName(task.laneId);
-        const pr = prOf(prHistory(task));
-        return {
-          kind: 'card' as const,
-          text: `${task.title}${task.progress?.now ? `: ${task.progress.now}` : ''}`,
-          ref: `&${task.id}`,
-          lane,
-          ...(pr === undefined ? {} : { pr }),
-        };
-      });
-      return note === undefined ? tasks : [...tasks, note];
-    },
+    lines: async ferret => sitrepLines(ferret, await heldBy(ferret)),
     heldBy,
     orphanedCards: async () => {
       const { views } = await service.orphanedCards();
