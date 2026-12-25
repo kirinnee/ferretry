@@ -14,7 +14,7 @@ import { createStatePort } from '../../../host/state/state-port.ts';
 import { captureLog, HOME, manualClock, updatesDef } from './support.ts';
 
 const sha256 = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex');
-const PASSWORD_FILE = 'limit: 3\napiKey: hunter2hunter2\n';
+const PASSWORD_FILE = 'limit: 3\napiKey: hunter2024\n';
 const KEY_A = new Uint8Array(32).fill(1);
 const KEY_B = new Uint8Array(32).fill(2);
 
@@ -47,7 +47,7 @@ describe('KEYED-ETAG the etag of a config text is a keyed digest', () => {
     expect(etag).toMatch(/^[0-9a-f]{64}$/);
     expect(etag).not.toBe(sha256(PASSWORD_FILE));
     // the offline attack: with the rest of the file known, try each guess and compare it with what a reader was given
-    const guesses = ['password1', 'hunter2hunter2', 'letmein123'].map(word => `limit: 3\napiKey: ${word}\n`);
+    const guesses = ['password1', 'hunter2024', 'letmein123'].map(word => `limit: 3\napiKey: ${word}\n`);
     expect(guesses.map(sha256)).not.toContain(etag);
   });
 
