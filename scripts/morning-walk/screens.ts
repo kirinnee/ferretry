@@ -12348,13 +12348,16 @@ async function s106(rig: Rig, w: World): Promise<void> {
       const { m } = w;
       api.seen(`${STAND_IN}; build ${rig.build}; sha ${rig.sha}; MODEL: made up`);
       const boxWordsOf = async (ph: Phone): Promise<string> =>
-        (
-          await ph.page
-            .getByRole('textbox')
-            .last()
-            .inputValue({ timeout: 3000 })
-            .catch(() => '(no box)')
-        ).slice(0, 60);
+        ph.page
+          .evaluate(() => {
+            const els = [
+              ...document.querySelectorAll('textarea, input[type=text], [contenteditable="true"], [role="textbox"]'),
+            ];
+            if (els.length === 0) return '(no box)';
+            const el = els[els.length - 1] as HTMLElement & { value?: string };
+            return (el.value ?? el.innerText ?? '').slice(0, 60) || '(empty box)';
+          })
+          .catch(() => '(no page)');
       const id = await newFerret(rig, m, 'Chunk block', 'SAY: hello from the chunk row');
       await sleep(15000);
       const p = w.phone;
@@ -12379,9 +12382,11 @@ async function s106(rig: Rig, w: World): Promise<void> {
         .catch((e: unknown) => `drop failed: ${String(e)}`);
       api.seen(`service worker: ${dropped}`);
       const blocked: string[] = [];
-      const handler = async (route: { request(): { url(): string }; abort(): Promise<void> }): Promise<void> => {
+      const heldS = Number(process.env.MW_S106_HOLD ?? '14');
+      const handler = async (route: { request(): { url(): string }; continue(): Promise<void> }): Promise<void> => {
         blocked.push(route.request().url().split('/').pop() ?? '');
-        await route.abort();
+        await sleep(heldS * 1000);
+        await route.continue().catch(() => undefined);
       };
       await p.page.context().route(/surfaces-[^/]*\.js/u, handler);
       // open the chat by the app's own link (a client-side move: the chat code is requested now)
@@ -12398,7 +12403,7 @@ async function s106(rig: Rig, w: World): Promise<void> {
             `/d/${m.daemonId}/${chatPath(id)}`,
           )
           .catch(() => undefined);
-      await sleep(12000);
+      await sleep(11000);
       const body1 = flat(
         await p.page
           .locator('body')
@@ -12406,7 +12411,7 @@ async function s106(rig: Rig, w: World): Promise<void> {
           .catch(() => ''),
       );
       api.seen(
-        `10+ s with the chat code blocked: requests blocked ${String(blocked.length)} (${blocked.slice(0, 3).join(', ')}); the page says 'taking longer than usual': ${String(/taking longer than usual/iu.test(body1))}; 'Try again' offered: ${String(/try again/iu.test(body1))}; link found: ${String(linkCount > 0)}; page text: ${body1.slice(0, 200)}`,
+        `11 s into a chat code request HELD for ${String(heldS)} s: requests held ${String(blocked.length)} (${blocked.slice(0, 3).join(', ')}); the page says 'taking longer than usual': ${String(/taking longer than usual/iu.test(body1))}; 'Try again' offered: ${String(/try again/iu.test(body1))}; link found: ${String(linkCount > 0)}; page text: ${body1.slice(0, 200)}`,
       );
       api.picture(await rig.shot(p, 'S106-2-blocked-390'));
       await p.page.context().unroute(/surfaces-[^/]*\.js/u, handler);
