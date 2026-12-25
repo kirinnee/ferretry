@@ -158,8 +158,8 @@ that is not there). Three rules, in order:
    sends the same save again, which is then in effect; what somebody else left waiting still waits. A save that only tightens asks
    nothing. Without a passkey nothing is saved and nothing waits: the sentence names the way at the computer
    (`fy config show <file>`, then `fy config write <file>`). A ferret, a job, a device without the grant and somebody at the
-   machine are answered as before. A save that names a secret (web search's keys, the Warden's) goes through `writeAsCaller`, so its
-   route claims the one passkey before it writes. The kernel claims both kinds of save as the person's
+   machine are answered as before. A save that names a secret goes through `writeAsCaller`: the Warden's
+   route claims the one passkey before it writes; web search's keys are still held and confirmed. The kernel claims both kinds of save as the person's
    ([agenda.md](agenda.md)); a plugin's plain `write` neither asks nor is claimed.
 
    **A patch of a file that does NOT CHECK on disk is made to both versions too.**
