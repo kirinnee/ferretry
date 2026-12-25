@@ -57,11 +57,19 @@ export function LoopPart({ read, now }: { readonly read: LoopRead; readonly now:
                       </RouteLink>
                       {row.waiting === null ? null : <span className="fy-loop-part__quiet">waits for {row.waiting}</span>}
                     </td>
-                    <td>{row.model}</td>
-                    <td className="r">{row.minutes}</td>
-                    <td className="r">{row.tokens}</td>
-                    <td className="r">{row.money}</td>
-                    <td className="r">{row.context}</td>
+                    <td data-label="Model">{row.model}</td>
+                    <td className="r" data-label="Minutes">
+                      {row.minutes}
+                    </td>
+                    <td className="r" data-label="Tokens">
+                      {row.tokens}
+                    </td>
+                    <td className="r" data-label="Money">
+                      {row.money}
+                    </td>
+                    <td className="r" data-label="Fullest context">
+                      {row.context}
+                    </td>
                   </tr>
                 ))}
               </tbody>

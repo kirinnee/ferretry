@@ -21,15 +21,18 @@ describe('the Loop part of a task', () => {
           expect(text).toContain('waits for a free place');
           expect(text).toContain('Small notes');
           expect(text).not.toContain('$0.00');
-          // The page itself never scrolls sideways; only the table may, inside its own box.
+          // On a phone every figure is on the screen: nothing hides behind a sideways scroll.
           expect(
             await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
           ).toBe(0);
-          const height = await page.evaluate(() => Math.ceil(document.documentElement.scrollHeight));
-          const size = page.viewportSize();
-          if (size !== null) await page.setViewportSize({ width: size.width, height: Math.min(height + 8, 6000) });
-          await settled(page);
-          await run.shot(page, `loop-part-${String(width)}-${mode}`);
+          const outside = await page.evaluate(
+            () =>
+              [...document.querySelectorAll('[data-section="loop"] td')].filter(
+                cell => cell.getBoundingClientRect().right > document.documentElement.clientWidth + 1,
+              ).length,
+          );
+          expect(outside).toBe(0);
+          await run.shot(page, `loop-part-${String(width)}-${mode}`, { fullPage: true });
           expect(run.errors).toEqual([]);
         }));
 });
