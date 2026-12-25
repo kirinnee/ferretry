@@ -32,6 +32,29 @@ import type { BoardStore } from '../board/ports.ts';
 import { type CycleCheck, cycleCheck } from './blocks-service.ts';
 import { type FitsStill, isFinished, judgeFits, lookAgain, stateWords } from './fits-judge.ts';
 
+/** Every part under each of these tasks, at any depth (to four levels): what a `replaces` would close over, by root id. */
+export const partsUnder = async (
+  store: Pick<BoardStore, 'childrenOf'>,
+  roots: readonly TaskId[],
+): Promise<ReadonlyMap<string, readonly Task[]>> => {
+  const rootOf = new Map<string, string>(roots.map(id => [id, id] as const));
+  const parts = new Map<string, Task[]>(roots.map(id => [id, []] as const));
+  let level: readonly TaskId[] = roots;
+  for (let depth = 0; depth < 4 && level.length > 0; depth += 1) {
+    const kids = await store.childrenOf(level);
+    const next: TaskId[] = [];
+    for (const kid of kids) {
+      const root = kid.parent === null ? undefined : rootOf.get(kid.parent.id);
+      if (root === undefined || rootOf.has(kid.id)) continue;
+      rootOf.set(kid.id, root);
+      parts.get(root)?.push(kid);
+      next.push(kid.id);
+    }
+    level = next;
+  }
+  return parts;
+};
+
 /** Whether a task's plan is asked for its fit: a make task that is not quick and not tiny. Specs written before this stay valid. */
 export const fitsAsked = (task: Pick<Task, 'work'>): boolean => {
   const work = task.work;
@@ -65,7 +88,7 @@ export interface FitsChecked {
 
 export class FitsGate {
   constructor(
-    private readonly store: Pick<BoardStore, 'read' | 'many'>,
+    private readonly store: Pick<BoardStore, 'read' | 'many' | 'childrenOf'>,
     private readonly machineId: () => string | undefined = () => undefined,
   ) {}
 
@@ -129,10 +152,17 @@ export class FitsGate {
     ownerSaysYes: boolean,
   ): Promise<readonly string[]> {
     const cycle = lines.some(line => line.kind === 'waits') ? await this.cycleRule() : undefined;
+    const found = await this.found(lines, open);
+    const closing = [
+      ...new Set(lines.flatMap(line => (line.kind === 'replaces' && line.task !== undefined ? [line.task] : []))),
+    ];
+    const parts =
+      closing.length === 0 ? new Map<string, readonly Task[]>() : await partsUnder(this.store, closing as TaskId[]);
     return judgeFits(lines, {
       subject,
-      found: await this.found(lines, open),
+      found,
       ownerSaysYes,
+      parts: id => parts.get(id) ?? [],
       ...(cycle === undefined ? {} : { cycle: id => cycle(subject.id, { id: id as TaskId }) }),
     });
   }
@@ -164,6 +194,16 @@ export class FitsGate {
   async lookAgain(subject: Task, lines: readonly FitsLine[]): Promise<readonly FitsStill[]> {
     const ids = fitsTasks(lines);
     const read = ids.length === 0 ? [] : await this.store.many(ids as TaskId[]);
-    return lookAgain(lines, subject, new Map(ids.map(id => [id, read.find(task => task.id === id)] as const)));
+    const closing = [
+      ...new Set(lines.flatMap(line => (line.kind === 'replaces' && line.task !== undefined ? [line.task] : []))),
+    ];
+    const parts =
+      closing.length === 0 ? new Map<string, readonly Task[]>() : await partsUnder(this.store, closing as TaskId[]);
+    return lookAgain(
+      lines,
+      subject,
+      new Map(ids.map(id => [id, read.find(task => task.id === id)] as const)),
+      id => parts.get(id) ?? [],
+    );
   }
 }

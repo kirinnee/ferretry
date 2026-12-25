@@ -23,6 +23,7 @@ import type { FitsLine } from '../../../contract/work/fits.ts';
 import { BoardError } from '../board/errors.ts';
 import type { BoardCaller } from '../board/authority.ts';
 import type { BoardStore } from '../board/ports.ts';
+import { partsUnder } from './fits-gate.ts';
 import { isBeingBuilt, lookAgain } from './fits-judge.ts';
 
 /** The one write the Board offers on a task: its own `act`, the same the CLI's verbs reach. */
@@ -44,7 +45,7 @@ const sayRefusal = (what: string, error: unknown): string =>
 
 export class FitsApply {
   constructor(
-    private readonly store: Pick<BoardStore, 'read' | 'many'>,
+    private readonly store: Pick<BoardStore, 'read' | 'many' | 'childrenOf'>,
     private readonly host: FitsHost,
   ) {}
 
@@ -54,7 +55,12 @@ export class FitsApply {
     if (acted.length === 0) return NOTHING;
     const ids = [...new Set(acted.flatMap(line => (line.task === undefined ? [] : [line.task])))] as TaskId[];
     const found = new Map<string, Task | undefined>((await this.store.many(ids)).map(task => [task.id, task] as const));
-    const stills = lookAgain(acted, subject, found);
+    const closing = [
+      ...new Set(acted.flatMap(line => (line.kind === 'replaces' && line.task !== undefined ? [line.task] : []))),
+    ];
+    const parts =
+      closing.length === 0 ? new Map<string, readonly Task[]>() : await partsUnder(this.store, closing as TaskId[]);
+    const stills = lookAgain(acted, subject, found, id => parts.get(id) ?? []);
     const done: string[] = [];
     const left: string[] = [];
     for (const still of stills) {

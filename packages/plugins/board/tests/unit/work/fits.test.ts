@@ -14,7 +14,7 @@ import {
   specTemplate,
   withEmptyProjectLine,
 } from '../../../contract/index.ts';
-import { fitsPlanLines } from '../../../contract/work/fits-yes.ts';
+import { fitsPlanLines, yesAlsoLines } from '../../../contract/work/fits-yes.ts';
 
 const spec = (...lines: string[]): string =>
   `# Make spec\n\n## Goal\n\nShip it.\n\n## ${FITS_SECTION}\n\n${lines.join('\n')}\n`;
@@ -130,5 +130,19 @@ describe('a line copied with its backticks', () => {
     const lines = fitsPlanLines([{ kind: 'joins', task: 'F12', why: long, byFerretry: false }], () => 'Login page');
     expect(lines[1]?.length).toBeLessThan(200);
     expect(lines[1]?.endsWith('…')).toBe(true);
+  });
+});
+
+describe('the closing rows come first on the item', () => {
+  it('puts what closes a task above the waits, so it never falls into "and N more"', () => {
+    const rows = [
+      { kind: 'waits' as const, id: 'F2', title: 'A', building: false },
+      { kind: 'waits' as const, id: 'F3', title: 'B', building: false },
+      { kind: 'waits' as const, id: 'F4', title: 'C', building: false },
+      { kind: 'replaces' as const, id: 'F9', title: 'Old', building: false },
+    ];
+    const lines = yesAlsoLines(rows);
+    expect(lines[1]).toContain('closes Old');
+    expect(lines.at(-1)).toBe('- and 1 more');
   });
 });

@@ -370,3 +370,61 @@ describe('a change of mind with words only', () => {
     should(stored(world, F1).dependsOn.map(dependency => dependency.task.id)).deepEqual(['F2']);
   });
 });
+
+describe('a yes never closes work that is done or running (dominik)', () => {
+  const OWNER: BoardCaller = { kind: 'owner' };
+  const part = (id: string, parent: string, work: Partial<WorkBlock>, over: Partial<Task> = {}): Task =>
+    other(id, work, { parent: { id: parent as TaskId } as Task['parent'], ...over });
+
+  it('refuses to replace a task that is built and waits for its check', async () => {
+    const record = triage();
+    const world = workWorld([atSpec(record), other('F9', { stage: 'built' })]);
+    const said = await refusalOf(world.spec.write(F1, { markdown: plan(record, ['- replaces &F9: older try']) }, LEAD));
+    should(said).containEql('&F9 is built and waits for its check: write `waits for &F9`');
+  });
+
+  it('refuses to replace a parent whose part is being built, naming the part', async () => {
+    const record = triage();
+    const world = workWorld([
+      atSpec(record),
+      other('F9'),
+      part('F10', 'F9', { stage: 'work' }, { assignee: 'builder' }),
+    ]);
+    const said = await refusalOf(world.spec.write(F1, { markdown: plan(record, ['- replaces &F9: older try']) }, LEAD));
+    should(said).containEql('&F9 has a part (&F10) that is being built or built: write `waits for &F9`');
+  });
+
+  it('refuses a part that is only a part of a part, and lets a parent whose parts are only planned go', async () => {
+    const record = triage();
+    const deep = workWorld([
+      atSpec(record),
+      other('F9'),
+      part('F10', 'F9', { stage: 'plans' }),
+      part('F11', 'F10', { stage: 'built' }),
+    ]);
+    await refusalOf(deep.spec.write(F1, { markdown: plan(record, ['- replaces &F9: older try']) }, LEAD));
+    const planned = workWorld([atSpec(record), other('F9'), part('F10', 'F9', { stage: 'plans' })]);
+    await planned.spec.write(F1, { markdown: plan(record, ['- replaces &F9: older try']) }, LEAD);
+  });
+
+  it('at the yes: leaves a task out that became built, or whose part started, since the plan was written, and says so', async () => {
+    const record = triage();
+    const built = workWorld([atSpec(record), other('F9')]);
+    await built.spec.write(F1, { markdown: plan(record, ['- replaces &F9: older try']) }, LEAD);
+    built.store.cards.set('F9' as TaskId, other('F9', { stage: 'built' }));
+    await built.spec.approve(F1, {}, OWNER, 'answer-b1');
+    should(stored(built, 'F9' as TaskId).dropped).equal(null);
+    should(JSON.stringify(stored(built, F1).history.at(-1))).containEql(
+      'is built and waits for its check now: not replaced',
+    );
+
+    const parted = workWorld([atSpec(record), other('F9'), part('F10', 'F9', { stage: 'plans' })]);
+    await parted.spec.write(F1, { markdown: plan(record, ['- replaces &F9: older try']) }, LEAD);
+    parted.store.cards.set('F10' as TaskId, part('F10', 'F9', { stage: 'work' }, { assignee: 'builder' }));
+    await parted.spec.approve(F1, {}, OWNER, 'answer-b2');
+    should(stored(parted, 'F9' as TaskId).dropped).equal(null);
+    should(JSON.stringify(stored(parted, F1).history.at(-1))).containEql(
+      'has a part (&F10) that is being built or built now',
+    );
+  });
+});

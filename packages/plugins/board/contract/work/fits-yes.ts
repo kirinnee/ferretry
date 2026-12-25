@@ -67,7 +67,9 @@ export const fitsPlanLines = (
 /** The heading and one bullet per row; nothing at all when no row is given. */
 export const yesAlsoLines = (rows: readonly YesRow[]): readonly string[] => {
   if (rows.length === 0) return [];
-  const shown = rows.slice(0, YES_ROWS_SHOWN).map(row => `- ${rowText(row)}`);
+  // What CLOSES a task comes first: it must never be what falls into "and N more".
+  const closingFirst = [...rows.filter(row => row.kind === 'replaces'), ...rows.filter(row => row.kind !== 'replaces')];
+  const shown = closingFirst.slice(0, YES_ROWS_SHOWN).map(row => `- ${rowText(row)}`);
   const more = rows.length - shown.length;
   return [YES_ALSO_HEADING, ...shown, ...(more > 0 ? [`- and ${String(more)} more`] : [])];
 };

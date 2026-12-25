@@ -36,6 +36,18 @@ export const isBeingBuilt = (task: Task): boolean => {
   return work.stage === 'built' && work.proof !== undefined;
 };
 
+/**
+ * Why a yes may not CLOSE this task (`replaces`), or `undefined` when it may: a ferret is building it, it is built and its pull request
+ * waits for its check (the work is done, closing it throws that away), or one of its parts is being built or built (`drop` looks at the
+ * task alone, so the parent would close over them). `parts` are all the parts under it, at any depth.
+ */
+const underWayWords = (task: Task, parts: readonly Task[] = []): string | undefined => {
+  if (isBeingBuilt(task)) return 'is being built';
+  if (task.work?.stage === 'built') return 'is built and waits for its check';
+  const part = parts.find(each => !isFinished(each) && (isBeingBuilt(each) || each.work?.stage === 'built'));
+  return part === undefined ? undefined : `has a part (${formatTaskRef(part)}) that is being built or built`;
+};
+
 /** What the owner reads of where a task stands, in one or two words. */
 export const stateWords = (task: Task): string => {
   const stage = task.work?.stage;
@@ -55,6 +67,8 @@ export interface FitsContext {
   readonly ownerSaysYes: boolean;
   /** The loop a wait of the subject on this task would close (`&F1 -> &F7 -> &F1`), or `null`; absent when the board cannot say. */
   readonly cycle?: (id: string) => string | null;
+  /** Every part under a task, at any depth (what a `replaces` would close over); absent = none known. */
+  readonly parts?: (id: string) => readonly Task[];
 }
 
 /** The ways a line may not name its task, one sentence each, in the order the lines were written. */
@@ -89,9 +103,10 @@ export const judgeFits = (lines: readonly FitsLine[], context: FitsContext): rea
       );
       continue;
     }
-    if (line.kind === 'replaces' && isBeingBuilt(task)) {
+    const underWay = line.kind === 'replaces' ? underWayWords(task, context.parts?.(line.task)) : undefined;
+    if (underWay !== undefined) {
       faults.push(
-        `${formatTaskRef(task)} is being built: write \`waits for ${formatTaskRef(task)}\`, a yes never stops a ferret`,
+        `${formatTaskRef(task)} ${underWay}: write \`waits for ${formatTaskRef(task)}\`, a yes never stops a ferret`,
       );
       continue;
     }
@@ -120,6 +135,7 @@ export const lookAgain = (
   lines: readonly FitsLine[],
   subject: Pick<Task, 'projectId'>,
   found: ReadonlyMap<string, Task | undefined>,
+  partsOf: (id: string) => readonly Task[] = () => [],
 ): readonly FitsStill[] =>
   lines.map(line => {
     if (line.task === undefined || line.kind === 'waits') return { line };
@@ -135,10 +151,11 @@ export const lookAgain = (
         line,
         leftOut: `${formatTaskRef(task)} finished since the plan was written: not ${line.kind === 'joins' ? 'joined' : 'replaced'}`,
       };
-    if (line.kind === 'replaces' && isBeingBuilt(task))
+    const underWay = line.kind === 'replaces' ? underWayWords(task, partsOf(line.task)) : undefined;
+    if (underWay !== undefined)
       return {
         line,
-        leftOut: `${formatTaskRef(task)} is being built now: not replaced, a yes never stops a ferret (write \`waits for ${formatTaskRef(task)}\`)`,
+        leftOut: `${formatTaskRef(task)} ${underWay} now: not replaced, a yes never stops a ferret (write \`waits for ${formatTaskRef(task)}\`)`,
       };
     return { line };
   });
