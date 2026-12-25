@@ -16,6 +16,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
 } from 'react';
@@ -87,8 +88,14 @@ export function TapToLoad({ what, bytes, memory, says, children }: TapToLoadProp
     };
   }, [keepAbove]);
   const here = useMemo(() => ({ keep, tapped }), [keep, tapped]);
+  // Drawn now: remembered. Drawn and then not any more (it failed, or was let go): forgotten again, so its button to ask again stays.
+  const wasDrawn = useRef(0);
   useEffect(() => {
-    if (drawn > 0 && memory !== undefined) remember(drawnKeys, memory);
+    if (memory !== undefined) {
+      if (drawn > 0) remember(drawnKeys, memory);
+      else if (wasDrawn.current > 0) drawnKeys.delete(memory);
+    }
+    wasDrawn.current = drawn;
   }, [drawn, memory]);
   const loaded = mode === 'normal' || tapped || drawn > 0 || (memory !== undefined && drawnKeys.has(memory));
   if (loaded)
