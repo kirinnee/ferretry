@@ -61,6 +61,7 @@ import { openWorking, writeStamp } from '../board/working-index.ts';
 import { cycleCheck } from './blocks-service.ts';
 import { decidedOnTheWay, type HisPress, pressNote, pressReason, smallAndSafe, takesHisPress } from './his-press.ts';
 import { waitingOn } from './dependencies.ts';
+import type { LoopDecision } from '../../../contract/loops-file.ts';
 import { loopLine } from './loop-decisions.ts';
 import { asksMergedGreen } from './github-moves.ts';
 import {
@@ -99,6 +100,8 @@ export interface SpecApprovalDraft {
   readonly reasons: readonly string[];
   /** The one line "Loop: no. <why>" when the task was decided loop or no loop (`loops.json`), read fresh; absent when none was. The plan item shows it under the goals. */
   readonly loop?: string;
+  /** The decision is "no loop": no rounds build it, so nothing on the item may promise another ferret's check or name when rounds stop. */
+  readonly noLoop?: true;
 }
 
 /** The once-per-topic word: its words are the topic's alone and name no task, so every task that needs it raises the same agenda. */
@@ -855,14 +858,15 @@ export class SpecService {
     }
     try {
       if (decided.approver === 'owner') {
-        const loop = await this.loopLineOf(task.id);
+        const loop = await this.loopDecisionOf(task.id);
         await this.asks.approval({
           task,
           topic: decided.topic,
           version: spec.version,
           markdown: spec.markdown ?? '',
           reasons: decided.reasons.map(reason => reason.code),
-          ...(loop === undefined ? {} : { loop }),
+          ...(loop === undefined ? {} : { loop: loopLine(loop) }),
+          ...(loop?.loop === 'no' ? { noLoop: true as const } : {}),
         });
       }
     } catch (error) {
@@ -874,10 +878,10 @@ export class SpecService {
     }
   }
 
-  /** The line of the loop decision for the plan item, or `undefined` (none made, or the file cannot be read: the item says nothing by guess). */
-  private async loopLineOf(id: TaskId): Promise<string | undefined> {
+  /** The loop decision for the plan item, or `undefined` (none made, or the file cannot be read: the item says nothing by guess). */
+  private async loopDecisionOf(id: TaskId): Promise<LoopDecision | undefined> {
     const decision = await this.ports.loops?.of(id).catch(() => undefined);
-    return decision === undefined || decision === 'unreadable' ? undefined : loopLine(decision);
+    return decision === 'unreadable' ? undefined : decision;
   }
 
   /**

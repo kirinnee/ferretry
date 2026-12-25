@@ -16,6 +16,7 @@ import { needsRounds } from '../../../daemon/lib/work/needs-rounds.ts';
 import type { HisPress } from '../../../daemon/lib/work/his-press.ts';
 import { specEntry } from '../../../daemon/lib/work/spec-service.ts';
 import { boardTask, DIRECTORY, MACHINE, NOW } from '../../support/board.ts';
+import { MemoryLoopDecisions } from '../../support/loop-decisions.ts';
 import { workWorld } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
 
@@ -87,6 +88,21 @@ describe('SpecService.write', () => {
     should(task.worldBlocks?.[0]).containEql({ kind: 'decision', on: null, freedBy: 'spec-approval' });
     should(task.worldBlocks?.[0]?.freedAt).equal(undefined);
     should(task.worldBlocks?.[0]?.note).containEql('spec:F1:v1');
+  });
+
+  it('should tell the owner’s item the loop decision, and "no loop" as a fact of its own', async () => {
+    const record = triage();
+    for (const loop of ['yes', 'no'] as const) {
+      const loops = new MemoryLoopDecisions('on');
+      loops.rows.set('F1', { loop, why: 'easy to see', by: 'ferret', at: NOW });
+      const world = workWorld([atSpec(record)], { loops });
+      await world.spec.write(F1, { markdown: spec(record) }, LEAD);
+      should(world.raised.approvals[0]?.loop).equal(`Loop: ${loop}. easy to see.`);
+      should(world.raised.approvals[0]?.noLoop).equal(loop === 'no' ? true : undefined);
+    }
+    const damaged = workWorld([atSpec(record)], { loops: new MemoryLoopDecisions('unreadable') });
+    await damaged.spec.write(F1, { markdown: spec(record) }, LEAD);
+    should(damaged.raised.approvals[0]).not.have.any.keys('loop', 'noLoop');
   });
 
   it('should refuse a spec that lacks a section, naming it, and one written at the wrong stage or before triage', async () => {
