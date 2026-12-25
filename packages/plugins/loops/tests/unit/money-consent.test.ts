@@ -22,7 +22,7 @@ const context = (body: unknown, tokenClass = 'device', claim?: Claim): CallConte
     params: new Map([['task', 'F12']]),
   }) as unknown as CallContext;
 
-function world(shown = snapshot) {
+function world(shown = snapshot, names: Readonly<Record<string, string>> = {}) {
   const writes: string[] = [];
   const routes = moneyRoutes({
     snapshot: async () => shown,
@@ -32,6 +32,7 @@ function world(shown = snapshot) {
     detach: async () => {
       writes.push('detach');
     },
+    label: async (ferret: string) => names[ferret],
   });
   return {
     writes,
@@ -124,5 +125,28 @@ describe('only the paired person can end a money hold', () => {
     const w = world();
     await expect(w.allow(context({ ...consent, proof: true }))).rejects.toMatchObject({ status: 400 });
     expect(w.writes).toEqual([]);
+  });
+
+  test('f: every passkey sentence names the task and the exact amount, and the ferret by its call name (else its id in backticks)', async () => {
+    const summaryOf = async (run: () => Promise<unknown>): Promise<string> => {
+      try {
+        await run();
+      } catch (caught) {
+        return String(((caught as { extra?: { demand?: { summary?: string } } }).extra?.demand ?? {}).summary);
+      }
+      throw new Error('a passkey was not asked for');
+    };
+    const small = { ...consent, amountUsd: 3 };
+    const named = world({ ...snapshot, ...small }, { invented: 'Maple' });
+    const taken = await summaryOf(() => named.detach(context({ ...small, ferret: 'invented' })));
+    expect(taken).toContain('Maple');
+    expect(taken).toContain('F12');
+    expect(taken).toContain('$3.00');
+    expect(taken).not.toContain('this ferret');
+    const bare = world({ ...snapshot, ...small });
+    expect(await summaryOf(() => bare.detach(context({ ...small, ferret: 'invented' })))).toContain('`invented`');
+    const more = await summaryOf(() => world().allow(context(consent)));
+    expect(more).toContain('F12');
+    expect(more).toContain('$25.00');
   });
 });

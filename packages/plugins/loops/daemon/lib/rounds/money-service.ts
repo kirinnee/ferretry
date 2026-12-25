@@ -793,6 +793,11 @@ export class MoneyService implements RoundMoney {
     });
   }
 
+  /** The call name of a ferret, for the sentences a passkey is asked with; nothing when it is not known. */
+  async label(ferret: string): Promise<string | undefined> {
+    return (await this.deps.ferrets.get(ferret as FerretId))?.name;
+  }
+
   /** Freeze the last snapshot immediately. Clearing the core stamp happens after releasing the money queue. */
   async detach(task: string, consent: MoneyConsent, ferret: string): Promise<void> {
     await this.one(async () => {

@@ -88,7 +88,8 @@ export function moneyStopSentence(
   if (usedUsd >= limitUsd) return moneyLimitSentence(scope, usedUsd, limitUsd, setBy);
   if (passes === true) return moneyKeptSentence(scope, usedUsd, limitUsd, { next: 'card' });
   // Not passing: either not even one reserve fits ("too little"), or one fits and this task's own ferrets fill the rest.
-  return limitUsd - usedUsd >= reserveFor(limitUsd)
+  // In cents: 3 - 2.7 is 0.2999… in floating point, yet exactly one reserve (0.30) is left and it fits.
+  return Math.round((limitUsd - usedUsd) * 100) >= Math.round(reserveFor(limitUsd) * 100)
     ? moneyKeptSentence(scope, usedUsd, limitUsd, { own: true, next: 'card' })
     : moneyNearSentence(scope, usedUsd, limitUsd);
 }

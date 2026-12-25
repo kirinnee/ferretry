@@ -2,7 +2,7 @@
 import { ApiError } from '@ferretry/kernel/contract';
 import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { MoneyRecovery, MoneyRecoveryRun } from '../../../contract/money-recovery.ts';
-import { moneyDayRecovery, moneyStopSentence } from '../../../contract/money-words.ts';
+import { moneyDayRecovery, moneyLeadEndedSentence, moneyStopSentence } from '../../../contract/money-words.ts';
 import type { MoneyService } from './money-service.ts';
 import type { MoneyStore, MoneyStop } from './money-store.ts';
 import type { RunStore } from './run-store.ts';
@@ -15,6 +15,34 @@ export function moneyRecovery(input: {
   readonly board: Pick<RoundBoard, 'facts' | 'hold'>;
   readonly ferrets: Pick<FerretsApi, 'get'>;
 }) {
+  /** Who can start the rounds again after Go on: a lead that works, one that has ended, one that is gone, or one that could not be read. */
+  const leadOf = async (
+    lead: string,
+  ): Promise<
+    | { readonly kind: 'alive' }
+    | { readonly kind: 'ended'; readonly id: string; readonly name: string }
+    | { readonly kind: 'gone' }
+    | { readonly kind: 'unread' }
+  > => {
+    try {
+      const record = await input.ferrets.get(lead as FerretId);
+      if (record === undefined) return { kind: 'gone' };
+      return record.state === 'stopped'
+        ? { kind: 'ended', id: record.id as string, name: record.name }
+        : { kind: 'alive' };
+    } catch {
+      return { kind: 'unread' };
+    }
+  };
+  /** The owner pressed Go on and the board took it (the task is at work, no stop on it, no newer run): the lead is the one to start the rounds. */
+  const goneOn = async (
+    run: MoneyStop['runs'][number],
+    board: { readonly stage?: string; readonly hold?: unknown; readonly lastReason?: string },
+  ): Promise<boolean> =>
+    (await input.store.run(run.task, run.generation))?.stopKey == null &&
+    board.hold === undefined &&
+    board.stage === 'work' &&
+    board.lastReason?.startsWith('more rounds') === true;
   const settled = async (run: MoneyStop['runs'][number]): Promise<boolean> => {
     const latest = await input.runs.get(run.task);
     if (latest === undefined || latest.generation !== run.generation) return true;
@@ -24,12 +52,9 @@ export function moneyRecovery(input: {
       ['done', 'dropped', 'superseded', 'built', 'proven', 'failed'].includes(board.stage ?? '')
     )
       return true;
-    return (
-      (await input.store.run(run.task, run.generation))?.stopKey == null &&
-      board.hold === undefined &&
-      board.stage === 'work' &&
-      board.lastReason?.startsWith('more rounds') === true
-    );
+    // Answered only while somebody can start the rounds again: a message from Loops never starts a ferret that has ended, so with the
+    // lead ended, gone or unreadable the task still waits on the owner, and the page must not say that nothing does.
+    return (await goneOn(run, board)) && (await leadOf(latest.lead)).kind === 'alive';
   };
   return {
     pending: async (key: string): Promise<boolean> => {
@@ -90,6 +115,22 @@ export function moneyRecovery(input: {
                 state: 'unreadable',
                 sentence: 'This run could not be read. Its work is kept. Try again.',
               };
+            if (await goneOn(run, board)) {
+              const waiting = await leadOf(latest.lead);
+              return {
+                ...named,
+                state: 'allowed',
+                recovery: 'task',
+                sentence:
+                  waiting.kind === 'ended'
+                    ? moneyLeadEndedSentence(waiting.name)
+                    : waiting.kind === 'gone'
+                      ? 'The ferret that led this task is gone. Give the task to another ferret.'
+                      : 'We could not read whether the ferret that leads this task still runs.',
+                ...(waiting.kind === 'ended' ? { lead: { id: waiting.id, name: waiting.name, ended: true } } : {}),
+                canChangeTask: false,
+              };
+            }
             const money = await input.money.snapshot(run.task);
             const state =
               saved?.stopKey === stop.key
