@@ -10,6 +10,7 @@ const service = (over: Partial<BuiltFirstPorts>) =>
   new BuiltFirstService({
     ferret: async () => ({ name: 'nova', folder: '/work/shop', helper: false }),
     standing: async () => ({ kind: 'none' }),
+    hisPress: async () => undefined,
     rounds: async (): Promise<RoundsHere> => ({ kind: 'possible' }),
     roundStart: async (task: { id: string }, who: { folder: string }) =>
       `fy round start ${task.id} --folder ${who.folder}`,

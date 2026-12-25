@@ -55,6 +55,7 @@ import type { BoardWrite, WriteStamp } from '../board/ports.ts';
 import { requireStanding, withEvent } from '../board/task-actions.ts';
 import { openWorking, writeStamp } from '../board/working-index.ts';
 import { cycleCheck } from './blocks-service.ts';
+import { type HisPress, pressNote, pressReason, smallAndSafe, takesHisPress } from './his-press.ts';
 import { waitingOn } from './dependencies.ts';
 import {
   approvalAnswer,
@@ -123,6 +124,11 @@ export interface SpecEffects {
    * when the lead could not be told FOR NOW: the answer is then not finished and its caller tries it again.
    */
   told?(event: SpecTold): Promise<void>;
+  /**
+   * The owner's "Build it" that is the yes to this task's plan already (`his-press.ts`), if there is one. Absent, or a read that fails:
+   * he is asked, as ever.
+   */
+  hisPress?(task: Task, ferret: string): Promise<HisPress | undefined>;
 }
 
 /** What the owner decided about a plan, for the line the task's lead is told. */
@@ -211,6 +217,7 @@ export class SpecService {
     caller: BoardCaller,
     requestId?: string,
   ): Promise<WorkSpecResponse> {
+    const press = await this.hisPress(id, caller);
     const done = await this.act(id, caller, requestId, { spec: request }, async (held, context) => {
       const work = this.requireTriaged(held);
       if (work.stage !== 'spec')
@@ -232,6 +239,10 @@ export class SpecService {
         { type: 'spec-written', version, bytes: next.spec?.bytes ?? 0, approver: decided.approver },
         context,
       );
+      if (press !== undefined && takesHisPress(written, version, decided.reasons, press)) {
+        const said = withEvent(written, { type: 'note', text: pressNote(press) }, context);
+        return await this.approved(said, { ...decided, reasons: [pressReason(held, press)] }, 'owner', context);
+      }
       return free ? await this.approved(written, decided, 'none', context) : this.waiting(written, decided, context);
     });
     // A newer version replaces the question about the older one: the owner is asked about the spec that stands.
@@ -617,6 +628,15 @@ export class SpecService {
         'invalid',
         `the spec lacks ${missing.map(name => `"${name}"`).join(', ')}: write each as a \`## Section\` with words under it`,
       );
+  }
+
+  /** His press on an item of the ferret that writes this plan, looked for only where one can count. */
+  private async hisPress(id: TaskId, caller: BoardCaller): Promise<HisPress | undefined> {
+    if (this.effects.hisPress === undefined || caller.kind !== 'ferret') return undefined;
+    const task = await this.ports.store.get(id);
+    if (task === undefined || (task.assignee ?? task.owner) !== caller.ferret) return undefined;
+    if (task.work.spec !== undefined || !smallAndSafe(task)) return undefined;
+    return await this.effects.hisPress(task, caller.ferret).catch(() => undefined);
   }
 
   /** WHO may say yes: the model's approver, decided from the stored spec. A helper never does. */
