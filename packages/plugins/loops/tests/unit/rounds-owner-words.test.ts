@@ -8,10 +8,7 @@ import {
   ownerWordsOf,
   PART_BUDGET,
   WISH_BUDGET,
-  withOwnerWords,
 } from '../../daemon/lib/rounds/owner-words.ts';
-import { HEAD_A, HEAD_B } from '../support/rounds-facts.ts';
-import { review, rig, toReviewing } from '../support/rounds-rig.ts';
 
 const OWNER = { kind: 'owner' } as const;
 const LEAD = { kind: 'ferret', name: 'maelee', ferret: 'fy-lead' } as const;
@@ -217,10 +214,7 @@ describe('how they stand in a prompt', () => {
     expect(said('design-reviewer')).toContain('that decides your answer');
   });
 
-  test('the quick fixer only runs tools: its prompt stays as it was', () => {
-    expect(withOwnerWords('run fmt', { role: 'fixer', slot: 'quick-fix' }, 'F1', wishOf('a wish'))).toBe('run fmt');
-    expect(withOwnerWords('fix it', { role: 'fixer', slot: 'worker' }, 'F1', wishOf('a wish'))).toContain('> a wish');
-  });
+});
 });
 
 describe('a long wish', () => {
@@ -260,54 +254,5 @@ describe('a long wish', () => {
     const block = ownerWordsBlock('builder', 'F2', { ...wishOf('a wish'), part: 'p'.repeat(60_000) });
     expect(block).toContain('(cut here: read the rest with `fy task show F2`)');
     expect(size(block)).toBeLessThan(PART_BUDGET + 3_000);
-  });
-});
-
-describe('through the runner', () => {
-  test('the builder and the reviewer are started with them, and a later visit has them again, the newest word included', async () => {
-    const r = await rig();
-    r.fakes.words = wishOf('Shorten long slugs.');
-    const reviewer = await toReviewing(r, HEAD_A);
-    expect(r.fakes.started[0]?.prompt).toContain('> Shorten long slugs.');
-    expect(r.fakes.started[1]?.prompt).toContain('> Shorten long slugs.');
-    expect(r.fakes.started[1]?.prompt).toContain('BEFORE ANYTHING ELSE');
-    await review(r, reviewer, 1, HEAD_A, 'ready');
-    r.fakes.words = wishOf('Shorten long slugs.', 'Never cut a word.');
-    r.fakes.head = { ok: true, value: HEAD_B };
-    await r.ticks(1);
-    const moved = r.fakes.sent.find(each => each.ferret === reviewer && each.message.includes(HEAD_B))?.message ?? '';
-    expect(moved).toContain('> Shorten long slugs.');
-    expect(moved).toContain('> Never cut a word.');
-    expect(moved).toContain('BEFORE ANYTHING ELSE');
-  });
-
-  test("a message to a reviewer is never cut: 2,000 characters of the owner's words arrive whole", async () => {
-    const r = await rig();
-    const long = `${'a long wish of the owner. '.repeat(80)}END`;
-    r.fakes.words = wishOf('first');
-    const reviewer = await toReviewing(r, HEAD_A);
-    await review(r, reviewer, 1, HEAD_A, 'ready');
-    r.fakes.words = wishOf('first', long);
-    r.fakes.head = { ok: true, value: HEAD_B };
-    await r.ticks(1);
-    const moved = r.fakes.sent.find(each => each.ferret === reviewer && each.message.includes(HEAD_B))?.message ?? '';
-    expect(long.length).toBeGreaterThan(2000);
-    expect(moved).toContain(long);
-    expect(moved.endsWith('…')).toBe(false);
-  });
-
-  test('a Board that cannot say the words starts nobody: the role starts on a later tick, with them', async () => {
-    const r = await rig();
-    r.fakes.words = wishOf('Shorten long slugs.');
-    const answers = r.fakes.board.words;
-    r.fakes.board.words = async () => {
-      throw new Error('the Board is not running');
-    };
-    await r.ticks(3);
-    expect(r.fakes.started).toEqual([]);
-    r.fakes.board.words = answers;
-    await r.ticks(1);
-    expect(r.fakes.started.map(each => each.requestId)).toEqual(['round:F12:1:builder']);
-    expect(r.fakes.started[0]?.prompt).toContain('> Shorten long slugs.');
   });
 });

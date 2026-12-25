@@ -1,119 +1,13 @@
-/**
- * A builder gets its 90 minutes and a reviewer its 45 (lizzette, 24 Dec 2026: "a real fault for Work"). The runner takes the
- * SMALLER of a role's own time (`ROUND_TIMES`: builder 90, reviewer 45) and the limit adapter's `roleMs`. The adapter used to
- * hand over the project's `run.minutes` even when nobody set it (the schema default, 30), so a builder was stopped at 30 minutes
- * and a reviewer at 30. These tests drive the REAL runner with the REAL limit adapter and a moved clock; the rig's own fake limit
- * (30 minutes) is replaced, because that fake is what hid the fault.
- */
+/** `run.minutes` of a project file: what a change of it means to the owner, and what `fy loop settings` says of it. */
 import { describe, expect, test } from 'bun:test';
 import { renderSettings } from '../../cli/lib/render.ts';
-import { limitsAdapter } from '../../daemon/lib/rounds/adapters.ts';
 import { LoopSettings } from '../../daemon/lib/settings.ts';
 import {
   DEFAULT_PROJECT_LOOP_SETTINGS,
   PROJECT_SETTINGS_RULES,
   ProjectLoopSettingsSchema,
-  type ProjectLoopSettings,
   settingsLoosens,
 } from '../../contract/index.ts';
-import { HEAD_A } from '../support/rounds-facts.ts';
-import { rig, toReviewing } from '../support/rounds-rig.ts';
-
-const min = (n: number): number => n * 60_000;
-
-/** What the daemon reads for a project: no file (`undefined`), or the parsed file (defaults filled in for what it does not name). */
-const rigWith = (project: () => ProjectLoopSettings | undefined) =>
-  rig(undefined, fakes => {
-    fakes.limits = limitsAdapter({
-      reconciler: { startGate: async () => ({ open: true as const }) },
-      machine: () => undefined,
-      project,
-    });
-  });
-
-const FILES: readonly (readonly [string, () => ProjectLoopSettings | undefined])[] = [
-  ['no project file', () => undefined],
-  ['a project file that does not name run.minutes', () => ProjectLoopSettingsSchema.parse({ concurrentRuns: 4 })],
-];
-
-for (const [name, project] of FILES) {
-  describe(`${name}: a role has only its own clock`, () => {
-    test('a builder is alive at 31 and at 89 minutes and stopped at 91', async () => {
-      const r = await rigWith(project);
-      await r.ticks(2);
-      const builder = r.fakes.ferretOf(1, 'builder');
-      r.fakes.advance(min(31));
-      await r.ticks(1);
-      expect((await r.round(1))?.missed).toBe(false);
-      expect(r.fakes.stopped).not.toContain(builder);
-      r.fakes.advance(min(58)); // 89 minutes after its start
-      await r.ticks(1);
-      expect((await r.round(1))?.missed).toBe(false);
-      expect(r.fakes.stopped).not.toContain(builder);
-      r.fakes.advance(min(2)); // 91
-      await r.ticks(1);
-      expect((await r.round(1))?.missed).toBe(true);
-      expect(r.fakes.stopped).toContain(builder);
-    });
-
-    test('a reviewer is alive at 31 minutes and missed at 46', async () => {
-      const r = await rigWith(project);
-      await toReviewing(r, HEAD_A);
-      r.fakes.advance(min(31));
-      await r.ticks(1);
-      expect((await r.round(1))?.missed).toBe(false);
-      r.fakes.advance(min(15)); // 46
-      await r.ticks(1);
-      expect((await r.round(1))?.missed).toBe(true);
-    });
-  });
-}
-
-describe('a project file that NAMES run.minutes keeps its number for the rounds', () => {
-  test('15 minutes: a builder is alive at 14 and stopped at 16', async () => {
-    const r = await rigWith(() => ProjectLoopSettingsSchema.parse({ run: { minutes: 15 } }));
-    await r.ticks(2);
-    const builder = r.fakes.ferretOf(1, 'builder');
-    r.fakes.advance(min(14));
-    await r.ticks(1);
-    expect((await r.round(1))?.missed).toBe(false);
-    r.fakes.advance(min(2));
-    await r.ticks(1);
-    expect((await r.round(1))?.missed).toBe(true);
-    expect(r.fakes.stopped).toContain(builder);
-  });
-
-  test('30 minutes NAMED is kept too: a builder is stopped at 31 (the default 30 is not "named")', async () => {
-    const r = await rigWith(() => ProjectLoopSettingsSchema.parse({ run: { minutes: 30 } }));
-    await r.ticks(2);
-    r.fakes.advance(min(31));
-    await r.ticks(1);
-    expect((await r.round(1))?.missed).toBe(true);
-  });
-
-  test('120 minutes named never makes a role live longer than its own clock: a builder is stopped at 91', async () => {
-    const r = await rigWith(() => ProjectLoopSettingsSchema.parse({ run: { minutes: 120 } }));
-    await r.ticks(2);
-    r.fakes.advance(min(91));
-    await r.ticks(1);
-    expect((await r.round(1))?.missed).toBe(true);
-  });
-});
-
-describe('the limit adapter says what it bounds', () => {
-  test('roleMs is no bound (infinite) unless the project file names run.minutes', () => {
-    const adapter = (project: () => ProjectLoopSettings | undefined) =>
-      limitsAdapter({
-        reconciler: { startGate: async () => ({ open: true as const }) },
-        machine: () => undefined,
-        project,
-      });
-    expect(adapter(() => undefined).roleMs('p')).toBe(Number.POSITIVE_INFINITY);
-    expect(adapter(() => ProjectLoopSettingsSchema.parse({})).roleMs('p')).toBe(Number.POSITIVE_INFINITY);
-    expect(adapter(() => ProjectLoopSettingsSchema.parse({ run: { minutes: 15 } })).roleMs('p')).toBe(min(15));
-    expect(adapter(() => ProjectLoopSettingsSchema.parse({ run: { minutes: 30 } })).roleMs('p')).toBe(min(30));
-  });
-});
 
 describe('what a change of run.minutes means for the owner', () => {
   const judged = settingsLoosens(PROJECT_SETTINGS_RULES, DEFAULT_PROJECT_LOOP_SETTINGS);

@@ -3,17 +3,14 @@
  * (3 of 3 in the real wishes), so the longest message to a lead, `<task>: ` included, is 300 characters, whoever builds its parts.
  */
 import { describe, expect, test } from 'bun:test';
-import { HEAD_A } from '../support/rounds-facts.ts';
-import { review, rig } from '../support/rounds-rig.ts';
+import { helpersLines } from '../../daemon/lib/rounds/ended-helpers.ts';
 import {
   LEAD_MESSAGE_MAX,
   clip,
   forLead,
-  helpersWords,
   passWords,
   tripWords,
 } from '../../daemon/lib/rounds/lead-words.ts';
-import { busyToLead, startedToLead } from '../../daemon/lib/rounds/step-failing.ts';
 
 const LONG = 'a reason that goes on and on without any end because somebody wrote a whole paragraph into it '.repeat(
   12,
@@ -94,53 +91,33 @@ describe('the words to a lead are short', () => {
     }
   });
 
-  test('the waits and starts, and any other long line, fit', () => {
-    for (const cause of ['load', 'memory', 'daemon-memory', 'disk'] as const) {
-      expect(forLead('F123456789', busyToLead(12, 'design-reviewer', cause)).length).toBeLessThanOrEqual(
-        LEAD_MESSAGE_MAX,
-      );
-    }
-    expect(forLead('F123456789', startedToLead(12, 'design-reviewer')).length).toBeLessThanOrEqual(LEAD_MESSAGE_MAX);
+  test('any other long line fits', () => {
     const cut = forLead('F1', LONG);
     expect(cut.length).toBeLessThanOrEqual(LEAD_MESSAGE_MAX);
     expect(cut.endsWith('fy round show F1')).toBe(true);
   });
 
-  test('the helpers that stop: all names when they fit, else a count, and always how to go on with one', () => {
-    expect(helpersWords('F1', ['oak', 'elm'])).toContain('stop too: oak, elm. ');
-    for (const count of [1, 9, 60])
-      for (const name of ['oak', 'a-long-name-of-a-helper', 'x'.repeat(200)]) {
-        const text = helpersWords('F123456789', Array<string>(count).fill(name));
-        expect(forLead('F123456789', text)).toBe(`F123456789: ${text}`);
-        expect(text).toContain('fy resume <name>');
-        expect(text).toContain('the folders are in the notes of F123456789');
-      }
-    expect(helpersWords('F1', Array<string>(60).fill('maple'))).toMatch(/maple and \d+ more\./u);
-    expect(helpersWords('F1', ['x'.repeat(200), 'oak'])).toContain('stop too: 2. ');
+  test('the helpers that stop: few by name, many by their number, and always how to go on with one', () => {
+    const said = (names: readonly string[]) => {
+      const [line] = helpersLines(
+        { task: 'F123456789', generation: 1, lead: 'fy-lead' } as never,
+        { round: 1, visit: 1 },
+        names.map((name, at) => ({ id: `fy-${String(at)}`, name, folder: '/work/x', person: false })) as never,
+      );
+      return line?.message.type === 'text' ? line.message.text : '';
+    };
+    expect(said([])).toBe('');
+    expect(said(['oak', 'elm'])).toContain('oak, elm');
+    for (const names of [['oak'], Array<string>(9).fill('a-long-name-of-a-helper'), Array<string>(60).fill('x'.repeat(200))]) {
+      const text = said(names);
+      expect(text).toContain('fy resume');
+      expect(forLead('F123456789', text)).toBe(`F123456789: ${text}`);
+    }
   });
 
   test('clip cuts at a word and never makes a part longer', () => {
     expect(clip('short', 10)).toBe('short');
     expect(clip('one two three four', 10).length).toBeLessThanOrEqual(10);
     expect(clip('one two three four', 10).endsWith('…')).toBe(true);
-  });
-});
-
-describe('every message a run sends to its lead', () => {
-  test('a run that passes sends nothing taller than the limit', async () => {
-    const r = await rig();
-    await r.ticks(1);
-    await r.ticks(1);
-    r.fakes.end(r.fakes.ferretOf(1, 'builder'));
-    r.fakes.head = { ok: true, value: HEAD_A };
-    await r.ticks(1);
-    await r.ticks(1);
-    await review(r, r.fakes.ferretOf(1, 'reviewer-0'), 1, HEAD_A, 'ready');
-    r.fakes.checks = { kind: 'read', checks: [{ name: 'lint', sha: HEAD_A, status: 'pass' }] };
-    await r.ticks(2);
-    expect((await r.run())?.state).toBe('passed');
-    const toLead = r.fakes.sent.filter(each => each.ferret === 'fy-lead');
-    expect(toLead.length).toBeGreaterThan(0);
-    for (const each of toLead) expect(String(each.message).length).toBeLessThanOrEqual(LEAD_MESSAGE_MAX);
   });
 });

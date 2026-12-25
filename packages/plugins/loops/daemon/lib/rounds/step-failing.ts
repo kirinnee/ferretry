@@ -93,12 +93,9 @@ export class StepFailing {
 
   constructor(private readonly deps: StepFailingDeps) {}
 
-  /** What one look of a run returned: a wait for a lead nobody can read is a standstill, a refused start is its own call, anything else worked. */
-  async looked(run: Run, outcome: StepOutcome): Promise<void> {
-    if (outcome?.kind === 'waits' && outcome.reason === 'lead-unknown')
-      return await this.stuck(run, { kind: 'lead-record' });
-    if (outcome?.kind === 'waits' && outcome.reason === 'start-refused') return;
-    await this.worked(run);
+  /** The record of the ferret that leads the task cannot be read. */
+  async leadUnread(run: Run): Promise<void> {
+    await this.stuck(run, { kind: 'lead-record' });
   }
 
   /** A step threw (the error itself belongs to the log). Never throws. */

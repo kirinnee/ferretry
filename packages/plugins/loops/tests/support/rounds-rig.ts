@@ -1,35 +1,32 @@
 import type { Result } from '@ferretry/std';
 import { err, ok } from '@ferretry/std';
-import type { ChecksRead, RequiredChecks } from '@ferretry/plugin-pulls/contract';
-import type { RoundRunConfig } from '../../contract/index.ts';
+import { type BreakerReason, OWNER_CHOICES, type RoundRole, type RoundRunConfig } from '../../contract/index.ts';
 import { RoundStore } from '../../daemon/lib/round-store.ts';
-import { Ledger } from '../../daemon/lib/rounds/ledger.ts';
+import { Ledger, type OutboxEntry } from '../../daemon/lib/rounds/ledger.ts';
 import type {
-  CommandResult,
   RoleStanding,
   RoundBoard,
-  RoundCi,
-  RoundCommands,
   RoundFerrets,
   RoundGit,
   RoundLimits,
-  RoundMakers,
   RoundWake,
   StartRefusal,
   TaskFacts,
 } from '../../daemon/lib/rounds/ports.ts';
-import type { LoopElsewhere } from '../../daemon/lib/rebuild/ports.ts';
+import type { PassWords } from '../../daemon/lib/rebuild/ports.ts';
+import { lookAfterTheLoops } from '../../daemon/lib/rounds/after-the-loops.ts';
+import { OutboxDelivery } from '../../daemon/lib/rounds/outbox-delivery.ts';
 import type { OwnerWords } from '../../daemon/lib/rounds/owner-words.ts';
+import { helpersLines } from '../../daemon/lib/rounds/ended-helpers.ts';
 import { EndedRuns } from '../../daemon/lib/rounds/ended-runs.ts';
 import { type LastStart, type RoundFamily, RunFamily } from '../../daemon/lib/rounds/run-family.ts';
 import { RunStore } from '../../daemon/lib/rounds/run-store.ts';
-import { RoundRunner } from '../../daemon/lib/rounds/runner.ts';
 import { RunsService } from '../../daemon/lib/rounds/runs-service.ts';
 import { LoopsStore } from '../../daemon/lib/store.ts';
 import { facts, HEAD_0 } from './rounds-facts.ts';
 import { world } from './world.ts';
 
-/** Everything the runner reaches, as plain fakes a test steers: the clock, the head, CI, the ferrets and the lead's inbox. The owner's item is NOT here: the owner-items reconcile raises it. */
+/** What stands outside of the loop, as plain fakes a test steers: the clock, the head, the ferrets and the lead's inbox. The owner's item is NOT here: the owner-items reconcile raises it. */
 export class Fakes {
   now = 1_000_000;
   task: TaskFacts | undefined = facts();
@@ -52,22 +49,11 @@ export class Fakes {
   sent: { ferret: string; sendId: string; message: string }[] = [];
   gateRefusal: string | undefined;
   ceiling = { machine: 8, project: 4 };
-  roleMs = 30 * 60_000;
-  commandResults = new Map<string, CommandResult>();
   ran: string[] = [];
   /** The commits the commands were checked out at, one entry per snapshot. */
   snapshots: string[] = [];
-  /** A snapshot that cannot be made answers this sentence. */
-  snapshotRefusal: string | undefined;
-  closed = 0;
-  /** Every command the fake runs takes this long on the clock. */
-  commandTakes = 0;
-  /** A command that waits on this before it answers: a check that is still running while the world moves on. */
-  commandGate: Promise<void> | undefined;
   /** The lead's inbox refuses this many sends (nothing is recorded for a refused one) before it takes them again. */
   wakeRefusals = 0;
-  checks: ChecksRead = { kind: 'read', checks: [] };
-  required: RequiredChecks = { kind: 'unprotected' };
   warnings: string[] = [];
   /** The log lines that are no warning. */
   said: string[] = [];
@@ -88,10 +74,10 @@ export class Fakes {
       this.notes.push(text);
     },
   };
-  /** The Board's stage moves a breaker trip asked for, and what the Board answers (E2 is not merged: the real adapter says no). */
+  /** The Board's stage moves a stop asked for, and what the Board answers. */
   staged: { task: string; stage: 'stalled' | 'failed'; reason: string; ask: string }[] = [];
   stageResult: { moved: true } | { moved: false; reason: string } = { moved: true };
-  /** What the Board's `hold` port answers (the runner does not read it; the owner-items reconcile does). */
+  /** What the Board's `hold` port answers (a stop's words read it, and the owner-items reconcile does). */
   held: Awaited<ReturnType<RoundBoard['hold']>> = undefined;
   ferrets: RoundFerrets = {
     start: async request => {
@@ -140,28 +126,6 @@ export class Fakes {
   /** The timers a look waits by; a test fires them by hand. */
   timers = new Set<() => void>();
   git: RoundGit = { head: async () => this.head };
-  ci: RoundCi = {
-    checksOn: async () => this.checks,
-    required: async () => this.required,
-  };
-  commands: RoundCommands = {
-    reaches: () => true,
-    open: async (_lead, _folder, sha) => {
-      if (this.snapshotRefusal !== undefined) return err(this.snapshotRefusal);
-      this.snapshots.push(sha);
-      return ok({
-        run: async ({ command }) => {
-          this.ran.push(command);
-          await this.commandGate;
-          this.now += this.commandTakes;
-          return this.commandResults.get(command) ?? { exitCode: 0, timedOut: false, tail: 'ok' };
-        },
-        close: async () => {
-          this.closed += 1;
-        },
-      });
-    },
-  };
   wake: RoundWake = {
     send: async (ferret, sendId, message) => {
       if (this.wakeRefusals > 0) {
@@ -172,26 +136,11 @@ export class Fakes {
       return true;
     },
   };
-  /** Who makes each runtime the tests name. */
-  makerByRuntime = new Map([
-    ['claude-build', 'anthropic'],
-    ['codex-review', 'openai'],
-    ['codex-review-b', 'openai'],
-    ['opus-review', 'anthropic'],
-  ]);
-  makers: RoundMakers = { makerOf: async runtime => this.makerByRuntime.get(runtime) };
   limits: RoundLimits = {
     gate: async () => (this.gateRefusal === undefined ? { open: true } : { open: false, reason: this.gateRefusal }),
     ceiling: () => this.ceiling,
-    roleMs: () => this.roleMs,
   };
 
-  /** The ferret a role's start was given, by the slot name the runner used in the request id. */
-  ferretOf(round: number, slot: string): string {
-    const id = this.byRequest.get(`round:F12:${String(round)}:${slot}`);
-    if (id === undefined) throw new Error(`no ${slot} was started in round ${String(round)}`);
-    return id;
-  }
   end(ferret: string): void {
     this.standings.set(ferret, 'ended');
   }
@@ -200,6 +149,7 @@ export class Fakes {
   }
 }
 
+/** A run of the loop before this one: it is read, told and stopped like any other, and its page is still shown. */
 export const CONFIG: RoundRunConfig = {
   folder: '/work/lead',
   runtimes: { builder: 'claude-build', reviewers: ['codex-review'] },
@@ -207,7 +157,7 @@ export const CONFIG: RoundRunConfig = {
   branch: 'work/x',
 };
 
-/** A runner over the real round store and run store (the in-process worker-db double), with every outside fact a fake. */
+/** What surrounds the loop, over the real rows (the in-process worker-db double), with every outside fact a fake: rounds are written by the test. */
 export async function rig(config: RoundRunConfig = CONFIG, setup?: (fakes: Fakes) => void) {
   const w = await world();
   const fakes = new Fakes();
@@ -215,61 +165,177 @@ export async function rig(config: RoundRunConfig = CONFIG, setup?: (fakes: Fakes
   const loops = new LoopsStore(w.db);
   const rounds = new RoundStore(loops, w.db);
   const runs = new RunStore(loops, w.db);
-  const warn = (what: string, detail: object) => fakes.warnings.push(`${what} ${JSON.stringify(detail)}`);
-  const build = (elsewhere?: LoopElsewhere) =>
-    new RoundRunner({
-      elsewhere,
+  const ledger = new Ledger(loops, w.db);
+  const nowMs = () => fakes.now;
+  const warn = (what: string, detail: object) => void fakes.warnings.push(`${what} ${JSON.stringify(detail)}`);
+  /** What the loop itself says of a pass; `undefined`: a pass of the loop before it. */
+  let passWords: PassWords = async () => undefined;
+  const build = () => {
+    const family = new RunFamily({
+      ended: new EndedRuns(w.db),
+      active: async () => await runs.active(),
+      family: fakes.family,
+      info: (what, detail) => fakes.said.push(`${what} ${JSON.stringify(detail)}`),
+      nowMs,
+      after: (_ms, fire) => {
+        fakes.timers.add(fire);
+        return () => fakes.timers.delete(fire);
+      },
+      warn,
+    });
+    const delivery = new OutboxDelivery({
       rounds,
       runs,
       ledger,
       board: fakes.board,
       ferrets: fakes.ferrets,
       git: fakes.git,
-      ci: fakes.ci,
-      commands: fakes.commands,
       wake: fakes.wake,
-      limits: fakes.limits,
-      family: new RunFamily({
-        ended: new EndedRuns(w.db),
-        active: async () => await runs.active(),
-        family: fakes.family,
-        info: (what, detail) => fakes.said.push(`${what} ${JSON.stringify(detail)}`),
-        nowMs: () => fakes.now,
-        after: (_ms, fire) => {
-          fakes.timers.add(fire);
-          return () => fakes.timers.delete(fire);
-        },
-        warn,
-      }),
-      nowMs: () => fakes.now,
+      passWords: async (...pass) => await passWords(...pass),
+      nowMs,
       warn,
     });
-  const ledger = new Ledger(loops, w.db);
-  const runner = build();
-  await runs.start('fy-lead', 'start-1', { task: 'F12', project: 'unfiled', lead: 'fy-lead', config, at: fakes.now });
-  const service = (kicks: string[] = []) =>
-    new RunsService({
-      runs,
-      rounds,
-      board: fakes.board,
-      ferrets: fakes.ferrets,
-      limits: fakes.limits,
-      commands: fakes.commands,
-      makers: fakes.makers,
-      runner,
-      nowMs: () => fakes.now,
-      kick: () => kicks.push('kick'),
-    });
-  const ticks = async (n: number, using = runner): Promise<void> => {
-    for (let index = 0; index < n; index += 1) await using.tick();
+    return { family, delivery, look: async () => await lookAfterTheLoops({ family, delivery, rounds, ferrets: fakes.ferrets, nowMs, warn }) };
   };
+  let around = build();
+  const start = async (id = 'start-1', at = config) =>
+    await runs.start('fy-lead', id, { task: 'F12', project: 'unfiled', lead: 'fy-lead', config: at, at: fakes.now });
+  await start();
   const run = async () => await runs.get('F12');
+  const running = async () => {
+    const row = await run();
+    if (row === undefined) throw new Error('no run');
+    return row;
+  };
   const round = async (n?: number) =>
     n === undefined ? await rounds.latestRound('F12') : await rounds.round('F12', n);
-  return { w, fakes, rounds, runs, ledger, runner, build, service, ticks, run, round };
+  /** An end as the loop writes it: with the helpers it takes along, and one look at who has to stop. */
+  const decide = async (
+    state: 'passed' | 'completed' | 'stopped' | 'tripped',
+    kind: string,
+    message: OutboxEntry['message'],
+    reason: string,
+  ): Promise<boolean> => {
+    const row = await running();
+    const latest = await round();
+    const at = { round: latest?.n ?? 0, visit: latest?.visit ?? 0 };
+    const decided = await ledger.decide(row, undefined, { state, reason, at: fakes.now }, [
+      { ...at, kind, terminal: true, recipient: row.lead, message },
+      ...helpersLines(row, at, await around.family.helpersOf(row)),
+    ]);
+    await around.family.look();
+    return decided;
+  };
+  /** An end that asks nobody. */
+  const end = async (state: 'completed' | 'stopped' = 'stopped', reason = 'the lead stopped it'): Promise<boolean> =>
+    await decide(
+      state,
+      `end:${state}`,
+      { type: 'text', text: `The loop ended (${state}): ${reason}.`, note: true, wake: false },
+      reason,
+    );
+  return {
+    w,
+    fakes,
+    rounds,
+    runs,
+    ledger,
+    start,
+    run,
+    round,
+    /** One look at what is owed and at the ferrets of ended loops, as the job does it. */
+    look: async (n = 1): Promise<void> => {
+      for (let index = 0; index < n; index += 1) await around.look();
+    },
+    /** The daemon starts again: only what was written is known. */
+    restart: () => {
+      around = build();
+    },
+    saysOfAPass: (words: PassWords) => {
+      passWords = words;
+    },
+    /** The run passes on this commit, with this many findings nobody proved. */
+    pass: async (sha: string, over: { readonly unverified?: number; readonly pr?: string | null; readonly prLinks?: number } = {}) =>
+      await decide(
+        'passed',
+        'pass',
+        { type: 'pass', sha, spec: (await fakes.board.facts('F12'))?.specDigest ?? 'none', unverified: 0, pr: null, ...over },
+        'the round passed',
+      ),
+    /** The loop stops and asks the owner; a passed deadline fails the task instead. */
+    trip: async (reasons: readonly BreakerReason[] = ['missed-rounds'], text = 'Two rounds did not finish.') =>
+      await decide(
+        'tripped',
+        'trip',
+        {
+          type: 'trip',
+          stage: reasons.includes('deadline-passed') ? 'failed' : 'stalled',
+          text,
+          reasons: [...reasons],
+          choices: [...OWNER_CHOICES],
+        },
+        text,
+      ),
+    end,
+    service: (kicks: string[] = []) =>
+      new RunsService({
+        runs,
+        rounds,
+        stopRun: async (_row, reason) => void (await end('stopped', reason)),
+        kick: () => kicks.push('kick'),
+      }),
+  };
 }
 
 export type Rig = Awaited<ReturnType<typeof rig>>;
+
+/** One step of the open round, as the loop writes it: only while the round is where it was read. */
+export const step = async (r: Rig, kind: string, patch: Parameters<Ledger['step']>[2], outbox: readonly OutboxEntry[] = []): Promise<void> => {
+  const round = await r.round();
+  if (round === undefined) throw new Error('no round is open');
+  const epoch = { task: 'F12', generation: round.generation, n: round.n, rev: round.rev, spec: round.specDigest ?? '' };
+  if (!(await r.ledger.step(epoch, kind, patch, r.fakes.now, outbox))) throw new Error(`the ${kind} step was refused`);
+};
+
+/** Opens round `n` of the run as it stands. */
+export const openRound = async (r: Rig, n = 1): Promise<void> => {
+  const run = await r.run();
+  if (run === undefined) throw new Error('no run');
+  await r.ledger.open(run, n, r.fakes.now, (await r.fakes.board.facts('F12'))?.specDigest ?? 'none');
+};
+
+/** A ferret sits down in the open round, as a start writes it: the intent, the launch, the role. Answers the ferret. */
+export const seat = async (r: Rig, slot: string, role: RoundRole): Promise<string> => {
+  const round = await r.round();
+  if (round === undefined) throw new Error('no round is open');
+  const requestId = `round:F12:g${String(round.generation)}:${String(round.n)}:${slot}:v${String(round.visit)}`;
+  const ferret = `fy-g${String(round.generation)}-${String(round.n)}-${slot}-v${String(round.visit)}`;
+  const intent = {
+    slot,
+    visit: round.visit,
+    role,
+    requestId,
+    runtime: 'claude-build',
+    title: `${slot} of F12`,
+    prompt: `you are the ${role}`,
+    baseSha: round.headSha ?? HEAD_0,
+  };
+  const at = { task: 'F12', generation: round.generation, n: round.n, rev: round.rev, spec: round.specDigest ?? '' };
+  if (!(await r.ledger.intend(at, intent, r.fakes.now))) throw new Error(`the seat ${slot} was refused`);
+  const saved = { ...intent, task: 'F12', round: round.n, generation: round.generation, ferret: null };
+  if (!(await r.ledger.launched(saved, ferret, 'fy-lead', r.fakes.now))) throw new Error(`${ferret} was refused`);
+  r.fakes.standings.set(ferret, 'live');
+  return ferret;
+};
+
+/** The open round moves on to a new round, as a judgement writes it. */
+export const nextRound = async (r: Rig, reasons: readonly string[] = ['1 open need(s)']): Promise<void> => {
+  const round = await r.round();
+  if (round === undefined) throw new Error('no round is open');
+  const at = { task: 'F12', generation: round.generation, n: round.n, rev: round.rev, spec: round.specDigest ?? '' };
+  if (!(await r.ledger.advance(at, r.fakes.now, [], undefined, { head: round.headSha ?? HEAD_0, reasons: [...reasons] })))
+    throw new Error('the next round was refused');
+};
 
 /** One reviewer's finding and verdict through the real store, as the verbs do it. */
 export const review = async (
@@ -305,42 +371,38 @@ export const NEED = {
   outsideDiff: false,
 };
 
-/** Drives a fresh rig to round `n` reviewing on `head` with the builder (or fixer) finished; answers the first reviewer. */
-export async function toReviewing(r: Rig, head: string, n = 1): Promise<string> {
-  await r.ticks(1); // opens the round (round 1 only)
-  await r.ticks(1); // starts the builder or fixer
-  r.fakes.end(r.fakes.ferretOf(n, n === 1 ? 'builder' : 'fixer'));
-  r.fakes.head = { ok: true, value: head };
-  await r.ticks(1); // checkpoint
-  await r.ticks(1); // starts the reviewer
-  return r.fakes.ferretOf(n, 'reviewer-0');
+/** Brings the open round (round 1 is opened) to its review of `head`: the builder has ended, the checks are green. Answers the reviewer. */
+export async function toReviewing(r: Rig, head: string, slot = 'reviewer-0'): Promise<string> {
+  if ((await r.round()) === undefined) await openRound(r);
+  r.fakes.end(await seat(r, 'builder', 'builder'));
+  r.fakes.head = ok(head);
+  await toHead(r, head);
+  return await seat(r, slot, 'reviewer');
 }
 
-/** What a launch that failed says, as the real start gate words it (the first answer of the launch, and the stock answer of every later ask). */
-export const FAILED_LAUNCH =
-  "the ferret's assigned task was typed into its pane but its agent did not take it, so the ferret was stopped.";
-export const LAUNCH_OVER =
-  'this request id started a ferret whose launch was cut short and never ran, so nothing was started again: use a new request id to start another';
+/** The round is about another commit, and these are the needs a verdict on it may close, as the loop notes them before its reviewers start. */
+export const visitWith = async (
+  r: Rig,
+  head: string,
+  open: readonly string[],
+  mergedInto: Readonly<Record<string, string>> = {},
+): Promise<void> => {
+  const run = await r.run();
+  if (run === undefined) throw new Error('no run');
+  await toHead(r, head);
+  await r.ledger.noteNeeds(run, [
+    ...open.map(id => ({ id, mergedInto: null })),
+    ...Object.entries(mergedInto).map(([id, into]) => ({ id, mergedInto: into })),
+  ]);
+};
 
-/**
- * The first `failures` launches of the rig FAIL (a program that showed no box in time). A request id whose launch failed answers `over` for ever
- * after; a new id is a new launch. `first`: the answer to the launch itself, `over` (the adapter read the reservation: the launch's own
- * sentence, marked) or `plain` (today's: a sentence only, the next ask hears `over`). A refusal the test sets (`startRefusal`) comes first and is
- * no launch. Returns the request ids that were launched for real, in order.
- */
-export function failingLaunches(r: Pick<Rig, 'fakes'>, failures: number, first: 'over' | 'plain' = 'over'): string[] {
-  const launched: string[] = [];
-  const dead = new Set<string>();
-  const good = r.fakes.ferrets.start;
-  r.fakes.ferrets.start = async request => {
-    if (r.fakes.startRefusal !== undefined) return err(r.fakes.startRefusal);
-    if (dead.has(request.requestId)) return err({ over: true as const, sentence: LAUNCH_OVER });
-    launched.push(request.requestId);
-    if (launched.length > failures) return await good(request);
-    dead.add(request.requestId);
-    return err(
-      first === 'over' ? { over: true as const, sentence: FAILED_LAUNCH, launch: FAILED_LAUNCH } : FAILED_LAUNCH,
-    );
-  };
-  return launched;
-}
+/** The open round is about another commit from now on: a new visit. */
+export const toHead = async (r: Rig, head: string): Promise<void> => {
+  const visit = ((await r.round())?.visit ?? 0) + 1;
+  await step(r, 'built', {
+    headSha: head,
+    visit,
+    checkpoint: { head, at: r.fakes.now, visit, commands: [], openIssues: [] },
+    state: 'reviewing',
+  });
+};

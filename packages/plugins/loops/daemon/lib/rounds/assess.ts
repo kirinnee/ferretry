@@ -84,7 +84,7 @@ export const dampenRounds = (
 // ── the needs ledger ────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /**
- * THE NEEDS LEDGER: the run's open needs, read by the judge and handed to every fixer and reviewer; nobody re-derives them.
+ * THE NEEDS AS THE TASK'S PAGE SHOWS THEM. Which need a loop still has to answer is `../rebuild/needs.ts`, which also reads the weighing.
  *
  * A need is OPEN from the moment it is recorded until a LATER visit's verdict addresses it (`closed`: the finding ids the store
  * keeps in `need_closures`). Nothing else closes one: not a head move, not a round boundary, not a re-staff, not which commit
@@ -96,28 +96,16 @@ export interface NeedsLedger {
   /** Every open need, in the order the rounds raised them (a finding is in one round, so each id appears once). */
   readonly open: readonly Finding[];
   /**
-   * Each round's dampened result as the breaker reads it (a missed round is not a round), built from EVERY finding, closed or not: a need
-   * that was resolved and came back as the next case of its issue is a repeat. The last one's needs are the ledger's (closed ones out).
+   * Each round's dampened result (a missed round is not a round), built from EVERY finding, closed or not. The last one's needs are the
+   * open ones.
    */
   readonly rounds: readonly (DampenedRound & { readonly n: number })[];
-  /**
-   * What the dampener's own grouping says of the open needs, for the store to keep (`need_view`): each open need once (`mergedInto`
-   * null), and each finding the dampener merged into one (its id, and the open need it was merged into). A verdict that addresses an
-   * open need closes it and exactly those; nothing is matched by key afterwards.
-   */
-  readonly view: readonly NeedViewRow[];
-}
-
-/** One row of the open-needs view: an open need (`mergedInto` null) or a finding merged into one. */
-interface NeedViewRow {
-  readonly id: string;
-  readonly mergedInto: string | null;
 }
 
 /**
  * Whether a ruling HOLDS a need: a ruling of this round or a later one on the same issue, unless the need brings proof no ruling on that
  * issue has weighed. The dampener owns that question (`bringsNewProof`, over every ruling on the issue); this asks it too, so a need the
- * dampener let through is not silently held again here (the round would pass on a known failing test).
+ * dampener let through is not silently held again here.
  */
 const heldByRuling = (need: Finding, round: number, rulings: readonly Ruling[]): boolean => {
   const mine = rulings.filter(ruling => sameNeed(ruling.finding, need));
@@ -137,8 +125,7 @@ export const needsLedger = (input: {
   readonly closed: ReadonlySet<string>;
 }): NeedsLedger => {
   // Closures decide only what is OPEN: an addressed finding is out of every round's pile before the dampener reads it for the
-  // open needs. The breaker's history is built from the UNFILTERED rounds below, because a need that was resolved and came back
-  // as the next case of the same issue is exactly the repeat it exists to count.
+  // open needs. What an earlier round found stays its own history below.
   const kept = input.rounds.map(round => ({
     ...round,
     findings: round.findings.filter(finding => !input.closed.has(finding.id)),
@@ -154,17 +141,8 @@ export const needsLedger = (input: {
   );
   const open = everything.flatMap(round => round.needs.filter(need => !heldByRuling(need, round.n, input.rulings)));
   const last = judged.at(-1);
-  const openIds = new Set(open.map(need => need.id));
-  const merged = everything.flatMap(round =>
-    round.dropped.flatMap(drop =>
-      drop.reason === 'duplicate' && drop.mergedInto !== undefined && openIds.has(drop.mergedInto)
-        ? [{ id: drop.finding.id, mergedInto: drop.mergedInto }]
-        : [],
-    ),
-  );
   return {
     open,
-    view: [...open.map(need => ({ id: need.id, mergedInto: null })), ...merged],
     rounds: last === undefined ? [] : [...judged.slice(0, -1), { ...last, needs: open }],
   };
 };

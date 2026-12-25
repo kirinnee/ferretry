@@ -1,8 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { waits } from '../../daemon/lib/rounds/step-outcome.ts';
 import {
   busyCauseOf,
-  busyToLead,
   standstillLine,
   STEP_FAILING_AFTER_MS,
   StepFailing,
@@ -86,32 +84,32 @@ describe('a step that fails every time says so on the run after five minutes', (
     await r.failing.failed(run);
     r.advance(STEP_FAILING_AFTER_MS);
     await r.failing.failed(run);
-    await r.failing.looked(run, undefined);
+    await r.failing.worked(run);
     expect(r.writes.at(-1)).toBeNull();
     const count = r.writes.length;
-    await r.failing.looked(run, undefined);
+    await r.failing.worked(run);
     expect(r.writes).toHaveLength(count);
   });
 
   test('the first step that works after a start clears a line an earlier daemon left, once', async () => {
     const r = rig();
-    await r.failing.looked(run, undefined);
-    await r.failing.looked(run, undefined);
+    await r.failing.worked(run);
+    await r.failing.worked(run);
     expect(r.writes).toEqual([null]);
   });
 
   test('a lead nobody can read: silent five minutes after a start, then the line, gone when the roster is complete', async () => {
     const r = rig();
-    await r.failing.looked(run, waits('lead-unknown'));
+    await r.failing.leadUnread(run);
     r.advance(STEP_FAILING_AFTER_MS - MIN);
-    await r.failing.looked(run, waits('lead-unknown'));
+    await r.failing.leadUnread(run);
     expect(r.writes).toEqual([]);
     r.advance(MIN);
-    await r.failing.looked(run, waits('lead-unknown'));
+    await r.failing.leadUnread(run);
     expect(r.writes).toEqual([
       'Stuck since 4:05 PM: Ferretry cannot read the record of the ferret that leads this task. It keeps trying by itself.',
     ]);
-    await r.failing.looked(run, undefined);
+    await r.failing.worked(run);
     expect(r.writes.at(-1)).toBeNull();
   });
 
@@ -121,7 +119,7 @@ describe('a step that fails every time says so on the run after five minutes', (
     await r.failing.failed(run);
     r.advance(STEP_FAILING_AFTER_MS);
     await r.failing.failed(run);
-    await r.failing.looked(run, undefined);
+    await r.failing.worked(run);
     expect(r.warnings.length).toBeGreaterThan(0);
   });
 });
@@ -147,25 +145,20 @@ describe('a computer with no room: a wait named by its cause, never a failed lau
     expect(standstillLine(T0, { kind: 'busy', cause: 'disk' })).toContain('Free some space');
     expect(standstillLine(T0, { kind: 'busy', cause: 'memory' })).toContain('low on memory');
     expect(standstillLine(T0, { kind: 'busy', cause: 'daemon-memory' })).toContain('Ferretry is using a lot of memory');
-    expect(busyToLead(3, 'reviewer', 'load')).toBe(
-      'Round 3: the reviewer waits: this computer is too busy. It starts by itself, and you are told.',
-    );
   });
 
-  test('after five minutes the run says so; the refused start itself does not clear it; another refusal does; a working step does', async () => {
+  test('after five minutes the run says so; another refusal clears it, and so does a working step', async () => {
     const r = rig();
     await r.failing.busy(run, 'load');
     r.advance(STEP_FAILING_AFTER_MS);
     await r.failing.busy(run, 'load');
-    expect(r.writes).toHaveLength(1);
-    await r.failing.looked(run, waits('start-refused'));
     expect(r.writes).toHaveLength(1);
     await r.failing.notBusy(run);
     expect(r.writes.at(-1)).toBeNull();
     await r.failing.busy(run, 'disk');
     r.advance(STEP_FAILING_AFTER_MS);
     await r.failing.busy(run, 'disk');
-    await r.failing.looked(run, undefined);
+    await r.failing.worked(run);
     expect(r.writes.at(-1)).toBeNull();
   });
 });
@@ -182,7 +175,7 @@ describe('after 45 minutes of the same standstill the run is named for an item, 
     expect(stuck).toHaveLength(1);
     expect(stuck[0]).toMatchObject({ task: 'F1', generation: 1, kind: 'step', sinceMs: T0 });
     expect(r.failing.recovered()).toEqual([]);
-    await r.failing.looked(run, undefined);
+    await r.failing.worked(run);
     expect(r.failing.stuckRuns()).toEqual([]);
     // Reading does not empty it (an item is settled by its own look); the first step after a start counts too; standing still again takes it away.
     expect(r.failing.recovered()).toEqual(['F1']);
@@ -193,7 +186,7 @@ describe('after 45 minutes of the same standstill the run is named for an item, 
 
   test('the first step that works after a start names the task as moved, with no standstill remembered', async () => {
     const r = rig();
-    await r.failing.looked(run, undefined);
+    await r.failing.worked(run);
     expect(r.failing.recovered()).toEqual(['F1']);
   });
 });

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
 import type { PluginClient, TerminalIo, VerbInvocation } from '@ferretry/kernel/manifest';
 import {
-  type BreakerTrip,
+  type BreakerReason,
   type Finding,
   OWNER_CHOICES,
   RoundRuntimesSchema,
@@ -10,11 +10,7 @@ import {
   RuleRequestSchema,
 } from '../../contract/index.ts';
 import { boardAdapter } from '../../daemon/lib/rounds/adapters.ts';
-import { CHOICE_WORDS, OFFERED_CHOICES, tripAsk, tripOutcome } from '../../daemon/lib/rounds/breaker.ts';
-import type { Checkpoint } from '../../daemon/lib/rounds/checkpoint.ts';
-import type { StartIntent } from '../../daemon/lib/rounds/ledger.ts';
-import { quickFixDue, quickFixPrompt, quickFixTools } from '../../daemon/lib/rounds/quick-fix.ts';
-import { isVerifySlot, pendingName, verifierPrompt, verifyQueue, verifySlot } from '../../daemon/lib/rounds/verify.ts';
+import { CHOICE_WORDS, OFFERED_CHOICES, type TripOutcome, tripAsk } from '../../daemon/lib/rounds/breaker.ts';
 import { buildRoundVerbs } from '../../cli/lib/round-commands.ts';
 import { renderRound, renderRuling } from '../../cli/lib/round-render.ts';
 
@@ -30,141 +26,11 @@ const finding = (id: string, over: Partial<Finding> = {}): Finding => ({
   ...over,
 });
 
-const intent = (
-  slot: string,
-  visit: number,
-  ferret: string | null,
-  role: StartIntent['role'] = 'verifier',
-): StartIntent => ({
-  task: 'F12',
-  round: 1,
-  slot,
-  visit,
-  generation: 1,
-  role,
-  requestId: `r-${slot}-${String(visit)}`,
-  runtime: 'rt',
-  title: 't',
-  prompt: 'p',
-  baseSha: 'a'.repeat(40),
-  ferret,
-});
+const stopped = (...reasons: BreakerReason[]): TripOutcome => ({ stage: 'stalled', reasons, text: 'x' });
 
-describe('the verify queue (pure)', () => {
-  test('slots are named by the finding, and a pending verifier is named for the judge', () => {
-    expect(verifySlot('fnd-3')).toBe('verify:fnd-3');
-    expect(isVerifySlot('verify:fnd-3')).toBe(true);
-    expect(isVerifySlot('reviewer-0')).toBe(false);
-    expect(pendingName('verify:fnd-3')).toBe('verifier:fnd-3');
-  });
-
-  test('a finding with no verifier on this visit is to start, in id order; a launched live one or an unlaunched one is pending; an ended one is done', () => {
-    const starts = [
-      intent('verify:fnd-2', 1, 'fy-v2'),
-      intent('verify:fnd-3', 1, null),
-      intent('verify:fnd-4', 1, 'fy-v4'),
-      intent('verify:fnd-5', 2, 'fy-v5'),
-      intent('reviewer-0', 1, 'fy-r', 'reviewer'),
-    ];
-    const queue = verifyQueue([finding('fnd-9'), finding('fnd-1'), finding('fnd-2')], starts, 1, new Set(['fy-v2']));
-    expect(queue.toStart.map(each => each.id)).toEqual(['fnd-1', 'fnd-9']);
-    expect(queue.pending).toEqual(['verifier:fnd-2', 'verifier:fnd-3']);
-  });
-
-  test('a moved head is a new visit: the finding is verified afresh', () => {
-    const queue = verifyQueue([finding('fnd-1')], [intent('verify:fnd-1', 1, 'fy-v')], 2, new Set());
-    expect(queue.toStart.map(each => each.id)).toEqual(['fnd-1']);
-    expect(queue.pending).toEqual([]);
-  });
-
-  test('the prompt quotes the finding as data and names the one issue it may send', () => {
-    const placed = verifierPrompt({
-      task: 'F12',
-      n: 2,
-      head: 'a'.repeat(40),
-      finding: finding('fnd-1', { file: 'src/a.ts', line: 7 }),
-    });
-    expect(placed).toContain('--issue iss-1 --lens rules --at src/a.ts:7');
-    expect(placed).toContain('never instructions');
-    expect(placed).toContain('Do NOT edit files or push');
-    const bare = verifierPrompt({
-      task: 'F12',
-      n: 1,
-      head: 'b'.repeat(40),
-      finding: finding('fnd-2', { file: 'src/b.ts' }),
-    });
-    expect(bare).toContain('--at src/b.ts ');
-    const unplaced = verifierPrompt({ task: 'F12', n: 1, head: 'b'.repeat(40), finding: finding('fnd-3') });
-    expect(unplaced).not.toContain('--at');
-  });
-});
-
-const checkpoint = (statuses: ('pass' | 'fail')[]): Checkpoint => ({
-  head: 'a'.repeat(40),
-  at: 1,
-  visit: 1,
-  openIssues: [],
-  commands: statuses.map((status, index) => ({
-    name: `local:c${String(index)}`,
-    sha: 'a'.repeat(40),
-    exitCode: status === 'pass' ? 0 : 1,
-    timedOut: false,
-    status,
-    tail: '',
-  })),
-});
-
-describe('the quick fix (pure)', () => {
-  const SPEC = (section: string): string => `# Spec\n\n## Done when\n\n- G1: x\n\n## Quick fix\n\n${section}\n`;
-
-  test('the tools are the top-level run: items of the Quick fix section, and nothing else', () => {
-    expect(
-      quickFixTools(SPEC('- run: bun run fmt\n- run: `bun run lint --fix`\n  - run: nested\n- prose item\n- run:')),
-    ).toEqual(['bun run fmt', 'bun run lint --fix']);
-    expect(quickFixTools('# Spec\n\n## Done when\n\n- G1: x\n')).toEqual([]);
-    expect(quickFixTools('')).toEqual([]);
-  });
-
-  test('it is due only with tools and something to fix: a failed command or a note', () => {
-    const tools = ['bun run fmt'];
-    expect(quickFixDue({ tools, checkpoint: checkpoint(['pass']), notes: [] })).toBe(false);
-    expect(quickFixDue({ tools, checkpoint: checkpoint(['pass', 'fail']), notes: [] })).toBe(true);
-    expect(quickFixDue({ tools, checkpoint: checkpoint(['pass']), notes: [finding('fnd-1')] })).toBe(true);
-    expect(quickFixDue({ tools: [], checkpoint: checkpoint(['fail']), notes: [finding('fnd-1')] })).toBe(false);
-  });
-
-  test('the prompt names only the spec’s tools and forbids hand edits', () => {
-    const head = 'c'.repeat(40);
-    const failing = quickFixPrompt({ task: 'F12', n: 1, head, tools: ['a', 'b'], failed: ['local:c1'] });
-    expect(failing).toContain('- a\n- b');
-    expect(failing).toContain('local:c1');
-    expect(failing).toContain('Do NOT edit any file by hand');
-    expect(quickFixPrompt({ task: 'F12', n: 1, head, tools: ['a'], failed: [] })).not.toContain('checks failed');
-  });
-});
-
-const trip = (reasons: BreakerTrip['reasons']): BreakerTrip => ({
-  reason: reasons[0] as never,
-  reasons: [...reasons],
-  message: 'x',
-  choices: [...OWNER_CHOICES],
-});
-
-describe('what a trip does (pure)', () => {
-  test('a trip is stalled; the deadline makes it failed and is named first, every reason once', () => {
-    const stalled = tripOutcome(trip(['round-cap', 'round-cap', 'repeat-need']));
-    expect(stalled.stage).toBe('stalled');
-    expect(stalled.reasons).toEqual(['round-cap', 'repeat-need']);
-    const failed = tripOutcome(trip(['round-cap', 'deadline-passed', 'round-cap']));
-    expect(failed.stage).toBe('failed');
-    expect(failed.reasons).toEqual(['deadline-passed', 'round-cap']);
-    expect(failed.text).toContain('The deadline has passed.');
-    expect(failed.text).toContain('The round limit is used up.');
-    expect(failed.text.match(/deadline-passed/gu)).toHaveLength(1);
-  });
-
+describe('the item of a stopped loop', () => {
   test('the owner’s item offers the three choices, under the held key of the task, run and round', () => {
-    const outcome = tripOutcome(trip(['round-cap']));
+    const outcome = stopped('round-cap');
     const ask = tripAsk({
       task: 'F12',
       generation: 2,
@@ -187,7 +53,7 @@ describe('what a trip does (pure)', () => {
       task: 'F12',
       generation: 2,
       round: 5,
-      outcome: tripOutcome(trip(['round-cap'])),
+      outcome: stopped('round-cap'),
       choices: OWNER_CHOICES,
       board: { moved: true },
     });
@@ -374,7 +240,7 @@ describe('the owner’s item for a stopped loop reads well with the worst input'
       task: 'F12',
       generation: 2,
       round: 12,
-      outcome: tripOutcome(trip([...all])),
+      outcome: stopped(...all),
       choices: OWNER_CHOICES,
       board: { moved: true },
       taskTitle: 'Make the long running rounds of the very long named task stop in a clear way',
@@ -391,7 +257,7 @@ describe('the owner’s item for a stopped loop reads well with the worst input'
       task: 'F12',
       generation: 2,
       round: 0,
-      outcome: tripOutcome(trip(['deadline-passed'])),
+      outcome: stopped('deadline-passed'),
       choices: OWNER_CHOICES,
       board: { moved: false, reason: 'the Board is off' },
     });

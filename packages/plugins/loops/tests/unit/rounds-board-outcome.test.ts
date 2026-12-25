@@ -1,10 +1,9 @@
 /**
- * THE ROUND OUTCOME OVER THE REAL BOARD (Work e2e review, blockers 1 and 4): the runner, the real `boardAdapter` and Board's own
- * Work service, with only the ferrets, CI and the clock standing in. A judged pass builds the task by the Board's stage rules, and a
- * breaker trip stalls it under a hold a free slot or a new round start does not clear.
+ * THE ROUND OUTCOME OVER THE REAL BOARD : the delivery, the real `boardAdapter` and Board's own Work service, with only the ferrets and
+ * the clock standing in. A judged pass builds the task by the Board's stage rules, and a stop that asks the owner stalls it under a hold a
+ * free slot does not clear.
  */
 import { describe, expect, test } from 'bun:test';
-import { ApiError } from '@ferretry/kernel/contract';
 import { workSpecOf } from '../../../board/contract/index.ts';
 import { boardTask, NOW } from '../../../board/tests/support/board.ts';
 import { roundWork, workWorld } from '../../../board/tests/support/work.ts';
@@ -14,8 +13,8 @@ import { boardAdapter } from '../../daemon/lib/rounds/adapters.ts';
 import { tripKey } from '../../daemon/lib/rounds/breaker.ts';
 import { judgePassedOn } from '../../daemon/lib/rounds/judged.ts';
 import { itemsRig } from '../support/items-rig.ts';
-import { HEAD_A, HEAD_B, HEAD_C, SPEC } from '../support/rounds-facts.ts';
-import { CONFIG, NEED, review, rig, toReviewing } from '../support/rounds-rig.ts';
+import { HEAD_A, HEAD_B, SPEC } from '../support/rounds-facts.ts';
+import { CONFIG, openRound, rig, toReviewing } from '../support/rounds-rig.ts';
 
 type Setup = (
   fakes: Parameters<NonNullable<Parameters<typeof rig>[1]>>[0],
@@ -58,34 +57,27 @@ async function composed(over: object = {}, setup?: Setup) {
 const TRIP_KEY = 'loops.trip:F12:g1:3';
 
 const trip = async (run: Awaited<ReturnType<typeof composed>>['run']) => {
-  for (const [index, head] of [HEAD_A, HEAD_B, HEAD_C].entries()) {
-    const round = index + 1;
-    run.fakes.checks = { kind: 'read', checks: [{ name: 'lint', sha: head, status: 'pass' }] };
-    const reviewer = await toReviewing(run, head, round);
-    await review(run, reviewer, round, head, 'blocked', [round === 1 ? NEED : { ...NEED, issue: 'iss-1' }]);
-    await run.ticks(2);
-  }
-  await run.ticks(2);
+  await openRound(run, 3);
+  await run.trip();
+  await run.look(2);
 };
 
 describe('a judged pass builds the task on the real Board', () => {
   test('a pass moves the Board task from work to built, and the lead is told it moved', async () => {
     const { run, stage } = await composed();
-    run.fakes.checks = { kind: 'read', checks: [{ name: 'lint', sha: HEAD_A, status: 'pass' }] };
-    await review(run, await toReviewing(run, HEAD_A), 1, HEAD_A, 'ready');
-    await run.ticks(4);
+    await toReviewing(run, HEAD_A);
+    await run.pass(HEAD_A);
+    await run.look(2);
 
     expect((await run.run())?.state).toBe('passed');
     expect(run.fakes.warnings.filter(message => message.includes('could not be delivered'))).toEqual([]);
     expect(await stage()).toBe('built');
     expect(run.fakes.sent.find(each => each.sendId.endsWith(':pass'))?.message).toContain('The task is built.');
-    const verdicts = await run.rounds.verdicts('F12', 1);
-    expect(verdicts.length).toBeGreaterThan(0);
   });
 });
 
 describe('a breaker trip stalls the task and keeps it stalled', () => {
-  test('the trip stalls the Board task, tells the lead, raises no Inbox item itself, and a second round start is refused', async () => {
+  test('the trip stalls the Board task, tells the lead, and raises no Inbox item itself', async () => {
     const { run, stage, world } = await composed();
     await trip(run);
 
@@ -96,17 +88,6 @@ describe('a breaker trip stalls the task and keeps it stalled', () => {
     expect(run.fakes.sent.find(each => each.sendId.endsWith(':trip'))?.message).toContain(
       'the owner has one item (More rounds | New spec | Drop it)',
     );
-
-    // a start of rounds again is refused until the owner's disposition: the task is not at work
-    const request = { folder: '/work/lead', runtimes: CONFIG.runtimes, repo: CONFIG.repo, branch: CONFIG.branch };
-    let refused: unknown;
-    try {
-      await run.service().start({ kind: 'ferret', ferret: 'fy-lead' }, 'start-again', 'F12', request as never);
-    } catch (error) {
-      refused = error;
-    }
-    expect(refused).toBeInstanceOf(ApiError);
-    expect(String((refused as ApiError).message)).toContain('stalled');
   });
 
   test('the Board answers a repeated trip with already, so a retried outbox row writes nothing twice', async () => {
@@ -197,7 +178,7 @@ describe('a breaker trip is applied to the Board once, whatever is delivered aga
       };
     });
     await trip(run);
-    await run.ticks(3);
+    await run.look(3);
 
     expect(lost).toBe(false);
     expect(await stage()).toBe('work');
@@ -228,7 +209,7 @@ describe('a breaker trip is applied to the Board once, whatever is delivered aga
 });
 
 describe('the judge records the pass; a Board move does not', () => {
-  test('a Board-only Built with zero verdicts ends the run as completed, and the judge proof is no', async () => {
+  test('a task somebody moved to Built, with zero verdicts, is no proof', async () => {
     const { run, world, stage } = await composed({ links: { prs: [], branch: null, commits: [], docs: [] } });
     await toReviewing(run, HEAD_A);
     expect((await run.round())?.state).toBe('reviewing');
@@ -240,18 +221,15 @@ describe('the judge records the pass; a Board move does not', () => {
       { kind: 'ferret', ferret: 'fy-lead' },
     );
     expect(await stage()).toBe('built');
-    await run.ticks(2);
-
-    expect((await run.run())?.state).toBe('completed');
+    await run.end('completed', 'F12 was moved to built without this loop');
     const judged = judgePassedOn({ runs: run.runs, rounds: run.rounds, board: run.fakes.board, ledger: run.ledger });
     expect(await judged('F12', HEAD_A)).toBe(false);
   });
 
   test('a judged pass is proof for exactly that head', async () => {
     const { run } = await composed();
-    run.fakes.checks = { kind: 'read', checks: [{ name: 'lint', sha: HEAD_A, status: 'pass' }] };
-    await review(run, await toReviewing(run, HEAD_A), 1, HEAD_A, 'ready');
-    await run.ticks(4);
+    await toReviewing(run, HEAD_A);
+    await run.pass(HEAD_A);
 
     const judged = judgePassedOn({ runs: run.runs, rounds: run.rounds, board: run.fakes.board, ledger: run.ledger });
     expect(await judged('F12', HEAD_A)).toBe(true);

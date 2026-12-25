@@ -1,11 +1,11 @@
 import type { RoundRunRow, VerdictAt, WatchRow, Finding } from '../../contract/index.ts';
 import type { RoundRecord, RoleRecord } from '../../daemon/lib/round-store.ts';
-import { needsLedger, type JudgementInput } from '../../daemon/lib/rounds/assess.ts';
+import { needsLedger } from '../../daemon/lib/rounds/assess.ts';
 import type { PendingEntry } from '../../daemon/lib/rounds/ledger.ts';
 import type { DetailFacts } from '../../daemon/lib/rounds/detail.ts';
 import { CONFIG, NEED } from './rounds-rig.ts';
 import { HEAD_A, SPEC, digestOf } from './rounds-facts.ts';
-import { emptyStats, readMakeSpec } from '../../contract/index.ts';
+import { emptyStats } from '../../contract/index.ts';
 import { spec, T0 } from './watch-rig.ts';
 import { instantFromEpochMs } from '@ferretry/std';
 
@@ -74,30 +74,6 @@ export const ledger = (findings: readonly Finding[] = []) => ({
   missed: 0,
   rulings: 0,
 });
-export const judgement = (over: Partial<JudgementInput> = {}): JudgementInput => {
-  const spec = readMakeSpec(SPEC);
-  if (!spec.ok) throw new Error('fixture spec failed');
-  return {
-    head: HEAD_A,
-    spec: spec.value,
-    ledger: ledger(),
-    checks: {
-      kind: 'ready',
-      required: ['ci:lint'],
-      checks: [
-        { name: 'ci:lint', sha: HEAD_A, status: 'pass' },
-        { name: 'local:bun test packages/x', sha: HEAD_A, status: 'pass' },
-      ],
-      notes: [],
-    },
-    missedRounds: 0,
-    expectedReviewers: ['fy-review'],
-    verdicts: [VERDICT],
-    deadlineMs: undefined,
-    nowMs: 10,
-    ...over,
-  };
-};
 export const detailFacts = (over: Partial<DetailFacts> = {}): DetailFacts => ({
   task: 'F12',
   run: RUN,
@@ -105,9 +81,8 @@ export const detailFacts = (over: Partial<DetailFacts> = {}): DetailFacts => ({
   total: 2,
   ledger: ledger(),
   verdicts: [VERDICT],
-  judgement: 'waiting for the runner to record its judgement',
+  judgement: 'the program judges the round',
   head: HEAD_A,
-  queue: { toStart: [], pending: [] },
   decision: undefined,
   watch: null,
   askId: null,

@@ -37,10 +37,8 @@ import {
 import type { RoundRecord, RoundStore } from '../round-store.ts';
 import { reviewPlanOf } from '../rounds/assess.ts';
 import { type Checkpoint, runCheckpoint } from '../rounds/checkpoint.ts';
-import { HELPERS_LINE } from '../rounds/ended-leads.ts';
-import { clip } from '../rounds/lead-words.ts';
+import { helpersLines } from '../rounds/ended-helpers.ts';
 import type { Epoch, Ledger, OutboxEntry } from '../rounds/ledger.ts';
-import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
 import type { RoundBoard, RoundCommands, RoundGit, RoundLimits, TaskFacts } from '../rounds/ports.ts';
 import type { RunStore } from '../rounds/run-store.ts';
 import type { BookStore } from './book-store.ts';
@@ -1033,24 +1031,11 @@ export class RebuildEngine {
     return 'on';
   }
 
-  /** Which helpers stop with the run, told in the same write as its end. Nobody to stop: no line. */
   private async helpersLine(
     run: RoundRunRow,
-    { round, visit }: Pick<OutboxEntry, 'round' | 'visit'>,
+    at: Pick<OutboxEntry, 'round' | 'visit'>,
   ): Promise<readonly OutboxEntry[]> {
-    const helpers = await this.deps.family.helpersOf(run);
-    if (helpers.length === 0) return [];
-    const line = { round, visit, terminal: true, recipient: run.lead } as const;
-    const names = helpers.map(each => each.name).join(', ');
-    const text = `The loop is over, so the ferrets its workers started stop too: ${clip(names, 80)}. What they wrote is kept: see the notes of ${run.task}. To go on with one: ${SHOWN_COMMANDS.ferretResume()} (a message does not start it).`;
-    const named = helpers
-      .map(each => (each.folder === undefined ? each.name : `${each.name} (${each.folder})`))
-      .join(', ');
-    const all = `The ferrets that stopped with the loop, and their folders: ${named}. What they wrote in the loop’s own folder is kept with the build; a folder of their own stays.`;
-    return [
-      { ...line, kind: HELPERS_LINE, message: { type: 'text', text, note: false, wake: true } },
-      { ...line, kind: 'helpers-note', message: { type: 'text', text: all, note: true, wake: false } },
-    ];
+    return helpersLines(run, at, await this.deps.family.helpersOf(run));
   }
 
   /** The lead's or the owner's stop. The lead who asked is not woken about it. */

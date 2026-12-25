@@ -323,7 +323,7 @@ export async function rebuildRig(setup?: (fakes: LoopFakes) => void, config: Rou
   await start();
   /** One look, until nobody has anything more to do at once. */
   const tick = async (): Promise<void> => {
-    // Today's runner looks at the ferrets of ended runs at each of its own ticks.
+    // The job around the loop looks at the ferrets of ended runs first.
     await family.look();
     await engine.tick();
     await engine.idle();

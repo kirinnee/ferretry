@@ -3,7 +3,7 @@ import type { RootHandle } from '@ferretry/kernel/contract';
 import { ApiError } from '@ferretry/kernel/contract';
 import { LoopNowSchema, type ResultRepairTaker } from '@ferretry/plugin-board/contract';
 import { err, ok } from '@ferretry/std';
-import { DEFAULT_REBUILD, EMPTY_BOOK, type RoundRunConfig } from '../../contract/index.ts';
+import { DEFAULT_REBUILD, EMPTY_BOOK } from '../../contract/index.ts';
 import { BookStore } from '../../daemon/lib/rebuild/book-store.ts';
 import { checksIn } from '../../daemon/lib/rebuild/checks.ts';
 import { loopFerrets } from '../../daemon/lib/rebuild/ferrets.ts';
@@ -14,7 +14,7 @@ import { missingRuntimes } from '../../daemon/lib/rebuild/runtimes-here.ts';
 import { passWords, RebuildStart } from '../../daemon/lib/rebuild/start.ts';
 import { stopWords } from '../../daemon/lib/rebuild/stop-words.ts';
 import { forLead } from '../../daemon/lib/rounds/lead-words.ts';
-import { rig } from '../support/rounds-rig.ts';
+import { CONFIG } from '../support/rounds-rig.ts';
 import { act, playOut, PROVED, REBUILD_CONFIG, rebuildRig, sha } from '../support/rebuild-rig.ts';
 import { world } from '../support/world.ts';
 import { facts, HEAD_A, SPEC } from '../support/rounds-facts.ts';
@@ -306,68 +306,43 @@ describe('the words of a pass', () => {
     expect(await words(ENTRY, sha(1, 1), { moved: true })).not.toContain('No check was run');
   });
 
-  it('should say nothing about a pass of today’s loop', async () => {
+  it('should say nothing about a pass of the loop before this one', async () => {
     const { words } = await passed();
 
     expect(await words(ENTRY, HEAD_A, { moved: true })).toBeUndefined();
   });
 });
 
-describe('the seam in today’s runner', () => {
-  it('should end a run of the loop that is gone once: stopped, its ferrets too, its lead told, over a restart, and start nothing', async () => {
-    const r = await rig();
-    await r.ticks(2);
-    const builder = r.fakes.started.length;
-    expect(builder).toBeGreaterThan(0);
-    const seam = {
-      gone: 'this kind of loop is gone',
-      owns: () => false,
-      stop: async () => undefined,
-      passWords: async () => undefined,
-    };
-
-    await r.ticks(3, r.build(seam));
-    await r.ticks(3, r.build(seam));
-
-    expect(await r.run()).toMatchObject({ state: 'stopped', reason: 'this kind of loop is gone' });
-    expect(r.fakes.sent.filter(each => each.message.includes('this kind of loop is gone'))).toHaveLength(1);
-    expect(r.fakes.started).toHaveLength(builder);
-  });
-
-  it('should neither step nor stop a run of the other loop itself, and ask it for the words of its pass', async () => {
-    const stopped: string[] = [];
-    const config: RoundRunConfig = { ...REBUILD_CONFIG };
-    const r = await rig(config);
-    const mine = r.build({
-      gone: 'this kind of loop is gone',
-      owns: run => run.config.loop === 'rebuild',
-      stop: async (_run, reason) => void stopped.push(reason),
-      passWords: async (_entry, commit) => `ours: ${commit}`,
-    });
-    await mine.tick();
-    await mine.tick();
-    expect(r.fakes.started).toEqual([]);
-    expect(await r.round()).toBeUndefined();
-
+describe('a run of the loop that is gone', () => {
+  it('should end once: stopped, its ferrets too, its lead told, over a restart, with nobody started, and the Board shows it', async () => {
+    const r = await rebuildRig(undefined, CONFIG);
+    const round = facts().specDigest ?? '';
     const run = await r.run();
     if (run === undefined) throw new Error('no run');
-    await mine.stopRun(run, 'enough');
-    expect(stopped).toEqual(['enough']);
-    expect((await r.run())?.state).toBe('active');
+    await r.ledger.open(run, 1, r.fakes.now, round);
+    r.fakes.helpers.set('fy-old-builder', { parent: 'fy-lead', state: 'live' });
+    await r.rounds.addRole('old', {
+      task: 'F12',
+      round: 1,
+      ferret: 'fy-old-builder',
+      role: 'builder',
+      lead: 'fy-lead',
+      startedAt: r.fakes.now,
+    });
 
-    await r.ledger.open(run, 1, r.fakes.now, facts().specDigest ?? '');
-    await r.ledger.decide(run, undefined, { state: 'passed', reason: 'passed', at: r.fakes.now }, [
-      {
-        round: 1,
-        visit: 0,
-        kind: 'pass',
-        terminal: true,
-        recipient: 'fy-lead',
-        message: { type: 'pass', sha: HEAD_A, spec: facts().specDigest ?? '', unverified: 0, pr: null },
-      },
-    ]);
-    await mine.tick();
-    expect(r.fakes.sent.map(each => each.message)).toEqual([`F12: ours: ${HEAD_A}`]);
+    await r.tick();
+    r.restart();
+    await r.tick();
+    await r.tick();
+
+    const ended = await r.run();
+    expect(ended).toMatchObject({ state: 'stopped' });
+    expect(ended?.reason).toContain('an update took this older kind of loop away');
+    expect((await r.told()).filter(words => words.includes('an update took'))).toHaveLength(1);
+    expect(r.fakes.seated).toEqual([]);
+    expect(r.fakes.stopped).toEqual(['fy-old-builder']);
+    const [shown] = await r.now.all();
+    expect(LoopNowSchema.parse(shown)).toMatchObject({ loop: 'today', now: { kind: 'ended', how: 'stopped' } });
   });
 });
 

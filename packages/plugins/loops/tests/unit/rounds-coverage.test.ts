@@ -4,19 +4,14 @@ import { ok } from '@ferretry/std';
 import { readMakeSpec } from '../../contract/index.ts';
 import {
   boardAdapter,
-  ciAdapter,
   commandsAdapter,
   ferretsAdapter,
   limitsAdapter,
-  makersAdapter,
   wakeAdapter,
 } from '../../daemon/lib/rounds/adapters.ts';
-import { builderPrompt, fixerPrompt, reviewerPrompt } from '../../daemon/lib/rounds/prompts.ts';
 import { buildRunVerbs } from '../../cli/lib/run-commands.ts';
 import type { CommandResult, RoundCommands } from '../../daemon/lib/rounds/ports.ts';
-import { HEAD_A, SPEC, digestOf, facts, pr } from '../support/rounds-facts.ts';
-import { CONFIG, NEED, review, rig, type Rig } from '../support/rounds-rig.ts';
-import { world } from '../support/world.ts';
+import { HEAD_A } from '../support/rounds-facts.ts';
 
 /** A Placement that runs the command as given: the lead's limits are there, and add nothing the test cares about. */
 const PASS_THROUGH = { place: async (_ferret: string, argv: readonly string[]) => ok(argv) } as never;
@@ -57,25 +52,6 @@ describe('the spec reader refuses what is too big', () => {
   });
 });
 
-describe('what each role is told', () => {
-  test('a fixer with no open needs is told to read the round; a reviewer of a performance task is told which parameters count', () => {
-    expect(fixerPrompt('F12', 3, [])).toContain('fy round show F12');
-    expect(builderPrompt('F12', 1)).toContain('PUSH');
-    const prompt = reviewerPrompt({
-      task: 'F12',
-      n: 1,
-      head: HEAD_A,
-      reviewers: 1,
-      lenses: ['spec-fit', 'performance'],
-      performance: { ranked: ['latency', 'cost'], mode: 'absolute' },
-      openIssues: ['iss-1'],
-    });
-    expect(prompt).toContain('latency, cost; absolute');
-    expect(prompt).toContain('iss-1');
-    expect(prompt).toContain(`--sha ${HEAD_A}`);
-  });
-});
-
 describe('the status words', () => {
   test('a run with no repository prints without a repo line', async () => {
     const out: string[] = [];
@@ -100,207 +76,7 @@ describe('the status words', () => {
   });
 });
 
-/** Plants a round straight into the rows, as a crashed or older runner could have left it. */
-const plant = (r: Rig, state: string, checkpoint: string | null, head: string | null = HEAD_A): void => {
-  r.w.db.exec(
-    'INSERT INTO rounds (task, n, head_sha, state, started_at, checkpoint, spec_digest) VALUES (?, 1, ?, ?, 1, ?, ?)',
-    ['F12', head, state, checkpoint, digestOf(SPEC)],
-  );
-};
-
-describe('the runner on rows that are not what it wrote', () => {
-  test.each(['reviewing', 'judging'])(
-    'a %s round with no readable checkpoint is missed, not guessed at',
-    async state => {
-      const r = await rig();
-      plant(r, state, '{"not":"a checkpoint"}');
-      await r.ticks(1);
-      expect((await r.round(1))?.missed).toBe(true);
-    },
-  );
-
-  test('a spec that stops reading mid-run stops the run', async () => {
-    const r = await rig();
-    await r.ticks(2);
-    r.fakes.task = facts({ specMarkdown: '# nothing' });
-    await r.ticks(1);
-    expect((await r.run())?.reason).toContain('can no longer be read');
-  });
-
-  test('the project ceiling alone holds a start back', async () => {
-    const r = await rig(CONFIG, f => {
-      f.ceiling = { machine: 99, project: 0 };
-    });
-    await r.ticks(3);
-    expect(r.fakes.started).toEqual([]);
-  });
-
-  test('a reviewer that never speaks is stopped when the time is up, and the round is missed', async () => {
-    const r = await rig();
-    await toReviewing(r);
-    r.fakes.advance(46 * 60_000);
-    await r.ticks(1);
-    expect((await r.round(1))?.missed).toBe(true);
-    expect(r.fakes.stopped).toContain(r.fakes.ferretOf(1, 'reviewer-0'));
-  });
-
-  test('a live reviewer is stopped when the other one ended silent and the round is missed', async () => {
-    const r = await rig({ ...CONFIG, runtimes: { builder: 'a', reviewers: ['b', 'c'] } }, f => {
-      f.task = facts({ size: 'medium' });
-    });
-    await toReviewing(r);
-    await r.ticks(2);
-    r.fakes.end(r.fakes.ferretOf(1, 'reviewer-0'));
-    await r.ticks(1);
-    expect((await r.round(1))?.missed).toBe(true);
-    expect(r.fakes.stopped).toContain(r.fakes.ferretOf(1, 'reviewer-1'));
-  });
-
-  test('a performance spec that went blank while judging stops the run', async () => {
-    const r = await rig();
-    const reviewer = await toReviewing(r);
-    await review(r, reviewer, 1, HEAD_A, 'ready');
-    await r.ticks(1); // judging
-    r.fakes.checks = { kind: 'read', checks: [{ name: 'lint', sha: HEAD_A, status: 'pass' }] };
-    r.fakes.task = facts({ performance: { params: [' '], mode: 'felt' } });
-    await r.ticks(1);
-    expect((await r.run())?.state).toBe('stopped');
-  });
-
-  test('a pass the Board could not move is said, with the reason, and code reading is listed as unverified', async () => {
-    const r = await rig();
-    r.fakes.moveResult = { moved: false, reason: 'the Board refused: its deadline has passed' };
-    r.fakes.checks = { kind: 'read', checks: [{ name: 'lint', sha: HEAD_A, status: 'pass' }] };
-    const reviewer = await toReviewing(r);
-    await review(r, reviewer, 1, HEAD_A, 'ready', [
-      { ...NEED, evidence: [{ kind: 'code-reading', detail: 'looks off' }] },
-    ]);
-    await r.ticks(1); // a verifier is started for the code-reading finding
-    r.fakes.end(r.fakes.ferretOf(1, 'verify-fnd-1')); // and ends with no proof: the finding stays a note
-    await r.ticks(3);
-    const told = r.fakes.sent.find(each => each.sendId === 'round:F12:g1:1:pass');
-    expect(told?.message).toContain('NOT built (the Board refused: its deadline has passed): move it yourself');
-    expect(told?.message).toContain('1 small note: fy round show F12');
-  });
-
-  test('a round with only a low finding passes in round 1 with no verifier, and the pass says how many small notes were left', async () => {
-    const r = await rig();
-    r.fakes.checks = { kind: 'read', checks: [{ name: 'lint', sha: HEAD_A, status: 'pass' }] };
-    const reviewer = await toReviewing(r);
-    await review(r, reviewer, 1, HEAD_A, 'ready', [
-      {
-        ...NEED,
-        severity: 'low',
-        evidence: [{ kind: 'code-reading', detail: 'a comment is above the wrong function' }],
-      },
-    ]);
-    await r.ticks(3);
-    expect((await r.run())?.state).toBe('passed');
-    expect(() => r.fakes.ferretOf(1, 'verify-fnd-1')).toThrow('no verify-fnd-1 was started');
-    const told = r.fakes.sent.find(each => each.sendId === 'round:F12:g1:1:pass');
-    expect(told?.message).toContain('1 small note: fy round show F12');
-    expect(told?.message).toContain('fy round show F12');
-    // The count is made when it is told: the stored pass message has no key an older build does not know (it would refuse the row).
-    const stored = (await r.ledger.outboxOf('F12')).find(row => row.kind === 'pass');
-    expect(stored?.message.type).toBe('pass');
-    expect(Object.keys(stored?.message ?? {})).not.toContain('small');
-  });
-
-  describe('what the pass notice says of the pull request', () => {
-    const MINE = 'https://github.com/o/r/pull/9';
-    /** The notice the lead gets when the first round passes on HEAD_A, for a task whose live PRs are `prs`. */
-    const noticeFor = async (prs: ReturnType<typeof pr>[]): Promise<string> => {
-      const r = await rig(undefined, fakes => {
-        fakes.task = facts({ prs });
-      });
-      r.fakes.checks = { kind: 'read', checks: [{ name: 'lint', sha: HEAD_A, status: 'pass' }] };
-      await review(r, await toReviewing(r), 1, HEAD_A, 'ready');
-      await r.ticks(3);
-      return r.fakes.sent.find(each => each.sendId === 'round:F12:g1:1:pass')?.message ?? '';
-    };
-
-    test('names the run’s own PR when repository, branch and the checked head agree', async () => {
-      expect(await noticeFor([pr(MINE, { revision: HEAD_A })])).toContain(`PR: ${MINE}.`);
-    });
-
-    test('says there is no live PR when the task has none', async () => {
-      const notice = await noticeFor([]);
-      expect(notice).toContain('No pull request is linked.');
-      expect(notice).not.toContain('unclear');
-    });
-
-    test('says which when the task HAS PRs and none can be tied to this run: it does not claim there are none', async () => {
-      const notice = await noticeFor([pr(MINE), pr('https://github.com/o/other/pull/8', { revision: HEAD_A })]);
-      expect(notice).toContain('Its pull request is unclear: find it.');
-      expect(notice).not.toContain('No pull request');
-    });
-  });
-
-  test('a store failure that is not a reused request id is not dressed up as one', async () => {
-    const r = await rig();
-    await r.w.db.exec('DELETE FROM round_runs');
-    r.runs.start = async () => {
-      throw new Error('the disk is gone');
-    };
-    const request = { folder: '/work/lead', runtimes: CONFIG.runtimes, repo: CONFIG.repo, branch: CONFIG.branch };
-    await expect(
-      r.service().start({ kind: 'ferret', ferret: 'fy-lead' }, 'a', 'F12', request as never),
-    ).rejects.toThrow('the disk is gone');
-  });
-
-  test('a lead that asks again with another request body is told the id was used', async () => {
-    const r = await rig();
-    await r.w.db.exec('DELETE FROM round_runs');
-    const request = { folder: '/work/lead', runtimes: CONFIG.runtimes, repo: CONFIG.repo, branch: CONFIG.branch };
-    await r.service().start({ kind: 'ferret', ferret: 'fy-lead' }, 'same', 'F12', request as never);
-    await r.runner.stopRun((await r.run()) as never, 'again');
-    let status = 0;
-    try {
-      await r.service().start({ kind: 'ferret', ferret: 'fy-lead' }, 'same', 'F12', {
-        ...request,
-        folder: '/work/lead/other',
-      } as never);
-    } catch (error) {
-      status = (error as { status: number }).status;
-    }
-    expect(status).toBe(409);
-  });
-});
-
-async function toReviewing(r: Rig): Promise<string> {
-  await r.ticks(2);
-  r.fakes.end(r.fakes.ferretOf(1, 'builder'));
-  r.fakes.head = ok(HEAD_A);
-  await r.ticks(2);
-  return r.fakes.ferretOf(1, 'reviewer-0');
-}
-
-describe('the wiring', () => {
-  test('the job ticks the runner, and a run that cannot be stepped is warned about and left alone', async () => {
-    const w = await world();
-    w.db.exec(
-      "INSERT INTO round_runs (task, project, lead, state, reason, config, started_at) VALUES ('F12', 'unfiled', 'fy-lead', 'active', NULL, ?, 1)",
-      [JSON.stringify(CONFIG)],
-    );
-    await w.host.runJob('loops-rounds');
-    expect(w.db.rows<{ state: string }>('SELECT state FROM round_runs')[0]?.state).toBe('active');
-    await w.host.stop();
-  });
-});
-
 describe('the adapters over the plugins', () => {
-  test('the makers adapter names a runtime’s model provider, else its harness; an unknown runtime has none; a plugin that is off throws', async () => {
-    const catalog = [
-      { id: 'glm-code', harness: 'claude-code', models: { catalog: { id: 'zai' } } },
-      { id: 'claude-plain', harness: 'claude-code' },
-    ];
-    const makers = makersAdapter(() => ({ catalog: async () => catalog }) as never);
-    expect(await makers.makerOf('glm-code')).toBe('zai');
-    expect(await makers.makerOf('claude-plain')).toBe('claude-code');
-    expect(await makers.makerOf('nothing')).toBeUndefined();
-    await expect(makersAdapter(() => undefined).makerOf('x')).rejects.toThrow('Runtimes is not running');
-  });
-
   test('the board adapter reads facts, writes a note as the lead, and says the stage move is not there', async () => {
     const acted: unknown[] = [];
     const view = {
@@ -384,18 +160,7 @@ describe('the adapters over the plugins', () => {
     expect(stops[0]).toEqual(['a', 'polite', 'why']);
   });
 
-  test('the CI adapter, the wake adapter and the limits adapter ask the plugin behind them', async () => {
-    const pulls = {
-      checksOn: async () => ({ kind: 'read', checks: [] }),
-      requiredChecks: async () => ({ kind: 'unprotected' }),
-    };
-    const ci = ciAdapter(() => pulls as never);
-    expect(await ci.checksOn('p', { owner: 'o', name: 'r' }, HEAD_A)).toEqual({ kind: 'read', checks: [] });
-    expect(await ci.required('p', { owner: 'o', name: 'r' }, 'b')).toEqual({ kind: 'unprotected' });
-    await expect(ciAdapter(() => undefined).required('p', { owner: 'o', name: 'r' }, 'b')).rejects.toThrow(
-      'Pulls is not running',
-    );
-
+  test('the wake adapter and the limits adapter ask the plugin behind them', async () => {
     const warned: string[] = [];
     let reply: unknown = { ok: true };
     const wake = wakeAdapter(
@@ -419,7 +184,6 @@ describe('the adapters over the plugins', () => {
       project: () => undefined,
     });
     expect(limits.ceiling('p')).toEqual({ machine: 3, project: 4 });
-    expect(limits.roleMs('p')).toBe(Number.POSITIVE_INFINITY); // no file: a role has only its own clock
     expect(await limits.gate('p')).toEqual({ open: true });
     const defaults = limitsAdapter({
       reconciler: { startGate: async () => ({ open: true as const }) },
@@ -427,7 +191,6 @@ describe('the adapters over the plugins', () => {
       project: () => ({ concurrentRuns: 2, run: { minutes: 5 } }) as never,
     });
     expect(defaults.ceiling('p')).toEqual({ machine: 8, project: 2 });
-    expect(defaults.roleMs('p')).toBe(300_000);
   });
 });
 
