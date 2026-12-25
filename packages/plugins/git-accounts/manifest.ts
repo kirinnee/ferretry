@@ -97,6 +97,7 @@ export default definePlugin({
         options: [],
       }),
       verb('merge grant', {
+        withPlugin: 'topics',
         summary: 'ended: per-session grants allow nothing; use `fy topic autonomy <id> own`',
         args: [{ name: 'ferret', help: 'the lead ferret: its id or callsign' }],
         options: [

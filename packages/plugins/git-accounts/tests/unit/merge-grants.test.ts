@@ -8,7 +8,7 @@ import { ApiError, type CallContext } from '@ferretry/kernel/contract';
 import type { PluginClient, VerbHandler } from '@ferretry/kernel/manifest';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
 import cli from '../../cli/index.ts';
-import { MERGE_GRANTS_ENDED, MergeGrantsState } from '../../contract/index.ts';
+import { MERGE_GRANTS_ENDED, MERGE_GRANTS_ENDED_WITHOUT_TOPICS, MergeGrantsState } from '../../contract/index.ts';
 import { mergeGrantRoutes } from '../../daemon/features/merge-consent/grant-routes.ts';
 import { EndedGrants } from '../../daemon/features/merge-consent/grants.ts';
 import manifest from '../../manifest.ts';
@@ -16,7 +16,7 @@ import manifest from '../../manifest.ts';
 const PROJECT = '00000000-0000-4000-8000-000000000001';
 const record = (ferret: string, at = '2026-12-16T12:00:00.000Z') => ({ ferret, project: PROJECT, by: 'host', at });
 
-async function setup() {
+async function setup(topicsLive?: () => boolean) {
   const state = new MemoryStateFolder().port([MergeGrantsState]);
   const write = async (name: string, grant: ReturnType<typeof record>): Promise<void> => {
     await state.write(MergeGrantsState, { format: 1, grant }, name);
@@ -24,6 +24,7 @@ async function setup() {
   const grants = new EndedGrants(state);
   const routes = mergeGrantRoutes({
     grants,
+    ...(topicsLive === undefined ? {} : { topicsLive }),
     resolve: async reference =>
       reference === 'jonas'
         ? { kind: 'ferret', id: 'lead-1' }
@@ -69,6 +70,14 @@ describe('the old session grants are only history now', () => {
       expect(error.message).toBe(MERGE_GRANTS_ENDED);
     }
     expect(await w.grants.list()).toEqual([]);
+  });
+
+  test('with topics off the refusal names no topic and says the owner is asked about each merge', async () => {
+    const w = await setup(() => false);
+    const error = await refusal(() => w.routes[PUT](w.call(ownerStanding(), 'jonas')));
+    expect(error.status).toBe(410);
+    expect(error.message).toBe(MERGE_GRANTS_ENDED_WITHOUT_TOPICS);
+    expect(error.message).not.toMatch(/topic/iu);
   });
 
   test('the old records are listed oldest first', async () => {
