@@ -162,16 +162,16 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
     /** The closing page is left by its button: what is not saved then stays unsaved, so the page after it says which. */
     const leaving = (): void => {
       if (flow.target === undefined) return;
-      // With nothing open this takes an older line away.
+      // With nothing open this takes an older line away. What this page named as not saved comes first: the line shows only a few.
       leaveNotSaved(
         flow.target,
-        new Map([...stillOpen, ...flow.unsaved.map(({ step }) => [step.key, stepName(step)] as const)]),
+        new Map([...flow.unsaved.map(({ step }) => [step.key, stepName(step)] as const), ...stillOpen]),
       );
     };
     const openNow = useRef(open);
     openNow.current = open;
     // Only a plan that was READ can say that nothing is open: while it is read there is nothing in it, which is not the same.
-    const settledAll = waits && planned && flow.toSettle.length === 0 && flow.unheard === 0;
+    const settledAll = waits && planned && flow.toSettle.length === 0 && !flow.redoing && flow.unheard === 0;
     useEffect(() => {
       if (settledAll) openNow.current();
     }, [settledAll]);
@@ -238,6 +238,7 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
             runtimesRead={flow.runtimesRead}
             unsaved={flow.unsaved}
             onRetry={flow.retrySave}
+            retrying={flow.retrying}
             away={flow.away}
             machine={flow.machine}
             onLeave={leaving}
