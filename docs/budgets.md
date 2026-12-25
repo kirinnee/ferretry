@@ -322,6 +322,12 @@ log ("the wait … has had no answer for N min; it is let go and asked anew") an
 read that never settles would keep its key busy for ever and the check would be blind (the spend of every login standing still, or nothing on a login ever stopped again)
 until a restart.
 
+**A read that always answers a little too late is not a read that never answers.** Under load a read may answer every time, but after its limit. For what only MEASURES (the
+configuration, the list of ferrets, the read of the cells, a login history) an answer that came late is KEPT and used the next minute when the same question is late again — never one
+older than 3 minutes, and never over a newer one (amounts only grow within a period; the limits, the periods and the clock are still those of now). The list of what runs on one login
+is never taken from an old answer (a ferret may have moved to another login): it gets 15 s instead, which is free inside the minute because it holds only its own login. The
+third late answer in a row of one key is said in the log once. Without this a check that is always a second too slow would never see a spend and nobody would be stopped.
+
 What is left running after a step (a late stop, a late raise) holds nothing: the daemon's shutdown does not wait for it. Declared: a stop that never ends keeps its ferret out of
 later stops and takes one of the 4 workers of its login until it does (never the last one); a raise that never answers keeps the owner from being told until a restart (the
 stops go on, and no second raise is made beside it).

@@ -68,8 +68,11 @@ const rig = (options: { manyHung?: number; stopped?: boolean } = {}) => {
   ];
   if (options.stopped === true)
     for (const ferret of ferrets) ferrets[ferrets.indexOf(ferret)] = { ...ferret, running: false };
+  /** Ports that answer every time, but only after this long. */
+  const delays = new Map<string, number>();
   const stuck = async (name: string): Promise<void> => {
     calls.push(name);
+    if (delays.has(name)) await clock.sleep(delays.get(name) ?? 0);
     if (hung.has(name)) await new Promise<void>(resolve => waiting.push({ name, wake: resolve }));
   };
   /** The port answers at last: what was held is let go. */
@@ -114,7 +117,7 @@ const rig = (options: { manyHung?: number; stopped?: boolean } = {}) => {
     return clock.now - began;
   };
   const spent = (login: string) => meter.spent(new Set([login]), DAY.start, DAY.end);
-  return { meter, hung, release, calls, refresh, spent };
+  return { meter, hung, delays, release, calls, refresh, spent, clock };
 };
 
 describe('SpendMeter waits', () => {
@@ -151,6 +154,20 @@ describe('SpendMeter waits', () => {
     await world.refresh();
     await world.refresh();
     should(world.spent('office').partial).be.false();
+  });
+
+  it('should use the list that came late when the next one is late again, and read every amount as at least', async () => {
+    const world = rig();
+    world.delays.set('ferrets', 6_000);
+    // The first list is late and nothing was kept yet: nothing measured.
+    await world.refresh();
+    should(world.meter.measured).be.false();
+    await world.clock.elapse(2_000);
+    // The next one is late again, but the first came meanwhile: its answer is used, and what it counts reads at least (it may be a minute old).
+    await world.refresh();
+    should(world.meter.measured).be.true();
+    should(world.spent('home').usdMicros).equal(5_000_000);
+    should(world.spent('home').partial).be.true();
   });
 
   it('should wait for forty histories that never answer once, together, not one after the other', async () => {
