@@ -52,7 +52,7 @@ describe('what the owner wrote about a task', () => {
 
   test('an answer Asks delivered is never his message: its title and its questions are the ferret’s words', async () => {
     const answer = `The owner answered ^A4 (${GO}?): Write a plan`;
-    for (const sendId of ['deliver:a1', 'tell:f1:s1'])
+    for (const sendId of ['deliver:a1', 'tell:f1:s1', 'work-next:F1:3', 'work-lead:F1:3'])
       expect(await ledger([{ message: answer, sendId, by: { kind: 'owner' } }]).ownerOn('f1', task())).toEqual([]);
     expect(await ledger([{ message: answer, sendId: 'deliver:a1' }]).ownerOn('f1', task(answer))).toEqual([]);
     const about = `[re ^A4 «${GO}?»] Write a plan`;
