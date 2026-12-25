@@ -22,6 +22,7 @@ import type { AlertAbout, BoardCaller } from './lib/board/index.ts';
 import {
   ACCEPT,
   asksAgainWords,
+  endOf,
   type ItemApplied,
   LEAVE_OPEN,
   type NoReviewItems,
@@ -180,6 +181,7 @@ export function unreviewedWiring(needs: UnreviewedNeeds) {
           );
       if (why === 'unseen') {
         const four = neverTiny(task);
+        const ends = endOf(task) === 'built' ? 'Built' : 'Done';
         // The sentence is the owner's to read first, and it is the same for each of the four.
         return await asks.raise(entry, {
           task,
@@ -198,12 +200,16 @@ export function unreviewedWiring(needs: UnreviewedNeeds) {
             .replaceAll(/^/gmu, '- '),
           whereWeAre: `${inWords(task)} waits at work until you accept it.`,
           presses: [
-            { id: ACCEPT, label: 'Accept it', detail: 'It counts as finished on your word.' },
-            { id: LEAVE_OPEN, label: 'Leave it open', detail: `It stays at work, and ${again}.` },
+            { id: ACCEPT, label: 'Accept it', detail: `It moves to ${ends} on your word.` },
+            {
+              id: LEAVE_OPEN,
+              label: 'Leave it open',
+              detail: 'Nothing moves. This stays here, so you can accept it later.',
+            },
           ],
           recommended: LEAVE_OPEN,
           why: 'Only the ferret that did it has seen it, so look at it yourself before you accept it.',
-          after: 'Accept finishes the task and tells its ferret. Leave it open changes nothing.',
+          after: `Accept moves the task to ${ends} and tells its ferret. Leave it open changes nothing.`,
         });
       }
       await asks.raise(entry, {
