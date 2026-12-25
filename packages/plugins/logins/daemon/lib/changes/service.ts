@@ -29,9 +29,10 @@ import {
   inUseSentence,
   type LoginEdit,
   LoginChangeRefusal,
-  BUDGET_FIRST_SENTENCE,
+  OWNER_REMOVES_SENTENCE,
   USERS_UNKNOWN_SENTENCE,
 } from './derive.ts';
+import { FreshAdds } from './fresh-adds.ts';
 import { type HeldChange, LoginChangeHoldRefusal, LoginChangeStore } from './store.ts';
 
 /** The refusal class lives in the contract, so a plugin that stages through the port can tell it apart. */
@@ -103,9 +104,17 @@ export interface LoginChangeServiceDeps {
   ) => Promise<ConfigWriteOutcome>;
   /**
    * Remove one of this plugin's login files. Always with `refuseIfHeld`: a removal the kernel would hold comes back
-   * `refused` / `would_hold` with the file untouched and nothing held.
+   * `refused` / `would_hold` with the file untouched and nothing held. `takenBackBy`: the person who added this very version a moment
+   * ago and takes it back (`fresh-adds.ts`), so nobody is asked.
    */
-  readonly remove: (id: string, ifMatch: string) => Promise<ConfigWriteOutcome>;
+  readonly remove: (id: string, ifMatch: string, takenBackBy?: string) => Promise<ConfigWriteOutcome>;
+  /** Whether no file of that name is there: none in effect and none waiting for the owner. */
+  readonly absent: (id: string) => boolean;
+  /**
+   * Whether something counts on this login by now: a budget names it or a ferret runs on it. `true` as well when that cannot be known:
+   * then taking it back asks like every removal.
+   */
+  readonly countedOn: (id: string) => Promise<boolean>;
   readonly changed: (
     id: string,
     change: 'added' | 'removed' | 'edited' | 'signed-out' | 'enabled' | 'disabled',
@@ -131,9 +140,11 @@ function fingerprint(files: ReadonlyMap<string, LoginFile>): string {
 
 export class LoginChangeService {
   readonly #held: LoginChangeStore<Held['payload']>;
+  readonly #fresh: FreshAdds;
 
   constructor(private readonly deps: LoginChangeServiceDeps) {
     this.#held = new LoginChangeStore({ now: deps.now, mintId: deps.mintId });
+    this.#fresh = new FreshAdds(deps.now);
   }
 
   async stage(change: LoginChange, options: StageOptions = {}): Promise<LoginChangeView> {
@@ -183,12 +194,31 @@ export class LoginChangeService {
     return this.#view(this.#holdOf(() => this.#held.require(id)));
   }
 
+  /** Whether this held change only takes back a login the same person added a moment ago: then its route asks for no passkey. */
+  async takesBack(id: string, by: string | undefined): Promise<boolean> {
+    const { run } = this.#holdOf(() => this.#held.require(id)).payload;
+    if (run.kind !== 'edit' || run.change.kind !== 'login.remove') return false;
+    const own = await Promise.all(run.edit.writes.map(write => this.#ownAdd(write, by)));
+    return own.every(Boolean);
+  }
+
+  /** A login's file moved on the disk or in state, whoever moved it. */
+  moved(id: string, etag: string, absent: boolean): void {
+    this.#fresh.moved(id, etag, absent);
+  }
+
+  async #ownAdd(write: { readonly id: string; readonly ifMatch: string }, by: string | undefined): Promise<boolean> {
+    if (!this.#fresh.takesBack(write.id, by, write.ifMatch)) return false;
+    return !(await this.deps.countedOn(write.id).catch(() => true));
+  }
+
   /** Forget a change that is still waiting (Runtimes, when what it moved first is done and the removal cannot follow). */
   discard(id: string): void {
     this.#held.discard(id);
   }
 
-  async apply(id: string, door: LoginChangeDoor = 'route'): Promise<LoginChangeOutcome> {
+  /** `by`: the paired device whose request this is, when it is one's. */
+  async apply(id: string, door: LoginChangeDoor = 'route', by?: string): Promise<LoginChangeOutcome> {
     const held = this.#holdOf(() => this.#held.consume(id));
     try {
       // A change that waits on runtimes moving off the login is valid only through the port, right after that move.
@@ -204,7 +234,7 @@ export class LoginChangeService {
           'the logins on this machine changed after this change was previewed; review it again',
         );
       }
-      return await this.#run(held.payload.run);
+      return await this.#run(held.payload.run, by);
     } catch (error) {
       // An apply that never reached the host leaves the change reviewable.
       if (error instanceof LoginChangeError && error.code !== 'login_change_failed') this.#held.restore(held);
@@ -296,7 +326,7 @@ export class LoginChangeService {
     return names.map(name => ({ name }));
   }
 
-  async #run(run: Held['payload']['run']): Promise<LoginChangeOutcome> {
+  async #run(run: Held['payload']['run'], by: string | undefined): Promise<LoginChangeOutcome> {
     if (run.kind === 'sign-out') {
       const result = await this.deps.signOut(run.id);
       this.deps.changed(run.id, 'signed-out');
@@ -313,9 +343,12 @@ export class LoginChangeService {
     }
     const held: string[] = [];
     for (const write of run.edit.writes) {
+      const isNew = run.change.kind === 'login.add' && this.deps.absent(write.id) && !this.#fresh.goneJustNow(write.id);
       const outcome =
         'remove' in write
-          ? await this.deps.remove(write.id, write.ifMatch)
+          ? (await this.#ownAdd(write, by))
+            ? await this.#fresh.takingBack(write.id, () => this.deps.remove(write.id, write.ifMatch, by))
+            : await this.deps.remove(write.id, write.ifMatch)
           : await this.deps.write(write.id, write.patch, write.ifMatch);
       if (outcome.kind === 'conflict') {
         throw new LoginChangeError(
@@ -325,7 +358,7 @@ export class LoginChangeService {
       }
       if (outcome.kind === 'refused' && outcome.reason === 'would_hold') {
         // The kernel would have held this removal for this caller: nothing was touched, nothing is held.
-        throw new LoginChangeError('login_change_refused', BUDGET_FIRST_SENTENCE);
+        throw new LoginChangeError('login_change_refused', OWNER_REMOVES_SENTENCE);
       }
       if (outcome.kind === 'refused') {
         throw new LoginChangeError(
@@ -334,6 +367,7 @@ export class LoginChangeService {
         );
       }
       if (outcome.kind === 'held') held.push(...outcome.sentences);
+      if (isNew && by !== undefined && outcome.kind === 'written') this.#fresh.added(write.id, by, outcome.etag);
       this.deps.changed(write.id, changeKind(run.change));
     }
     return held.length > 0 ? { outcome: 'held', sentences: held } : { outcome: 'applied' };

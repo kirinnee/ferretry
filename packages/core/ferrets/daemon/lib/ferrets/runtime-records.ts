@@ -62,7 +62,7 @@ export async function repointRuntime(
 
 /** The refusal's sentence when a derived runtime's name moved off the login a ferret started on: it picks a runtime. */
 const loginGoneSentence = (login: string): string =>
-  `the login ${login} this ferret used was removed or renamed; pick a runtime to continue`;
+  `this ferret ran on login ${login}, and its runtime no longer does; pick a runtime to continue`;
 
 /** The same while a file that says which login the name is on waits for the owner: a yes to it may put the ferret's login back. */
 const loginWaitsSentence = (login: string, now: string): string =>
