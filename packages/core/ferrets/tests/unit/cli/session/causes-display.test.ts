@@ -24,6 +24,19 @@ const answering = (answer: () => unknown, calls: unknown[] = []): PluginClient =
   subscribe: () => () => {},
 });
 
+describe('fy status says when a start went past the model advice', () => {
+  test('one quiet line: the model it used instead of the recommended one, and the reason as written; nothing when it did not', () => {
+    const note = { asked: 'Opus 5.6', recommended: 'Sonnet 5.5', reason: 'the small one cannot read images', at: T0 };
+    expect(renderFerret({ ...sessionView(), modelCheck: note })).toContain(
+      '  Opus 5.6 instead of Sonnet 5.5: the small one cannot read images',
+    );
+    expect(renderFerret({ ...sessionView(), modelCheck: { reason: 'only this one has the tool', at: T0 } })).toContain(
+      '  a model of its own instead of the recommended one: only this one has the tool',
+    );
+    expect(renderFerret(sessionView()).join('\n')).not.toContain('instead of');
+  });
+});
+
 describe('fy status says who started, stopped and revived a ferret', () => {
   test('should list each cause with who asked in plain words and why, the owner as "you"', () => {
     // Arrange

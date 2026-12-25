@@ -145,7 +145,7 @@ export function checkModel(available: readonly PackModelOption[], input: StartCh
   if (held !== undefined)
     return {
       ok: false,
-      sentence: `${held.modelLabel} is a model the routing rule says not to use (never, or only with the owner's yes), and --bypass does not open that. ${
+      sentence: `${held.modelLabel} is a model the routing rule says not to use (never, or only with the owner's yes), so nothing was started and no reason opens that. ${
         best === undefined
           ? 'No model the rule names is ready now.'
           : `Allowed now: ${allowed}. Run: ${commandOf(best)}`
@@ -172,11 +172,11 @@ export function checkModel(available: readonly PackModelOption[], input: StartCh
   if (best === undefined)
     return {
       ok: false,
-      sentence: `${what}, and no model the rule names is ready now (${bin} recommend lists every model). If you have a good reason, run it again with --bypass "<reason>".${blank}`,
+      sentence: `${what}, and no model the rule names is ready now (${bin} recommend lists every model). With a good reason, repeat the command with --bypass "<reason>".${blank}`,
     };
   return {
     ok: false,
-    sentence: `${what}, so nothing was started. Recommended: ${best.modelLabel} (${why}). Run: ${commandOf(best)} If you have a good reason, run it again with --bypass "<reason>".${blank}`,
+    sentence: `${what}, so nothing was started. Recommended: ${best.modelLabel} (${why}). Run: ${commandOf(best)} Take it, or repeat the command with --bypass "<reason>".${blank}`,
   };
 }
 

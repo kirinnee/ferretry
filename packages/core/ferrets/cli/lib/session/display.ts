@@ -106,6 +106,13 @@ function tokens(count: number): string {
   return count >= 1_000 ? `${Math.round(count / 1_000)}K` : String(count);
 }
 
+/** One quiet line when the start went past the model advice: "Opus 5.6 instead of Sonnet 5.5: <reason>", the reason as the ferret wrote it. */
+function modelCheckLine(view: FerretSummary): string[] {
+  const note = view.modelCheck;
+  if (note === undefined) return [];
+  return [`  ${note.asked ?? 'a model of its own'} instead of ${note.recommended ?? 'the recommended one'}: ${note.reason}`];
+}
+
 /** What `status` says beside the record: the model it runs, how many turns, how full its context is, what it waits on. */
 function detailLines(view: FerretSummary, live: FerretLiveRead | undefined): string[] {
   const model = view.observedModel ?? view.model;
@@ -137,6 +144,7 @@ function detailLines(view: FerretSummary, live: FerretLiveRead | undefined): str
     ...(view.task === undefined && view.title === undefined
       ? []
       : [`  task ${[view.task, view.title].filter(Boolean).join(': ')}`]),
+    ...modelCheckLine(view),
   ];
 }
 
