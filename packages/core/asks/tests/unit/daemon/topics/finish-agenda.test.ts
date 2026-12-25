@@ -88,7 +88,9 @@ describe('done --result on an agenda', () => {
     const where = (await readOf(id)).agenda.whereWeAre;
     expect(where.length).toBeLessThanOrEqual(320);
     expect(where.endsWith(tail)).toBe(true);
-    expect(where.slice(0, -tail.length)).toMatch(/passed\.$/u);
+    const body = where.slice(0, -tail.length);
+    expect(`You did not answer this: Say it long. ${long}`.startsWith(body)).toBe(true);
+    expect(`You did not answer this: Say it long. ${long}`.charAt(body.length)).toBe(' ');
   });
 
   test('the same words again are one write', async () => {
