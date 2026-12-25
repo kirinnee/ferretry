@@ -17,6 +17,9 @@ import {
 import { parseBody, parseOptionalBody } from './lib/body.ts';
 import { WardenConfigHeld, WardenConfigMoved, WardenConfigRefused } from './adapters/index.ts';
 import type { WardenDialogs, WardenSubsystem } from './subsystem.ts';
+import { OnePressRefused } from './lib/one-press.ts';
+import { savePressed } from './lib/one-press-route.ts';
+import { createOnePress, type OnePressContext } from './lib/one-press-wiring.ts';
 import { DialogLearnRefused, WardenRequestError, type WardenRequestFailure } from './lib/index.ts';
 import {
   ferretAgendaView,
@@ -53,6 +56,7 @@ function refuse(error: unknown): never {
   if (error instanceof WardenConfigRefused) throw new ApiError(400, error.message, 'invalid_request');
   if (error instanceof WardenConfigHeld) throw new ApiError(409, error.message, 'config_held');
   if (error instanceof WardenConfigMoved) throw new ApiError(409, error.message, 'conflict');
+  if (error instanceof OnePressRefused) throw new ApiError(409, error.message, error.code);
   throw error;
 }
 
@@ -82,7 +86,9 @@ export function wardenRoutes(
   subsystem: WardenSubsystem,
   ferrets: Pick<FerretsApi, 'mayTouch'>,
   dialogs?: WardenDialogs,
+  context?: OnePressContext,
 ) {
+  const onePress = context === undefined ? undefined : createOnePress(context.kernel, context.uses);
   const taught = (): WardenDialogs => {
     if (dialogs === undefined) throw new ApiError(503, 'teaching a screen is not available here', 'plugin_unavailable');
     return dialogs;
@@ -147,11 +153,28 @@ export function wardenRoutes(
     'POST /v1/warden/dialog/learn': guarded(async call =>
       jsonResponse(await taught().learn(await parseBody(call.request, DialogLearnRequestSchema))),
     ),
-    'GET /v1/warden/config': guarded(async () => jsonResponse(await subsystem.config())),
+    'GET /v1/warden/config': guarded(async () => {
+      const view = await subsystem.config();
+      // A save of settings and login marks that did not finish says which files are in effect (docs of `one-press.ts`).
+      const unfinished = await onePress?.unfinished();
+      return jsonResponse(unfinished === undefined ? view : { ...view, onePress: unfinished });
+    }),
     'PATCH /v1/warden/config': guarded(async call => {
       // The held sentences come back with THIS change's view, so two changes in flight never answer each other's.
-      const { nameJevKey, ...patch } = await parseBody(call.request, WardenSettingsSaveSchema);
-      return jsonResponse(await subsystem.updateConfig(patch, { nameJevKey: nameJevKey === true }));
+      const { nameJevKey, autoMoveLogins, ...patch } = await parseBody(call.request, WardenSettingsSaveSchema);
+      const marked = (autoMoveLogins?.allow.length ?? 0) + (autoMoveLogins?.stop.length ?? 0) > 0;
+      if (!marked || autoMoveLogins === undefined)
+        return jsonResponse(await subsystem.updateConfig(patch, { nameJevKey: nameJevKey === true }));
+      // ONE save of the settings AND the logins' marks: one passkey (the act in `savePressed`) covers every loosening of this request.
+      return await savePressed({
+        call,
+        onePress,
+        marks: autoMoveLogins,
+        patch,
+        nameJevKey: nameJevKey === true,
+        updateConfig: subsystem.updateConfig as never,
+        config: async () => await subsystem.config(),
+      });
     }),
     // Names the one reference `warden.yaml` needs before the kernel spends the stored Jev key. No body: nothing a caller
     // sends is read, and the answer is the settings view, which says whether it is named — never the key.
