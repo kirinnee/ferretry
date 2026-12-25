@@ -114,6 +114,39 @@ export class StandaloneTransaction {
     }
   }
 
+  /**
+   * The new set STAYS. A swap cut short can hold a MIXED set (some programs new, some old): it is finished FORWARD from the
+   * staged `.new` files and then made final. A program is known to be new when its `.new` is gone and its backup (or, for a
+   * program that did not exist before, the program itself) is there; one that is neither new nor has its staged file any more
+   * cannot be finished, and that is said with the name, never left as a mixed set in silence.
+   */
+  async settle(directory: string): Promise<{ readonly ok: true } | { readonly ok: false; readonly why: string }> {
+    const journal = await this.#read(directory);
+    if (journal === undefined || journal.phase === 'committed') return { ok: true };
+    if (journal.phase === 'restored') return { ok: false, why: 'the old programs were already put back' };
+    const pending: { name: string; existed: boolean }[] = [];
+    for (const { name, existed } of journal.targets) {
+      const live = join(directory, name);
+      const hasNew = await present(`${live}.new`);
+      const done = !hasNew && (existed ? await present(`${live}.previous`) : await present(live));
+      if (done) continue;
+      if (!hasNew) return { ok: false, why: `the staged ${name} is gone and ${name} is still the old one` };
+      pending.push({ name, existed });
+    }
+    for (const { name, existed } of pending) {
+      const live = join(directory, name);
+      if (existed && !(await present(`${live}.previous`))) {
+        await link(live, `${live}.previous`);
+        await syncDirectory(directory);
+      }
+      await this.move(`${live}.new`, live);
+      await syncDirectory(directory);
+    }
+    await this.#write(directory, { ...journal, phase: 'committed' });
+    this.#attempt.delete(directory);
+    return { ok: true };
+  }
+
   async rollback(directory: string): Promise<void> {
     const journal = await this.#read(directory);
     if (journal === undefined || journal.attempt !== this.#attempt.get(directory)) return;
