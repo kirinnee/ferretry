@@ -699,13 +699,11 @@ describe('config/plugins.yaml `work`: the one switch for Board and Agenda (O8-14
       expect(named.topics).toBe('serving');
     });
 
-    test('one fall back, both rules: topics missing from the set stay on unless his line says off, and a plugin that starts off stays off unless his line turns it on', async () => {
+    test('one fall back, both rules: topics missing from the set stay on unless his line says off, and a plugin that starts off stays off (its own confirmed line is the row above)', async () => {
       const plain = await recovering('work: on\nplugins:\n  accounts: off\n', true, true);
       expect([plain.topics, plain.quiet]).toEqual(['serving', 'off']);
       const topicsOff = await recovering('work: on\nplugins:\n  accounts: off\n  topics: off\n', true, true);
       expect([topicsOff.topics, topicsOff.quiet]).toEqual(['off', 'off']);
-      const quietOn = await recovering('work: on\nplugins:\n  accounts: off\n  quiet: on\n', true, true);
-      expect([quietOn.topics, quietOn.quiet]).toEqual(['serving', 'serving']);
     });
 
     test('simple mode keeps only the chat set: topics are no longer in it, so they are off on the recovered set', async () => {

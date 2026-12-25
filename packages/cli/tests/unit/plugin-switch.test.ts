@@ -555,7 +555,9 @@ describe('fy plugin on|off writes plugins.yaml and restarts the daemon', () => {
     should(await runFy(['plugin', 'on', 'topics'], on.world)).equal(0);
     should(putBody(on.transport).text).match(/^work: on$/mu);
     should(on.io.stdout()).containEql('Board, Agenda and Topics come on together.');
-    const off = world({ 'GET /v1/config/file': [FILE('work: on\n')], 'PUT /v1/config/file': [APPLIED] });
+    const off = world({ 'GET /v1/config/file': [FILE('work: on\n')], 'PUT /v1/config/file': [APPLIED] }, [], {
+      offAfter: ['topics'],
+    });
     should(await runFy(['plugin', 'off', 'topics'], off.world)).equal(0);
     should(putBody(off.transport).text)
       .containEql('topics: off')

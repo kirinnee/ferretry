@@ -183,7 +183,7 @@ test('an unlocked phone turns the Board on: asked for the passkey of THAT act, a
 
   await m.prove(STEP_UP_ACTS.loosenConfig);
   const done = await m.post('/v1/plugins/switch', BOARD_ON);
-  expect(done.json).toMatchObject({ outcome: 'applied', shown: ['board', 'agenda'], restartNeeded: true });
+  expect(done.json).toMatchObject({ outcome: 'applied', shown: ['board', 'agenda', 'topics'], restartNeeded: true });
   expect(m.inEffect()?.work).toBe('on');
   expect(m.files.writer().held()).toEqual([]);
 
