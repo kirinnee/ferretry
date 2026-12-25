@@ -46,9 +46,9 @@ const clipped = (words: string): string => (words.length > MAX_WORDS ? clipAtWor
 
 /** The first line: what happened, and never a review that did not take place. */
 const premiseOf = (record: ResultRecord): string => {
-  if (record.repair === 'landed') return 'The loop passed it. Then one ferret repaired the small notes. No other ferret reviewed the repair.';
+  if (record.repair === 'landed') return 'The loop passed it. Then one ferret went through the small notes. No other ferret reviewed the repair.';
   if (record.repair === 'not-landed')
-    return 'The loop passed it. One ferret tried to repair the small notes, but its repair was not added. No other ferret reviewed it.';
+    return 'The loop passed it. The repair of the small notes added nothing. No other ferret reviewed it.';
   if (record.byLoop) return 'The loop passed it: other ferrets reviewed it.';
   return record.reviewed ? 'One other ferret reviewed it.' : 'Finished without a loop.';
 };

@@ -378,12 +378,12 @@ describe('the result of a repair of the small notes', () => {
   });
   it('should say the loop passed it, one ferret repaired it and nobody reviewed the repair', () => {
     should(resultWords(record()).premise).equal(
-      'The loop passed it. Then one ferret repaired the small notes. No other ferret reviewed the repair.',
+      'The loop passed it. Then one ferret went through the small notes. No other ferret reviewed the repair.',
     );
   });
-  it('should say so first when the repair was not added, and claim no review', () => {
+  it('should claim no ferret and no review when the repair added nothing: it may never have started', () => {
     const { premise } = resultWords(record({ repair: 'not-landed', checks: [] }));
-    should(premise).startWith('The loop passed it. One ferret tried to repair the small notes, but its repair was not added.');
+    should(premise).equal('The loop passed it. The repair of the small notes added nothing. No other ferret reviewed it.');
     should(premise).not.containEql('other ferrets reviewed');
   });
   it('should be a NEW item beside the pass, with the repair’s own time, and not marked as reviewed', async () => {
@@ -463,9 +463,12 @@ describe('a loop hands its result in', () => {
     await service.repair(ID, 5_000, 'a1');
     world.pressed = { kind: 'refused', why: 'no runtime is free' };
     await service.repair(ID, 5_000, 'a2');
+    world.pressed = { kind: 'waits', why: 'all loops are stopped' };
+    await service.repair(ID, 5_000, 'a3');
     should(world.noted).eql([
       { text: '"Repair them all" did nothing: a newer result has replaced this one', requestId: 'repair-a1' },
       { text: '"Repair them all" could not start: no runtime is free', requestId: 'repair-a2' },
+      { text: '"Repair them all" waits and starts by itself: all loops are stopped', requestId: 'repair-a3' },
     ]);
   });
   it('should still answer, and warn, when the note cannot be written', async () => {
