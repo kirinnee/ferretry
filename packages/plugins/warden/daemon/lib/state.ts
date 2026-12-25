@@ -468,6 +468,8 @@ export interface WardenRuntimeState {
    * kept while each lives: what stops it pushing the same silence again. Optional, so a document written before it reads as none.
    */
   readonly idleAlone?: IdleAloneMemory;
+  /** The instants of the pushes of the last hour (ISO): the hour's cap survives a ferret that answered "done" and a daemon restart. */
+  readonly idleAlonePushes?: readonly string[];
   /**
    * The ferrets the Warden pressed Enter for, or named on the stuck-input notice (`input-stuck.ts`), keyed by
    * session id, kept while each is flagged: what stops it pressing or noticing again every sweep.
@@ -588,6 +590,7 @@ const RuntimeStateSchema = z.object({
       }),
     )
     .optional(),
+  idleAlonePushes: z.array(Instant).optional(),
   idleAlone: z
     .record(
       z.string(),
