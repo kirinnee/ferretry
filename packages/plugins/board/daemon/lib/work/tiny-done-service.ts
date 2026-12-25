@@ -19,7 +19,7 @@ export interface TinyDonePorts {
   readonly working: (ferret: string) => Promise<boolean>;
   readonly own: (ferret: string, task: TaskId) => Promise<readonly OwnItem[]>;
   /** The tasks a watch runs on; `undefined`: nobody can say now. */
-  readonly watched: () => Promise<readonly string[] | undefined>;
+  readonly watched: () => Promise<readonly string[]>;
   readonly change: (task: Task) => Promise<RealChange>;
   /** Says on that item that the change is not committed and asks what to do; `false`: it says so already, or takes nothing more. */
   readonly sayNotCommitted: (item: OwnItem, ferret: string, key: string) => Promise<boolean>;
@@ -68,8 +68,8 @@ export class TinyDoneService {
     if (task === undefined || !endsByItself(task)) return true;
     const ferret = effectiveAssignee(task);
     if (this.ports.now() - (this.ended.get(ferret) ?? 0) < QUIET_MS || (await this.ports.working(ferret))) return false;
-    // Done would end its watch, and he would never hear what it sees. Asked first and again on every tick: right after a start Loops may not be there yet.
-    if ((await this.ports.watched())?.includes(id) !== false) return false;
+    // Done would end what still runs on it (a watch), and he would never hear what it sees. Asked first and again on every tick; who cannot say throws, and it waits.
+    if ((await this.ports.watched()).includes(id)) return false;
     const alone = (await this.ports.heldBy(ferret)).every(held => held === id);
     const told = toldAtWork(id, workBegan(task), await this.ports.own(ferret, id), alone);
     if (told === undefined || told === 'waits') return true;

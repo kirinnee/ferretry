@@ -24,9 +24,7 @@ const world = async () => {
     {
       build: () => ({
         hooks: {
-          'board.round-roles': () => [
-            { id: 'rounds', item: { liveRoles: async () => [], oneRuntime: async () => false } },
-          ],
+          'board.round-roles': () => [{ id: 'rounds', item: { oneRuntime: async () => false } }],
         },
       }),
     },

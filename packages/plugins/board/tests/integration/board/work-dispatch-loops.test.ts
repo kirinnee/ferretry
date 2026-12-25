@@ -9,7 +9,7 @@
  */
 import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
-import { roundRolesSource } from '../../../../loops/daemon/lib/rounds/round-roles-source.ts';
+import { courseSource } from '../../../../loops/daemon/lib/course-source.ts';
 import { workDispatchTaker } from '../../../../loops/daemon/lib/rounds/work-dispatch-taker.ts';
 import { SHOWN_COMMANDS } from '../../../../loops/contract/shown-commands.ts';
 import { facts } from '../../../../loops/tests/support/rounds-facts.ts';
@@ -69,10 +69,10 @@ const setup = async (
       stopRun: async (_run, reason) => await loops.stop(reason),
     }),
   );
-  const source = roundRolesSource(loops.rounds);
+  const source = courseSource(loops.rounds, async () => [], { get: async () => await loops.run() });
   // Loops files its runs under the board's `unfiled`; the rig's roles are the project's own here
   made.sources.push({
-    liveRoles: async roster => (await source.liveRoles(roster)).map(row => ({ ...row, project: PROJECT })),
+    workers: async roster => ((await source.workers?.(roster)) ?? []).map(row => ({ ...row, project: PROJECT })),
   });
   /** Loops' own tick, then the roster learns which role ferrets Loops started and which ended. */
   const loopsTick = async (n = 1): Promise<void> => {

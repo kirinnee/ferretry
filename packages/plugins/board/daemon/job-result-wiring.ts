@@ -58,7 +58,7 @@ export interface ResultNeeds {
     readonly heldBy: (ferret: string) => Promise<readonly Pick<Task, 'id' | 'owner' | 'assignee'>[]>;
     readonly finish: (id: TaskId) => Promise<void>;
     /** The tasks a watch runs on; `undefined`: nobody can say. */
-    readonly watched: () => Promise<readonly string[] | undefined>;
+    readonly watched: () => Promise<readonly string[]>;
   };
   readonly tell: (ferret: string, text: string, key: string, about: AlertAbout) => Promise<void>;
   readonly warn: (message: string) => void;

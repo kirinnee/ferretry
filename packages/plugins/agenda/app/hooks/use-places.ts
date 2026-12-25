@@ -17,19 +17,26 @@ const AUDIT_PAGE = '50';
  * Each followed topic's open-agenda count, the topic of each agenda and the round each answer button stands for, re-read when the
  * topics or the open list changed. `drop` takes one row's button away (its round changed under it).
  */
-export function useTopicFacts(client: AgendaCall, topics: readonly AskRow[], open: readonly AskRow[]) {
+export function useTopicFacts(
+  client: AgendaCall,
+  topics: readonly AskRow[],
+  open: readonly AskRow[],
+  /** The topic list has answered or failed: until then nothing is read, so the first load reads each round once, not twice. */
+  settled: boolean,
+) {
   const index = useMemo(() => new TopicIndex(), []);
   const snapshot = useSyncExternalStore(index.subscribe, index.getSnapshot, index.getSnapshot);
-  const signature = `${topics.map(topic => `${topic.id}@${topic.at}`).join()}|${open.map(row => row.id).join()}`;
+  const signature = `${topics.map(topic => `${topic.id}@${topic.at}`).join()}|${open.map(row => `${row.id}:${row.waiting}`).join()}`;
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-read only when the signature (what changed) does
   useEffect(() => {
-    if (topics.length === 0) return;
+    if (!settled || (topics.length === 0 && open.length === 0)) return;
     void index.refresh(
       client,
       topics.map(topic => topic.id),
       signature,
+      open,
     );
-  }, [index, client, signature]);
+  }, [index, client, signature, settled]);
   return { snapshot, drop: index.drop };
 }
 
