@@ -12,7 +12,9 @@ import { defineConfig, neverLoosens } from '../../../contract/index.ts';
 import type { ConfigPort, FetchPort, KernelPorts, SpawnPort } from '../../../contract/ports.ts';
 import { bootHost } from '../../../host/host.ts';
 import { type ConfigOwnedKind, configOwnedKinds, itemReach } from '../../../host/items.ts';
-import { realAdapters } from '../../../host/wiring.ts';
+import { scopedLog } from '../../../host/log.ts';
+import { createNodeHostFs } from '../../../host/state/index.ts';
+import { configService, realAdapters } from '../../../host/wiring.ts';
 import { definePlugin, implementDaemon, type Manifest } from '../../../manifest/index.ts';
 import { fixedClock } from '../../../testing/clock.ts';
 import { testHost } from '../../../testing/index.ts';
@@ -140,15 +142,20 @@ async function onRealHost() {
   parents.push(parent);
   const home = `${parent}/home`;
   const seen: { ports?: KernelPorts } = {};
+  const clock = fixedClock();
   const outcome = await bootHost({
     home,
     version: '5.0.0',
     adapters: {
       ...realAdapters(home, () => undefined, { binary: 'fy' }),
+      // `realAdapters` gives the config service its own REAL clock and the real file-event hub: a write then arms the config watcher's
+      // 300 ms debounce on a real timer, which really runs out inside the test when the server is slow (the unit-real-guard's "setTimeout
+      // of 300 ms"). Here the service runs on this test's fixed clock with no file events, so no timer is real.
+      config: configService(home, createNodeHostFs(), clock, scopedLog(() => {}, 'kernel').child('config'), 'fy'),
       workers: noWorkers,
       spawn: stubSpawn(),
       fetch: stubFetch,
-      clock: fixedClock(),
+      clock,
       homeLock: async () => ({ release: async () => {} }),
     },
     implementations: [owner(seen)],
