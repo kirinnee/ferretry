@@ -25,7 +25,7 @@ const draw = async (words: string, settings: readonly HeldSetting[]) => {
     settings.map(each => each.here),
     ferret,
   );
-  // The card takes no second press for half a second: the clock moves on between two presses, as a person's would.
+  // The card takes no click for a second after a press that did something: the clock moves on between two presses, as a person's would.
   let clock = NOW;
   const view = await mount(
     <SettingCard asked={asked} at={NOW} ferret={ferret} now={() => clock} record={new KeptChanges(memoryStore())} />,
@@ -42,11 +42,23 @@ const draw = async (words: string, settings: readonly HeldSetting[]) => {
     await interact(() => found.click());
     await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
   };
+  /** A tap that does not move the clock: the second half of a double tap. */
+  const tap = async (name: string): Promise<void> => {
+    const found = button(name);
+    if (found === undefined) throw new Error(`no button "${name}" in: ${labels().join(' | ')}`);
+    await interact(() => found.click());
+    await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+  };
+  const advance = (ms: number): void => {
+    clock += ms;
+  };
   return {
     view,
     button,
     labels,
     press,
+    tap,
+    advance,
     card: () => view.container.querySelector('[data-setting-card]') as HTMLElement,
     text: () => view.container.textContent ?? '',
   };
@@ -86,6 +98,41 @@ const menu = (
   });
   return { setting, machine };
 };
+
+describe('the second tap of a double tap', () => {
+  test('for a second after a press that did something no click inside the card does anything, the link out of the chat included', async () => {
+    const { setting } = menu('side');
+    Object.assign(setting.here, { href: '/settings/layout' });
+    const { tap, advance, view, labels, card } = await draw('layout.menu bottom', [setting]);
+    const link = (): HTMLElement => view.container.querySelector('a.fy-setting-link') as HTMLElement;
+    const clickLink = (): MouseEvent => {
+      const event = new MouseEvent('click', { bubbles: true, cancelable: true });
+      link().dispatchEvent(event);
+      return event;
+    };
+    await tap('Use A bar at the bottom here');
+    expect(setting.value).toBe('bottom');
+    expect(card().dataset['settingCard']).toBe('kept');
+    // The same place, a moment later: Undo (or the link) now stands under the finger. Neither takes it.
+    for (const wait of [120, 180, 400, 290]) {
+      advance(wait);
+      expect(clickLink().defaultPrevented).toBe(true);
+      await tap('Undo');
+      expect(setting.value).toBe('bottom');
+      expect(labels()).toContain('Undo');
+    }
+    // Past the second it is a person pressing again.
+    advance(1_000);
+    await tap('Undo');
+    expect(setting.value).toBe('side');
+    expect(card().dataset['settingCard']).toBe('offer');
+    // And Undo starts a new second of its own: the double tap on Undo takes no link either.
+    advance(100);
+    expect(clickLink().defaultPrevented).toBe(true);
+    advance(1_000);
+    expect(clickLink().defaultPrevented).toBe(false);
+  });
+});
 
 describe('where Undo stands', () => {
   test('Undo is its own place (the left end of the row), and no "Use" button is marked as that place', async () => {

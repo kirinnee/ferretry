@@ -12,6 +12,7 @@ import { Button, RouteLink } from '@ferretry/app/ui';
 import { clockOfMinute, minutesOfTimes, readTimes } from '@ferretry/kernel/manifest';
 import { ArrowRight, Minus, Plus } from 'lucide-react';
 import {
+  type MouseEvent,
   type ReactNode,
   useCallback,
   useEffect,
@@ -42,8 +43,12 @@ import { isSuperseded, noteCard, subscribeToCards } from './newest-card.ts';
 
 /** A request nobody pressed for this long is history: it folds, so an old chat does not ask again. */
 const OLD_AFTER_MS = 12 * 60 * 60_000;
-/** "Undo" takes the place of "Use": the second half of a double press, or a key held down, is not a press on it. */
-const SECOND_PRESS_MS = 500;
+/**
+ * For this long after ANY press that did something (Use, On all my devices, Undo, Open again) the card swallows every further click
+ * inside it, the link to Settings too. A card changes its height and its buttons with a press, so a second tap at the same spot (a
+ * double tap, a bounce, a key held down) would land on whatever has moved there: Undo, or the link out of the chat.
+ */
+const SWALLOW_MS = 1_000;
 
 /** The longest value the button says: a voice's whole name is wider than a phone, and it stands above the button anyway. */
 const BUTTON_NAME = 24;
@@ -161,11 +166,22 @@ export function SettingCard({
       action.current?.focus({ preventScroll: true });
   });
 
-  /** Whether this press follows the last one so closely that it is the second half of a double press (a clock set back is not). */
-  const doubled = (): boolean => {
+  /** Whether the last press that did something is so near that every click inside the card is swallowed (a clock set back is not near). */
+  const swallowing = (): boolean => {
     const since = now() - lastPress.current;
+    return since >= 0 && since < SWALLOW_MS;
+  };
+  /** Whether this press is swallowed; if not it is the press that did something, and the time starts here. */
+  const doubled = (): boolean => {
+    if (swallowing()) return true;
     lastPress.current = now();
-    return since >= 0 && since < SECOND_PRESS_MS;
+    return false;
+  };
+  /** The card's root takes every click first (capture): inside the swallow time none of them reaches a button or the link. */
+  const swallow = (event: MouseEvent<HTMLElement>): void => {
+    if (!swallowing()) return;
+    event.preventDefault();
+    event.stopPropagation();
   };
   const act = (run: () => void): void => {
     if (doubled()) return;
@@ -236,6 +252,7 @@ export function SettingCard({
       <section
         aria-label={heading}
         className="fy-setting-card"
+        onClickCapture={swallow}
         data-setting-card="folded"
         data-transcript-density="chrome"
       >
@@ -284,6 +301,7 @@ export function SettingCard({
     <section
       aria-labelledby={titleId}
       className="fy-setting-card"
+      onClickCapture={swallow}
       data-setting-card={pressed ? 'kept' : waits ? 'offer' : 'still'}
       data-transcript-density="message"
       ref={card}

@@ -86,3 +86,10 @@
   box-shadow: none;
   padding-block: 4px;
 }
+
+/* The card a ferret asked for (`fy show sign-in`) stands in a chat row UNDER what the row already drew (a setting card): the chat's own
+   space between pieces. The chat's rule for that space takes only direct children of the transcript, and this card is a panel inside a
+   slot, so it asks for the same space itself. Only these cards (not the box above the message field, which has its own place). */
+.fy-lg-chat[data-show-sign-in] {
+  margin-top: var(--flow-chrome);
+}

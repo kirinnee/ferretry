@@ -90,8 +90,10 @@ describe('SettingCard', () => {
     await press('Use 1.0x');
     await press('Undo', 200);
     expect(speed.value).toBe('1.0');
-    // Still the same burst: each press inside half a second of the last one is part of it.
+    // Still the same burst: a press inside a second of the one that did something is part of it.
     await press('Undo', 400);
+    expect(speed.value).toBe('1.0');
+    await press('Undo', 399);
     expect(speed.value).toBe('1.0');
     await press('Undo');
     await press('Use 1.0x', 200);

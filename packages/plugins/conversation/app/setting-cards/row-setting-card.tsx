@@ -24,7 +24,7 @@ export const LazySettingRequestCard = lazyPiece<RequestProps>(
   () => import('./setting-card.tsx').then(module => ({ default: module.SettingRequestCard })),
   {
     what: 'the setting box',
-    fallback: <div aria-hidden="true" className="fy-setting-reserve" data-transcript-density="chrome" />,
+    fallback: <div aria-hidden="true" className="fy-setting-reserve" />,
   },
 );
 

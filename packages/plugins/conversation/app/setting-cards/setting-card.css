@@ -183,10 +183,10 @@
 
 /* The place of a card while its chunk comes (row-setting-card.tsx): about the height of a card, so the chat does not jump when it draws. */
 .fy-setting-reserve {
-  min-height: 142px;
+  min-height: 185px;
 }
 @media (max-width: 640px) {
   .fy-setting-reserve {
-    min-height: 228px;
+    min-height: 268px;
   }
 }

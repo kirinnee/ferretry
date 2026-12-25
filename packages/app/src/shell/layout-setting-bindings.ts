@@ -87,7 +87,9 @@ async function layoutFileOf(ports: LayoutPorts): Promise<LayoutFileModule> {
   try {
     return await (ports.loadFile ?? importLayoutFile)();
   } catch {
-    throw new Error('The part that changes the machine’s layout could not be loaded, so nothing was changed.');
+    throw new Error(
+      'The part that changes the machine’s layout could not be loaded, so nothing was changed. Reload the page and press again.',
+    );
   }
 }
 
