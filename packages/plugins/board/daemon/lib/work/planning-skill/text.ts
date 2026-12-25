@@ -39,6 +39,8 @@ description: >-
 
 # Plan work for speed
 
+A tiny job needs none of this.
+
 **The answer:** split the work into one-agent units, start every unit whose waits are done at once, and keep each proof cheap.
 
 One agent owns one unit. Units that share no file run side by side. Finished units ride together in a train.
