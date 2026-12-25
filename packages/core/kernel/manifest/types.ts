@@ -118,7 +118,9 @@ export type FrameSlot =
   | 'home.today'
   | 'home.foot'
   | 'settings'
-  | 'device.settings';
+  | 'device.settings'
+  | 'face.chat'
+  | 'face.feed';
 export type SlotName = FrameSlot | `${string}.${string}`;
 
 export interface ScreenDecl<Id extends string = string> {
