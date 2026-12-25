@@ -24,7 +24,7 @@ export const AGENDA_ADDS: readonly LaunchPart[] = [
     kind: 'compaction',
     order: 52,
     reabsorb:
-      'Your other open agenda items: `fy agenda ls`, then `fy agenda show <id>` for each. `fy agenda all` prints everything you hold open on one page.',
+      'Your other open agenda items: `fy agenda all` prints everything you hold open on one page, then `fy agenda show <id>` for each.',
     page: 'Everything you hold open for the owner is printed there too; `fy agenda all` prints the page again.',
     keep: 'your open agenda item ids',
     reread: 'the agenda',
