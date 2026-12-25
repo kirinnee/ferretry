@@ -719,7 +719,9 @@ describe('what a verdict does', () => {
 describe('pricing finished investigations', () => {
   it('should price a finished warden, keep the running average, and leave a live one alone', async () => {
     // Arrange
+    let nowMs = NOW;
     const subject = harness({
+      now: () => nowMs,
       fleet: [session({ id: 'live', label: 'fleet-warden' })],
       cost: async id => (id === 'done' ? 0.3 : id === 'weird' ? Number.NaN : undefined),
       state: {
@@ -740,7 +742,9 @@ describe('pricing finished investigations', () => {
       },
     });
 
-    // Act
+    // Act: the look ended in the first sweep; its price is taken only ten minutes later
+    await subject.service.run({ force: false });
+    nowMs += 10 * 60_000;
     await subject.service.run({ force: false });
 
     // Assert
