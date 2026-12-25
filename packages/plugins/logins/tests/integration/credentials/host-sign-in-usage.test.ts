@@ -4,7 +4,7 @@
  * token is fake; nothing reaches a network.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { FetchPort } from '@ferretry/kernel/contract';
@@ -156,7 +156,22 @@ describe('the free usage read of a sign-in shared with the terminal', () => {
       const w = await world(answer);
       await w.put(FILES.claude, claude());
       await w.put(FILES.codex, codex());
+      const bytes = async () => [
+        await readFile(join(w.userHome, FILES.claude), 'utf8'),
+        await readFile(join(w.userHome, FILES.codex), 'utf8'),
+      ];
+      const stamps = async () => [
+        (await stat(join(w.userHome, FILES.claude))).mtimeMs,
+        (await stat(join(w.userHome, FILES.codex))).mtimeMs,
+      ];
+      const folders = async () => [
+        await readdir(join(w.userHome, '.claude')),
+        await readdir(join(w.userHome, '.codex')),
+      ];
+      const [before, stampBefore, foldersBefore] = [await bytes(), await stamps(), await folders()];
       expect([await w.read('claude'), await w.read('codex')]).toEqual([undefined, undefined]);
       expect(w.sent).toHaveLength(2);
+      // The terminal's own files are left exactly as they were: the same bytes, the same stamp, no temp file or lock beside them.
+      expect([await bytes(), await stamps(), await folders()]).toEqual([before, stampBefore, foldersBefore]);
     });
 });

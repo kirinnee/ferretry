@@ -346,10 +346,10 @@ function serviceOf(
 }
 
 describe('FleetCredentialsService — a read just before a move', () => {
-  it('should read the logins it is asked for, leave the terminal\u2019s own sign-in and unknown ids alone, and never reject', async () => {
+  it('should read the logins it is asked for (the terminal\u2019s own sign-in too), leave unknown ids alone, and never reject', async () => {
     const { service, seen } = serviceOf();
     await service.observeForMove(['claude-work', 'codex-team', 'claude-you', 'nobody']);
-    should(seen.filter(line => line.startsWith('move '))).eql(['move claude-work', 'move codex-team']);
+    should(seen.filter(line => line.startsWith('move '))).eql(['move claude-work', 'move claude-you', 'move codex-team']);
     should(seen.filter(line => line.startsWith('host usage'))).eql([]);
   });
 

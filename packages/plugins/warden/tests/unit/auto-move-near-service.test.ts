@@ -424,14 +424,35 @@ describe('moving a ferret before its login is cut off', () => {
       expect(r.moves).toEqual([]);
     });
 
-    it('should never name the terminal\u2019s own sign-in to the read: no move, ONE line to the lead that says why, and no question to the owner', async () => {
-      const r = rig({ targetAge: 3600, refresh: 'fills', hostTargets: true, ferrets: 3 });
-      await r.sweep([view('s1'), view('s2')]);
-      expect(r.refreshed).toEqual([]);
-      expect(r.moves).toEqual([]);
+    it('should name the terminal\u2019s own sign-in to the read like any marked login, once, and move on its fresh number', async () => {
+      const r = rig({ targetAge: 3600, refresh: 'fills', hostTargets: true });
+      await r.sweep([view('s1')]);
+      expect(r.refreshed).toEqual([['claude-b-login', 'claude-c-login']]);
+      expect(r.moves.map(move => move.agent)).toEqual(['claude-b-wrapper']);
       expect(r.proposedFor.size).toBe(0);
-      expect(r.leads).toHaveLength(1);
-      expect(JSON.stringify(r.leads[0])).toContain('terminal');
+    });
+
+    it('should NOT name the terminal\u2019s own sign-in when it is not marked, or when the ferret\u2019s own login is not marked', async () => {
+      const unmarked = rig({ targetAge: 3600, refresh: 'fills', hostTargets: true, markedOnly: ['a'] });
+      await unmarked.sweep([view('s1')]);
+      const sourceUnmarked = rig({ targetAge: 3600, refresh: 'fills', hostTargets: true, markedOnly: ['b', 'c'] });
+      await sourceUnmarked.sweep([view('s1')]);
+      expect(unmarked.refreshed).toEqual([]);
+      expect(unmarked.moves).toEqual([]);
+      expect(sourceUnmarked.refreshed).toEqual([]);
+      expect(sourceUnmarked.moves).toEqual([]);
+    });
+
+    it('should leave a refused or slow read of the terminal\u2019s own sign-in as no number: no move, and no second ask within the minute', async () => {
+      const refused = rig({ targetAge: 3600, refresh: 'nothing', hostTargets: true });
+      await refused.sweep([view('s1')]);
+      await refused.sweep([view('s2')], config(), NOW + 30_000);
+      expect(refused.refreshed).toHaveLength(1);
+      expect(refused.moves).toEqual([]);
+      const slow = rig({ targetAge: 3600, refresh: 'hangs', hostTargets: true });
+      await slow.sweep([view('s1')]);
+      expect(slow.refreshed).toHaveLength(1);
+      expect(slow.moves).toEqual([]);
     });
 
     it('should free the move lock after a bound when the read hangs: no number, no move, and the next ferret is not kept waiting', async () => {
