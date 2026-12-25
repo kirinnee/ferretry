@@ -10,6 +10,7 @@ import ferrets from '@ferretry/core-ferrets/daemon';
 import {
   FerretDone,
   type FerretDonePayload,
+  FerretCauseFiles,
   FerretHistoryFiles,
   FerretFiles,
   type FerretRecord,
@@ -356,7 +357,7 @@ let server: ReturnType<typeof Bun.serve> | undefined;
 let world: Awaited<ReturnType<typeof setup>> | undefined;
 const conversation = fakeConversation();
 
-async function setup() {
+async function setup(extra: FerretRecord[] = [], causes: { ferret: string; lines: string }[] = []) {
   const FOLDER = mkdtempSync(join(tmpdir(), 'fy-real-notice-folder-'));
   const projects = fakeProjects({ folders: [FOLDER] } as never);
   const booted = await boot({
@@ -366,8 +367,9 @@ async function setup() {
       fakes: { gate: new FakeGate(), vault: unusedVault },
     },
   });
-  for (const each of [record('lead'), record('helper', 'lead')])
+  for (const each of [record('lead'), record('helper', 'lead'), ...extra])
     booted.host.state('ferrets').plant(FerretFiles, JSON.stringify(each), each.id);
+  for (const each of causes) booted.host.state('ferrets').plant(FerretCauseFiles, each.lines, each.ferret);
   const host = await booted.host.restart();
   const registered = await projects.register({ kind: 'existing-folder', path: FOLDER });
   if (!registered.ok) throw new Error(registered.error.message);
@@ -418,13 +420,33 @@ const stageOf = async (id: string): Promise<string> => {
   const read = await world?.host.request('GET', `/v1/board/tasks/${id}`, { headers: as('owner') });
   return read?.json<{ task: { work: { stage: string } } }>().task.work.stage ?? 'unknown';
 };
+/** Every note a task carries, whoever wrote it: the Board writes the words it could not hand to an ended ferret on the task. */
+const notesOf = async (): Promise<string[]> => {
+  const found: string[] = [];
+  const walk = (value: unknown): void => {
+    if (Array.isArray(value)) return void value.forEach(walk);
+    if (typeof value !== 'object' || value === null) return;
+    const row = value as { type?: unknown; text?: unknown };
+    if (row.type === 'note' && typeof row.text === 'string') found.push(row.text);
+    for (const each of Object.values(value)) walk(each);
+  };
+  const listed = await world!.host.request('GET', '/v1/board/tasks');
+  walk(JSON.parse(listed.body as string));
+  return found;
+};
+
+/**
+ * The words the Board told a ferret about a task: those that reached its chat, else — this host has no launch to start an ENDED
+ * ferret again (its `done` ended its launch), so the Board writes the same words as a note on the task, "Not delivered: …" — those.
+ */
 const heardBy = async (ferret: string, about: string): Promise<string[]> => {
   // The notice is told by the done hook, after the signal route has answered: wait for it (up to five seconds).
   for (let tries = 0; tries < 50; tries += 1) {
     const heard = ((await conversation.sends(ferretId(ferret) as never)) as { sends: { message: string }[] }).sends
       .map(send => send.message)
       .filter(message => message.includes(about));
-    if (heard.length > 0) return heard;
+    const noted = (await notesOf()).filter(text => text.startsWith('Not delivered:') && text.includes(about));
+    if (heard.length > 0 || noted.length > 0) return [...heard, ...noted];
     await Bun.sleep(100);
   }
   return [];
@@ -510,4 +532,103 @@ describe('the notice for a task still in New, followed with the real fy', () => 
     expect(await stageOf(child.id)).toBe('done');
     expect(await stageOf(his.id)).toBe('work');
   });
+});
+
+/**
+ * The Board's words to an ENDED lead, over the REAL Ferrets plugin and the real cause reader (the cause lines are planted in the
+ * ferret's own `causes.jsonl`; nothing is faked between the Board and the record): a lead the owner or the Warden stopped, whose
+ * record is damaged, or that a round or a money limit stopped, is never started by the Board's "still in New" words; they become
+ * one note on the task. One that ended by itself is tried (this host has no launch, so the note then says the start failed).
+ */
+describe('the Board’s words to an ended lead, through the real cause record', () => {
+  const T = '2026-11-06T09:00:00.000Z';
+  const stopBy = (actor: unknown) =>
+    `${JSON.stringify({ format: 1, at: T, act: 'stop', actor, reason: 'because', bootId: 'b1' })}\n`;
+  const ROWS = [
+    { name: 'owner', causes: stopBy({ kind: 'owner' }), says: 'stopped on purpose' },
+    { name: 'warden', causes: stopBy({ kind: 'warden' }), says: 'stopped on purpose' },
+    { name: 'damaged', causes: 'this line is no cause record\n', says: 'stopped on purpose' },
+    {
+      name: 'loops',
+      causes: stopBy({ kind: 'plugin', id: 'loops' }),
+      says: 'stopped by its limit or its round; not started again',
+    },
+    {
+      name: 'usage',
+      causes: stopBy({ kind: 'plugin', id: 'usage' }),
+      says: 'stopped by its limit or its round; not started again',
+    },
+    { name: 'crashed', causes: '', says: 'was not started again (' },
+  ] as const;
+  let leads: Awaited<ReturnType<typeof setup>> | undefined;
+
+  beforeAll(async () => {
+    const records: FerretRecord[] = [];
+    for (const row of ROWS) {
+      const lead = {
+        ...record(`lead-${row.name}`),
+        state: 'stopped',
+        ...(row.name === 'crashed' ? { cause: { kind: 'agent_crashed', exitCode: 1 } } : {}),
+      } as FerretRecord;
+      records.push(lead, record(`help-${row.name}`, `lead-${row.name}`));
+    }
+    leads = await setup(
+      records,
+      ROWS.filter(row => row.causes !== '').map(row => ({ ferret: `lead-${row.name}`, lines: row.causes })),
+    );
+  });
+
+  for (const row of ROWS) {
+    test(`a ${row.name} lead: ${row.says}`, async () => {
+      const host = leads!.host;
+      const lead = `lead-${row.name}`;
+      const helper = `help-${row.name}`;
+      const his = await makeTask(host, { projectId: leads!.projectId, assignee: lead });
+      const made = await host.request('POST', '/v1/board/tasks', {
+        body: {
+          kind: 'feature',
+          title: `Helper part ${row.name}`,
+          projectId: leads!.projectId,
+          parent: { id: his.id },
+          assignee: helper,
+          ask: { text: 'Make the badge green.', source: `session:${lead}` },
+        },
+        headers: as(`ferret:${lead}`),
+      });
+      expect(made.status === 200 ? 'ok' : made.body).toBe('ok');
+      const child = made.json<{ task: { id: string } }>().task;
+      await host.request('POST', `/v1/board/tasks/${child.id}`, {
+        body: { action: 'focus' },
+        headers: as(`ferret:${helper}`),
+      });
+      await host.request('POST', `/v1/ferrets/${helper}/signal`, {
+        body: { kind: 'done', message: 'shipped it' },
+        headers: as(`ferret:${helper}`),
+      });
+
+      let note: string | undefined;
+      for (let tries = 0; tries < 50 && note === undefined; tries += 1) {
+        const listed = await host.request('GET', '/v1/board/tasks', { headers: as('owner') });
+        const found: string[] = [];
+        const walk = (value: unknown): void => {
+          if (Array.isArray(value)) return void value.forEach(walk);
+          if (typeof value !== 'object' || value === null) return;
+          const entry = value as { type?: unknown; text?: unknown };
+          if (entry.type === 'note' && typeof entry.text === 'string') found.push(entry.text);
+          for (const each of Object.values(value)) walk(each);
+        };
+        walk(JSON.parse(listed.body as string));
+        note = found.find(text => text.startsWith('Not delivered:') && text.includes(`&${child.id} is still in New`));
+        if (note === undefined) await Bun.sleep(100);
+      }
+
+      expect(note).toContain(row.says);
+      // Nothing reached its chat, and a ferret the Board refused to start is the ferret it found.
+      expect(((await conversation.sends(ferretId(lead) as never)) as { sends: unknown[] }).sends).toEqual([]);
+      if (row.name !== 'crashed') {
+        const kept = JSON.parse(host.state('ferrets').raw(FerretFiles, lead) ?? '{}') as { state?: string };
+        expect(kept.state).toBe('stopped');
+      }
+    });
+  }
 });
