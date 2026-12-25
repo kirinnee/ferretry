@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { type BoardCountsResponse, boardErr, boardOk, type FindPage } from '../../../contract/index.ts';
+import { type BoardCountsResponse, type BoardProject, boardErr, boardOk, type FindPage } from '../../../contract/index.ts';
 import { NO_BOARD_FILTERS, toServerQuery, unitKey } from '../../../app/lib/board-model.ts';
 import { laneKeyOf } from '../../../app/lib/board-model.ts';
 import { BOARD_DERIVE_MS, DaemonBoardStore } from '../../../app/lib/board-store.ts';
@@ -170,7 +170,10 @@ describe('DaemonBoardStore reads', () => {
       ...daemon.port,
       peekFind: async (_daemon, _query, unit) =>
         unit.kind === 'lane' && unit.lane === 'doing'
-          ? { v: 1, tasks: [boardTask('F1', { title: 'held' })], next: null, version: 1, category: null }
+          ? {
+              body: { v: 1, tasks: [boardTask('F1', { title: 'held' })], next: null, version: 1, category: null },
+              savedAt: KEPT_AT,
+            }
           : undefined,
       counts: async () => {
         await answered.promise;
@@ -193,6 +196,76 @@ describe('DaemonBoardStore reads', () => {
     expect(store.view(key)?.slices.get(laptop.daemonId)?.status).toBe('ready');
   });
 
+  it('draws the kept tasks with their time while the machine is away, and says it did not answer', async () => {
+    const daemon = fakeDaemon([boardTask('F1')]);
+    const kept = keptDevice(daemon);
+    const page = open(kept).store.watch(query, [laptop]);
+    await flush();
+    page.release();
+
+    // The page is loaded again and the machine never says a word.
+    const silent = deferred<never>();
+    const away = fakePort({
+      ...kept,
+      projects: async () => await silent.promise,
+      version: async () => await silent.promise,
+      counts: async () => await silent.promise,
+      find: async () => await silent.promise,
+    });
+    const { store } = open(away);
+    const { key } = store.watch(query, [laptop]);
+    await flush();
+    const slice = () => store.view(key)?.slices.get(laptop.daemonId);
+    expect(tasksOf(store, key, laptop.daemonId)).toEqual(['F1:doing']);
+    expect(slice()?.status).toBe('loading');
+    expect(slice()?.heldAt).toBe(KEPT_AT);
+
+    silent.reject(new Error('no connection'));
+    await flush();
+    expect(tasksOf(store, key, laptop.daemonId)).toEqual(['F1:doing']);
+    expect(slice()?.status).toBe('error');
+    expect(slice()?.heldAt).toBe(KEPT_AT);
+  });
+
+  it('forgets the time of the kept tasks once the machine answered, and a project that is gone with them', async () => {
+    const daemon = fakeDaemon([boardTask('F1')]);
+    const kept = keptDevice(daemon);
+    const page = open(kept).store.watch(query, [laptop]);
+    await flush();
+    page.release();
+    const counts = await kept.peekCounts(laptop, query);
+    const port = fakePort({
+      ...kept,
+      peekCounts: async () =>
+        counts === undefined
+          ? undefined
+          : { ...counts, body: { ...counts.body, lanes: { ...counts.body.lanes, 'gone-project': { doing: 1 } } } },
+    });
+    const { store } = open(port);
+    const { key } = store.watch(query, [laptop]);
+    await flush();
+    const slice = store.view(key)?.slices.get(laptop.daemonId);
+    expect(slice?.status).toBe('ready');
+    expect(slice?.heldAt).toBeNull();
+    expect([...(slice?.projects ?? [])]).not.toContain('gone-project');
+  });
+
+  it('names the projects from what the device kept until the machine says its list', async () => {
+    const answered = deferred<readonly BoardProject[]>();
+    const kept = { id: PROJECT, name: 'atlas' } as const;
+    const port = fakePort({ projects: async () => await answered.promise, peekProjectNames: async () => [kept] });
+    const { store } = open(port);
+    store.watchProjects(laptop);
+    await flush();
+    expect(store.projectsState(laptop.daemonId)).toMatchObject({ status: 'loading', projects: null, keptNames: [kept] });
+    answered.resolve([]);
+    await flush();
+    expect(store.projectsState(laptop.daemonId)).toMatchObject({ status: 'ready', projects: [], keptNames: [] });
+  });
+
+  /** When the kept device last heard its answers. */
+  const KEPT_AT = 1_700_000_000_000;
+
   /** A device that keeps the last answer of each read across page loads, as the held store does; `keepsCounts: false` is one that lost them. */
   const keptDevice = (daemon: ReturnType<typeof fakeDaemon>, keepsCounts = true) => {
     const pages = new Map<string, FindPage>();
@@ -205,12 +278,15 @@ describe('DaemonBoardStore reads', () => {
         if (cursor === undefined) pages.set(unitKey(unit), page);
         return page;
       },
-      peekFind: async (_machine, _asked, unit) => pages.get(unitKey(unit)),
+      peekFind: async (_machine, _asked, unit) => {
+        const body = pages.get(unitKey(unit));
+        return body === undefined ? undefined : { body, savedAt: KEPT_AT };
+      },
       counts: async (machine, asked) => {
         counts = await served.counts(machine, asked);
         return counts;
       },
-      peekCounts: async () => (keepsCounts ? counts : undefined),
+      peekCounts: async () => (keepsCounts && counts !== undefined ? { body: counts, savedAt: KEPT_AT } : undefined),
     });
   };
   const KEPT = [
