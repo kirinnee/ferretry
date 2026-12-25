@@ -133,7 +133,27 @@ interface FerretTrack {
   settledEnd: boolean;
 }
 
+/**
+ * A time limit for each wait of a refresh (the kernel's clock, no timer of its own): a ferret's login history, the list of ferrets, the read
+ * of the cells. A wait that is late reads as "unread" for ITS OWN login only (the amount reads partial, never quietly whole), a late answer is
+ * dropped, and a wait is never started a second time beside one that still runs. Absent: the waits are not limited (tests of the count).
+ */
+export interface MeterTiming {
+  sleep(ms: number, signal?: AbortSignal): Promise<void>;
+  readonly waitMs: number;
+}
+
+/**
+ * How long one wait of a refresh may take: the list of ferrets, a login history and the read of the cells are local records and memory (the
+ * reader answers at once), so a wait past 5 s is stuck; several of them still end inside the 15 s the service gives the whole measure.
+ */
+export const METER_WAIT_MS = 5_000;
+
+const NO_ANSWER = Symbol('no answer');
+
 export class SpendMeter {
+  /** The waits that are late and still running, by name. */
+  readonly #flights = new Set<string>();
   #tracks = new Map<string, FerretTrack>();
   #nowMs = 0;
   #measured = false;
@@ -144,7 +164,33 @@ export class SpendMeter {
   /** Ferrets the look through the archive has asked about: their tracks stay (even empty) so the look does not ask again. */
   readonly #archiveSeen = new Set<string>();
 
-  constructor(private readonly ports: SpendMeterPorts) {}
+  constructor(
+    private readonly ports: SpendMeterPorts,
+    private readonly timing?: MeterTiming,
+  ) {}
+
+  /** One wait within its limit, one at a time per `key`; `NO_ANSWER` when it is late, still out from an earlier refresh, or fails. */
+  async #wait<T>(key: string, make: () => Promise<T>): Promise<T | typeof NO_ANSWER> {
+    if (this.timing === undefined) return await make().catch(() => NO_ANSWER);
+    if (this.#flights.has(key)) return NO_ANSWER;
+    this.#flights.add(key);
+    const work = make();
+    work
+      .finally(() => {
+        this.#flights.delete(key);
+      })
+      .catch(() => undefined);
+    const cancel = new AbortController();
+    try {
+      return await Promise.race([
+        work.catch(() => NO_ANSWER as typeof NO_ANSWER),
+        this.timing.sleep(this.timing.waitMs, cancel.signal).then(() => NO_ANSWER as typeof NO_ANSWER),
+      ]);
+    } finally {
+      cancel.abort();
+    }
+  }
+
 
   /** Whether one refresh has finished since the meter was made: before it, every amount reads low. */
   get measured(): boolean {
@@ -157,7 +203,13 @@ export class SpendMeter {
    */
   async refresh(sinceMs: number, nowMs: number, budgeted: ReadonlySet<string> = new Set()): Promise<void> {
     this.#nowMs = nowMs;
-    const live = await this.ports.ferrets(sinceMs);
+    const listed = await this.#wait('ferrets', async () => await this.ports.ferrets(sinceMs));
+    if (listed === NO_ANSWER) {
+      // The list of ferrets did not come: nothing is known to have been read this time, so no amount reads whole until one has (what was held stays).
+      for (const track of this.#tracks.values()) if (track.status === 'whole') track.status = 'partial';
+      return;
+    }
+    const live = listed;
     const liveIds = new Set(live.map(ferret => ferret.id));
     const wanted: string[] = [];
     for (const ferret of live) if (await this.#consider(ferret, budgeted)) wanted.push(ferret.id);
@@ -221,7 +273,8 @@ export class SpendMeter {
   }
 
   async #readAll(ids: readonly string[]): Promise<ReadonlyMap<string, MeterRead>> {
-    return await this.ports.read(ids).catch(() => new Map<string, MeterRead>());
+    const read = await this.#wait('read', async () => await this.ports.read(ids));
+    return read === NO_ANSWER ? new Map<string, MeterRead>() : read;
   }
 
   /** Keep what is known of a ferret, and say whether the reader is asked for it this time. */
@@ -254,7 +307,8 @@ export class SpendMeter {
     const key = ferret.changedAtMs ?? -1;
     if (track.historyKey === undefined || track.historyKey !== key || track.running) {
       const before = track.history;
-      track.history = (await this.ports.history?.(ferret.id).catch(() => undefined)) ?? undefined;
+      const asked = await this.#wait(`history:${ferret.id}`, async () => await this.ports.history?.(ferret.id));
+      track.history = asked === NO_ANSWER ? undefined : (asked ?? undefined);
       track.historyKey = key;
       if (track.cells.size > 0 && before?.join('|') !== track.history?.join('|')) track.correcting = true;
     }
