@@ -118,8 +118,8 @@ export function MoveToAnotherLogin({
               label="Stop its background jobs if they are in the way — not in effect yet"
               detail={
                 moving.forceStopBackground
-                  ? 'Saved, but a ferret’s background jobs are NOT stopped by the Warden yet. After the wait it names them and does not move the ferret while background jobs that block the move are running. A move you approve yourself does not wait.'
-                  : 'A ferret’s background jobs are not stopped by the Warden yet. After the wait it names them and does not move the ferret while background jobs that block the move are running. A move you approve yourself does not wait.'
+                  ? 'Saved, but a ferret’s background jobs are NOT stopped by the Warden yet. After the wait it names them and does not move the ferret while background jobs that block the move are running. A move you approve waits the same, and is then made without a second approval.'
+                  : 'A ferret’s background jobs are not stopped by the Warden yet. After the wait it names them and does not move the ferret while background jobs that block the move are running. A move you approve waits the same, and is then made without a second approval.'
               }
               checked={moving.forceStopBackground}
               onChange={forceStopBackground => setMoving({ forceStopBackground })}

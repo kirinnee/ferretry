@@ -219,7 +219,8 @@ function register({
       if (answer.answer.effect !== 'approve') return 'applied';
       const config = parseStoredWardenConfig(await configStore.read()).config;
       const moved = await autoMove.approve(proposal, config, nowMs(), answer.ask);
-      return moved === 'moved' ? 'applied' : moved;
+      // A move that waits for the ferret's jobs is an answered approval too: the Warden makes it, or says why not, by itself.
+      return moved === 'moved' || moved === 'waiting' ? 'applied' : moved;
     },
   });
 
