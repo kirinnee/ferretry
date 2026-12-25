@@ -144,6 +144,10 @@ export const startWorld = async (options: {
         );
       }
       await plantFerrets(home);
+      if (process.env.FY_PAGES_PLUGINS !== undefined) {
+        await mkdir(join(home, 'config'), { recursive: true });
+        await writeFile(join(home, 'config', 'plugins.yaml'), process.env.FY_PAGES_PLUGINS.replace(/\\n/gu, '\n'));
+      }
       if (harness !== undefined) await plantTalk(home);
       // Speech already installed elsewhere: its model files are COPIED (the source is only read) into this home.
       if (options.voiceModels !== undefined)
