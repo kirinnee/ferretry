@@ -17,7 +17,63 @@
  * the sandbox-frame numbers below stay here beside the shells that read them.
  */
 
-export { FY_RENDER_LIMITS } from '@ferretry/plugin-conversation/contract';
+/**
+ * @public docs/fy-face.md: the seam of a face, passed on for the frame's shell and the plugins that must not import Conversation (Ferrets, Asks).
+ * ONE statement on purpose: this file is the shell's single, listed coupling to Conversation's contract
+ * (scripts/validate/shell-plugin-allowlist.d/app.txt), so a second import the ratchet would refuse is never added.
+ */
+export {
+  FACE_ATTRIBUTE_PREFIXES,
+  FACE_ATTRIBUTES,
+  FACE_CSS_AT_RULES,
+  FACE_CSS_FUNCTIONS,
+  FACE_CSS_CONTENT_CHARACTERS,
+  FACE_CSS_INHERITS,
+  FACE_CSS_MOMENT_PROPERTIES,
+  FACE_CSS_MOMENT_SELECTORS,
+  FACE_CSS_MOVING_PROPERTIES,
+  FACE_CSS_NAME_CHARACTERS,
+  FACE_CSS_NEVER,
+  FACE_CSS_OUR_NAMES,
+  FACE_CSS_PARTS,
+  FACE_CSS_PROPERTIES,
+  FACE_CSS_SELECTOR_CHARACTERS,
+  FACE_CSS_SELECTOR_WORDS,
+  FACE_CSS_STEADY_SELECTORS,
+  FACE_CSS_TRANSITIONS,
+  FACE_CSS_VALUE_CHARACTERS,
+  FACE_FORBIDDEN_ROLES,
+  FACE_ELEMENT_ATTRIBUTES,
+  FACE_HTML_ELEMENTS,
+  FACE_IMAGE_TYPES,
+  FACE_KEYS,
+  FACE_LIMITS,
+  FACE_PART_NAMES,
+  FACE_PLACES,
+  FACE_PRESS_ATTRIBUTES,
+  FACE_PRESS_ELEMENTS,
+  FACE_STATES,
+  FACE_SVG_ATTRIBUTES,
+  FACE_SVG_ELEMENTS,
+  FACE_TABINDEX_VALUES,
+  FACE_URL_ATTRIBUTES,
+  FACE_URL_REFERENCE,
+  type FaceEnd,
+  type FaceFerret,
+  type FaceFile,
+  type FaceHarness,
+  type FaceKey,
+  type FacePart,
+  type FacePartName,
+  type FacePlace,
+  type FaceProblem,
+  type FaceState,
+  type FaceWorld,
+  faceWorldProblem,
+  FY_RENDER_LIMITS,
+  publicName,
+  readFaceFile,
+} from '@ferretry/plugin-conversation/contract';
 
 /**
  * The bounds on the sandbox frame — every number the parent and the shell must
