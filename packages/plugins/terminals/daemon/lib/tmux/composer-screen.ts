@@ -54,6 +54,7 @@
  */
 
 import { composerTransport, lonePasteOf, PASTE_PLACEHOLDER_PATTERN } from './composer.ts';
+import { readTallBox, tallTailEndsPayload } from './tall-box.ts';
 import type { ComposerInk } from './composer-ink.ts';
 import { paneShowsQuestionForm, paneShowsStartupWait } from './pane.ts';
 
@@ -265,6 +266,8 @@ export function composerRows(visible: string): ComposerRows | undefined {
  */
 export function readComposer(visible: string, cursor: ComposerCursor = {}): ComposerReading | undefined {
   if (cursor.reading !== undefined) return cursor.reading ?? undefined;
+  // A box folded into `↑ N more` has no prompt row to read; what stands above it may be an older message of the conversation.
+  if (readTallBox(visible) !== undefined) return undefined;
   const lines = visible.replaceAll('\r\n', '\n').split('\n');
   const at = lineIndexOfComposer(lines);
   if (at === undefined) return undefined;
@@ -498,6 +501,8 @@ export function composerContains(composer: string, text: string): boolean {
  * be read, an empty one, or a placeholder says nothing here: those keep the delivery's own proof.
  */
 export function composerHoldsOtherText(visible: string, cursor: ComposerCursor, text: string): boolean {
+  // A folded box that does not end in exactly this payload holds somebody else's words, or ours with theirs after it.
+  if (readTallBox(visible) !== undefined) return !tallTailEndsPayload(visible, text);
   const input = composerInput(readComposer(visible, cursor));
   if (input === '') return false;
   if (showsPayload(input, text)) return false;
@@ -526,6 +531,7 @@ export function heldAt(visible: string, cursor: ComposerCursor, text: string, pa
 export type PaneHold = HeldAt | 'absent' | 'unknown';
 
 export function paneHoldOf(visible: string, cursor: ComposerCursor, text: string, paste: boolean): PaneHold {
+  if (tallTailEndsPayload(visible, text)) return 'composer';
   const composer = readComposer(visible, cursor);
   if (composer !== undefined && composer.placeholder !== true) {
     // Under Codex's `Waiting for startup` line the drawn text is held by the HARNESS, which has taken it and
