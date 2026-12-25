@@ -3,6 +3,7 @@ import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { Admission, ApiRequest } from '@ferretry/kernel/contract';
 import { testHost } from '@ferretry/kernel/testing';
+import type { BoardApi } from '../../../contract/index.ts';
 import daemon from '../../../daemon/index.ts';
 import { boardTestDb } from '../../support/board-db-rig.ts';
 
@@ -209,6 +210,8 @@ export const boot = async (
     observe,
     contribution,
     jobs,
+    /** What the half gives other plugins (`provides.board`): a test calls it as Loops does. */
+    board: () => (taken.half as unknown as { provides: { board: BoardApi } }).provides.board,
     store,
     db,
     refuseWrites,
