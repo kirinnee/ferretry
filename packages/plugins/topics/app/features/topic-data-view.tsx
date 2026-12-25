@@ -11,11 +11,12 @@
  */
 
 import { Fragment, useState } from 'react';
-import { cellPieces } from '../../lib/topic-cell-text.ts';
-import type { DataColumn, DataTable, ViewSpec } from '../../lib/topic-data.ts';
-import { boardOf, timelineOf } from '../../lib/topic-data-models.ts';
-import { findView, type PageTab, readDataPage } from '../../lib/topic-pages.ts';
-import { WorkProse } from '../../shell.ts';
+import { cellPieces } from '../lib/topic-cell-text.ts';
+import type { DataColumn, DataTable, ViewSpec } from '../lib/topic-data.ts';
+import { boardOf, timelineOf } from '../lib/topic-data-models.ts';
+import type { PageTab } from '../../contract/index.ts';
+import { findView, readDataPage } from '../lib/topic-pages.ts';
+import { WorkProse } from '../shell.ts';
 import { chartFits, TopicChart } from './topic-chart.tsx';
 
 /** The key of the plain table every data page also has: never an id an author can write (ids have no colon). */

@@ -10,6 +10,6 @@ export const useTopicsOff = (daemon: string): boolean => usePluginOff(daemon, 't
 export const TOPICS_OFF_LINE =
   'This link leads to a topic, and Topics are off on this computer. Turn them on to see it again.';
 
-/** Said in place of a topic's page inside an item. */
+/** Said once on an item that has a page of a topic, whichever of its tabs is open: nobody answers it unaware that a page is hidden. */
 export const TOPICS_OFF_PAGE_LINE =
-  'This page belongs to Topics, and Topics are off on this computer. Turn them on to see it again.';
+  'A page of this item belongs to Topics, and Topics are off on this computer. Turn them on to see it again.';

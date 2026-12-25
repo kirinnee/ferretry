@@ -6,16 +6,9 @@
  * well be `log` or `now` (an id is any lowercase word), so the two kinds never share a spelling: `page:` has a colon, no built-in name has.
  */
 
+import type { PageTab } from '../../contract/index.ts';
 import { DATA_TAB_TYPE, type DataPageRead, parseDataPage } from './topic-data.ts';
 import { parseTopicTab, type TopicTabId } from './topic-model.ts';
-
-/** The part of a topic's tab these functions read: the daemon's own tab shape, nothing added. */
-export interface PageTab {
-  readonly id: string;
-  readonly title: string;
-  readonly type: string;
-  readonly body: string;
-}
 
 /** `list` is the phone's list of pages (the "Pages" tab); it exists only while the topic has pages. */
 export type TopicTabKey =
