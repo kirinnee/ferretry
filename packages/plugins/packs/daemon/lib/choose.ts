@@ -32,7 +32,10 @@ const count = (value: number): string => value.toLocaleString('en-US');
  * Auto never saw, so Auto starts nothing and says so. A start that NAMES a model is not touched. `undefined`: the prompt was read whole.
  */
 export function unreadSentence(bans: PromptBans, input: StartChooseInput): string | undefined {
-  if (!bans.cut || input.model !== undefined) return undefined;
+  if (input.model !== undefined) return undefined;
+  if (bans.loose.length > 0)
+    return `Not understood: ${bans.loose.map(words => `"${words}"`).join(', ')} (it ties to no model), so Auto starts nothing. Say which model it is about, or name a model.`;
+  if (!bans.cut) return undefined;
   return `The prompt is longer than ${count(MAX_ROUTING_PROMPT_CHARS)} characters, so Auto cannot read all of it. Shorten it, or name a model.`;
 }
 
