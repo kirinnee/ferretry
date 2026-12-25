@@ -8,11 +8,11 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { ensureDom, installManualClock, interact, type Mounted, ShellContext } from '@ferretry/app/testing';
 import { ITEM_TOPIC_PAGE_SLOT } from '@ferretry/plugin-topics/contract';
 import type { ReactNode } from 'react';
-import { ItemTopicPage } from '../../../../topics/app/views/item-topic-page.tsx';
+import { StandInItemTopicPage } from '../../support/app/topic-page-host.tsx';
 import { AskPage } from '../../../app/features/agenda/ask-page.tsx';
 import { ItemRound } from '../../../app/features/agenda/item/item-round.tsx';
 import { PlacesPage } from '../../../app/features/places/places-page.tsx';
-import { TOPICS_OFF_PAGE_LINE } from '../../../app/hooks/use-topics-off.ts';
+import { TOPICS_OFF_LINE, TOPICS_OFF_PAGE_LINE } from '../../../app/hooks/use-topics-off.ts';
 import type { Place } from '../../../app/lib/places.ts';
 import { AGENDA_SCREENS, click, goTo, mountShell, spin, tableOf, typeInto } from '../../support/app/agenda-mount.tsx';
 import { full, row } from '../../support/app/ask-world.ts';
@@ -48,7 +48,7 @@ const shell = (says: Says, others: readonly string[] = []) => {
       reach: () => ({}),
       place: () => null,
       // Topics' panel for a page of a topic inside an item is in its slot only where the plugin is on
-      half: () => ({ kind: 'ready', panels: { 'item-topic-page': ItemTopicPage } }),
+      half: () => ({ kind: 'ready', panels: { 'item-topic-page': StandInItemTopicPage } }),
     },
     views: { screens: new Map() },
     routes: { href: () => undefined },
@@ -207,6 +207,16 @@ describe('the search box while Tasks are off', () => {
     expect(kinds).toEqual(['All', 'Agendas and topics', 'Tasks']);
     expect(asked).toBeDefined();
     expect(asked?.kind).toBeUndefined();
+  });
+});
+
+describe('a topic opened as an ask', () => {
+  it('says the same sentence, and shows nothing of the topic', async () => {
+    const world = placesWorld({});
+    world.daemon.asks.A40 = full(40, { type: 'topic', title: 'Release', why: 'The words of the topic' });
+    const root = await draw('off', <AskPage ask="A40" onBack={() => undefined} runtime={tableOf(world).runtime} />);
+    expect(root.querySelector('[data-topics-off]')?.textContent).toBe(TOPICS_OFF_LINE);
+    expect(root.textContent).not.toContain('The words of the topic');
   });
 });
 
