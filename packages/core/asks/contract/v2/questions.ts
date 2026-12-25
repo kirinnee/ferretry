@@ -2,7 +2,7 @@ import type { AgendaRead } from './topics.ts';
 
 /**
  * WHAT WAITS ON THE OWNER ON AN AGENDA OBJECT (a yes to a plan, a result to read), whole, for the core's own views while no plugin draws
- * them (`GET /v1/questions`, the owner's alone). A ferret's other asks are on its board (`GET /v1/ferrets/:ferretId/agenda`), which
+ * them (`GET /v1/questions`, the owner's; a ferret reads {@link FerretQuestions}: only the title and the task of what was asked about its own tasks). A ferret's other asks are on its board (`GET /v1/ferrets/:ferretId/agenda`), which
  * holds none of these.
  */
 export interface OpenQuestion {
@@ -24,6 +24,21 @@ export interface OpenQuestions {
 export interface OwnerDecision {
   /** The ferret of the task, in whose chat the question stands while no plugin draws it; absent when it cannot be told. */
   readonly ferret?: string;
+}
+
+/**
+ * What a FERRET gets of the owner's questions about ITS OWN tasks: the title and the tasks, nothing else. No premise, no round, no answer,
+ * no prompt and no config value of what the question shows: only that the owner was asked, so that the ferret asks nothing twice.
+ */
+export interface FerretQuestion {
+  readonly id: string;
+  readonly title: string;
+  readonly tasks: readonly string[];
+}
+
+export interface FerretQuestions {
+  readonly questions: readonly FerretQuestion[];
+  readonly more: boolean;
 }
 
 /** The most questions one answer holds. */
