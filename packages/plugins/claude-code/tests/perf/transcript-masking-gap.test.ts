@@ -46,7 +46,6 @@ test('a transcript window with one 7 MiB text: p90 gap under 60 ms, and the sync
   const part = transcriptPart({
     deps: { roots, redaction: standIn(gauge, true), clock: { nowMs: () => 1 } },
     delivered: new Set<string>(),
-    typed: new Map(),
   } as never);
   await part.transcript.read('f1' as FerretId); // warm
 

@@ -1,7 +1,7 @@
 import type { ConversationFollowProof } from '@ferretry/core-ferrets/contract';
 import type { FerretId, RootHandle } from '@ferretry/kernel/contract';
 import { claudeTranscriptPath, isConversationId } from '../../lib/harness/claude-path.ts';
-import { judgeFollowedByTyped, TYPED_TEXT_TTL_MS } from '../../lib/harness/followed-by-typed.ts';
+import { judgeFollowedByTyped } from '../../lib/harness/followed-by-typed.ts';
 import { judgeFollowed, windowRecords } from '../../lib/harness/followed-conversation.ts';
 import { homeConversationRecord } from '../../lib/harness/run.ts';
 import { HOME_FILES } from '../../lib/harness/launch.ts';
@@ -66,9 +66,8 @@ async function ownByTyped(
   named: HomeConversation,
   reported: string,
   records: readonly Record<string, unknown>[],
+  typed: readonly string[],
 ): Promise<boolean> {
-  const now = core.deps.clock.nowMs();
-  const typed = (core.typed.get(ferret) ?? []).filter(entry => now - entry.at <= TYPED_TEXT_TTL_MS);
   if (typed.length === 0) return false;
   const held = root.resolve(claudeTranscriptPath(named.cwd, named.id, named.project));
   if (!held.ok) return false;
@@ -87,7 +86,7 @@ async function ownByTyped(
  * folder of the conversation the ferret's home names, as a plain file and never as a link.
  */
 export const followedPart = (core: ClaudeCore): Serves<'followedConversation' | 'followConversation'> => ({
-  async followedConversation({ ferret, reported, bound }): Promise<ConversationFollowProof> {
+  async followedConversation({ ferret, reported, bound, typed }): Promise<ConversationFollowProof> {
     try {
       if (!isConversationId(reported) || !isConversationId(bound))
         return refused('the conversation id is not one plain name');
@@ -104,7 +103,10 @@ export const followedPart = (core: ClaudeCore): Serves<'followedConversation' | 
       if (judged.unnamed === true && (await wentBack(root, named, reported, bound)))
         return { proved: true, cleared: true, back: true, size: front.size };
       // No lineage and no mark at all (a Claude that writes none): the message Ferretry typed itself stands in the file.
-      if (judged.pending === true && (await ownByTyped(core, ferret as FerretId, root, named, reported, front.records)))
+      if (
+        judged.pending === true &&
+        (await ownByTyped(core, ferret as FerretId, root, named, reported, front.records, typed ?? []))
+      )
         return { proved: true, cleared: true, size: front.size };
       // A file with no complete record yet, or with no word yet on where it came from, is still being started: looked at again,
       // not refused for good. A file longer than the window has its front written for good, so waiting changes nothing there.
