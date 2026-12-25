@@ -109,7 +109,7 @@ export function readBashDialog(above: readonly string[]): BashDialogReading {
   // More than COMMAND_SHOWN_LIMIT characters is more than a card can carry, so it is not read (Claude itself draws the whole
   // command: real 2.1.353, up to 1500 characters), nor is a command whose last row ends in a cut mark.
   return read === undefined ||
-    above.slice(rule).some(line => hasHidden(line.replaceAll('\r', ''))) ||
+    above.slice(rule).some(line => hasHidden(line.replaceAll('\r', '')) || hasWrittenInvisible(line)) ||
     mayBeCut(read.command)
     ? unsure()
     : read;
@@ -260,6 +260,14 @@ const HIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]
 const HARMLESS = /\t|\n|\uFE0E|\uFE0F/gu;
 /** Whether a text can look different on a card from what it is: such a command is never offered with Allow. */
 export const hasHidden = (text: string): boolean => HIDDEN.test(text.replace(HARMLESS, ''));
+/**
+ * Claude Code draws a character nobody sees as its LETTERS (`<U+200B>`, four to six hex digits). The card shows that honestly, but what runs
+ * is not what stands there, so a command, path or address that holds those letters is not whole. (A text that really holds them is denied
+ * too: accepted.) Looked for beside {@link hasHidden}, never instead of it.
+ */
+export const hasWrittenInvisible = (text: string): boolean => /<U\+[0-9A-F]{4,6}>/iu.test(text);
+/** What the card says when {@link hasWrittenInvisible} left only Deny. */
+export const INVISIBLE_SENTENCE = 'It has an invisible character in it.';
 /**
  * Claude draws "↑ N more lines" under the choices when its box is taller than the pane: part of the dialog is out of sight, so
  * the rows above the question are not the whole of it. The ONE test of that row (a pane reader and Warden both ask it).

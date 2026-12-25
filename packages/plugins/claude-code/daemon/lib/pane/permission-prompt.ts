@@ -5,6 +5,9 @@ import {
   type FormKey,
   fitRows,
   hasHidden,
+  hasWrittenInvisible,
+  INVISIBLE_SENTENCE,
+  mayBeCut,
   rawDialogText,
   readBashDialog,
   readCodexCommand,
@@ -51,6 +54,15 @@ const QUESTION_REACH_LINES = 12;
 
 /** Codex lists the whole command between its question and its choices, so a long one pushes the question this far up. */
 const CODEX_QUESTION_REACH_LINES = 120;
+
+/** A question broken over rows by a narrow pane: this many at most. */
+const QUESTION_ROWS = 3;
+
+/** The countdown a harness may print beside its question. */
+const AUTO_REFUSE = /auto-refuse in \d/iu;
+
+/** The hint under a tool dialog's choices. */
+const TAB_TO_AMEND = /\btab to amend\b/iu;
 
 /** With no rule in reach, this many rows above the question are shown as they stand. */
 const UNREAD_TAIL_ROWS = 8;
@@ -197,7 +209,58 @@ function bashSubject(lines: readonly string[], questionAt: number): Subject | un
   if (!above.some(line => BASH_TITLE.test(bare(line)) || bare(line) === BASH_APPROVAL_NOTICE)) return undefined;
   const reading = readBashDialog(above);
   if (reading.sure) return { tool: 'Bash', action: 'run', what: reading.command, detail: bashDetail(reading) };
-  return { tool: 'Bash', action: 'run', detail: rawDialogText(reading.raw) || undefined };
+  const raw = rawDialogText(reading.raw);
+  // The invisible character Claude writes out as its letters: say so, then the rows as they stand.
+  return {
+    tool: 'Bash',
+    action: 'run',
+    detail:
+      (reading.raw.some(hasWrittenInvisible) ? fitRows([INVISIBLE_SENTENCE, raw], LIMITS.detail) : raw) || undefined,
+  };
+}
+
+/**
+ * The rows that name a file: after the title, up to the diff's first dashed rule once a row was seen (a rule BEFORE any row is only
+ * chrome), the harness's own tips left out.
+ */
+function pathRowsOf(
+  lines: readonly string[],
+  top: number,
+  qTop: number,
+  edit: boolean,
+  meaningful: (line: string) => boolean,
+): string[] {
+  const rows: string[] = [];
+  let titled = false;
+  for (const line of lines.slice(top, qTop)) {
+    if (!titled) {
+      titled = meaningful(line);
+      continue;
+    }
+    if (FENCE.test(bare(line))) {
+      if (edit && rows.length > 0) break;
+      continue;
+    }
+    if (meaningful(line)) rows.push(bare(line));
+  }
+  return rows;
+}
+
+/**
+ * The file a path dialog is about, named only when its path stands WHOLE on ONE row: a narrow pane breaks a longer one over rows, and
+ * the first row alone would name another file (the first of two rows is only the start of a path). Not whole (no row, several rows,
+ * or one that ends in a cut mark): no `what` is trusted, every row stands as it is, and the person can only Deny.
+ */
+function pathSubject(
+  tool: string,
+  action: PermissionAction,
+  pathRows: readonly string[],
+  unwrap: (row: string) => string = row => row,
+): Subject {
+  const [row] = pathRows;
+  return pathRows.length === 1 && row !== undefined && !mayBeCut(row)
+    ? { tool, action, what: unwrap(row) }
+    : { tool, action: 'other', what: pathRows.join('\n') || undefined };
 }
 
 /** What a Claude dialog is about, from its title and the rows between the title and the question. */
@@ -206,19 +269,20 @@ function claudeSubject(
   body: readonly string[],
   below: readonly string[],
   rawBody: readonly string[],
+  pathRows: readonly string[],
 ): Subject {
   switch (title?.toLowerCase()) {
     case 'read file':
-      return { tool: 'Read', action: 'read', what: body[0]?.replace(/^Read\((.*)\)$/u, '$1') };
+      return pathSubject('Read', 'read', pathRows, row => row.replace(/^Read\((.*)\)$/u, '$1'));
     case 'edit file':
-      return { tool: 'Edit', action: 'edit', what: body[0] };
+      return pathSubject('Edit', 'edit', pathRows);
     case 'create file':
-      return { tool: 'Write', action: 'create', what: body[0] };
+      return pathSubject('Write', 'create', pathRows);
     case 'overwrite file':
       // A Write on a file that is there already: never `create`, which would say that nothing is lost.
-      return { tool: 'Write', action: 'edit', what: body[0] };
+      return pathSubject('Write', 'edit', pathRows);
     case 'edit notebook':
-      return { tool: 'NotebookEdit', action: 'edit', what: body[0] };
+      return pathSubject('NotebookEdit', 'edit', pathRows);
     case 'fetch': {
       // Every argument row (the address, the prompt) stands on the card; one that is cut, folded or missing leaves only Deny.
       const read = readFetch(rawBody);
@@ -250,13 +314,17 @@ function claudeSubject(
 const MORE_LINES = /^↑\s*\d+\s+more\s+lines?$/iu;
 
 /** A dialog nobody can read whole: a run with no `what` (deny-only) and the last rows above its question as they stand. */
-function unreadSubject(lines: readonly string[], questionAt: number): Subject {
+function unreadSubject(lines: readonly string[], questionAt: number, note?: string): Subject {
   const rowsAbove = lines
     .slice(0, questionAt)
     .map(bare)
     .filter(text => text !== '')
     .slice(-UNREAD_TAIL_ROWS);
-  return { tool: 'Tool', action: 'run', detail: fitRows(rowsAbove, LIMITS.detail) || undefined };
+  return {
+    tool: 'Tool',
+    action: 'run',
+    detail: fitRows(note === undefined ? rowsAbove : [note, ...rowsAbove], LIMITS.detail) || undefined,
+  };
 }
 
 /**
@@ -283,29 +351,49 @@ function findQuestion(
 ):
   | {
       readonly at: number;
+      /** The question's first row: a narrow pane breaks Claude's question over up to three rows, `at` is the last. */
+      readonly start: number;
       readonly text: string;
       readonly count: number;
       readonly top: number;
       readonly anchored: boolean;
+      /** No question was read, yet the frame is a tool dialog (a dashed rule above, "tab to amend" below): only Deny. */
+      readonly unread?: true;
     }
   | undefined {
   const reach = codex ? CODEX_QUESTION_REACH_LINES : QUESTION_REACH_LINES;
-  let found: { at: number; text: string } | undefined;
+  let found: { at: number; start: number; text: string } | undefined;
   let count = 0;
   let top = -1;
   for (let index = first - 1; index >= Math.max(0, first - reach); index -= 1) {
     const row = bare(lines[index] as string);
     let text = QUESTION.test(row) ? row : undefined;
+    let start = index;
     if (text === undefined && codex && row !== '') {
       let before = index - 1;
       while (before >= 0 && bare(lines[before] as string) === '') before -= 1;
       const joined = before < 0 ? '' : `${bare(lines[before] as string)} ${row}`;
       if (QUESTION.test(joined)) text = joined;
     }
+    if (text === undefined && !codex && row !== '') {
+      // A narrow pane breaks Claude's question over rows ("Do you want to overwrite" / "permit-over.txt?"): joined, up to three
+      // rows that touch each other, and never across an empty row.
+      const parts = [row];
+      for (let before = index - 1; before >= 0 && parts.length < QUESTION_ROWS; before -= 1) {
+        const earlier = bare(lines[before] as string);
+        if (earlier === '') break;
+        parts.unshift(earlier);
+        if (QUESTION.test(parts.join(' '))) {
+          text = parts.join(' ');
+          start = before;
+          break;
+        }
+      }
+    }
     if (text === undefined) continue;
-    found ??= { at: index, text };
+    found ??= { at: index, start, text };
     count += 1;
-    top = index;
+    top = start;
   }
   if (found === undefined) return undefined;
   // Every row of a command is drawn indented, so nothing of it stands in column 0: a question is believed only when a RAW row in
@@ -313,6 +401,34 @@ function findQuestion(
   // out and print a harmless dialog of its own; with no such row the question may be that one.
   const anchored = lines.slice(Math.max(0, first - reach), top).some(line => line.trim() !== '' && !/^\s/u.test(line));
   return { ...found, count, top, anchored };
+}
+
+/**
+ * A Claude frame whose question was NOT read, though it is a tool dialog all the same: a dashed rule over the choices, or "tab to
+ * amend" under them. Never a general dialog (its rows would run together and "Yes" be offered): the rows above the choices stand as
+ * the question, and the person can only Deny.
+ */
+function unreadFrame(lines: readonly string[], first: number): ReturnType<typeof findQuestion> {
+  const fenced = lines.slice(Math.max(0, first - QUESTION_REACH_LINES), first).some(line => FENCE.test(bare(line)));
+  const amend = lines.slice(first).some(line => TAB_TO_AMEND.test(bare(line)));
+  if (!fenced && !amend) return undefined;
+  const rows: string[] = [];
+  for (let index = first - 1; index >= 0 && rows.length < QUESTION_ROWS; index -= 1) {
+    const text = bare(lines[index] as string);
+    if (text === '' || FENCE.test(text)) break;
+    rows.unshift(text);
+  }
+  // A countdown the harness spells into the question row changes every second: no stable id, so it stays the declared gap.
+  if (AUTO_REFUSE.test(rows.join(' '))) return undefined;
+  return {
+    at: first,
+    start: first,
+    text: rows.join(' ') || 'Do you want to proceed?',
+    count: 1,
+    top: first,
+    anchored: true,
+    unread: true,
+  };
 }
 
 /**
@@ -376,9 +492,12 @@ export function parsePermissionPrompt(pane: string): PermissionRequest | undefin
   const first = (rows[0] as Row).index;
 
   const harness: Harness = asksCodex(rows) ? 'codex' : 'claude-code';
-  const found = findQuestion(lines, first, harness === 'codex');
+  const found =
+    findQuestion(lines, first, harness === 'codex') ?? (harness === 'codex' ? undefined : unreadFrame(lines, first));
   if (found === undefined) return undefined;
   const questionAt = found.at;
+  // Where Claude's question begins: a narrow pane breaks it over rows, every row above it is the dialog's.
+  const qTop = harness === 'codex' ? questionAt : found.start;
   const question = found.text;
   if (NOT_A_TOOL_PERMISSION.some(marker => question.toLowerCase().includes(marker))) return undefined;
   const meaningful = (line: string): boolean => {
@@ -396,9 +515,11 @@ export function parsePermissionPrompt(pane: string): PermissionRequest | undefin
     .map(bare)
     .filter(text => text !== '');
 
-  const bash = harness === 'codex' ? undefined : bashSubject(lines, questionAt);
+  const bash = harness === 'codex' || found.unread === true ? undefined : bashSubject(lines, qTop);
   let subject: Subject;
-  if (bash !== undefined) {
+  if (found.unread === true) {
+    subject = unreadSubject(lines, qTop);
+  } else if (bash !== undefined) {
     subject = bash;
   } else if (harness === 'codex') {
     subject =
@@ -418,31 +539,37 @@ export function parsePermissionPrompt(pane: string): PermissionRequest | undefin
     // NO RULE in reach: the title may have scrolled out, so nobody can say what is asked (a command's own first line is no
     // title). It is the deny-only case — a run with no `what`, the rows above the question as they stand.
     if (rule < 0) {
-      subject = unreadSubject(lines, questionAt);
+      subject = unreadSubject(lines, qTop);
     } else {
       const top = rule + 1;
-      const shown = lines
-        .slice(top, questionAt + 1)
-        .map(bare)
-        .filter(text => text !== '');
+      const shown = [...lines.slice(top, qTop).map(bare), question].filter(text => text !== '');
       const dialog = shown.filter(meaningful);
       // A lone question is no title — except the plan dialog's, whose title IS its question.
       const title = dialog[0] === question && question.toLowerCase() !== 'exit plan mode?' ? undefined : dialog[0];
       // The plan dialog's title IS its question, so nothing sits between them.
       const body = dialog.slice(1, title === question ? 1 : -1);
       // The raw rows between the title and the question (indent and empty rows kept): what a tool call GETS is read off these.
-      const titleAt = lines.findIndex((line, index) => index >= top && index < questionAt && meaningful(line));
-      const rawBody = titleAt < 0 ? [] : lines.slice(titleAt + 1, questionAt);
+      const titleAt = lines.findIndex((line, index) => index >= top && index < qTop && meaningful(line));
+      const rawBody = titleAt < 0 ? [] : lines.slice(titleAt + 1, qTop);
       // A character nobody sees: the card would show something else than what is asked.
-      subject = shownRows(lines, top, questionAt, title).some(hasHidden)
-        ? unreadSubject(lines, questionAt)
-        : claudeSubject(title, body, below, rawBody);
+      const shownRaw = shownRows(lines, top, qTop, title);
+      const written = shownRaw.some(hasWrittenInvisible);
+      subject =
+        written || shownRaw.some(hasHidden)
+          ? unreadSubject(lines, qTop, written ? INVISIBLE_SENTENCE : undefined)
+          : claudeSubject(
+              title,
+              body,
+              below,
+              rawBody,
+              pathRowsOf(lines, top, qTop, EDIT_TITLE.test(title ?? ''), meaningful),
+            );
     }
   }
 
   // A box taller than the pane (Claude says so under the choices): part of the dialog is not in sight, so nothing is named.
   if (harness !== 'codex' && lines.slice(first).some(line => MORE_LINES.test(bare(line))))
-    subject = unreadSubject(lines, questionAt);
+    subject = unreadSubject(lines, qTop);
 
   const options: PermissionOption[] = rows.map(row => {
     const label = clip(row.label.replace(KEY_HINT, '').trim(), LIMITS.label);
