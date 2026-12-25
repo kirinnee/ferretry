@@ -51,6 +51,13 @@ this page, which is still how a message reaches the pane.
   a send of this session's OWN, typed by the daemon and never submitted, is not a person's: the deliverer has
   the send path finish it (`clearOwnDraft`) and goes on, or — when the Enter does not take — names it as the
   message's `waitBehind` ([below](#b144-a-ferret-idle-behind-its-own-unsent-message)).
+  A ferret that has not started because the computer cannot take it yet (overloaded, low on memory or disk) waits in the
+  **start line**, and its message keeps the reason `launching` — the send answer and the queue are unchanged. The true
+  reason is its own small read, `GET /v1/ferrets/:ferretId/start-wait` (`{ "note": "…" }`, or `{}` when the ferret is not in
+  the line; the same right as reading the ferret), made of the start line's own sentences (`startNoteWords`, `start-line.ts`,
+  the table that also words `fy status` and `fy new`). `fy send`, `fy queue` and the app ask it once, only while a message
+  waits for a start, and say it in place of "still starting"; a 404 (an older daemon), a refusal or an unknown shape leaves
+  today's words and never fails the send.
 - **Deliverer** — `QueueDeliverer` (`lib/session/queue/deliverer.ts`) is the one owner of WHEN and IN WHAT
   ORDER. It asks `planDelivery` what is next, marks it `typing` on disk, then hands it to the tracked send
   path under one id (`SendPathQueueTransport.handOver` → `SessionSendService.send`, the ONE function that
