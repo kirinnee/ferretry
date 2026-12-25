@@ -1,0 +1,5 @@
+{
+  "seam": "hook:places",
+  "card": "&F14158",
+  "why": "Extension point: no plugin adds a tag, a segment, a plan line, a start text or a sentence to a task yet, so tasks and plans read as they do without it."
+}
