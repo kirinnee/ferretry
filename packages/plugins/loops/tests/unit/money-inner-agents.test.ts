@@ -83,3 +83,27 @@ test('a look at the agent files that fails or takes too long is UNKNOWN, never "
   expect(held.kind).toBe('refuse');
   expect(held.kind === 'refuse' ? held.sentence : '').toContain('agent files could not be read in time');
 });
+
+test('a ferret that ENDS a minute after its agents began is not stored as whole: it stays a floor and the run stops in the agents words', async () => {
+  const w = await peggie();
+  w.inner.set('builder', { files: 1, lastUsageAtMs: w.r.fakes.now + 1_000 });
+  await looks(w, 60_000);
+  const record = w.records.get('builder');
+  if (record === undefined) throw new Error('no builder');
+  w.records.set('builder', { ...record, state: 'stopped', stateAt: new Date(w.r.fakes.now).toISOString() as never });
+  w.r.fakes.advance(15_000);
+  w.spends.set('builder', {
+    status: 'read',
+    readAtMs: w.r.fakes.now,
+    turns: 1,
+    calls: 1,
+    inputTokens: 1,
+    cachedInputTokens: 0,
+    outputTokens: 1,
+    cost: { usdMicros: 600_000, unpricedCalls: 0 },
+  } as never);
+  await looks(w, 6 * 60_000);
+  const stops = await w.store.stops();
+  expect(stops).toHaveLength(1);
+  expect(stops[0]?.sentence).toContain('started agents of its own, and we cannot see what they spent');
+});

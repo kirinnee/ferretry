@@ -127,7 +127,7 @@ export class MoneyService implements RoundMoney {
           const real = target.ferrets;
           let wrapped = ferrets.get(real);
           if (wrapped === undefined) {
-            wrapped = guarded(real, ['get', 'list', 'rosterComplete', 'neverLaunched', 'handle'], bound);
+            wrapped = guarded(real, ['get', 'list', 'rosterComplete', 'neverLaunched', 'handle', 'reading'], bound);
             ferrets.set(real, wrapped);
           }
           return wrapped;
@@ -145,8 +145,12 @@ export class MoneyService implements RoundMoney {
       nowMs: () => deps.nowMs(),
       usage: deps.usage,
       rememberFinal: (member, micros) => deps.store.final(member, micros),
+      // Bounded like every other read of the look: one agent file that hangs reads as unread for THAT member, never as a look that never ends.
       innerAgents: async (ferret, sinceMs) =>
-        await (await deps.ferrets.reading?.(ferret as FerretId))?.innerAgents?.(sinceMs),
+        await bound(
+          'innerAgents',
+          async () => await (await deps.ferrets.reading?.(ferret as FerretId))?.innerAgents?.(sinceMs),
+        ),
     });
   }
 

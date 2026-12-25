@@ -5,7 +5,10 @@
  * counts, and its time is the one written INSIDE the record, never the file's date.
  */
 /** The most agent files looked at for one ferret, and the bytes read from the end of each. */
-const INNER_FILES = 200;
+/** The most files READ (their end taken) in one look; a file seen at the same size costs none. More than this left = `unreadable` for now. */
+const INNER_READS = 200;
+/** The most files one look walks at all; more files than this = `unreadable` (the rest is not looked at, and that is said). */
+const INNER_NAMES = 2_000;
 const INNER_TAIL_BYTES = 256 * 1024;
 
 /** The newest time (epoch ms) of a record that carries usage, in the end of an agent file; `undefined` when none does. */
@@ -59,7 +62,11 @@ export async function readInnerAgents(
   try {
     const listed = await io.list();
     if (listed === undefined) return undefined;
-    const names = listed.filter(name => /^agent-[^/]*\.jsonl$/u.test(name)).slice(0, INNER_FILES);
+    const all = listed.filter(name => /^agent-[^/]*\.jsonl$/u.test(name));
+    const names = all.slice(0, INNER_NAMES);
+    // Files not walked or not read yet are NOT "no agent": the answer says so and the next look goes on from what was learnt.
+    let incomplete = all.length > names.length;
+    let reads = 0;
     for (const gone of [...memo.keys()]) if (!names.includes(gone)) memo.delete(gone);
     for (const name of names) {
       if (io.nowMs() - started > INNER_LOOK_MS)
@@ -69,15 +76,24 @@ export async function readInnerAgents(
       const known = memo.get(name);
       let at = known?.size === size ? known.at : undefined;
       if (known?.size !== size) {
+        if (reads >= INNER_READS) {
+          incomplete = true;
+          continue;
+        }
+        reads += 1;
         at = lastUsageAt(await io.tail(name, INNER_TAIL_BYTES));
         memo.set(name, { size, at });
       }
+      // The end of a large file shows no usage: a last record bigger than the piece taken may hide it, so this is not "no agent".
+      if (at === undefined && size > INNER_TAIL_BYTES) incomplete = true;
       if (at === undefined) continue;
       files += 1;
       last = last === undefined ? at : Math.max(last, at);
       if (sinceMs !== undefined && at >= sinceMs) break;
     }
-    return files === 0 ? undefined : { files, ...(last === undefined ? {} : { lastUsageAtMs: last }) };
+    const seen = { files, ...(last === undefined ? {} : { lastUsageAtMs: last }) };
+    if (incomplete) return { ...seen, unreadable: true };
+    return files === 0 ? undefined : seen;
   } catch {
     return { files, ...(last === undefined ? {} : { lastUsageAtMs: last }), unreadable: true };
   }

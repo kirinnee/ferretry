@@ -19,7 +19,7 @@ import { NO_ASKS } from '../../../support/no-asks.ts';
  * one) is launched with `holdAgents`: its harness takes the tools that start agents of its own away. The lead (no stamp) and
  * every ordinary ferret keep them. Every launch decides it again from the stamp: a start, a resume, Restart CLI.
  */
-const run = { task: 'F12', generation: 1, home: 'invented-home' };
+const run = { task: 'F12', generation: 1, home: 'this-home' };
 
 function launching(options: { readonly member: boolean; readonly markHome?: string }) {
   const id = ferretId('wren');

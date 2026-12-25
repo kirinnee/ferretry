@@ -113,4 +113,46 @@ describe('the agents a Claude started inside itself, read once, bounded', () => 
     expect(f.reads.length).toBeGreaterThan(readBefore);
     expect(f.reads.slice(0, readBefore)).not.toEqual(f.reads.slice(readBefore, readBefore * 2));
   });
+
+  test('200 files seen at their size, then a 201st that is new: the next look reads only the new one and finds it', async () => {
+    const files: Record<string, string> = {};
+    for (let n = 0; n < 200; n += 1)
+      files[`agent-${String(n).padStart(3, '0')}.jsonl`] = record('assistant', '2026-12-24T10:00:00.000Z', true);
+    const f = folder(files);
+    const memo = new Map<string, InnerFileMemo>();
+    const since = T('2026-12-24T21:00:00.000Z');
+    const first = await readInnerAgents(f.io, memo, since);
+    expect(first?.unreadable).toBeUndefined();
+    files['agent-200.jsonl'] = record('assistant', '2026-12-24T22:00:00.000Z', true);
+    f.state.files = files;
+    const second = await readInnerAgents(f.io, memo, since);
+    expect(second).toEqual({ files: 201, lastUsageAtMs: T('2026-12-24T22:00:00.000Z') });
+  });
+
+  test('more new files than one look may read: UNREADABLE with what was seen, and the look after it goes on', async () => {
+    const files: Record<string, string> = {};
+    for (let n = 0; n < 201; n += 1)
+      files[`agent-${String(n).padStart(3, '0')}.jsonl`] = record('assistant', '2026-12-24T10:00:00.000Z', true);
+    const f = folder(files);
+    const memo = new Map<string, InnerFileMemo>();
+    const first = await readInnerAgents(f.io, memo);
+    expect(first).toMatchObject({ files: 200, unreadable: true });
+    const second = await readInnerAgents(f.io, memo);
+    expect(second).toEqual({ files: 201, lastUsageAtMs: T('2026-12-24T10:00:00.000Z') });
+  });
+
+  test('more files than one look walks at all: UNREADABLE', async () => {
+    const files: Record<string, string> = {};
+    for (let n = 0; n < 2_001; n += 1) files[`agent-${String(n)}.jsonl`] = '';
+    const answer = await readInnerAgents(folder(files).io, new Map());
+    expect(answer?.unreadable).toBe(true);
+  });
+
+  test('a file whose last record is bigger than the piece taken may hide an agent: UNREADABLE, never none', async () => {
+    const f = folder({
+      'agent-big.jsonl': `{"type":"assistant","message":{"usage":{},"content":"${'x'.repeat(300 * 1024)}"}}`,
+    });
+    const answer = await readInnerAgents(f.io, new Map());
+    expect(answer?.unreadable).toBe(true);
+  });
 });

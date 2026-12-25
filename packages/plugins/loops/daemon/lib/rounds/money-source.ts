@@ -131,8 +131,13 @@ export function moneySource(input: {
               ? { ...reported, usdMicros: held }
               : reported;
           if (cost.usdMicros !== undefined) lastKnown.set(member.id, cost.usdMicros);
+          // Agents the member started inside its own harness spend where its transcript cannot see: from the moment one wrote a
+          // record with usage AFTER this membership began, its figure is a floor and its spend NOW is unknown, never 'read'. Looked at
+          // BEFORE a final figure is remembered: a ferret that ends a minute after its agents began must not be stored as whole.
+          const inner = await innerAgentsOf(member);
           // A read from before a stop may miss its final request. Usage's freshness stamp must confirm it.
           if (
+            inner === undefined &&
             !member.live &&
             read?.status === 'read' &&
             cost.unknown === undefined &&
@@ -143,18 +148,12 @@ export function moneySource(input: {
           )
             await input.rememberFinal(member, cost.usdMicros);
           const raw = cost.usdMicros ?? lastKnown.get(member.id) ?? member.finalUsdMicros;
-          // Agents the member started inside its own harness spend where its transcript cannot see: from the moment one wrote a
-          // record with usage AFTER this membership began, its figure is a floor and its spend NOW is unknown, never 'read'.
-          const inner = await innerAgentsOf(member);
           return {
             ...member,
             ...cost,
-            ...(inner === 'agents'
-              ? { unknown: INNER_AGENTS_UNKNOWN, incompleteBecause: 'inner-agents' as const }
-              : {}),
-            ...(inner === 'unread' ? { unknown: INNER_AGENTS_UNREAD } : {}),
             usdMicros: raw === undefined ? undefined : Math.max(0, raw - baseline),
-            ...(!member.live &&
+            ...(inner === undefined &&
+            !member.live &&
             member.endedAt !== null &&
             raw !== undefined &&
             read?.status === 'read' &&
@@ -167,6 +166,11 @@ export function moneySource(input: {
             ...(read !== undefined && 'cost' in read && read.incompleteBecause !== undefined
               ? { incompleteBecause: read.incompleteBecause }
               : {}),
+            // The agents' own words win over a price-list reason (Usage's), and a floor that cannot be settled stays a floor.
+            ...(inner === 'agents'
+              ? { unknown: INNER_AGENTS_UNKNOWN, incompleteBecause: 'inner-agents' as const }
+              : {}),
+            ...(inner === 'unread' ? { unknown: INNER_AGENTS_UNREAD } : {}),
             ...(member.readProblem === undefined ? {} : { unknown: member.readProblem }),
             ...(raw !== undefined && raw < baseline
               ? { unknown: 'The spend reading precedes this membership’s starting figure.' }

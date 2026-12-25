@@ -18,7 +18,12 @@ const CLAUDE = process.env.FY_REAL_CLAUDE;
 const real = CLAUDE !== undefined && CLAUDE !== '';
 
 /** Every name the tool list of 2.1.353 holds, and what each does. A name outside this table is NEW: say, in this table, if it starts agents. */
-const KNOWN_TOOLS: Readonly<Record<string, 'starts agents' | 'does not start agents'>> = {
+const KNOWN_TOOLS: Readonly<
+  Record<
+    string,
+    'starts agents' | 'does not start agents' | 'a skill that forks is not proven held back; the net sees its files'
+  >
+> = {
   Agent: 'starts agents',
   Workflow: 'starts agents',
   RemoteTrigger: 'starts agents',
@@ -27,7 +32,7 @@ const KNOWN_TOOLS: Readonly<Record<string, 'starts agents' | 'does not start age
   Edit: 'does not start agents',
   Read: 'does not start agents',
   Write: 'does not start agents',
-  Skill: 'does not start agents',
+  Skill: 'a skill that forks is not proven held back; the net sees its files',
   ToolSearch: 'does not start agents',
   WebFetch: 'does not start agents',
   WebSearch: 'does not start agents',
