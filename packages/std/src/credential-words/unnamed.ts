@@ -94,11 +94,11 @@ function isCodeIdentifier(run: string): boolean {
 /** One path segment written as words: lowercase (or Capitalised, or ALLCAPS) letters, digits, `-` and `_`. */
 const WORDLIKE_SEGMENT = /^(?:[A-Z]?[a-z0-9_-]+|[A-Z0-9_-]+)$/u;
 
-/** One camel/Pascal hump: a word of 2+ lowercase letters (or an ALLCAPS acronym of 2+), optional digits after it (`Atomi`, `Cloud`, `AI`, `V2`). */
+/** One camel/Pascal hump: a word of 2+ lowercase letters (or an ALLCAPS acronym of 2+), optional digits after it (`Acorn`, `Cloud`, `AI`, `V2`). */
 const CAMEL_HUMP = /^(?:[A-Z]?[a-z]{2,}|[A-Z]{2,})\d*$/u;
 
 /**
- * A mixed-case segment written as words (`AtomiCloud`, `OpenTelemetry`, `GoogleCloudPlatform`): split where a lowercase letter or digit is
+ * A mixed-case segment written as words (`AcmeHarbor`, `OpenTelemetry`, `GoogleCloudPlatform`): split where a lowercase letter or digit is
  * followed by a capital, and every hump must be a real word. Random mixed-case noise (`aB3dE5gH`) breaks into one- and two-letter humps.
  */
 function isCamelWords(segment: string): boolean {
@@ -113,7 +113,7 @@ const NOISY_PIECE = /^(?=\D*\d)(?=.*[a-f])[0-9a-f]{8,}$|^(?=\D*\d)(?=.*[a-z])[a-
 /**
  * A run that is a `/`-separated path of word-like segments (`com/aws/aws-sdk-go-v2/service/s3`, `@scope/pkg/sub` after its
  * `@`): the `/` is in the run's alphabet because base64 uses it, but a key's segments are random mixed-case noise and a path's
- * are words (including camelCase words, like an organisation named `AtomiCloud`). A run with one noisy segment, a `+` or `=` padding is not a path and is still masked, so a token glued to a path is.
+ * are words (including camelCase words, like an organisation named `AcmeHarbor`). A run with one noisy segment, a `+` or `=` padding is not a path and is still masked, so a token glued to a path is.
  */
 function isPathLike(run: string): boolean {
   if (!run.includes('/')) return false;
