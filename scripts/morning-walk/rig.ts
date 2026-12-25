@@ -362,7 +362,7 @@ export async function startRig(options: RigOptions): Promise<Rig> {
     executablePath,
     headless: true,
     args: [
-      `--host-resolver-rules=MAP ${new URL(app).host} 127.0.0.1:${tls.port}, MAP *.test 127.0.0.1`,
+      `--host-resolver-rules=MAP ${new URL(app).host} 127.0.0.1:${tls.port}, MAP *.test 127.0.0.1, MAP *.workers.dev 127.0.0.1, MAP *.trycloudflare.com 127.0.0.1`,
       '--allow-running-insecure-content',
       '--ignore-certificate-errors',
       '--disable-features=HttpsUpgrades,AutoupgradeMixedContent,MixedContentAutoupgrade,LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessSendPreflights,PrivateNetworkAccessRespectPreflightResults',
