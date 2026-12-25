@@ -7,8 +7,9 @@ A login can carry a **daily and/or weekly budget in US dollars**, each with two 
   auto-resume or migration onto it. Ferrets already running on it keep going.
 - **Hard limit** — once they have spent at least this much, the daemon also **stops the ferrets running
   on it**: each is interrupted, then stopped with its turn saved, so it can be resumed after the reset or
-  moved to another login. The owner gets **one** notification with a ping per login per period (an agenda notice
-  naming the login, the limit, the ferrets stopped and how to go on), and each stopped ferret's **lead** is told once.
+  moved to another login. The owner gets **one** notification with a ping per login per period per hard limit (an agenda notice
+  naming the login, the limit, the ferrets stopped and how to go on), and each stopped ferret's **lead** is told once. The
+  notice **closes itself** when it is no longer true (below).
 
 A day resets at local midnight and a week at Monday 00:00, in the budget's owner-approved time zone.
 
@@ -235,14 +236,24 @@ A login held by its budget uses the same "published unavailable, with a reason" 
 reason names the limit and the reset, never the running amount, so a fleet is republished only when a login's
 standing changes.
 
-**What the owner is told, once.** The hard-limit notice is ONE Asks notice (raised once per login per period under the
-key `budget:<login>:<period>:<reset>`, so a restart or a second tick never raises it again) with a ping. It names the login,
+**What the owner is told, once.** The hard-limit notice is ONE Asks notice (raised once per login per period per hard limit under the
+key `budget:<login>:<period>:<reset>:h<limit in cents>`, so a restart or a second tick never raises it again, and a second,
+different limit reached in the same period is a new notice) with a ping. It names the login,
 what it spent against which limit, the ferrets stopped, when the period resets (in the budget's time zone) and the ways on:
 start the same work on another login, wait for the reset and `fy resume <id>`, or raise the limit with
 `fy login budget <id> --daily-hard <amount>` (or `--weekly-hard`; a raise waits for the owner's confirmation).
 
+**The notice closes itself.** Every tick Usage reads its own open limit notices and closes (as withdrawn, telling nobody) each one
+whose limit no longer holds: that login is no longer past THAT hard limit for THAT period because the limit was raised and is in
+effect, was removed, the period reset, or the login has no budget any more. Passing the new limits' trigger does not keep it open.
+Nothing is closed on missing data: a login not measured completely (a ferret not read, a pause restored after a restart, no read yet),
+a configuration that cannot be read, or Asks being off leaves the notice as it is, and an item the owner answered or dismissed is never
+touched. A raise that still waits for the owner's confirmation changes nothing here. Told keys written before the limit was part of
+the key (`login|period|start`) are not carried over (the owner is told once more at an update, at worst, and the file is never reset), so an old key never hides a later, different limit; an open item of an earlier build (no amount in its key) closes as soon as the item of this build stands for the same period. A usage.yaml that is not in effect (no file) closes nothing, and one that is broken with no version ever accepted skips the tick (the budget keeps what it holds).
+Known limit: raising a limit and then going back to the earlier one in the same period does not tell the earlier hit again.
+
 **What each lead is told, once.** The Warden hears `usage.budget-reached` and tells every stopped ferret's live autonomous
-lead ONE line per lead per login per period, naming that lead's stopped ferrets, the limit and the reset (the Warden's
+lead ONE line per lead per login per period per hard limit, naming that lead's stopped ferrets, the limit and the reset (the Warden's
 lead-telling, deduplicated and kept across a restart). A ferret with no live lead (a top-level ferret, an interactive lead, a
 lead that has finished) is skipped: the owner already has the notice above, and no second owner notice is raised for it.
 

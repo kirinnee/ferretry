@@ -12,6 +12,10 @@ const budget = (over: Partial<LoginBudget>): LoginBudget => ({
   ...over,
 });
 
+/** A winter day in every row, so "the hour" is the same wherever the tests run (summer time has its own row). */
+const WINTER = Date.parse('2026-12-25T12:00:00Z');
+const SUMMER = Date.parse('2026-07-01T12:00:00Z');
+
 describe('budgetZoneWords', () => {
   it('should say whose zone the days are counted in once there is no budget yet', () => {
     expect(budgetZoneWords(undefined, 'Europe/London')).toMatch(
@@ -24,14 +28,14 @@ describe('budgetZoneWords', () => {
   });
 
   it('should say the zone usage.yaml names when the file sets one', () => {
-    expect(budgetZoneWords(budget({ timeZoneSet: true }), 'Europe/London', 'Asia/Singapore')).toBe(
-      'Days reset at midnight, weeks on Monday, in Asia/Singapore (written in usage.yaml).',
+    expect(budgetZoneWords(budget({ timeZoneSet: true }), 'Europe/London', 'Asia/Singapore', false, WINTER)).toBe(
+      'The day ends at 4:00 PM. Days are counted in Asia/Singapore (written in usage.yaml); weeks start on Monday.',
     );
   });
 
   it('should say the zone usage.yaml names even for a login with no budget yet', () => {
-    expect(budgetZoneWords(undefined, 'Europe/London', 'Asia/Tokyo')).toBe(
-      'Days reset at midnight, weeks on Monday, in Asia/Tokyo (written in usage.yaml).',
+    expect(budgetZoneWords(undefined, 'Europe/London', 'Asia/Tokyo', false, WINTER)).toBe(
+      'The day ends at 3:00 PM. Days are counted in Asia/Tokyo (written in usage.yaml); weeks start on Monday.',
     );
   });
 
@@ -41,9 +45,89 @@ describe('budgetZoneWords', () => {
   });
 
   it('should say it is the machine’s own zone, and what saving here would write, when the file sets none', () => {
-    expect(budgetZoneWords(budget({ timeZoneSet: false }), 'Europe/London')).toMatch(
-      /^Days reset at midnight, weeks on Monday, in Asia\/Singapore — this machine’s own zone\. Saving here writes yours \((?:GMT|BST|GMT\+1), Europe\/London\)\.$/u,
+    expect(budgetZoneWords(budget({ timeZoneSet: false }), 'Europe/London', undefined, false, WINTER)).toMatch(
+      /^The day ends at 4:00 PM\. Days are counted in Asia\/Singapore, this machine’s own zone; weeks start on Monday\. Saving here writes yours \((?:GMT|BST|GMT\+1), Europe\/London\)\.$/u,
     );
+  });
+});
+
+describe('budgetZoneWords: the hour the day ends, in the reader’s own zone', () => {
+  it('should say midnight when the days are counted in the zone the reader is in', () => {
+    expect(
+      budgetZoneWords(
+        budget({ timeZone: 'Europe/London', timeZoneSet: false }),
+        'Europe/London',
+        undefined,
+        false,
+        WINTER,
+      ),
+    ).toMatch(
+      /^The day ends at midnight\. Days are counted in Europe\/London, this machine’s own zone; weeks start on Monday\./u,
+    );
+    expect(budgetZoneWords(undefined, 'America/Los_Angeles', undefined, false, WINTER)).toMatch(
+      /^The day ends at midnight\. Days are counted in your zone \(.+\) once you save, weeks start on Monday;/u,
+    );
+  });
+
+  it('should say the hour in the reader’s zone when the budget is counted in another, whichever way it is set', () => {
+    const utc = budget({ timeZone: 'UTC', timeZoneSet: false });
+    expect(budgetZoneWords(utc, 'America/Los_Angeles', undefined, false, WINTER)).toMatch(
+      /^The day ends at 4:00 PM\. /u,
+    );
+    expect(budgetZoneWords(utc, 'America/Los_Angeles', 'UTC', false, WINTER)).toMatch(/^The day ends at 4:00 PM\. /u);
+    // A time zone that is only WAITING for the owner: the days are still counted in the machine's, and the hour is said first.
+    expect(budgetZoneWords(utc, 'America/Los_Angeles', undefined, true, WINTER)).toMatch(
+      /^The day ends at 4:00 PM\. Days are counted in UTC, this machine’s own zone; weeks start on Monday\. A time zone is waiting for you\.$/u,
+    );
+    expect(budgetZoneWords(undefined, 'America/Los_Angeles', undefined, true, WINTER)).toBe(
+      'The day ends at midnight. Weeks start on Monday. A time zone is waiting for you.',
+    );
+  });
+
+  it('should follow summer time and say half hours', () => {
+    const utc = budget({ timeZone: 'UTC', timeZoneSet: false });
+    expect(budgetZoneWords(utc, 'America/Los_Angeles', undefined, false, SUMMER)).toMatch(
+      /^The day ends at 5:00 PM\. /u,
+    );
+    expect(budgetZoneWords(utc, 'Asia/Kolkata', undefined, false, WINTER)).toMatch(/^The day ends at 5:30 AM\. /u);
+    expect(budgetZoneWords(budget({}), 'UTC', 'Asia/Kolkata', false, WINTER)).toMatch(/^The day ends at 6:30 PM\. /u);
+  });
+
+  it('should use the budget’s own reset instant when it has one', () => {
+    const own = budget({
+      timeZone: 'Asia/Singapore',
+      daily: {
+        spentUsd: 1,
+        level: 'ok',
+        startsAt: instantFromEpochMs(Date.parse('2026-12-25T16:00:00.000Z')),
+        resetsAt: instantFromEpochMs(Date.parse('2026-12-26T09:00:00.000Z')),
+      },
+    });
+    expect(budgetZoneWords(own, 'UTC', undefined, false, WINTER)).toMatch(/^The day ends at 9:00 AM\. /u);
+  });
+
+  it('should leave the sentence out, and still read, when a zone is not one the browser knows', () => {
+    const words = budgetZoneWords(
+      budget({ timeZone: 'Nowhere/Land', timeZoneSet: false }),
+      'Europe/London',
+      undefined,
+      false,
+      WINTER,
+    );
+    expect(words).not.toContain('The day ends');
+    expect(words).toContain('weeks start on Monday');
+  });
+
+  it('should leave the sentence out too when the reader’s own zone is not one the browser knows', () => {
+    const words = budgetZoneWords(
+      budget({ timeZone: 'UTC', timeZoneSet: false }),
+      'Nowhere/Land',
+      undefined,
+      false,
+      WINTER,
+    );
+    expect(words).not.toContain('The day ends');
+    expect(words).toContain('Days are counted in UTC, this machine’s own zone; weeks start on Monday');
   });
 });
 
