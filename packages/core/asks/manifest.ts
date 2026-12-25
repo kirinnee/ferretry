@@ -12,7 +12,6 @@ import {
   OwnerWordsReads,
   TopicActivity,
   TopicsLive,
-  TopicsServedPortV2,
 } from './contract/v2/index.ts';
 import generated, { ui } from './manifest/generated/actions.ts';
 
@@ -45,7 +44,6 @@ export default definePlugin({
     { word: 'answer', means: 'your reply to an ask', insteadOf: ['response'] },
   ],
   needs: { gate: GatePort },
-  uses: { topicsServed: TopicsServedPortV2 },
   provides: { asksV2: AsksPortV2 },
   workers: ['asks-db'],
   ui,
