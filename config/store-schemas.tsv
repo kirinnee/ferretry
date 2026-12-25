@@ -195,6 +195,7 @@ voice:verified.json	json	1	0	1af677744ed9a7e8adc85bf2d2f644f14d384547a2768daf709
 warden:boot-recovery.json	json	1	0	8f0e77ca28e974ccc241356ed0e7f8279efc59a92bb11d9dbfa8fa8e44c709f5	initial
 warden:episode-key.json	json	1	0	e3175f37d8ead5b3d5d8e20f61cca04800828877e17663047676ad057223daf4	initial
 warden:jev-checks/*.json	json	1	0	d109f9ba4c6104f7b7ceaa8068cd041680735a07b8bd4770729f220024f04775	initial
+warden:one-press.json	json	1	0	a9bcc90c1a72cfff21a88eeb1b5ccfe71fb16994d3379279a6c60b54536ea788	initial
 warden:outages.json	json	1	0	007e263db880efab88c93ab15adf97c6cd6ea4d657d0e4eeb433cf4075376dae	initial
 warden:remembered.json	json	1	0	4efcc4a3831888709a07a5b8cb29446d3c12dd55250b3e1d064740bd46177e5e	initial
 warden:state.json	json	1	0	69014cdd8aef207438e238fe9a159020199308e39273f01e4084d007780547d0	initial
