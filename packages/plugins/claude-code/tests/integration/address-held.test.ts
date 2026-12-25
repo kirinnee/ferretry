@@ -36,6 +36,9 @@ async function world(before: Item | undefined, owner: boolean) {
     judge: () => verdict.owner,
   });
   await files.reload();
+  // A file with an address in it waits for the owner at first sight: the owner confirms the file the machine already has.
+  for (const held of files.held()) expect(await files.writer().confirm(held.id)).toBe(true);
+  await files.reload();
   const port = files.port('claude-code');
   return {
     verdict,
@@ -220,5 +223,28 @@ describe('5d the ordinary life of a settings item asks nothing; a proxy taken aw
     const outcome = await w.port.write(CLAUDE_CODE_SETTINGS, 'net', JSON.stringify(env({ LANG: 'en_US.UTF-8' })));
 
     expect(outcome.kind).toBe('held');
+  });
+});
+
+describe('5e a base address or a socket taken away is held, whatever else stays', () => {
+  const env = (value: Record<string, string>): Item => ({
+    settings: { theme: 'dark', env: value },
+    flags: ['--verbose'],
+  });
+
+  test('ANTHROPIC_BASE_URL removed beside another address, and ANTHROPIC_UNIX_SOCKET removed', async () => {
+    for (const [before, after] of [
+      [
+        { ANTHROPIC_BASE_URL: 'https://gw.example.test', OPENAI_BASE_URL: 'https://gw2.example.test' },
+        { OPENAI_BASE_URL: 'https://gw2.example.test' },
+      ],
+      [{ ANTHROPIC_UNIX_SOCKET: '/tmp/made-up', LANG: 'x' }, { LANG: 'x' }],
+    ] as const) {
+      const w = await world(env(before), false);
+
+      const outcome = await w.port.write(CLAUDE_CODE_SETTINGS, 'net', JSON.stringify(env(after)));
+
+      expect(outcome.kind).toBe('held');
+    }
   });
 });

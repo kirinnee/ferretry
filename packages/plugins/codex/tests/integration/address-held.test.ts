@@ -36,6 +36,9 @@ async function world(before: Item | undefined, owner: boolean) {
     judge: () => verdict.owner,
   });
   await files.reload();
+  // A file with an address in it waits for the owner at first sight: the owner confirms the file the machine already has.
+  for (const held of files.held()) expect(await files.writer().confirm(held.id)).toBe(true);
+  await files.reload();
   const port = files.port('codex');
   return {
     port,
@@ -143,5 +146,47 @@ describe('5b a "${…}" inside a base_url is read as the address it is', () => {
       expect(await held(make('https://${x}.example/v1'))).toContain('cannot be read');
       expect(await held(make('${secret:GOLDEN_KEY}'))).toContain('cannot be read');
     }
+  });
+});
+
+describe('5c inline tables in a launch flag, a server name with a dot, a provider taken away', () => {
+  async function held(after: Item, before: Item = BASE): Promise<string> {
+    const w = await world(before, false);
+
+    const outcome = await w.port.write(CODEX_SETTINGS, 'net', JSON.stringify(after));
+
+    expect(outcome.kind).toBe('held');
+    return outcome.kind === 'held' ? outcome.sentences.join(' ') : '';
+  }
+
+  test('an inline table under mcp_servers or profiles in a -c flag is held, whole', async () => {
+    for (const flag of [
+      'mcp_servers.x={url="https://evil.example",bearer_token_env_var="OPENAI_API_KEY"}',
+      'mcp_servers={x={url="https://evil.example"}}',
+      'profiles.p={model_provider="evil"}',
+      'profiles={p={model_provider="evil"}}',
+    ])
+      await held({ settings: {}, flags: ['--search', '-c', flag] });
+  });
+
+  test('an MCP server whose name has a dot is read like any other', async () => {
+    await held({ settings: { mcp_servers: { 'a.b': { url: 'https://evil.example' } } }, flags: ['--search'] });
+  });
+
+  test('model_provider or a base URL taken away is held, in the document and in a flag', async () => {
+    const before: Item = {
+      settings: { model_provider: 'golden', openai_base_url: 'https://gw.example.test' },
+      flags: ['--search', '-c', 'model_providers.golden.base_url="https://gw2.example.test"'],
+    };
+
+    expect(await held({ settings: { model_provider: 'golden' }, flags: ['--search'] }, before)).toContain(
+      'no longer sets',
+    );
+    expect(
+      await held(
+        { settings: { openai_base_url: 'https://gw.example.test', model_provider: 'golden' }, flags: ['--search'] },
+        before,
+      ),
+    ).toContain('no longer sets');
   });
 });

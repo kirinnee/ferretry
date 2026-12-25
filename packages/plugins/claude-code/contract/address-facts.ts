@@ -5,7 +5,13 @@
  * one. Places are compared VARIABLE by variable, by what an address parses to and never by its text. Pure; a sentence says the host
  * or the variable's name, never a value.
  */
-import { isKeyVariableName, isProxyVariableName, keyAddressesIn, UNREADABLE_ADDRESS } from '@ferretry/std';
+import {
+  isBaseAddressName,
+  isKeyVariableName,
+  isRemovalHeldVariableName,
+  keyAddressesIn,
+  UNREADABLE_ADDRESS,
+} from '@ferretry/std';
 import type { SettingsItem } from './wire.ts';
 
 type Item = Pick<SettingsItem, 'settings'>;
@@ -41,7 +47,13 @@ export function settingsAddressSentences(before: Item | undefined, after: Item):
     .map(([name]) => `a Claude Code setting sets the key variable ${name}, so another key reaches the login's address`);
   const nowSlots = new Set(keyAddressesIn(now).map(place => place.slot));
   const removed = [...had.keys()]
-    .filter(slot => isProxyVariableName(slot) && !nowSlots.has(slot))
-    .map(slot => `a Claude Code setting removes ${slot}, so a login's key may go through a proxy it did not before`);
+    .filter(slot => !nowSlots.has(slot))
+    .flatMap(slot =>
+      isBaseAddressName(slot)
+        ? [`a Claude Code setting removes ${slot}, so a login's key goes to the program's own address`]
+        : isRemovalHeldVariableName(slot)
+          ? [`a Claude Code setting removes ${slot}, so a login's key may go another way than before`]
+          : [],
+    );
   return [...new Set([...addresses, ...keys, ...removed])];
 }

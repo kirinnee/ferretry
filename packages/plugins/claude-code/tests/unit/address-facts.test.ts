@@ -47,7 +47,7 @@ describe('settingsAddressSentences', () => {
     expect(out.join('')).not.toContain('made-up');
     expect(settingsAddressSentences(item({ NODE_OPTIONS: 'a' }), item({ NODE_OPTIONS: 'a', LANG: 'x' }))).toEqual([]);
     expect(settingsAddressSentences(item({ NO_PROXY: 'localhost', LANG: 'x' }), item({ LANG: 'x' }))).toEqual([
-      "a Claude Code setting removes NO_PROXY, so a login's key may go through a proxy it did not before",
+      "a Claude Code setting removes NO_PROXY, so a login's key may go another way than before",
     ]);
   });
 
@@ -58,5 +58,20 @@ describe('settingsAddressSentences', () => {
         item({ A_URL: 'https://b.example.test', B_URL: 'https://a.example.test' }),
       ),
     ).toHaveLength(2);
+  });
+
+  test('a base address taken away, while another stays, is the program’s own address', () => {
+    expect(
+      settingsAddressSentences(
+        item({ ANTHROPIC_BASE_URL: 'https://a.example.test', OPENAI_BASE_URL: 'https://b.example.test' }),
+        item({ OPENAI_BASE_URL: 'https://b.example.test' }),
+      ),
+    ).toEqual(["a Claude Code setting removes ANTHROPIC_BASE_URL, so a login's key goes to the program's own address"]);
+  });
+
+  test('an address variable that is no base address, taken away, asks nothing', () => {
+    expect(
+      settingsAddressSentences(item({ SOME_URL: 'https://a.example.test', LANG: 'x' }), item({ LANG: 'x' })),
+    ).toEqual([]);
   });
 });

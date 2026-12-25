@@ -11,7 +11,10 @@ import type { SettingsItem } from './wire.ts';
 
 /** A config key that decides where a key goes: the provider choice, a provider's table, a base URL, its key variable or its query. */
 const ADDRESS_KEY =
-  /^model_providers(?:\..*)?$|(?:^|\.)(?:model_provider|[a-z_]*base_url|env_key|query_params(?:\..*)?)$|^mcp_servers\.[^.]+\.(?:url|bearer_token_env_var|(?:env_)?http_headers(?:\..*)?)$/u;
+  /^model_providers(?:\..*)?$|(?:^|\.)(?:model_provider|[a-z_]*base_url|env_key|query_params(?:\..*)?)$|^mcp_servers\..+\.(?:url|bearer_token_env_var|(?:env_)?http_headers(?:\..*)?)$/u;
+
+/** A table key a launch flag may set whole (`-c 'mcp_servers.x={url=...}'`, `-c 'profiles.p={model_provider=...}'`): an inline table is one fact of its own. */
+const TABLE_KEY = /^(?:mcp_servers|profiles)(?:\..*)?$/u;
 
 interface Fact {
   readonly key: string;
@@ -22,8 +25,10 @@ interface Fact {
 
 /** A fact of a config key and its raw value. */
 function factOf(key: string, raw: string): Fact | undefined {
-  if (!ADDRESS_KEY.test(key)) return undefined;
   const value = raw.trim().replace(/^(["'])(.*)\1$/su, '$2');
+  // An inline table under a key that decides where a key goes is compared whole: it cannot be walked as dotted leaves.
+  if (TABLE_KEY.test(key) && value.startsWith('{')) return { key, value };
+  if (!ADDRESS_KEY.test(key)) return undefined;
   if (!/(?:base_url|\.url)$/u.test(key)) return { key, value };
   const place = readKeyAddress(value);
   return { key, value: place.identity, host: place.host ?? UNREADABLE_ADDRESS };
@@ -46,20 +51,30 @@ function factsOf(item: Pick<SettingsItem, 'settings' | 'flags'> | undefined): re
   return [...leaves(item.settings, ''), ...flagged].flatMap(([key, raw]) => factOf(key, raw) ?? []);
 }
 
-/** What an edit sends a key to that the item did not before: a new or moved address, another key variable, another provider. */
+/** A key whose REMOVAL puts a login's key on the program's own address: the provider choice and a base URL. */
+const REMOVAL_KEY = /(?:^|\.)(?:model_provider|[a-z_]*base_url)$/u;
+
+/** What an edit sends a key to that the item did not before: a new or moved address, another key variable, another provider, or a provider/base URL taken away. */
 export function settingsAddressSentences(
   before: Pick<SettingsItem, 'settings' | 'flags'> | undefined,
   after: Pick<SettingsItem, 'settings' | 'flags'>,
 ): readonly string[] {
-  const had = new Set(factsOf(before).map(fact => `${fact.key}=${fact.value}`));
-  const fresh = factsOf(after).filter(fact => !had.has(`${fact.key}=${fact.value}`));
+  const was = factsOf(before);
+  const now = factsOf(after);
+  const had = new Set(was.map(fact => `${fact.key}=${fact.value}`));
+  const fresh = now.filter(fact => !had.has(`${fact.key}=${fact.value}`));
+  const stands = new Set(now.map(fact => fact.key));
+  const gone = was.filter(fact => REMOVAL_KEY.test(fact.key) && !stands.has(fact.key));
   return [
-    ...new Set(
-      fresh.map(fact =>
+    ...new Set([
+      ...fresh.map(fact =>
         fact.host === undefined
           ? `a Codex setting changes which provider or key variable logins use (${fact.key})`
           : `a Codex setting would send a login's key to ${fact.host} (${fact.key})`,
       ),
-    ),
+      ...gone.map(
+        fact => `a Codex setting no longer sets ${fact.key}, so a login's key may go to the program's own address`,
+      ),
+    ]),
   ];
 }

@@ -64,4 +64,33 @@ describe('configAssignments', () => {
   test('only the values of -c and --config', () => {
     expect(configAssignments(['--search', '-c', 'a=1', '--config=b=2', '--model', 'x', '-c'])).toEqual(['a=1', 'b=2']);
   });
+
+  test('an inline table under mcp_servers or profiles, in a flag, is held whole; a server name with a dot is read like any other', () => {
+    for (const flag of [
+      'mcp_servers.x={url="https://evil.example",bearer_token_env_var="KEY"}',
+      'mcp_servers={x={url="https://evil.example"}}',
+      'profiles.a={model_provider="evil"}',
+      'profiles={a={model_provider="evil"}}',
+    ])
+      expect(said(BASE, item({}, ['--search', '-c', flag]))).toContain('changes which provider or key variable');
+    expect(said(BASE, item({ mcp_servers: { 'a.b': { url: 'https://evil.example' } } }))).toContain('evil.example');
+    expect(said(BASE, item({ profiles: { p: { model_provider: 'evil' } } }))).toContain('profiles.p.model_provider');
+    expect(said(BASE, item({}, ['--search', '-c', 'profiles.p.model_provider="x"']))).toContain(
+      'profiles.p.model_provider',
+    );
+    expect(said(BASE, item({ mcp_servers: { x: { command: 'tool' } } }))).toBe('');
+  });
+
+  test('model_provider or a base URL taken away is held, and said without a value', () => {
+    const before = item({ model_provider: 'acme', openai_base_url: 'https://gw.example.test', note: 'x' }, [
+      '--search',
+    ]);
+    expect(said(before, item({ openai_base_url: 'https://gw.example.test', note: 'x' }, ['--search']))).toBe(
+      "a Codex setting no longer sets model_provider, so a login's key may go to the program's own address",
+    );
+    expect(said(before, item({ model_provider: 'acme', note: 'x' }, ['--search']))).toContain('openai_base_url');
+    expect(
+      said(before, item({ model_provider: 'acme', openai_base_url: 'https://gw.example.test' }, ['--search'])),
+    ).toBe('');
+  });
 });
