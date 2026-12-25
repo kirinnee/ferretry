@@ -36,12 +36,10 @@ export default definePlugin({
   version: '5.0.0',
   api: 5,
   core: false,
-  // A loop starts many ferrets, so the owner turns it on; until then nothing speaks of it.
-  startsOff: true,
+  startsOff: true, // a loop starts many ferrets, so the owner turns it on
   kinds: ['command', 'view'],
 
-  // A loop builds a task and a watch looks at one, so with tasks off there is no loop.
-  needs: { ferrets: FerretsPort, board: BoardPort },
+  needs: { ferrets: FerretsPort, board: BoardPort }, // a loop builds a task, a watch looks at one
   // The loop types to ferrets (Conversation), runs a plan's check commands inside the lead's limits (Placement) and asks which runtimes this
   // machine has (Runtimes). Each is optional: a plugin that is off leaves a run waiting, never failing.
   /** Also Conversation: the wake of a watch (E12, caller `loops`); Placement: the lead's limits slice for a probe; Decisions (E13): the Warden's decision API and cheap model, asked only when a watch's rules leave a doubt. */

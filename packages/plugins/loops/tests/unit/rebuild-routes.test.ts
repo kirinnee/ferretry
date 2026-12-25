@@ -32,7 +32,10 @@ describe('a start', () => {
     }),
   };
   test('is always this loop’s, whatever an old settings file still says', async () => {
-    const w = await world({ loops: { rounds: ROUNDS }, 'loops.yaml': { build: { engine: 'today', loop: 'never' } } }, { board });
+    const w = await world(
+      { loops: { rounds: ROUNDS }, 'loops.yaml': { build: { engine: 'today', loop: 'never' } } },
+      { board },
+    );
     const body = { folder: '/work/lead', lead: 'fy-lead', runtimes: { builder: 'one', reviewers: ['two'] } };
 
     const answer = await w.host.request('POST', '/v1/rounds/F12/start', { body });

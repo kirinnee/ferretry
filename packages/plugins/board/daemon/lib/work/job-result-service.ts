@@ -326,13 +326,13 @@ export class ResultService {
     }
   }
 
-  /** The owner wrote something instead of pressing Got it: his words reach its ferret. */
-  async wrote(id: TaskId, words: string, answerId: string): Promise<void> {
+  /** Somebody wrote on the item instead of pressing Got it: the words reach its ferret, as the owner's only when the owner wrote them. */
+  async wrote(id: TaskId, words: string, answerId: string, byOwner: boolean): Promise<void> {
     const task = await this.ports.get(id);
     if (task !== undefined)
       await this.ports.tell(
         task,
-        `The owner wrote about ${formatTaskRef(task)}, which you finished: ${words}`,
+        `${byOwner ? 'The owner' : 'Another ferret'} wrote about ${formatTaskRef(task)}, which you finished: ${words}`,
         `result-${answerId}`,
       );
   }

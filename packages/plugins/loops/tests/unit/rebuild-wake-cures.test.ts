@@ -1,0 +1,53 @@
+/**
+ * A builder that is woken for a further turn (the checks were red) is still ONE ferret in ONE folder. Ferrets leaves a ferret alive when
+ * the words of its new turn cannot be typed; the owner's stop or a halt of all loops can come while the wake is on its way.
+ */
+import { describe, expect, it } from 'bun:test';
+import { err } from '@ferretry/std';
+import { act, rebuildRig, sha } from '../support/rebuild-rig.ts';
+
+const red = (fakes: { red: (commit: string) => boolean }): void => {
+  fakes.red = commit => commit === sha(1, 1);
+};
+/** The builder has made its first commit, the checks are red, and the next look wakes it. */
+const readyToWake = async () => {
+  const r = await rebuildRig(fakes => red(fakes));
+  await r.tick();
+  await act(r, {});
+  return r;
+};
+
+describe('a wake that fails', () => {
+  it('should stop the old builder before a fresh one starts', async () => {
+    const r = await readyToWake();
+    const old = r.fakes.live('builder')[0]?.ferret ?? r.fakes.seated[0]?.ferret ?? '';
+    r.fakes.loopFerrets.wake = async ferret => {
+      r.fakes.of(ferret).state = 'live';
+      return err('its new turn could not be typed into its pane');
+    };
+
+    await r.tick();
+
+    expect(r.fakes.stopped).toContain(old);
+    expect(r.fakes.live('builder')).toHaveLength(1);
+    expect(r.fakes.live('builder')[0]?.ferret).not.toBe(old);
+  });
+
+  it('should start nobody beside a builder that cannot be stopped, and say so', async () => {
+    const r = await readyToWake();
+    r.fakes.loopFerrets.wake = async ferret => {
+      // Only now does it not stop: the end of its first turn went through.
+      r.fakes.stubborn.add(ferret);
+      r.fakes.of(ferret).state = 'live';
+      return err('its new turn could not be typed into its pane');
+    };
+
+    for (let look = 0; look < 4; look += 1) {
+      await r.tick();
+      r.fakes.advance(60_000);
+    }
+
+    expect(r.fakes.seated.filter(each => each.slot === 'builder')).toHaveLength(1);
+    expect((await r.told()).some(line => line.includes('trouble with the start of the builder'))).toBe(true);
+  });
+});

@@ -37,7 +37,7 @@ describe('the database could not be opened', () => {
 
   test('the daemon as the host builds it opens the kernel worker; a read answers 200 with an empty page', async () => {
     const gate = new StandInAdmission(() => ownerStanding());
-    const host = await testHost({ plugins: [loopsDaemonAsBuilt], gate, fakes: { ferrets: new FakeFerrets() } });
+    const host = await testHost({ plugins: [loopsDaemonAsBuilt], gate, fakes: { ferrets: new FakeFerrets(), board: {} } });
     const answer = await host.request('GET', '/v1/loops', {});
     expect(answer.status).toBe(200);
     expect(JSON.parse(answer.body as string)).toEqual({ rows: [], nextCursor: null, halted: null });
@@ -48,7 +48,7 @@ describe('the database could not be opened', () => {
   test('when the worker cannot start, a read answers 503 rather than an empty list', async () => {
     const gate = new StandInAdmission(() => ownerStanding());
     const cannotStart = loopsDaemon(() => Promise.reject(new Error('no worker')));
-    const host = await testHost({ plugins: [cannotStart], gate, fakes: { ferrets: new FakeFerrets() } });
+    const host = await testHost({ plugins: [cannotStart], gate, fakes: { ferrets: new FakeFerrets(), board: {} } });
     const answer = await host.request('GET', '/v1/loops', {});
     expect(answer.status).toBe(503);
     await host.stop();
@@ -59,7 +59,7 @@ describe('the database could not be opened', () => {
     const damaged = loopsDaemon(() =>
       Promise.reject(new StoreDamagedError({ file: 'loops.sqlite', reason, sentence })),
     );
-    const host = await testHost({ plugins: [damaged], gate, fakes: { ferrets: new FakeFerrets() } });
+    const host = await testHost({ plugins: [damaged], gate, fakes: { ferrets: new FakeFerrets(), board: {} } });
     const answer = await host.request('GET', '/v1/loops', {});
     await host.stop();
     return { status: answer.status, body: String(answer.body) };

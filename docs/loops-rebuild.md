@@ -4,7 +4,7 @@ A task can be built by a **loop**. Each round builds the whole piece again from 
 
 **It is a plugin that starts off.** `Loops` needs tasks; tasks know nothing of it. A home without a line for it in `plugins.yaml` has no loop and no watch, and `fy plugin on loops` turns both on. Nothing asks for a loop: a ferret starts one with `fy round start`, or there is none.
 
-**There is one kind.** The loop before this one patched its last try; it is gone. A run it left behind stays readable (`fy round status` says it is an older kind). One that was still running when this version started is ended as stopped at the first look: its ferrets are stopped, its lead is told once, and nothing is started in its place.
+**There is one kind.** The loop before this one patched its last try; it is gone. A run it left behind stays readable (`fy round status` says it is an older kind). One that was still running when this version started is ended as stopped at the first look: its ferrets are stopped, its lead is told once, and nothing is started in its place. While the plugin is off nobody looks, so such a run is ended only when Loops is turned on.
 
 **No loop starts without a plan.** A start without one is refused, and the sentence names the steps: back to `spec` (`fy task stage F12 spec --reason "…"`: the Board takes a plan only there), the template (`--template tiny`: goal, done when, one command; `--template make` for every other task), then `fy task spec F12 --file …`. Every plan waits for its yes, except the few the Board takes by itself.
 

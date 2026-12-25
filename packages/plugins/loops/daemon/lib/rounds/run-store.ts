@@ -37,11 +37,32 @@ const rowOf = (stored: Stored): RoundRunRow => ({
   config: RoundRunConfigSchema.parse(JSON.parse(stored.config)),
 });
 
+/** A run this program cannot read: a newer one wrote it, before somebody went back to this one. */
+type UnreadRun = Pick<Stored, 'task' | 'generation'>;
+
 export class RunStore {
+  /** Which unread runs were told already: the runner looks every few seconds. */
+  private readonly told = new Set<string>();
+
   constructor(
     private readonly store: LoopsStore,
     private readonly db: WorkerDb,
+    private readonly unread: (run: UnreadRun) => void = () => {},
   ) {}
+
+  /** The rows this program can read. One it cannot read stands alone, as it is: it never stops the other runs. */
+  private readable(rows: readonly Stored[]): readonly RoundRunRow[] {
+    return rows.flatMap(stored => {
+      try {
+        return [rowOf(stored)];
+      } catch {
+        const key = `${stored.task}:${String(stored.generation)}`;
+        if (!this.told.has(key)) this.unread({ task: stored.task, generation: stored.generation });
+        this.told.add(key);
+        return [];
+      }
+    });
+  }
 
   async get(task: string): Promise<RoundRunRow | undefined> {
     const rows = unwrap(await this.db.read<Stored>(`SELECT ${COLUMNS} FROM round_runs WHERE task = ? LIMIT 1`, [task]));
@@ -78,7 +99,17 @@ export class RunStore {
         [MAX_ACTIVE],
       ),
     );
-    return rows.map(rowOf);
+    return this.readable(rows);
+  }
+
+  /** Who leads a run that is still active, an unread one included: nobody of them is stopped as the leftover of an ended run. */
+  async activeLeads(): Promise<readonly Pick<RoundRunRow, 'lead'>[]> {
+    return unwrap(
+      await this.db.page<Pick<RoundRunRow, 'lead'>>(
+        "SELECT lead FROM round_runs WHERE state = 'active' ORDER BY started_at LIMIT ?",
+        [MAX_ACTIVE],
+      ),
+    );
   }
 
   /** The runs that ended at `since` or later, whatever ended them, the newest end first (bounded): what the Board's cards still say of them. */
@@ -89,7 +120,7 @@ export class RunStore {
         [since, MAX_ENDED],
       ),
     );
-    return rows.map(rowOf);
+    return this.readable(rows);
   }
 
   /** The runs the breaker stopped, the newest end first (bounded): the stopped loops the owner may still be asked about. */
@@ -100,7 +131,7 @@ export class RunStore {
         [limit],
       ),
     );
-    return rows.map(rowOf);
+    return this.readable(rows);
   }
 
   /**

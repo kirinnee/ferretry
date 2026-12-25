@@ -12,6 +12,8 @@ import {
 import { buildRunVerbs } from '../../cli/lib/run-commands.ts';
 import type { CommandResult, RoundCommands } from '../../daemon/lib/rounds/ports.ts';
 import { HEAD_A } from '../support/rounds-facts.ts';
+import { CONFIG } from '../support/rounds-rig.ts';
+import { world } from '../support/world.ts';
 
 /** A Placement that runs the command as given: the lead's limits are there, and add nothing the test cares about. */
 const PASS_THROUGH = { place: async (_ferret: string, argv: readonly string[]) => ok(argv) } as never;
@@ -73,6 +75,21 @@ describe('the status words', () => {
     await verbs['round status']({ args: ['F12'], options: {} } as never);
     expect(out[0]).toContain('stopped  (enough)');
     expect(out[0]).not.toContain('repo');
+  });
+});
+
+describe('the wiring', () => {
+  test('the job of the loop ends a run of the loop that is gone', async () => {
+    const w = await world();
+    w.db.exec(
+      "INSERT INTO round_runs (task, project, lead, state, reason, config, started_at) VALUES ('F12', 'unfiled', 'fy-lead', 'active', NULL, ?, 1)",
+      [JSON.stringify(CONFIG)],
+    );
+    await w.host.runJob('loops-rebuild');
+    const [old] = w.db.rows<{ state: string; reason: string | null }>('SELECT state, reason FROM round_runs');
+    expect(old?.state).toBe('stopped');
+    expect(old?.reason).toStartWith('an update took this older kind of loop away');
+    await w.host.stop();
   });
 });
 

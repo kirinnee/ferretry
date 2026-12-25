@@ -438,8 +438,10 @@ describe('every command Loops shows runs against a real daemon', () => {
     expect(started.out).toContain(ids.round);
   }, 90_000);
 
-  test('round show: reads the round', async () => {
+  test('round show and round status: read the round and its run', async () => {
     await type('roundShow', ids.round);
+    const status = await type('roundStatus', ids.round);
+    expect(status.out).toContain('active');
   }, 90_000);
 
   test('task stage work: the owner’s More rounds on a task the rounds stopped', async () => {
@@ -468,9 +470,9 @@ describe('every command Loops shows runs against a real daemon', () => {
     );
     expect(no.code, `${no.err}${no.out}`).toBe(0);
     const end = /`(fy round stop [^`]+)`/u.exec(no.out)?.[1] ?? '';
-    expect(end, no.out).toBe(`fy round stop ${ids.round}`);
-    const stopped = await fy(words(end).slice(1), 'lead');
-    expect(stopped.code, `${stopped.err}${stopped.out}`).toBe(0);
+    expect(end, no.out).toBe(SHOWN_COMMANDS.roundStop(ids.round));
+    const stopped = await type('roundStop', ids.round);
+    expect(stopped.out).toContain('stopped');
   }, 90_000);
 
   test('loop halt --clear: the owner halts every loop with the real verb, then lifts it', async () => {

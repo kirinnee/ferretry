@@ -91,7 +91,9 @@ export function buildRounds(input: {
   const { kernel, needs, uses } = input;
   const warn = (what: string, detail: Readonly<Record<string, string | number | boolean | null | undefined>>): void =>
     kernel.log.warn(`loops: ${what}`, detail);
-  const runs = new RunStore(input.store, input.db);
+  const runs = new RunStore(input.store, input.db, run =>
+    warn('a run was written by a newer program and is left as it is', { ...run }),
+  );
   const board = boardAdapter(() => uses.board.current());
   const ferrets = ferretsAdapter(needs.ferrets, {
     nowMs: () => kernel.clock.nowMs(),
@@ -113,7 +115,7 @@ export function buildRounds(input: {
   const git = gitAdapter(host);
   const family = new RunFamily({
     ended: new EndedRuns(input.db),
-    active: async () => await runs.active(),
+    active: async () => await runs.activeLeads(),
     family: familyAdapter(needs.ferrets),
     nowMs: () => kernel.clock.nowMs(),
     after: (ms, fire) => kernel.clock.after(milliseconds(ms), fire),

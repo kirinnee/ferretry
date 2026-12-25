@@ -573,11 +573,14 @@ describe('the one result item', () => {
   });
   it('should bring what the owner wrote to its ferret', async () => {
     const { world, service } = rig();
-    await service.wrote(ID, 'the other word is still wrong', 'a1');
-    should(world.told[0]).endWith('which you finished: the other word is still wrong');
+    await service.wrote(ID, 'the other word is still wrong', 'a1', true);
+    should(world.told[0]).equal('The owner wrote about &F1, which you finished: the other word is still wrong');
+    // A lead may answer an item too: its words are never passed on as the owner's.
+    await service.wrote(ID, 'looks fine to me', 'a3', false);
+    should(world.told[1]).equal('Another ferret wrote about &F1, which you finished: looks fine to me');
     world.task = undefined;
-    await service.wrote(ID, 'gone', 'a2');
-    should(world.told).have.length(1);
+    await service.wrote(ID, 'gone', 'a2', true);
+    should(world.told).have.length(2);
   });
 });
 

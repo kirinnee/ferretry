@@ -13,6 +13,8 @@ export const SHOWN_COMMANDS = {
   roundShow: (task: string) => `fy round show ${task}`,
   roundStart: (task: string) =>
     `fy round start ${task} --folder <path> --builder <builder-runtime> --reviewer <reviewer-runtime>`,
+  roundStatus: (task: string) => `fy round status ${task}`,
+  roundStop: (task: string) => `fy round stop ${task}`,
   taskStageWork: (task: string) => `fy task stage ${task} work`,
   taskDrop: (task: string) => `fy task drop ${task} --reason "<why>"`,
   taskToSpec: (task: string) => `fy task stage ${task} spec --reason "<why>"`,
@@ -41,6 +43,8 @@ export const SHOWN_FOR = {
   watchStop: 'owner',
   roundShow: 'lead',
   roundStart: 'holder',
+  roundStatus: 'lead',
+  roundStop: 'lead',
   roundRule: 'lead',
   taskStageWork: 'owner',
   taskDrop: 'owner',
