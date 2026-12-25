@@ -8448,7 +8448,7 @@
         "axis": "use"
       },
       "noStore": true,
-      "guard": "none",
+      "guard": "secrets",
       "demand": {
         "capability": "fleet",
         "axis": "use"

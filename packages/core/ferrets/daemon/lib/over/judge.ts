@@ -15,7 +15,9 @@ import {
  *   prompt for {@link OVER_SETTLE_MS} without a break, with nothing of its own going on: no declared wait or long work, no
  *   open question or dialog or draft (`screen`), no message queued or being typed (`pending`), no live helper under it, nothing in
  *   the background. A fact that cannot be read is `unknown`, and unknown never asks.
- * - The turn is named by the END of turns (`turn-done` reports), never by a look: a turn can be shorter than two looks.
+ * - The turn is named by the END of turns (`turn-done` reports), never by a look: a turn can be shorter than two looks. A
+ *   question is asked only when the end of the PRESENT turn was reported ({@link endReported}): a turn somebody interrupted is
+ *   not over by itself.
  * - OVER = the first turn end of the same launch AFTER the question was DELIVERED, while every fact above holds again and no
  *   later turn has begun. No report = never over: the wait goes on as it did. Until delivery no end counts: one on its way is
  *   the old turn's late report.
@@ -106,9 +108,20 @@ export const mayAsk = (facts: OverFacts): boolean =>
   facts.helpers === 'none' &&
   facts.background === 'none';
 
+/**
+ * The END of the present turn was reported: a last end exists and no turn began after it. A turn somebody interrupted ends with
+ * no report, and a daemon that restarted, or a launch with no hooks, has seen none: none of those is asked, because "idle for
+ * five seconds" alone cannot tell a finished turn from a stopped one.
+ */
+const endReported = (facts: OverFacts): boolean => {
+  const last = facts.ends.at(-1);
+  return last !== undefined && (facts.beganAtMs === undefined || facts.beganAtMs <= last.atMs);
+};
+
 export function decideOver(facts: OverFacts): OverStep {
   const { asked, ends } = facts;
-  if (!claimHolds(asked, ends)) return mayAsk(facts) ? { do: 'ask', asked: false } : { do: 'nothing', asked: false };
+  if (!claimHolds(asked, ends))
+    return mayAsk(facts) && endReported(facts) ? { do: 'ask', asked: false } : { do: 'nothing', asked: false };
   // Somebody has this turn's question. The Warden's is not ours to follow up: nothing is asked, nothing is over.
   if (asked.by !== 'over') return { do: 'nothing', asked: true };
   // Mailbox refused it: it was never put, so there is nothing to answer, nothing to resend and nothing over.

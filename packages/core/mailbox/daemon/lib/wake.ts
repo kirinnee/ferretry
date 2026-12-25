@@ -1,10 +1,34 @@
 import { AGENT_ORIGIN, type FerretId } from '@ferretry/core-ferrets/contract';
 import type { WakeDelivery, WakeReceipt } from '@ferretry/core-ferrets/contract';
+import { type Instant, instantFromEpochMs } from '@ferretry/std';
 import { QueueRefused, SendRefused, type SendResult, parseSessionId } from '../../contract/index.ts';
 import type { MailboxParts } from '../mailbox-api.ts';
 import { MailboxHostMissingError } from './host-slot.ts';
 import { SessionSendError } from './delivery/mounts/session-send.ts';
 import { pendingFor } from './wake-pending.ts';
+
+const instantOf = (text: string | undefined): Instant | undefined =>
+  text === undefined || Number.isNaN(Date.parse(text)) ? undefined : instantFromEpochMs(Date.parse(text));
+
+/**
+ * The instant a kept wake was TYPED into the pane: its ledger row's attempt time when the fate is delivered (the fate is
+ * PROVED from the transcript later, and a short turn can end before that), else its queue message's last state change when
+ * that state is delivered. `undefined` when neither says (or neither can be read): the caller then names no instant of its own.
+ */
+async function deliveredAtOf(parts: () => MailboxParts, ferret: FerretId, key: string): Promise<Instant | undefined> {
+  try {
+    const { queue, ledger } = parts();
+    const id = parseSessionId(ferret);
+    const sent = (await ledger.list(id)).find(record => record.sendId === key);
+    if (sent?.fate === 'delivered') return instantOf(sent.attemptAt ?? sent.fateAt);
+    const message = (await queue.list(id)).find(entry => entry.id === key);
+    return message !== undefined && (message.state === 'delivered' || message.state === 'read')
+      ? instantOf(message.stateAt)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /** Where a wake stands once the Mailbox kept it: still waiting its turn, or typed into the pane. */
 const stateOf = (result: SendResult): 'queued' | 'delivered' =>
@@ -37,7 +61,9 @@ export function wakeDelivery(parts: () => MailboxParts): WakeDelivery {
         const result =
           (await send.keptSend(id, request.key)) ??
           (await send.submit(id, { sendId: request.key, message: request.text, origin: AGENT_ORIGIN, monitor: true }));
-        return { kind: 'accepted', sendId: request.key, state: stateOf(result) };
+        const state = stateOf(result);
+        const at = state === 'delivered' ? await deliveredAtOf(parts, ferret, request.key) : undefined;
+        return { kind: 'accepted', sendId: request.key, state, ...(at === undefined ? {} : { at }) };
       } catch (error) {
         if (isRefusal(error)) return { kind: 'refused', reason: error.message };
         throw error;

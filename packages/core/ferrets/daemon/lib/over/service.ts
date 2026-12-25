@@ -28,10 +28,14 @@ export interface OverRecord {
 }
 
 /**
- * Where Mailbox says a handed-over question stands: only `delivered` starts the count of the answering turn; `refused` means the
- * question was never put (or was given up later); `unavailable` means nobody could be asked.
+ * Where Mailbox says a handed-over question stands: only `delivered` starts the count of the answering turn, and `at` is the
+ * instant Mailbox delivered it (never this daemon's clock at a later look); `refused` means the question was never put (or was
+ * given up later); `unavailable` means nobody could be asked.
  */
-export type WakeOutcome = 'delivered' | 'not-yet' | 'refused' | 'unavailable';
+export interface WakeOutcome {
+  readonly state: 'delivered' | 'not-yet' | 'refused' | 'unavailable';
+  readonly at?: Instant | undefined;
+}
 
 /** Everything the judge reads and does, injected: no clock, no registry and no Mailbox of its own. */
 export interface OverPorts {
@@ -128,7 +132,9 @@ export class OverService {
     if (record === undefined) return undefined;
     const nowMs = this.ports.nowMs();
     const launch = record.launchCount ?? 0;
-    if (record.state === 'working') this.#ledger.began(ferret, launch, nowMs);
+    // A turn BEGAN when the registry WENT to working (its `stateAt`), never at this look: the registry says idle only 2 to 10 s
+    // after the end of a turn, and a look in between must not stamp a begin after that end.
+    if (record.state === 'working') this.#ledger.began(ferret, launch, msOf(record.stateAt));
     const stored = await this.#stored(ferret, launch);
     const asked = stored === undefined ? undefined : factOf(stored);
     const step = decideOver(await this.#facts(ferret, record, launch, nowMs, asked));
@@ -140,7 +146,7 @@ export class OverService {
     if (step.do === 'ask') {
       const claimed = await this.#claim(ferret, 'over');
       if (claimed?.claim === 'taken' && claimed.at !== undefined)
-        return { asked: await this.#send(ferret, { by: 'over', launch, at: claimed.at }), over: null };
+        return { asked: await this.#send(ferret, { by: 'over', launch, at: claimed.at }, true), over: null };
       return { asked: false, over: null };
     }
     return { asked: step.asked, over: null };
@@ -150,14 +156,18 @@ export class OverService {
    * Hands the question over. Once Mailbox says delivered, that instant is written down (the count of the answering turn starts
    * there); once it refuses, that is written down too, and the question is never put again. Whether a question is out.
    */
-  async #send(ferret: string, claim: OverAsked): Promise<boolean> {
+  async #send(ferret: string, claim: OverAsked, firstWake = false): Promise<boolean> {
     const key = overQuestionKey(ferret, claim.launch, claim.at);
     const outcome = await this.ports.wake(ferret, key, overQuestionText(this.ports.binary));
-    if (outcome === 'delivered' && claim.deliveredAt === undefined)
-      await this.ports.writeAsked(ferret, { ...claim, deliveredAt: iso(this.ports.nowMs()) });
-    if (outcome === 'refused' && claim.refusedAt === undefined)
+    if (outcome.state === 'delivered' && claim.deliveredAt === undefined) {
+      // The delivery's own instant (never this look's clock). With none: only the hand-over of the FIRST wake of this key (the
+      // claim) stands for it; a delivery first learned at a later look with no instant counts no end, and the wait goes on.
+      const at = outcome.at === undefined ? (firstWake ? claim.at : undefined) : maxInstant(outcome.at, claim.at);
+      if (at !== undefined) await this.ports.writeAsked(ferret, { ...claim, deliveredAt: at });
+    }
+    if (outcome.state === 'refused' && claim.refusedAt === undefined)
       await this.ports.writeAsked(ferret, { ...claim, refusedAt: iso(this.ports.nowMs()) });
-    return outcome === 'delivered' || outcome === 'not-yet';
+    return outcome.state === 'delivered' || outcome.state === 'not-yet';
   }
 
   async #facts(
@@ -194,6 +204,8 @@ export class OverService {
     };
   }
 }
+
+const maxInstant = (a: Instant, b: Instant): Instant => (Date.parse(a) < Date.parse(b) ? b : a);
 
 const live = (record: OverRecord): boolean => record.state === 'working' || record.state === 'idle';
 

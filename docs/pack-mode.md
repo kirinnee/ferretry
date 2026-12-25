@@ -494,6 +494,15 @@ failed, stalled or stopped. A plain `fy start` refused here answers `409 limit_r
   question are never both for the same turn: each claims the turn's one question first (`FerretsApi.claimTurnQuestion`, written
   down before it is answered), and the one that comes second stays quiet. The Warden's claim is spent after ONE end of a turn;
   the judge's own holds for two, counted from the delivery of its question.
+  **How often.** At most ONE question for each turn somebody else began (a lead's message, the helper's own first turn); the answer to
+  a question never leads to a second one; a stopped ferret is never asked and never started by it. It is asked only when the END of
+  the present turn was REPORTED (`turn-done` of this launch, with no turn begun after it): a turn a person interrupted has no
+  such report and is not over by itself, and neither is a helper after a daemon restart or in a launch without hooks.
+  **Timing.** A turn BEGAN when the registry went to `working` (its own `stateAt`) or a begin was reported, never at the moment a
+  poll looked: the registry says `idle` seconds after the end report, and a poll in between stamps no begin. The instant a question
+  was DELIVERED is Mailbox's own (the receipt's `at`), never the poll's that learned of it; a receipt without it names the hand-over
+  of the first wake of that question. If the answer's end falls into a restart of the daemon, the wait goes on as it did, since no end
+  was seen. The route answers chat text, so it carries the `secrets` guard like the other chat reads.
   **Who can cause it.** Anyone who may read that ferret can, by polling `waited`, make this one question happen (the poll renews
   the lease): a person with `fleet.use`, the ferret itself and its lead. The question is the same fixed words every time, once
   per turn, only when every fact above reads clean, and nothing in the poll body but the seconds is used. The judge is `daemon/lib/over/judge.ts`; the rounds read the same word through

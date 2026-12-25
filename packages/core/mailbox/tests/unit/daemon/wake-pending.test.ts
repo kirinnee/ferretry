@@ -49,4 +49,54 @@ describe('is anything still to be typed to this ferret', () => {
     should(stillToType({ fate: 'delivered' } as never)).equal(false);
     should(stillToType({ fate: 'accepted' } as never)).equal(true);
   });
+
+  it('should carry the instant a wake was delivered, from its queue message or its ledger row, and none when neither says', async () => {
+    const KEY = 'over:session-1:1:2026-12-24T23:00:00.000Z';
+    const send = {
+      keptSend: async () => ({ ferret: 'session-1', disposition: 'sent', sendId: KEY, fate: 'accepted' }),
+    };
+    const make = (queued: readonly unknown[], sends: readonly unknown[]) =>
+      wakeDelivery(
+        () =>
+          ({
+            send,
+            queue: { list: async () => queued },
+            ledger: { list: async () => sends },
+          }) as unknown as MailboxParts,
+      );
+    const ask = async (delivery: ReturnType<typeof wakeDelivery>) =>
+      await delivery.wake(FERRET, { key: KEY, text: 'x' });
+    should(await ask(make([{ id: KEY, state: 'delivered', stateAt: '2026-12-24T23:00:03.400Z' }], []))).eql({
+      kind: 'accepted',
+      sendId: KEY,
+      state: 'delivered',
+      at: '2026-12-24T23:00:03.400Z',
+    });
+    // The row says when it was TYPED (attemptAt), not when the transcript proved it later (fateAt).
+    should(
+      await ask(
+        make(
+          [],
+          [
+            {
+              sendId: KEY,
+              fate: 'delivered',
+              attemptAt: '2026-12-24T23:00:03.600Z',
+              fateAt: '2026-12-24T23:00:09.000Z',
+            },
+          ],
+        ),
+      ),
+    ).eql({
+      kind: 'accepted',
+      sendId: KEY,
+      state: 'delivered',
+      at: '2026-12-24T23:00:03.600Z',
+    });
+    should(await ask(make([], [{ sendId: KEY, fate: 'accepted' }]))).eql({
+      kind: 'accepted',
+      sendId: KEY,
+      state: 'delivered',
+    });
+  });
 });

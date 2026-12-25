@@ -1,5 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
+import type { Instant } from '@ferretry/std';
 import type { BackgroundFact, OverAsked } from '../../../../../contract/index.ts';
 import { KeyedSerialExecutor } from '../../../../../daemon/adapters/storage/keyed-serial-executor.ts';
 import type { ScreenFact, Tri } from '../../../../../daemon/lib/over/judge.ts';
@@ -29,7 +30,9 @@ function world(change: Partial<OverRecord> = {}) {
     screen: 'clear' as ScreenFact,
     pending: 'none' as Tri,
     helpers: 'none' as Tri,
-    wake: 'delivered' as WakeOutcome,
+    wake: 'delivered' as WakeOutcome['state'],
+    /** The instant Mailbox says it delivered the question (`undefined`: its receipt names none). */
+    wakeAt: undefined as Instant | undefined,
     writable: true,
     lastWords: 'All done, tests green.' as string | undefined,
     /** What the harness answers when it does not just repeat the turn end's word (a harness with its own source). */
@@ -63,7 +66,7 @@ function world(change: Partial<OverRecord> = {}) {
     },
     wake: async (_ferret, key, text) => {
       w.sent.push({ key, text });
-      return w.wake;
+      return { state: w.wake, at: w.wakeAt };
     },
     background: async (_ferret, report) => w.harnessSays ?? report ?? 'unknown',
     lastWords: async () => w.lastWords,
@@ -147,6 +150,7 @@ describe('asking a helper whether its turn is over', () => {
     w.service.turnEnded('h', 'none');
     w.wake = 'delivered';
     w.advance(100);
+    w.wakeAt = new Date(w.nowMs).toISOString() as Instant;
     await w.service.waited('h', 20);
     should(w.stored?.deliveredAt).not.equal(undefined);
     w.idleFor(10_000);
@@ -313,6 +317,7 @@ describe('what keeps the question from being asked', () => {
     w.service.turnEnded('h', 'none');
     w.idleFor(10_000);
     w.wake = 'delivered';
+    w.wakeAt = new Date(w.nowMs).toISOString() as Instant;
     should(await w.service.waited('h', 20)).eql({ asked: true, over: null });
     w.advance(2_000);
     w.service.turnBegan('h');
@@ -456,5 +461,184 @@ describe('the one question of a turn, claimed by the judge or the Warden', () =>
     w.known = false;
     w.service.turnEnded('h', 'none');
     w.service.turnBegan('h');
+  });
+});
+
+/**
+ * The events of real life, in their real order and spacing, through the real judge, ledger and stored claim on a fake clock:
+ * the Stop report comes at once, the registry says idle only seconds later, polls are seconds apart, Mailbox delivers between
+ * two polls, and the helper's answer can be over before the next poll sees that it was delivered.
+ */
+describe('the turn of a helper as it really goes', () => {
+  const at = (_w: ReturnType<typeof world>, t0: number, seconds: number): Instant =>
+    new Date(t0 + seconds * 1_000).toISOString() as Instant;
+  /** Moves the fake clock to `t0 + seconds`. */
+  const goto = (w: ReturnType<typeof world>, t0: number, seconds: number): void => {
+    w.nowMs = t0 + seconds * 1_000;
+  };
+  /** The registry's own state: `state` since `since` seconds after `t0`. */
+  const registry = (w: ReturnType<typeof world>, t0: number, state: 'idle' | 'working', since: number): void => {
+    w.record = { ...w.record, state, stateAt: at(w, t0, since) };
+  };
+
+  it('should ask at the first poll after the registry has said idle for five seconds, though polls came while it still said working', async () => {
+    const w = world();
+    const t0 = w.nowMs;
+    registry(w, t0, 'working', -60);
+    goto(w, t0, 0);
+    w.service.turnEnded('h', 'none');
+    for (const seconds of [0.5, 1.5, 3.5]) {
+      goto(w, t0, seconds);
+      should(await w.service.waited('h', 20)).eql({ asked: false, over: null });
+    }
+    registry(w, t0, 'idle', 4);
+    goto(w, t0, 4);
+    should(await w.service.waited('h', 20)).eql({ asked: false, over: null });
+    should(w.sent).have.length(0);
+    goto(w, t0, 9);
+    should(await w.service.waited('h', 20)).eql({ asked: true, over: null });
+    should(w.sent).have.length(1);
+  });
+
+  it('should say over when the helper answered before the poll that learns the question was delivered', async () => {
+    const w = world();
+    const t0 = w.nowMs;
+    registry(w, t0, 'idle', -30);
+    w.service.turnEnded('h', 'none');
+    // The first poll hands the question over; Mailbox queues it behind the pane.
+    w.wake = 'not-yet';
+    goto(w, t0, 0);
+    await w.service.waited('h', 20);
+    // Delivered 0.4 s later; the helper works and ends 3 s after that; no poll came meanwhile.
+    w.wake = 'delivered';
+    w.wakeAt = at(w, t0, 0.4);
+    goto(w, t0, 0.5);
+    registry(w, t0, 'working', 0.5);
+    w.service.turnBegan('h');
+    goto(w, t0, 3.4);
+    w.service.turnEnded('h', 'none');
+    registry(w, t0, 'idle', 5);
+    // The poll that first sees "delivered" comes after the end: the stored instant is the delivery's, not this poll's.
+    goto(w, t0, 5);
+    should(await w.service.waited('h', 20)).eql({ asked: true, over: null });
+    should(w.stored?.deliveredAt).equal(at(w, t0, 0.4));
+    goto(w, t0, 10);
+    should((await w.service.waited('h', 20))?.over).eql({ since: at(w, t0, 3.4), lastWords: 'All done, tests green.' });
+  });
+
+  it('should count no end for a question first learned delivered, at a later look, with no instant from Mailbox', async () => {
+    const w = world();
+    const t0 = w.nowMs;
+    registry(w, t0, 'idle', -30);
+    w.service.turnEnded('h', 'none');
+    w.wake = 'not-yet';
+    goto(w, t0, 0);
+    await w.service.waited('h', 20);
+    // Delivered between two looks and Mailbox names no instant: nothing stands for it, so nothing is ever over (the wait goes on).
+    w.wake = 'delivered';
+    w.wakeAt = undefined;
+    registry(w, t0, 'working', 0.5);
+    w.service.turnBegan('h');
+    goto(w, t0, 3);
+    w.service.turnEnded('h', 'none');
+    registry(w, t0, 'idle', 4);
+    for (const seconds of [5, 10, 20]) {
+      goto(w, t0, seconds);
+      should((await w.service.waited('h', 20))?.over).equal(null);
+    }
+    should(w.stored?.deliveredAt).equal(undefined);
+    // Delivered at the first hand-over with no instant: the hand-over stands for it.
+    const q = world();
+    const u0 = q.nowMs;
+    registry(q, u0, 'idle', -30);
+    q.service.turnEnded('h', 'none');
+    goto(q, u0, 0);
+    await q.service.waited('h', 20);
+    should(q.stored?.deliveredAt).equal(q.stored?.at);
+  });
+
+  it('should do both for a helper that sends no background word and no begin report (Codex)', async () => {
+    const w = world();
+    w.harnessSays = 'none';
+    const t0 = w.nowMs;
+    registry(w, t0, 'working', -60);
+    w.service.turnEnded('h');
+    for (const seconds of [0.5, 1.5, 3.5]) {
+      goto(w, t0, seconds);
+      should(await w.service.waited('h', 20)).eql({ asked: false, over: null });
+    }
+    registry(w, t0, 'idle', 4);
+    goto(w, t0, 9);
+    w.wake = 'not-yet';
+    should(await w.service.waited('h', 20)).eql({ asked: true, over: null });
+    w.wake = 'delivered';
+    w.wakeAt = at(w, t0, 9.4);
+    registry(w, t0, 'working', 9.5);
+    goto(w, t0, 12.4);
+    w.service.turnEnded('h');
+    registry(w, t0, 'idle', 13);
+    goto(w, t0, 14);
+    await w.service.waited('h', 20);
+    goto(w, t0, 19);
+    should((await w.service.waited('h', 20))?.over).eql({
+      since: at(w, t0, 12.4),
+      lastWords: 'All done, tests green.',
+    });
+  });
+
+  it('should not ask a helper whose turn somebody interrupted: it went idle with no end reported (Codex, then a restart)', async () => {
+    const w = world();
+    w.harnessSays = 'none';
+    const t0 = w.nowMs;
+    // A turn ended and was reported; the next began (registry working since 20 s) and was stopped by a person: idle, no report.
+    registry(w, t0, 'idle', -100);
+    goto(w, t0, -90);
+    w.service.turnEnded('h');
+    registry(w, t0, 'working', 20);
+    goto(w, t0, 30);
+    should(await w.service.waited('h', 20)).eql({ asked: false, over: null });
+    registry(w, t0, 'idle', 31);
+    for (const seconds of [32, 37, 60]) {
+      goto(w, t0, seconds);
+      should(await w.service.waited('h', 20)).eql({ asked: false, over: null });
+    }
+    should(w.sent).have.length(0);
+    // After a restart the ledger holds no end at all: nothing is asked either.
+    w.restart();
+    goto(w, t0, 90);
+    should(await w.service.waited('h', 20)).eql({ asked: false, over: null });
+    should(w.sent).have.length(0);
+  });
+
+  it('should not ask and not say over for a working helper whose end report came after the next turn’s begin report', async () => {
+    const w = world();
+    const t0 = w.nowMs;
+    registry(w, t0, 'working', -1);
+    // The begin of the next turn and the end of the one before arrive 0.08 s apart, the wrong way round.
+    goto(w, t0, 0);
+    w.service.turnBegan('h');
+    goto(w, t0, 0.08);
+    w.service.turnEnded('h', 'none');
+    for (const seconds of [1, 6, 12]) {
+      goto(w, t0, seconds);
+      should(await w.service.waited('h', 20)).eql({ asked: false, over: null });
+    }
+    should(w.sent).have.length(0);
+    // The same with a question already delivered: its answer's end arrives after the begin of the next turn.
+    const q = world();
+    const u0 = q.nowMs;
+    registry(q, u0, 'idle', -30);
+    q.service.turnEnded('h', 'none');
+    goto(q, u0, 0);
+    await q.service.waited('h', 20);
+    registry(q, u0, 'working', 1);
+    goto(q, u0, 2);
+    q.service.turnBegan('h');
+    goto(q, u0, 2.08);
+    q.service.turnEnded('h', 'none');
+    for (const seconds of [3, 8, 14]) {
+      goto(q, u0, seconds);
+      should((await q.service.waited('h', 20))?.over).equal(null);
+    }
   });
 });

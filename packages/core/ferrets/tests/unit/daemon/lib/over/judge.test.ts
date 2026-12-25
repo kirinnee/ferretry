@@ -24,6 +24,13 @@ describe('when a helper is asked whether its turn is over without done', () => {
     should(decideOver(quiet)).eql({ do: 'ask', asked: false });
   });
 
+  it('should ask only when the end of the present turn was reported: none seen, or a turn that began after the last end, is not over', () => {
+    should(decideOver(facts({ ends: [] }))).eql({ do: 'nothing', asked: false });
+    should(decideOver(facts({ beganAtMs: 95_000 }))).eql({ do: 'nothing', asked: false });
+    should(decideOver(facts({ beganAtMs: 90_000 }))).eql({ do: 'ask', asked: false });
+    should(decideOver(facts({ beganAtMs: 80_000 }))).eql({ do: 'ask', asked: false });
+  });
+
   it('should never ask when nobody waits', () => {
     should(decideOver(facts({ leased: false }))).eql({ do: 'nothing', asked: false });
   });

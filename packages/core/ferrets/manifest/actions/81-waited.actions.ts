@@ -14,7 +14,7 @@ export default fragment({
       audit: {
         skip: 'a wait polls this every few seconds; the question it may cause is a message in the Mailbox ledger',
       },
-      guard: { none: 'answers whether a question was asked and, when over, the ferret’s last words (masked)' },
+      guard: 'secrets',
       naturallyIdempotent:
         'a repeat renews the same lease and reads the same word; a question is claimed once per turn',
     }),

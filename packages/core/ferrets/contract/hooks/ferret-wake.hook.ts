@@ -1,3 +1,4 @@
+import type { Instant } from '@ferretry/std';
 import type { FerretId } from '@ferretry/kernel/contract';
 import { defineHook } from '@ferretry/kernel/contract';
 import { z } from 'zod';
@@ -5,9 +6,18 @@ import { z } from 'zod';
 /** The one key `ferrets.wake` is provided under: a wake has exactly one deliverer, the Mailbox. */
 export const FERRET_WAKE_KEY = 'mailbox';
 
-/** What the deliverer answers to a wake: it took it (and where it is now), or it said no, in a closed word. */
+/**
+ * What the deliverer answers to a wake: it took it (and where it is now), or it said no, in a closed word. `at` is the
+ * instant the message was DELIVERED, when `state` is `delivered` and the deliverer knows it: a caller that looks again later
+ * (a poll) must not take its own clock for it. Absent: the deliverer does not know.
+ */
 export type WakeReceipt =
-  | { readonly kind: 'accepted'; readonly sendId: string; readonly state: 'queued' | 'typing' | 'delivered' }
+  | {
+      readonly kind: 'accepted';
+      readonly sendId: string;
+      readonly state: 'queued' | 'typing' | 'delivered';
+      readonly at?: Instant;
+    }
   | { readonly kind: 'refused'; readonly reason: string };
 
 /** The Mailbox's side of a wake: hand it a message and it owns delivery, retry and the receipt. */

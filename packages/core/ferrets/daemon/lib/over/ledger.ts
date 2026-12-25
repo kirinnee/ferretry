@@ -37,7 +37,8 @@ export class TurnLedger {
 
   /** A sign that a turn began (a prompt was submitted, the registry went `working`): it makes the last background word old. */
   began(ferret: string, launch: number, atMs: number): void {
-    this.#row(ferret, launch).beganAtMs = atMs;
+    const row = this.#row(ferret, launch);
+    row.beganAtMs = Math.max(row.beganAtMs ?? atMs, atMs);
   }
 
   /** The turn ends of this launch, oldest first; none when the launch is not the one remembered. */

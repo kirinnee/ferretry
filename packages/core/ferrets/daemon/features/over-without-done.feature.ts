@@ -103,13 +103,15 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     },
     wake: async (ferret, key, text) => {
       const found = hooks.provider(FerretWake, FERRET_WAKE_KEY);
-      if (found === 'unavailable') return 'unavailable';
+      if (found === 'unavailable') return { state: 'unavailable' };
       try {
         const receipt = await found.wake(asId(ferret), { key, text });
-        if (receipt.kind !== 'accepted') return 'refused';
-        return receipt.state === 'delivered' ? 'delivered' : 'not-yet';
+        if (receipt.kind !== 'accepted') return { state: 'refused' };
+        return receipt.state === 'delivered'
+          ? { state: 'delivered', ...(receipt.at === undefined ? {} : { at: receipt.at }) }
+          : { state: 'not-yet' };
       } catch {
-        return 'unavailable';
+        return { state: 'unavailable' };
       }
     },
     background: async (ferret, report) => {
