@@ -18,6 +18,7 @@ import { z } from 'zod';
 import { FerretIdSchema, FerretStateSchema } from '@ferretry/core-ferrets/contract';
 import { DecisionApiFileSchema, decisionApiLoosens } from './decision-config.ts';
 import { WARDEN_JEV_KEY_REFERENCE } from './jev-key.ts';
+import { OnePressReportSchema, WardenAutoMoveLoginsSchema } from './one-press.ts';
 import {
   barWords,
   dollars,
@@ -225,7 +226,11 @@ export type WardenSettingsPatch = z.infer<typeof WardenSettingsPatchSchema>;
  * A settings save as the route reads it: the patch, and optionally `nameJevKey`, which asks the SAME write to also
  * name the Jev key (`jev.key`), so a first save that must name it is one write of `warden.yaml`, never two.
  */
-export const WardenSettingsSaveSchema = WardenSettingsPatchSchema.extend({ nameJevKey: z.boolean().optional() });
+export const WardenSettingsSaveSchema = WardenSettingsPatchSchema.extend({
+  nameJevKey: z.boolean().optional(),
+  /** The logins this one save marks, or stops marking, "allowed for automatic moves" (one save, one passkey: `one-press.ts`). */
+  autoMoveLogins: WardenAutoMoveLoginsSchema.optional(),
+});
 
 /**
  * ON, AND FREE: the sweep runs every two minutes and its rules flag what they find, but both triage layers are off, so
@@ -923,5 +928,7 @@ export const WardenConfigViewSchema = z.strictObject({
    * fact about a reference, never the key. Absent from a daemon that predates it: the card then says what it did.
    */
   jevKey: z.enum(['named', 'not_named']).optional(),
+  /** On a save that also moved login marks: every file it meant to write and which are in effect (`one-press.ts`). */
+  onePress: OnePressReportSchema.optional(),
 });
 export type WardenConfigView = z.infer<typeof WardenConfigViewSchema>;

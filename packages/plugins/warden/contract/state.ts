@@ -9,6 +9,7 @@ import {
   wardenLoosens,
   wardenNotes,
 } from './wire.ts';
+import { OnePressPlanFileSchema } from './one-press.ts';
 
 /** `state/warden/state.json`: sweep memory, blessings, the move ledger, daily statistics. */
 export const WARDEN_STATE = defineState({
@@ -58,6 +59,20 @@ export const WARDEN_REMEMBERED = defineState({
   format: 1,
   schema: RememberedFileSchema,
   onDamaged: { narrower: 'reads as no blessings: the warden judges every ferret again' },
+});
+
+/**
+ * `state/warden/one-press.json`: the plan of the last one-press save (settings and login marks in one save), so a daemon that
+ * ended part-way can say which files are in effect. Its own small file (a new fact, no format step). Damaged: no report, nothing else stops.
+ */
+export const WARDEN_ONE_PRESS = defineState({
+  name: 'one-press',
+  path: 'one-press.json',
+  store: 'json',
+  format: 1,
+  schema: OnePressPlanFileSchema,
+  maxBytes: 32768,
+  onDamaged: { narrower: 'a save that did not finish is not reported; every file stays as it is' },
 });
 
 /** `config/warden.yaml`: loosening edits (a bigger cap, a new act it may take alone, a layer on) wait for the owner. */

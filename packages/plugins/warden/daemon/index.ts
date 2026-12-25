@@ -120,7 +120,7 @@ export default implementDaemon(manifest, {
         // Warden watching its own sweep: nothing before the sweep loop is armed, then one row.
         'warden-self-watch': async () => selfWatchFinding(await subsystem.selfWatch()),
       },
-      routes: mergeWardenRoutes(wardenRoutes(subsystem, ferrets, subsystem.dialogs), featureRoutes, [
+      routes: mergeWardenRoutes(wardenRoutes(subsystem, ferrets, subsystem.dialogs, ctx), featureRoutes, [
         'GET /v1/warden/command-refusals',
         'POST /v1/warden/command-overrule',
       ]),
