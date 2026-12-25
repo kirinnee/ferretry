@@ -30,6 +30,42 @@ const draw = async (ferret: FerretSummary, open?: (request: RowMenuRequest) => v
   return must(mounted.container.querySelector(`[data-sbar-session="${ferret.id}"]`), 'the row');
 };
 
+describe('a ferret row that waits on a question with no line yet', () => {
+  const drawAsking = async (
+    asking: ComponentProps<typeof FerretRow>['asking'],
+    needsYou?: ComponentProps<typeof FerretRow>['needsYou'],
+  ) => {
+    mounted = await mount(
+      <ul>
+        <FerretRow
+          active={false}
+          daemon="alpha"
+          ferret={ferretSummary('p', { title: 'Parked' })}
+          {...(asking === undefined ? {} : { asking })}
+          {...(needsYou === undefined ? {} : { needsYou })}
+        />
+      </ul>,
+    );
+    return mounted.container.querySelector('[data-sbar-asking]');
+  };
+
+  it('says it waits for you, with a mark and its words', async () => {
+    const you = await drawAsking(true);
+    expect(you?.getAttribute('aria-label')).toBe('Waits for you');
+    expect(you?.getAttribute('title')).toBe('Waits for you');
+  });
+
+  it('draws no mark when nothing is asked, nor a second one when the Agenda already names the question', async () => {
+    expect(await drawAsking(undefined)).toBeNull();
+    await mounted?.unmount();
+    expect(await drawAsking(true, { count: 1, latestAt: '2026-11-01T11:00:00.000Z', ask: 'Which branch?' })).toBeNull();
+    expect(mounted?.container.querySelector('[data-sbar-ask]')).not.toBeNull();
+    await mounted?.unmount();
+    // The Agenda knows the ferret but has no words yet: the mark is the only one.
+    expect(await drawAsking(true, { count: 1, latestAt: '2026-11-01T11:00:00.000Z', ask: '' })).not.toBeNull();
+  });
+});
+
 describe('a ferret row title', () => {
   it('S-0405 a labelled ferret shows its task, so a rename is seen, and never its batch label', async () => {
     const row = await draw(ferretSummary('cyan', { title: 'CyanPrint', label: 'diene-cyan' }));
