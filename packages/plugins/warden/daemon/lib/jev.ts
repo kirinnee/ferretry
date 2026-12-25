@@ -307,6 +307,28 @@ const OUTCOME_FAILURE: Readonly<
   unreadable: 'malformed',
 };
 
+/**
+ * The input tokens counted for a call that LEFT the machine: the provider's own count when the reply names one, else the length
+ * of what was sent (characters / 3, rounded up; the fixed question is part of the body). A reply that came (any body), a timeout
+ * and a 5xx after sending are charged the same way: the daily cap would otherwise never bite on a reply without a count.
+ * A call that never left (no key, a refusal, unreachable) or was refused by the provider before work (4xx) costs nothing.
+ */
+function chargedInputTokens(outcome: AuthorizedOutcome, reported: number | undefined, sentChars: number): number {
+  const estimate = Math.ceil(sentChars / 3);
+  switch (outcome.kind) {
+    case 'completion':
+      return reported !== undefined && reported > 0 ? reported : estimate;
+    case 'oversized':
+    case 'unreadable':
+    case 'timeout':
+      return estimate;
+    case 'status':
+      return outcome.status >= 500 ? estimate : 0;
+    default:
+      return 0;
+  }
+}
+
 export interface TriagePricing {
   /** US dollars per million input tokens. Configured, because published figures disagree. */
   readonly usdPerMillionInputTokens?: number;
@@ -330,16 +352,25 @@ function triageDecision(
     readonly model: string;
     readonly latencyMs: number;
     readonly offered?: readonly TriageVerdict[];
+    /** Characters of the request body that was sent: what a reply without a token count is charged by. */
+    readonly sentChars?: number;
   } & TriagePricing,
 ): TriageDecision {
-  const failed = (failure: TriageFailure): TriageDecision => ({
-    verdict: 'unsure',
-    confidence: 0,
-    model: context.model,
-    inputTokens: 0,
-    latencyMs: context.latencyMs,
-    failure,
-  });
+  const charge = (reported?: number): number => chargedInputTokens(outcome, reported, context.sentChars ?? 0);
+  const failed = (failure: TriageFailure): TriageDecision => {
+    const tokens = charge();
+    return {
+      verdict: 'unsure',
+      confidence: 0,
+      model: context.model,
+      inputTokens: tokens,
+      latencyMs: context.latencyMs,
+      failure,
+      ...(tokens === 0 || context.usdPerMillionInputTokens === undefined
+        ? {}
+        : { costUsd: (tokens / 1_000_000) * context.usdPerMillionInputTokens }),
+    };
+  };
   if (outcome.kind === 'status') return failed(triageFailureForStatus(outcome.status, outcome.retryAfterSeconds));
   if (outcome.kind !== 'completion') return failed({ code: OUTCOME_FAILURE[outcome.kind] });
   const answer = parseJevReply(outcome.payload);
@@ -355,9 +386,9 @@ function triageDecision(
     ...(verdict === undefined ? {} : { reason: TRIAGE_CRITERIA[verdict] }),
     ...(nudge === undefined ? {} : { nudge }),
     model: answer.model ?? context.model,
-    inputTokens: answer.inputTokens,
+    inputTokens: charge(answer.inputTokens),
     latencyMs: context.latencyMs,
-    ...(price === undefined ? {} : { costUsd: (answer.inputTokens / 1_000_000) * price }),
+    ...(price === undefined ? {} : { costUsd: (charge(answer.inputTokens) / 1_000_000) * price }),
   };
 }
 
@@ -477,15 +508,22 @@ function parseJevJudgeReply(
 function jevJudgement(
   outcome: AuthorizedOutcome,
   set: Pick<JevQuestionSet, 'questions' | 'nudgeMessages'>,
-  context: { readonly model: string; readonly latencyMs: number } & TriagePricing,
+  context: { readonly model: string; readonly latencyMs: number; readonly sentChars?: number } & TriagePricing,
 ): JevJudgement {
-  const failed = (failure: TriageFailure): JevJudgement => ({
-    answers: {},
-    model: context.model,
-    inputTokens: 0,
-    latencyMs: context.latencyMs,
-    failure,
-  });
+  const charge = (reported?: number): number => chargedInputTokens(outcome, reported, context.sentChars ?? 0);
+  const failed = (failure: TriageFailure): JevJudgement => {
+    const tokens = charge();
+    return {
+      answers: {},
+      model: context.model,
+      inputTokens: tokens,
+      latencyMs: context.latencyMs,
+      failure,
+      ...(tokens === 0 || context.usdPerMillionInputTokens === undefined
+        ? {}
+        : { costUsd: (tokens / 1_000_000) * context.usdPerMillionInputTokens }),
+    };
+  };
   if (outcome.kind === 'status') return failed(triageFailureForStatus(outcome.status, outcome.retryAfterSeconds));
   if (outcome.kind !== 'completion') return failed({ code: OUTCOME_FAILURE[outcome.kind] });
   const reply = parseJevJudgeReply(outcome.payload, set);
@@ -494,8 +532,9 @@ function jevJudgement(
   return {
     ...reply,
     model: reply.model ?? context.model,
+    inputTokens: charge(reply.inputTokens),
     latencyMs: context.latencyMs,
-    ...(price === undefined ? {} : { costUsd: (reply.inputTokens / 1_000_000) * price }),
+    ...(price === undefined ? {} : { costUsd: (charge(reply.inputTokens) / 1_000_000) * price }),
   };
 }
 
@@ -542,17 +581,19 @@ export class JevTriageGuard implements TriageGuardPort {
 
   async decide(snapshot: TriageSnapshot): Promise<TriageDecision> {
     const startedAt = this.stopwatch.monotonicMs();
+    const body = JSON.stringify(buildJevRequestBody(snapshot, this.model));
     const outcome = await this.authorizer.send(this.secretName, this.hosts, {
       method: 'POST',
       url: this.endpoint,
       headers: { 'content-type': 'application/json', accept: 'application/json' },
-      body: JSON.stringify(buildJevRequestBody(snapshot, this.model)),
+      body,
       timeoutMs: this.timeoutMs,
       maxResponseBytes: TRIAGE_LIMITS.maxResponseBytes,
     });
     return triageDecision(outcome, {
       model: this.model,
       offered: offeredVerdicts(snapshot),
+      sentChars: body.length,
       latencyMs: Math.max(0, this.stopwatch.monotonicMs() - startedAt),
       ...this.pricing,
     });
@@ -560,16 +601,18 @@ export class JevTriageGuard implements TriageGuardPort {
 
   async judge(set: JevQuestionSet): Promise<JevJudgement> {
     const startedAt = this.stopwatch.monotonicMs();
+    const body = JSON.stringify(buildJevJudgeBody(set, this.model));
     const outcome = await this.authorizer.send(this.secretName, this.hosts, {
       method: 'POST',
       url: this.endpoint,
       headers: { 'content-type': 'application/json', accept: 'application/json' },
-      body: JSON.stringify(buildJevJudgeBody(set, this.model)),
+      body,
       timeoutMs: this.timeoutMs,
       maxResponseBytes: TRIAGE_LIMITS.maxResponseBytes,
     });
     return jevJudgement(outcome, set, {
       model: this.model,
+      sentChars: body.length,
       latencyMs: Math.max(0, this.stopwatch.monotonicMs() - startedAt),
       ...this.pricing,
     });
