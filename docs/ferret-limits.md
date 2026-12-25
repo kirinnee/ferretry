@@ -329,12 +329,13 @@ as "waiting for the machine to be less busy". The file is read off the main thre
 A ferret in line:
 
 - it gets its real id and callsign at once, and `fy new` answers at once with
-  `queued nova (<id>): waiting for memory: 2 ahead of you`;
+  `nova waits for memory, 2 ahead of it. It starts by itself, and you are told when it does.` (the last half only when the
+  ferret has a lead, which is who the line tells), then how to wait for it or cancel it;
 - the line is **first come, first served**; every 5 seconds the daemon looks at the load guard and, when it is no
   longer holding starts, starts the **oldest** one (one per look, so the guard has re-read the machine before the next);
 - when it starts, the ferret that asked gets **one message**: `nova started after waiting 6 min for memory.`;
 - `fy stop <id>` cancels it before anything launches; its lead ending cancels it too (it would report to nobody);
-- it is visible as the words **waiting for memory: 2 ahead of you** in `fy new`, `fy ps`, `fy status <id>`, the
+- it is visible as the words **waits for memory, 2 ahead of it, starts by itself** in `fy new`, `fy ps`, `fy status <id>`, the
   app's ferret list and `fy daemon status` (`start line  3 waiting …`);
 - it survives a daemon restart (its request is a `start-queue.json` beside its record, `0600`; the line is rebuilt
   from those files and a restart releases nothing by itself);
@@ -371,8 +372,10 @@ FIRST: when `PATH` is still exactly what `_fy_own_front` made, it gives the old 
 look at the `PATH` they would see without us; a `PATH` anyone changed since is never touched. Both stand back when the `cd` comes from
 inside another `chpwd` function (a name on `funcstack` is in `chpwd_functions`: the helper runs `cd` in a subshell to ask direnv, and
 would otherwise cache our `PATH`); a ferret's own `cd`, also in `( cd )`, `$( cd )`, a function of its own or an `eval`, is acted on.
-That sign needs zsh's `zsh/parameter` module, tried silently; where it cannot load, they act as if they had no sign, and the helper may
-reload more often (the first-order case, the rest holds). A helper that is the function `chpwd` itself, not an entry in `chpwd_functions`, runs before
+That sign needs zsh's `zsh/parameter` module, tried silently. A zsh that is installed where it was built for loads it (a system zsh, a Nix one);
+where it cannot load (a zsh that was unpacked and not installed, so its module folder is not where it looks) they act as if they had no sign, and one ordinary
+`cd` row, `cd B && cd A && cd B` in one command, then costs more direnv reloads (24 against 12 measured): only slower, nothing breaks and
+the other rows are equal. A helper that is the function `chpwd` itself, not an entry in `chpwd_functions`, runs before
 ours and may reload more often. Each is there once however often the
 file is read. A function is not inherited by a new shell, so without this a
 `bash -c`, a script or a `bun`/`make` task would find a person's own `procps` first (a Nix wrapper's, or a project's through direnv).

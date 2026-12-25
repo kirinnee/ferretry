@@ -1,4 +1,6 @@
 import { KERNEL_REFUSALS, PluginsChanged, parseRouteKey } from '@ferretry/kernel/contract';
+import { saysPlacesTaken } from '../session/session-error.ts';
+import { RELAY_CLOSE_CODES } from '../session/wire/index.ts';
 import type { EventDef, TestInstanceKind } from '@ferretry/kernel/contract';
 import {
   allowedCallHeaders,
@@ -18,7 +20,7 @@ import type { SurfaceEntry } from '../surfaces/registry.ts';
 import { guardedHeldStore, keptRoutes } from './held-routes.ts';
 import { currentLinkClass, LINK_BUDGETS, type LinkClass } from './link-class.ts';
 import { fullJitter } from './link-patience.ts';
-import { untilAborted } from './machine-deadline.ts';
+import { MachineDeadlineError, untilAborted } from './machine-deadline.ts';
 import { DEVICE_NOT_ACCEPTED_SENTENCE } from './sentences.ts';
 import {
   eventOwner,
@@ -89,6 +91,8 @@ const GATE_PACKAGE = 'gate';
 
 /** Said when a call died on the carrier, before any answer. */
 const CARRIER_OUTAGE_SENTENCE = 'The connection to this machine was lost before it answered.';
+/** The same when nothing was lost: the relay had no place for this page. */
+const PLACES_TAKEN_SENTENCE = 'Too many pages of this machine are open, so this could not be asked.';
 
 /** Why this client stopped dialling the machine: it ended a session with `4403`, or the walk proved the daemon is another one. */
 export type RefusedWhy = 'refused' | 'replaced';
@@ -281,6 +285,15 @@ const DEFAULT_FEED_REDIAL_MS: readonly number[] = [1_000, 2_000, 4_000, 8_000, 1
 /** A link signal replaces a dial in flight only when that dial is at least this old. */
 const FEED_SIGNAL_SPACING_MS = 1_000;
 
+/** A stream that may not be dialled now, told so after its handle was given back, as every other end of a stream is. */
+function deniedSocket(listeners: SocketListeners): TransportSocket {
+  const told = setTimeout(
+    () => listeners.onClose('This machine wants its unlock first.', RELAY_CLOSE_CODES.rendezvousBusy),
+    0,
+  );
+  return { send: () => {}, close: () => clearTimeout(told) };
+}
+
 /** `work`, or a rejection once `ms` has passed without it: the bootstrap reads never wait for ever. */
 async function within<T>(work: (signal: AbortSignal) => Promise<T>, ms: number): Promise<T> {
   const controller = new AbortController();
@@ -288,7 +301,8 @@ async function within<T>(work: (signal: AbortSignal) => Promise<T>, ms: number):
   const late = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       controller.abort();
-      reject(new Error(`the daemon did not answer within ${Math.round(ms / 1000)} s`));
+      // Named, so that a machine that hangs is an absence like one that is gone (`isCarrierGone`), never a missing key.
+      reject(new MachineDeadlineError(ms, `the daemon did not answer within ${Math.round(ms / 1000)} s`));
     }, ms);
   });
   try {
@@ -310,9 +324,14 @@ export class DaemonClient {
   readonly #sockets = new Set<OpenSocket>();
   readonly #changeListeners = new Set<() => void>();
   readonly #versionListeners = new Set<() => void>();
+  readonly #awayListeners = new Set<() => void>();
   #inventory: Inventory | undefined;
   /** The inventory above is the one this device REMEMBERED, to draw from; no call is admitted until a live read replaces it. */
   #provisional = false;
+  /** The relay refused this page while only that list is there: it stays drawn, reads go on waiting, a write gets its answer ({@link #told}). */
+  #turnedAway = false;
+  /** Nobody answers while only that list is there: it stays drawn, and a write nobody pressed for is told "not sent" without a dial. */
+  #away = false;
   readonly #onRead: DaemonClientOptions['onRead'];
   readonly #heldStore: HeldStore | undefined;
   readonly #kept: ReadonlySet<string>;
@@ -367,7 +386,9 @@ export class DaemonClient {
   #rereadTimer: ReturnType<typeof setTimeout> | undefined;
   readonly #openingGraceMs: number;
   /** The asks since the first one with no answer yet: how many failed on the way, what the last one failed with, and the end of the grace. */
-  #opening: { readonly timer: ReturnType<typeof setTimeout>; failures: number; failed?: Inventory } | undefined;
+  #opening:
+    | { readonly timer: ReturnType<typeof setTimeout>; failures: number; failed?: Inventory; absent?: boolean }
+    | undefined;
   /** The read in flight was started by a recovery signal (`retryNow`): a further signal is the same news. */
   #recovering = false;
   /** A recovery signal that arrived while another read was in flight: asked once when that read settles. */
@@ -675,10 +696,12 @@ export class DaemonClient {
     }
     if (generation === this.#generation && answer !== undefined) {
       if (this.#need(answer)?.kind === 'unlock') this.#lockedAnswer = answer;
-      else if (answer.status < 400 && this.#lockedAnswer !== undefined) {
+      else if (answer.status < 400 && (this.#lockedAnswer !== undefined || this.#unasked?.kind === 'unlock')) {
         this.#lockedAnswer = undefined;
         this.#backoff.clear();
         if (this.#unasked?.kind === 'unlock') this.#setUnasked(undefined);
+        // The lock is over with no confirm told here (the first passkey after pairing), and nothing dials a feed the lock refused.
+        this.#ensureEvents();
       }
     }
     return { generation, answer, need: answer === undefined ? undefined : this.#need(answer) };
@@ -702,6 +725,17 @@ export class DaemonClient {
   onVersion(listener: () => void): () => void {
     this.#versionListeners.add(listener);
     return () => this.#versionListeners.delete(listener);
+  }
+
+  /** Nobody answers, and what is drawn is only what this device remembers: reads wait, so the page must say why nothing more comes. */
+  get away(): boolean {
+    return this.#away;
+  }
+
+  /** Fires when {@link away} becomes true or false without a live list: no standing moved, so it is not {@link onChange}. */
+  onAway(listener: () => void): () => void {
+    this.#awayListeners.add(listener);
+    return () => this.#awayListeners.delete(listener);
   }
 
   /** Fires after every inventory change; the shell re-renders from {@link standing}. */
@@ -898,19 +932,23 @@ export class DaemonClient {
     void this.#readHealth(read);
     let inventory: Inventory;
     let unanswered: boolean;
+    let absent: boolean;
     try {
       const answer = await listing;
       inventory = inventoryFromAnswer(answer);
       // A daemon that is starting, or stopping: it says nothing about its plugins yet.
       unanswered = answer.status >= 500;
+      absent = unanswered;
     } catch (error) {
       if (isDeviceRefusal(error)) this.#refuse();
       else if (isDaemonReplaced(error)) this.#refuse(REPLACED);
       inventory = unreadableBecause(error);
-      if (this.#stillOpening(inventory)) return;
+      // Nobody there. A device with no key for the machine, or no way to dial at all, is no absence: waiting does not cure it.
+      absent = isCarrierGone(error);
+      if (this.#stillOpening(inventory, absent)) return;
       unanswered = !this.#refused && !isVersionUnsupported(error);
     }
-    this.#told(inventory, read, unanswered);
+    this.#told(inventory, read, unanswered, absent);
   }
 
   /**
@@ -923,9 +961,9 @@ export class DaemonClient {
     if (this.#inventory?.kind === 'read' && this.#failedReads > 0) return;
     if (this.#stopped || this.#openingGraceMs <= 0 || this.#rereadAfterMs.length === 0) return;
     const timer = setTimeout(() => {
-      const failed = this.#opening?.failed;
+      const { failed, absent = false } = this.#opening ?? {};
       this.#endOpening();
-      if (failed !== undefined) this.#told(failed, this.#readCount, true);
+      if (failed !== undefined) this.#told(failed, this.#readCount, true, absent);
     }, this.#openingGraceMs);
     this.#opening = { timer, failures: 0 };
   }
@@ -935,13 +973,14 @@ export class DaemonClient {
    * The session closing as the page opens (a reload, a tab opened again) is the ordinary case; the next ask gets a
    * session of its own.
    */
-  #stillOpening(failed: Inventory): boolean {
+  #stillOpening(failed: Inventory, absent: boolean): boolean {
     const opening = this.#opening;
     if (opening === undefined || this.#stopped || this.#refused) return false;
     if (failed.kind === 'unreadable' && failed.versionUnsupported === true) return false;
     this.#rereadIn(OPENING_ASK_MS[Math.min(opening.failures, OPENING_ASK_MS.length - 1)] as number);
     opening.failures += 1;
     opening.failed = failed;
+    opening.absent = absent;
     return true;
   }
 
@@ -958,14 +997,35 @@ export class DaemonClient {
    * other, and the page keeps what it draws. The list is asked again until something answers, and sockets wait for that
    * answer as they do during any re-read ({@link #holdSockets}).
    */
-  #told(inventory: Inventory, read: number, unanswered: boolean): void {
+  #told(inventory: Inventory, read: number, unanswered: boolean, absent: boolean): void {
     this.#endOpening();
     if (this.#stopped) return;
+    // The relay refused this page for one of its counts: that says nothing about the machine, so the remembered list stays
+    // drawn, and the rows with it. Reads and sockets go on waiting for the live list: one that failed now would show its error
+    // for good, since nothing asks it again. A write that waits is woken, to be sent and get the refusal as its answer.
+    const refused = this.#turnedAway || (inventory.kind === 'unreadable' && inventory.relayRefused === true);
+    // A machine nobody can reach says nothing about its plugins either: the same holds, or a page opened while it is off would
+    // lose what the device kept of it.
+    if (this.#provisional && unanswered && (refused || absent)) {
+      const wasWoken = this.#turnedAway || this.#away;
+      const wasAway = this.#away;
+      this.#turnedAway = refused;
+      this.#away = !refused;
+      if (!wasWoken) {
+        this.#settle();
+        this.#ready = this.#pending();
+      }
+      if (this.#away !== wasAway) for (const listener of [...this.#awayListeners]) listener();
+      this.#planReread(inventory);
+      return;
+    }
     if (unanswered && this.#inventory?.kind === 'read' && !this.#provisional) {
       this.#planReread(inventory);
       return;
     }
     this.#provisional = false;
+    this.#turnedAway = false;
+    this.#away = false;
     this.#inventory = inventory;
     if (this.#socketsAfterRead !== undefined && read > this.#socketsAfterRead) this.#socketsAfterRead = undefined;
     try {
@@ -1026,13 +1086,14 @@ export class DaemonClient {
 
   /**
    * Waits for the inventory, then checks the caller and the owner. Throws `plugin_paused` without sending. A plugin's own
-   * call that INTRODUCES a carrier never waits: the inventory may be waiting for the carrier it opens.
+   * call that INTRODUCES a carrier never waits: the inventory may be waiting for the carrier it opens. A call `atOnce` does not
+   * wait for a relay that turned the page away, or for a machine that is away: it is sent, and meets that answer.
    */
-  async #admit(caller: string, owner: string, introduces = false): Promise<void> {
+  async #admit(caller: string, owner: string, introduces = false, atOnce = false): Promise<void> {
     const listed = (): boolean => this.#inventory !== undefined && !this.#provisional;
     // A list that could not be read says nothing either: its next read may need the same carrier.
     const early = introduces && caller === owner && (!listed() || saidNothing(this.#inventory));
-    while (!early && !listed() && !this.#stopped) await this.#ready;
+    while (!early && !listed() && !this.#stopped && !(atOnce && (this.#turnedAway || this.#away))) await this.#ready;
     // A stopped client admits nothing, whatever it remembers: a kept reference never reads from the cache alone.
     if (this.#stopped) throw stopped();
     // A machine that refused this device, or is not the one paired, is not asked again, whatever list was held.
@@ -1105,8 +1166,14 @@ export class DaemonClient {
   ): Promise<TransportAnswer> {
     const owner = this.#routeOwner.get(route);
     if (owner === undefined) throw new TypeError(`${caller} called ${route}, which no compiled manifest declares`);
-    await this.#admit(caller, owner, init.introduces);
     const { method, path } = parseRouteKey(route);
+    // Every write, a background one too: its sender knows that it failed and tries again (the chat's outbox), and one that hung
+    // could not be taken back. And a read a person pressed for.
+    const atOnce = requestOrigin(method) !== 'background' || (!background && init.quiet === false);
+    await this.#admit(caller, owner, init.introduces, atOnce);
+    // The outbox tries again by its own clock, up to once a second: a dial each time would spend the relay's count for this page.
+    if (atOnce && background && this.#away)
+      throw new DaemonCallError(0, CARRIER_OUTAGE_CODE, CARRIER_OUTAGE_SENTENCE, undefined, true, undefined, 'unsent');
     const request = {
       method,
       path: fillPath(path, init.params),
@@ -1143,7 +1210,7 @@ export class DaemonClient {
       origin,
       unasked && read && !exempt && this.#lockedAnswer !== undefined ? this.#lockedAnswer : await this.#sent(request),
       async () => {
-        await this.#admit(caller, owner, init.introduces);
+        await this.#admit(caller, owner, init.introduces, atOnce);
         return await this.#sent(request);
       },
       init.signal,
@@ -1156,6 +1223,9 @@ export class DaemonClient {
       if (answer.status >= 400 && this.#need(answer) !== undefined) this.#backoff.refused(key, answer);
       else this.#backoff.forget(key);
     }
+    // A locked machine answers nothing but its exempt routes, so this one was unlocked elsewhere (another window).
+    // A late answer to a request from before the lock looks the same and costs one refused dial.
+    if (answer.status < 400 && !exempt && this.#locked()) this.noteConfirmed();
     return answer;
   }
 
@@ -1254,7 +1324,7 @@ export class DaemonClient {
       return new DaemonCallError(
         0,
         CARRIER_OUTAGE_CODE,
-        CARRIER_OUTAGE_SENTENCE,
+        saysPlacesTaken(error) ? PLACES_TAKEN_SENTENCE : CARRIER_OUTAGE_SENTENCE,
         undefined,
         true,
         error,
@@ -1342,6 +1412,7 @@ export class DaemonClient {
     this.#clearFeedTimers();
     const dial = ++this.#feedDial;
     this.#feedDialledAt = this.#clock();
+    const generation = this.#generation;
     const current = (): boolean => dial === this.#feedDial;
     const deadline = this.#feedOpenDeadlineMs ?? this.#bootstrapDeadline();
     this.#stopEvents = this.#transport.events(
@@ -1358,7 +1429,7 @@ export class DaemonClient {
         if (!parsed.success) return;
         for (const listener of subscription.listeners) listener(parsed.data);
       },
-      (_reason, code) => {
+      (_reason, code, refusal) => {
         if (!current()) return;
         this.#stopEvents = undefined;
         this.#clearFeedTimers();
@@ -1366,13 +1437,20 @@ export class DaemonClient {
         // The daemon ends the live feed with `4403` the moment it removes this device. A page that only LISTENS (the setup
         // rail holding the machine's page) sends no request that would meet the refusal, so the feed's own close says it.
         if (code === DEVICE_REFUSED_CLOSE_CODE) this.#refuse();
-        else this.#planFeedRedial();
+        else {
+          // A locked machine refuses its feed, and a page that only LISTENS (Settings on a phone) meets the lock nowhere
+          // else: without this it reads "Offline" and offers no Unlock. A refusal of a dial from before the confirm is old news.
+          if (refusal !== undefined && generation === this.#generation) this.streamLocked(refusal);
+          this.#planFeedRedial();
+        }
       },
       () => {
         if (!current()) return;
         this.#feedFailures = 0;
         this.#clearFeedTimers();
         this.#setFeedLive(true);
+        // A machine that wants its unlock refuses the feed, so an open one says the unlock was given elsewhere (another tab).
+        if (this.#unasked?.kind === 'unlock') this.noteConfirmed();
       },
     );
     // A dial that neither opens nor closes (a socket left half-open on a throttled link) is a failed dial, not a wait.
@@ -1448,7 +1526,12 @@ export class DaemonClient {
     // the LIVE list has answered (or closes as paused if that list says no), so a view that opens its socket in an
     // effect on a reload is never thrown at while the live read is still on its way.
     // A reconnect's re-read is waited for too (§3 above): the held list says nothing about the build now answering.
-    if (this.#socketsHeld() || this.#inventory?.kind === 'unreadable')
+    // A machine that wants its unlock refuses every stream, and an EXTRA one dialled again on its own clock for as long as the
+    // page was open. So it rests here: `ask` is told at once that there is no place now (its owner sends again what it had
+    // sent), and `wait` opens the moment the unlock is given. Every other stream goes: its refusal is how its view, its
+    // prompt or Device Sync's keeper learns of the lock.
+    if (listeners.extra === 'ask' && this.#locked()) return deniedSocket(listeners);
+    if (this.#socketsHeld() || this.#inventory?.kind === 'unreadable' || (listeners.extra === 'wait' && this.#locked()))
       return this.#deferSocket(caller, owner, key, params, listeners, query);
     return this.#openSocket(caller, owner, key, params, listeners, query);
   }
@@ -1463,6 +1546,7 @@ export class DaemonClient {
   ): TransportSocket {
     let inner: TransportSocket | undefined;
     let closed = false;
+    let stopWaiting: (() => void) | undefined;
     const abandon = (): void => {
       if (closed) return;
       closed = true;
@@ -1470,7 +1554,14 @@ export class DaemonClient {
     };
     this.#waitingSockets.add(abandon);
     void (async () => {
-      while (this.#socketsHeld() && !this.#stopped) await this.#ready;
+      while (!closed && !this.#stopped) {
+        if (this.#socketsHeld()) await this.#ready;
+        else if (listeners.extra === 'wait' && this.#locked())
+          await new Promise<void>(heard => {
+            stopWaiting = this.#onceUnasked(heard);
+          });
+        else break;
+      }
       this.#waitingSockets.delete(abandon);
       if (closed || this.#stopped) return;
       try {
@@ -1492,9 +1583,27 @@ export class DaemonClient {
       close: (code, reason) => {
         if (closed) return;
         closed = true;
+        stopWaiting?.();
         inner?.close(code, reason);
       },
     };
+  }
+
+  /** The machine refused something for want of the unlock, and nobody has given it since. */
+  #locked(): boolean {
+    return this.#unasked?.kind === 'unlock';
+  }
+
+  /** Tells `heard` once: when {@link #unasked} changes next, when the client stops, or when the returned function is called. */
+  #onceUnasked(heard: () => void): () => void {
+    const over = (): void => {
+      this.#unaskedListeners.delete(over);
+      this.#waitingSockets.delete(over);
+      heard();
+    };
+    this.#unaskedListeners.add(over);
+    this.#waitingSockets.add(over);
+    return over;
   }
 
   /** No live list yet, or a reconnect's re-read has not answered. */
@@ -1517,6 +1626,7 @@ export class DaemonClient {
     const queryString = new URLSearchParams(query ?? {}).toString();
     const opened = fillPath(path, params);
     const socket = this.#transport.socket(queryString === '' ? opened : `${opened}?${queryString}`, {
+      ...(listeners.extra === undefined ? {} : { extra: listeners.extra }),
       ...(listeners.onOpen === undefined ? {} : { onOpen: listeners.onOpen }),
       onFrame: listeners.onFrame,
       onClose: (reason, code, refusal) => {

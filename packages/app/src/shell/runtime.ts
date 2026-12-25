@@ -36,6 +36,7 @@ import { DaemonLayouts } from '../layout/daemon-layout.ts';
 import { noteClientDaemon } from '../connect/daemon-of.ts';
 import type { PasskeyNeed, PasskeyProvision } from '../passkey/passkey.ts';
 import { AppHookCache, appHookProviders } from '../surfaces/app-hooks.ts';
+import type { SettingBinding } from './setting-bindings.ts';
 import {
   type DaemonlessScreenProps,
   type DevicePanelSlot,
@@ -57,12 +58,14 @@ import {
   registeredRefuseds,
   registeredFragments,
   registeredNotificationOpened,
+  registeredSettingBindings,
 } from '../connect/provides.ts';
 import { type AddressBrowser, AddressTaker, type HoldClock, REAL_CLOCK } from '../router/address.ts';
 import { viewsOf } from '../layout/engine.ts';
 import { startNoWaitSync } from '../release/no-wait-sync.ts';
 import { HandOffs } from './hand-off.ts';
 import type { NotificationOpenInbox } from '../worker/notification-open.ts';
+import type { LaunchInbox } from './launch-links.ts';
 import type { LinkProvision } from '../ui/external-link.tsx';
 import type { View } from '../surfaces/halves.ts';
 import { bundledHashes, isSecurityPath, PluginListChanged, takenNames } from '../loading/claims.ts';
@@ -152,6 +155,8 @@ export interface ShellRuntimeOptions {
   readonly now?: () => number;
   /** The notification-tap inbox the entry point made before React mounted (S6); absent, no tap is routed. */
   readonly notificationOpens?: NotificationOpenInbox;
+  /** The links the browser handed the open app (`launchQueue`), made before React mounted; absent, none is opened. */
+  readonly launchLinks?: LaunchInbox;
   /**
    * What this device remembers of each machine's shape (plugin list and grants), so a reload draws at once and refreshes
    * behind (`shell/shape-memory.ts` says what is and is never kept). Absent, it lives in the daemon list's own store.
@@ -183,6 +188,8 @@ type Connection =
   /** A session ended with `4403` here: not dialled again by this page; the pairing and its key are untouched (S12). */
   | { readonly kind: 'refused'; readonly replaced?: true }
   | { readonly kind: 'connected'; readonly client: DaemonClient; readonly transport: DaemonTransport };
+
+const NO_BINDINGS: Readonly<Record<string, SettingBinding>> = Object.freeze({});
 
 /** Every compiled package's standing on one daemon as one string: equal strings mean no half could now answer differently. */
 function standingsKey(surfaces: readonly SurfaceEntry[], standing: (id: string) => Standing): string {
@@ -236,6 +243,8 @@ export class ShellRuntime {
   readonly indicators: readonly RegisteredIndicator[];
   /** Taps the worker asked this page to open, held until the router is up and routed in the app (S6). */
   readonly notificationOpens: NotificationOpenInbox | undefined;
+  /** Links tapped with the installed app open, held until the router is up and opened in the app (S3). */
+  readonly launchLinks: LaunchInbox | undefined;
   /** Every plugin's background views, mounted once per paired daemon where the plugin may run (S5). */
   readonly backgroundViews: readonly RegisteredBackgroundView[];
   /** The device-level panels (`device.settings`, `nav`) the halves gave views for (S4). */
@@ -318,6 +327,7 @@ export class ShellRuntime {
     const screenOf = (plugin: string, screen: string) => screens.get(`${plugin}.${screen}`);
     this.#addressBrowser = options.address;
     this.notificationOpens = options.notificationOpens;
+    this.launchLinks = options.launchLinks;
     this.address = new AddressTaker(registeredFragments(options.surfaces, screenOf), options.address, options.clock);
     this.handOffs = new HandOffs(screenOf, options.clock ?? REAL_CLOCK);
     this.deviceViews = registeredDeviceViews(options.surfaces);
@@ -568,6 +578,20 @@ export class ShellRuntime {
   }
 
   /**
+   * What one plugin's half gives for the settings it declares (`shell.settings`, `setting-bindings.ts`), built once over its
+   * own guarded client. Empty while it may not run on that machine, when it gives none, or when its factory threw.
+   */
+  settingBindings(daemon: string, plugin: string): Readonly<Record<string, SettingBinding>> {
+    const provide = registeredSettingBindings(this.surfaces, plugin);
+    const client = provide === undefined ? undefined : this.#halves.client(daemon, plugin);
+    if (provide === undefined || client === undefined) return NO_BINDINGS;
+    const built = this.#hooks.get(daemon, plugin, 'settings', client, provide, () => this.deviceSync(daemon));
+    return typeof built === 'object' && built !== null
+      ? (built as Readonly<Record<string, SettingBinding>>)
+      : NO_BINDINGS;
+  }
+
+  /**
    * A notification of this machine was tapped and routed (S6): tells each plugin that asked (`notificationOpened`), over
    * its OWN guarded client, only where it is allowed. A plugin's failure costs only itself.
    *
@@ -700,7 +724,25 @@ export class ShellRuntime {
     if (connection?.kind !== 'connected') return false;
     // A LOCKED machine is reachable (A555 r7): it answered, and refuses its live feed (`GET /v1/bus` is not
     // unlock-exempt) only until the unlock. A 401 is not a lost connection, so it never reads "Offline".
-    return connection.client.feedLive || this.isLocked(daemon) || connection.client.unaskedNeed()?.kind === 'unlock';
+    // So is one whose relay has no place left for this page: it answers the other pages.
+    return (
+      connection.client.feedLive ||
+      this.isLocked(daemon) ||
+      connection.client.unaskedNeed()?.kind === 'unlock' ||
+      this.crowded(daemon)
+    );
+  }
+
+  /** Whether this machine was away when the page opened, and still is: the page draws only what this device kept of it. */
+  openedAway(daemon: string): boolean {
+    const connection = this.#connections.get(daemon);
+    return connection?.kind === 'connected' && connection.client.away;
+  }
+
+  /** Whether too many pages of this machine are open for this one to have its requests, news and rows. */
+  crowded(daemon: string): boolean {
+    const connection = this.#connections.get(daemon);
+    return connection?.kind === 'connected' && connection.transport.crowded?.() === true;
   }
 
   /** What this device may do with (capability, axis) on this daemon, from the one grants cache. */
@@ -759,7 +801,11 @@ export class ShellRuntime {
    */
   unaskedNeed(daemon: string): PasskeyNeed | undefined {
     const connection = this.#connections.get(daemon);
-    return connection?.kind === 'connected' ? connection.client.unaskedNeed() : undefined;
+    if (connection?.kind !== 'connected') return undefined;
+    // A machine whose list names nothing offers no Gate either: the press would confirm nothing (`machine-stop.ts` says what helps).
+    const { inventory } = connection.client;
+    if (inventory?.kind === 'unreadable' && inventory.empty === true) return undefined;
+    return connection.client.unaskedNeed();
   }
 
   /**
@@ -935,6 +981,7 @@ export class ShellRuntime {
     });
     // The version the health read learned arrives beside the list, not before it: the shell draws what it now says.
     client.onVersion(() => this.#changed());
+    client.onAway(() => this.#changed());
     // A sealed session-end refused this device (S12). Keep the pairing and its key until the person removes it;
     // this page stops dialling and offers "Pair again". A reload asks the daemon again.
     client.onRefused(why => {
@@ -946,6 +993,7 @@ export class ShellRuntime {
       if (live) this.#grants.refresh(paired.daemon);
       this.#changed();
     });
+    transport.onCrowded?.(() => this.#changed());
     // Best effort: the handler's own change (a prompt settled) re-reads the machines that wait on their unlock.
     if (handler !== undefined && !this.#handlerWatched) {
       this.#handlerWatched = true;

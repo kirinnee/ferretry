@@ -9,7 +9,7 @@ import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
  * and does what it says with the REAL `fy` against a REAL `fyd`: makes a topic, raises a choice and a to-do from the shapes
  * the text names (`fy agenda add --file`), reads them again with `fy agenda all`, rewrites one whole with `fy agenda put`
  * (the refusal of a rewrite that names nothing says the command), takes his answer as the next round, and finishes with
- * `fy agenda done --result`. One more case: an item made the OLD way is read with `fy agenda show --yaml`, changed and put.
+ * `fy agenda done --result`, then an orders page on a topic, `add --new --reason` and `fy writing`. One more case: an item made the OLD way is read with `fy agenda show --yaml`, changed and put.
  */
 
 setDefaultTimeout(180_000);
@@ -160,6 +160,53 @@ describe('the start text, with the real CLI and a real daemon', () => {
     const done = await fy('fx-lead', ['agenda', 'done', third, '--result', 'We ordered cedar.']);
     expect([done.code, done.err]).toEqual([0, '']);
     expect((await fy('fx-lead', ['agenda', 'show', third, '--yaml'])).out).toContain('We ordered cedar.');
+
+    // Truly another question: `add --new --reason` (the same file door; the reason is shown on the item).
+    const another = await fy('fx-lead', [
+      'agenda',
+      'add',
+      '--file',
+      await file('n.yaml', GOT_IT(topic).replace('The fence plan is written', 'The paint is ordered')),
+      '--new',
+      '--reason',
+      'a different job on the same fence',
+    ]);
+    expect([another.code, another.err]).toEqual([0, '']);
+
+    // What is not finished in this reply, and what holds from now on, stands on its topic in their exact words (here a page `orders`); only its state changes later.
+    const shownTopic = await fy('fx-lead', ['topic', 'show', topic, '--yaml']);
+    const document = Bun.YAML.parse(shownTopic.out) as { topic: { tabs: object[] } };
+    const order = 'Always use metric in the reports.';
+    document.topic.tabs.push({ id: 'orders', title: 'Orders', type: 'orders', body: `- "${order}" — open` });
+    const written = await fy('fx-lead', [
+      'topic',
+      'put',
+      topic,
+      '--file',
+      await file('t2.yaml', Bun.YAML.stringify(document)),
+    ]);
+    expect([written.code, written.err]).toEqual([0, '']);
+    const reread = await fy('fx-lead', ['topic', 'show', topic, '--yaml']);
+    const later = Bun.YAML.parse(reread.out) as { topic: { tabs: { id: string; body: string }[] } };
+    const page = later.topic.tabs.find(tab => tab.id === 'orders');
+    expect(page?.body).toContain(order);
+    if (page !== undefined) page.body = page.body.replace('— open', '— done');
+    const settled = await fy('fx-lead', [
+      'topic',
+      'put',
+      topic,
+      '--file',
+      await file('t3.yaml', Bun.YAML.stringify(later)),
+    ]);
+    expect([settled.code, settled.err]).toEqual([0, '']);
+    const settledTopic = await fy('fx-lead', ['topic', 'show', topic, '--yaml']);
+    expect(settledTopic.out).toContain(order);
+    expect(settledTopic.out).toContain('— done');
+
+    // Everything the owner reads follows their writing prompt: `fy writing` prints it, and a ferret reads it again when told it changed.
+    const writing = await fy('fx-lead', ['writing']);
+    expect(writing.code, writing.err).toBe(0);
+    expect(writing.out.trim()).not.toBe('');
     console.log(transcript.join('\n\n'));
   });
 
@@ -212,9 +259,7 @@ describe('the start text, with the real CLI and a real daemon', () => {
     try {
       const ran = await quiet.fy('fx-new', ['topic', 'ls']);
       expect(ran.code).toBe(0);
-      expect(ran.out.trim()).toBe(
-        'Yours: none. (A lead makes one with `fy topic new --file t.yaml`; a helper tells its lead.)',
-      );
+      expect(ran.out.trim()).toBe('Yours: none. (A topic is made with `fy topic new --file t.yaml`.)');
     } finally {
       await quiet.dispose();
     }

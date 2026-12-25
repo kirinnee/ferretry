@@ -5,8 +5,10 @@
  * credential. Every file is strict; a raw secret never belongs in one (the kernel's config layer refuses it).
  */
 import { RUNTIME_CHANNELS } from '@ferretry/core-ferrets/contract';
+import type { LooseningPlace } from '@ferretry/kernel/contract';
 import { InstantSchema, ITEM_NAME_PATTERN, NonEmptyStringSchema } from '@ferretry/std';
 import { z } from 'zod';
+import { loginOfRuntimeName } from './derived-name.ts';
 import { RuntimeLabelSchema } from './label.ts';
 import { BrowserFirewallFailureSchema, BrowserPortsSettingSchema } from './wire/shared.ts';
 
@@ -242,13 +244,48 @@ export function runtimeLoosening(
   ];
 }
 
+/** The folder of Logins' files, which this contract may not import: `LOGINS_CONFIG.collection` (a test holds the two together). */
+const LOGIN_FILES = 'logins';
+
+/** A first runtime file under the name of another login's own runtime. Three short sentences: the card shows each above its button. */
+function takesALoginsName(after: RuntimeFile | undefined, place: LooseningPlace | undefined): readonly string[] {
+  if (after === undefined || place?.name === undefined) return [];
+  const owner = loginOfRuntimeName(place.name, place.names(LOGIN_FILES));
+  return owner === undefined || owner === after.login
+    ? []
+    : [
+        `runtime "${place.name}" would run on login "${after.login}" instead of "${owner}"`,
+        `limits set on "${owner}" would no longer stop it`,
+        `until you say yes, or login "${owner}" is removed, this file is not used`,
+      ];
+}
+
+/**
+ * What an edit of `runtimes.yaml` loosens: a login newly in `withoutRuntime` loses the runtime Ferretry makes for it, which is held
+ * like the removal of a runtime's file ({@link runtimeFileLoosens}). It cannot see whether the login has one now, so it fails closed.
+ * Taking a login out of the list only gives a runtime back.
+ */
+export const runtimesFileLoosens = (
+  before: RuntimesFile | undefined,
+  after: RuntimesFile | undefined,
+): readonly string[] =>
+  (after?.withoutRuntime ?? [])
+    .filter((login, index, all) => all.indexOf(login) === index && before?.withoutRuntime?.includes(login) !== true)
+    .map(
+      login =>
+        `the runtime Ferretry makes for login "${login}" is taken away, which may leave a budget that counts and stops it`,
+    );
+
 /**
  * The `loosens` the kernel's config layer calls with (before, after) only. It cannot see a budget, so it FAILS CLOSED:
  * any change of login is reported as a possible loosening (the owner confirms it); the daemon half refines it with
  * {@link runtimeLoosening} and the real lookup. A new file's login loosens nothing (a runtime nobody had counted for
- * nothing). A shell newly entered (Q18, new in 5.0, so no rule of today's) is held too, on a new file as well: the
- * shell's build then runs with this runtime's login in its environment, which the owner approved for other runtimes
- * only. Dropping the shell, or keeping the same one, loosens nothing.
+ * nothing), unless its NAME is the one Ferretry gives the runtime it makes for another login ({@link loginOfRuntimeName}): that
+ * runtime needs no file, so its first file on another login is the same move, and every ferret set to run on it would follow.
+ *
+ * A shell newly entered (Q18, new in 5.0, so no rule of today's) is held too, on a new file as well: the shell's build then runs
+ * with this runtime's login in its environment, which the owner approved for other runtimes only. Dropping the shell, or keeping
+ * the same one, loosens nothing.
  *
  * A REMOVAL (`after` undefined: the kernel judges a removed file with that) is judged by `before` alone and never
  * throws. It is HELD like a re-point: today held a removed runtime off a budgeted login ({@link runtimeLoosening},
@@ -259,13 +296,20 @@ export function runtimeLoosening(
 export const runtimeFileLoosens = (
   before: RuntimeFile | undefined,
   after: RuntimeFile | undefined,
+  place?: LooseningPlace,
 ): readonly string[] => [
+  ...(before === undefined ? takesALoginsName(after, place) : []),
   ...(before === undefined || after?.login === before.login
     ? []
     : [
-        after === undefined
-          ? `a runtime is removed from login "${before.login}", which may leave a budget that counts and stops it`
-          : `a runtime moves off login "${before.login}" to "${after.login}", which may leave a budget that counts and stops it`,
+        ...(after === undefined
+          ? [
+              `a runtime is removed from login "${before.login}", which may leave a budget that counts and stops it`,
+              `it stays on login "${before.login}" until you say yes`,
+            ]
+          : [
+              `a runtime moves off login "${before.login}" to "${after.login}", so limits set on "${before.login}" would no longer stop it`,
+            ]),
       ]),
   ...(after?.shell === undefined || after.shell === before?.shell
     ? []

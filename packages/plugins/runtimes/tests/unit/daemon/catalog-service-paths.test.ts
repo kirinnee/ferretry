@@ -684,6 +684,34 @@ describe('what a change asks the person to confirm', () => {
     should(opened).deepEqual([['runtime.channel', false]]);
   });
 
+  it('should compare a change with the files BEFORE the passkey is asked for: a stale change opens no act', async () => {
+    let revision = 'rev-1';
+    const first = world();
+    const { service } = world({
+      overrides: { document: async () => ({ ...(await first.deps.document()), revision }) },
+    });
+    const staged = await service.propose({
+      kind: 'runtime.put',
+      name: 'claude-default',
+      credential: 'claude-two',
+      profile: 'default',
+      create: false,
+      addAnother: true,
+    });
+    revision = 'rev-2';
+    const opened: unknown[] = [];
+    const error = await rejection(
+      service.apply(staged.id, OWNER, undefined, {
+        open: (kind, needsOwnConfirmation) => {
+          opened.push([kind, needsOwnConfirmation]);
+          return undefined;
+        },
+      }),
+    );
+    should(String((error as Error).message)).containEql('changed on this machine');
+    should(opened).deepEqual([]);
+  });
+
   // lizzette's table: EVERY change of a runtime, on what the page is told to ask for. Asking = one passkey, bound to this change.
   const TABLE: readonly (readonly [string, AccountChange, boolean])[] = [
     ['remove', { kind: 'runtime.remove', name: 'second' }, true],
@@ -704,7 +732,8 @@ describe('what a change asks the person to confirm', () => {
       { kind: 'runtime.put', name: 'claude-default', credential: 'claude-you', profile: 'default', create: false },
       false,
     ],
-    ['rename', { kind: 'runtime.rename', name: 'second', to: 'third' }, false],
+    // It writes the new file and removes the old one, and the config layer holds that removal: unasked, a paired device got a 409.
+    ['rename', { kind: 'runtime.rename', name: 'second', to: 'third' }, true],
     ['off', { kind: 'runtime.disable', name: 'claude-default' }, false],
     ['on', { kind: 'runtime.enable', name: 'second' }, false],
     ['replies channel', { kind: 'runtime.channel', name: 'second', channel: 'typed' }, false],

@@ -3429,9 +3429,8 @@ describe('the wiring of forced job stopping, until it is built', () => {
 });
 
 /**
- * `autoMove.waitMinutes` and `autoMove.forceStopBackground: true` in warden.yaml do nothing today. PROOF (a): rg over packages/ finds `waitMinutes` only in the schema, the default,
- * the settings form and its tests (no daemon file), and the wiring's `stopsJobs` is false (050-moves.feature.ts:159). PROOF (b), here: the same limited ferret with a blocking background job is refused the
- * same way, with no move and no stop, at the shortest and the longest wait.
+ * `autoMove.forceStopBackground: true` in warden.yaml stops nothing today: the wiring's `stopsJobs` is false (050-moves.feature.ts). The same limited
+ * ferret with a blocking background job is refused the same way, with no move and no stop, with the setting on or off.
  */
 describe('autoMove.forceStopBackground changes nothing while the wiring cannot stop jobs', () => {
   it('should hold for the jobs the same way, stopping nothing, with force-stop on or off', async () => {
@@ -3449,8 +3448,8 @@ describe('autoMove.forceStopBackground changes nothing while the wiring cannot s
   });
 });
 
-describe('autoMove.waitMinutes changes nothing', () => {
-  it('should refuse, move and stop the same whatever wait the file names', async () => {
+describe('autoMove.waitMinutes: an approved move never waits', () => {
+  it('should refuse, move and stop the same whatever wait the file names (one click cannot wait)', async () => {
     // WITH a job that blocks the move (the wiring cannot stop jobs): the move is refused whatever the wait says.
     const run = async (waitMinutes: number) => {
       const { recorded, sweep, approve } = subject({ jobs: () => [job], stopsJobs: false });
@@ -3469,5 +3468,176 @@ describe('autoMove.waitMinutes changes nothing', () => {
     should(shortest.moves).deepEqual([]);
     should(shortest.stopped).deepEqual([]);
     should(await run(60)).deepEqual(shortest);
+  });
+});
+
+/**
+ * `autoMove.waitMinutes` gives the jobs of a ferret the Warden moves BY ITSELF (between two logins the owner allowed) time to end.
+ * An approved move is one answer to one click and cannot wait: it is refused at once, as above.
+ */
+describe('autoMove.waitMinutes: a move by itself waits for the ferret’s jobs', () => {
+  const allowedFacts = facts({
+    runtimes: [runtime('claude-a'), runtime('claude-b'), runtime('claude-c')],
+    credentials: ['claude-a-login', 'claude-b-login', 'claude-c-login'].map(id =>
+      credential(id, {
+        ...(id === 'claude-c-login' ? {} : { allowAutoMove: true }),
+        ...(id === 'claude-a-login' ? {} : { usage: { fiveHour: { usedPercent: 10 }, weekly: {} } }),
+      }),
+    ),
+    tools: [tool('claude', true)],
+  });
+  const at = (minutes: number) => NOW + minutes * MINUTE;
+  const world = (running: { current: readonly AgentJob[] }) =>
+    subject({ facts: async () => allowedFacts, jobs: () => running.current, stopsJobs: false });
+
+  it('should say once that it waits, move and stop nothing, and tell nobody yet', async () => {
+    const running = { current: [job] };
+    const { recorded, ledger, sweep } = world(running);
+
+    const first = await sweep(NOW, config());
+
+    should(recorded.moves).deepEqual([]);
+    should(recorded.stoppedFor).deepEqual([]);
+    should(recorded.leads).deepEqual([]);
+    should(recorded.proposed).deepEqual([]);
+    should(first.actions).have.length(1);
+    should(first.actions[0]?.detail).containEql('waits up to 10 minutes').and.containEql('pid 4242 (bun)');
+    should(first.actions[0]?.outcome).equal('held');
+    should(ledger().sessions.s1?.asked).deepEqual({
+      at: '2026-11-01T12:00:00.000Z',
+      trigger: 'rate_limited',
+      from: 'claude-a-wrapper',
+    });
+  });
+
+  it('should stay silent inside the wait and tell the lead ONCE, with the jobs, when it has run out', async () => {
+    const running = { current: [job] };
+    const { recorded, sweep } = world(running);
+    await sweep(NOW, config());
+
+    const inside = await sweep(at(9), config());
+    should(inside.actions).deepEqual([]);
+    should(recorded.leads).deepEqual([]);
+
+    const over = await sweep(at(10), config());
+    should(over.actions).have.length(1);
+    should(over.actions[0]?.detail)
+      .containEql('still running (')
+      .and.containEql('after waiting 10 minutes')
+      .and.containEql('does not stop a ferret');
+    should(recorded.leads).have.length(1);
+    should(recorded.leads[0]?.cause).containEql({
+      why: { code: 'jobs', jobs: 'pid 4242 (bun)', waitedMinutes: 10 },
+    });
+
+    // A later sweep tells the lead's outbox the same cause under the same key, which the outbox keeps once.
+    await sweep(at(20), config());
+    should(new Set(recorded.leads.map(request => request.causeKey)).size).equal(1);
+    should(recorded.moves).deepEqual([]);
+    should(recorded.stoppedFor).deepEqual([]);
+  });
+
+  it('should move it at once, and forget the wait, when the jobs end by themselves', async () => {
+    const running = { current: [job] };
+    const { recorded, ledger, sweep } = world(running);
+    await sweep(NOW, config());
+
+    running.current = [];
+    await sweep(at(3), config());
+
+    should(recorded.moves).have.length(1);
+    should(recorded.leads).deepEqual([]);
+    should(ledger().sessions.s1?.asked).equal(undefined);
+  });
+
+  it('should start a new wait for jobs that come back after one ended', async () => {
+    const running = { current: [job] };
+    const { recorded, ledger, sweep } = world(running);
+    // A move that is held for another reason leaves the ferret where it is, so the jobs are looked at again.
+    await sweep(NOW, config());
+    running.current = [];
+    await sweep(at(1), config({ maxMovesPerHour: 1 }));
+    should(recorded.moves).have.length(1);
+    recorded.agents.set('s1', 'claude-a-wrapper');
+
+    running.current = [{ pid: 77, command: 'make all' }];
+    await sweep(at(120), config());
+
+    should(ledger().sessions.s1?.asked?.at).equal(new Date(at(120)).toISOString());
+  });
+
+  it('should read waitMinutes again at every sweep', async () => {
+    const running = { current: [job] };
+    const { recorded, sweep } = world(running);
+    await sweep(NOW, config({ waitMinutes: 30 }));
+
+    await sweep(at(10), config({ waitMinutes: 30 }));
+    should(recorded.leads).deepEqual([]);
+
+    await sweep(at(11), config({ waitMinutes: 5 }));
+    should(recorded.leads).have.length(1);
+  });
+
+  it('should wait the same with force-stop on, and still stop nothing after it', async () => {
+    const run = async (forceStopBackground: boolean) => {
+      const running = { current: [job] };
+      const { recorded, sweep } = world(running);
+      const settings = config({ forceStopBackground });
+      const timeline = [await sweep(NOW, settings), await sweep(at(9), settings), await sweep(at(10), settings)];
+      return {
+        details: timeline.map(result => result.actions.map(action => action.detail)),
+        moves: recorded.moves,
+        stopped: recorded.stoppedFor,
+        leads: recorded.leads.length,
+      };
+    };
+    const off = await run(false);
+    should(off.leads).equal(1);
+    should(off.stopped).deepEqual([]);
+    should(await run(true)).deepEqual(off);
+  });
+
+  it('should not wait when its jobs could not be read, and not wait for jobs that are not there', async () => {
+    const { recorded, sweep } = subject({
+      facts: async () => allowedFacts,
+      jobs: () => {
+        throw new Error('the pane could not be read');
+      },
+    });
+    await sweep(NOW, config());
+    should(recorded.moves).have.length(1);
+  });
+});
+
+describe('"No other login is set up" is said only when it is true (counted by family)', () => {
+  /** What each notice said was looked at: `none` is the sentence "No other login is set up.", `undefined` says nothing. */
+  const looked = async (runtimes: ReturnType<typeof runtime>[]): Promise<(string | undefined)[]> => {
+    const said: (string | undefined)[] = [];
+    await subject({
+      facts: async () =>
+        facts({
+          runtimes,
+          credentials: runtimes.map(each => credential(`${each.name}-login`)),
+          tools: [tool('claude', true)],
+        }),
+      looked: said,
+    }).sweep();
+    return said;
+  };
+
+  it('says nothing when a real home calls the program claude-code and two other logins are free', async () => {
+    // A real home lists its logins as `claude-code`; the ferret's own record says `claude`: the same family, so two logins ARE set up.
+    const said = await looked([
+      runtime('claude-a', { harness: 'claude-code' as never }),
+      runtime('claude-b', { harness: 'claude-code' as never }),
+      runtime('claude-c', { harness: 'claude-code' as never }),
+    ]);
+    should(said).eql([undefined]);
+  });
+
+  it('says it when the ferret’s own login is the only one of its program, even beside another program', async () => {
+    should(await looked([runtime('claude-a', { harness: 'claude-code' as never })])).eql(['none']);
+    should(await looked([runtime('claude-a'), runtime('codex-a', { harness: 'codex' })])).eql(['none']);
+    should(await looked([runtime('claude-a')])).eql(['none']);
   });
 });

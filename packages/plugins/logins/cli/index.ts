@@ -18,6 +18,7 @@ import {
   loginTest,
   type VerbBody,
 } from './lib/commands.ts';
+import { showSignIn } from './lib/show-sign-in.ts';
 import { tokenVerbs } from './token.ts';
 import { type ILoginsOutput, type LoginsCommandDeps, LoginsCommandError } from './lib/ports.ts';
 
@@ -57,6 +58,7 @@ const VERB_BODIES = {
   'login rm': loginRm,
   'login models list': loginModelsList,
   'login models refresh': loginModelsRefresh,
+  'show sign-in': showSignIn,
 } as const satisfies Record<string, VerbBody>;
 
 /** A verb as the shell calls it: its own output and exit code, and a plain-words refusal as exit 1. */

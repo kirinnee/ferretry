@@ -224,6 +224,31 @@ test('the same two quick deaths open only one breaker, while their obligations r
   expect(w.journal.filter(type => type === 'fleet.warden_revive_breaker_opened')).toHaveLength(1);
 });
 
+test('a ferret started after a computer restart leaves a trace in its own list, and not in the crash streak', async () => {
+  const w = await world();
+  await w.run(undefined, [view('a')], NOW);
+  expect(w.starts).toEqual(['a']);
+  expect(w.memory().sessions.a?.restarts).toEqual([at()]);
+  expect(w.memory().sessions.a?.streak).toBeUndefined();
+});
+
+test('the seventh start in an hour after restarts is left down, with its own words to the owner', async () => {
+  const w = await world();
+  const told: unknown[] = [];
+  (w.ports as { notifyOwner: WardenRevivePorts['notifyOwner'] }).notifyOwner = async notice => {
+    told.push(notice);
+  };
+  const before = [55, 45, 35, 25, 15, 5].map(minutes => at(-minutes * 60_000));
+  w.setMemory({
+    ...EMPTY_REVIVE_STATE,
+    sessions: { a: { revivedAt: before[5] as string, attempts: 6, crashRevives: 0, restarts: before } },
+  });
+  await w.run(undefined, [view('a')], NOW);
+  expect(w.starts).toEqual([]);
+  expect(w.memory().sessions.a?.restarts).toEqual(before);
+  expect(told).toEqual([{ kind: 'cap', sessionId: 'a', times: 6, restart: true }]);
+});
+
 for (const during of ['focus', 'hold', 'accounting'] as const)
   for (const switched of [false, undefined])
     test(`last switch read ${String(switched)} after ${during} holds or settles without a launch or word`, async () => {
@@ -745,4 +770,42 @@ test('settling an older handoff never marks a newer death as already judged', as
   expect(w.starts).toEqual([]);
   await w.run(w.mount(), [...w.current.values()], NOW + 61_000);
   expect(w.starts).toEqual(['a']);
+});
+
+test('a computer restart is not held by a busy CPU alone: every ferret it took comes back, one after the other', async () => {
+  const w = await world(['a', 'b', 'c']);
+  Object.assign(w.ports, { startsHeld: () => true, startsCpuOnly: () => true });
+  await w.run(w.mount(), [...w.current.values()], NOW + 61_000);
+  expect([...w.starts].sort()).toEqual(['a', 'b', 'c']);
+});
+
+test('a computer restart is still held when memory, the disk or the internet holds', async () => {
+  const w = await world(['a', 'b']);
+  Object.assign(w.ports, { startsHeld: () => true, startsCpuOnly: () => false });
+  await w.run(w.mount(), [...w.current.values()], NOW + 61_000);
+  expect(w.starts).toEqual([]);
+});
+
+test('a revive after a computer restart is not added to the ferret’s streak of crashes', async () => {
+  const w = await world();
+  const streak = { times: [at(-300_000), at(-200_000)] };
+  w.setMemory({
+    ...EMPTY_REVIVE_STATE,
+    sessions: { a: { revivedAt: at(-200_000), attempts: 2, crashRevives: 2, streak } },
+  });
+
+  await w.run();
+
+  expect(w.starts).toEqual(['a']);
+  expect(w.memory().sessions.a?.streak).toEqual(streak);
+  expect(w.memory().sessions.a?.attempts).toBe(3);
+});
+
+test('a first revive after a computer restart starts no streak at all', async () => {
+  const w = await world();
+
+  await w.run();
+
+  expect(w.starts).toEqual(['a']);
+  expect(w.memory().sessions.a?.streak).toBeUndefined();
 });

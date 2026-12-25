@@ -98,7 +98,7 @@ that is not there). Three rules, in order:
 2. **Loosening waits for the owner.** An edit that loosens what the machine may spend or what agents may do
    is HELD and the tighter version stays in effect: a Warden layer that spends switched on (Jev, LLM),
    a cap raised, something it may now do alone, its concurrency raised or its cadence shortened; lesson mining turned on or its caps raised; Pack mode switched on, Jev choosing sub-ferret models, a sub-ferret limit or depth raised; an agent control turned on (Ferretry
-   settings and Page scripts included); Agent permissions set to `skip`; the public usage feed switched on; dictated text sent to a provider; a login's budget limit in `usage.yaml` raised or removed (a `budget` in a login file is refused when written and warned about when found: nothing measures it), a runtime moved off a login, or `timeZone` set or changed ([budgets.md](budgets.md)); a login marked `allowAutoMove: true` ([auto-moves.md](auto-moves.md)); a secret's limits widened — a host or program added, a list cleared to any, or the file deleted ([secrets.md](secrets.md#per-secret-limits)); a model's own context window (`ownContext` in `config/models/<name>.yaml`) raised above what the model list allows (its usable part: Codex 95 %), because it overrides the window the harness measured and lets a too-large compact-at or a move onto a smaller real window pass — lowering it applies at once, and the harness's per-turn report is a runtime fact the file judge cannot read, so the list stands in for it (declared gap) ([model-catalog.md](model-catalog.md)). Tightening always
+   settings and Page scripts included); Agent permissions set to `skip`; the public usage feed switched on; dictated text sent to a provider; a login's budget limit in `usage.yaml` raised or removed (a `budget` in a login file is refused when written and warned about when found: nothing measures it), a login's own file removed (the budgets count by its id, and the file cannot see them), a runtime moved off a login or its file removed, a FIRST `runtimes/<name>.yaml` under the name of the runtime Ferretry makes for another login (the login's id, or its id with Ferretry's suffix: that runtime is in effect without a file, so its first file on another login is a move, not something new), a login put into `withoutRuntime`, or `timeZone` set or changed ([budgets.md](budgets.md)); a login marked `allowAutoMove: true` ([auto-moves.md](auto-moves.md)); a secret's limits widened — a host or program added, a list cleared to any, or the file deleted ([secrets.md](secrets.md#per-secret-limits)); a model's own context window (`ownContext` in `config/models/<name>.yaml`) raised above what the model list allows (its usable part: Codex 95 %), because it overrides the window the harness measured and lets a too-large compact-at or a move onto a smaller real window pass — lowering it applies at once, and the harness's per-turn report is a runtime fact the file judge cannot read, so the list stands in for it (declared gap) ([model-catalog.md](model-catalog.md)). Tightening always
    applies at once. A plugin's own write holds every `${secret:NAME}` reference it adds; its one exception is
    `ConfigPort.writeAsCaller`, judged exactly as `write` except that the reference goes into effect when the
    ambient call (read by the kernel, never passed by the plugin, and judged from the standing as it is when the write
@@ -151,6 +151,16 @@ that is not there). Three rules, in order:
    Every PATCH of a file something waits in — `ConfigPort.write`, `writeAsCaller`, `writeAsOwner` and
    Gate's own `gate.yaml` saves — is made to BOTH versions: the caller's change is judged against the version in
    effect alone, and the held edit, changed, stays held.
+
+   **A person's own save asks for the passkey BEFORE it writes.** Where `writeAsOwner` finds that the person's change loosens and
+   Gate would let this device confirm it with a passkey, nothing is written and the answer is Gate's own
+   `403 grant_step_up_required` (`loosen-config`), the one `POST /v1/config/confirm` gives. The app shows its passkey prompt and
+   sends the same save again, which is then in effect; what somebody else left waiting still waits. A save that only tightens asks
+   nothing. Without a passkey nothing is saved and nothing waits: the sentence names the way at the computer
+   (`fy config show <file>`, then `fy config write <file>`). A ferret, a job, a device without the grant and somebody at the
+   machine are answered as before. A save that names a secret goes through `writeAsCaller`: the Warden's
+   route claims the one passkey before it writes, and so does Accounts' Docker switch, because a line of `accounts.yaml` takes effect only on a passkey its own route claimed; web search's keys are still held and confirmed. The kernel claims both kinds of save as the person's
+   ([agenda.md](agenda.md)); a plugin's plain `write` neither asks nor is claimed.
 
    **A patch of a file that does NOT CHECK on disk is made to both versions too.**
    Something may have written a loosening straight onto the disk with a mistake beside it. Nothing is listed as held then,
@@ -297,10 +307,34 @@ that is not there). Three rules, in order:
    the settings and components that landed, not those). Any other request that writes two loosening documents still holds
    the second (declared GAP).
 
+A home from a build that took such a first `runtimes/<name>.yaml` without a word is looked through once, at its first start: the
+file stays as it is on disk and waits like a new one. `state/kernel/config-first-look.json` says that this was done; if it cannot be
+read or written, the next start asks again. A file that was put right or removed since keeps the question it has; one that does not
+check is looked at again at the next start. Going back to an older build and forward again asks nothing a second time: the older
+build takes a waiting file into effect, and the note is still there.
+
 What is in effect is recorded in the state home (`state/config-accepted.json`), file by file with its text,
 so a last good version survives a restart and a confirmed loosening is not asked about again. A missing or
 unreadable record reads as empty — every file judged against the defaults — which holds back any loosening
-until it is confirmed again.
+until it is confirmed again. **That includes every login file and `limits.yaml`: with the record lost, no ferret starts
+until the owner allows the login.** `fy config status` lists what waits, one item each; `fy config confirm` (or Allow on
+the request on Settings › Runtimes) puts a file back in effect.
+
+**One bad file stops nothing else; the version in effect decides.** A login file that waits for the owner (a hand edit that
+loosens it) or has a mistake goes on giving the version in effect — the old one while an edit waits, the last good one while it
+is broken — to every reader: a launch, a change, a publish of the runtimes on it, the test and the usage read. Runtimes on
+other logins never notice. A login with no version in effect at all (its first file never checked) is set aside alone, with
+the runtimes that name it. The one thing a login still withholds is a variable of its version in effect that looks like a raw
+secret: the login then keeps no variables for a home (names only, never a value), a change that would write a home with a
+stand-in is refused naming `config/logins/<id>.yaml`, and no wrapper, home or manifest is ever written with a stand-in. Settings ›
+Runtimes says it for both states in the same words, comparing the file with the logins the page has loaded (each of those has a
+version in effect): `config/logins/<id>.yaml waits for your yes. Allow it from its request in Settings › Files, or run fy config
+confirm. Until then the version before it is used.` or `has a mistake in line N. Correct it in Settings › Files. Until then the last
+good version is used.`; for a login that is not in that list (its first file waits or is broken, or the record of what was in
+effect was lost) a broken file says `No version of it is in effect, so no ferret can start on this login until then.` and a waiting
+one `Until then this file is not used, so no ferret can start on this login.` (the request stays in Settings › Files whether or not a
+page has it open). A login file that was taken away waits too (every removal of one does), and the login stays as it is until then:
+`Taking away config/logins/<id>.yaml waits for your yes.`
 
 The watcher reads a fingerprint of the tree (size, modification time and inode per file) when one of the
 tree's directories reports a file event, and every 30 seconds anyway for an event the platform lost — once
@@ -801,14 +835,14 @@ shortens a quiet stretch already in force, takes the ferret out of the investiga
 no streak. It is `POST /v1/warden/leave {sessionId, duration}` — `warden.configure`, because it switches the
 Warden's supervision of that ferret off for a while ([grants.md](grants.md)).
 
-**The liveness check.** Every 30 s the Warden looks at each working ferret — a digest of its screen and
+**The liveness check.** Every 15 s the Warden looks at each working ferret — a digest of its screen and
 of its transcript tail, the work counters its harness paints, and which processes run under its pane — and
 keeps a per-ferret ledger of when each last moved. That ledger is what the long-think and stuck-command
-rules (`susThinkingSeconds`, `susSubprocessSeconds`) read, and a working ferret that **three on-time looks in a
-row** could not see is flagged `dead_monitor`. It is counted in looks, not minutes: a ferret started since the
+rules (`susThinkingSeconds`, `susSubprocessSeconds`) read, and a working ferret that **six on-time looks in a
+row** (90 s of them) could not see is flagged `dead_monitor`. It is counted in looks, not minutes: a ferret started since the
 last tick has missed no look, and a tick the host starved (one that started or finished well late) or one
 blind to every ferret at once is the monitor's failure, not the ferrets' — when no tick has seen anything for
-five minutes (ten ticks) the sweep raises **one** `dead_monitor` for the whole daemon (`daemon:liveness-stalled`) instead
+five minutes the sweep raises **one** `dead_monitor` for the whole daemon (`daemon:liveness-stalled`) instead
 of one per ferret. Jev is never asked about `dead_monitor`: it is a fact about the daemon that no transcript
 can confirm, so it goes straight to an investigation or to you. A ferret with no sign of life of any kind for its
 `nudgeAfterSeconds` (default 300) is nudged once — only while `mayActAlone.nudge` is on — and one with no
@@ -885,7 +919,7 @@ turning it back on from off is held for the owner); with it off the lead is only
 > (a hard spend-limit stop is not one: Usage stops that ferret and the Warden does not move it), and a ferret that only waits for its own limit to reset is still resumed by rule. Read "is moved" below
 > as "is moved once you approve". The approval is also when its background jobs are looked at: while
 > jobs that block the move are running, the ferret stays where it is, the notice names the jobs, and you approve again once they have
-> ended. `forceStopBackground` and `waitMinutes` change nothing about that today (see **Background jobs** below).
+> ended. `waitMinutes` does not delay an approved move, and `forceStopBackground` changes nothing about it today (see **Background jobs** below).
 
 **On by default** (owner ruling 2026-11-15; v4 shipped it off). Unless `warden.yaml` says `enabled: false` under
 this section — an explicit `false` is kept exactly as written, including in a home converted from v4 — a ferret
@@ -901,7 +935,7 @@ autoMigrate:
   when: [rate_limited, login_ended] # a usage limit; the login's sign-in ended
   targets: [] # empty: any ready login of the same harness and provider; or runtimes, in order
   forceStopBackground: false # not in effect yet: the Warden stops no background job
-  waitMinutes: 10 # not in effect yet: nothing waits this long
+  waitMinutes: 10 # a move by itself waits this long for the ferret’s background jobs to end
   maxMovesPerHour: 1 # 1 to 6, per ferret
   minHeadroomPercent: 20 # 0 to 90: a target must have at least this share of its quota left
 ```
@@ -954,10 +988,15 @@ ago)` (or `unknown (never read)`) instead. An unknown login ranks **below** ever
   reason. The sweep prompt lists every candidate with the reason it was or was not usable. When no
   mover is wired in, the move is refused, never done unchecked.
 - **Background jobs.** The Warden does not stop a ferret's background jobs. While jobs that block the move are running, the move
-  is refused and the notice names them; jobs Ferretry keeps running move along and block nothing. If a move you approved was
-  refused because of them, approve it again once they have ended; a move the Warden may make by itself is checked again at a later sweep. **Not in effect yet:**
-  `waitMinutes` has no reader, and `forceStopBackground` is read but the part that stops a job is not built, so `true`
-  and `false` give the same result (one warning says so when either is not at its default).
+  is not made; jobs Ferretry keeps running move along and block nothing. **A move the Warden makes by itself** (between two logins you
+  marked "Allow automatic moves") **waits `waitMinutes`** for those jobs to end: the wait starts at the first sweep that sees them
+  (one line under Recent actions says so), each later sweep reads the jobs again, and a job that ends by itself lets the move go on at
+  once. When the wait has run out the ferret stays where it is, the lead is told once with the names of the jobs, and the Warden
+  checks again at later sweeps. The wait is read again at every sweep, and it is the same with `forceStopBackground` on or off. **A move you
+  approved does not wait:** if jobs are running when you approve it is refused at once, and you approve it again once they have ended.
+  A ferret off its login, or at its limit, is not asked to end its jobs: it cannot answer. **Not in effect yet:**
+  `forceStopBackground` is read but the part that stops a job is not built, so `true`
+  and `false` give the same result (one warning says so when it is not at its default).
 - **How the forced stop is meant to work once it is built** (a declared GAP: today nothing stops a job): the Warden stops only the jobs the ferret started from its own
   tool shell, under its own tmux pane — children first, SIGTERM then SIGKILL. Each one is followed by its pid and
   start time wherever it goes (a child its dying shell left behind included), and signalled only while it is
@@ -1061,7 +1100,7 @@ A few money and authority keys are accepted and kept but **have no effect yet on
 key goes on this list only with two proofs: the trace of why it has no effect (no code reads it, or what reads it is wired so that it does nothing), and a
 test where changing the value changes nothing. One proof is "not sure" and gets no warning. The list today: `lessons.yaml` `enabled`, `intervalMinutes`, `maxMinersPerRun` and
 `minSpawnGapMinutes` (nothing schedules a scan); `loops.yaml` `usdPerDay`, `runsPerDay`, `startsPerMinute` and `queueMax`; `loop-projects/<id>.yaml` `run.usd`, `perLoop.usdPerDay`, `perLoop.runsPerDay`, `perLoop.maxRuns`, `perLoop.concurrent`, `usdPerDay`, `runsPerDay`, `haltAfter` and `selfHalt` (only `concurrentRuns` and `run.minutes` are read); a `loops/<name>.yaml` that is on (nothing starts a run from a loop file); `packs.yaml` `decision` and `jev.usdPerDay`; `gate.yaml` `security.memberUnlockDays` (the
-registry reads its own in `registries.yaml`); `warden.yaml` `autoMove.waitMinutes` and `autoMove.forceStopBackground: true` (the Warden stops no background job and does not move a ferret while background jobs that block the move are running). A page that draws one of them says "not in
+registry reads its own in `registries.yaml`); `warden.yaml` `autoMove.forceStopBackground: true` (the Warden stops no background job; it waits `autoMove.waitMinutes` for them to end by themselves and does not move a ferret while background jobs that block the move are still running). A page that draws one of them says "not in
 effect yet" beside it. No stored value is dropped.
 
 ## Copy and Export
@@ -1195,16 +1234,17 @@ mode (docs/harness-dialogs.md). Not reached yet, each a declared GAP:
 write them, but **every add and every change is held** for the owner (each file's rule holds all of them, not only a
 loosening), because instructions are what a ferret is told and a hook is a shell command. The owner's write through `fy`, the app or
 `PUT /v1/config/file` is never held (a paired device confirms it with a passkey: saving or deleting an instructions item in the app
-asks for it before anything is written, because a change that is held is not written at all; so does a change that takes a runtime off its login: moving it to another login, removing it, or removing a login with its runtimes moved or removed, one passkey bound to that staged change); a hand edit or a file copied onto disk is held like any unacknowledged edit until
+asks for it before anything is written, because a change that is held is not written at all; so does a change that takes a runtime off its login: moving it to another login, removing it, or removing a login, with or without runtimes, one passkey bound to that staged change; only a device that takes back the login it added itself within the hour is not asked); a hand edit or a file copied onto disk is held like any unacknowledged edit until
 `fy config confirm`.
 
 `agenda.yaml` also holds `deadlineWarnHours`, which before 5.0 lived in `daemon.json`, out of an agent's reach. It
 only moves when a deadline warning buzzes: no spend and no authority, so an agent may change it.
 
 The built-in **Set up Ferretry** skill teaches any agent the layout, the schemas, the commands and the rules.
-Every agent runtime's system prompt carries its short form (where the files are, no secret values,
-`fy config check` after every edit, a loosening waits for the owner) and points at `fy config guide`, which
-prints the whole skill as a `SKILL.md` to drop into any skills directory.
+Every agent runtime's system prompt carries its short form (no secret values, `fy config check` after every edit, a
+loosening waits for the owner) and points at `fy config guide`, which prints the whole skill as a `SKILL.md` to drop into
+any skills directory. What a person sees and hears on their own device is not a file: a ferret asks for it with
+`fy setting` ([chat-settings.md](chat-settings.md)).
 
 ## Live changes
 

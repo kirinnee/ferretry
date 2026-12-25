@@ -71,3 +71,7 @@
 44.4	packages/plugins/runtimes/tests/sit/login-ended-go-on.sit.test.ts
 # terminal-question (4726): 7.2 s = its 19 cases alone on a test server (2f28f03001, Dec 24)
 7.2	packages/cli/tests/sit/terminal-question.sit.test.ts
+# first-runtime-file-by-hand (4800): 12.6 s = the whole file alone on a test server, three times (14.3, 12.0 and 11.5 s, Dec 24, load 66-79): one real daemon, its 3 cases, one restart. The first GitHub round replaces it.
+12.6	packages/plugins/runtimes/tests/sit/first-runtime-file-by-hand.sit.test.ts
+# driven-ferret-safe-command (4891): 18.4 s = the two rows (auto control 8.8 s, driven 9.6 s) of one run alone on a test server
+18.4	packages/plugins/runtimes/tests/sit/driven-ferret-safe-command.sit.test.ts

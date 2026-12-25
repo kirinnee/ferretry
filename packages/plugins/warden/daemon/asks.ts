@@ -16,6 +16,8 @@ import {
 } from '@ferretry/core-asks/contract/v2';
 import { findAll, requestIdOf } from './ask-reads.ts';
 import { ORPHANS_ENTRY, type OrphanItem } from './lib/orphan-item.ts';
+import { STUCK_WORK_ENTRY, type StuckItem } from './lib/stuck-item.ts';
+import type { RestingItem } from './lib/stuck-work.ts';
 import type {
   AgendaBoardInput,
   WardenAgendaPort,
@@ -444,6 +446,36 @@ export class AsksWardenAgenda implements WardenAgendaPort {
   }
 
   /**
+   * The ONE item on the machine board that lists every stuck task and agenda item (a standing raise keyed `warden.stuck-work`),
+   * kept as `standingOrphans` keeps its list: the same item while the rows change, nothing written when it is the same, closed
+   * when `undefined`, raised again after the owner closed it only for `announce` (a row joined). Quiet: it never pings. A refusal throws.
+   */
+  async standingStuck(item: StuckItem | undefined, announce: boolean): Promise<void> {
+    const key = RaiseKeySchema.parse(STUCK_WORK_ENTRY);
+    if (item === undefined) return await this.close(await this.openByKey(key));
+    if (!announce && (await this.openByKey(key)).length === 0) return;
+    await this.raiseStanding(key, this.noticeInput({ kind: 'machine' }, { ...item }, false));
+  }
+
+  /**
+   * The open agenda items that rest on their ferret, as the way up reads them: a question or request a ferret raised (never a
+   * notice or a topic) that the owner answered and the ferret has not closed, and that is not snoozed: the selection Agenda's rest
+   * nudge makes. THROWS when Asks cannot be read.
+   */
+  async restingItems(): Promise<readonly RestingItem[]> {
+    const rows = await findAll(this.asks, { in: 'machine', state: ['open'] });
+    return rows.flatMap(row =>
+      row.waiting === 'ferret' &&
+      row.raisedBy === 'agent' &&
+      row.type !== 'notice' &&
+      row.type !== 'topic' &&
+      row.from !== undefined
+        ? [{ id: row.id as string, ref: row.ref, title: row.title, ferret: row.from }]
+        : [],
+    );
+  }
+
+  /**
    * The machine notices the Warden keeps ONE of per cause (`machine-notices.ts`): "these ferrets are stuck on an unsent
    * message", "these ferrets have stuck inboxes". Each is one standing notice on the machine, keyed by its ref: the
    * same item while the list changes, nothing written when it is the same, raised again after the owner closed it only
@@ -685,6 +717,11 @@ export class AsksWardenAgenda implements WardenAgendaPort {
         };
       }),
     );
+  }
+
+  /** Whether the card under this raise key is open right now (the owner's stops item, or a plugin's own card for a stop). Throws when it cannot be read. */
+  async raiseKeyOpen(ref: string): Promise<boolean> {
+    return (await this.openByKey(RaiseKeySchema.parse(ref))).length > 0;
   }
 
   /**

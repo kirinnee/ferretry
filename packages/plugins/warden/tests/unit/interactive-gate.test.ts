@@ -3,36 +3,78 @@ import should from 'should';
 import type { FerretHarness, FerretsApi } from '@ferretry/core-ferrets/contract';
 import { ferretScreenState } from '../../daemon/screen-state.ts';
 import {
-  INTERACTIVE_ANSWERS,
+  afterPersonKey,
+  CHECKS,
+  type CheckId,
+  checkOf,
+  drivenMayRun,
   interactiveMayPress,
   isDriven,
+  PERSON_KEY_QUIET_MS,
   type ScreenFacts,
   screenState,
   stateAllows,
 } from '../../daemon/lib/index.ts';
 import { CLAUDE_DIALOG_RULES, CODEX_DIALOG_RULES } from '../support/dialog-rules.ts';
 
-/** The owner's list of what Warden answers in a ferret the owner drives (design 16 Dec 2026), read as data. */
+/** The one table of what the Warden does in a ferret the owner drives (owner, 24 Dec 2026), read as data. */
 
 const CLEAR: ScreenFacts = { accountsHold: false, viewers: 0, watchers: 0, pages: 0, typing: false };
 
-describe('the list', () => {
-  it('should hold the design’s seven items, in order, each named once', () => {
+describe('the table', () => {
+  it('should hold every check once, each with the owner’s words and a date', () => {
     // Assert
-    should(INTERACTIVE_ANSWERS.map(answer => answer.item)).eql([1, 2, 3, 4, 5, 6, 7]);
+    const ids = CHECKS.map(check => check.id);
+    should(new Set(ids).size).equal(ids.length);
+    for (const check of CHECKS) {
+      should(check.said.length).be.above(10);
+      should(check.date).match(/^2026-12-\d\d$/u);
+    }
   });
 
-  it('should say, for every item, which reader answers it today or that there is none yet', () => {
+  it('should say yes only where it is built, later where the owner said yes and it is not, and never for the idle family', () => {
     // Assert
-    should(INTERACTIVE_ANSWERS.map(answer => `${answer.item}:${answer.reader.kind}`)).eql([
-      '1:mechanical-prompt',
-      '2:auto-move',
-      '3:dialog-rules',
-      '4:not-yet',
-      '5:dialog-rules',
-      '6:mailbox',
-      '7:command-prompt',
+    const by = (rule: string): string[] => CHECKS.filter(check => check.driven === rule).map(check => check.id);
+    should(by('runs')).eql([
+      'move-off-login',
+      'own-unsent-text',
+      'stuck-queue',
+      'known-screens',
+      'safe-command-question',
+      'start-again',
+      'dead-monitor-and-waits',
     ]);
+    should(by('never')).eql([
+      'idle',
+      'done-check',
+      'coaching',
+      'overdue-report',
+      'unanswered-question',
+      'leftover-browsers',
+    ]);
+    should(by('later')).eql([
+      'go-on-at-reset',
+      'go-on-after-signin',
+      'trust-folder',
+      'press-enter-no-choice',
+      'no-sign-of-life',
+      'circles-cut-internet',
+    ]);
+  });
+
+  it('should run every check for an autonomous ferret, and only a `runs` row for a driven one, a missing mode included', () => {
+    // Assert
+    for (const check of CHECKS) {
+      should(drivenMayRun(check.id, 'auto')).equal(true);
+      should(drivenMayRun(check.id, 'interactive')).equal(check.driven === 'runs');
+      should(drivenMayRun(check.id, undefined)).equal(check.driven === 'runs');
+    }
+  });
+
+  it('should find the row of an id and refuse an id it does not hold', () => {
+    // Assert
+    should(checkOf('own-unsent-text').reader).eql({ kind: 'mailbox' });
+    should(() => checkOf('nothing' as CheckId)).throw(/no row for nothing/u);
   });
 
   it('should name only rules the harness plugins really provide', () => {
@@ -40,9 +82,9 @@ describe('the list', () => {
     const provided = new Set([...CLAUDE_DIALOG_RULES, ...CODEX_DIALOG_RULES].map(rule => rule.id));
 
     // Assert
-    for (const answer of INTERACTIVE_ANSWERS)
-      if (answer.reader.kind === 'dialog-rules')
-        for (const id of answer.reader.ruleIds) should(provided.has(id)).equal(true);
+    for (const check of CHECKS)
+      if (check.reader?.kind === 'dialog-rules')
+        for (const id of check.reader.ruleIds) should(provided.has(id)).equal(true);
   });
 
   it('should press a listed BUILT-IN rule and never an unlisted one, a hook-trust rule, a taught id or a taught rule that reuses a listed id', () => {
@@ -68,6 +110,18 @@ describe('the list', () => {
     should(isDriven('interactive')).equal(true);
     should(isDriven(undefined)).equal(true);
     should(isDriven('auto')).equal(false);
+  });
+});
+
+describe('the quiet after a person’s key', () => {
+  it('should read an idle screen as typing for 60 seconds after the last key a look saw, and never change another state', () => {
+    // Assert
+    should(PERSON_KEY_QUIET_MS).equal(60_000);
+    should(afterPersonKey('idle', 1_000, 1_000 + 59_999)).equal('typing');
+    should(afterPersonKey('idle', 1_000, 1_000 + 60_000)).equal('idle');
+    should(afterPersonKey('idle', undefined, 5)).equal('idle');
+    for (const state of ['held', 'typing', 'unknown'] as const)
+      should(afterPersonKey(state, 1_000, 1_001)).equal(state);
   });
 });
 
@@ -117,6 +171,35 @@ describe('the screen state', () => {
 });
 
 describe('the screen state of a real ferret', () => {
+  it('should keep reading typing for 60 seconds after a look saw a key, then idle again', async () => {
+    // Arrange
+    let now = 1_000_000;
+    let typing = true;
+    const harness = async () =>
+      ({ observe: async () => ({ ok: true, value: { typing } }) }) as unknown as FerretHarness;
+    const state = ferretScreenState(
+      { harness } as unknown as Pick<FerretsApi, 'harness'>,
+      {
+        accountsHold: () => false,
+        viewers: async () => 0,
+        ownPane: async () => 0,
+        pages: async () => 0,
+      },
+      () => now,
+    );
+
+    // Act
+    const seen = await state('f1');
+    typing = false;
+    now += 59_000;
+    const soon = await state('f1');
+    now += 2_000;
+    const later = await state('f1');
+
+    // Assert
+    should([seen, soon, later]).eql(['typing', 'typing', 'idle']);
+  });
+
   const ferretsWith = (observe: FerretHarness['observe'] | 'no-harness'): Pick<FerretsApi, 'harness'> => ({
     harness: async () => (observe === 'no-harness' ? undefined : ({ observe } as unknown as FerretHarness)),
   });

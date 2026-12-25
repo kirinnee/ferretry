@@ -13,7 +13,7 @@ import {
   WORK_PLUGINS,
 } from './contract/index.ts';
 import { MachineNameSchema } from './contract/kernel.ts';
-import { appAction, definePlugin, route, settingsTab, socket, tool } from './manifest/index.ts';
+import { appAction, definePlugin, route, settable, settingsTab, socket, tool } from './manifest/index.ts';
 import { AgentConfigCallSchemas, AGENT_CONFIG_TOOLS } from './contract/agent-config.ts';
 
 /**
@@ -346,6 +346,77 @@ export default definePlugin({
       settingsTab('doctor', { icon: 'stethoscope', group: 'health', label: 'Doctor', order: 80 }),
       settingsTab('host-checks', { icon: 'server', group: 'health', label: 'Host checks', order: 81 }),
       settingsTab('files', { icon: 'file-cog', group: 'advanced', label: 'Files', order: 90 }),
+    ],
+    // How the app looks on one device. The app's shell owns these stores, so the shell binds them
+    // (`packages/app/src/shell/setting-bindings.ts`), and the Kernel, whose settings every daemon has, declares them.
+    settables: [
+      settable('look.mode', {
+        where: 'device',
+        title: 'Colour mode',
+        says: ['dark', 'light', 'black', 'white', 'bright', 'night', 'theme', 'mode', 'colours', 'colors'],
+        value: {
+          kind: 'choice',
+          options: [
+            { id: 'system', label: 'Auto' },
+            { id: 'light', label: 'Light' },
+            { id: 'dark', label: 'Dark' },
+          ],
+        },
+      }),
+      settable('look.text-size', {
+        where: 'device',
+        title: 'Text size',
+        says: ['text', 'font', 'letters', 'size', 'big', 'small', 'read'],
+        value: {
+          kind: 'choice',
+          options: [
+            { id: 'default', label: 'Default' },
+            { id: 'large', label: 'Large' },
+            { id: 'larger', label: 'Larger' },
+          ],
+          less: 'smaller',
+          more: 'bigger',
+        },
+      }),
+      settable('look.motion', {
+        where: 'device',
+        title: 'Motion',
+        says: ['motion', 'animation', 'animations', 'moving', 'moves', 'still'],
+        value: {
+          kind: 'choice',
+          options: [
+            { id: 'system', label: 'Follow system' },
+            { id: 'reduced', label: 'Reduced' },
+          ],
+        },
+      }),
+      // The menu and the room between rows, on this device and at the width it is held at (`layoutBindings`, the app's shell).
+      settable('layout.menu', {
+        where: 'device',
+        title: 'Where the menu is',
+        says: ['menu', 'navigation', 'nav', 'bar', 'bottom', 'side', 'sidebar', 'tabs', 'places', 'layout'],
+        value: {
+          kind: 'choice',
+          options: [
+            { id: 'side', label: 'In the side menu' },
+            { id: 'bottom', label: 'A bar at the bottom' },
+          ],
+        },
+        note: 'At this screen size. Your phone and laptop each keep their own.',
+      }),
+      settable('layout.density', {
+        where: 'device',
+        title: 'Row room',
+        says: ['density', 'dense', 'compact', 'comfortable', 'spacing', 'room', 'tight', 'crowded', 'rows', 'layout'],
+        value: {
+          kind: 'choice',
+          options: [
+            { id: 'comfortable', label: 'Comfortable' },
+            { id: 'compact', label: 'Compact' },
+          ],
+        },
+        note: 'At this screen size. Your phone and laptop each keep their own.',
+      }),
     ],
   },
   data: { publishes: [PluginsChanged, ConfigChanged], config: [PluginsConfig, HostConfigFile, RetentionConfigFile] },

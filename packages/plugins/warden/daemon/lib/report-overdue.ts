@@ -34,6 +34,7 @@
 import { inWardenLineage, type WardenAnomaly } from './detect.ts';
 import { wardenTeammateToken } from './prompt.ts';
 import { isoFromMs, latestInstantMs } from './time.ts';
+import { drivenMayRun } from './interactive-gate.ts';
 import { isTerminalStatus, type WardenSessionView } from './types.ts';
 
 /** How long a sub-ferret's turn may have ended, its parent's last message unanswered, before it is overdue. */
@@ -147,7 +148,8 @@ export function overdueCandidates(
   const candidates: { child: WardenSessionView; parent: WardenSessionView }[] = [];
   for (const child of fleet) {
     const { config, state } = child;
-    if (config.mode !== 'auto' || config.parent === undefined || config.parent === config.id) continue;
+    if (!drivenMayRun('overdue-report', config.mode) || config.parent === undefined || config.parent === config.id)
+      continue;
     if (!ENDED_STATUSES.has(state.status) || state.turnState !== 'your-turn') continue;
     if (state.waiting !== undefined || child.hasDoneMarker === true) continue;
     const ended = latestInstantMs(state.turnStateAt);
@@ -293,8 +295,8 @@ function overdueParentMessage(
   const idle = anomaly.idleMinutes === undefined ? '' : ` for ${anomaly.idleMinutes}m`;
   return (
     `${ref} has not answered your last message and has been idle${idle}. ${why} ` +
-    `Re-ask it (\`${cli} send ${id} "<message>"\`), move it to another login (\`${cli} move ${id} --agent <runtime>\`), ` +
-    `or stop it and hand its work on (\`${cli} stop cascade ${id} --reason "<why>"\`).`
+    `Re-ask it (\`${cli} send ${id} "<message>"\`), move it to another login (\`${cli} ferret move ${id} -a <runtime>\`), ` +
+    `or stop it if its work is not needed any more (\`${cli} stop ${id} -r "<why>"\`).`
   );
 }
 
