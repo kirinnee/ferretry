@@ -48,6 +48,10 @@ export async function oursInTheBox(ports: TakenBackPorts, id: SessionId, record:
  * person (a history recall), and an unprovable one is treated the same: nothing is pressed.
  */
 export async function provablyStranded(ports: TakenBackPorts, id: SessionId, record: SendRecord): Promise<boolean> {
+  // A send-now cut this message off over an empty box: what the box holds is the message that was just stopped, which nothing
+  // presses Enter on, not the queue, not the Warden (the new message is the one to go). A box that held it BEFORE the stop is
+  // another case: that stop was not over an empty box, and today's Enter stays.
+  if (ports.interruptCauses?.sendNowStoppedSince?.(id, lastTypedMs(record)) === true) return false;
   // A repaired retraction the tracker has not yet settled on its new user record is OPEN WITH EVIDENCE — no other
   // send ever is (`reopenedRetraction`). Nothing proves the box's text is still ours then, so no path presses it.
   if (record.evidence !== undefined && record.fate !== 'delivered') return false;

@@ -675,7 +675,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
     if (pane.startupParked === true) throw new SessionSendError('pending', startupParkedPending(ferret).message);
     if (!pane.activeWork || pane.blockingPrompt !== undefined) return;
     // A send-now is a person (or a ferret) choosing to stop the turn: what it rewinds is never finished for them.
-    stops.stopped(ferret, Date.parse(clock.now()), undefined);
+    stops.stopped(ferret, Date.parse(clock.now()), undefined, pane.draft === undefined);
     await bound.stopActive();
   };
   /**

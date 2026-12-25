@@ -168,7 +168,13 @@ function world(options: {
     // The queue looks again within seconds: the box is read and, where it is ours, finished.
     await send.deliverer.changed(ID);
   };
-  return { interruptAndSend, queued, typed, calls, box: () => box };
+  /** Claude ends its turn by itself. */
+  const idle = (): void => {
+    busy = false;
+  };
+  /** The queue looks once more. */
+  const lookAgain = async (): Promise<void> => await send.deliverer.changed(ID);
+  return { interruptAndSend, queued, typed, calls, box: () => box, idle, lookAgain };
 }
 
 describe('Interrupt & send, through the real send half', () => {
@@ -223,11 +229,18 @@ describe('Interrupt & send, through the real send half', () => {
     should(w.queued()[0]?.state).equal('queued');
   });
 
-  it('keeps today’s Enter for an earlier message that already stood in the box before the stop (its Enter was swallowed)', async () => {
+  it('keeps today’s Enter for an earlier message that already stood in the box before the stop, once Claude has ended its turn', async () => {
     const w = world({ earlier: 'accepted', before: EARLIER });
 
     await w.interruptAndSend('stop, do the real one');
+    // The words were there first, so no stop was pressed and Claude is still at work: nothing is pressed yet.
+    should(w.calls).not.containEql('stop');
+    should(w.calls).not.containEql('submitComposer');
+    w.idle();
+    await w.lookAgain();
 
+    // Its Enter was swallowed: finishing it is today's rule and stays. No stop was ever pressed.
+    should(w.calls).not.containEql('stop');
     should(w.calls).containEql('submitComposer');
   });
 });
