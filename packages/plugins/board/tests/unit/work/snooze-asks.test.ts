@@ -27,6 +27,11 @@ const answer = (choice: string | undefined, over: Record<string, unknown> = {}):
     ...over,
   }) as never;
 
+const KEYS = new Map([
+  ['A9', `board.${ENTRY}`],
+  ['A4', 'board.spec:F1:v1'],
+]);
+
 const rig = (over: Partial<SnoozeAsksPorts> = {}) => {
   const raised: { input: unknown; key: string | undefined }[] = [];
   const closed: string[] = [];
@@ -36,7 +41,14 @@ const rig = (over: Partial<SnoozeAsksPorts> = {}) => {
       raiseAgenda: async (input: unknown, meta: { raiseKey?: string }) => (
         raised.push({ input, key: meta.raiseKey }), 'A9'
       ),
-      find: async () => ({ rows: [{ id: 'A9' }] }),
+      // As Asks answers: a row carries no key, only the full read does.
+      find: async (query: { key?: string; keyPrefix?: string }) => ({
+        rows: [...KEYS]
+          .filter(([, key]) => key === query.key || (query.keyPrefix !== undefined && key.startsWith(query.keyPrefix)))
+          .map(([id]) => ({ id })),
+        next: null,
+      }),
+      show: async (id: string) => ({ id, raiseKey: KEYS.get(id) }),
       close: async (id: string) => void closed.push(id),
     } as never,
     standing: async () => ({ ferret: 'board', id: 'A7' }),
@@ -62,8 +74,9 @@ describe('raising it', () => {
     expect(await rig({ standing: async () => undefined }).asks.raise(task, snooze, REASONS)).toBe(false);
   });
 
-  test('a question that is over is closed', async () => {
+  test('a question that is over is closed; the open ones are found again after a restart', async () => {
     const { asks, closed } = rig();
+    expect(await asks.open()).toEqual(new Map([['F1' as TaskId, NOW]]));
     await asks.settle('F1' as TaskId, NOW);
     expect(closed).toEqual(['A9']);
   });

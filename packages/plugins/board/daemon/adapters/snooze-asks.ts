@@ -19,7 +19,7 @@ import {
   type WorkSnooze,
 } from '../../contract/index.ts';
 import { BoardError, BoardUnavailableError } from '../lib/board/errors.ts';
-import { boardKeyOf } from './asks.ts';
+import { allRows, boardKeyOf, entryOfKey } from './asks.ts';
 
 const WAKE = 'wake';
 const DROP = 'drop';
@@ -33,7 +33,7 @@ const requestIdOf = (verb: string, key: string): string =>
   `board.${verb}.${createHash('sha256').update(key).digest('hex').slice(0, 40)}`;
 
 export interface SnoozeAsksPorts {
-  readonly asks: Pick<AsksApiV2, 'raiseAgenda' | 'find' | 'close'>;
+  readonly asks: Pick<AsksApiV2, 'raiseAgenda' | 'find' | 'show' | 'close'>;
   /** The project's standing approvals topic: where a question goes whose task came from no topic. */
   readonly standing: (project: BoardProjectId) => Promise<AskRef | undefined>;
   readonly get: (id: TaskId) => Promise<Task | undefined>;
@@ -83,6 +83,18 @@ export class SnoozeAsks {
       { requestId: requestIdOf('snooze', key), raiseKey: key },
     );
     return true;
+  }
+
+  /** The questions still open, by task, with the start of the snooze each is about. */
+  async open(): Promise<ReadonlyMap<TaskId, string>> {
+    const rows = await allRows(this.ports.asks, { keyPrefix: boardKeyOf('snooze:'), state: ['open'] });
+    const found = new Map<TaskId, string>();
+    // A row of the list has no key: the few that match are read in full.
+    for (const row of rows) {
+      const named = ENTRY.exec(entryOfKey((await this.ports.asks.show(row.id))?.raiseKey ?? ''));
+      if (named?.[1] !== undefined && named[2] !== undefined) found.set(named[1], named[2]);
+    }
+    return found;
   }
 
   /** The question is over: the task woke, was put off again or ended without the owner's answer. */
