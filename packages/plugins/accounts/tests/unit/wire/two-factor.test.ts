@@ -187,7 +187,7 @@ describe('whether a pasted key is for the account it is being saved to', () => {
       'the account name is the username in another case',
       GITHUB,
       [github],
-      { issuer: 'GitHub', accountName: ' KirinNee ' },
+      { issuer: 'GitHub', accountName: ' Sam-Oss ' },
     ],
     [
       'the account name is an email whose local part is the username',

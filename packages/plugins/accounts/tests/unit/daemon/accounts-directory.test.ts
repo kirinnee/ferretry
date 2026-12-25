@@ -40,9 +40,9 @@ describe('one account signs in at a place once', () => {
       'place_taken',
     );
     should((await w.directory.addSignIn('GITHUB_WORK', { place: site('github.com') })).account).equal('GITHUB_WORK');
-    const other = await w.directory.addSignIn('GITHUB', { place: terminal('sudo', 'kirin-box') });
+    const other = await w.directory.addSignIn('GITHUB', { place: terminal('sudo', 'studio-box') });
     should(await refusal(w.directory.putSignIn(other.id, { place: site('github.com') }))).equal('place_taken');
-    should(await refusal(w.directory.addSignIn('GITHUB', { place: terminal('sudo', 'kirin-box') }))).equal(
+    should(await refusal(w.directory.addSignIn('GITHUB', { place: terminal('sudo', 'studio-box') }))).equal(
       'place_taken',
     );
     // Changing a sign-in onto its own place is not a clash.
@@ -68,7 +68,7 @@ describe('a via link never dangles or loops', () => {
     await w.directory.putAccount('SITE', { label: 'Site' });
     await w.directory.putAccount('NOSITE', { label: 'Terminal only' });
     const google = await w.directory.addSignIn('GOOGLE', { place: site('accounts.google.com') });
-    await w.directory.addSignIn('NOSITE', { place: terminal('sudo', 'kirin-box') });
+    await w.directory.addSignIn('NOSITE', { place: terminal('sudo', 'studio-box') });
     return { ...w, google };
   }
 
@@ -101,12 +101,12 @@ describe('a via link never dangles or loops', () => {
     should(await refusal(w.directory.removeSignIn(w.google.id))).equal('bad_via');
     should(JSON.stringify(w.index.document)).equal(committed);
 
-    await w.directory.renameAccount('GOOGLE', 'GOOGLE_KIRIN');
+    await w.directory.renameAccount('GOOGLE', 'GOOGLE_SAM');
     should((await w.directory.list()).signIns.find(each => each.id === linked.id)?.method).deepEqual({
       kind: 'google',
-      via: 'GOOGLE_KIRIN',
+      via: 'GOOGLE_SAM',
     });
-    should(await w.directory.removeAccount('GOOGLE_KIRIN')).be.true();
+    should(await w.directory.removeAccount('GOOGLE_SAM')).be.true();
     should((await w.directory.list()).signIns.find(each => each.id === linked.id)?.method).deepEqual({
       kind: 'google',
     });
@@ -116,14 +116,14 @@ describe('a via link never dangles or loops', () => {
 describe('these look like one account', () => {
   async function lookAlikes() {
     const w = world();
-    await w.directory.putAccount('GITHUB', { label: 'GitHub', username: 'kirin', password: 'same-UNIQUE-pw-1' });
+    await w.directory.putAccount('GITHUB', { label: 'GitHub', username: 'sam', password: 'same-example-pw-1' });
     await w.directory.putAccount('GH_BOX', {
-      label: 'gh on kirin-box',
-      username: ' Kirin ',
-      password: 'same-UNIQUE-pw-1',
+      label: 'gh on studio-box',
+      username: ' Sam ',
+      password: 'same-example-pw-1',
     });
-    await w.directory.putAccount('OTHER', { label: 'Other', username: 'kirin', password: 'other-UNIQUE-pw-2' });
-    await w.directory.putAccount('NOBODY', { label: 'Nobody', password: 'same-UNIQUE-pw-1' });
+    await w.directory.putAccount('OTHER', { label: 'Other', username: 'sam', password: 'other-example-pw-2' });
+    await w.directory.putAccount('NOBODY', { label: 'Nobody', password: 'same-example-pw-1' });
     return w;
   }
 
@@ -139,7 +139,7 @@ describe('these look like one account', () => {
 
   it('S82 should never answer a group holding a kept-apart pair, even through a third account (secrev-r1-2 L4)', async () => {
     const w = await lookAlikes();
-    await w.directory.putAccount('THIRD', { label: 'Third', username: 'KIRIN', password: 'same-UNIQUE-pw-1' });
+    await w.directory.putAccount('THIRD', { label: 'Third', username: 'SAM', password: 'same-example-pw-1' });
     should(await w.vault.lookAlike()).deepEqual([['GH_BOX', 'GITHUB', 'THIRD']]);
 
     await w.directory.apart('GITHUB', 'THIRD');
@@ -161,16 +161,16 @@ describe('these look like one account', () => {
 });
 
 describe('merging two accounts', () => {
-  async function pair(fromPassword = 'same-UNIQUE-pw-1') {
+  async function pair(fromPassword = 'same-example-pw-1') {
     const w = world();
-    await w.directory.putAccount('KEEP', { label: 'GitHub', username: 'kirin', password: 'same-UNIQUE-pw-1' });
-    await w.directory.putAccount('FROM', { label: 'gh', username: 'kirin', password: fromPassword });
+    await w.directory.putAccount('KEEP', { label: 'GitHub', username: 'sam', password: 'same-example-pw-1' });
+    await w.directory.putAccount('FROM', { label: 'gh', username: 'sam', password: fromPassword });
     const logins = new LoginDirectory(w.index, w.sealed, new FakeSecretCipher(), CLOCK);
     // FROM's seed, saved the way the passkey-bound commit saves one.
     await plantSeed(logins.accounts, 'FROM', SEED);
     await w.directory.addSignIn('KEEP', { place: site('github.com') });
     const moved = await w.directory.addSignIn('FROM', {
-      place: terminal('gh', 'kirin-box'),
+      place: terminal('gh', 'studio-box'),
       recipe: 'Run gh auth login as [[FROM]]',
     });
     await w.directory.putAccount('SITE', { label: 'Site' });
@@ -193,14 +193,14 @@ describe('merging two accounts', () => {
     should(listing.signIns.find(each => each.id === w.moved.id)?.recipe).equal('Run gh auth login as [[KEEP]]');
     should(listing.signIns.find(each => each.id === w.linked.id)?.method).deepEqual({ kind: 'github', via: 'KEEP' });
     // One password (they were the same), the seed is KEEP's now, and FROM's ciphertext is gone.
-    should(await w.vault.fill('KEEP', 'password', 0)).equal('same-UNIQUE-pw-1');
+    should(await w.vault.fill('KEEP', 'password', 0)).equal('same-example-pw-1');
     should(await w.vault.fill('KEEP', 'totp', 0)).equal(totpCode(SEED, TotpParametersSchema.parse({}), 0) as string);
     const keepKey = w.index.accounts.accounts.KEEP?.key as string;
     should(Object.keys((await w.sealed.read())?.entries ?? {}).every(name => name.startsWith(keepKey))).be.true();
   });
 
   it('S83 should refuse, losing nothing, when the two accounts keep different passwords (secrev-r1-2 M1)', async () => {
-    const w = await pair('other-UNIQUE-pw-2');
+    const w = await pair('other-example-pw-2');
     const index = JSON.stringify(w.index.document);
     const sealed = JSON.stringify(await w.sealed.read());
 
@@ -212,15 +212,15 @@ describe('merging two accounts', () => {
     should(refused.message).containEql('different passwords');
     should(JSON.stringify(w.index.document)).equal(index);
     should(JSON.stringify(await w.sealed.read())).equal(sealed);
-    should(await w.vault.fill('FROM', 'password', 0)).equal('other-UNIQUE-pw-2');
-    should(await w.vault.fill('KEEP', 'password', 0)).equal('same-UNIQUE-pw-1');
+    should(await w.vault.fill('FROM', 'password', 0)).equal('other-example-pw-2');
+    should(await w.vault.fill('KEEP', 'password', 0)).equal('same-example-pw-1');
   });
 
   it("should take FROM's password when KEEP has none", async () => {
     const w = await pair();
     await w.directory.putAccount('KEEP', { password: null });
     await w.directory.merge('KEEP', 'FROM');
-    should(await w.vault.fill('KEEP', 'password', 0)).equal('same-UNIQUE-pw-1');
+    should(await w.vault.fill('KEEP', 'password', 0)).equal('same-example-pw-1');
   });
 
   it("should never drop FROM's seed when KEEP has a key of the same label that holds no seed", async () => {

@@ -78,7 +78,7 @@ describe('pathShape', () => {
     ['/tmp/secret-project/state.json', '/tmp/…/state.json'],
     ['/Volumes/Work/client-x/src/app-2026-10-21.ts', '/Volumes/…/app-<date>.ts'],
     ['/home/other/file', '/home/…/file'],
-    ['/home/kirinextra/file', '/home/…/file'],
+    ['/home/samextra/file', '/home/…/file'],
     ['/-secret', '/<project>'],
   ])(
     'should keep only the first segment and the file name of a non-system path outside home (%s -> %s)',

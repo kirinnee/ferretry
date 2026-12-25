@@ -183,7 +183,7 @@ describe('browser page acts — click', () => {
     // Arrange: Google's chooser tile, a tile with two emails, a Next button, and a tile whose host cannot be read.
     const tile = new FakePage();
     tile.host = 'Accounts.Google.com';
-    tile.text = 'Sam Ng\nErnest@Acorn.tech\nSigned out';
+    tile.text = 'Sam Ng\nSam@Acorn.example\nSigned out';
     const two = new FakePage();
     two.host = 'accounts.google.com';
     two.text = 'a@x.com or b@x.com';

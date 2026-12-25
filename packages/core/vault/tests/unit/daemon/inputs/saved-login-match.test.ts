@@ -513,13 +513,13 @@ describe('who the page is signing in', () => {
     });
     should(saved.typedUsername).equal('sam@acorn.example');
     // Save as suggests a NEW account named for who is signing in, never the saved one.
-    should(saved.newAccount).deepEqual({ id: 'GOOGLE_ERNEST', label: 'Google · sam@acorn.example' });
+    should(saved.newAccount).deepEqual({ id: 'GOOGLE_SAM', label: 'Google · sam@acorn.example' });
     should(saved.suggest).deepEqual(saved.newAccount);
   });
 
   it('should keep the one-tap when the page signs in the saved account’s own username, whatever its case', () => {
     const saved = savedFor('secret', GOOGLE, listing([sam()], [site('ACCOUNTS_GOOGLE_COM', [GOOGLE])]), {
-      typedUsername: '  KirinNee97@gmail.com ',
+      typedUsername: '  Sam-Oss@mail.example ',
     });
 
     should(offersOf(saved)).deepEqual([['ACCOUNTS_GOOGLE_COM', true, 'only']]);

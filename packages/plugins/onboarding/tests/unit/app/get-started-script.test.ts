@@ -125,7 +125,7 @@ describe('the stamped page', () => {
     const preview = stampGetStarted(source, '5.0.0', undefined);
     const lines = commands(preview);
     for (const line of lines) {
-      expect(line).not.toMatch(/github:sam-oss\/ferretry(?![\w/])/u); // the plain flake is main: version 4
+      expect(line).not.toMatch(/github:kirinnee\/ferretry(?![\w/])/u); // the plain flake is main: version 4
       expect(line).not.toMatch(/brew (install|tap)/u); // Homebrew has no 5.0 cask yet
       expect(line).not.toContain('ferretry@4');
       expect(line).not.toContain('ferretry@5');
@@ -246,7 +246,7 @@ describe('the stamped page', () => {
       .split('\n')
       .filter(line => /nix (profile install|run|shell)|ferretry\.url/u.test(line));
     expect(installLines.length).toBeGreaterThan(0);
-    for (const line of installLines) expect(line).not.toMatch(/github:sam-oss\/ferretry(?![\w/])/u);
+    for (const line of installLines) expect(line).not.toMatch(/github:kirinnee\/ferretry(?![\w/])/u);
     // A release build links the plain file, and says every option is there; a preview says what is true.
     expect(preview).toContain("The preview's options are in");
     expect(preview).not.toContain('Every option is in');

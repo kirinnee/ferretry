@@ -81,7 +81,7 @@ describe('samePr', () => {
   it('should match one PR in any case of its owner and repository, and nothing that is not a PR URL', () => {
     should(samePr(URL, 'https://github.com/KirinNee/Ferretry/pull/940')).be.true();
     should(samePr(URL, 'https://github.com/kirinnee/ferretry/pull/941')).be.false();
-    should(samePr(URL, 'https://github.com/kirinnee/other/pull/940')).be.false();
+    should(samePr(URL, 'https://github.com/sam-oss/other/pull/940')).be.false();
     should(samePr(URL, 'not a url')).be.false();
   });
 });

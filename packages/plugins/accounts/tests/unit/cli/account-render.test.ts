@@ -284,12 +284,12 @@ describe('renderDefaults', () => {
     const text = renderDefaults({
       sites: { 'github.com': 'GITHUB_WORK' },
       projects: { ferretry: { 'vercel.com': 'VERCEL_WORK' } },
-      folders: { '~/scratch': { 'sudo@studio-box': 'SUDO_KIRIN' } },
+      folders: { '~/scratch': { 'sudo@studio-box': 'SUDO_SAM' } },
     });
     should(text.split('\n')).eql([
       'github.com -> GITHUB_WORK  (every session on this machine)',
       'vercel.com -> VERCEL_WORK  (project ferretry)',
-      'sudo@studio-box -> SUDO_KIRIN  (folder ~/scratch)',
+      'sudo@studio-box -> SUDO_SAM  (folder ~/scratch)',
     ]);
   });
 });

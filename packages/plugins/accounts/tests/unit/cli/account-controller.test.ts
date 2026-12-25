@@ -59,7 +59,7 @@ describe('AccountController add', () => {
     should(said.at(-1)).startWith('Sign-in si_').and.containEql('site signs in on accounts.google.com');
 
     const withMethod = rig({ list: { ...LIST, accounts: [] }, hidden: [PASSWORD] });
-    await withMethod.controller.add('VERCEL_KIRIN', {
+    await withMethod.controller.add('VERCEL_SAM', {
       label: 'vercel',
       domain: ['vercel.com'],
       method: 'github',
@@ -322,12 +322,12 @@ describe('AccountController defaults', () => {
     });
     should(project.said[0]).containEql('(project ferretry)');
     const folder = rig();
-    await folder.controller.defaultSet('sudo@studio-box', 'SUDO_KIRIN', { folder: '~/scratch' });
+    await folder.controller.defaultSet('sudo@studio-box', 'SUDO_SAM', { folder: '~/scratch' });
     should(folder.gateway.calls[0]?.[1]).eql({
       scope: 'folders',
       within: '~/scratch',
       key: 'sudo@studio-box',
-      account: 'SUDO_KIRIN',
+      account: 'SUDO_SAM',
     });
     should(folder.said[0]).containEql('(folder ~/scratch)');
   });

@@ -6,7 +6,7 @@ import manifest from '../../manifest.ts';
 
 describe('the organization allowlist file', () => {
   test('is a list of GitHub organization names and nothing else: a stray key or a name that is not one is refused', () => {
-    expect(McpTrustConfigSchema.safeParse({ orgs: ['office', 'Kirinnee', 'a-b'] }).success).toBe(true);
+    expect(McpTrustConfigSchema.safeParse({ orgs: ['office', 'Sam-Oss', 'a-b'] }).success).toBe(true);
     expect(McpTrustConfigSchema.safeParse({}).success).toBe(true);
     for (const bad of [
       { orgs: ['-bad'] },

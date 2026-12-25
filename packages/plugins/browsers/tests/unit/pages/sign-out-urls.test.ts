@@ -35,7 +35,7 @@ describe('the known sign-out addresses a ferret page refuses', () => {
     for (const address of [
       'https://github.com/',
       'https://github.com/logout-help',
-      'https://github.com/kirinnee/logout',
+      'https://github.com/sam-oss/logout',
       'https://gist.github.com/logout',
       'https://evil.example/logout',
       'https://github.com.evil.example/logout',

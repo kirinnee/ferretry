@@ -84,7 +84,7 @@ describe('Appendix D: Save as, through the login directory', () => {
       'GITHUB',
       'GitHub',
       'github.com',
-      { username: 'KirinNee', password: 'synthetic-card-password-2' },
+      { username: 'Sam-Oss', password: 'synthetic-card-password-2' },
       'update',
       'sam-oss',
     );
@@ -97,7 +97,7 @@ describe('Appendix D: Save as, through the login directory', () => {
       ),
     ])
       should(refused.refusal).equal('invalid_change');
-    should(w.index.accounts.accounts.GITHUB?.username).equal('KirinNee');
+    should(w.index.accounts.accounts.GITHUB?.username).equal('Sam-Oss');
   });
 
   it('I144 should start on new: a handle an account already has is refused, and only Update overwrites a saved password', async () => {

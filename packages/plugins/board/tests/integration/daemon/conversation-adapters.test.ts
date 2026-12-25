@@ -130,8 +130,8 @@ describe('git asked about a working copy', () => {
   test('an ssh alias is resolved once with ssh -G to the host it really goes to, and a failed ssh falls back to the alias', async () => {
     const world = rig({
       '/a remote': spawned('git@work-gh:kirinnee/ferretry.git\n'),
-      '/b remote': spawned('git@work-gh:kirinnee/other.git\n'),
-      '/c remote': spawned('git@dead-alias:kirinnee/third.git\n'),
+      '/b remote': spawned('git@work-gh:sam-oss/other.git\n'),
+      '/c remote': spawned('git@dead-alias:sam-oss/third.git\n'),
       '-G work-gh': spawned('user git\nhostname github.com\nport 22\n'),
       '-G dead-alias': 'throw',
     });

@@ -40,7 +40,7 @@ describe('pollArguments', () => {
     );
     // A caller's string is a variable, never a piece of the query.
     should(query).not.containEql('evil');
-    should(field(args ?? [], 'owner')).equal('sam-oss');
+    should(field(args ?? [], 'owner')).equal('kirinnee');
     should(field(args ?? [], 'name')).equal('ferretry');
     should(field(args ?? [], 'b1')).equal('a") { evil }');
     // Every value is a raw field: `gh` never reads `-f` as a file.
