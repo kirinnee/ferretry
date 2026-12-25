@@ -291,7 +291,8 @@ export function attentionNudge(
   lastNudge?: string,
   byOwner = false,
 ): { readonly asks: readonly string[]; readonly message: string } | undefined {
-  if (subject.parent) return undefined;
+  // A helper reports to its lead; a ferret that works by itself never reaches the owner itself, so it is never told to use the agenda.
+  if (subject.parent || subject.mode === 'auto') return undefined;
   if (turn.opener.trimStart().startsWith(AGENDA_NUDGE_MARK)) return undefined;
   if (startedByNudge(turn.opener, lastNudge)) return undefined;
   const left = turn.discussed.filter(id => !turn.handled.includes(id));
@@ -455,7 +456,7 @@ export class AgendaTurnNudge {
   async check(ferret: string): Promise<boolean> {
     if (!this.ports.enabled()) return false;
     const subject = await this.ports.subject(ferret);
-    if (subject === undefined || subject.parent) return false;
+    if (subject === undefined || subject.parent || subject.mode === 'auto') return false;
     await this.ports.pause(AGENDA_NUDGE_SETTLE_MS);
     const mark = await this.ports.mark(ferret);
     const sends = await this.ports.sends(ferret);

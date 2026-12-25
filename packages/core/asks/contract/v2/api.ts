@@ -53,6 +53,8 @@ export type OwnerReach =
        * `false` means no one above can pass the question on, so Ferretry itself must (the standing item of Ferretry's own).
        */
       readonly interactiveAbove: boolean;
+      /** Present (`true`) when the ferret itself could not be read: nobody knows whether it works by itself, so a door raises nothing for it. */
+      readonly unreadable?: true;
     };
 
 /** What a notice is: a raise without a question's shape (no kind, options or fields). */

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { StubAsksV2, StubAsksV2Store } from '../../../../contract/testing/v2.ts';
 import { agendaContext } from '../../../../daemon/adapters/agenda-context.ts';
 import type { AgendaFerretsContext } from '../../../../contract/index.ts';
-import { ownerReachOf, type SubFerretDirectory } from '../../../../daemon/lib/sub-ferret/index.ts';
+import { ownerDoorRefusal, ownerReachOf, type SubFerretDirectory } from '../../../../daemon/lib/sub-ferret/index.ts';
 
 /**
  * MAY THIS FERRET REACH THE OWNER ITSELF: one rule, four rows for every shape of ferret. A ferret that works by itself (mode auto, a lead or
@@ -31,6 +31,8 @@ const directory = (rows: Record<string, Row>, over: Partial<SubFerretDirectory> 
   ...over,
 });
 const SAYS = 'You work by yourself, so you do not ask the owner.';
+const NO_LEAD =
+  "You work by yourself, so you do not ask the owner. Ferretry has put your question on the owner's agenda; you will be told the answer.";
 
 describe('ownerReachOf: the one rule', () => {
   test('an interactive ferret is allowed, with a lead or without one', async () => {
@@ -54,7 +56,7 @@ describe('ownerReachOf: the one rule', () => {
     const reach = await ownerReachOf(directory({ bo: { mode: 'auto' } }), 'bo');
     expect(reach).toEqual({
       allowed: false,
-      sentence: 'You work by yourself, so you do not ask the owner, and no ferret above you can pass it on.',
+      sentence: NO_LEAD,
       interactiveAbove: false,
     });
   });
@@ -136,7 +138,7 @@ describe('ownerReachOf: the one rule', () => {
     const reach = await ownerReachOf(allStopped, 'helper');
     expect(reach).toEqual({
       allowed: false,
-      sentence: 'You work by yourself, so you do not ask the owner, and no ferret above you can pass it on.',
+      sentence: NO_LEAD,
       interactiveAbove: false,
     });
     const unreadable = directory({ helper: { mode: 'auto', lead: 'ghost' } });
@@ -330,5 +332,53 @@ describe('the callsign and the task of a ferret, from the facts the program hold
     expect(await ctx.subFerrets.addressOf('tess')).toBe('tess-callsign');
     expect(await ctx.focus.focusOf('tess')).toEqual({ id: 'F12' });
     expect(await ctx.focus.focusOf('bo').catch(() => null)).toBeNull();
+  });
+});
+
+describe('ownerDoorRefusal: what a door says, and when Ferretry passes the question on', () => {
+  const held: Array<[string, string]> = [];
+  const hold = async (ferret: string, question: string): Promise<void> => void held.push([ferret, question]);
+  const WORDS = { words: 'May I delete the old build?' };
+
+  test('the owner’s own ferret passes (null); nothing is held', async () => {
+    held.length = 0;
+    const dir = directory({ ada: { mode: 'interactive', birth: 'person' } });
+    expect(await ownerDoorRefusal(dir, 'ada', WORDS, hold)).toBeNull();
+    expect(held).toEqual([]);
+  });
+
+  test('with a live lead above: the sentence only, nothing held (the ferret tells its lead itself)', async () => {
+    held.length = 0;
+    const dir = directory({ boss: { mode: 'interactive' }, tess: { mode: 'auto', lead: 'boss' } });
+    expect(await ownerDoorRefusal(dir, 'tess', WORDS, hold)).toContain('fy send call-boss');
+    expect(held).toEqual([]);
+  });
+
+  test('with nobody live above: Ferretry holds the whole question once and the sentence says so; a hold that is refused says why', async () => {
+    held.length = 0;
+    const dir = directory({ tess: { mode: 'auto' } });
+    expect(await ownerDoorRefusal(dir, 'tess', WORDS, hold)).toBe(NO_LEAD);
+    expect(held).toEqual([['tess', 'May I delete the old build?']]);
+    const full = await ownerDoorRefusal(dir, 'tess', WORDS, async () => Promise.reject(new Error('there is no room')));
+    expect(full).toContain('could not put your question on the agenda: there is no room');
+    expect(await ownerDoorRefusal(dir, 'tess', WORDS, async () => Promise.reject('x'))).toContain('try again shortly');
+  });
+
+  test('a ferret nobody can read, or a door with no way to hold: the sentence, nothing held', async () => {
+    held.length = 0;
+    const reach = await ownerReachOf(directory({}), 'ghost');
+    expect(reach).toMatchObject({ allowed: false, unreadable: true });
+    expect(await ownerDoorRefusal(directory({}), 'ghost', WORDS, hold)).toContain('cannot be read');
+    expect(await ownerDoorRefusal(directory({ tess: { mode: 'auto' } }), 'tess', WORDS, undefined)).toBe(NO_LEAD);
+    expect(held).toEqual([]);
+  });
+
+  test('a notice is refused and nothing is held for it (a ferret that works by itself sends no notices)', async () => {
+    held.length = 0;
+    const dir = directory({ tess: { mode: 'auto' } });
+    expect(await ownerDoorRefusal(dir, 'tess', { words: 'FYI', notice: true }, hold)).toContain(
+      'do not send the owner notices',
+    );
+    expect(held).toEqual([]);
   });
 });
