@@ -245,7 +245,7 @@ export function createRuntimesApi(deps: RuntimesApiDeps): Omit<
     const logins = await loginsById(deps.logins);
     const ready = await summariesOf(logins);
     // A runtime a login DERIVES and that cannot start only because that login ENDED (it needs sign-in): kept so a ferret on it can
-    // be moved, but never the default while another can start. Anything else that cannot start (a login Kirin switched off, a
+    // be moved, but never the default while another can start. Anything else that cannot start (a login the owner switched off, a
     // runtime file) stays as it was: a start on it is REFUSED, never silently sent to another login (maybe one paid per use).
     const waiting = (summary: RuntimeSummary | undefined): summary is RuntimeSummary =>
       summary !== undefined &&
