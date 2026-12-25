@@ -50,7 +50,7 @@ const rootOf = (folder: string): RootHandle =>
   }) as unknown as RootHandle;
 
 /** The real spawn, except that what `change` answers for a program and its script is made up. */
-type Change = (program: string, script: string) => Promise<unknown> | undefined;
+type Change = (program: string, args: readonly string[]) => Promise<unknown> | undefined;
 
 function fixture(change?: Change) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'fy-tries-rows-')));
@@ -68,7 +68,7 @@ function fixture(change?: Change) {
   const spawn = Object.create(real, {
     run: {
       value: async (program: string, args: readonly string[], options: never) =>
-        (await change?.(program, String(args[1] ?? ''))) ?? (await real.run(program, args, options)),
+        (await change?.(program, args)) ?? (await real.run(program, args, options)),
     },
   }) as SpawnPort;
   const tries = triesAdapter({
@@ -94,6 +94,8 @@ const generated = (folder: string): void => {
   mkdirSync(inner, { recursive: true });
   git(inner, 'init', '-q', '-b', 'main');
   writeFileSync(join(inner, 'page.txt'), 'made\n');
+  git(inner, 'add', 'page.txt');
+  git(inner, 'commit', '-q', '-m', 'from the generator');
 };
 
 describe('a run that lost the note of the commit it began on', () => {
@@ -126,8 +128,8 @@ describe('the id of what stands in a folder', () => {
 
 describe('git that answers with no words', () => {
   test('is named as that in the sentence, not left empty', async () => {
-    const f = fixture(async program =>
-      program === 'git' ? { exitCode: 1, signal: null, stdout: '', stderr: '' } : undefined,
+    const f = fixture(async (program, args) =>
+      program === 'git' && args.includes('worktree') ? { exitCode: 1, signal: null, stdout: '', stderr: '' } : undefined,
     );
 
     const made = await f.tries.open(f.run, f.base);
@@ -138,8 +140,8 @@ describe('git that answers with no words', () => {
 
 describe('a shell that cannot do its small jobs', () => {
   test('does not stop a snapshot because a file of its own stays (it is met again by the next look)', async () => {
-    const f = fixture(async (program, script) =>
-      program === 'sh' && /rm -f|find /u.test(script) ? await Promise.reject(new Error('no shell')) : undefined,
+    const f = fixture(async (program, args) =>
+      program === 'sh' && /rm -f|find /u.test(String(args[1])) ? await Promise.reject(new Error('no shell')) : undefined,
     );
     const folder = await opened(f);
     writeFileSync(join(folder.path, 'x.txt'), 'x\n');
@@ -149,13 +151,15 @@ describe('a shell that cannot do its small jobs', () => {
 
   test('says which folder could not be read when it cannot tell whether a repository inside holds files', async () => {
     for (const how of ['throws', 'fails'] as const) {
-      const f = fixture(async (program, script) => {
-        if (program !== 'sh' || !script.includes('ls -A')) return undefined;
+      const f = fixture(async (program, args) => {
+        if (program !== 'sh' || !String(args[1]).includes('ls -A')) return undefined;
         if (how === 'throws') throw new Error('no shell');
         return { exitCode: 2, signal: null, stdout: '', stderr: 'cannot list\n' };
       });
       const folder = await opened(f);
       generated(folder.path);
+      git(folder.path, 'add', 'app');
+      git(folder.path, 'commit', '-q', '-m', 'the builder commits a link');
 
       const made = await folder.squash('The page');
 
@@ -164,8 +168,8 @@ describe('a shell that cannot do its small jobs', () => {
   });
 
   test('says the git of a folder could not be taken away when it cannot be, and does not go on for ever', async () => {
-    const f = fixture(async (program, script) =>
-      program === 'sh' && script.includes('rm -rf') ? await Promise.reject(new Error('no shell')) : undefined,
+    const f = fixture(async (program, args) =>
+      program === 'sh' && String(args[1]).includes('rm -rf') ? await Promise.reject(new Error('no shell')) : undefined,
     );
     const folder = await opened(f);
     generated(folder.path);
