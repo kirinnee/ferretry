@@ -35,6 +35,20 @@ const processes = bunSpawn({ PATH: process.env.PATH ?? '', HOME: process.env.HOM
 const spawn = restrictSpawn('ferrets', ['git'], processes, undefined, pins, undefined, WORKTREE_GIT_READS);
 
 /** `ferret: false` stands NO ferret in the repository: the daemon has nothing but its project registry to reach it by. */
+/**
+ * The same restricted spawn over a REAL child whose search path holds no git at all: what a computer without git does. The error
+ * a missing program really raises (Bun's, through the kernel's wrappers) comes out of it, not a stand-in.
+ */
+export const spawnWithoutGit: typeof spawn = restrictSpawn(
+  'ferrets',
+  ['git'],
+  bunSpawn({ PATH: '/nonexistent-no-git', HOME: process.env.HOME ?? '' }),
+  undefined,
+  pins,
+  undefined,
+  WORKTREE_GIT_READS,
+);
+
 export interface WorktreeWorldOptions {
   readonly ferret?: boolean;
   readonly repoPins?: string[];

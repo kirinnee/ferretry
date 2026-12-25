@@ -12,7 +12,7 @@ import {
   WorktreeOperationQueue,
 } from '../../../../daemon/adapters/worktrees/index.ts';
 import { TestWorktreeClock } from '../../../support/daemon/host-io.ts';
-import { composeWorktreeWorld as compose } from '../../../support/daemon/worktree-world.ts';
+import { composeWorktreeWorld as compose, spawnWithoutGit } from '../../../support/daemon/worktree-world.ts';
 import { cleanupTempDirectories, tempDirectory } from '../support/repository.ts';
 
 /**
@@ -126,6 +126,22 @@ describe('createKernelWorktreeHostIo', () => {
         should((thrown as ApiError).message).containEql('sudo apt install git');
         should((thrown as ApiError).message).containEql('brew install git');
       }
+    });
+
+    it('should recognise a REAL missing git: a real child, a search path with no git in it', async () => {
+      const { repository, io } = await compose('really-no-git', {
+        spawn: spawnWithoutGit,
+        gitAdvice: async () => 'Install it with `brew install git`.',
+      });
+
+      const thrown = await io?.git.runBytes('git', ['status'], { cwd: repository.root }).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+
+      should(thrown).be.instanceof(ApiError);
+      should((thrown as ApiError).code).equal('git_not_installed');
+      should((thrown as ApiError).message).containEql('Install it with `brew install git`. Then run this again.');
     });
 
     it('should leave any other spawn failure as it was', async () => {

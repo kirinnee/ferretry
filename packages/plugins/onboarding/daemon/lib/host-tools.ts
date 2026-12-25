@@ -200,7 +200,7 @@ export async function readHostTools(probe: HostProbe): Promise<HostToolsView> {
   };
   const tools: HostToolRow[] = [
     await guarded('tmux', 'tmux', 'required', () => tmuxRow(probe)),
-    await guarded('git', 'git', 'required', () => gitRow(probe)),
+    await guarded('git', 'git', 'optional', () => gitRow(probe)),
     await guarded('chrome', 'Chrome', 'optional', () => chromeRow(probe)),
     ...(probe.platform === 'linux' ? [await guarded('x11', 'Xvfb and x11vnc', 'optional', () => x11Row(probe))] : []),
     await guarded('cloudflared', 'cloudflared', 'optional', () => cloudflaredRow(probe)),
