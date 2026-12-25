@@ -1,3 +1,5 @@
+import { appendFileSync, readFileSync } from 'node:fs';
+import { join as qlJoin2 } from 'node:path';
 import { MechanicalPrompts } from '../lib/mechanical-prompts.ts';
 import { trustedPromptFolder } from '../adapters/trusted-prompt-folder.ts';
 import { milliseconds } from '@ferretry/std';
@@ -235,7 +237,11 @@ function register({
         if (dialogLooking || stopped()) return;
         dialogLooking = true;
         try {
+          const qlC = process.cpuUsage(); const qlT = performance.now();
+          const qlRd = (): number => { const f = readFileSync('/proc/self/stat', 'utf8'); const r = f.slice(f.lastIndexOf(')') + 2).split(' '); return (Number(r[13]) + Number(r[14])) * 10; };
+          const qlK = qlRd();
           await dialogWatch.look((await currentConfig()).enabled);
+          { const c = process.cpuUsage(qlC); appendFileSync(qlJoin2(process.env.QL_OUT ?? '/tmp', 'ticks.jsonl'), JSON.stringify({ kind: 'dialog', at: Date.now(), wallMs: +(performance.now() - qlT).toFixed(1), selfCpuMs: +((c.user + c.system) / 1000).toFixed(1), kidsCpuMs: qlRd() - qlK }) + '\n'); }
         } catch (error) {
           kernel.log.warn('warden: a dialog look failed', { error: String(error) });
         } finally {

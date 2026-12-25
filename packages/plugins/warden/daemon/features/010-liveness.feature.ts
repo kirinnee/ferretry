@@ -1,3 +1,16 @@
+import { appendFileSync, readFileSync } from 'node:fs';
+import { join as qlJoin } from 'node:path';
+const qlG = (): any => ((globalThis as any).__ql ??= { live: 0, digest: 0, model: 0, tree: 0, capture: 0, calls: 0 });
+const qlTime = async <T,>(k: string, p: Promise<T>): Promise<T> => {
+  const t = performance.now();
+  try { return await p; } finally { qlG()[k] += performance.now() - t; }
+};
+const qlKids = (): number => { const f = readFileSync('/proc/self/stat', 'utf8'); const r = f.slice(f.lastIndexOf(')') + 2).split(' '); return (Number(r[13]) + Number(r[14])) * 10; };
+const qlSnap = () => ({ t: performance.now(), c: process.cpuUsage(), k: qlKids(), g: { ...qlG() } });
+const qlRecord = (kind: string, b: ReturnType<typeof qlSnap>): void => {
+  const c = process.cpuUsage(b.c); const g = qlG();
+  appendFileSync(qlJoin(process.env.QL_OUT ?? '/tmp', 'ticks.jsonl'), JSON.stringify({ kind, at: Date.now(), wallMs: +(performance.now() - b.t).toFixed(1), selfCpuMs: +((c.user + c.system) / 1000).toFixed(1), kidsCpuMs: qlKids() - b.k, live: +(g.live - b.g.live).toFixed(1), digest: +(g.digest - b.g.digest).toFixed(1), model: +(g.model - b.g.model).toFixed(1), tree: +(g.tree - b.g.tree).toFixed(1), capture: +(g.capture - b.g.capture).toFixed(1), calls: g.calls - b.g.calls }) + '\n');
+};
 import { milliseconds } from '@ferretry/std';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { livenessTargets, modelEvidence, transcriptDigest } from '../fleet.ts';
@@ -41,9 +54,9 @@ function register({
     const pane = terminals();
     if (pane === undefined) return {};
     const [sample, transcriptHash, model] = await Promise.all([
-      pane.liveness(target.id as FerretId).catch((): LivenessSample => ({})),
-      transcriptDigest(conversation, target.id as FerretId),
-      modelEvidence(conversation, target.id as FerretId),
+      qlTime('live', pane.liveness(target.id as FerretId).catch((): LivenessSample => ({}))),
+      qlTime('digest', transcriptDigest(conversation, target.id as FerretId)),
+      qlTime('model', modelEvidence(conversation, target.id as FerretId)),
     ]);
     return {
       ...sample,
@@ -119,7 +132,9 @@ function register({
           const config = await currentConfig();
           // Not allowed to nudge: a frozen verdict does not wait for a nudge that will never come (`reflexAssess`).
           const nudgeAllowed = config.enabled && config.mayActAlone.nudge;
+          const qlB = qlSnap();
           const events = await liveness.tick({ nudgeAllowed, interrupted: await late.service.interrupted() });
+          qlRecord('liveness', qlB);
           // Asked again INSIDE the serialized section, right before anything is typed, pressed or stopped.
           const result = await late.loop.exclusive(async () =>
             (await late.outage.offlineNow()) ? { nudges: [], frozen: false } : await late.service.reflex(events),

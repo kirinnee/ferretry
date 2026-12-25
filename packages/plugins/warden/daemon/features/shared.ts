@@ -51,7 +51,7 @@ import type { WardenHost } from '../subsystem-types.ts';
 export const stopwatch = { monotonicMs: (): number => performance.now() };
 
 /** How often the liveness monitor looks at every working ferret: kteam's own tick (today's). */
-export const WARDEN_LIVENESS_TICK_SECONDS = 30;
+export const WARDEN_LIVENESS_TICK_SECONDS = Number(process.env.QL_TICK ?? 30);
 
 /** How often the stop check looks for a stop whose grace has run out. */
 export const STOP_CHECK_TICK_SECONDS = 5;

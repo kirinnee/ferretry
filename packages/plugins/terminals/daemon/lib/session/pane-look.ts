@@ -116,13 +116,20 @@ export class PaneLook {
   /** One liveness look: the masked screen and the process tree, each total. Never throws. */
   async liveness(ferret: string): Promise<LivenessSample> {
     // `processes` is total: every failure of its ports is already an `unobservable` observation.
+    const qlT0 = performance.now();
     const observed = await this.processes(ferret);
+    const qlT1 = performance.now();
     // The SCREEN, not the scrollback: the work counters and background-terminal footer live on it, and any change to
     // the scrollback moves the screen too — at a fraction of the bytes per tick. Only a proved pane is read.
     const screen =
       observed.kind === 'observed' && observed.paneId !== undefined
         ? await this.ports.screen(observed.paneId).catch(() => undefined)
         : undefined;
+    const qlT2 = performance.now();
+    const qlG = ((globalThis as any).__ql ??= { live: 0, digest: 0, model: 0, tree: 0, capture: 0, calls: 0 });
+    qlG.tree += qlT1 - qlT0;
+    qlG.capture += qlT2 - qlT1;
+    qlG.calls += 1;
     const look: LivenessLook = {
       screen,
       ...lookAtPaneProcesses(observed.kind === 'observed' ? observed.processes : undefined),
