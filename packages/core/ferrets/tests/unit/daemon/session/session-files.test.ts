@@ -1139,6 +1139,10 @@ describe('the last state a ferret reported before it ended (the journal event se
     expect(await resumedWith([exited('awaiting_user')])).toBe(NOTHING);
   });
 
+  test('is unknown when the CLI was restarted after the exit: a restart line shows the exit is an older death\'s', async () => {
+    expect(await exitedWith([exited('awaiting_user'), { type: 'session.restarted', data: {} }])).toBe(NOTHING);
+  });
+
   test('is unknown after the owner stopped it: a stop is not a state it ended in', async () => {
     expect(await exitedWith([exited('awaiting_user'), { type: 'session.stopped', data: {} }])).toBe(NOTHING);
   });
