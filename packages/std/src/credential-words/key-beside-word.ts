@@ -54,8 +54,11 @@ const PLACEHOLDER_END = /(?:here|goes_here|placeholder|example)$/iu;
 /** A run of one character, a run of digits and separators, and a name of hump words (`getAccessToken`). */
 const ONE_CHARACTER = /^(.)\1*$/u;
 const DIGITS_ONLY = /^[\d.,_/=~+-]+$/u;
-// Words in hump case, with a short number between them (`Sha256Digest`, `getV2Token`): a name or a word, no key.
-const HUMP_WORDS = /^(?:[a-z]+|[A-Z][a-z]+)(?:\d{0,4}[A-Z][a-z]+)+$/u;
+const HUMP_WORDS = /^(?:[a-z]+(?:[A-Z][a-z]+)+|[A-Z][a-z]+(?:[A-Z][a-z]+)+)$/u;
+
+// Words of three letters or more with a short number between them (`Sha256Digest`): a word, no key. Words of one or two
+// letters are not asked for, so a key of such chunks (`Hq8Nw4Yc6`) is never read as words.
+const NUMBERED_WORDS = /^(?:[a-z]{3,}|[A-Z][a-z]{2,})(?:\d{1,4}[A-Z][a-z]{2,})+$/u;
 
 /** A value that ends like a file, or starts like a key FILE's name (`id_ed25519`): a place a key is kept in, no key. */
 const FILE_NAME = /(?:\.(?:pem|key|pub|json|crt|cer|p12|pfx|ppk|asc|gpg)$|^id_)/iu;
@@ -68,7 +71,13 @@ export function isKeyValue(value: string, min: number = KEY_MIN_LENGTH, strict =
   if (value.length < min || value.length > MAX_VALUE) return false;
   if (!KEY_LETTERS.test(value)) return false;
   if (value.startsWith('$') || PLACE.test(value)) return false;
-  if (ONE_CHARACTER.test(value) || DIGITS_ONLY.test(value) || HUMP_WORDS.test(value) || FILE_NAME.test(value))
+  if (
+    ONE_CHARACTER.test(value) ||
+    DIGITS_ONLY.test(value) ||
+    HUMP_WORDS.test(value) ||
+    NUMBERED_WORDS.test(value) ||
+    FILE_NAME.test(value)
+  )
     return false;
   if (PLACEHOLDER_START.test(value) && !/\d/u.test(value)) return false;
   if (PLACEHOLDER_END.test(value) && !/\d/u.test(value)) return false;

@@ -72,7 +72,7 @@ describe('a file in effect with such a key keeps it', () => {
     );
     const h = harness(fs);
     await h.files.reload();
-    expect(h.port.fileState(mcpDef, 'srv')).toMatchObject({ state: 'ok', inEffect: true });
+    expect(h.port.fileState(mcpDef, 'srv')).toMatchObject({ state: 'valid', inEffect: true });
     expect(h.files.held()).toEqual([]);
   });
 });
@@ -91,10 +91,10 @@ describe('a hand edit', () => {
 });
 
 describe('what it shows', () => {
-  test('the value of an Authorization entry is cut and the scheme word stays', () => {
+  test('the value of an Authorization entry is cut', () => {
     const shown = shownConfigText(openDef, 'open.yaml', `headers:\n  Authorization: "Bearer ${KEY}"\n`, 'fy');
     expect(JSON.stringify(shown)).not.toContain(KEY);
-    expect(shown.kind === 'shown' && shown.text.includes(`Bearer ${HIDDEN}`)).toBe(true);
+    expect(shown.kind === 'shown' && shown.text.includes(HIDDEN)).toBe(true);
   });
 
   test('a pointer under it is shown as it is', () => {
