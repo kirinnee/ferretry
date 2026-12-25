@@ -197,6 +197,7 @@ function paneProcessOf(
     ppid: row.ppid,
     argv: row.argv,
     startedSecondsAgo: Math.max(0, Math.floor((nowMs - row.startedAtMs) / 1000)),
+    ...(row.cpuSeconds === undefined ? {} : { cpuSeconds: row.cpuSeconds }),
     ...(known === undefined ? {} : { known }),
     listening: listening.has(row.pid),
   };

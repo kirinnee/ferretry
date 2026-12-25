@@ -37,6 +37,8 @@ export interface PaneProcess {
   readonly ppid?: number;
   readonly argv: string;
   readonly startedSecondsAgo?: number;
+  /** User + system processor time so far, seconds, when the host reports it. */
+  readonly cpuSeconds?: number;
   /** Set when provenance recognised it as the agent's own (the tools server, the harness, …). */
   readonly known?: { readonly kind: string };
   /** It holds a listening socket: a server. `undefined` where that could not be observed. */
@@ -139,6 +141,23 @@ function roleOf(
   return isShellProcess(entry.argv) ? 'command' : 'helper';
 }
 
+/** The youngest command's processor time over its whole tree and its program name (the first word, no path, no arguments). */
+function treeFacts(
+  command: PaneProcess,
+  processes: readonly PaneProcess[],
+): Pick<PaneWorkSummary, 'treeCpuMs' | 'commandName'> {
+  const members = new Set(subtreeOf(command.pid, processes));
+  const rows = processes.filter(entry => members.has(entry.pid));
+  const complete = rows.length > 0 && rows.every(entry => entry.cpuSeconds !== undefined);
+  const name = head(command.argv).split('/').at(-1) ?? '';
+  return {
+    ...(complete
+      ? { treeCpuMs: Math.round(rows.reduce((sum, entry) => sum + (entry.cpuSeconds ?? 0), 0) * 1000) }
+      : {}),
+    ...(name === '' ? {} : { commandName: name.slice(0, 60) }),
+  };
+}
+
 function subtreeOf(rootPid: number, processes: readonly PaneProcess[]): readonly number[] {
   const members = new Set([rootPid]);
   for (const entry of processes) if (entry.ppid !== undefined && members.has(entry.ppid)) members.add(entry.pid);
@@ -153,6 +172,10 @@ export interface PaneWorkSummary {
   readonly commandKey?: string;
   /** A browser the agent launched is still running. */
   readonly leftoverBrowser: boolean;
+  /** Processor time of the youngest command's whole tree, ms; absent unless EVERY row of it reported its time. */
+  readonly treeCpuMs?: number;
+  /** The program name of the youngest command (its first word without a path), never the rest of the command line. */
+  readonly commandName?: string;
 }
 
 /** Today's `paneWorkSummary` (the Warden's liveness look), over the same classifier. */
@@ -165,5 +188,6 @@ export function paneWorkSummary(processes: readonly PaneProcess[]): PaneWorkSumm
     toolCommand: youngest !== undefined,
     ...(youngest === undefined ? {} : { commandKey: `pid:${youngest.pid}` }),
     leftoverBrowser: view.leftoverBrowsers.length > 0,
+    ...(youngest === undefined ? {} : treeFacts(youngest, processes)),
   };
 }
