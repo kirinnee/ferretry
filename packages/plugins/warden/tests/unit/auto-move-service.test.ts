@@ -1951,6 +1951,29 @@ describe('WardenAutoMoveService: nowhere to go, so wait and resume at the reset'
         // Assert
         should(recorded.said).have.length(1);
       });
+
+      it('should treat a launch it cannot read as the same one: Claude keeps its five minutes, then one message', async () => {
+        // Arrange: Ferrets gives no launch key at all (it cannot be read), and Claude's own wait stands
+        let launch: string | undefined = 'launch-1';
+        const { recorded, sweep } = subject({
+          facts: async () => spent,
+          movedSince: () => 'waiting',
+          launchKeyOf: () => launch,
+        });
+        await sweep(NOW, config(), [driven(RESET)]);
+        launch = undefined;
+        const NEXT = RESET + 48 * 60 * MINUTE;
+        await sweep(NEXT - 20 * MINUTE, config(), [driven(NEXT)]);
+
+        // Act
+        await sweep(NEXT + MINUTE, config(), [driven(NEXT)]);
+        const before = recorded.said.length;
+        await sweep(NEXT + 5 * MINUTE, config(), [driven(NEXT)]);
+
+        // Assert: a launch not known is taken as the same one (nothing at one minute), and the five minutes end in one message
+        should(before).equal(0);
+        should(recorded.said).have.length(1);
+      });
     });
 
     it('should send nothing while the end of the transcript cannot be read, and go on at a later look when it can', async () => {
