@@ -37,12 +37,11 @@ import {
 import type { RoundRecord, RoundStore } from '../round-store.ts';
 import { reviewPlanOf } from '../rounds/assess.ts';
 import { type Checkpoint, runCheckpoint } from '../rounds/checkpoint.ts';
-import { HELPERS_LINE } from '../rounds/ended-leads.ts';
-import { clip } from '../rounds/lead-words.ts';
+import { helpersLines } from '../rounds/ended-helpers.ts';
 import type { Epoch, Ledger, OutboxEntry } from '../rounds/ledger.ts';
-import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
 import type { RoundBoard, RoundCommands, RoundGit, RoundLimits, TaskFacts } from '../rounds/ports.ts';
 import type { RunStore } from '../rounds/run-store.ts';
+import { busyCauseOf, type StepFailing } from '../rounds/step-failing.ts';
 import type { BookStore } from './book-store.ts';
 import { History, checkpointOf, redOf } from './history.ts';
 import { type NeedFacts, designOf, needView, openNeeds } from './needs.ts';
@@ -82,6 +81,8 @@ export interface EngineDeps {
   readonly results: LoopResults;
   readonly family: LoopParts['family'];
   readonly settings: (project: string) => RebuildSettings;
+  /** Says on the run that it does not move, and since when; its item for the owner is raised from there. */
+  readonly still: Pick<StepFailing, 'failed' | 'leadUnread' | 'busy' | 'worked'>;
   /** A run changed: whoever shows where it stands reads it afresh. */
   readonly changed: (task: string) => void;
   readonly nowMs: () => number;
@@ -162,6 +163,13 @@ interface Judged {
   readonly others: readonly string[];
 }
 
+/**
+ * Said to the lead of a run that an older program started with the loop that is gone, once, at the first look of this one. The run is ended
+ * as stopped (its ferrets are stopped as at every end) and stays readable; nothing is started in its place.
+ */
+const OLD_LOOP_GONE =
+  'an update took this older kind of loop away. Its ferrets are stopped and its work is still in the folder. Start the loop again if the task still needs one';
+
 export class RebuildEngine {
   private readonly keeper: Seats;
   private readonly history: History;
@@ -188,6 +196,8 @@ export class RebuildEngine {
   >();
   /** The runs whose last step met a trouble. */
   private readonly troubled = new Set<string>();
+  /** The runs that do not move, by their last step: a trouble, a lead nobody can read, no room on the computer. */
+  private readonly stands = new Set<string>();
   /** Why a start is put off, as last heard; whoever shows where a loop is asks for it. */
   private readonly putOff = new Map<string, string>();
   /** The finished runs somebody still works for: asked again at every look, however long ago they ended. */
@@ -198,6 +208,7 @@ export class RebuildEngine {
     this.history = new History(deps.rounds, deps.books);
   }
 
+  /** Not so: a run an older program started with the loop that is gone. */
   static owns(run: Pick<RoundRunRow, 'config'>): boolean {
     return run.config.loop === 'rebuild';
   }
@@ -210,7 +221,6 @@ export class RebuildEngine {
     // One that is still at it is enough: a stop may take a while, and looks must not queue up behind it.
     if (this.sweeping === undefined) void this.clear();
     for (const run of await this.deps.runs.active()) {
-      if (!RebuildEngine.owns(run)) continue;
       const under = this.driving.get(run.task);
       if (under !== undefined) under.again = true;
       else this.start(run.task);
@@ -232,7 +242,7 @@ export class RebuildEngine {
       try {
         for (let index = 0; index < MAX_STEPS; index += 1) {
           const run = await this.deps.runs.get(task);
-          if (run === undefined || run.state !== 'active' || !RebuildEngine.owns(run)) {
+          if (run === undefined || run.state !== 'active') {
             over = true;
             break;
           }
@@ -240,8 +250,10 @@ export class RebuildEngine {
           if (under !== undefined) [under.again, under.generation] = [false, run.generation];
           key = keyOf(run);
           this.troubled.delete(key);
+          this.stands.delete(key);
           const went = await this.step(run);
           if (!this.troubled.has(key)) this.troubles.delete(key);
+          if (!this.stands.has(key)) await this.deps.still.worked(run);
           if (went === 'waits' && this.driving.get(task)?.again !== true) break;
         }
       } catch (error) {
@@ -261,7 +273,9 @@ export class RebuildEngine {
     this.deps.warn('a loop step failed', { task, error });
     // Not even the run could be read: there is nothing to put a clock to, and nothing that could be ended.
     if (key === undefined) return;
-    this.raise(key, what);
+    this.troubleSince(key, what);
+    const generation = this.driving.get(task)?.generation;
+    if (generation !== undefined) await this.deps.still.failed({ task, generation });
     if (!this.overdue(key, what)) return;
     try {
       const run = await this.deps.runs.get(task);
@@ -277,6 +291,7 @@ export class RebuildEngine {
   // ── one step ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
   async step(run: RoundRunRow): Promise<Went> {
+    if (!RebuildEngine.owns(run)) return await this.end(run, 'stopped', OLD_LOOP_GONE);
     const { board, ferrets, rounds, books, nowMs } = this.deps;
     const round = await rounds.latestRound(run.task);
     // Asked before anything that may stop the loop: a build that passed is never lost to a deadline or a change while it is handed over.
@@ -286,7 +301,11 @@ export class RebuildEngine {
     if (facts === undefined) return await this.end(run, 'stopped', `${run.task} is gone from the board`);
     // Gone only in a complete roster: while the records are still loading after a restart, the run stays exactly as it is.
     const lead = await ferrets.leadStanding(run.lead);
-    if (lead === 'unknown') return 'waits';
+    if (lead === 'unknown') {
+      this.stands.add(keyOf(run));
+      await this.deps.still.leadUnread(run);
+      return 'waits';
+    }
     if (lead === 'gone') return await this.end(run, 'stopped', `the lead ${run.lead} no longer exists`);
     if (facts.stage !== undefined && BUILT_STAGES.includes(facts.stage))
       return await this.end(run, 'completed', `${run.task} was moved to ${facts.stage} without this loop`);
@@ -791,7 +810,7 @@ export class RebuildEngine {
   }
 
   private async nextRound(step: Step, sha: string, reasons: readonly string[]): Promise<Went> {
-    const landed = await this.deps.ledger.advance(epochOf(step), this.deps.nowMs(), [], undefined, {
+    const landed = await this.deps.ledger.advance(epochOf(step), this.deps.nowMs(), [], {
       head: sha,
       reasons: [...reasons],
     });
@@ -1007,6 +1026,11 @@ export class RebuildEngine {
     const isNew = this.putOff.get(key) !== why;
     this.putOff.set(key, why);
     if (isNew) this.deps.changed(step.run.task);
+    const noRoom = busyCauseOf(why);
+    if (noRoom !== undefined) {
+      this.stands.add(key);
+      await this.deps.still.busy(step.run, noRoom);
+    }
     await this.tell(
       step,
       `waits:${role}`,
@@ -1016,7 +1040,7 @@ export class RebuildEngine {
   }
 
   /** The clock of this one thing begins now, unless it runs already. */
-  private raise(key: string, what: string): void {
+  private troubleSince(key: string, what: string): void {
     this.troubled.add(key);
     this.putOff.delete(key);
     const clocks = this.troubles.get(key) ?? new Map<string, number>();
@@ -1039,7 +1063,9 @@ export class RebuildEngine {
 
   /** `then`: what the caller does when the time is over. */
   private async troubleOf(at: Pick<Step, 'run' | 'round'>, what: string, why: string, then: string): Promise<Went> {
-    this.raise(keyOf(at.run), what);
+    this.troubleSince(keyOf(at.run), what);
+    this.stands.add(keyOf(at.run));
+    await this.deps.still.failed(at.run);
     await this.tell(
       at,
       `trouble:${what}`,
@@ -1150,24 +1176,11 @@ export class RebuildEngine {
     return 'on';
   }
 
-  /** Which helpers stop with the run, told in the same write as its end. Nobody to stop: no line. */
   private async helpersLine(
     run: RoundRunRow,
-    { round, visit }: Pick<OutboxEntry, 'round' | 'visit'>,
+    at: Pick<OutboxEntry, 'round' | 'visit'>,
   ): Promise<readonly OutboxEntry[]> {
-    const helpers = await this.deps.family.helpersOf(run);
-    if (helpers.length === 0) return [];
-    const line = { round, visit, terminal: true, recipient: run.lead } as const;
-    const names = helpers.map(each => each.name).join(', ');
-    const text = `The loop is over, so the ferrets its workers started stop too: ${clip(names, 80)}. What they wrote is kept: see the notes of ${run.task}. To go on with one: ${SHOWN_COMMANDS.ferretResume()} (a message does not start it).`;
-    const named = helpers
-      .map(each => (each.folder === undefined ? each.name : `${each.name} (${each.folder})`))
-      .join(', ');
-    const all = `The ferrets that stopped with the loop, and their folders: ${named}. What they wrote in the loop’s own folder is kept with the build; a folder of their own stays.`;
-    return [
-      { ...line, kind: HELPERS_LINE, message: { type: 'text', text, note: false, wake: true } },
-      { ...line, kind: 'helpers-note', message: { type: 'text', text: all, note: true, wake: false } },
-    ];
+    return helpersLines(run, at, await this.deps.family.helpersOf(run));
   }
 
   /** The lead's or the owner's stop. The lead who asked is not woken about it. */

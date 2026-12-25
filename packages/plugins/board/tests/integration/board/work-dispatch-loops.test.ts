@@ -1,6 +1,6 @@
 /**
  * Work wiring E6 on the REAL stack: Board's planning tick on board.sqlite, the planner and the dispatcher, against Loops' REAL taker,
- * run store, rounds store, runner and service (the in-process worker-db double).
+ * run store, rounds store and engine (the in-process worker-db double).
  *
  * What the board owes a make task's rounds: the plan reserves the WHOLE weight of an active run (its helper, its builder or fixer and
  * its reviewers) from the moment the helper holds the task until the run ends, so a role Loops has not launched yet (between two Board
@@ -12,8 +12,8 @@ import should from 'should';
 import { roundRolesSource } from '../../../../loops/daemon/lib/rounds/round-roles-source.ts';
 import { workDispatchTaker } from '../../../../loops/daemon/lib/rounds/work-dispatch-taker.ts';
 import { SHOWN_COMMANDS } from '../../../../loops/contract/shown-commands.ts';
-import { facts, HEAD_A } from '../../../../loops/tests/support/rounds-facts.ts';
-import { NEED, type Rig, review, rig as roundsRig, toReviewing } from '../../../../loops/tests/support/rounds-rig.ts';
+import { facts } from '../../../../loops/tests/support/rounds-facts.ts';
+import { act, PROVED, rebuildRig } from '../../../../loops/tests/support/rebuild-rig.ts';
 import { roundStartCommand } from '../../../daemon/lib/work/rounds-by-hand.ts';
 import { NOW, PROJECT } from '../../support/board.ts';
 import { child, disposeRigs, roster, stored, top, world } from '../../support/work-dispatch-world.ts';
@@ -25,8 +25,6 @@ describe('the command a ferret is told after the owner’s yes', () => {
     should(roundStartCommand('F12')).equal(SHOWN_COMMANDS.roundStart('F12'));
   });
 });
-
-const LINT = { kind: 'read' as const, checks: [{ name: 'lint', sha: HEAD_A, status: 'pass' as const }] };
 
 const capacity = (project: number, machine = 12, dispatch: 'on' | 'off' = 'on') => ({
   dispatch,
@@ -42,8 +40,12 @@ const setup = async (
   config: ReturnType<typeof capacity>,
   over: { deadline?: string; kids?: boolean; busy?: readonly string[] } = {},
 ) => {
-  const loops = await roundsRig();
-  loops.fakes.task = facts({ holder: 'fy-lead' });
+  const loops = await rebuildRig(
+    fakes => {
+      fakes.task = facts({ holder: 'fy-lead' });
+    },
+    { folder: '/work/lead', runtimes: { builder: 'claude-build', reviewers: ['codex-review'] }, loop: 'rebuild' },
+  );
   const ferrets = roster(['lead', 'fy-lead', ...(over.busy ?? [])]);
   const made = await world(
     [
@@ -64,7 +66,7 @@ const setup = async (
   made.takers.push(
     workDispatchTaker({
       get: async () => await loops.run(),
-      stopRun: async (run, reason) => await loops.runner.stopRun(run, reason),
+      stopRun: async (_run, reason) => await loops.stop(reason),
     }),
   );
   const source = roundRolesSource(loops.rounds);
@@ -74,25 +76,15 @@ const setup = async (
   });
   /** Loops' own tick, then the roster learns which role ferrets Loops started and which ended. */
   const loopsTick = async (n = 1): Promise<void> => {
-    await loops.ticks(n);
-    for (const request of loops.fakes.started) {
-      const ferret = `fy-${request.requestId.split(':').slice(2).join('-')}`;
-      if (loops.fakes.standings.get(ferret) === 'live') ferrets.live.add(ferret);
+    for (let each = 0; each < n; each += 1) await loops.tick();
+    for (const { ferret, state } of loops.fakes.seated) {
+      if (state === 'live') ferrets.live.add(ferret);
       else ferrets.live.delete(ferret);
     }
   };
   /** The ferrets of the project that count against its cap: every live ferret but the topic's lead. */
   const working = (): string[] => [...ferrets.live].filter(id => id !== 'lead').sort();
   return { loops, ferrets, made, loopsTick, working };
-};
-
-/** Ticks Loops until round `n` has closed. */
-const untilClosed = async (r: Rig, tick: () => Promise<void>, n = 1): Promise<void> => {
-  for (let each = 0; each < 10; each += 1) {
-    if ((await r.round(n))?.state === 'closed') return;
-    await tick();
-  }
-  throw new Error(`round ${String(n)} did not close`);
 };
 
 describe('the capacity a make task’s rounds hold, on board.sqlite with the real Loops', () => {
@@ -117,7 +109,7 @@ describe('the capacity a make task’s rounds hold, on board.sqlite with the rea
     ['project', capacity(3)],
     ['machine', capacity(12, 3)],
   ])(
-    'r7 2: should hold the run’s reservation when its task is a PARENT with three ready children: the real runner never makes a fourth worker (%s cap 3)',
+    'r7 2: should hold the run’s reservation when its task is a PARENT with three ready children: the real loop never makes a fourth worker (%s cap 3)',
     async (_scope, config) => {
       // Arrange: F12 holds an active run and has three ready children; F13 and F14 are its siblings
       const s = await setup(config, { kids: true });
@@ -136,22 +128,29 @@ describe('the capacity a make task’s rounds hold, on board.sqlite with the rea
   it('should hold the same reservation ACROSS ROUNDS and under the MACHINE ceiling: the gap between two rounds is not a free slot (machine cap 3)', async () => {
     // Arrange: round 1 runs with its reviewer live
     const s = await setup(capacity(12, 3));
-    const reviewer = await toReviewing(s.loops, HEAD_A);
-    s.ferrets.live.add(reviewer);
+    await s.loopsTick();
+    await act(s.loops, {});
+    await s.loopsTick();
+    should(s.loops.fakes.live('review:').length).equal(1);
     should((await s.made.planner.tick()).dispatch?.started).deepEqual([]);
 
-    // Act: the round closes and its reviewer ends; round 2's roles are not launched yet
-    await review(s.loops, reviewer, 1, HEAD_A, 'ready', [NEED]);
-    s.loops.fakes.checks = LINT;
-    await untilClosed(s.loops, async () => await s.loopsTick());
-    s.loops.fakes.end(reviewer);
-    s.ferrets.live.delete(reviewer);
+    // Act: the round fails and closes, and round 2's builder has no place yet
+    for (let each = 0; each < 10 && (await s.loops.rounds.round('F12', 1))?.state !== 'closed'; each += 1) {
+      await act(s.loops, { review: () => ({ findings: [PROVED] }) });
+      if (s.loops.fakes.seated.some(seat => seat.slot === 'dampener' && seat.state === 'ended'))
+        s.loops.fakes.refusal = { kind: 'waits', why: 'every place is taken' };
+      await s.loopsTick();
+    }
+    should((await s.loops.rounds.round('F12', 1))?.state).equal('closed');
+    should(s.loops.fakes.live()).deepEqual([]);
     const between = await s.made.planner.tick();
 
     // Assert: the run is still active, so its whole weight stays reserved: nothing else starts, the machine never holds more than 3
     should((await s.loops.run())?.state).equal('active');
     should(between.dispatch?.started).deepEqual([]);
+    s.loops.fakes.refusal = undefined;
     await s.loopsTick(2);
+    should(s.loops.fakes.live('builder').map(seat => seat.round)).deepEqual([2]);
     should((await s.made.planner.tick()).dispatch?.started).deepEqual([]);
     should(s.working().length).belowOrEqual(3);
   });
@@ -162,7 +161,7 @@ describe('the capacity a make task’s rounds hold, on board.sqlite with the rea
     should((await s.made.planner.tick()).dispatch?.started).deepEqual([]);
 
     // Act: the run ends (its lead stops the rounds)
-    await s.loops.service().stop({ kind: 'ferret', ferret: 'fy-lead' }, 'F12', { reason: 'I stop these rounds' });
+    await s.loops.stop('I stop these rounds');
     const out = await s.made.planner.tick();
 
     // Assert: F12's helper holds one slot, F13 and F14 take the other two, and the cap holds
@@ -182,23 +181,23 @@ describe('a run between two of its ferrets, on board.sqlite with the real Loops'
         ...facts({ holder: 'fy-lead' }),
         stage: (await stored(s.made.rig, 'F12'))?.work?.stage as never,
       });
-      await s.loops.ticks(2);
-      fakes.end(fakes.ferretOf(1, 'builder'));
-      fakes.head = { ok: true, value: HEAD_A };
+      await s.loops.tick();
+      await act(s.loops, {});
       s.ferrets.live.delete('fy-lead');
-      fakes.gateRefusal = 'every place is taken';
+      fakes.refusal = { kind: 'waits', why: 'every place is taken' };
 
       // Act: both look more than once while nothing is free
       const looks = [await s.made.planner.tick(), await s.made.planner.tick()];
-      await s.loops.ticks(3);
+      for (let each = 0; each < 3; each += 1) await s.loops.tick();
+      should(fakes.live()).deepEqual([]);
 
       // Assert: the run stands, and its reviewer starts once a place is free
       for (const out of looks) should(out.stalled).deepEqual([]);
       should((await stored(s.made.rig, 'F12'))?.work?.stage).equal('work');
       should((await s.loops.run())?.state).equal('active');
-      fakes.gateRefusal = undefined;
-      await s.loops.ticks(2);
-      should(fakes.standings.get(fakes.ferretOf(1, 'reviewer-0'))).equal('live');
+      fakes.refusal = undefined;
+      await s.loops.tick();
+      should(fakes.live('review:').length).equal(1);
       should((await s.loops.run())?.state).equal('active');
     },
   );

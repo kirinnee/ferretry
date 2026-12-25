@@ -9,6 +9,7 @@ import { STORED_ROLE } from '../../../contract/index.ts';
 import { MAX_LAUNCH_FAILURES } from '../rounds/design-store.ts';
 import type { Epoch, Ledger } from '../rounds/ledger.ts';
 import { idOfNextLaunch, launchNumber } from '../rounds/start-again.ts';
+import { inLine } from './line-words.ts';
 import type { LoopFerrets, SeatStop } from './ports.ts';
 import type { SeatRow, SeatStore } from './seat-store.ts';
 
@@ -63,8 +64,6 @@ export type SeatState =
 export type TurnState =
   | SeatState
   | { readonly kind: 'ended'; readonly ferret: string; readonly overTime?: true; readonly stop?: SeatStop };
-
-const inLine = (waitsFor: string): string => `it stands in line for ${waitsFor}`;
 
 export class Seats {
   constructor(private readonly deps: SeatDeps) {}

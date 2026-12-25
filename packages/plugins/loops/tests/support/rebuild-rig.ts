@@ -21,6 +21,7 @@ import { createSeatWords } from '../../daemon/lib/rebuild/words.ts';
 import { RoundStore } from '../../daemon/lib/round-store.ts';
 import { Ledger } from '../../daemon/lib/rounds/ledger.ts';
 import { RunStore } from '../../daemon/lib/rounds/run-store.ts';
+import { StepFailing } from '../../daemon/lib/rounds/step-failing.ts';
 import { LoopsStore } from '../../daemon/lib/store.ts';
 import { Fakes } from './rounds-rig.ts';
 import { world } from './world.ts';
@@ -74,6 +75,8 @@ export class LoopFakes extends Fakes {
   /** Every new ferret stands in the start line with this word. */
   line: string | undefined;
   wakeRefused: string | undefined;
+  /** The words of the owner a seat is started with; a test lets it throw for a Board that cannot say them. */
+  ownerWords: () => Promise<string> = async () => 'Please refuse a blank name.';
   uncommitted = 0;
   /** Ferrets that do not stop when they are asked to. */
   stubborn = new Set<string>();
@@ -309,8 +312,14 @@ export async function rebuildRig(setup?: (fakes: LoopFakes) => void, config: Rou
     info: (what, detail) => void fakes.said.push(`${what} ${JSON.stringify(detail)}`),
     warn,
   });
+  const still = new StepFailing({
+    nowMs,
+    setReason: async (run, reason, requestId) => await runs.setReason(run, reason, requestId),
+    warn,
+  });
   const build = () =>
     new RebuildEngine({
+      still,
       rounds,
       runs,
       ledger,
@@ -338,7 +347,7 @@ export async function rebuildRig(setup?: (fakes: LoopFakes) => void, config: Rou
       },
       limits: fakes.limits,
       tries: fakes.tries,
-      words: createSeatWords({ ownerWords: async () => 'Please refuse a blank name.' }),
+      words: createSeatWords({ ownerWords: async () => await fakes.ownerWords() }),
       results: {
         passed: async (run, commit) => {
           if (fakes.resultError !== undefined) throw new Error(fakes.resultError);
@@ -356,7 +365,7 @@ export async function rebuildRig(setup?: (fakes: LoopFakes) => void, config: Rou
   await start();
   /** One look, until nobody has anything more to do at once. */
   const tick = async (): Promise<void> => {
-    // Today's runner looks at the ferrets of ended runs at each of its own ticks.
+    // The job around the loop looks at the ferrets of ended runs first.
     await family.look();
     await engine.tick();
     await engine.idle();
@@ -372,6 +381,7 @@ export async function rebuildRig(setup?: (fakes: LoopFakes) => void, config: Rou
     seats,
     now,
     whyWaits,
+    still,
     history: new History(rounds, books),
     start,
     tick,

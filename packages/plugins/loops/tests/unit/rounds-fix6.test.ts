@@ -1,32 +1,26 @@
 /**
- * E10 fix 6 (PR 3498 r6): CLOSURE IS EXACT.
+ * CLOSURE IS EXACT.
  *  - a verdict may address only a need that is OPEN in the ledger now: a closed id, a note, a duplicate and an unknown id are refused
  *    with a sentence naming the open needs;
- *  - addressing a need closes that finding and exactly the findings the dampener STORED as merged into it (`need_view`, written with
- *    the dampener's own grouping); a key is never matched at close time (r6 opus: a closed id re-expanded onto a later re-raise;
- *    r6 opus2: a reach-blocked or demoted note at the same place closed a need nobody addressed).
+ *  - addressing a need closes that finding and exactly the findings STORED as merged into it (`need_view`); a key is never matched at
+ *    close time, or an old id would close a later case, and a note at the same place would close a need nobody addressed.
  */
 import { describe, expect, test } from 'bun:test';
-import type { Finding } from '../../contract/index.ts';
 import { RoundAuthority } from '../../daemon/lib/round-authority.ts';
 import { RoundsService } from '../../daemon/lib/rounds-service.ts';
-import { needsLedger } from '../../daemon/lib/rounds/assess.ts';
-import { HEAD_A, HEAD_B, HEAD_C, facts } from '../support/rounds-facts.ts';
-import { NEED, review, rig, toReviewing, type Rig } from '../support/rounds-rig.ts';
+import { HEAD_A, HEAD_B, HEAD_C } from '../support/rounds-facts.ts';
+import { NEED, review, rig, toReviewing, visitWith, type Rig } from '../support/rounds-rig.ts';
 
 const HEAD_D = 'd'.repeat(40);
-const greenOn = (sha: string) => ({ kind: 'read' as const, checks: [{ name: 'lint', sha, status: 'pass' as const }] });
 const AT = { ...NEED, file: 'src/a.ts', line: 10 };
 
 /** The reviewer's own route, over the rig's store: who may speak is the real rule. */
 const verbs = (r: Rig) =>
   new RoundsService({
-    nowMs: () => Date.now(),
     store: r.rounds,
     authority: new RoundAuthority({
       roleOf: r.rounds.roleOf.bind(r.rounds),
       parentOf: async () => 'fy-lead',
-      issueOf: async () => undefined,
     }),
   });
 
@@ -57,45 +51,31 @@ const raise = async (r: Rig, reviewer: string, head: string, findings: readonly 
 };
 const resolved = (...ids: string[]): Addresses => ids.map(finding => ({ finding, outcome: 'resolved' }));
 
-describe('r6 opus: an address names an OPEN need, never a closed one', () => {
-  /** Visit 1 raises fnd-1; visit 2 resolves it; visit 3 (a revert) raises fnd-2 at the same place; visit 4 is green on D. */
+describe('an address names an OPEN need, never a closed one', () => {
+  /** Visit 1 raises fnd-1; visit 2 resolves it; visit 3 (a revert) raises fnd-2 at the same place; visit 4 is on D. */
   const fourVisits = async () => {
     const r = await rig();
     const reviewer = await toReviewing(r, HEAD_A);
     await review(r, reviewer, 1, HEAD_A, 'blocked', [AT]); // fnd-1, iss-1, visit 1
-    r.fakes.required = { kind: 'required', names: ['lint'] };
-    r.fakes.checks = { kind: 'read', checks: [] }; // CI pending: the round does not pass on B
-    r.fakes.head = { ok: true, value: HEAD_B };
-    await r.ticks(1); // visit 2
+    await visitWith(r, HEAD_B, ['fnd-1']); // visit 2
     expect(await say(r, reviewer, HEAD_B, resolved('fnd-1'))).toEqual({ status: 200, message: '' });
     expect(await r.rounds.closedNeeds('F12')).toEqual(new Set(['fnd-1']));
-    r.fakes.head = { ok: true, value: HEAD_C }; // C reverts the fix
-    await r.ticks(1); // visit 3
+    await visitWith(r, HEAD_C, []); // visit 3
     await review(r, reviewer, 1, HEAD_C, 'blocked', [{ ...AT, issue: 'iss-1', text: 'regressed on C' }]); // fnd-2
-    r.fakes.head = { ok: true, value: HEAD_D };
-    r.fakes.checks = greenOn(HEAD_D);
-    await r.ticks(1); // visit 4: the wake lists fnd-2 only
+    await visitWith(r, HEAD_D, ['fnd-2']); // visit 4
     return { r, reviewer };
   };
 
   test('the reviewer’s old id is refused with the open needs named; fnd-2 stays open until its OWN id is addressed', async () => {
     const { r, reviewer } = await fourVisits();
-    const wake = r.fakes.sent.find(each => each.ferret === reviewer && each.message.includes(`moved to ${HEAD_D}`));
-    expect(wake?.message).toContain('fnd-2');
     // the old id, already closed on visit 2, says nothing about fnd-2
     expect(await say(r, reviewer, HEAD_D, resolved('fnd-1'))).toEqual({
       status: 422,
       message: 'fnd-1 is already closed; open needs: fnd-2',
     });
     expect(await r.rounds.closedNeeds('F12')).toEqual(new Set(['fnd-1']));
-    await r.ticks(3);
-    expect((await r.run())?.state).toBe('active'); // the regression was never re-checked
-    expect(r.fakes.moved).toEqual([]);
-    // its own id closes it, and then the run passes
     expect(await say(r, reviewer, HEAD_D, resolved('fnd-2'))).toEqual({ status: 200, message: '' });
     expect(await r.rounds.closedNeeds('F12')).toEqual(new Set(['fnd-1', 'fnd-2']));
-    await r.ticks(3);
-    expect((await r.run())?.state).toBe('passed');
   });
 
   test('the same visit saying it again is a no-op success; an id closed on an EARLIER visit is refused with "none" open', async () => {
@@ -111,65 +91,33 @@ describe('r6 opus: an address names an OPEN need, never a closed one', () => {
   });
 });
 
-describe('r6 opus2: a note the dampener never merged closes nothing, and is refused', () => {
-  test('P6a reach-blocked: a note at the need’s place (outside the diff, no reach path) is not an open need', async () => {
+describe('what nobody weighed as a need closes nothing, and is refused', () => {
+  test('a note at the need’s place is not an open need; even past the route it closes only what it names', async () => {
     const r = await rig();
     const reviewer = await toReviewing(r, HEAD_A);
-    await review(r, reviewer, 1, HEAD_A, 'blocked', [AT]); // fnd-1: an in-diff NEED
-    await raise(r, reviewer, HEAD_A, [
-      { ...AT, issue: 'iss-1', text: 'note: reached from elsewhere', outsideDiff: true }, // fnd-2: a NOTE, its own group
-    ]);
-    r.fakes.required = { kind: 'required', names: ['lint'] };
-    r.fakes.checks = greenOn(HEAD_B);
-    r.fakes.head = { ok: true, value: HEAD_B };
-    await r.ticks(1);
+    await review(r, reviewer, 1, HEAD_A, 'blocked', [AT]); // fnd-1
+    await raise(r, reviewer, HEAD_A, [{ ...AT, issue: 'iss-1', text: 'reached from elsewhere', outsideDiff: true }]);
+    await visitWith(r, HEAD_B, ['fnd-1']);
     expect(await say(r, reviewer, HEAD_B, resolved('fnd-2'))).toEqual({
       status: 422,
       message: 'fnd-2 is not an open need of F12 (it is a note, a ruled need or not yet read); open needs: fnd-1',
     });
     expect(await r.rounds.closedNeeds('F12')).toEqual(new Set());
-    // even a verdict that got past the route (the store is the last word) closes only what it names, never the sibling by key
     await review(r, reviewer, 1, HEAD_B, 'ready', [], resolved('fnd-2'));
     expect(await r.rounds.closedNeeds('F12')).toEqual(new Set(['fnd-2']));
-    await r.ticks(3);
-    expect((await r.run())?.state).toBe('active');
-    expect(r.fakes.moved).toEqual([]);
-  });
-
-  test('a performance note that names no ranked parameter is not an open need, and closes no performance need at its place', async () => {
-    const r = await rig(undefined, fakes => {
-      fakes.task = facts({ performance: { params: ['latency'], mode: 'absolute' } });
-    });
-    const reviewer = await toReviewing(r, HEAD_A);
-    const perf = { ...AT, lens: 'performance' };
-    await review(r, reviewer, 1, HEAD_A, 'blocked', [{ ...perf, text: 'the write path doubles latency' }]); // fnd-1: cites latency
-    await raise(r, reviewer, HEAD_A, [{ ...perf, issue: 'iss-1', text: 'this looks slow' }]); // fnd-2: demoted to a note
-    r.fakes.required = { kind: 'required', names: ['lint'] };
-    r.fakes.checks = greenOn(HEAD_B);
-    r.fakes.head = { ok: true, value: HEAD_B };
-    await r.ticks(1);
-    const refused = await say(r, reviewer, HEAD_B, resolved('fnd-2'));
-    expect(refused.status).toBe(422);
-    expect(refused.message).toContain('fnd-2 is not an open need of F12');
-    expect(refused.message).toContain('open needs: fnd-1');
-    await review(r, reviewer, 1, HEAD_B, 'ready', [], resolved('fnd-2'));
-    expect(await r.rounds.closedNeeds('F12')).toEqual(new Set(['fnd-2']));
-    await r.ticks(3);
-    expect((await r.run())?.state).toBe('active');
   });
 
   test('an unknown id is refused', async () => {
     const r = await rig();
     const reviewer = await toReviewing(r, HEAD_A);
     await review(r, reviewer, 1, HEAD_A, 'blocked', [AT]); // fnd-1
-    r.fakes.head = { ok: true, value: HEAD_B };
-    await r.ticks(1);
+    await visitWith(r, HEAD_B, ['fnd-1']);
     expect((await say(r, reviewer, HEAD_B, resolved('fnd-9'))).message).toBe('fnd-9 is not a finding of F12');
   });
 });
 
 describe('closing follows the stored merge links and nothing else', () => {
-  test('a duplicate the dampener merged is closed with its need; its own id is refused, naming the need', async () => {
+  test('a duplicate that was merged is closed with its need; its own id is refused, naming the need', async () => {
     const r = await rig();
     const reviewer = await toReviewing(r, HEAD_A);
     await review(r, reviewer, 1, HEAD_A, 'blocked', [AT]); // fnd-1
@@ -177,8 +125,7 @@ describe('closing follows the stored merge links and nothing else', () => {
       { ...AT, issue: 'iss-1', text: 'the same place again' }, // fnd-2: merged into fnd-1
       { ...AT, issue: 'iss-1', line: 11, text: 'another line' }, // fnd-3: another place, its own need
     ]);
-    r.fakes.head = { ok: true, value: HEAD_B };
-    await r.ticks(1);
+    await visitWith(r, HEAD_B, ['fnd-1', 'fnd-3'], { 'fnd-2': 'fnd-1' });
     expect(await r.rounds.needView('F12')).toEqual({
       open: new Set(['fnd-1', 'fnd-3']),
       mergedInto: new Map([['fnd-2', 'fnd-1']]),
@@ -191,61 +138,18 @@ describe('closing follows the stored merge links and nothing else', () => {
     expect(await r.rounds.closedNeeds('F12')).toEqual(new Set(['fnd-1', 'fnd-2']));
   });
 
-  test('a duplicate raised AFTER the dampener last read the ledger is not closed with its twin', async () => {
+  test('a duplicate raised AFTER the needs were noted is not closed with its twin', async () => {
     const r = await rig();
     const reviewer = await toReviewing(r, HEAD_A);
     await review(r, reviewer, 1, HEAD_A, 'blocked', [AT]); // fnd-1, visit 1
-    r.fakes.required = { kind: 'required', names: ['lint'] };
-    r.fakes.checks = { kind: 'read', checks: [] };
-    r.fakes.head = { ok: true, value: HEAD_B };
-    await r.ticks(1); // visit 2: the view lists fnd-1 alone
+    await visitWith(r, HEAD_B, ['fnd-1']); // visit 2
     await raise(r, reviewer, HEAD_B, [{ ...AT, issue: 'iss-1', text: 'seen again on B' }]); // fnd-2, visit 2
     expect(await say(r, reviewer, HEAD_B, resolved('fnd-1'))).toEqual({ status: 200, message: '' });
     expect(await r.rounds.closedNeeds('F12')).toEqual(new Set(['fnd-1']));
-    r.fakes.checks = greenOn(HEAD_B);
-    await r.ticks(3);
-    expect((await r.run())?.state).toBe('active');
-    expect((await r.rounds.needView('F12')).open).toEqual(new Set(['fnd-2']));
   });
 });
 
-describe('the open-needs view the runner keeps', () => {
-  const found = (over: Partial<Finding>): Finding => ({
-    id: 'fnd-1',
-    issue: 'iss-1',
-    reviewer: 'fy-r',
-    lens: 'rules',
-    severity: 'high',
-    text: 'a blank name writes a row',
-    evidence: [{ kind: 'test', detail: 'blank.test.ts: writes a row' }],
-    outsideDiff: false,
-    file: 'src/a.ts',
-    line: 10,
-    ...over,
-  });
-  const view = (findings: readonly Finding[], closed: readonly string[] = [], rankedParams?: readonly string[]) =>
-    needsLedger({ rounds: [{ n: 1, findings, missed: false }], rulings: [], rankedParams, closed: new Set(closed) })
-      .view;
-
-  test('each open need once, and each finding merged into one; a note, a demoted need and a closed need have no row', () => {
-    const lead = found({ id: 'fnd-1' });
-    const twin = found({ id: 'fnd-2', text: 'again' });
-    const note = found({ id: 'fnd-3', outsideDiff: true, text: 'note' });
-    const slow = found({ id: 'fnd-4', lens: 'performance', text: 'looks slow', file: 'src/p.ts' });
-    expect(view([lead, twin, note, slow], [], ['latency'])).toEqual([
-      { id: 'fnd-1', mergedInto: null },
-      { id: 'fnd-2', mergedInto: 'fnd-1' },
-    ]);
-    // two notes at one place are merged too, but no need is open there: no row
-    const noteTwin = found({ id: 'fnd-5', outsideDiff: true, text: 'note again', file: 'src/n.ts' });
-    const noteLead = found({ id: 'fnd-6', outsideDiff: true, text: 'note', file: 'src/n.ts' });
-    expect(view([noteLead, noteTwin])).toEqual([]);
-    // the lead closed: its twin is the open need now, with no link to anything
-    expect(view([lead, twin], ['fnd-1'])).toEqual([{ id: 'fnd-2', mergedInto: null }]);
-    // a finding merged into a need that is not open (closed) leaves no link behind
-    expect(view([lead, twin], ['fnd-1', 'fnd-2'])).toEqual([]);
-  });
-
+describe('the view of the open needs', () => {
   test('the view is read to its end (more rows than one page)', async () => {
     const r = await rig();
     r.w.db.exec(

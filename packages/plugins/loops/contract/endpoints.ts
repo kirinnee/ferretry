@@ -17,8 +17,6 @@ import { RoundRunRowSchema, RoundStartRequestSchema, RoundStopRequestSchema } fr
 import { RoundDetailSchema } from './round-detail.ts';
 import { RulingSchema } from './round/ruling.ts';
 import {
-  DesignAnswerSchema,
-  DesignRequestSchema,
   FindingsAnswerSchema,
   FindingsRequestSchema,
   RoundsAnswerSchema,
@@ -85,11 +83,6 @@ export const LoopsEndpoints = endpoints({
   submitVerdict: endpoint('POST /v1/rounds/:task/verdict', {
     ...text(VerdictRequestSchema),
     response: VerdictAnswerSchema,
-    names: task,
-  }),
-  submitDesign: endpoint('POST /v1/rounds/:task/design', {
-    ...text(DesignRequestSchema),
-    response: DesignAnswerSchema,
     names: task,
   }),
   /** The lead rules that a disputed need does not block. */

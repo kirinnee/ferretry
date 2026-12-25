@@ -1,7 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { agendaTexts, checkItemWords, checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
-import { DEFAULT_ROUND_CAP, MISSED_ROUNDS_LIMIT } from '@ferretry/plugin-loops/contract';
+import { DEFAULT_REBUILD, UNFINISHED_LIMIT } from '@ferretry/plugin-loops/contract';
 import { ROUNDS_STOPS } from '../../../contract/index.ts';
 import {
   AUTONOMY_ASK,
@@ -106,7 +106,7 @@ describe('AsksSpecAsks', () => {
     should(approve(1)).equal('Work starts.');
     // The sentence's numbers are the loops contract's own; it names no deadline, because nothing can give a task one.
     should(ROUNDS_STOPS).containEql(
-      `stop after ${String(DEFAULT_ROUND_CAP)} rounds, or after ${String(MISSED_ROUNDS_LIMIT)} that did not finish`,
+      `stop after ${String(DEFAULT_REBUILD.rounds)} rounds, or after ${String(UNFINISHED_LIMIT)} that did not finish`,
     );
     should(ROUNDS_STOPS).not.containEql('deadline');
     // The only limit a loop has is the login's, and the plan's item says nothing about money: no promise that is not true.
