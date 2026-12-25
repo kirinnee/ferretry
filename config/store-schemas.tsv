@@ -199,3 +199,4 @@ warden:jev-checks/*.json	json	1	0	d109f9ba4c6104f7b7ceaa8068cd041680735a07b8bd47
 warden:outages.json	json	1	0	007e263db880efab88c93ab15adf97c6cd6ea4d657d0e4eeb433cf4075376dae	initial
 warden:remembered.json	json	1	0	4efcc4a3831888709a07a5b8cb29446d3c12dd55250b3e1d064740bd46177e5e	initial
 warden:state.json	json	1	0	69014cdd8aef207438e238fe9a159020199308e39273f01e4084d007780547d0	initial
+warden:stops.json	json	1	0	e4b8eeb0b28f02f50aebdc6c4dd89ef35514b2ff5fac40aa0bdc8f253ffc582a	initial
