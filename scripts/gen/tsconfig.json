@@ -10,6 +10,7 @@
     "../validate/contract-consumes.ts",
     "../validate/contract-graph.ts",
     "../validate/chat-set-closed.ts",
+    "../validate/starts-off-closed.ts",
     "../validate/core-closed.ts",
     "../validate/route-security.ts",
     "../validate/glossary.ts",

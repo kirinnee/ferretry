@@ -3,6 +3,7 @@
  * changed. Driven through the real surface over a recording client; the only values are obvious fakes.
  */
 import { describe, expect, it } from 'bun:test';
+import { UnsavedChangesGuard } from '@ferretry/app';
 import { SecretsSurface } from '../../../app/features/secrets/secrets-surface.tsx';
 import { click, press, settle, typeInto } from '../../support/app/dom-form.ts';
 import { interact, mount, must } from '../../support/app/dom.ts';
@@ -171,6 +172,41 @@ describe('the Secrets page', () => {
       // Neither the page nor any call after the put carries the value again.
       expect(mounted.container.innerHTML).not.toContain(FAKE_VALUE);
       expect(JSON.stringify(calls.filter(each => each.init?.body === undefined))).not.toContain(FAKE_VALUE);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('leaving asks while a name or a value is typed, is told only that, and asks nothing once it is saved', async () => {
+    const { client } = daemon();
+    const before = JSON.stringify(window.history.state);
+    const mounted = await mount(
+      <UnsavedChangesGuard>
+        <SecretsSurface client={client} />
+      </UnsavedChangesGuard>,
+    );
+    await settle();
+    // The browser's own question on leaving: the guard cancels the event only while a form holds unsaved words.
+    const asks = (): boolean => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+    try {
+      const form = q(mounted.container, 'form');
+      const name = q<HTMLInputElement>(form, 'input:not([type=password])');
+      const value = q<HTMLInputElement>(form, 'input[type=password]');
+      expect(asks()).toBe(false);
+      await typeInto(name, 'new_token');
+      expect(asks()).toBe(true);
+      await typeInto(name, '');
+      expect(asks()).toBe(false);
+      await typeInto(value, FAKE_VALUE);
+      expect(asks()).toBe(true);
+      expect(document.documentElement.innerHTML).not.toContain(FAKE_VALUE);
+      expect(JSON.stringify(window.history.state)).toBe(before);
+      await typeInto(name, 'new_token');
+      await interact(() => {
+        q<HTMLButtonElement>(form, 'button[type=submit]').click();
+      });
+      await settle();
+      expect(asks()).toBe(false);
     } finally {
       await mounted.unmount();
     }

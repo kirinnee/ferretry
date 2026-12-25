@@ -53,6 +53,10 @@ const SELF_VALIDATING: ReadonlyMap<string, ReadonlySet<string>> = new Map([
       'topic unpin <id> <pin-id>',
       'request ls',
       'request end <id>',
+      'agenda rule add <words...>', // the owner's rules: each reads by name, so the shell refuses an unknown option for it
+      'agenda rule replace <id> <words...>',
+      'agenda rule drop <id>',
+      'agenda rules',
     ]),
   ],
   ['browsers', new Set<string>()], // `parseVerb` against each verb's flag table

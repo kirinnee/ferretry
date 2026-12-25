@@ -37,7 +37,7 @@ const ferrets = [
   ferretSummary({
     id: 'f-old',
     name: 'meghan',
-    folder: '/work/nitroso',
+    folder: '/work/lantern',
     state: 'stopped',
     stateAt: '2026-11-01T00:00:00.000Z',
   }),
@@ -167,7 +167,7 @@ describe('Ctrl+K at rest', () => {
     await settle();
     expect(changed()).toBeGreaterThan(0);
     const group = commandBarResults(sources, '').groups.find(one => one.heading === 'Ferrets');
-    expect(group?.entries.map(entry => entry.label)).toEqual(['Fix the command bar', 'nitroso']);
+    expect(group?.entries.map(entry => entry.label)).toEqual(['Fix the command bar', 'lantern']);
     went.length = 0;
     group?.entries[0]?.run();
     expect(went).toEqual(['/d/dm1/ferrets/f-live/chat']);
@@ -218,7 +218,7 @@ describe('typing in Ctrl+K', () => {
       commandBarResults(sources, query)
         .groups.filter(group => group.heading === 'Ferrets')
         .flatMap(group => group.entries.map(entry => entry.label));
-    expect(labels('meghan')).toEqual(['nitroso']);
+    expect(labels('meghan')).toEqual(['lantern']);
     expect(labels('ms-98')).toEqual(['Fix the command bar']);
     expect(labels('ferretry')).toEqual(['Fix the command bar']);
   });

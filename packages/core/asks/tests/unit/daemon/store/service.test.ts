@@ -288,6 +288,25 @@ describe('answers, closes and the machine’s own verbs', () => {
     expect(await vault.tell?.('s1', 'hello', 'send-1')).toBe('known');
     expect(await failure(vault.tell?.('s1', 'other', 'send-1'))).toBeInstanceOf(AskConflictError);
   });
+
+  test('tell: a send that asks to hold writes hold true AND the time it was told into one payload, and a plain send the time alone', async () => {
+    const rig = await fresh();
+    const vault = rig.service().view('vault');
+    await vault.tell?.('s1', 'a notice', 'held-1', { hold: true });
+    await vault.tell?.('s1', 'an order', 'plain-1');
+    const read = await rig
+      .db()
+      .read<{ effect_id: string; payload: string }>(
+        'SELECT effect_id, payload FROM outbox ORDER BY effect_id LIMIT 10',
+      );
+    const payloads = Object.fromEntries(
+      (read.ok ? read.value : []).map(row => [row.effect_id, JSON.parse(row.payload)]),
+    );
+    // `hold` keeps a stopped ferret stopped; `at` keeps one that was stopped AFTER the line from being started by it.
+    const at = expect.stringMatching(/^\d{4}-\d\d-\d\dT/u);
+    expect(payloads['tell:vault:held-1']).toEqual({ ferret: 's1', text: 'a notice', at, hold: true });
+    expect(payloads['tell:vault:plain-1']).toEqual({ ferret: 's1', text: 'an order', at });
+  });
 });
 
 describe('a store that keeps changing under the service, or is gone', () => {

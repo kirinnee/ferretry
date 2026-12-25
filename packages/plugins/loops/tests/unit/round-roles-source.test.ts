@@ -77,6 +77,12 @@ describe('the round roles Loops gives the board', () => {
     expect(roundRolesSource({ unendedRoles: async () => [] as never }).started).toBeUndefined();
   });
 
+  test('names the tasks a watch runs on, and does not guess when nobody gave it the watches', async () => {
+    const rounds = { unendedRoles: async () => [] as never };
+    expect(await roundRolesSource(rounds, undefined, async () => ['F7']).watched?.()).toEqual(['F7']);
+    expect(roundRolesSource(rounds).watched).toBeUndefined();
+  });
+
   test('lets a store failure through for the board to read as unknown capacity', async () => {
     const source = roundRolesSource({
       unendedRoles: async () => {
@@ -90,9 +96,13 @@ describe('the round roles Loops gives the board', () => {
 describe('Loops contributes its round roles to the board’s hook', () => {
   test('the daemon half answers board.round-roles with one source, “loops”', async () => {
     const w = await world();
-    const [contribution] = w.contribution('board.round-roles') as { id: string; item: { liveRoles: unknown } }[];
+    const [contribution] = w.contribution('board.round-roles') as {
+      id: string;
+      item: { liveRoles: unknown; watched(): Promise<unknown> };
+    }[];
     expect(contribution?.id).toBe('loops');
     expect(typeof contribution?.item.liveRoles).toBe('function');
+    expect(await contribution?.item.watched()).toEqual([]);
     await w.host.stop();
   });
 });

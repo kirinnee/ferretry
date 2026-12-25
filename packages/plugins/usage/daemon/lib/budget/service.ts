@@ -33,6 +33,8 @@ import { instantFromEpochMs } from '@ferretry/std';
 import type { BudgetPeriod, LoginBudget, Pause } from '../../../contract/index.ts';
 import { budgetStopReason } from '../../../contract/index.ts';
 import type { SpendMeter } from './meter.ts';
+import { hardCents } from './notice.ts';
+import { staleNoticeRefs } from './notice-standing.ts';
 import {
   type BudgetedLogin,
   budgetView,
@@ -44,6 +46,11 @@ import {
 
 /** What the configuration says about budgets now. */
 export interface BudgetConfig {
+  /**
+   * `false` when usage.yaml is not in effect (no file, or one that is broken and has no last good version): "no budgets" is then
+   * not something the owner decided, so no notice is closed on it. Absent means known.
+   */
+  readonly known?: boolean;
   /** The zone written in machine.yaml, or `undefined` for the host's own. */
   readonly timeZone?: string;
   readonly logins: readonly BudgetedLogin[];
@@ -109,12 +116,27 @@ export interface BudgetServicePorts {
   notify(notice: BudgetNotice): Promise<void>;
   /** The holds last published, kept so a restart starts from them; `undefined` when it cannot be kept. */
   readonly remember?: (holds: Readonly<Record<string, Pause>>) => Promise<void>;
-  /** The (login, period, period start) keys the owner was already told about. */
+  /**
+   * The owner's OPEN limit notices (the Asks items under the `budget:` key), to close the ones whose limit no longer holds
+   * (`notice-standing.ts`). Only open ones are listed: what the owner answered or dismissed is never touched. Absent: none are closed.
+   */
+  readonly notices?: {
+    open(): Promise<readonly { readonly ref: string; readonly id: string }[]>;
+    close(id: string): Promise<void>;
+    /**
+     * Whether what was SPENT is known whole (every ferret's record read). Absent or `false`: nothing is closed for being "no longer past
+     * the limit", because a short list reads as nothing spent; what the clock and the configuration know (a reset, a changed limit) still closes.
+     * (Absent is "not whole": the safe side.)
+     */
+    complete?(): Promise<boolean>;
+  };
+  /** The (login, period, period start, hard limit) keys the owner was already told about. */
   readonly told: { read(): Promise<readonly string[]>; write(keys: readonly string[]): Promise<void> };
 }
 
-const toldKey = (login: string, period: BudgetPeriod, startMs: number): string =>
-  `${login}|${period}|${instantFromEpochMs(startMs)}`;
+/** One per hard limit: after a raise, a second hit of the NEW limit in the same period is a new notice (the date stays the third part). */
+const toldKey = (login: string, period: BudgetPeriod, startMs: number, hardUsd: number): string =>
+  `${login}|${period}|${instantFromEpochMs(startMs)}|${String(hardCents(hardUsd))}`;
 
 export class BudgetService {
   #states: ReadonlyMap<string, LoginBudgetState> = new Map();
@@ -221,6 +243,53 @@ export class BudgetService {
         if (state.level === 'over_hard') await this.#enforce(state, holds).catch(() => undefined);
       }
     }
+    // OUTSIDE the tick: a slow or stuck Asks must never hold the hard limit (the next tick would join it and stop nothing).
+    this.#configKnown = config.known !== false;
+    if (this.#configKnown) this.#settleLater();
+  }
+
+  /** The closing of notices that is running, if one is: only ONE at a time, and never awaited by a tick. */
+  #settling: Promise<void> | undefined;
+  /** Whether the last tick read a configuration in effect (a `known: false` one closes nothing). */
+  #configKnown = false;
+
+  /** Waits for the closing of notices that a tick started (tests, and a shutdown that wants it done). */
+  async idle(): Promise<void> {
+    await this.#settling;
+  }
+
+  #settleLater(): void {
+    if (this.ports.notices === undefined || this.#settling !== undefined) return;
+    this.#settling = this.#settleNotices()
+      .catch(() => undefined)
+      .finally(() => {
+        this.#settling = undefined;
+      });
+  }
+
+  /**
+   * Close the owner's limit notices that are no longer true. Read from the items themselves on every tick (not from an event), so a
+   * restart between the raise and the close leaves nothing open; `staleNoticeRefs` names only what it KNOWS is over.
+   */
+  async #settleNotices(): Promise<void> {
+    const notices = this.ports.notices;
+    if (notices === undefined) return;
+    const open = await notices.open();
+    if (open.length === 0) return;
+    const whole = this.ports.meter.measured && notices.complete !== undefined && (await notices.complete());
+    // Judged by what stands NOW, after the list has answered: Asks may answer minutes late, and a limit raised and hit meanwhile has a new,
+    // true item in the list that the states of the tick that asked would close. And nothing is closed while no configuration is in effect.
+    if (!this.#configKnown) return;
+    const states = this.#states;
+    const stale = new Set(
+      staleNoticeRefs(
+        open.map(row => row.ref),
+        states,
+        whole,
+        this.ports.nowMs(),
+      ),
+    );
+    for (const row of open) if (stale.has(row.ref)) await notices.close(row.id).catch(() => undefined);
   }
 
   /** Stop what runs on a login past its hard limit, and tell the owner once per period. */
@@ -244,7 +313,7 @@ export class BudgetService {
         () => failed.push(session),
       );
     }
-    const key = toldKey(state.id, period, over.span.startMs);
+    const key = toldKey(state.id, period, over.span.startMs, over.limit.hard);
     if (this.#told.has(key)) return;
     const told = await this.ports.told.read().catch((): readonly string[] => []);
     if (told.includes(key)) {

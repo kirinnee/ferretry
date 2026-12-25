@@ -52,7 +52,7 @@ describe('the compaction hooks in the fixed layer', () => {
       'session sess-42',
       `${folderOf('sess-42')}/${ferretTurnFile(1)}`,
       'Your assignment',
-      'Your topics, if you have any',
+      'Your rules and topics, if you have any',
       'fy topic ls',
       'fy topic show <id>',
       'fy topic agenda show <id>',
@@ -95,14 +95,14 @@ const BASE_REABSORB = [
   'Before you continue, take back in everything you still owe:',
   `1. Your assignment: read the file \`${folderOf('sess-42')}/${ferretTurnFile(1)}\` if it is there (it is your first turn and names what to do) and follow it.`,
   '2. Your board task, if you have one: `fy task show <task id>` (add --yaml for the editable form); if you do not know the id, `fy board status` says whether the board is on.',
-  '3. Your topics, if you have any: `fy agenda all` prints them with every open item on one page; `fy topic ls` marks yours; `fy topic show <id>` for each of yours, `fy topic agenda show <id>` for each item.',
+  '3. Your rules and topics, if you have any: `fy agenda all` prints your rules in force and your topics with every open item on one page; `fy agenda rules` prints the rules alone; `fy topic ls` marks yours; `fy topic show <id>` for each of yours, `fy topic agenda show <id>` for each item.',
   '4. Your other open agenda items: `fy agenda ls`, then `fy agenda show <id>` for each.',
   '5. Messages you still owe a reply to: `fy transcript sess-42 --tail`, then answer with `fy reply <id> <text>`.',
   'Then carry on with your next step. Do not ask the owner for what your assignment or agenda already says.',
 ].join('\n');
 
 const BASE_KEEP =
-  'When you summarise this conversation, keep: your assignment and how far you are; your task id and its status (now, done so far, next); your topic ids and open agenda item ids; every message you still owe a reply to and who sent it; and the branch and PR links you own. After the compaction you will be told to read the assignment, the task, the agenda and the owed messages again, so the summary must name where each one is.';
+  'When you summarise this conversation, keep: your assignment and how far you are; your task id and its status (now, done so far, next); your topic ids and open agenda item ids; the rules in force from the owner (their ids and words); every message you still owe a reply to and who sent it; and the branch and PR links you own. After the compaction you will be told to read the assignment, the task, the agenda, the rules and the owed messages again, so the summary must name where each one is.';
 
 /** What Board hands a launch while it is on, in the words Board owns (its own test pins the same words). */
 const BOARD_ADDS = {
@@ -178,7 +178,7 @@ describe('the re-read hook hands over `fy agenda all`, and falls back to todayâ€
         should(out).containEql('This is session sess-42.');
         should(out).containEql(`${folderOf('sess-42')}/${ferretTurnFile(1)}`);
         should(out).containEql('fy transcript sess-42 --tail');
-        should(out).containEql('Your topics and your open agenda items are printed below');
+        should(out).containEql('Your rules, topics and open agenda items are printed below');
         should(out).containEql('A107  [choice]  ANSWERED, your turn');
         should(out.split('A107').length).equal(2);
         should(out).not.containEql('fy topic ls');
@@ -238,7 +238,7 @@ describe('the re-read hook hands over `fy agenda all`, and falls back to todayâ€
       await withFy(body, async path => {
         const { code, out } = await run(CLAUDE_REABSORB_COMMAND, { FY_SESSION_ID: 'sess-42', PATH: path });
         should(code).equal(0);
-        should(out).containEql('Your topics, if you have any');
+        should(out).containEql('Your rules and topics, if you have any');
         should(out).containEql('fy agenda ls');
       });
     }
@@ -251,7 +251,7 @@ describe('the re-read hook hands over `fy agenda all`, and falls back to todayâ€
     await withFy('exec sleep 30', async path => {
       const { code, out } = await run(CLAUDE_REABSORB_COMMAND, { FY_SESSION_ID: 'sess-42', PATH: path });
       should(code).equal(0);
-      should(out).containEql('Your topics, if you have any');
+      should(out).containEql('Your rules and topics, if you have any');
     });
   }, 20_000);
 });
@@ -290,6 +290,8 @@ describe('the page after a /clear (the hook with the matcher clear)', () => {
         'Your context was cleared, so all of your earlier context is gone. This is session sess-42.',
       );
       should(out).not.containEql('compacted');
+      // The rules a ferret keeps are on that page too: after a clear it is told so, as after a compaction.
+      should(out).containEql('Your rules, topics and open agenda items are printed below');
       should(out).containEql(`${folderOf('sess-42')}/${ferretTurnFile(1)}`);
       should(out).containEql('A107  [choice]  ANSWERED, your turn');
       should(out).containEql('fy transcript sess-42 --tail');

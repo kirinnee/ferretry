@@ -122,7 +122,12 @@ function register(f: FerretsContext): FeatureContribution | undefined {
             const record = registry.get(id as unknown as FerretId);
             return record === undefined
               ? undefined
-              : { runtime: record.runtime, harness: record.harness, handle: record.handle };
+              : {
+                  runtime: record.runtime,
+                  harness: record.harness,
+                  handle: record.handle,
+                  stopped: record.cause?.kind === 'stopped',
+                };
           },
           relaunch: ferretsRestartResume(service, ferret => registry.get(ferret)),
         },

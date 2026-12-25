@@ -22,6 +22,7 @@ import {
   type AgendaResponse,
   type AgendaSnapshot,
   isMachineAgendaId,
+  MAX_AGENDA_TABS,
   readsAgendaHeaders,
   type ResolvedAgendaItem,
 } from '../../../contract/index.ts';
@@ -40,6 +41,9 @@ import {
   AskQueryError,
   AskRefusedError,
   DEFAULT_HOW_TO_RESOLVE,
+  LINKS_TAB_NAME,
+  linksText,
+  MAX_CONTEXT,
   MAX_WHY,
   NOTICE_BUZZ_URGENCY,
   WARDEN_RAISER,
@@ -335,14 +339,166 @@ function headingOf(
     : { title, howToResolve };
 }
 
-/** The ferret's own tabs, with the main tab and the full picture written as the first two. */
+type AddRequest = Extract<AgendaActionRequest, { action: 'add' }>;
+
+/** A numbered Markdown list; a step of several lines keeps its later lines under its number. */
+const numbered = (lines: readonly string[]): string =>
+  lines.map((line, at) => `${at + 1}. ${line.trim().replaceAll('\n', '\n   ')}`).join('\n');
+
+/** One question as a line of the list: its words, the pick the ferret suggests, and why. */
+function questionLine(question: NonNullable<AddRequest['questions']>[number], lone: boolean): string {
+  const suggested = question.recommended === undefined || lone ? '' : ` (suggested: ${question.recommended.trim()})`;
+  const why = question.why === undefined ? '' : ` — ${question.why.trim()}`;
+  return `${question.question.trim()}${suggested}${why}`;
+}
+
+/** A label and its words: a list or several lines start on their own line under the label. */
+const labelled = (label: string, text: string): string =>
+  text.includes('\n') || text.startsWith('- ') ? `${label}\n${text.trim()}` : `${label} ${text.trim()}`;
+
+/** The time a ferret needs the answer by, in Pacific time: "Fri 25 Dec, 5:00 PM Pacific". */
+function pacific(instant: string): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Los_Angeles',
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    hour: 'numeric',
+    minute: '2-digit',
+  }).formatToParts(new Date(instant));
+  const at = (type: string): string => parts.find(part => part.type === type)?.value ?? '';
+  return `${at('weekday')} ${at('day')} ${at('month')}, ${at('hour')}:${at('minute')} ${at('dayPeriod')} Pacific`;
+}
+
+/** What the page draws of an item is the words of a v2 ask; these two are where the ferret's own steps and reasons are written down. */
+const STEPS_HEADING = 'What to do, in full';
+const WHY_HEADING = 'Why, in full';
+
+/**
+ * Words that fit in a part of the item the page always draws, or else stand in full in the background (the item's context) under a
+ * heading, with one sentence in the part that says where. Nothing is cut: past what the background holds, the request is refused.
+ */
+function fitted(
+  base: string,
+  extra: string | undefined,
+  max: number,
+  heading: string,
+): { text: string; spill?: string } {
+  if (extra === undefined) return { text: base };
+  const joined = base === '' ? extra : `${base}\n\n${extra}`;
+  if (joined.length <= max) return { text: joined };
+  const pointer = `The rest is written in full in the background, under "${heading}".`;
+  const text = base === '' ? pointer : `${base}\n\n${pointer}`;
+  if (text.length > max)
+    throw new NoEffectError(
+      400,
+      `the item's own words leave no room for one more sentence (at most ${max} characters): shorten ${heading === WHY_HEADING ? '--why' : '--resolve'}`,
+      'invalid',
+    );
+  return { text, spill: `${heading}:\n\n${extra}` };
+}
+
+/**
+ * The title and the words the page always draws (why, what to do) with what a v2 ask has no field of its own for written into them,
+ * in a fixed place: the steps and the questions as numbered lists after what to do; what happens if nobody answers, by when and the
+ * detail after why. The urgency is words ("before the 14:00 deploy"), not the store's number, which only a notice that asks the phone to
+ * buzz sets. `spill` holds what did not fit, for the background.
+ */
+function wordsOf(
+  kind: AskKind,
+  request: AddRequest,
+): { title: string; howToResolve: string; why: string; spill: string[] } {
+  const { title, howToResolve } = headingOf(kind, request);
+  const toDo = [
+    request.steps === undefined ? undefined : `Steps:\n${numbered(request.steps)}`,
+    request.questions === undefined
+      ? undefined
+      : `Questions:\n${numbered(request.questions.map(each => questionLine(each, request.questions?.length === 1)))}`,
+  ].filter((part): part is string => part !== undefined);
+  const toKnow = [
+    request.impact === undefined ? undefined : labelled('If nobody answers:', request.impact),
+    request.urgency === undefined ? undefined : labelled('By when:', request.urgency),
+    request.neededBy === undefined ? undefined : `Needed by: ${pacific(request.neededBy)}`,
+    request.blockingNow === true ? 'This stops the ferret until you answer.' : undefined,
+    request.willBlock === undefined ? undefined : labelled('This will block:', request.willBlock),
+    request.detail === undefined ? undefined : `In detail:\n\n${request.detail.trim()}`,
+  ].filter((part): part is string => part !== undefined);
+  // The page leaves a why out that only says the title again, or opens the ask below it: the new words then stand alone.
+  const same = squash(request.why) === squash(title) || squash(howToResolve).startsWith(squash(request.why));
+  const doing = fitted(howToResolve, toDo.length === 0 ? undefined : toDo.join('\n\n'), MAX_WHY, STEPS_HEADING);
+  const knowing = fitted(
+    same && toKnow.length > 0 ? '' : request.why,
+    toKnow.length === 0 ? undefined : toKnow.join('\n\n'),
+    MAX_WHY,
+    WHY_HEADING,
+  );
+  return {
+    title,
+    howToResolve: doing.text,
+    why: knowing.text,
+    spill: [doing.spill, knowing.spill].filter((part): part is string => part !== undefined),
+  };
+}
+
+/** What has no place in an item yet: refused in one plain sentence each, so that the command never says it worked and drops it. */
+function unplacedRefusal(request: AddRequest): string | null {
+  const sentences = [
+    request.offerClose === undefined
+      ? undefined
+      : '--offer-close is not shown yet: write into --resolve that marking it done closes the task',
+    request.stage === undefined ? undefined : '--stage is not shown yet: say what you need from the owner in --resolve',
+  ].filter((sentence): sentence is string => sentence !== undefined);
+  return sentences.length === 0 ? null : sentences.join('; ');
+}
+
+/**
+ * The links given beside the text (`--link`) that no part the page always draws open, AS TEXT, holds already: where things stand, why, and
+ * what the owner is asked to do. A title, a recommendation and an answer are plain words (an address in them is no link), a notice's ask is
+ * not drawn, and the background and the ferret's further tabs may be folded: a link that stands only there is listed.
+ */
+function linksBeside(request: Extract<AgendaActionRequest, { action: 'add' }>) {
+  const kind = kindOf(request);
+  const { title, howToResolve, why: whyText } = wordsOf(kind, request);
+  // The page leaves a why out that only says the title again, or opens the ask below it.
+  const why = squash(whyText);
+  const repeated = why === squash(title) || squash(howToResolve).startsWith(why);
+  const shown = [request.whereWeAre, repeated ? undefined : whyText, kind === 'notice' ? undefined : howToResolve]
+    .filter(text => text !== undefined)
+    .join('\n');
+  return (request.links ?? []).filter(link => !holds(shown, link.target));
+}
+
+const squash = (text: string): string => text.replaceAll(/\s+/gu, ' ').trim().toLowerCase();
+
+/** Whether the text names this very target: `&F1` is not in `&F12`, nor is `/pull/1` in `/pull/12`. */
+function holds(text: string, target: string): boolean {
+  for (let at = text.indexOf(target); at >= 0; at = text.indexOf(target, at + 1))
+    if (!/^(?:[\p{L}\p{N}_/?&=%-]|[.#:][\p{L}\p{N}])/u.test(text.slice(at + target.length))) return true;
+  return false;
+}
+
+/** The ferret's own tabs, with the main tab and the full picture written as the first two, and the links its text does not hold. */
 function tabsOf(request: Extract<AgendaActionRequest, { action: 'add' }>): { tabs?: { name: string; body: string }[] } {
-  const tabs = [
+  const own = ownTabsOf(request);
+  const links = linksText(linksBeside(request));
+  if (links === '') return own.length === 0 ? {} : { tabs: own };
+  // A ferret's own tab of that name keeps its words, with the links after them; an item with no room for one more tab gets them on its first.
+  const named = own.findIndex(tab => tab.name.toLowerCase() === LINKS_TAB_NAME.toLowerCase());
+  const at = named >= 0 ? named : own.length >= MAX_AGENDA_TABS ? 0 : -1;
+  return {
+    tabs:
+      at < 0
+        ? [...own, { name: LINKS_TAB_NAME, body: links }]
+        : own.map((tab, index) => (index === at ? { ...tab, body: `${tab.body}\n\n${links}` } : tab)),
+  };
+}
+
+function ownTabsOf(request: Extract<AgendaActionRequest, { action: 'add' }>): { name: string; body: string }[] {
+  return [
     ...(request.whereWeAre === undefined ? [] : [{ name: 'Where we are', body: request.whereWeAre }]),
     ...(request.body === undefined ? [] : [{ name: 'Full picture', body: request.body }]),
     ...(request.tabs ?? []).map(tab => ({ name: tab.name, body: tab.body })),
   ];
-  return tabs.length === 0 ? {} : { tabs };
 }
 
 /**
@@ -645,21 +801,37 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
       const refused = await subFerretRefusal(ctx.subFerrets, caller, 'raise an agenda item', SUB_FERRET_MAY_ON_AGENDA);
       if (refused !== null) throw new NoEffectError(403, refused, 'forbidden');
     }
+    const unplaced = unplacedRefusal(request);
+    if (unplaced !== null) throw new NoEffectError(400, unplaced, 'not_shown');
     const kind = kindOf(request);
     const focused = caller === undefined ? null : await ctx.focus.focusOf(ferret).catch(() => null);
     const task = request.task?.id ?? focused?.id;
+    const words = wordsOf(kind, request);
+    const background = [contextOf(request).context, ...words.spill].filter(part => part !== undefined).join('\n\n');
+    if (background.length > MAX_CONTEXT)
+      throw new NoEffectError(
+        400,
+        `the background of this item is ${background.length} characters; the most is ${MAX_CONTEXT}. Nothing is cut: shorten the steps, the questions, the impact or the detail`,
+        'invalid',
+      );
+    // One question with its own pick (--question with --option and --recommend): the pick is the item's recommendation, so the page marks it.
+    const [only] = request.questions?.length === 1 ? request.questions : [];
+    const recommendation =
+      request.recommendation ??
+      (only?.recommended === undefined
+        ? undefined
+        : { decision: only.recommended, ...(only.why === undefined ? {} : { why: only.why }) });
     const input: RaiseInput = {
       kind,
-      ...headingOf(kind, request),
-      why: request.why,
-      ...contextOf(request),
-      ...(request.recommendation === undefined
+      title: words.title,
+      howToResolve: words.howToResolve,
+      why: words.why,
+      ...(background === '' ? {} : { context: background }),
+      ...(recommendation === undefined
         ? {}
         : {
             recommendation: clipText(
-              [request.recommendation.decision, request.recommendation.why]
-                .filter(part => part !== undefined)
-                .join(' — '),
+              [recommendation.decision, recommendation.why].filter(part => part !== undefined).join(' — '),
               2_048,
             ),
           }),
@@ -689,7 +861,10 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     const ref = await service.raise('asks', input, meta, near);
     const snapshot = await snapshotFor(call, ferret);
     const created = snapshot.items.find(each => each.id === ref);
-    const warnings = created === undefined || caller === undefined ? [] : lintAgendaWriting(created);
+    const warnings =
+      created === undefined || caller === undefined
+        ? []
+        : lintAgendaWriting({ ...created, ...(request.links === undefined ? {} : { links: request.links }) });
     return jsonResponse({ ...snapshot, ...(warnings.length === 0 ? {} : { warnings }) });
   }
 

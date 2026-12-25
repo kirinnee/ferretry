@@ -442,7 +442,7 @@ describe('fy config confirm (V-0191)', () => {
     should(none.io.stdout()).equal('Nothing is waiting for your confirmation.\n');
   });
 
-  it('should end a held ElevenLabs change in ONE full stop, not two, before "It is in effect now."', async () => {
+  it('should end a held ElevenLabs change in ONE full stop, not two, before "It is saved"', async () => {
     // The voice plugin's own entry for turning ElevenLabs on (its cost sentence without the final stop), as the daemon holds it.
     const sentence =
       'turning on ElevenLabs to read a ferret’s spoken lines aloud. ElevenLabs is optional and uses your own account: the text of each spoken line goes to ElevenLabs to be turned into sound, and ElevenLabs bills you for it by the character. It never receives your voice or the rest of the chat';
@@ -453,7 +453,9 @@ describe('fy config confirm (V-0191)', () => {
     });
     // No terminal in this fake world: the etag that was read is given, as a script would (docs/config-files.md).
     should(await runFy(['config', 'confirm', 'voice.yaml', '--etag', 'e1'], w)).equal(0);
-    should(io.stdout()).endWith(`Confirmed voice.yaml: ${sentence}. It is in effect now.\n`);
+    should(io.stdout()).endWith(
+      `Confirmed voice.yaml: ${sentence}. It is saved; what it names takes hold when the daemon or a ferret next reads it: a daemon restart or the next launch may be needed.\n`,
+    );
     should(io.stdout()).not.containEql('..');
   });
 
@@ -469,7 +471,9 @@ describe('fy config confirm (V-0191)', () => {
     });
     // No terminal in this fake world: the etag that was read is given, as a script would (docs/config-files.md).
     should(await runFy(['config', 'confirm', 'warden.yaml', '--etag', 'e1'], w)).equal(0);
-    should(io.stdout()).endWith('Confirmed warden.yaml: the Warden may act alone. It is in effect now.\n');
+    should(io.stdout()).endWith(
+      'Confirmed warden.yaml: the Warden may act alone. It is saved; what it names takes hold when the daemon or a ferret next reads it: a daemon restart or the next launch may be needed.\n',
+    );
     const post = transport.sent.find(request => request.method === 'POST');
     should(post?.body).eql({ path: 'warden.yaml', etag: 'e1' });
   });

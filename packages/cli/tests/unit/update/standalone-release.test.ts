@@ -3,6 +3,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StandaloneRelease } from '../../../src/adapters/update/standalone-release.ts';
+import { DAEMON_RELEASE_KEYS } from '@ferretry/plugin-updates/contract';
 import { signedReleaseMessage } from '../../../src/lib/update/release-files.ts';
 
 const dirs: string[] = [];
@@ -71,6 +72,23 @@ test('signature verification precedes checksum verification and unpacking', asyn
   f.files.set('fy_linux_amd64.tar.gz', 'also changed archive');
   const result = await f.subject().stage('5.0.1', f.dir);
   expect(result).toMatchObject({ refused: expect.stringContaining('signature that does not match') });
+  expect(f.ran).toEqual([]);
+  expect(await readFile(join(f.dir, 'fyd'), 'utf8')).toBe('old daemon');
+});
+
+test('with the shipped release key, a release signed by another key is refused, also when it claims to be ours', async () => {
+  const f = await fixture();
+  // Signed by a stranger's key, under the stranger's own name.
+  expect(await f.subject([...DAEMON_RELEASE_KEYS]).stage('5.0.1', f.dir)).toMatchObject({
+    refused: expect.stringContaining('is signed by a key this fy does not trust'),
+  });
+  // The same signature, now naming the shipped key.
+  const shipped = Buffer.from(DAEMON_RELEASE_KEYS[0] ?? '', 'base64url');
+  const stolen = String(f.files.get('checksums.txt.sig')).split('.')[1];
+  f.files.set('checksums.txt.sig', `${b64(await crypto.subtle.digest('SHA-256', shipped))}.${stolen}`);
+  expect(await f.subject([...DAEMON_RELEASE_KEYS]).stage('5.0.1', f.dir)).toMatchObject({
+    refused: expect.stringContaining('signature that does not match'),
+  });
   expect(f.ran).toEqual([]);
   expect(await readFile(join(f.dir, 'fyd'), 'utf8')).toBe('old daemon');
 });

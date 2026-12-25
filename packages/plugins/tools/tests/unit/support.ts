@@ -59,7 +59,7 @@ export const skill = (): SkillFile[] => [
 
 export const PROJECTS: readonly KnownProject[] = [
   { id: ID_A, name: 'ferretry', path: '/work/ferretry' },
-  { id: ID_B, name: 'liftoff-infra', path: '/work/liftoff' },
+  { id: ID_B, name: 'office-infra', path: '/work/office' },
 ];
 
 class FakePackages implements PackageFiles {

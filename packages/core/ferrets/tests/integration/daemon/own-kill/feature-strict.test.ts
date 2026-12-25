@@ -6,6 +6,7 @@ import { nodeFs } from '../../../../../kernel/host/adapters/node-fs.ts';
 import { launchGuardFor } from '../../../../../kernel/host/adapters/launch-guard.ts';
 import { rootsPortFor } from '../../../../../kernel/host/roots.ts';
 import feature from '../../../../daemon/features/own-kill.feature.ts';
+import { OWN_KILL_PAIR, ownKillNames } from '../../../../daemon/lib/own-kill/parts.ts';
 import manifest from '../../../../manifest.ts';
 
 /**
@@ -63,7 +64,7 @@ async function folderAfterBoot(declared: boolean): Promise<string[]> {
 async function findFolder(home: string): Promise<string | undefined> {
   for (const candidate of [`${home}/state/ferrets/agent-homes/own-kill`]) {
     try {
-      await readFile(`${candidate}/pkill`);
+      await readFile(`${candidate}/${OWN_KILL_PAIR[0]}`);
       return candidate;
     } catch {
       /* try the next place */
@@ -77,11 +78,11 @@ describe('the own-kill feature under the real kernel gates (Ferrets’ own manif
     expect(manifest.permissions.hostFacts).toBe(true);
   });
 
-  it('a compiled daemon with its client beside it: the folder holds pkill, killall and fz', async () => {
-    expect(await folderAfterBoot(true)).toEqual(['fz', 'killall', 'pkill']);
+  it("a compiled daemon with its client beside it: the folder holds the pair and the client's file", async () => {
+    expect(await folderAfterBoot(true)).toEqual([...ownKillNames('fz')].sort());
   });
 
   it('a plugin that declared no host facts is refused them: the pair only, and no failed start', async () => {
-    expect(await folderAfterBoot(false)).toEqual(['killall', 'pkill']);
+    expect(await folderAfterBoot(false)).toEqual([...OWN_KILL_PAIR].sort());
   });
 });

@@ -44,13 +44,14 @@ class FakeWork {
   }
 }
 
-const controller = (files: Record<string, string> = {}) => {
+const controller = (files: Record<string, string> = {}, loopsOff = false) => {
   const gateway = new FakeWork();
   const output = new CapturingOutput();
   const work = new WorkController({
     gateway,
     output,
     binary: 'fy',
+    loopsOff: async () => loopsOff,
     files: {
       readText: async path => {
         const text = files[path];
@@ -176,6 +177,17 @@ describe('WorkController.triage', () => {
     should(output.lines[0]).not.containEql('hand it on');
     should(output.lines[0]).containEql('It lies in the folder, not committed');
     should(output.lines[0]).containEql('Commit it');
+    should(output.lines[0]).containEql('rules allow it. If the owner asked for a loop and none could run here');
+  });
+
+  it('should say no word of a loop there while Loops is off', async () => {
+    const { gateway, output, work } = controller({}, true);
+    gateway.answer = moveOf({ kind: 'make', stage: 'work' }, { route: 'spec' });
+
+    await work.triage('F7', { ...FLAGS, size: 'tiny' });
+
+    should(output.lines[0]).endWith("Commit it yourself only where the project's or the owner's rules allow it.");
+    should(output.lines[0]).not.match(/loop|round/iu);
   });
 
   it('should send loop or no loop with its one line why, and his own words only when they were given', async () => {
@@ -196,6 +208,44 @@ describe('WorkController.triage', () => {
     await work.triage('F7', FLAGS);
 
     should(Object.keys(gateway.triages[0]?.request ?? {})).eql(['triage']);
+  });
+
+  it('should send a name with the triage, from flags and from a file, and none when it is empty', async () => {
+    const { gateway, work } = controller({ 't.yaml': JSON.stringify({ triage: triage() }) });
+
+    await work.triage('F7', { ...FLAGS, title: ' Wrong note count ' });
+    await work.triage('F7', { ...NO_FLAGS, file: 't.yaml', title: 'Wrong note count' });
+    await work.triage('F7', { ...FLAGS, title: '  ' });
+
+    should(gateway.triages.map(each => each.request.title)).eql(['Wrong note count', 'Wrong note count', undefined]);
+    should(Object.keys(gateway.triages[2]?.request ?? {})).eql(['triage']);
+  });
+
+  it('should say in one last line that a title somebody set stays, and nothing when the name was taken', async () => {
+    for (const [stage, title, last] of [
+      ['triage', 'Pebble search', 'The title stays "Pebble search": somebody set it, it was not cut from the wish.'],
+      ['work', 'Pebble search', 'The title stays "Pebble search": somebody set it, it was not cut from the wish.'],
+      ['triage', 'Wrong note count', undefined],
+    ] as const) {
+      const { gateway, output, work } = controller();
+      gateway.answer = {
+        ...taskResponse(boardTask({ id: 'F7', title, work: { kind: 'make', stage } as never })),
+        made: [],
+        route: 'spec',
+      };
+      await work.triage('F7', { ...FLAGS, title: 'Wrong note count' });
+      const said = output.lines[0] ?? '';
+      if (last === undefined) should(said).not.containEql('The title stays');
+      else should(said.split('\n').at(-1)).equal(last);
+    }
+  });
+
+  it('should refuse a name of more than five words before anything is written', async () => {
+    const { gateway, work } = controller();
+
+    should(await refusal(work.triage('F7', { ...FLAGS, title: 'one two three four five six' }))).containEql('6 words');
+
+    should(gateway.triages).be.empty();
   });
 
   it('should refuse a loop answer that is no yes or no, one without a why, and a why or his words without an answer', async () => {
@@ -375,6 +425,18 @@ describe('WorkController.loop', () => {
       { id: 'F7', request: { loop: { answer: 'yes', why: 'he asked for it', said: 'let two look at it' } } },
     ]);
     should(output.lines).eql(['&F7: loop no.', '&F7: loop yes (his words kept).']);
+  });
+
+  it('should end well and say what is left when the answer is written and the plan has to be written again', async () => {
+    const { gateway, output, work } = controller();
+    gateway.answer = moveOf(
+      { kind: 'make', stage: 'spec' },
+      { next: 'The answer is written, but write the plan again.' },
+    );
+
+    await work.loop('F7', 'yes', { why: 'he said so', said: 'loop it' });
+
+    should(output.lines).eql(['&F7: loop yes (his words kept). The answer is written, but write the plan again.']);
   });
 
   it('should say how to end the rounds that still run, with the real id, and nothing when none does', async () => {

@@ -61,7 +61,7 @@ describe('conversation manifest', () => {
       expect(route.guard).toEqual({ none: expect.stringContaining('positional edits need the raw text') });
     }
   });
-  test('takes sitrep lines, ferret.changed, ferret.stopping, launch.parts, opening.attachments, ask.delivery, reference.catalog for the : and @ menus, mailbox.host and sync.objects; offers message.before-send, turn.ended, search.sources, transcript.parsers, conversation.launch-record and reference.catalog', () => {
+  test('takes sitrep lines, ferret.changed, ferret.stopping, launch.parts, opening.attachments, ask.delivery, ask.owner-words, reference.catalog for the : and @ menus, mailbox.host and sync.objects; offers message.before-send, turn.ended, search.sources, transcript.parsers, conversation.launch-record and reference.catalog', () => {
     expect(manifest.hooks.takes.map(take => take.hook.name)).toEqual([
       'sitrep.lines',
       'ferret.changed',
@@ -69,6 +69,7 @@ describe('conversation manifest', () => {
       'launch.parts',
       'opening.attachments',
       'ask.delivery',
+      'ask.owner-words',
       'reference.catalog',
       'reference.catalog',
       'mailbox.host',
@@ -76,11 +77,12 @@ describe('conversation manifest', () => {
       'conversation.stage',
       'sync.objects',
     ]);
-    expect(manifest.hooks.takes[10]?.key).toBe('conversation');
-    expect(manifest.hooks.takes[8]?.key).toBe('ferret');
-    expect(manifest.hooks.takes[9]?.key).toBe('question');
-    expect(manifest.hooks.takes[6]?.key).toBe(':');
-    expect(manifest.hooks.takes[7]?.key).toBe('@');
+    expect(manifest.hooks.takes[11]?.key).toBe('conversation');
+    expect(manifest.hooks.takes[9]?.key).toBe('ferret');
+    expect(manifest.hooks.takes[10]?.key).toBe('question');
+    expect(manifest.hooks.takes[7]?.key).toBe(':');
+    expect(manifest.hooks.takes[8]?.key).toBe('@');
+    expect(manifest.hooks.takes[6]?.key).toBe('ferret');
     expect(manifest.hooks.takes[4]?.key).toBe('opening');
     expect(manifest.hooks.takes[5]?.key).toBe('ferret');
     expect(manifest.hooks.offers.map(offer => offer.hook.name)).toEqual([

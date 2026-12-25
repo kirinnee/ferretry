@@ -258,7 +258,24 @@ const HELD_WORDS_MIN = 3;
 const holds = (opener: string, words: string): boolean => {
   if (words === '') return false;
   if (opener === words) return true;
-  if (words.split(' ').length < HELD_WORDS_MIN) return false;
+  return words.split(' ').length >= HELD_WORDS_MIN && borderHeld(opener, words);
+};
+
+/**
+ * Whether the opener holds EVERY paragraph of these words (each at word borders, at least {@link HELD_WORDS_MIN} words or equal to a whole
+ * paragraph's own): how a turn of several messages is found from the ledger's words, which are the messages joined with a blank line while
+ * the opener has each message under its sender's banner.
+ */
+const holdsEvery = (opener: string, words: string): boolean => {
+  const paragraphs = words
+    .split(/\n{2,}/u)
+    .map(squeezed)
+    .filter(paragraph => paragraph !== '');
+  return paragraphs.length > 1 && paragraphs.every(paragraph => borderHeld(opener, paragraph));
+};
+
+/** Whether the opener has these words inside it between word borders (any length: the caller has checked it holds more than one paragraph). */
+const borderHeld = (opener: string, words: string): boolean => {
   for (let at = opener.indexOf(words); at >= 0; at = opener.indexOf(words, at + 1)) {
     const before = opener.slice(0, at).at(-1) ?? ' ';
     const after = opener.slice(at + words.length)[0] ?? ' ';
@@ -314,9 +331,14 @@ export function openedByOwner(
     return document.author === 'owner';
   }
   const said = squeezed(opener);
-  const named = own.filter(send => holds(said, squeezed(send.message)));
+  const named = own.filter(
+    send => holds(said, squeezed(send.message)) || (send.several === true && holdsEvery(said, send.message)),
+  );
   const send = newest(named.filter(candidate => squeezed(candidate.message) === said)) ?? newest(named);
-  if (send !== undefined) return byLedger(send) && mayBeOwners(opener);
+  // A turn of several messages opens with the banner of whoever's message came first, which is no reason to say it is not the owner's:
+  // the ledger already said one of them is a person's, and the opener holds every one of its paragraphs.
+  if (send !== undefined)
+    return byLedger(send) && ((send.several === true && holdsEvery(said, send.message)) || mayBeOwners(opener));
   return sends.length === 0 && mode === 'interactive' && mayBeOwners(opener);
 }
 
@@ -342,6 +364,58 @@ export const answerNudgeMessage = (binary: string): string =>
 /** The words for a turn that did its work and ended with no word and nothing on the agenda: the owner learns nothing of it. */
 export const silentNudgeMessage = (binary: string): string =>
   `${AGENDA_NUDGE_MARK} Your turn ended with no word to the owner and nothing on the agenda, and they read the agenda, not the chat. If it produced a result, an answer or a question for them, put it there now: \`${binary} agenda add --file f\` (or \`${binary} agenda all\`, then \`${binary} agenda put <id> --file f\` on the item it belongs to). If it holds nothing for them, do nothing.`;
+
+/**
+ * The other way an answer reaches a ferret: the ask's own delivery (`The owner answered ^A2 (title): chose\n<option>\n<typed words>`, made by
+ * `deliveryText`), which an answer on a ferret's own item takes instead of the board's `[answer to ^A5 «title»]` opener. It reads ONLY at the
+ * start of the words, so a title or typed words that repeat the sentence name no item; the item is the one named FIRST. Only the owner's reads
+ * (a lead's says `Your lead …`, a dismissal `dismissed`); the words after the first line are the option and what was typed.
+ */
+const DELIVERED_ANSWER = /^\s*The owner answered \^([A-Za-z][0-9]+) \(.*\): [^\n]*([\s\S]*)$/u;
+
+/**
+ * The words a turn was opened with. A turn that opens on a pointer ("Read the queued message file …", "Read the file …/turn-NNN.md") holds its
+ * words in the ledger (or the turn's document), not in the opener; anything else is the opener itself. A pointer that names nothing known is the
+ * opener, which reads as nothing.
+ */
+function turnWords(opener: string, sends: readonly NudgeSend[], documents: readonly NudgeTurnDocument[]): string {
+  const pointer = parseHandoffPointer(opener);
+  if (pointer?.kind === 'queued') return sends.find(send => send.sendId === pointer.sendId)?.message ?? opener;
+  if (pointer?.kind === 'turn')
+    return (
+      sends.find(send => send.turn === pointer.turn)?.message ??
+      documents.find(document => document.turn === pointer.turn)?.text ??
+      opener
+    );
+  return opener;
+}
+
+/**
+ * An owner's ANSWER ON AN ITEM that is the owner's own words. The board delivers every answer as `[answer to ^A5 «title»] <answer>`, whoever
+ * wrote the answer: a picked option, a form's labels and the item's own title are the ferret's words, so a bare button press says nothing. Only an
+ * answer whose text stands, whole and at least {@link HELD_WORDS_MIN} words long, in what the owner TYPED on that item (Asks' own record:
+ * `typedOn`, which answers the typed text of an answer the owner gave, or nothing) is the owner speaking, and the same answer-only-in-chat check
+ * then reads it as it reads a message. A read that fails is no.
+ */
+async function answeredWithTypedWords(
+  opener: string,
+  typedOn: (item: string) => Promise<string | undefined>,
+): Promise<boolean> {
+  const delivered = DELIVERED_ANSWER.exec(opener);
+  if (delivered?.[1] !== undefined) {
+    const typed = squeezed((await typedOn(delivered[1]).catch(() => undefined)) ?? '');
+    if (typed.split(' ').length >= HELD_WORDS_MIN && borderHeld(squeezed(delivered[2] ?? ''), typed)) return true;
+  }
+  for (const part of parseAgendaMessage(opener)?.parts ?? []) {
+    const [item] = part.items;
+    if (part.kind !== 'answer' || item === undefined) continue;
+    const typed = squeezed((await typedOn(item.id).catch(() => undefined)) ?? '');
+    if (typed.split(' ').length < HELD_WORDS_MIN) continue;
+    const said = squeezed(part.text);
+    if (said === typed || borderHeld(said, typed)) return true;
+  }
+  return false;
+}
 
 /**
  * The nudge for a finished turn, or `undefined` when there is nothing to say. Pure: a helper, a turn the nudge itself
@@ -429,7 +503,37 @@ export interface NudgeSend {
   readonly turn?: number;
   /** The owner wrote it. Absent when the ledger does not say who did. */
   readonly owner?: boolean;
+  /**
+   * The turn held several messages and one was a person's (the ledger names it `Several`): its text is every message's, each with the banner its
+   * sender typed it under, so no one banner opens it and it is found by holding every paragraph of the ledger's words.
+   */
+  readonly several?: true;
 }
+
+/** The part of a ledger row that says who sent it. */
+export interface SendAuthor {
+  readonly senderKind?: 'human' | 'agent' | 'daemon';
+  readonly from?: unknown;
+  readonly by?: { readonly kind: string; readonly feature?: string };
+}
+
+/** What the ledger calls a turn that held several messages, one of them a person's. */
+const SEVERAL = 'Several';
+
+/**
+ * Whether the owner wrote a send. The ledger says `human` for anything sent without a sending ferret, Board's and Lessons' notices included:
+ * a named author that is not the owner and a Ferretry feature are none of them the owner's. A turn of SEVERAL messages one of which is a
+ * person's is the owner's too: the ledger names it so exactly when a person's message is in it, and no ferret's or part's messages alone.
+ */
+export const sentByOwner = (send: SendAuthor): boolean =>
+  send.senderKind === 'human' &&
+  send.from === undefined &&
+  (send.by === undefined ||
+    (send.by.kind === 'owner' && (send.by.feature === undefined || send.by.feature === SEVERAL)));
+
+/** Whether the ledger names the send a turn of several messages with a person's among them. */
+export const sentSeveral = (send: Pick<SendAuthor, 'by'>): boolean =>
+  send.by?.kind === 'owner' && send.by.feature === SEVERAL;
 
 /** Where the cap is kept: Agenda's own small state, so a restart does not reset it. */
 export interface NudgeStore {
@@ -504,6 +608,8 @@ export interface AgendaNudgePorts extends NudgeStore {
   readonly tail: (ferret: string, limit: number) => Promise<readonly TranscriptEvent[]>;
   /** What has been sent to the ferret, from the send ledger. */
   readonly sends: (ferret: string) => Promise<readonly NudgeSend[]>;
+  /** The typed words of the owner's answer on one item of the ferret's (`A5`), or nothing: read only for an answer message. Absent: no answer is the owner's own. */
+  readonly typedOn?: (ferret: string, item: string) => Promise<string | undefined>;
   /** The ferret's turn documents, read only for a turn opened by a "Read the file" pointer. Absent: such a turn is unknown, so unchecked. */
   readonly turnDocuments?: (ferret: string) => Promise<readonly NudgeTurnDocument[]>;
   /** Lets this long pass. */
@@ -543,7 +649,11 @@ export class AgendaTurnNudge {
     const pointer = parseHandoffPointer(finished.opener);
     const named = pointer?.kind === 'turn' && sends.some(send => !send.agenda && send.turn === pointer.turn);
     const documents = pointer?.kind === 'turn' && !named ? ((await this.ports.turnDocuments?.(ferret)) ?? []) : [];
-    const byOwner = openedByOwner(finished.opener, sends, subject.mode, documents);
+    const typedOn = this.ports.typedOn;
+    const byOwner =
+      openedByOwner(finished.opener, sends, subject.mode, documents) ||
+      (typedOn !== undefined &&
+        (await answeredWithTypedWords(turnWords(finished.opener, sends, documents), item => typedOn(ferret, item))));
     const nudge = attentionNudge(finished, subject, this.binary, own.newest, byOwner);
     if (nudge === undefined) return false;
     const sendId = agendaNudgeSendId(ferret, finished.reply, own.count);

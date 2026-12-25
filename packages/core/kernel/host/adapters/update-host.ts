@@ -11,10 +11,11 @@ import { launchedFolder } from '../launched-folder.ts';
 import { pluginStateRoot } from '../state/state-port.ts';
 
 /**
- * The client verb the launch runs: `<fy> update --run --to <target> --report <file>` (lead decision, batch 2 #1).
- * `update` is the fy shell's own verb, so it works with Updates off; `--run` is the transaction itself, not the plan.
+ * The client verb the launch runs: `<fy> update --run --yes --to <target> --report <file>`. `update` is the fy shell's own
+ * verb, so it works with Updates off. `--yes` is the consent the person gave in the app: the child has no terminal to ask at,
+ * and without it every update from the app ends as "Pass --yes to confirm off a terminal". It allows no newer major.
  */
-const UPDATE_LAUNCH_VERB: readonly string[] = Object.freeze(['update', '--run']);
+const UPDATE_LAUNCH_VERB: readonly string[] = Object.freeze(['update', '--run', '--yes']);
 
 /** The client verb a restart launch runs: `<fy> daemon restart` (ferrets keep running through it). */
 const RESTART_LAUNCH_VERB: readonly string[] = Object.freeze(['daemon', 'restart']);
