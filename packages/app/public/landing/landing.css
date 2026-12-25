@@ -315,16 +315,17 @@ nav {
 .dev {
   position: relative;
   margin: 0;
+  isolation: isolate;
 }
 .dev::after {
   content: '';
   position: absolute;
-  z-index: 3;
-  left: -14%;
-  right: -14%;
-  bottom: -34px;
-  height: 78px;
-  background: url(ridge4.webp) center top / 100% auto no-repeat;
+  z-index: -1;
+  left: -6%;
+  right: -6%;
+  bottom: -16px;
+  height: 34px;
+  background: radial-gradient(ellipse at center, #3b2f6a55, transparent 70%);
   pointer-events: none;
 }
 .dev .scr {
@@ -396,8 +397,8 @@ nav {
   aspect-ratio: 330 / 714;
 }
 .phone::after {
-  left: -26%;
-  right: -26%;
+  left: -20%;
+  right: -20%;
 }
 /* On the night the painted night is the ground: no paper-edged mound, only a soft shadow where the device stands. */
 .ans .dev::after,
@@ -407,6 +408,8 @@ nav {
   bottom: -12px;
   height: 26px;
   background: radial-gradient(ellipse at center, #0b0d2799, transparent 70%);
+  -webkit-mask-image: none;
+  mask-image: none;
 }
 
 /* The features: a short line and a real picture of the app each, on a watercolour wash. */
@@ -465,7 +468,7 @@ nav {
   inset: 4% 30% 0 -10%;
 }
 .cross {
-  margin-top: 130px;
+  margin-top: 100px;
   display: grid;
   grid-template-columns: 0.62fr 1.38fr;
   gap: 52px;
@@ -478,16 +481,16 @@ nav {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 56px;
-  margin-top: 150px;
+  margin-top: 110px;
 }
 .pair > div {
   position: relative;
 }
 .pair .low {
-  margin-top: 90px;
+  margin-top: 70px;
 }
 .pair .say {
-  margin-top: 70px;
+  margin-top: 64px;
 }
 .pair .show,
 .cross .show {
@@ -498,7 +501,7 @@ nav {
   grid-template-columns: 300px 1fr;
   gap: 90px;
   align-items: center;
-  margin: 150px auto 0;
+  margin: 110px auto 0;
   max-width: 900px;
 }
 .rel .wash {
@@ -825,6 +828,7 @@ footer {
   display: none;
 }
 .stage {
+  --ink: #23264f;
   --line: 75%;
   position: relative;
   container-type: inline-size;
@@ -1121,13 +1125,14 @@ footer {
   }
   .stage .chk {
     top: 44%;
-    font-size: clamp(10px, 3.3cqw, 16px);
+    font-size: clamp(9px, 2.8cqw, 14px);
+    white-space: nowrap;
   }
   .stage .chk.c3 {
-    left: 50%;
+    left: 47%;
   }
   .stage .chk.c4 {
-    left: 73%;
+    left: 72%;
   }
   .stage .note {
     left: 30%;
