@@ -297,6 +297,7 @@ describe('a login read just before a move (the Warden asks for a target\u2019s n
   const world = () => {
     let now = NOW;
     const asked: string[] = [];
+    const heads = new InMemoryCredentialStatusStore();
     const service = new CredentialStatusService({
       local: async () => localCredentialFacts('claude', { outcome: 'absent' }, undefined),
       passiveUsage: async () => undefined,
@@ -317,11 +318,11 @@ describe('a login read just before a move (the Warden asks for a target\u2019s n
           return { outcome: 'unavailable', reason: 'no' };
         },
       },
-      heads: new InMemoryCredentialStatusStore(),
+      heads,
       now: () => now,
       usageIntervalMs: 60_000,
     });
-    return { service, asked, at: (next: number) => (now = next) };
+    return { service, asked, heads, at: (next: number) => (now = next) };
   };
 
   it('should never read the terminal\u2019s own sign-in, whoever asks and however long since, and refresh nothing', async () => {
@@ -344,6 +345,13 @@ describe('a login read just before a move (the Warden asks for a target\u2019s n
     await service.readForMove(keptSubject('claude-b'));
     should(asked).have.length(3);
     should(asked).not.containEql('REFRESH');
+  });
+
+  it('should keep the number a move asked for under the login it was asked about, so the next read of that login has it', async () => {
+    const { service, heads } = world();
+    await service.readForMove(keptSubject('claude-b'));
+    should(await heads.read('claude-b')).not.be.undefined();
+    should(await heads.read('[object Object]')).be.undefined();
   });
 
   it('should be asked for by nothing else: the usage pass and Check now never read the terminal\u2019s sign-in', async () => {

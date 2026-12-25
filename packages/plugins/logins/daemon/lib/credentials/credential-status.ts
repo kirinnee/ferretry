@@ -1041,7 +1041,7 @@ export class CredentialStatusService {
     this.#moveAskedAt.set(subject.id, this.ports.now());
     return await this.#flight.run(subject.id, async () => {
       const resolution = stored(subject.resolution);
-      const local = resolution === undefined ? undefined : await this.#activeRead(subject.id, resolution);
+      const local = resolution === undefined ? undefined : await this.#activeRead(subject, resolution);
       return await this.#view(subject, false, local);
     });
   }
