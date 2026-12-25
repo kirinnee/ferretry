@@ -18,6 +18,9 @@ rel=packages/plugins/updates/contract/release.ts
 sed -i -e 's#https://api.github.com/repos/#http://127.0.0.1:'"$PORT"'/api/repos/#' \
   -e 's#https://github.com/${RELEASE_SLUG}/releases/download/#http://127.0.0.1:'"$PORT"'/dl/#' "$rel"
 sed -i -e "s#^export const DAEMON_RELEASE_KEYS: readonly string\[\] = \[\];#export const DAEMON_RELEASE_KEYS: readonly string[] = ['$pub'];#" packages/plugins/updates/contract/keys.ts
+# the daemon may only call the hosts its manifest names: the loopback feed host is added to that list (nothing else changes)
+sed -i -e "s#network: \['api.github.com', 'github.com', 'objects.githubusercontent.com'\]#network: ['api.github.com', 'github.com', 'objects.githubusercontent.com', '127.0.0.1']#" packages/plugins/updates/manifest.ts
+grep -q "'127.0.0.1'\]" packages/plugins/updates/manifest.ts
 git diff -- packages > "$R/throwaway-feed-key.patch"
 echo "---- patch (feed address + key) ----"; cat "$R/throwaway-feed-key.patch"
 git diff --stat -- . ':!packages/plugins/updates/contract/release.ts' ':!packages/plugins/updates/contract/keys.ts' | tail -3
