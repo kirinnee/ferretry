@@ -129,7 +129,9 @@ describe('the id of what stands in a folder', () => {
 describe('git that answers with no words', () => {
   test('is named as that in the sentence, not left empty', async () => {
     const f = fixture(async (program, args) =>
-      program === 'git' && args.includes('worktree') ? { exitCode: 1, signal: null, stdout: '', stderr: '' } : undefined,
+      program === 'git' && args.includes('worktree')
+        ? { exitCode: 1, signal: null, stdout: '', stderr: '' }
+        : undefined,
     );
 
     const made = await f.tries.open(f.run, f.base);
@@ -141,7 +143,9 @@ describe('git that answers with no words', () => {
 describe('a shell that cannot do its small jobs', () => {
   test('does not stop a snapshot because a file of its own stays (it is met again by the next look)', async () => {
     const f = fixture(async (program, args) =>
-      program === 'sh' && /rm -f|find /u.test(String(args[1])) ? await Promise.reject(new Error('no shell')) : undefined,
+      program === 'sh' && /rm -f|find /u.test(String(args[1]))
+        ? await Promise.reject(new Error('no shell'))
+        : undefined,
     );
     const folder = await opened(f);
     writeFileSync(join(folder.path, 'x.txt'), 'x\n');
