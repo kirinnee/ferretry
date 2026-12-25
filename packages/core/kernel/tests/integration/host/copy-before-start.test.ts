@@ -124,3 +124,44 @@ test('a program that lets go of the database within the wait does not stop the s
   await holder.exited;
   expect(copies(home)).toHaveLength(1);
 });
+
+test('a REAL program that closes its WAL database during the wait: the home is listed again, the start serves, the copy holds the rows that lay only in the -wal', async () => {
+  if (process.platform !== 'linux') return;
+  const { home, options } = await fixture();
+  const first = await start(options(100));
+  await first.stop();
+  running.pop();
+  await mkdir(`${home}/state/notes`, { recursive: true });
+  const database = `${home}/state/notes/busy.sqlite`;
+  // A worker: a WAL database whose newest rows lie only in the -wal, held open about 1.5 s, then closed properly (the
+  // -wal is written into the file and removed, the -shm is removed).
+  const script = `
+    const { Database } = require('bun:sqlite');
+    const db = new Database(process.argv[1]);
+    db.run('PRAGMA journal_mode = WAL');
+    db.run('PRAGMA wal_autocheckpoint = 0');
+    db.run('CREATE TABLE t (n INTEGER)');
+    for (let n = 0; n < 40; n += 1) db.run('INSERT INTO t VALUES (?)', [n]);
+    console.log('ready');
+    setTimeout(() => { db.close(); process.exit(0); }, 1500);
+  `;
+  const worker = Bun.spawn([process.execPath, '-e', script, database], { stdout: 'pipe', stderr: 'inherit' });
+  try {
+    await worker.stdout.getReader().read();
+    expect(existsSync(`${database}-wal`)).toBe(true);
+    const second = await bootHost(options(200));
+    expect(second.kind).toBe('running');
+    if (second.kind === 'running') running.push(second.host);
+    const [name] = copies(home);
+    expect(copies(home)).toHaveLength(1);
+    const copied = new Database(`${home}/backups/${name}/state/notes/busy.sqlite`, { readonly: true });
+    try {
+      expect(copied.query<{ c: number }, []>('SELECT count(*) AS c FROM t').get()?.c).toBe(40);
+    } finally {
+      copied.close();
+    }
+  } finally {
+    worker.kill();
+    await worker.exited;
+  }
+});
