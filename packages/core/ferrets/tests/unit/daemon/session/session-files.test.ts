@@ -10,6 +10,7 @@ import {
   FileSessionTaskStore,
 } from '../../../../daemon/adapters/session/lifecycle/index.ts';
 import { SAY_NOTHING } from '../../../../contract/index.ts';
+import { WAIT_CLEARED_BY } from '../../../../daemon/lib/session/signal/wait-clearing.ts';
 import { SessionFiles, type SessionFilesDeps } from '../../../../daemon/modules/session-files.ts';
 import { parseSessionId } from '../../../../daemon/lib/session-id.ts';
 import { SessionConfigSchema } from '../../../../daemon/lib/protocol/session.ts';
@@ -1130,6 +1131,11 @@ describe('the last state a ferret reported before it ended (the journal event se
   };
   const waiting: Written = { type: 'session.waiting', data: { reason: 'a long test run' } };
   const cleared: Written = { type: 'session.waiting_cleared', data: {} };
+  // the monitor's expiry: the record is cleared FIRST, and the wake sent after it may never have reached the pane
+  const elapsed: Written = {
+    type: 'session.waiting_cleared',
+    data: { reason: 'declared wait elapsed (4 min)', by: WAIT_CLEARED_BY },
+  };
 
   test('a declared wait with no clearing before the last exit is open at the end', async () => {
     expect(await waitedWith([waiting, exited('awaiting_user')])).toBe(true);
@@ -1139,6 +1145,20 @@ describe('the last state a ferret reported before it ended (the journal event se
   test('a wait that was cleared, or none at all, is not open at the end', async () => {
     expect(await waitedWith([waiting, cleared, exited('awaiting_user')])).toBe(false);
     expect(await waitedWith([exited('awaiting_user')])).toBe(false);
+  });
+
+  test("a wait the CLOCK ended (the monitor's expiry) and no line after it from the ferret is still open: its wake may never have landed", async () => {
+    expect(await waitedWith([waiting, elapsed, exited('awaiting_user')])).toBe(true);
+    // brought back afterwards: its return line closes it
+    expect(await waitedWith([waiting, elapsed, exited('awaiting_user'), resumed, exited('awaiting_user')])).toBe(false);
+    // a wait cleared by anybody else, and an old line with no mark, closes it as it always did
+    expect(
+      await waitedWith([
+        waiting,
+        { type: 'session.waiting_cleared', data: { reason: 'signalled working' } },
+        exited('awaiting_user'),
+      ]),
+    ).toBe(false);
   });
 
   test('a wait from before the ferret was brought back and ended again without a new wait is not open', async () => {
