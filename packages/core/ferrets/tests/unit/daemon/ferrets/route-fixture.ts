@@ -1,3 +1,4 @@
+import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 
 import { FakeGate, ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
@@ -194,6 +195,8 @@ export async function host(
     readonly secrets?: readonly string[];
     /** A whole redaction in place of the stand-in (a test of what door a caller asks of the scope). */
     readonly redaction?: Parameters<typeof testHost>[0]['redaction'];
+    /** What Asks answers (its owner-reach rule and its pass-on); default a stand-in that lets every ferret reach the owner. */
+    readonly asks?: AsksApiV2;
   } = {},
 ): Promise<TestHost> {
   const plugins = [
@@ -206,7 +209,7 @@ export async function host(
     everyDirectory: true,
     plugins,
     gate: new StandInAdmission(extra.standing ?? standingFor),
-    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new StubAsksV2() },
+    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: extra.asks ?? new StubAsksV2() },
     ...(extra.config === undefined ? {} : { config: extra.config }),
     ...(extra.pinner === undefined ? {} : { pinner: extra.pinner }),
     ...(extra.spawn === undefined ? {} : { spawn: extra.spawn }),
