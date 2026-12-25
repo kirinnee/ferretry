@@ -9,6 +9,7 @@ import { nodeFs } from '../../../../core/kernel/host/adapters/node-fs.ts';
 import { bunSpawn } from '../../../../core/kernel/host/adapters/process.ts';
 import { rootsPortFor } from '../../../../core/kernel/host/roots.ts';
 import { pinnedClaude, START_GRACE_MS, SWEEP_EVERY_MS } from '../../daemon/adapters/pinned-claude.ts';
+import { runningFrom } from '../../daemon/adapters/running-from.ts';
 import { CLAUDE_MEMBER, CLAUDE_PROGRAM, CLAUDE_VERSION } from '../../daemon/lib/release.ts';
 
 /**
@@ -41,7 +42,7 @@ const program = (printed: string): string =>
   `#!/bin/sh\nif [ "$1" = --hold ]; then sleep 120 & trap 'kill $!; exit 0' TERM; wait $!; exit 0; fi\necho "${printed} (Claude Code)"\n`;
 
 /** A machine: real downloads root, real spawn, and a registry that serves a tarball whose `claude` prints `printed`. */
-async function world(printed: string = CLAUDE_VERSION) {
+async function world(printed: string = CLAUDE_VERSION, table?: () => Promise<boolean | undefined>) {
   const parent = await mkdtemp(join(tmpdir(), 'fy-claude-pin-'));
   parents.push(parent);
   const tree = join(parent, 'tree', CLAUDE_MEMBER.slice(0, CLAUDE_MEMBER.lastIndexOf('/')));
@@ -94,7 +95,16 @@ async function world(printed: string = CLAUDE_VERSION) {
   };
   // The kernel's clock is moved by the test; the process table is the REAL one (`ps`, by absolute path).
   const clock = { now: 0 };
-  return { pinned: pinnedClaude(kernel, install, { now: () => clock.now }), downloads, leaveEarlier, folders, clock };
+  return {
+    pinned: pinnedClaude(kernel, install, {
+      now: () => clock.now,
+      ...(table === undefined ? {} : { runningFrom: table }),
+    }),
+    downloads,
+    leaveEarlier,
+    folders,
+    clock,
+  };
 }
 
 describe('the pinned Claude Code copy, on a real disk', () => {
@@ -215,6 +225,35 @@ describe('after a pin bump, on a real disk', () => {
     expect(await w.pinned.located()).toBe(join(w.downloads, CLAUDE_PROGRAM.key, CLAUDE_VERSION, CLAUDE_MEMBER));
   });
 
+  test('a start that begins while the process table is being read keeps the earlier folder', async () => {
+    let moveClock = (): void => undefined;
+    const w = await world(CLAUDE_VERSION, async () => {
+      moveClock();
+      return false;
+    });
+    const earlier = await w.leaveEarlier('2.1.300');
+    // The earlier copy is handed out at time 0 (a start under way), the pin is downloaded, and the grace is long over ...
+    expect(await w.pinned.located()).toBe(earlier);
+    w.clock.now += START_GRACE_MS * 3;
+    // ... but another start is handed the same copy WHILE the table is read: the table said "nobody", and the folder stays.
+    moveClock = () => {
+      w.clock.now = 1;
+    };
+    await w.pinned.refreshed();
+    expect(await w.folders()).toEqual(['2.1.300', CLAUDE_VERSION]);
+  });
+
+  test('a process table that throws never fails the refresh, and the earlier folder stays', async () => {
+    const w = await world(CLAUDE_VERSION, async () => {
+      throw new Error('the table is gone');
+    });
+    await w.leaveEarlier('2.1.300');
+    expect(await w.pinned.located()).toBeDefined();
+    w.clock.now += START_GRACE_MS * 3;
+    await w.pinned.refreshed();
+    expect(await w.folders()).toEqual(['2.1.300', CLAUDE_VERSION]);
+  });
+
   test('a REAL process running from the earlier copy keeps it through the swap, and its end lets the next look remove it', async () => {
     const w = await world();
     const earlier = await w.leaveEarlier('2.1.300');
@@ -240,5 +279,17 @@ describe('after a pin bump, on a real disk', () => {
     } finally {
       running.kill('SIGTERM');
     }
+  });
+});
+
+describe('the system process table, asked for real', () => {
+  const spawn = bunSpawn({ PATH: process.env.PATH ?? '' }, () => undefined, {}, { PATH: process.env.PATH ?? '' });
+
+  test('a program that does not exist is passed over, and when none can be read the answer is "cannot say"', async () => {
+    expect(await runningFrom(spawn, { systemPs: ['/nonexistent/ps'] })(tmpdir())).toBeUndefined();
+    const real = await runningFrom(spawn, { systemPs: ['/nonexistent/ps', '/bin/ps', '/usr/bin/ps'] })(
+      '/nonexistent-folder-of-no-process',
+    );
+    expect(real === false || real === undefined).toBe(true);
   });
 });
