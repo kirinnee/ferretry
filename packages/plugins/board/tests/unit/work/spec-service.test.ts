@@ -1530,6 +1530,41 @@ describe('SpecService.write with his “Build it” behind it', () => {
     should(notes[1]).containEql('"Build it" on ^A9');
   });
 
+  it('should tell him of a new detail in the history and in the answer, and ask nothing', async () => {
+    const { world } = looked(PRESS);
+    const decisions = '- the date is short (new)\n- the time is bold (new)';
+
+    const answer = await world.spec.write(F1, { markdown: spec(small, { Decisions: decisions }) }, LEAD);
+
+    const told = 'Decided on the way: the date is short; the time is bold.';
+    const notes = stored(world, F1).history.flatMap(event => (event.type === 'note' ? [event.text] : []));
+    should(notes.filter(text => text.includes(told))).have.length(1);
+    should(answer.approval.reasons.map(reason => reason.code)).deepEqual(['his-press']);
+    should(answer.approval.reasons[0]?.text).containEql(`where: "Being built. ${told}"`);
+    should(world.raised.approvals).be.empty();
+  });
+
+  it('should ask him about a new detail with no press, and about one that hides his pinned suggestion', async () => {
+    const decisions = '- the date is short (new)';
+    const { world: bare } = looked(undefined);
+    const alone = await bare.spec.write(F1, { markdown: spec(small, { Decisions: decisions }) }, LEAD);
+    should(alone.approval.reasons.map(reason => reason.code)).deepEqual(['new-decision']);
+    should(bare.raised.approvals).have.length(1);
+
+    // Without the new line the reason would be the pinned suggestion; a new decision is named first and hides it.
+    const world = workWorld([atSpec(small, { askedBy: 'agent' }, { topic: TOPIC })], {
+      topics: { A7: { autonomy: 'own', pinned: [{ id: 'dark', text: 'dark mode first' }] } },
+      hisPress: async () => PRESS,
+    });
+    const hidden = await world.spec.write(
+      F1,
+      { markdown: spec(small, { Goal: 'ship dark mode first', Decisions: decisions }) },
+      LEAD,
+    );
+    should(hidden.approval.reasons.map(reason => reason.code)).deepEqual(['new-decision']);
+    should(world.raised.approvals).have.length(1);
+  });
+
   it('should ask him as ever when there is no press, or it cannot be read', async () => {
     for (const press of [undefined, new Error('Asks is down')]) {
       const { world } = looked(press);
