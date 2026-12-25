@@ -387,7 +387,7 @@ export function buildWardenSweepPrompt(input: {
       : [
           '',
           '## Move candidates (usable same-harness accounts for quota or rate-limited sessions)',
-          'If a candidate list is empty, do NOT move that session — leave it to wait for its quota reset.',
+          'Only logins the owner marked as allowed for automatic moves are listed, and only between two marked logins. If a candidate list is empty, do NOT move that session: no login is allowed to take it. Say so in your report, and leave it to wait for its quota reset.',
           '```json',
           JSON.stringify(candidates, null, 2),
           '```',

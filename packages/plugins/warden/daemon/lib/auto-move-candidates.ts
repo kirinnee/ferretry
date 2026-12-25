@@ -2,12 +2,14 @@ import type { WardenConfig } from './protocol.ts';
 import { rankMoveTargets } from './auto-move.ts';
 import type { WardenMoveCandidates } from './prompt.ts';
 import type { WardenSessionView } from './types.ts';
+import { allowedMove } from './auto-move-allowed.ts';
 import type { WardenAutoMovePorts } from './auto-move-ports.ts';
 
 /**
  * For each ferret, the logins an investigation may pick for it (`fy ferret move -a <login>`): the ready ones, most
- * headroom first. A ferret whose login cannot be read, or any ferret when the facts cannot be, gets an empty list —
- * which the prompt reads as "do not move".
+ * headroom first, and only those the owner allowed (owner decision 17 Dec: "only between logins I mark as allowed"): BOTH the
+ * login the ferret is on and the one it would go to carry the mark. A ferret whose login cannot be read, or any ferret when
+ * the facts cannot be, gets an empty list — which the prompt reads as "do not move".
  */
 export async function moveCandidates(
   ports: WardenAutoMovePorts,
@@ -36,7 +38,7 @@ export async function moveCandidates(
             facts,
             targets: config.autoMove.targets,
             minHeadroomPercent: config.autoMove.minHeadroomPercent,
-          }).ready;
+          }).ready.filter(target => allowedMove(facts, session.agent ?? '', target) !== undefined);
     return [{ sessionId: session.id, currentAgent: session.agent, candidates: ready.map(r => r.wrapper) }];
   });
 }
