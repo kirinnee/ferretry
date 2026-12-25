@@ -51,8 +51,15 @@ class Clock {
 /** A port that can be made never to answer, and answers what it held when it is let go. */
 class Gate {
   hang = false;
+  /** Only the NEXT call never answers; the ones after it do. */
+  hangFirst = false;
   #held: (() => void)[] = [];
   async pass(): Promise<void> {
+    if (this.hangFirst) {
+      this.hangFirst = false;
+      await new Promise<void>(resolve => this.#held.push(resolve));
+      return;
+    }
     if (!this.hang) return;
     await new Promise<void>(resolve => this.#held.push(resolve));
   }
@@ -98,6 +105,10 @@ interface Rig {
   notifyCalls: number;
   /** The most stops that ran at the same time. */
   mostStopsAtOnce: number;
+  /** What the check said in the daemon log. */
+  logs: string[];
+  /** The cells of a login, to let it spend more. */
+  spendMore: (login: 'office' | 'home', atIso: string, dollars: number) => void;
   /** The owner's open limit notices, and the ones closed. */
   open: { ref: string; id: string }[];
   closed: string[];
@@ -150,6 +161,8 @@ const rig = (options: { officeSpend?: number } = {}): Rig => {
     notifyCalls: 0,
     mostStopsAtOnce: 0,
     restart: () => undefined,
+    logs: [],
+    spendMore: () => undefined,
     open: [],
     closed: [],
     complete: 'yes',
@@ -181,7 +194,7 @@ const rig = (options: { officeSpend?: number } = {}): Rig => {
         );
       },
     },
-    { sleep: clock.sleep, waitMs: METER_WAIT_MS },
+    { nowMs: () => clock.now, sleep: clock.sleep, waitMs: METER_WAIT_MS, log: line => world.logs.push(line) },
   );
   const raisedKeys = new Set<string>();
   let stopsNow = 0;
@@ -195,6 +208,7 @@ const rig = (options: { officeSpend?: number } = {}): Rig => {
       meter,
       nowMs: () => clock.now,
       sleep: clock.sleep,
+      log: line => world.logs.push(line),
       republish: async () => {
         await gate('republish').pass();
         world.republished += 1;
@@ -275,6 +289,10 @@ const rig = (options: { officeSpend?: number } = {}): Rig => {
         },
       },
     });
+  world.spendMore = (login, atIso, dollars) => {
+    const bucket = Math.floor(Date.parse(atIso) / WINDOW_BUCKET_MS) * WINDOW_BUCKET_MS;
+    ledgers[login].windows[`${String(bucket)}|${login}|claude-opus-5-5`] = { micros: dollars * 1_000_000, calls: 1, unpricedCalls: 0 };
+  };
   world.service = make();
   world.restart = () => {
     world.service = make();
@@ -563,4 +581,28 @@ describe('what the closing of old notices needs to be sure of', () => {
     await advance(r, 1_000);
     should(r.closed).eql(['A8']);
   });
+});
+
+describe('a read that never answers does not leave the check blind', () => {
+  /** The first call of this port never answers; the rest do. A login that passes its limit after the hang is stopped within 5 minutes. */
+  for (const port of ['config', 'ferrets', 'read', 'liveSessions'] as const) {
+    it(`should stop a login that passes its limit after the first ${port} read never answered, within 5 minutes and with no restart`, async () => {
+      const r = rig({ officeSpend: port === 'liveSessions' ? 70 : 50 });
+      r.gate(port).hangFirst = true;
+      await minute(r);
+      // The login passes its limit after the hang began.
+      r.spendMore('office', '2026-10-30T11:55:00Z', 20);
+      for (let at = 0; at < 5 && !r.stopped.includes('s1'); at += 1) await minute(r);
+      should(r.stopped).containEql('s1');
+      should(r.stopped).containEql('s2');
+      should(r.logs.some(line => line.includes('let go and asked anew'))).be.true();
+      // The late answer of the first call changes nothing: nobody is stopped twice, one notice per login.
+      r.gate(port).release();
+      await flush();
+      await minute(r);
+      should(new Set(r.stopped).size).equal(r.stopped.length);
+      should(r.raised.filter(notice => notice.login === 'office')).have.length(1);
+      should(r.logs.some(line => line.includes('answers again'))).be.true();
+    });
+  }
 });
