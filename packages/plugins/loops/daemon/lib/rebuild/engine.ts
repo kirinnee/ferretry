@@ -12,7 +12,7 @@
  * rev, the plan unchanged, the loop still wanted). A write that lost that race lands nowhere. So a restart goes on where the rows
  * stand, starts nobody twice (a start is saved before it is made) and tells nothing twice (the outbox).
  *
- * TODAY'S LOOP (`../rounds/`) shares the tables and the outbox and never drives a run marked `loop: 'rebuild'`; this engine drives no other.
+ * A run of the older kind of loop has no mark `loop: 'rebuild'`: this engine ends it once, with the reason, and drives no other.
  */
 import { err, ok, type Result } from '@ferretry/std';
 import {
