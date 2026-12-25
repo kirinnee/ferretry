@@ -3028,3 +3028,38 @@ describe('a question left unpressed says why, once per change (journal only)', (
     should(await whys({ tool: 'Read' }, 3)).eql(['record-of-another-tool']);
   });
 });
+
+describe('a question Claude’s own permission hook allowed a moment ago', () => {
+  it('is left alone by the screen way: no key, no row, nothing told (one Yes, never two)', async () => {
+    const run = stand({ command: 'ls -la', launch: 'L1' }, { hookAllowed: () => true });
+    const result = await run.prompts.handle([watched()]);
+    should(run.pressed).eql([]);
+    should(run.tried).eql([]);
+    should(run.acts).eql([]);
+    should(run.nudges).eql([]);
+    should(result.pressed).equal(0);
+    should(result.toTell).have.length(0);
+  });
+
+  it('is the screen way’s again when the hook did not allow it (or the ten seconds are over)', async () => {
+    const run = stand({ command: 'ls -la', launch: 'L1' }, { hookAllowed: () => false });
+    await run.prompts.handle([watched()]);
+    should(run.pressed).eql(['Enter']);
+  });
+
+  it('asks about THIS ferret and THIS command', async () => {
+    const asked: (string | undefined)[][] = [];
+    const run = stand(
+      { command: 'ls -la', launch: 'L1' },
+      {
+        hookAllowed: (sessionId, command) => {
+          asked.push([sessionId, command]);
+          return false;
+        },
+      },
+    );
+    await run.prompts.handle([watched()]);
+    should(asked.length).be.above(0);
+    should(asked[0]?.[1]).equal('ls -la');
+  });
+});

@@ -204,12 +204,20 @@ describe('what the fixed layer never writes (O11b, invariant 10)', () => {
 
   // A PermissionRequest hook (like a Bash deny/ask rule) silently voids the rm waivers. A PreToolUse hook is allowed:
   // the rm guard's own (O14) may add one.
-  it('should carry no PermissionRequest hook, in either mode', () => {
-    for (const permissionMode of ['auto', 'skip'] as const)
-      for (const document of surveyed(permissionMode)) {
-        const hooks = (document.hooks ?? {}) as Record<string, unknown[]>;
-        should(Object.keys(hooks)).not.containEql('PermissionRequest');
-      }
+  // The ONE exception is the Warden's own answer to a plain read (`claudePermissionCommand`), in a launch that can be asked: never in bypass
+  // mode, where the rm waivers apply, and never in a settings document a folder or the home reads (the `--settings` overlay only).
+  it('should carry no PermissionRequest hook in bypass mode, and only the Warden’s one Bash hook in auto mode', () => {
+    for (const document of surveyed('skip')) {
+      const hooks = (document.hooks ?? {}) as Record<string, unknown[]>;
+      should(Object.keys(hooks)).not.containEql('PermissionRequest');
+    }
+    for (const document of surveyed('auto')) {
+      const groups = ((document.hooks ?? {}) as Record<string, { matcher?: string; hooks: unknown[] }[]>).PermissionRequest;
+      if (groups === undefined) continue;
+      should(groups).have.length(1);
+      should(groups[0]?.matcher).equal('Bash');
+      should(groups[0]?.hooks).have.length(1);
+    }
   });
 
   // M7: an open AskUserQuestion form is read off the pane by the question watch, so no hook is written for it.
