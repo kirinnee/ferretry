@@ -14,7 +14,6 @@ import {
   grantRefusalCode,
   isFerretCall,
   ferretOf,
-  openLooseningAct,
   OWNER_ONLY_CODE,
   ownerOnlyWords,
   STEP_UP_ACTS,
@@ -641,9 +640,8 @@ export function accountRoutes(deps: AccountRoutesDeps) {
         ? unavailable('cannot read account switches yet')
         : owned('see what ferrets may do with each account', async () => await defaults.switches()),
     // DOCKER SIGN-IN (W3-3a2): one machine-wide switch, off by default. Reading it is the owner's; turning it OFF writes at once and
-    // asks no passkey; turning it ON is the loosening: a paired device is asked for its passkey before anything is written, and
-    // that ONE proof covers the write (Gate's judge takes a line of `accounts.yaml` only on a proof its route claimed). At the
-    // machine, which has no passkey, it waits for the owner (`held_for_owner`); off Linux it is refused (`linux_only`). A ferret is refused before the body.
+    // asks no passkey; turning it ON is the loosening, held for the owner by the config judge (`held_for_owner`), and refused
+    // off Linux (`linux_only`). A ferret is refused before the body.
     'GET /v1/accounts/docker-sign-in':
       defaults === undefined
         ? unavailable('cannot read docker sign-in yet')
@@ -654,26 +652,19 @@ export function accountRoutes(deps: AccountRoutesDeps) {
     'PUT /v1/accounts/docker-sign-in':
       defaults === undefined
         ? unavailable('cannot write docker sign-in yet')
-        : ((async (call: Call) => {
-            ownerOnly(call, 'turn docker sign-in on or off');
+        : owned('turn docker sign-in on or off', async call => {
             const { enabled } = await parseBody(call.request, PutDockerSignInRequestSchema);
-            const now = await defaults.dockerSignInView();
-            const loosens = enabled && !now.enabled && now.supported;
-            const act = loosens ? openLooseningAct(call, 'turn docker sign-in on') : undefined;
-            if (act !== undefined && 'refused' in act) return act.refused;
             try {
-              return jsonResponse((await defaults.setDockerSignIn(enabled)) satisfies DockerSignInView);
+              return (await defaults.setDockerSignIn(enabled)) satisfies DockerSignInView;
             } catch (error) {
               if (error instanceof DockerSignInUnsupported) throw new ApiError(409, error.message, 'linux_only');
               if (error instanceof AccountDefaultsFileBroken)
                 throw new ApiError(409, error.message, 'defaults_file_invalid');
               if (error instanceof AccountDefaultsNotWritten)
                 throw new ApiError(409, error.message, error.outcome === 'held' ? 'held_for_owner' : 'conflict');
-              return reraise(error);
-            } finally {
-              act?.end();
+              throw error;
             }
-          }) satisfies Handler),
+          }),
     'PUT /v1/accounts/:id/switch':
       defaults === undefined
         ? unavailable('cannot write account switches yet')
