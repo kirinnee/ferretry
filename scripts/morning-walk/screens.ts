@@ -11560,7 +11560,7 @@ async function s105(rig: Rig, w: World): Promise<void> {
           const before = histOf(id).length;
           const typed = typeInto(id, OWN + extra);
           const boxes: string[] = [];
-          for (let i = 0; i < 40; i += 1) {
+          for (let i = 0; i < Number(process.env.MW_DR6_ITER ?? '40'); i += 1) {
             await sleep(2000);
             boxes.push(boxOf(id).slice(0, 60));
           }
