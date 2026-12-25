@@ -37,6 +37,8 @@ export type StuckAskerPorts = Pick<
 > & {
   /** This question's own hour (sliding, in memory like `decisions.ts`'s): unset, no hourly limit is applied. */
   readonly stuckBudget?: { take(limit: number): boolean };
+  /** What the decision API has on its way or has not stored yet, read at the moment of the check: the sum of ALL lanes stays within the stop. */
+  readonly decisionsOnItsWay?: () => number;
 };
 
 export interface StuckAnswer {
@@ -58,6 +60,11 @@ export class WardenStuckAsker {
   #unsettledUsd = 0;
 
   constructor(private readonly ports: StuckAskerPorts) {}
+
+  /** What the stuck questions have on their way, for the decision API's own check. */
+  onItsWay(): number {
+    return this.#reservedUsd(this.ports.nowMs());
+  }
 
   /** The sum of the estimates of asks that have passed the check and whose cost is not stored yet. Old ones are dropped. */
   #reservedUsd(nowMs: number): number {
@@ -112,7 +119,7 @@ export class WardenStuckAsker {
       config.guard.usdPerMillionInputTokens,
     );
     const today = triageDayFor(state.triageDay, nowMs);
-    const onItsWay = this.#reservedUsd(nowMs);
+    const onItsWay = this.onItsWay() + (this.ports.decisionsOnItsWay?.() ?? 0);
     if (
       !jevAskFits(
         { dayUsd: today.jevUsd + onItsWay, hourUsd: jevUsdThisHour(today, nowMs) + onItsWay },
@@ -161,11 +168,9 @@ export class WardenStuckAsker {
     const nowMs = this.ports.nowMs();
     const state = parseWardenRuntimeState(await this.ports.state.read());
     const today = triageDayFor(state.triageDay, nowMs);
-    // The stuck questions on their way are part of the day too: the decision API's stop must not count only what is stored.
-    const onItsWay = this.#reservedUsd(nowMs);
     return {
-      usd: today.jevUsd + onItsWay,
-      hourUsd: jevUsdThisHour(today, nowMs) + onItsWay,
+      usd: today.jevUsd,
+      hourUsd: jevUsdThisHour(today, nowMs),
       capUsd: config.caps.jevUsdPerDay,
       usdPerMillionInputTokens: config.guard.usdPerMillionInputTokens,
     };
