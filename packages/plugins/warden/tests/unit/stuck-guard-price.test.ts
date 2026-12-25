@@ -304,6 +304,8 @@ describe('ONE daily dollar stop for every ask to Jev', () => {
     options: {
       readonly day?: () => Promise<SpendStopDay>;
       readonly exclusive?: <T>(work: () => Promise<T>) => Promise<T>;
+      /** The decision's call stays out until this resolves: an ask on its way. */
+      readonly hold?: Promise<void>;
     } = {},
   ) => {
     const rig = wired(withoutUsage);
@@ -316,7 +318,9 @@ describe('ONE daily dollar stop for every ask to Jev', () => {
       fleet: [session({ id: 's1' })],
       guardPort: rig.guard,
     });
-    const asker = new WardenStuckAsker(subject.ports);
+    // The two lanes see each other's asks on their way, as the feature wires them (060-stuck-ladder).
+    let stopOfDecisions: SpendStop | undefined;
+    const asker = new WardenStuckAsker({ ...subject.ports, decisionsOnItsWay: () => stopOfDecisions?.onItsWay() ?? 0 });
     const sentByDecisions: string[] = [];
     const decisions = new WardenDecisions({
       config: () => ({ enabled: true }),
@@ -324,6 +328,7 @@ describe('ONE daily dollar stop for every ask to Jev', () => {
       authorizer: {
         send: async (_name, _hosts, call) => {
           sentByDecisions.push(call.body ?? '');
+          await options.hold;
           return outcome as never;
         },
       },
@@ -336,7 +341,9 @@ describe('ONE daily dollar stop for every ask to Jev', () => {
       day: options.day ?? (async () => await asker.day()),
       write: async cost =>
         await (options.exclusive ?? (async work => await work()))(async () => await asker.noteSpend(cost)),
+      others: () => asker.onItsWay(),
     });
+    stopOfDecisions = stop;
     decisions.bindSpend(stop);
     const ask = async () =>
       await decisions.decide({ case: 'watch', text: 'build', context: { question: 'Wake the lead?', facts: {} } });
@@ -421,6 +428,43 @@ describe('ONE daily dollar stop for every ask to Jev', () => {
     expect(sentByDecisions).toHaveLength(0);
     expect(decision).toBeNull();
     expect(stuckAgain).toEqual({ verdict: 'unavailable' });
+  });
+
+  it('should make the stuck question wait while a decision on its way takes the last room', async () => {
+    // Arrange: an hour's room for one decision and half of a stuck question
+    let release: () => void = () => undefined;
+    const hold = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const room = (await decisionEstimate()) + 0.5 * (await stuckEstimate());
+    const { rig, asker, sentByDecisions, ask, stop } = rigOneStop(stopWithHourRoom(room), decisionReply, { hold });
+
+    // Act: the decision is out and not answered yet; the stuck question is asked meanwhile
+    const first = ask();
+    while (sentByDecisions.length === 0) await new Promise(resolve => setTimeout(resolve, 0));
+    const stuck = await asker.ask(look);
+    release();
+    await first;
+    await stop.idle();
+
+    // Assert
+    expect(sentByDecisions).toHaveLength(1);
+    expect(stuck).toEqual({ verdict: 'unavailable' });
+    expect(rig.sent).toHaveLength(0);
+  });
+
+  it('should send one call in all when a stuck question and a decision ask at the same moment with room for one', async () => {
+    // Arrange: an hour's room for the stuck question and half of a decision
+    const room = (await stuckEstimate()) + 0.5 * (await decisionEstimate());
+    const { rig, asker, sentByDecisions, ask, stop } = rigOneStop(stopWithHourRoom(room));
+
+    // Act
+    const [stuck] = await Promise.all([asker.ask(look), ask()]);
+    if (stuck.judgement !== undefined) await asker.note(stuck.judgement);
+    await stop.idle();
+
+    // Assert
+    expect(rig.sent.length + sentByDecisions.length).toBe(1);
   });
 
   it('should ask nothing when the stored day cannot be read: a day that cannot be read is closed', async () => {
