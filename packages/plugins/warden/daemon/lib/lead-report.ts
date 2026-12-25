@@ -233,6 +233,10 @@ export const causeDetail = (cause: LeadCause): unknown => {
 interface LeadOption {
   readonly label: string;
   readonly commands: readonly string[];
+  /** A line that says what to wait for and has no command of its own: its words already say "wait", so it does not end in "just wait". */
+  readonly asks?: true;
+  /** What the OWNER reads instead, when no lead can take the report (the same options then go to a person, who is the one to run it). */
+  readonly forOwner?: { readonly label: string; readonly commands: readonly string[] };
 }
 
 export interface LeadReport {
@@ -516,8 +520,16 @@ function cannotMoveReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 
         why: `${because}, and ${why.words}`,
         options: [
           {
-            label: `Sign ${from} in again${why.resumesItself === true ? ': the Warden resumes it by itself once it is signed in' : ''}`,
-            commands: [why.login === undefined ? 'fy login ls' : `fy login signin ${why.login}`],
+            // Two readers. The lead is a FERRET: the sign-in is a person's alone (a ferret that runs it is refused), and an autonomous lead asks the
+            // owner nothing (Logins raises its own item for a login that ended). When no lead can take the report the same options go to the OWNER,
+            // who is the person to sign it in, with the command.
+            label: `Wait: only the owner can sign ${why.login ?? from} in again, and Ferretry has put that on their agenda. Do not ask them yourself${why.resumesItself === true ? ': the Warden resumes it by itself once it is signed in' : ''}`,
+            commands: why.login === undefined ? ['fy login ls'] : [],
+            ...(why.login === undefined ? {} : { asks: true as const }),
+            forOwner: {
+              label: `Sign ${why.login ?? from} in again${why.resumesItself === true ? ': the Warden resumes it by itself once it is signed in' : ''}`,
+              commands: [why.login === undefined ? 'fy login ls' : `fy login signin ${why.login}`],
+            },
           },
           MOVE_TO_ANOTHER_FOR(ferret),
           stopIt,
@@ -801,8 +813,11 @@ export function buildLeadReport(ferret: LeadFerret, cause: LeadCause): LeadRepor
   }
 }
 
-const optionLine = (option: LeadOption, at: number): string =>
-  `${at}. ${option.label}${option.commands.length === 0 ? ' (no command: just wait).' : `: ${option.commands.map(command => `\`${command}\``).join(', then ')}`}`;
+const optionLine = (option: LeadOption, at: number, reader: 'lead' | 'owner'): string => {
+  const { label, commands } = reader === 'owner' && option.forOwner !== undefined ? option.forOwner : option;
+  if (commands.length > 0) return `${at}. ${label}: ${commands.map(command => `\`${command}\``).join(', then ')}`;
+  return `${at}. ${label}${reader === 'lead' && option.asks === true ? '.' : ' (no command: just wait).'}`;
+};
 
 /**
  * One Warden message. It preserves owner decisions and approvals already mentioned, and asks for no reply.
@@ -814,7 +829,7 @@ export function leadMessage(report: LeadReport): string {
     `Why: ${report.why}`,
     ...(report.fromGithub === undefined ? [] : [`From GitHub: ${report.fromGithub}`]),
     'What you can do:',
-    ...report.options.map((option, index) => optionLine(option, index + 1)),
+    ...report.options.map((option, index) => optionLine(option, index + 1, 'lead')),
     'You lead this ferret. Respect any owner decision or approval above when choosing what to do. No reply is needed.',
   ].join('\n');
 }
@@ -881,7 +896,7 @@ export function leadOwnerNotice(report: LeadReport): OwnerNoticeText {
       report.happened,
       report.why,
       'You can:',
-      ...report.options.map((option, index) => optionLine(option, index + 1)),
+      ...report.options.map((option, index) => optionLine(option, index + 1, 'owner')),
       NO_LEAD_TAIL,
     ].join('\n'),
   });

@@ -11,3 +11,5 @@ export * from './outage-store.ts';
 export * from './provider-probe.ts';
 export * from './work-folders.ts';
 export * from './runtime-agents.ts';
+export * from './stops-store.ts';
+export * from './stop-routes.ts';
