@@ -361,22 +361,28 @@ export class WardenReviveService {
       const bootEnd = subject.recovery !== undefined && why !== 'breaker_open' && why !== 'hourly_cap';
       if (bootEnd && subject.recovery !== undefined)
         await this.bootRecovery.end(subject.recovery, 'plan', `it cannot be revived: ${why}`);
+      // A ferret the list holds is on the list only; one it could not hold keeps the owner card of its own, as before.
+      const listedKey = `listed:${deathKey(subject)}`;
+      let listed = state.refused[listedKey] !== undefined;
       if (state.refused[deathKey(subject)] === undefined) {
         await this.refuse(subject.id, why);
-        if (!bootEnd) await this.tellDied(subject, { status: 'left', why: leftWhy(why, state, subject, nowMs) });
-        // ONE notice for all the ferrets left for one cause, naming each, so none is missing from the owner's list in silence.
+        // The note comes FIRST: the lead is told the ferret has no card of its own only once the note is written.
         if (!bootEnd && (why === 'too_old' || why === 'held_too_long' || why === 'hourly_cap'))
-          await this.ports.leftList
-            ?.note(
-              why,
-              subject.id,
-              input.fleet.find(entry => entry.config.id === subject.id)?.config.teammate ?? '',
-              subject.diedAt,
-            )
-            .catch((): undefined => undefined);
+          listed = await this.listLeft(why, subject, input);
+        if (!bootEnd)
+          await this.tellDied(
+            subject,
+            { status: 'left', why: leftWhy(why, state, subject, nowMs) },
+            undefined,
+            undefined,
+            listed,
+          );
       }
-      state = { ...state, refused: { ...state.refused, [deathKey(subject)]: at } };
-      if (why === 'hourly_cap') state = await this.tellCapped(subject, state, nowMs);
+      state = {
+        ...state,
+        refused: { ...state.refused, [deathKey(subject)]: at, ...(listed ? { [listedKey]: at } : {}) },
+      };
+      if (why === 'hourly_cap' && !listed) state = await this.tellCapped(subject, state, nowMs);
     }
 
     const actions: WardenAction[] = [];
@@ -561,11 +567,31 @@ export class WardenReviveService {
     return none;
   }
 
+  /**
+   * ONE notice for all the ferrets left for one cause, naming each. `true` only when the note was written; a list that is absent or
+   * fails says `false`, and the ferret then keeps the owner notice it had before the list existed.
+   */
+  private async listLeft(why: LeftCause, subject: ReviveSubject, input: WardenReviveInput): Promise<boolean> {
+    if (this.ports.leftList === undefined) return false;
+    try {
+      await this.ports.leftList.note(
+        why,
+        subject.id,
+        input.fleet.find(entry => entry.config.id === subject.id)?.config.teammate ?? '',
+        subject.diedAt,
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   private async tellDied(
     subject: Pick<ReviveSubject, 'id' | 'cause' | 'diedAt' | 'unrecorded'>,
     outcome: DiedOutcome,
     doubt?: 'start_unknown' | 'not_told',
     key?: string,
+    listed = false,
   ): Promise<void> {
     await this.ports.lead?.({
       sessionId: subject.id,
@@ -586,7 +612,7 @@ export class WardenReviveService {
       (outcome.why.code === 'hourly_cap' ||
         outcome.why.code === 'machine_busy' ||
         outcome.why.code === 'internet_down' ||
-        (this.ports.leftList !== undefined && (outcome.why.code === 'too_old' || outcome.why.code === 'held_too_long')))
+        (listed && (outcome.why.code === 'too_old' || outcome.why.code === 'held_too_long')))
         ? { ownerFallback: false }
         : {}),
     });

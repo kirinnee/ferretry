@@ -65,7 +65,8 @@ function judge(view: WardenSessionView | undefined, atMs: number, nowMs: number)
   const expired = nowMs - atMs >= REVIVE_PROGRESS_MS;
   if (view === undefined) return expired ? 'stalled' : 'waiting';
   const { state } = view;
-  // Its turn ended (or it asked a question) after the revive and the conversation grew: it answered, however fast.
+  // Its turn ended (or it asked a question) after the revive and the conversation grew: it answered, however fast. A statistic only:
+  // a start that itself stamps your-turn, with only the resume message added to the transcript, reads as answered too.
   const answered =
     (state.turnState === 'your-turn' || state.turnState === 'needs-input') &&
     after(state.turnStateAt, atMs) &&
