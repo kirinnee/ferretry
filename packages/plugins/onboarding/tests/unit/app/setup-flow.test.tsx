@@ -1288,6 +1288,21 @@ describe('answers the machine did not take', () => {
     expect(unsavedSteps()).toEqual([]);
   });
 
+  it('a page that skipped itself and whose record was not taken: the end never says "You\'re set."', async () => {
+    const run = setup({ failSteps: new Set(['choose']) });
+    view = await mount(run.tree);
+    await settle();
+    await next();
+    await click('Everything');
+    for (let pages = 0; pages < 8 && view.container.querySelector('[data-flow-end]') === null; pages += 1) {
+      await next();
+      await settle();
+    }
+    expect(run.arrived.filter(answer => answer.step === 'choose').map(answer => answer.state)).toContain('skipped');
+    expect(unsavedSteps()).toHaveLength(1);
+    expect(view.container.querySelector('.fy-spf__title')?.textContent).toBe('Setup is partly done');
+  });
+
   it('a short drop is not said, and what was not saved goes out again by itself', async () => {
     const failSteps = new Set(['name']);
     const run = setup({ failSteps });
@@ -3604,14 +3619,6 @@ describe('steps the setup never asks (asked: false)', () => {
     reset();
     await wardenLeft(false);
     expect(defaults.writes).toEqual([]);
-  });
-
-  it('with a default whose record was not taken the page never says "You\'re set."', async () => {
-    reset();
-    await reachEnd(setup({ machines: [machine()], failSteps: new Set(['warden']) }));
-    expect(view?.container.querySelectorAll('[data-flow-unsaved-step]')).toHaveLength(1);
-    expect(view?.container.textContent).toContain('Setup is partly done');
-    expect(view?.container.textContent).not.toContain("You're set.");
   });
 
   it('a refused default is left for later and stops the rest: nothing else is written, one refusal meets the person', async () => {
