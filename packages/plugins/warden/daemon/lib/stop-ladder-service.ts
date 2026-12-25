@@ -1,0 +1,363 @@
+/**
+ * EVERY STOP NEEDS SOMEBODY WHO TAKES IT OVER: the service that keeps the open points, asks the parents, hears the answers and
+ * tells the owner when nobody took it. What it DECIDES is `stop-points.ts`; this reads the fleet, sends, writes and publishes.
+ *
+ * - A point is written (and the write confirmed) BEFORE the act it is about: an unreadable store makes `report` throw, and the
+ *   Warden then asks before the act and does not stop (a plugin's own stop, such as a money limit, still stops: it reports after).
+ * - The question is a real message to a ready parent (it starts a turn), the same text for every stop of one moment, with its own
+ *   send id so a replay after a restart finds the same receipt. An ended or stopped parent is never typed to.
+ * - Needing the owner is ONE joint item for the whole machine with a line per stop, unless the stop names a card of its own
+ *   (`ownerCard`): then the plugin raises it on `warden.stop-needs-owner`, and only if its key is not open after
+ *   {@link STOP_OWNER_CARD_LOOKS} looks does the ladder raise a plain item under that same key.
+ * - Nothing here throws at the sweep: a failed send, item or event is retried by the next look.
+ */
+import { createHash } from 'node:crypto';
+import {
+  needsOwnerWords,
+  pluginName,
+  STOP_OWNER_CARD_LOOKS,
+  STOP_REACHES_OWNER_WITHIN_MS,
+  stopMinutes,
+  stopQuestion,
+  StopSchema,
+  type NeedsOwnerWhy,
+  type StopInput,
+  type StopOutcome,
+  type StopRead,
+  type StopQuestionItem,
+} from '../../contract/stops.ts';
+import type { StopPoint } from '../../contract/stops-state.ts';
+import { ferretNameOf, ferretsNow, isAncestorOf, parentLine } from './stop-line.ts';
+import {
+  ackStops,
+  isLive,
+  markAsked,
+  parseStopsMemory,
+  planLadder,
+  pointOf,
+  pointRead,
+  pruneStops,
+  questionItems,
+  readStops,
+  reportStop,
+  settleStop,
+  type StopAckResult,
+  type StopsMemory,
+} from './stop-points.ts';
+import type { WardenSessionView } from './types.ts';
+
+/** What the owner's joint item is told: one line per stop that waits for them and has no card of its own. */
+export interface OwnerListedStop {
+  readonly number: number;
+  readonly key: string;
+  readonly line: string;
+}
+
+export interface StopLadderPorts {
+  /** The fleet as it is now. Throws when it cannot be read: the look then changes nothing. */
+  fleet(): Promise<readonly WardenSessionView[]>;
+  /** A real message to a ready parent (it starts a turn). Throws unless Mailbox confirms it was delivered. */
+  ask(parent: string, message: string, sendId: string): Promise<void>;
+  /** Vault masking at the boundary: a failure stores and sends nothing unmasked. */
+  mask(text: string): Promise<string>;
+  /** Whether the Warden is on now (read fresh). Absent: on. */
+  wardenOn?(): Promise<boolean>;
+  /** The owner's ONE joint item: raised or updated with these lines, or closed when there are none. */
+  ownerList(stops: readonly OwnerListedStop[]): Promise<void>;
+  /** Whether the raise key of a plugin's own card is open: `undefined` when it cannot be read. */
+  cardOpen(key: string): Promise<boolean | undefined>;
+  /** The plain item under a plugin's own card key, when the card did not appear. */
+  plainItem(key: string, stop: OwnerListedStop): Promise<void>;
+  /** The two events, published to whoever subscribes. */
+  emit: {
+    acked(payload: { key: string; by: string; words: string; at: string; outcome: StopOutcome }): Promise<void>;
+    needsOwner(payload: {
+      key: string;
+      at: string;
+      words: string;
+      why: NeedsOwnerWhy;
+      amountUsd?: number;
+      ownerCard?: string;
+    }): Promise<void>;
+  };
+  readonly memory: { read(): Promise<unknown>; write(memory: StopsMemory): Promise<void> };
+  readonly journal: { record(type: string, data: Readonly<Record<string, unknown>>): void };
+  nowMs(): number;
+}
+
+/** Who answers an ack: the ferret whose login the route read, or the owner. */
+export type StopCaller = { readonly kind: 'owner' } | { readonly kind: 'ferret'; readonly id: string };
+
+/** The sentence a stop of the Warden itself is reported with when it is not worth more words (the page shows `by`). */
+export const WARDEN_STOP_BY = 'warden';
+
+export class StopLadderService {
+  private chain: Promise<unknown> = Promise.resolve();
+
+  constructor(private readonly ports: StopLadderPorts) {}
+
+  /** One at a time: the memory is read and written only inside it. */
+  private exclusive<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.chain.then(work, work);
+    this.chain = run.catch(() => undefined);
+    return run;
+  }
+
+  private async load(): Promise<StopsMemory> {
+    return parseStopsMemory(await this.ports.memory.read());
+  }
+
+  /**
+   * Opens the point of a stop, masked, and answers its number. Idempotent by key: a key already acked or settled stays so. THROWS when
+   * the Warden is off or the store cannot be written: the caller then does not act (the Warden) or reports again at its next tick (a plugin).
+   */
+  async report(input: StopInput): Promise<{ readonly id: number }> {
+    const parsed = StopSchema.parse(input);
+    if ((await this.ports.wardenOn?.()) === false) throw new Error('the Warden is off, so it keeps no open point');
+    const stop = await this.maskedStop(parsed);
+    return await this.exclusive(async () => {
+      const memory = await this.load();
+      const opened = reportStop(memory, stop, this.ports.nowMs());
+      if (opened.created) await this.ports.memory.write(pruneStops(opened.memory, this.ports.nowMs()));
+      return { id: opened.number };
+    });
+  }
+
+  private async maskedStop(stop: ReturnType<typeof StopSchema.parse>): Promise<ReturnType<typeof StopSchema.parse>> {
+    const mask = async (text: string) => await this.ports.mask(text);
+    const masked = {
+      ...stop,
+      sentence: await mask(stop.sentence),
+      canDo: await Promise.all(stop.canDo.map(mask)),
+      ...(stop.subject === undefined ? {} : { subject: await mask(stop.subject) }),
+      ferrets: await Promise.all(
+        stop.ferrets.map(async each => ({
+          ...each,
+          name: await mask(each.name),
+          ...(each.task === undefined ? {} : { task: await mask(each.task) }),
+        })),
+      ),
+    };
+    return StopSchema.parse(masked);
+  }
+
+  /** The plugin says it is over by itself. */
+  async settle(key: string, why: string): Promise<void> {
+    await this.exclusive(async () => {
+      const memory = await this.load();
+      const next = settleStop(memory, key, why, this.ports.nowMs());
+      if (next !== memory) await this.ports.memory.write(next);
+    });
+  }
+
+  async read(keys: readonly string[]): Promise<readonly StopRead[]> {
+    return readStops(await this.load(), keys);
+  }
+
+  /** Every point, newest number first, for the Warden page and `fy warden stops`. */
+  async list(): Promise<readonly (StopRead & { readonly sentence: string })[]> {
+    const memory = await this.load();
+    return Object.values(memory.points)
+      .sort((a, b) => b.number - a.number)
+      .map(point => ({ ...pointRead(point), sentence: point.stop.sentence }));
+  }
+
+  /** What `fy warden ack` does: the ferret asked, one above it, or the owner takes stops over, with words. */
+  async ack(
+    request: { readonly numbers: readonly number[]; readonly outcome: StopOutcome; readonly words: string; readonly amountUsd?: number },
+    caller: StopCaller,
+  ): Promise<{ readonly taken: readonly number[]; readonly refused: StopAckResult['refused'] }> {
+    const fleet = await this.fleetMap();
+    return await this.exclusive(async () => {
+      const memory = await this.load();
+      const nowMs = this.ports.nowMs();
+      const who =
+        caller.kind === 'owner'
+          ? ({ kind: 'owner' } as const)
+          : ({
+              kind: 'ferret',
+              id: caller.id,
+              name: (() => {
+                const view = fleet?.get(caller.id);
+                return view === undefined ? caller.id : ferretNameOf(view);
+              })(),
+              isAbove: (asked: string) => fleet !== undefined && isAncestorOf(caller.id, asked, fleet),
+            } as const);
+      const done = ackStops(memory, request, who, nowMs);
+      if (done.taken.length > 0) await this.ports.memory.write(done.memory);
+      this.ports.journal.record('fleet.warden_stop_acked', {
+        by: caller.kind === 'owner' ? 'owner' : caller.id,
+        outcome: request.outcome,
+        taken: done.taken.join(','),
+        refused: done.refused.length,
+      });
+      return { taken: done.taken, refused: done.refused };
+    });
+  }
+
+  private async fleetMap(): Promise<ReadonlyMap<string, WardenSessionView> | undefined> {
+    try {
+      return new Map((await this.ports.fleet()).map(view => [view.config.id, view]));
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * One look of the ladder: judge every open point, ask the parents that are due (one message each), then tell the owner and the
+   * plugins what they are due. Never throws.
+   */
+  async tick(): Promise<void> {
+    try {
+      if ((await this.ports.wardenOn?.()) === false) return;
+      await this.exclusive(async () => await this.look());
+    } catch (error) {
+      this.ports.journal.record('fleet.warden_stops_unavailable', {
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  private async look(): Promise<void> {
+    let memory = await this.load();
+    if (!Object.values(memory.points).some(point => isLive(point) || this.eventsDue(point))) return;
+    const nowMs = this.ports.nowMs();
+    const fleet = await this.fleetMap();
+    const plan =
+      fleet === undefined
+        ? { memory, questions: [] }
+        : planLadder(memory, {
+            nowMs,
+            lineOf: point => parentLine(point, fleet),
+            ferretsNow: point => ferretsNow(point, fleet),
+          });
+    if (plan.memory !== memory) await this.ports.memory.write(plan.memory);
+    memory = plan.memory;
+    for (const question of plan.questions) {
+      try {
+        const items = questionItems(memory, question.numbers);
+        if (items.length === 0) continue;
+        const message = await this.ports.mask(stopQuestion(items as readonly StopQuestionItem[], question.parent.name));
+        await this.ports.ask(question.parent.id, message, sendIdOf(question.parent.id, question.numbers, memory));
+        memory = markAsked(memory, question, this.ports.nowMs());
+        await this.ports.memory.write(memory);
+      } catch (error) {
+        this.ports.journal.record('fleet.warden_stop_question_unsent', {
+          parent: question.parent.id,
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    memory = await this.tellEvents(memory);
+    memory = await this.tellOwner(memory);
+    await this.ports.memory.write(pruneStops(memory, nowMs));
+  }
+
+  private eventsDue(point: StopPoint): boolean {
+    return (
+      (point.state === 'acked' && point.ackedSent !== true) ||
+      (point.outcome === 'needs-owner' && point.needsOwnerSent !== true && point.state !== 'settled')
+    );
+  }
+
+  /** The two events, each once per point; a failed publish is tried again by the next look. */
+  private async tellEvents(memory: StopsMemory): Promise<StopsMemory> {
+    let next = memory;
+    for (const point of Object.values(memory.points)) {
+      if (point.state === 'acked' && point.ackedSent !== true && point.by !== undefined) {
+        const sent = await this.ports.emit
+          .acked({
+            key: point.stop.key,
+            by: point.by,
+            words: point.words ?? 'taken over',
+            at: point.at ?? point.openedAt,
+            outcome: point.outcome ?? 'handled',
+          })
+          .then(
+            () => true,
+            () => false,
+          );
+        if (sent) next = { ...next, points: { ...next.points, [point.stop.key]: { ...(next.points[point.stop.key] ?? point), ackedSent: true } } };
+      }
+      if (point.state === 'needs-owner' && point.needsOwnerSent !== true && point.needsOwner !== undefined) {
+        const why = point.needsOwner;
+        const sent = await this.ports.emit
+          .needsOwner({
+            key: point.stop.key,
+            at: point.at ?? point.openedAt,
+            words: why.by === 'asked' ? why.words : needsOwnerWords(why),
+            why,
+            ...(why.by === 'asked' && why.amountUsd !== undefined ? { amountUsd: why.amountUsd } : {}),
+            ...(point.stop.ownerCard === undefined ? {} : { ownerCard: point.stop.ownerCard }),
+          })
+          .then(
+            () => true,
+            () => false,
+          );
+        if (sent) next = { ...next, points: { ...next.points, [point.stop.key]: { ...(next.points[point.stop.key] ?? point), needsOwnerSent: true } } };
+      }
+    }
+    return next;
+  }
+
+  /**
+   * The owner's items: ONE joint item with a line per waiting stop that has no card of its own, closed when none waits; and for a stop that
+   * names a card (`ownerCard`) the plain item under the same key when the card is still not open after {@link STOP_OWNER_CARD_LOOKS} looks.
+   */
+  private async tellOwner(memory: StopsMemory): Promise<StopsMemory> {
+    let next = memory;
+    const waiting = Object.values(memory.points).filter(point => point.state === 'needs-owner');
+    const own = waiting.filter(point => point.stop.ownerCard !== undefined && point.needsOwnerSent === true);
+    for (const point of own) {
+      const key = point.stop.ownerCard as string;
+      const open = await this.ports.cardOpen(key).catch(() => undefined);
+      if (open === true) continue;
+      const looks = (point.cardLooks ?? 0) + 1;
+      if (looks < STOP_OWNER_CARD_LOOKS) {
+        next = { ...next, points: { ...next.points, [point.stop.key]: { ...point, cardLooks: looks } } };
+        continue;
+      }
+      if (open === false) {
+        await this.ports.plainItem(key, ownerLine(point)).catch((error: unknown) => {
+          this.ports.journal.record('fleet.warden_stop_item_unraised', {
+            key: point.stop.key,
+            message: error instanceof Error ? error.message : String(error),
+          });
+        });
+      }
+    }
+    const lines = waiting.filter(point => point.stop.ownerCard === undefined).map(ownerLine);
+    try {
+      await this.ports.ownerList(lines);
+      for (const point of waiting) {
+        if (point.stop.ownerCard === undefined && point.listed !== true)
+          next = { ...next, points: { ...next.points, [point.stop.key]: { ...(next.points[point.stop.key] ?? point), listed: true } } };
+      }
+    } catch (error) {
+      this.ports.journal.record('fleet.warden_stop_item_unraised', {
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+    return next;
+  }
+}
+
+/** What one stop says on the owner's item: what it is and why they have it. */
+function ownerLine(point: StopPoint): OwnerListedStop {
+  const subject = point.stop.ferrets.length === 0 ? (point.stop.subject ?? 'Something') : point.stop.ferrets.map(each => each.name).join(', ');
+  const why = point.needsOwner === undefined ? 'it needs you' : needsOwnerWords(point.needsOwner);
+  return {
+    number: point.number,
+    key: point.stop.key,
+    line: `${subject} ${point.stop.kind === 'stopped' ? 'was stopped' : point.stop.kind === 'paused' ? 'was paused' : 'was closed'} by ${pluginName(point.stop.by)}: ${point.stop.sentence} (${why}; ${stopMinutes(STOP_REACHES_OWNER_WITHIN_MS)} at the longest)`,
+  };
+}
+
+/** The id one question is stored under for one parent: a replay after a restart finds the same receipt, never a second message. */
+function sendIdOf(parent: string, numbers: readonly number[], memory: StopsMemory): string {
+  const stepOf = numbers.map(number => {
+    const point = pointOf(memory, number);
+    return [number, point?.asked.length ?? 0];
+  });
+  return `warden-stop-${createHash('sha256').update(JSON.stringify([parent, stepOf])).digest('hex')}`;
+}
