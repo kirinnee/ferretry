@@ -21,7 +21,7 @@ import { readLook, variantOf } from '../../../../app/hypermedia/look.ts';
 
 const folder = join(import.meta.dir, '../../../../app/hypermedia');
 const durian = dirname(
-  createRequire(join(import.meta.dir, '../../../../package.json')).resolve('durian-hypermedia/package.json'),
+  createRequire(join(import.meta.dir, '../../../../package.json')).resolve('durian-markdown/package.json'),
 );
 
 const withoutComments = (text: string): string => text.replace(/\/\*[\s\S]*?\*\//gu, '').replace(/^\s*\/\/.*$/gmu, '');

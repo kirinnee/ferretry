@@ -29,7 +29,7 @@ import { scanForHtmlSinks } from './support/sink-scan.ts';
 
 const packageRoot = import.meta.dir;
 const durianRoot = dirname(
-  createRequire(join(packageRoot, '../../../package.json')).resolve('durian-hypermedia/package.json'),
+  createRequire(join(packageRoot, '../../../package.json')).resolve('durian-markdown/package.json'),
 );
 
 /**
@@ -388,7 +388,7 @@ describe('a mermaid part is drawn by our sandbox renderer', () => {
     // The package's own in-page mermaid part, and the library it loads.
     expect(
       inputs.filter(path =>
-        /durian-hypermedia[^/]*\/(?:node_modules\/durian-hypermedia\/)?src\/react\/mermaid\.tsx$/u.test(path),
+        /durian-markdown[^/]*\/(?:node_modules\/durian-markdown\/)?src\/react\/mermaid\.tsx$/u.test(path),
       ),
     ).toEqual([]);
     expect(inputs.filter(path => /\/node_modules\/(?:\.bun\/[^/]+\/node_modules\/)?mermaid\//u.test(path))).toEqual([]);
@@ -399,7 +399,7 @@ describe('a mermaid part is drawn by our sandbox renderer', () => {
 
   it('keeps every Durian source in the bundle free of an HTML-string sink, and reads every one of them', async () => {
     const own = bundleInputs.filter(path =>
-      /durian-hypermedia[^/]*\/(?:node_modules\/durian-hypermedia\/)?src\//u.test(path),
+      /durian-markdown[^/]*\/(?:node_modules\/durian-markdown\/)?src\//u.test(path),
     );
     expect(own.length).toBeGreaterThan(10);
     // The metafile's paths are relative to the cwd the build ran in (BUILD_CWD), and a file that cannot be read rejects.

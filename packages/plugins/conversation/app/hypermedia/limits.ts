@@ -18,6 +18,17 @@ export const MESSAGE_LIMITS = { maxInputBytes: MAX_MESSAGE_BYTES } as const;
  * the text it is ({@link exceedsParserBudget}), never as that error.
  */
 export const PARSER_LIMITS = { maxInputBytes: 1_000_000 } as const;
+/**
+ * The YAML caps of a read, above Durian's for text nobody reviewed. The one YAML text of a message is its references list, which our own
+ * linear reader reads (`contract/cited-references.ts`, at most 24,000 characters of it), and Durian reads it twice; the smaller caps are
+ * sized for a parser whose work grows faster than the text. A chart's YAML never gets here.
+ */
+export const REFERENCE_LIST_LIMITS = {
+  maxYamlChars: 64_000,
+  maxPageYamlChars: 128_000,
+  maxYamlNodes: 20_000,
+  maxPageYamlNodes: 40_000,
+} as const;
 // Durian's other caps are NOT here: this file runs on the page's main thread and may not import Durian. `parse-message.ts` (in
 // the worker) lays this over Durian's `UNTRUSTED_LIMITS`, the caps for text nobody reviewed.
 

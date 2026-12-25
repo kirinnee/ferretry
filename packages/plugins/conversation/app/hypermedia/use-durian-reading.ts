@@ -29,20 +29,21 @@ export function useWarmedDurianReader(): void {
  * asked for after the first paint (never during a render), and the latest text of a streaming message is the one asked for.
  *
  * A FILE (`fileKey`) is read without the pre-parse limits and, while a rewrite of the same key is read, keeps its last drawing.
+ * Another word list (`words`, `prose-words.ts`) is another reading of the same text: the last drawing stays until it is here.
  */
-export function useDurianReading(source: string, arriving: boolean, fileKey?: string): Reading {
+export function useDurianReading(source: string, arriving: boolean, fileKey?: string, words = ''): Reading {
   const reader = useContext(DurianReaderContext) ?? sharedReader();
   const slot = useRef<Slot | null>(null);
   slot.current ??= reader.slot();
   const mine = slot.current;
   const reading = useSyncExternalStore(
     reader.subscribe,
-    () => reader.snapshot(mine, source, arriving, fileKey),
-    () => reader.snapshot(mine, source, arriving, fileKey),
+    () => reader.snapshot(mine, source, arriving, fileKey, words),
+    () => reader.snapshot(mine, source, arriving, fileKey, words),
   );
   useEffect(() => {
-    reader.want(mine, source, arriving, fileKey);
-  }, [reader, mine, source, arriving, fileKey]);
+    reader.want(mine, source, arriving, fileKey, words);
+  }, [reader, mine, source, arriving, fileKey, words]);
   useEffect(() => () => reader.release(mine), [reader, mine]);
   return reading;
 }

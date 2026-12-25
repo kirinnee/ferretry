@@ -10,11 +10,11 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { parse } from 'durian-hypermedia';
+import { parse } from 'durian-markdown';
 import { configureDurian } from '../../../../app/hypermedia/durian.ts';
 
 const root = dirname(
-  createRequire(join(import.meta.dir, '../../../../package.json')).resolve('durian-hypermedia/package.json'),
+  createRequire(join(import.meta.dir, '../../../../package.json')).resolve('durian-markdown/package.json'),
 );
 const source = (path: string): string => readFileSync(join(root, path), 'utf8');
 
@@ -22,7 +22,7 @@ const source = (path: string): string => readFileSync(join(root, path), 'utf8');
 interface DocumentModule {
   readonly DocumentView: (props: Record<string, unknown>) => ReactNode;
 }
-const { DocumentView } = (await import(['durian-hypermedia', 'react', 'document'].join('/'))) as DocumentModule;
+const { DocumentView } = (await import(['durian-markdown', 'react', 'document'].join('/'))) as DocumentModule;
 
 const PAGE = [
   '# Title',
@@ -46,7 +46,7 @@ const render = (props: Record<string, unknown>): string => {
   );
 };
 
-describe('C1 asks against durian-hypermedia v0.6.2', () => {
+describe('C1 asks against durian-markdown v0.6.2', () => {
   it('ask 1: a Code slot draws a fenced block, given lang, text and meta', () => {
     const html = render({
       slots: {

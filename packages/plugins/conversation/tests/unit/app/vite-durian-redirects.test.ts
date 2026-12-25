@@ -11,7 +11,7 @@ import { dirname, join } from 'node:path';
 import { redirectedImport } from '../../../app/vite-durian.ts';
 
 const root = dirname(
-  createRequire(join(import.meta.dir, '../../../package.json')).resolve('durian-hypermedia/package.json'),
+  createRequire(join(import.meta.dir, '../../../package.json')).resolve('durian-markdown/package.json'),
 );
 const source = (path: string): string => readFileSync(join(root, 'src', path), 'utf8');
 const shim = (name: string): string => join(import.meta.dir, '../../../app/hypermedia/durian-shims', name);

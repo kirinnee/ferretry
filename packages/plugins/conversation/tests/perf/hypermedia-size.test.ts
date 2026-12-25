@@ -63,8 +63,8 @@ const overBudget = (size: BundleSize): string[] => [
     : []),
 ];
 
-/** The Durian source modules by the path under `durian-hypermedia/src/` (a source path may be a symlinked or hashed install). */
-const durianModule = (path: string): string | undefined => /durian-hypermedia\/(src\/.*)$/u.exec(path)?.[1];
+/** The Durian source modules by the path under `durian-markdown/src/` (a source path may be a symlinked or hashed install). */
+const durianModule = (path: string): string | undefined => /durian-markdown\/(src\/.*)$/u.exec(path)?.[1];
 
 const conversation = resolve(import.meta.dir, '../..');
 const entry = resolve(import.meta.dir, 'fixtures/transcript-entry.tsx');

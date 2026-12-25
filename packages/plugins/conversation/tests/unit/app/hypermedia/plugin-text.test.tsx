@@ -7,7 +7,7 @@ import { pageClock } from '../../../support/app/page-clock.ts';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
 import { ReferenceSurfaceProvider, type ViewPlace } from '@ferretry/app';
 import { interact, mount, ShellContext, WithViewPlace } from '@ferretry/app/testing';
-import { parse } from 'durian-hypermedia';
+import { parse } from 'durian-markdown';
 import type { ReactNode } from 'react';
 import { configureDurian } from '../../../../app/hypermedia/durian.ts';
 import { HypermediaProse } from '../../../../app/hypermedia/hypermedia-prose.tsx';

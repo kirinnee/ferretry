@@ -1,7 +1,7 @@
 /**
  * r12 H1 — THE DURIAN DEPENDENCY AND ITS BUILD SEAM (the assertions that must be red on a base with no seam).
  *
- * `durian-hypermedia` is a git dependency pinned to a tag AND its commit. Its `dist/` is built by a `prepare`
+ * `durian-markdown` is a git dependency pinned to a tag AND its commit. Its `dist/` is built by a `prepare`
  * script, and Ferretry installs with `--ignore-scripts` (nix/ferretry.nix), so the package arrives as source and the
  * bundle must read that source (the `bun` export condition) and build the stylesheet itself. This file proves, on the
  * real installed package and a real Vite build:
@@ -26,7 +26,7 @@ const WORKSPACE = join(import.meta.dir, '../../../..');
 const CONVERSATION = join(WORKSPACE, 'packages/plugins/conversation');
 const ENTRY = join(CONVERSATION, 'tests/fixtures/hypermedia-bundle-entry.ts');
 
-/** What the owner approved: durian-hypermedia v0.6.2 (signed tag object c0a189a837a59219c9a927f13e8bc2cf7445ee77), MIT. */
+/** What the owner approved: durian-markdown v0.6.2 (signed tag object c0a189a837a59219c9a927f13e8bc2cf7445ee77), MIT. */
 const PINNED_COMMIT = '635b083de304070660d0df104df5a2055f63e944';
 /**
  * The SHA-512 of the tarball of that commit, as Bun recorded it: the bytes, not only the name. GitHub renamed the repo to
@@ -42,10 +42,10 @@ const ours = (
 
 /** The Durian build plugin, taken from the shell's own config: registered there, or this file fails. */
 const durianPlugin = (viteConfig.plugins as readonly { name?: string }[]).find(
-  p => p.name === 'fy-durian-hypermedia',
+  p => p.name === 'fy-durian-markdown',
 ) as Plugin;
 
-const installed = dirname(createRequire(join(CONVERSATION, 'package.json')).resolve('durian-hypermedia/package.json'));
+const installed = dirname(createRequire(join(CONVERSATION, 'package.json')).resolve('durian-markdown/package.json'));
 
 describe('the pinned install', () => {
   it('is v0.6.2, MIT, and records its commit in the lockfile', () => {
@@ -56,7 +56,7 @@ describe('the pinned install', () => {
     expect(manifest.version).toBe('0.6.2');
     expect(manifest.license).toBe('MIT');
     const lock = readFileSync(join(WORKSPACE, 'bun.lock'), 'utf8');
-    const line = lock.split('\n').find(l => l.includes('"durian-hypermedia@'));
+    const line = lock.split('\n').find(l => l.includes('"durian-markdown@'));
     expect(line).toBeDefined();
     // Bun records a git dependency's resolved commit (short or full) in the lock entry: a moved tag cannot move it.
     expect(line).toContain(`#${PINNED_COMMIT.slice(0, 7)}`);
@@ -67,7 +67,7 @@ describe('the pinned install', () => {
     const own = JSON.parse(readFileSync(join(CONVERSATION, 'package.json'), 'utf8')) as {
       dependencies: Record<string, string>;
     };
-    expect(own.dependencies['durian-hypermedia']).toBe(`github:ProtoDurian/durian-markdown#${PINNED_COMMIT}`);
+    expect(own.dependencies['durian-markdown']).toBe(`github:ProtoDurian/durian-markdown#${PINNED_COMMIT}`);
   });
 
   it('did not run `prepare`: no dist/ (installs use --ignore-scripts), and the package is never trusted to', () => {
@@ -75,7 +75,7 @@ describe('the pinned install', () => {
     const root = JSON.parse(readFileSync(join(WORKSPACE, 'package.json'), 'utf8')) as {
       trustedDependencies?: string[];
     };
-    expect(root.trustedDependencies ?? []).not.toContain('durian-hypermedia');
+    expect(root.trustedDependencies ?? []).not.toContain('durian-markdown');
   });
 });
 

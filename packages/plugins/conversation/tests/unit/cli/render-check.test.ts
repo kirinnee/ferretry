@@ -11,7 +11,7 @@ import { readingVerbs } from '../../../cli/reading/verbs.ts';
 
 /** Durian's own hostile fixture, shipped inside the package (`fixtures/hostile/`): a fence that never closes. */
 const HOSTILE_13 = await Bun.file(
-  new URL('../fixtures/hostile/13-unclosed-fence.dh.md', import.meta.resolve('durian-hypermedia')),
+  new URL('../fixtures/hostile/13-unclosed-fence.dh.md', import.meta.resolve('durian-markdown')),
 ).text();
 
 const FENCE = '```';

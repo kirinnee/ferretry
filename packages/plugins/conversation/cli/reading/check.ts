@@ -16,7 +16,9 @@
  * passes here can still fall back to a code fence for one of those reasons. The check says what it can prove.
  */
 import { readConfigText } from '@ferretry/std/yaml';
-import { check, type ParseOptions, type Problem, setYamlParser, UNTRUSTED_LIMITS } from 'durian-hypermedia';
+import { check, type ParseOptions, type Problem, setYamlParser, UNTRUSTED_LIMITS } from 'durian-markdown';
+import { citedReferencesFence } from '../../contract/cited-references.ts';
+import { plainFences } from '../../contract/durian-fences.ts';
 import { FY_RENDER_LIMITS } from '../../contract/fy-render-caps.ts';
 import { parseFyRenderHeaders, validateHtml, validateSvg } from '../../contract/fy-render.ts';
 
@@ -213,6 +215,24 @@ function scanFences(text: string): FenceScan {
 }
 
 /**
+ * What Durian says about marks the app draws as the words they are (`app/hypermedia/with-references.ts`): a formula, a spark line, a
+ * `[[type:name]]`, and a citation of a text with no list. "$5 and $10" is not a problem of a chat message.
+ */
+const UNDRAWN_MARK = /^(?:math|spark): |^\[\[/u;
+const CITATION = /^references: /u;
+
+/**
+ * The text Durian checks: a fence word that is a part to it and plain code to the app is renamed, as the app does, and so is mermaid, which
+ * is a part of ours.
+ */
+function asRead(text: string): { readonly text: string; readonly cited: boolean } {
+  const lines = text.replace(/\r\n?/gu, '\n').split('\n');
+  const cited = citedReferencesFence(lines);
+  plainFences(lines, (open, word) => word === 'references' && open !== cited);
+  return { text: lines.join('\n'), cited: cited !== undefined };
+}
+
+/**
  * Durian's problems for one message, as it is read in chat: no front matter, the message size cap, and Durian's
  * `UNTRUSTED_LIMITS` (the caps the chat reads every message with, `app/hypermedia/parse-message.ts`), so a message over one of its
  * YAML or animation caps is told so here and is not drawn there. THIS COMMAND READS AN AGENT'S MESSAGE, NOT AN AUTHORED PAGE:
@@ -220,12 +240,17 @@ function scanFences(text: string): FenceScan {
  */
 function durianFindings(text: string): Finding[] {
   configureYaml();
-  const options: ParseOptions = { frontMatter: false, limits: { ...UNTRUSTED_LIMITS, ...CHECK_LIMITS } };
-  return check(text, options).map((problem: Problem) => ({
-    line: problem.line,
-    level: problem.level,
-    message: problem.message,
-  }));
+  // `engine: 'old'`: an animation is checked by the rules it always was; the app draws none until it takes the new engine.
+  const options: ParseOptions = {
+    frontMatter: false,
+    limits: { ...UNTRUSTED_LIMITS, ...CHECK_LIMITS },
+    blocks: [{ name: 'mermaid' }],
+    engine: 'old',
+  };
+  const read = asRead(text);
+  return check(read.text, options)
+    .filter(({ message }) => !UNDRAWN_MARK.test(message) && (read.cited || !CITATION.test(message)))
+    .map((problem: Problem) => ({ line: problem.line, level: problem.level, message: problem.message }));
 }
 
 /**

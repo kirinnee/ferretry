@@ -6,9 +6,9 @@
  * bundler dropping any of it (an app build keeps no entry exports).
  */
 import DOMPurify from 'dompurify';
-import { parse, setYamlParser, VERSION } from 'durian-hypermedia';
-import { DhDocument } from 'durian-hypermedia/react/strict';
-import 'durian-hypermedia/styles.css';
+import { parse, setYamlParser, VERSION } from 'durian-markdown';
+import { DhDocument } from 'durian-markdown/react/strict';
+import 'durian-markdown/styles.css';
 
 Object.assign(globalThis, {
   hypermediaBundle: { chart: () => import('chart.js'), DhDocument, DOMPurify, parse, setYamlParser, VERSION },

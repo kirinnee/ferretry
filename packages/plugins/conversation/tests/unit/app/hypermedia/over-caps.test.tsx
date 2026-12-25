@@ -9,7 +9,7 @@
  */
 import { describe, expect, it } from 'bun:test';
 import { interact, mount } from '@ferretry/app/testing';
-import { type Block, LIMITS, type Limits, parse, setYamlParser, UNTRUSTED_LIMITS } from 'durian-hypermedia';
+import { type Block, LIMITS, type Limits, parse, setYamlParser, UNTRUSTED_LIMITS } from 'durian-markdown';
 import type { ReactNode } from 'react';
 import { answer } from '../../../../app/hypermedia/durian-answer.ts';
 import { HypermediaProse } from '../../../../app/hypermedia/hypermedia-prose.tsx';

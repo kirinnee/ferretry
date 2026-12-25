@@ -1,5 +1,5 @@
 /**
- * r12 H1 — THE DECLARATIONS ARE EXACT. `app/hypermedia/types/*.d.ts` stand in for durian-hypermedia's source for the type
+ * r12 H1 — THE DECLARATIONS ARE EXACT. `app/hypermedia/types/*.d.ts` stand in for durian-markdown's source for the type
  * checker (the source does not compile under this workspace's flags), so they must refuse what Durian would silently
  * ignore: a misspelled cap, an unknown part key, a renderer needing a prop Durian never passes. Each `@ts-expect-error`
  * below is a probe that FAILS THE TYPECHECK if the declaration loosens (an unused directive is an error), so `tsc` is
@@ -9,12 +9,12 @@ import { describe, expect, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
-import { parse, type Limits, type ParseOptions } from 'durian-hypermedia';
-import type { ChartBlock, TerminalBlock } from 'durian-hypermedia';
-import type { Components, DocumentProps } from 'durian-hypermedia/react/strict';
+import { parse, type Limits, type ParseOptions } from 'durian-markdown';
+import type { ChartBlock, TerminalBlock } from 'durian-markdown';
+import type { Components, DocumentProps } from 'durian-markdown/react/strict';
 
 const root = dirname(
-  createRequire(join(import.meta.dir, '../../../../package.json')).resolve('durian-hypermedia/package.json'),
+  createRequire(join(import.meta.dir, '../../../../package.json')).resolve('durian-markdown/package.json'),
 );
 
 /** Every cap Durian v0.6.2 has: adding or dropping a key in `Limits` breaks this object's type. */
