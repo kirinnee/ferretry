@@ -168,7 +168,7 @@ const readChecks = (list: SpecList | undefined, problems: string[]): readonly Bu
     const body = line.item ? /^(run|check)\s*:\s*(.*\S)$/iu.exec(line.text) : null;
     if (body?.[1] === undefined || body[2] === undefined) {
       problems.push(
-        `a \`Built check\` line must be \`- run: <command>\` or \`- check: <name>\`, not: ${line.text.slice(0, 120)}`,
+        `a \`Built check\` line must be \`- run: <command>\` or \`- check: <name>\`, not: ${line.text.slice(0, 120)} (put the command in ticks, or write \`- run:\` before it)`,
       );
       continue;
     }

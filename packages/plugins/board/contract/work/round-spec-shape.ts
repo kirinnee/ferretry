@@ -6,9 +6,9 @@
  * It only ever adds the missing form around the lead's own words; it never changes a word, a meaning or an order. A check box (`[ ]`),
  * a bullet or the ticks around a command are form, not words:
  *  - a top-level item under `Done when` without a goal id gets the next one (`G3: ...`); `**G1** ...` and `` `G1` ...`` become `G1: ...`;
- *  - a line under `Built check` that is a command becomes `- run: <command>`: a command in ticks, a plain line of known tools (also
- *    `bun install && bun test`), or a line with exactly ONE such command in ticks and words around it (the sentence stays under it as a
- *    detail line, no word lost); one code block of commands under it is one run line each;
+ *  - a line under `Built check` that is a command in ticks becomes `- run: <command>`: the command alone in ticks, or ONE command in ticks
+ *    with only words of a short closed list around it (the sentence stays under it as a detail line, no word lost); one code block of
+ *    commands under it is one run line each. A line with no ticks and no `run:` is never a command, whatever it says;
  *  - `proves G1, G2` written with a dash, a colon, an `and` or no brackets becomes `(proves G1, G2)`;
  *  - the same command (or check name) listed twice is ONE line naming the goals of both;
  *  - checks that name no goal at all prove every goal (the strict reading: a goal is proved when every check passed). A goal that no
@@ -67,29 +67,6 @@ const splitProves = (rest: string): { readonly head: string; readonly goals: str
 /** A line that is only a command the lead ran by hand: a known tool first, then words that look like arguments, nothing like a sentence. */
 const TOOL =
   /^(?:bun|bunx|npm|npx|pnpm|yarn|node|deno|task|just|make|cargo|go|pytest|python|python3|uv|ruby|bundle|rake|mvn|gradle|dotnet|composer|nix|tsc|biome|knip|eslint|prettier|vitest|jest|ruff|mypy|\.\/\S+|scripts\/\S+)$/u;
-/** After a tool, a plain line needs one sign that it is a command and not a sentence: a flag, a path, a dot, a colon, or a verb of the trade. */
-const COMMAND_SIGN = /^(?:-|.*[/.:=@])/u;
-const COMMAND_VERBS = new Set([
-  'test',
-  'tests',
-  'run',
-  'build',
-  'lint',
-  'check',
-  'install',
-  'typecheck',
-  'format',
-  'compile',
-  'start',
-  'ci',
-  'i',
-  'fmt',
-  'clippy',
-  'dev',
-  'serve',
-  'watch',
-  'exec',
-]);
 /** Words before a command in ticks that turn the sentence round: it says what NOT to run. */
 const SAYS_NO = /\b(?:not|never|without|fails?|failing|no|don't|doesn't|cannot|can't)\b/iu;
 /**
@@ -143,49 +120,6 @@ const aroundIsClosed = (words: string): boolean =>
   (words.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).every(word => AROUND_WORDS.has(word) || word === '0');
 /** A path that is run itself, `./x.sh` or `scripts/x.sh`: a command with no arguments. */
 const RUN_PATH = /^(?:\.\/|scripts\/)\S+$/u;
-const ARGUMENT = /^[A-Za-z0-9_./:=@%+~*-]+$/u;
-const SENTENCE_WORDS = new Set([
-  'passes',
-  'pass',
-  'passing',
-  'works',
-  'green',
-  'tests',
-  'with',
-  'and',
-  'the',
-  'for',
-  'should',
-  'must',
-  'is',
-  'are',
-  'ok',
-  'then',
-  'all',
-  ...[
-    'not',
-    'never',
-    'no',
-    'nobody',
-    'only',
-    'by',
-    'hand',
-    'manually',
-    'later',
-    'himself',
-    'here',
-    'until',
-    'unless',
-    'when',
-    'if',
-    'before',
-    'after',
-    'without',
-    'does',
-    'cannot',
-  ],
-]);
-const MAX_COMMAND_WORDS = 12;
 
 const tickedInside = (body: string): string => WHOLE_TICKS.exec(body)?.[1] ?? body;
 
@@ -198,25 +132,6 @@ const wordsOfCommand = (text: string): string[] =>
 /** A tool that does a job with no argument; every other tool alone only prints its help and ends with 0, which proves nothing. */
 const ALONE = new Set(['make', 'pytest', 'tsc', 'knip', 'vitest', 'jest']);
 
-/** A word that ends a sentence is not an argument; the end of a path (`.`, `./...`, `src/.`) is. */
-const endsLikeSentence = (word: string): boolean =>
-  /[,;:]$/u.test(word) || (/\.$/u.test(word) && !/^(?:\.|\.\.|\.\.\.|.*\/\.|.*\/\.\.\.)$/u.test(word));
-
-/** Whether a tool's first word is a sign it runs something: a flag, a path, a dot, a colon, a verb of the trade, or another tool. */
-const isSign = (word: string): boolean =>
-  COMMAND_SIGN.test(word) || COMMAND_VERBS.has(word.toLowerCase()) || TOOL.test(word);
-
-/** A plain line (no ticks) that is a command: a known tool, the FIRST word after it a sign, the rest like arguments. */
-const isPlainCommand = (text: string): boolean => {
-  const [first, ...rest] = wordsOfCommand(text);
-  if (first === undefined || rest.length >= MAX_COMMAND_WORDS || !TOOL.test(first)) return false;
-  if (rest.length === 0) return ALONE.has(first) || RUN_PATH.test(first);
-  return (
-    rest.every(word => ARGUMENT.test(word) && !endsLikeSentence(word) && !SENTENCE_WORDS.has(word.toLowerCase())) &&
-    isSign(rest[0] ?? '')
-  );
-};
-
 /** What is written between ticks or in a code block is a command when a known tool (or a path that runs) comes first; its words are free. */
 const isMarkedCommand = (text: string): boolean => {
   const [first, ...rest] = wordsOfCommand(text);
@@ -226,7 +141,6 @@ const isMarkedCommand = (text: string): boolean => {
 
 /** One command, or several joined by `&&` where every part is one. */
 const parts = (text: string): string[] => text.split(/[ \t]*&&[ \t]*/u);
-const isCommand = (text: string): boolean => parts(text).every(part => isPlainCommand(part));
 const isMarked = (text: string): boolean => parts(text).every(part => isMarkedCommand(part));
 
 interface Check {
@@ -261,7 +175,8 @@ const checkOf = (line: SpecLocatedLine): Check | undefined => {
       return sentenceAround(subject, base, body);
     return { ...base, word: written[1], subject, touched: boxed || loose || line.kind === 'prose' };
   }
-  if (subject !== '' && (isMarked(WHOLE_TICKS.exec(subject)?.[1] ?? '') || isCommand(subject)))
+  // A line is a command only in ticks as a whole, or after `run:` (above): a sentence with a command in it, with no ticks, is never read as one.
+  if (subject !== '' && isMarked(WHOLE_TICKS.exec(subject)?.[1] ?? ''))
     return { ...base, word: 'run', subject, touched: true };
   // Exactly one command in ticks with words around it: the command is the check, the sentence stays under it, whole.
   // A sentence that says no (`never run ... here`, `... without ...`) before the ticks is not a command: nobody can tell what it asks.

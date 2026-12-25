@@ -472,15 +472,23 @@ describe('shapeMakeSpec: the stricter reading of what is a command', () => {
       expect(stays(line)).not.toContain('- run:');
   });
 
-  test('without ticks, plain commands still are run lines', () => {
+  test('without ticks and without run:, a line is never a command, whatever it says', () => {
     for (const line of [
+      'npm run deploy by Kirin himself',
+      'npm run deploy, Kirin does that on Friday',
       'bun test packages/x',
       'bun install && bun test',
-      'npm run lint',
       'cargo test --all',
-      'go test ./...',
-    ])
-      expect(stays(line)).toContain(`- run: ${line} (proves G1)`);
+    ]) {
+      expect(stays(line)).not.toContain('- run:');
+      const refused = readyForRounds(spec('- G1: a', `- ${line}`)).refusal ?? '';
+      expect(refused).toContain('put the command in ticks, or write `- run:` before it');
+    }
+  });
+
+  test('written as run:, an unticked command is the lead’s own line and stays', () => {
+    for (const line of ['bun test packages/x', 'bun install && bun test', 'cargo test --all'])
+      expect(checksOf(stays(`run: ${line}`)).checks[0]).toMatchObject({ kind: 'run', command: line });
   });
 
   test('a command in ticks with words around it from the closed list stays a command, anything else is refused', () => {
