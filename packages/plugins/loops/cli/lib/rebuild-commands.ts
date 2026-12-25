@@ -41,8 +41,9 @@ export function buildRebuildVerbs(client: PluginClient, io: TerminalIo, readText
     io.err(`${message}\n`);
     return USAGE;
   };
+  /** The task as the route takes it: `&F12`, the way a task is written everywhere else, is `F12`. */
   const taskOf = (invocation: VerbInvocation): string | undefined => {
-    const task = invocation.args[0];
+    const task = invocation.args[0]?.replace(/^&/u, '');
     return task === undefined || task === '' ? undefined : task;
   };
   /** The text of a file the person named, or the sentence that says what is wrong with how they named it. */

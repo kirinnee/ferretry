@@ -107,6 +107,29 @@ describe('the seats', () => {
     expect(text.checkpointer).toContain('--answer go-on|cannot-be-reached|not-worth-it');
   });
 
+  it('name the command that shows the whole when a plan, the goals or the owner’s words were cut', async () => {
+    const big = {
+      ...facts,
+      plan: { ...facts.plan, markdown: 'p'.repeat(21_000), goals: [{ id: 'G1', text: 'g'.repeat(7_000) }] },
+    };
+    const text = await createSeatWords({ ownerWords: async () => 'w'.repeat(7_000) }).builder({ ...big, review: undefined });
+    const cuts = text.split('\n').filter(line => line.startsWith('> [cut: '));
+    expect(cuts).toHaveLength(3);
+    for (const line of cuts) expect(line).toContain('the whole is in `fy task show F9 --yaml`');
+  });
+
+  it('say nothing of a command when what was cut has no whole to read elsewhere', async () => {
+    const text = await words.builder({ ...facts, round: 2, review: 'r'.repeat(21_000) });
+    expect(text).toContain('[cut: ');
+    expect(text.split('\n').filter(line => line.startsWith('> [cut: ') && line.endsWith('more bytes]'))).not.toEqual([]);
+  });
+
+  it('ask the dampener for a small note in plain words for a person, one line', async () => {
+    const text = (await all()).dampener as string;
+    expect(text).toContain('ONE line in plain words for a person');
+    expect(text).toContain('no file name, path, command, code name or id');
+  });
+
   it('tell a first build from a later one', async () => {
     const first = await words.builder({ ...facts, round: 1, review: undefined });
     expect(first).not.toContain('THE ONE REVIEW');

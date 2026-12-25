@@ -7,10 +7,13 @@ const RECEIPT = { task: 'F12', round: 3, same: false };
 
 function rig(files: Record<string, string> = {}) {
   const sent: { route: string; body: unknown }[] = [];
+  const tasks: unknown[] = [];
   const out: string[] = [];
   const err: string[] = [];
   const client = {
-    call: async (route: string, init: { body?: unknown } = {}) => (sent.push({ route, body: init.body }), RECEIPT),
+    call: async (route: string, init: { body?: unknown; params?: { task?: unknown } } = {}) => (
+      sent.push({ route, body: init.body }), tasks.push(init.params?.task), RECEIPT
+    ),
   } as unknown as PluginClient;
   const io: TerminalIo = { out: text => out.push(text), err: text => err.push(text), isTty: false };
   const readText = async (path: string): Promise<string> => {
@@ -21,7 +24,7 @@ function rig(files: Record<string, string> = {}) {
   const verbs = buildRebuildVerbs(client, io, readText);
   const run = (verb: keyof typeof verbs, args: readonly string[], options: VerbInvocation['options'] = {}) =>
     verbs[verb]({ args, options } as VerbInvocation);
-  return { sent, out, err, run };
+  return { sent, tasks, out, err, run };
 }
 
 describe('fy round weigh', () => {
@@ -39,6 +42,18 @@ describe('fy round weigh', () => {
     expect(await r.run('round weigh', ['F12'])).toBe(2);
     expect(r.sent).toEqual([]);
     expect(r.err.join('')).toContain('is not JSON');
+  });
+});
+
+describe('a task written with its &', () => {
+  test('is the same task for weigh, checkpoint and redesign', async () => {
+    const r = rig({ 'w.json': JSON.stringify(weighExample('a'.repeat(40))) });
+    await r.run('round weigh', ['&F12'], { file: 'w.json' });
+    await r.run('round checkpoint', ['&F12'], { answer: 'go-on', why: 'fine' });
+    await r.run('round redesign', ['&F12'], { keep: true, why: 'fine' });
+    await r.run('round weigh', ['F12'], { file: 'w.json' });
+    expect(r.tasks).toEqual(['F12', 'F12', 'F12', 'F12']);
+    expect(await r.run('round checkpoint', ['&'], { answer: 'go-on', why: 'x' })).toBe(2);
   });
 });
 
