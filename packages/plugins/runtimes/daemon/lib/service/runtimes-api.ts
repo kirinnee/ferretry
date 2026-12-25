@@ -242,16 +242,22 @@ export function createRuntimesApi(deps: RuntimesApiDeps): Omit<
     // The configured fallback is selected from metadata too: resolve must gate its login before any status read.
     if (named === undefined && deps.runtimes().get(FALLBACK_DEFAULT_RUNTIME)?.harness !== undefined)
       return RuntimeIdSchema.parse(FALLBACK_DEFAULT_RUNTIME);
-    // A saved default that points at a runtime that is no longer here (a derived one whose login needs sign-in) is unset.
-    if (named !== undefined && (await effective(await loginsById(deps.logins))).runtimes.has(named))
-      return RuntimeIdSchema.parse(named);
     const ready = await summaries();
+    // A saved default on a runtime a login derives: kept while that runtime can START. A login that ENDED keeps its derived
+    // runtime listed (so a ferret on it can be moved), but it cannot start, so it is not the default while another can.
+    if (named !== undefined && (await effective(await loginsById(deps.logins))).runtimes.has(named)) {
+      const saved = ready.find(summary => summary.id === named);
+      if (saved === undefined || saved.launch.available) return RuntimeIdSchema.parse(named);
+    }
     const fallback = ready.find(summary => summary.id === FALLBACK_DEFAULT_RUNTIME);
-    // No default named: the first runtime that can launch, Claude Code's before Codex's.
+    // No default named: the first runtime that can launch, Claude Code's before Codex's; when none can, the fallback name or the
+    // saved one, so a start says "sign in" and not "this machine has no default".
     return (
-      fallback ??
+      (fallback?.launch.available === true ? fallback : undefined) ??
       ready.find(summary => kindOrUndefined(summary.harness) === supportedKinds()[0] && summary.launch.available) ??
-      ready.find(summary => summary.launch.available)
+      ready.find(summary => summary.launch.available) ??
+      fallback ??
+      ready.find(summary => summary.id === named)
     )?.id;
   };
 
