@@ -33,7 +33,7 @@
  * executor's. A content digest is a caller-supplied function, because hashing is not this layer's.
  */
 import { secretReference, secretReferencesIn } from '@ferretry/core-vault/contract';
-import { looksSecret } from '@ferretry/std/credential-words';
+import { looksSecret, pruneRefused, refusedTextLine, refusedAt } from '@ferretry/std/credential-words';
 import { GITHUB_TOKEN_NAMES, maskedVariableName, nameLooksLikeKey } from '@ferretry/plugin-logins/contract';
 import {
   importItemId,
@@ -707,10 +707,17 @@ export function harvest(
   // Instructions.
   const instructionsProblem = unreadableReason(scan.instructions, instructionsName);
   if (instructionsProblem !== undefined) problems.push(instructionsProblem);
-  const instructions =
+  const instructionsText =
     !skipped('instructions') && scan.instructions.kind === 'text' && scan.instructions.text.trim() !== ''
-      ? { text: scan.instructions.text, source: scan.instructions.source }
+      ? scan.instructions.text
       : undefined;
+  // The text is written into one config file, and a line the write rules refuse would refuse the whole text, and with it the
+  // whole setup. So it is judged here, once: a text with such a line is left out with one sentence, the rest is imported.
+  const refusedLine = instructionsText === undefined ? undefined : refusedTextLine(instructionsText);
+  const instructions =
+    instructionsText === undefined || refusedLine !== undefined
+      ? undefined
+      : { text: instructionsText, source: scan.instructions.source };
 
   // Settings, with the parts that become their own components taken out.
   const parsed = parsedDocument(scan.settings, format, settingsFile, problems);
@@ -749,6 +756,18 @@ export function harvest(
     if (Object.keys(kept).length === 0) delete rest.profiles;
     else rest.profiles = kept;
   }
+  // A value a write rule refuses (an "always allow" entry that holds a key, a key in a setting) would refuse the whole file, and with
+  // it the whole setup. Only that value is left out of its own place, with a note; the rest of the file, its deny list included, stays.
+  const prunedSettings = pruneRefused(rest);
+  for (const name of Object.keys(rest)) delete rest[name];
+  Object.assign(rest, prunedSettings.kept);
+  const settingsLeft = prunedSettings.left.map(item =>
+    leftOutNote(
+      `${settingsFile}, ${item.place}`,
+      item.name,
+      'only this was left out and the rest of the file was imported',
+    ),
+  );
   // The model set is its own choice (`<harness>:model-set`): the model the settings name is read before skipped settings drop it.
   const namedModel = rest.model;
   // Skipped settings drop everything but the profiles the person kept: each is its own item and stays importable.
@@ -777,6 +796,7 @@ export function harvest(
   // MCP servers.
   const missing = new Set(scan.missingCommands);
   const { mcpSource } = taken;
+  const mcpLeft: LeftBehind[] = [];
   const mcp = scannedMcpServers(scan, kit).flatMap(server => {
     if (skip.has(importNamedItemId(key, 'mcp', server.name))) return [];
     const warnings: string[] = [];
@@ -814,6 +834,18 @@ export function harvest(
             ...(serverEnv !== undefined && Object.keys(serverEnv.env).length > 0 ? { env: serverEnv.env } : {}),
           }
         : { url: server.url as string };
+    // A key in an argument or an address would refuse the whole write: this server alone is left out, with a note.
+    const refusedServer = refusedAt('server', value);
+    if (refusedServer !== undefined) {
+      mcpLeft.push(
+        leftOutNote(
+          `MCP server “${server.name}”`,
+          refusedServer.name,
+          'only this server was left out and the others were imported',
+        ),
+      );
+      return [];
+    }
     return [{ name: server.name, value, source: mcpSource, warnings }];
   });
 
@@ -835,6 +867,9 @@ export function harvest(
     ...(settings === undefined ? {} : { settings }),
     ...(hooks === undefined ? {} : { hooks }),
     leftBehind: [
+      ...(refusedLine === undefined ? [] : [instructionsRefused(instructionsName, refusedLine)]),
+      ...settingsLeft,
+      ...mcpLeft,
       ...(hooks === undefined || hooks.count === 0
         ? []
         : [{ what: countedThing('Hooks', hooks.count), why: HOOKS_STAY }]),
@@ -871,6 +906,24 @@ export interface Candidate {
   /** The same candidate without those skills, for comparing with what an earlier import recorded. */
   readonly without?: (omit: ReadonlySet<string>) => Candidate;
 }
+
+/** What an import left out of a file because a write rule refuses it: the place and the NAME beside the value, never the value. */
+const leftOutNote = (what: string, name: string | undefined, scope: string): LeftBehind => ({
+  what,
+  why: `${name === undefined ? 'It looks like a key or a secret' : `It looks like a key beside the name “${name}”`}, so ${scope}.${/(?:^|[.\s])deny\b/u.test(what) ? ' This command is no longer blocked.' : ''} Take the key out of it, or store it with \`fy secret set NAME\` and write \${secret:NAME}, then import again.`,
+});
+
+/**
+ * Why a person's instructions were left out whole: one line looks like a key beside its name. Says the file, the line and the
+ * name (never the value), and that the ferrets run WITHOUT these rules until the line is taken out.
+ */
+const instructionsRefused = (
+  file: string,
+  refused: { readonly line?: number; readonly name?: string },
+): LeftBehind => ({
+  what: refused.line === undefined ? file : `${file}, line ${String(refused.line)}`,
+  why: `${refused.name === undefined ? 'A line looks like a key or a secret' : `A line looks like a key beside the name “${refused.name}”`}, so the whole file was left out. Your ferrets run WITHOUT these rules until the line is taken out (or the key is stored with \`fy secret set NAME\` and written as \${secret:NAME}); then import again.`,
+});
 
 export const referenceOf = (kind: ComponentKind, name: string): LayerReferenceText => `${kind}/${name}`;
 
