@@ -4,7 +4,7 @@
  * its to call tiny, low risk or without a loop. The owner's own "no loop" and "just do it" win here too. The words are `never-small.ts`;
  * this module says whose words are read, what a refused ferret reads, and the one sentence the owner reads.
  */
-import { formatTaskRef, type Task, type TriageRecord } from '../../../contract/index.ts';
+import { formatTaskRef, specSection, type Task, type TriageRecord } from '../../../contract/index.ts';
 import type { LoopDecision } from '../../../contract/loops-file.ts';
 import { type NeverTiny, neverTinyIn } from './never-small.ts';
 import { isHisAsk } from './triage-first.ts';
@@ -14,6 +14,17 @@ type Wish = Pick<Task, 'title' | 'ask' | 'askedBy'>;
 /** What the task speaks of: its title, and its ask when the owner said it (a brief one ferret wrote for another names much it does not touch). */
 export const neverTiny = (task: Wish): ReturnType<typeof neverTinyIn> =>
   neverTinyIn(task.title) ?? (isHisAsk(task) ? neverTinyIn(task.ask.text) : undefined);
+
+/**
+ * The same at the END, for the second look alone (`unseen.ts`): a wish need not name what its ferret then found ("an old code should stop
+ * opening the garden"). So the approved plan's own Risk part is read too, with the same words, and only where the triage said risk high:
+ * both together, because a harmless plan names them as well, to say it leaves them alone. It asks for no plan and no yes at the start.
+ */
+export const fourAtTheEnd = (task: Wish & Pick<Task, 'work'>): ReturnType<typeof neverTinyIn> => {
+  const { spec, triage } = task.work;
+  const own = triage?.risk.level === 'high' && spec?.approved !== undefined ? specSection(spec.markdown, 'Risk') : '';
+  return neverTiny(task) ?? neverTinyIn(own ?? '');
+};
 
 const about = (task: Wish & Pick<Task, 'id'>, found: { readonly what: NeverTiny; readonly words: string }): string =>
   `${formatTaskRef(task)} is about ${found.what} ("${found.words}")`;
