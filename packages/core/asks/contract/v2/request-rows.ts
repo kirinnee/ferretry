@@ -29,6 +29,8 @@ const REQUEST_KEYS: Readonly<Record<string, readonly string[]>> = {
   kernel: ['config-held:*'],
   // A login that ended: always a Request, one for each login.
   logins: ['logins.login-ended:*'],
+  // A ferret that waits for the yes to a merge or a push is NOT here, on purpose: the owner decides about content there, so it is an item with
+  // no clock and stays until it is settled; a Request is what a ferret stands still without NOW, and it ends.
   'git-accounts': ['git-accounts.signed-out:*'],
   mcp: ['mcp.sign-in:*', 'mcp.evening:*'],
   // A command to allow, a dialog of the harness, or helpers that wait for either. A ferret's own question is an item.

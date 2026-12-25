@@ -49,7 +49,7 @@ Nothing is stored twice: every place reads what the daemon already holds.
   gone. A list asks for `requests=only` or `requests=none`. Nothing is stored for it.
   **Declared gap:** the modal lists only the kinds registered with it (today the vault input), and no agenda Request kind exists
   yet, so a non-input Request opens its page, not the modal. A journey step "approve in the modal" therefore cannot be met for
-  an agenda Request until the modal lists them. When E24's `place` field lands, `isRequest` becomes `place === 'request'`.
+  an agenda Request until the modal lists them.
 - **Inbox.** A row acts in place: the answer it can give with one tap and no words (Approve for a permission, Got it for a notice,
   Done for a task) is on its face, never behind a swipe, and goes through the one answer path once. The approval of a
   repository's commands says **Review** and opens the page that shows them: it is never approved unseen. **One rule decides it**
