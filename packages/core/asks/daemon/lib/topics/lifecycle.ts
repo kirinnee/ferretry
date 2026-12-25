@@ -12,7 +12,7 @@ import {
   wakeTopic,
 } from './statements.ts';
 import { mark, newMark, numberOf } from './service-parts.ts';
-import type { TopicsContext } from './context.ts';
+import { type TopicsContext, topicsOff } from './context.ts';
 
 /** Topics no open agenda holds, nothing runs on, and whose last agenda closed at or before `cutoff`. */
 export async function dueTopics(
@@ -20,6 +20,8 @@ export async function dueTopics(
   cutoff: string,
   limit: number,
 ): Promise<readonly { readonly id: string; readonly at: string; readonly version: number }[]> {
+  // While topics are off nothing is archived: a topic no one can see is not put away, and it is all there when topics are on again.
+  if (topicsOff(ctx)) return [];
   const rows = await ctx.deps.store.rows<{ id: number; due: string; version: number }>(planDueTopics(cutoff, limit));
   return rows.map(row => ({ id: idText(row.id), at: row.due, version: row.version }));
 }
@@ -32,6 +34,7 @@ export async function dueTopics(
  * nothing is marked.
  */
 export async function reconcileArchivedTopics(ctx: TopicsContext): Promise<void> {
+  if (topicsOff(ctx)) return;
   let after = 0;
   for (;;) {
     const rows = await ctx.deps.store.rows<{ id: number; mark: string }>(planVerifyPending(after));
@@ -62,6 +65,8 @@ export async function archiveTopicNow(
   cutoff: string,
   version?: number,
 ): Promise<'archived' | 'already' | 'gone' | 'in_use'> {
+  // Declined while off, and listed again once on (`in_use` is the answer for a topic that is not to be archived now).
+  if (topicsOff(ctx)) return 'in_use';
   const parsed = AskIdSchema.safeParse(id);
   const row = parsed.success ? await ctx.deps.store.ask(idNumber(parsed.data)) : undefined;
   if (row === undefined || row.kind !== 'topic') return 'gone';
