@@ -44,6 +44,8 @@ export default fragment({
       // Clear stuck messages, Dismiss all cancelled and Queue… (`app/slots/stuck-messages-row-panel.tsx`).
       panel(ACTIONS_ROW_SLOT, { id: 'stuck-messages-row', order: 20 }),
       panel(AGENDA_CONVERSATION_SLOT, { id: 'agenda-conversation', order: 10 }),
+      // The real chat over the hole of a face the person chose (`app/slots/face-chat-panel.tsx`, piece 7).
+      panel('face.chat', { id: 'face-chat', order: 10 }),
       // "Continue a past conversation" on Ferrets' New ferret page (`app/slots/new-ferret-continue-panel.tsx`).
       panel(NEW_FERRET_CONTINUE_SLOT, { id: 'new-ferret-continue', order: 10 }),
     ],
