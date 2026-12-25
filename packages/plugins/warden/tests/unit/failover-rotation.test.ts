@@ -26,7 +26,7 @@ describe("a second look rotates: never the ferret's own login, never the same ac
   });
 
   it("should skip the ferret's own login and take the next in the owner's list order (the cheap one first)", () => {
-    const selection = pick({ rotation: { ownLogin: 'cheap' } });
+    const selection = pick({ rotation: { ownLogins: ['cheap'] } });
     should(selection.account.agent).eql('middle');
     should(selection.reason).eql('rotation');
     should(selection.skipped.cheap).eql('the login of the ferret being looked at');
@@ -53,48 +53,46 @@ describe("a second look rotates: never the ferret's own login, never the same ac
   });
 
   it('should keep both rules at once: not the own login and not the last one', () => {
-    should(pick({ rotation: { ownLogin: 'cheap', last: { agent: 'middle' } } }).account.agent).eql('dear');
+    should(pick({ rotation: { ownLogins: ['cheap'], last: { agent: 'middle' } } }).account.agent).eql('dear');
   });
 
   it('should still look, on the same model, when no other model is eligible, and say so', () => {
     const selection = pick({
       installedAgents: ['cheap', 'middle'],
-      rotation: { ownLogin: 'cheap', last: { agent: 'middle' } },
+      rotation: { ownLogins: ['cheap'], last: { agent: 'middle' } },
     });
     should(selection.account.agent).eql('middle');
     should(selection.relaxed).eql(['no other model was eligible, so the look runs on the model of the last one']);
   });
 
-  it("should start no look at all when the ferret's own login is the only one eligible, and say nobody else could", () => {
-    const selection = selectWardenAccount(input({ installedAgents: ['cheap'], rotation: { ownLogin: 'cheap' } }));
-    should(selection.exhausted).be.true();
-    should(selection.exhausted && selection.nobodyElse).be.true();
-    // not an account failure: no exhaustion is recorded
-    should(selection.state.exhaustedSince).be.undefined();
+  it("should look on the ferret's own login as the LAST choice when no other login is eligible, and say so", () => {
+    const selection = pick({ installedAgents: ['cheap'], rotation: { ownLogins: ['cheap'] } });
+    should(selection.account.agent).eql('cheap');
+    should(selection.relaxed).eql(['only its own login could look']);
   });
 
-  it("should start no look when the ferret's own login stands alone in the list", () => {
-    const selection = selectWardenAccount(
-      input({ accounts: ['cheap'], installedAgents: ['cheap'], rotation: { ownLogin: 'cheap' } }),
-    );
-    should(selection.exhausted && selection.nobodyElse).be.true();
+  it("should look on the ferret's own login when it stands alone in the list (the default: one login)", () => {
+    const selection = pick({ accounts: ['cheap'], installedAgents: ['cheap'], rotation: { ownLogins: ['cheap'] } });
+    should(selection.account.agent).eql('cheap');
+    should(selection.relaxed).eql(['only its own login could look']);
   });
 
   it('should keep the old exhaustion when NO login is eligible, own or other', () => {
-    const selection = selectWardenAccount(input({ installedAgents: ['elsewhere'], rotation: { ownLogin: 'cheap' } }));
+    const selection = selectWardenAccount(
+      input({ installedAgents: ['elsewhere'], rotation: { ownLogins: ['cheap'] } }),
+    );
     should(selection.exhausted).be.true();
-    should(selection.exhausted && selection.nobodyElse).be.undefined();
     should(selection.state.exhaustedSince).not.be.undefined();
   });
 
   it('should rotate a target at its limit across two accounts with ONE model: the second look runs on the same model, said so', () => {
     const accounts = [{ agent: 'target' }, { agent: 'a', model: 'm1' }, { agent: 'b', model: 'm1' }];
     const usage = [{ agent: 'target', atLimit: true }];
-    const base = { accounts, installedAgents: ['target', 'a', 'b'], usage, rotation: { ownLogin: 'target' } };
+    const base = { accounts, installedAgents: ['target', 'a', 'b'], usage, rotation: { ownLogins: ['target'] } };
     const first = pick(base);
     should(first.account.agent).eql('a');
     should(first.relaxed).be.undefined();
-    const second = pick({ ...base, rotation: { ownLogin: 'target', last: { agent: 'a', model: 'm1' } } });
+    const second = pick({ ...base, rotation: { ownLogins: ['target'], last: { agent: 'a', model: 'm1' } } });
     should(second.account.agent).eql('b');
     should(second.relaxed).eql(['no other model was eligible, so the look runs on the model of the last one']);
   });
@@ -109,7 +107,7 @@ describe("a second look rotates: never the ferret's own login, never the same ac
     const usage = [{ agent: 'target', atLimit: true }];
     const base = { accounts, installedAgents: ['target', 'a', 'b', 'c'], usage };
     const look = (last?: { agent: string; model: string }) =>
-      pick({ ...base, rotation: { ownLogin: 'target', ...(last === undefined ? {} : { last }) } });
+      pick({ ...base, rotation: { ownLogins: ['target'], ...(last === undefined ? {} : { last }) } });
     const one = look();
     should(one.account.agent).eql('a');
     const two = look({ agent: 'a', model: 'm1' });
@@ -124,9 +122,21 @@ describe("a second look rotates: never the ferret's own login, never the same ac
     const selection = pick({
       failover: { policy: 'round_robin' },
       state: { rrCursor: 0 },
-      rotation: { ownLogin: 'middle' },
+      rotation: { ownLogins: ['middle'] },
     });
     should(selection.account.agent).eql('dear');
+  });
+
+  it('should leave out EVERY runtime on the sign-in of the ferret, not only its own runtime', () => {
+    const selection = pick({ rotation: { ownLogins: ['cheap', 'middle'] } });
+    should(selection.account.agent).eql('dear');
+    should(selection.skipped.middle).eql('the login of the ferret being looked at');
+  });
+
+  it("should look on the ferret's sign-in only when EVERY eligible runtime is on it, and say so", () => {
+    const selection = pick({ rotation: { ownLogins: ['cheap', 'middle', 'dear'] } });
+    should(selection.account.agent).eql('cheap');
+    should(selection.relaxed).eql(['only its own login could look']);
   });
 
   it('should read the last look from the records the Warden keeps, the newest by its start', () => {

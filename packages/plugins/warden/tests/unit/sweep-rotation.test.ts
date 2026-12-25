@@ -1,11 +1,11 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import type { WardenFleetSession } from '../../daemon/lib/index.ts';
-import { at, enabled, harness, journalTypes, session } from './sweep-harness.ts';
+import { at, enabled, harness, session } from './sweep-harness.ts';
 
 /**
- * A second look on a ferret, end to end through the real sweep: never on the ferret's own login. When that login is the only one
- * that could look, nothing is started and its lead is told that nobody else could.
+ * A second look on a ferret, end to end through the real sweep: another login first, the ferret's own login only as the LAST choice
+ * (a dead or full one is already left out as ineligible), so the owner's button and a ferret nobody leads are never left waiting.
  */
 
 const lead = (id: string): WardenFleetSession => session({ id, mode: 'auto' });
@@ -15,8 +15,8 @@ const suspect = (id: string, parent?: string): WardenFleetSession => {
   return { ...base, config: { ...base.config, agent: 'claude-auto-a', ...(parent === undefined ? {} : { parent }) } };
 };
 
-describe("a second look never runs on the ferret's own login", () => {
-  it("should start no look and tell the lead when the ferret's own login is the only one that could look", async () => {
+describe("a second look: another login first, the ferret's own login the last choice", () => {
+  it('should look on the own login of a led ferret when it is the only one, and say so in the journal', async () => {
     const subject = harness({
       config: enabled({ accounts: [{ agent: 'claude-auto-a' }] }),
       fleet: [lead('lead-1'), suspect('t1', 'lead-1')],
@@ -25,24 +25,33 @@ describe("a second look never runs on the ferret's own login", () => {
 
     await subject.service.run({ force: false });
 
-    should(subject.spawns).have.length(0);
-    const told = subject.remedies.filter(each => each.action === 'nudge' && each.sessionId === 'lead-1');
-    should(told).have.length(1);
-    should(told[0]?.detail).match(/nobody else could look at it/u);
-    should(journalTypes(subject)).not.containEql('fleet.warden_exhausted');
+    should(subject.spawns.map(spawn => spawn.agent)).eql(['claude-auto-a']);
+    should(subject.journal.filter(entry => entry.type === 'fleet.warden_rotation_relaxed')).have.length(1);
   });
 
-  it('should tell the lead once, not at every sweep, while the situation stands', async () => {
+  it('should look on the own login for a flagged ferret nobody leads, with the one login the Warden has', async () => {
     const subject = harness({
       config: enabled({ accounts: [{ agent: 'claude-auto-a' }] }),
-      fleet: [lead('lead-1'), suspect('t1', 'lead-1')],
+      fleet: [suspect('t1')],
       installed: async () => ['claude-auto-a'],
     });
 
     await subject.service.run({ force: false });
+
+    should(subject.spawns).have.length(1);
+  });
+
+  it("should start the look the owner asked for when only the ferret's own login is there", async () => {
+    const subject = harness({
+      config: enabled({ accounts: [{ agent: 'claude-auto-a' }] }),
+      fleet: [suspect('t1')],
+      installed: async () => ['claude-auto-a'],
+    });
+
+    await subject.service.requestInvestigation('t1');
     await subject.service.run({ force: false });
 
-    should(subject.remedies.filter(each => each.sessionId === 'lead-1')).have.length(1);
+    should(subject.spawns.map(spawn => spawn.agent)).eql(['claude-auto-a']);
   });
 
   it("should look on ANOTHER login when one is there, never on the ferret's own", async () => {
@@ -50,6 +59,26 @@ describe("a second look never runs on the ferret's own login", () => {
       config: enabled({ accounts: [{ agent: 'claude-auto-a' }, { agent: 'claude-default' }] }),
       fleet: [suspect('t1')],
       installed: async () => ['claude-auto-a', 'claude-default'],
+    });
+
+    await subject.service.run({ force: false });
+
+    should(subject.spawns.map(spawn => spawn.agent)).eql(['claude-default']);
+  });
+
+  it('should treat two runtimes on ONE sign-in as one login: the look goes to the other sign-in', async () => {
+    const signIn: Record<string, string> = {
+      'claude-auto-a': 'sign-in-1',
+      'claude-opus': 'sign-in-1',
+      'claude-default': 'sign-in-2',
+    };
+    const subject = harness({
+      config: enabled({
+        accounts: [{ agent: 'claude-opus' }, { agent: 'claude-auto-a' }, { agent: 'claude-default' }],
+      }),
+      fleet: [suspect('t1')],
+      installed: async () => ['claude-auto-a', 'claude-opus', 'claude-default'],
+      loginOf: async runtime => signIn[runtime],
     });
 
     await subject.service.run({ force: false });
