@@ -199,6 +199,26 @@ async function stack() {
       .filter(name => !SPEC.includes(`## ${name}`))
       .flatMap(name => [`## ${name}`, name === 'Decisions' ? '- as it was [rule]' : 'said', '']),
   ].join('\n');
+  // The topic's word is asked after the owner's yes to a SECOND plan of the topic ("ask me every time" is the default and needs no
+  // question at the first): an earlier plan of the same topic, already approved by the owner, makes the approve below that second plan.
+  await seed(
+    boardTask({
+      id: 'F9' as TaskId,
+      owner: LEAD,
+      askedBy: 'person',
+      work: {
+        kind: 'make',
+        stage: 'work',
+        triage: record,
+        topic: { ferret: 'lead', id: topic.id },
+        spec: workSpecOf({
+          version: 1,
+          markdown: '## Goal\n\nearlier\n',
+          approved: { via: 'owner', by: 'owner', at: '2026-12-01T00:00:00.000Z' },
+        }),
+      },
+    }),
+  );
   await wiring.service.write(TASK, { markdown: spec }, OWNER);
   await answer(`board.spec:${TASK}:v1`, 'approve');
 

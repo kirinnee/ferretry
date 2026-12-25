@@ -107,7 +107,7 @@ export interface PairDeps {
  *
  * THREE ENDINGS, AND THEY ARE NOT INTERCHANGEABLE. Redeemed, expired-unused, and expired-with-no-answer.
  * The third exists because a daemon that stops answering mid-countdown is not evidence that nobody
- * scanned the code, and saying "expired unused" there would be a confident report of something this
+ * scanned the code, and saying "nobody used them" there would be a confident report of something this
  * command does not know.
  */
 export class PairController {
@@ -154,6 +154,8 @@ export class PairController {
     await this.#watch(
       mint,
       offer.kind,
+      offer.kind === 'refusal' ? 'code' : 'link',
+      options,
       outcome.kind === 'invitation' ? pairingDaemonHost(outcome.daemonUrl) : undefined,
     );
   }
@@ -166,7 +168,7 @@ export class PairController {
     // Pairing was asked for and cannot happen, so this ends here with a failure and waits for nobody.
     if (!hostCanRedeem(mint, ownRelay)) return this.deps.exit.setExitCode(1);
     if (options.wait === false) return;
-    await this.#watch(mint, 'local-only', undefined);
+    await this.#watch(mint, 'local-only', 'code', options, undefined);
   }
 
   /**
@@ -235,6 +237,8 @@ export class PairController {
   async #watch(
     mint: PairingCodeMintResponse,
     offerKind: PairingOffer['kind'],
+    offered: 'link' | 'code',
+    options: PairOptions,
     daemonHost: string | undefined,
   ): Promise<void> {
     const deadline = Date.parse(mint.expiresAt);
@@ -247,7 +251,7 @@ export class PairController {
           this.deps.progress.succeed(renderPaired(status.deviceName, mint.daemonName, daemonHost));
           return;
         }
-        if (status.status === 'expired') return this.#died();
+        if (status.status === 'expired') return this.#died(offered, options);
         // A daemon that answers again has cleared the doubt an earlier failure raised.
         unanswered = undefined;
       } catch (reason) {
@@ -255,14 +259,23 @@ export class PairController {
       }
       await this.deps.clock.sleep(PAIR_POLL_INTERVAL_MS);
     }
-    if (unanswered === undefined) return this.#died();
-    this.deps.progress.fail(renderUnconfirmed(unanswered, this.deps.binaryName));
+    if (unanswered === undefined) return this.#died(offered, options);
+    this.deps.progress.fail(renderUnconfirmed(unanswered, this.#again(options)));
     this.deps.exit.setExitCode(1);
   }
 
+  /** The command for another code like this one: without its flag, a host or a limited code would come back as a full device code. */
+  #again(options: PairOptions): string {
+    const kind =
+      options.host === true
+        ? ' --host'
+        : `${options.limited === true ? ' --limited' : ''}${options.form === 'phone' ? ' --phone' : ''}`;
+    return `${this.deps.binaryName} pair${kind}`;
+  }
+
   /** The code died unused. A non-zero exit, because pairing is what was asked for and it did not happen. */
-  #died(): void {
-    this.deps.progress.fail(renderExpired(this.deps.binaryName));
+  #died(offered: 'link' | 'code', options: PairOptions): void {
+    this.deps.progress.fail(renderExpired(this.#again(options), offered));
     this.deps.exit.setExitCode(1);
   }
 }

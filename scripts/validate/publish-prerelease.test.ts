@@ -252,17 +252,15 @@ describe('publish.sh', () => {
     expect(() => read(directory, 'goreleaser.args')).toThrow();
   });
 
-  test('a page for the exact version stands before the changelog section; a release without one is unchanged', () => {
+  test('a page for the exact version is the whole notes; a release without one keeps its changelog section', () => {
     const directory = checkout();
     mkdirSync(join(directory, 'docs/release-notes'), { recursive: true });
     writeFileSync(join(directory, 'docs/release-notes/4.1.0.md'), 'READ THIS FIRST\n');
     expect(publish(directory, 'v4.1.0').status).toBe(0);
-    const notes = read(directory, 'goreleaser.notes');
-    expect(notes.startsWith('READ THIS FIRST\n')).toBe(true);
-    expect(notes.indexOf('READ THIS FIRST')).toBeLessThan(notes.indexOf('stable notes'));
+    expect(read(directory, 'goreleaser.notes')).toBe('READ THIS FIRST\n');
     const plain = checkout();
     expect(publish(plain, 'v4.1.0').status).toBe(0);
-    expect(read(plain, 'goreleaser.notes')).not.toContain('READ THIS FIRST');
+    expect(read(plain, 'goreleaser.notes')).toContain('stable notes');
   });
 
   test('the pre-release notes page says how to install', () => {

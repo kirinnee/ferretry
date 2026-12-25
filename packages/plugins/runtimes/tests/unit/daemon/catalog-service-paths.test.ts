@@ -704,7 +704,8 @@ describe('what a change asks the person to confirm', () => {
       { kind: 'runtime.put', name: 'claude-default', credential: 'claude-you', profile: 'default', create: false },
       false,
     ],
-    ['rename', { kind: 'runtime.rename', name: 'second', to: 'third' }, false],
+    // It writes the new file and removes the old one, and the config layer holds that removal: unasked, a paired device got a 409.
+    ['rename', { kind: 'runtime.rename', name: 'second', to: 'third' }, true],
     ['off', { kind: 'runtime.disable', name: 'claude-default' }, false],
     ['on', { kind: 'runtime.enable', name: 'second' }, false],
     ['replies channel', { kind: 'runtime.channel', name: 'second', channel: 'typed' }, false],
