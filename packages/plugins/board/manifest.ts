@@ -49,6 +49,7 @@ import {
   CardMoved,
   CardMoving,
   RoundRoles,
+  LoopNowSources,
   WorkDispatch,
   cap,
   formerPath,
@@ -1090,7 +1091,12 @@ export default definePlugin({
     ],
     // The live ferrets of a task's rounds, for the planner's capacity, and the takers of the scheduler's orders for work no single
     // ferret holds (a make task's rounds, a watch's timer): Board DECLARES both and Loops contributes them.
-    offers: [{ hook: CardMoving, timeoutMs: 200 }, { hook: RoundRoles }, { hook: WorkDispatch }],
+    offers: [
+      { hook: CardMoving, timeoutMs: 200 },
+      { hook: RoundRoles },
+      { hook: WorkDispatch },
+      { hook: LoopNowSources },
+    ],
   },
 
   // A lead reads the whole rule; a helper (a sub-ferret) reads only its task lines. Both are Board's words, so with
