@@ -96,6 +96,7 @@ import {
 } from './prompts.ts';
 import { type DesignDecision, isAnswered, MAX_LAUNCH_FAILURES } from './design-store.ts';
 import type { RunStore } from './run-store.ts';
+import { type StepOutcome, type WaitReason, waits } from './step-outcome.ts';
 
 export interface RunnerDeps {
   readonly rounds: RoundStore;
@@ -327,13 +328,13 @@ export class RoundRunner {
 
   // ── one step of one run ───────────────────────────────────────────────────────────────────────────────────────────────
 
-  async step(run: RoundRunRow): Promise<void> {
+  async step(run: RoundRunRow): Promise<StepOutcome> {
     const { board, ferrets, rounds } = this.deps;
     const facts = await board.facts(run.task);
     if (facts === undefined) return await this.end(run, 'stopped', `${run.task} is gone from the board`);
     // Gone only in a complete roster; a lead not known yet (a restart still loading its records) leaves the run exactly as it is.
     const standing = await ferrets.leadStanding(run.lead);
-    if (standing === 'unknown') return;
+    if (standing === 'unknown') return waits('lead-unknown');
     if (standing === 'gone') return await this.end(run, 'stopped', `the lead ${run.lead} no longer exists`);
     if (facts.stage !== undefined && BUILT_STAGES.includes(facts.stage))
       // Built by somebody else's hand (a lead's move, the watcher): the run is COMPLETED from outside. It is never a judged pass, and a merge proof reads only the judge's.
@@ -412,7 +413,7 @@ export class RoundRunner {
   // ── telling: the outbox ───────────────────────────────────────────────────────────────────────────────────────────────
 
   /** A line about a visit of a round that is still open, once per key: the lead's note and inbox. Never about a head that is gone. */
-  private async tell(step: Step, visit: number, kind: string, text: string): Promise<void> {
+  private async tell(step: Step, visit: number, kind: string, text: string): Promise<StepOutcome> {
     await this.deps.ledger.enqueue(
       step.run,
       {
@@ -425,6 +426,7 @@ export class RoundRunner {
       },
       this.deps.nowMs(),
     );
+    return undefined;
   }
 
   /** The send id of an outbox row: its key, so a repeat is a no-op at the lead's inbox. */
@@ -557,8 +559,9 @@ export class RoundRunner {
 
   // ── opening a round and starting its roles ──────────────────────────────────────────────────────────────────────────────
 
-  private async open(run: RoundRunRow, n: number, digest: string): Promise<void> {
+  private async open(run: RoundRunRow, n: number, digest: string): Promise<StepOutcome> {
     await this.deps.ledger.open(run, n, this.deps.nowMs(), digest);
+    return undefined;
   }
 
   /**
@@ -575,14 +578,17 @@ export class RoundRunner {
   }
 
   /** May one more role start now? A halt, a broken settings file or the machine's and the project's ceiling say no, with a reason. */
-  private async mayStart(run: RoundRunRow): Promise<string | undefined> {
+  private async mayStart(
+    run: RoundRunRow,
+  ): Promise<{ readonly reason: WaitReason; readonly sentence: string } | undefined> {
     const gate = await this.deps.limits.gate(run.project);
-    if (!gate.open) return gate.reason;
+    if (!gate.open) return { reason: 'gate-shut', sentence: gate.reason };
     const ceiling = this.deps.limits.ceiling(run.project);
     const live = await this.liveRoles();
-    if (live.length >= ceiling.machine) return 'the machine is at its limit of live loop ferrets';
+    if (live.length >= ceiling.machine)
+      return { reason: 'machine-full', sentence: 'the machine is at its limit of live loop ferrets' };
     if (live.filter(role => role.project === run.project).length >= ceiling.project)
-      return `project ${run.project} is at its limit of live loop ferrets`;
+      return { reason: 'project-full', sentence: `project ${run.project} is at its limit of live loop ferrets` };
     return undefined;
   }
 
@@ -590,16 +596,18 @@ export class RoundRunner {
    * Launches a SAVED intent: the gate and the ceilings answer first, then the guard, then the start (idempotent on the intent's
    * request id), then the role is recorded. The ferret a refused record leaves behind is stopped.
    */
-  private async launch(step: Step, intent: StartSeat, written?: string): Promise<void> {
+  private async launch(step: Step, intent: StartSeat, written?: string): Promise<StepOutcome> {
     const { run } = step;
     const refusal = await this.mayStart(run);
-    if (refusal !== undefined)
-      return await this.tell(
+    if (refusal !== undefined) {
+      await this.tell(
         step,
         step.round.visit,
         `capacity:${intent.slot}:v${String(intent.visit)}`,
-        `Round ${String(step.round.n)}: the ${intent.role} waits to start: ${refusal}.`,
+        `Round ${String(step.round.n)}: the ${intent.role} waits to start: ${refusal.sentence}.`,
       );
+      return waits(refusal.reason);
+    }
     // After the gate answered, never before: a stop that landed while it was pending launches nothing.
     if (!(await this.holds(epochOf(step)))) return;
     // A design review is about the head it was judged on: the head is read AGAIN immediately before the seat starts (the gate and the
@@ -625,12 +633,13 @@ export class RoundRunner {
       // A REFUSAL is counted apart from a wait for capacity (which said so above and counts nothing): a seat that cannot start
       // reaches the missed-round path after `MAX_LAUNCH_FAILURES` of them, instead of waiting for ever.
       if (intent.role === 'design-reviewer') await this.deps.rounds.designs.launchFailed(run);
-      return await this.tell(
+      await this.tell(
         step,
         step.round.visit,
         `refused:${intent.slot}:v${String(intent.visit)}`,
         `Round ${String(step.round.n)}: the ${intent.role} could not start: ${started.error}`,
       );
+      return waits('start-refused');
     }
     // The design reviewer's ONE time limit is stored with its seat: its answer, its expiry and its miss all read this.
     const deadline =
@@ -661,7 +670,7 @@ export class RoundRunner {
       | { readonly requestId: string; readonly runtime: string; readonly prompt: string; readonly baseSha: string }
       | undefined
     >,
-  ): Promise<void> {
+  ): Promise<StepOutcome> {
     const { run, round } = step;
     const saved = (await this.deps.ledger.starts(run.task, round.n)).find(
       each => each.slot === seat.slot && each.visit === seat.visit,
@@ -681,7 +690,7 @@ export class RoundRunner {
     };
     if (!(await this.deps.ledger.intend(epochOf(step), intent, this.deps.nowMs()))) return;
     const { prompt, ...seated } = intent;
-    await this.launch(
+    return await this.launch(
       step,
       { ...seated, task: run.task, round: round.n, generation: run.generation, ferret: null },
       prompt,
@@ -694,7 +703,7 @@ export class RoundRunner {
 
   // ── building ────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-  private async building(step: Step): Promise<void> {
+  private async building(step: Step): Promise<StepOutcome> {
     const { run, round } = step;
     const { rounds, ferrets, ledger } = this.deps;
     const roles = await rounds.roles(run.task, round.n);
@@ -727,11 +736,11 @@ export class RoundRunner {
     );
   }
 
-  private async startWorker(step: Step): Promise<void> {
+  private async startWorker(step: Step): Promise<StepOutcome> {
     const { run, round, facts } = step;
     const reviewed = await this.reachedReview(run, round.n);
     const { runtimes } = run.config;
-    await this.startRole(step, { slot: 'worker', visit: 1, role: reviewed ? 'fixer' : 'builder' }, async () => {
+    return await this.startRole(step, { slot: 'worker', visit: 1, role: reviewed ? 'fixer' : 'builder' }, async () => {
       // The head the worker starts from is written down WITH the intent, before it starts: it is what "a new commit" is measured against.
       const head = await this.deps.git.head(run.lead, run.config.folder);
       if (!head.ok) {
@@ -791,7 +800,7 @@ export class RoundRunner {
     visit: number,
     head: string,
     voidDesign?: { readonly round: number },
-  ): Promise<void> {
+  ): Promise<StepOutcome> {
     const { run, round } = step;
     const moved = await this.checkpoint(step, head, visit + 1);
     if (moved === undefined) return;
@@ -820,7 +829,7 @@ export class RoundRunner {
 
   // ── reviewing ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-  private async reviewing(step: Step): Promise<void> {
+  private async reviewing(step: Step): Promise<StepOutcome> {
     const { run, round, facts } = step;
     const { rounds, ferrets } = this.deps;
     const parsed = CheckpointSchema.safeParse(round.checkpoint);
@@ -849,8 +858,10 @@ export class RoundRunner {
     }
     if (gate.kind === 'start') return await this.startReviewer(step, plan.value, checkpoint, gate.slot, head);
     if (gate.kind === 'wait') return;
-    if (!(await this.verifyStage(step, checkpoint, head))) return;
-    if (!(await this.quickFixStage(step, checkpoint, head))) return;
+    const verified = await this.verifyStage(step, checkpoint, head);
+    if (verified !== 'clear') return verified;
+    const quick = await this.quickFixStage(step, checkpoint, head);
+    if (quick !== 'clear') return quick;
     await this.write(step, 'judging', { state: 'judging' });
   }
 
@@ -879,20 +890,17 @@ export class RoundRunner {
         await this.deps.ferrets.stop(role.ferret, why);
   }
 
-  /** True when no verifier is unfinished and none is still to start; otherwise starts the next (one a tick) and waits. */
-  private async verifyStage(step: Step, checkpoint: Checkpoint, head: string): Promise<boolean> {
+  /** `'clear'` when no verifier is unfinished and none is still to start; otherwise starts the next (one a tick) and answers the step (a wait names its reason). */
+  private async verifyStage(step: Step, checkpoint: Checkpoint, head: string): Promise<StepOutcome | 'clear'> {
     const { run, round } = step;
     const queue = await this.verifiers(step, checkpoint.visit);
     const [stuck] = queue.unlaunched;
-    if (stuck !== undefined) {
-      await this.launch(step, stuck);
-      return false;
-    }
+    if (stuck !== undefined) return await this.launch(step, stuck);
     const [next] = queue.toStart;
     if (next !== undefined) {
       const suffix = checkpoint.visit === 1 ? '' : `:v${String(checkpoint.visit)}`;
       const { runtimes } = run.config;
-      await this.startRole(
+      return await this.startRole(
         step,
         { slot: verifySlot(next.id), visit: checkpoint.visit, role: 'verifier' },
         async () => ({
@@ -902,29 +910,25 @@ export class RoundRunner {
           prompt: verifierPrompt({ task: run.task, n: round.n, head, finding: next }),
         }),
       );
-      return false;
     }
-    return queue.pending.length === 0;
+    return queue.pending.length === 0 ? 'clear' : undefined;
   }
 
-  /** True when the quick fix is not due, is done, or ran out of time; otherwise starts it (once a round) or waits for it. */
-  private async quickFixStage(step: Step, checkpoint: Checkpoint, head: string): Promise<boolean> {
+  /** `'clear'` when the quick fix is not due, is done, or ran out of time; otherwise starts it (once a round) or waits for it. */
+  private async quickFixStage(step: Step, checkpoint: Checkpoint, head: string): Promise<StepOutcome | 'clear'> {
     const { run, round, facts } = step;
     const ledger = await this.ledgerOf(run, facts);
     const gate = await readQuickFixGate(this.deps, run, round, facts, checkpoint, ledger);
-    if (gate.kind === 'done') return true;
+    if (gate.kind === 'done') return 'clear';
     if (gate.kind === 'expired') {
       await this.deps.ferrets.stop(gate.ferret, `round ${String(round.n)}: the quick fixer ran past its time`);
-      return true;
+      return 'clear';
     }
-    if (gate.kind === 'launch') {
-      await this.launch(step, gate.intent);
-      return false;
-    }
-    if (gate.kind === 'wait') return false;
+    if (gate.kind === 'launch') return await this.launch(step, gate.intent);
+    if (gate.kind === 'wait') return undefined;
     const tools = gate.tools;
     const { runtimes } = run.config;
-    await this.startRole(step, { slot: QUICK_FIX_SLOT, visit: checkpoint.visit, role: 'fixer' }, async () => ({
+    return await this.startRole(step, { slot: QUICK_FIX_SLOT, visit: checkpoint.visit, role: 'fixer' }, async () => ({
       requestId: `round:${run.task}:${String(round.n)}:quick-fix`,
       runtime: runtimes.fixer ?? runtimes.builder,
       baseSha: head,
@@ -936,7 +940,6 @@ export class RoundRunner {
         failed: checkpoint.commands.filter(command => command.status === 'fail').map(command => command.name),
       }),
     }));
-    return false;
   }
 
   private async startReviewer(
@@ -945,13 +948,13 @@ export class RoundRunner {
     checkpoint: Checkpoint,
     slot: number,
     head: string,
-  ): Promise<void> {
+  ): Promise<StepOutcome> {
     const { run, round } = step;
     const runtime = run.config.runtimes.reviewers[slot];
     if (runtime === undefined) return await this.end(run, 'stopped', 'a reviewer has no runtime to run on');
     const decision = await this.decisionOf(run);
     const suffix = checkpoint.visit === 1 ? '' : `:v${String(checkpoint.visit)}`;
-    await this.startRole(step, { slot: seatOf(slot), visit: checkpoint.visit, role: 'reviewer' }, async () => ({
+    return await this.startRole(step, { slot: seatOf(slot), visit: checkpoint.visit, role: 'reviewer' }, async () => ({
       requestId: `round:${run.task}:${String(round.n)}:${seatOf(slot)}${suffix}`,
       runtime,
       baseSha: head,
@@ -971,7 +974,7 @@ export class RoundRunner {
 
   // ── judging ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-  private async judging(step: Step): Promise<void> {
+  private async judging(step: Step): Promise<StepOutcome> {
     const { run, round, facts, spec } = step;
     const { rounds } = this.deps;
     const parsed = CheckpointSchema.safeParse(round.checkpoint);
@@ -1060,13 +1063,14 @@ export class RoundRunner {
   }
 
   /** Records what the judgement waits on and tells the lead ONCE per distinct reason on this checkpoint. */
-  private async waiting(step: Step, visit: number, why: string): Promise<void> {
+  private async waiting(step: Step, visit: number, why: string): Promise<StepOutcome> {
     await this.tell(step, visit, `wait:${shortKey(why)}`, `Round ${String(step.round.n)} is waiting: ${why}`);
     this.deps.warn('a round is waiting', { task: step.run.task, n: step.round.n, why });
+    return undefined;
   }
 
   /** A head nobody can read: nothing is judged (or counted) on it, and the lead is told once per checkpoint. */
-  private async headUnreadable(step: Step, visit: number, error: string): Promise<void> {
+  private async headUnreadable(step: Step, visit: number, error: string): Promise<StepOutcome> {
     this.deps.warn('the head could not be read', { task: step.run.task, n: step.round.n, error });
     await this.tell(
       step,
@@ -1074,6 +1078,7 @@ export class RoundRunner {
       'head-unreadable',
       `Round ${String(step.round.n)} waits: ${headWaitReason(null, step.round.headSha)}`,
     );
+    return undefined;
   }
 
   // ── the step back: a design review instead of the next fix round ──────────────────────────────────────────────────────────
@@ -1092,7 +1097,7 @@ export class RoundRunner {
    * ends without an answer, runs past its ONE stored deadline, or cannot be started at all makes this a missed round: the breaker's
    * missed-rounds rule handles it from there.
    */
-  private async designing(step: Step): Promise<void> {
+  private async designing(step: Step): Promise<StepOutcome> {
     const { run, round } = step;
     const { rounds, ferrets, ledger } = this.deps;
     const head = round.headSha;
@@ -1125,7 +1130,7 @@ export class RoundRunner {
   }
 
   /** A push voided the design review: its seat is stopped, the new head is checkpointed and its row (with any decision about the old head) goes in the SAME transaction that moves the visit. */
-  private async voidDesign(step: Step, head: string): Promise<void> {
+  private async voidDesign(step: Step, head: string): Promise<StepOutcome> {
     const { run, round } = step;
     for (const role of await this.deps.rounds.roles(run.task, round.n))
       if (role.role === 'design-reviewer' && (await this.deps.ferrets.standing(role.ferret)) === 'live')
@@ -1133,13 +1138,13 @@ export class RoundRunner {
     return await this.moveHead(step, round.visit, head, { round: round.n });
   }
 
-  private async startDesigner(step: Step): Promise<void> {
+  private async startDesigner(step: Step): Promise<StepOutcome> {
     const { run, round, facts } = step;
     const { rounds, ledger } = this.deps;
     const head = round.headSha;
     const runtime = run.config.runtimes.reviewers[0] ?? run.config.runtimes.builder;
     if (head === null) return await this.missed(step, 'the round has no head', true);
-    await this.startRole(step, { slot: 'design', visit: round.visit, role: 'design-reviewer' }, async () => {
+    return await this.startRole(step, { slot: 'design', visit: round.visit, role: 'design-reviewer' }, async () => {
       const mine = await rounds.roundsOf(run.task, run.generation);
       const history: DesignRound[] = [];
       for (const each of mine)
@@ -1166,7 +1171,7 @@ export class RoundRunner {
   }
 
   /** The design reviewer answered: the round closes, the next opens, and the card says what was decided (one outbox row, one transaction). */
-  private async steppedBack(step: Step, decision: DesignDecision): Promise<void> {
+  private async steppedBack(step: Step, decision: DesignDecision): Promise<StepOutcome> {
     const { run, round } = step;
     const epoch = epochOf(step);
     if (!(await this.holds(epoch))) return;
@@ -1190,7 +1195,7 @@ export class RoundRunner {
 
   // ── how a round ends ────────────────────────────────────────────────────────────────────────────────────────────────────
 
-  private async passed(step: Step, visit: number, head: string, unverified: number): Promise<void> {
+  private async passed(step: Step, visit: number, head: string, unverified: number): Promise<StepOutcome> {
     const epoch = epochOf(step);
     // The guard, then the ONE transaction: the run's pass, the round's close and the outbox row that tells it (the Board's move
     // included, which is made from the outbox, after the spec is read once more).
@@ -1219,7 +1224,7 @@ export class RoundRunner {
   }
 
   /** The breaker tripped: ONE decision that ends the run and owes the Board and the lead (the owner-items reconcile raises the owner's item for a stalled task) (see `tripLine`). */
-  private async tripped(step: Step, visit: number, trip: BreakerTrip): Promise<void> {
+  private async tripped(step: Step, visit: number, trip: BreakerTrip): Promise<StepOutcome> {
     const epoch = epochOf(step);
     if (step.round.state !== 'closed' && !(await this.holds(epoch))) return;
     await this.deps.ledger.decide(
@@ -1231,7 +1236,7 @@ export class RoundRunner {
   }
 
   /** A round in which a role never came back. It costs no round against the cap, but two of them trip the breaker. */
-  private async missed(step: Step, why: string, design = false): Promise<void> {
+  private async missed(step: Step, why: string, design = false): Promise<StepOutcome> {
     const { run, round } = step;
     // A DESIGN miss is guarded in its own write transaction: a design answer that landed first wins, and the next tick applies it.
     const opts: StepOptions = design
@@ -1261,10 +1266,11 @@ export class RoundRunner {
       ],
       opts,
     );
+    return undefined;
   }
 
   /** A closed round on an active run: the next one opens, unless missed rounds (or the cap) have tripped the breaker. */
-  private async afterClosed(step: Step): Promise<void> {
+  private async afterClosed(step: Step): Promise<StepOutcome> {
     const { run, round, facts } = step;
     if (round.missed) {
       const ledger = await this.ledgerOf(run, facts);
@@ -1291,7 +1297,7 @@ export class RoundRunner {
     state: 'completed' | 'stopped' | 'tripped',
     reason: string,
     trip?: BreakerTrip,
-  ): Promise<void> {
+  ): Promise<StepOutcome> {
     const before = await this.deps.rounds.latestRoundMeta(run.task);
     const open = before !== undefined && before.generation === run.generation && before.state !== 'closed';
     if (open)
@@ -1315,6 +1321,7 @@ export class RoundRunner {
           ]
         : [tripLine(at(before), trip)];
     await this.deps.ledger.decide(run, undefined, { state, reason, at: this.deps.nowMs() }, lines);
+    return undefined;
   }
 
   /** The lead's own stop (`fy round stop`): every live role is asked to stop and the run ends `stopped`. */
