@@ -71,7 +71,15 @@ import { type GrantMatch, type GrantSighting, matchSignInGrant, type SignInGrant
 import type { ScriptedOriginsView, SignInGrantSource } from './borrowed-grants.ts';
 import { grantStops, mergeScriptedOrigins, scriptedSince } from './borrowed-grants.ts';
 import { digestFacts } from './digest.ts';
-import { deliverSet, raiseSet, redactedTarget, RESTORED_SET_TARGET, type SetHost, setTellOf } from './secret-set.ts';
+import {
+  deliverSet,
+  raiseSet,
+  redactedTarget,
+  restoredTarget,
+  reviveSetCard,
+  SET_RISK,
+  setTellOf,
+} from './secret-set.ts';
 import { CODE_REJECTION_LIMIT, CodeRejections } from './code-rejections.ts';
 import type { EphemeralValues } from './ephemeral-values.ts';
 import { InputRequestError } from './errors.ts';
@@ -331,20 +339,20 @@ function groupBySession<T extends { readonly sessionId: string }>(events: readon
 }
 
 export class InputRequestService {
-  private readonly held = new Map<string, Held>();
+  readonly held = new Map<string, Held>();
   /** Codes the sites refused, by the PLACE the daemon saw (saved or typed alike): times only, never a code. */
   private readonly rejections = new CodeRejections();
   /**
    * What a card being raised is about, by request id, while `agenda.raise` runs: the card's push is made INSIDE that
    * raise (the deadline push, buzz.ts), before the request is held, so `pushSubjectOf` must already know it.
    */
-  private readonly raising = new Map<string, { readonly sessionId: string; readonly subject: PushSubject }>();
+  readonly raising = new Map<string, { readonly sessionId: string; readonly subject: PushSubject }>();
   private readonly raises = new Map<string, number[]>();
   /** Requests being filled under a grant or a rule right now: their cards do not buzz (`quietCard`). */
   private readonly quiet = new Set<string>();
   private readonly lock = new SessionLock();
 
-  constructor(private readonly deps: InputRequestServiceDependencies) {}
+  constructor(readonly deps: InputRequestServiceDependencies) {}
 
   /** Vault's port uses the request id; the agent tool's view uses its card id. */
   async raiseForFerret(sessionId: string, raise: InputRaise): Promise<string> {
@@ -367,11 +375,8 @@ export class InputRequestService {
 
   /** The agent raises. Nothing in `raise` was observed; everything in the answer and the card was. */
   async raise(sessionId: string, raise: InputRaise): Promise<InputAgentView> {
-    // A card of many secrets and ordinary rows: its rows are its fields, and `secret-set.ts` does the rest.
-    if (raise.target.kind === 'secrets') {
-      await this.sweep();
-      return await this.lock.run(sessionId, async () => await raiseSet(this.setHost(), sessionId, raise));
-    }
+    if (raise.target.kind === 'secrets')
+      return await this.lock.run(sessionId, async () => await raiseSet(this, sessionId, raise));
     guardFields(raise.target, inputRaiseFields(raise));
     if (raise.target.kind === 'secret' && raise.source === undefined)
       throw new InputRequestError(
@@ -1083,23 +1088,6 @@ export class InputRequestService {
     return this.view(held);
   }
 
-  /** What `secret-set.ts` borrows from this service: its request map, journal, audit, finish and view. Nothing else. */
-  private setHost(): SetHost {
-    return {
-      deps: this.deps,
-      held: this.held,
-      raising: this.raising,
-      guardRate: (sessionId, target, now) => this.guardRate(sessionId, target, now),
-      noteRaise: (sessionId, now) => this.noteRaise(sessionId, now),
-      journal: (request, kind, reason, submitted, deliveryId) =>
-        this.journal(request, kind, reason, submitted, deliveryId),
-      record: (request, event, actor, detail) => this.record(request, event, actor, detail),
-      finish: (held, state, reason, by, options) => this.finish(held, state, reason, by, options),
-      view: held => this.view(held),
-      auditOf: request => this.auditOf(request),
-    };
-  }
-
   /** The requests still open, newest last: for one session or, with none named, for all. Owner only. */
   async list(caller: InputCaller, sessionId?: string): Promise<readonly InputRequest[]> {
     requireOwner(caller);
@@ -1266,7 +1254,7 @@ export class InputRequestService {
    * The raw facts are the binding material; they are digested and handed to the write, never kept.
    */
   /** The audit detail: ids, kinds and flags, never a program the pane named. */
-  private auditOf(request: InputRequest): InputAuditDetail {
+  auditOf(request: InputRequest): InputAuditDetail {
     return auditDetail(request);
   }
 
@@ -1397,7 +1385,7 @@ export class InputRequestService {
         held.deliveries.delete(body.deliveryId);
         throw error;
       }
-      if (held.request.target.kind === 'secrets') return await deliverSet(this.setHost(), held, body, owner);
+      if (held.request.target.kind === 'secrets') return await deliverSet(this, held, body, owner);
       // The owner is told in the owner's words when Browsers' page target refused the Send (ruling #42 SF1).
       return await this.attempt(held, body, owner).catch((error: unknown) => {
         throw inOwnerWords(error, held.request.target.kind);
@@ -1714,53 +1702,8 @@ export class InputRequestService {
     return held.shot;
   }
 
-  /**
-   * A card of rows after a restart: its rows lived only in the journal's words, so it cannot be drawn again. A pending one ends
-   * as interrupted and a written-to one as outcome unknown, each told to the ferret with "some rows may be saved"; a finished
-   * one comes back as its state, like any other.
-   */
-  private async reviveSet(event: InputEvent, now: number): Promise<void> {
-    if (this.held.has(event.requestId) || event.expiresAt === undefined) return;
-    const final = FINAL.has(event.state);
-    const writing = event.type === INPUT_JOURNAL_EVENT_TYPES.delivering;
-    if (final ? Date.parse(event.expiresAt) <= now - FINISHED_KEPT_MS : !writing && Date.parse(event.expiresAt) <= now)
-      return;
-    const prompt = await this.deps.agenda.promptOf(event.sessionId, event.agendaItemId);
-    if (prompt === undefined && !final && !writing) return;
-    const request: InputRequest = {
-      id: event.requestId,
-      sessionId: event.sessionId,
-      agendaItemId: event.agendaItemId,
-      target: RESTORED_SET_TARGET,
-      prompt: prompt ?? 'input request',
-      sensitivity: 'secret',
-      fields: [restoredField('secret')],
-      submit: event.submit ?? 'offer-owner',
-      raisedAt: event.at,
-      expiresAt: event.expiresAt,
-      state: final ? event.state : 'pending',
-    };
-    const held: Held = {
-      request,
-      names: [request.target.key],
-      checkFailures: 0,
-      rebinds: 0,
-      deliveries: new Map(),
-      waiters: new Set(),
-      upgraded: new Set(),
-      ...(final && event.reason === 'outcome_unknown' ? { reason: event.reason } : {}),
-    };
-    this.held.set(request.id, held);
-    if (final) return;
-    await this.finish(held, 'cancelled', writing ? 'outcome_unknown' : 'interrupted', undefined, {
-      closeCard: true,
-      tellAgent: true,
-      uncertain: writing,
-    });
-  }
-
   private async revive(event: InputEvent, now: number): Promise<void> {
-    if (event.target.kind === 'secrets') return await this.reviveSet(event, now);
+    if (event.target.kind === 'secrets') return await reviveSetCard(this, event, now, FINAL, FINISHED_KEPT_MS);
     if (event.type === INPUT_JOURNAL_EVENT_TYPES.delivering) return await this.interrupt(event);
     if (FINAL.has(event.state)) return await this.revived(event, now);
     if (event.type !== INPUT_JOURNAL_EVENT_TYPES.requested || event.expiresAt === undefined) return;
@@ -1837,8 +1780,7 @@ export class InputRequestService {
       id: event.requestId,
       sessionId: event.sessionId,
       agendaItemId: event.agendaItemId,
-      target:
-        event.target.kind === 'secrets' ? RESTORED_SET_TARGET : { kind: event.target.kind, key: event.target.key },
+      target: restoredTarget(event.target),
       prompt,
       sensitivity: event.sensitivity,
       fields: [restoredField(event.sensitivity)],
@@ -1877,8 +1819,7 @@ export class InputRequestService {
       id: event.requestId,
       sessionId: event.sessionId,
       agendaItemId: event.agendaItemId,
-      target:
-        event.target.kind === 'secrets' ? RESTORED_SET_TARGET : { kind: event.target.kind, key: event.target.key },
+      target: restoredTarget(event.target),
       prompt,
       sensitivity: event.sensitivity,
       fields: [restoredField(event.sensitivity)],
@@ -1908,7 +1849,7 @@ export class InputRequestService {
     return matchKey ?? `unproved-${kind}@${shortHost(this.deps.hostName ?? '') ?? 'this-machine'}`;
   }
 
-  private guardRate(sessionId: string, target: InputTarget, now: number): void {
+  guardRate(sessionId: string, target: InputTarget, now: number): void {
     const open = [...this.held.values()].filter(h => h.request.sessionId === sessionId && !isFinal(h.request));
     if (open.length >= INPUT_MAX_PENDING_PER_FERRET)
       throw new InputRequestError(
@@ -1927,7 +1868,7 @@ export class InputRequestService {
       throw new InputRequestError('conflict', `an input request is already waiting on ${target.key}`);
   }
 
-  private noteRaise(sessionId: string, now: number): void {
+  noteRaise(sessionId: string, now: number): void {
     this.raises.set(sessionId, [...(this.raises.get(sessionId) ?? []).filter(at => at > now - HOUR_MS), now]);
   }
 
@@ -2867,7 +2808,7 @@ export class InputRequestService {
       await this.record(held.request, 'input.refused', { kind: 'daemon' }, { ...this.auditOf(held.request), reason });
   }
 
-  private async finish(
+  async finish(
     held: Held,
     state: 'delivered' | 'refused' | 'expired' | 'cancelled',
     reason: InputReason | undefined,
@@ -2969,7 +2910,7 @@ export class InputRequestService {
     return undefined;
   }
 
-  private view(held: Held): InputAgentView {
+  view(held: Held): InputAgentView {
     const request = held.agentSees ?? held.request;
     const facts = request.observed;
     const terminal = facts?.kind === 'terminal' ? facts : undefined;
@@ -3022,7 +2963,7 @@ export class InputRequestService {
   }
 
   /** A move that has NOT happened yet (a request, a write): it must be recorded first, and a failure is the caller's. */
-  private async journal(
+  async journal(
     request: InputRequest,
     kind: keyof typeof INPUT_JOURNAL_EVENT_TYPES,
     reason?: InputReason,
@@ -3051,7 +2992,7 @@ export class InputRequestService {
     );
   }
 
-  private async record(
+  async record(
     request: InputRequest,
     event: InputAuditEvent,
     actor: Parameters<InputAudit['record']>[0]['actor'],
@@ -3380,8 +3321,7 @@ function riskOf(
           level: 'green',
           reason: `Saved encrypted${scopeWords(facts)}; ferrets can use it by name and never read it.`,
         };
-  if (facts.kind === 'secrets')
-    return { level: 'green', reason: 'Goes straight to the Vault; the ferret is not shown it.' };
+  if (facts.kind === 'secrets') return SET_RISK;
   if (facts.kind === 'page') return pageRiskOf(field, facts, seen.steered);
   if (sensitivity === 'private') return { level: 'amber', reason: PRIVATE_FLAG };
   // A code may echo, so the echo checks are skipped, but WHO reads it is checked first: "the ferret never sees it" is
@@ -3563,15 +3503,14 @@ function scopeWords(facts: Extract<InputTargetFacts, { readonly kind: 'secret' }
 
 /** A paste's ask: what is pasted and where it came from, in the daemon's words. There is nothing to type. */
 function pasteAskOf(copy: CopyMeta, facts: InputTargetFacts): string {
+  if (facts.kind === 'secrets') return '';
   const from = copy.from.origin ?? copy.from.path ?? copy.from.program ?? copy.from.kind;
   const into =
     facts.kind === 'terminal'
       ? 'the terminal'
       : facts.kind === 'secret'
         ? `the secret ${facts.name}${scopeWords(facts)}${facts.exists ? ', replacing its value' : ''}`
-        : facts.kind === 'secrets'
-          ? 'the secret store'
-          : `a field on ${hostOf(facts.origin)}`;
+        : `a field on ${hostOf(facts.origin)}`;
   return `Paste the secure copy ${copy.name} into ${into}. It is ${copy.handle}, ${String(copy.length)} characters, from ${from}. You type nothing.`;
 }
 

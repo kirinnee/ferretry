@@ -23,6 +23,7 @@ import {
   type InputAuditEvent,
   type InputDeliverBody,
   type InputDeliverResult,
+  type InputEvent,
   type InputReason,
   type InputRequest,
   type InputRequestField,
@@ -57,12 +58,13 @@ const GONE_SENTENCE = 'The secret store could not take this one, so nothing was 
 const GUARD_SENTENCE = 'This one was refused by the store, so nothing was saved for it.';
 const TOO_SHORT_OR_LONG = 'This value cannot be saved (too short or too long), so nothing was saved for it.';
 
-/** What the service gives this module: the pieces of the service it needs, and nothing it does not. */
+/** What this module reads of the service (`InputRequestService` is one): its request map, journal, audit, finish and view. Nothing else. */
 export interface SetHost {
   readonly deps: InputRequestServiceDependencies;
   readonly held: Map<string, Held>;
   /** The card's push is made INSIDE the raise, before the request is held: `pushSubjectOf` reads this meanwhile. */
   readonly raising: Map<string, { readonly sessionId: string; readonly subject: PushSubject }>;
+  sweep(): Promise<void>;
   guardRate(sessionId: string, target: InputTarget, now: number): void;
   noteRaise(sessionId: string, now: number): void;
   journal(
@@ -155,6 +157,7 @@ const placeOf = (row: SecretRowOf): Extract<InputTarget, { readonly kind: 'secre
 export async function raiseSet(host: SetHost, sessionId: string, raise: InputRaise): Promise<InputAgentView> {
   const target = raise.target;
   if (target.kind !== 'secrets') throw new InputRequestError('bad_request', 'this is not a card of secrets');
+  await host.sweep();
   const now = host.deps.clock.now();
   host.guardRate(sessionId, target, now);
   const seen = await observeSet(host.deps.target, sessionId, target.rows);
@@ -263,6 +266,13 @@ export const RESTORED_SET_TARGET: Extract<InputTarget, { readonly kind: 'secrets
   key: 'set',
   rows: [{ id: 's1', kind: 'secret', name: 'restored', why: 'restored after a restart' }],
 };
+
+/** The target a request journalled from an event carries: a card of rows cannot be rebuilt, anything else is its kind and key. */
+export const restoredTarget = (target: { readonly kind: InputTarget['kind']; readonly key: string }): InputTarget =>
+  target.kind === 'secrets' ? RESTORED_SET_TARGET : ({ kind: target.kind, key: target.key } as InputTarget);
+
+/** The flag of a card of rows. */
+export const SET_RISK = { level: 'green', reason: 'Goes straight to the Vault; the ferret is not shown it.' } as const;
 
 /** The plain answers of a finished card, kept in RAM only until the ferret has been told (never in a record). */
 const answersOf = new Map<string, readonly { readonly label: string; readonly text: string }[]>();
@@ -465,3 +475,53 @@ export async function redactedTarget(
 }
 
 export const SET_ROW_LIMIT = INPUT_MAX_SECRET_ROWS;
+
+/**
+ * A card of rows after a restart: its rows lived only in the daemon's memory and its request record, so it cannot be drawn again.
+ * A pending one ends as interrupted and a written-to one as outcome unknown, each told to the ferret with "some rows may be
+ * saved"; a finished one comes back as its state, like any other.
+ */
+export async function reviveSetCard(
+  host: SetHost,
+  event: InputEvent,
+  now: number,
+  finalStates: ReadonlySet<InputRequest['state']>,
+  keptMs: number,
+): Promise<void> {
+  if (host.held.has(event.requestId) || event.expiresAt === undefined) return;
+  const final = finalStates.has(event.state);
+  const writing = event.type === INPUT_JOURNAL_EVENT_TYPES.delivering;
+  if (final ? Date.parse(event.expiresAt) <= now - keptMs : !writing && Date.parse(event.expiresAt) <= now) return;
+  const prompt = await host.deps.agenda.promptOf(event.sessionId, event.agendaItemId);
+  if (prompt === undefined && !final && !writing) return;
+  const request: InputRequest = {
+    id: event.requestId,
+    sessionId: event.sessionId,
+    agendaItemId: event.agendaItemId,
+    target: RESTORED_SET_TARGET,
+    prompt: prompt ?? 'input request',
+    sensitivity: 'secret',
+    fields: [{ id: 's1', label: 'secret', sensitivity: 'secret' }],
+    submit: event.submit ?? 'offer-owner',
+    raisedAt: event.at,
+    expiresAt: event.expiresAt,
+    state: final ? event.state : 'pending',
+  };
+  const held: Held = {
+    request,
+    names: [request.target.key],
+    checkFailures: 0,
+    rebinds: 0,
+    deliveries: new Map(),
+    waiters: new Set(),
+    upgraded: new Set(),
+    ...(final && event.reason === 'outcome_unknown' ? { reason: event.reason } : {}),
+  };
+  host.held.set(request.id, held);
+  if (final) return;
+  await host.finish(held, 'cancelled', writing ? 'outcome_unknown' : 'interrupted', undefined, {
+    closeCard: true,
+    tellAgent: true,
+    uncertain: writing,
+  });
+}
