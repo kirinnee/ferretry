@@ -357,6 +357,42 @@ describe('what is refused, before anything is written and before a pane is stopp
     expect(await build().resumeRefusal?.(spec({ account: B }), SOURCE)).toBeUndefined();
   });
 
+  test('a helper started by a helper (its start in the helper file, its notice LATER in the main conversation) is finished: the chat moves', async () => {
+    const stamped = <T extends object>(time: string, record: T) => ({ ...record, timestamp: time });
+    await seed([
+      ...owned,
+      stamped('2026-11-01T10:00:00.000Z', launchOf('a1')),
+      stamped('2026-11-01T10:09:00.000Z', finishedOf('a1')),
+      stamped('2026-11-01T10:09:30.000Z', finishedOf('deep-1')),
+    ]);
+    await seedHelper('a1');
+    await appendFile(
+      join(helperDir(SOURCE), 'agent-a1.jsonl'),
+      `${JSON.stringify(stamped('2026-11-01T10:05:00.000Z', launchOf('deep-1')))}\n`,
+    );
+
+    expect(await build().resumeRefusal?.(spec({ account: B }), SOURCE)).toBeUndefined();
+  });
+
+  test('a helper spoken to again in the main conversation, its FIRST notice in a helper file, runs: the chat is refused', async () => {
+    const stamped = <T extends object>(time: string, record: T) => ({ ...record, timestamp: time });
+    await seed([
+      ...owned,
+      stamped('2026-11-01T10:00:00.000Z', launchOf('a1')),
+      stamped('2026-11-01T10:10:00.000Z', {
+        ...turn(5, 'user'),
+        uuid: 'r-a1',
+        toolUseResult: { resumedAgentId: 'a1' },
+      }),
+    ]);
+    await seedHelper('a1');
+    await appendFile(
+      join(helperDir(SOURCE), 'agent-a1.jsonl'),
+      `${JSON.stringify(stamped('2026-11-01T10:05:00.000Z', finishedOf('a1')))}\n`,
+    );
+    await refusedWith(/1 helper that may still be running/u, await tree());
+  });
+
   test('a helper launched by a helper that never reported finished is found in the helper file too', async () => {
     await seed([...owned, launchOf('a1'), finishedOf('a1')]);
     await seedHelper('a1');

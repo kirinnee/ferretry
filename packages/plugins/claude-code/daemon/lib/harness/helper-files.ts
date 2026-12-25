@@ -46,16 +46,52 @@ function ended(record: Json | undefined): readonly string[] {
   return [...JSON.stringify(record).matchAll(TASK_ID)].flatMap(match => (match[1] === undefined ? [] : [match[1]]));
 }
 
+/** The time of a record (its own `timestamp`), or nothing when it has none or cannot be read. */
+function timeOf(record: Json | undefined): number | undefined {
+  const stamp = record?.timestamp;
+  if (typeof stamp !== 'string') return undefined;
+  const ms = Date.parse(stamp);
+  return Number.isNaN(ms) ? undefined : ms;
+}
+
+/** Where a start or a notice stands: its file, its place in that file, and its own time when it has one. */
+interface Mark {
+  readonly file: number;
+  readonly place: number;
+  readonly ms: number | undefined;
+}
+
 /**
- * The helpers that run now, or were cut off without a notice. The records are read IN ORDER and each id keeps its LAST word: a start
- * (launch or spoken to again) makes it run, a finished notice ends it, so a helper finished once and spoken to again runs until its
- * second notice. A notice is read after the starts of the same record. Sorted.
+ * Whether a notice ENDS a start. The record's own time decides when both have one and they differ. With the same time, or a time that is
+ * missing or unreadable on one of them: inside ONE file the place decides (a notice in the same record or later ends it); across two
+ * files the notice ends it, so a helper whose start stands in one file and its notice in another is never held for ever.
  */
-export function runningHelpers(records: readonly (Json | undefined)[]): readonly string[] {
-  const running = new Set<string>();
-  for (const record of records) {
-    for (const id of started(record)) running.add(id);
-    for (const id of ended(record)) running.delete(id);
-  }
-  return [...running].sort();
+const ends = (notice: Mark, start: Mark): boolean => {
+  if (notice.ms !== undefined && start.ms !== undefined && notice.ms !== start.ms) return notice.ms > start.ms;
+  return notice.file === start.file ? notice.place >= start.place : true;
+};
+
+/**
+ * The helpers that run now, or were cut off without a notice. `files` is the main conversation's records and then each helper
+ * transcript's, each in its own order. A start (a launch answered `async_launched`, or a finished helper spoken to again) runs until a
+ * finished notice ENDS it (see `ends`): the newest word per helper counts, by the records' own times, never by which file was read first.
+ * Sorted.
+ */
+export function runningHelpers(files: readonly (readonly (Json | undefined)[])[]): readonly string[] {
+  const starts = new Map<string, Mark[]>();
+  const notices = new Map<string, Mark[]>();
+  const add = (into: Map<string, Mark[]>, id: string, mark: Mark): void => {
+    into.set(id, [...(into.get(id) ?? []), mark]);
+  };
+  files.forEach((records, file) => {
+    records.forEach((record, place) => {
+      const mark: Mark = { file, place, ms: timeOf(record) };
+      for (const id of started(record)) add(starts, id, mark);
+      for (const id of ended(record)) add(notices, id, mark);
+    });
+  });
+  return [...starts]
+    .filter(([id, marks]) => marks.some(start => !(notices.get(id) ?? []).some(notice => ends(notice, start))))
+    .map(([id]) => id)
+    .sort();
 }

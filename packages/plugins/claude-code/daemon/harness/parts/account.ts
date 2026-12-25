@@ -198,9 +198,10 @@ async function helperFilesOf(
       ...(isHelperTranscript(entry.name) ? { lines: linesOf(read.bytes) } : {}),
     });
   }
+  // Each file on its own (the main conversation, then each helper transcript): the helpers' records are told apart by their own times.
   const running = runningHelpers([
-    ...mainLines.map(line => line.record),
-    ...files.flatMap(file => (file.lines ?? []).map(line => line.record)),
+    mainLines.map(line => line.record),
+    ...files.flatMap(file => (file.lines === undefined ? [] : [file.lines.map(line => line.record)])),
   ]);
   return running.length > 0 ? { sentence: HELPER_RUNNING(running.length) } : { files };
 }
