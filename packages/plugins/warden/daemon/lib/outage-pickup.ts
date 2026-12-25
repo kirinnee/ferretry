@@ -180,6 +180,7 @@ export class OutagePickup {
       const oldest = Math.min(...waiting.map(attemptAt));
       // Complete a round before retries, then retry the oldest attempted wave. Never starve a later refusal.
       const round = waiting.filter(r => attemptAt(r) === oldest);
+      console.error('PKDBG WAVE-PLAN', this.ports.nowMs(), 'cands=' + candidates.map(c => c.id).join(','), 'waiting=' + waiting.map(c => c.id).join(','), 'round=' + round.map(c => c.id).join(','));
       const wave =
         fleetWaves(
           round.map(r => ({ ...r, at: r.endedAt })),
@@ -297,9 +298,10 @@ export class OutagePickup {
         this.ports.exclusive(async current => await Promise.race([work(current), expired])),
         expired,
       ]);
-    } catch {
-      /* Unknown sends retain their stable id; refused candidates do not starve a later wave. */
+    } catch (e) {
+      console.error('PKDBG ADMIT-CATCH', candidate.id, this.ports.nowMs(), String(e));
     } finally {
+      console.error('PKDBG ADMIT-END', candidate.id, this.ports.nowMs(), 'stopped=' + stopped, 'sent=' + sent, 'fenced=' + fenced);
       cancel();
       fenced = true;
     }

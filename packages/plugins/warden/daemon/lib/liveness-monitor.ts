@@ -402,6 +402,7 @@ export class WardenLivenessMonitor {
       ...this.lastQuiet.keys(),
     ])) {
       if (present.has(id) || starting.has(id)) continue;
+      console.error('PKDBG MON-FORGET', id, nowMs, 'status=' + known.find(k => k.id === id)?.status);
       this.tracks.delete(id);
       this.missedLooks.delete(id);
       this.firstLookAt.delete(id);
@@ -419,7 +420,11 @@ export class WardenLivenessMonitor {
     const blind: string[] = [];
     for (const target of targets) {
       // A ferret that waits on its owner is looked at every Nth look (one value, WARDEN_IDLE_LOOK_SECONDS); the others every look.
-      if (everyNth > 1 && waitingOnOwner(target.turnState, false) && this.looks % everyNth !== 0) continue;
+      if (everyNth > 1 && waitingOnOwner(target.turnState, false) && this.looks % everyNth !== 0) {
+        console.error('PKDBG MON-SKIP', target.id, nowMs, 'look#' + this.looks, 'every=' + everyNth, 'turnState=' + target.turnState, 'status=' + target.status, 'hasTrack=' + this.tracks.has(target.id));
+        continue;
+      }
+      console.error('PKDBG MON-LOOK', target.id, nowMs, 'look#' + this.looks, 'turnState=' + target.turnState, 'status=' + target.status, 'hasTrack=' + this.tracks.has(target.id));
       if (!this.firstLookAt.has(target.id)) this.firstLookAt.set(target.id, nowMs);
       const watch = interrupted?.get(target.id);
       // A ferret that waits on its owner is quiet by nature and judged on nothing it reads: only the others are looked at whole when quiet.
