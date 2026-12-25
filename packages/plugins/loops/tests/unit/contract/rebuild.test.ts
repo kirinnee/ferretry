@@ -118,6 +118,24 @@ describe('the weighing', () => {
     }
   });
 
+  it('never lets a tool close what is about a goal, security or data: not marked, not merged, not with the dampener’s own proof', () => {
+    const mechanical = (id: number) => ({ ...need(id), mechanical: true }) as const;
+    const goal = finding(1, { evidence: [{ kind: 'goal', detail: 'G1' }] });
+    for (const matters of [goal, finding(1, { lens: 'data' }), finding(1, { lens: 'security' })]) {
+      expect(check([mechanical(1)], [matters], settled)).toHaveLength(1);
+      expect(
+        check([{ place: 'merged', finding: 'fnd-1', into: 'fnd-2' }, mechanical(2)], [matters, finding(2)], settled),
+      ).toHaveLength(1);
+      expect(
+        check([{ place: 'merged', finding: 'fnd-1', into: 'fnd-2' }, need(2)], [matters, finding(2)], settled),
+      ).toEqual([]);
+    }
+    const read = finding(1, { lens: 'security', evidence: [{ kind: 'code-reading', detail: 'looks open' }] });
+    const proof = { kind: 'input', detail: 'a guest opens it' } as const;
+    expect(check([{ ...mechanical(1), proof }], [read], settled)).toHaveLength(1);
+    expect(check([mechanical(1)], [finding(1)], settled)).toEqual([]);
+  });
+
   it('refuses a need without proof, and a merge into itself or into a merged one', () => {
     const read = finding(1, { evidence: [{ kind: 'code-reading', detail: 'looks wrong' }] });
     expect(check([need(1)], [read], settled)).toHaveLength(1);
