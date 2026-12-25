@@ -17,11 +17,10 @@ import { ACTIONS_ROW_SLOT, type ActionsRowSlotProps } from '@ferretry/core-ferre
 import { Copy, MessageSquare } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FerretSummary, ListedFerret } from '../../../contract/index.ts';
-import { useFerret } from '../../lib/ferret-read.ts';
+import { useHeldFerret } from '../../lib/ferret-read.ts';
 import '../header/ferret-actions.css';
 import type { LiveFerretsClient } from '../../lib/client.ts';
 import { browserClipboardWriter, type MenuAnchor } from '../../ui.ts';
-import { ActionToast } from '../header/action-toast.tsx';
 import type { CoreActionContext } from '../header/core-actions.ts';
 import type { FerretActionContribution } from '../header/registry.ts';
 import { useListDaemon } from './use-list-daemon.ts';
@@ -62,7 +61,7 @@ export interface FerretRowActionsHostProps {
   readonly anchor: MenuAnchor;
   /** A touch press: the menu is a bottom sheet. */
   readonly touch: boolean;
-  /** Whether the menu is on screen. A contributor's dialog and status line outlive it. */
+  /** Whether the menu is on screen. A contributor's dialog outlives it. */
   readonly open: boolean;
   readonly onClose: () => void;
   /** Hands focus back to the row the menu came from; false when that row left the page. */
@@ -79,7 +78,7 @@ const settled = async (): Promise<void> => undefined;
  */
 export function FerretRowActionsHost(props: FerretRowActionsHostProps) {
   const whole = 'role' in props.ferret;
-  const { read } = useFerret(props.client, whole ? undefined : props.ferret.id);
+  const { read } = useHeldFerret(props.client, whole ? undefined : props.ferret.id);
   if (whole) return <RowActionsFor {...props} ferret={props.ferret as FerretSummary} />;
   if (read.kind === 'ready') return <RowActionsFor {...props} ferret={read.ferret} />;
   if (read.kind === 'failed')
@@ -117,7 +116,7 @@ function RowActionsFor({
     [clipboard, ferret.id, listDaemon, router],
   );
   const actions = useFerretActions(client, ferret, settled, { extra });
-  const { alert, daemon, name } = actions;
+  const { daemon, name } = actions;
 
   const close = (restoreFocus: boolean): void => {
     if (restoreFocus) focusRow?.();
@@ -132,7 +131,7 @@ function RowActionsFor({
           name={name}
           onClose={close}
           onFailure={actions.report}
-          onNotice={actions.setNotice}
+          onNotice={actions.notify}
           sections={actions.sections}
           touch={touch}
         />
@@ -146,25 +145,13 @@ function RowActionsFor({
               name,
               canControl: actions.canControl,
               offer: actions.offer,
-              notify: actions.setNotice,
+              notify: actions.notify,
             } satisfies ActionsRowSlotProps
           }
           slot={ACTIONS_ROW_SLOT}
         />
       )}
-      {alert === null ? null : (
-        <p className="fy-action-form__failure" data-ferret-alert="" role="alert">
-          {alert.sentence}
-          {alert.detail === undefined ? null : (
-            <details>
-              <summary>Details</summary>
-              <pre>{alert.detail}</pre>
-            </details>
-          )}
-        </p>
-      )}
       {actions.panel}
-      <ActionToast notice={actions.notice} onDismiss={() => actions.setNotice(null)} />
     </>
   );
 }

@@ -55,6 +55,7 @@ const REAL_TOOLS = [
   'find',
   'wc',
   'shasum',
+  'cmp',
 ];
 
 const dirs: string[] = [];
@@ -103,6 +104,8 @@ interface Case {
   readonly realPty?: boolean;
   /** Files that already exist in HOME before the run, by name. */
   readonly homeFiles?: Record<string, string>;
+  /** Programs already in ~/.local/bin: the ones of this release, or older ones. */
+  readonly already?: 'same' | 'older';
   /** Makes the user's home look as a case needs (called with HOME, after `homeFiles`): the folder of an older Ferretry, say. */
   readonly prepareHome?: (home: string) => void;
   /** Feed the script on stdin, the way `curl … | sh` does, optionally cut off after this many characters. */
@@ -172,6 +175,15 @@ const run = async (spec: Case = {}): Promise<Outcome> => {
   const home = join(root, 'home');
   mkdirSync(home, { recursive: true });
   for (const [name, body] of Object.entries(spec.homeFiles ?? {})) writeFileSync(join(home, name), body);
+  if (spec.already !== undefined) {
+    const there = join(home, '.local', 'bin');
+    mkdirSync(there, { recursive: true });
+    for (const name of ['fy', 'fyd'])
+      writeExecutable(
+        join(there, name),
+        spec.already === 'same' ? readFileSync(join(contents, name), 'utf8').slice('#!/bin/sh\n'.length, -1) : 'exit 9',
+      );
+  }
   spec.prepareHome?.(home);
   const ttyFile = join(root, 'tty');
   if (spec.answers !== undefined) writeFileSync(ttyFile, spec.answers);
@@ -256,13 +268,94 @@ describe('install.sh puts a working service behind the programs', () => {
     const result = await run({ fy: 'echo "$*" >>"$LOG"; exit 3' });
     expect(result.code).toBe(1);
     expect(result.err).toContain('the daemon service did not start');
+    expect(result.err).toContain(`PATH="${result.binDir}:$PATH" FY_DAEMON_BIN=`);
     expect(result.calls).toEqual(['daemon install']);
+  });
+
+  const NOT_PAIRED = 'echo "$*" >>"$LOG"; case "$1" in pair) exit 1 ;; esac';
+
+  test('a link nobody opened in time is no failed install: said, with a command this terminal knows, and exit 0', async () => {
+    if (!Bun.which('script')) return;
+    const result = await run({ stdoutIsTerminal: true, env: { FY_INSTALL_SKIP_PREFLIGHT: '1' }, fy: NOT_PAIRED });
+    expect(result.code).toBe(0);
+    expect(result.out).toContain('nothing new was paired');
+    expect(result.out).toContain('Ferretry itself is installed and running');
+    expect(result.out).toContain(`${join(result.binDir, 'fy')} pair`);
+    expect(result.out).not.toContain('no pairing link could be made');
+  });
+
+  test('a daemon that went away while the link waited is a failure, never "installed and running"', async () => {
+    if (!Bun.which('script')) return;
+    const result = await run({
+      stdoutIsTerminal: true,
+      env: { FY_INSTALL_SKIP_PREFLIGHT: '1' },
+      fy: 'echo "$*" >>"$LOG"; case "$*" in pair | "daemon status") exit 1 ;; esac',
+    });
+    expect(result.code).toBe(1);
+    expect(result.out).toContain('the daemon does not answer now');
+    expect(result.out).not.toContain('installed and running');
+  });
+
+  test('with no terminal nobody waits for a link, so a failed pairing is a link that could not be made: exit 1', async () => {
+    const result = await run({ fy: NOT_PAIRED });
+    expect(result.code).toBe(1);
+    expect(result.err).toContain('no pairing link could be made');
+    expect(result.err).toContain('Ferretry itself is installed and running');
   });
 
   test('the service installer cannot read the rest of a piped script from stdin', async () => {
     const result = await run({ fy: 'cat >/dev/null; echo "$*" >>"$LOG"' });
     expect(result.code).toBe(0);
     expect(result.calls).toEqual(['daemon install', 'pair --no-wait']);
+  });
+});
+
+describe('install.sh run again', () => {
+  const running = (exe: string) => ({ systemctl: 'echo 4242', readlink: `echo "${exe}"` });
+  const MINE = '$HOME/.local/bin/fyd';
+
+  test('the same build, already run by the service: nothing is replaced or restarted, no code is made, and it is said', async () => {
+    const result = await run({ already: 'same', stubs: running(MINE) });
+    expect(result.code).toBe(0);
+    expect(result.out).toContain('already installed and running. Nothing was changed.');
+    expect(result.out).toContain(`${join(result.binDir, 'fy')} pair`);
+    // With the folder first on PATH, as the installer itself does it: the unit keeps that PATH, and a ferret finds `fy` only there.
+    expect(result.out).toContain(
+      `Something not right? This sets the service up again:  PATH="${result.binDir}:$PATH" FY_DAEMON_BIN="${join(result.binDir, 'fyd')}" ${join(result.binDir, 'fy')} daemon install`,
+    );
+    expect(result.calls.map(call => call.split(' |')[0])).toEqual(['daemon status']);
+  });
+
+  test.each([
+    ['a newer build', 'older', running(MINE)],
+    ['the same build while the service still runs the file it replaced', 'same', running(`${MINE} (deleted)`)],
+    ['the same build with no service running', 'same', { systemctl: 'echo 0' }],
+    [
+      'the same build whose service would not start after the next login',
+      'same',
+      { ...running(MINE), systemctl: 'case "$*" in *is-enabled*) exit 1 ;; *) echo 4242 ;; esac' },
+    ],
+    ['the same build where nothing can say what runs, as on a Mac', 'same', {}],
+  ] as const)('%s is installed and its service started', async (_name, already, stubs) => {
+    const result = await run({ already, stubs });
+    expect(result.code).toBe(0);
+    expect(result.out).not.toContain('Nothing was changed');
+    expect(result.calls.map(call => call.split(' |')[0])).toEqual(['daemon install', 'pair --no-wait']);
+  });
+
+  test('the same build whose daemon does not answer is installed again', async () => {
+    const result = await run({
+      already: 'same',
+      stubs: running(MINE),
+      fy: 'echo "$*" >>"$LOG"; case "$*" in "daemon status") exit 1 ;; esac',
+    });
+    expect(result.calls).toEqual(['daemon status', 'daemon install', 'pair --no-wait']);
+  });
+
+  test('FY_INSTALL_SERVICE=0 never asks about a service', async () => {
+    const result = await run({ already: 'same', stubs: running(MINE), env: { FY_INSTALL_SERVICE: '0' } });
+    expect(result.calls).toEqual([]);
+    expect(result.out).toContain('skipped the daemon service');
   });
 });
 
@@ -458,14 +551,12 @@ describe('install.sh under dash, the interpreter of `curl | sh`', () => {
     expect(result.calls).toHaveLength(2);
   });
 
-  test('ends by telling a person to pair the phone and then set up a passkey', async () => {
+  test('ends by sending the person to the browser, and says what to do when nothing is paired yet', async () => {
     const result = await run();
-    expect(result.out).toContain('pair your phone, then set up a passkey');
+    expect(result.out).toContain('go on in the browser. Nothing open there yet? Open the link above.');
     expect(result.out).not.toMatch(/no passkey/i);
     // Said last: after the pairing call, not before it.
-    expect(result.out.lastIndexOf('pair your phone, then set up a passkey')).toBeGreaterThan(
-      result.out.indexOf('pairing your phone'),
-    );
+    expect(result.out.lastIndexOf('go on in the browser')).toBeGreaterThan(result.out.indexOf('pairing a browser'));
   });
 });
 

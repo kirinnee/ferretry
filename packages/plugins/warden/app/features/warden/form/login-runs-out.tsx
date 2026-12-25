@@ -118,23 +118,21 @@ export function MoveToAnotherLogin({
               label="Stop its background jobs if they are in the way — not in effect yet"
               detail={
                 moving.forceStopBackground
-                  ? 'Saved, but a ferret’s background jobs are NOT stopped by the Warden yet. It names them and does not move the ferret while background jobs that block the move are running.'
-                  : 'A ferret’s background jobs are not stopped by the Warden yet. It names them and does not move the ferret while background jobs that block the move are running.'
+                  ? 'Saved, but a ferret’s background jobs are NOT stopped by the Warden yet. After the wait it names them and does not move the ferret while background jobs that block the move are running. A move you approve yourself does not wait.'
+                  : 'A ferret’s background jobs are not stopped by the Warden yet. After the wait it names them and does not move the ferret while background jobs that block the move are running. A move you approve yourself does not wait.'
               }
               checked={moving.forceStopBackground}
               onChange={forceStopBackground => setMoving({ forceStopBackground })}
             />
             <Fields>
-              {!moving.forceStopBackground && (
-                <NumberField
-                  label="Wait for the ferret to stop them (min) — not in effect yet"
-                  value={moving.waitMinutes}
-                  error={errors.moveWaitMinutes}
-                  {...WARDEN_FORM_LIMITS.moveWaitMinutes}
-                  step={1}
-                  onChange={waitMinutes => setMoving({ waitMinutes })}
-                />
-              )}
+              <NumberField
+                label="Wait for its background jobs to end on their own (min)"
+                value={moving.waitMinutes}
+                error={errors.moveWaitMinutes}
+                {...WARDEN_FORM_LIMITS.moveWaitMinutes}
+                step={1}
+                onChange={waitMinutes => setMoving({ waitMinutes })}
+              />
               <NumberField
                 label="Moves per ferret per hour"
                 value={moving.maxMovesPerHour}

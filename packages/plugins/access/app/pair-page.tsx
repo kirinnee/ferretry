@@ -11,7 +11,8 @@
  * address bar and the history entry before the first render and before this chunk loads (shell contract S3) and holds
  * it in memory; this screen takes it once (`useFragment('pair').take()`, in an effect), drawing "Opening link…" until
  * then. A SECOND link opened on the open page (a `hashchange`, or the router's new entry for the same path) bumps the
- * arrival and restarts the screen for that link; the old code is not kept. The code lives only in this screen's state:
+ * arrival and restarts the screen for that link (the old code is not kept) — except while an exchange is running, when
+ * the newer link waits until it has ended. The code lives only in this screen's state:
  * never logged, never in a live region, never in an error sentence, never stored. A sealed refusal ends the attempt:
  * nothing here retries.
  */
@@ -123,13 +124,23 @@ export function pairPage(ports: DaemonlessPorts, environment: PairPageEnvironmen
     const fragment = useFragment(PAIR_SCREEN_ID);
     const { take } = fragment;
     const [link, setLink] = useState<{ readonly arrival: PairingArrival; readonly nonce: number } | null>(null);
+    // From Connect until the exchange FAILS the screen belongs to that link: a newer one waits (the shell holds it for two
+    // minutes) instead of tearing down a screen that is spending the first, or its first-passkey offer after a success.
+    // Before Connect, and after a refusal, a newer link replaces the open one.
+    const [exchanging, setExchanging] = useState(false);
+    // The arrival count and the fragment the open screen was made from (memory only, like the screen's own state), so a
+    // link that WAITS can be told from the one just spent.
+    const takenArrival = useRef(0);
+    const openFragment = useRef<string | undefined>(undefined);
     useEffect(() => {
-      if (fragment.arrival === 0) return;
+      if (fragment.arrival === 0 || exchanging) return;
       const taken = take();
+      takenArrival.current = fragment.arrival;
+      openFragment.current = taken;
       // Nothing to take (it expired, or this effect ran again): keep what is open, or open the cold page.
       if (taken === undefined) setLink(held => held ?? { arrival: NO_LINK, nonce: 0 });
       else setLink(held => ({ arrival: arrivalOf(location(), taken), nonce: (held?.nonce ?? 0) + 1 }));
-    }, [fragment.arrival, take, location]);
+    }, [fragment.arrival, exchanging, take, location]);
     // The query names a non-secret machine and WHY it needs pairing; a code never rides it.
     const [recovery] = useState(() => new URL(location()).searchParams);
     const [refusedBy, setRefusedBy] = useState<string | null>(
@@ -179,27 +190,47 @@ export function pairPage(ports: DaemonlessPorts, environment: PairPageEnvironmen
           // visit has none, and draws no Back.
           {...(backTo === undefined ? {} : { onClose: () => navigate(backTo) })}
           onContinue={() => {
-            if (landing.current !== undefined) openDocument(landing.current);
+            if (landing.current === undefined) return;
+            // A DIFFERENT link that waited behind the finished exchange (a second computer) opens first: Continue would load a
+            // new document and the waiting link would be gone without a word. The very link just spent is not opened again.
+            if (fragment.arrival > takenArrival.current) {
+              takenArrival.current = fragment.arrival;
+              const waiting = take();
+              if (waiting !== undefined && waiting !== openFragment.current) {
+                openFragment.current = waiting;
+                landing.current = undefined;
+                setLink(held => ({ arrival: arrivalOf(location(), waiting), nonce: (held?.nonce ?? 0) + 1 }));
+                setExchanging(false);
+                return;
+              }
+            }
+            openDocument(landing.current);
           }}
           onPair={async (seed, deviceName) => {
-            const paired = await exchangePairing({ ports, claims, store }, seed, deviceName);
-            // The page navigates here once the first-passkey offer has been settled (or at once when there is none to
-            // make): never away from a button the person could still press. The machine's own home is where it lands, and
-            // Onboarding's steps opener takes a machine with setup left into the setup flow from there.
-            landing.current = daemonHomeHref(paired.daemon);
-            // Ask the browser to keep what was just stored; the screen says so if it may not. Never awaited here.
-            const storageWarning = storageWarningOf();
-            return {
-              storageWarning,
-              machine: paired.machine,
-              via: paired.pairedOver === 'direct' ? 'direct' : 'relay',
-              connection: daemonConnection({
-                daemonId: paired.daemon,
-                baseUrl: paired.address,
-                deviceId: paired.deviceId,
-                daemonName: paired.machine,
-              }),
-            };
+            setExchanging(true);
+            try {
+              const paired = await exchangePairing({ ports, claims, store }, seed, deviceName);
+              // The page navigates here once the first-passkey offer has been settled (or at once when there is none to
+              // make): never away from a button the person could still press. The machine's own home is where it lands, and
+              // Onboarding's steps opener takes a machine with setup left into the setup flow from there.
+              landing.current = daemonHomeHref(paired.daemon);
+              // Ask the browser to keep what was just stored; the screen says so if it may not. Never awaited here.
+              const storageWarning = storageWarningOf();
+              return {
+                storageWarning,
+                machine: paired.machine,
+                via: paired.pairedOver === 'direct' ? 'direct' : 'relay',
+                connection: daemonConnection({
+                  daemonId: paired.daemon,
+                  baseUrl: paired.address,
+                  deviceId: paired.deviceId,
+                  daemonName: paired.machine,
+                }),
+              };
+            } catch (failure) {
+              setExchanging(false); // a refusal ends the attempt: a newer link may open now (a success keeps the screen)
+              throw failure;
+            }
           }}
           onSelect={id => {
             ports.daemons.select(String(id));

@@ -206,16 +206,18 @@ describe('the topic’s word, through real Asks', () => {
       { id: id(2), askedBy: 'agent' },
     ]);
 
-    // Two tasks on one UNANSWERED topic: each comes to the owner (the topic asks every time), and the topic's question is asked ONCE.
+    // Two tasks on one UNANSWERED topic: each plan comes to the owner (the topic asks every time), and the topic's question is NOT asked with them.
     await wiring.service.write(id(1), { markdown: spec() }, OWNER);
     await wiring.service.write(id(2), { markdown: spec() }, OWNER);
     const raised = await agendas();
-    expect(raised.map(each => each.key).sort()).toEqual(
-      [`board.autonomy:${made.id}`, 'board.spec:F1:v1', 'board.spec:F2:v1'].sort(),
-    );
+    expect(raised.map(each => each.key).sort()).toEqual(['board.spec:F1:v1', 'board.spec:F2:v1'].sort());
     expect(raised.find(each => each.key === 'board.spec:F1:v1')?.links).toEqual(['F1']);
     expect(raised.find(each => each.key === 'board.spec:F2:v1')?.links).toEqual(['F2']);
-    expect(raised.find(each => each.key === `board.autonomy:${made.id}`)?.links).toEqual([]);
+    // The owner's yes to the FIRST plan asks nothing more; his yes to the SECOND raises the topic's question, once, as its own item.
+    await wiring.service.approve(id(1), { version: 1 }, OWNER);
+    expect((await agendas()).some(each => each.key === `board.autonomy:${made.id}`)).toBe(false);
+    await wiring.service.approve(id(2), { version: 1 }, OWNER);
+    expect((await agendas()).find(each => each.key === `board.autonomy:${made.id}`)?.links).toEqual([]);
     expect((await fields.topicFields(made.id))?.autonomy).toBeUndefined();
 
     await reply(await agendaOf(`board.autonomy:${made.id}`), 'own');
@@ -244,8 +246,14 @@ describe('the topic’s word, through real Asks', () => {
   });
 
   test('the answer is recorded even though the board writes the word only afterwards: the probe that was refused', async () => {
-    const { made, wiring, reply, agendaOf, drain } = await rigged([{ id: id(4), askedBy: 'agent' }]);
+    const { made, wiring, reply, agendaOf, drain } = await rigged([
+      { id: id(4), askedBy: 'agent' },
+      { id: id(41), askedBy: 'agent' },
+    ]);
     await wiring.service.write(id(4), { markdown: spec() }, OWNER);
+    await wiring.service.write(id(41), { markdown: spec() }, OWNER);
+    await wiring.service.approve(id(4), { version: 1 }, OWNER);
+    await wiring.service.approve(id(41), { version: 1 }, OWNER);
 
     // Before the fix the board called `setTopicAutonomy` from inside its apply hook, found no recorded answer and refused the owner.
     const failure = await reply(await agendaOf(`board.autonomy:${made.id}`), 'ask').then(

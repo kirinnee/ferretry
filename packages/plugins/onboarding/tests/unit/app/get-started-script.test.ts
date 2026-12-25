@@ -1,7 +1,13 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { PREVIEW_INSTALLER, stampGetStarted } from '@ferretry/std';
+import {
+  NIX_UPDATE_SCRIPT_COMMIT,
+  nixBackToCopy,
+  nixUpdateWithCopy,
+  PREVIEW_INSTALLER,
+  stampGetStarted,
+} from '@ferretry/std';
 import '../support/dom.ts';
 
 // Boots the page's own script in a DOM; `../support/dom.ts` is happy-dom.
@@ -84,7 +90,7 @@ describe('the page script', () => {
     (document.querySelector('#panel-brew .copy') as HTMLElement).click();
     await Promise.resolve();
     expect(copied).toEqual([
-      'brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry\nbrew install --cask ferretry@5\nfy onboard',
+      'brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry\nbrew install --cask kirinnee/ferretry/ferretry@5\nfy onboard',
     ]);
   });
 
@@ -106,7 +112,7 @@ describe('the stamped page', () => {
 
   it('gives a release build the 5.x cask and the versioned installer', () => {
     const lines = commands(page);
-    expect(lines).toContain('brew install --cask ferretry@5');
+    expect(lines).toContain('brew install --cask kirinnee/ferretry/ferretry@5');
     expect(lines.some(line => line.includes('releases/download/v5.0.1/install.sh | VERSION=v5.0.1 bash'))).toBe(true);
   });
 
@@ -182,7 +188,7 @@ describe('the stamped page', () => {
   it('copies EXACTLY these install commands from a release build, each once and none doubled', () => {
     expect(installing(page)).toEqual([
       'brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry',
-      'brew install --cask ferretry@5',
+      'brew install --cask kirinnee/ferretry/ferretry@5',
       'nix profile install github:kirinnee/ferretry',
       'inputs.ferretry.url = &quot;github:kirinnee/ferretry&quot;;',
       'home.packages = [ inputs.ferretry.packages.${pkgs.stdenv.hostPlatform.system}.default ];',
@@ -220,6 +226,8 @@ describe('the stamped page', () => {
     expect(page).toContain('Updates with <code>fy update</code>, no config to edit.');
   });
 
+  const decode = (text: string): string =>
+    text.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&');
   /** GitHub's anchor for a heading: lower case, punctuation dropped, spaces to hyphens. */
   const slug = (heading: string): string =>
     heading
@@ -254,37 +262,94 @@ describe('the stamped page', () => {
     expect(page).toContain('blob/main/INSTALLATION.md"');
   });
 
-  it('tells a preview Nix reader to copy the folder first, gives the update line, links the section, promises no rollback', () => {
+  it('tells a preview Nix reader to copy the folder first, gives THE update line, links the section, promises no rollback', () => {
     const preview = stampGetStarted(source, '5.0.0', undefined);
     const note = /<p class="note">(Before you take a newer build[\s\S]*?)<\/p>/u.exec(preview)?.[1] ?? '';
     expect(note).not.toBe('');
     expect(note).toContain('copy your Ferretry folder');
     expect(note).toContain('an older build can refuse a database that a newer one has changed');
     expect(note).not.toContain('cannot read files');
-    expect(note.indexOf('stop the daemon (<code>fy daemon stop</code>)')).toBeGreaterThan(-1); // the stop is named, as a command
-    expect(note.indexOf('stop the daemon')).toBeLessThan(note.indexOf('copy your Ferretry folder')); // before the copy
-    expect(note).toContain('<code>nix profile upgrade --refresh v5</code>, then <code>fy daemon restart</code>');
-    // Every command is set in <code>, none of them marked to copy.
-    expect(note.match(/<code>/gu)?.length).toBe(3);
-    expect(note).not.toContain('data-command');
-    expect(note).not.toMatch(/rollback/iu);
-    expect(note).not.toMatch(/go back, run/iu);
-    expect(note).not.toContain('install line again');
-    expect(note).not.toContain('fy update');
-    expect(note.split('. ').length).toBeLessThanOrEqual(3);
-    // The entry name in the note is the attribute of the install line.
+    // The entry name is the attribute of the install line.
     const entry = /nix profile install \S+#(\w+)/u.exec(commands(preview).join('\n'))?.[1] ?? '';
     expect(entry).not.toBe('');
-    expect(note).toContain(`--refresh ${entry}</code>,`);
+    const line = decode(/<code[^>]*>([\s\S]*?)<\/code>/u.exec(note)?.[1] ?? '');
+    expect(line).toBe(nixUpdateWithCopy(entry));
+    expect(line.endsWith(` update ${entry}`)).toBe(true);
+    // The long line wraps: it carries the class the page styles to wrap (a nowrap code of this length is cut off at the page edge).
+    expect(note).toContain('<code class="line">');
+    expect(source).toMatch(/\.note code\.line\s*\{[^}]*white-space:\s*normal[^}]*overflow-wrap:\s*anywhere/u);
+    const prose = note.replace(/<code[^>]*>[\s\S]*?<\/code>/u, '');
+    expect(prose).not.toMatch(/rollback/iu);
+    expect(prose).not.toMatch(/go back, run/iu);
+    expect(prose).not.toContain('install line again');
+    expect(prose).not.toContain('fy update');
+    expect(note.split('. ').length).toBeLessThanOrEqual(3);
     // The link goes to the preview branch and its anchor stands as a heading in docs/updating.md.
     const link = /<a href="([^"]+)">Going back to an older build<\/a>/u.exec(note)?.[1] ?? '';
     expect(link).toStartWith('https://github.com/kirinnee/ferretry/blob/rebuild/preview/docs/updating.md#');
     const anchor = link.split('#')[1] ?? '';
-    const headings = readFileSync(join(pluginDir, '../../../docs/updating.md'), 'utf8')
-      .split('\n')
-      .filter(line => /^#{2,4} /u.test(line))
-      .map(line => slug(line.replace(/^#+ /u, '')));
+    const docLines = readFileSync(join(pluginDir, '../../../docs/updating.md'), 'utf8').split('\n');
+    const headings = docLines.filter(l => /^#{2,4} /u.test(l)).map(l => slug(l.replace(/^#+ /u, '')));
     expect(headings).toContain(anchor); // a renamed heading turns this red
+    // The doc shows the SAME line.
+    expect(docLines).toContain(nixUpdateWithCopy(entry));
+    expect(docLines).toContain(nixBackToCopy(entry));
+    for (const sentence of [
+      'It asks nothing. Ferrets go on running; Ferretry itself is away for some seconds. It first gets the new version, then stops, copies and starts. Nothing new = nothing stopped.',
+      'It says what will happen and waits for Enter. It ends the running ferrets. What you did since the copy is kept in a folder beside it, called …-newer-…. Nothing is deleted: the copies take disk space until you delete them.',
+      'The app in your browser stays new. If it then asks for an update, it cannot use the older version: only `fy` in the terminal works until you update again.',
+      'A browser or phone you removed since the copy can get in again, and one you paired since then must be paired again. When you are back, look with `fy device ls` and remove what should not be there with `fy device revoke <id>`.',
+      'The last line begins with a green tick when it worked and with a red cross when it did not, and says what is true now. If you see neither, it was cut off: run `fy daemon status`, and if Ferretry is off, `fy daemon restart`. Then run the line again.',
+      '- `nix-collect-garbage -d` removes the older versions, and with them the way back; the line then says so.',
+      '- If the computer loses power in the second in which the folders are renamed, Ferretry starts empty. Your data is safe: run the back line again.',
+      '- GitHub answers a computer only so often in an hour. If it does not answer, the line says so and changes nothing: try again in an hour.',
+      '- A shell of su, sudo or cron cannot reach the service Ferretry runs in; the line refuses there. Log in as yourself, for example over SSH.',
+      '- **Update to a newer commit of the branch:** one line that makes a copy first, see [Going back to an older build](#going-back-to-an-older-build).',
+      'Your folder is somewhere else: run `export FY_HOME=<that folder>` first.',
+      'Linux only. On a Mac the script refuses.',
+    ])
+      expect(docLines).toContain(sentence);
+    // No marker, no stand-in sentence left in the public document.
+    const doc = docLines.join('\n');
+    expect(doc).not.toContain('going-back-lines');
+    expect(doc).not.toContain('Tested commands for this do not stand here yet');
+    expect(doc).not.toContain('"NOT done"');
+  });
+
+  it('accepts only a safe profile entry name in the update line', () => {
+    for (const ok of ['v5', 'ferretry-1', 'a.b_c']) {
+      expect(nixUpdateWithCopy(ok)).toEndWith(` update ${ok}`);
+      expect(nixBackToCopy(ok)).toEndWith(` back ${ok}`);
+    }
+    for (const bad of [
+      '',
+      'v5; rm -rf ~',
+      'a b',
+      '$(x)',
+      'v5\n',
+      "v5'",
+      'a&b',
+      'a|b',
+      '`x`',
+      '-v5',
+      '--impure',
+      '.v5',
+      '.',
+      '-',
+    ]) {
+      expect(() => nixUpdateWithCopy(bad)).toThrow();
+      expect(() => nixBackToCopy(bad)).toThrow();
+    }
+  });
+
+  it('names the script by one commit of exactly 40 hex characters, on the repository the file already uses', () => {
+    expect(NIX_UPDATE_SCRIPT_COMMIT).toMatch(/^[0-9a-f]{40}$/u);
+    for (const line of [nixUpdateWithCopy('v5'), nixBackToCopy('v5')]) {
+      expect(line).toContain(
+        `https://raw.githubusercontent.com/kirinnee/ferretry/${NIX_UPDATE_SCRIPT_COMMIT}/scripts/release/nix-update.sh`,
+      );
+      expect(line).toStartWith('bash <(curl -fsSL --connect-timeout 30 --max-time 60 ');
+    }
   });
 
   it('keeps the release note as it was', () => {
@@ -302,7 +367,7 @@ describe('the stamped page', () => {
     for (const html of [page, stampGetStarted(source, '5.0.0', undefined)]) {
       for (const line of commands(html)) {
         expect(line).not.toContain('releases/latest');
-        expect(line).not.toMatch(/brew install --cask ferretry$/u);
+        expect(line).not.toMatch(/brew install --cask (\S+\/)?ferretry$/u);
       }
     }
   });
