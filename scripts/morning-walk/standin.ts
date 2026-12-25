@@ -76,10 +76,31 @@ if (process.env.MW_REAL_CLAUDE !== undefined && process.env.MW_REAL_CLAUDE !== '
         ? c.map(b => (b?.type === 'text' ? String(b.text) : '')).join('\n')
         : '';
   const hasToolResult = (c: unknown): boolean => Array.isArray(c) && c.some(b => b?.type === 'tool_result');
-  const sseOf = (events: [string, unknown][]): Response =>
-    new Response(events.map(([n, d]) => `event: ${n}\ndata: ${JSON.stringify(d)}\n\n`).join(''), {
-      headers: { 'content-type': 'text/event-stream' },
+  const frame = ([n, d]: [string, unknown]): string => `event: ${n}\ndata: ${JSON.stringify(d)}\n\n`;
+  // THE HONEST MODEL (brent, 24 Dec): a real model has not finished its message when the tool call's block ends: the end of the message
+  // (message_delta + message_stop) comes 1 to 3 s later (MW_HONEST_MS, default 2000; MW_HONEST_MS=30000 is the slow variant; 0 = the old
+  // all-at-once stand-in). Claude Code writes the assistant record of the call to its file only when the message is complete, and asks
+  // its permission question while the message is still open, so the file has NO call while the question stands (as with a real model).
+  const honestMs = Number(process.env.MW_HONEST_MS ?? '2000');
+  const sseOf = (events: [string, unknown][]): Response => {
+    const isTool = events.some(
+      ([n, d]) =>
+        n === 'content_block_start' && (d as { content_block?: { type?: string } }).content_block?.type === 'tool_use',
+    );
+    const cut = events.findIndex(([n]) => n === 'message_delta');
+    if (!isTool || honestMs <= 0 || cut < 0)
+      return new Response(events.map(frame).join(''), { headers: { 'content-type': 'text/event-stream' } });
+    const enc = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        for (const e of events.slice(0, cut)) controller.enqueue(enc.encode(frame(e)));
+        await new Promise(r => setTimeout(r, honestMs));
+        for (const e of events.slice(cut)) controller.enqueue(enc.encode(frame(e)));
+        controller.close();
+      },
     });
+    return new Response(stream, { headers: { 'content-type': 'text/event-stream' } });
+  };
   // the limit ends by itself at the reset: MW_LIMIT_RESET_S seconds after this model server started (one hour by default)
   // which window is spent: five_hour (default), seven_day, seven_day_opus, seven_day_sonnet (MW_LIMIT_KIND)
   const limitKind = process.env.MW_LIMIT_KIND ?? 'five_hour';
