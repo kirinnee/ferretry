@@ -40,12 +40,17 @@ import { judgeCauses, type CauseJudgement, type RebootRead } from './reboot.ts';
 import { WARDEN_SWEEP_ORIGIN } from './remedy.ts';
 import { withRevive } from './revive-backoff.ts';
 import {
+  AWAY_CAP_MS,
   breakerVerdict,
+  BUSY_WORD_AFTER_MS,
+  byRestart,
   causeKey,
   causeText,
   classifyEnd,
   deathKey,
   EMPTY_REVIVE_STATE,
+  HELD_BUSY_CAP_MS,
+  type HeldTime,
   noteDiedAgain,
   type PlannedRevive,
   planRevives,
@@ -56,6 +61,7 @@ import {
   type ReviveCause,
   type ReviveEvent,
   type ReviveRefusal,
+  type ReviveSessionRecord,
   type ReviveState,
   type ReviveSubject,
   reviveMessage,
@@ -64,7 +70,7 @@ import type { WardenFocusTask } from './focus-task.ts';
 import type { LeadCause, LeftWhy } from './lead-report.ts';
 import type { TellLead } from './lead-teller.ts';
 import type { WardenReviveFact } from './revive-notice.ts';
-import { instantMs, isoFromMs } from './time.ts';
+import { instantMs, isoFromMs, pacificOf } from './time.ts';
 import { WARDEN_LABEL, type WardenSessionView } from './types.ts';
 
 /** What the revive needs of the session journal, per session. */
@@ -126,6 +132,13 @@ export interface WardenRevivePorts {
   recoveryFault?(): Promise<void>;
   /** Machine load, read before every wave and launch. */
   startsHeld?(): boolean;
+  /**
+   * Starts are held ONLY because the machine's CPU is busy (memory, disk, the daemon and the internet are fine): then one ferret
+   * may start now and then, as the start queue does. Read only while `startsHeld` is true. Absent: a hold is a full stop.
+   */
+  startsCpuOnly?(): boolean;
+  /** The internet is known to be down (a part of `startsHeld`): that time is away time, not busy time, and the words say so. */
+  startsOffline?(): boolean;
   /** Why starts are held, in the words a person reads: the internet being down is not machine load. */
   startsHeldWhy?(): string;
   spendHeld?(login: string): Promise<string | undefined>;
@@ -194,6 +207,11 @@ const REVIVE_TMUX_WAIT_MS = 5_000;
 
 /** Candidates are read from sessions that failed within this many windows: older ones are not read at all. */
 const CANDIDATE_WINDOWS = 2;
+/**
+ * When only the CPU holds starts, one crashed ferret goes through, then the next after this long. The same two minutes as the start
+ * queue's own (`CPU_ONLY_EVERY_MS` in Ferrets: a plugin may not import another's source, so a test reads it as text and ties them).
+ */
+export const CPU_ONLY_EVERY_MS = 2 * 60_000;
 const DAY_MS = 24 * 60 * 60_000;
 /** With revive off, the dead are looked for (a read of each one's events) at most this often: a report is told once anyway. */
 const LEFT_SCAN_MS = 5 * 60_000;
@@ -203,6 +221,8 @@ export type WardenRevivePersist = (revive: ReviveState, actions: readonly Warden
 
 export class WardenReviveService {
   private leftScanAt: number | undefined;
+  /** When a crashed ferret last went through a CPU-only hold; in memory only, so a restart of the daemon starts with one. */
+  private cpuOnlyAt: number | undefined;
   private readonly bootRecovery: BootRevive;
 
   constructor(private readonly ports: WardenRevivePorts) {
@@ -250,7 +270,7 @@ export class WardenReviveService {
       return await this.reportLeft(input, none, { code: 'switched_off' }, pending);
     }
 
-    let state = this.housekeeping(input.revive ?? EMPTY_REVIVE_STATE, input.fleet, nowMs);
+    let state = this.accrue(this.housekeeping(input.revive ?? EMPTY_REVIVE_STATE, input.fleet, nowMs), input);
     // Switched on again after being off: only deaths from now on are the Warden's to revive.
     if (state.offSince !== undefined) {
       this.ports.journal.record('fleet.warden_revive_switched_on', { offSince: state.offSince, armedAt: at });
@@ -262,7 +282,7 @@ export class WardenReviveService {
     await this.tellEnded(found.ended);
     // Every death seen (handled or not) is remembered on its wave, so a wave whose members die across several sweeps still counts whole.
     const breakerDeaths = found.subjects.filter(subject => state.refused[`breaker:${deathKey(subject)}`] === undefined);
-    state = noteDiedAgain(state, breakerDeaths);
+    state = noteDiedAgain(state, breakerDeaths, nowMs);
     const fresh = found.subjects.filter(
       subject => subject.cause.kind === 'reboot' || state.refused[deathKey(subject)] === undefined,
     );
@@ -335,14 +355,54 @@ export class WardenReviveService {
       return { revive: state, actions, revived };
     }
 
+    // A death held for a minute by a busy computer is said once: Recent actions and its lead (remembered in the state).
+    for (const subject of fresh) {
+      const said = `busy:${deathKey(subject)}`;
+      const busy = (subject.busyMs ?? 0) >= BUSY_WORD_AFTER_MS;
+      if ((!busy && (subject.offMs ?? 0) < BUSY_WORD_AFTER_MS) || state.refused[said] !== undefined) continue;
+      if (plan.refused.some(entry => entry.subject.id === subject.id)) continue;
+      state = { ...state, refused: { ...state.refused, [said]: at } };
+      const row: WardenAction = {
+        at,
+        sessionId: subject.id,
+        action: 'revive',
+        by: 'warden',
+        actor: 'auto',
+        outcome: 'held',
+        detail: `Crashed at ${pacificOf(instantMs(subject.diedAt) ?? nowMs)}, waits because ${busy ? 'the computer is busy' : 'the internet is down'}; goes on by itself.`,
+      };
+      actions.push(row);
+      await persist(state, [row]);
+      await this.tellDied(
+        subject,
+        { status: 'left', why: { code: busy ? 'machine_busy' : 'internet_down' } },
+        undefined,
+        `${deathKey(subject)}|busy`,
+      );
+    }
+
+    let startedBefore = false;
     for (const [index, wave] of plan.waves.entries()) {
-      if (index > 0) await this.ports.sleep(config.revive.waveGapSeconds * 1000);
-      if (this.ports.startsHeld?.()) break;
+      // Under a hold the gap is only for a wave that follows one that started something and has one that may start: skipped
+      // ferrets (not their turn) must not make the sweep, and the locks behind it, wait many wave gaps for nothing.
+      const held = this.ports.startsHeld?.() === true;
+      if (
+        index > 0 &&
+        (!held || (startedBefore && wave.some(planned => this.startGate(planned.cause, nowMs) !== 'shut')))
+      )
+        await this.ports.sleep(config.revive.waveGapSeconds * 1000);
+      if (this.ports.startsHeld?.() && this.ports.startsCpuOnly?.() !== true) break;
       const done: string[] = [];
       const waveActions: WardenAction[] = [];
       for (const planned of wave) {
-        if (this.ports.startsHeld?.()) break;
-        const outcome = await this.reviveOne(planned, state, input, spend, persist);
+        const gate = this.startGate(planned.cause, nowMs);
+        if (gate === 'shut') {
+          if (this.ports.startsCpuOnly?.() === true) continue;
+          break;
+        }
+        const outcome = await this.reviveOne(planned, state, input, spend, persist, gate !== 'open');
+        // The spacing starts only when a ferret really started: a start that changed since the plan, or a move that was only proposed, spends no slot.
+        if (gate === 'one' && outcome.revived) this.cpuOnlyAt = nowMs;
         state = outcome.state;
         waveActions.push(outcome.action);
         actions.push(outcome.action);
@@ -356,10 +416,72 @@ export class WardenReviveService {
           ...state,
           batches: [...state.batches, { at: isoFromMs(nowMs), ids: done }].slice(-REVIVE_BATCH_LIMIT),
         };
+      startedBefore = done.length > 0;
       await persist(state, waveActions);
     }
     if (plan.waves.length === 0 || this.ports.startsHeld?.()) await persist(state, []);
     return { revive: state, actions, revived };
+  }
+
+  /**
+   * Whether a start may go now. `open`: nothing holds. `shut`: held (and, for a crash held by the CPU alone, not yet its turn).
+   * `one`: only the CPU holds and this crashed ferret is the one let through (the next waits `CPU_ONLY_EVERY_MS`). `free`: a death
+   * from a computer restart is not held by the CPU, as Ferretry's own resume is not: one after the other, leads first.
+   */
+  private startGate(cause: ReviveCause, nowMs: number): 'open' | 'free' | 'one' | 'shut' {
+    if (this.ports.startsHeld?.() !== true) return 'open';
+    if (this.ports.startsCpuOnly?.() !== true) return 'shut';
+    if (cause.kind === 'reboot') return 'free';
+    const last = this.cpuOnlyAt;
+    return last === undefined || nowMs < last || nowMs - last >= CPU_ONLY_EVERY_MS ? 'one' : 'shut';
+  }
+
+  /**
+   * Write down the time each death waited that is not its age: busy time (the computer awake, starts held, two hours at most) and a
+   * gap (nobody looked: the daemon was down or the machine asleep; longer than two of the Warden's own passes and five minutes, twelve
+   * hours at most). Two sums, so a night asleep never eats the busy allowance. An entry lives only while its ferret is still dead.
+   */
+  private accrue(state: ReviveState, input: WardenReviveInput): ReviveState {
+    const { nowMs, config } = input;
+    const last = state.lastPassAt === undefined ? undefined : instantMs(state.lastPassAt);
+    const horizon = config.revive.windowMinutes * 60_000 * CANDIDATE_WINDOWS;
+    const gapAfter = Math.max(5 * 60_000, 2 * config.intervalMinutes * 60_000);
+    const away = last !== undefined && nowMs - last > gapAfter;
+    const holding = last !== undefined && !away && this.ports.startsHeld?.() === true;
+    const offline = holding && this.ports.startsOffline?.() === true;
+    const busy = holding && !offline;
+    const held: Record<string, HeldTime> = {};
+    for (const entry of input.fleet) {
+      if (entry.state.status !== 'failed') continue;
+      const finished = instantMs(entry.state.finishedAt);
+      // Its age at the LAST look decides whether it is still kept: a gap past its cap must still be seen once, to be told.
+      if (
+        finished === undefined ||
+        Math.min(nowMs, last ?? nowMs) - finished > horizon + HELD_BUSY_CAP_MS + AWAY_CAP_MS
+      )
+        continue;
+      const key = `${entry.config.id}@${entry.state.finishedAt}`;
+      const before = state.held?.[key];
+      let time = before;
+      if (last !== undefined && (away || busy || offline)) {
+        const wasCandidate = last - finished - (before?.busy ?? 0) - (before?.gap ?? 0) <= horizon;
+        const span = nowMs - Math.max(last, finished);
+        if (wasCandidate && span > 0) {
+          const total = (away || offline ? (before?.gap ?? 0) : (before?.busy ?? 0)) + span;
+          time =
+            away || offline
+              ? {
+                  ...before,
+                  gap: Math.min(total, AWAY_CAP_MS),
+                  ...(offline ? { off: (before?.off ?? 0) + span } : {}),
+                  ...(total > AWAY_CAP_MS ? { gapOver: true as const } : {}),
+                }
+              : { ...before, busy: Math.min(total, HELD_BUSY_CAP_MS) };
+        }
+      }
+      if (time !== undefined) held[key] = time;
+    }
+    return { ...state, held, lastPassAt: isoFromMs(nowMs) };
   }
 
   /** Close a lapsed breaker, and forget what is too old to matter. */
@@ -405,10 +527,11 @@ export class WardenReviveService {
     subject: Pick<ReviveSubject, 'id' | 'cause' | 'diedAt' | 'unrecorded'>,
     outcome: DiedOutcome,
     doubt?: 'start_unknown' | 'not_told',
+    key?: string,
   ): Promise<void> {
     await this.ports.lead?.({
       sessionId: subject.id,
-      causeKey: deathKey(subject),
+      causeKey: key ?? deathKey(subject),
       cause: {
         kind: 'died',
         dying:
@@ -421,7 +544,10 @@ export class WardenReviveService {
         ...(doubt === undefined ? {} : { doubt }),
       },
       // The teller verifies actual owner coverage; a successful top-level revival still gets its quiet notice.
-      ...(outcome.status === 'left' && outcome.why.code === 'hourly_cap' ? { ownerFallback: false } : {}),
+      ...(outcome.status === 'left' &&
+      (outcome.why.code === 'hourly_cap' || outcome.why.code === 'machine_busy' || outcome.why.code === 'internet_down')
+        ? { ownerFallback: false }
+        : {}),
     });
   }
 
@@ -468,7 +594,12 @@ export class WardenReviveService {
       // A person cut it off: only a person brings it back. Its own crash must not undo the revoke.
       if (view.config.credentialRevoked === true) continue;
       const finished = instantMs(view.state.finishedAt);
-      if (finished === undefined || input.nowMs - finished > horizon) continue;
+      const waited = state.held?.[`${view.config.id}@${view.state.finishedAt}`];
+      if (
+        finished === undefined ||
+        (input.nowMs - finished - (waited?.busy ?? 0) - (waited?.gap ?? 0) > horizon && waited?.gapOver !== true)
+      )
+        continue;
       // It died while auto-resume was off: switching it on is not a request to bring this one back.
       const armed = state.armedAt === undefined ? undefined : instantMs(state.armedAt);
       if (armed !== undefined && finished !== undefined && finished < armed) continue;
@@ -497,6 +628,7 @@ export class WardenReviveService {
         ...(view.config.parent === undefined ? {} : { parent: view.config.parent }),
         cause: verdict.cause,
         diedAt: verdict.diedAt,
+        ...(waited === undefined ? {} : { busyMs: waited.busy ?? 0, awayMs: waited.gap ?? 0, offMs: waited.off ?? 0 }),
       };
       const evidence = await this.rebootOf(subject.id, bootNow);
       if (evidence.kind === 'held') {
@@ -650,6 +782,7 @@ export class WardenReviveService {
     input: WardenReviveInput,
     spend: Map<string, Promise<string | undefined>>,
     persist: WardenRevivePersist,
+    letThrough = false,
   ): Promise<{ readonly state: ReviveState; readonly action: WardenAction; readonly revived: boolean }> {
     const { nowMs } = input;
     const at = isoFromMs(nowMs);
@@ -719,7 +852,8 @@ export class WardenReviveService {
         revived: false,
       };
     }
-    if (this.ports.startsHeld?.())
+    // Asked again here, after the reads above took their time: held, and not by the CPU alone (or not let through), is still held.
+    if (this.ports.startsHeld?.() && !(letThrough && this.ports.startsCpuOnly?.() === true))
       return {
         state,
         action: { ...base, outcome: 'held', detail: this.ports.startsHeldWhy?.() ?? 'machine load holds starts' },
@@ -739,7 +873,7 @@ export class WardenReviveService {
             attempts: (previous?.attempts ?? 0) + 1,
             recent: [...revivesInCapWindow(previous, nowMs), at],
             crashRevives: previous?.crashRevives ?? 0,
-            streak: withRevive(previous?.streak, planned.login, at),
+            ...streakAfter(previous, planned, at),
             ...(previous?.capNoticedAt === undefined ? {} : { capNoticedAt: previous.capNoticedAt }),
           },
         },
@@ -817,7 +951,7 @@ export class WardenReviveService {
             revivedAt: at,
             attempts,
             recent: [...revivesInCapWindow(previous, nowMs), at],
-            streak: withRevive(previous?.streak, planned.login, at),
+            ...streakAfter(previous, planned, at),
             crashRevives: (previous?.crashRevives ?? 0) + (planned.cause.kind === 'agent_crashed' ? 1 : 0),
             // The cap notice is once per ferret per hour: a revive that rolls the cap window forward must not forget it.
             ...(previous?.capNoticedAt === undefined ? {} : { capNoticedAt: previous.capNoticedAt }),
@@ -856,4 +990,17 @@ function leftWhy(why: ReviveRefusal, state: ReviveState, sessionId: string, nowM
     return { code: 'breaker_open', ...(state.breaker === undefined ? {} : { until: state.breaker.until }) };
   if (why.startsWith('refused:')) return { code: 'refused', reason: why.slice('refused:'.length) };
   return { code: why as Exclude<ReviveRefusal, 'hourly_cap' | 'breaker_open' | `refused:${string}`> };
+}
+
+/**
+ * The streak of crashes a ferret is in after this revive. A revive after a computer restart is no crash of its own, so it is
+ * not added: the streak stays as it was (and absent stays absent), and three quick restarts never reach the move.
+ */
+function streakAfter(
+  previous: ReviveSessionRecord | undefined,
+  planned: ReviveSubject,
+  at: string,
+): Pick<ReviveSessionRecord, 'streak'> {
+  if (byRestart(planned)) return previous?.streak === undefined ? {} : { streak: previous.streak };
+  return { streak: withRevive(previous?.streak, planned.login, at) };
 }

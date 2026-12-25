@@ -4,6 +4,7 @@ import { device, ferret, testHost } from '@ferretry/kernel/testing';
 import {
   DEFAULT_LAYOUT,
   LAYOUT_CODES,
+  type Layout,
   LayoutListSchema,
   ThemeListSchema,
   CurrentLayoutSchema,
@@ -142,6 +143,20 @@ describe('layouts on the test host', () => {
     );
     await host.stop();
   });
+  test('the route the chat’s "On all my devices" press uses is a person act too: a ferret’s PATCH changes nothing, the owner’s does', async () => {
+    const host = await testHost({ plugins: [daemon] });
+    const changes = { changes: [{ path: 'nav.side', value: 'bottom' }] };
+    const refused = await host.request('PATCH', '/v1/layouts/current', { body: changes, as: ferret('F1') });
+    expect(refused.status).toBe(403);
+    const side = async () =>
+      (await host.request('GET', '/v1/layouts/current')).json<{ layout: Layout }>().layout.nav.side;
+    expect(await side()).toBe('left');
+    const served = await host.request('PATCH', '/v1/layouts/current', { body: changes });
+    expect(served.status).toBe(200);
+    expect(await side()).toBe('bottom');
+    await host.stop();
+  });
+
   test('any change to the layout files, ours or a hand edit, tells every open app once per change', async () => {
     const host = await testHost({ plugins: [daemon] });
     host.setConfig('layout.yaml', { layout: 'compact' });

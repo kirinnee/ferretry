@@ -340,6 +340,62 @@ describe('the /pair page', () => {
     expect(leaks).toEqual([]);
   });
 
+  /** The page with a first link whose Connect is held open; `finish` ends that exchange as a success or a refusal. */
+  async function exchangeHeldOpen() {
+    let release: ((outcome: 'paired' | 'refused') => void) | undefined;
+    const { Page } = setup(async input => {
+      const outcome = await new Promise<'paired' | 'refused'>(resolve => {
+        release = resolve;
+      });
+      if (outcome === 'refused') throw new RelayPairingRefusedError();
+      await input.key.save(answer as never);
+      return {
+        kind: 'paired',
+        response: answer,
+        via: { kind: 'direct', address: 'https://daemon.example.test' },
+      } as PairedOver;
+    });
+    const shell = shellAt(`/pair${FRAGMENT}`);
+    view = await mount(
+      <shell.Harness place="daemonless" screen="pair">
+        <Page {...props(PAGE, [])} />
+      </shell.Harness>,
+    );
+    await interact(() => button('Connect').click());
+    await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+    expect(release).toBeDefined(); // the exchange is running now
+    const other = `/pair#v1;url=${encodeURIComponent('https://other.example.test')};code=${FAKE_CODE};fp=${DAEMON}`;
+    await interact(() => shell.arrive(other));
+    const text = (): string => must(view, 'the page').container.textContent ?? '';
+    const finish = async (outcome: 'paired' | 'refused'): Promise<void> => {
+      await interact(async () => release?.(outcome));
+      await interact(() => new Promise(resolve => setTimeout(resolve, 20)));
+    };
+    return { text, finish };
+  }
+
+  it('a link tapped while an exchange RUNS waits: the running screen is not torn down', async () => {
+    const { text } = await exchangeHeldOpen();
+    expect(text()).toContain('daemon.example.test');
+    expect(text()).not.toContain('other.example.test');
+  });
+
+  it('a waiting link opens once the exchange was REFUSED', async () => {
+    const { text, finish } = await exchangeHeldOpen();
+    await finish('refused');
+    expect(text()).toContain('other.example.test');
+    expect(must(view, 'the page').container.innerHTML).not.toContain(FAKE_CODE);
+  });
+
+  it('after a SUCCESS a waiting link opens only when the screen goes on (here: no offer to make, so at once), never before', async () => {
+    const { text, finish } = await exchangeHeldOpen();
+    await finish('paired');
+    // The screen went on by itself (no passkey offer was to be made): the waiting link opened INSTEAD of a reload.
+    expect(loads).toEqual([]);
+    expect(text()).toContain('other.example.test');
+    expect(must(view, 'the page').container.innerHTML).not.toContain(FAKE_CODE);
+  });
+
   it('a hashchange with no fragment changes nothing', async () => {
     const { Page } = setup(async () => {
       throw new Error('not used');
@@ -571,6 +627,7 @@ describe('the /pair page offers the first passkey on its success screen', () => 
     );
     await interact(() => button('Connect').click());
     await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+    return shell;
   };
 
   it('P-H1 should stay on "Connected" with the button and the minutes left while the first window is open, and not navigate', async () => {
@@ -586,6 +643,28 @@ describe('the /pair page offers the first passkey on its success screen', () => 
     expect(page.textContent).toContain('Add a passkey now');
     expect(loads).toEqual([]);
     // One clear way on, and it moves on.
+    await interact(() => button('Not now').click());
+    expect(loads).toEqual([`/d/${DAEMON}`]);
+  });
+
+  it('a DIFFERENT link that waited behind the finished exchange opens when the person goes on, instead of vanishing with the reload', async () => {
+    const { client } = machine({ passkeys: [], registration: 'first-window', registrationClosesAt: CLOSES });
+    const { Page } = setup(paired, [], environmentFor(client));
+    const shell = await pairNow(Page, []);
+    const other = `/pair#v1;url=${encodeURIComponent('https://other.example.test')};code=${FAKE_CODE};fp=${DAEMON}`;
+    await interact(() => shell.arrive(other)); // tapped on the "Connected" screen: it waits, the screen stays
+    expect(must(view, 'the page').container.textContent).toContain('Connected');
+    expect(must(view, 'the page').container.textContent).not.toContain('other.example.test');
+    await interact(() => button('Not now').click());
+    expect(loads).toEqual([]); // no new document: the waiting link opened first
+    expect(must(view, 'the page').container.textContent).toContain('other.example.test');
+  });
+
+  it('the SAME link tapped again after the success is not opened again: going on loads the machine as usual', async () => {
+    const { client } = machine({ passkeys: [], registration: 'first-window', registrationClosesAt: CLOSES });
+    const { Page } = setup(paired, [], environmentFor(client));
+    const shell = await pairNow(Page, []);
+    await interact(() => shell.arrive(`/pair${FRAGMENT}`));
     await interact(() => button('Not now').click());
     expect(loads).toEqual([`/d/${DAEMON}`]);
   });
