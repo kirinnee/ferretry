@@ -141,8 +141,10 @@ describe('words in front of ours are not ours', () => {
   });
 
   it('should count the spaces in front of a line into its first row', () => {
-    should(rowsOf('a'.repeat(73), 80)).have.length(1);
-    should(rowsOf(`    ${'a'.repeat(73)}`, 80)).have.length(2);
+    const pair = `${'a'.repeat(35)} ${'b'.repeat(35)}`; // 71 characters: one row at 76
+    should(rowsOf(pair, 80)).have.length(1);
+    should(rowsOf(`    ${pair}`, 80)).have.length(1); // 75 with four spaces in front
+    should(rowsOf(`        ${pair}`, 80)).have.length(2); // 79 with eight
   });
 
   it('should return the rows themselves, one string each', () => {
