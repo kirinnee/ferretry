@@ -11613,9 +11613,11 @@ async function s105(rig: Rig, w: World): Promise<void> {
             if (pa0 === undefined) attached = 'no pane to attach to';
             else {
               const att = spawn('script', ['-qfc', `tmux -S ${pa0.sock} attach -t ${pa0.target}`, '/dev/null'], {
-                stdio: 'ignore',
+                stdio: ['pipe', 'ignore', 'ignore'],
+                env: { ...process.env, TERM: 'xterm-256color', COLUMNS: '120', LINES: '40' },
                 detached: false,
               });
+              att.stdin?.on('error', () => undefined);
               attached = `a terminal client attached (script/tmux attach, pid ${String(att.pid)})`;
               await sleep(4000);
               process.on('exit', () => att.kill('SIGTERM'));
