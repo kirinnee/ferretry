@@ -1,6 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
-import { AGENDA_PLUGIN, conversationFor, LOOPS_PLUGIN, TERMINALS_PLUGIN, WARDEN_PLUGIN } from '../../contract/index.ts';
+import {
+  AGENDA_PLUGIN,
+  BOARD_PLUGIN,
+  conversationFor,
+  LOOPS_PLUGIN,
+  TERMINALS_PLUGIN,
+  WARDEN_PLUGIN,
+} from '../../contract/index.ts';
 import { conversationConformance, fakeConversation, fakeConversationFor } from '../../contract/testing/index.ts';
 
 const F1 = 'f1' as FerretId;
@@ -111,6 +118,35 @@ describe('a consumer’s view of Conversation (conversationFor)', () => {
       expect((await conversationFor(TERMINALS_PLUGIN, core).send(F1, caller, { message: 'y', sendId: 's-2' })).ok).toBe(
         false,
       );
+  });
+
+  test('KCB-S the Board claim is the board plugin’s alone: every other consumer is refused forbidden before the core is called, and the Board is the daemon’s voice', async () => {
+    const core = fakeConversation();
+    for (const consumer of [
+      WARDEN_PLUGIN,
+      AGENDA_PLUGIN,
+      LOOPS_PLUGIN,
+      TERMINALS_PLUGIN,
+      'lessons',
+      'board-impostor',
+      'Board',
+      '',
+    ]) {
+      expect(
+        await conversationFor(consumer, core).send(F1, { kind: 'board' }, { message: 'x', sendId: 's-1' }),
+      ).toEqual({
+        ok: false,
+        error: { code: 'forbidden', message: 'only the board plugin may speak as the Board' },
+      });
+    }
+    expect((await core.sends(F1)).sends).toEqual([]);
+
+    const view = conversationFor(BOARD_PLUGIN, core);
+    expect((await view.send(F1, { kind: 'board' }, { message: 'x', sendId: 's-1' })).ok).toBe(true);
+    expect((await core.sendRecord(F1, 's-1'))?.senderKind).toBe('daemon');
+    // And the board plugin may not speak as the Warden, Agenda, the loops runner or Terminals.
+    for (const caller of [{ kind: 'warden' }, { kind: 'agenda' }, { kind: 'loops' }, { kind: 'terminals' }] as const)
+      expect((await view.send(F1, caller, { message: 'y', sendId: 's-2' })).ok).toBe(false);
   });
 
   test('KCB-S the owner and a ferret may still be named by any consumer', async () => {

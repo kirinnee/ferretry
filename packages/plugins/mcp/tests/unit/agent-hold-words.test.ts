@@ -52,6 +52,13 @@ describe('the words of a held MCP server', () => {
     expect(sentence).not.toContain('(the full address is in the file)');
   });
 
+  test('a name the server sets itself is not "set somewhere else", and a pin shows in the words', () => {
+    const [own] = words(undefined, { command: 'npx', args: ['-y', '$PKG'], env: { PKG: 'notes-helper' } });
+    expect(own).not.toContain('it uses PKG');
+    const [pinned] = words({ command: 'npx' }, { command: 'npx', pinned: true });
+    expect(pinned).toContain('pinned');
+  });
+
   test('taking a server away, or saving the same one, holds nothing', () => {
     expect(words({ command: 'npx' }, undefined)).toEqual([]);
     expect(words({ command: 'npx' }, { command: 'npx' })).toEqual([]);

@@ -41,7 +41,10 @@ const HOOKS = {
     PreToolUse: [
       {
         matcher: 'Bash',
-        hooks: [{ type: 'command', command: './check.sh', args: ['--fast', '--strict'], timeout: 30, statusMessage: 'checking' }],
+        hooks: [
+          { type: 'command', command: './check.sh', args: ['--fast', '--strict'], timeout: 30, statusMessage: 'checking' },
+          { type: 'command', command: './log.sh' },
+        ],
       },
       { matcher: 'Edit', hooks: [{ type: 'command', command: './lint.sh' }] },
     ],
@@ -69,13 +72,13 @@ const hookHarmless = (path: Path, value: unknown): boolean =>
   (path.length === 1 && path[0] === 'description' && typeof value === 'string' && PLAIN_TEXT.test(value));
 
 describe('every leaf of an MCP server by command', () => {
-  walkLeaves({ name: 'MCP by command', example: MCP_COMMAND, sentences: mcpSentences, harmless: mcpHarmless, removalPasses: true, takes: after => McpItemSchema.safeParse(after).success });
+  walkLeaves({ name: 'MCP by command', example: MCP_COMMAND, sentences: mcpSentences, hidesKeyNamed: true, harmless: mcpHarmless, removalPasses: true, takes: after => McpItemSchema.safeParse(after).success });
 });
 describe('every leaf of an MCP server by address', () => {
   walkLeaves({ name: 'MCP by address', example: MCP_ADDRESS, sentences: mcpSentences, harmless: mcpHarmless, removalPasses: true, takes: after => McpItemSchema.safeParse(after).success });
 });
 describe('every leaf of hooks of every kind', () => {
-  walkLeaves({ name: 'hooks', example: HOOKS, sentences: hookSentences, harmless: hookHarmless, takes: after => HooksItemSchema.safeParse(after).success });
+  walkLeaves({ name: 'hooks', example: HOOKS, sentences: hookSentences, hidesKeyNamed: true, harmless: hookHarmless, takes: after => HooksItemSchema.safeParse(after).success });
 });
 
 describe('the examples do not grow old', () => {
