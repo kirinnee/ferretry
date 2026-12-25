@@ -24,8 +24,12 @@ import type { Instant } from '@ferretry/std';
 import { rememberLater } from './client-later.ts';
 import type { Settled } from './defaults-host.tsx';
 import { lastAnswerWins, mayRecord } from './flow-model.ts';
+import { changeAuthorityOf, GRANTS_ROUTE } from '@ferretry/app/ui';
 import { nowSaved } from './not-saved.ts';
 import { forgetProjectDraft, PROJECT_SETUP_STEP } from './project-resume.ts';
+
+/** The first read after a return may still go out on the old connection: the second one waits this long. */
+const AGAIN_MS = 1_000;
 
 /** An answer the machine did not take: shown with Try again, and the page itself is long gone. */
 export interface Unsaved {
@@ -184,7 +188,18 @@ export function useAnswers(
       // Where the last answer wins, a later over this run's own done is meant.
       const passes = ({ step, state }: Unsaved): boolean =>
         (state === 'later' || state === 'skipped') && !lastAnswerWins(step.key);
-      const read = async () => await endpointsClient(OnboardingEndpoints, client).view({});
+      // Nobody pressed anything, so no passkey prompt may come of this. The read is quiet: on a machine that locked itself meanwhile it
+      // waits for the unlock without a prompt, before this page knows of the lock. Where every act asks for a passkey, or the read fails,
+      // the answers stay named, with Try all again.
+      const grants = async () => await client.call(GRANTS_ROUTE, { quiet: true });
+      const may = await grants()
+        .catch(async () => {
+          await new Promise(resolve => setTimeout(resolve, AGAIN_MS));
+          return await grants();
+        })
+        .catch(() => undefined);
+      if (changeAuthorityOf(may).kind !== 'open') return;
+      const read = async () => await endpointsClient(OnboardingEndpoints, client).view({ quiet: true });
       const view = due.some(([, unsaved]) => passes(unsaved))
         ? await read()
             .catch(read)

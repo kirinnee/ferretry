@@ -396,6 +396,12 @@ interface Machine {
   readonly harnesses?: readonly HarnessView[];
 }
 
+const fleetConfigure = (configure: boolean, configureRefusal: string) => ({
+  capability: 'fleet',
+  configure,
+  configureRefusal,
+});
+
 function setup(options: {
   readonly machines?: readonly Machine[];
   readonly search?: string;
@@ -441,6 +447,8 @@ function setup(options: {
   readonly chaos?: (route: string, request: unknown) => Promise<unknown> | unknown;
   /** File names whose write the machine refuses (403). */
   readonly refusePut?: Set<string>;
+  /** What this device may do with a change (`GET /v1/grants`): everything, unless a test says otherwise. */
+  readonly grants?: () => Promise<unknown>;
   /** Holds a daemon answer until the returned promise settles (the test releases it). */
   readonly gate?: (state: string, step: string) => Promise<void> | undefined;
 }) {
@@ -539,6 +547,8 @@ function setup(options: {
             setUp: false,
           };
         }
+        if (route === 'GET /v1/grants')
+          return (await options.grants?.()) ?? { capabilities: [fleetConfigure(true, 'granted')] };
         arrived.push({ step: request?.params?.stepId ?? '', state: request?.body?.state ?? '' });
         await options.gate?.(request?.body?.state ?? '', request?.params?.stepId ?? '');
         if (options.failAnswers === true || options.failSteps?.has(request?.params?.stepId ?? '') === true)
@@ -1227,6 +1237,49 @@ describe('answers the machine did not take', () => {
     const said = readNotSaved().get(A);
     leaveNotSaved(A, new Map());
     expect(said).toBeUndefined();
+  });
+
+  it('a machine that locked itself while it was away is sent nothing before the unlock, even before the page knows of the lock', async () => {
+    const failSteps = new Set(['name']);
+    let unlock: (rows: unknown) => void = () => undefined;
+    const run = setup({ failSteps, grants: () => new Promise(resolve => (unlock = resolve)) });
+    view = await mount(run.tree);
+    await settle();
+    await walkToEnd();
+    await interact(() => run.reach(true, false));
+    await later(3_100);
+    failSteps.clear();
+    const before = run.arrived.length;
+    await interact(() => run.reach(true));
+    await later(5_000);
+    expect(run.arrived).toHaveLength(before);
+    expect(unsavedSteps()).toHaveLength(1);
+    await interact(() => unlock({ capabilities: [fleetConfigure(true, 'granted')] }));
+    await later(100);
+    expect(run.arrived.slice(before).map(answer => answer.step)).toEqual(['name']);
+    expect(unsavedSteps()).toEqual([]);
+  });
+
+  it('a machine that asks for a passkey for every act is sent nothing by itself: the answers wait for Try all again', async () => {
+    const failSteps = new Set(['name']);
+    const run = setup({
+      failSteps,
+      grants: async () => ({ capabilities: [fleetConfigure(false, 'step-up-required')] }),
+    });
+    view = await mount(run.tree);
+    await settle();
+    await walkToEnd();
+    await interact(() => run.reach(true, false));
+    await later(3_100);
+    failSteps.clear();
+    const before = run.arrived.length;
+    await interact(() => run.reach(true));
+    await later(5_000);
+    expect(run.arrived).toHaveLength(before);
+    expect(unsavedSteps()).toHaveLength(1);
+    await press('[data-flow-retry-save]');
+    await settle();
+    expect(unsavedSteps()).toEqual([]);
   });
 
   it('a short drop sends nothing again and says nothing', async () => {
