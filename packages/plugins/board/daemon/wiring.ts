@@ -296,6 +296,14 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const askLinks = new TaskAskLinks(new AsksTaskAskReader(asks), diagnostics);
   const activity = new LivenessActivityDeriver({ sessions: liveness, clock });
   const names = new FerretsNames(ferrets);
+  // Which tasks a round passed (`state/board/reviews.json`); with Loops off it holds nobody (there are no rounds).
+  const reviews = new KernelReviewMarks(
+    kernel.state,
+    defs.reviews,
+    needs.rounds,
+    async id => await store.get(id),
+    diagnostics,
+  );
   const service = new BoardService({
     store,
     projects: projectBoards,
@@ -305,6 +313,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     activity,
     liveness,
     asks: askLinks,
+    reviews,
     changes: {
       changed: async (_ferret: string, event: BoardChangedEvent) => {
         // The job is started first: a publication that fails must not leave a written task unindexed.
@@ -331,14 +340,6 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     githubWatching: () => kernel.config.file(defs.config)?.github.watch ?? true,
   });
   // Work (E2): triage and stage moves, over the same ports and the board service's own task write.
-  // Which tasks a round passed (`state/board/reviews.json`); with Loops off it holds nobody (there are no rounds).
-  const reviews = new KernelReviewMarks(
-    kernel.state,
-    defs.reviews,
-    needs.rounds,
-    async id => await store.get(id),
-    diagnostics,
-  );
   const workPorts = {
     store,
     clock,

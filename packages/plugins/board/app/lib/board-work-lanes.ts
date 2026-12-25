@@ -145,6 +145,12 @@ export const BADGE_TEXT: Readonly<
   stalled: { text: 'waiting for a slot', title: 'Over capacity: it keeps its place in the queue', tone: 'pend' },
   'needs-you': { text: 'needs you', title: 'An open ask waits for you', tone: 'accent' },
   deadline: { text: 'deadline', title: 'It has a deadline and fails when it passes', tone: 'warn' },
+  'not-reviewed': {
+    text: 'Built, not reviewed',
+    title: 'Nobody else has looked at it: no round passed it, it was merged or moved by hand',
+    tone: 'warn',
+  },
+  'nobody-looked': { text: 'Done, nobody else looked', title: 'Nobody else looked at it.', tone: 'warn' },
   failed: { text: 'failed', title: 'It failed, and the history says why', tone: 'err' },
   superseded: { text: 'superseded', title: 'A newer spec replaced it', tone: 'quiet' },
   dropped: { text: 'dropped', title: 'It was dropped', tone: 'quiet' },

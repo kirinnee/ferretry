@@ -22,6 +22,8 @@ import type {
 } from './ports.ts';
 import { isOpenOnBoard } from './query.ts';
 import { taskVisibility } from './visibility.ts';
+import { type ReviewWords, reviewWordsOf } from '../work/review-words.ts';
+import type { ReviewMarks } from '../work/review-marks.ts';
 import { workViewFacts } from '../work/view-facts.ts';
 
 export interface DerivationInputs {
@@ -32,6 +34,8 @@ export interface DerivationInputs {
   readonly now: string;
   /** Which sessions a ferret started; absent, every session reads as the owner's. */
   readonly origins?: OriginFacts;
+  /** The built tasks nobody else looked at (`review-words.ts`); absent: the review marks were not asked. */
+  readonly review?: ReadonlyMap<TaskId, ReviewWords>;
 }
 
 /** A task the deriver said nothing about has had no activity anyone measured. */
@@ -108,6 +112,7 @@ export const deriveView = (task: Task, inputs: DerivationInputs): TaskView => {
       blockedBy: blocked,
       dangling: danglingBy(task, inputs.index).length > 0,
       openAsks: [...asks.open],
+      review: inputs.review?.get(task.id),
     }),
   };
 };
@@ -145,6 +150,8 @@ export const gatherDerivation = async (
     readonly activity: ActivityDeriver;
     readonly asks: TaskAskLinkSource;
     readonly parents?: FerretParents;
+    /** Which rounds passed a task: absent, the views say nothing of review. */
+    readonly reviews?: Pick<ReviewMarks, 'standing'>;
     readonly clock: BoardClock;
   },
   signal?: AbortSignal,
@@ -152,8 +159,10 @@ export const gatherDerivation = async (
   const asks = await ports.asks.asksFor(tasks, signal);
   const activity = await ports.activity.derive({ cards: tasks, index, asks });
   const now = ports.clock.now();
-  if (ports.parents === undefined) return { index, activity, asks, now };
-  return { index, activity, asks, now, origins: await originFacts(tasks, ports.parents) };
+  const review = ports.reviews === undefined ? undefined : await reviewWordsOf(tasks, ports.reviews);
+  const base = { index, activity, asks, now, ...(review === undefined ? {} : { review }) };
+  if (ports.parents === undefined) return base;
+  return { ...base, origins: await originFacts(tasks, ports.parents) };
 };
 
 /**

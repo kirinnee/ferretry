@@ -35,6 +35,8 @@ export interface WorkViewInputs {
   /** A block waits on a task that is gone or ended without finishing (danglingBy). */
   readonly dangling: boolean;
   readonly openAsks: TaskView['openAsks'];
+  /** Whether the built task was looked at by somebody else (`review-words.ts`); absent: nothing to say. */
+  readonly review?: 'not-reviewed' | 'nobody-looked' | undefined;
 }
 
 export const workViewFacts = (
@@ -52,6 +54,7 @@ export const workViewFacts = (
         blocked: inputs.blockedBy.length > 0 || waitsOnWorld(task),
         dangling: inputs.dangling,
         asksOwner: inputs.openAsks.length > 0,
+        review: inputs.review,
       }),
     ],
     effectiveTopic: effectiveTopicOf(task, inputs.index),

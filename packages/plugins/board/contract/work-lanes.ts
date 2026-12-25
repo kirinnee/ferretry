@@ -167,6 +167,8 @@ export const WORK_BADGES = [
   'stalled',
   'needs-you',
   'deadline',
+  'not-reviewed',
+  'nobody-looked',
   'failed',
   'superseded',
   'dropped',
@@ -185,6 +187,11 @@ export interface BadgeFacts {
   readonly dangling: boolean;
   /** An open ask on it waits for the owner. */
   readonly asksOwner: boolean;
+  /**
+   * Built, proven or done with nobody else having looked: `not-reviewed` (a make task no round passed) or `nobody-looked` (a quick one).
+   * Absent when it was reviewed, when it is not built, or when whether it was cannot be told (Loops off, the marks unreadable).
+   */
+  readonly review?: 'not-reviewed' | 'nobody-looked' | undefined;
 }
 
 /** The badges a task wears, in `WORK_BADGES` order. A finished task wears no deadline, blocked or needs-you badge. */
@@ -196,6 +203,8 @@ export const workBadges = (facts: BadgeFacts): readonly WorkBadge[] => {
     stalled: facts.stage === 'stalled',
     'needs-you': !finished && facts.asksOwner,
     deadline: !finished && facts.hasDeadline,
+    'not-reviewed': facts.review === 'not-reviewed',
+    'nobody-looked': facts.review === 'nobody-looked',
     failed: facts.stage === 'failed',
     superseded: facts.stage === 'superseded',
     dropped: facts.dropped || facts.stage === 'dropped',
