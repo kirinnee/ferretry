@@ -424,6 +424,22 @@ describe('the brief, the focus and the ferret’s own words', () => {
     expect(warnings.filter(each => each.startsWith('links without a meaning'))).toHaveLength(1);
   });
 
+  test('advice on how to write is for a ferret: the owner who raises the same item gets none', async () => {
+    const same = { ...ADD, links: [{ label: 'Pond', target: 'https://example.test/pond' }] };
+    const advice = [];
+    for (const [caller, subject] of [
+      [agentIn(GIVER), 'Which pond do we dig?'],
+      [human, 'Which pond do we fill?'],
+    ] as const) {
+      const added = await send(GIVER, caller, { ...same, subject });
+      expect(added.status).toBe(200);
+      const read = jsonBody(added) as { items: { subject: string }[]; warnings?: string[] };
+      expect(read.items.map(item => item.subject)).toContain(subject);
+      advice.push(read.warnings?.some(each => each.startsWith('links without a meaning')) ?? 'none');
+    }
+    expect(advice).toEqual([true, 'none']);
+  });
+
   test('a link named only where the page draws plain words, or nothing, is listed: a recommendation, a notice’s ask, a why that says the title again', async () => {
     const links = [{ label: 'Plan', target: 'https://example.test/pond' }];
     const listed = [['Links', '- [Plan](<https://example.test/pond>)']];
