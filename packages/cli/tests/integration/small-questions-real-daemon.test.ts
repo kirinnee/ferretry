@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
 
 /**
- * THE SMALL ANSWERS OF THE ASKS INSTRUCTION WORK AS ONE FLOW, end to end and offline: `core/asks/instructions/asks.md` ("Every such
+ * THE SMALL ANSWERS OF THE ASKS INSTRUCTION WORK AS ONE FLOW, end to end and offline: `core/asks/instructions/agenda.md` ("Every such
  * message gets an item they can press Got it on" and the YAML example under "Items") teaches that small answers go on ONE topic,
  * `newTopic: "Small questions"` the first time and `topic: <its id>` from then on, each a `got-it` item with its own title. A made-up
  * ferret does exactly that with the REAL `fy` against a REAL `fyd`: the first message makes the topic and its item (the example of the
@@ -16,7 +16,8 @@ import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
 
 setDefaultTimeout(180_000);
 
-const ASKS_RULE = join(import.meta.dir, '../../../core/asks/instructions/asks.md');
+const ASKS_RULE = join(import.meta.dir, '../../../core/asks/instructions/agenda.md');
+const WITH_TOPICS = join(import.meta.dir, '../../../core/asks/instructions/agenda-topics.md');
 
 let daemon: RealDaemon;
 let scratch: string;
@@ -70,9 +71,13 @@ describe('small answers on one topic, with the real CLI and a real daemon', () =
       return ran;
     };
 
-    // First message: the example of the text, word for word, makes the topic "Small questions" and its item.
-    const example = exampleOf(await readFile(ASKS_RULE, 'utf8'));
-    expect(example).toContain('newTopic: "Small questions"');
+    // First message: the example of the text, with its topic line, makes the topic "Small questions" and its item.
+    // The example names no topic (with topics off an item has none); the text for items AND topics says the line to put under `type`.
+    const topicLine = /newTopic: "Small questions"/u.exec(await readFile(WITH_TOPICS, 'utf8'))?.[0] ?? '';
+    expect(topicLine).not.toBe('');
+    const bare = exampleOf(await readFile(ASKS_RULE, 'utf8'));
+    expect(bare).toStartWith('type: got-it\n');
+    const example = bare.replace('type: got-it\n', `type: got-it\n${topicLine}\n`);
     const first = await fy('sm-lead', ['agenda', 'add', '--file', await file('one.yaml', `${example}\n`)]);
     expect([first.code, first.err], 'first message').toEqual([0, '']);
     const firstId = idOf(first.out);
