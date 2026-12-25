@@ -54,15 +54,17 @@ const sizeSentence = (change: TinyItem['change']): string => {
 /** The item: what changed, that nobody else looked, and the presses. */
 export const itemOf = ({ task, change, review }: TinyItem) => {
   const ref = formatTaskRef(task);
+  // No file of it was seen: then nothing speaks for a Got it but the ferret, there is nothing to review, and it is the one press.
+  const seen = change !== undefined && change.files.length > 0;
   return {
     task,
     about: 'Small change done',
-    premise: `${sizeSentence(change)}. Nobody else looked at it.`,
+    premise: `${sizeSentence(change)}. ${seen ? '' : 'Only its ferret’s word stands for this. '}Nobody else looked at it.`,
     context: [`Task: ${ref}`, change === undefined ? '' : changeWords(change)].filter(line => line !== '').join('\n'),
     whereWeAre: `${ref} is built.`,
     presses: [
       { id: GOT_IT, label: 'Got it', detail: 'The task is done.' },
-      ...(review
+      ...(review && seen
         ? [
             {
               id: REVIEW,
@@ -73,7 +75,7 @@ export const itemOf = ({ task, change, review }: TinyItem) => {
         : []),
     ],
     recommended: GOT_IT,
-    why: 'It is a small change to files that are easy to put right.',
+    why: seen ? 'It is a small change to files that are easy to put right.' : 'Only its ferret’s word stands for this.',
     after: 'Got it finishes the task.',
   };
 };

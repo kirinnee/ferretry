@@ -31,6 +31,8 @@ export interface NeverTiny {
   /** Whole words of a changed line, found in the same way: fewer than for a path (no `token`: every parser has one), because a line says more words by chance. */
   readonly lines: readonly string[];
   readonly lineForms: readonly RegExp[];
+  /** It counts in every file: prose and tests are left out of the other kinds, but a rule for ferrets IS prose, and a test's hook runs like any other. */
+  readonly everyFile?: true;
 }
 
 const NEVER_TINY: readonly NeverTiny[] = [
@@ -82,8 +84,9 @@ const NEVER_TINY: readonly NeverTiny[] = [
       ...['passkeys', 'credential', 'credentials', 'secret', 'secrets', 'accesstoken', 'authtoken', 'refreshtoken'],
       ...['apikey', 'bcrypt', 'argon2', 'isadmin', 'permission', 'permissions', 'session', 'sessions', 'logout'],
       ...['signout', 'signup', 'loggedin', 'signedin', 'authenticated', 'authorized', 'unauthorized'],
+      ...['admin', 'cors', 'accesskey', 'innerhtml', 'dangerouslysetinnerhtml'],
     ],
-    lineForms: [],
+    lineForms: [/\bverify\s*[=:]\s*false\b/iu],
   },
   {
     tag: 'money',
@@ -172,6 +175,35 @@ const NEVER_TINY: readonly NeverTiny[] = [
     lines: [],
     lineForms: [],
   },
+  {
+    tag: 'security',
+    say: 'what runs on your computer or tells ferrets what to do',
+    everyFile: true,
+    words: [],
+    paths: [
+      // The packages a project takes in, and the scripts beside them.
+      /(?:^|\/)(?:package\.json|\.npmrc|\.yarnrc(?:\.yml)?|\.pnpmfile\.c?js|pnpm-workspace\.yaml|bunfig[^/]*\.toml|deno\.jsonc?)$/iu,
+      /(?:^|\/)(?:pyproject\.toml|setup\.(?:py|cfg)|(?:requirements|constraints)[^/]*\.txt|pipfile|gemfile|composer\.json)$/iu,
+      /(?:^|\/)(?:cargo\.toml|build\.rs|go\.(?:mod|work)|pom\.xml|[^/]*\.gradle(?:\.kts)?|gradle-wrapper\.properties)$/iu,
+      // A lock file decides which code of others is run.
+      /(?:^|\/)(?:bun\.lockb?|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|deno\.lock|go\.sum)$/iu,
+      /(?:^|\/)(?:cargo|flake|poetry|uv|pipfile|gemfile|composer)\.lock$/iu,
+      // Builds, scripts and the shell a folder loads.
+      /(?:^|\/)(?:(?:gnu)?makefile|justfile|rakefile|cmakelists\.txt|taskfile[^/]*\.ya?ml|lefthook\.ya?ml)$/iu,
+      /\.(?:sh|bash|zsh|fish|ps1|bat|cmd|mk|nix|service|plist)$/iu,
+      /(?:^|\/)\.(?:envrc|gitmodules|gitattributes|gitconfig|pre-commit-config\.ya?ml|tool-versions|mise\.toml)$/iu,
+      /(?:^|\/)\.(?:github|gitlab|husky|githooks|vscode|devcontainer)\//iu,
+      // What every ferret reads before it works.
+      /(?:^|\/)\.(?:claude|codex|cursor|agents|gemini)\//iu,
+      /(?:^|\/)(?:\.mcp\.json|\.cursorrules|\.windsurfrules|(?:claude|agents|gemini)(?:\.[^/]+)?\.md|skill\.md)$/iu,
+    ],
+    lines: [
+      ...['eval', 'spawn', 'spawnsync', 'execsync', 'execfile', 'execfilesync', 'childprocess', 'rmsync'],
+      ...['preinstall', 'postinstall'],
+    ],
+    // `pattern.exec(text)` reads a text and runs nothing.
+    lineForms: [/(?<![\w.])exec\s*\(/u, /\brm\s+-[a-z]*[rf]/iu],
+  },
 ];
 
 const wordsOf = (text: string): ReadonlySet<string> => {
@@ -190,12 +222,20 @@ const LOOKS = /\.(?:css|scss|less|svg|png|jpe?g|gif|webp|ico|md|mdx|txt|rst)$/iu
 
 /** The kind of `path` that is never tiny, or `undefined`. */
 export const neverTinyKind = (path: string): NeverTiny | undefined => {
-  if (LOOKS.test(path)) return undefined;
   const words = wordsOf(path);
+  const harmless = LOOKS.test(path) || isTestPath(path);
   return NEVER_TINY.find(
-    kind => kind.words.some(word => words.has(word)) || kind.paths.some(pattern => pattern.test(path)),
+    kind =>
+      (kind.everyFile === true || !harmless) &&
+      (kind.words.some(word => words.has(word)) || kind.paths.some(pattern => pattern.test(path))),
   );
 };
+
+/** A file git shows no lines of is never tiny, a picture apart: nobody can read what changed in it. */
+export const isPicture = (path: string): boolean => /\.(?:png|jpe?g|gif|webp|avif|bmp|ico)$/iu.test(path);
+
+/** A longer line (a file somebody pressed into one) is not read at a glance, whatever it counts as. */
+export const TINY_LINE_LENGTH = 500;
 
 /** The kind a changed line speaks of, and the word that says so (never the line: it may hold a value nobody should read). */
 export const neverTinyLine = (line: string): { readonly kind: NeverTiny; readonly word: string } | undefined => {
@@ -213,14 +253,5 @@ export const neverTinyLine = (line: string): { readonly kind: NeverTiny; readonl
 export const isTestPath = (path: string): boolean =>
   /(?:^|\/)(?:tests?|__tests__|spec|specs)\//iu.test(path) || /[._-](?:test|spec)\.[^/]+$/iu.test(path);
 
-const LOCK_FILES: ReadonlySet<string> = new Set([
-  ...['bun.lock', 'bun.lockb', 'package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml', 'deno.lock'],
-  ...['Cargo.lock', 'go.sum', 'flake.lock', 'poetry.lock', 'uv.lock', 'Pipfile.lock', 'Gemfile.lock', 'composer.lock'],
-]);
-
-/** A file a program writes (a lock file): it counts as a file, never by its lines. */
-export const isGeneratedPath = (path: string): boolean => LOCK_FILES.has(path.slice(path.lastIndexOf('/') + 1));
-
-/** Whether the changed lines of a file are read for the words above: not of a test, a lock file, a picture or prose. */
-export const speaksInLines = (path: string): boolean =>
-  !isTestPath(path) && !isGeneratedPath(path) && !LOOKS.test(path);
+/** Whether the changed lines of a file are read for the words above: not of a test, a picture or prose. */
+export const speaksInLines = (path: string): boolean => !isTestPath(path) && !LOOKS.test(path);

@@ -100,7 +100,7 @@ describe('the real change of a folder since a task began', () => {
       kind: 'read',
       commits: [first, second],
       files: [
-        { path: 'src/badge.ts', lines: 2 },
+        { path: 'src/badge.ts', lines: 2, removed: 1 },
         { path: 'src/new name.ts', lines: 2 },
       ],
       uncommitted: [],
@@ -347,7 +347,29 @@ describe('the real change of a folder since a task began', () => {
 
 test('the size of a binary file is no lines, and its name is kept', () => {
   expect(parseNumstat('-\t-\tpicture.png\x003\t1\tb.ts\x00')).toEqual([
-    { path: 'picture.png', lines: 0 },
-    { path: 'b.ts', lines: 4 },
+    { path: 'picture.png', lines: 0, unread: 'binary' },
+    { path: 'b.ts', lines: 4, removed: 1 },
   ]);
+});
+
+test('a program file and another repository are told apart from a file with no change', async () => {
+  const world = await folderWith();
+  const other = await folderWith();
+  const kit = await other.git(BEFORE, 'rev-parse', 'HEAD');
+  await writeFile(join(world.folder, 'native.so'), new Uint8Array([0, 1, 2, 0]));
+  await world.git(AFTER, 'add', 'native.so');
+  await world.git(AFTER, 'update-index', '--add', '--cacheinfo', `160000,${kit},vendor/kit`);
+  await world.git(AFTER, 'commit', '-q', '-m', 'a program and a kit');
+  const program = await world.git(AFTER, 'rev-parse', 'HEAD');
+  await world.git(AFTER, 'mv', 'native.so', 'moved.so');
+  await world.git(AFTER, 'commit', '-q', '-m', 'moved');
+  const moved = await world.git(AFTER, 'rev-parse', 'HEAD');
+  const files = async (commits: readonly string[]) => {
+    const change = await world.read(commits);
+    return change.kind === 'read' ? change.files : [];
+  };
+  expect(await files([program])).toContainEqual({ path: 'native.so', lines: 0, unread: 'binary' });
+  expect(await files([program])).toContainEqual({ path: 'vendor/kit', lines: 1, unread: 'repository' });
+  expect(await files([program, moved])).toContainEqual({ path: 'moved.so', lines: 0, unread: 'binary' });
+  expect((await files([moved])).map(file => [file.path, file.from])).toEqual([['moved.so', 'native.so']]);
 });

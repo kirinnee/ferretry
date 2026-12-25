@@ -22,12 +22,13 @@ import { stagedWork, type StageChange, type WorkRefusal } from './stage-rules.ts
 import { isHisAsk } from './triage-first.ts';
 import { isQuick } from './quick-path.ts';
 import {
-  isGeneratedPath,
+  isPicture,
   isTestPath,
   neverTinyKind,
   neverTinyLine,
   TINY_FILES,
   TINY_JOB,
+  TINY_LINE_LENGTH,
   TINY_LINES,
   type TinyJob,
 } from './tiny-limits.ts';
@@ -46,11 +47,11 @@ export type TinyVerdict =
   /** The folder has no git: rounds cannot run there either, so it is finished and the owner is told that nobody can say what changed. */
   | { readonly kind: 'unknown'; readonly why: string };
 
-/** The size of a change as the owner reads it: tests left out, lock files counted as files. */
+/** The size of a change as the owner reads it: tests left out. */
 const sizeOf = (files: readonly ChangedFile[]): { readonly lines: number; readonly files: number } => {
   const outside = files.filter(file => !isTestPath(file.path));
   return {
-    lines: outside.filter(file => !isGeneratedPath(file.path)).reduce((sum, file) => sum + file.lines, 0),
+    lines: outside.reduce((sum, file) => sum + file.lines, 0),
     files: outside.length,
   };
 };
@@ -62,7 +63,9 @@ export const sizeWords = (files: readonly ChangedFile[]): string => {
     tests.reduce((sum, file) => sum + file.lines, 0),
     'line',
   );
-  const inTests = `${testLines} in ${plural(tests.length, 'test file')}`;
+  // A test that was taken away proves nothing any more: that is said, because its lines do not count for the limit.
+  const removed = tests.reduce((sum, file) => sum + (file.removed ?? 0), 0);
+  const inTests = `${testLines} in ${plural(tests.length, 'test file')}${removed > TINY_LINES ? ` (${String(removed)} of them taken away)` : ''}`;
   if (size.files === 0) return `only tests, ${inTests}`;
   const outside =
     size.lines === 0
@@ -76,11 +79,16 @@ const LIMIT_WORDS = `a tiny change is at most ${String(TINY_LINES)} lines in ${S
 /** Why these files are not a tiny change, or `undefined` when they are one. */
 const tooMuch = ({ files, said = [] }: ReadChange): { readonly why: string; readonly tag?: RiskTag } | undefined => {
   for (const file of files) {
-    const path = [file.path, file.from].find(each => each !== undefined && !isTestPath(each) && neverTinyKind(each));
+    const path = [file.path, file.from].find(each => each !== undefined && neverTinyKind(each) !== undefined);
     const kind = path === undefined ? undefined : neverTinyKind(path);
     if (kind !== undefined) return { why: `it touches ${kind.say} (${String(path)})`, tag: kind.tag };
+    if (file.unread === 'repository') return { why: `it takes in other work of another repository (${file.path})` };
+    if (file.unread === 'binary' && !isPicture(file.path))
+      return { why: `nobody can read what changed in ${file.path}: it is no text and no picture` };
   }
   for (const line of said) {
+    if (line.length > TINY_LINE_LENGTH)
+      return { why: `a changed line is ${String(line.length)} characters long, too long to read at a glance` };
     const found = neverTinyLine(line);
     if (found !== undefined)
       return { why: `it touches ${found.kind.say} (a changed line speaks of "${found.word}")`, tag: found.kind.tag };

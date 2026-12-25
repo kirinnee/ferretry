@@ -38,20 +38,41 @@ const parseLog = (text: string): readonly LogEntry[] =>
       return { sha, at: Number(/\{(\d+)\}/u.exec(selector)?.[1]), by, authored: Number(authored) };
     });
 
-/** `git … --numstat -z`: `added TAB removed TAB path NUL`, and for a rename an empty path, then the old and the new name. */
+/** A row of `--raw -z`, `:oldmode newmode oldsha newsha STATUS`: its name follows, two of them for a rename or a copy. */
+const RAW = /^:(\d{6}) (\d{6}) \S+ \S+ ([A-Z])\d*$/u;
+/** The mode git writes for another repository that lies in this one. */
+const REPOSITORY = '160000';
+
+/**
+ * `git … --raw --numstat -z`: the raw rows say which names are other repositories; then `added TAB removed TAB path NUL`, `-` for a
+ * binary file, and for a rename an empty path, then the old and the new name.
+ */
 export const parseNumstat = (text: string): readonly ChangedFile[] => {
   const files: ChangedFile[] = [];
+  const repositories = new Set<string>();
   const fields = text.split(NUL);
   for (let at = 0; at < fields.length; at += 1) {
+    const raw = RAW.exec((fields[at] ?? '').replace(/^\n+/u, ''));
+    if (raw !== null) {
+      at += raw[3] === 'R' || raw[3] === 'C' ? 2 : 1;
+      if (raw[1] === REPOSITORY || raw[2] === REPOSITORY) repositories.add(fields[at] ?? '');
+      continue;
+    }
     const row = /^(\d+|-)\t(\d+|-)\t(.*)$/su.exec((fields[at] ?? '').replace(/^\n+/u, ''));
     if (row === null) continue;
     const count = (value: string | undefined): number => (value === undefined || value === '-' ? 0 : Number(value));
-    const lines = count(row[1]) + count(row[2]);
-    if (row[3] !== '') files.push({ path: row[3] as string, lines });
-    else {
-      files.push({ path: fields[at + 2] ?? '', from: fields[at + 1] ?? '', lines });
-      at += 2;
-    }
+    const removed = count(row[2]);
+    const renamed = row[3] === '';
+    const path = (renamed ? fields[at + 2] : row[3]) ?? '';
+    const unread = repositories.has(path) ? 'repository' : row[1] === '-' ? 'binary' : undefined;
+    files.push({
+      path,
+      ...(renamed ? { from: fields[at + 1] ?? '' } : {}),
+      lines: count(row[1]) + removed,
+      ...(removed === 0 ? {} : { removed }),
+      ...(unread === undefined ? {} : { unread }),
+    });
+    if (renamed) at += 2;
   }
   return files;
 };
@@ -69,7 +90,13 @@ const together = (lists: readonly (readonly ChangedFile[])[]): readonly ChangedF
   const byPath = new Map<string, ChangedFile>();
   for (const file of lists.flat()) {
     const had = byPath.get(file.path);
-    byPath.set(file.path, had === undefined ? file : { ...file, ...had, lines: had.lines + file.lines });
+    const removed = (had?.removed ?? 0) + (file.removed ?? 0);
+    byPath.set(
+      file.path,
+      had === undefined
+        ? file
+        : { ...file, ...had, lines: had.lines + file.lines, ...(removed === 0 ? {} : { removed }) },
+    );
   }
   return [...byPath.values()];
 };
@@ -245,7 +272,7 @@ export class GitChangeRead {
     const [first] = commits;
     const last = commits.at(-1);
     if (first === undefined || last === undefined) return [];
-    const options = ['--numstat', '-z', '-M', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none'];
+    const options = ['--raw', '--numstat', '-z', '-M', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none'];
     const between = (await git(['rev-list', '--reverse', `${first}^..${last}`, '--']))?.trim().split('\n') ?? [];
     if (between.length === commits.length && between.every(sha => commits.includes(sha))) {
       const whole = await git(['diff', ...options, `${first}^`, last, '--']);

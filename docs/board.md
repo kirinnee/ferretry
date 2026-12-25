@@ -362,7 +362,9 @@ owner answered in words is judged like the first change. A task the owner himsel
 
 - **Not tiny:** more than `TINY_LINES` (10) lines or `TINY_FILES` (2) files outside tests, or anything that touches sign-in, money, stored data or the deploy. That is told by the words of a file's path
   **and by the changed lines with the function they stand in** (a small project has its sign-in in `server.js`); only the matched word is ever shown, never the line. `tiny-limits.ts` is the one list; it
-  errs on the side of asking. Lock files and renames count as files, not lines; pictures, style sheets and prose are no kind of their own.
+  errs on the side of asking. Renames count as files, not lines; pictures, style sheets and prose are no kind of their own.
+  **What runs on the owner's computer or tells ferrets what to do is never tiny, in tests and prose too:** package and lock files, build files, scripts, hooks, `.github/`, `CLAUDE.md`, `AGENTS.md`,
+  skills, `.mcp.json`. Neither is what nobody can read: a binary that is no picture, a submodule, a line of more than `TINY_LINE_LENGTH` (500) characters.
   The task goes back to its spec in one write (quick mark off, `small`, a `make` task, the kind as its risk tag) and the ferret reads why, then the numbered steps to a plan of "Built before the task is
   at work". The rounds build from the plan, so the words say to take its own commits back first with `git revert`: the command is filled in only with commits LINKED to the task (others made in the folder
   may be the owner's), never a reset, and a revert that clashes is aborted and said. From there the review gate below holds it.
@@ -371,7 +373,7 @@ owner answered in words is judged like the first change. A task the owner himsel
 - **More lies beside a small commit** (not committed, or commits not linked while others are): the ferret is asked ONCE whose it is (a line in the task's history remembers it). With no answer the item names it.
 - **Nothing of it is here** (a `make` task with no change in its folder, or an `act` whose ferret was seen working): it is asked to link the commits, which are then judged. A linked commit made in another
   folder (a worktree) stands for its whole branch since the task began, because a ferret links the last one. `--reason "nothing changed"` is the way out, and the owner's item says that this is only the
-  ferret's word.
+  ferret's word, recommends nothing and offers no review.
 - **`fy signal done` takes the same way**, so no `make` task the owner asked for comes to done on the bare word: it needs the item or a passed round. A done while the task waits on another one is not taken,
   and one by a ferret that does not hold the task is noted and finishes nothing.
 - **Tiny and committed:** it stands at Built with ONE item from the Board, "Small change done": the lines, the files, the commit, "Nobody else looked at it." **Got it** finishes it. **Have it

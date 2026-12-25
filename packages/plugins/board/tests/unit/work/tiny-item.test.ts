@@ -61,10 +61,21 @@ describe('the item about a small change', () => {
       review: false,
     });
     should(none.premise).startWith('Its ferret says it changed no file, and no commit of it was found.');
+    // Commits that cancel each other out leave no file: nothing to review, and nothing speaks for it but its ferret.
+    const undone = await raised({
+      task,
+      change: { kind: 'read', commits: [commit], files: [], uncommitted: [], others: [] },
+      review: true,
+    });
+    should(undone.rounds[0]?.action).eql({ type: 'got-it' });
+    for (const agenda of [left, blind, none, undone]) {
+      should(agenda.premise).containEql('Only its ferret’s word stands for this. Nobody else looked at it.');
+      should(JSON.stringify(agenda)).not.containEql('easy to put right');
+    }
 
     should(left.rounds[0]?.action).eql({ type: 'got-it' });
     should(left.premise).equal(
-      'Its ferret says it changed nothing; 1 file in its folder is not committed. Nobody else looked at it.',
+      'Its ferret says it changed nothing; 1 file in its folder is not committed. Only its ferret’s word stands for this. Nobody else looked at it.',
     );
     should(blind.rounds[0]?.action).eql({ type: 'got-it' });
     for (const agenda of [left, blind, none])

@@ -5,6 +5,10 @@ export interface ChangedFile {
   readonly path: string;
   readonly from?: string;
   readonly lines: number;
+  /** How many of the lines were taken away; not said when none were. */
+  readonly removed?: number;
+  /** What git shows no lines of: a binary file, or another repository that lies in this one (a submodule). */
+  readonly unread?: 'binary' | 'repository';
 }
 
 export type RealChange =

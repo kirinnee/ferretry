@@ -15,12 +15,12 @@ import {
   uncommittedWords,
 } from '../../../daemon/lib/work/tiny-change.ts';
 import {
-  isGeneratedPath,
   isTestPath,
   neverTinyKind,
   neverTinyLine,
   speaksInLines,
   TINY_JOB,
+  TINY_LINE_LENGTH,
   TINY_LINES,
 } from '../../../daemon/lib/work/tiny-limits.ts';
 import { AGENT_ASK, boardTask, NOW } from '../../support/board.ts';
@@ -53,19 +53,77 @@ const tiny = (over: Partial<Task> = {}, kind: 'make' | 'act' | 'find-out' = 'mak
 const verdict = (files: readonly ChangedFile[], task = tiny()) => judged(task, change(files), false).kind;
 
 describe('what is still tiny', () => {
-  it('should take up to ten lines in two files, tests left out and lock files counted as files', () => {
+  it('should take up to ten lines in two files, tests left out', () => {
     should(verdict([file('src/a.ts', TINY_LINES)])).equal('tiny');
     should(verdict([file('src/a.ts', TINY_LINES + 1)])).equal('not-tiny');
     should(verdict([file('a.ts'), file('b.ts')])).equal('tiny');
     should(verdict([file('a.ts'), file('b.ts'), file('c.ts')])).equal('not-tiny');
     should(verdict([file('a.ts', 8), file('tests/a.test.ts', 300)])).equal('tiny');
-    should(verdict([file('a.ts', 2), file('bun.lock', 900)])).equal('tiny');
-    should(verdict([file('a.ts', 2), file('b.ts', 2), file('bun.lock', 900)])).equal('not-tiny');
     should(sizeWords([file('tests/a.test.ts', 9)])).equal('only tests, 9 lines in 1 test file');
     should(sizeWords([file('a.ts', 8), file('tests/a.test.ts', 300)])).equal(
       '8 lines in 1 file, and 300 lines in 1 test file',
     );
     should(sizeWords([file('logo.png', 0)])).equal('1 file with no lines to count');
+    should(sizeWords([{ ...file('tests/a.test.ts', 500), removed: 480 }])).equal(
+      'only tests, 500 lines in 1 test file (480 of them taken away)',
+    );
+  });
+
+  it('should never take what runs on his computer or steers every ferret, in tests and prose too', () => {
+    for (const path of [
+      ...[
+        'package.json',
+        'web/package.json',
+        '.npmrc',
+        'requirements.txt',
+        'requirements-dev.txt',
+        'bun.lock',
+        'go.mod',
+      ],
+      ...['Makefile', 'flake.nix', 'flake.lock', '.envrc', '.husky/pre-commit', 'install.sh', 'tests/run.sh'],
+      ...[
+        '.github/actions/x/action.yml',
+        '.github/CODEOWNERS',
+        '.gitmodules',
+        '.vscode/tasks.json',
+        'build.gradle.kts',
+      ],
+      ...['.mcp.json', '.claude/settings.json', 'CLAUDE.md', 'CLAUDE.local.md', 'AGENTS.md', 'tests/AGENTS.md'],
+      ...['.claude/skills/x/SKILL.md', 'skills/x/SKILL.md', '.cursor/rules/a.mdc'],
+    ]) {
+      const held = judged(tiny(), change([file(path, 1)]), false);
+      should(held).containDeep({ kind: 'not-tiny', tag: 'security' });
+      should(JSON.stringify(held)).containEql(`what runs on your computer or tells ferrets what to do (${path})`);
+    }
+    for (const line of [
+      'eval(text)',
+      'spawn("ls")',
+      "import { exec } from 'child_process';",
+      'exec(command)',
+      'rm -rf build',
+    ])
+      should(neverTinyLine(line)?.kind.say).startWith('what runs on your computer', line);
+    for (const line of [
+      'el.innerHTML = text;',
+      'if (user.isAdmin) {',
+      'requests.get(url, verify=False)',
+      'const access_key = 1',
+    ])
+      should(neverTinyLine(line)?.kind.say).equal('sign-in or access', line);
+    should(neverTinyLine('const found = PATTERN.exec(text);')).be.undefined();
+  });
+
+  it('should never take what nobody can read: no text and no picture, another repository, a very long line', () => {
+    const why = (files: readonly ChangedFile[], said: readonly string[] = []) => {
+      const held = judged(tiny(), change(files, { said }), false);
+      return held.kind === 'not-tiny' ? held.why : held.kind;
+    };
+    for (const path of ['lib/native.so', 'app.jar', 'x.wasm', 'tests/tool.exe'])
+      should(why([{ ...file(path, 0), unread: 'binary' }])).containEql(`nobody can read what changed in ${path}`);
+    should(why([{ ...file('img/logo.png', 0), unread: 'binary' }])).equal('tiny');
+    should(why([{ ...file('vendor/kit', 2), unread: 'repository' }])).containEql('another repository (vendor/kit)');
+    should(why([file('dist/app.js', 1)], ['x'.repeat(TINY_LINE_LENGTH + 1)])).containEql('501 characters long');
+    should(why([file('dist/app.js', 1)], ['x'.repeat(TINY_LINE_LENGTH)])).equal('tiny');
   });
 
   it('should never take a file for sign-in, money, stored data or the deploy, whatever its size', () => {
@@ -146,9 +204,9 @@ describe('what is still tiny', () => {
     ])
       should(neverTinyLine(line)).be.undefined();
     should(verdict([file('src/ago.js', 2)])).equal('tiny');
-    should(
-      ['src/ago.js', 'tests/ago.test.js', 'bun.lock', 'look.css', 'README.md'].filter(path => speaksInLines(path)),
-    ).deepEqual(['src/ago.js']);
+    should(['src/ago.js', 'tests/ago.test.js', 'look.css', 'README.md'].filter(path => speaksInLines(path))).deepEqual([
+      'src/ago.js',
+    ]);
   });
 
   it('should leave names that only look like one alone', () => {
@@ -169,7 +227,6 @@ describe('what is still tiny', () => {
       true,
       true,
     ]);
-    should(isGeneratedPath('web/package-lock.json')).be.true();
   });
 });
 
