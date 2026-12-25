@@ -167,14 +167,28 @@ describe('the real Claude Code 2.1.353 MCP screens (made-up server "demo")', () 
     should(allowed(real('mcprm-120x24'))).be.true();
   });
 
-  it('a long value Claude breaks over rows with a bar is not joined: the rows as they stand and only Deny', () => {
+  it('a long value Claude breaks over rows with a bar is not joined: the rows as they stand, Allow, and a line that breaks may differ', () => {
     const pane = real('mcp-120x24');
     const request = parsePermissionPrompt(pane);
-    should(request?.what).be.undefined();
-    should(request?.detail).containEql('title: "A made-up note title"');
-    should(request?.detail).containEql('body:');
-    should(allowed(pane)).be.false();
+    should(request?.what).startWith('demo — Ping Tool\ntitle: "A made-up note title"\nbody:\n  │ 0123456789');
+    should(request?.what?.split('\n').filter(row => row.trim().startsWith('│'))).have.length(3);
+    should(request?.detail?.startsWith('Line breaks may differ from what is sent.')).be.true();
+    should(allowed(pane)).be.true();
     should(denied(pane)).be.true();
+  });
+
+  it('the same value under a name that runs (command, script, code, sql) or under no name: only Deny', () => {
+    const pane = real('mcp-120x24');
+    for (const name of ['command', 'script', 'code', 'run_sql', 'shellCommand']) {
+      const run = pane.replace(' body:', ` ${name}:`);
+      should(run).not.equal(pane);
+      should(parsePermissionPrompt(run)?.what).be.undefined();
+      should(allowed(run)).be.false();
+      should(denied(run)).be.true();
+    }
+    const nameless = pane.replace(' body:', ' (body)');
+    should(allowed(nameless)).be.false();
+    should(denied(nameless)).be.true();
   });
 
   it('a value over 500 characters: only Deny', () => {

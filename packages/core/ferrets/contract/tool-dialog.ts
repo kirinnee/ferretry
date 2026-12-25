@@ -28,8 +28,10 @@
  *
  * The arguments are read ONLY between the two fences, the server's line ONLY after "About the <this call>:". A value may print a fence
  * or such a header itself, so more than two fences, a second header, or a row after the header that is none of the known lines is
- * not understood. A long value Claude breaks over rows quoted by a bar is not joined (nobody can tell its breaks from the pane's):
- * its rows are not known whole.
+ * not understood. A long value Claude breaks over rows quoted by a bar is never joined (nobody can tell its breaks from the pane's): its
+ * rows stand as they are drawn, under a name Claude wrote above them, and the card says before its button that line breaks may differ
+ * from what is sent. A value whose name is or ends in command, cmd, script, code or sql, or whose name cannot be read, is not known
+ * whole.
  *
  * PURE AND TOTAL: rows in, a reading out.
  */
@@ -110,9 +112,34 @@ const unsure = (mcp: boolean, rows: readonly string[]): ToolDialogReading => ({ 
 
 const isFence = (row: string): boolean => FENCE.test(row.trim());
 
-/** Two or more bar rows in a row: a long value broken over rows, which is not joined and so is not known whole. */
+/** Two or more bar rows in a row: a long value broken over rows (a Fetch's address may not be, whatever its name). */
 const hasBrokenValue = (rows: readonly string[]): boolean =>
   rows.some((row, index) => GUTTER.test(row) && GUTTER.test(rows[index + 1] ?? ''));
+
+/** The name of a value Claude broke over bar rows: a row of its own above them. */
+const VALUE_NAME = /^([A-Za-z_][\w.-]*):$/u;
+
+/** Names whose value RUNS or is queried: its line breaks decide what is done, so a broken one is never allowed (any case, any prefix). */
+const RUNS_NAME = /(?:command|cmd|script|code|sql)$/iu;
+
+/** What the card says before its button when a value stands broken over rows. */
+const BREAKS_NOTE = 'Line breaks may differ from what is sent.';
+
+/**
+ * Whether a long value stands broken over bar rows (two or more in a row, shown as they are drawn and never joined): `false` when
+ * none does, `true` when each such value has a name Claude wrote above it that is not one of {@link RUNS_NAME}, and `undefined`
+ * (not known whole) when one has no readable name or is a command, script, code or query.
+ */
+function brokenValues(rows: readonly string[]): boolean | undefined {
+  let broken = false;
+  for (const [index, row] of rows.entries()) {
+    if (!GUTTER.test(row) || !GUTTER.test(rows[index + 1] ?? '') || GUTTER.test(rows[index - 1] ?? '')) continue;
+    const name = VALUE_NAME.exec(rows[index - 1] ?? '')?.[1];
+    if (name === undefined || RUNS_NAME.test(name)) return undefined;
+    broken = true;
+  }
+  return broken;
+}
 
 /** The named lines of the server and of Claude, as the card's note. */
 function noteOf(
@@ -120,6 +147,7 @@ function noteOf(
   harness: readonly string[],
   mayCut = false,
   claudeCut = false,
+  lead?: string,
 ): string | undefined | null {
   const claude =
     harness.length === 0 ? undefined : `Claude Code says: ${harness.map(row => row.replace(GUTTER, '')).join('\n')}`;
@@ -127,7 +155,7 @@ function noteOf(
   // With the two fences the server's words may be cut (they decide nothing: the arguments are what is allowed), Claude's own
   // lines are kept whole beside them. null: Claude's lines alone leave no room, so the note is not known.
   if (mayCut && server !== undefined) {
-    const aside = claude === undefined ? 0 : claude.length + 2;
+    const aside = (lead === undefined ? 0 : lead.length + 2) + (claude === undefined ? 0 : claude.length + 2);
     const keep = Math.min(SERVER_WORDS_CUT, DETAIL_LIMIT - aside - SERVER_PREFIX.length - CUT_NOTE.length);
     // Claude's own cut of the description is said too, so the note never reads as the server's whole text.
     if (claudeCut || server.length + SERVER_PREFIX.length + aside > DETAIL_LIMIT) {
@@ -135,7 +163,7 @@ function noteOf(
       server = `${server.length > keep ? server.slice(0, keep).trimEnd() : server}${CUT_NOTE}`;
     }
   }
-  const parts = [server === undefined ? undefined : `${SERVER_PREFIX}${server}`, claude].filter(
+  const parts = [lead, server === undefined ? undefined : `${SERVER_PREFIX}${server}`, claude].filter(
     part => part !== undefined,
   );
   return parts.length === 0 ? undefined : parts.join('\n\n');
@@ -199,9 +227,10 @@ export function readToolUse(rawRows: readonly string[]): ToolDialogReading {
     said.push(...rest.slice(1).map(row => row.replace(GUTTER, '')));
   }
   const shown = dropEdgeBlanks(args);
-  if (hasBrokenValue(shown)) return unsure(mcp, rows);
+  const broken = brokenValues(shown);
+  if (broken === undefined) return unsure(mcp, rows);
   const what = [name, ...shown].join('\n');
-  const detail = noteOf(said, harness, fenced, claudeCut);
+  const detail = noteOf(said, harness, fenced, claudeCut, broken ? BREAKS_NOTE : undefined);
   if (detail === null || what.length > WHAT_LIMIT || (detail?.length ?? 0) > DETAIL_LIMIT) return unsure(mcp, rows);
   return { sure: true, what, ...(detail === undefined ? {} : { detail }), mcp };
 }

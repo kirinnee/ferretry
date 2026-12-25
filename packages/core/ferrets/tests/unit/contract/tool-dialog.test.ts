@@ -118,6 +118,84 @@ describe('a tool use: the call, every argument, and the server’s own line name
     expect(read.sure && read.detail).toBe('The server says:\n> real');
   });
 
+  describe('a long value Claude breaks over bar rows stands as drawn, never joined, with a line to say so', () => {
+    const FENCE = '╌'.repeat(60);
+    const broken = (name: string, tail: readonly string[] = []) =>
+      readToolUse([
+        'demo — Run Tool: (MCP)',
+        FENCE,
+        'title: "x"',
+        `${name}:`,
+        '│ 0123456789',
+        '│ 0123456789',
+        '│ 01234',
+        FENCE,
+        ...tail,
+      ]);
+
+    test('rows as they are drawn, and the note says before the button that line breaks may differ', () => {
+      const read = broken('body');
+      expect(read.sure && read.what).toBe('demo — Run Tool\ntitle: "x"\nbody:\n│ 0123456789\n│ 0123456789\n│ 01234');
+      expect(read.sure && read.detail).toBe('Line breaks may differ from what is sent.');
+    });
+
+    test('two broken values, each under its own name, and a single bar row beside them', () => {
+      const read = readToolUse([
+        'demo — Run Tool: (MCP)',
+        FENCE,
+        'a:',
+        '│ 11',
+        '│ 22',
+        'note:',
+        '│ one row',
+        'b.text:',
+        '│ 33',
+        '│ 44',
+        FENCE,
+      ]);
+      expect(read.sure).toBe(true);
+    });
+
+    test('with the server’s words and Claude’s lines: the note leads, the rest follows within a card', () => {
+      const read = readToolUse([
+        'demo — Run Tool: (MCP)',
+        FENCE,
+        'body:',
+        '│ 11',
+        '│ 22',
+        FENCE,
+        'About the demo — Run Tool:',
+        `│ ${'s'.repeat(400)}`,
+        '',
+        'Rule mcp__demo__run from command line arguments overrides auto mode.',
+        '/permissions to let auto mode decide',
+      ]);
+      const detail = read.sure ? (read.detail as string) : '';
+      expect(read.sure).toBe(true);
+      expect(detail.startsWith('Line breaks may differ from what is sent.\n\nThe server says:\n> sss')).toBe(true);
+      expect(detail).toContain('(the rest stands in the terminal)');
+      expect(detail).toContain('Claude Code says: Rule mcp__demo__run');
+      expect(detail.length).toBeLessThanOrEqual(300);
+    });
+
+    test('a name that is or ends in command, cmd, script, code or sql (any case) is not known whole', () => {
+      for (const name of ['command', 'cmd', 'script', 'code', 'sql', 'shellCommand', 'run_sql', 'SCRIPT', 'Post-Cmd'])
+        expect(broken(name).sure).toBe(false);
+      for (const name of ['body', 'description', 'commands', 'codex', 'sqlite_note', 'text'])
+        expect(broken(name).sure).toBe(true);
+    });
+
+    test('a name that cannot be read is not known whole', () => {
+      expect(readToolUse(['demo — Run Tool: (MCP)', FENCE, '│ 11', '│ 22', FENCE]).sure).toBe(false);
+      expect(readToolUse(['demo — Run Tool: (MCP)', FENCE, 'some words:', '│ 11', '│ 22', FENCE]).sure).toBe(false);
+    });
+
+    test('anything cut, folded or missing around it leaves only Deny, as before', () => {
+      const read = readToolUse(['demo — Run Tool: (MCP)', FENCE, 'body:', '│ 11', '│ 22…', FENCE]);
+      expect(read.sure).toBe(false);
+    });
+  });
+
   test('a single bar row (a value in one row) is an argument row as it stands', () => {
     const read = readToolUse([CALL, 'body:', '│ 0123']);
     expect(read.sure && read.what).toBe('deploy — Release Tool\nbody:\n│ 0123');
@@ -271,7 +349,8 @@ describe('a tool use: the call, every argument, and the server’s own line name
     ['a header that names another call', [CALL, '', 'About the other tool:', '│ x']],
     ['a second header', [CALL, '', ABOUT, '│ x', ABOUT, '│ y']],
     ['a header with no lines after it', [CALL, '', ABOUT]],
-    ['two bar rows in a row (a value broken over rows is not joined)', [CALL, 'body:', '│ 0123', '│ 4567']],
+    ['two bar rows in a row with no name above them', [CALL, '│ 0123', '│ 4567']],
+    ['two bar rows under a row that is no name', [CALL, 'body (long)', '│ 0123', '│ 4567']],
     ['an argument that is not the last row but looks like a header', [CALL, ABOUT, 'b: 2', '│ y']],
   ] as const)
     test(`not known: ${name}`, () => {
