@@ -11583,14 +11583,25 @@ async function s105(rig: Rig, w: World): Promise<void> {
           ['DR8b', 'git status', true],
           ['DR8c', 'git status', true],
           ['DR8d', 'git status', true],
+          ['DR8e', 'git status', true],
+          ['DR8f', 'git status', true],
         ] as const) {
           if (!rows.includes(key)) continue;
           const tag = `${key}x${String(Date.now() % 100000)}`;
           const id =
             key === 'DR8d'
               ? await newFerret(rig, m, 'Control DR8d', `PERMIT: ${cmd} ## ${tag}`)
-              : await newDriven(`Driven ${key}`, key === 'DR8c' ? `PERMIT: ${cmd} ## ${tag}` : undefined);
-          if (key !== 'DR8c' && key !== 'DR8d') await sleep(20000);
+              : key === 'DR8f'
+                ? await newFerret(rig, m, 'Control DR8f', 'SAY: READY')
+                : await newDriven(
+                    `Driven ${key}`,
+                    key === 'DR8c' ? `PERMIT: ${cmd} ## ${tag}` : key === 'DR8e' ? 'SAY: READY' : undefined,
+                  );
+          if (key === 'DR8e' || key === 'DR8f') {
+            for (let i = 0; i < 90 && !paneOfId(id).includes('READY'); i += 1) await sleep(1000);
+            await sleep(8000);
+          }
+          if (key !== 'DR8c' && key !== 'DR8d' && key !== 'DR8e' && key !== 'DR8f') await sleep(20000);
           const t0 = Date.now();
           if (key !== 'DR8c' && key !== 'DR8d') await rig.sayAs(m, id, `PERMIT: ${cmd} ## ${tag}`, 'owner');
           for (let i = 0; i < 200 && !(await standsNow(id)); i += 1) await sleep(100);
