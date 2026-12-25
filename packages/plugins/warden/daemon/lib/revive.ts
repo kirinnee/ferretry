@@ -299,6 +299,20 @@ export const REVIVE_BATCH_LIMIT = 10;
 /** A death this soon after a revive is the revive not taking. */
 const REVIVE_QUICK_DEATH_MS = 2 * 60_000;
 
+/**
+ * A wave that died again only says the revives did not take when it did so this soon after the wave was brought back: a
+ * death hours later is a new event (a crash, or the computer restarting), not the revive failing. Longer than
+ * {@link REVIVE_QUICK_DEATH_MS}, which counts every cause.
+ */
+const REVIVE_WAVE_DEATH_MS = 10 * 60_000;
+
+/**
+ * Whether a computer restart within {@link REVIVE_QUICK_DEATH_MS} of a revival counts as a quick death. Owner-side decision
+ * (dominik and brent, Dec 24): it does, so ferrets that take the computer down right after they are brought back cannot do
+ * it for ever. The one place to turn it off.
+ */
+const QUICK_RULE_COUNTS_RESTART = true;
+
 /** This many quick deaths at once open the breaker; a single ferret's are the backoff's (`revive-backoff.ts`). */
 const QUICK_DEATHS_TO_OPEN = 2;
 
@@ -338,9 +352,11 @@ export function cascadeMembers(subjects: readonly ReviveSubject[]): ReadonlySet<
 /**
  * Whether the circuit breaker must open, and why.
  *
- * Two signs the revives are not taking: a revived session died again within {@link REVIVE_QUICK_DEATH_MS}, or
- * more than half of one wave died again. Either is read from `subjects` — the deaths seen now — against what
- * was recorded when each was revived, so it needs no event of its own.
+ * Two signs the revives are not taking: a revived session died again within {@link REVIVE_QUICK_DEATH_MS} (whatever
+ * ended it, a computer restart included), or more than half of one wave died again within {@link REVIVE_WAVE_DEATH_MS}
+ * of its revival (a computer restart never counts here: it ends every ferret at once and says nothing about the
+ * revive). Either is read from `subjects` — the deaths seen now — against what was recorded when each was revived, so it
+ * needs no event of its own.
  */
 export function breakerVerdict(
   state: ReviveState,
@@ -360,39 +376,57 @@ export function breakerVerdict(
     return revivedMs === undefined || diedMs === undefined || diedMs <= revivedMs ? undefined : diedMs - revivedMs;
   };
   // One ferret dying again quickly is the backoff's and the move's to handle (`revive-backoff.ts`); two or more is a storm.
-  const quick = subjects.filter(subject => (diedAgain(subject) ?? Infinity) <= REVIVE_QUICK_DEATH_MS);
+  const quick = subjects.filter(
+    subject =>
+      (QUICK_RULE_COUNTS_RESTART || !byRestart(subject)) && (diedAgain(subject) ?? Infinity) <= REVIVE_QUICK_DEATH_MS,
+  );
   if (quick.length >= QUICK_DEATHS_TO_OPEN)
     return open(`${quick.length} sessions died again within 2 minutes of being revived`);
   for (const batch of state.batches) {
     // A wave of one is one ferret: its dying again is the backoff's, not a storm.
     if (batch.ids.length < QUICK_DEATHS_TO_OPEN) continue;
-    const again = diedAgainOf(batch, subjects);
+    const again = diedAgainOf(batch, subjects, nowMs);
     if (again.length * 2 > batch.ids.length)
       return open(`${again.length} of the ${batch.ids.length} sessions revived together died again`);
   }
   return undefined;
 }
 
-/** The members of `batch` that died after it was revived: the ones remembered from earlier sweeps and the ones seen now. */
-function diedAgainOf(batch: ReviveBatchRecord, subjects: readonly ReviveSubject[]): readonly string[] {
+/** A death the computer restart caused, or the boot recovery took over: it says nothing about whether a revive took. */
+const byRestart = (subject: ReviveSubject): boolean =>
+  subject.cause.kind === 'reboot' || subject.recovery !== undefined;
+
+/**
+ * The members of `batch` that died within {@link REVIVE_WAVE_DEATH_MS} after it was revived, a computer restart's deaths left
+ * out: the ones remembered from earlier sweeps and the ones seen now. What an older build remembered (it counted restarts
+ * and had no time limit) is trusted only while the wave is still young enough for a sweep to have seen it, so a stored
+ * wave that was written before cannot open the brake after an update.
+ */
+function diedAgainOf(batch: ReviveBatchRecord, subjects: readonly ReviveSubject[], nowMs: number): readonly string[] {
   const batchMs = instantMs(batch.at);
+  if (batchMs === undefined) return [];
   const seen = subjects.flatMap(subject => {
     const diedMs = instantMs(subject.diedAt);
-    return batchMs !== undefined && diedMs !== undefined && diedMs > batchMs && batch.ids.includes(subject.id)
+    return diedMs !== undefined &&
+      diedMs > batchMs &&
+      diedMs - batchMs <= REVIVE_WAVE_DEATH_MS &&
+      !byRestart(subject) &&
+      batch.ids.includes(subject.id)
       ? [subject.id]
       : [];
   });
-  return [...new Set([...(batch.again ?? []).filter(id => batch.ids.includes(id)), ...seen])];
+  const remembered = nowMs - batchMs <= 2 * REVIVE_WAVE_DEATH_MS ? (batch.again ?? []) : [];
+  return [...new Set([...remembered.filter(id => batch.ids.includes(id)), ...seen])];
 }
 
 /**
  * Remember, on each wave, which of its members were seen dying again (every death seen now, handled or not), so the breaker counts
  * the WHOLE wave even when its members die across several sweeps. Pure: the waves come back with the new facts and nothing else.
  */
-export function noteDiedAgain(state: ReviveState, subjects: readonly ReviveSubject[]): ReviveState {
+export function noteDiedAgain(state: ReviveState, subjects: readonly ReviveSubject[], nowMs: number): ReviveState {
   let changed = false;
   const batches = state.batches.map(batch => {
-    const again = diedAgainOf(batch, subjects);
+    const again = diedAgainOf(batch, subjects, nowMs);
     if (again.length === (batch.again ?? []).length) return batch;
     changed = true;
     return { ...batch, again };

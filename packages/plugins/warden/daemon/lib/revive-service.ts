@@ -262,7 +262,7 @@ export class WardenReviveService {
     await this.tellEnded(found.ended);
     // Every death seen (handled or not) is remembered on its wave, so a wave whose members die across several sweeps still counts whole.
     const breakerDeaths = found.subjects.filter(subject => state.refused[`breaker:${deathKey(subject)}`] === undefined);
-    state = noteDiedAgain(state, breakerDeaths);
+    state = noteDiedAgain(state, breakerDeaths, nowMs);
     const fresh = found.subjects.filter(
       subject => subject.cause.kind === 'reboot' || state.refused[deathKey(subject)] === undefined,
     );

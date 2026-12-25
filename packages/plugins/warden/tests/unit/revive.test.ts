@@ -562,6 +562,171 @@ describe('the order of the waves', () => {
   });
 });
 
+const MINUTE = 60;
+const restart = (id: string, diedAt: string): ReviveSubject => subject(id, { cause: { kind: 'reboot' }, diedAt });
+const ids = (count: number, prefix = 'f'): string[] => Array.from({ length: count }, (_, at) => `${prefix}${at}`);
+const revivedAll = (names: readonly string[], at: string): ReviveState['sessions'] =>
+  Object.fromEntries(names.map(name => [name, { revivedAt: at, attempts: 1, crashRevives: 0 }]));
+
+describe('the circuit breaker and a computer restart', () => {
+  it('should not open after a restart that ended a wave of two revived 13 minutes before (24 ferrets come back)', () => {
+    // Arrange: two ferrets were revived together and ran fine; then the computer restarted and took all 24
+    const all = ids(24);
+    const state: ReviveState = {
+      ...EMPTY_REVIVE_STATE,
+      sessions: revivedAll(['f0', 'f1'], ago(13 * MINUTE)),
+      batches: [{ at: ago(13 * MINUTE), ids: ['f0', 'f1'] }],
+    };
+    const deaths = all.map(id => restart(id, ago(5)));
+
+    // Act
+    const noted = noteDiedAgain(state, deaths, NOW);
+    const verdict = breakerVerdict(noted, deaths, NOW, config);
+
+    // Assert: nothing is remembered against the wave, and the brake stays shut
+    should(noted).equal(state);
+    should(verdict).be.undefined();
+  });
+
+  it('should not open for a second restart three hours later, whatever waves the first one left behind', () => {
+    // Arrange: the first restart brought 24 back in waves of 4, three hours ago
+    const all = ids(24);
+    const state: ReviveState = {
+      ...EMPTY_REVIVE_STATE,
+      sessions: revivedAll(all, ago(180 * MINUTE)),
+      batches: [0, 1, 2, 3, 4, 5].map(wave => ({
+        at: ago(180 * MINUTE - wave * 30),
+        ids: all.slice(wave * 4, wave * 4 + 4),
+      })),
+    };
+    const deaths = all.map(id => restart(id, ago(5)));
+
+    // Act / Assert
+    should(breakerVerdict(noteDiedAgain(state, deaths, NOW), deaths, NOW, config)).be.undefined();
+  });
+
+  it('should not open for two restarts five minutes apart', () => {
+    // Arrange: the first restart revived four waves of 6 a few minutes ago; the second one ends them all
+    const all = ids(24);
+    const state: ReviveState = {
+      ...EMPTY_REVIVE_STATE,
+      sessions: revivedAll(all, ago(6 * MINUTE)),
+      batches: [0, 1, 2, 3].map(wave => ({ at: ago(6 * MINUTE - wave * 20), ids: all.slice(wave * 6, wave * 6 + 6) })),
+    };
+    const deaths = all.map(id => restart(id, ago(60)));
+
+    // Act / Assert
+    should(breakerVerdict(noteDiedAgain(state, deaths, NOW), deaths, NOW, config)).be.undefined();
+  });
+
+  it('should still open when a restart ends two ferrets within two minutes of their revival', () => {
+    // Arrange: they were just brought back, and the computer restarts straight away
+    const state: ReviveState = { ...EMPTY_REVIVE_STATE, sessions: revivedAll(['a', 'b'], ago(100)) };
+
+    // Act
+    const verdict = breakerVerdict(state, [restart('a', ago(10)), restart('b', ago(10))], NOW, config);
+
+    // Assert
+    should(verdict?.why).containEql('2 sessions died again within 2 minutes');
+  });
+
+  it('should open when the computer restarts 40 seconds after six ferrets were brought back (the walk: it is on purpose)', () => {
+    // Arrange: the restart revived all six, and the computer went down again 40 seconds after they were back
+    const all = ids(6);
+    const state: ReviveState = {
+      ...EMPTY_REVIVE_STATE,
+      sessions: revivedAll(all, ago(60)),
+      batches: [{ at: ago(60), ids: all }],
+    };
+
+    // Act
+    const verdict = breakerVerdict(
+      state,
+      all.map(id => restart(id, ago(20))),
+      NOW,
+      config,
+    );
+
+    // Assert
+    should(verdict?.why).equal('6 sessions died again within 2 minutes of being revived');
+  });
+
+  it('should not count a death the boot recovery took over, even when its cause reads as a vanished terminal', () => {
+    // Arrange
+    const state: ReviveState = { ...EMPTY_REVIVE_STATE, batches: [{ at: ago(600), ids: ['a', 'b', 'c'] }] };
+    const recovered = (id: string, diedAt: string) => subject(id, { diedAt, recovery: {} as never });
+
+    // Act
+    const verdict = breakerVerdict(state, [recovered('a', ago(100)), recovered('b', ago(90))], NOW, config);
+
+    // Assert
+    should(verdict).be.undefined();
+  });
+
+  it('should still open when three of a wave of four crash five minutes after it, and not at eleven minutes', () => {
+    // Arrange: a wave of four was revived 15 minutes ago
+    const state: ReviveState = {
+      ...EMPTY_REVIVE_STATE,
+      batches: [{ at: ago(15 * MINUTE), ids: ['a', 'b', 'c', 'd'] }],
+    };
+    const crash = (id: string, afterWave: number) => subject(id, { diedAt: ago(15 * MINUTE - afterWave * MINUTE) });
+
+    // Act
+    const early = breakerVerdict(
+      state,
+      ['a', 'b', 'c'].map(id => crash(id, 5)),
+      NOW,
+      config,
+    );
+    const late = breakerVerdict(
+      state,
+      ['a', 'b', 'c'].map(id => crash(id, 11)),
+      NOW,
+      config,
+    );
+
+    // Assert
+    should(early?.why).equal('3 of the 4 sessions revived together died again');
+    should(late).be.undefined();
+  });
+
+  it('should not open from a wave stored by the build before, whose deaths include restarts', () => {
+    // Arrange: a wave three hours old that remembers all its members dying again (the restart killed them)
+    const state: ReviveState = {
+      ...EMPTY_REVIVE_STATE,
+      batches: [{ at: ago(180 * MINUTE), ids: ['a', 'b', 'c'], again: ['a', 'b', 'c'] }],
+    };
+
+    // Act / Assert
+    should(breakerVerdict(state, [], NOW, config)).be.undefined();
+    should(breakerVerdict(state, [subject('z', { diedAt: ago(5) })], NOW, config)).be.undefined();
+  });
+
+  it('should still count what a fresh wave remembered, and forget it once the wave is old', () => {
+    // Arrange
+    const fresh: ReviveState = {
+      ...EMPTY_REVIVE_STATE,
+      batches: [{ at: ago(15 * MINUTE), ids: ['a', 'b', 'c'], again: ['a', 'b'] }],
+    };
+    const old: ReviveState = { ...EMPTY_REVIVE_STATE, batches: [{ ...fresh.batches[0]!, at: ago(30 * MINUTE) }] };
+
+    // Act / Assert
+    should(breakerVerdict(fresh, [], NOW, config)?.why).equal('2 of the 3 sessions revived together died again');
+    should(breakerVerdict(old, [], NOW, config)).be.undefined();
+  });
+
+  it('should leave a ferret stopped by a person (or by the update) stopped, whatever else dies', () => {
+    // Act
+    const verdict = classifyEnd('failed', [
+      exited({ pane: 'gone', exitCode: null }, ago(120)),
+      event('session.stopped', ago(60)),
+    ]);
+
+    // Assert
+    should(verdict).deepEqual({ kind: 'leave', why: 'stopped' });
+  });
+});
+
 describe('the circuit breaker', () => {
   const revivedState = (revivedAt: string): ReviveState => ({
     ...EMPTY_REVIVE_STATE,
@@ -584,11 +749,11 @@ describe('the circuit breaker', () => {
       },
       batches: [{ at: ago(900), ids: ['a', 'b', 'c'] }],
     };
-    const afterA = noteDiedAgain(wave, [subject('a', { diedAt: ago(600) })]);
+    const afterA = noteDiedAgain(wave, [subject('a', { diedAt: ago(600) })], NOW);
 
-    // Act: a is running again; now b dies, alone
-    const alone = breakerVerdict(afterA, [subject('b', { diedAt: ago(10) })], NOW, config);
-    const forgotten = breakerVerdict(wave, [subject('b', { diedAt: ago(10) })], NOW, config);
+    // Act: a is running again; now b dies, alone, 8 minutes after the wave
+    const alone = breakerVerdict(afterA, [subject('b', { diedAt: ago(400) })], NOW, config);
+    const forgotten = breakerVerdict(wave, [subject('b', { diedAt: ago(400) })], NOW, config);
 
     // Assert
     should(afterA.batches[0]?.again).deepEqual(['a']);
@@ -604,10 +769,16 @@ describe('the circuit breaker', () => {
     };
 
     // Act
-    const once = noteDiedAgain(noteDiedAgain(wave, [subject('a', { diedAt: ago(600) })]), [
-      subject('a', { diedAt: ago(600) }),
-    ]);
-    const unchanged = noteDiedAgain(wave, [subject('a', { diedAt: ago(1200) }), subject('z', { diedAt: ago(600) })]);
+    const once = noteDiedAgain(
+      noteDiedAgain(wave, [subject('a', { diedAt: ago(600) })], NOW),
+      [subject('a', { diedAt: ago(600) })],
+      NOW,
+    );
+    const unchanged = noteDiedAgain(
+      wave,
+      [subject('a', { diedAt: ago(1200) }), subject('z', { diedAt: ago(600) })],
+      NOW,
+    );
 
     // Assert
     should(once.batches[0]?.again).deepEqual(['a']);
