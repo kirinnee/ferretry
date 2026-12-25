@@ -9,6 +9,7 @@ import {
   noReviewEntry,
   NoReviewService,
   parseNoReviewEntry,
+  REVIEW_IT,
 } from '../../../daemon/lib/work/no-review-service.ts';
 import type { RoundsHere } from '../../../daemon/lib/work/no-rounds.ts';
 import type { RealChange } from '../../../daemon/lib/work/real-change.ts';
@@ -318,6 +319,18 @@ describe('no review can run here: what the owner’s press does', () => {
     should(world.moves).be.empty();
     should(world.notes[0]).containEql('the owner leaves it open');
     should(world.told[0]?.text).containEql('it stays at work');
+  });
+
+  it('should give a task he let begin without a plan its plan after all on "Have it reviewed", only from the recorded answer', async () => {
+    const { world, service } = rig();
+    should(await service.answered(CASE, REVIEW_IT, 'an1', false)).equal('applied');
+    should(world.notes).be.empty();
+    should(await service.answered(CASE, REVIEW_IT, 'an1', true)).equal('applied');
+    should(world.moves).be.empty();
+    should(world.notes).deepEqual(['the owner wants it reviewed: it gets a plan first']);
+    should(world.told.map(each => each.key)).deepEqual(['no-review-an1']);
+    should(world.told[0]?.text).startWith('The owner wants somebody else to look at &F1.');
+    should(world.told[0]?.text).containEql('fy task spec F1');
   });
 
   it('should refuse a press on a task that is gone, moved on, or has a newer plan', async () => {

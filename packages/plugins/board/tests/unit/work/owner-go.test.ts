@@ -1,14 +1,16 @@
 import { describe, expect, test } from 'bun:test';
+import type { TaskId } from '../../../contract/index.ts';
 import { NO_HOLDS } from '../../../daemon/lib/work/holds.ts';
 import {
   claimedGo,
   leaveIn,
+  leaveNote,
   messageWith,
   quotesIn,
   saysGo,
   startedOnHisWord,
 } from '../../../daemon/lib/work/owner-go.ts';
-import { APPROVED_SPEC, workTask } from '../../support/work.ts';
+import { APPROVED_SPEC, workTask, workWorld } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
 
 const NOW = '2026-12-24T12:00:00.000Z';
@@ -147,6 +149,29 @@ describe('the move on his word', () => {
       NO_HOLDS,
     );
     expect(begun.ok && begun.value.work.spec).toEqual(waiting);
+  });
+
+  test('through the door: it begins without his yes, he is asked about the waiting plan no more, and what follows is told once', async () => {
+    const { approved: _yes, ...waiting } = APPROVED_SPEC;
+    const begun: string[] = [];
+    const id = 'F1' as TaskId;
+    const world = workWorld(
+      [workTask({ stage: 'spec', triage: triage(), spec: waiting }, { id, owner: 'lead', assignee: 'lead' })],
+      { beforeMove: async () => async task => void begun.push(`${task.id} ${task.work.stage}`) },
+    );
+    await world.work.move(id, { stage: 'work', reason: REASON }, { kind: 'ferret', ferret: 'lead' });
+    const task = world.store.cards.get(id);
+    expect(task?.work.stage).toBe('work');
+    expect(task?.work.spec?.approved).toBeUndefined();
+    expect(world.raised.withdrawn).toEqual(['spec:F1:v1']);
+    expect(begun).toEqual(['F1 work']);
+  });
+
+  test('the history shows his sentence, and a very long one cut', () => {
+    expect(leaveNote('ok just do it, no plan')).toBe(
+      'the owner\'s own words, taken as his leave to begin without a plan: "ok just do it, no plan"',
+    );
+    expect(leaveNote('a'.repeat(5_000)).length).toBeLessThan(1_200);
   });
 
   test('it lifts nothing else: a wait still holds the task, and one nobody triaged is triaged first', () => {
