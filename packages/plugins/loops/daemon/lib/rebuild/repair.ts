@@ -271,6 +271,11 @@ export class RepairAll {
       if (nowMs() - row.startedAt <= this.deps.minutes(run) * 60_000) return;
       return await this.giveUp(run, row, 'timed-out', 'it ran out of time');
     }
+    // Only its own done is an end of work: half a repair is kept, never committed as "the small notes are repaired". A cause that cannot be read is asked again.
+    if (look.stop !== undefined) {
+      if (look.stop.by === 'unread' && nowMs() - look.stop.atMs < REPAIR_TROUBLE_MS) return;
+      return await this.giveUp(run, row, 'stuck', look.stop.why);
+    }
     await this.ended(run, row);
   }
 
