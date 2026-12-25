@@ -57,6 +57,10 @@ import {
   REVIVE_BATCH_LIMIT,
   REVIVE_CAP_WINDOW_MS,
   REVIVE_HOURLY_CAP,
+  REVIVE_RESTART_CAP,
+  restartsAfter,
+  restartsInCapWindow,
+  revivesAfter,
   revivesInCapWindow,
   type ReviveCause,
   type ReviveEvent,
@@ -69,6 +73,7 @@ import {
 import type { WardenFocusTask } from './focus-task.ts';
 import type { LeadCause, LeftWhy } from './lead-report.ts';
 import type { TellLead } from './lead-teller.ts';
+import type { LeftCause } from './left-down-list.ts';
 import type { WardenReviveFact } from './revive-notice.ts';
 import { instantMs, isoFromMs, pacificOf } from './time.ts';
 import { WARDEN_LABEL, type WardenSessionView } from './types.ts';
@@ -174,6 +179,15 @@ export interface WardenRevivePorts {
    * to the owner's quiet list. Total. Absent: nobody is told, and the revive is exactly what it was.
    */
   readonly lead?: TellLead;
+  /**
+   * The ferrets left stopped, as ONE owner notice per cause instead of a line per ferret (`left-down-list.ts`). `note`: a ferret
+   * was left for this cause; `reconcile`: these are the ferrets still stopped, every other one leaves its list. Total. Absent: each
+   * ferret is told on its own, as before.
+   */
+  readonly leftList?: {
+    note(cause: LeftCause, sessionId: string, name: string, since: string): Promise<void>;
+    reconcile(down: ReadonlySet<string>): Promise<void>;
+  };
 }
 
 /** A death's outcome as the lead reads it. */
@@ -212,6 +226,12 @@ const CANDIDATE_WINDOWS = 2;
  * queue's own (`CPU_ONLY_EVERY_MS` in Ferrets: a plugin may not import another's source, so a test reads it as text and ties them).
  */
 export const CPU_ONLY_EVERY_MS = 2 * 60_000;
+/**
+ * The Warden looks every two minutes, to the second, so a gap of exactly two minutes made a look that came 0.2 to 0.5 s before it
+ * ended lose its turn, and the next ferret waited a whole extra look (walk 2: one every four minutes, not two). The Warden's own gap is
+ * this much shorter, so one look a little early still lets one ferret through; it never lets two through one look.
+ */
+export const CPU_ONLY_LOOK_SLACK_MS = 10_000;
 const DAY_MS = 24 * 60 * 60_000;
 /** With revive off, the dead are looked for (a read of each one's events) at most this often: a report is told once anyway. */
 const LEFT_SCAN_MS = 5 * 60_000;
@@ -240,6 +260,12 @@ export class WardenReviveService {
     // A revive IS a resume of a dead agent: an owner who has not let the Warden resume alone has not let it
     // revive alone either, whatever `revive.enabled` says.
     if (!config.enabled) return none;
+    // The ferrets that are no longer stopped leave the lists of the ferrets left stopped, whatever else this sweep does.
+    // (Awaited only when there is a list: one await more at the top of every sweep moves the later waits by a turn.)
+    if (this.ports.leftList !== undefined)
+      await this.ports.leftList
+        .reconcile(new Set(input.fleet.filter(entry => entry.state.status === 'failed').map(entry => entry.config.id)))
+        .catch((): undefined => undefined);
     const owed = await this.bootRecovery.rows();
     const bootSubjects = await this.bootRecovery.settle(owed, nowMs, async (id, diedAt) => {
       const key = `${id}@${diedAt}`;
@@ -335,12 +361,28 @@ export class WardenReviveService {
       const bootEnd = subject.recovery !== undefined && why !== 'breaker_open' && why !== 'hourly_cap';
       if (bootEnd && subject.recovery !== undefined)
         await this.bootRecovery.end(subject.recovery, 'plan', `it cannot be revived: ${why}`);
+      // A ferret the list holds is on the list only; one it could not hold keeps the owner card of its own, as before.
+      const listedKey = `listed:${deathKey(subject)}`;
+      let listed = state.refused[listedKey] !== undefined;
       if (state.refused[deathKey(subject)] === undefined) {
         await this.refuse(subject.id, why);
-        if (!bootEnd) await this.tellDied(subject, { status: 'left', why: leftWhy(why, state, subject.id, nowMs) });
+        // The note comes FIRST: the lead is told the ferret has no card of its own only once the note is written.
+        if (!bootEnd && (why === 'too_old' || why === 'held_too_long' || why === 'hourly_cap'))
+          listed = await this.listLeft(why, subject, input);
+        if (!bootEnd)
+          await this.tellDied(
+            subject,
+            { status: 'left', why: leftWhy(why, state, subject, nowMs) },
+            undefined,
+            undefined,
+            listed,
+          );
       }
-      state = { ...state, refused: { ...state.refused, [deathKey(subject)]: at } };
-      if (why === 'hourly_cap') state = await this.tellCapped(subject, state, nowMs);
+      state = {
+        ...state,
+        refused: { ...state.refused, [deathKey(subject)]: at, ...(listed ? { [listedKey]: at } : {}) },
+      };
+      if (why === 'hourly_cap' && !listed) state = await this.tellCapped(subject, state, nowMs);
     }
 
     const actions: WardenAction[] = [];
@@ -425,7 +467,7 @@ export class WardenReviveService {
 
   /**
    * Whether a start may go now. `open`: nothing holds. `shut`: held (and, for a crash held by the CPU alone, not yet its turn).
-   * `one`: only the CPU holds and this crashed ferret is the one let through (the next waits `CPU_ONLY_EVERY_MS`). `free`: a death
+   * `one`: only the CPU holds and this crashed ferret is the one let through (the next waits `CPU_ONLY_EVERY_MS` less `CPU_ONLY_LOOK_SLACK_MS`). `free`: a death
    * from a computer restart is not held by the CPU, as Ferretry's own resume is not: one after the other, leads first.
    */
   private startGate(cause: ReviveCause, nowMs: number): 'open' | 'free' | 'one' | 'shut' {
@@ -433,7 +475,9 @@ export class WardenReviveService {
     if (this.ports.startsCpuOnly?.() !== true) return 'shut';
     if (cause.kind === 'reboot') return 'free';
     const last = this.cpuOnlyAt;
-    return last === undefined || nowMs < last || nowMs - last >= CPU_ONLY_EVERY_MS ? 'one' : 'shut';
+    return last === undefined || nowMs < last || nowMs - last >= CPU_ONLY_EVERY_MS - CPU_ONLY_LOOK_SLACK_MS
+      ? 'one'
+      : 'shut';
   }
 
   /**
@@ -523,11 +567,31 @@ export class WardenReviveService {
     return none;
   }
 
+  /**
+   * ONE notice for all the ferrets left for one cause, naming each. `true` only when the note was written; a list that is absent or
+   * fails says `false`, and the ferret then keeps the owner notice it had before the list existed.
+   */
+  private async listLeft(why: LeftCause, subject: ReviveSubject, input: WardenReviveInput): Promise<boolean> {
+    if (this.ports.leftList === undefined) return false;
+    try {
+      await this.ports.leftList.note(
+        why,
+        subject.id,
+        input.fleet.find(entry => entry.config.id === subject.id)?.config.teammate ?? '',
+        subject.diedAt,
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   private async tellDied(
     subject: Pick<ReviveSubject, 'id' | 'cause' | 'diedAt' | 'unrecorded'>,
     outcome: DiedOutcome,
     doubt?: 'start_unknown' | 'not_told',
     key?: string,
+    listed = false,
   ): Promise<void> {
     await this.ports.lead?.({
       sessionId: subject.id,
@@ -545,7 +609,12 @@ export class WardenReviveService {
       },
       // The teller verifies actual owner coverage; a successful top-level revival still gets its quiet notice.
       ...(outcome.status === 'left' &&
-      (outcome.why.code === 'hourly_cap' || outcome.why.code === 'machine_busy' || outcome.why.code === 'internet_down')
+      (outcome.why.code === 'hourly_cap' ||
+        // The brake's own notice ("Auto-revive is paused until …") says it once for all of them: no card of its own for each ferret.
+        outcome.why.code === 'breaker_open' ||
+        outcome.why.code === 'machine_busy' ||
+        outcome.why.code === 'internet_down' ||
+        (listed && (outcome.why.code === 'too_old' || outcome.why.code === 'held_too_long')))
         ? { ownerFallback: false }
         : {}),
     });
@@ -688,8 +757,14 @@ export class WardenReviveService {
     if (record === undefined) return state;
     const told = record.capNoticedAt === undefined ? undefined : instantMs(record.capNoticedAt);
     if (told !== undefined && nowMs - told < REVIVE_CAP_WINDOW_MS) return state;
-    const times = revivesInCapWindow(record, nowMs).length;
-    await this.ports.notifyOwner({ kind: 'cap', sessionId: subject.id, times });
+    const restart = byRestart(subject);
+    const times = (restart ? restartsInCapWindow(record, nowMs) : revivesInCapWindow(record, nowMs)).length;
+    await this.ports.notifyOwner({
+      kind: 'cap',
+      sessionId: subject.id,
+      times,
+      ...(restart ? { restart: true as const } : {}),
+    });
     return { ...state, sessions: { ...state.sessions, [subject.id]: { ...record, capNoticedAt: isoFromMs(nowMs) } } };
   }
 
@@ -871,9 +946,10 @@ export class WardenReviveService {
           [planned.id]: {
             revivedAt: at,
             attempts: (previous?.attempts ?? 0) + 1,
-            recent: [...revivesInCapWindow(previous, nowMs), at],
+            recent: revivesAfter(previous, planned, nowMs, at),
             crashRevives: previous?.crashRevives ?? 0,
             ...streakAfter(previous, planned, at),
+            ...restartsField(previous, planned, nowMs, at),
             ...(previous?.capNoticedAt === undefined ? {} : { capNoticedAt: previous.capNoticedAt }),
           },
         },
@@ -950,8 +1026,9 @@ export class WardenReviveService {
           [planned.id]: {
             revivedAt: at,
             attempts,
-            recent: [...revivesInCapWindow(previous, nowMs), at],
+            recent: revivesAfter(previous, planned, nowMs, at),
             ...streakAfter(previous, planned, at),
+            ...restartsField(previous, planned, nowMs, at),
             crashRevives: (previous?.crashRevives ?? 0) + (planned.cause.kind === 'agent_crashed' ? 1 : 0),
             // The cap notice is once per ferret per hour: a revive that rolls the cap window forward must not forget it.
             ...(previous?.capNoticedAt === undefined ? {} : { capNoticedAt: previous.capNoticedAt }),
@@ -979,17 +1056,37 @@ function sameEnd(planned: ReviveCause, now: ReviveCause): boolean {
 const failureText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /** A planner refusal as the lead reads it: the same reason, with the facts that make its sentence. */
-function leftWhy(why: ReviveRefusal, state: ReviveState, sessionId: string, nowMs: number): LeftWhy {
-  if (why === 'hourly_cap')
+function leftWhy(why: ReviveRefusal, state: ReviveState, subject: ReviveSubject, nowMs: number): LeftWhy {
+  const sessionId = subject.id;
+  if (why === 'hourly_cap') {
+    if (byRestart(subject))
+      return {
+        code: 'hourly_cap',
+        times: restartsInCapWindow(state.sessions[sessionId], nowMs).length,
+        cap: REVIVE_RESTART_CAP,
+        restart: true,
+      };
     return {
       code: 'hourly_cap',
       times: revivesInCapWindow(state.sessions[sessionId], nowMs).length,
       cap: REVIVE_HOURLY_CAP,
     };
+  }
   if (why === 'breaker_open')
     return { code: 'breaker_open', ...(state.breaker === undefined ? {} : { until: state.breaker.until }) };
   if (why.startsWith('refused:')) return { code: 'refused', reason: why.slice('refused:'.length) };
   return { code: why as Exclude<ReviveRefusal, 'hourly_cap' | 'breaker_open' | `refused:${string}`> };
+}
+
+/** The list of starts after a computer restart this start leaves: the old ones still in the hour, and this one if it follows a restart. */
+function restartsField(
+  previous: ReviveSessionRecord | undefined,
+  planned: ReviveSubject,
+  nowMs: number,
+  at: string,
+): Pick<ReviveSessionRecord, 'restarts'> {
+  const restarts = restartsAfter(previous, planned, nowMs, at);
+  return restarts.length === 0 ? {} : { restarts };
 }
 
 /**

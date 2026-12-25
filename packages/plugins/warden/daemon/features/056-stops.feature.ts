@@ -70,10 +70,8 @@ function register({
       );
     },
     cardOpen: async key => await agenda.raiseKeyOpen(key),
-    ownerItem: async () => {
-      const standing = await machineNotices.standing(STOPS_ITEM_REF);
-      return { raised: standing.raised, open: standing.open };
-    },
+    // The item is raised under its own ref (not an episode key): ask the agenda for exactly that key. Only listed points look at it.
+    ownerItem: async () => ({ raised: true, open: await agenda.raiseKeyOpen(STOPS_ITEM_REF) }),
     plainItem: async (key, stop) => {
       await agenda.raiseOnce(key, {
         subject: 'A stop needs you',
