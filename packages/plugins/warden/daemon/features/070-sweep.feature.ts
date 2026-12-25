@@ -12,6 +12,7 @@ import { conversationStuckInbox, conversationStuckInput, drivenFerrets } from '.
 import { keptJobsSection } from '../lib/focus-task.ts';
 import { INBOX_STUCK_REF, StuckInboxList } from '../lib/inbox-stuck-list.ts';
 import { INPUT_STUCK_REF, StuckInputList } from '../lib/input-stuck-list.ts';
+import { stuckRowSourcesOf } from '../lib/stuck-work-rows.ts';
 import { BlessingTracker, WardenSweepService, type WardenSweepPorts, type WardenSweepSettings } from '../lib/sweep.ts';
 import { wardenTriggerEnabled } from '../lib/triggers.ts';
 import { hostLoad } from '../host-load.ts';
@@ -230,6 +231,8 @@ function register({
   // ... and the sweep run by the loop alone goes through ports that report each step as it settles (the watch's progress comes ONLY from
   // `run()`: a status read every few seconds must never hide a hung sweep). Nothing is refused or cancelled.
   const runService = new WardenSweepService(pulse.stepping(ports), settings, blessings);
+  // A ferret that stopped without saying done and has no lead is a row of the one "Stuck work" item (the loop's service ran the last look).
+  stuckRowSourcesOf(kernel).add({ rows: async () => [...runService.idleAloneRows(), ...service.idleAloneRows()] });
   const port: Partial<WardenApi> = {
     status: async scope => {
       const due = late.loop.nextDueAtMs();
