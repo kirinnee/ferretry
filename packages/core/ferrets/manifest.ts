@@ -92,6 +92,8 @@ export default definePlugin({
       panel('ferret.side', { id: 'instructions', order: 41 }),
       // A computer's first page (`docs/home-page.md`): who works, who needs the person, who rests and who stopped.
       panel('home.ferrets', { id: 'home-ferrets', order: 10 }),
+      // What a face a person chose is built from: five facts per ferret, no title (`app/features/face/face-feed-panel.tsx`, piece 7).
+      panel('face.feed', { id: 'face-feed', order: 10 }),
       // A ferret parked on the person that nobody else names gets a line in "Needs you", after the asks (order 10).
       panel('home.needs', { id: 'home-parked', order: 12 }),
     ],
