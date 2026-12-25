@@ -68,15 +68,31 @@ describe('GET /v1/questions', () => {
     const raise = async (kind: 'task' | 'notice', title: string) => {
       const key = `accounts.test:${kind}`;
       const id = await accounts.raise(
-        { kind, title, why: `Why ${title}.`, urgency: 2, about: { kind: 'ferret', ref: 'f1' }, raisedBy: 'daemon' },
+        {
+          kind,
+          title,
+          why: `Why ${title}.`,
+          howToResolve: `Do this for ${title}.`,
+          urgency: 2,
+          about: { kind: 'ferret', ref: 'f1' },
+          raisedBy: 'daemon',
+        },
         { requestId: `raise-${kind}`, raiseKey: key },
       );
-      await accounts.oneOff?.({ key, title, premise: `Why ${title}.`, context: '', after: 'It closes by itself.' });
+      await accounts.oneOff?.({
+        key,
+        title,
+        premise: `Why ${title}.`,
+        context: 'It waits.',
+        after: 'It closes by itself.',
+      });
       return id;
     };
     const approval = await raise('task', 'a sign-in to approve');
     await raise('notice', 'a prompt on the phone');
     expect(await w.titles()).toEqual(['a prompt on the phone']);
+    const [notice] = (await w.list()).json<OpenQuestions>().questions;
+    expect(notice?.howTo).toBe('Do this for a prompt on the phone.');
     // Once the question itself is gone, what is left of it is said again rather than lost.
     await accounts.close(approval, { reason: 'withdrawn' }, { requestId: 'close-it' });
     expect((await w.titles()).toSorted()).toEqual(['a prompt on the phone', 'a sign-in to approve']);

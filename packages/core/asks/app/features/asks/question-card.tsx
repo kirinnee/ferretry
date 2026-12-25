@@ -72,6 +72,9 @@ export function QuestionCard({ question, answer, onTask = false }: QuestionCardP
       </h3>
       <WorkProse docKey={`question:${id}:why`} text={agenda.premise} />
       {now === '' ? null : <WorkProse docKey={`question:${id}:now`} text={now} />}
+      {question.howTo === undefined ? null : (
+        <WorkProse docKey={`question:${id}:how`} text={`What to do: ${question.howTo}`} />
+      )}
       {onTask || agenda.links.tasks.length === 0 ? null : (
         <WorkProse
           docKey={`question:${id}:tasks`}

@@ -9,6 +9,8 @@ export interface OpenQuestion {
   /** When it was asked. */
   readonly at: string;
   readonly read: AgendaRead;
+  /** What to do about it, for one that is not answered here (a login that ended, a prompt on the phone): the words of the notice it stands for. */
+  readonly howTo?: string;
 }
 
 export interface OpenQuestions {

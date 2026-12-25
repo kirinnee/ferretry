@@ -258,7 +258,7 @@ export default implementDaemon(manifest, {
         ...requestRoutes(requests),
         ...questionRoutes({
           find: (query, raiser = 'asks') => v2.find(raiser, query),
-          raiseKeyOf: async ref => (await v2.view('asks').show(ref))?.raiseKey,
+          show: ref => v2.show(ref),
           readAgenda: (ref, options) => topics.readAgenda(ref, options),
           ferretsOf: context.ferretsOf,
         }),

@@ -326,10 +326,12 @@ describe('what a task asks, with Agenda off', () => {
       const got = await call(route, init);
       if (route !== 'GET /v1/questions') return got;
       const { questions, more } = got as unknown as OpenQuestions;
-      return { more, questions: questions.map(each => ({ ...each, read: { ...each.read, answering: true } })) };
+      const howTo = 'Sign in again under Settings.';
+      return { more, questions: questions.map(each => ({ ...each, howTo, read: { ...each.read, answering: true } })) };
     }) as typeof call;
     const root = await draw(<TaskQuestionsPanel client={w.client} daemon="alpha" task="F12" />);
     expect(root.textContent).toContain('Your answer is being put in place.');
+    expect(root.textContent).toContain('What to do: Sign in again under Settings.');
     expect(root.querySelectorAll('button')).toHaveLength(0);
   });
 });
