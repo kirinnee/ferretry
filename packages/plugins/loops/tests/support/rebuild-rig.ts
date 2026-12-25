@@ -21,6 +21,7 @@ import { createSeatWords } from '../../daemon/lib/rebuild/words.ts';
 import { RoundStore } from '../../daemon/lib/round-store.ts';
 import { Ledger } from '../../daemon/lib/rounds/ledger.ts';
 import { RunStore } from '../../daemon/lib/rounds/run-store.ts';
+import { StepFailing } from '../../daemon/lib/rounds/step-failing.ts';
 import { LoopsStore } from '../../daemon/lib/store.ts';
 import { Fakes } from './rounds-rig.ts';
 import { world } from './world.ts';
@@ -286,8 +287,14 @@ export async function rebuildRig(setup?: (fakes: LoopFakes) => void, config: Rou
     info: (what, detail) => void fakes.said.push(`${what} ${JSON.stringify(detail)}`),
     warn,
   });
+  const still = new StepFailing({
+    nowMs,
+    setReason: async (run, reason, requestId) => await runs.setReason(run, reason, requestId),
+    warn,
+  });
   const build = () =>
     new RebuildEngine({
+      still,
       rounds,
       runs,
       ledger,
@@ -349,6 +356,7 @@ export async function rebuildRig(setup?: (fakes: LoopFakes) => void, config: Rou
     seats,
     now,
     whyWaits,
+    still,
     history: new History(rounds, books),
     start,
     tick,

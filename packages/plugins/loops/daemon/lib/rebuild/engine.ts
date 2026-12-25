@@ -41,6 +41,7 @@ import { helpersLines } from '../rounds/ended-helpers.ts';
 import type { Epoch, Ledger, OutboxEntry } from '../rounds/ledger.ts';
 import type { RoundBoard, RoundCommands, RoundGit, RoundLimits, TaskFacts } from '../rounds/ports.ts';
 import type { RunStore } from '../rounds/run-store.ts';
+import { busyCauseOf, type StepFailing } from '../rounds/step-failing.ts';
 import type { BookStore } from './book-store.ts';
 import { History, checkpointOf, redOf } from './history.ts';
 import { type NeedFacts, designOf, needView, openNeeds } from './needs.ts';
@@ -80,6 +81,8 @@ export interface EngineDeps {
   readonly results: LoopResults;
   readonly family: LoopParts['family'];
   readonly settings: (project: string) => RebuildSettings;
+  /** Says on the run that it does not move, and since when; its item for the owner is raised from there. */
+  readonly still: Pick<StepFailing, 'failed' | 'leadUnread' | 'busy' | 'worked'>;
   /** A run changed: whoever shows where it stands reads it afresh. */
   readonly changed: (task: string) => void;
   readonly nowMs: () => number;
@@ -190,6 +193,8 @@ export class RebuildEngine {
   private readonly limitStops = new Map<string, { endedAt: number; tree: string; same: number; ranMs: number }>();
   /** The runs whose last step met a trouble. */
   private readonly troubled = new Set<string>();
+  /** The runs that do not move, by their last step: a trouble, a lead nobody can read, no room on the computer. */
+  private readonly stands = new Set<string>();
   /** Why a start is put off, as last heard; whoever shows where a loop is asks for it. */
   private readonly putOff = new Map<string, string>();
   /** The finished runs somebody still works for: asked again at every look, however long ago they ended. */
@@ -242,8 +247,10 @@ export class RebuildEngine {
           if (under !== undefined) [under.again, under.generation] = [false, run.generation];
           key = keyOf(run);
           this.troubled.delete(key);
+          this.stands.delete(key);
           const went = await this.step(run);
           if (!this.troubled.has(key)) this.troubles.delete(key);
+          if (!this.stands.has(key)) await this.deps.still.worked(run);
           if (went === 'waits' && this.driving.get(task)?.again !== true) break;
         }
       } catch (error) {
@@ -264,6 +271,8 @@ export class RebuildEngine {
     // Not even the run could be read: there is nothing to put a clock to, and nothing that could be ended.
     if (key === undefined) return;
     this.troubleSince(key, what);
+    const generation = this.driving.get(task)?.generation;
+    if (generation !== undefined) await this.deps.still.failed({ task, generation });
     if (!this.overdue(key, what)) return;
     try {
       const run = await this.deps.runs.get(task);
@@ -289,7 +298,11 @@ export class RebuildEngine {
     if (facts === undefined) return await this.end(run, 'stopped', `${run.task} is gone from the board`);
     // Gone only in a complete roster: while the records are still loading after a restart, the run stays exactly as it is.
     const lead = await ferrets.leadStanding(run.lead);
-    if (lead === 'unknown') return 'waits';
+    if (lead === 'unknown') {
+      this.stands.add(keyOf(run));
+      await this.deps.still.leadUnread(run);
+      return 'waits';
+    }
     if (lead === 'gone') return await this.end(run, 'stopped', `the lead ${run.lead} no longer exists`);
     if (facts.stage !== undefined && BUILT_STAGES.includes(facts.stage))
       return await this.end(run, 'completed', `${run.task} was moved to ${facts.stage} without this loop`);
@@ -969,6 +982,11 @@ export class RebuildEngine {
     const isNew = this.putOff.get(key) !== why;
     this.putOff.set(key, why);
     if (isNew) this.deps.changed(step.run.task);
+    const noRoom = busyCauseOf(why);
+    if (noRoom !== undefined) {
+      this.stands.add(key);
+      await this.deps.still.busy(step.run, noRoom);
+    }
     await this.tell(
       step,
       `waits:${role}`,
@@ -1002,6 +1020,8 @@ export class RebuildEngine {
   /** `then`: what the caller does when the time is over. */
   private async troubleOf(at: Pick<Step, 'run' | 'round'>, what: string, why: string, then: string): Promise<Went> {
     this.troubleSince(keyOf(at.run), what);
+    this.stands.add(keyOf(at.run));
+    await this.deps.still.failed(at.run);
     await this.tell(
       at,
       `trouble:${what}`,

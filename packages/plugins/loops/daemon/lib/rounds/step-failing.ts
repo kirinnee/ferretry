@@ -12,6 +12,7 @@
  */
 import { instantFromEpochMs } from '@ferretry/std';
 import type { RoundRunRow } from '../../../contract/index.ts';
+import { inLine } from '../rebuild/line-words.ts';
 import { pacificTime } from '../watch/wake.ts';
 
 export const STEP_FAILING_AFTER_MS = 5 * 60_000;
@@ -20,11 +21,25 @@ export const STUCK_ITEM_AFTER_MS = 45 * 60_000;
 
 type Run = Pick<RoundRunRow, 'task' | 'generation'>;
 
-/** Why a start was refused for lack of room: the four sentences of the machine's own hold (`machine-start-hold.ts`). */
+/** Why a start finds no room: the four reasons of the machine's own hold (`machine-start-hold.ts`). */
 export type BusyCause = 'disk' | 'memory' | 'daemon-memory' | 'load';
 
-/** The computer's own refusal, read back by its four known openings: anything else (a login that ended, a runtime that is gone) is not a busy computer. */
+/** What a ferret in the start line is said to stand in line for (Ferrets' `start-line.ts`); a test reads the words from there. */
+const LINES: readonly (readonly [string, BusyCause])[] = [
+  ['memory', 'memory'],
+  ['disk space', 'disk'],
+  ['the machine to', 'load'],
+  ['Ferretry to free its memory', 'daemon-memory'],
+];
+
+/**
+ * The computer has no room, read back from the words of a wait: the refusal's four known openings, or the start line's. Anything else (a
+ * login that ended, a runtime that is gone) is not a busy computer.
+ */
 export const busyCauseOf = (refusal: string): BusyCause | undefined =>
+  LINES.find(([what]) => refusal.startsWith(inLine(what)))?.[1] ?? refusedFor(refusal);
+
+const refusedFor = (refusal: string): BusyCause | undefined =>
   refusal.startsWith('The disk is nearly full;')
     ? 'disk'
     : refusal.startsWith('Memory is low;')

@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+import { lineWords } from '../../../../core/ferrets/daemon/lib/ferrets/start-line.ts';
+import { inLine, lineFor } from '../../daemon/lib/rebuild/line-words.ts';
 import {
   busyCauseOf,
   standstillLine,
@@ -136,6 +138,16 @@ describe('a computer with no room: a wait named by its cause, never a failed lau
     for (const [cause, sentence] of Object.entries(real)) expect(String(busyCauseOf(sentence))).toBe(cause);
     expect(busyCauseOf('no such runtime: claude-x')).toBeUndefined();
     expect(busyCauseOf('The provider is overloaded; try again later.')).toBeUndefined();
+  });
+
+  test.each([
+    ['memory', 'memory'],
+    ['disk', 'disk'],
+    ['load', 'load'],
+    ['delay', 'load'],
+    ['daemon', 'daemon-memory'],
+  ] as const)('a ferret that stands in the start line for %s is a computer with no room (%s)', (waitingFor, cause) => {
+    for (const ahead of [0, 2]) expect(busyCauseOf(inLine(lineFor(lineWords(waitingFor, ahead))))).toBe(cause);
   });
 
   test('each cause says what is true: a full disk is not "it starts by itself" without the way out', () => {

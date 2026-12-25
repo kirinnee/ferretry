@@ -13,6 +13,7 @@ import type { Ledger, PendingEntry } from '../rounds/ledger.ts';
 import type { RoundBoard, RoundCommands, RoundFerrets, RoundGit, RoundLimits } from '../rounds/ports.ts';
 import type { RunFamily } from '../rounds/run-family.ts';
 import type { RunStore } from '../rounds/run-store.ts';
+import type { StepFailing } from '../rounds/step-failing.ts';
 
 /** What the lead is told of a pass, asked when it is told. `undefined`: the pass is one of the loop before this one. */
 export type PassWords = (
@@ -33,6 +34,8 @@ export interface LoopParts {
   readonly ferrets: Pick<RoundFerrets, 'standing' | 'leadStanding'>;
   /** Stops what an ENDED run leaves behind, its seats and their helpers; this loop stops only what a finished round of a running one left. */
   readonly family: Pick<RunFamily, 'look' | 'helpersOf'>;
+  /** Says on a run that it does not move, and since when. */
+  readonly still: StepFailing;
 }
 
 // ── tries in git (`tries.ts`) ───────────────────────────────────────────────────────────────────────────────────────────

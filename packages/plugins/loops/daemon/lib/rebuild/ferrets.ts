@@ -7,6 +7,7 @@ import {
   type LaunchOrigin,
 } from '@ferretry/core-ferrets/contract';
 import { err, ok } from '@ferretry/std';
+import { lineFor } from './line-words.ts';
 import type { LoopFerrets, LoopParts, SeatLook, SeatStop } from './ports.ts';
 import type { MissingRuntimes } from './runtimes-here.ts';
 
@@ -14,13 +15,6 @@ const agent = (ferret: string): LaunchOrigin => ({ kind: 'agent', ferret: ferret
 
 /** Refusals that go by themselves: the start rules said not now, the login has nothing left, the machine is full and so is its line. */
 const WAITS: readonly string[] = ['refused', 'login_unavailable', 'runner_unavailable'];
-
-/**
- * The start line speaks in a whole phrase ("waits for memory, 2 ahead of it, starts by itself"); what is waited for stands between. Every
- * place that shows it says "waits for" itself, so the phrase whole would say it twice.
- */
-const lineFor = (condition: string): string =>
-  condition.replace(/^wait(?:s|ing) for /u, '').replace(/, starts by itself$/u, '');
 
 type Port = Pick<FerretsApi, 'start' | 'resume' | 'stop' | 'get' | 'children' | 'rosterComplete' | 'causes'>;
 

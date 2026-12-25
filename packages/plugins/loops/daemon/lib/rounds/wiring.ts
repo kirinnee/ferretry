@@ -41,6 +41,7 @@ import { readPlacement } from './placement.ts';
 import { OutboxDelivery } from './outbox-delivery.ts';
 import { RunStore } from './run-store.ts';
 import { RunsService } from './runs-service.ts';
+import { StepFailing } from './step-failing.ts';
 import type { LoopReadService } from '../rebuild/loop-read-service.ts';
 import { buildLoopRead } from '../rebuild/loop-read-wiring.ts';
 import type { TriesFor } from '../rebuild/ports.ts';
@@ -125,7 +126,12 @@ export function buildRounds(input: {
     info: (what, detail) => kernel.log.info(`loops: ${what}`, detail),
     warn,
   });
-  const rebuild = buildRebuild({ ...input, parts: { runs, ledger, board, git, commands, limits, ferrets, family } });
+  const still = new StepFailing({
+    nowMs: () => kernel.clock.nowMs(),
+    setReason: async (run, reason, requestId) => await runs.setReason(run, reason, requestId),
+    warn,
+  });
+  const rebuild = buildRebuild({ ...input, parts: { runs, ledger, board, git, commands, limits, ferrets, family, still } });
   const asks = () => uses.asks.current();
   // The item's title names the task by its own title (the owner reads only the agenda); a Board that is off leaves the plain sentence.
   const titleOf = async (task: string): Promise<string | undefined> => (await board.facts(task))?.title;
@@ -168,8 +174,9 @@ export function buildRounds(input: {
           await endedItems.reconcile(await endedLeads({ ledger, ferrets: needs.ferrets }));
           const active = await runs.active().catch(() => undefined);
           await stuckItems.reconcile({
-            stuck: [],
-            recovered: [],
+            // A run that ended while it stood still asks nobody any more.
+            stuck: still.stuckRuns().filter(run => active === undefined || active.some(each => each.task === run.task)),
+            recovered: still.recovered(),
             active: active === undefined ? undefined : new Set(active.map(run => run.task)),
           });
         } catch (error) {
