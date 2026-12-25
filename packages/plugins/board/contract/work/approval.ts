@@ -51,6 +51,11 @@ export const ApprovalInputSchema = z.strictObject({
   boundStated: z.boolean().default(false),
   /** The task is the mitigation an emergency's triage made (`work.origin.kind === 'mitigation'`): the model asks the owner only about what is hard to undo. */
   mitigation: z.boolean().default(false),
+  /**
+   * A make task that is tiny, low risk and all clear, and whose loop decision says yes (the owner, 24 Dec: "if user say loop then loop"):
+   * its three-line plan is taken at once and the rounds build it. Decided by the service from the stored triage and the decision file.
+   */
+  tinyWithLoop: z.boolean().optional(),
 });
 export type ApprovalInput = z.infer<typeof ApprovalInputSchema>;
 
@@ -70,7 +75,8 @@ export interface ApprovalReason {
     | 'discovery-in-bound'
     | 'discovery-no-bound'
     | 'plan-follows-spec'
-    | 'emergency-mitigation';
+    | 'emergency-mitigation'
+    | 'tiny-with-loop';
   readonly text: string;
 }
 
@@ -129,6 +135,16 @@ export const whoApproves = (input: ApprovalInput): ApprovalResult => {
         {
           code: 'emergency-mitigation',
           text: 'a reversible mitigation of an emergency runs on: only a step that cannot be undone needs the owner',
+        },
+      ],
+    };
+  if (input.kind === 'make' && input.tinyWithLoop === true)
+    return {
+      approver: 'none',
+      reasons: [
+        {
+          code: 'tiny-with-loop',
+          text: 'a tiny, low risk, clear task with "loop: yes": its three-line plan is taken at once, then the rounds build it',
         },
       ],
     };

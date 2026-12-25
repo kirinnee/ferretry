@@ -14,6 +14,8 @@ import {
   formatTaskRef,
   readWorkSpec,
   specTemplate,
+  TINY_TEMPLATE_NAME,
+  tinySpecTemplate,
   workWire,
 } from '../../contract/index.ts';
 import { explainingRefusals } from './board-refusal.ts';
@@ -90,8 +92,9 @@ export class SpecController {
 
   async spec(idText: string, flags: SpecFlags): Promise<void> {
     if (flags.template !== undefined) {
+      if (flags.template === TINY_TEMPLATE_NAME) return this.deps.output.success(tinySpecTemplate().trimEnd());
       const kind = WorkKindSchema.safeParse(flags.template);
-      if (!kind.success) return refuse(`--template takes a kind: ${WORK_KINDS.join(' | ')}`);
+      if (!kind.success) return refuse(`--template takes a kind: ${WORK_KINDS.join(' | ')} | ${TINY_TEMPLATE_NAME}`);
       return this.deps.output.success(specTemplate(kind.data).trimEnd());
     }
     if (idText === '') refuse(`name the task: ${this.deps.binary} task spec <id> --file spec.md`);

@@ -42,6 +42,7 @@ import {
   specIntent,
   specPhaseFacts,
   supersede as planSupersede,
+  tinyAndClear,
   triageDepth,
   validateSpec,
   whoApproves,
@@ -672,6 +673,9 @@ export class SpecService {
           crossedBound: work.spec?.boundCrossed === true || work.discovery?.outcome?.outcome === 'inconclusive',
           // The task a triage made to mitigate an emergency (E2 records it): only what is hard to undo comes to the owner.
           mitigation: work.origin?.kind === 'mitigation',
+          // Tiny and clear WITH "loop: yes": the three-line plan is taken at once, then rounds build it. A decision that cannot be read, or
+          // none, is not "yes": the task takes the plan and the yes it always took.
+          tinyWithLoop: work.kind === 'make' && tinyAndClear(work.triage) && (await this.loopIsYes(task.id)),
         },
         markdown,
       ),
@@ -805,6 +809,12 @@ export class SpecService {
         `the owner’s question about spec version ${String(spec.version)} could not be raised: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
+  }
+
+  /** Whether the loop decision of `id` says yes (none, or a file that cannot be read, is not yes). */
+  private async loopIsYes(id: TaskId): Promise<boolean> {
+    const decision = await this.ports.loops?.of(id).catch(() => undefined);
+    return decision !== undefined && decision !== 'unreadable' && decision.loop === 'yes';
   }
 
   /** The line of the loop decision for the plan item, or `undefined` (none made, or the file cannot be read: the item says nothing by guess). */
