@@ -62,25 +62,41 @@ function leaves(path: string, value: unknown): readonly string[] {
   return [`“${path}=${shown(value)}”`];
 }
 
-/** `short` when it is `long` with items left out and nothing else (the same order), as the items left out; else `undefined`. */
+/** An item that may name the next one (a flag, `X-Api-Key:`, `Bearer`): what stands behind it is never said without it. */
+const namesNext = (item: unknown): boolean =>
+  typeof item === 'string' && /^-|[:=]$|(?:^|\s)(?:Bearer|Basic)$/iu.test(item);
+/** Whether `item`, right behind `before`, would lose its name when said alone; a long flag (`--name`) names itself. */
+const needsName = (before: unknown, item: unknown): boolean =>
+  namesNext(before) && !(typeof item === 'string' && /^--[A-Za-z]/u.test(item));
+
+/** `short` when it is `long` with items left out and nothing else (the same order), as the items left out; else `undefined`, also when an item left out stood right behind a flag that stays. */
 function leftOut(long: readonly unknown[], short: readonly unknown[]): readonly unknown[] | undefined {
   const out: unknown[] = [];
   let at = 0;
+  let stayed: unknown;
   for (const item of long) {
-    if (at < short.length && same(item, short[at])) at += 1;
+    const stays = at < short.length && same(item, short[at]);
+    if (stays) at += 1;
+    else if (needsName(stayed, item)) return undefined;
     else out.push(item);
+    stayed = stays ? item : undefined;
   }
   return at === short.length ? out : undefined;
 }
 
 /**
  * How a list changed: items added at its end, items taken out, or (for any other change) the whole list now and before. An
- * item put anywhere but the end is the third kind, because in a command line the place decides.
+ * item put anywhere but the end is the third kind, because in a command line the place decides; so is one whose flag was there already.
  */
 export function listChange(path: string, was: readonly unknown[], now: readonly unknown[]): readonly string[] {
   if (same(was, now)) return [];
   const list = (items: readonly unknown[]): string => items.map(shown).join(' ');
-  if (was.length > 0 && now.length > was.length && same(now.slice(0, was.length), was))
+  if (
+    was.length > 0 &&
+    now.length > was.length &&
+    !needsName(was.at(-1), now[was.length]) &&
+    same(now.slice(0, was.length), was)
+  )
     return [`adds “${list(now.slice(was.length))}” at the end of ${path}`];
   const taken = now.length > 0 && now.length < was.length ? leftOut(was, now) : undefined;
   if (taken !== undefined) return [`takes “${list(taken)}” out of ${path}`];

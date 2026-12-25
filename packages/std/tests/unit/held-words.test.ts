@@ -107,6 +107,28 @@ describe('a list', () => {
     expect(listChange('x', ['a'], ['a'])).toEqual([]);
   });
 
+  test('an item behind one that names it is never said alone: the whole list is', () => {
+    for (const name of ['--api-key', '-u', 'X-Api-Key:', 'token=', 'Authorization: Bearer']) {
+      expect(listChange('x', [name], [name, 'word'])[0]).toStartWith('sets x to “');
+      expect(listChange('x', [name, 'word'], [name])[0]).toStartWith('sets x to “');
+      expect(listChange('x', [name, 'word', 'z'], [name, 'z'])[0]).toStartWith('sets x to “');
+    }
+    // A long flag names itself, also behind another one; a short word with one dash may be a value.
+    expect(listChange('x', ['--a'], ['--a', '--b'])).toEqual(['adds “--b” at the end of x']);
+    expect(listChange('x', ['--a'], ['--a', '-word'])).toEqual(['sets x to “--a -word” (it was “--a”)']);
+    // Both added, both taken out: the name stands with it.
+    expect(listChange('x', ['a'], ['a', '--api-key', 'word'])).toEqual(['adds “--api-key word” at the end of x']);
+    expect(listChange('x', ['a', '--api-key', 'word'], ['a'])).toEqual(['takes “--api-key word” out of x']);
+  });
+
+  test('a value that moves from one item to the next is seen', () => {
+    const hooks = (first: object, second: object) => ({ hooks: { Stop: [first, second] } });
+    const [one, two] = [{ command: 'guard' }, { command: 'log' }];
+    expect(wordsOf(settings(hooks(one, { ...two, timeout: 1 }), hooks({ ...one, timeout: 1 }, two)))).toBe(
+      'a changed settings item sets “hooks.Stop” to “{"command":"guard","timeout":1} {"command":"log"}” (it was “{"command":"guard"} {"command":"log","timeout":1}”)',
+    );
+  });
+
   test('a taken deny rule is named', () => {
     const rules = (deny: readonly string[]) => ({ permissions: { deny } });
     expect(wordsOf(settings(rules(['Bash(rm:*)', 'Read']), rules(['Read'])))).toBe(
