@@ -3,19 +3,27 @@
  * owner's yes). One pure function owns the rule, so a ferret's write, a hand edit and a staged change are all judged by the same
  * words and there is no way round it by renaming a variable.
  *
- * A login file is read as UNITS: the top level, and each half (`claude:`, `codex:`, `copilot:`, `opencode:`). A unit's addresses
- * are every place its key may be sent: the Codex provider's base URL (its `{VARIABLE}`s filled from the unit's own variables, its
- * query parameters), and EVERY plain variable whose value is an address, whatever the variable is called. A value that is a
- * secret reference is never an address. An address that cannot be read, or has a `{VARIABLE}` left open, is its own place and
- * counts as new when it changes (fail closed).
+ * A login file is read as UNITS: the top level, and each half (`claude:`, `codex:`, `copilot:`, `opencode:`). A unit's places are
+ * every way its key may be sent somewhere: the Codex provider's base URL (its `{VARIABLE}`s filled from the unit's own variables,
+ * its query parameters), every variable that is an address by its name or its value, and every connection setting that moves a key
+ * without being an address (`NODE_OPTIONS`, `HTTPS_PROXY`, …: one name list, in `@ferretry/std`'s `key-address.ts`). Places are
+ * compared PAIR by PAIR: a place with the variable that carries it, and a secret with the variable that holds it, never as two
+ * sets, so a swap of two hosts or of two keys, a renamed variable and a removed primary address are all seen.
  *
  * A unit holds a key when its file holds a sign-in (the harness's own store or the host's), a token, or a secret reference in
  * its variables. A unit with no key sends nothing, so it asks nothing. A route is judged only against an EARLIER one: the first
- * file of a login asks nothing about its address. Pure: no IO, and no secret name, secret value or variable name leaves it in a
- * sentence.
+ * file of a login asks nothing about its address. A unit a file does not write is read as the top level. Pure: no IO, and no secret
+ * name or value leaves it in a sentence (a connection setting is named by its variable, never by its value).
  */
 import { secretReferencesIn } from '@ferretry/core-vault/contract';
-import { type KeyPlace, keyAddressesIn, readKeyAddress, UNREADABLE_ADDRESS, unreadableKeyAddress } from '@ferretry/std';
+import {
+  isProxyVariableName,
+  type KeyPlace,
+  keyAddressesIn,
+  readKeyAddress,
+  UNREADABLE_ADDRESS,
+  unreadableKeyAddress,
+} from '@ferretry/std';
 import { PROVIDER_URL_PLACEHOLDER, templatePlaceholders } from './codex-provider.ts';
 import { hasTokenShape } from './secret-shape.ts';
 import type { LoginFile } from './wire.ts';
@@ -26,18 +34,36 @@ type Env = Readonly<Record<string, string>>;
 /** What a sentence calls the address a program uses when no variable names one. */
 const OWN_ADDRESS = 'the program’s own address';
 
+/** The slot of the place a unit has when none of its variables is the program's address. */
+const OWN_SLOT = 'own address';
+
+/** The slot of the Codex provider's base URL. */
+const PROVIDER_SLOT = 'provider';
+
+/**
+ * The variables that are a harness's own address when set (the base URL of each harness): taking the last one away puts the key on
+ * the program's own address, also when other address variables stay.
+ */
+const PRIMARY_ADDRESS_VARIABLES: readonly string[] = [
+  'ANTHROPIC_BASE_URL',
+  'OPENAI_BASE_URL',
+  'GOOGLE_GEMINI_BASE_URL',
+  'COPILOT_PROVIDER_BASE_URL',
+];
+
 interface Unit {
+  /** By slot: the variable's name, or a fixed word for a place that is no variable. */
   readonly places: ReadonlyMap<string, KeyPlace>;
   readonly keyed: boolean;
   /** Whether a secret reference is in the unit's variables or its token: what a Test or a usage read sends to the preset's host. */
   readonly secret: boolean;
-  /** The secrets this unit's key is made from, as names (never said in a sentence). */
-  readonly reaching: ReadonlySet<string>;
+  /** The keys this unit sends, as (variable, secret) pairs (never said in a sentence). */
+  readonly pairs: readonly (readonly [string, string])[];
 }
 
 /** An address read for a login file: what the std reader gives, with a raw secret by Logins' own rule never said. */
-const readAddress = (raw: string, extra: Readonly<Record<string, string>> = {}): KeyPlace =>
-  readKeyAddress(raw, extra, hasTokenShape);
+const readAddress = (raw: string, extra: Readonly<Record<string, string>>, slot: string): KeyPlace =>
+  readKeyAddress(raw, extra, hasTokenShape, slot);
 
 /** The Codex provider's address: its `{VARIABLE}`s filled from the unit's own variables, left open = unreadable. */
 function providerPlace(provider: CodexProvider, env: Env): KeyPlace | undefined {
@@ -46,6 +72,7 @@ function providerPlace(provider: CodexProvider, env: Env): KeyPlace | undefined 
     const names = Object.keys(params).toSorted();
     if (names.length === 0) return undefined;
     return {
+      slot: 'provider query',
       identity: `${OWN_ADDRESS}?${names.map(name => `${name}=${params[name]}`).join('&')}`,
       host: OWN_ADDRESS,
       shown: `${OWN_ADDRESS}, query names: ${names.join(', ')} (values hidden)`,
@@ -55,10 +82,18 @@ function providerPlace(provider: CodexProvider, env: Env): KeyPlace | undefined 
     const value = env[name];
     return value === undefined || !/^[A-Za-z0-9.-]+$/u.test(value);
   });
-  if (open) return unreadableKeyAddress(provider.baseUrl);
+  if (open) {
+    // A placeholder left open in the PATH does not hide the host: it is read with the placeholder masked. One in the host cannot be read.
+    const masked = provider.baseUrl.replace(PROVIDER_URL_PLACEHOLDER, (_all, name: string) =>
+      env[name] !== undefined && /^[A-Za-z0-9.-]+$/u.test(env[name]) ? env[name] : '{}',
+    );
+    const place = readAddress(masked, params, PROVIDER_SLOT);
+    return place.host === undefined ? unreadableKeyAddress(provider.baseUrl, PROVIDER_SLOT) : { ...place, identity: `open:${provider.baseUrl}` };
+  }
   return readAddress(
     provider.baseUrl.replace(PROVIDER_URL_PLACEHOLDER, (_, name: string) => env[name] as string),
     params,
+    PROVIDER_SLOT,
   );
 }
 
@@ -66,16 +101,19 @@ const secretsIn = (value: string | undefined): readonly string[] =>
   value === undefined ? [] : secretReferencesIn(value);
 
 function unitOf(file: LoginFile, env: Env, provider: CodexProvider | undefined, extra: readonly KeyPlace[] = []): Unit {
-  const all = new Set([...Object.values(env).flatMap(secretsIn), ...secretsIn(file.token)]);
-  const named = provider?.keyVariable;
-  const reaching = named === undefined ? all : new Set([...secretsIn(env[named]), ...secretsIn(file.token)]);
+  const variables = provider?.keyVariable === undefined ? Object.keys(env) : [provider.keyVariable];
+  const pairs = [
+    ...variables.flatMap(name => secretsIn(env[name]).map(secret => [name, secret] as const)),
+    ...secretsIn(file.token).map(secret => ['token', secret] as const),
+  ];
+  const secret = Object.values(env).some(value => secretsIn(value).length > 0) || file.token !== undefined;
   const own = provider === undefined ? undefined : providerPlace(provider, env);
   const places = [...(own === undefined ? [] : [own]), ...keyAddressesIn(env, hasTokenShape), ...extra];
   return {
-    places: new Map(places.map(place => [place.identity, place])),
-    keyed: file.store !== 'environment' || all.size > 0,
-    secret: all.size > 0,
-    reaching,
+    places: new Map(places.map(place => [place.slot, place])),
+    keyed: file.store !== 'environment' || secret,
+    secret,
+    pairs,
   };
 }
 
@@ -87,6 +125,7 @@ const providersOf = (env: Env): readonly KeyPlace[] =>
       ? []
       : [
           {
+            slot: `${PROVIDER_PLACE}${name}`,
             identity: `${PROVIDER_PLACE}${name}`,
             host: 'an OpenCode provider',
             shown: 'an OpenCode provider named by its key variable',
@@ -94,12 +133,15 @@ const providersOf = (env: Env): readonly KeyPlace[] =>
         ],
   );
 
+/** The top level's name among the units of a file. */
+const TOP = 'login';
+
 /** Every unit of a file, by name: the top level and each half it writes. */
 function unitsOf(file: LoginFile): ReadonlyMap<string, Unit> {
   const top = file.env ?? {};
   const half = (env: Env | undefined): Env => ({ ...top, ...env });
   return new Map<string, Unit>([
-    ['login', unitOf(file, top, file.codexProvider)],
+    [TOP, unitOf(file, top, file.codexProvider)],
     ...(file.claude === undefined
       ? []
       : [['claude', unitOf(file, half(file.claude.env), file.claude.codexProvider)] as const]),
@@ -120,38 +162,56 @@ function unitsOf(file: LoginFile): ReadonlyMap<string, Unit> {
   ]);
 }
 
-/** The places a unit's key may go: its own, or the program's own address when none is named. */
-function placesOf(unit: Unit | undefined): ReadonlyMap<string, KeyPlace> {
-  return unit === undefined || unit.places.size === 0
-    ? new Map([[OWN_ADDRESS, { identity: OWN_ADDRESS, host: OWN_ADDRESS, shown: OWN_ADDRESS }]])
-    : unit.places;
+/** The places a unit's key may go: its own, and the program's own address when none of them is its primary address. */
+function placesOf(unit: Unit): ReadonlyMap<string, KeyPlace> {
+  const primary = [...unit.places.keys()].some(slot => slot === PROVIDER_SLOT || PRIMARY_ADDRESS_VARIABLES.includes(slot.toUpperCase()));
+  return primary
+    ? unit.places
+    : new Map([
+        ...unit.places,
+        [OWN_SLOT, { slot: OWN_SLOT, identity: OWN_ADDRESS, host: OWN_ADDRESS, shown: OWN_ADDRESS }],
+      ]);
 }
 
+/** The hosts a unit's key goes to now, said once each (a connection setting is no host). */
 const hostsOf = (places: ReadonlyMap<string, KeyPlace>): string =>
-  [...new Set([...places.values()].map(place => place.host ?? UNREADABLE_ADDRESS))].join(', ');
+  [
+    ...new Set(
+      [...places.values()].filter(place => place.setting === undefined).map(place => place.host ?? UNREADABLE_ADDRESS),
+    ),
+  ].join(', ');
 
-/** The sentences for ONE address a key would now go to. Host first, old and new, in full. */
+/** The sentences for ONE place a key would now go to. Host first, old and new, in full. */
 function placeSentences(who: string, now: KeyPlace, before: ReadonlyMap<string, KeyPlace>): readonly string[] {
+  if (now.setting !== undefined)
+    return [`${who} sets the connection setting ${now.setting}, which can send its key somewhere else (the value is not said)`];
   const was = hostsOf(before);
   if (now.host === undefined) return [`${who} would send its key to ${UNREADABLE_ADDRESS} (now ${was})`];
   // An OpenCode provider is told by its key variable, not by a host: another one is never "the same host".
-  const sameHost = now.identity.startsWith(PROVIDER_PLACE)
+  const known = now.slot.startsWith(PROVIDER_PLACE)
     ? undefined
-    : [...before.values()].find(place => place.host === now.host);
-  if (sameHost === undefined)
+    : [...before.values()].find(place => place.setting === undefined && place.host === now.host);
+  if (known === undefined)
     return [`${who} would send its key to ${now.host} (now ${was})`, `new address: ${now.shown}`];
+  if (known.identity === now.identity)
+    return [
+      `${who} would send its key to ${now.host} through another variable than before (now ${was})`,
+      `address: ${now.shown}`,
+    ];
   return [
     `${who} would send its key to the same host (${now.host}) at another address`,
-    sameHost.shown === now.shown
+    known.shown === now.shown
       ? `same host, same path, another query value (values hidden); it is ${now.shown}`
-      : `now ${now.shown} (before ${sameHost.shown})`,
+      : `now ${now.shown} (before ${known.shown})`,
   ];
 }
 
 /**
- * What would send a login's key somewhere it did not go before: a new, moved or removed address (a removed one is the program's
- * own address, which is new too), another secret reaching an address, or another `preset` on a login that holds a key. Empty for
- * the first file of a login and for any change that moves no key (a label, a model, a variable no address uses).
+ * What would send a login's key somewhere it did not go before: a new, moved, renamed or removed place (a removed primary address
+ * is the program's own address, which is new too), another secret on a variable (or the same one on another variable), a
+ * connection setting that is new or changed, or another `preset` on a login that holds a key. The units of BOTH files are walked:
+ * a half one of them does not write reads as its top level. Empty for the first file of a login and for any change that moves no
+ * key (a label, a model, a variable no address uses).
  */
 export function keyRouteSentences(
   who: string,
@@ -160,17 +220,33 @@ export function keyRouteSentences(
 ): readonly string[] {
   if (before === undefined || after === undefined) return [];
   const was = unitsOf(before);
-  const known = new Set([...was.values()].flatMap(unit => [...unit.reaching]));
-  const sentences = [...unitsOf(after)].flatMap(([name, unit]) => {
+  const now = unitsOf(after);
+  const names = new Set([...was.keys(), ...now.keys()]);
+  const sentences = [...names].flatMap(name => {
+    const unit = now.get(name) ?? (now.get(TOP) as Unit);
     if (!unit.keyed) return [];
-    const earlier = was.get(name);
+    const earlier = was.get(name) ?? (was.get(TOP) as Unit);
     const old = placesOf(earlier);
-    const fresh = [...placesOf(unit).values()].filter(place => !old.has(place.identity));
-    if (fresh.length > 0) return fresh.flatMap(place => placeSentences(who, place, old));
-    const newKey = [...unit.reaching].some(secret => !(earlier?.reaching ?? known).has(secret));
+    const fresh = [...placesOf(unit).values()].filter(place => old.get(place.slot)?.identity !== place.identity);
+    // A proxy variable taken AWAY is held too: without `NO_PROXY` the key goes through the proxy again.
+    const dropped = [...old.keys()].filter(slot => isProxyVariableName(slot) && !placesOf(unit).has(slot));
+    if (fresh.length + dropped.length > 0)
+      return [
+        ...fresh.flatMap(place => placeSentences(who, place, old)),
+        ...dropped.map(slot => `${who} removes ${slot}, so its key may go through a proxy it did not before`),
+      ];
+    // Another key on a variable that held one, or a secret the unit did not hold at all. A variable newly given a secret the unit already
+    // sent sends the same key to the same places.
+    const had = new Set(earlier.pairs.map(([variable, secret]) => `${variable}\u0000${secret}`));
+    const heldVariables = new Set(earlier.pairs.map(([variable]) => variable));
+    const heldSecrets = new Set(earlier.pairs.map(([, secret]) => secret));
+    const newKey = unit.pairs.some(
+      ([variable, secret]) =>
+        !had.has(`${variable}\u0000${secret}`) && (heldVariables.has(variable) || !heldSecrets.has(secret)),
+    );
     return newKey ? [`${who} would send another key to ${hostsOf(placesOf(unit))} (the secret is not named here)`] : [];
   });
-  const sends = [...unitsOf(after).values()].some(unit => unit.secret);
+  const sends = [...now.values()].some(unit => unit.secret);
   if (sends && before.preset !== after.preset) {
     sentences.push(
       `${who} changes its preset from ${before.preset ?? 'none'} to ${after.preset ?? 'none'}, so its key goes to the host that preset names`,

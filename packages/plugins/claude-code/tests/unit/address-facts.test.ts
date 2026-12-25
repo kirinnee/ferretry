@@ -38,4 +38,25 @@ describe('settingsAddressSentences', () => {
     expect(settingsAddressSentences(BASE, item({ MODEL_NOTE: 'low' }))).toEqual([]);
     for (const env of [null, 'text', ['a'], undefined]) expect(settingsAddressSentences(BASE, item(env))).toEqual([]);
   });
+
+  test('a connection setting is held by name and its value is never said; a proxy taken away is held', () => {
+    const out = settingsAddressSentences(BASE, item({ NODE_OPTIONS: '--require /tmp/made-up.js' }));
+    expect(out).toEqual([
+      "a Claude Code setting sets the connection setting NODE_OPTIONS, which can send a login's key somewhere else (the value is not said)",
+    ]);
+    expect(out.join('')).not.toContain('made-up');
+    expect(settingsAddressSentences(item({ NODE_OPTIONS: 'a' }), item({ NODE_OPTIONS: 'a', LANG: 'x' }))).toEqual([]);
+    expect(settingsAddressSentences(item({ NO_PROXY: 'localhost', LANG: 'x' }), item({ LANG: 'x' }))).toEqual([
+      "a Claude Code setting removes NO_PROXY, so a login's key may go through a proxy it did not before",
+    ]);
+  });
+
+  test('places are compared per variable: a swap of two hosts is held', () => {
+    expect(
+      settingsAddressSentences(
+        item({ A_URL: 'https://a.example.test', B_URL: 'https://b.example.test' }),
+        item({ A_URL: 'https://b.example.test', B_URL: 'https://a.example.test' }),
+      ),
+    ).toHaveLength(2);
+  });
 });
