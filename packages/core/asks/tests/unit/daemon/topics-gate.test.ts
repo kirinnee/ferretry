@@ -23,8 +23,7 @@ const topicsOn = implementDaemon(
 async function ownerSaysOwn(plugins: Parameters<typeof testHost>[0]['plugins']) {
   const host = await testHost({ plugins, fakes: { gate: new FakeGate() }, everyDirectory: true });
   const transport = host.provided(AsksPortV2, 'asks');
-  if (!transport.oneOff || !transport.topicFields || !transport.setTopicAutonomy)
-    throw new Error('topic methods missing');
+  if (!transport.oneOff || !transport.topicFields) throw new Error('topic methods missing');
   const made = await transport.oneOff({ key: 'gate:topic', title: 'Topic', premise: 'Work', after: 'Continue' });
   const approval = await transport.raise(
     {

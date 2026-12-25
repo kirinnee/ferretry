@@ -12,7 +12,7 @@
 | **Off in simple mode** | everything else: agenda, board, mcp, voice, projects, warden, browsers, skills, usage, …                                                                                                                                                                                       | Not needed to chat                                                                                                                                       |
 
 A manifest says it is in the chat set with one flag, `chatSet: true` (`@ferretry/kernel/manifest`, `Manifest.chatSet`).
-It is on exactly the seventeen plugins above; the CLI test `daemon-simple.test.ts` pins the list. A chat-set member whose own UI the app hides in simple mode adds `simpleModeUi: 'hidden'` (below); today `terminals`, `connections` and `chatgpt-signin`.
+It is on exactly the eighteen plugins above; the CLI test `daemon-simple.test.ts` pins the list. A chat-set member whose own UI the app hides in simple mode adds `simpleModeUi: 'hidden'` (below); today `terminals`, `connections` and `chatgpt-signin`.
 
 > This section belongs in `docs/code-plugins.md`; move it there when P1a (which creates that file) merges.
 
