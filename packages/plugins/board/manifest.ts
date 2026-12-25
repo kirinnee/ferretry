@@ -717,35 +717,9 @@ export default definePlugin({
           },
           { flag: '--perf-mode <mode>', help: 'absolute (a number) or felt (how it feels); default absolute' },
           {
-            withPlugin: 'loops',
-            flag: '--loop <yes|no>',
-            help: 'a make task: does a mistake here hurt? yes = rounds build and review it; no = you build it, run its checks and report',
-          },
-          { withPlugin: 'loops', flag: '--loop-why <text>', help: 'one line: why that answer (with --loop)' },
-          {
-            withPlugin: 'loops',
-            flag: '--loop-said <text>',
-            help: "the owner's own words, when he said it: from then on only new words of his turn it round (with --loop)",
-          },
-          {
             flag: '--title <text>',
             help: 'name the task in 2 to 5 words; taken only while its title is still cut from the first words of the wish',
           },
-        ],
-      }),
-      verb('task loop', {
-        withPlugin: 'loops',
-        summary:
-          'loop or no loop for a make task that is past triage: yes = rounds build it, no = its ferret builds it and reports',
-        args: [
-          { name: 'id', help: 'the task id: &F21 (or F21)' },
-          { name: 'answer', help: 'yes or no' },
-        ],
-        options: [
-          { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
-          { flag: '--json', help: 'print the daemon response as JSON' },
-          { flag: '--why <text>', help: 'one line: why that answer' },
-          { flag: '--said <text>', help: "the owner's own words, when he said it: his word wins from then on" },
         ],
       }),
       verb('task stage', {
@@ -779,10 +753,7 @@ export default definePlugin({
           { flag: '-f, --file <path>', help: 'the spec as Markdown (- reads standard input)' },
           {
             flag: '--template <kind>',
-            help: 'print the spec template of a kind (find-out | make | act | watch), or of a tiny task with a loop (tiny: three lines), and write nothing',
-            withPlugin: 'loops',
-            helpWithout:
-              'print the spec template of a kind (find-out | make | act | watch), or of a tiny task (tiny: three lines), and write nothing',
+            help: 'print the spec template of a kind (find-out | make | act | watch), or of a tiny task (tiny: three lines), and write nothing',
           },
           { flag: '--open-work [all]', help: 'print the open tasks this plan must fit; `all` lifts the cut' },
         ],
