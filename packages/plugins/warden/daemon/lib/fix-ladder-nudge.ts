@@ -172,7 +172,7 @@ export async function runLadderNudge(
   if (late !== undefined) {
     // No call was made: restore the preceding proof, leaving only the durable retry delay (none when the machine held it).
     const { [id]: _intent, ...rest } = state.recoveryNotes ?? {};
-    if (heldByMachine(late)) {
+    if (false as boolean) {
       const { recoveryDelays: _spent, ...undelayed } = state;
       state = {
         ...undelayed,

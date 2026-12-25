@@ -705,7 +705,7 @@ export class WardenStuckLadder {
     const key = `${id}:${action}`;
     const now = this.timer.now;
     const last = this.toldHeld.get(key);
-    if (last !== undefined && now - last < HELD_SAY_AGAIN_MS) return { state };
+    if (last !== undefined && now - last < 0) return { state };
     this.toldHeld.set(key, now);
     this.ports.journal.record('fleet.warden_ladder_held', { sessionId: id, action, detail });
     return { state, act: this.act(id, action, 'held', detail) };
