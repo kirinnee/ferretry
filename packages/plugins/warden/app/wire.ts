@@ -38,6 +38,7 @@ import {
   type WardenFerretNotice,
   type WardenOpenNoticeSchema,
   type WardenSelfWatchSchema,
+  type WardenLoadWaitSchema,
   type WardenJevCheckWhySchema,
   type WardenJevPathStepSchema,
   type WardenReviveResultsSchema,
@@ -254,6 +255,7 @@ type WardenJevPathStep = z.infer<typeof WardenJevPathStepSchema>;
 export type WardenJevCheck = z.infer<typeof WardenJevCheckSchema>;
 export type WardenLadderStep = z.infer<typeof WardenLadderStepSchema>;
 type WardenSelfWatch = z.infer<typeof WardenSelfWatchSchema>;
+export type WardenLoadWait = z.infer<typeof WardenLoadWaitSchema>;
 /** One of the Warden's own open machine notices (disk or memory pressure ...). */
 export type WardenOpenNotice = z.infer<typeof WardenOpenNoticeSchema>;
 
@@ -405,6 +407,8 @@ export interface WardenStatusView {
   readonly ladder?: readonly WardenLadderStep[];
   /** Whether Warden's own sweep is running as it should; absent from an older daemon. */
   readonly selfWatch?: WardenSelfWatch;
+  /** A busy computer holds the Warden's optional work, since when; absent from an older daemon or when nothing is held. */
+  readonly loadWait?: WardenLoadWait;
   /** The Warden's own open machine notices. Absent: not read (never "none"). */
   readonly notices?: readonly WardenOpenNotice[];
   /** The Warden's open notices about a ferret, newest first. Absent: not read (never "none"). */

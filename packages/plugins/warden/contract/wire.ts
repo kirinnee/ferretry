@@ -750,6 +750,17 @@ export const WardenSelfWatchSchema = z.strictObject({
 });
 export type WardenSelfWatch = z.infer<typeof WardenSelfWatchSchema>;
 
+/**
+ * The busy computer is holding the Warden's optional work (closer looks, login renewals, automatic restarts), since when and why: `load`
+ * is the load average, `stall` a pressure stall. Absent: it is not held (or an older daemon). It goes by itself; no item, no push.
+ */
+export const WardenLoadWaitSchema = z.strictObject({
+  /** Absent when the daemon came into a busy computer and cannot know when it began: no hour is said rather than a wrong one. */
+  since: InstantSchema.optional(),
+  reason: z.enum(['load', 'stall']),
+});
+export type WardenLoadWait = z.infer<typeof WardenLoadWaitSchema>;
+
 /** One of the Warden's own open notices about the machine (disk or memory pressure ...), in the words the Inbox shows. */
 export const WardenOpenNoticeSchema = z.strictObject({
   id: z.string().min(1),
@@ -802,6 +813,8 @@ export const WardenStatusViewSchema = z.looseObject({
   jevChecks: z.array(WardenJevCheckSchema).optional(),
   /** Whether Warden's own sweep is running as it should. Absent from an older daemon: nothing is said, as before. */
   selfWatch: WardenSelfWatchSchema.optional(),
+  /** Whether a busy computer holds the Warden's optional work right now, and since when. Absent from an older daemon: nothing is said. */
+  loadWait: WardenLoadWaitSchema.optional(),
   /**
    * The Warden's own OPEN machine notices (owner view only). Absent means "not read" (a ferret's view, or Asks could not be
    * read), NEVER "none": a surface that says "no notifications" must have an array, empty or not.

@@ -1,5 +1,5 @@
 import type { FerretId } from '@ferretry/core-ferrets/contract';
-import { milliseconds } from '@ferretry/std';
+import { instantFromEpochMs, milliseconds } from '@ferretry/std';
 import { boardReader } from '../board.ts';
 import { StateMachineMembers, StateOutageStore, StateWardenJevCheckLog } from '../adapters/index.ts';
 import { exchangeSends, limitedFerrets, withLiveness, withRateLimited } from '../fleet.ts';
@@ -61,6 +61,7 @@ function register({
     WardenBindings,
     | 'investigationsHeld'
     | 'selfWatch'
+    | 'loadWait'
     | 'facts'
     | 'stuckPorts'
     | 'waitingForReset'
@@ -209,8 +210,18 @@ function register({
       // The Warden's own open notices, read from Asks now; a read that fails says nothing (unknown), never "none".
       const notices = scope === undefined ? await agenda.openMachineNotices().catch(() => undefined) : undefined;
       const ferretNotices = scope === undefined ? await agenda.openFerretNotices().catch(() => undefined) : undefined;
+      // Whether a busy computer holds the optional work (owner's view only), and since when, if this daemon knows it.
+      const busy = scope === undefined ? late.loadWait() : undefined;
       const seen = {
         ...view,
+        ...(busy === undefined
+          ? {}
+          : {
+              loadWait: {
+                reason: busy.reason,
+                ...(busy.since === undefined ? {} : { since: instantFromEpochMs(busy.since) }),
+              },
+            }),
         ...(notices === undefined ? {} : { notices: [...notices] }),
         ...(ferretNotices === undefined ? {} : { ferretNotices: [...ferretNotices] }),
       };

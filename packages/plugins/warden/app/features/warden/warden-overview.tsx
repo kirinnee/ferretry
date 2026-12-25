@@ -32,6 +32,7 @@ import {
   wardenStatusLine,
   watchingRows,
 } from './warden-overview-model.ts';
+import { LoadWaitLine } from './warden-load-wait.tsx';
 import { OpenNotices } from './warden-open-notices.tsx';
 import { InvestigationList, WatchingList } from './warden-rows.tsx';
 import { WardenStatsPanel } from './warden-stats.tsx';
@@ -143,6 +144,7 @@ export function WardenOverview({
           </p>
         )}
         <InboxLine connection={connection} attention={agenda} status={status} onNavigate={onNavigate} />
+        <LoadWaitLine wait={statusView?.loadWait} />
         <OpenNotices notices={statusView?.notices} />
       </header>
 
