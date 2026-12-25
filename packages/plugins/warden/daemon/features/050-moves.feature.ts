@@ -10,8 +10,6 @@ import { WARDEN_SWEEP_ORIGIN } from '../lib/remedy.ts';
 import { EMPTY_AUTO_MOVE_MEMORY, parseAutoMoveMemory, waitingFerrets } from '../lib/auto-move.ts';
 import { WardenAutoMoveService } from '../lib/auto-move-service.ts';
 import { gated } from '../lib/offline-guard.ts';
-import { DrivenKeys } from '../lib/driven-keys.ts';
-import { transcriptQuietSinceCut } from '../quiet-since-cut.ts';
 import { stopJobsNotBuilt } from '../lib/auto-move-ports.ts';
 import { parseStoredWardenConfig } from '../lib/config.ts';
 import { type WardenContext, type WardenBindings, scalars } from './shared.ts';
@@ -21,7 +19,6 @@ function register({
   host,
   kernel,
   ferrets,
-  conversation,
   asks,
   nowMs,
   agenda,
@@ -36,7 +33,6 @@ function register({
   | 'host'
   | 'kernel'
   | 'ferrets'
-  | 'conversation'
   | 'asks'
   | 'nowMs'
   | 'agenda'
@@ -45,7 +41,7 @@ function register({
   | 'configStore'
   | 'remedies'
   | 'ladderHeld'
-> & { readonly late: Pick<WardenBindings, 'leadMemory' | 'leadTeller' | 'outage' | 'driven'> }) {
+> & { readonly late: Pick<WardenBindings, 'leadMemory' | 'leadTeller' | 'outage'> }) {
   // ── auto-move: a ferret on a login that hit its limit goes to one with room (`auto-move-service.ts`) ────────────────
   // No Jev, no investigation, no spend: a rule over recorded facts and the owner's `autoMove` setting. The act is
   // Ferrets' own move (same session, same conversation), under its own safety check and NEVER forced; the Warden only
@@ -186,12 +182,6 @@ function register({
     resume: async (sessionId, message) => {
       await remedies.resume(sessionId, message, WARDEN_SWEEP_ORIGIN);
     },
-    // A ferret the owner drives is told to go on only where nobody wrote since its limit cut it, behind the screen proof.
-    quietSinceCut: async sessionId => await transcriptQuietSinceCut(conversation, sessionId as FerretId),
-    driven: new DrivenKeys(
-      () => late.driven,
-      async sessionId => (await ferrets.get(sessionId as FerretId))?.mode,
-    ),
     agentOf: async sessionId => {
       const ferret = await ferrets.get(sessionId as FerretId).catch(() => undefined);
       return ferret === undefined ? undefined : (ferret.runtime ?? ferret.harness);

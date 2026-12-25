@@ -1,7 +1,6 @@
 import type { WardenAutoMoveTrigger, WardenConfig } from './protocol.ts';
 import type { AgentJob } from './foreign.ts';
 import type { AutoMoveSubject } from './auto-move.ts';
-import { drivenMayRun } from './interactive-gate.ts';
 import { dayTimeOf } from './time.ts';
 
 /** Reasons that end an episode: nothing is tried again until the ferret is on another login or off its limit. */
@@ -30,6 +29,9 @@ const commandList = (jobs: readonly AgentJob[]): string =>
 
 /** What happens to a ferret that has nowhere to go: it waits, and when it carries on by itself. */
 export function stayPutWords(subject: AutoMoveSubject, config: WardenConfig, nowMs: number): string {
+  // An interactive ferret is a person's own terminal: the Warden never hands it a turn, so it promises none.
+  if (subject.mode === 'interactive' && subject.resetAt !== undefined)
+    return `It stays where it is; you can resume it yourself after ${dayTimeOf(subject.resetAt)}.`;
   if (subject.resetAt === undefined || !config.mayActAlone.resume)
     return 'It stays where it is; resume it yourself when the limit is over.';
   return subject.resetAt > nowMs
@@ -48,7 +50,7 @@ export function resetFacts(
   if (subject.resetAt === undefined || subject.resetAt <= nowMs) return {};
   return {
     resetAt: subject.resetAt,
-    ...(drivenMayRun('go-on-at-reset', subject.mode) && config.mayActAlone.resume ? { resumesItself: true } : {}),
+    ...(subject.mode === 'auto' && config.mayActAlone.resume ? { resumesItself: true } : {}),
   };
 }
 

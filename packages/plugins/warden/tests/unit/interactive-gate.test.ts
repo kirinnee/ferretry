@@ -37,8 +37,6 @@ describe('the table', () => {
     const by = (rule: string): string[] => CHECKS.filter(check => check.driven === rule).map(check => check.id);
     should(by('runs')).eql([
       'move-off-login',
-      'go-on-at-reset',
-      'go-on-after-signin',
       'own-unsent-text',
       'stuck-queue',
       'known-screens',
@@ -54,6 +52,8 @@ describe('the table', () => {
       'leftover-browsers',
     ]);
     should(by('later')).eql([
+      'go-on-at-reset',
+      'go-on-after-signin',
       'trust-folder',
       'press-enter-no-choice',
       'dead-monitor-waits-wreckage',

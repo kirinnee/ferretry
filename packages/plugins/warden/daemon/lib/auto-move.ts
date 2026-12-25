@@ -50,7 +50,7 @@ import { FailedMovesSchema, LaunchReadHoldSchema, MoveRetrySchema } from './move
 import { moveEffortRefusal } from './move-effort.ts';
 import { QUOTA_RANK, quotaOf } from './foreign.ts';
 import { type PackFleetFacts, runtimeRefusal } from './foreign.ts';
-import { instantMs, latestInstantMs, resetInstantMs } from './time.ts';
+import { instantMs, resetInstantMs } from './time.ts';
 import { isTerminalStatus, WARDEN_LABEL, type WardenSessionView } from './types.ts';
 import type { FleetCredentialView } from './foreign-pack.ts';
 
@@ -80,13 +80,6 @@ export interface AutoMoveSubject {
   /** `login_ended` only: the login that ended, and the sign-in counter it ended at (the key of every effect). */
   readonly loginId?: string;
   readonly signIn?: number;
-  /**
-   * A turn runs, or began at or after the reset: Claude went on by itself, so a ferret the owner drives is never typed to
-   * (`go-on-at-reset`). Read from the same session record as the limit; absent when none of it is true.
-   */
-  readonly turnRunning?: true;
-  /** `login_ended` only: a turn was running when its login ended, so the sign-in found it cut (`go-on-after-signin`). */
-  readonly cut?: true;
 }
 
 /** A Warden, or anything a Warden started, is never moved: it is supervision, not work. */
@@ -112,9 +105,6 @@ export function subjectOf(view: WardenSessionView, trigger: WardenAutoMoveTrigge
   const { agent, harness } = view.config;
   if (agent === undefined || harness === undefined) return undefined;
   const resetAt = resetInstantMs(view.state.quota?.resetAt);
-  const turnAt = latestInstantMs(view.state.turnStateAt);
-  const turnRunning =
-    view.state.turnState === 'working' || (turnAt !== undefined && resetAt !== undefined && turnAt >= resetAt);
   return {
     id: view.config.id,
     agent,
@@ -123,7 +113,6 @@ export function subjectOf(view: WardenSessionView, trigger: WardenAutoMoveTrigge
     mode: view.config.mode,
     trigger,
     ...(resetAt === undefined ? {} : { resetAt }),
-    ...(turnRunning ? { turnRunning: true as const } : {}),
   };
 }
 
@@ -145,14 +134,7 @@ export function loginEndedSubjects(
     const own = facts.runtimes.find(runtime => runtimeNamed(runtime, subject.agent));
     const ended = own === undefined ? undefined : credentialOf(own, facts)?.ended;
     if (own === undefined || ended === undefined) return [];
-    return [
-      {
-        ...subject,
-        loginId: own.credential.id,
-        signIn: ended.signIn,
-        ...(view.state.turnState === 'working' ? { cut: true as const } : {}),
-      },
-    ];
+    return [{ ...subject, loginId: own.credential.id, signIn: ended.signIn }];
   });
 }
 
@@ -558,8 +540,6 @@ export interface LoginEndRecord {
   /** `intent` and `done`: the wrapper it was (to be) moved to. */
   readonly to?: string;
   readonly at: string;
-  /** A turn was running when the login ended (the sign-in then finds it cut). Absent: not known, so a driven ferret is not typed to. */
-  readonly cut?: true;
 }
 
 export interface AutoMoveMemory {
@@ -658,7 +638,6 @@ const LoginEndRecordSchema = z.object({
   phase: z.enum(['intent', 'done', 'parked']),
   to: z.string().min(1).optional(),
   at: Instant,
-  cut: z.literal(true).optional(),
 });
 
 const AutoMoveMemorySchema = z.object({

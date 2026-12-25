@@ -183,3 +183,54 @@ describe('the line of one key', () => {
     ]);
   });
 });
+
+describe('the stored lists (dominik’s read of 24 Dec 2026)', () => {
+  it('should lose no token when three holders of the same lists write at the same moment', async () => {
+    // Arrange: a memory whose read is slow, so a write from a stale read WOULD lose the other holders' tokens
+    const on = rig();
+    const slow = on.assist.memory;
+    const assist: DrivenAssist = {
+      ...on.assist,
+      memory: {
+        read: async () => {
+          const copy = await slow.read();
+          await new Promise(resolve => setTimeout(resolve, 5));
+          return copy;
+        },
+        write: members => slow.write(members),
+      },
+    };
+    const holders = ['moves', 'input', 'queue'].map(
+      () =>
+        new DrivenKeys(
+          () => assist,
+          async () => 'interactive' as const,
+        ),
+    );
+
+    // Act
+    await Promise.all(holders.map((keys, index) => keys.claim('f', `send-${index}`)));
+
+    // Assert
+    should(await Promise.all([0, 1, 2].map(index => holders[0]?.prior('f', `send-${index}`)))).eql([
+      'pending',
+      'pending',
+      'pending',
+    ]);
+  });
+
+  it('should keep a key token when many said and wait tokens come after it, and drop the oldest key tokens last', async () => {
+    // Arrange
+    const on = rig();
+    on.screens = 'unknown';
+    const keys = keysOf(on);
+    await keys.claim('f', 'send-1');
+
+    // Act
+    for (let index = 0; index < 30; index++) await keys.gate('own-unsent-text', 'f', `ep-${index}`);
+
+    // Assert
+    should(await keys.prior('f', 'send-1')).equal('pending');
+    should(on.store.f).have.length(20);
+  });
+});

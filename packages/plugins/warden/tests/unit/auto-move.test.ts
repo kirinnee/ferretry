@@ -100,36 +100,6 @@ describe('rateLimitedSubjects', () => {
     for (const subject of none) should(subject).not.have.property('resetAt');
   });
 
-  it('should say a turn runs or began at or after the reset, and nothing when the turn ended before it or no reset is shown', () => {
-    // Arrange
-    const reset = NOW + 60_000;
-    const at = (state: Record<string, unknown>) =>
-      subjectOf(
-        {
-          ...session('limited'),
-          state: { status: 'rate_limited', quota: { resetAt: reset }, ...state },
-        } as WardenSessionView,
-        'rate_limited',
-      );
-
-    // Assert
-    should(at({ turnState: 'working' })?.turnRunning).equal(true);
-    should(at({ turnState: 'your-turn', turnStateAt: new Date(reset).toISOString() })?.turnRunning).equal(true);
-    should(at({ turnState: 'your-turn', turnStateAt: new Date(reset - 1).toISOString() })).not.have.property(
-      'turnRunning',
-    );
-    should(at({ turnState: 'your-turn' })).not.have.property('turnRunning');
-    should(
-      subjectOf(
-        {
-          ...session('limited'),
-          state: { status: 'rate_limited', turnState: 'your-turn', turnStateAt: new Date(NOW).toISOString() },
-        } as WardenSessionView,
-        'rate_limited',
-      ),
-    ).not.have.property('turnRunning');
-  });
-
   it('should take none when rate limits are not a trigger', () => {
     // Act
     const subjects = rateLimitedSubjects([session('limited')], config({ when: ['budget_exceeded'] }));

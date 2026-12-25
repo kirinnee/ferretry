@@ -14,13 +14,12 @@ decision of 16 Dec ("only a fixed list of screens").
 date. Every place that used to read `mode === 'interactive'` asks `drivenMayRun(id, mode)`. A `later` row is a yes that is not
 built yet, so it runs for nobody driven: the table never says yes where the code says no.
 
-| Check                                                                                                                               | A driven ferret  |
-| ----------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
-| Move off a login at its limit or signed out; known dialogs with one safe answer; a safe command question; start a dead ferret again | runs             |
-| Ferretry's own message typed and not sent; messages stuck in Ferretry's queue                                                       | runs (this page) |
-| Going on at a limit's reset; going on after a sign-in (below)                                                                       | runs             |
-| "Trust this folder?"; "Press Enter to continue"; dead monitors, waits, wreckage; no sign of life; circles and a cut internet        | later            |
-| Idle, "are you done?", coaching, an overdue report, an unanswered question as "nobody looks", leftover browsers                     | never            |
+| Check                                                                                                                                                                        | A driven ferret  |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
+| Move off a login at its limit or signed out; known dialogs with one safe answer; a safe command question; start a dead ferret again                                          | runs             |
+| Ferretry's own message typed and not sent; messages stuck in Ferretry's queue                                                                                                | runs (this page) |
+| Going on at a limit's reset or after a sign-in; "Trust this folder?"; "Press Enter to continue"; dead monitors, waits, wreckage; no sign of life; circles and a cut internet | later            |
+| Idle, "are you done?", coaching, an overdue report, an unanswered question as "nobody looks", leftover browsers                                                              | never            |
 
 ## What every key in a driven ferret must pass
 
@@ -50,28 +49,15 @@ nothing was pressed.
 
 The tokens of a ferret that is no longer in the fleet are dropped with it.
 
-## Going on at a limit's reset
-
-A driven ferret whose login hit its limit and that has nowhere to move is told to go on, **once per limit**, only when all of this holds:
-
-- the limit has reset **and a minute has passed**: Claude may go on by itself, and a turn that runs or began since the reset means it did (nothing is typed);
-- the transcript still **ends where the limit cut it** (the newest event is the agent's or the harness's), so nobody wrote since; an unreadable transcript types nothing;
-- the owner lets the Warden resume alone (`mayActAlone.resume`), and nothing of the owner's is open on it;
-- the screen proof reads `idle` (above), and the send path refuses to type into a box that holds other text;
-- the marker for that limit is written **before** the message, so a daemon that dies in between never types it twice.
-
-Its Activity line is the resume action, with the reason.
-
-## Going on after a sign-in
-
-A driven ferret left on a login that ended (nowhere to move it) is told to go on **once**, when that login is signed in again, only
-when a **turn was running when the login ended** (recorded as `cut` on the parked end; an older record, or one where it is not
-known, types nothing and is forgotten), and under every other condition above: nobody wrote since, nothing of the owner's open,
-the screen reads idle, and the end is closed in the ledger **before** the message. It is a guess, not a measured fact, that a
-ferret cut by its login still reads as mid-turn at the sweep that finds it.
-
 ## Declared gaps
 
+- **Going on at a limit's reset or after a sign-in is NOT built** (both rows are `later`; the Warden types nothing there). The
+  owner said yes, and security's read of 24 Dec showed what it needs first: proof that the ferret's NEWEST TURN failed on the
+  limit or on the ended login, because a turn that ended normally also ends on the agent's own message (a question to the owner
+  would read as a yes to "go on"). Conversation's transcript port carries no turn boundary and no error, and Ferrets' own
+  reading of them (`transcriptUsageLimit`, `transcriptLoginEnded`) is not exposed to the Warden, so the proof does not exist
+  yet. The first try (commits `09f59b384f` and `64724390e5`) is reverted in this branch; `quietSinceCut` proved only that
+  nobody wrote since, which is not a cut.
 - **No line in the ferret's own chat yet.** Every key is in Activity; the chat line is its own piece, for everything the Warden
   types, driven or not.
 - **No per-ferret switch yet** ("I drive this one alone"); it needs a contract and comes with that piece.

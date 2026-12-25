@@ -144,6 +144,5 @@ export function endRecord(
     phase,
     ...(to === undefined ? {} : { to }),
     at: isoFromMs(nowMs),
-    ...(subject.cut === true ? { cut: true as const } : {}),
   };
 }

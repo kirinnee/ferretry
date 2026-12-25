@@ -62,6 +62,33 @@ const triesToken = (messageKey: string): string => `tries:${messageKey}=`;
 const boxWaitToken = (episode: string): string => `wait:${episode}=`;
 const boxWaitSaid = (episode: string): string => `waitsaid:${episode}`;
 
+/**
+ * ONE queue for every read-change-write of the token lists. The moves, the input check and the queue check each hold their own
+ * `DrivenKeys` over the same stored lists and can run at the same moment: a write from a stale read would lose a `pending`
+ * token, and a lost `pending` is a second Enter. (Module-level on purpose: the three instances share it.)
+ */
+let writing: Promise<unknown> = Promise.resolve();
+const inOrder = <T>(work: () => Promise<T>): Promise<T> => {
+  const run = writing.then(work, work);
+  writing = run.catch(() => undefined);
+  return run;
+};
+
+/** The newest {@link KEPT_TOKENS}, the `key:` tokens last to go: a `said` or `wait` token never pushes a key out. */
+const kept = (tokens: readonly string[]): readonly string[] => {
+  let extra = tokens.length - KEPT_TOKENS;
+  if (extra <= 0) return tokens;
+  const left = [...tokens];
+  for (let index = 0; index < left.length && extra > 0; ) {
+    if (left[index]?.startsWith('key:') === true) index += 1;
+    else {
+      left.splice(index, 1);
+      extra -= 1;
+    }
+  }
+  return left.slice(-KEPT_TOKENS);
+};
+
 export class DrivenKeys {
   constructor(
     private readonly assist: () => DrivenAssist | undefined,
@@ -89,10 +116,10 @@ export class DrivenKeys {
     if (verdict === 'press') return 'go';
     if (verdict === 'wait') return 'wait';
     const said = `said:${check}:${episode}`;
-    const held = await this.tokens(assist, sessionId);
-    if (held.includes(said)) return 'unreadable';
-    await this.keep(assist, sessionId, [...held, said]);
-    assist.record('fleet.warden_driven_unreadable', { sessionId, check, episode });
+    const first = await this.change(assist, sessionId, held =>
+      held.includes(said) ? { tokens: held, result: false } : { tokens: [...held, said], result: true },
+    );
+    if (first) assist.record('fleet.warden_driven_unreadable', { sessionId, check, episode });
     return 'unreadable';
   }
 
@@ -108,20 +135,20 @@ export class DrivenKeys {
   async claim(sessionId: string, messageKey: string): Promise<void> {
     const assist = this.assist();
     if (assist === undefined) return;
-    const held = await this.tokens(assist, sessionId);
-    await this.keep(assist, sessionId, [...held, `${keyToken(messageKey)}pending`]);
+    await this.change(assist, sessionId, held => ({
+      tokens: [...held, `${keyToken(messageKey)}pending`],
+      result: undefined,
+    }));
   }
 
   /** The outcome of the key a claim allowed. */
   async settle(sessionId: string, messageKey: string, outcome: string): Promise<void> {
     const assist = this.assist();
     if (assist === undefined) return;
-    const held = await this.tokens(assist, sessionId);
-    await this.keep(
-      assist,
-      sessionId,
-      held.map(token => (token.startsWith(keyToken(messageKey)) ? `${keyToken(messageKey)}${outcome}` : token)),
-    );
+    await this.change(assist, sessionId, held => ({
+      tokens: held.map(token => (token.startsWith(keyToken(messageKey)) ? `${keyToken(messageKey)}${outcome}` : token)),
+      result: undefined,
+    }));
   }
 
   /**
@@ -131,21 +158,20 @@ export class DrivenKeys {
   async refused(sessionId: string, messageKey: string): Promise<'again' | 'gave-up'> {
     const assist = this.assist();
     if (assist === undefined) return 'gave-up';
-    const held = await this.tokens(assist, sessionId);
-    const earlier = Number(
-      held.find(token => token.startsWith(triesToken(messageKey)))?.slice(triesToken(messageKey).length),
-    );
-    const tries = (Number.isFinite(earlier) ? earlier : 0) + 1;
-    const rest = held.filter(
-      token => !token.startsWith(keyToken(messageKey)) && !token.startsWith(triesToken(messageKey)),
-    );
-    if (tries < MAX_REFUSED) {
-      await this.keep(assist, sessionId, [...rest, `${triesToken(messageKey)}${tries}`]);
-      return 'again';
-    }
-    await this.keep(assist, sessionId, [...rest, `${keyToken(messageKey)}refused`]);
-    assist.record('fleet.warden_driven_gave_up', { sessionId, messageKey });
-    return 'gave-up';
+    const verdict = await this.change(assist, sessionId, held => {
+      const earlier = Number(
+        held.find(token => token.startsWith(triesToken(messageKey)))?.slice(triesToken(messageKey).length),
+      );
+      const tries = (Number.isFinite(earlier) ? earlier : 0) + 1;
+      const rest = held.filter(
+        token => !token.startsWith(keyToken(messageKey)) && !token.startsWith(triesToken(messageKey)),
+      );
+      return tries < MAX_REFUSED
+        ? { tokens: [...rest, `${triesToken(messageKey)}${tries}`], result: 'again' as const }
+        : { tokens: [...rest, `${keyToken(messageKey)}refused`], result: 'gave-up' as const };
+    });
+    if (verdict === 'gave-up') assist.record('fleet.warden_driven_gave_up', { sessionId, messageKey });
+    return verdict;
   }
 
   /**
@@ -156,15 +182,15 @@ export class DrivenKeys {
     const assist = this.assist();
     const now = assist?.nowMs?.();
     if (assist === undefined || now === undefined) return;
-    const held = await this.tokens(assist, sessionId);
-    if (held.includes(boxWaitSaid(episode))) return;
-    const since = held.find(token => token.startsWith(boxWaitToken(episode)));
-    if (since === undefined) {
-      await this.keep(assist, sessionId, [...held, `${boxWaitToken(episode)}${now}`]);
-      return;
-    }
-    if (now - Number(since.slice(boxWaitToken(episode).length)) < WAIT_LINE_MS) return;
-    await this.keep(assist, sessionId, [...held.filter(token => token !== since), boxWaitSaid(episode)]);
+    const say = await this.change(assist, sessionId, held => {
+      if (held.includes(boxWaitSaid(episode))) return { tokens: held, result: false };
+      const since = held.find(token => token.startsWith(boxWaitToken(episode)));
+      if (since === undefined) return { tokens: [...held, `${boxWaitToken(episode)}${now}`], result: false };
+      if (now - Number(since.slice(boxWaitToken(episode).length)) < WAIT_LINE_MS)
+        return { tokens: held, result: false };
+      return { tokens: [...held.filter(token => token !== since), boxWaitSaid(episode)], result: true };
+    });
+    if (!say) return;
     this.noted(
       {
         sessionId,
@@ -181,14 +207,12 @@ export class DrivenKeys {
   async freed(sessionId: string, episode: string): Promise<void> {
     const assist = this.assist();
     if (assist === undefined) return;
-    const held = await this.tokens(assist, sessionId);
-    if (held.some(token => token.startsWith(boxWaitToken(episode)))) {
-      await this.keep(
-        assist,
-        sessionId,
-        held.filter(token => !token.startsWith(boxWaitToken(episode))),
-      );
-    }
+    await this.change(assist, sessionId, held => ({
+      tokens: held.some(token => token.startsWith(boxWaitToken(episode)))
+        ? held.filter(token => !token.startsWith(boxWaitToken(episode)))
+        : held,
+      result: undefined,
+    }));
   }
 
   /** The Activity line of one key. */
@@ -202,15 +226,29 @@ export class DrivenKeys {
     return (await assist.memory.read())[sessionId] ?? [];
   }
 
-  private async keep(assist: DrivenAssist, sessionId: string, tokens: readonly string[]): Promise<void> {
-    const next: Record<string, readonly string[]> = {
-      ...(await assist.memory.read()),
-      [sessionId]: tokens.slice(-KEPT_TOKENS),
-    };
-    // A ferret that is gone keeps nothing: its list goes with it.
-    for (const other of Object.keys(next)) {
-      if (other !== sessionId && (await this.alive?.(other).catch(() => undefined)) === false) delete next[other];
-    }
-    await assist.memory.write(next);
+  /**
+   * One read-change-write of ONE ferret's list, in order with every other (see {@link inOrder}): `edit` gets the list as it is
+   * NOW and answers the list to keep and a result. A list that is unchanged is not written again. A ferret that is gone keeps nothing.
+   */
+  private async change<T>(
+    assist: DrivenAssist,
+    sessionId: string,
+    edit: (held: readonly string[]) => { readonly tokens: readonly string[]; readonly result: T },
+  ): Promise<T> {
+    return await inOrder(async () => {
+      const all = await assist.memory.read();
+      const held = all[sessionId] ?? [];
+      const { tokens, result } = edit(held);
+      const next: Record<string, readonly string[]> = { ...all, [sessionId]: kept(tokens) };
+      let changed = tokens !== held;
+      for (const other of Object.keys(next)) {
+        if (other !== sessionId && (await this.alive?.(other).catch(() => undefined)) === false) {
+          delete next[other];
+          changed = true;
+        }
+      }
+      if (changed) await assist.memory.write(next);
+      return result;
+    });
   }
 }

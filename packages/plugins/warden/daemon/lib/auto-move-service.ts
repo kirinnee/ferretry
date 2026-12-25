@@ -84,7 +84,6 @@ import {
   moveNote,
 } from './auto-move-words.ts';
 import { moveCandidates } from './auto-move-candidates.ts';
-import { drivenMayRun } from './interactive-gate.ts';
 
 export type {
   StoppedAgentJobs,
@@ -98,17 +97,6 @@ export { moveNote } from './auto-move-words.ts';
 
 /** No login could take the ferret: a DEFINITE answer, reached only after every guard of `failover` (identity, hold, open approval). */
 export class NoMoveTargetError extends Error {}
-
-/** How long after a limit's reset a ferret the owner drives is looked at again: Claude may go on by itself in that time. */
-const GO_ON_LOOK_MS = 60_000;
-
-/** Why a driven ferret is told to go on after a sign-in, in the words of its Activity line. */
-const DRIVEN_SIGN_IN_REASON =
-  'A login ended in the middle of its turn, nobody wrote since, the login is signed in again, and nobody had its screen.';
-
-/** Why a driven ferret is told to go on, in the words of its Activity line. */
-const DRIVEN_GO_ON_REASON =
-  'The limit cut its turn, nobody wrote since, a minute after the reset it still had not gone on by itself, and nobody had its screen.';
 
 export class WardenAutoMoveService {
   /**
@@ -268,19 +256,12 @@ export class WardenAutoMoveService {
         if (
           view === undefined ||
           (await this.ports.agentOf(end.ferret)) !== end.agent ||
-          !drivenMayRun('go-on-after-signin', view.config.mode)
+          view.config.mode === 'interactive'
         ) {
           next = withoutEnd(next, key);
           continue;
         }
         if (!config.mayActAlone.resume || (await this.holdNow(end.ferret)) !== undefined) continue;
-        // A ferret the owner drives is gone on only when a turn was running when its login ended, nobody wrote since, and nobody has its screen.
-        const driven = view.config.mode !== 'auto';
-        if (driven && end.cut !== true) {
-          next = withoutEnd(next, key);
-          continue;
-        }
-        if (driven && !(await this.drivenMayGoOn(end.ferret, 'go-on-after-signin', key))) continue;
         const base = {
           at: isoFromMs(nowMs),
           sessionId: end.ferret,
@@ -288,11 +269,8 @@ export class WardenAutoMoveService {
           by: 'warden' as const,
           actor: 'auto' as const,
           fromAgent: end.agent,
-          ...(driven ? { reason: DRIVEN_SIGN_IN_REASON } : {}),
         };
         next = withoutEnd(next, key);
-        // ONE key per sign-in: the end is closed in the ledger BEFORE the message, so a daemon that dies in between never types it again.
-        if (driven) await this.ports.ledger.write(next);
         try {
           await this.ports.resume(
             end.ferret,
@@ -340,10 +318,9 @@ export class WardenAutoMoveService {
   ): Promise<{ readonly memory: AutoMoveMemory; readonly action?: WardenAction; readonly resumed: boolean }> {
     const { resetAt } = subject;
     const none = { memory, resumed: false };
-    // A ferret the owner drives is gone on only where the table says so (`go-on-at-reset`), and then behind the guards below.
-    if (!drivenMayRun('go-on-at-reset', subject.mode)) return none;
+    // Never a turn typed into the owner's own terminal, and no wait remembered for it: the notice is all it gets.
+    if (subject.mode === 'interactive') return none;
     if (resetAt === undefined || !config.mayActAlone.resume) return none;
-    const driven = subject.mode !== 'auto';
     const reset = isoFromMs(resetAt);
     if (resetAt > nowMs) {
       // Still waiting: remember for which reset, so the ferret is found again when Ferrets stops showing its limit.
@@ -351,16 +328,10 @@ export class WardenAutoMoveService {
       return { memory: withSession(memory, subject.id, entry => ({ ...entry, waiting: reset })), resumed: false };
     }
     if (sessionMemory(memory, subject.id).resumed === reset) return none;
-    // Claude may go on by itself at the reset: a driven ferret is looked at again ONE MINUTE after it, and a turn that runs or
-    // began since means it did, so nothing is typed.
-    if (driven && (nowMs < resetAt + GO_ON_LOOK_MS || subject.turnRunning === true)) return none;
     try {
       if ((await this.ports.agentOf(subject.id)) !== subject.agent) return none;
       if ((await this.holdNow(subject.id)) !== undefined) return none;
-      if (driven && !(await this.drivenMayGoOn(subject.id, 'go-on-at-reset', reset))) return none;
       const next = withSession(memory, subject.id, entry => ({ ...entry, resumed: reset }));
-      // ONE key per limit: the marker is written BEFORE the message, so a daemon that dies in between never types it again.
-      if (driven) await this.ports.ledger.write(next);
       const base = {
         at: isoFromMs(nowMs),
         sessionId: subject.id,
@@ -368,7 +339,6 @@ export class WardenAutoMoveService {
         by: 'warden' as const,
         actor: 'auto' as const,
         fromAgent: subject.agent,
-        ...(driven ? { reason: DRIVEN_GO_ON_REASON } : {}),
       };
       try {
         await this.ports.resume(
@@ -404,19 +374,6 @@ export class WardenAutoMoveService {
       await this.listFailed(subject.id, `Not moved: ${failureMessage(error)}.`);
       return none;
     }
-  }
-
-  /**
-   * The proofs a ferret the owner drives needs before it is told to go on: nobody wrote since the limit cut it, and the
-   * screen reads idle right now. Anything not proved is nothing typed (an unreadable screen is said once, `driven-keys.ts`).
-   */
-  private async drivenMayGoOn(
-    sessionId: string,
-    check: 'go-on-at-reset' | 'go-on-after-signin',
-    episode: string,
-  ): Promise<boolean> {
-    if ((await this.ports.quietSinceCut?.(sessionId).catch(() => undefined)) !== true) return false;
-    return (await this.ports.driven?.gate(check, sessionId, episode)) === 'go';
   }
 
   /**
@@ -1576,7 +1533,7 @@ export class WardenAutoMoveService {
         code: 'parked',
         words,
         ...(subject.loginId === undefined ? {} : { login: subject.loginId }),
-        ...(drivenMayRun('go-on-at-reset', subject.mode) && config.mayActAlone.resume ? { resumesItself: true } : {}),
+        ...(subject.mode === 'auto' && config.mayActAlone.resume ? { resumesItself: true } : {}),
       },
     };
     const reason = ownOnly ? 'not_moved' : 'no_target';
@@ -1698,7 +1655,7 @@ export class WardenAutoMoveService {
       ...(reset === undefined ? {} : { resetAtMs: reset }),
       // Only while resuming is allowed now and nobody holds the ferret: a held ferret is not resumed by itself.
       ...(reset !== undefined &&
-      drivenMayRun('go-on-at-reset', subject.mode) &&
+      subject.mode === 'auto' &&
       config.mayActAlone.resume &&
       (await this.holdNow(subject.id).catch(() => 'unread')) === undefined
         ? { resumesItself: true }
@@ -1709,11 +1666,7 @@ export class WardenAutoMoveService {
 
   /** Whether the Warden resumes this ferret by itself at its reset, now: automatic, resuming allowed, not held. `undefined`: not read. */
   async resumesItself(sessionId: string, mode: string, config: WardenConfig): Promise<boolean | undefined> {
-    if (
-      !drivenMayRun('go-on-at-reset', mode === 'auto' || mode === 'interactive' ? mode : undefined) ||
-      !config.mayActAlone.resume
-    )
-      return false;
+    if (mode !== 'auto' || !config.mayActAlone.resume) return false;
     const held = await this.holdNow(sessionId).catch(() => 'unread' as const);
     return held === undefined;
   }

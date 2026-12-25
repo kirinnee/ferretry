@@ -22,7 +22,6 @@ import { FactsUnavailableError } from '../../daemon/lib/facts-unavailable.ts';
 import type { WardenSessionView } from '../../daemon/lib/types.ts';
 import { stopJobsNotBuilt } from '../../daemon/lib/auto-move-ports.ts';
 import { credential, facts, runtime, tool } from '../support/pack.ts';
-import { type DrivenAssist, DrivenKeys, type ScreenState } from '../../daemon/lib/index.ts';
 
 const NOW = Date.parse('2026-11-01T12:00:00.000Z');
 const MINUTE = 60_000;
@@ -149,8 +148,6 @@ interface Recorded {
   readonly resumed: string[];
   /** The turn each resume handed the ferret. */
   readonly resumeNotes: string[];
-  /** Whether the ledger already held the "resumed" marker at the moment each resume was made. */
-  readonly markerBeforeResume: boolean[];
   readonly stoppedFor: string[];
   readonly notices: { sessionId: string; title: string; subject: string; key?: string }[];
   readonly events: { sessionId: string; type: string; data: Readonly<Record<string, unknown>> }[];
@@ -188,10 +185,6 @@ function subject(
     /** What the mover is told when the facts cannot be read, for a provider outage a test can end. */
     readonly failed?: (sessionId: string, detail: string) => void;
     readonly resume?: () => Promise<void> | void;
-    /** A driven ferret: does its transcript still end where the limit cut it? Left out: the port is not wired. */
-    readonly quiet?: () => boolean | undefined | Promise<boolean | undefined>;
-    /** The gate every key in a driven ferret passes. Left out: not wired. */
-    readonly driven?: DrivenKeys;
     /** What the lead's outbox answers each telling with (default: it is recorded, `pending`). */
     readonly leadOutcome?: (request: LeadRequest) => LeadOutcome;
     /** Called before the owner notice is recorded: a throw is a refused notice (Asks said no). */
@@ -222,7 +215,6 @@ function subject(
     proposed: [],
     resumed: [],
     resumeNotes: [],
-    markerBeforeResume: [],
     stoppedFor: [],
     notices: [],
     events: [],
@@ -267,13 +259,8 @@ function subject(
         });
       return outcome;
     },
-    ...(options.quiet === undefined ? {} : { quietSinceCut: async () => await options.quiet?.() }),
-    ...(options.driven === undefined ? {} : { driven: options.driven }),
     resume: async (sessionId, message) => {
       await options.resume?.();
-      recorded.markerBeforeResume.push(
-        (recorded.ledger as AutoMoveMemory | undefined)?.sessions[sessionId]?.resumed !== undefined,
-      );
       recorded.resumed.push(sessionId);
       recorded.resumeNotes.push(message);
     },
@@ -346,9 +333,7 @@ describe('what the one list of waiting ferrets may promise and show', () => {
     const allowed: WardenConfig = { ...config(), mayActAlone: { ...config().mayActAlone, resume: true } };
     const refused: WardenConfig = { ...config(), mayActAlone: { ...config().mayActAlone, resume: false } };
     should(await subject().service.resumesItself('s1', 'auto', allowed)).equal(true);
-    // A ferret the owner drives is gone on too since 24 Dec 2026 (`go-on-at-reset`).
-    should(await subject().service.resumesItself('s1', 'interactive', allowed)).equal(true);
-    should(await subject().service.resumesItself('s1', 'interactive', refused)).equal(false);
+    should(await subject().service.resumesItself('s1', 'interactive', allowed)).equal(false);
     should(await subject().service.resumesItself('s1', 'auto', refused)).equal(false);
     should(await subject({ hold: 'a question' }).service.resumesItself('s1', 'auto', allowed)).equal(false);
   });
@@ -1676,6 +1661,36 @@ describe('WardenAutoMoveService: nowhere to go, so wait and resume at the reset'
     // Assert
     should(settled?.resumed).be.undefined();
     should(recorded.resumed).deepEqual(['s1', 's1']);
+  });
+
+  it('should never hand a turn to an interactive ferret at the reset: no resume, no ledger entry, and a notice that does not promise one', async () => {
+    // Arrange: a person's own terminal, no headroom elsewhere, defaults (resume allowed), limit already reset.
+    const view = (resetAt: number): WardenSessionView =>
+      ({
+        config: { id: 's1', mode: 'interactive', agent: 'claude-a-wrapper', harness: 'claude', model: 'exact-model' },
+        state: { status: 'rate_limited', quota: { resetAt } },
+        hasLiveMonitor: true,
+      }) as WardenSessionView;
+    const { recorded, ledger, sweep } = subject({ facts: async () => spent });
+
+    // Act
+    const before = await sweep(NOW, config(), [view(NOW + 60 * MINUTE)]);
+    const waitingAfterBefore = ledger().sessions.s1;
+    const after = await sweep(NOW + 2 * 60 * MINUTE, config(), [view(NOW + 60 * MINUTE)]);
+
+    // Assert
+    should(recorded.resumed).deepEqual([]);
+    should([...before.resumed, ...after.resumed]).deepEqual([]);
+    should(waitingAfterBefore?.waiting).be.undefined();
+    should(ledger().sessions.s1?.waiting).be.undefined();
+    should(ledger().sessions.s1?.resumed).be.undefined();
+    should(after.actions.map(action => action.action)).not.containEql('resume');
+    should(recorded.notices).have.length(1);
+    should(recorded.notices[0]?.subject).not.containEql('resumes on its own');
+    should(recorded.notices[0]?.subject).not.containEql('being resumed now');
+    should(recorded.notices[0]?.subject).match(
+      /It stays where it is; you can resume it yourself after Sun, Nov 1, 5:00\sAM PST\.$/,
+    );
   });
 
   it('should leave it alone when the owner does not let the Warden resume alone, and say so', async () => {
@@ -3453,218 +3468,6 @@ describe('autoMove.waitMinutes: an approved move never waits', () => {
     should(shortest.moves).deepEqual([]);
     should(shortest.stopped).deepEqual([]);
     should(await run(60)).deepEqual(shortest);
-  });
-});
-
-describe('WardenAutoMoveService: going on at the reset in a ferret the owner drives (owner, 24 Dec 2026)', () => {
-  const spent = facts({
-    runtimes: [runtime('claude-a'), runtime('claude-b', { disabled: { source: 'runtime' } })],
-    credentials: [credential('claude-a-login'), credential('claude-b-login')],
-    tools: [tool('claude', true)],
-  });
-  const RESET = NOW - 5 * MINUTE;
-  const mine = (resetAt: number, state: Partial<WardenSessionView['state']> = {}): WardenSessionView =>
-    ({
-      config: { id: 's1', mode: 'interactive', agent: 'claude-a-wrapper', harness: 'claude', model: 'exact-model' },
-      state: {
-        status: 'rate_limited',
-        quota: { resetAt },
-        turnState: 'your-turn',
-        turnStateAt: new Date(resetAt - MINUTE).toISOString(),
-        ...state,
-      },
-      hasLiveMonitor: true,
-    }) as WardenSessionView;
-
-  interface Screen {
-    readonly assist: DrivenAssist;
-    readonly records: string[];
-    screen: ScreenState | 'throws';
-    reads: number;
-  }
-  const screenRig = (screen: ScreenState | 'throws' = 'idle'): Screen => {
-    const store: Record<string, readonly string[]> = {};
-    const rig: Screen = {
-      records: [],
-      screen,
-      reads: 0,
-      assist: {
-        screen: async () => {
-          rig.reads++;
-          if (rig.screen === 'throws') throw new Error('pane gone');
-          return rig.screen;
-        },
-        memory: {
-          read: async () => ({ ...store }),
-          write: async members => {
-            for (const key of Object.keys(store)) delete store[key];
-            Object.assign(store, members);
-          },
-        },
-        note: () => undefined,
-        record: type => void rig.records.push(type),
-      },
-    };
-    return rig;
-  };
-  const keysOf = (rig: Screen) =>
-    new DrivenKeys(
-      () => rig.assist,
-      async () => 'interactive' as const,
-    );
-
-  it('should go on ONCE, with the marker written BEFORE the message and the reason in its Activity line, and never again, a restart included', async () => {
-    // Arrange
-    const rig = screenRig();
-    const first = subject({ facts: async () => spent, quiet: () => true, driven: keysOf(rig) });
-
-    // Act
-    const result = await first.sweep(NOW, config(), [mine(RESET)]);
-    const restarted = subject({
-      facts: async () => spent,
-      quiet: () => true,
-      driven: keysOf(rig),
-      ledger: first.recorded.ledger,
-    });
-    const again = await restarted.sweep(NOW + 10 * MINUTE, config(), [mine(RESET)]);
-
-    // Assert
-    should(first.recorded.resumed).deepEqual(['s1']);
-    should(first.recorded.markerBeforeResume).deepEqual([true]);
-    should([...result.resumed]).deepEqual(['s1']);
-    const resume = result.actions.find(action => action.action === 'resume');
-    should(resume?.outcome).equal('done');
-    should(resume?.reason).match(/nobody wrote since.*nobody had its screen/u);
-    should(restarted.recorded.resumed).deepEqual([]);
-    should([...again.resumed]).deepEqual([]);
-  });
-
-  it('should wait one minute after the reset: Claude may go on by itself in that time', async () => {
-    // Arrange
-    const rig = screenRig();
-    const { recorded, sweep } = subject({ facts: async () => spent, quiet: () => true, driven: keysOf(rig) });
-    const reset = NOW - 30_000;
-
-    // Act
-    const early = await sweep(NOW, config(), [mine(reset)]);
-    const late = await sweep(NOW + 31_000, config(), [mine(reset)]);
-
-    // Assert
-    should([...early.resumed]).deepEqual([]);
-    should([...late.resumed]).deepEqual(['s1']);
-    should(recorded.resumed).deepEqual(['s1']);
-  });
-
-  it('should type nothing when a turn runs or began since the reset: Claude went on by itself', async () => {
-    // Arrange
-    const rig = screenRig();
-    const { recorded, sweep } = subject({ facts: async () => spent, quiet: () => true, driven: keysOf(rig) });
-
-    // Act
-    await sweep(NOW, config(), [mine(RESET, { turnState: 'working' })]);
-    await sweep(NOW, config(), [mine(RESET, { turnStateAt: new Date(RESET + 30_000).toISOString() })]);
-
-    // Assert
-    should(recorded.resumed).deepEqual([]);
-    should(rig.reads).equal(0);
-  });
-
-  it('should type nothing when somebody wrote since the cut, or when the transcript cannot be read', async () => {
-    // Arrange
-    const rig = screenRig();
-    const wrote = subject({ facts: async () => spent, quiet: () => false, driven: keysOf(rig) });
-    const unread = subject({ facts: async () => spent, quiet: () => undefined, driven: keysOf(rig) });
-    const thrown = subject({
-      facts: async () => spent,
-      quiet: () => {
-        throw new Error('transcript gone');
-      },
-      driven: keysOf(rig),
-    });
-
-    // Act
-    for (const each of [wrote, unread, thrown]) await each.sweep(NOW, config(), [mine(RESET)]);
-
-    // Assert
-    should([wrote, unread, thrown].map(each => each.recorded.resumed)).deepEqual([[], [], []]);
-    should(rig.reads).equal(0);
-  });
-
-  it('should type nothing while somebody holds the screen or types, and say nothing; and say a screen it cannot read ONCE', async () => {
-    // Arrange
-    const rig = screenRig('held');
-    const { recorded, sweep } = subject({ facts: async () => spent, quiet: () => true, driven: keysOf(rig) });
-
-    // Act
-    await sweep(NOW, config(), [mine(RESET)]);
-    rig.screen = 'typing';
-    await sweep(NOW, config(), [mine(RESET)]);
-    const quietRecords = [...rig.records];
-    rig.screen = 'unknown';
-    await sweep(NOW, config(), [mine(RESET)]);
-    await sweep(NOW, config(), [mine(RESET)]);
-    rig.screen = 'throws';
-    await sweep(NOW, config(), [mine(RESET)]);
-
-    // Assert
-    should(recorded.resumed).deepEqual([]);
-    should(quietRecords).eql([]);
-    should(rig.records).eql(['fleet.warden_driven_unreadable']);
-  });
-
-  it('should type nothing where something of the owner is open, where resuming is not allowed, or where no gate is wired', async () => {
-    // Arrange
-    const rig = screenRig();
-    const noResume: WardenConfig = {
-      ...config(),
-      mayActAlone: { ...DEFAULT_WARDEN_CONFIG.mayActAlone, resume: false },
-    };
-    const held = subject({ facts: async () => spent, quiet: () => true, driven: keysOf(rig), hold: 'a question' });
-    const off = subject({ facts: async () => spent, quiet: () => true, driven: keysOf(rig) });
-    const bare = subject({ facts: async () => spent, quiet: () => true });
-
-    // Act
-    await held.sweep(NOW, config(), [mine(RESET)]);
-    await off.sweep(NOW, noResume, [mine(RESET)]);
-    await bare.sweep(NOW, config(), [mine(RESET)]);
-
-    // Assert
-    should([held, off, bare].map(each => each.recorded.resumed)).deepEqual([[], [], []]);
-  });
-
-  it('should promise the resume in the notice, as for an autonomous ferret', async () => {
-    // Arrange
-    const rig = screenRig();
-    const { recorded, sweep } = subject({ facts: async () => spent, quiet: () => true, driven: keysOf(rig) });
-
-    // Act
-    await sweep(NOW, config(), [mine(NOW + 60 * MINUTE)]);
-
-    // Assert
-    should(recorded.notices[0]?.subject).match(/It stays where it is and resumes on its own at /u);
-  });
-
-  it('should leave an autonomous ferret exactly as before: no transcript read, no screen read, no early marker', async () => {
-    // Arrange
-    const rig = screenRig('held');
-    let quietReads = 0;
-    const { recorded, sweepAt } = subject({
-      facts: async () => spent,
-      quiet: () => {
-        quietReads++;
-        return false;
-      },
-      driven: keysOf(rig),
-    });
-
-    // Act
-    await sweepAt(NOW - 5 * 1000);
-
-    // Assert
-    should(recorded.resumed).deepEqual(['s1']);
-    should(recorded.markerBeforeResume).deepEqual([false]);
-    should(quietReads).equal(0);
-    should(rig.reads).equal(0);
   });
 });
 
