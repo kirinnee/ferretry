@@ -33,14 +33,18 @@ const isShort = (text: string): boolean => text.split('\n').filter(line => line.
 
 /** How a plan's words name what its yes costs (Board, `plan-item.ts`). Words without it lose nothing: the line then stays in the text. */
 const COST = '**Before you say yes:**';
-/** The words where the work is, parted into the text and the sentence of what a yes costs. A list that belongs to the sentence stays in the text. */
+/**
+ * The words where the work is, parted into the text and the sentence of what a yes costs. A list that belongs to the sentence stays in the text.
+ * Only a paragraph that STARTS with the words is the sentence: what a ferret wrote stands behind a list mark or inside a paragraph, so a plan that
+ * holds the same words never puts its own beside the buttons.
+ */
 const partedOf = (now: string): { readonly text: string; readonly cost: string } => {
-  const at = now.lastIndexOf(COST);
-  if (at === -1) return { text: now, cost: '' };
-  const tail = now.slice(at);
-  const [cost = ''] = tail.split('\n\n');
-  return cost === tail
-    ? { text: now.slice(0, at).trim(), cost }
+  const paragraphs = now.split('\n\n');
+  const at = paragraphs.findLastIndex(each => each.startsWith(COST));
+  const cost = paragraphs[at];
+  if (cost === undefined) return { text: now, cost: '' };
+  return at === paragraphs.length - 1
+    ? { text: paragraphs.slice(0, at).join('\n\n').trim(), cost }
     : { text: now, cost: cost.replace(/:$/u, ': read above.') };
 };
 
