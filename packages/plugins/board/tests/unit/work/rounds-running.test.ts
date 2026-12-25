@@ -12,6 +12,7 @@ import {
 import { BoardIndex } from '../../../daemon/lib/board/graph.ts';
 import { deriveActivities } from '../../../daemon/lib/board/index.ts';
 import { rosterOf } from '../board/support.ts';
+import { RoundOutcomeService } from '../../../daemon/lib/work/round-outcome-service.ts';
 import { RoundRuns } from '../../../daemon/lib/work/round-runs.ts';
 import { workViewFacts } from '../../../daemon/lib/work/view-facts.ts';
 import { boardTask, NOW } from '../../support/board.ts';
@@ -143,5 +144,36 @@ describe('a task whose rounds run stands under Doing', () => {
       should(stored.history.length).equal(atWork().history.length);
       should(world.raised.approvals).eql([]);
     });
+  });
+});
+
+describe('the set of runs, read where it can fail', () => {
+  it('should do nothing at all without a set of runs (Loops is not in use): no read, no write', async () => {
+    const service = new RoundOutcomeService({} as never, {} as never);
+    await service.running(['F12' as TaskId]);
+  });
+
+  it('should write nothing for a task another write has moved to its lane since it was looked up', async () => {
+    const world = workWorld([atWork()]);
+    await world.rounds.running(['F12' as TaskId]);
+    const moved = world.store.cards.get('F12' as TaskId) as Task;
+    should(moved.laneId).equal('doing');
+
+    // The list was read before that write: it still says Ready.
+    world.store.workAt = async () => [{ ...moved, laneId: 'ready' } as Task];
+    await world.rounds.running(['F12' as TaskId]);
+    should(world.store.cards.get('F12' as TaskId)).equal(moved);
+  });
+
+  it('should let a failure that is no refusal of the board through, so the next look tries again', async () => {
+    const world = workWorld([atWork()], {
+      moving: async () => {
+        throw new Error('the disk is gone');
+      },
+    });
+    await world.rounds.running(['F12' as TaskId]).then(
+      () => should.fail('expected the failure', 'nothing', 'it is thrown'),
+      (error: unknown) => should(String(error)).containEql('the disk is gone'),
+    );
   });
 });
