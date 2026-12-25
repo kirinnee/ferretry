@@ -38,6 +38,7 @@ import {
   type WardenFerretNotice,
   type WardenOpenNoticeSchema,
   type WardenSelfWatchSchema,
+  type WardenLoadWaitSchema,
   type WardenJevCheckWhySchema,
   type WardenJevPathStepSchema,
   type WardenReviveResultsSchema,
@@ -89,6 +90,8 @@ export const WARDEN_AUTO_MOVE_WAIT_RANGE = { min: 1, max: 60 } as const;
 export const WARDEN_AUTO_MOVE_MOVES_RANGE = { min: 1, max: 6 } as const;
 /** How much of its tightest window a login must have left to be moved onto, in percent. 0 turns the floor off. */
 export const WARDEN_AUTO_MOVE_HEADROOM_RANGE = { min: 0, max: 90 } as const;
+/** How full a login may get before its idle ferrets are moved off it, in percent of its tightest 5-hour or weekly window. 100 turns it off. */
+export const WARDEN_AUTO_MOVE_NEAR_RANGE = { min: 50, max: 100 } as const;
 
 // ─── what the routes answer ──────────────────────────────────────────────────────────────────────────────────────
 // The contract brands a ferret id; the app reads it as the text it is, so these are the contract's shapes with the
@@ -254,6 +257,7 @@ type WardenJevPathStep = z.infer<typeof WardenJevPathStepSchema>;
 export type WardenJevCheck = z.infer<typeof WardenJevCheckSchema>;
 export type WardenLadderStep = z.infer<typeof WardenLadderStepSchema>;
 type WardenSelfWatch = z.infer<typeof WardenSelfWatchSchema>;
+type WardenLoadWait = z.infer<typeof WardenLoadWaitSchema>;
 /** One of the Warden's own open machine notices (disk or memory pressure ...). */
 export type WardenOpenNotice = z.infer<typeof WardenOpenNoticeSchema>;
 
@@ -406,6 +410,8 @@ export interface WardenStatusView {
   readonly ladder?: readonly WardenLadderStep[];
   /** Whether Warden's own sweep is running as it should; absent from an older daemon. */
   readonly selfWatch?: WardenSelfWatch;
+  /** A busy computer holds the Warden's optional work, since when; absent from an older daemon or when nothing is held. */
+  readonly loadWait?: WardenLoadWait;
   /** The Warden's own open machine notices. Absent: not read (never "none"). */
   readonly notices?: readonly WardenOpenNotice[];
   /** The Warden's open notices about a ferret, newest first. Absent: not read (never "none"). */

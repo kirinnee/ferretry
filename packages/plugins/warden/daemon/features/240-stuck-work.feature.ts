@@ -2,10 +2,11 @@ import { milliseconds, minutes } from '@ferretry/std';
 import { StateStuckWork } from '../adapters/stuck-work.ts';
 import { stuckRowSourcesOf } from '../lib/stuck-work-rows.ts';
 import { StuckWorkSweep } from '../lib/stuck-sweep.ts';
+import { cardUnmoved } from '../lib/stuck-unmoved.ts';
 import { isoFromMs } from '../lib/time.ts';
 import { BINARY } from './shared.ts';
 import type { WardenFeature } from './types.ts';
-import type { TaskView } from '@ferretry/plugin-board/contract';
+import type { TaskId, TaskView } from '@ferretry/plugin-board/contract';
 
 /** How soon after the Warden starts the FIRST look is taken: counting starts there, and nothing older is told for an hour after. */
 const FIRST_LOOK_MS = 30_000;
@@ -37,10 +38,19 @@ export default {
         } while (cursor !== undefined);
         return tasks;
       },
+      unmoved: async remembered => {
+        const board = host.board();
+        if (board === undefined) return [];
+        const cards = await Promise.all(
+          remembered.map(async task => ({ task, card: await board.card(task.key.slice('task:'.length) as TaskId) })),
+        );
+        return cards.flatMap(({ task, card }) => (card !== undefined && cardUnmoved(card, task) ? [card] : []));
+      },
       resting: async () => await agenda.restingItems(),
       fleet: fleetNow,
       extra: async () => await stuckRowSourcesOf(kernel).rows(),
       enabled: async () => (await currentConfig()).enabled,
+      mayNudge: async () => (await currentConfig()).mayActAlone.nudge,
       offline: async () => await late.outage.offlineNow(),
       read: async () => await store.read(),
       write: async memory => await store.write(memory),

@@ -12,6 +12,7 @@ import { NOT_ACTIVE_TRIGGERS } from '../../../contract/index.ts';
 import {
   WARDEN_AUTO_MOVE_HEADROOM_RANGE,
   WARDEN_AUTO_MOVE_MOVES_RANGE,
+  WARDEN_AUTO_MOVE_NEAR_RANGE,
   WARDEN_AUTO_MOVE_WAIT_RANGE,
   WARDEN_CONFIG_SECTIONS,
   type WardenAutoMoveTrigger,
@@ -44,6 +45,7 @@ export interface WardenFormErrors {
   readonly moveWaitMinutes?: string;
   readonly movesPerHour?: string;
   readonly minHeadroomPercent?: string;
+  readonly nearLimitPercent?: string;
 }
 
 /** The limits the form offers. The daemon's own schema is wider; these are what a person should pick. */
@@ -55,6 +57,7 @@ export const WARDEN_FORM_LIMITS = {
   moveWaitMinutes: WARDEN_AUTO_MOVE_WAIT_RANGE,
   movesPerHour: WARDEN_AUTO_MOVE_MOVES_RANGE,
   minHeadroomPercent: WARDEN_AUTO_MOVE_HEADROOM_RANGE,
+  nearLimitPercent: WARDEN_AUTO_MOVE_NEAR_RANGE,
 } as const;
 
 const CAP_ERROR = 'Enter a cap between $0.01 and $100.';
@@ -86,7 +89,7 @@ export const wardenFormErrors = (config: WardenConfig): WardenFormErrors => {
 const autoMoveErrors = (config: WardenConfig): WardenFormErrors => {
   const moving = config.autoMove;
   if (!moving.enabled) return {};
-  const { moveWaitMinutes, movesPerHour, minHeadroomPercent } = WARDEN_FORM_LIMITS;
+  const { moveWaitMinutes, movesPerHour, minHeadroomPercent, nearLimitPercent } = WARDEN_FORM_LIMITS;
   return {
     ...(wholeInRange(moving.waitMinutes, moveWaitMinutes)
       ? {}
@@ -97,6 +100,9 @@ const autoMoveErrors = (config: WardenConfig): WardenFormErrors => {
     ...(wholeInRange(moving.minHeadroomPercent, minHeadroomPercent)
       ? {}
       : { minHeadroomPercent: `${minHeadroomPercent.min} to ${minHeadroomPercent.max} percent.` }),
+    ...(wholeInRange(moving.nearLimitPercent, nearLimitPercent)
+      ? {}
+      : { nearLimitPercent: `${nearLimitPercent.min} to ${nearLimitPercent.max} percent.` }),
   };
 };
 
