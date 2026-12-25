@@ -24,7 +24,7 @@ import type { DaemonStartHandle } from '../daemon/ports.ts';
 import type { RecordedBind } from '../daemon/restart-bind.ts';
 import type { InstalledDaemonBinary } from './machine.ts';
 import type { IClockPort, IDaemonOutput, IDaemonPrompt, IServiceFilePort } from './machine.ts';
-import { compareLooks, type FormsFile, type FormsVerdict } from './forms.ts';
+import { compareLooks, type FormsFile, type FormsVerdict, type LookResult } from './forms.ts';
 import { formatElapsed, type IProgress, NO_PROGRESS } from './progress.ts';
 import { installerCommand } from './release-files.ts';
 import { MidTurnUnreadableError, passMidTurn } from './mid-turn.ts';
@@ -873,7 +873,12 @@ export class DaemonUpdater {
   async #recordBefore(): Promise<void> {
     const forms = this.deps.forms;
     if (forms === undefined || !(await forms.tracked(this.deps.home))) return;
-    const look = await forms.look(this.deps.home);
+    // The old daemon writes while this is copied, so a copy that fails is tried again (an unreadable first look always means stay).
+    let look = await forms.look(this.deps.home);
+    for (let again = 0; !look.ok && again < 2; again += 1) {
+      await this.deps.clock.sleep(this.pollMs);
+      look = await forms.look(this.deps.home);
+    }
     try {
       await forms.write(this.deps.home, { format: 1, before: look.ok ? look.look : { unreadable: look.why } });
     } catch (error: unknown) {
@@ -924,7 +929,18 @@ export class DaemonUpdater {
       };
     const held = await forms.holders(home);
     if (held !== undefined) return { same: false, reason: held, unchecked: true };
-    return compareLooks(file.atStop ?? file.before, await forms.look(home));
+    return this.#sameAsBoth(file, await forms.look(home));
+  }
+
+  /**
+   * The same only when BOTH looks equal what is stored now. The look at the stop alone is not enough: between the swap and the
+   * stop the service can start the NEW programs by itself (a crash and a restart, `fy daemon restart`), and a look taken after
+   * that change would hide it. A missing look at the stop (the new one never reached it) is fine.
+   */
+  #sameAsBoth(file: FormsFile, now: LookResult): FormsVerdict {
+    const first = compareLooks(file.before, now);
+    if (!first.same || file.atStop === undefined) return first;
+    return compareLooks(file.atStop, now);
   }
 
   /** The same while the new daemon still runs: it may be writing, so a look that fails is tried again, and never ends anything. */
@@ -937,7 +953,7 @@ export class DaemonUpdater {
       await this.deps.clock.sleep(this.pollMs);
       now = await forms.look(home);
     }
-    return compareLooks(file.atStop ?? file.before, now);
+    return this.#sameAsBoth(file, now);
   }
 
   /**

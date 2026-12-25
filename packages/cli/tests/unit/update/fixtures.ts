@@ -227,22 +227,12 @@ export class FakeStandalone implements IStandaloneReleasePort {
   unfinished = false;
   /** A reason `commit` throws with, when set. */
   commitFailure: string | undefined;
-  /** What `pendingState` answers (the journal's phase); absent: nothing waits. */
+  /** The journal's phase, for a suite that gives the port `pendingState` (the guard's); absent: nothing waits. */
   phase: 'swapping' | 'activated' | 'restored' | 'unreadable' | undefined;
   /** The daemon the journal records. */
   journalDaemon: { running: boolean; home: string } | undefined;
   /** What `settle` answers; a refusal names why the staged files are gone. */
   settleAnswer: { readonly ok: true } | { readonly ok: false; readonly why: string } = { ok: true };
-
-  pendingState(directory: string): Promise<'swapping' | 'activated' | 'restored' | 'unreadable' | undefined> {
-    this.calls.push(`pendingState:${directory}`);
-    return Promise.resolve(this.phase);
-  }
-
-  recoveryDaemon(directory: string): Promise<{ running: boolean; home: string } | undefined> {
-    this.calls.push(`recoveryDaemon:${directory}`);
-    return Promise.resolve(this.journalDaemon);
-  }
 
   settle(directory: string): Promise<{ readonly ok: true } | { readonly ok: false; readonly why: string }> {
     this.calls.push(`settle:${directory}`);

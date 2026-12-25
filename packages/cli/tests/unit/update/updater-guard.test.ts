@@ -60,6 +60,11 @@ function harness(kind: 'standalone' | 'nix-profile' | 'nix-shell' | 'homebrew' =
   const packages = new FakePackages(host, daemonPath);
   const standalone = new FakeStandalone(host, daemonPath);
   const lifecycle = new FakeLifecycle(host, daemonPath);
+  // The journal's phase and daemon, as the real transaction answers them (the suite's other fakes leave these out).
+  Object.assign(standalone, {
+    pendingState: () => Promise.resolve(standalone.phase),
+    recoveryDaemon: () => Promise.resolve(standalone.journalDaemon),
+  });
   const forms = new FakeForms();
   forms.disk = { entries: structuredClone(HOME) };
   const write = forms.write.bind(forms);
@@ -223,6 +228,42 @@ describe('the updater guard — a way back only when no stored form changed', ()
       should(h.out.exitCode).equal(1);
     });
   }
+
+  it('data changed between the first look and the stop is not hidden by the look at the stop: it stays', async () => {
+    // Between the swap and the stop the service started the NEW programs by itself and they changed a database.
+    const h = harness();
+    const swap = h.standalone.swap.bind(h.standalone);
+    h.standalone.swap = async staged => {
+      await swap(staged);
+      h.forms.disk.entries['conversation/index.sqlite'] = database(4, 'schema-b');
+    };
+    h.host.restartFailures = 1;
+    await h.run();
+    should(h.report().outcome).equal('failed');
+    should(h.report().message)
+      .match(STAYED)
+      .and.match(/conversation\/index\.sqlite has another schema/u);
+    should(h.host.trail).not.containEql('rollback:/opt/fy');
+  });
+
+  it('a first look that fails once and then works goes back as usual', async () => {
+    const h = harness();
+    h.forms.failNext = 1;
+    h.host.restartFailures = 1;
+    await h.run();
+    should(h.report().outcome).equal('rolled-back');
+    should(h.host.trail).containEql('rollback:/opt/fy');
+  });
+
+  it('a first look that fails three times is an unreadable first look: it stays', async () => {
+    const h = harness();
+    h.forms.failNext = 3;
+    h.host.restartFailures = 1;
+    await h.run();
+    should(h.report().outcome).equal('failed');
+    should(h.report().message).match(/could not check/u);
+    should(h.host.trail).not.containEql('rollback:/opt/fy');
+  });
 
   it('a look that cannot be made stays, and says it could not check', async () => {
     const h = harness();

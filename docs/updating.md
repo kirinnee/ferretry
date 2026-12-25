@@ -156,7 +156,7 @@ downloads, the shared history pool, conversation leases) and the update's own fo
 | **after the old daemon is stopped, before the new one starts**      | the look at the stop, beside it                                                                                      |
 | **the new one failed**                                              | a look, and a look again after the new one is stopped and proved gone, with no program holding a database open       |
 
-The rule: no format in both looks is the same. A format that appears, goes away or changes number is **changed**. A new file in a
+The data is **the same only when it equals BOTH looks**, the one before the swap and the one at the stop (a missing look at the stop is fine): between the swap and the stop the service can start the new programs by itself, and a look taken after that change would hide it. The first look is tried up to three times (the old daemon writes while it is copied); one that cannot be made at all means stay. The rule: no format in both looks is the same. A format that appears, goes away or changes number is **changed**. A new file in a
 folder that already held files of the same ending and format is no reason to stay (every start makes new files of kinds already
 there; `kernel/identity.json` and `kernel/fence-departed/*.json` never say a format). A new file that is the first of its kind in its
 folder, a new folder with stored files, a new database, a database that is gone, or a changed `user_version` or schema is **changed**.
@@ -169,7 +169,9 @@ What the guard does when the new one does not report in time:
 - **Nothing changed yet:** it stops the new one, proved gone, and looks once more. Still the same: the old programs come back, as always. Changed after all: the new one is started again and stays.
 - **The old daemon would not stop:** nothing was started, so the programs go back as before.
 
-Every way back obeys it: standalone, `nix profile rollback`, the nix shell install, an update started from the app (the same updater), and the recovery of a cut-short standalone update. That recovery reads the first look at the next `fy update`: no change = the old programs go back; a change, or no look on disk = the new programs **stay**, and a half-swapped set is first finished forward from the staged files (or, when those are gone, said, with the installer line). Homebrew keeps no previous version and has no way back; it only says that the new version stays.
+"Stopped" is said only when it is proved: a service that is loaded is always asked to stop, whatever state it reports (a build that crashes at once is between two starts, and launchd then says `failed` while it is about to start it again); only a job that is not loaded counts as stopped. A direct daemon is stopped by every pid known for it, and with none known after a start was made, nothing is proved and that is said.
+
+Every way back obeys it: standalone, `nix profile rollback`, the nix shell install, an update started from the app (the same updater), and the recovery of a cut-short standalone update. That recovery reads the first look at the next `fy update`: no change = the old programs go back; a change, or no look on disk = the new programs **stay**, and a half-swapped set is first finished forward from the staged files (or, when those are gone, said, with the installer line; the installer removes the update's record and the staged and backup files of the programs it installs, so `fy update` works after it). Homebrew keeps no previous version and has no way back; it only says that the new version stays.
 
 Not covered: no copy of the data, no put-back of data, nothing for older 5.0 builds (an update they cut short left no first look, so it stays).
 

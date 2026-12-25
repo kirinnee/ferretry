@@ -797,6 +797,19 @@ main() {
   fi
 
   echo "📦 installing to ${BIN_DIR} ..."
+  # A cut-short `fy update` leaves its record (.update-transaction.json) and staged (.new) and backup (.previous) files in this
+  # folder. A whole new set makes that plan void: left here, the next `fy update` would refuse for ever ("staged ... is gone") or
+  # move an old staged file over the program installed below. Only the files of the programs installed here go; the folder's other
+  # files are not touched.
+  # The record goes FIRST: cut off between the two, a record without its backups would make the next `fy update` call a mixed set
+  # restored; without the record, left-over files hurt nobody.
+  rm -f "${BIN_DIR}/.update-transaction.json" "${BIN_DIR}/.update-transaction.json.tmp"
+  for artifact in "${contents}"/*; do
+    if [ -f "${artifact}" ] && [ -x "${artifact}" ]; then
+      binary="$(basename "${artifact}")"
+      rm -f "${BIN_DIR}/${binary}.new" "${BIN_DIR}/${binary}.previous"
+    fi
+  done
   installed=""
   installed_count=0
   for artifact in "${contents}"/*; do

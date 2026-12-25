@@ -186,9 +186,13 @@ export class UpdateLifecycle implements IUpdateLifecyclePort {
   }
 
   /**
-   * Ends whatever serves this home and proves its process gone, starting nothing. `launched` names the process a start made,
-   * for a daemon that has not answered yet (a direct one is stopped by its pid, so one that never answered and left no
-   * pid cannot be: that says so).
+   * Ends whatever serves this home and proves its process gone, starting nothing, or says why it could not prove it.
+   *
+   * A SERVICE THAT IS LOADED IS ALWAYS ASKED TO STOP, whatever state it reports: a build that crashes at once is between two
+   * starts most of the time, and launchd then says `failed` or `stopped` while it is about to start it again. Only a job that is
+   * not loaded counts as stopped. A DIRECT daemon is stopped by every pid known for it (the one that answered, the one its run
+   * record names, the one a start launched); with none known and a start made, nothing is proved, and that is said. Only when
+   * nothing was ever started is there nothing to stop.
    */
   async stopNew(
     launched?: DaemonStartHandle,
@@ -200,12 +204,35 @@ export class UpdateLifecycle implements IUpdateLifecyclePort {
         const health = await this.deps.health();
         await owner.assertServes(health?.pid);
         if (owner === this.deps.direct) {
-          const pid = health?.pid ?? launched?.pid;
-          if (pid === undefined) return;
-          await this.#stop(this.deps.direct, { pid });
+          const recorded = (await this.deps.restartFacts?.())?.recorded?.pid;
+          const pids = [
+            ...new Set([health?.pid, recorded, launched?.pid].filter((pid): pid is number => pid !== undefined)),
+          ];
+          for (const pid of pids) {
+            // A pid that is not running is not signalled; one that runs and is not this home's daemon is refused by the stop.
+            if ((await this.deps.direct.inspect({ pid })).state === 'running')
+              await this.#stop(this.deps.direct, { pid });
+          }
+          if (pids.length === 0 && launched !== undefined)
+            throw new Error('the process that was started cannot be found, so it is not proved stopped');
+          if ((await this.deps.health()) !== undefined) throw new Error('a daemon still answers at its address');
           return;
         }
-        await this.#bringDown(owner, health);
+        const report = await owner.inspect();
+        if (health !== undefined && servesOutsideSupervisor(report, health)) await this.#stop(this.deps.direct, health);
+        const loaded = await owner.inspect();
+        if (loaded.loaded === false && loaded.unreadable === undefined) {
+          if ((await this.deps.health()) !== undefined) throw new Error('a daemon still answers at its address');
+          return;
+        }
+        try {
+          await this.#stop(owner, undefined);
+        } catch (error: unknown) {
+          // A job that unloaded itself between the look and the stop is stopped.
+          const again = await owner.inspect();
+          if (!(again.loaded === false && again.unreadable === undefined)) throw error;
+          if ((await this.deps.health()) !== undefined) throw error;
+        }
       });
       return { stopped: true };
     } catch (error: unknown) {

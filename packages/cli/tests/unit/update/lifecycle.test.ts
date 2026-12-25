@@ -32,6 +32,10 @@ interface HarnessOptions {
   readonly launcherPid?: number;
   /** Something keeps the port a restart would move to from being bound: `true` is a taken port, a string the reason. */
   readonly portTaken?: boolean | string;
+  /** A service manager that reports the unit stopped once its daemon is down (the default keeps saying active). */
+  readonly inactiveWhenDown?: boolean;
+  /** launchd: the job stays loaded and reports a crash between two starts (`waiting`, killed by a signal) once its daemon is down. */
+  readonly crashLoop?: boolean;
 }
 
 function harness(platform: 'linux' | 'darwin', options: HarnessOptions = {}) {
@@ -61,10 +65,13 @@ function harness(platform: 'linux' | 'darwin', options: HarnessOptions = {}) {
     run: async argv => {
       ran.push([...argv]);
       if (argv[0] === 'launchctl') {
-        if (argv.includes('print'))
+        if (argv.includes('print')) {
+          if (launchdRunning && options.crashLoop === true && current === undefined)
+            return { code: 0, stdout: 'state = waiting\nlast terminating signal = Aborted: 6', stderr: '' };
           return launchdRunning
             ? { code: 0, stdout: `state = running\npid = ${current?.pid ?? 4322}`, stderr: '' }
             : { code: 113, stdout: '', stderr: 'Could not find service' };
+        }
         if (argv.includes('bootout')) {
           if (!launchdRunning) return { code: 113, stdout: '', stderr: 'Boot-out failed: No such process' };
           launchdRunning = false;
@@ -74,7 +81,8 @@ function harness(platform: 'linux' | 'darwin', options: HarnessOptions = {}) {
       if (argv.includes('stop') || argv.includes('bootout')) current = undefined;
       if (argv.includes('start') || argv.includes('restart') || argv.includes('bootstrap'))
         current = { protocol: 1, version: '5.0.1', pid: 4322 };
-      return { code: 0, stdout: `LoadState=loaded\nActiveState=active\nMainPID=${current?.pid ?? 0}`, stderr: '' };
+      const active = options.inactiveWhenDown === true && current === undefined ? 'inactive' : 'active';
+      return { code: 0, stdout: `LoadState=loaded\nActiveState=${active}\nMainPID=${current?.pid ?? 0}`, stderr: '' };
     },
     spawnDetached: async launch => {
       launches.push(launch);
@@ -191,6 +199,10 @@ function harness(platform: 'linux' | 'darwin', options: HarnessOptions = {}) {
       if (!orphan) current = undefined;
     },
     health: () => current,
+    /** The daemon process is gone (between two starts); a loaded job stays. */
+    down: () => {
+      current = undefined;
+    },
   };
 }
 
@@ -605,4 +617,153 @@ test('a service-managed restart is untouched by what a direct one keeps', async 
   expect(h.launches).toEqual([]);
   expect(h.ran.some(argv => argv.includes('restart'))).toBe(true);
   expect(h.out.text).not.toContain('->');
+});
+
+test('a restart with afterStop under a service stops the unit first, runs the callback with nothing running, then restarts', async () => {
+  const h = harness('linux', { inactiveWhenDown: true });
+  await h.service.install('/fake/bin/old-fyd');
+  h.ran.length = 0;
+  const seen: { ran: string[]; running: boolean }[] = [];
+  await h.lifecycle.restart({
+    afterStop: async () => {
+      seen.push({ ran: h.ran.map(argv => argv.join(' ')), running: h.health() !== undefined });
+    },
+  });
+  expect(seen).toHaveLength(1);
+  expect(seen[0]?.running).toBe(false);
+  expect(seen[0]?.ran.some(line => line === 'systemctl --user stop fyd.service')).toBe(true);
+  expect(seen[0]?.ran.some(line => line.includes('restart'))).toBe(false);
+  expect(h.ran.at(-1)).toEqual(['systemctl', '--user', 'restart', 'fyd.service']);
+});
+
+test('a restart without afterStop under a service is still the one restart command', async () => {
+  const h = harness('linux');
+  await h.service.install('/fake/bin/old-fyd');
+  h.ran.length = 0;
+  await h.lifecycle.restart();
+  expect(h.ran.some(argv => argv.includes('stop'))).toBe(false);
+});
+
+test('a direct daemon is stopped, afterStop runs with nothing running and nothing launched, then the new one starts', async () => {
+  const h = harness('linux', { withoutService: true });
+  const seen: { running: boolean; launched: number }[] = [];
+  await h.lifecycle.restart({
+    afterStop: async () => {
+      seen.push({ running: h.health() !== undefined, launched: h.launches.length });
+    },
+  });
+  expect(seen).toEqual([{ running: false, launched: 0 }]);
+  expect(h.launches).toHaveLength(1);
+});
+
+test('an afterStop that throws starts nothing', async () => {
+  const h = harness('linux', { withoutService: true });
+  await expect(
+    h.lifecycle.restart({
+      afterStop: async () => {
+        throw new Error('could not write the look');
+      },
+    }),
+  ).rejects.toThrow('could not write the look');
+  expect(h.launches).toEqual([]);
+  expect(h.releases()).toBe(h.locks.length);
+});
+
+test('an install with afterStop stops the unit first and runs the callback before the definition is rewritten', async () => {
+  const h = harness('linux', { inactiveWhenDown: true });
+  await h.service.install('/fake/bin/old-fyd');
+  h.ran.length = 0;
+  const seen: string[][] = [];
+  await h.lifecycle.installAt('/fake/profile/bin/fyd', {
+    afterStop: async () => {
+      seen.push(h.ran.map(argv => argv.join(' ')));
+    },
+  });
+  expect(seen[0]?.some(line => line === 'systemctl --user stop fyd.service')).toBe(true);
+  expect(seen[0]?.some(line => line.includes('enable'))).toBe(false);
+  expect(h.disk.get(h.layout.systemdUnitFile)).toContain('/fake/profile/bin/fyd');
+});
+
+test('stopNew ends a direct daemon by its pid and starts nothing', async () => {
+  const h = harness('linux', { withoutService: true });
+  expect(await h.lifecycle.stopNew()).toEqual({ stopped: true });
+  expect(h.signals).toEqual([4321]);
+  expect(h.health()).toBeUndefined();
+  expect(h.launches).toEqual([]);
+});
+
+test('stopNew ends the unit of a service and starts nothing', async () => {
+  const h = harness('linux', { inactiveWhenDown: true });
+  await h.service.install('/fake/bin/old-fyd');
+  h.ran.length = 0;
+  expect(await h.lifecycle.stopNew()).toEqual({ stopped: true });
+  expect(h.ran.some(argv => argv.includes('stop'))).toBe(true);
+  expect(h.ran.some(argv => argv.includes('restart') || argv.includes('start'))).toBe(false);
+});
+
+test('stopNew says why when the daemon never goes down, and what it would not touch stays', async () => {
+  const h = harness('linux', { withoutService: true, ignoreSignals: 100 });
+  const answer = await h.lifecycle.stopNew();
+  expect(answer.stopped).toBe(false);
+  expect(answer).toMatchObject({ why: expect.stringContaining('did not stop') });
+  expect(h.releases()).toBe(h.locks.length);
+});
+
+test('stopNew refuses a daemon that is not this home’s: nothing is signalled', async () => {
+  const h = harness('linux', { withoutService: true });
+  h.foreign();
+  const answer = await h.lifecycle.stopNew();
+  expect(answer.stopped).toBe(false);
+  expect(h.signals).toEqual([]);
+});
+
+test('launchd between two starts of a crashing build: the loaded job is asked to stop, whatever state it reports', async () => {
+  const h = harness('darwin', { crashLoop: true });
+  await h.service.install('/fake/bin/old-fyd');
+  h.down();
+  h.ran.length = 0;
+  expect(await h.lifecycle.stopNew()).toEqual({ stopped: true });
+  expect(h.ran.some(argv => argv.includes('bootout'))).toBe(true);
+  // Unloaded: launchd cannot start the build again while it is looked at.
+  const print = await h.service.inspect();
+  expect(print.loaded).toBe(false);
+});
+
+test('launchd with the job not loaded is stopped, and nothing is asked of it', async () => {
+  const h = harness('darwin');
+  await h.service.install('/fake/bin/old-fyd');
+  h.unload(false);
+  h.ran.length = 0;
+  expect(await h.lifecycle.stopNew()).toEqual({ stopped: true });
+  expect(h.ran.some(argv => argv.includes('bootout'))).toBe(false);
+});
+
+test('a direct daemon: a start was made, no pid is known and nothing answers: not proved, never "stopped"', async () => {
+  const h = harness('linux', { withoutService: true });
+  h.unload(false);
+  const answer = await h.lifecycle.stopNew({});
+  expect(answer.stopped).toBe(false);
+  expect(answer).toMatchObject({ why: expect.stringContaining('not proved stopped') });
+  expect(h.signals).toEqual([]);
+});
+
+test('a direct daemon: nothing was ever started and nothing answers: there is nothing to stop', async () => {
+  const h = harness('linux', { withoutService: true });
+  h.unload(false);
+  expect(await h.lifecycle.stopNew()).toEqual({ stopped: true });
+  expect(h.signals).toEqual([]);
+});
+
+test('a direct daemon: the process a start launched is gone and nothing answers: proved, nothing is signalled', async () => {
+  const h = harness('linux', { withoutService: true });
+  h.unload(false);
+  expect(await h.lifecycle.stopNew({ pid: 4999 })).toEqual({ stopped: true });
+  expect(h.signals).toEqual([]);
+});
+
+test('a direct daemon that answers is stopped by the pid it reports, even when the process a start launched is another', async () => {
+  const h = harness('linux', { withoutService: true });
+  const answer = await h.lifecycle.stopNew({ pid: 4999 });
+  expect(answer.stopped).toBe(true);
+  expect(h.signals).toEqual([4321]);
 });
