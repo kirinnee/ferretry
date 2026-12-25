@@ -322,6 +322,8 @@ export function harness(
     readonly raiseWrite?: WardenAgendaWrite;
     /** The Jev guard's answer to each question set, in order; the last one repeats. */
     readonly guard?: readonly (JevScript | Error)[];
+    /** The REAL guard factory of a feature's wiring in place of the scripted one (a test about what a real call is charged). */
+    readonly guardPort?: WardenSweepPorts['guard'];
     readonly evidence?: (
       sessionId: string,
     ) => Promise<{ readonly recentTurns: readonly string[]; readonly paneTail?: string }>;
@@ -409,7 +411,7 @@ export function harness(
   const ports: WardenSweepPorts = {
     ...(options.investigationsHeld === undefined ? {} : { investigationsHeld: options.investigationsHeld }),
     ...(options.jevHeld === undefined ? {} : { jevHeld: options.jevHeld }),
-    guard: settings => {
+    guard: options.guardPort ?? (settings => {
       guardSettings.push(settings);
       return {
         decide: async () => {
@@ -425,7 +427,7 @@ export function harness(
           return scriptedJudgement(next, set);
         },
       };
-    },
+    }),
     evidence: {
       evidence: async sessionId =>
         await (options.evidence?.(sessionId) ?? Promise.resolve({ recentTurns: ['turn one'], paneTail: 'screen' })),
