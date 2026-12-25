@@ -12,7 +12,8 @@ import { fakeKernel, wardenConfig } from '../support/kernel.ts';
 /**
  * With nothing of warden.yaml in effect (the file does not check and no kept copy does either) the Warden answers NO prompt and
  * clears no screen, exactly as when it is switched off, through the REAL Warden registration: a ferret sits on a menu no rule
- * knows. A readable file has the Warden raise its one item for the wait; a switched-off Warden and an unreadable file raise none.
+ * knows. A readable file has the Warden raise its one item for the wait; a switched-off Warden and an unreadable file raise none, and a
+ * first file that only WAITS for the owner's yes changes nothing (the defaults go on).
  */
 
 const DIALOG_TICK = 10_000;
@@ -83,7 +84,16 @@ describe('the Warden answers no prompt while nothing of warden.yaml is in effect
     w.stop();
   });
 
-  it.each(['off', 'unreadable', 'waiting'] as const)(
+  it("should go on as with the defaults when a first file only waits for the owner's yes", async () => {
+    const w = world('waiting');
+
+    await w.look();
+
+    should(await w.inbox()).eql(['warden']);
+    w.stop();
+  });
+
+  it.each(['off', 'unreadable'] as const)(
     'should look at no screen at all, as when it is switched off (%s)',
     async standing => {
       const w = world(standing);
