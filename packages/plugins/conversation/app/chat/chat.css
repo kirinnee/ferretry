@@ -2396,3 +2396,8 @@ div.fy-about-ask {
 .fy-about-ask__off:focus-visible {
   outline: var(--focus-width) solid var(--focus-color);
 }
+
+/* The one line that says a lazy piece could not be loaded (`lazy-piece.tsx`): its Reload is a button a mouse can hit, not a 19 px badge. */
+.fy-lazy-piece button {
+  min-height: 32px;
+}
