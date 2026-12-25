@@ -64,6 +64,8 @@ export interface StopFacts {
   readonly sameBuild?: true;
   /** For `needs-reload`: a reload was seen to bring the app this page runs again (`newer-app.ts`). */
   readonly newerApp?: 'not-yet' | 'still-not-yet';
+  /** For `unreadable`: the machine answered, with a list that names nothing. The repair is on the machine, not on the way to it. */
+  readonly empty?: true;
 }
 
 export interface MachineStop {
@@ -180,6 +182,16 @@ export function describeStop(facts: StopFacts): MachineStop {
           primary: { action: 'reload', label: 'Reload' },
           reference: `Reference: ${facts.detail ?? 'the relay refused this page'}.`,
         };
+      if (facts.empty === true)
+        return {
+          kind: 'unreadable',
+          headline: `Can't read what ${name} offers right now`,
+          why: `${name} answered, but it can't say what this browser may use. Some of its settings may wait for your yes.`,
+          next: `Run this in a terminal on ${name}. It says what waits for you:`,
+          command: 'fy config status',
+          primary: { action: 'reload', label: 'Reload' },
+          reference: `Reference: ${facts.detail ?? 'this machine sent an empty plugin list'}.`,
+        };
       return {
         kind: 'unreadable',
         headline: `Can't read what ${name} offers right now`,
@@ -286,6 +298,7 @@ export function stopOf(runtime: ShellRuntime, daemon: string): StopFacts | undef
           machine,
           ...withDetail,
           ...(inventory.relayRefused === true ? { relayRefused: true as const } : {}),
+          ...(inventory.empty === true ? { empty: true as const } : {}),
           ...(inventory.placesTaken === true ? { placesTaken: true as const } : {}),
         }
       : {
