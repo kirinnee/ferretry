@@ -18,10 +18,14 @@ let daemon: RealDaemon;
 let scratch: string;
 
 beforeAll(async () => {
-  daemon = await bootRealDaemon([
-    { id: 'fx-lead', mode: 'auto' },
-    { id: 'fx-other', mode: 'auto' },
-  ]);
+  daemon = await bootRealDaemon(
+    [
+      { id: 'fx-lead', mode: 'auto' },
+      { id: 'fx-other', mode: 'auto' },
+    ],
+    {},
+    { workOn: true },
+  );
   scratch = await mkdtemp(join(tmpdir(), 'fy-topic-words-'));
 });
 afterAll(async () => {
