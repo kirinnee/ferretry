@@ -28,9 +28,23 @@ export const BLIND_TITLE = 'Loops stopped: Ferretry could not save what they spe
 export const BLIND_STOP_SENTENCE =
   'Ferretry could not save what this run spent, so its helpers were stopped. Nothing goes on by itself.';
 
+/**
+ * What the database itself said, from a `LoopsStoreError` (read by its `failure`, so this file imports nothing from the store): `failed` carries the
+ * database's own words (a full disk says so), `damaged` with the newer-file sentence is that sentence. Anything else: no words of its own.
+ */
+function databaseWords(error: unknown): { readonly text: string; readonly newer: boolean } | undefined {
+  const failure = (error as { failure?: { kind?: unknown; message?: unknown; damage?: { sentence?: unknown } } } | null | undefined)?.failure;
+  if (failure === undefined || failure === null || typeof failure !== 'object') return undefined;
+  if (failure.kind === 'failed' && typeof failure.message === 'string') return { text: failure.message, newer: false };
+  if (failure.kind === 'damaged' && failure.damage?.sentence === NEWER_FILE_WORDS) return { text: NEWER_FILE_WORDS, newer: true };
+  return undefined;
+}
+
 /** The help of the item says what the database said: free space for a full disk, its own sentence for a file of another version. */
 export function blindHelp(error: unknown): string {
-  const text = error instanceof Error ? error.message : String(error);
+  const words = databaseWords(error);
+  const text = words?.text ?? (error instanceof Error ? error.message : String(error));
+  if (words?.newer === true) return `${NEWER_FILE_WORDS} Start the version that wrote it, or move the file aside.`;
   if (text === NEWER_FILE_WORDS || text.includes('changed by another version'))
     return `${NEWER_FILE_WORDS} Start the version that wrote it, or move the file aside.`;
   if (/ENOSPC|no space|disk.*full|database or disk is full|SQLITE_FULL/iu.test(text))

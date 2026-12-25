@@ -278,7 +278,7 @@ test('dominik 1: blind, back, Go on, blind again: a second item, a second stop, 
   w.r.fakes.advance(3_600_000);
   await w.add('builder', 0.5);
   await blindTime(w);
-  expect(items).toHaveLength(2);
+  expect(items.map(item => item.key)).toHaveLength(2);
   expect(items[1]?.key).not.toBe(items[0]?.key);
   const stops = await w.store.stops();
   expect(stops).toHaveLength(2);
@@ -303,7 +303,7 @@ test('dominik 2: one damaged run does not stop the machine: the good run goes on
   await look(w)();
   // The good run's member was never stopped for "could not save".
   expect(w.stopped).not.toContain('builder');
-  expect(items.filter(item => item.title === BLIND_TITLE)).toHaveLength(0);
+  expect(items.filter(item => item.key.startsWith('unknown:blind:'))).toHaveLength(0);
 });
 
 test('dominik 2b: when EVERY active run fails, also only one, it is blind, and the run does not also get its own stop', async () => {

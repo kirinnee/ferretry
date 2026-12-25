@@ -114,6 +114,8 @@ export function buildRounds(input: {
     displayZone: () => input.usage?.()?.reportedTimeZone(),
     recoveryPending: key => recovery.pending(key),
     continuation: key => continuation(key),
+    // Keys that exist only in memory (a decided stop that cannot be written yet, a blind episode): their item stays open.
+    inMemory: () => money.memoryKeys(),
   });
   let runner: RoundRunner;
   const moneyStore = new MoneyStore(input.store, input.db);

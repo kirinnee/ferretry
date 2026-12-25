@@ -1025,7 +1025,14 @@ export class MoneyService implements RoundMoney {
    * blind: every stamped member stops through Ferrets alone and one item is raised from memory (money-blind.ts).
    */
   private async look(token: { abandoned: boolean }): Promise<void> {
-    let finished = await this.tickOnce(token);
+    let finished: boolean;
+    try {
+      finished = await this.tickOnce(token);
+    } catch (error) {
+      // A look that cannot even read the active runs: what the database said is what the item will say.
+      if (error instanceof LoopsStoreError) this.#lastFailure = error;
+      throw error;
+    }
     // A look that was given up counts for nothing, whatever it finds out late.
     if (finished && !token.abandoned) {
       // A good look is remembered, at most once a minute; a write that fails means THIS look was not good.

@@ -12,6 +12,11 @@ export function moneyItems(input: {
   readonly continuation?: (key: string) => Promise<boolean>;
   /** One item that cannot be raised or settled is said, and the others go on: a damaged first item never keeps the later ones silent. */
   readonly warn?: (what: string, detail: Readonly<Record<string, string>>) => void;
+  /**
+   * The stop keys (without the `loops.money:` prefix) that exist only in MEMORY: a stop that is decided but could not be written yet (the database is away). Its item
+   * is open and the stop is not in `stops`, so without this the closing loop would close it at once. Read at each reconcile.
+   */
+  readonly inMemory?: () => ReadonlySet<string>;
 }): { reconcile(stops: readonly MoneyStop[]): Promise<void> } {
   return {
     reconcile: async stops => {
@@ -89,9 +94,12 @@ export function moneyItems(input: {
         }
       const wanted = new Set(stops.map(stop => `loops.money:${stop.key}`));
       const open = await asks.find({ keyPrefix: 'loops.money:', state: ['open'], limit: 100 });
+      const memory = input.inMemory?.() ?? new Set<string>();
       for (const item of open.rows)
         try {
           const full = await asks.show(item.id);
+          // An item of a stop that only memory holds is not "settled": it stays open until the record is written.
+          if (full?.raiseKey !== undefined && memory.has(full.raiseKey.slice('loops.money:'.length))) continue;
           if (
             full?.raiseKey !== undefined &&
             !(await (input.continuation?.(full.raiseKey.slice('loops.money:'.length)) ?? true))
