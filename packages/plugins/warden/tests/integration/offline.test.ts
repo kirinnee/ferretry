@@ -80,6 +80,49 @@ describe('the acts, through the wiring: what each reply of the two hosts does', 
     should(outage?.until).be.a.Number();
   });
 
+  it('should make the act WAIT after one test that is silent on one host and refused by the other, and let it go exactly once when the second test is answered', async () => {
+    // The tick at which the first nudge is due, learned from a world whose network is up all the way.
+    const control = world();
+    let due = 0;
+    for (let t = 5; t <= 900 && !(await nudged(control, 'f3')); t += 5) {
+      await control.pass(5, 5_000);
+      due = t;
+    }
+    control.disarm();
+    should(due).be.within(30, 900);
+    const w = world();
+    // The network is up until the test one tick before the act is due, which finds one host silent and the other refused: by the rule that is a silent test too, one service down and one slow.
+    await w.pass(due - 35, 5_000);
+    w.net['api.anthropic.com'] = 'hang';
+    w.net['api.openai.com'] = 'refused';
+    await w.pass(30, 5_000);
+    // It answers again before the next test. The act is due at that tick: the young silent test holds it, it did NOT go, and
+    // one silent test stores no outage.
+    w.restore();
+    await w.pass(10, 5_000);
+    should(await nudged(w, 'f3')).be.false();
+    should(await w.outages()).eql([]);
+    // The next sweep finds the second test answered: the waiting act goes, once.
+    await w.pass(2 * 60, 5_000);
+    should((await w.typedTo('f3')).filter(message => message === REFLEX_NUDGE_MESSAGE)).have.length(1);
+    should(await w.outages()).eql([]);
+  });
+
+  it('should call two tests in a row that are silent on one host and refused by the other an outage: nothing is typed, pressed or stopped while it lasts, and it ends when a test is answered', async () => {
+    const w = world();
+    w.net['api.anthropic.com'] = 'hang';
+    w.net['api.openai.com'] = 'refused';
+    await w.pass(10 * 60, 5_000);
+    for (const id of STUCK) should(await nudged(w, id)).be.false();
+    should(w.pressed).eql([]);
+    should(w.ferrets.stops).eql([]);
+    should((await w.outages()).map(o => o.until)).eql([undefined]);
+    w.restore();
+    await w.pass(60, 5_000);
+    const [outage] = await w.outages();
+    should(outage?.until).be.a.Number();
+  });
+
   it('should ask each host at most once per 30 s however many ferrets are due at the same tick', async () => {
     const w = world();
     await w.pass(10 * 60);
