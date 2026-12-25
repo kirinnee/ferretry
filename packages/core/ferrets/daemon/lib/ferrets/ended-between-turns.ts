@@ -10,6 +10,8 @@ import type { FerretSessionPort } from './service.ts';
 export interface SessionExitRead {
   exitedFrom?(ferret: FerretId): Promise<string | undefined>;
   resumedAt?(ferret: FerretId): Promise<string | undefined>;
+  /** Whether a declared wait was still open at the last exit (the journal's witness: the registry no longer holds it). Throws when unreadable. */
+  waitingAtEnd?(ferret: FerretId): Promise<boolean | undefined>;
 }
 
 /** Whether the ferret holds a declared wait that has not run out (no deadline is open); a registry that cannot be read counts as open. */
@@ -45,6 +47,13 @@ export async function endedBetweenTurns(core: FerretsCore, ferret: FerretId): Pr
   if (hasOpenWait(core, ferret)) return false;
   // The daemon's session files serve both halves (`SessionFiles.port`); a port without the read answers nothing.
   const session = core.ports.session as (FerretSessionPort & SessionExitRead) | undefined;
+  // A ferret found dead is settled first, and settling takes its wait out of the registry: the journal still has it. An open wait at
+  // the last exit, or a read of it that fails, is not finished.
+  const waited = await session?.waitingAtEnd?.(ferret).then(
+    answer => answer,
+    () => true,
+  );
+  if (waited === true) return false;
   const from = await session?.exitedFrom?.(ferret).catch(() => undefined);
   return from === undefined ? undefined : finishedItsTurn(from);
 }
