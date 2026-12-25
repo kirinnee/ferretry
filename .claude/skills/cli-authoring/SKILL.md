@@ -5,7 +5,7 @@ description: Doctrine for building and extending the CLI package — composition
 
 # CLI authoring doctrine
 
-Adapted from the diene `bun-cli` baseline. The CLI is a compiled Bun binary wired through
+Adapted from the meadow `bun-cli` baseline. The CLI is a compiled Bun binary wired through
 explicit dependency injection. These rules are load-bearing; deviations break tests, gates,
 or the release pipeline.
 

@@ -188,7 +188,7 @@ fy new / fy start / app Start
 `fy new` returns at once, exit **0**, with a new outcome next to `started` and `refused`:
 
 ```text
-$ fy new --runtime claude-llm2 --model claude-sonnet-5-5 --name "Port Board Tests" "…"
+$ fy new --runtime claude-team2 --model claude-sonnet-5-5 --name "Port Board Tests" "…"
 queued nova (mx81k2qd-5c0e11aa): waiting for memory — 2 ahead of you.
   fy wait mx81k2qd-5c0e11aa   returns its result once it has run
   fy stop mx81k2qd-5c0e11aa   cancels it; nothing has started
@@ -356,7 +356,7 @@ The fleet already knows each login's quota headroom (`packages/fleet/src/lib/quo
 
 - **`fy new --auto`: route, then wait.** As today, a candidate whose login is `exhausted` is passed over
   for the next one. Only when **no** candidate has quota does the request queue, with `waitingFor:
-quota` and the soonest reset (_"waiting for quota: claude-llm1 resets at 14:00"_), instead of today's
+quota` and the soonest reset (_"waiting for quota: claude-team1 resets at 14:00"_), instead of today's
   `no_candidate`. Its turn re-runs the choice, so it starts on whichever login reset first.
 - **A named runtime with no quota: refused at once, as today** (`out_of_quota`, now naming the reset
   time). The ferret named that runtime and can pick another now; parking named work behind a reset
@@ -396,7 +396,7 @@ child (`docs/pack-mode.md` › Limits), and children are classes 2–4.
 ## 6. Where waiting shows
 
 Plain words everywhere, from one sentence the daemon writes: _"waiting for memory: 2 ahead of you"_,
-_"waiting for a slot under rhett (15 running)"_, _"waiting for quota: claude-llm1 resets at 14:00"_.
+_"waiting for a slot under rhett (15 running)"_, _"waiting for quota: claude-team1 resets at 14:00"_.
 
 | Surface                  | What it shows                                                                                           |
 | ------------------------ | ------------------------------------------------------------------------------------------------------- |

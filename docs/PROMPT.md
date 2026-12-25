@@ -1,6 +1,6 @@
 # Ferretry — mission prompt
 
-You are working in **Ferretry** (`github.com/kirinnee/ferretry`), Kirin's personal product that
+You are working in **Ferretry** (`github.com/kirinnee/ferretry`), Sam's personal product that
 extracts **kteam** (agent-team control plane) and **kfleet** (agent fleet provisioner) out of the
 home-manager repo into a standalone daemon + PWA + CLI product.
 
@@ -25,8 +25,8 @@ Full architecture, pairing protocol, and security model: `docs/design/split-prop
 
 ## Phase order (do not reorder)
 
-1. **Standards** — port diene's `docs/standards/**` tree (57 files on the `bun-cli` branch of
-   `~/Workspace/atomi/diene/diene.all`) into this repo, adapted: strip AtomiCloud-specific
+1. **Standards** — port meadow's `docs/standards/**` tree (57 files on the `bun-cli` branch of
+   `~/Workspace/acorn/meadow/meadow.all`) into this repo, adapted: strip AcmeHarbor-specific
    subjects (infisical, service-tree; park docker until we ship images), keep the engineering
    doctrine (three-layer, stateless-oop-di, SOLID, functional practices, testing, validation,
    linting, nix, taskfile, semantic-release, shell-scripts, conventional-commits, contributor-docs),
@@ -45,16 +45,16 @@ Full architecture, pairing protocol, and security model: `docs/design/split-prop
 
 ## Sources of truth
 
-| What                          | Where                                                                                       |
-| ----------------------------- | ------------------------------------------------------------------------------------------- |
-| kteam source to replicate     | `/home/kirin/.config/home-manager/modules/kteam-ts` (src ~251 files, `ui/`)                 |
-| kfleet source to replicate    | `/home/kirin/.config/home-manager/modules/kfleet-ts`                                        |
-| Architecture & pairing design | `docs/design/split-proposal.md`                                                             |
-| Feature backlog               | `handover.md` (root)                                                                        |
-| Engineering doctrine          | `docs/standards/` + `.claude/skills/cli-authoring/SKILL.md`                                 |
-| Repo conventions' origin      | diene.all `bun-cli` branch (`git -C ~/Workspace/atomi/diene/diene.all show bun-cli:<path>`) |
+| What                          | Where                                                                                          |
+| ----------------------------- | ---------------------------------------------------------------------------------------------- |
+| kteam source to replicate     | `/home/sam/.config/home-manager/modules/kteam-ts` (src ~251 files, `ui/`)                      |
+| kfleet source to replicate    | `/home/sam/.config/home-manager/modules/kfleet-ts`                                             |
+| Architecture & pairing design | `docs/design/split-proposal.md`                                                                |
+| Feature backlog               | `handover.md` (root)                                                                           |
+| Engineering doctrine          | `docs/standards/` + `.claude/skills/cli-authoring/SKILL.md`                                    |
+| Repo conventions' origin      | meadow.all `bun-cli` branch (`git -C ~/Workspace/acorn/meadow/meadow.all show bun-cli:<path>`) |
 
-## Migration decisions (2026-07-30, from Kirin — these override the design docs)
+## Migration decisions (2026-07-30, from Sam — these override the design docs)
 
 - **Do not reproduce kteam faithfully.** It has plenty of bugs. Port the capability, fix what
   is broken, and conform to `docs/standards/`. Never port a bug for bug-compatibility, and

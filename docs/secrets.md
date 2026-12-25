@@ -1473,7 +1473,7 @@ pairing code, widening a device or any other act takes. Both directions are test
 
 **From the command line**, `fy account factor add <ACCOUNT> --totp` shows the warning, takes the key at a hidden
 prompt (a base32 key or an `otpauth://totp` link), stages it and puts an item in the app's Inbox — "Save automatic codes to
-your account on github.com? Asked by fy on kirin-box at 14:02 UTC" — then waits. The item's words name the place only
+your account on github.com? Asked by fy on studio-box at 14:02 UTC" — then waits. The item's words name the place only
 (agenda text is every ferret's to read); the app's item names the account and what the key says it is for, read from
 the stage on a route that reads the accounts. Allow it in the app with your passkey and it
 prints "Saved"; Deny, or two minutes, and nothing is saved. It first asks the daemon whether it reports
@@ -1815,7 +1815,7 @@ stops.
 ### Terminal rules: sudo, su or doas
 
 The owner may also make a rule for **sudo, su or doas on this machine** (owner decision !A197): the sign-in's one
-`tool@host` key (`sudo@kirin-box`), the password only, **1 day by default and 7 at most**, made with the same passkey,
+`tool@host` key (`sudo@studio-box`), the password only, **1 day by default and 7 at most**, made with the same passkey,
 pinned and suspended by the same triggers as a page rule. The staged rule and the owner's view carry `root: true` /
 the `root` flag. The summary carries no warnings at all: the red block (`SIGN_IN_RULE_ROOT_WARNING`, then
 `SIGN_IN_RULE_TERMINAL_RESIDUAL`) is drawn from the structured `root` flag, on the sheet, the machine view, the

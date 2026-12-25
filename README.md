@@ -10,7 +10,7 @@
 
 Personal agent-orchestration product: a per-host daemon, one PWA, and a single CLI binary
 (**`fy`**; the daemon will be `fyd` later). This repo is a Bun-workspaces monorepo scaffolded
-from the diene `bun-cli` conventions.
+from the meadow `bun-cli` conventions.
 
 > **Two-name model.** The PRODUCT name (`ferretry`) lives in the root `package.json` `name`
 > field; the BINARY name (`fy`) lives in the `bin` key of `packages/cli/package.json`. Taskfile

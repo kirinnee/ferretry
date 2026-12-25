@@ -209,7 +209,7 @@ How it is served:
 - **The address.** With no `connector.publicUrl`, the issuer is the tunnel's hostname (`resource` is
   `https://<id>.ferretry.stream/mcp`, which is every token's audience). **An explicit `publicUrl` always wins and is
   never overwritten**: the connector then listens on its own `127.0.0.1:<port>` for the tunnel you run, exactly as
-  before, and the built-in tunnel does not serve it (the server's `https://ferretry.atomi.cloud` is the example).
+  before, and the built-in tunnel does not serve it (the server's `https://ferretry.acorn.example` is the example).
 - **If the hostname changes** — the hosted service gave this machine another one, or the tunnel was released and
   provisioned anew — issuer and audience change with it. Every token issued for the old hostname stops working **by
   design** (a token is only good for the audience it was issued for), Claude's connector shows signed out, and the
