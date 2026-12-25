@@ -11649,6 +11649,22 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/warden/permission-request",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "warden",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "warden",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/warden/run",
       "minimum": "operator",
       "caller": "any",

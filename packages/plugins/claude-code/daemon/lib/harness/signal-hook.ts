@@ -121,6 +121,49 @@ export const claudeConversationCommand = (): string =>
     'exit 0',
   ].join('\n');
 
+/** The route Claude's `PermissionRequest` hook asks, and the one word it answers on yes (the Warden's `PERMISSION_ALLOW`). */
+const PERMISSION_URL = 'http://localhost/v1/warden/permission-request';
+const PERMISSION_YES = 'allow';
+/** What Claude reads on yes: its own `PermissionRequest` answer. Never deny, never changed input, never a standing rule. */
+const CLAUDE_ALLOW = '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}';
+
+/**
+ * THE PERMISSION QUESTION (`PermissionRequest`, matcher `Bash`): the one hook that ANSWERS. Claude runs it only when it is about to ask a
+ * person about a shell call, with the whole call as JSON on stdin; this command hands that JSON to the daemon and prints Claude's
+ * `allow` only if the daemon answers the word `allow`. Any other end (no credential, no `curl`, daemon away or slow, an error, any other
+ * answer) prints NOTHING and exits 0: Claude asks its person as it always did.
+ *
+ * - The JSON goes to the daemon on `curl`'s standard input (`--data-binary @-`), never as an argument: a process list would show a
+ *   secret in a command. The `curl` options, with the credential, are read from a here-document on descriptor 3 (`/dev/fd/3`), so the
+ *   credential is on no command line either.
+ * - It waits, but for 2 s at most (`max-time`), and the hook entry carries its own `timeout` of 3 s (Claude's own is 600): a daemon
+ *   that does not answer costs a few seconds, never a hung ferret.
+ * - `fail`: an error status prints no body. A background job (`CLAUDE_JOB_DIR`) asks nobody.
+ */
+export const claudePermissionCommand = (): string =>
+  [
+    NOT_A_BACKGROUND_JOB,
+    'token="${FY_SESSION_TOKEN:-}"; home="${FY_HOME:-}"',
+    '[ -n "$token" ] && [ -n "$home" ] && command -v curl >/dev/null 2>&1 || exit 0',
+    'out=$(curl --disable -K /dev/fd/3 --data-binary @- 3<<EOF 2>/dev/null',
+    'unix-socket = "$home/run/fyd.sock"',
+    `url = "${PERMISSION_URL}"`,
+    'request = "POST"',
+    'header = "Authorization: Bearer $token"',
+    'header = "Content-Type: application/json"',
+    'connect-timeout = 1',
+    'max-time = 2',
+    'silent',
+    'fail',
+    'EOF',
+    ') || exit 0',
+    `[ "$out" = '${PERMISSION_YES}' ] && printf '%s' '${CLAUDE_ALLOW}'`,
+    'exit 0',
+  ].join('\n');
+
+/** How long Claude lets the permission hook run, in seconds (its default is 600). */
+export const CLAUDE_PERMISSION_TIMEOUT_SECONDS = 3;
+
 const hook = (kind: FerretSignalKind) => ({ type: 'command', command: claudeSignalCommand(kind) }) as const;
 const conversationHook = () => ({ type: 'command', command: claudeConversationCommand() }) as const;
 
@@ -141,6 +184,20 @@ export const CLAUDE_SIGNAL_HOOKS = {
   UserPromptSubmit: [{ hooks: [conversationHook()] }],
 } as const;
 
+/**
+ * The one hook that ANSWERS (see {@link claudePermissionCommand}): a plain read Claude is about to ask about runs without the question.
+ * Only in a launch that can be asked at all (not bypass mode): a `PermissionRequest` hook, like a Bash deny or ask rule, silently voids the
+ * dangerous-rm waivers of a bypass ferret (`rmWaiverApplies`), and a bypass ferret is never asked anyway.
+ */
+export const CLAUDE_PERMISSION_HOOKS = {
+  PermissionRequest: [
+    {
+      matcher: 'Bash',
+      hooks: [{ type: 'command', command: claudePermissionCommand(), timeout: CLAUDE_PERMISSION_TIMEOUT_SECONDS }],
+    },
+  ],
+} as const;
+
 /** What a launch's hooks are: a list of matcher groups per Claude event. */
 type Hooks = Readonly<Record<string, readonly unknown[]>>;
 
@@ -148,9 +205,8 @@ type Hooks = Readonly<Record<string, readonly unknown[]>>;
  * The compaction print hooks and the report hooks together, event by event: a shared event (`PreCompact`,
  * `SessionStart`) keeps the print group first and adds the report group after it, so the order of the text a ferret reads is unchanged.
  */
-export function withSignalHooks<Printed extends Hooks>(printed: Printed): Hooks {
-  const events = new Set([...Object.keys(printed), ...Object.keys(CLAUDE_SIGNAL_HOOKS)]);
-  return Object.fromEntries(
-    [...events].map(event => [event, [...(printed[event] ?? []), ...((CLAUDE_SIGNAL_HOOKS as Hooks)[event] ?? [])]]),
-  );
+export function withSignalHooks<Printed extends Hooks>(printed: Printed, askable = false): Hooks {
+  const added: Hooks = askable ? { ...CLAUDE_SIGNAL_HOOKS, ...CLAUDE_PERMISSION_HOOKS } : CLAUDE_SIGNAL_HOOKS;
+  const events = new Set([...Object.keys(printed), ...Object.keys(added)]);
+  return Object.fromEntries([...events].map(event => [event, [...(printed[event] ?? []), ...(added[event] ?? [])]]));
 }

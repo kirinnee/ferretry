@@ -112,7 +112,8 @@ export function fixedLayer(
     // No `autoCompactWindow` here: it rides in the `--settings` overlay ONLY and only from the launch's `compact` part (launch.ts), never in `settings.json`.
     overlay: {
       ...settings,
-      hooks: withSignalHooks(claudeCompactionHooks(compaction)),
+      // A launch that can be asked (not bypass) also gets the one hook that answers a plain read (`signal-hook.ts`).
+      hooks: withSignalHooks(claudeCompactionHooks(compaction), !skip),
     },
     claudeJson: {
       hasCompletedOnboarding: true,
