@@ -250,10 +250,10 @@ describe('what is left on a login', () => {
     await until(() => (view.container.textContent ?? '').includes('42% used'), 'the numbers');
   });
 
-  it('says that a sign-in shared with the terminal is not read, instead of "not measured yet"', async () => {
+  it('says how a sign-in shared with the terminal gets its number, and why there may be none', async () => {
     const view = await open([login({ store: 'host', usage: { fiveHour: {}, weekly: {} } })]);
     expect(text(view.container, '[data-login-usage="unknown"]')).toBe(
-      'This sign-in is shared with your terminal, so what is left on it is not read here. To see it, add a login and sign in here.',
+      'No number yet. Check now reads it with your terminal’s sign-in. If none comes, there is no sign-in file in its usual place (a Mac keeps it in the keychain), the sign-in ran out, or the company did not answer.',
     );
   });
 });

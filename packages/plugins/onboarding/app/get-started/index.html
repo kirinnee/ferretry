@@ -308,6 +308,10 @@
       .note.after {
         margin-top: 18px;
       }
+      /* A note that comes before its command stands clear of the tabs (the panel's title is only read aloud there). */
+      .js .panel-title + .note {
+        margin-top: 16px;
+      }
       .command.any {
         margin-top: 30px;
       }
@@ -325,8 +329,15 @@
       }
       .note code {
         padding: 1px 4px;
+        /* A command in a sentence is never broken inside (`--refresh` between its two dashes, on a phone). */
+        white-space: nowrap;
         background: var(--paper-shade);
         color: var(--ink);
+      }
+      /* The one long line of a note (the Nix update line) wraps: a nowrap line of this length is cut off at the page edge, which hides overflow. */
+      .note code.line {
+        white-space: normal;
+        overflow-wrap: anywhere;
       }
       .command {
         position: relative;
@@ -590,9 +601,11 @@
             <code>fy runtime link codex</code> to link it. Pair your phone with <code>fy pair</code>.
           </p>
           <ul class="facts" aria-label="Before you start">
-            <li>This release <strong>v%FY_RELEASE_VERSION%</strong></li>
+            <li>%FY_BUILD_NAME%</li>
             <li>macOS on Apple silicon · Linux amd64 / arm64</li>
-            <li>Needs Claude Code or Codex, and tmux</li>
+            <li>
+              Needs git, tmux, curl, and Claude Code or Codex. The installer line offers to add git, tmux and curl.
+            </li>
           </ul>
         </div>
       </section>
@@ -612,6 +625,7 @@
             </div>
             <div class="work" data-method-tabs>
               <div class="tablist" role="tablist" aria-label="How you install software" hidden>
+                <!-- release-only -->
                 <button
                   class="tab"
                   type="button"
@@ -622,6 +636,7 @@
                 >
                   Homebrew
                 </button>
+                <!-- /release-only -->
                 <button class="tab" type="button" role="tab" id="tab-nix" aria-controls="panel-nix" data-method="nix">
                   Nix profile
                 </button>
@@ -646,13 +661,19 @@
                   Installer
                 </button>
               </div>
+              <!-- release-only -->
               <div class="panel" id="panel-brew" role="tabpanel" aria-labelledby="tab-brew" data-method="brew">
                 <h3 class="panel-title">Homebrew</h3>
                 %FY_BREW_BLOCK%
                 <p class="note">%FY_BREW_NOTE%</p>
               </div>
+              <!-- /release-only -->
               <div class="panel" id="panel-nix" role="tabpanel" aria-labelledby="tab-nix" data-method="nix">
                 <h3 class="panel-title">Nix profile</h3>
+                <p class="note">
+                  Needs Nix on this machine, with its <code>nix-command</code> and <code>flakes</code> features switched
+                  on.
+                </p>
                 <div class="command">
                   <header>
                     <span>Nix · macOS or Linux</span><button class="copy" type="button" hidden>Copy</button>
@@ -695,8 +716,8 @@
                   <pre><code data-command>%FY_SCRIPT_INSTALL%</code><code data-command>PATH=&quot;$HOME/.local/bin:$PATH&quot; fy onboard</code></pre>
                 </div>
                 <p class="note">
-                  It checks the download and puts both programs in <code>~/.local/bin</code>; add that to your
-                  <code>PATH</code>.
+                  On an Ubuntu desktop, run <code>sudo apt install curl</code> first. It checks the download and puts
+                  both programs in <code>~/.local/bin</code>; add that to your <code>PATH</code>.
                 </p>
               </div>
               <p class="note after">
@@ -858,6 +879,8 @@
         var panels = Array.prototype.slice.call(group.querySelectorAll('[role="tabpanel"]'));
         var ua = (navigator.userAgent || '') + ' ' + (navigator.platform || '');
         var guess = /Linux|X11|CrOS|Android/.test(ua) && !/Mac/.test(ua) ? 'installer' : 'brew';
+        // A test build has no Homebrew tab (there is no 5.0 cask before the release).
+        if (!group.querySelector('[role="tab"][data-method="' + guess + '"]')) guess = 'installer';
         function select(method, focus) {
           tabs.forEach(function (tab) {
             var on = tab.getAttribute('data-method') === method;

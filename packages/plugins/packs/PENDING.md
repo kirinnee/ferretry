@@ -11,6 +11,8 @@ Each line names the seam it waits on and who owns it. Nothing here is stood in f
   `start.decide` for a start that asked it, `fy new` without `--allow-scratch`). They return when Ferrets' helper start asks Packs
   for an order; copy them from today's `packages/daemon/src/lib/pack/service.ts` (and this package's history). Packs
   therefore needs no Vault, calls no host and names no secret.
+  Until then `fy new --auto` refuses and starts nothing: it cannot choose a model yet. The choosing returns as one Ferrets
+  hook (`start.choose`) that Packs takes with `automaticOrder`; a ferret meanwhile reads `fy recommend`, which lists the ready models, and names one with `--runtime`.
 - **Card reservation** (a helper started without `--card` gets a child card under the lead's focus card, as today):
   returns when Ferrets' helper start lands with `start.decide` carrying the brief and card, plus an additive Board
   `delegate`/`reserve` member. Packs → Board is an approved optional `uses` (D2 #15) with no call site until then.
@@ -45,7 +47,11 @@ Each line names the seam it waits on and who owns it. Nothing here is stood in f
 - **Pane limits** (the logins live panes prove spent) are Usage's own read, `UsageApi.paneLimits()`, which aggregates what
   Ferrets reports from live session documents (`FerretsApi.paneLimits`, derived on every call, kept nowhere): each carries
   presence, the harness sentence, spend and the optional reset time, so a non-spend limit with no reset time holds until its
-  ferret is released or stops. A ferret that records no login is known by its runtime and mapped to a login here. A Usage,
+  ferret is released or stops — or until the login shows room: the second reader stamps it with when the ferret's turn ended
+  on it (`since`, the Ferrets list's `stateAt`), and `quotaOf` lets it give way once every whole-login window has either
+  reset since then or stands at 90 % used or less in a reading taken AFTER it (an older reading never beats it, no reading and
+  a limit of unknown start hold; a spend limit and one with a time are as before). The Warden's own copy
+  (`warden/daemon/lib/foreign-pack.ts`) holds the same rule, its start joined from the same Ferrets list. A ferret that records no login is known by its runtime and mapped to a login here. A Usage,
   Ferrets or Logins that fails to answer reads as nothing known (quota `unknown`).
 - **Pane limits, second reader**: Packs reads each login's sign-in, quota windows and budget from the Logins port
   (`LoginView`), and also asks the REAL Ferrets port directly (`list()` + `prompt().limit`, `adapters/login-quota.ts`):

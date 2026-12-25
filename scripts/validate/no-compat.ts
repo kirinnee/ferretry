@@ -17,6 +17,10 @@ export const BANNED_WORDS = /legacy|deprecat|migrat|retired|compat(?!ib)/i;
  */
 export const ALLOWED: ReadonlyMap<string, string> = new Map([
   [
+    'packages/cli/src/adapters/daemon/foreign-home.ts#FOUR_TO_FIVE_PAGE',
+    'The address of the 4-to-5 page, docs/migration/v4-to-v5-prompt.md: a path every Ferretry 4 from 4.291.10 on already links, so it cannot be renamed; lead decision 2026-12-24 (lizzette)',
+  ],
+  [
     'packages/plugins/codex/daemon/lib/fixed-layer.ts#CODEX_HIDDEN_NOTICES#hide_gpt5_1_migration_prompt',
     "Codex's own config notice key, written verbatim into the harness config",
   ],
@@ -41,6 +45,10 @@ export const ALLOWED: ReadonlyMap<string, string> = new Map([
   [
     'packages/cli/src/lib/renamed-verbs.ts#RENAMED#migrate',
     'the v4 verb word a person types, named only to point at its 5.0 replacement (fy ferret move); it runs nothing',
+  ],
+  [
+    'packages/plugins/connections/worker/src/adapters/hosted-tunnel-control.ts#FOUR_X_DELETING_PREFIX#tunnel:retired:',
+    'the stored key name the 4.x hosted Worker wrote for a tunnel waiting for deletion; the one live Worker is shared with version 4, so 5.0 reads it (never writes it) and forgets no tunnel; lead decision 2026-12-23 (lizzette); it goes when no tunnel:retired: name is left in the store',
   ],
   [
     'packages/plugins/codex/daemon/lib/runtimes-kit/fixed-layer.ts#CODEX_HIDDEN_NOTICES#hide_gpt5_1_migration_prompt',

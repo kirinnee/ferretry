@@ -329,6 +329,11 @@ export interface PluginFeed {
 export interface PluginSocketListeners {
   /** Only a person's explicit press may ask the shell to confirm a refused stream with its passkey. */
   readonly confirm?: true;
+  /**
+   * The page can do without this stream for a while: it is dialled last, and ends as a drop when the relay has no place for
+   * it. Until its turn `wait` stays closed; `ask`, for a stream that is written to, ends at once.
+   */
+  readonly extra?: 'wait' | 'ask';
   /** The daemon accepted the stream: from here a frame sent reaches it (a frame sent before is dropped). */
   readonly onOpen?: () => void;
   readonly onFrame: (frame: string | Uint8Array) => void;
@@ -421,6 +426,11 @@ export interface PluginClient {
        * UNLOCK (the owner's `unlockOnOpen`) still asks. Only a `GET`/`HEAD` can be quiet; any other call ignores it.
        */
       readonly quiet?: boolean;
+      /**
+       * This call helps OPEN the way to the machine (a WebRTC offer, where the tunnel is): the plugin list may be waiting for that very
+       * way, so the call does not wait for the list. Only for a plugin's own route; the daemon still judges it like any call.
+       */
+      readonly introduces?: true;
     },
   ): Promise<Answer>;
   /**

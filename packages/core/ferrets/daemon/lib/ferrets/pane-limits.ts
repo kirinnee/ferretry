@@ -30,9 +30,11 @@ function noticeOf(state: {
   readonly harnessDialog?:
     | { readonly kind: string; readonly title: string; readonly body?: string | undefined }
     | undefined;
-  readonly quota?: { readonly limitNotice?: string | undefined } | undefined;
+  readonly quota?: { readonly limitNotice?: string | undefined; readonly atLimit?: boolean | undefined } | undefined;
 }): string | undefined {
   const dialog = state.harnessDialog;
+  // At its limit with no notice is a limit of ONE model (`limitedQuota`): the login is not spent, whatever a dialog says.
+  if (state.quota?.atLimit === true && state.quota.limitNotice === undefined) return undefined;
   if (dialog?.kind === 'usage-limit') return dialog.body?.split('\n')[0]?.trim() || dialog.title;
   return state.quota?.limitNotice;
 }

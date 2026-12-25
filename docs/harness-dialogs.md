@@ -27,22 +27,44 @@ mode, trust, notices, the tools server, the instruction — no `hooks` key, no `
 Ferretry Codex runtime asks about is a **person's** hooks component — typically imported from a
 `~/.codex-<name>` home — which materialisation links into the runtime as `<runtime>/hooks.json`. The person
 may have trusted that very hook in their own home, but that trust is keyed by the OLD path, so in the
-runtime it is "new". Codex writes the answer into the runtime's `config.toml`, which every re-apply keeps
-(`preserveExisting`), so it is asked once per runtime and again only when the hook changes.
+runtime it is "new". Codex writes the answer into the ferret's own `config.toml`, which every launch writes anew, so it is
+asked again at the next launch.
 
-So there is nothing of Ferretry's own to pre-trust, and imported hooks are **not** trusted for the person:
-the dialog is shown to them as a box instead. Not used, on purpose:
+Imported hooks are **not** trusted for the person: the dialog is shown to them as a box instead. Not used, on purpose:
 
 - **`codex --bypass-hook-trust`** runs every enabled hook untrusted — it would silently trust the person's
   hooks for every agent.
 - **Copying the person's `hooks.state`** into the runtime under the new path would be the same thing done
   quietly; the box asks instead.
 
-**Ferretry's own report hooks are off.** The four native reporters (`Stop`, `PermissionRequest`, `PreCompact`, `PostCompact`;
-`packages/plugins/codex/daemon/lib/signal-hook.ts`) were added from 2026-12-20 to each launch on Codex 0.170 or newer (once
-its version was read) with no trust entry, so Codex stopped at this screen before it took the ferret's task. Whether to trust them is the owner's to say, so a
-launch adds them only when the harness is told the owner said yes (`signalHooksTrusted`), and nothing tells it that yet: no
-Codex ferret sends these signals today. A yes must come with a `hooks.state` entry for exactly those four texts.
+**Ferretry approves its own four report hooks, and only those** (owner's yes, 2026-12-22, for their own machines). The native
+reporters (`Stop`, `PermissionRequest`, `PreCompact`, `PostCompact`; `packages/plugins/codex/daemon/lib/signal-hook.ts`) go
+into each launch on Codex 0.170 or newer as one `-c hooks={…}` flag, and the same flag carries their four `hooks.state` entries:
+
+- **By place and text.** The place is `/<session-flags>/config.toml:<event>:<groups of the person's before ours>:0`; the hash is
+  computed from Ferretry's own text, never copied from what Codex reports. Codex needs both to match, so another hook at that
+  place, or our text changed by one character, is asked about as ever. A new Ferretry version that changes the text sends the
+  new hash with it; there is no old approval to clean up.
+- **In that one ferret's command only.** (On a Live start that command stands in `fy-pane.sh`, in the ferret's own home, written
+  anew for each such start.) Nothing is written to a `config.toml` or a login's folder, so a `codex` the person
+  starts never sees it. Codex takes trust entries from the user's own `config.toml` and from launch flags, never from a project.
+- **The person's own answer stays.** Only the hash is sent, never `enabled`, so an "off" of theirs for one of the four holds.
+  An "off" set in `/hooks` is written into the ferret's home, which every launch writes anew, so it lasts until the next
+  launch. To keep one off, put `enabled = false` for that place into the **settings** of a Codex settings item: it is written
+  into every home, and the other three go on. (As a launch **flag** it would leave out all four, see the next point.)
+- **Their hooks are never approved and never hidden.** Hooks passed as launch flags of a settings item stay in front of ours,
+  unapproved. If such flags carry `hooks.state` themselves, or cannot be read, ours are left out.
+- **Asked first, per Codex executable.** The entry's form is Codex's own and undocumented. So once per executable, in the
+  background (`daemon/adapters/report-hooks-check.ts`), Ferretry asks it (`hooks/list`, a home of the check's own with no
+  login in it, every proxy pointed at nothing) whether it trusts exactly our four and not a stranger's hook beside them. Until
+  the answer is yes a launch carries none of the four; a no is said once in the log and is final for that executable. The
+  daemon asks a few seconds after it starts, so that already the first Codex ferret has them. A ferret started in those few
+  seconds, or first after a Codex update, starts without them. Whatever changes the program file's `ctime` (a `chmod`, a new hard
+  link, as Nix's store optimising makes them) counts as an update too: one ferret without them, then it is right again.
+
+The hash covers our text, not the `curl` it runs, so the text takes `curl` only from `/usr/bin`, `/bin` and NixOS's system folder,
+which only an administrator can write, and never from the ferret's `PATH` (a hook runs outside the sandbox of Auto mode). On a
+machine with no `curl` there the hooks do nothing, and the daemon says once in its log that Codex's reports are off.
 
 ## What is recognised
 
@@ -340,7 +362,22 @@ makes, so it is a separate, narrowly typed path and not a dialog rule: the three
   then the record is read again as close to the key as it can be and must be the same prompt (id, episode, tool call, command, description);
   then Enter, guarded in the write path by a fresh read of the pane.
   A prompt held for a few looks is handed to the watch, which tells the ferret's lead; nothing is pressed.
-- **Not safe**: Esc, guarded the same way, and ONE hint to the ferret (a delete: use Ferretry's safe delete; a script or a prompt with
+- **THE THREE ANSWERS (owner decision 2026-12-24, for an autonomous ferret).** A command question gets exactly one of three answers:
+  **Yes** only on the short list above, byte for byte (the transcript's exact command, one line, no description). **No** (Esc and ONE
+  hint) only for a command that is **dangerous by its program**, read by a small closed program list in `command-judge.ts`
+  (`isDangerousCommand`), never by the loose words that only pick a hint: the first word of the command and of each part after `;`,
+  `&&`, `||`, `|`, a line break, `(` or a backtick is `rm`, `rmdir`, `shred`, `unlink`, `trash`, `sudo`, `doas`, `su` or `pkexec`
+  (a leading `VAR=value`, `env`, `command`, `exec`, `nohup`, `time` or `nice` is looked through); `git clean`; `find … -delete`; a `git push`
+  with `--force`, `-f`, `--force-with-lease`, `+ref`, `--delete` or `--mirror`; or a word that names a secret FILE (`.env*`, `.ssh/`,
+  `*.pem`, `*.key`, `id_rsa` and its kin, a `credentials` file, `auth.json`). So `git log --grep rm`, `bun run clean`, `rg shred docs`,
+  `bun test token.test.ts` and `cat clean.md` are never an Esc (the last two commands on the short list get their Yes). **Everything else
+  stands** (a script, a network call, an install, a write, an untrusted, unreadable, described, too long or doubtful one): **no key at
+  all**, nothing typed to the ferret, ONE Activity row (`refuse_command`, outcome `held`, "Left for you: not on the short list."), and the
+  question stays the notice's: the lead is told after the usual three looks and a person can still allow it. Not sure is never a No; a
+  later decider (Jev) that says no also only leaves it standing. A danger that is plainly there wins over a doubt about the rest of the line.
+  The dangerous-rm rule above keeps its own Esc. Where a ferret's question was never answered before this, it now is: the built-in
+  dangerous-rm rule only claims a screen whose own phrase the live frame shows, so every other Bash question reaches this step.
+- **Not safe and dangerous by its program**: Esc, guarded the same way, and ONE hint to the ferret (a delete: use Ferretry's safe delete; a script or a prompt with
   a second line is told by the kind of its command: a delete the safe delete, a script to split it, and a command that would pass the allowlist to send the same command again with no description, since the description is optional; a command nobody could read: send it again in plain commands).
 - **A Yes that cannot be proved on the frame is declined, not parked on**: when the rules say safe but the frame fails only the Yes
   checks (a rule or a `Bash command` line in the scrollback within reach, the cursor not on `1. Yes`, a record that disagrees), the
@@ -384,7 +421,7 @@ makes, so it is a separate, narrowly typed path and not a dialog rule: the three
   session) has a list footer this reader does not name, so it is not read. Codex 0.170 draws its update as a banner above the
   composer, not a dialog, when it cannot self-update.
 
-- **Codex hooks review picks the refusing row.** The rule `codex-hooks-review` presses "Continue without trusting (hooks won't
+- **Codex hooks review picks the refusing row.** (Ferretry's own four are not in that question and go on running.) The rule `codex-hooks-review` presses "Continue without trusting (hooks won't
   run)" — the row that **refuses** trust, never "Trust all and continue" — so a ferret launched on a changed hook goes on
   without that hook rather than the hook being trusted for it. It is kept deliberately (accepted 2026-11-27): the alternative
   is a ferret parked on a screen nobody is watching. The consequence is that the hook does not run; the owner who wants it

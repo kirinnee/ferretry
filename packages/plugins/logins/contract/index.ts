@@ -54,7 +54,9 @@ import {
 } from './wire.ts';
 
 export * from './login-names.ts';
+export * from './login-need.ts';
 export * from './quota-notes.ts';
+export * from './sign-in-asked.ts';
 export * from './harness-programs.ts';
 export * from './renewal-sources.ts';
 export * from './renewal-wire.ts';
@@ -65,6 +67,7 @@ export * from './budget-place.ts';
 export * from './wire.ts';
 export * from './copilot-provider.ts';
 export * from './opencode-provider.ts';
+export * from './codex-provider.ts';
 export type { ProviderPlan, ProviderWire } from './provider-plan.ts';
 export { ModelDiscoverySchema, type ModelDiscovery } from './model-discovery.ts';
 export * from './model-list.ts';

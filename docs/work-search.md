@@ -121,7 +121,7 @@ for one bounded batch (see the fill benches). **Every step of the job costs one 
 BEFORE anything is weighed (the next ids from the partial index of `stale = 1`, then of `stale = 0`, each an ordered walk that stops at the limit: no scan and no sort of the dirty
 table, which an EXPLAIN gate pins for both stores), only those rows are then weighed, and a reseed marks the rows a batch of ids at a time and records the new identity
 LAST (until then the stored one is the old one, so a search says `building` and a crash starts the reseed again). The asks fill bench runs it on 100,000 asks and on 600,000
-(500,000 archived) and holds a point read, a `since=` delta and a raise to p99 <= 50 ms while it runs. A batch that fails stops the job, said in the log, and a later search or write (at least 30 s on) starts it again. The
+(500,000 archived) and holds a point read, a `since=` delta and a raise to p90 <= 50 ms, no call at 10x it, while it runs. A batch that fails stops the job, said in the log, and a later search or write (at least 30 s on) starts it again. The
 Board's tail reads no task, so a file whose old tasks are odd or damaged still OPENS; the job reads every shape of body as stored (a clarification may be a bare string, an
 object or anything else; a body that is not JSON is not indexed). Board rows are keyed by the real rowid of `tasks_fts_ids` (`tasks` is WITHOUT ROWID: it has none),
 one number per task id, so no two ids ever share a row.
@@ -203,8 +203,8 @@ one number per task id, so no two ids ever share a row.
 - **Masked.** The index holds MASKED text, so what it matched is what a reader may read; a hit is masked once more for display (a short title or summary a row
   hands over as stored), and "alert staging" finds "Alerts staging".
 - **Plan.** Every statement names the FTS table (`MATCH`); the tests fail on a scan of `tasks` or `asks`. At 5,000 tasks and 2,000 agenda
-  items the p99 of the WHOLE query (both stores, rows read, masked, scored, ranked; a mix that includes an exact id, a topic and a
-  deep page) is under 50 ms (`board/tests/perf/work/work-search.perf.test.ts`, with a bench per store beside it).
+  items the WHOLE query (both stores, rows read, masked, scored, ranked; a mix that includes an exact id, a topic and a
+  deep page) has a p90 under 50 ms for each kind of query, and no answer is cut short (`board/tests/perf/work/work-search.perf.test.ts`, with a bench per store beside it).
 
 The in-memory index below still serves the **related check** (it needs every item's words to say how rare each is) and any
 source that has no index of its own (a test stub). **Declared gaps:** the related check lists the whole agenda, so a ferret is offered

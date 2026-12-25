@@ -135,6 +135,8 @@ export interface BootOptions {
   readonly storage?: ReturnType<typeof memoryStore>;
   /** Every machine's plugin list is not answered until this settles: the "daemon has not said what it offers" wait. */
   readonly holdInventory?: Promise<unknown>;
+  /** Every read (not the plugin list, health or grants) is not answered until this settles: a machine that is away, then answers. */
+  readonly holdReads?: Promise<unknown>;
   /** What this device remembers of each machine's shape, when a test looks at it. */
   readonly shape?: ShapeMemory;
   /** Machines are paired before the first render unless a test pairs them later. */
@@ -188,7 +190,8 @@ export async function bootApp(options: BootOptions) {
         if (options.reads === 'never') return new Promise<TransportAnswer>(() => undefined);
         if (options.reads === 'error') return json({ error: 'the machine could not read that' }, 500);
         const answer = machine.answers.get(`${request.method} ${request.path}`);
-        return json(answer ?? { ok: true });
+        const read = json(answer ?? { ok: true });
+        return options.holdReads === undefined ? read : options.holdReads.then(() => read);
       }),
     };
     machines.set(id, machine);

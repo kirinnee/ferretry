@@ -386,3 +386,76 @@
     min-height: 2.75rem;
   }
 }
+.fy-ask-unsent {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-sm);
+  align-items: flex-start;
+  padding: var(--gap-md);
+  border: var(--stroke) solid var(--border-soft);
+  border-radius: var(--radius-control);
+  background: var(--surface-2);
+  overflow-wrap: anywhere;
+}
+.fy-ask-unsent:focus {
+  outline: none;
+}
+.fy-ask-unsent__title {
+  margin: 0;
+  color: var(--fg);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.fy-ask-unsent__ask {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.fy-ask-unsent__line {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-xs);
+}
+.fy-ask-unsent__text {
+  margin: 0;
+  color: var(--fg);
+  white-space: pre-wrap;
+  user-select: text;
+}
+/* The box under Change on the Board's plan question: the words, then Send and Cancel, each a 44px target. */
+.fy-ask-change {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-sm);
+  margin-top: var(--gap-sm);
+  /* Scrolled into view as a whole, a little clear of the screen's edge and of a phone's keyboard. */
+  scroll-margin-block: var(--gap-md);
+}
+.fy-ask-change .fy-ask-page__note {
+  min-height: 6rem;
+}
+.fy-ask-change__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-sm);
+}
+.fy-ask-change .kt-btn {
+  min-height: 2.75rem;
+  padding-inline: var(--gap-md);
+}
+.fy-ask-unsent__actions {
+  display: flex;
+  gap: var(--gap-sm);
+}
+.fy-ask-unsent .kt-btn {
+  min-height: 2.75rem;
+  padding-inline: var(--gap-md);
+}
+.fy-ask-unsent__actions [data-ask-unsent-remove] {
+  margin-inline-start: auto;
+  color: var(--muted);
+}
+.fy-ask-unsent__undo {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}

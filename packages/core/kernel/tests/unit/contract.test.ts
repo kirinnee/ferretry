@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   OLDER_HOME_REMEDY,
+  OLDER_HOME_REMEDY_BY_INSTALLER,
   closeAck,
   decideHome,
   insideFence,
@@ -57,6 +58,21 @@ describe('decideHome (§9.3)', () => {
     expect(decision.kind).toBe('refuse');
     expect(decision.kind === 'refuse' && decision.sentence).toContain(OLDER_HOME_REMEDY);
     expect(decision.kind === 'refuse' && decision.sentence).toContain('will not use or change it');
+  });
+  test('the install line and Homebrew say the same words as fy and fyd except the last step (fy is still 4 when they refuse)', () => {
+    const shared = OLDER_HOME_REMEDY.slice(0, OLDER_HOME_REMEDY.indexOf('then `fy daemon install`'));
+    expect(OLDER_HOME_REMEDY_BY_INSTALLER.installLine.startsWith(shared)).toBe(true);
+    expect(OLDER_HOME_REMEDY_BY_INSTALLER.homebrew.startsWith(shared)).toBe(true);
+    expect(OLDER_HOME_REMEDY_BY_INSTALLER.installLine).toContain(
+      'then run this install line again, and Ferretry starts empty.',
+    );
+    expect(OLDER_HOME_REMEDY_BY_INSTALLER.homebrew).toContain(
+      'then run this Homebrew command again, then `fy daemon install`, and Ferretry starts empty.',
+    );
+    // The first step needs `fy`, and a person who removed Ferretry 4 to install 5 has none: seen on a Mac, 2026-12-24.
+    expect(OLDER_HOME_REMEDY_BY_INSTALLER.homebrew).toContain(
+      '`brew install --cask kirinnee/ferretry/ferretry@4` brings it back',
+    );
   });
   test('a lower, higher or unreadable home.json is refused', () => {
     const at = '2026-11-06T09:00:00Z';

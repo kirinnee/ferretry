@@ -84,9 +84,16 @@ nfpms:
     # Debian nor Fedora ships it in the default repositories (Cloudflare publishes its own), so it is a
     # weak dependency here: installed when a configured repository has it, never a reason the install
     # fails. Without it the tunnel carrier is off and `fyd --check` names the remedy.
+    # tmux (every Claude Code and Codex ferret runs in it) and git are in the default repositories, so apt and dnf install them along.
     recommends:
       - cloudflared
+      - tmux
+      - git
     bindir: /usr/bin
+    # A 5.x package must not replace a Ferretry 4 (the deb says `upgrade 4.x`, the rpm can ask which version is installed):
+    # package-preinstall.sh refuses with the sentence BEFORE anything is unpacked. Version 4 stays whole.
+    scripts:
+      preinstall: scripts/release/package-preinstall.sh
 
 release:
   # replace: CD reruns must be idempotent — a rerun re-uploads the same tag's assets
@@ -94,6 +101,11 @@ release:
   # A tag with a pre-release part (v5.0.0-rc.N) is published as a GitHub pre-release: GitHub's `releases/latest`, which
   # every v4 updater and the one-line installer read, never names it.
   prerelease: auto
+  # A HELD release (its major is not the one in scripts/release/everyone-major) is never GitHub's "latest": every updater and the
+  # one-line installer read `releases/latest`, so the 4.x release stays latest until the one-line switch. publish.sh sets
+  # FY_RELEASE_HELD from scripts/release/is-held.sh; an unset or odd value (not exactly "false") fails closed to "false" (not latest).
+  # A pre-release is never latest either (GitHub refuses it), whatever the fact says.
+  make_latest: '{{ if and (eq .Env.FY_RELEASE_HELD "false") (eq .Prerelease "") }}true{{ else }}false{{ end }}'
   github:
     owner: kirinnee
     name: ferretry
@@ -102,16 +114,19 @@ release:
     - glob: scripts/release/install.sh
 
 # The cask is committed INTO THIS REPO under Casks/ (no separate homebrew-tap repo):
-#   brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry && brew install --cask ferretry
+#   brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry && brew install --cask kirinnee/ferretry/ferretry   (the full name: Homebrew refuses the short one from an untrusted tap)
 homebrew_casks:
   - &release_cask
     name: ferretry
     conflicts:
       - cask: ferretry@4
+      - cask: ferretry@5
     ids: [archive]
     binaries: [fy, fyd, fyd-browser-worker, fyw]
-    # `auto`: a pre-release commits nothing to Casks/ (so `brew` never sees it). ferretry@4 overrides this below.
-    skip_upload: auto
+    # `auto`: a pre-release commits nothing to Casks/ (so `brew` never sees it). A HELD release (FY_RELEASE_HELD, see
+    # release.make_latest) commits nothing either: the plain cask follows only what everybody gets. Anything but "false" skips.
+    # ferretry@4 and ferretry@5 override this below.
+    skip_upload: '{{ if eq .Env.FY_RELEASE_HELD "false" }}auto{{ else }}true{{ end }}'
     repository:
       owner: kirinnee
       name: ferretry
@@ -121,19 +136,60 @@ homebrew_casks:
     # The daemon's hosted tunnel carrier runs `cloudflared` (docs/relay-protocol.md §15). It is a
     # DEPENDENCY, never a download: Homebrew installs it beside the daemon, and Ferretry never fetches
     # a binary itself. Without it the tunnel carrier is off and `fyd --check` says so.
+    # tmux runs every Claude Code and Codex ferret. Seen on a new Mac: without it Ferretry serves and no ferret starts.
     dependencies:
       - formula: cloudflared
+      - formula: tmux
     # The Bun binary ships unsigned; strip the macOS quarantine attribute on install.
     hooks:
+      # Only a release of 5 or newer carries this check (a 4.x cask must still install over a 4 home): before the install it looks at the
+      # home exactly as the kernel's decideHome does (a folder with content, no home.json, not a killed first boot's leftovers) and stops,
+      # so the machine stays as it was. The words are the kernel's OLDER_HOME_REMEDY (a test holds them equal).
+      pre:
+        install: |
+          {{- if gt .Major 4 }}
+          # Homebrew starts its Ruby through an `env -i` that keeps only HOME, PATH and a short list (bin/brew, "filter the user
+          # environment"): FY_HOME never reaches a cask, so only the default folder can be looked at.
+          home = File.join(Dir.home, ".ferretry")
+          if File.exist?(home) && !File.exist?(File.join(home, "home.json"))
+            ours = ["config", "state", "state/kernel", "run", "logs"]
+            found = Dir.glob("**/*", File::FNM_DOTMATCH, base: home).reject { |path| path == "." || path.end_with?("/.") }
+            mine = found.length <= 200 && found.all? do |path|
+              full = File.join(home, path)
+              next false if File.symlink?(full)
+              if File.directory?(full)
+                ours.include?(path)
+              elsif path == "run/daemon.lock"
+                File.size(full) <= 65536
+              else
+                path.match?(/\Ahome\.json\.[A-Za-z0-9_-]+\.tmp\z/) && File.size(full) <= 4096
+              end
+            end
+            if !found.empty? && !mine
+              raise "#{home} is not empty and has no home.json, so Ferretry will not use or change it. Ferretry 5 does not read an older Ferretry's home. If it is Ferretry 4's, do this in this order: first `fy daemon uninstall` (a stop alone lets its service come back at the next login), then restart the computer (that ends its ferrets), then move this folder aside or delete it, then run this Homebrew command again, then `fy daemon install`, and Ferretry starts empty. Is `fy` gone, because Ferretry 4 was already uninstalled? `brew install --cask kirinnee/ferretry/ferretry@4` brings it back, with everything in this folder. Nothing of Ferretry was installed or changed."
+            end
+          end
+          {{- end }}
       post:
         install: |
           if OS.mac?
             system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{staged_path}/fy", "#{staged_path}/fyd", "#{staged_path}/fyd-browser-worker", "#{staged_path}/fyw"]
           end
-  # Every v4 release refreshes this cask from its real archives and checksums.
-  # Releases of every other major leave the committed Casks/ferretry@4.rb untouched.
+  # Every stable v4 release refreshes this cask from its real archives and checksums.
+  # Releases of every other major, every pre-release (a v4.x-rc too) and a release that a newer one on main has overtaken
+  # (FY_RELEASE_SUPERSEDED, set by publish.sh just before GoReleaser) leave the committed Casks/ferretry@4.rb untouched.
+  # The three casks conflict with each other: each links fy, fyd, fyd-browser-worker and fyw.
   - <<: *release_cask
     name: ferretry@4
     conflicts:
       - cask: ferretry
-    skip_upload: '{{ ne .Major 4 }}'
+      - cask: ferretry@5
+    skip_upload: '{{ if and (eq .Major 4) (eq .Prerelease "") (eq .Env.FY_RELEASE_SUPERSEDED "false") }}false{{ else }}true{{ end }}'
+  # Every stable 5.x release refreshes this cask, held or not: it is how a person asks for 5 while the plain cask is held
+  # (the plain cask stays on 4.x). A pre-release (rc) and any other major leave the committed Casks/ferretry@5.rb untouched.
+  - <<: *release_cask
+    name: ferretry@5
+    conflicts:
+      - cask: ferretry
+      - cask: ferretry@4
+    skip_upload: '{{ if and (eq .Major 5) (eq .Prerelease "") (eq .Env.FY_RELEASE_SUPERSEDED "false") }}false{{ else }}true{{ end }}'

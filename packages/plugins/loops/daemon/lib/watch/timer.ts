@@ -22,12 +22,21 @@ import type { WatchFilters } from './filters.ts';
 import { endFacts } from './window-end.ts';
 import type { WindowEnds } from './window-ends.ts';
 import { countsForTick, plan, settle } from './step.ts';
-import type { WatchRecord, WatchStore } from './store.ts';
+import { MAX_UNSENT_WAKES, type UnsentWake, type WatchRecord, type WatchStore } from './store.ts';
 import { pacificTime, type WakeSender, wakeMessage, wakeSendId } from './wake.ts';
 
 const WATCH_LIST_LIMIT = 200;
 /** A wake that still cannot be sent after this long is dropped: a lead told a day late is told nothing useful. */
 const WAKE_RETRY_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/** The only ways a task ends a watch. Built, proven, held, parked and snoozed tasks keep theirs. */
+export type TaskEnd = 'dropped' | 'done' | 'superseded';
+/** What the Board says of a task: how it ended, or that its plan was replaced and the new one has no yes yet (the watch RESTS). */
+export type TaskRead = TaskEnd | 'rests';
+
+/** Said after the one last wake of a done task whose last check could not run properly (a folder gone, a command that failed). */
+const LAST_CHECK_NOTE =
+  " The task is done, so this was the last check and the watch has ended: the check itself could not run properly (for example the lead's folder is gone), so look at the result yourself.";
 
 export interface TimerDeps {
   readonly store: WatchStore;
@@ -42,14 +51,40 @@ export interface TimerDeps {
   readonly folderOf: (lead: FerretId) => string | undefined;
   /** Whether the lead ferret still exists. */
   readonly leadStanding: (lead: FerretId) => Promise<LeadStanding>;
+  /**
+   * How the watch's task ended on the Board, when the Board SAYS it did for certain: dropped, done or superseded. `undefined` is "not
+   * ended" and also "cannot tell" (the Board is off or unreadable): nothing ends then and the watch does what it did before.
+   */
+  readonly taskEnd: (task: string) => Promise<TaskRead | undefined>;
   /** The settings in effect now (`config/watch.yaml`). */
   readonly settings: () => { readonly brokenAfter: number; readonly maxProbes: number };
   readonly warn: (what: string, detail: Readonly<Record<string, string>>) => void;
 }
 
+/**
+ * The finding of an owed wake: what follows "This one:" in the wake line WITHOUT the measured value ("p99 820 ms, over 500" and "p99 831 ms, over 500" are one
+ * finding: the rule that was passed). A text that starts with "probe" (a probe that did not run) stays whole. The line does not say WHAT a text rule found,
+ * so two phrases look alike: the sentence on the message therefore claims no more than that they found something.
+ */
+const findingOf = (message: string): string => {
+  const marker = ' This one: ';
+  const at = message.indexOf(marker);
+  if (at < 0) return message;
+  const tail = message.slice(at + marker.length);
+  if (tail.startsWith('probe')) return tail;
+  const comma = tail.indexOf(', ');
+  return comma < 0 ? tail : tail.slice(comma + 2);
+};
+
+/** True in every case: also for a wake kept because the plan rested (the lead was never away), and when the store was full the count is a floor. */
+const earlierSentence = (earlier: number, full: boolean): string =>
+  `${full ? `${earlier} or more earlier checks` : earlier === 1 ? '1 earlier check' : `${earlier} earlier checks`} also found something and could not be sent to you then.`;
+
 export class WatchTimer {
   readonly #flying = new Map<string, AbortController>();
   readonly #settling = new Set<Promise<void>>();
+  /** The watches whose rest was already said in the log: once for each rest, not on every pass. */
+  readonly #resting = new Set<string>();
 
   constructor(private readonly deps: TimerDeps) {}
 
@@ -60,6 +95,16 @@ export class WatchTimer {
     const now = this.deps.clock.now();
     const rows = await this.deps.store.active(WATCH_LIST_LIMIT);
     for (const row of rows) {
+      // A task that is dropped or superseded ends its watch AT ONCE, with no last wake (the Board is asked before the first probe too). A task
+      // that is DONE lets the check that is due next run once more (a merge that makes the task done must still be told), then ends the watch.
+      const taskNow = await this.endedWithTask(row);
+      if (taskNow === 'stopped') continue;
+      // A resting watch says so once in the log (fy watch show cannot carry it without a contract change): a silent wait is the thing to avoid.
+      if (taskNow !== 'rest') this.#resting.delete(row.task);
+      else if (!this.#resting.has(row.task)) {
+        this.#resting.add(row.task);
+        this.deps.warn('a watch rests: its plan was replaced and has no yes yet', { task: row.task });
+      }
       if (this.#flying.has(row.task)) continue;
       const step = plan(row.spec, row.stats, now);
       if (step.kind === 'end') {
@@ -74,7 +119,17 @@ export class WatchTimer {
         });
         continue;
       }
+      // A done task and no standing approval (never approved, or no longer the approved one): there will never be a check to wait for, so the
+      // watch ends now. A folder that cannot be read means "cannot tell" (the approval needs a folder to hold), and a lead not known yet
+      // too: those go on to `eligible` and wait.
+      if (taskNow === 'done' && this.notApproved(row)) {
+        await this.stopForTask(row, 'done');
+        continue;
+      }
       if (step.kind !== 'run') continue;
+      // A task whose approved plan was replaced and whose new plan has no yes yet: the watch RESTS (no probe, no wake, nothing deleted). It
+      // goes on after the yes, and its window still ends on its day (the end above is not held back).
+      if (taskNow === 'rest') continue;
       // Rule 1: a watch nobody approved never runs. Whether the approval still stands for THIS spec, lead, folder and start is asked in
       // `check`, after the lead is looked at: a deleted lead stops its watch even when its folder can no longer be read.
       if (row.approvedDigest === null) continue;
@@ -86,7 +141,18 @@ export class WatchTimer {
       const control = new AbortController();
       this.#flying.set(row.task, control);
       const work = this.check(row, step.tick, control)
-        .catch((error: unknown) => this.deps.warn('a watch check failed', { task: row.task, error: String(error) }))
+        .catch((error: unknown) => {
+          this.deps.warn('a watch check failed', { task: row.task, error: String(error) });
+          return undefined;
+        })
+        .then(async recorded => {
+          // The last word of a done task: the watch ends only after a check that was really RECORDED (not aborted, not thrown, not spent
+          // without counting), so a check that did not do its work runs again.
+          if (recorded !== undefined && (taskNow === 'done' || recorded.done)) await this.stopAfterDone(row.task);
+        })
+        .catch((error: unknown) =>
+          this.deps.warn('a watch could not be ended', { task: row.task, error: String(error) }),
+        )
         .finally(() => {
           this.#flying.delete(row.task);
           this.#settling.delete(work);
@@ -127,9 +193,105 @@ export class WatchTimer {
   /** Sends again the wakes an earlier fire could not send. The probe is not run: the check is already recorded. */
   private async retryWakes(): Promise<void> {
     const waiting = await this.deps.store.unsent(WATCH_LIST_LIMIT, this.deps.clock.nowMs() - WAKE_RETRY_WINDOW_MS);
-    for (const wake of waiting)
-      if (await this.send(wake.lead as FerretId, wake.sendId, wake.message))
-        await this.deps.store.sent(wake.task, wake.tickAt);
+    // What is owed, per watch and per finding, oldest first: a lead that was away is told the newest ONCE. Grouped FIRST, so the Board is asked once
+    // for a group, directly before its send (not once for every wake, long before the sends).
+    const owed = new Map<string, UnsentWake[]>();
+    for (const wake of waiting) {
+      const key = `${wake.task}\u0000${findingOf(wake.message)}`;
+      owed.set(key, [...(owed.get(key) ?? []), wake]);
+    }
+    for (const same of owed.values()) {
+      const newest = same[same.length - 1];
+      if (newest === undefined) continue;
+      // A watch stopped by an earlier group of this very list (its owed wakes are deleted with it, but this list was read before): nothing goes out.
+      const row = await this.deps.store.get(newest.task);
+      if (row === undefined || row.state === 'stopped') continue;
+      // A wake already owed by an ACTIVE watch whose task was dropped or superseded is never sent: the watch ends, which deletes what it owed. A watch whose window
+      // ended still delivers (the Board finishing its own task is how a window ends, not a reason to say nothing).
+      if (row.state === 'active') {
+        const now = await this.endedWithTask(row);
+        if (now === 'stopped' || now === 'rest') continue;
+        // A done task whose watch is not (or no longer) the approved one: what it owed carries a command nobody approved any more, and goes with it.
+        if (now === 'done' && this.notApproved(row)) {
+          await this.stopForTask(row, 'done');
+          continue;
+        }
+      }
+      // A watch whose window ended still sends what it owed when the task is DONE (that is how a window ends); one whose task was dropped or
+      // superseded after that sends nothing.
+      if (row.state === 'ended') {
+        const end = await this.taskEnd(newest.task);
+        if (end === 'dropped' || end === 'superseded') {
+          for (const wake of same) await this.deps.store.sent(wake.task, wake.tickAt);
+          continue;
+        }
+      }
+      const earlier = same.length - 1;
+      // The store keeps the newest MAX_UNSENT_WAKES of a WATCH (not of a finding): when it was full, older ones were dropped, whatever they found.
+      const full = waiting.filter(wake => wake.task === newest.task).length >= MAX_UNSENT_WAKES;
+      const message = earlier === 0 ? newest.message : `${newest.message} ${earlierSentence(earlier, full)}`;
+      // The older ones are marked only after the newest was sent (a failed send loses none), and the newest last: a daemon that ends in between repeats at most one.
+      if (!(await this.send(newest.lead as FerretId, newest.sendId, message))) continue;
+      for (const wake of same) await this.deps.store.sent(wake.task, wake.tickAt);
+    }
+  }
+
+  /** The Board's answer, or `undefined` when it cannot be read: an unreadable Board ends nothing. */
+  private async taskEnd(task: string): Promise<TaskRead | undefined> {
+    try {
+      return await this.deps.taskEnd(task);
+    } catch (error) {
+      this.deps.warn('the task of a watch could not be read', { task, error: String(error) });
+      return undefined;
+    }
+  }
+
+  /**
+   * What the Board says of the watch's task. Dropped or superseded: the watch is stopped like any stop (the probe in flight is killed, what it
+   * owed is deleted), nobody is woken and the Board is not told (it ended the task itself): `'stopped'`, and the caller does nothing more with
+   * it now (a stop that lost a race to a check is repeated on the next pass). Done: `'done'`, the watch is left to its next check, which
+   * ends it (`stopAfterDone`). Anything else, or a Board that cannot be read: `'open'`. Nothing brings a stopped watch back: a task that
+   * returns needs a new start.
+   */
+  private async endedWithTask(row: WatchRecord): Promise<'stopped' | 'done' | 'rest' | 'open'> {
+    const end = await this.taskEnd(row.task);
+    if (end === undefined) return 'open';
+    if (end === 'done') return 'done';
+    if (end === 'rests') return 'rest';
+    await this.stopForTask(row, end);
+    return 'stopped';
+  }
+
+  /**
+   * Never approved, or no longer the approved one while the lead's folder CAN be read. A folder that cannot be read means "cannot tell" (the
+   * approval needs a folder to hold): that is not this.
+   */
+  private notApproved(row: WatchRecord): boolean {
+    return (
+      row.approvedDigest === null ||
+      (this.deps.folderOf(row.lead as FerretId) !== undefined && this.approvedNow(row) === undefined)
+    );
+  }
+
+  /** The one place a watch ends with its task, and the one line that says why (`fy watch show` has no place for a reason without a contract change). */
+  private async stopForTask(row: WatchRecord, end: TaskEnd, afterLastCheck = false): Promise<void> {
+    this.abort(row.task);
+    this.deps.warn('a watch ended because its task is over', { task: row.task, end });
+    // The end AFTER a done task's last check is 'ended': it adds no message of its own and keeps every wake still owed (the retry sends it,
+    // an older one too). Every other end is 'stopped', which deletes what is owed: dropped and superseded, and a watch that never was (or no
+    // longer is) the approved one, whose old wake carries a command nobody approved any more. The owner's item reads 'stopped' for its words.
+    await this.deps.store.finish(
+      row.task,
+      row,
+      end === 'done' && afterLastCheck ? 'ended' : 'stopped',
+      stopWatch(row.stats, this.deps.clock.now()),
+    );
+  }
+
+  /** The check of a done task has run (and told the lead once if it had something to tell): the watch ends, whatever the check said. */
+  private async stopAfterDone(task: string): Promise<void> {
+    const row = await this.deps.store.get(task);
+    if (row?.state === 'active') await this.stopForTask(row, 'done', true);
   }
 
   /** A send that throws is a send that did not happen: the wake is kept, never lost and never the reason a probe runs twice. */
@@ -180,22 +342,27 @@ export class WatchTimer {
     return approved !== undefined && approved.folder !== undefined;
   }
 
-  private async check(row: WatchRecord, tick: Instant, control: AbortController): Promise<void> {
+  /** `undefined`: the check was not recorded (aborted, not approved, spent without counting, lost a race). `done`: the Board said the task is done when the wake was decided. */
+  private async check(
+    row: WatchRecord,
+    tick: Instant,
+    control: AbortController,
+  ): Promise<{ readonly done: boolean } | undefined> {
     // Rule 1, read again from the row: no approval for THIS spec, lead, folder and start, no probe. An unreadable folder is neither the
     // approved one nor another one: nothing runs and nothing is asked, and the approval stays.
     const approved = this.approvedNow(row);
-    if (approved === undefined || approved.folder === undefined) return;
+    if (approved === undefined || approved.folder === undefined) return undefined;
     const run = await this.deps.runner.run(approved, control.signal);
-    if (control.signal.aborted) return;
+    if (control.signal.aborted) return undefined;
     const finishedMs = epochMs(run.observation.at);
     // A probe that ran past its time does not count, but its tick is spent: running it again at once would be a loop.
     if (!countsForTick(row.spec, run.startedAtMs, finishedMs)) {
       await this.deps.store.consume(row.task, row, tick);
-      return;
+      return undefined;
     }
     const verdicts = await this.deps.filters.ask({ spec: row.spec, stats: row.stats, observation: run.observation });
     // A stop that landed while a filter was asked: the check is not recorded.
-    if (control.signal.aborted) return;
+    if (control.signal.aborted) return undefined;
     const settled = settle({
       spec: row.spec,
       stats: row.stats,
@@ -207,19 +374,30 @@ export class WatchTimer {
       format: pacificTime,
     });
     let unsent: { readonly sendId: string; readonly message: string } | undefined;
+    let done = false;
     if (settled.wake !== undefined) {
       // A stop that landed while the probe ran says nothing to the lead, and writes nothing.
-      if (control.signal.aborted) return;
+      if (control.signal.aborted) return undefined;
+      // A task dropped or superseded while the probe ran: no wake. The Board is asked again right before the send, the last thing before it
+      // (a done task still gets this one wake: it is the last, the watch ends after it).
+      const taskAtSend = await this.endedWithTask(row);
+      if (taskAtSend === 'stopped') return undefined;
+      done = taskAtSend === 'done';
+      if (control.signal.aborted) return undefined;
       const sendId = wakeSendId(row.task, tick);
-      const message = wakeMessage(row.task, settled.wake);
-      if (!(await this.send(approved.lead, sendId, message))) unsent = { sendId, message };
+      const message =
+        wakeMessage(row.task, settled.wake) + (done && run.observation.status !== 'ok' ? LAST_CHECK_NOTE : '');
+      // A plan replaced while the check ran: the finding is not sent now, it is kept as owed and the check is recorded, so the lead hears it after
+      // the yes and the window cannot count it as quiet.
+      if (taskAtSend === 'rest' || !(await this.send(approved.lead, sendId, message))) unsent = { sendId, message };
     }
-    if (control.signal.aborted) return;
-    await this.deps.store.record(row.task, row, {
+    if (control.signal.aborted) return undefined;
+    const answer = await this.deps.store.record(row.task, row, {
       stats: settled.stats,
       brokenReported: settled.brokenReported,
       ...(unsent === undefined ? {} : { unsent }),
       check: { tickAt: tick, at: run.observation.at, outcome: settled.outcome, reason: settled.reason },
     });
+    return answer === 'recorded' ? { done } : undefined;
   }
 }

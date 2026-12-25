@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import type { LaunchSpec, Runner } from '@ferretry/core-ferrets/contract';
 import type { FerretId } from '@ferretry/kernel/contract';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
-import { ok } from '@ferretry/std';
+import { type Instant, ok } from '@ferretry/std';
 import { nodeFs } from '../../../../core/kernel/host/adapters/node-fs.ts';
 import { ensureInternalRootBases, rootsPortFor } from '../../../../core/kernel/host/roots.ts';
 import {
@@ -23,6 +23,7 @@ import {
 } from '../../contract/index.ts';
 import { CLAUDE_SIGNAL_HOOKS } from '../../daemon/lib/harness/signal-hook.ts';
 import { ClaudeHarness } from '../../daemon/adapters/claude-harness.ts';
+import { homeConversationRecord } from '../../daemon/lib/harness/run.ts';
 import { PaneDirectory } from '../../daemon/adapters/tmux-pane.ts';
 
 const SOURCE = '0b7e4c1a-1d2f-4c3b-9a8e-7f6d5c4b3a21';
@@ -381,6 +382,180 @@ describe('Claude switches conversation inside a running ferret', () => {
     // An old conversation opened with /resume: readable records that never say where it came from. Its front is written for good.
     await writeFile(poolFile(NEW_ID), `${JSON.stringify(owner(A, NEW_ID))}\n${giant}`);
     expect(await proof(harness, NEW_ID)).toEqual({ proved: false, why: expect.any(String) });
+  });
+
+  describe('back onto an earlier conversation of its own (/clear, then /resume of the old one in the pane)', () => {
+    const LATER = '7d7d7d7d-7d7d-47d7-87d7-7d7d7d7d7d7d';
+    /** The ferret went on in `held`: its file's lineage is `steps`, and the record and the home name it. */
+    async function wentOnIn(held: string, steps: readonly { id: string; via: string }[]) {
+      const harness = await resumedFerret();
+      await writeConversation(held, [derived(held, steps), { ...turn(3, 'user'), sessionId: held }]);
+      await harness.followConversation('mover' as FerretId, held);
+      return harness;
+    }
+
+    test('is proved by the held conversation’s own lineage, at once, and the old conversation is read again', async () => {
+      const harness = await wentOnIn(NEW_ID, [{ id: SOURCE, via: 'clear' }]);
+      const size = (await readFile(poolFile(SOURCE))).byteLength;
+
+      // Not `missing`: the old file says nothing about where it came from, and is not waited for.
+      expect(await proof(harness, SOURCE, NEW_ID)).toEqual({ proved: true, cleared: true, back: true, size });
+      expect(await said(harness)).toContain('user3');
+      expect(await harness.followConversation('mover' as FerretId, SOURCE)).toBe(true);
+      expect(await said(harness)).toContain('user2');
+      expect(await said(harness)).not.toContain('user3');
+    });
+
+    test('over several steps: A, B, C and back to A or to B; and from a copy, which misses what the copy said since', async () => {
+      const harness = await wentOnIn(LATER, [
+        { id: SOURCE, via: 'clear' },
+        { id: NEW_ID, via: 'compact' },
+        { id: NEW_ID, via: 'clear' },
+      ]);
+      await writeConversation(NEW_ID, [derived(NEW_ID, [{ id: SOURCE, via: 'clear' }])]);
+
+      expect(await proof(harness, SOURCE, LATER)).toMatchObject({ proved: true });
+      expect(await proof(harness, NEW_ID, LATER)).toMatchObject({ proved: true });
+
+      await writeConversation(NEW_ID, copied());
+      expect(await proof(harness, SOURCE, NEW_ID)).toMatchObject({ proved: true, cleared: true });
+    });
+
+    test('is only a word about where the held one came from: a Ferretry fork names its source so, marked `back` for Ferrets to judge', async () => {
+      const harness = await wentOnIn(NEW_ID, [{ id: SOURCE, via: 'clear' }]);
+      // A fork of ANOTHER ferret's conversation: the carried records under the new id, the source named on the environment line.
+      await writeConversation(NEW_ID, [
+        ...carried(),
+        { ...turn(4, 'user'), sessionId: NEW_ID, forkedFrom: { sessionId: SOURCE } },
+      ]);
+
+      expect(await proof(harness, SOURCE, NEW_ID)).toMatchObject({ proved: true, back: true });
+      // A step forward is never marked so.
+      await writeConversation(LATER, [derived(LATER, [{ id: NEW_ID, via: 'clear' }])]);
+      expect(await proof(harness, LATER, NEW_ID)).toEqual({ proved: true, cleared: true, size: expect.any(Number) });
+    });
+
+    test('is not asked for an old file that is odd: a record of another conversation, an unreadable mark, an odd lineage', async () => {
+      const harness = await wentOnIn(NEW_ID, [{ id: SOURCE, via: 'clear' }]);
+      const odd: readonly (readonly unknown[])[] = [
+        [...owned, { ...turn(9, 'user'), sessionId: THIRD }],
+        [...owned, { ...turn(9, 'user'), forkedFrom: { sessionId: 7 } }],
+        [...owned, { ...turn(9, 'user'), forkedFrom: { sessionId: THIRD } }, { ...turn(10, 'user'), forkedFrom: null }],
+        [{ ...derived(SOURCE, [{ id: THIRD, via: 'clear' }]), v: 2 }, ...owned],
+        [{ type: 'derived-from', v: 1, sessionId: SOURCE, sessions: [{ id: THIRD }] }, ...owned],
+        [{ type: 'derived-from', v: 1, sessionId: SOURCE, sessions: [{ id: 7, via: 'clear' }] }, ...owned],
+      ];
+      for (const records of odd) {
+        await writeConversation(SOURCE, records);
+        expect(await proof(harness, SOURCE, NEW_ID)).toMatchObject(refused);
+      }
+      // An old file that itself came from somewhere else, in good shape, is the ordinary case of a longer chain.
+      for (const records of [
+        [derived(SOURCE, [{ id: THIRD, via: 'clear' }]), ...owned],
+        [...owned, { ...turn(9, 'user'), forkedFrom: { sessionId: THIRD } }],
+      ]) {
+        await writeConversation(SOURCE, records);
+        expect(await proof(harness, SOURCE, NEW_ID)).toMatchObject({ proved: true, back: true });
+      }
+    });
+
+    test('and a /clear after that is followed like any other', async () => {
+      const harness = await wentOnIn(NEW_ID, [{ id: SOURCE, via: 'clear' }]);
+      expect(await harness.followConversation('mover' as FerretId, SOURCE)).toBe(true);
+      await writeConversation(LATER, [
+        derived(LATER, [
+          { id: SOURCE, via: 'resume' },
+          { id: SOURCE, via: 'clear' },
+        ]),
+      ]);
+
+      expect(await proof(harness, LATER, SOURCE)).toMatchObject({ proved: true, cleared: true });
+    });
+
+    test('a stranger’s conversation and one behind a background copy are refused', async () => {
+      const harness = await wentOnIn(NEW_ID, [{ id: SOURCE, via: 'clear' }]);
+      await writeConversation(THIRD, [{ ...turn(1, 'user'), sessionId: THIRD }]);
+      expect(await proof(harness, THIRD, NEW_ID)).toMatchObject(refused);
+
+      for (const steps of [
+        [{ id: SOURCE, via: 'background' }],
+        [
+          { id: SOURCE, via: 'clear' },
+          { id: THIRD, via: 'background' },
+        ],
+      ]) {
+        await writeConversation(NEW_ID, [derived(NEW_ID, steps)]);
+        expect(await proof(harness, SOURCE, NEW_ID)).toMatchObject(refused);
+      }
+    });
+
+    test('a held file that is gone, is a link, or cannot be read proves nothing', async () => {
+      const harness = await wentOnIn(NEW_ID, [{ id: SOURCE, via: 'clear' }]);
+      const good = await readFile(poolFile(NEW_ID), 'utf8');
+      await writeFile(poolFile(NEW_ID), `${good}this is not json\n`);
+      expect(await proof(harness, SOURCE, NEW_ID)).toMatchObject(refused);
+      await rm(poolFile(NEW_ID));
+      expect(await proof(harness, SOURCE, NEW_ID)).toMatchObject(refused);
+      await writeFile(poolFile('elsewhere'), good);
+      await symlink(poolFile('elsewhere'), poolFile(NEW_ID));
+      expect(await proof(harness, SOURCE, NEW_ID)).toMatchObject(refused);
+      expect((await homeRecord()).id).toBe(NEW_ID);
+    });
+
+    test('the old conversation itself must be a plain file of the project folder', async () => {
+      const harness = await wentOnIn(NEW_ID, [{ id: SOURCE, via: 'clear' }]);
+      await writeConversation('elsewhere', owned);
+      await rm(poolFile(SOURCE));
+      expect(await proof(harness, SOURCE, NEW_ID)).toMatchObject({ proved: false, missing: true });
+      await symlink(poolFile('elsewhere'), poolFile(SOURCE));
+      expect(await proof(harness, SOURCE, NEW_ID)).toMatchObject(refused);
+    });
+  });
+
+  describe('another conversation of this ferret that began after an instant (the guard against typing a delivered message again)', () => {
+    const LONG_AGO = '2020-01-01T00:00:00.000Z' as Instant;
+    const NEVER = '2999-01-01T00:00:00.000Z' as Instant;
+    const MOVER = 'mover' as FerretId;
+    const poolFolder = (folder: string) => join(fyHome, 'state/claude-code/history-pool/projects', spelled(folder));
+    /** A ferret whose home names SOURCE (as a launch writes it), in a pool folder holding that conversation. */
+    const launched1 = async () => {
+      await seed(owned);
+      const harness = build();
+      await harness.resume(spec({ login: 'main', account: A }), runner(), { names: [] } as never, SOURCE);
+      return harness;
+    };
+
+    test('names a conversation in the ferret’s own project folder written since the instant, never the bound one', async () => {
+      const harness = await launched1();
+      await writeFile(join(poolFolder(FOLDER), `${NEW_ID}.jsonl`), `${JSON.stringify(turn(1, 'user'))}\n`);
+      await mkdir(poolFolder('/work/other'), { recursive: true });
+      await writeFile(join(poolFolder('/work/other'), `${THIRD}.jsonl`), `${JSON.stringify(turn(1, 'user'))}\n`);
+      expect(await harness.transcript.newerConversations!(MOVER, LONG_AGO)).toEqual([NEW_ID]);
+      expect(await harness.transcript.newerConversations!(MOVER, NEVER)).toEqual([]);
+    });
+
+    test('throws, never answers "nothing newer", when the look cannot be made (no home record, a torn one, a time that is not a time)', async () => {
+      // No home record yet: the ferret was never launched.
+      await expect(build().transcript.newerConversations!(MOVER, LONG_AGO)).rejects.toThrow();
+      const harness = await launched1();
+      expect(await harness.transcript.newerConversations!(MOVER, LONG_AGO)).toEqual([]);
+      await expect(harness.transcript.newerConversations!(MOVER, 'soon' as Instant)).rejects.toThrow();
+      // The conversation folder is gone.
+      await rm(poolFolder(FOLDER), { recursive: true, force: true });
+      await expect(harness.transcript.newerConversations!(MOVER, LONG_AGO)).rejects.toThrow();
+      // The home record is torn.
+      await writeFile(join(homeOf('mover'), 'conversation.json'), '{"format":1,"id":');
+      await expect(harness.transcript.newerConversations!(MOVER, LONG_AGO)).rejects.toThrow();
+    });
+
+    test('does not count a conversation another ferret of this machine holds, and counts one nobody is known to hold', async () => {
+      const harness = await launched1();
+      await writeFile(join(poolFolder(FOLDER), `${NEW_ID}.jsonl`), `${JSON.stringify(turn(1, 'user'))}\n`);
+      await writeFile(join(poolFolder(FOLDER), `${THIRD}.jsonl`), `${JSON.stringify(turn(1, 'user'))}\n`);
+      await mkdir(homeOf('other'), { recursive: true });
+      await writeFile(join(homeOf('other'), 'conversation.json'), homeConversationRecord(NEW_ID, FOLDER));
+      expect(await harness.transcript.newerConversations!(MOVER, LONG_AGO)).toEqual([THIRD]);
+    });
   });
 
   test("Claude's hooks tell the daemon which conversation it is in", () => {

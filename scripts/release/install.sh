@@ -11,16 +11,18 @@ set -eu
 # One-line installer served from the GitHub release:
 #   curl -fsSL https://github.com/kirinnee/ferretry/releases/latest/download/install.sh | sh
 # The rolling 5.0 test build is picked with CHANNEL=preview (an exact tag, such as a v5.0.0-rc.N, with VERSION=<tag>):
-#   curl -fsSL https://github.com/kirinnee/ferretry/releases/download/v5-preview/install.sh | CHANNEL=preview sh
+#   curl -fsSL --connect-timeout 30 --max-time 600 https://github.com/kirinnee/ferretry/releases/download/v5-preview/install.sh | CHANNEL=preview bash
+# An Ubuntu desktop has wget and no curl, and there it is the same line with wget; this script then installs curl itself:
+#   wget -nv -O- https://github.com/kirinnee/ferretry/releases/download/v5-preview/install.sh | CHANNEL=preview sh
 # That build is replaced when the app of a newer one goes live (scripts/release/preview.sh); running this again takes
 # the newest. It is UNSIGNED (checksums only) and the installer says so, and which commit it installed.
 #
-# What it does, in order: checks the host tools a fresh machine may lack (tmux, git), downloads and
+# What it does, in order: checks the host tools a fresh machine may lack (curl, tmux, git), downloads and
 # SHA-256-checks the release archive, copies every executable into BIN_DIR, installs the user service
 # under that daemon, and prints the pairing link.
 #
 # It touches the system in exactly two ways, and each is behind ONE question that it asks first:
-#   - a missing tmux or git is installed with the host's package manager ("Install git and tmux now? [Y/n]"). The
+#   - a missing curl, tmux or git is installed with the host's package manager ("Install git and tmux now? [Y/n]"). The
 #     command is printed and run in plain view; sudo asks for its password itself, on its own terminal, so a password
 #     never passes through this script. Homebrew is never run with sudo, and on a Mac git is the Command Line Tools
 #     (xcode-select --install). Homebrew itself is never installed.
@@ -117,10 +119,13 @@ confirm() {
 
 # ---- the host tools ---------------------------------------------------------------------------------------
 
-# Sets missing_git and missing_tmux (1 = missing) and missing_names ("git and tmux", "tmux", "git" or "").
+# Sets missing_curl, missing_git and missing_tmux (1 = missing) and missing_names ("curl, git and tmux", "git and tmux",
+# "tmux" ... or "").
 find_missing() {
+  missing_curl=0
   missing_git=0
   missing_tmux=0
+  command -v curl >/dev/null 2>&1 || missing_curl=1
   command -v tmux >/dev/null 2>&1 || missing_tmux=1
   git_is_usable || missing_git=1
   missing_names=""
@@ -131,11 +136,22 @@ find_missing() {
   elif [ "${missing_tmux}" = 1 ]; then
     missing_names="tmux"
   fi
+  if [ "${missing_curl}" = 1 ]; then
+    case "${missing_names}" in
+    '') missing_names="curl" ;;
+    *' and '*) missing_names="curl, ${missing_names}" ;;
+    *) missing_names="curl and ${missing_names}" ;;
+    esac
+  fi
 }
 
 # Says each missing tool under the marker $1. $2 picks what is said: 0 = the plain sentence only, 1 = the sentence and
 # the line that installs it, 2 = only the line (the sentence was already said, so it is never said twice).
 say_missing() {
+  if [ "${missing_curl}" = 1 ]; then
+    [ "$2" = 2 ] || echo "$1 curl is missing. This installer downloads ${BINARY} with it."
+    [ "$2" = 0 ] || echo "   Install curl:  $(package_line curl)"
+  fi
   if [ "${missing_tmux}" = 1 ]; then
     [ "$2" = 2 ] || echo "$1 tmux is missing. ${BINARY} runs every Claude Code and Codex ferret inside tmux."
     [ "$2" = 0 ] || echo "   Install tmux:  $(package_line tmux)"
@@ -152,10 +168,19 @@ say_missing() {
   fi
 }
 
+# How to go on after a refusal. Skipping the check is offered only when it would help: nothing downloads without curl.
+say_run_again() {
+  if [ "${missing_curl}" = 1 ]; then
+    echo "   Then run this installer again." >&2
+  else
+    echo "   Then run this installer again. (To install only the programs, set FY_INSTALL_SKIP_PREFLIGHT=1.)" >&2
+  fi
+}
+
 # Today's refusal: every missing tool with the line that fixes it ($1 = 2: only the lines, the sentences were said), exit 1.
 stop_with_lines() {
   say_missing "❌" "${1:-1}" >&2
-  echo "   Then run this installer again. (To install only the programs, set FY_INSTALL_SKIP_PREFLIGHT=1.)" >&2
+  say_run_again
   exit 1
 }
 
@@ -165,6 +190,8 @@ find_installer() {
   pm=""
   elevate=""
   if [ "${os}" = "darwin" ]; then
+    # Every Mac ships curl, so one without it is no fresh machine: the person gets the line.
+    [ "${missing_curl}" != 1 ] || return 1
     if [ "${missing_tmux}" = 1 ]; then
       command -v brew >/dev/null 2>&1 || return 1
       pm="brew"
@@ -195,7 +222,8 @@ find_installer() {
 # Sets pkgs to the names of the missing tools, as the package manager spells them.
 want_pkgs() {
   pkgs=""
-  [ "${missing_git}" != 1 ] || pkgs="git"
+  [ "${missing_curl}" != 1 ] || pkgs="curl"
+  [ "${missing_git}" != 1 ] || pkgs="${pkgs:+${pkgs} }git"
   [ "${missing_tmux}" != 1 ] || pkgs="${pkgs:+${pkgs} }tmux"
 }
 
@@ -217,7 +245,7 @@ say_ask_admin() {
     echo "❌ This account may not install programs. Ask the person who looks after this computer to run:" >&2
   fi
   echo "     ${admin_line}" >&2
-  echo "   Then run this installer again. (To install only the programs, set FY_INSTALL_SKIP_PREFLIGHT=1.)" >&2
+  say_run_again
 }
 
 # Runs one command in plain view, saying it first. sudo asks for the password on its own terminal, never through
@@ -308,7 +336,7 @@ check_tmux_release() {
   fi
 }
 
-# Finds what is missing (tmux, git), asks ONE question, installs it, checks again, and goes on. It never installs
+# Finds what is missing (curl, tmux, git), asks ONE question, installs it, checks again, and goes on. It never installs
 # without a yes, and with no terminal and no FY_INSTALL_YES=1 it only prints the lines, as it always did.
 preflight() {
   find_missing
@@ -505,7 +533,110 @@ linger_hint() {
   echo "     loginctl enable-linger \"${linger_user}\""
 }
 
+# ---- a home of an older Ferretry ----------------------------------------------------------------------------
+
+# The one question the Ferretry 5 kernel asks of a home (decideHome, packages/core/kernel/contract/home.ts), asked here in sh BEFORE
+# anything is copied: is the folder there, with something in it, and no home.json, and not merely what a killed first boot left (the
+# folders config state state/kernel run logs, the lock run/daemon.lock, a home.json.*.tmp)? A test runs this and decideHome over the same
+# made-up homes (scripts/release/tests/install.test.ts), so the two cannot drift. Returns 0 when it IS such a folder.
+older_home_present() {
+  oh_home="$1"
+  [ -e "${oh_home}" ] || [ -L "${oh_home}" ] || return 1
+  [ -f "${oh_home}/home.json" ] && return 1
+  [ -d "${oh_home}" ] || return 0
+  oh_entries="$(cd "${oh_home}" && find . ! -name . 2>/dev/null)" || return 0
+  [ -n "${oh_entries}" ] || return 1
+  oh_count=0
+  while IFS= read -r oh_path; do
+    oh_path="${oh_path#./}"
+    oh_count=$((oh_count + 1))
+    [ "${oh_count}" -le 200 ] || return 0
+    [ -L "${oh_home}/${oh_path}" ] && return 0
+    if [ -d "${oh_home}/${oh_path}" ]; then
+      case "${oh_path}" in
+      config | state | state/kernel | run | logs) ;;
+      *) return 0 ;;
+      esac
+    elif [ -f "${oh_home}/${oh_path}" ]; then
+      oh_size="$(wc -c <"${oh_home}/${oh_path}" | tr -d ' ')"
+      case "${oh_path}" in
+      run/daemon.lock) [ "${oh_size}" -le 65536 ] || return 0 ;;
+      home.json.*.tmp)
+        case "${oh_path}" in */*) return 0 ;; esac
+        # The kernel's HOME_JSON_TEMP: home.json.<one or more of A-Za-z0-9_->.tmp, nothing else between.
+        oh_mid="${oh_path#home.json.}"
+        oh_mid="${oh_mid%.tmp}"
+        [ -n "${oh_mid}" ] || return 0
+        case "${oh_mid}" in *[!A-Za-z0-9_-]*) return 0 ;; esac
+        [ "${oh_size}" -le 4096 ] || return 0
+        ;;
+      *) return 0 ;;
+      esac
+    else
+      return 0
+    fi
+  done <<OH_EOF
+${oh_entries}
+OH_EOF
+  return 1
+}
+
+# Says so and stops, with NOTHING installed or changed. The words are the kernel's OLDER_HOME_REMEDY, kept equal by the same test.
+refuse_older_home() {
+  oh_extra="${2:-}"
+  echo "❌ ${1} is not empty and has no home.json, so Ferretry will not use or change it." >&2
+  echo "   Ferretry 5 does not read an older Ferretry's home. If it is Ferretry 4's, do this in this order: first \`fy daemon uninstall\` (a stop alone lets its service come back at the next login), then restart the computer (that ends its ferrets), then move this folder aside or delete it, then run this install line again, and Ferretry starts empty. Or point FY_HOME at another folder." >&2
+  if [ -n "${oh_extra}" ]; then echo "   ${oh_extra}" >&2; fi
+  echo "   Nothing of Ferretry was installed or changed." >&2
+  echo "   To move to Ferretry 5 on purpose: https://github.com/kirinnee/ferretry/blob/main/docs/migration/v4-to-v5-prompt.md" >&2
+  exit 1
+}
+
+# Looks at the home this install would use (FY_HOME, else ~/.ferretry) and, when the fy already in BIN_DIR says 4.x, ALSO at ~/.ferretry:
+# that fy and its daemon are version 4's, and replacing them kills version 4 at its next restart whichever folder this install was told
+# to use. A person who moved ~/.ferretry aside (the 4-to-5 page) gets through although fy is still a 4.x. Stops with the sentence.
+refuse_if_older_home() {
+  rh_default="${HOME}/.ferretry"
+  if older_home_present "${fy_home}"; then refuse_older_home "${fy_home}"; fi
+  # An fy that is there and does not clearly say 5 or newer (it cannot run, or says nothing) is treated as version 4: only a clear 5+ skips.
+  if [ "${fy_home}" != "${rh_default}" ] && { [ -e "${BIN_DIR}/${BINARY}" ] || [ -L "${BIN_DIR}/${BINARY}" ]; }; then
+    rh_have="$("${BIN_DIR}/${BINARY}" --version 2>/dev/null | grep -Eo '[0-9]+[.][0-9]+[.][0-9]+' | head -n 1 || true)"
+    case "${rh_have}" in
+    [5-9].* | [1-9][0-9].*) ;;
+    *)
+      if older_home_present "${rh_default}"; then
+        refuse_older_home "${rh_default}" "This would replace Ferretry 4's own programs in ${BIN_DIR}; set BIN_DIR to another folder to have both."
+      fi
+      ;;
+    esac
+  fi
+}
+
 # ---- the install ------------------------------------------------------------------------------------------
+
+# Whether every program of the unpacked archive ($1) is in BIN_DIR already, byte for byte. A doubt is a no.
+same_programs() {
+  command -v cmp >/dev/null 2>&1 || return 1
+  same_count=0
+  for artifact in "$1"/*; do
+    if [ -f "${artifact}" ] && [ -x "${artifact}" ]; then
+      cmp -s "${artifact}" "${BIN_DIR}/$(basename "${artifact}")" || return 1
+      same_count=$((same_count + 1))
+    fi
+  done
+  [ "${same_count}" -ge 2 ]
+}
+
+# Whether the user service runs the daemon file $1 as it stands on disk now, starts by itself after the next login, and the daemon
+# answers. Linux only: a process whose file was replaced after it started reads "(deleted)" there. Anywhere else, and on any doubt, no:
+# the service is then installed again.
+service_runs() {
+  systemctl --user is-enabled --quiet "${DAEMON}" >/dev/null 2>&1 </dev/null || return 1
+  service_pid="$(systemctl --user show -p MainPID --value "${DAEMON}" 2>/dev/null </dev/null || true)"
+  case "${service_pid}" in '' | 0 | *[!0-9]*) return 1 ;; esac
+  [ "$(readlink "/proc/${service_pid}/exe" 2>/dev/null || true)" = "$1" ] || return 1
+  "${BIN_DIR}/${BINARY}" daemon status </dev/null >/dev/null 2>&1
+}
 
 main() {
   fy_install_started=1
@@ -573,6 +704,11 @@ main() {
 
   if [ "${SKIP_PREFLIGHT}" != "1" ]; then
     preflight
+  elif ! command -v curl >/dev/null 2>&1; then
+    # FY_INSTALL_SKIP_PREFLIGHT skips the tools a ferret needs. This one the installer needs itself.
+    echo "❌ curl is missing. This installer downloads ${BINARY} with it." >&2
+    echo "   Install curl:  $(package_line curl)" >&2
+    exit 1
   fi
 
   # ---- which release ----
@@ -591,6 +727,15 @@ main() {
     echo "⚠️  unsigned: it is checked against its checksums only, carries no release signature and does not update itself."
     echo "    Run this installer again to take the newest build."
   fi
+
+  # Ferretry 5 over a home of an older Ferretry: say so BEFORE anything is downloaded or copied. A named 5 or newer (a v5+ tag, the
+  # preview) is known now; "latest" is known only once its archive is open (below), still before anything is copied.
+  fy_home="${FY_HOME:-${HOME}/.ferretry}"
+  case "${VERSION}" in
+  "${PREVIEW_TAG}" | v[5-9]* | v[1-9][0-9]* | [5-9]* | [1-9][0-9]*)
+    refuse_if_older_home
+    ;;
+  esac
 
   archive="${BINARY}_${os}_${arch}.tar.gz"
 
@@ -620,12 +765,38 @@ main() {
     fi
   fi
 
-  echo "📦 installing to ${BIN_DIR} ..."
   mkdir -p "${BIN_DIR}"
   contents="${tmp}/contents"
   mkdir -p "${contents}"
   tar -xzf "${tmp}/${archive}" -C "${contents}"
 
+  # "latest" goes on without the look only when the archive's own fy CLEARLY says 4.x, before any file is copied. An answer that is
+  # missing (an fy that cannot run: a temporary folder mounted noexec, no fy in the archive) or anything else looks at the home first.
+  if [ "${VERSION}" = "latest" ]; then
+    opened_version=""
+    if [ -x "${contents}/${BINARY}" ]; then
+      opened_version="$("${contents}/${BINARY}" --version 2>/dev/null | grep -Eo '[0-9]+[.][0-9]+[.][0-9]+' | head -n 1 || true)"
+    fi
+    case "${opened_version}" in
+    4.*) ;;
+    *) refuse_if_older_home ;;
+    esac
+  fi
+
+  # The same build again, and its service already runs it: nothing is replaced and nobody's work is interrupted.
+  if [ "${INSTALL_SERVICE}" = "1" ] && same_programs "${contents}" && service_runs "${BIN_DIR}/${DAEMON}"; then
+    echo "✅ this build is already installed and running. Nothing was changed."
+    if [ -n "${preview_commit}" ]; then
+      echo "🧪 it is the 5.0 test build at commit ${preview_commit}"
+    fi
+    path_hint
+    linger_hint
+    echo "   To pair a browser:  ${BIN_DIR}/${BINARY} pair"
+    echo "   Something not right? This sets the service up again:  PATH=\"${BIN_DIR}:\$PATH\" FY_DAEMON_BIN=\"${BIN_DIR}/${DAEMON}\" ${BIN_DIR}/${BINARY} daemon install"
+    return 0
+  fi
+
+  echo "📦 installing to ${BIN_DIR} ..."
   installed=""
   installed_count=0
   for artifact in "${contents}"/*; do
@@ -668,7 +839,7 @@ main() {
   # goes first on the service's PATH (frozen into the unit now) so a ferret can run the CLI.
   if ! PATH="${BIN_DIR}:${PATH}" FY_DAEMON_BIN="${daemon}" "${cli}" daemon install </dev/null; then
     echo "❌ the programs are installed, but the daemon service did not start." >&2
-    echo "   Look at why with:  FY_DAEMON_BIN=\"${daemon}\" ${cli} daemon install" >&2
+    echo "   Look at why with:  PATH=\"${BIN_DIR}:\$PATH\" FY_DAEMON_BIN=\"${daemon}\" ${cli} daemon install" >&2
     exit 1
   fi
 
@@ -681,7 +852,7 @@ main() {
   fi
 
   # At a terminal, stay and report the scan; with no terminal, print the link and return.
-  echo "📱 pairing your phone ..."
+  echo "📱 pairing a browser ..."
   if [ -t 1 ]; then
     pair_ok=0
     "${cli}" pair </dev/null || pair_ok=1
@@ -690,12 +861,25 @@ main() {
     "${cli}" pair --no-wait </dev/null || pair_ok=1
   fi
   if [ "${pair_ok}" -ne 0 ]; then
-    echo "❌ the daemon is running, but no pairing link could be made. Try again with:  ${cli} pair" >&2
+    # At a terminal the usual reason is a link nobody opened in time: the install worked, so it does not end as a failure. The daemon
+    # is asked first, since it may be what went away.
+    if ! "${cli}" daemon status </dev/null >/dev/null 2>&1; then
+      echo "❌ nothing new was paired: the reason is above, and the daemon does not answer now." >&2
+      echo "   Look at why with:  ${cli} daemon status" >&2
+      exit 1
+    fi
+    if [ -t 1 ]; then
+      echo "ℹ️  nothing new was paired: the reason is above. Ferretry itself is installed and running."
+      echo "   For a new link, which works for 2 minutes:  ${cli} pair"
+      return 0
+    fi
+    echo "❌ no pairing link could be made: the reason is above. Ferretry itself is installed and running." >&2
+    echo "   Try again with:  ${cli} pair" >&2
     exit 1
   fi
 
   # This is a real build: the phone must pair first, and the app then asks for a passkey.
-  echo "✅ Next: pair your phone, then set up a passkey."
+  echo "✅ Next: go on in the browser. Nothing open there yet? Open the link above."
 }
 
 main "$@"

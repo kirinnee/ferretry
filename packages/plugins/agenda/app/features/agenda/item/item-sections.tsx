@@ -9,8 +9,9 @@
  * question (or, when the question was taken out, at the end) with Copy until the round is answered, also after another tab or a reload.
  */
 
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useKept } from '../../../hooks/use-kept.ts';
+import { LeftBlock, useUndo } from '../left-words.tsx';
 import type { AgendaRound, AgendaRoundReply } from '../../../lib/agenda-round.ts';
 import {
   answeredCount,
@@ -22,13 +23,16 @@ import {
   readKept,
   restoreDraft,
   withAnswer,
+  withLeftBack,
 } from '../../../lib/form-values.ts';
-import { currentRound, type ItemPageView } from '../../../lib/item-page.ts';
+import { currentRound, itemDraftKey, type ItemPageView } from '../../../lib/item-page.ts';
 import { Button, WorkProse } from '../../../shell.ts';
 import { Options } from '../ask-form.tsx';
 
 interface SectionsProps {
   readonly read: AgendaRound;
+  /** "You answered", or who else did: said before the answer of a closed form. */
+  readonly answeredLead?: string | undefined;
   readonly page: ItemPageView;
   readonly owner: object;
   readonly daemon: string;
@@ -41,9 +45,6 @@ interface SectionsProps {
   /** Words wait in the message box: they are not sent with this. */
   readonly wordsStay: boolean;
 }
-
-/** The place a long form's entry is kept under: the page that takes the answer removes this same key. */
-export const itemDraftKey = (daemon: string, id: string, round: number): string => `${daemon}/${id}/item/${round}`;
 
 /** A long text that left its question: what it was called then, and what he wrote. */
 type Wrote = Readonly<Record<string, { readonly title: string; readonly text: string }>>;
@@ -83,7 +84,7 @@ const entryOf = (raw: string): Entry => {
 };
 
 /** A short fingerprint of a section's words: a changed question is told from the same one by it. */
-const wordsOf = (section: { readonly title: string; readonly body: string }): string => {
+export const wordsOf = (section: { readonly title: string; readonly body: string }): string => {
   let hash = 5381;
   for (const char of `${section.title}\u0000${section.body}`)
     hash = (Math.imul(hash, 33) + (char.codePointAt(0) ?? 0)) | 0;
@@ -116,19 +117,31 @@ const answeredValues = (read: AgendaRound): Readonly<Record<string, string | rea
 function WroteBlock({
   title,
   text,
-  named,
+  kind,
+  onRemove,
 }: {
+  readonly onRemove?: () => void;
   readonly title: string;
   readonly text: string;
-  readonly named: boolean;
+  /** `named`: typed for a question that has another title now; `earlier`: the title is the same but its words (the body) changed. */
+  readonly kind: 'named' | 'earlier';
 }) {
   return (
     <div className="fy-item__wrote" data-item-wrote="">
-      <p className="fy-item__line">{named ? `You wrote, for “${title}”:` : 'You wrote:'}</p>
+      <p className="fy-item__line">
+        {kind === 'earlier' ? `Typed for an earlier wording of “${title}”:` : `You wrote, for “${title}”:`}
+      </p>
       <p className="fy-item__wroteText">{text}</p>
-      <Button onClick={() => void globalThis.navigator?.clipboard?.writeText(text)} type="button" variant="quiet">
-        Copy
-      </Button>
+      <div className="fy-item__wroteActions">
+        <Button onClick={() => void globalThis.navigator?.clipboard?.writeText(text)} type="button" variant="quiet">
+          Copy
+        </Button>
+        {onRemove === undefined ? null : (
+          <Button data-item-wrote-remove="" onClick={onRemove} type="button" variant="quiet">
+            Remove
+          </Button>
+        )}
+      </div>
     </div>
   );
 }
@@ -141,6 +154,7 @@ export function ItemSections(props: SectionsProps) {
 
 function SectionsBody({
   read,
+  answeredLead,
   page,
   owner,
   slot,
@@ -181,10 +195,84 @@ function SectionsBody({
       leaving.map(([id, text]) => [id, { title: entry.titles[id] ?? titles[id] ?? id, text: text as string }]),
     ),
   };
+  // Every answer a reworded BODY dropped (a pick as well as a text) is kept in `left` too, under the question as it was: `wrote` has one place a
+  // question, so a body reworded twice would lose the first text, and a pick is no text at all. Words already left by a changed label stay as they are.
+  const dropped = changedWords.flatMap(section => {
+    const value = kept !== undefined && Object.hasOwn(kept.draft, section.id) ? kept.draft[section.id] : undefined;
+    const answer = (typeof value === 'string' ? value : (value ?? []).join(', ')).trim();
+    return answer === '' || restored.left.some(had => had.id === section.id && had.answer === answer)
+      ? []
+      : [{ id: section.id, question: entry.titles[section.id] ?? section.title, answer }];
+  });
+  const leftNow = [...dropped, ...restored.left];
   const text = (nextDraft: FormDraft, nextWrote: Wrote): string =>
-    Object.keys(nextDraft).length === 0 && Object.keys(nextWrote).length === 0
+    Object.keys(nextDraft).length === 0 && Object.keys(nextWrote).length === 0 && leftNow.length === 0
       ? ''
-      : JSON.stringify({ form: keepForm(fields, nextDraft), sig, titles, wrote: nextWrote });
+      : JSON.stringify({ form: keepForm(fields, nextDraft, leftNow), sig, titles, wrote: nextWrote });
+  /** Words left by a reworded or removed question that are not already shown as a long text that left; Remove takes one away for good. */
+  const shownLeft = leftNow.filter(
+    each =>
+      !Object.entries(wrote).some(([wroteId, had]) => wroteId === each.id && had.text.trim() === each.answer.trim()),
+  );
+  const undo = useUndo();
+  // What an Undo needs is what the page holds NOW, not what it held at the press.
+  const latest = useRef({ fields, sig, titles });
+  latest.current = { fields, sig, titles };
+  /** The entry as it stands now, with only the taken-away words added back (a newer long text of the same question sends the older one to the left list). */
+  const putBack = (
+    held: string,
+    back: readonly (typeof restored.left)[number][],
+    backWrote?: readonly [string, Wrote[string]][],
+  ) => {
+    const now = entryOf(held);
+    const current = latest.current;
+    const wroteNow: Record<string, Wrote[string]> = { ...now.wrote };
+    const asLeft: (typeof restored.left)[number][] = [...back];
+    for (const [wroteId, each] of backWrote ?? []) {
+      if (Object.hasOwn(wroteNow, wroteId)) asLeft.push({ id: wroteId, question: each.title, answer: each.text });
+      else wroteNow[wroteId] = each;
+    }
+    return JSON.stringify({
+      form: withLeftBack(current.fields, now.form, asLeft),
+      sig: Object.keys(now.sig).length === 0 ? current.sig : now.sig,
+      titles: Object.keys(now.titles).length === 0 ? current.titles : now.titles,
+      wrote: wroteNow,
+    });
+  };
+  const closeUndo = undo.clear;
+  useEffect(() => {
+    if (!open) closeUndo();
+  }, [open, closeUndo]);
+  const removeLeft = (gone: (typeof restored.left)[number]): void => {
+    undo.hold(() => write(held => putBack(held, [gone])));
+    write(() =>
+      JSON.stringify({
+        form: keepForm(
+          fields,
+          draft,
+          leftNow.filter(each => each !== gone),
+        ),
+        sig,
+        titles,
+        wrote,
+      }),
+    );
+  };
+  /** A long text that left its question goes for good with Remove (and the same words in the left part, which is the same text said once). */
+  const removeWrote = (id: string): void => {
+    const gone = wrote[id];
+    if (gone === undefined) return;
+    const nextWrote = Object.fromEntries(Object.entries(wrote).filter(([key]) => key !== id));
+    // The same words said once as a left line go with it, but only THIS question's: "Yes" of another question is another answer.
+    const taken = leftNow.filter(each => each.id === id && each.answer.trim() === gone.text.trim());
+    const nextLeft = leftNow.filter(each => !taken.includes(each));
+    undo.hold(() => write(held => putBack(held, taken, [[id, gone]])));
+    write(() =>
+      Object.keys(draft).length === 0 && Object.keys(nextWrote).length === 0 && nextLeft.length === 0
+        ? ''
+        : JSON.stringify({ form: keepForm(fields, draft, nextLeft), sig, titles, wrote: nextWrote }),
+    );
+  };
   const [told, setTold] = useState(restored.changed);
   /** The questions whose answer had to go, and whether his words were kept (a long text) or only a pick was lost. */
   const [named, setNamed] = useState<
@@ -207,11 +295,8 @@ function SectionsBody({
     ]);
     write(() => text(draft, wrote));
   }, [raw, open, sigNow, fieldsNow]);
-  // A round that is not open keeps nothing here: the page that took the answer removed it, and this is the safety for another device's.
-  useEffect(() => {
-    // `answering` is no end: the raiser may still refuse the answer and the round is open again with its draft.
-    if (read.state !== 'open' && raw !== '') write(() => '');
-  }, [read.state, raw, write]);
+  // A round that is not open keeps what is there: the page that SENT the answer removed it, and on a page another device answered it is what
+  // "You had started an answer here. It was not sent:" shows (and Remove takes away).
   const base = useId();
   const change = (next: FormDraft): void => write(() => text(next, wrote));
   const count = answeredCount(fields, draft);
@@ -220,7 +305,10 @@ function SectionsBody({
   const orphans = Object.entries(wrote).filter(([id]) => !sectionIds.has(id));
   // What is said is decided when it is drawn: a pick he answered again no longer asks, a question taken out is not asked for.
   const names = (list: readonly { readonly title: string }[]): string => list.map(each => `“${each.title}”`).join(', ');
-  const keptNamed = named.filter(each => each.kept);
+  // A question whose words he removed has nothing "kept below" any more, so it is no longer named as kept.
+  const keptNamed = named.filter(
+    each => each.kept && (Object.hasOwn(wrote, each.id) || shownLeft.some(one => one.id === each.id)),
+  );
   const pickNamed = named.filter(each => !each.kept);
   const again = pickNamed.filter(each => {
     const field = fields.find(one => one.id === each.id);
@@ -240,7 +328,8 @@ function SectionsBody({
     <div className="fy-item__sections" data-item-sections="">
       {told && open ? (
         <p className="fy-item__line" data-form-changed="" role="status">
-          The form changed. Answers to fields that stayed the same are kept.
+          The form changed. Answers to questions that stayed the same are kept.
+          {shownLeft.length > 0 ? ' What you had typed for the others is shown below.' : ''}
         </p>
       ) : null}
       {note !== '' && open ? (
@@ -267,7 +356,22 @@ function SectionsBody({
               <WorkProse docKey={`agenda:${read.id}:section:${section.id}`} text={section.body} />
             )}
             {open && lostText !== undefined ? (
-              <WroteBlock named={false} text={lostText.text} title={section.title} />
+              // The words were typed for a question that is not this one: name the old title, or (same title, other body) the earlier wording.
+              lostText.title === section.title ? (
+                <WroteBlock
+                  kind="earlier"
+                  onRemove={() => removeWrote(section.id)}
+                  text={lostText.text}
+                  title={section.title}
+                />
+              ) : (
+                <WroteBlock
+                  kind="named"
+                  onRemove={() => removeWrote(section.id)}
+                  text={lostText.text}
+                  title={lostText.title}
+                />
+              )
             ) : null}
             {field === undefined ? null : open ? (
               <div className="fy-item__answer">
@@ -280,13 +384,42 @@ function SectionsBody({
               </div>
             ) : answer === undefined ? null : (
               <p className="fy-item__given" data-item-given="">
-                You answered: {typeof answer === 'string' ? answer : answer.join(', ')}
+                {answeredLead ?? 'You answered'}: {typeof answer === 'string' ? answer : answer.join(', ')}
               </p>
             )}
+            {/* What he had typed for an earlier wording of THIS question stands under it, never under another. */}
+            {open
+              ? shownLeft
+                  .filter(each => each.id === section.id)
+                  .map(each => (
+                    <LeftBlock
+                      earlier={each.question === section.title}
+                      key={`${each.id}\u0000${each.question}\u0000${each.answer}`}
+                      onRemove={() => removeLeft(each)}
+                      words={each}
+                    />
+                  ))
+              : null}
           </section>
         );
       })}
-      {open ? orphans.map(([id, each]) => <WroteBlock key={id} named text={each.text} title={each.title} />) : null}
+      {open
+        ? orphans.map(([id, each]) => (
+            <WroteBlock key={id} kind="named" onRemove={() => removeWrote(id)} text={each.text} title={each.title} />
+          ))
+        : null}
+      {open
+        ? shownLeft
+            .filter(each => !sectionIds.has(each.id))
+            .map(each => (
+              <LeftBlock
+                key={`${each.id}\u0000${each.question}\u0000${each.answer}`}
+                onRemove={() => removeLeft(each)}
+                words={each}
+              />
+            ))
+        : null}
+      {undo.line}
       {fields.length === 0 || !open ? null : (
         <div className="fy-item__foot">
           <p className="fy-item__count" data-item-count="" role="status">

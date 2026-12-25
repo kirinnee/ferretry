@@ -159,14 +159,20 @@ describe("Settings › Voice mode › Computer's voice", () => {
   });
 
   test('the words name the end of what is offered, on the slow engine too', async () => {
-    // The explanation is a pop-over, closed here, so the words are read from what they are built from: the slider's own ends.
+    // The explanation is behind the (i): open it, then read the words themselves.
+    const words = async (): Promise<string> => {
+      for (const info of mounted?.container.querySelectorAll<HTMLButtonElement>('[data-setting-info]') ?? [])
+        if (info.getAttribute('aria-expanded') !== 'true') await interact(() => info.click());
+      return mounted?.container.querySelector('[data-setting-explanation]')?.textContent ?? '';
+    };
     mounted = await mount(<ReplySpeedRow client={machine('').client} />);
     await idle();
-    expect(slider().min).toBe('0.8');
+    expect(await words()).toContain('from 0.8 to 1.2 times');
     expect(slider().max).toBe('1.2');
     await mounted.unmount();
     mounted = await mount(<ReplySpeedRow client={machine('').client} slowEngine />);
     await idle();
+    expect(await words()).toContain('from 0.8 to 1.0 times');
     expect(mounted.container.querySelector('[data-voice-speed-slow-engine]')).not.toBeNull();
     expect(slider().max).toBe('1');
   });

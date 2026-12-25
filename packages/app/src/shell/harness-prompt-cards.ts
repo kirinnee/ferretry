@@ -10,7 +10,8 @@
  * A ferret is one machine's, and its id is unique across machines, so the ferret, the kind and the PROMPT'S OWN ID name the
  * wait the card is drawn for: a reader hides only the ask for exactly that prompt, never every ask of the same kind (the
  * card's read can lag the ask list, and a ferret moves from one dialog to the next). `kind` is the card's: `permission` or
- * `dialog` (the words Asks' rule spells); `prompt` is the id the daemon's prompt route gave the card, the one the ask's raise
+ * `dialog` (the words Asks' rule spells), or `login` for the sign-in card Logins draws for the ferret (its one prompt is
+ * `sign-in`; Claude Code's own "sign-in ended" card stands back for it) and `sign-in`, whose prompt is the login that card is about; `prompt` is the id the daemon's prompt route gave the card, the one the ask's raise
  * key ends in. The spelling of the pair is private to this file: a reader asks `shows(kind, prompt)`.
  */
 import { useEffect, useMemo, useSyncExternalStore } from 'react';

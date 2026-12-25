@@ -85,6 +85,11 @@ describe('shell redirections are not arguments', () => {
     ['quoted target', 'fy send tanna hi > "/tmp/my out" 2>\'/tmp/e r\'', [['fy', 'send', 'tanna', 'hi']]],
     ['read-write and fd target', 'fy send tanna hi <> rw 5<in', [['fy', 'send', 'tanna', 'hi']]],
     ['redirect glued to the word', 'fy send tanna hi>out', [['fy', 'send', 'tanna', 'hi']]],
+    [
+      'a comment is not an argument',
+      'fy send tanna hi issue#4 # not this; fy send zed',
+      [['fy', 'send', 'tanna', 'hi', 'issue#4']],
+    ],
     ['redirect before the command', '>/dev/null fy send tanna hi', [['fy', 'send', 'tanna', 'hi']]],
     ['>& with a file', 'fy send tanna hi >&out.log', [['fy', 'send', 'tanna', 'hi']]],
     ['a digit apart from the operator is an argument', 'fy send tanna 2 > out', [['fy', 'send', 'tanna', '2']]],

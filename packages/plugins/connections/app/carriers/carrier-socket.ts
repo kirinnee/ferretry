@@ -34,11 +34,12 @@ import {
   HEARTBEAT_REQUEST,
   HEARTBEAT_RESPONSE,
   RELAY_CLOSE_CODES,
+  RELAY_PLACES_TAKEN,
 } from '@ferretry/app';
 import { RELAY_SESSION_CONCLUDED_CLOSE_CODE } from '@ferretry/kernel/wire';
 import type { RelayCarrierSocket } from '../adapters/browser-relay-dial.ts';
 import type { CarrierSessionEnd } from '../lib/carrier-drops.ts';
-import { type ConnectionMethod, describeConnectionMethod } from '../lib/connection.ts';
+import { type ConnectionMethod, describeConnectionMethod, sameCarrier } from '../lib/connection.ts';
 import { utf8Length } from '../lib/connection-stats.ts';
 import { RELAY_KEEPALIVE_DEADLINE_MS, RELAY_KEEPALIVE_INTERVAL_MS } from '../../contract/index.ts';
 import { BUSY_RETRIES_MAX, busyRetryDelayMs, keepaliveDeadlineMs, RTT_WINDOW } from '../lib/keepalive-timing.ts';
@@ -69,6 +70,15 @@ export interface WalkLeg {
    * ORIGINAL leg's budget, spent once across both deadlines, so spreading a leg never mints a fresh one.
    */
   readonly retryOf?: WalkLeg;
+  /** It is given up after this long without a word; once it has heard one, only {@link deadlineMs} counts. */
+  readonly silentMs?: number;
+  /**
+   * A look at a machine that is away: it can carry the session, but only this hears of it: when its socket opens (which the
+   * machine counts, whoever closes it afterwards), and when it fails.
+   */
+  readonly quiet?: (opened: boolean) => void;
+  /** The era it was last dialled in (`CarrierRouter.#era`). */
+  readonly era?: () => number | undefined;
 }
 
 /**
@@ -77,6 +87,9 @@ export interface WalkLeg {
  * A RACE (§15) dials `lead` now and `follower` after `headStartMs` — at once when the lead fails first. The first
  * socket to deliver the carrier's first frame is the session's leg and the other is closed having been sent nothing.
  * The follower is resolved lazily so the lead never waits on what resolving it needs (the directory read).
+ *
+ * `look`: while its legs go on saying nothing, another way is tried beside them, first after `afterMs` and then every
+ * `everyMs` until the race is over: `leg()` is a {@link WalkLeg.quiet} one, or `undefined` for not now. It wins like any leg.
  */
 export type WalkStep =
   | { readonly kind: 'leg'; readonly leg: WalkLeg }
@@ -85,6 +98,14 @@ export type WalkStep =
       readonly lead: WalkLeg;
       readonly follower: () => Promise<WalkLeg | undefined>;
       readonly headStartMs: number;
+      /** The lead is all there is: it is a race only for the `look` beside it. */
+      readonly alone?: true;
+      readonly look?: {
+        readonly method: ConnectionMethod;
+        readonly afterMs: number;
+        readonly everyMs: number;
+        readonly leg: () => WalkLeg | undefined;
+      };
     }
   | { readonly kind: 'untried'; readonly method: ConnectionMethod; readonly detail: string };
 
@@ -109,6 +130,10 @@ interface Race {
   readonly contenders: Contender[];
   /** The leg whose first frame bound the session, once there is one. */
   bound: Contender | undefined;
+  /** Given up for the way another session got in ({@link ScopedSocket.follow}): no leg of it is dialled any more. */
+  passed: boolean;
+  /** Ends the race now for `way`, whatever it waits for: nothing is booked, and its other carrier is owed a try. */
+  pass(way: WalkLeg): void;
   /** Asked by a leg that has a frame: `true` if it is first, and the others have been closed. */
   won(contender: Contender): boolean;
   /** A stream the rendezvous refused for its session ceiling, said once the race has nothing left to try. */
@@ -123,6 +148,8 @@ interface Race {
 
 /** What one leg came to before the daemon accepted a session over it. */
 export interface LegFailure {
+  /** The era its leg was dialled in; absent where nothing was dialled. */
+  readonly era?: number;
   readonly method: ConnectionMethod;
   readonly code: number;
   readonly reason: string;
@@ -154,6 +181,8 @@ export interface WalkObserver {
     readonly reason: string;
     readonly identityReplaced?: true;
   };
+  /** A link with no place left ended this stream for good (`4429`, its retries spent): no other leg was tried. */
+  refused?(failure: LegFailure): void;
   /**
    * The session ended, however it did: after a commit, after exhaustion, or undecided (the shell closed it mid-walk, a
    * republish withdrew its socket, a refusal ended it). It runs once, last, so what waits on this walk's answer can go on.
@@ -230,8 +259,15 @@ export interface ScopedSocket {
   carrier(): ConnectionMethod | undefined;
   /** Close the session, saying why: it may not go on crossing this carrier for this pairing. */
   cancel(reason: string): void;
+  /**
+   * An absence is over, and `leg` is the way another session got in: this one's next step, whatever it waits for. Legs that
+   * have heard nothing are closed; one that has heard a word goes on, and `leg` is what follows if it fails.
+   */
+  follow(leg: WalkLeg): void;
   /** Prove the carrier is alive within {@link LIVENESS_CHECK_DEADLINE_MS}, or end; a session the daemon has not accepted says nothing. */
   checkLiveness(): void;
+  /** Ping now rather than at the next beat, with the time every ping of this session has: a slow link is not a dead one. */
+  askForLife(): void;
 }
 
 const UNSCOPED: WalkScope = { stale: () => undefined, pairingEnded: () => undefined, track: () => () => undefined };
@@ -250,6 +286,12 @@ class Walk {
   readonly #busyRetries = new Map<WalkLeg, number>();
   /** Legs a race closed (or never dialled) that the walk owes a try before it goes on: the winner may yet fail unsent. */
   readonly #owed: Array<() => Promise<WalkLeg | undefined>> = [];
+  /** The step being waited for: kept while the walk is diverted, and taken when that way fails. */
+  #coming: Promise<{ readonly step: WalkStep | undefined }> | undefined;
+  #diverted: WalkLeg | undefined;
+  /** The way a walk was diverted to while a step was being waited for: that step may well be the same way. */
+  #beside: ConnectionMethod | undefined;
+  #wake: () => void = () => undefined;
 
   /** A leg the walk dials next, if the session that raced it ends unsent. */
   owe(leg: () => Promise<WalkLeg | undefined>): void {
@@ -273,7 +315,45 @@ class Walk {
     return true;
   }
 
+  /** Makes `leg` the next step, before anything the walk still has, also while it waits for a step now. */
+  divert(leg: WalkLeg): void {
+    this.#diverted = leg;
+    this.#wake();
+  }
+
   async next(): Promise<WalkStep | undefined> {
+    for (;;) {
+      const leg = this.#diverted;
+      if (leg !== undefined) {
+        this.#diverted = undefined;
+        if (this.#coming !== undefined) this.#beside = leg.method;
+        return { kind: 'leg', leg };
+      }
+      if (this.#finished) return undefined;
+      if (this.#coming === undefined) {
+        const coming = this.#step().then(step => ({ step }));
+        // A diverted walk may never ask for this step again, and then its failure is nobody's.
+        coming.catch(() => undefined);
+        this.#coming = coming;
+      }
+      const diverted = new Promise<undefined>(resolve => {
+        this.#wake = () => resolve(undefined);
+      });
+      const come = await Promise.race([this.#coming, diverted]);
+      if (come === undefined || this.#diverted !== undefined) continue;
+      this.#coming = undefined;
+      const beside = this.#beside;
+      this.#beside = undefined;
+      const { step } = come;
+      const only =
+        step?.kind === 'leg' ? step.leg : step?.kind === 'race' && step.alone === true ? step.lead : undefined;
+      // It waited for a race, and both told it the winner: that way has just failed, and is not dialled a second time.
+      if (beside !== undefined && only !== undefined && sameCarrier(only.method, beside)) continue;
+      return step;
+    }
+  }
+
+  async #step(): Promise<WalkStep | undefined> {
     if (this.#finished) return undefined;
     const again = this.#again;
     if (again !== undefined) {
@@ -285,7 +365,7 @@ class Walk {
     if (owed !== undefined) {
       const leg = await owed();
       if (this.#finished) return undefined;
-      return leg === undefined ? await this.next() : { kind: 'leg', leg };
+      return leg === undefined ? await this.#step() : { kind: 'leg', leg };
     }
     this.#iterator ??= this.steps(this.failures)[Symbol.asyncIterator]();
     const result = await this.#iterator.next();
@@ -301,7 +381,7 @@ class Walk {
   }
 
   finished(): boolean {
-    return this.#finished;
+    return this.#finished && this.#diverted === undefined;
   }
 }
 
@@ -342,6 +422,8 @@ class WalkingSocket implements ScopedSocket {
   #cancelAcceptance: (() => void) | undefined;
   /** The race this session is running, until it is decided. */
   #race: Race | undefined;
+  /** The leg it is dialling outside a race. */
+  #alone: Contender | undefined;
   /** This side closed the session (the shell, the router, or the heartbeat): nothing after it is a drop. */
   #closedHere = false;
   #ended = false;
@@ -430,6 +512,11 @@ class WalkingSocket implements ScopedSocket {
     this.#ping(LIVENESS_CHECK_DEADLINE_MS);
   }
 
+  askForLife(): void {
+    if (this.#ended || this.#phase !== 'accepted') return;
+    this.#ping(this.#keepaliveDeadline());
+  }
+
   /** The router closes this session (an unpair, a re-pair, a new preference, a withdrawn carrier), saying why. */
   cancel(reason: string): void {
     if (this.#ended) return;
@@ -438,6 +525,22 @@ class WalkingSocket implements ScopedSocket {
     this.#stop();
     this.#socket?.close(1000, reason);
     this.#end(1000, reason, undefined, true);
+  }
+
+  follow(leg: WalkLeg): void {
+    if (this.#ended || this.#phase === 'accepted') return;
+    this.walk.divert(leg);
+    if (this.#phase !== 'walking') return;
+    // Nothing of the session has left or arrived yet, so its legs are closed unbooked: they neither fail nor win.
+    if (this.#race !== undefined) {
+      this.#race.pass(leg);
+      return;
+    }
+    const alone = this.#alone;
+    if (alone === undefined || alone.over()) return;
+    if (alone.leg.quiet === undefined && alone.leg.method.kind !== leg.method.kind)
+      this.walk.owe(() => Promise.resolve(alone.leg));
+    alone.abort();
   }
 
   /**
@@ -467,14 +570,22 @@ class WalkingSocket implements ScopedSocket {
   }
 
   /**
+   * The link said it is full (`4429`): too many sessions are awaiting a credential, a slot frees within seconds. Not when
+   * every place of the machine is taken: that lasts until a page closes, and the page says so at the first refusal.
+   */
+  #linkFull(code: number, reason: string): boolean {
+    return code === RELAY_CLOSE_CODES.rendezvousBusy && !reason.includes(RELAY_PLACES_TAKEN);
+  }
+
+  /** Whether `leg`, whose link was full, is dialled again. Not for an extra stream: its page asks again when it is its turn. */
+  #retryBusy(leg: WalkLeg): boolean {
+    return this.events.extra !== true && this.walk.retryBusy(leg);
+  }
+
+  /**
    * A stream the rendezvous refused for its session ceiling is answered as it is, never walked onward (today's stream
    * walk rethrows `rendezvousBusy`): another carrier would hide the refusal behind whatever it said instead.
    */
-  /** The link said it is full (`4429`): too many sessions are awaiting a credential, a slot frees within seconds. */
-  #linkFull(code: number): boolean {
-    return code === RELAY_CLOSE_CODES.rendezvousBusy;
-  }
-
   #streamRefused(code: number): boolean {
     return this.events.stream === true && code === RELAY_CLOSE_CODES.rendezvousBusy;
   }
@@ -510,10 +621,16 @@ class WalkingSocket implements ScopedSocket {
   }
 
   /** Records one leg that did not carry a session the daemon accepted. */
-  #legFailed(failure: LegFailure): void {
+  #legFailed(failure: LegFailure, leg: WalkLeg | undefined): void {
+    if (leg?.quiet !== undefined) {
+      leg.quiet(failure.opened);
+      return;
+    }
     if (this.walk.scope.stale() !== undefined) return;
-    this.walk.failures.push(failure);
-    this.walk.observer.failed(failure);
+    const era = leg?.era?.();
+    const dated = era === undefined ? failure : { ...failure, era };
+    this.walk.failures.push(dated);
+    this.walk.observer.failed(dated);
   }
 
   /**
@@ -524,22 +641,37 @@ class WalkingSocket implements ScopedSocket {
    * walk, because the winner may still fail before the daemon accepts it.
    */
   async #tryRace(step: RaceStep): Promise<boolean> {
-    const { lead, follower, headStartMs } = step;
+    const { lead, follower, headStartMs, look } = step;
     let resolvedFollower: Promise<WalkLeg | undefined> | undefined;
     const resolveFollower = (): Promise<WalkLeg | undefined> =>
       (resolvedFollower ??= follower().catch(() => undefined));
     let followerDialled = false;
+    let abandon: () => void = () => undefined;
     const race: Race = {
       contenders: [],
       bound: undefined,
+      passed: false,
+      pass: way => {
+        race.passed = true;
+        if (lead.method.kind !== way.method.kind) this.walk.owe(() => Promise.resolve(lead));
+        this.walk.owe(async () => {
+          const other = await resolveFollower();
+          return other?.method.kind === way.method.kind ? undefined : other;
+        });
+        race.busy.length = 0;
+        race.refusal = undefined;
+        for (const each of race.contenders) each.abort();
+        abandon();
+      },
       refusal: undefined,
       busy: [],
       won: winner => {
-        if (race.bound !== undefined || this.#ended) return false;
+        if (race.bound !== undefined || race.passed || this.#ended) return false;
         race.bound = winner;
         for (const other of race.contenders) {
           if (other === winner || other.over()) continue;
           other.abort();
+          if (other.leg.quiet !== undefined) continue;
           const waited = Math.max(0, this.#mono() - other.dialledAt);
           const noun = describeConnectionMethod(winner.leg.method).noun;
           this.walk.observer.outraced?.(
@@ -549,14 +681,35 @@ class WalkingSocket implements ScopedSocket {
           this.walk.owe(() => Promise.resolve(other.leg));
         }
         // The follower was never dialled: it is still owed, in case the winner fails before the daemon accepts it.
-        if (winner.leg === lead && !followerDialled) this.walk.owe(resolveFollower);
+        if ((winner.leg === lead || winner.leg.quiet !== undefined) && !followerDialled) this.walk.owe(resolveFollower);
         return true;
       },
     };
     this.#race = race;
     this.#method = lead.method;
     this.#carryLeg = () => (race.contenders.find(c => !c.over() && c.opened()) ?? race.contenders[0])?.carry();
+    let cancelLook: () => void = () => undefined;
     const carried = await new Promise<boolean>(resolve => {
+      abandon = () => resolve(false);
+      const lookIn = (delayMs: number): void => {
+        if (look === undefined) return;
+        cancelLook = once(this.deps, delayMs, () => {
+          // A race that is over looks no more: the session goes on, and may be on another carrier by now.
+          if (this.#race !== race || race.bound !== undefined || race.passed || this.#ended) return;
+          // Its carrier is still being asked in this very race: one question at a time.
+          const asked = race.contenders.some(each => !each.over() && each.leg.method.kind === look.method.kind);
+          const leg = asked || this.walk.scope.stale() !== undefined ? undefined : look.leg();
+          if (leg === undefined) {
+            lookIn(look.everyMs);
+            return;
+          }
+          void this.#tryLeg(leg, race).then(won => {
+            if (won) resolve(true);
+            else if (this.#race === race) lookIn(look.everyMs);
+          });
+        });
+      };
+      if (look !== undefined) lookIn(look.afterMs);
       let running = 1;
       let started = false;
       let cancelHeadStart: () => void = () => undefined;
@@ -565,20 +718,22 @@ class WalkingSocket implements ScopedSocket {
           resolve(true);
           return;
         }
+        // Closed for the leg that won: that one's own answer ends the race.
+        if (race.bound !== undefined) return;
         running -= 1;
         if (running > 0) return;
-        if (!started && race.bound === undefined) startFollower();
+        if (!started && race.bound === undefined && !race.passed) startFollower();
         else resolve(false);
       };
       const dialFollower = async (): Promise<boolean> => {
         const leg = await resolveFollower();
-        if (leg === undefined || race.bound !== undefined || this.#ended || this.#staleReason() !== undefined)
-          return false;
+        if (leg === undefined || race.bound !== undefined || race.passed) return false;
+        if (this.#ended || this.#staleReason() !== undefined) return false;
         followerDialled = true;
         return await this.#tryLeg(leg, race);
       };
       const startFollower = (): void => {
-        if (started || race.bound !== undefined || this.#ended) return;
+        if (started || race.bound !== undefined || race.passed || this.#ended) return;
         started = true;
         cancelHeadStart();
         running += 1;
@@ -594,6 +749,9 @@ class WalkingSocket implements ScopedSocket {
       this.#tryLeg(lead, race, headStart).then(ended, () => ended(false));
     });
     this.#race = undefined;
+    // A look that is out when the race's own legs are done is not waited for: the walk goes on.
+    cancelLook();
+    if (!carried) for (const each of race.contenders) each.abort();
     if (!carried) this.#carryLeg = undefined;
     this.#settleBusy(race, carried);
     if (!carried && race.refusal !== undefined) this.#end(race.refusal.code, race.refusal.reason);
@@ -612,11 +770,11 @@ class WalkingSocket implements ScopedSocket {
     let retrying = false;
     for (const { leg, failure } of race.busy) {
       if (this.#ended) return;
-      if (!carried && !retrying && this.walk.retryBusy(leg)) {
+      if (!carried && !retrying && this.#retryBusy(leg)) {
         retrying = true;
         continue;
       }
-      this.#legFailed(failure);
+      this.#legFailed(failure, leg);
       if (!carried && this.#streamRefused(failure.code)) race.refusal ??= failure;
     }
   }
@@ -633,12 +791,8 @@ class WalkingSocket implements ScopedSocket {
       try {
         socket = leg.open();
       } catch (error) {
-        this.#legFailed({
-          method: leg.method,
-          code: RELAY_CLOSE_CODES.protocolError,
-          reason: error instanceof Error ? error.message : String(error),
-          opened: false,
-        });
+        const reason = error instanceof Error ? error.message : String(error);
+        this.#legFailed({ method: leg.method, code: RELAY_CLOSE_CODES.protocolError, reason, opened: false }, leg);
         resolve(false);
         return;
       }
@@ -655,7 +809,7 @@ class WalkingSocket implements ScopedSocket {
       const passOver = (code: number, reason: string, acceptanceDeadline?: true): void => {
         if (stage !== 'dialling') return;
         stage = 'over';
-        cancelDeadline();
+        cancelDeadlines();
         if (!this.#ended) {
           const failure: LegFailure = {
             method: leg.method,
@@ -664,12 +818,12 @@ class WalkingSocket implements ScopedSocket {
             opened,
             ...(acceptanceDeadline === undefined ? {} : { acceptanceDeadline }),
           };
-          if (race !== undefined && this.#linkFull(code)) {
+          if (race !== undefined && leg.quiet === undefined && this.#linkFull(code, reason)) {
             // A full link in a race is that leg losing, but only while another leg can still win: it is settled with the race.
             race.busy.push({ leg, failure });
           } else {
-            this.#legFailed(failure);
-            if (race !== undefined && this.#streamRefused(code)) race.refusal = failure;
+            this.#legFailed(failure, leg);
+            if (race !== undefined && leg.quiet === undefined && this.#streamRefused(code)) race.refusal = failure;
           }
         }
         resolve(false);
@@ -688,15 +842,30 @@ class WalkingSocket implements ScopedSocket {
           acceptanceDeadline: true,
         });
       };
+      const silent = (): void => {
+        if (stage !== 'dialling') return;
+        socket.close(RELAY_CLOSE_CODES.heartbeatTimeout, 'no session');
+        passOver(RELAY_CLOSE_CODES.heartbeatTimeout, 'nothing was heard');
+      };
+      let cancelDeadline = (): void => undefined;
+      let cancelSilence = (): void => undefined;
+      const cancelDeadlines = (): void => {
+        cancelSilence();
+        cancelDeadline();
+      };
+      const timed = (): void => {
+        cancelDeadlines();
+        cancelDeadline = once(this.deps, leg.deadlineMs, missed);
+        if (leg.silentMs !== undefined) cancelSilence = once(this.deps, leg.silentMs, silent);
+      };
       // One that waits for its place is timed from its dial: the wait is neither a silent carrier nor a slow link.
-      let cancelDeadline = socket.waiting?.() === true ? () => undefined : once(this.deps, leg.deadlineMs, missed);
-      socket.onWait = () => cancelDeadline();
+      if (socket.waiting?.() !== true) timed();
+      socket.onWait = cancelDeadlines;
       // Its walk may have gone stale while it waited (a republish that no longer names the address): then nothing is dialled.
       socket.wanted = () => !this.#ended && this.walk.scope.stale() === undefined;
       socket.onDial = () => {
         if (stage !== 'dialling') return;
-        cancelDeadline();
-        cancelDeadline = once(this.deps, leg.deadlineMs, missed);
+        timed();
         dialledAt = this.#mono();
         if (this.#socket === socket) this.#dialledAt = dialledAt;
         onDial?.();
@@ -713,6 +882,7 @@ class WalkingSocket implements ScopedSocket {
           this.#dialledAt = dialledAt;
         }
         stage = 'carrying';
+        cancelSilence();
         this.#carryLeg = undefined;
         this.#phase = 'carrying';
         this.#cancelAcceptance = cancelDeadline;
@@ -728,7 +898,7 @@ class WalkingSocket implements ScopedSocket {
         abort: () => {
           if (stage !== 'dialling') return;
           stage = 'over';
-          cancelDeadline();
+          cancelDeadlines();
           socket.close(1000, 'another carrier answered first');
           resolve(false);
         },
@@ -736,14 +906,17 @@ class WalkingSocket implements ScopedSocket {
         carry,
         over: () => stage !== 'dialling',
       };
-      if (race === undefined) this.#carryLeg = carry;
-      else race.contenders.push(contender);
+      if (race === undefined) {
+        this.#carryLeg = carry;
+        this.#alone = contender;
+      } else race.contenders.push(contender);
       const inbound = (): boolean => {
         if (stage === 'dialling') carry();
         return stage === 'carrying' && current() && !this.#ended;
       };
       socket.onOpen = () => {
         opened = true;
+        leg.quiet?.(true);
       };
       socket.onText = text => {
         if (!inbound()) return;
@@ -773,15 +946,19 @@ class WalkingSocket implements ScopedSocket {
       };
       /** The rendezvous refused this leg: a stream's ceiling ends the stream, anything else moves the walk on. */
       const refuseWhileDialling = (code: number, reason: string): void => {
+        if (leg.quiet !== undefined) {
+          passOver(code, reason);
+          return;
+        }
         // A full link is dialled again, on this same leg, before it counts as a refusal (a stream's included). In a race
         // it is that leg losing while the other leg is in flight; once the race is over with no winner the leg is
         // dialled again (`#settleBusy`), so its retries are the same as a walk with no race.
         if (
           race === undefined &&
-          this.#linkFull(code) &&
+          this.#linkFull(code, reason) &&
           stage === 'dialling' &&
           !this.#ended &&
-          this.walk.retryBusy(leg)
+          this.#retryBusy(leg)
         ) {
           stage = 'over';
           cancelDeadline();
@@ -791,6 +968,7 @@ class WalkingSocket implements ScopedSocket {
         if (race === undefined && this.#streamRefused(code)) {
           stage = 'over';
           cancelDeadline();
+          this.walk.observer.refused?.({ method: leg.method, code, reason, opened });
           this.#end(code, reason);
           resolve(false);
           return;
@@ -840,10 +1018,14 @@ class WalkingSocket implements ScopedSocket {
     // A close may have landed while verification was awaiting crypto. Publish only after the session settles that
     // boundary: a verified or rejected handshake's raw close cannot prove replacement or stop a stream walk.
     const settled = this.#keyed || this.#lost ? { ...failure, code: 1006, reason: 'the connection was lost' } : failure;
-    // The link was full when this session opened: the same leg is dialled again, after a jittered wait, not passed over.
-    if (this.#linkFull(settled.code) && this.#leg !== undefined && this.walk.retryBusy(this.#leg))
+    if (this.#leg?.quiet !== undefined) {
+      this.#legFailed(failure, this.#leg);
       return events => new WalkingSocket(this.deps, this.walk, events).adapted;
-    this.#legFailed(settled);
+    }
+    // The link was full when this session opened: the same leg is dialled again, after a jittered wait, not passed over.
+    if (this.#linkFull(settled.code, settled.reason) && this.#leg !== undefined && this.#retryBusy(this.#leg))
+      return events => new WalkingSocket(this.deps, this.walk, events).adapted;
+    this.#legFailed(settled, this.#leg);
     if (this.#streamRefused(settled.code)) return undefined;
     return events => new WalkingSocket(this.deps, this.walk, events).adapted;
   }

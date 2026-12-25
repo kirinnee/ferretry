@@ -2,6 +2,7 @@
 # (scripts/ci/repo-wide-unit.ts says how one is found). The preflight runs all of them on every diff.
 # scripts/ci/repo-wide-unit.test.ts keeps this list true both ways.
 packages/app/tests/unit/layout/required-parts.test.ts
+packages/app/tests/unit/shell/nix-update-lines.test.ts
 packages/app/tests/unit/theme-axes.test.ts
 packages/cli/tests/unit/update/composition.test.ts
 packages/core/asks/tests/unit/ask-reference-sigil.test.ts
@@ -63,6 +64,7 @@ packages/core/gate/tests/unit/daemon/sync-fleet-use.test.ts
 packages/core/gate/tests/unit/daemon/usage-insights-caller.test.ts
 packages/core/gate/tests/unit/daemon/warden-routes-caller.test.ts
 packages/core/gate/tests/unit/daemon/watch-routes-admission.test.ts
+packages/core/kernel/tests/unit/contract/hosted-app-accepted.test.ts
 packages/core/kernel/tests/unit/host-config/agent-reach-table.test.ts
 packages/core/kernel/tests/unit/host/launch-guard.test.ts
 packages/core/kernel/tests/unit/public-web/permission.test.ts
@@ -85,6 +87,7 @@ packages/plugins/git-accounts/tests/unit/gh-shim-security.test.ts
 packages/plugins/git-accounts/tests/unit/run-folder-turns.test.ts
 packages/plugins/layouts/tests/unit/default-side-panels.test.ts
 packages/plugins/mcp/tests/unit/adopt/host-port.test.ts
+packages/plugins/onboarding/tests/unit/app/closing-rows-real-pages.test.tsx
 packages/plugins/runtimes/tests/unit/daemon/composed-daemon.test.ts
 packages/plugins/runtimes/tests/unit/daemon/masking-walk.test.ts
 packages/plugins/runtimes/tests/unit/daemon/setup-service.test.ts
@@ -96,3 +99,4 @@ packages/plugins/usage/tests/unit/contract/budget-every-harness.test.ts
 packages/plugins/usage/tests/unit/rows-secrets.test.ts
 packages/plugins/voice/tests/unit/contract/stream-version-guard.test.ts
 packages/plugins/warden/tests/unit/lead-report.test.ts
+packages/std/tests/unit/own-property-restore.test.ts

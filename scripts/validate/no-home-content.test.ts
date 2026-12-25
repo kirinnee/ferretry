@@ -720,6 +720,22 @@ test('a home folder that cannot be read is said; a ref to a plain file object is
   expect(guard(w, ['--message-file', file]).code).toBe(1);
 });
 
+test('REAL push: a tag that points at a tag has every message on the chain judged', () => {
+  const { w } = hooked();
+  const clean = commit(
+    w,
+    { 'a.md': 'an ordinary file with entirely harmless words in it\n' },
+    'a short and harmless subject',
+  );
+  git(w, 'tag', '-a', '--cleanup=verbatim', '-m', `inner\n\n${COPIED}`, 'inner', clean);
+  git(w, 'tag', '-a', '-m', 'outer says only harmless words', 'outer', 'inner');
+  const run = push(w, 'origin', 'outer');
+  expect(run.code).not.toBe(0);
+  expect(run.out).toContain('tag-message:3');
+  expect(remoteRefs(w)).not.toContain('refs/tags/outer');
+  noLeak(run);
+});
+
 test('the names of logins and runtimes warn (never red) and are never printed; ordinary words, short names, longer words and credential files do not', () => {
   const w = world();
   homeFile(w, '.ferretry5/config/logins/zebrafish.yaml', 'name: zebrafish-main\nnote: a line that is not read\n');

@@ -90,6 +90,8 @@ export interface RuntimesFiles {
   readonly pinsUnreadable?: string;
   /** The harnesses installed here (`derived-runtimes.ts`); absent when the caller does not know. */
   readonly installed?: readonly HarnessKind[] | undefined;
+  /** The tool each login's runtime has while nothing can be said of that tool (`derived-runtimes.ts`). */
+  readonly standing?: ReadonlyMap<string, HarnessKind> | undefined;
   /** What each harness's plugin gives the built-in profiles (`kit.comfortSettings`); a harness without a plugin has none. */
   readonly kits?: ReadonlyMap<HarnessKind, Pick<RuntimesHarnessKit, 'comfortSettings'>>;
 }
@@ -110,15 +112,16 @@ export function standInsNamedBy(model: AccountModel, stoodIn: readonly StoodInLo
 }
 
 /**
- * The sentence a change is refused with when the home it would write names a login that stands in. It names each login
- * and why, and says nothing was changed; removing the runtimes that use the login stays possible.
+ * The sentence a change is refused with when the home it would write names a login that stands in. It names each login,
+ * its file and why, and says nothing was changed. A login stands in only when a variable of the version IN EFFECT holds what
+ * looks like a secret value, so the one way out it names is that file: a held or broken file never stands in.
  */
 export const stoodInLoginSentence = (named: readonly StoodInLogin[]): string =>
   `nothing was changed: ${named
     .map(login => `the login "${login.id}" keeps its variables as ${login.because}`)
     .join(
       '; ',
-    )}, so a runtime that uses ${named.length === 1 ? 'it' : 'them'} would be written with a stand-in in place of ${named.length === 1 ? 'its' : 'their'} variables (fix the login in Logins first, or remove the runtime that uses it)`;
+    )}, so a runtime that uses ${named.length === 1 ? 'it' : 'them'} would be written with a stand-in in place of ${named.length === 1 ? 'its' : 'their'} variables (put the value in the Vault and write a \${secret:NAME} reference in ${named.length === 1 ? `config/logins/${(named[0] as StoodInLogin).id}.yaml` : 'their files'}; \`fy config check\` shows where)`;
 
 /** A runtime file whose login is not on this machine: kept on disk, left out of the model, and never started. */
 interface UnavailableRuntime {
@@ -358,7 +361,7 @@ export function assembleRuntimesModel(explicit: RuntimesFiles): RuntimesModel {
         id: view.id as string,
         because:
           template?.kind === 'withheld'
-            ? '${secret:NAME} templates, which Logins withheld (its file is not a clean, checked version)'
+            ? `\${secret:NAME} templates, which Logins withheld: a variable of config/logins/${view.id as string}.yaml holds what looks like a secret value`
             : '${secret:NAME} templates, which Logins did not give to Runtimes',
       });
   }

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { FakeFerrets } from '@ferretry/core-ferrets/contract/testing';
 import { ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
+import { NEWER_FILE_WORDS } from '@ferretry/kernel/contract';
 import { StoreDamagedError, type WorkerDb } from '@ferretry/kernel/worker-db';
 import { testHost } from '@ferretry/kernel/testing';
 import loopsDaemonAsBuilt, { loopsDaemon } from '../../daemon/index.ts';
@@ -51,5 +52,30 @@ describe('the database could not be opened', () => {
     const answer = await host.request('GET', '/v1/loops', {});
     expect(answer.status).toBe(503);
     await host.stop();
+  });
+
+  const answerFor = async (reason: 'schema' | 'io', sentence: string): Promise<{ status: number; body: string }> => {
+    const gate = new StandInAdmission(() => ownerStanding());
+    const damaged = loopsDaemon(() =>
+      Promise.reject(new StoreDamagedError({ file: 'loops.sqlite', reason, sentence })),
+    );
+    const host = await testHost({ plugins: [damaged], gate, fakes: { ferrets: new FakeFerrets() } });
+    const answer = await host.request('GET', '/v1/loops', {});
+    await host.stop();
+    return { status: answer.status, body: String(answer.body) };
+  };
+
+  test('a file another version wrote answers 503 with the "changed by another version" words, not "(damaged)"', async () => {
+    const answer = await answerFor('schema', NEWER_FILE_WORDS);
+    expect(answer.status).toBe(503);
+    expect(answer.body).toContain(NEWER_FILE_WORDS);
+    expect(answer.body).not.toContain('(damaged)');
+  });
+
+  test('a truly damaged file keeps the old words', async () => {
+    const answer = await answerFor('io', 'loops.sqlite could not be read');
+    expect(answer.status).toBe(503);
+    expect(answer.body).toContain('the loops database could not answer (damaged)');
+    expect(answer.body).not.toContain(NEWER_FILE_WORDS);
   });
 });

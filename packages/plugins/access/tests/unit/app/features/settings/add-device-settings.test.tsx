@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import { WithSlotPanels } from '@ferretry/app/testing';
+import { type ReactNode, useContext } from 'react';
+import { ShellContext, WithSlotPanels } from '@ferretry/app/testing';
 import { InstantSchema } from '@ferretry/std';
 import {
   CAPABILITY_NAMES,
@@ -803,12 +804,22 @@ function fakeClient(world: {
       }
       if (path.startsWith('/v1/pair/devices/') && method === 'DELETE') {
         if (world.revokeFailure !== undefined) throw world.revokeFailure;
-        return schema.parse({ devices: [], hostLocal: true, mayWiden: MAY_WIDEN });
+        // The machine remembers: the read that follows a revoke hears the list the revoke left.
+        current = { ...current, devices: [], hostLocal: true, mayWiden: MAY_WIDEN };
+        return schema.parse(current);
       }
       if (path === '/v1/sign-in-rules' && world.rules !== undefined) return schema.parse(world.rules);
       throw new Error(`unexpected request ${method} ${path}`);
     },
   });
+}
+
+/** The slot stand-in's shell has no set of locked machines; the real one does, and the page asks it. */
+const NOTHING_LOCKED: readonly string[] = [];
+function WithOpenMachine({ children }: { readonly children: ReactNode }) {
+  const shell = useContext(ShellContext) as unknown as { runtime: object } | null;
+  const value = { ...shell, runtime: { ...shell?.runtime, lockedDaemons: () => NOTHING_LOCKED } };
+  return <ShellContext.Provider value={value as never}>{children}</ShellContext.Provider>;
 }
 
 describe('AddDeviceSurface device note slot', () => {
@@ -834,7 +845,9 @@ describe('AddDeviceSurface device note slot', () => {
     await runAsync(async () => {
       renderer = render(
         <WithSlotPanels slots={noteSlots}>
-          <AddDeviceSurface connection={connection()} createClient={fakeClient({})} />
+          <WithOpenMachine>
+            <AddDeviceSurface connection={connection()} createClient={fakeClient({})} />
+          </WithOpenMachine>
         </WithSlotPanels>,
       );
     });
@@ -853,7 +866,9 @@ describe('AddDeviceSurface device note slot', () => {
     await runAsync(async () => {
       renderer = render(
         <WithSlotPanels slots={{}}>
-          <AddDeviceSurface connection={connection()} createClient={fakeClient({ calls })} />
+          <WithOpenMachine>
+            <AddDeviceSurface connection={connection()} createClient={fakeClient({ calls })} />
+          </WithOpenMachine>
         </WithSlotPanels>,
       );
     });

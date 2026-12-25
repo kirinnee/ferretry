@@ -6,7 +6,8 @@ import { describe, expect, test } from 'bun:test';
 import { lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { LaunchSpec, Runner, RunSpec } from '@ferretry/core-ferrets/contract';
+import { LaunchRefusal, type LaunchSpec, type Runner, type RunSpec } from '@ferretry/core-ferrets/contract';
+import { codexLoginProvider } from '@ferretry/plugin-logins/contract';
 import type { FencedPath, FerretId, KernelPorts, RootHandle, StatePort } from '@ferretry/kernel/contract';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
 import { state as kernelState } from '@ferretry/kernel/host';
@@ -28,6 +29,11 @@ export function launchSettingsCases(): void {
   const HOME = '/state/codex/agent-homes/f1' as FencedPath;
   const FOLDER = '/work/project-w2c' as FencedPath;
 
+  /** The folders the fake home holds, and what a launch removed from it (the old shell snapshots). */
+  const held = new Map<string, 'directory' | 'symlink'>();
+  const removed: string[] = [];
+  const unlinked: string[] = [];
+
   const roots = (): KernelPorts['roots'] => {
     const handle = {
       name: 'agent-homes',
@@ -36,6 +42,15 @@ export function launchSettingsCases(): void {
       list: async () => [],
       entries: async () => [],
       stat: async () => undefined,
+      lstat: async (path: string) => (held.has(path) ? { kind: held.get(path) } : undefined),
+      remove: async (path: string) => {
+        removed.push(path);
+        held.delete(path);
+      },
+      unlink: async (path: string) => {
+        unlinked.push(path);
+        held.delete(path);
+      },
       writeText: async () => undefined,
       ensurePrivateDirectory: async () => undefined,
     } as unknown as RootHandle;
@@ -66,14 +81,16 @@ export function launchSettingsCases(): void {
     items: ReadonlyMap<string, unknown> = new Map(),
     hooks: ReadonlyMap<string, unknown> = new Map(),
     selected: typeof selectEverything | undefined = undefined,
+    extra: Partial<Parameters<typeof codexHarness>[0]> = {},
   ) {
     return codexHarness({
+      ...extra,
       // Default: everything the collection holds, selected in its insertion order (the profile's order, here).
       selected: selected ?? (async () => ({ ...(await selectEverything()), hooks: new Set([...hooks.keys()]) })),
       kernel: {
         roots: roots(),
         state,
-        log: undefined as never,
+        log: { info: () => undefined, debug: () => undefined, warn: () => undefined, error: () => undefined } as never,
         clock: realClock(),
         redaction: { read: async fn => await fn({ text: (s: string) => s } as never) },
         config: {
@@ -217,6 +234,233 @@ export function launchSettingsCases(): void {
         expect(chain?.slice(0, 4)).toEqual(['env', 'bash', 'sh', 'node']);
         expect(chain?.at(-1)).toBe('codex');
       }
+    });
+
+    describe('a login with its own provider and key (made up here), the way the app makes it', () => {
+      const template = (more: Record<string, unknown> = {}) =>
+        ({
+          kind: 'templates',
+          id: 'deep',
+          harness: 'codex',
+          env: { PROVIDER_API_KEY: '${secret:DEEP_KEY}' },
+          codexProvider: {
+            id: 'deep',
+            name: 'Deep',
+            baseUrl: 'https://llm.example.test/v1',
+            keyVariable: 'PROVIDER_API_KEY',
+            model: 'deep-model',
+          },
+          ...more,
+        }) as never;
+      const run = async (
+        provider: ReturnType<typeof codexLoginProvider> | 'throws',
+        items: ReadonlyMap<string, unknown> = new Map(),
+        withSpec: Partial<LaunchSpec> = {},
+      ) => {
+        const { port } = await realPortWithBadRecord('not JSON', HEALTHY_RECORD);
+        const harness = over({ value: 'auto' }, port, items, new Map(), undefined, {
+          loginProvider: async () => {
+            if (provider === 'throws') throw new Error('logins is off');
+            return provider;
+          },
+        });
+        const commands: (readonly string[])[] = [];
+        const capturing = {
+          ...runner,
+          start: async (run: RunSpec) => (commands.push(run.command), await runner.start(run)),
+          resume: async (run: RunSpec, id: string) => (commands.push(run.command), await runner.resume(run, id)),
+        } as unknown as Runner;
+        const keyed = { ...spec, login: 'deep', ...withSpec } as LaunchSpec;
+        return { harness, commands, capturing, keyed, port };
+      };
+      const MODEL = 'model="deep-model"';
+
+      test('a start AND a resume get the provider’s flags once, ahead of the profile’s flags, with its model when none is chosen; the key is only named', async () => {
+        const { harness, commands, capturing, keyed } = await run(
+          codexLoginProvider(template()),
+          new Map([['guard', { settings: {}, flags: ['--search'] }]]),
+        );
+        await harness.start(keyed, capturing, {} as never);
+        await harness.resume(keyed, capturing, {} as never, 'conv-1');
+        expect(commands).toHaveLength(2);
+        for (const command of commands) {
+          expect(command.filter(word => word === 'model_provider="deep"')).toHaveLength(1);
+          expect(command.indexOf('--search')).toBeGreaterThan(command.indexOf('model_provider="deep"'));
+          expect(command).toContain(MODEL);
+          expect(command).toContain('model_providers.deep.env_key="PROVIDER_API_KEY"');
+          expect(command.join(' ')).not.toContain('DEEP_KEY');
+        }
+      });
+
+      test('the model the launch names wins over the provider’s, and the profile’s own provider or model wins over ours', async () => {
+        const chosen = await run(codexLoginProvider(template()), new Map(), { model: 'chosen' } as never);
+        await chosen.harness.start(chosen.keyed, chosen.capturing, {} as never);
+        expect(chosen.commands[0]).toContain('model_provider="deep"');
+        expect(chosen.commands[0]).not.toContain(MODEL);
+
+        const ownProvider = await run(
+          codexLoginProvider(template()),
+          new Map([['mine', { settings: { model_provider: 'mine' } }]]),
+        );
+        await ownProvider.harness.start(ownProvider.keyed, ownProvider.capturing, {} as never);
+        expect(ownProvider.commands[0]?.some(word => word.includes('model_providers.deep'))).toBe(false);
+        expect(ownProvider.commands[0]).not.toContain('model_provider="deep"');
+
+        const ownModel = await run(
+          codexLoginProvider(template()),
+          new Map([['mine', { settings: { model: 'mine' } }]]),
+        );
+        await ownModel.harness.start(ownModel.keyed, ownModel.capturing, {} as never);
+        expect(ownModel.commands[0]).toContain('model_provider="deep"');
+        expect(ownModel.commands[0]).not.toContain(MODEL);
+      });
+
+      test('a base URL with a {VARIABLE} not set refuses the launch in the provider’s own words, with nothing started', async () => {
+        const broken = codexLoginProvider(
+          template({ env: {}, codexProvider: { id: 'az', name: 'Az', baseUrl: 'https://{RESOURCE}.example.test/v1' } }),
+        );
+        const { harness, commands, capturing, keyed } = await run(broken);
+        for (const act of [
+          () => harness.start(keyed, capturing, {} as never),
+          () => harness.resume(keyed, capturing, {} as never, 'conv-1'),
+        ]) {
+          const refused = await act().then(
+            () => undefined,
+            (error: unknown) => error,
+          );
+          expect(refused).toBeInstanceOf(LaunchRefusal);
+          expect((refused as Error).message).toContain('needs RESOURCE set to a plain host name');
+          expect((refused as Error).message).not.toContain('signed in');
+        }
+        expect(commands).toEqual([]);
+      });
+
+      test('no provider, a read that fails, or no login: the argv is the one a plain login has, byte for byte', async () => {
+        const baseline = await run(undefined);
+        await baseline.harness.start(baseline.keyed, baseline.capturing, {} as never);
+        const failing = await run('throws');
+        await failing.harness.start(failing.keyed, failing.capturing, {} as never);
+        const withheld = await run(
+          codexLoginProvider({ kind: 'withheld', id: 'deep', harness: 'codex', variables: ['PROVIDER_API_KEY'] }),
+        );
+        await withheld.harness.start(withheld.keyed, withheld.capturing, {} as never);
+        expect(failing.commands[0]).toEqual(baseline.commands[0] as readonly string[]);
+        expect(withheld.commands[0]).toEqual(baseline.commands[0] as readonly string[]);
+        // WHAT HAPPENS TODAY for a login whose file waits for a yes or is broken: Logins publishes a WITHHELD template (no variable names a
+        // key), so no keep-out flag is made while the launcher still carries the key. Said under "Left" in docs/secrets.md.
+        expect(withheld.commands[0]?.some(word => word.includes('shell_environment_policy'))).toBe(false);
+        expect(baseline.commands[0]?.some(word => word.includes('model_provider'))).toBe(false);
+      });
+
+      test('a start AND a resume of a keyed login keep the key out: one set flag, LAST in the argv, after the profile’s flags; the key value is never in it', async () => {
+        const { harness, commands, capturing, keyed } = await run(
+          codexLoginProvider(template()),
+          new Map([['guard', { settings: {}, flags: ['--search', '-c', 'shell_environment_policy.set.PATH="/x"'] }]]),
+        );
+        await harness.start(keyed, capturing, {} as never);
+        await harness.resume(keyed, capturing, {} as never, 'conv-1');
+        for (const command of commands) {
+          expect(command.slice(-2)).toEqual(['-c', 'shell_environment_policy.set.PROVIDER_API_KEY=""']);
+          expect(command.join(' ')).not.toContain('DEEP_KEY');
+        }
+      });
+
+      test('the profile’s own provider still gets the keep-out flag: its own settings do not carry the login’s key out of the snapshot', async () => {
+        const own = await run(
+          codexLoginProvider(template()),
+          new Map([['mine', { settings: { model_provider: 'mine' } }]]),
+        );
+        await own.harness.start(own.keyed, own.capturing, {} as never);
+        expect(own.commands[0]?.slice(-2)).toEqual(['-c', 'shell_environment_policy.set.PROVIDER_API_KEY=""']);
+      });
+
+      test('the old shell snapshots go at EVERY launch: a keyed login, a plain one, and a ferret moved to a sign-in; nothing is asked when there are none', async () => {
+        const folder = `${HOME}/shell_snapshots`;
+        for (const provider of [codexLoginProvider(template()), undefined] as const) {
+          held.clear();
+          removed.length = 0;
+          held.set(folder, 'directory');
+          const fresh = await run(provider);
+          await fresh.harness.start(fresh.keyed, fresh.capturing, {} as never);
+          await fresh.harness.resume(fresh.keyed, fresh.capturing, {} as never, 'conv-1');
+          expect(removed).toEqual([folder]);
+        }
+        // A LINK at that name goes ALONE: unlink never follows it, so what it points at stays (and an outside target is still removable).
+        held.clear();
+        removed.length = 0;
+        held.set(folder, 'symlink');
+        const linked = await run(codexLoginProvider(template()));
+        await linked.harness.start(linked.keyed, linked.capturing, {} as never);
+        expect(unlinked).toEqual([folder]);
+        expect(removed).toEqual([]);
+        removed.length = 0;
+        unlinked.length = 0;
+        const none = await run(undefined);
+        await none.harness.start(none.keyed, none.capturing, {} as never);
+        expect(removed).toEqual([]);
+        expect(unlinked).toEqual([]);
+      });
+
+      test('after the update a RUNNING keyed ferret is not restarted by itself: it reads as "a restart applies the change", and nothing is launched', async () => {
+        // The record an OLDER build wrote: the provider's flags, no keep-out flag.
+        const real = codexLoginProvider(template());
+        if (real?.kind !== 'provider') throw new Error('the test login must build');
+        const older = await run({ ...real, keyVariables: [] }, new Map(), { runtime: 'rt' } as never);
+        await older.harness.start(older.keyed, older.capturing, {} as never);
+        expect(await older.harness.launchSettings?.(FERRET)).toEqual({ kind: 'current' });
+        const launches = older.commands.length;
+        // The same record read by THIS build: the settings section drifts. Reading starts, stops and resumes nothing.
+        const newer = over({ value: 'auto' }, older.port, new Map(), new Map(), undefined, {
+          loginProvider: async () => real,
+        });
+        expect(await newer.launchSettings?.(FERRET)).toEqual({ kind: 'drifted', sections: ['settings'] });
+        expect(older.commands).toHaveLength(launches);
+      });
+
+      test('the login is read ONCE per launch: the argv and the record are made from the same answer', async () => {
+        let reads = 0;
+        const { port } = await realPortWithBadRecord('not JSON', HEALTHY_RECORD);
+        const harness = over({ value: 'auto' }, port, new Map(), new Map(), undefined, {
+          loginProvider: async () => (reads++, codexLoginProvider(template())),
+        });
+        const commands: (readonly string[])[] = [];
+        const capturing = {
+          ...runner,
+          start: async (run: RunSpec) => (commands.push(run.command), await runner.start(run)),
+        } as unknown as Runner;
+        await harness.start({ ...spec, login: 'deep' } as LaunchSpec, capturing, {} as never);
+        expect(reads).toBe(1);
+        expect(commands).toHaveLength(1);
+      });
+
+      test('the launch record: a provider is part of what it ran under, a changed one reads as a relaunch, none changes nothing', async () => {
+        const first = await run(codexLoginProvider(template()), new Map(), { runtime: 'rt' } as never);
+        await first.harness.start(first.keyed, first.capturing, {} as never);
+        expect(await first.harness.launchSettings?.(FERRET)).toEqual({ kind: 'current' });
+
+        // The same record read by a harness whose login now has ANOTHER provider id: the settings section drifts.
+        const moved = over({ value: 'auto' }, first.port, new Map(), new Map(), undefined, {
+          loginProvider: async () => codexLoginProvider(template({ codexProvider: { id: 'other' } })),
+        });
+        expect(await moved.launchSettings?.(FERRET)).toEqual({ kind: 'drifted', sections: ['settings'] });
+
+        // A login without a provider records and reads exactly as before: current, no section touched.
+        const plain = await run(undefined, new Map(), { runtime: 'rt' } as never);
+        await plain.harness.start(plain.keyed, plain.capturing, {} as never);
+        expect(await plain.harness.launchSettings?.(FERRET)).toEqual({ kind: 'current' });
+      });
+
+      test('a launch with no runtime records no provider, so a later look has nothing to disagree with (never "relaunch needed" for ever)', async () => {
+        const { port } = await realPortWithBadRecord('not JSON', HEALTHY_RECORD);
+        // Logins can only be asked by a runtime for a launch that names no login: with none, the answer is none, as in production.
+        const harness = over({ value: 'auto' }, port, new Map(), new Map(), undefined, {
+          loginProvider: async (_login, runtime) =>
+            runtime === undefined ? undefined : codexLoginProvider(template()),
+        });
+        const bare = { ...spec, runtime: undefined, login: undefined } as unknown as LaunchSpec;
+        await harness.start(bare, runner, {} as never);
+        expect(await harness.launchSettings?.(FERRET)).toEqual({ kind: 'current' });
+      });
     });
 
     test('F-0422 a record written before the hooks section reads fine: no damage, its other sections still drift, hooks are unknown', async () => {

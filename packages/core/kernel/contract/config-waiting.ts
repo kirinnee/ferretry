@@ -5,7 +5,7 @@
  *
  * The person's own change is in the file but waits WITH the waiting one: a whole text saved over a waiting change that
  * still loosens is held whole, whoever saves. A ferret is never named here, because the record does not always know
- * which one it was; a value is never named, because the sentences say what loosens, never what it is set to.
+ * which one it was; a value is named only where it is what the owner approves (an amount, a percent, a host), never a secret.
  *
  * RULE: nobody is sent to a confirm command for something they were not shown. Confirming a file puts ALL of it into
  * effect, the waiting lines of somebody else included, so every sentence here either names WHAT waits before it names a

@@ -14,8 +14,8 @@
  * their folders, still bold and badged. Without a provider the list draws none of it.
  */
 
-import { useAppHook, useDeviceControls, useDeviceViewport, useOptionalRouter } from '@ferretry/app';
-import { EmptyFerret, Loading, StaleMark } from '@ferretry/app/ui';
+import { useAppHook, useDeviceControls, useDeviceViewport, useFerretsAsking, useOptionalRouter } from '@ferretry/app';
+import { EmptyFerret, Loading, pageLines, StaleMark } from '@ferretry/app/ui';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import {
   FERRETS_LIST_SCOPE_HOOK,
@@ -28,19 +28,23 @@ import {
 } from '../../../contract/index.ts';
 import type { LiveFerretsClient } from '../../lib/client.ts';
 import type { ListedFerret } from '../../../contract/index.ts';
+import { FERRET_ACTION_IDS } from '../header/core-actions.ts';
 import { setFerretPinned } from '../header/ferret-operations.ts';
+import { failureSentence } from '../header/use-action-menu.ts';
 import { folderBaseName } from '../new-ferret/recent-folders.ts';
 import { useListScope } from './use-list-scope.ts';
 import { useNeedsYou } from './use-needs-you.ts';
 import { ferretOfRoute } from '../header/header-paths.ts';
 import { useListDaemon } from './use-list-daemon.ts';
+import { useListOffline } from './list-offline.tsx';
 import { useListFreeze, useSettledRows } from './settled-rows.ts';
 import { useListExtras } from './use-list-extras.ts';
 import { useListPlace } from './use-list-place.ts';
 import { NewFerretButton } from '../new-ferret/new-machine-menu.tsx';
 import { ListOptions } from '../restart-outdated/restart-outdated-menu.tsx';
 import { restartFerrets } from '../restart-outdated/restart-outdated-api.ts';
-import { RestartOutdatedResult, useRestartOutdated } from '../restart-outdated/restart-outdated.tsx';
+import { useRestartOutdated } from '../restart-outdated/restart-outdated.tsx';
+import { displayCallsign } from '../../lib/callsign.ts';
 import { ferretTitles } from '../../lib/ferret-title.ts';
 import { FerretRow } from './ferret-row.tsx';
 import {
@@ -101,13 +105,17 @@ export function FerretListBody({
   const extras = useListExtras(client, read);
   const freeze = useListFreeze();
   const ferrets = useSettledRows(extras.ferrets, freeze.frozen);
+  // A question just asked has no line for its first minute: the row says the ferret waits for you.
+  const asking = useFerretsAsking(client, read.kind === 'ready' ? ferrets : undefined);
   const { device, set } = useDeviceControls();
   const showStopped = device.showStopped;
   // The branches the reader flipped from how they would open by themselves (`openByDefault`). Kept while the list lives.
   const [flipped, setFlipped] = useState<ReadonlySet<string>>(() => new Set());
-  const [pinFailure, setPinFailure] = useState<string | null>(null);
-  const restart = useRestartOutdated(client, read.kind === 'ready' ? ferrets : null, request =>
-    restartFerrets(client, request),
+  const restart = useRestartOutdated(
+    client,
+    read.kind === 'ready' ? ferrets : null,
+    request => restartFerrets(client, request),
+    daemon,
   );
   // A focus on a folder that is gone is dropped once the list is read, so the list never sits empty under a stale scope.
   const stale = read.kind === 'ready' && scope !== undefined && scopeIsStale(ferrets, scope.snapshot);
@@ -117,6 +125,7 @@ export function FerretListBody({
   // The phone's page list keeps its place (`use-list-place.ts`): the scroll box is a state because it is not drawn until the list is read.
   const [listBox, setListBox] = useState<HTMLDivElement | null>(null);
   useListPlace(listBox, daemon, useDeviceViewport() === 'phone');
+  const offline = useListOffline(daemon, read.kind === 'loading' && !locked);
   if (daemon === undefined) return null;
   const onNavigate = router === null ? undefined : (to: string) => router.navigate(to);
   const navigation = onNavigate === undefined ? {} : { onNavigate };
@@ -131,7 +140,8 @@ export function FerretListBody({
       </button>
     </div>
   );
-  if (read.kind === 'loading') return locked ? lockedLine : <Loading kind="page" compact label="Reading ferrets…" />;
+  if (read.kind === 'loading')
+    return locked ? lockedLine : (offline ?? <Loading kind="page" compact label="Reading ferrets…" />);
   if (read.kind === 'failed' && locked) return lockedLine;
   if (read.kind === 'failed')
     return (
@@ -159,9 +169,14 @@ export function FerretListBody({
   );
   const focused = scope?.snapshot.scope ?? null;
   const pin = (ferret: ListedFerret) => (pinned: boolean) => {
-    setPinFailure(null);
+    const about = { daemon, ferret: ferret.id, act: FERRET_ACTION_IDS.pin };
+    pageLines.drop(about);
     setFerretPinned(client, ferret.id, pinned).then(reread, (reason: unknown) =>
-      setPinFailure(reason instanceof Error ? reason.message : String(reason)),
+      pageLines.say(about, {
+        kind: 'refused',
+        name: displayCallsign(ferret.name) || ferret.id,
+        says: ` was not ${pinned ? 'pinned' : 'unpinned'}: ${failureSentence(reason)}`,
+      }),
     );
   };
   const flip = (id: string) => () =>
@@ -174,6 +189,7 @@ export function FerretListBody({
     (groupPath?: string, startedBy?: string) =>
     ({ ferret, children }: FerretNode): ReactNode => {
       const waiting: FerretNeedsYou | undefined = needing.get(ferret.id);
+      const waits = asking.has(ferret.id);
       const branch =
         children.length === 0
           ? undefined
@@ -196,6 +212,7 @@ export function FerretListBody({
           overlayKey={client}
           {...(branch === undefined ? {} : { branch })}
           {...(waiting === undefined ? {} : { needsYou: waiting })}
+          {...(waits ? { asking: true as const } : {})}
           {...navigation}
         >
           {children.length === 0 ? undefined : children.map(node(groupPath, ferretTitles(ferret).title))}
@@ -244,12 +261,6 @@ export function FerretListBody({
           }}
         />
       </div>
-      <RestartOutdatedResult restart={restart} />
-      {pinFailure === null ? null : (
-        <p className="fy-sbar__empty" data-sbar-pin-failure="" role="alert">
-          {pinFailure}
-        </p>
-      )}
       {scope === undefined || focused === null ? null : (
         <div className="fy-sbar__scope" data-sbar-scope="">
           <span className="truncate">{scope.snapshot.groupOf(focused)?.name ?? folderBaseName(focused)}</span>

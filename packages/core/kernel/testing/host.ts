@@ -129,7 +129,7 @@ import type {
   HookDecision,
   PortToken,
 } from '../contract/define.ts';
-import { judgeLoosening } from '../contract/define.ts';
+import { judgeLoosening, type LooseningPlace } from '../contract/define.ts';
 import { SOCKET_CLOSES } from '../contract/socket.ts';
 import type { ApiRequest, ApiResponse } from '../contract/http.ts';
 import { ApiError, errorResponse, finalised, headersFrom, queryFrom } from '../contract/http.ts';
@@ -343,7 +343,7 @@ export interface TestHostOptions {
   /**
    * The state home `kernel.paths.stateHomeHolding` judges against, a folder on the REAL disk: the production fence
    * (name, link hops, real path, identity) runs over it, so a test plants real folders and links. Default: none
-   * (the world has no home, so nothing is held). `stateHomeHolding` below wins when given.
+   * (only the world's own session folders are held, by `fenceHome`). `stateHomeHolding` below wins when given.
    */
   readonly stateHome?: string;
   /** An overriding fake for `kernel.paths.stateHomeHolding`: the home name for a path it holds, `undefined` for one it does not; it may throw. */
@@ -1036,6 +1036,11 @@ async function start(world: World): Promise<TestHost> {
     const assertDeclared = (def: ConfigFileDef<any> | ConfigCollectionDef<any>): void => {
       if (!declared.includes(def)) throw new Error(`${manifest.id}: config ${keyOf(def)} is not declared`);
     };
+    /** Where a file is judged, as the real writer says it: its name, and the names of the files the world holds. */
+    const placeOf = (name: string | undefined): LooseningPlace => ({
+      ...(name === undefined ? {} : { name }),
+      names: collection => Object.keys((world.config.get(collection) as Record<string, unknown> | undefined) ?? {}),
+    });
     // The real writer's outcomes over the in-memory values: own defs only, schema checked, a loosening held unless
     // the admission in use (Gate's, when given) judges this call may apply it. `within` is the owner's only (the
     // real writer's one-level merge, `host/config/patch.ts`).
@@ -1083,7 +1088,7 @@ async function start(world: World): Promise<TestHost> {
         const prior = before === undefined ? undefined : def.schema.safeParse(before);
         const priorValue = prior?.success === true ? prior.data : undefined;
         const added = addedSecretReferenceSentences(priorValue, effective.data);
-        const other = judgeLoosening(def, priorValue, effective.data);
+        const other = judgeLoosening(def, priorValue, effective.data, placeOf(name));
         // As the real writer: the owner's yes covers only a reference the patch itself introduces, never one the held
         // version names.
         const byCaller =
@@ -1111,7 +1116,7 @@ async function start(world: World): Promise<TestHost> {
             etag: heldEtag,
             id: `${path}@held`,
             sentences: [
-              ...judgeLoosening(def, priorValue, waitingData),
+              ...judgeLoosening(def, priorValue, waitingData, placeOf(name)),
               ...addedSecretReferenceSentences(priorValue, waitingData),
             ],
           };
@@ -1121,9 +1126,9 @@ async function start(world: World): Promise<TestHost> {
         const defaults = def.schema.safeParse({});
         const still =
           heldChecked === undefined
-            ? judgeLoosening(def, effective.data, defaults.success ? defaults.data : undefined)
+            ? judgeLoosening(def, effective.data, defaults.success ? defaults.data : undefined, placeOf(name))
             : [
-                ...judgeLoosening(def, effective.data, heldChecked.data),
+                ...judgeLoosening(def, effective.data, heldChecked.data, placeOf(name)),
                 ...addedSecretReferenceSentences(effective.data, heldChecked.data),
               ];
         // A held REMOVAL the patch made harmless goes into effect, as the real load accepts the file's absence: the
@@ -1183,7 +1188,7 @@ async function start(world: World): Promise<TestHost> {
       const priorValue = prior?.success === true ? prior.data : undefined;
       // as the real port: a plugin's own write that adds a secret reference is held for the owner, judge or not
       const added = addedSecretReferenceSentences(priorValue, checked.data);
-      const other = judgeLoosening(def, priorValue, checked.data);
+      const other = judgeLoosening(def, priorValue, checked.data, placeOf(name));
       const sentences = [...other, ...added];
       const subject = { path, ...(name === undefined ? {} : { name }) };
       // `writeAsCaller` only: the added secret references go into effect when the ambient call is the owner, as the
@@ -1273,7 +1278,9 @@ async function start(world: World): Promise<TestHost> {
               state: 'held',
               inEffect: parsed?.success === true,
               sentences:
-                prior === undefined ? [] : judgeLoosening(def, prior, defaults.success ? defaults.data : undefined),
+                prior === undefined
+                  ? []
+                  : judgeLoosening(def, prior, defaults.success ? defaults.data : undefined, placeOf(name)),
             };
           }
           const heldChecked = def.schema.safeParse(held.value);
@@ -1282,7 +1289,7 @@ async function start(world: World): Promise<TestHost> {
             inEffect: parsed?.success === true,
             sentences: heldChecked.success
               ? [
-                  ...judgeLoosening(def, prior, heldChecked.data),
+                  ...judgeLoosening(def, prior, heldChecked.data, placeOf(name)),
                   ...addedSecretReferenceSentences(prior, heldChecked.data),
                 ]
               : [],
@@ -1351,7 +1358,9 @@ async function start(world: World): Promise<TestHost> {
         const defaults = def.schema.safeParse({});
         // as the real port: judged even with no defaults (`after` undefined), a throwing judgement held
         const sentences =
-          prior?.success === true ? judgeLoosening(def, prior.data, defaults.success ? defaults.data : undefined) : [];
+          prior?.success === true
+            ? judgeLoosening(def, prior.data, defaults.success ? defaults.data : undefined, placeOf(name))
+            : [];
         const path = def.shape === 'file' ? key : `${key}/${name as string}.yaml`;
         const subject = { path, ...(name === undefined ? {} : { name }) };
         if (sentences.length > 0 && !judged(manifest.id, path, true, sentences)) {
@@ -1408,7 +1417,7 @@ async function start(world: World): Promise<TestHost> {
             nexts[index] = undefined;
             const loosens =
               prior?.success === true
-                ? judgeLoosening(def, prior.data, defaults.success ? defaults.data : undefined)
+                ? judgeLoosening(def, prior.data, defaults.success ? defaults.data : undefined, placeOf(name))
                 : [];
             return { kind: 'ready', document: ref, removal: true, loosens, added: [] };
           }
@@ -1431,7 +1440,7 @@ async function start(world: World): Promise<TestHost> {
             kind: 'ready',
             document: ref,
             removal: false,
-            loosens: [...judgeLoosening(def, priorValue, checked.data), ...added],
+            loosens: [...judgeLoosening(def, priorValue, checked.data, placeOf(name)), ...added],
             added,
           };
         });
@@ -2859,6 +2868,9 @@ async function start(world: World): Promise<TestHost> {
               },
               stateHomeHolding: async (absolutePath: string) => {
                 if (options.stateHomeHolding !== undefined) return await options.stateHomeHolding(absolutePath);
+                // The world's own session folders are in its home, as production's are; no real disk holds them.
+                if (absolutePath.startsWith('/sessions/'))
+                  return options.stateHome ?? options.fenceHome ?? '/test-home';
                 if (options.stateHome === undefined) return undefined;
                 return await stateHomeHolding(
                   nodeFs(() => 'x'),

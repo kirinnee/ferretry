@@ -427,9 +427,10 @@ export function renderRuntimeWrapperScript(input: RuntimeWrapperInput): string {
 }
 
 /**
- * Codex's sign-in on a Ferretry-kept login: the runtime home's `auth.json` is a link to the file Logins keeps it in, so a run by
- * hand is signed in and Codex renews the one file through the link (a credential is stored once, never copied). Made here, as the
- * person about to run Codex, because Logins' file is outside every folder the provisioner may link into.
+ * Codex's sign-in: the runtime home's `auth.json` is a link to the person's own file, or to the one Logins keeps, so a run by hand is
+ * signed in and Codex renews the one file through the link (a credential is stored once, never copied). Made here, as the person
+ * about to run Codex, and never by the publish (`codexWrapperLink`). The file's folder is made when it is missing, so that a first
+ * sign-in can be written through the link.
  *
  * Only a link (or nothing) is replaced: a regular file the person put there is theirs and stands. A link already right is left
  * alone. The link may dangle until somebody signs in. A failure to link is said and the launch goes on (Codex then asks to sign in).
@@ -438,10 +439,11 @@ export function renderRuntimeWrapperScript(input: RuntimeWrapperInput): string {
 export function signInLinkLines(link: { readonly path: string; readonly target: string }): string[] {
   return [
     '',
-    "# Codex's sign-in is the file Logins keeps: link this home's auth.json to it (a link already right is left alone).",
+    "# Codex's sign-in is one file: link this home's auth.json to it (a link already right is left alone).",
     `_fy_auth=${shellQuote(link.path)}`,
     `_fy_auth_target=${shellQuote(link.target)}`,
     'if [ -L "$_fy_auth" ] || [ ! -e "$_fy_auth" ]; then',
+    '  (umask 077 && mkdir -p "${_fy_auth_target%/*}") 2>/dev/null',
     '  [ "$(readlink "$_fy_auth" 2>/dev/null)" = "$_fy_auth_target" ] || ln -sfn "$_fy_auth_target" "$_fy_auth" 2>/dev/null ||',
     `    echo ${shellQuote('ferretry: could not link this runtime to its Codex sign-in; sign in when Codex asks')} >&2`,
     'fi',

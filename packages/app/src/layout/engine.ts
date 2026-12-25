@@ -110,10 +110,11 @@ export interface FramePlan {
   /** What the layout NAMES for this slot (panel ids, in its order), or `undefined` when it names none: a named slot shows exactly its list. */
   named(slot: string): readonly string[] | undefined;
   /**
-   * One plain sentence for each part the layout leaves out that no layout may ("The layout leaves out the permission prompt; it is
-   * shown anyway."). The plan draws those parts regardless (`required-parts.ts`); this only says so. Empty for a layout that is whole.
+   * The name of each part the layout leaves out that no layout may ("a notice above the message box (claude-code.permission-request)").
+   * The plan draws those parts regardless (`required-parts.ts`); this only names them, and Settings says it in one sentence
+   * (`leftOutSays`). Empty for a layout that is whole.
    */
-  readonly notes: readonly string[];
+  readonly leftOut: readonly string[];
 }
 
 /** Whether the nav's own list (or its hidden list, which never hides Settings) already carries the way to Settings. */
@@ -226,17 +227,16 @@ export function planFrame(layout: ResolvedLayout, views: Views): FramePlan {
           ? { kind: 'none' }
           : { kind: 'screen', screen: sideScreen };
   const chosen = new Map<string, readonly PanelRef[]>();
-  const notes: string[] = [];
+  const leftOut: string[] = [];
   for (const [slot, ids] of Object.entries(layout.panels)) {
     const declared = views.panels.get(slot) ?? [];
     const listed = [...new Set(ids.flatMap(id => declared.filter(panel => panel.id === id)))];
     // A part a person is waited on for is never left out: it is put back where the slot would have drawn it (required-parts.ts).
     const owed = declared.filter(panel => isRequiredPanel(slot, panel.plugin, panel.id) && !listed.includes(panel));
-    for (const panel of owed)
-      notes.push(`The layout leaves out ${requiredSays(slot, panel.plugin, panel.id)}; it is shown anyway.`);
+    for (const panel of owed) leftOut.push(requiredSays(slot, panel.plugin, panel.id));
     chosen.set(slot, insertInDeclaredOrder(listed, owed));
   }
-  if (!layoutNamesSettings(layout.nav)) notes.push('The layout leaves out Settings; it is shown anyway.');
+  if (!layoutNamesSettings(layout.nav)) leftOut.push('the way to Settings');
   return {
     layoutId: layout.id,
     nav: { side: layout.nav.side, style: layout.nav.style, labels: layout.nav.labels, entries },
@@ -245,6 +245,6 @@ export function planFrame(layout: ResolvedLayout, views: Views): FramePlan {
     density: layout.density,
     panels: slot => chosen.get(slot) ?? views.panels.get(slot) ?? [],
     named: slot => layout.panels[slot],
-    notes: [...new Set(notes)],
+    leftOut: [...new Set(leftOut)],
   };
 }
