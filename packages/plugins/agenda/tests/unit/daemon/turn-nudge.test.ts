@@ -42,13 +42,13 @@ const agendaDoneMessage = (item: { id: string; quote: string }): string =>
 
 const said = (role: 'user' | 'assistant', text: string, inputSource?: 'harness'): TranscriptEvent =>
   ({ kind: 'message', role, text, ...(inputSource === undefined ? {} : { inputSource }) }) as TranscriptEvent;
-const call = (name: string, input: unknown): TranscriptEvent =>
-  ({ kind: 'tool-call', role: 'assistant', call: { id: 'c1', name, input } }) as TranscriptEvent;
-const result = (): TranscriptEvent =>
+const call = (name: string, input: unknown, id = 'c1'): TranscriptEvent =>
+  ({ kind: 'tool-call', role: 'assistant', call: { id, name, input } }) as TranscriptEvent;
+const result = (callId = 'c1', isError = false): TranscriptEvent =>
   ({
     kind: 'tool-result',
     role: 'tool',
-    result: { callId: 'c1', content: null, isError: false },
+    result: { callId, content: null, isError },
   }) as TranscriptEvent;
 
 const send = (sendId: string, acceptedAt: string, agenda: boolean): NudgeSend => ({
@@ -625,6 +625,7 @@ describe('an answer that stands only in the chat', () => {
       'fy topic put T2 --file f',
       'fy topic new --file f',
       'fy topic agenda put A13 --file f',
+      'fy task spec F12 --file s.md',
     ]) {
       const { sent } = await run({ events: turnWith(call('Bash', { command }), result()) });
       expect(sent, command).toEqual([]);
@@ -871,6 +872,75 @@ describe('an answer that stands only in the chat', () => {
       const { sent } = await run({ events: [said('user', QUESTION), said('assistant', text)] });
       expect(sent, text).toEqual([]);
     }
+  });
+
+  test('a write the harness refused is no write: the answer still stands only in the chat', async () => {
+    const refused = await run({
+      events: turnWith(call('Bash', { command: 'fy agenda add --file f' }, 'w1'), result('w1', true)),
+    });
+    expect(refused.sent).toHaveLength(1);
+    const kept = await run({
+      events: turnWith(call('Bash', { command: 'fy agenda add --file f' }, 'w1'), result('w1', false)),
+    });
+    expect(kept.sent).toEqual([]);
+    const mixed = await run({
+      events: turnWith(
+        call('Bash', { command: 'fy agenda add --file f' }, 'w1'),
+        result('w1', true),
+        call('Bash', { command: 'fy agenda put A5 --file f' }, 'w2'),
+        result('w2', false),
+      ),
+    });
+    expect(mixed.sent).toEqual([]);
+  });
+
+  test('a short message is found in other words only when it is the whole opener, a longer one only at word borders', async () => {
+    const yesterday = 'The build of yesterday is green and nothing else changed.';
+    const yes = await run({ events: [said('user', yesterday), said('assistant', ANSWER)], sends: [ownerSend('yes')] });
+    expect(yes.sent).toEqual([]);
+    const asked = 'please check the cost';
+    const wrapped = (words: string) => `<pasted_content id="1">${words}</pasted_content>`;
+    const held = await run({
+      events: [said('user', wrapped(asked)), said('assistant', ANSWER)],
+      sends: [ownerSend(asked)],
+    });
+    expect(held.sent).toHaveLength(1);
+    const glued = await run({
+      events: [said('user', 'please check the costly part of it'), said('assistant', ANSWER)],
+      sends: [ownerSend(asked)],
+    });
+    expect(glued.sent).toEqual([]);
+  });
+
+  test('the turn documents are read only when no send started the pointed turn', async () => {
+    const pointer = turnFileInstruction('/home/x/state/sessions/s1/turns/turn-007.md');
+    const events = [said('user', pointer), said('assistant', ANSWER)];
+    const reads = async (sends: NudgeSend[]): Promise<number> => {
+      let count = 0;
+      const check = new AgendaTurnNudge(
+        {
+          enabled: () => true,
+          subject: async () => subject,
+          tail: async () => events,
+          sends: async () => sends,
+          turnDocuments: async () => {
+            count += 1;
+            return [{ turn: 7, text: QUESTION, author: 'owner' as const }];
+          },
+          pause: async () => undefined,
+          now: () => '2026-11-15T10:00:00.000Z',
+          mark: async () => undefined,
+          reserve: async () => true,
+          release: async () => undefined,
+          send: async () => undefined,
+        },
+        'fy',
+      );
+      await check.check('f1');
+      return count;
+    };
+    expect(await reads([{ ...ownerSend(QUESTION), turn: 7 }])).toBe(0);
+    expect(await reads([ferretSend('older')])).toBe(1);
   });
 
   test('openedByOwner reads the owner from the ledger only', () => {

@@ -70,11 +70,12 @@ export const raisesAgendaItem = (event: TranscriptEvent): boolean =>
   event.kind === 'tool-call' && (asksOwnerByTool(event) || RAISING_COMMAND.test(JSON.stringify(event.call.input)));
 
 /**
- * A shell command that writes an item or a topic. Wider than {@link raisesAgendaItem} by `put`, `done` and a topic's own verbs,
+ * A shell command that writes an item or a topic (`fy task spec` too: the daemon puts the spec's ask on the agenda by itself, and a
+ * second item would double it). Wider than {@link raisesAgendaItem} by `put`, `done` and a topic's own verbs,
  * and narrower by `notify`: a notice passes by, the owner finds no answer in it later.
  */
 const WRITING_COMMAND =
-  /\b(?:(?:attention|agenda)["',\s]+(?:add|edit|answer|put|done|dismiss|surface|rest)|topic["',\s]+(?:new|put|agenda["',\s]+(?:new|put)))\b/u;
+  /\b(?:(?:attention|agenda)["',\s]+(?:add|edit|answer|put|done|dismiss|surface|rest)|topic["',\s]+(?:new|put|agenda["',\s]+(?:new|put))|task["',\s]+spec)\b/u;
 
 export const writesOnAgenda = (event: TranscriptEvent): boolean =>
   event.kind === 'tool-call' && (asksOwnerByTool(event) || WRITING_COMMAND.test(JSON.stringify(event.call.input)));
@@ -115,11 +116,16 @@ export function finishedTurn(events: readonly TranscriptEvent[]): FinishedTurn |
     .trim();
   if (reply === '') return undefined;
   const discussed = discussedIn(opener);
+  /** The calls whose result was an error: a write that was refused wrote nothing. */
+  const refused = new Set(
+    turn.flatMap(event => (event.kind === 'tool-result' && event.result.isError === true ? [event.result.callId] : [])),
+  );
   return {
     opener,
     reply,
     raised: turn.filter(raisesAgendaItem).length,
-    wrote: turn.filter(writesOnAgenda).length,
+    wrote: turn.filter(event => writesOnAgenda(event) && !refused.has(event.kind === 'tool-call' ? event.call.id : ''))
+      .length,
     discussed,
     handled: discussed.filter(id => turn.some(event => handles(event, id))),
   };
@@ -184,6 +190,23 @@ const mayBeOwners = (text: string): boolean => {
 };
 
 /**
+ * Whether the opener is, or holds, these words. Equal always counts; a message held inside other words counts only from
+ * {@link HELD_WORDS_MIN} words up and only at word borders, so a one-word "yes" is not found inside "yesterday" or any other text.
+ */
+const HELD_WORDS_MIN = 3;
+const holds = (opener: string, words: string): boolean => {
+  if (words === '') return false;
+  if (opener === words) return true;
+  if (words.split(' ').length < HELD_WORDS_MIN) return false;
+  for (let at = opener.indexOf(words); at >= 0; at = opener.indexOf(words, at + 1)) {
+    const before = opener.slice(0, at).at(-1) ?? ' ';
+    const after = opener.slice(at + words.length)[0] ?? ' ';
+    if (!/[\p{L}\p{N}]/u.test(before) && !/[\p{L}\p{N}]/u.test(after)) return true;
+  }
+  return false;
+};
+
+/**
  * One of the ferret's turn documents (`turns/turn-NNN.md`), as the check reads it. A message too long to type, a revive and a
  * ferret's first prompt reach the pane as "Read the file …/turn-NNN.md", which carries none of the words: the document does, and
  * the record beside it says who it is from.
@@ -230,7 +253,7 @@ export function openedByOwner(
     return document.author === 'owner';
   }
   const said = squeezed(opener);
-  const named = own.filter(send => squeezed(send.message) !== '' && said.includes(squeezed(send.message)));
+  const named = own.filter(send => holds(said, squeezed(send.message)));
   const send = newest(named.filter(candidate => squeezed(candidate.message) === said)) ?? newest(named);
   if (send !== undefined) return byLedger(send) && mayBeOwners(opener);
   return sends.length === 0 && mode === 'interactive' && mayBeOwners(opener);
@@ -440,8 +463,9 @@ export class AgendaTurnNudge {
     const finished = finishedTurn(await this.ports.tail(ferret, AGENDA_NUDGE_TAIL));
     if (finished === undefined) return false;
     const own = agendaSends(sends);
-    const documents =
-      parseHandoffPointer(finished.opener)?.kind === 'turn' ? ((await this.ports.turnDocuments?.(ferret)) ?? []) : [];
+    const pointer = parseHandoffPointer(finished.opener);
+    const named = pointer?.kind === 'turn' && sends.some(send => !send.agenda && send.turn === pointer.turn);
+    const documents = pointer?.kind === 'turn' && !named ? ((await this.ports.turnDocuments?.(ferret)) ?? []) : [];
     const byOwner = openedByOwner(finished.opener, sends, subject.mode, documents);
     const nudge = attentionNudge(finished, subject, this.binary, own.newest, byOwner);
     if (nudge === undefined) return false;

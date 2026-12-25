@@ -573,7 +573,7 @@ rests, waiting on you. Answer on it: `fy agenda put A5 --file f` with `answer:` 
 when nothing more is expected." It never says it is the ferret's turn to hand the item back.
 
 **An answer to the owner never stands only in the chat** (the turn-end check, `daemon/lib/turn-nudge.ts`). The owner reads the agenda,
-so when THEIR message opened a turn and the turn wrote nothing on the agenda (`agenda add|put|edit|done`, `topic new|put`, an ask tool;
+so when THEIR message opened a turn and the turn wrote nothing on the agenda (`agenda add|put|edit|done`, `topic new|put`, `task spec`, an ask tool;
 a `notify` is no answer), the ferret gets ONE `[attention check]` saying so, capped like the other nudges. Who opened the turn comes from
 the send ledger (a "Read the file" pointer names its send or its turn; a turn no send started is read from its turn document). A ferret's,
 a watch's, Agenda's or Ferretry's message, thanks, a bare "yes", a slash command, an unknown author, a helper, an auto ferret's first
