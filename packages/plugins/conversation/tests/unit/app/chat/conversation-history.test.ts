@@ -1,7 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { JsonValueSchema } from '@ferretry/std';
 import type { ObjectView } from '@ferretry/app';
-import { AHEAD_ROWS, ConversationHistory, GONE_ROWS_MS } from '../../../../app/chat/conversation-history.ts';
+import {
+  AHEAD_ROWS,
+  type ConversationPage,
+  ConversationHistory,
+  GONE_ROWS_MS,
+} from '../../../../app/chat/conversation-history.ts';
 import type { ChatLogRow } from '../../../../app/chat/conversation-rows.ts';
 
 const row = (id: string): ChatLogRow => ({
@@ -593,7 +598,7 @@ describe('a chat opened again on a slow link: what came after the kept rows is a
   });
 
   test('more than one page, another epoch, rows out of order, an empty page and a refusal leave the chat as it was', async () => {
-    const answered = [
+    const answered: ConversationPage[] = [
       page(['c', 'd'], '1.100'),
       { ...page(['c']), head: { epoch: 2, seq: 9 } },
       { ...page(['c']), head: null },

@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, jest, test } from 'bun:test';
 import { DaemonClient } from '../../../src/client/daemon-client.ts';
 import type { PasskeyHandler, PromptOrigin } from '../../../src/passkey/passkey.ts';
 import type { TransportRequest } from '../../../src/client/transport.ts';
@@ -67,13 +67,27 @@ describe('what is heavy goes after the first answers', () => {
       transport: new FakeTransport(async () => await new Promise(() => undefined)),
       surfaces: CORE,
     });
-    void stuck.readPluginList();
-    // The page's own clock may stand still under a test, so the wait is read from the machine's.
-    const began = Bun.nanoseconds();
-    await stuck.firstAnswers();
-    const waited = (Bun.nanoseconds() - began) / 1e6;
-    expect(waited).toBeGreaterThan(400);
-    expect(waited).toBeLessThan(5_000);
+    const turns = async () => {
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+    };
+    jest.useFakeTimers();
+    try {
+      void stuck.readPluginList();
+      let over = false;
+      const waited = stuck.firstAnswers().then(() => {
+        over = true;
+      });
+      jest.advanceTimersByTime(1);
+      await turns();
+      jest.advanceTimersByTime(490);
+      await turns();
+      expect(over).toBe(false);
+      jest.advanceTimersByTime(20);
+      await waited;
+      expect(over).toBe(true);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });
 
