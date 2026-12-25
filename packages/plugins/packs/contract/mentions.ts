@@ -248,7 +248,9 @@ const NEGATION =
  * "only when I ask"). A model it is said of is never taken by Auto; a person who names the model starts it as before.
  */
 const NEEDS_YES =
-  /(?<![\p{L}\p{N}-])(?:only\s+(?:with|after)\s+my\s+(?:yes|ok|okay|approval|say[- ]so|go[- ]ahead)|only\s+if\s+i\s+(?:say\s+so|ask(?:\s+for\s+it)?|tell\s+you)|only\s+when\s+i\s+(?:ask|say\s+so|tell\s+you)(?:\s+for\s+it)?|(?:ask|check\s+with)\s+me\s+first|ask\s+me\s+before)(?![\p{L}\p{N}-])/giu;
+  /(?<![\p{L}\p{N}-])(?:(?<ahead>(?:ask|check\s+with)\s+me(?:\s+first)?\s+before)|only\s+(?:with|after)\s+my\s+(?:yes|ok|okay|approval|permission|say[- ]so|go[- ]ahead)|with\s+my\s+(?:approval|permission)|(?:needs?|requires?)\s+my\s+(?:approval|permission|ok|okay|yes)|only\s+on\s+my\s+request|only\s+if\s+i\s+(?:say\s+so|ask(?:\s+for\s+it)?|tell\s+you)|only\s+when\s+i\s+(?:ask|say\s+so|tell\s+you)(?:\s+for\s+it)?|(?:ask|check\s+with)\s+me\s+first)(?![\p{L}\p{N}-])/giu;
+/** What may stand between the words of a condition and the name it is about, when it leads straight to it ("before", "for", ":"). */
+const LEADS_TO_NAME = /^\s*:?\s*(?:(?:before|for|on|with|using|use|you\s+use|you\s+take|taking|if\s+you\s+use|the|any)\s+)*$/iu;
 const PERMISSION = /(?<![\p{L}\p{N}-])(?:then|but|instead|prefer|take|try|use)(?![\p{L}\p{N}-])/giu;
 /** An effort that the negation is about, and nothing more of the word: `never max`, `not at high`, `never at max or low`. */
 const EFFORT_NEGATED =
@@ -354,7 +356,7 @@ function wordsOf(
   text: string,
   from = 0,
 ): readonly { readonly word: string; readonly start: number; readonly end: number }[] {
-  return [...text.matchAll(/[\p{L}\p{N}][\p{L}\p{N}'-]*/gu)].map(match => ({
+  return [...text.matchAll(/[\p{L}\p{N}][\p{L}\p{N}'-]*(?:\.[\p{L}\p{N}][\p{L}\p{N}'-]*)*/gu)].map(match => ({
     word: match[0].toLocaleLowerCase(),
     start: from + (match.index ?? 0),
     end: from + (match.index ?? 0) + match[0].length,
@@ -362,13 +364,19 @@ function wordsOf(
 }
 
 /** The words (letters and digits) of one model's id, label and maker, lower case. */
-const wordsOfModel = (model: PackFleetModel): ReadonlySet<string> =>
-  new Set(
+const modelWordSets = new WeakMap<PackFleetModel, ReadonlySet<string>>();
+const wordsOfModel = (model: PackFleetModel): ReadonlySet<string> => {
+  const kept = modelWordSets.get(model);
+  if (kept !== undefined) return kept;
+  const words = new Set(
     `${model.id} ${model.label} ${model.provider} ${model.providerLabel}`
       .toLocaleLowerCase()
       .split(/[^\p{L}\p{N}]+/u)
       .filter(word => word !== ''),
   );
+  modelWordSets.set(model, words);
+  return words;
+};
 
 /** Whether ONE model's own words hold every one of `parts` (the parts of a dashed word are never spread over several models). */
 const carriesAll = (model: PackFleetModel, parts: readonly string[]): boolean => {
@@ -418,6 +426,7 @@ function readBans(
   /** The models and families the prompt ties to the owner's yes: Auto never takes them. */
   readonly askFirst: readonly PackFleetModel[];
   readonly askFirstFamilies: readonly string[];
+  readonly loose: readonly string[];
 } {
   const text = rawText.replaceAll('’', "'").replaceAll('‘', "'");
   const mentions = segments.filter(segment => segment.kind !== 'text' && segment.model !== undefined);
@@ -427,6 +436,7 @@ function readBans(
   const unknown = new Set<string>();
   const askFirstModels = new Map<string, PackFleetModel>();
   const askFirstFamilies = new Set<string>();
+  const loose = new Set<string>();
   const forbid = (segment: MentionSegment): void => {
     if (segment.model === undefined) return;
     forbidden.add(modelKey(segment.model));
@@ -441,7 +451,10 @@ function readBans(
     const here = mentions.filter(segment => segment.start >= clauseStart && segment.end <= clauseEnd);
     // Read ONCE per clause: the words, and which of them stand inside a model's name. Each negation then only walks to the end of its own clause.
     const clauseWords = wordsOf(clauseText, clauseStart);
-    const insideName = clauseWords.map(entry => here.some(segment => inside(entry.start, segment)));
+    const namesHere = segments.filter(
+      segment => segment.kind !== 'text' && segment.start >= clauseStart && segment.end <= clauseEnd,
+    );
+    const insideName = clauseWords.map(entry => namesHere.some(segment => inside(entry.start, segment)));
     for (const negation of clauseText.matchAll(NEGATION)) {
       const unknownDashed: { readonly word: string; readonly start: number }[] = [];
       const word = negation[0].toLocaleLowerCase();
@@ -464,7 +477,7 @@ function readBans(
         readonly parts?: readonly string[];
       }[] = hits.flatMap(entry => {
         if (tokens.has(entry.word)) return [entry];
-        const parts = entry.word.split('-').filter(part => part !== '');
+        const parts = entry.word.split(/[-.]/u).filter(part => part !== '');
         if (parts.length < 2 || !parts.some(part => tokens.has(part))) return [];
         if (models.some(model => carriesAll(model, parts))) return [{ ...entry, parts }];
         unknownDashed.push(entry);
@@ -519,10 +532,8 @@ function readBans(
             if (segment.start >= previous[0] && segment.end <= previous[1]) forbid(segment);
       }
     }
-    // A name (or family) tied to the owner's yes: the names right before the words, or, with none before, the ones right after.
-    const tied = segments.filter(
-      segment => segment.kind !== 'text' && segment.start >= clauseStart && segment.end <= clauseEnd,
-    );
+    // A name (or family) tied to the owner's yes: the list right before the words, or, when the words lead straight to a name
+    // ("ask me first before X", "only with my yes X"), the list right after them.
     const askFirst = (segment: MentionSegment): void => {
       if (segment.model === undefined) {
         unknown.add(segment.text);
@@ -531,44 +542,93 @@ function readBans(
       forbidden.add(modelKey(segment.model));
       askFirstModels.set(modelKey(segment.model), segment.model);
     };
+    // What a clause names, in order: models (known or not) and family words, each a "name" for the owner's yes.
+    const elementsOf = (from: number, to: number): readonly { readonly start: number; readonly end: number; readonly segment?: MentionSegment; readonly family?: string }[] => {
+      const named = segments
+        .filter(segment => segment.kind !== 'text' && segment.start >= from && segment.end <= to)
+        .map(segment => ({ start: segment.start, end: segment.end, segment }));
+      const families = wordsOf(text.slice(from, to), from)
+        .filter(
+          entry =>
+            !FILLER.has(entry.word) &&
+            entry.word.length >= 3 &&
+            tokens.has(entry.word) &&
+            !named.some(each => entry.start >= each.start && entry.start < each.end),
+        )
+        .map(entry => ({ start: entry.start, end: entry.end, family: entry.word }));
+      return [...named, ...families].toSorted((left, right) => left.start - right.start);
+    };
+    type Element = ReturnType<typeof elementsOf>[number];
+    const tieElement = (element: Element): void => {
+      if (element.segment !== undefined) {
+        askFirst(element.segment);
+        return;
+      }
+      if (element.family === undefined) return;
+      askFirstFamilies.add(element.family);
+      for (const segment of mentions) {
+        const model = segment.model;
+        if (model !== undefined && carriesAll(model, [element.family])) askFirst(segment);
+      }
+    };
+    /** Words that only join ("any", "models") do not break a list "A, B or any Astra model". */
+    const joinedBy = (from: number, to: number): boolean =>
+      JOINED.test(text.slice(from, to).replaceAll(/(?<![\p{L}\p{N}-])(?:any|all|the|every|models?)(?![\p{L}\p{N}-])/giu, ' '));
+    const tieBack = (list: readonly Element[]): void => {
+      const last = list.at(-1);
+      if (last === undefined) return;
+      tieElement(last);
+      let joined = last;
+      for (const earlier of list.slice(0, -1).toReversed()) {
+        if (!joinedBy(earlier.end, joined.start)) break;
+        tieElement(earlier);
+        joined = earlier;
+      }
+    };
+    const tieAhead = (list: readonly Element[]): void => {
+      const first = list[0];
+      if (first === undefined) return;
+      tieElement(first);
+      let joined = first;
+      for (const later of list.slice(1)) {
+        if (!joinedBy(joined.end, later.start)) break;
+        tieElement(later);
+        joined = later;
+      }
+    };
+    let here2: ReturnType<typeof elementsOf> | undefined;
     for (const condition of clauseText.matchAll(NEEDS_YES)) {
       const from = clauseStart + (condition.index ?? 0);
       const to = from + condition[0].length;
-      const before = tied.filter(segment => segment.end <= from);
-      const last = before.at(-1);
-      if (last !== undefined) {
-        askFirst(last);
-        let joined = last;
-        for (const earlier of before.slice(0, -1).toReversed()) {
-          if (!JOINED.test(text.slice(earlier.end, joined.start))) break;
-          askFirst(earlier);
-          joined = earlier;
+      here2 ??= elementsOf(clauseStart, clauseEnd);
+      const before = here2.filter(element => element.end <= from);
+      // Where permission is given again, the list that follows ends.
+      const stop = (() => {
+        for (const permission of text.slice(to, clauseEnd).matchAll(PERMISSION)) return to + (permission.index ?? 0);
+        return clauseEnd;
+      })();
+      const after = here2.filter(element => element.start >= to && element.end <= stop);
+      const leads = after[0] !== undefined && LEADS_TO_NAME.test(text.slice(to, after[0].start));
+      if (condition.groups?.ahead !== undefined || leads) {
+        if (after.length > 0) {
+          tieAhead(after);
+          continue;
         }
+      }
+      if (before.length > 0) {
+        tieBack(before);
         continue;
       }
-      const after = tied.filter(segment => segment.start >= to);
-      const first = after[0];
-      if (first !== undefined) {
-        askFirst(first);
-        let joined = first;
-        for (const later of after.slice(1)) {
-          if (!JOINED.test(text.slice(joined.end, later.start))) break;
-          askFirst(later);
-          joined = later;
-        }
+      if (after.length > 0) {
+        tieAhead(after);
         continue;
       }
-      // No name at all in the clause: a family word before it ("Astra models only with my yes") or after it ("ask me first before any Astra model").
-      const words = wordsOf(clauseText, clauseStart).filter(
-        entry => !FILLER.has(entry.word) && entry.word.length >= 3 && tokens.has(entry.word),
-      );
-      const family = words.filter(entry => entry.end <= from).at(-1) ?? words.find(entry => entry.start >= to);
-      if (family === undefined) continue;
-      askFirstFamilies.add(family.word);
-      for (const segment of mentions) {
-        const model = segment.model;
-        if (model !== undefined && carriesAll(model, [family.word])) askFirst(segment);
-      }
+      // A sentence of its OWN ("Use Fable 5.2. Only with my yes."): it ties to the last names of the clause before, as "never use it" does.
+      const previous = ranges[clauseIndex - 1];
+      const earlier = previous === undefined ? [] : elementsOf(previous[0], previous[1]);
+      if (earlier.length > 0) tieBack(earlier);
+      // Tied to nothing: told, and Auto starts nothing, because what it must hold back is not known.
+      else loose.add(condition[0].toLocaleLowerCase());
     }
     // A name with a negation after it, up to the next name of its clause.
     // (an unknown name is read here too: a ban that was not understood is told, not lost)
@@ -608,6 +668,7 @@ function readBans(
     unknown: [...unknown],
     askFirst: [...askFirstModels.values()],
     askFirstFamilies: [...askFirstFamilies],
+    loose: [...loose],
   };
 }
 
@@ -623,6 +684,8 @@ export interface PromptBans {
   readonly askFirst: readonly PackFleetModel[];
   /** The family words it ties to the owner's yes. */
   readonly askFirstFamilies: readonly string[];
+  /** Words that tie something to the owner's yes but to no model at all ("ask me first" with nothing before it): not understood, so Auto starts nothing. */
+  readonly loose: readonly string[];
   /** More than {@link MAX_ROUTING_PROMPT_CHARS} characters stood in the prompt: a ban behind them was not read. */
   readonly cut: boolean;
 }
@@ -642,12 +705,12 @@ export function readable(text: string): { readonly text: string; readonly cut: b
 
 export function promptBans(raw: string, vocabulary: ModelVocabulary): PromptBans {
   const { text, cut } = readable(raw);
-  const { models, families, unknown, askFirst, askFirstFamilies } = readBans(
+  const { models, families, unknown, askFirst, askFirstFamilies, loose } = readBans(
     text,
     modelMentions(text, vocabulary),
     vocabulary.models,
   );
-  return { models, families, unknown, askFirst, askFirstFamilies, cut };
+  return { models, families, unknown, askFirst, askFirstFamilies, loose, cut };
 }
 
 // ── The models a routing prompt names, in order ─────────────────────────────────────────────────

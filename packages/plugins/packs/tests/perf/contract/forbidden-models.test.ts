@@ -28,10 +28,14 @@ describe('the ban reader on the worst a routing prompt may hold', () => {
     ['one word', 'a'.repeat(MAX_ROUTING_PROMPT_CHARS)],
     ['a dashed word', 'nova-9-old '.repeat(MAX_ROUTING_PROMPT_CHARS / 11)],
     ['ask me first', 'model-a only with my yes, '.repeat(MAX_ROUTING_PROMPT_CHARS / 26)],
+    ['dashed words and nots', 'a-b-gpt-6 not '.repeat(MAX_ROUTING_PROMPT_CHARS / 14)],
+    ['only with my yes', 'only with my yes '.repeat(MAX_ROUTING_PROMPT_CHARS / 17)],
+    ['ask me first, ahead', 'ask me first before model-a or any Astra model '.repeat(MAX_ROUTING_PROMPT_CHARS / 48)],
+    ['a dot name', 'never nova-6.3-sol, '.repeat(MAX_ROUTING_PROMPT_CHARS / 19)],
     ['more than it reads', 'never model-b '.repeat((MAX_ROUTING_PROMPT_CHARS / 14) * 3)],
   ])('%s', (_what, prompt) => {
     const started = performance.now();
     promptBans(prompt, vocabulary);
-    expect(performance.now() - started).toBeLessThan(500);
+    expect(performance.now() - started).toBeLessThan(200);
   });
 });
