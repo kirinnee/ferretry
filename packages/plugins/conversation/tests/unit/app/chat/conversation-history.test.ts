@@ -690,6 +690,18 @@ describe('a chat opened again on a slow link: what came after the kept rows is a
     expect(drawn(history)).toEqual(['a', 'b', 'c', 'k', 'l', 'm', 'n']);
   });
 
+  test('a live answer that is past the gap and brings no new row has it asked for too', async () => {
+    const { history, queries, answers } = asked();
+    const object = kept(['a', 'b']);
+    history.accept(object);
+    await answers[0]?.give(page(['c'], '1.99'));
+    await answers[1]?.give(page(['m', 'n'], '1.109'));
+    history.accept({ ...object, status: 'live' });
+    expect(queries).toHaveLength(2);
+    history.accept({ ...object, status: 'live', version: { epoch: 1, seq: 110 } });
+    expect(queries.slice(2)).toEqual([{ afterId: 'b' }]);
+  });
+
   test('a person may fill the gap before the live rows come', async () => {
     const { history, queries, answers, gap } = await busy();
     const filled = history.fillGap(gap, { quiet: false });

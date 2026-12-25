@@ -222,6 +222,7 @@ export class ConversationHistory {
       object.version?.epoch === previous.version?.epoch
     ) {
       this.#say({ status: object.status, heldAt: object.status === 'live' ? undefined : object.asOf });
+      this.#fillReached(object);
       return;
     }
     let rows = readConversationRows(object.value);
@@ -277,15 +278,9 @@ export class ConversationHistory {
       heldAt: object.status === 'live' ? undefined : object.asOf,
       history,
     });
-    for (const [id, hole] of this.#holes) {
-      const reached =
-        hole.until !== undefined &&
-        object.status === 'live' &&
-        object.version !== undefined &&
-        !older(object.version, hole.until);
-      if (reached) hole.until = undefined;
-      if ((reached || !previousHoles.has(id)) && hole.pending === undefined) void this.fillGap(id);
-    }
+    for (const [id, hole] of this.#holes)
+      if (!previousHoles.has(id) && hole.pending === undefined) void this.fillGap(id);
+    this.#fillReached(object);
     if (object.status === 'stale') void this.#askAhead();
   }
 
@@ -337,6 +332,16 @@ export class ConversationHistory {
     const inserted = this.#insert(rows);
     for (const [id, hole] of this.#holes) if (!before.has(id)) hole.until = last.version;
     this.#say(inserted);
+  }
+
+  /** The live rows have come as far as the rows ahead of them: a gap that is still there is one they do not close. */
+  #fillReached(object: ObjectView): void {
+    if (object.status !== 'live' || object.version === undefined) return;
+    for (const [id, hole] of this.#holes) {
+      if (hole.until === undefined || older(object.version, hole.until)) continue;
+      hole.until = undefined;
+      void this.fillGap(id);
+    }
   }
 
   readonly fillGap = (id: string, press?: ReadPress): Promise<void> => {
