@@ -7,6 +7,7 @@ import type { RecordedBind } from '../../../src/lib/daemon/restart-bind.ts';
 import type { UpdateActivity, UpdateObserver } from '../../../src/lib/update/activity.ts';
 import type {
   IDaemonUpdateViewPort,
+  IFormsPort,
   IInstallFactsPort,
   ILatestReleasePort,
   IPackageManagerPort,
@@ -18,6 +19,7 @@ import type {
   StagedRelease,
   StandaloneRefusal,
 } from '../../../src/lib/update/ports.ts';
+import type { FormsFile, FormsLook, LookResult } from '../../../src/lib/update/forms.ts';
 import { health } from './support.ts';
 
 export const STORE = '/nix/store/0123456789abcdfghijklmnpqrsvwxyz-ferretry-1.2.3';
@@ -106,6 +108,11 @@ export class FakeHost {
   /** What the next restart serves instead of the installed version, once. */
   serveOnce: Array<string | undefined> = [];
   restartFailures = 0;
+  /** Runs when a start begins, before it fails or serves: the new build touching the data. */
+  onBringUp: (() => void) | undefined;
+  /** The next start answers only after this many looks (a slow first start that rewrites its data). */
+  lateProbes: number | undefined;
+  pendingUp: { version: string; probes: number } | undefined;
   readonly trail: string[] = [];
 
   constructor(daemonPath: string, version: string, running: boolean) {
@@ -115,12 +122,18 @@ export class FakeHost {
   }
 
   bringUp(): void {
+    this.onBringUp?.();
     if (this.restartFailures > 0) {
       this.restartFailures -= 1;
       this.running = undefined;
       throw new Error('fyd started but its process exited during startup');
     }
     this.running = this.serveOnce.length > 0 ? this.serveOnce.shift() : this.versions.get(this.definition);
+    if (this.lateProbes !== undefined && this.running !== undefined) {
+      this.pendingUp = { version: this.running, probes: this.lateProbes };
+      this.lateProbes = undefined;
+      this.running = undefined;
+    }
   }
 }
 
@@ -214,6 +227,28 @@ export class FakeStandalone implements IStandaloneReleasePort {
   unfinished = false;
   /** A reason `commit` throws with, when set. */
   commitFailure: string | undefined;
+  /** What `pendingState` answers (the journal's phase); absent: nothing waits. */
+  phase: 'swapping' | 'activated' | 'restored' | 'unreadable' | undefined;
+  /** The daemon the journal records. */
+  journalDaemon: { running: boolean; home: string } | undefined;
+  /** What `settle` answers; a refusal names why the staged files are gone. */
+  settleAnswer: { readonly ok: true } | { readonly ok: false; readonly why: string } = { ok: true };
+
+  pendingState(directory: string): Promise<'swapping' | 'activated' | 'restored' | 'unreadable' | undefined> {
+    this.calls.push(`pendingState:${directory}`);
+    return Promise.resolve(this.phase);
+  }
+
+  recoveryDaemon(directory: string): Promise<{ running: boolean; home: string } | undefined> {
+    this.calls.push(`recoveryDaemon:${directory}`);
+    return Promise.resolve(this.journalDaemon);
+  }
+
+  settle(directory: string): Promise<{ readonly ok: true } | { readonly ok: false; readonly why: string }> {
+    this.calls.push(`settle:${directory}`);
+    if (this.settleAnswer.ok) this.phase = undefined;
+    return Promise.resolve(this.settleAnswer);
+  }
 
   constructor(
     private readonly host: FakeHost,
@@ -325,30 +360,61 @@ export class FakeLifecycle implements IUpdateLifecyclePort {
     return Promise.resolve(this.movedLine);
   }
 
-  restart(options?: {
+  /** The old daemon will not stop: a restart throws before anything is stopped. */
+  stuckStop: Error | undefined;
+  /** Why `stopNew` could not end the daemon; absent: it ends. */
+  stopFailure: string | undefined;
+  /** Each `stopNew`, in order. */
+  stopNews = 0;
+
+  async restart(options?: {
     readonly ferretsKeepRunning?: number;
     readonly returnTo?: RecordedBind;
     readonly onIncumbent?: (bind: RecordedBind | undefined) => void;
+    readonly afterStop?: () => Promise<void>;
   }): Promise<DaemonStartHandle | undefined> {
     this.restarts.push(options?.ferretsKeepRunning);
     this.returns.push(options?.returnTo);
     this.host.trail.push('restart');
     options?.onIncumbent?.(this.incumbentBind);
+    if (this.stuckStop !== undefined) {
+      const stuck = this.stuckStop;
+      this.stuckStop = undefined;
+      throw stuck;
+    }
+    if (options?.afterStop !== undefined) {
+      this.host.running = undefined;
+      this.host.trail.push('stopped');
+      await options.afterStop();
+    }
     if (this.failFirstRestart !== undefined) {
       const failure = this.failFirstRestart;
       this.failFirstRestart = undefined;
       this.host.running = undefined;
-      return Promise.reject(failure);
+      throw failure;
     }
     this.host.bringUp();
-    return Promise.resolve({ pid: 5000 + this.restarts.length });
+    return { pid: 5000 + this.restarts.length };
   }
 
-  installAt(path: string): Promise<void> {
+  async installAt(path: string, options?: { readonly afterStop?: () => Promise<void> }): Promise<void> {
     this.host.trail.push(`install:${path}`);
+    if (options?.afterStop !== undefined) {
+      this.host.running = undefined;
+      this.host.trail.push('stopped');
+      await options.afterStop();
+    }
     this.host.definition = path;
     this.host.bringUp();
-    return Promise.resolve();
+  }
+
+  stopNew(): Promise<{ readonly stopped: true } | { readonly stopped: false; readonly why: string }> {
+    this.stopNews += 1;
+    this.host.trail.push('stopNew');
+    if (this.stopFailure !== undefined) return Promise.resolve({ stopped: false, why: this.stopFailure });
+    this.host.running = undefined;
+    this.host.pendingUp = undefined;
+    return Promise.resolve({ stopped: true });
   }
 
   staleDefinition(): Promise<string | undefined> {
@@ -360,6 +426,13 @@ export class FakeLifecycle implements IUpdateLifecyclePort {
     at?: RecordedBind,
   ): Promise<(Health & { readonly pid?: number | undefined }) | undefined> {
     this.probes.push({ launched, at });
+    if (this.host.pendingUp !== undefined) {
+      this.host.pendingUp.probes -= 1;
+      if (this.host.pendingUp.probes <= 0) {
+        this.host.running = this.host.pendingUp.version;
+        this.host.pendingUp = undefined;
+      }
+    }
     if (this.host.running !== undefined)
       return Promise.resolve({
         ...health({ version: this.host.running }),
@@ -416,5 +489,54 @@ export class FakeReports {
     if (this.fails) return Promise.reject(new Error('read-only file system'));
     this.written.set(path, contents);
     return Promise.resolve();
+  }
+}
+
+/** The stored forms of one home, as a map a test changes, and the update's own file kept in memory. */
+export class FakeForms implements IFormsPort {
+  /** What the data looks like now. */
+  disk: FormsLook = { entries: {} };
+  file: FormsFile | undefined | 'damaged';
+  untracked = false;
+  heldBy: string | undefined;
+  lookFailure: string | undefined;
+  /** Looks that fail, in order, before one works (a torn copy of a database a daemon writes). */
+  failNext = 0;
+  writeFailure: string | undefined;
+  readonly looks: string[] = [];
+  cleared = 0;
+
+  tracked(): Promise<boolean> {
+    return Promise.resolve(!this.untracked);
+  }
+
+  look(): Promise<LookResult> {
+    this.looks.push('look');
+    if (this.failNext > 0) {
+      this.failNext -= 1;
+      return Promise.resolve({ ok: false, why: 'a copy was torn' });
+    }
+    if (this.lookFailure !== undefined) return Promise.resolve({ ok: false, why: this.lookFailure });
+    return Promise.resolve({ ok: true, look: structuredClone(this.disk) });
+  }
+
+  read(): Promise<FormsFile | undefined | 'damaged'> {
+    return Promise.resolve(this.file);
+  }
+
+  write(_home: string, file: FormsFile): Promise<void> {
+    if (this.writeFailure !== undefined) return Promise.reject(new Error(this.writeFailure));
+    this.file = structuredClone(file);
+    return Promise.resolve();
+  }
+
+  clear(): Promise<void> {
+    this.cleared += 1;
+    this.file = undefined;
+    return Promise.resolve();
+  }
+
+  holders(): Promise<string | undefined> {
+    return Promise.resolve(this.heldBy);
   }
 }

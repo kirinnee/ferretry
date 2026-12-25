@@ -103,7 +103,12 @@ export class UpdateLifecycle implements IUpdateLifecyclePort {
   }
 
   async restart(
-    options: { readonly returnTo?: RecordedBind; readonly onIncumbent?: (bind: RecordedBind | undefined) => void } = {},
+    options: {
+      readonly returnTo?: RecordedBind;
+      readonly onIncumbent?: (bind: RecordedBind | undefined) => void;
+      /** Runs once the old daemon is stopped and proved gone, before the new one starts. A throw there starts nothing. */
+      readonly afterStop?: () => Promise<void>;
+    } = {},
   ): Promise<DaemonStartHandle | undefined> {
     // Resolve before stopping: an absent executable must never cost the incumbent its uptime.
     const daemon = this.installed();
@@ -115,8 +120,16 @@ export class UpdateLifecycle implements IUpdateLifecyclePort {
       await owner.assertServes(health?.pid);
       await this.#pin(daemon.path);
       if (owner === service && service?.restartInPlace !== undefined) {
-        if (servesOutsideSupervisor(await service.inspect(), health)) await this.#stop(this.deps.direct, health);
-        await service.restartInPlace(daemon.path);
+        if (options.afterStop === undefined) {
+          if (servesOutsideSupervisor(await service.inspect(), health)) await this.#stop(this.deps.direct, health);
+          await service.restartInPlace(daemon.path);
+        } else {
+          // Looking at the data needs a moment with nothing running, so the stop is its own step here; the unit is
+          // started again by the same command a plain restart uses.
+          await this.#bringDown(owner, health);
+          await options.afterStop();
+          await service.restartInPlace(daemon.path);
+        }
       } else {
         // The update restarts a direct daemon on the port it had, exactly as `fy daemon restart` does; its way BACK
         // (`returnTo`) goes to the address read before the first stop, because by then nothing answers any more.
@@ -133,6 +146,7 @@ export class UpdateLifecycle implements IUpdateLifecyclePort {
         }
         if (!(await this.#bringDown(owner, health)))
           this.deps.out.warn(`${this.deps.layout.daemonName} was not running; starting it`);
+        await options.afterStop?.();
         launched = await owner.start(
           daemon.path,
           bind === undefined ? undefined : { environment: bind.environment, argv: bind.argv },
@@ -155,17 +169,48 @@ export class UpdateLifecycle implements IUpdateLifecyclePort {
     return live === undefined || live.port === returnTo.port ? back : { ...back, movesFrom: live.port };
   }
 
-  async installAt(path: string): Promise<void> {
+  async installAt(path: string, options: { readonly afterStop?: () => Promise<void> } = {}): Promise<void> {
     if (!this.executable(path)) throw new Error(`${path} is not an executable file`);
     await this.#serialized('install', async () => {
       const service = this.deps.service;
       if (service === undefined) throw new UnsupportedServiceManagerError();
       const health = await this.deps.health();
       await service.assertServes(health?.pid);
-      if (servesOutsideSupervisor(await service.inspect(), health)) await this.#stop(this.deps.direct, health);
+      if (options.afterStop !== undefined) {
+        await this.#bringDown(service, health);
+        await options.afterStop();
+      } else if (servesOutsideSupervisor(await service.inspect(), health)) await this.#stop(this.deps.direct, health);
       await this.#pin(path);
       await service.install(path);
     });
+  }
+
+  /**
+   * Ends whatever serves this home and proves its process gone, starting nothing. `launched` names the process a start made,
+   * for a daemon that has not answered yet (a direct one is stopped by its pid, so one that never answered and left no
+   * pid cannot be: that says so).
+   */
+  async stopNew(
+    launched?: DaemonStartHandle,
+  ): Promise<{ readonly stopped: true } | { readonly stopped: false; readonly why: string }> {
+    try {
+      await this.#serialized('restart', async () => {
+        const service = this.deps.service;
+        const owner = service !== undefined && (await service.installed()) ? service : this.deps.direct;
+        const health = await this.deps.health();
+        await owner.assertServes(health?.pid);
+        if (owner === this.deps.direct) {
+          const pid = health?.pid ?? launched?.pid;
+          if (pid === undefined) return;
+          await this.#stop(this.deps.direct, { pid });
+          return;
+        }
+        await this.#bringDown(owner, health);
+      });
+      return { stopped: true };
+    } catch (error: unknown) {
+      return { stopped: false, why: error instanceof Error ? error.message : String(error) };
+    }
   }
 
   async #pin(path: string): Promise<void> {
@@ -178,7 +223,7 @@ export class UpdateLifecycle implements IUpdateLifecyclePort {
     }
   }
 
-  async #stop(owner: IDaemonSupervisor, health: LocalUpdateHealth | undefined): Promise<void> {
+  async #stop(owner: IDaemonSupervisor, health: { readonly pid: number } | undefined): Promise<void> {
     await owner.assertServes(health?.pid);
     const identity = health === undefined ? undefined : await owner.identify(health.pid);
     await owner.stop({ pidHint: health?.pid, identity, escalate: false });
