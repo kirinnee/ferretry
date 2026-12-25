@@ -6,9 +6,10 @@
  * before him again and push his real answers off the 20. An item that is its own topic, or has none, comes with no `topic`.
  */
 
-import type { AskId } from '../../../contract/v2/index.ts';
+import type { AskId, TopicRead } from '../../../contract/v2/index.ts';
 import { idText } from '../store/rows.ts';
-import type { TopicsContext } from './context.ts';
+import { type TopicsContext, topicsOff } from './context.ts';
+import { readTopic, topics as topicRows } from './reads.ts';
 
 /** The most open items one read gives: a ferret holds a handful, and the page that asks lists a dozen. */
 const OWN_AGENDAS_LISTED = 100;
@@ -58,4 +59,48 @@ export async function ownAgendas(ctx: TopicsContext, by: string): Promise<readon
   const open = await store.rows<Row>({ sql: OPEN, params: [by, OWN_AGENDAS_LISTED] });
   const answered = await store.rows<Row>({ sql: ANSWERED, params: [by, OWN_ANSWERED_LISTED] });
   return [...open.map(row => itemOf(row, 'open')), ...answered.map(row => itemOf(row, 'answered'))];
+}
+
+/** The most open topics one read gives back whole: the page that asks lists a dozen and names the rest. */
+const OWN_TOPICS_READ = 50;
+/** The most pages of the topic list walked to find a ferret's own topics (200 rows each). */
+const OWN_TOPIC_PAGES = 50;
+
+interface OwnTopics {
+  /** Each open topic the ferret raised or leads, exactly as a topic read gives it. */
+  readonly topics: readonly TopicRead[];
+  /** Topics that were found but whose read failed: named, never allowed to take the others with them. */
+  readonly unread: readonly { readonly id: AskId; readonly title: string }[];
+  /** More topics exist than were read (the list is longer than the cap or than the pages walked). */
+  readonly more: boolean;
+}
+
+/**
+ * The open topics a ferret raised or leads, each read the way `GET /v1/topics/:id` reads it (the same core function: the open and
+ * answered items on it, others' too, the counts, `moreClosed`). `undefined` while topics are off: the answer then leaves the field out.
+ */
+export async function ownTopics(ctx: TopicsContext, by: string): Promise<OwnTopics | undefined> {
+  if (topicsOff(ctx)) return undefined;
+  const mine: { id: AskId; title: string }[] = [];
+  let more = false;
+  let cursor: string | undefined;
+  for (let pages = 0; ; pages++) {
+    if (pages === OWN_TOPIC_PAGES) {
+      more = true;
+      break;
+    }
+    const page = await topicRows(ctx, 'asks', { limit: 200, ...(cursor === undefined ? {} : { cursor }) });
+    for (const row of page.rows) if (row.from === by || row.raiser === by) mine.push({ id: row.id, title: row.title });
+    if (page.next === null || page.next === undefined) break;
+    cursor = page.next;
+  }
+  if (mine.length > OWN_TOPICS_READ) more = true;
+  const topics: TopicRead[] = [];
+  const unread: { id: AskId; title: string }[] = [];
+  for (const row of mine.slice(0, OWN_TOPICS_READ)) {
+    const read = await readTopic(ctx, row.id, { existing: false }).catch(() => undefined);
+    if (read === undefined) unread.push(row);
+    else topics.push(read);
+  }
+  return { topics, unread, more };
 }

@@ -203,7 +203,7 @@ export function agendaNudgeMessage(
   }
   const add = `\`${binary} agenda add --title "<what>" "<the ask>" --premise … --context … --step …\` (a to-do) or with \`--kind choice --option\` (a choice)`;
   const how = subject.mode === 'interactive' ? `${add}, or your question tool` : add;
-  return `${AGENDA_NUDGE_MARK} Your last reply asked the owner to:\n${listed}\nThe owner reads the agenda, not every reply.${already} Raise each as its own agenda item — ${how} — or, if an open item already covers it or it needs no owner, say why not in one line.`;
+  return `${AGENDA_NUDGE_MARK} Your last reply asked the owner to:\n${listed}\nOnly what stands on the agenda is guaranteed to reach the owner, not every reply.${already} Raise each as its own agenda item — ${how} — or, if an open item already covers it or it needs no owner, say why not in one line.`;
 }
 
 /** Words of thanks and nothing else: the owner asked nothing, so nothing has to stand anywhere. Any other word makes it a message. */
@@ -364,7 +364,7 @@ export const answerNudgeMessage = (binary: string, topics = true): string =>
 
 /** The words for a turn that did its work and ended with no word and nothing on the agenda: the owner learns nothing of it. */
 export const silentNudgeMessage = (binary: string): string =>
-  `${AGENDA_NUDGE_MARK} Your turn ended with no word to the owner and nothing on the agenda, and they read the agenda, not the chat. If it produced a result, an answer or a question for them, put it there now: \`${binary} agenda add --file f\` (or \`${binary} agenda all\`, then \`${binary} agenda put <id> --file f\` on the item it belongs to). If it holds nothing for them, do nothing.`;
+  `${AGENDA_NUDGE_MARK} Your turn ended with no word to the owner and nothing on the agenda. Only what stands there is guaranteed to reach them. If it produced a result, an answer or a question for them, put it there now: \`${binary} agenda add --file f\` (or \`${binary} agenda all\`, then \`${binary} agenda put <id> --file f\` on the item it belongs to). If it holds nothing for them, do nothing.`;
 
 /**
  * The other way an answer reaches a ferret: the ask's own delivery (`The owner answered ^A2 (title): chose\n<option>\n<typed words>`, made by
