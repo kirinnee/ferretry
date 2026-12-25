@@ -280,6 +280,28 @@ describe('a tool use: the call, every argument, and the server’s own line name
       expect(read.sure ? [] : read.raw.length).toBeGreaterThan(0);
     });
 
+  test('a value of several rows says why: the call and its arguments only, no dashed rule and no empty row', () => {
+    const read = readToolUse([
+      CALL,
+      '╌'.repeat(60),
+      'title: "x"',
+      'body:',
+      '  │ one',
+      '  │ two',
+      '╌'.repeat(60),
+      '',
+      ABOUT,
+      '│ the server',
+    ]);
+    expect(read.sure).toBe(false);
+    expect(read.sure ? [] : read.raw).toEqual([CALL, 'title: "x"', 'body:', '  │ one', '  │ two']);
+    expect(read.sure ? false : read.severalLines).toBe(true);
+    // Any other row that is not understood has no such reason, and its rows keep neither the rules nor the empty rows.
+    const other = readToolUse([CALL, '╌'.repeat(60), 'x: …', '', 'y: 1']);
+    expect(other.sure ? [] : other.raw).toEqual([CALL, 'x: …', 'y: 1']);
+    expect(other.sure ? false : other.severalLines).toBeUndefined();
+  });
+
   test('an argument longer than a card carries is not known (never cut)', () => {
     expect(readToolUse([CALL, `text: ${'a'.repeat(600)}`]).sure).toBe(false);
     expect(readToolUse([CALL, `text: ${'a'.repeat(450)}`]).sure).toBe(true);

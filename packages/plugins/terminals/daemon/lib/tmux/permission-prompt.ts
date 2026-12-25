@@ -10,6 +10,7 @@ import {
   readCodexCommand,
   readFetch,
   readToolUse,
+  SEVERAL_LINES,
 } from '@ferretry/core-ferrets/contract';
 import type { Harness } from '../protocol/harness.ts';
 import type {
@@ -231,7 +232,12 @@ function claudeSubject(
       const tool = read.mcp ? 'MCP' : 'Tool';
       return read.sure
         ? { tool, action: 'use', what: read.what, detail: read.detail }
-        : { tool, action: 'use', detail: fitRows(read.raw, LIMITS.detail) || undefined };
+        : {
+            tool,
+            action: 'use',
+            detail:
+              fitRows(read.severalLines === true ? [SEVERAL_LINES, ...read.raw] : read.raw, LIMITS.detail) || undefined,
+          };
     }
     case 'exit plan mode?':
       return { tool: 'Plan', action: 'exit-plan', detail: below[0] };

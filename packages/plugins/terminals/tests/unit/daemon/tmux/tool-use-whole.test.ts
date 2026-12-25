@@ -177,6 +177,22 @@ describe('the real Claude Code 2.1.353 MCP screens (made-up server "demo")', () 
     should(denied(pane)).be.true();
   });
 
+  it('a value of three short lines (real 2.1.353 frames, two sizes of made-up servers): the true reason and every row, no fence and no word "hidden"', () => {
+    for (const name of ['mcpml-120x24', 'mcpml-save-120x24']) {
+      const pane = real(name);
+      const request = parsePermissionPrompt(pane);
+      should(request?.what).be.undefined();
+      should(request?.detail).startWith(
+        'This value has several lines, and Ferretry cannot tell yet if they are shown exactly: allow it in the terminal, or deny it here.',
+      );
+      for (const row of ['line one', 'line two', 'line three']) should(request?.detail).containEql(row);
+      should(request?.detail).not.containEql('hidden');
+      should(request?.detail).not.containEql('╌');
+      should(allowed(pane)).be.false();
+      should(denied(pane)).be.true();
+    }
+  });
+
   it('a value over 500 characters: only Deny', () => {
     should(allowed(real('mcplong-120x24'))).be.false();
     should(denied(real('mcplong-120x24'))).be.true();
