@@ -372,8 +372,10 @@ FIRST: when `PATH` is still exactly what `_fy_own_front` made, it gives the old 
 look at the `PATH` they would see without us; a `PATH` anyone changed since is never touched. Both stand back when the `cd` comes from
 inside another `chpwd` function (a name on `funcstack` is in `chpwd_functions`: the helper runs `cd` in a subshell to ask direnv, and
 would otherwise cache our `PATH`); a ferret's own `cd`, also in `( cd )`, `$( cd )`, a function of its own or an `eval`, is acted on.
-That sign needs zsh's `zsh/parameter` module, tried silently; where it cannot load, they act as if they had no sign, and the helper may
-reload more often (the first-order case, the rest holds). A helper that is the function `chpwd` itself, not an entry in `chpwd_functions`, runs before
+That sign needs zsh's `zsh/parameter` module, tried silently. A zsh that is installed where it was built for loads it (a system zsh, a Nix one);
+where it cannot load (a zsh that was unpacked and not installed, so its module folder is not where it looks) they act as if they had no sign, and one ordinary
+`cd` row, `cd B && cd A && cd B` in one command, then costs more direnv reloads (24 against 12 measured): only slower, nothing breaks and
+the other rows are equal. A helper that is the function `chpwd` itself, not an entry in `chpwd_functions`, runs before
 ours and may reload more often. Each is there once however often the
 file is read. A function is not inherited by a new shell, so without this a
 `bash -c`, a script or a `bun`/`make` task would find a person's own `procps` first (a Nix wrapper's, or a project's through direnv).

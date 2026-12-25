@@ -164,6 +164,7 @@ const conversationHook = () => ({ type: 'command', command: claudeConversationCo
  * `PATH` it would see without us and reloads exactly as often as without us (counted, also leaving a project for a folder with no
  * `.envrc` and back). A helper that adds itself to `chpwd_functions` AFTER this file was read comes after `_fy_own_front`; then it sees our `PATH` and may reload more often. If ours
  * ever came first, only a `cd` into another direnv project falls back to what it was before; nothing breaks.
+ * Where `zsh/parameter` cannot load (a zsh unpacked and not installed) the stand-back sign is missing and one `cd` row costs more reloads: only slower.
  *
  * The hook prints nothing, never fails a start, does nothing without `CLAUDE_ENV_FILE` and the folder our launch part named
  * ({@link OWN_KILL_ENV}), quotes the folder for a path with a space or a quote, and writes nothing but that one file. A folder
