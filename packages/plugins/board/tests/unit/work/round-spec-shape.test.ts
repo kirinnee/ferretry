@@ -380,9 +380,9 @@ describe('shapeMakeSpec: the four cures of the second reading', () => {
   });
 
   test('a command merged with its repeat keeps both sentences under the line', () => {
-    const shaped = shapeMakeSpec(spec('- G1: a', '- `bun test` passes\n- `bun test` covers the blank title'));
+    const shaped = shapeMakeSpec(spec('- G1: a', '- `bun test` passes\n- `bun test` still passes without errors'));
     expect(shaped.markdown).toContain(
-      '- run: `bun test` (proves G1)\n  `bun test` passes\n  `bun test` covers the blank title',
+      '- run: `bun test` (proves G1)\n  `bun test` passes\n  `bun test` still passes without errors',
     );
     expect(checksOf(shaped.markdown).checks).toEqual([{ kind: 'run', command: 'bun test', proves: ['G1'] }]);
   });
@@ -425,5 +425,55 @@ describe('shapeMakeSpec: the small points of the second reading', () => {
     const only = readyForRounds(spec('- G1: a <!-- x -->\n- make sure G2 holds', '- run: bun test'));
     expect(only.refusal).toBeDefined();
     expect(only.refusal).not.toContain('only you know the command');
+  });
+});
+
+describe('shapeMakeSpec: a sentence that says a command is NOT run is never a command that is run', () => {
+  const never = [
+    ['`make deploy` is never run by a ferret', 'make deploy'],
+    ['Kirin runs `make deploy` himself', 'make deploy'],
+    ['check that `make clean` still removes only build files', 'make clean'],
+    ['`bun test` must fail before the change', 'bun test'],
+    ['`bun test` does not pass yet', 'bun test'],
+  ] as const;
+
+  for (const [sentence, command] of never) {
+    test(`"${sentence}" is left as written, refused, and nothing to copy holds ${command}`, () => {
+      const markdown = spec('- G1: a', `- ${sentence}`);
+      expect(shapeMakeSpec(markdown).markdown).not.toContain('- run:');
+      expect(readMakeSpec(markdown).ok).toBe(false);
+      const refusal = readyForRounds(markdown).refusal ?? '';
+      expect(refusal).not.toContain(`run: \`${command}\``);
+      expect(refusal).not.toContain(`run: ${command}`);
+    });
+  }
+
+  test('a short closed list of words around the command still makes it the check', () => {
+    for (const sentence of [
+      '`bun test` passes',
+      'all tests pass: `bun test`',
+      '`bun test` is green',
+      '`bun test` ends with 0',
+    ]) {
+      const shaped = shapeMakeSpec(spec('- G1: a', `- ${sentence}`));
+      expect(shaped.markdown).toContain('- run: `bun test` (proves G1)');
+      expect(checksOf(shaped.markdown).checks).toEqual([{ kind: 'run', command: 'bun test', proves: ['G1'] }]);
+    }
+  });
+});
+
+describe('shapeMakeSpec: one long run of spaces in a check line is read right (its speed is in the perf tier)', () => {
+  test('a long run of spaces before and inside a check line changes none of its words', () => {
+    const spaces = ' '.repeat(3_000);
+    for (const line of [`- run: bun test${spaces}(proves G1)`, `- bun test${spaces}- proves${spaces}G1`]) {
+      const shaped = shapeMakeSpec(spec('- G1: a', line));
+      expect(checksOf(shaped.markdown).checks).toEqual([{ kind: 'run', command: 'bun test', proves: ['G1'] }]);
+    }
+    expect(readyForRounds(spec('- G1: a', `- run: bun test${spaces}(proves G1`)).refusal).toBeDefined();
+  });
+
+  test('the command inside a long line keeps its own spaces and its goals', () => {
+    const shaped = shapeMakeSpec(spec('- G1: a', '- run: echo   two  spaces - proves G1'));
+    expect(checksOf(shaped.markdown).checks).toEqual([{ kind: 'run', command: 'echo   two  spaces', proves: ['G1'] }]);
   });
 });

@@ -45,9 +45,25 @@ const CHECK_LINE = /^(run|check)\s*:\s*(\S.*)$/iu;
 const BOX = /^\[[ xX]\][ \t]*/u;
 /** The reader's own form: `(proves G1, G2)` at the end. */
 const STRICT_PROVES = /\(\s*proves\s+G[0-9]+(?:\s*,\s*G[0-9]+)*\s*\)\s*$/iu;
-/** Any way a lead writes it: `(proves G1)`, `- proves G1, G2`, `: proves G1 and G2`, `proves G1.` */
-const LOOSE_PROVES =
-  /^(.*?)[ \t]*(?:[-–—:,][ \t]*)?\(?[ \t]*proves[ \t]+(G[0-9]+(?:[ \t]*(?:,|and|&)[ \t]*G[0-9]+)*)[ \t]*\)?[ \t]*\.?$/iu;
+/** What closes a line from its `proves`: `proves G1`, `proves G1, G2`, `proves G1 and G2`, `(proves G1).`, read with its spaces folded. */
+const PROVES_TAIL = /^proves[ \t]+(G[0-9]+(?:[ \t]*(?:,|and|&)[ \t]*G[0-9]+)*)[ \t]*\)?[ \t]*\.?$/iu;
+const PROVES_WORD = /proves/giu;
+/**
+ * Any way a lead writes it: `(proves G1)`, `- proves G1, G2`, `: proves G1 and G2`, `proves G1.` The line is looked at from each `proves` on,
+ * with that tail's spaces folded, and its head cut by hand: a pattern that tries every split of a long run of spaces holds the daemon for seconds.
+ */
+const splitProves = (rest: string): { readonly head: string; readonly goals: string } | null => {
+  for (const found of rest.matchAll(PROVES_WORD)) {
+    const at = found.index ?? 0;
+    const goals = PROVES_TAIL.exec(rest.slice(at).replace(/[ \t]+/gu, ' '))?.[1];
+    if (goals === undefined) continue;
+    let head = rest.slice(0, at).trimEnd();
+    if (head.endsWith('(')) head = head.slice(0, -1).trimEnd();
+    if (/[-–—:,]$/u.test(head)) head = head.slice(0, -1).trimEnd();
+    return { head, goals };
+  }
+  return null;
+};
 /** A line that is only a command the lead ran by hand: a known tool first, then words that look like arguments, nothing like a sentence. */
 const TOOL =
   /^(?:bun|bunx|npm|npx|pnpm|yarn|node|deno|task|just|make|cargo|go|pytest|python|python3|uv|ruby|bundle|rake|mvn|gradle|dotnet|composer|nix|tsc|biome|knip|eslint|prettier|vitest|jest|ruff|mypy|\.\/\S+|scripts\/\S+)$/u;
@@ -76,6 +92,54 @@ const COMMAND_VERBS = new Set([
 ]);
 /** Words before a command in ticks that turn the sentence round: it says what NOT to run. */
 const SAYS_NO = /\b(?:not|never|without|fails?|failing|no|don't|doesn't|cannot|can't)\b/iu;
+/**
+ * The only words a sentence may hold around ONE command in ticks for the command to be the check: it says the command passes, is green, runs
+ * or ends with 0. Any other word (`never run by a ferret`, `Kirin runs it himself`, `must fail before`) leaves the line as written, so it is refused
+ * and the lead names the command himself: a run line is run by the rounds, and for a plan that needs no yes nobody sees it first.
+ */
+const AROUND_WORDS = new Set([
+  'passes',
+  'pass',
+  'passing',
+  'passed',
+  'is',
+  'are',
+  'be',
+  'green',
+  'ok',
+  'runs',
+  'run',
+  'works',
+  'work',
+  'succeeds',
+  'succeed',
+  'ends',
+  'with',
+  'exit',
+  'code',
+  'zero',
+  'all',
+  'every',
+  'tests',
+  'test',
+  'checks',
+  'check',
+  'suite',
+  'still',
+  'clean',
+  'without',
+  'errors',
+  'error',
+  'and',
+  'see',
+  'the',
+  'a',
+  'then',
+  'should',
+  'must',
+]);
+const aroundIsClosed = (words: string): boolean =>
+  (words.toLowerCase().match(/[a-z0-9]+/gu) ?? []).every(word => AROUND_WORDS.has(word) || /^[0-9]+$/u.test(word));
 /** A path that is run itself, `./x.sh` or `scripts/x.sh`: a command with no arguments. */
 const RUN_PATH = /^(?:\.\/|scripts\/)\S+$/u;
 const ARGUMENT = /^[A-Za-z0-9_./:=@%+~*-]+$/u;
@@ -163,9 +227,9 @@ const checkOf = (line: SpecLocatedLine): Check | undefined => {
   const lead = line.kind === 'item' ? line.lead.replace(BOX, '') : `${/^\s*/u.exec(line.source)?.[0] ?? ''}- `;
   const written = CHECK_LINE.exec(body);
   const rest = written?.[2] ?? body;
-  const proved = LOOSE_PROVES.exec(rest);
-  const subject = (proved?.[1] ?? rest).trim();
-  const proves = proved?.[2] === undefined ? [] : [...new Set(proved[2].match(/G[0-9]+/gu) ?? [])];
+  const proved = splitProves(rest);
+  const subject = (proved?.head ?? rest).trim();
+  const proves = proved === null ? [] : [...new Set(proved.goals.match(/G[0-9]+/gu) ?? [])];
   const loose = proved !== null && !STRICT_PROVES.test(rest);
   const base = { lead, index: line.index, proves, loose, details: [] as string[] };
   if (written?.[1] !== undefined)
@@ -177,7 +241,8 @@ const checkOf = (line: SpecLocatedLine): Check | undefined => {
   const spans = [...subject.matchAll(/`([^`]+)`/gu)];
   const only = spans.length === 1 ? spans[0]?.[1] : undefined;
   const before = only === undefined ? '' : subject.slice(0, subject.indexOf(`\`${only}\``));
-  if (only !== undefined && isMarked(only) && !SAYS_NO.test(before))
+  const after = only === undefined ? '' : subject.slice(before.length + only.length + 2);
+  if (only !== undefined && isMarked(only) && !SAYS_NO.test(before) && aroundIsClosed(`${before} ${after}`))
     return { ...base, word: 'run', subject: `\`${only}\``, touched: true, details: [body] };
   return undefined;
 };
