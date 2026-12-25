@@ -1547,7 +1547,8 @@ it('the pane adapter binds captures and conditional keys to the current live lau
       return captureOk ? { ok: true, value: { visible: 'dialog', blocking: 'dialog' } } : { ok: false };
     },
     keyOnly: async (key: string, only: { confirm(): Promise<boolean> }) => {
-      if (!(await only.confirm())) return { ok: false };
+      if (!(await only.confirm()))
+        return { ok: false, error: { refused: 'confirmation_declined', reason: 'declined' } };
       pressed.push(key);
       return { ok: true };
     },

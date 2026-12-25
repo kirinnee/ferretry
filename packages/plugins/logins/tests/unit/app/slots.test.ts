@@ -51,6 +51,13 @@ describe('the slot Conversation offers above its message box', () => {
   });
 });
 
+describe('the slot Conversation offers beside a transcript row', () => {
+  test('Logins puts the card of `fy show sign-in` there, for a command it declares itself', () => {
+    expect(isSlotName('conversation.row')).toBe(true);
+    expect(panelsInSlot('conversation.row')).toContain('logins.show-sign-in');
+  });
+});
+
 describe('the slot a sign-in offers when its tool is not on the machine', () => {
   test('Runtimes, which owns the install, fills it', () => {
     expect(isSlotName(MISSING_TOOL_SLOT)).toBe(true);

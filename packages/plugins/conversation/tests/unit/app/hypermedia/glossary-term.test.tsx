@@ -5,6 +5,7 @@
  * refresh, a mark in an old copy — is asserted here as the behaviour of React-owned nodes.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { implementApp, type Manifest } from '@ferretry/kernel/manifest';
 import { interact, type Mounted, mount, must, settleUntil, ShellContext, WithViewPlace } from '@ferretry/app/testing';
 import type { ReactElement } from 'react';
@@ -223,6 +224,7 @@ describe('a term the reader asks about', () => {
     const word = must(m.container.querySelector('.fy-term__word'), 'the term');
     word.getBoundingClientRect = () => ({ left: 250, bottom: 130 }) as DOMRect;
     const proto = Element.prototype.getBoundingClientRect;
+    const putRectBack = rememberOwn(Element.prototype, 'getBoundingClientRect');
     Element.prototype.getBoundingClientRect = function (this: Element) {
       return this.classList.contains('fy-term__tip') ? ({ width: 240 } as DOMRect) : proto.call(this);
     };
@@ -235,7 +237,7 @@ describe('a term the reader asks about', () => {
       await click(word);
       expect((tip(m.container) as HTMLElement).style.cssText).toBe(first);
     } finally {
-      Element.prototype.getBoundingClientRect = proto;
+      putRectBack();
     }
     const placed = tip(m.container) as HTMLElement;
     // 240 wide in a 300 box whose words start at 240 from its left: moved left so it ends at the box's edge.
@@ -266,6 +268,7 @@ describe('a term the reader asks about', () => {
       }
     };
     const proto = Element.prototype.getBoundingClientRect;
+    const putRectBack = rememberOwn(Element.prototype, 'getBoundingClientRect');
     let tipWidth = 240;
     const m = await draw('Warm the cache first.');
     try {
@@ -294,7 +297,7 @@ describe('a term the reader asks about', () => {
       await click(word);
       expect(mine[0]?.disconnected).toBe(true);
     } finally {
-      Element.prototype.getBoundingClientRect = proto;
+      putRectBack();
       host.ResizeObserver = original;
     }
     await m.unmount();
