@@ -18,6 +18,7 @@ import { readTallBox, tallTailEndsPayload } from './tall-box.ts';
 import type { ComposerInk } from './composer-ink.ts';
 import type { ComposerCursor } from './composer-screen.ts';
 import { composerContains, readComposer, showsPayload } from './composer-screen.ts';
+import { paneBlockingDialog } from './harness-dialog.ts';
 import { paneShowsActiveWork, paneShowsQuestionForm, paneShowsStartupWait } from './pane.ts';
 import type { StartupDialogAction, StartupDialogOptions } from './startup.ts';
 import { modelSwitchShown, startupDialogAction } from './startup.ts';
@@ -297,9 +298,15 @@ export function occupiedComposer(frame: DeliveryFrame): string | undefined {
  *
  * A composer under Codex's `Waiting for startup` line (`paneShowsStartupWait`) is not a draft: its text is a
  * submission Codex already accepted and will send when startup ends, so the wait just goes on.
+ *
+ * A pane parked on a harness dialog has NO composer: a `❯` line above a full-page dialog is an earlier prompt's echo
+ * (Claude's auto-mode notice draws over the conversation), not text waiting to be sent. Reading it as a draft told the
+ * sender "its box holds a draft" and ended every later message; the dialog is what the wait is for, and it is named.
  */
 export function draftBlockingReadiness(frame: DeliveryFrame): string | undefined {
-  return frame.screen === undefined && paneShowsStartupWait(frame.visible) ? undefined : occupiedComposer(frame);
+  if (frame.screen === undefined && paneShowsStartupWait(frame.visible)) return undefined;
+  if (frame.screen === undefined && paneBlockingDialog(frame.visible) !== undefined) return undefined;
+  return occupiedComposer(frame);
 }
 
 /**

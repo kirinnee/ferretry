@@ -19,6 +19,8 @@ export interface ResultRecord {
   readonly words: string;
   /** Whether a round passed it: the Board's own mark, never the ferret's word. */
   readonly reviewed: boolean;
+  /** Loops is off: the item says no word of a loop or a review. */
+  readonly loopsOff?: true;
   /** Set when the OWNER said loop and none could run here: why (the reason the gate gives); the item then says so instead of only "Finished without a loop.". */
   readonly askedLoopNone?: NoRoundsWhy;
   /** Whether git says that the change lies in the folder uncommitted. */
@@ -49,11 +51,13 @@ const MAX_WORDS = 1_200;
 export const resultWords = (record: ResultRecord): { readonly premise: string; readonly context: string } => ({
   premise: [
     ...(record.notCommitted === true ? [NOT_COMMITTED] : []),
-    record.reviewed
-      ? 'One other ferret reviewed it.'
-      : record.askedLoopNone === undefined
-        ? 'Finished without a loop.'
-        : `You asked for a loop. None could run: ${NO_LOOP_WHY[record.askedLoopNone]}.`,
+    record.loopsOff === true
+      ? 'It is finished.'
+      : record.reviewed
+        ? 'One other ferret reviewed it.'
+        : record.askedLoopNone === undefined
+          ? 'Finished without a loop.'
+          : `You asked for a loop. None could run: ${NO_LOOP_WHY[record.askedLoopNone]}.`,
   ].join(' '),
   context:
     record.words === ''

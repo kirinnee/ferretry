@@ -284,11 +284,12 @@ describe('at work it is a case only when it is known that nobody looks', () => {
     expect(said).not.toContain('No review can run here');
   });
 
-  test('with rounds switched off a task with no plan is still told, in those words', async () => {
+  test('with rounds switched off a task with no plan is still told, with no word of rounds', async () => {
     const w = world();
     w.now.standing = { kind: 'off' };
     await w.service.turnEnded('f1');
-    expect(w.heard.told[0]).toContain('rounds are switched off');
+    expect(w.heard.told[0]).toContain('has no plan the owner said yes to. Do not build on.');
+    expect(w.heard.told[0]).not.toMatch(/loop|round|review/iu);
   });
 });
 

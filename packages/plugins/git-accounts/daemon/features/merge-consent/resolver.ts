@@ -359,7 +359,10 @@ export class MergeConsent {
     return {
       allowed: false,
       reason: 'unreviewed',
-      sentence: `The judge has not passed this commit, so no ferret merges it, whoever says yes: ${proof.why}. Run the rounds on this head, or ask the owner to merge it on GitHub.`,
+      sentence:
+        proof.loopsOff === true
+          ? `No ferret merges this pull request: ${proof.why}. Ask the owner to merge it on GitHub.`
+          : `The judge has not passed this commit, so no ferret merges it, whoever says yes: ${proof.why}. Run the rounds on this head, or ask the owner to merge it on GitHub.`,
     };
   }
 

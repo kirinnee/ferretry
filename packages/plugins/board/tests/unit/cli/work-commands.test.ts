@@ -44,13 +44,14 @@ class FakeWork {
   }
 }
 
-const controller = (files: Record<string, string> = {}) => {
+const controller = (files: Record<string, string> = {}, loopsOff = false) => {
   const gateway = new FakeWork();
   const output = new CapturingOutput();
   const work = new WorkController({
     gateway,
     output,
     binary: 'fy',
+    loopsOff: async () => loopsOff,
     files: {
       readText: async path => {
         const text = files[path];
@@ -176,6 +177,17 @@ describe('WorkController.triage', () => {
     should(output.lines[0]).not.containEql('hand it on');
     should(output.lines[0]).containEql('It lies in the folder, not committed');
     should(output.lines[0]).containEql('Commit it');
+    should(output.lines[0]).containEql('rules allow it. If the owner asked for a loop and none could run here');
+  });
+
+  it('should say no word of a loop there while Loops is off', async () => {
+    const { gateway, output, work } = controller({}, true);
+    gateway.answer = moveOf({ kind: 'make', stage: 'work' }, { route: 'spec' });
+
+    await work.triage('F7', { ...FLAGS, size: 'tiny' });
+
+    should(output.lines[0]).endWith("Commit it yourself only where the project's or the owner's rules allow it.");
+    should(output.lines[0]).not.match(/loop|round/iu);
   });
 
   it('should send loop or no loop with its one line why, and his own words only when they were given', async () => {

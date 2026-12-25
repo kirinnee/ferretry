@@ -8,6 +8,7 @@ import {
   MAX_INITIAL_ATTACHMENT_BYTES,
   planInitialAttachments,
   renderInitialAttachmentSection,
+  withoutAttachmentSection,
   safeAttachmentFilename,
   type RawDeflatePort,
   type StoredInitialAttachment,
@@ -279,6 +280,31 @@ describe('planInitialAttachments', () => {
       bytes: 'pretend pixels'.length,
       file: '/state/sessions/s1/attachments/diagram.png',
     });
+  });
+});
+
+describe('withoutAttachmentSection', () => {
+  const stored: StoredInitialAttachment = { filename: 'a.png', mime: 'image/png', bytes: 10, file: '/s/a.png' };
+
+  it('should take off exactly the section the render appended, whether one file or several, and nothing before it', () => {
+    for (const files of [[stored], [stored, { ...stored, filename: 'b.png' }]]) {
+      should(withoutAttachmentSection(`Fix the layout.\n${renderInitialAttachmentSection(files)}`)).equal(
+        'Fix the layout.',
+      );
+    }
+  });
+
+  it('should leave a message that only mentions the heading, or has no section, as it is', () => {
+    should(withoutAttachmentSection('Mind the\n## Attachments\n\nheading in the page.')).equal(
+      'Mind the\n## Attachments\n\nheading in the page.',
+    );
+    should(withoutAttachmentSection('Fix the layout.')).equal('Fix the layout.');
+  });
+
+  it('should stop at the very start of a message that opens with the heading and the lead but not with a real section', () => {
+    // The lead stands at position 0 and its line is no "one file" / "N files" line: nothing is cut, and the search ends there.
+    const text = '\n## Attachments\n\nThis assignment came with the owner’s notes.';
+    should(withoutAttachmentSection(text)).equal(text);
   });
 });
 
