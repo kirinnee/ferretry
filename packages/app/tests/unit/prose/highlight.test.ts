@@ -1,5 +1,9 @@
 import { describe, it } from 'bun:test';
+import hljs from 'highlight.js/lib/core';
+import { createElement, Fragment } from 'react';
 import should from 'should';
+import { CodeBlock } from '../../../src/prose/code-block.tsx';
+import { LATE_LANGUAGES } from '../../../src/prose/highlight-late.ts';
 import {
   escapeHtml,
   fenceLanguage,
@@ -7,6 +11,9 @@ import {
   isKnownLanguage,
   langFromPath,
 } from '../../../src/prose/highlight.ts';
+import { Markdown } from '../../../src/prose/markdown.tsx';
+import { interact, mount } from '../../../src/testing/dom.ts';
+import { settleUntil } from '../../../src/testing/settle.ts';
 
 describe('escapeHtml', () => {
   it('should neutralise every character that could open a tag', () => {
@@ -95,6 +102,65 @@ describe('highlightToHtml', () => {
   });
 });
 
+describe('the late languages', () => {
+  it('should know every one, and every alias its definition registers, before it is here', () => {
+    // Act
+    const names = Object.entries(LATE_LANGUAGES).flatMap(([name, definition]) => [
+      name,
+      ...(definition(hljs).aliases ?? []),
+    ]);
+    const actual = names.filter(name => !isKnownLanguage(name));
+
+    // Assert
+    should(names.length).be.above(20);
+    should(actual).deepEqual([]);
+  });
+
+  it('should colour a block that is already on screen when they come, and hold its text all the time', async () => {
+    // Arrange
+    const code = 'let x = 1';
+    const { container, unmount } = await mount(
+      createElement(
+        Fragment,
+        null,
+        createElement(CodeBlock, { code, lang: 'swift' }),
+        createElement(Markdown, { text: ['~~~kotlin', code, '~~~'].join('\n') }),
+      ),
+    );
+    const blocks = () => [...container.querySelectorAll('pre code')];
+    const texts = () => blocks().map(block => block.textContent?.trim());
+
+    try {
+      // Act
+      const before = texts();
+      await settleUntil(
+        () => container.querySelectorAll('pre .hljs-number').length === 2,
+        () => `the colours of both blocks: ${container.innerHTML}`,
+        interact,
+      );
+
+      // Assert
+      should(before).deepEqual([code, code]);
+      should(texts()).deepEqual([code, code]);
+    } finally {
+      await unmount();
+    }
+  });
+
+  it('should colour and escape like any other', async () => {
+    // Arrange
+    const source = 'let x = "<b>"';
+
+    // Act
+    await settleUntil(() => highlightToHtml(source, 'swift') !== null, 'the late languages', interact);
+    const actual = highlightToHtml(source, 'swift');
+
+    // Assert
+    should(actual).containEql('hljs-keyword');
+    should(actual).containEql('&lt;b&gt;');
+  });
+});
+
 describe('fenceLanguage', () => {
   it('should read the language a markdown fence declared', () => {
     // Act
@@ -120,6 +186,7 @@ describe('langFromPath', () => {
     should(langFromPath('a/b/Config.YAML')).equal('yaml');
     should(langFromPath('deploy/Dockerfile')).equal('dockerfile');
     should(langFromPath('C:\\code\\main.rs')).equal('rust');
+    should(langFromPath('Sources/App.swift')).equal('swift');
   });
 
   it('should be plain text for anything it does not know, and never guess from content', () => {

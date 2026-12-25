@@ -83,6 +83,7 @@ export * from './command-judge.ts';
 export * from './command-decide.ts';
 export * from './run-allowlist.ts';
 export * from './command-prompt.ts';
+export * from './decline-ends.ts';
 export * from './dialog-clear.ts';
 export * from './interactive-gate.ts';
 export * from './dialog-rules.ts';

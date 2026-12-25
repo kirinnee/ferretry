@@ -51,7 +51,7 @@ export interface SnoozeKeeperPorts {
   readonly factsFor: (task: Task) => Promise<Omit<SnoozeFacts, 'now'>>;
   readonly alive: (ferret: string) => Promise<boolean>;
   /** One line to a live ferret; `false` when it was held back (the owner's own chat). The same id is delivered once, however often it is sent. */
-  readonly say: (ferret: string, line: string, sendId: string) => Promise<boolean>;
+  readonly say: (ferret: string, line: string, sendId: string, task: TaskId) => Promise<boolean>;
   /** Asks the owner what becomes of a task whose wait can never end and that no live ferret holds, once per snooze; `false`: nowhere to ask. */
   readonly ask: (task: Task, snooze: WorkSnooze, reasons: readonly string[]) => Promise<boolean>;
   /** The questions still open, by task: read once after a start, so one that ended while the daemon was off is closed too. */
@@ -136,6 +136,7 @@ export class SnoozeKeeper {
         ferret,
         `${formatTaskRef(task)} is awake: ${reason}.`,
         `board-snooze:${task.id}:${snooze.since}:woke`,
+        task.id,
       );
     await this.change(task, snooze, current =>
       movedLane(
@@ -157,6 +158,7 @@ export class SnoozeKeeper {
         ferret,
         `${ref} waits for something that can never come: ${reasons.join('; ')}. It stays asleep. Give it another wait with fy task snooze, wake it with fy task wake, or drop it.`,
         key,
+        task.id,
       ));
     // Nobody heard it and nowhere to ask: it is not marked as told, so the next look tries again.
     if (!heard && !(await this.ports.ask(task, snooze, reasons))) return false;

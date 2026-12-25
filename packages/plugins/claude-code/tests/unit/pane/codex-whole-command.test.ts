@@ -162,10 +162,10 @@ describe('Codex: what is NOT SURE is deny-only', () => {
     denyOnly(approval(['Environment: local', `$ ${'x'.repeat(501)}`]));
   });
 
-  it('a one-row command under 400 characters is sure; 400 or more, or one ending in the cut mark, is not', () => {
-    const fits = parsePermissionPrompt(approval(['Environment: local', `$ ${'y'.repeat(399)}`]));
-    should(fits?.what).have.length(399);
-    denyOnly(approval(['Environment: local', `$ ${'y'.repeat(400)}`]));
+  it('a one-row command of up to 500 characters is sure; 501 or more, or one ending in the cut mark, is not', () => {
+    const fits = parsePermissionPrompt(approval(['Environment: local', `$ ${'y'.repeat(500)}`]));
+    should(fits?.what).have.length(500);
+    denyOnly(approval(['Environment: local', `$ ${'y'.repeat(501)}`]));
     denyOnly(approval(['Environment: local', '$ echo something that ends in…']));
   });
 

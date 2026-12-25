@@ -42,6 +42,8 @@ import {
   UsedProjects,
 } from './adapters/projects/index.ts';
 import { ConversationMessages } from './adapters/messages.ts';
+import { ScheduledFerrets } from './adapters/scheduled-ferrets.ts';
+import { startRefusal } from './adapters/may-start.ts';
 import { ConversationOwnerWords } from './adapters/owner-words.ts';
 import { BoardWorkSource } from './adapters/work-source.ts';
 import { SqliteFerretFocus } from './adapters/store/focus-store.ts';
@@ -78,6 +80,7 @@ import {
   BoardTurnCheck,
   FerretTasks,
   type TranscriptEvent,
+  type AlertAbout,
 } from './lib/board/index.ts';
 import type { ArchivedBoards } from './lib/board/archived.ts';
 import { admitNamedTask } from './lib/board/start-hooks.ts';
@@ -282,7 +285,13 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const boards = new FerretBoardResolver(facts, ferretProjects, adoption);
 
   // ── talking to ferrets: through Conversation when it is on, held with a warning when it is off (messages.ts) ───
-  const messages = new ConversationMessages(needs.conversation, ferrets, helpers, diagnostics);
+  const messages = new ConversationMessages(needs.conversation, ferrets, helpers, diagnostics, {
+    refusal: async ferret => await startRefusal(ferrets, ferret),
+    resume: async ferret => await new ScheduledFerrets(ferrets).resume(ferret),
+    note: async (task, text, requestId) => {
+      await service.act(task as TaskId, { action: 'note', text }, { kind: 'daemon' }, requestId);
+    },
+  });
 
   // ── the search index: a trigger only MARKS a written task; this job (never waited for) masks and indexes it ────
   // The job masks every field's whole text with the vault's SAVED-secrets redaction before it writes it, and a search reads that set's durable version.
@@ -366,13 +375,12 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       await service.act(task, { action: 'note', text }, { kind: 'daemon' }, requestId);
     },
   });
-  // Work starting on a topic asks the topic's word once, whichever way the task got there (the spec path asks it itself).
   const work = new WorkService(
     workPorts,
     service,
-    (task, caller) => specs.service.topicWord(task, caller),
     // A task a helper holds under his ask could not start after the triage: its holder is told why.
-    async (task, holder, sentence) => await messages.send(holder, sentence, `board-start-refused-${task.id}`),
+    async (task, holder, sentence) =>
+      await messages.send(holder, sentence, `board-start-refused-${task.id}`, { task: task.id, start: false }),
   );
   // E14: what a watch window's end does to a task (the loops plugin tells it through the board port).
   const outcomes = new WorkOutcomes(workPorts, service);
@@ -461,8 +469,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const watch = githubWatchJob({
     alerts: {
       mode: async ferret => await messages.mode(ferret),
-      send: async (ferret, message, sendId) => {
-        await messages.send(ferret, message, sendId ?? `board-alert-${kernel.ids.mint('alert')}`);
+      send: async (ferret, message, about, sendId) => {
+        await messages.send(ferret, message, sendId ?? `board-alert-${kernel.ids.mint('alert')}`, about);
       },
       remind: async (ferret, message, task) => {
         await messages.remind(ferret, message, task, kernel.ids.mint('reminder'));
@@ -547,7 +555,9 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       task: await taskStandings(task, async id => await store.get(id)),
     }),
     alive: async ferret => presenceOf(await roster(), ferret) === 'alive',
-    say: async (ferret, line, sendId) => (await watch.alerts.send(ferret, line, undefined, sendId)) === 'sent',
+    // Only a word, never an order to start: a ferret that stops at this very moment finds it as a note on the task.
+    say: async (ferret, line, sendId, task) =>
+      (await watch.alerts.send(ferret, line, task, { start: false, surface: false, sendId })) === 'sent',
     ask: async (task, snooze, reasons) => await snoozeAsks.raise(task, snooze, reasons),
     questions: async () => await snoozeAsks.open(),
     settle: async (task, since) => await snoozeAsks.settle(task, since),
@@ -564,7 +574,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       // A stale task's nudge is a reminder (one per task, replacing the one still waiting); a go-ahead is said once.
       send: async (ferret, message, kind, task) => {
         if (kind === 'stale') await watch.alerts.remind(ferret, message, task);
-        else await watch.alerts.send(ferret, message);
+        else await watch.alerts.send(ferret, message, task, { start: false, surface: false });
       },
       withdraw: async (ferret, task) => await watch.alerts.withdraw(ferret, task),
     },
@@ -608,8 +618,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
 
   // ── a started ferret's task (Ferrets' `ferret.started`; today's SessionCards) ───────────────────────────────
   // What the board says to a ferret about its own task (his untriaged ask stays in New): Conversation when it is on, held with a warning when off.
-  const tellFerret = async (ferret: string, message: string, key: string): Promise<void> => {
-    await messages.send(ferret, message, `board-${key}`);
+  const tellFerret = async (ferret: string, message: string, key: string, about?: AlertAbout): Promise<void> => {
+    await messages.send(ferret, message, `board-${key}`, about);
   };
   const ferretTasks = new FerretTasks({
     board: service,
