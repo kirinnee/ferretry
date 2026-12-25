@@ -233,11 +233,32 @@ describe('a message to a stopped ferret never starts it by itself', () => {
 
 describe('the Board’s start refusal reads a ferret it cannot place as one it may not start', () => {
   test('a ferret nobody has a record of, and a name that is no ferret id, are never started', async () => {
-    const { ferrets } = world('stopped');
+    const ferrets = Object.assign(world('stopped').ferrets, { rosterComplete: async () => true });
 
     expect(await startRefusal(ferrets, 'nobody')).toContain('stopped on purpose');
     expect(await startRefusal(ferrets, 'not a ferret id!')).toContain('stopped on purpose');
     expect(await startRefusal(ferrets, 'f1')).toBeUndefined();
+  });
+
+  test('while not all ferrets are read yet, one that is not found is not called gone: it throws, nobody is started, and the task gets a note', async () => {
+    const { ferrets, messages, notes } = world('stopped');
+    Object.assign(ferrets, { rosterComplete: async () => false });
+
+    await expect(startRefusal(ferrets, 'nobody')).rejects.toThrow('not all ferrets could be read yet');
+
+    // Seen as stopped by the look before, and not found by the reading of who stopped it.
+    const get = ferrets.get.bind(ferrets);
+    let looks = 0;
+    ferrets.get = async id => {
+      looks += 1;
+      return looks < 3 ? await get(id) : undefined;
+    };
+    await messages.send('f1', 'CI is red on &F7', 'board-alert-1', { task: 'F7', start: true });
+
+    expect(looks).toBeGreaterThanOrEqual(3);
+    expect(ferrets.resumes).toEqual([]);
+    expect(notes).toHaveLength(1);
+    expect(notes[0]?.text).toContain('its cause cannot be read, so it was not started again');
   });
 });
 

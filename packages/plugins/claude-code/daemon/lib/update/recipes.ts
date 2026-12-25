@@ -21,6 +21,7 @@ import {
   type UpdateStepSchema,
   VersionSchema,
 } from '../../../contract/index.ts';
+import { CLAUDE_VERSION } from '../release.ts';
 
 type UpdateStep = z.infer<typeof UpdateStepSchema>;
 export type LatestRelease = z.infer<typeof LatestReleaseSchema>;
@@ -41,11 +42,11 @@ const CLAUDE_CODE_PACKAGES = {
 } as const;
 
 /**
- * THE VERSION FERRETRY HAS VERIFIED: what the harness contract guard measures in every build, which is the
- * `claude-code` of the flake's locked nixpkgs. This constant is the owner; the guard fails when what it
- * measured is not this, so the two can never drift.
+ * THE VERSION FERRETRY HAS TESTED IS THE PIN: the Claude Code `release.ts` installs (written only by `scripts/local/pin-npm-harness.ts`),
+ * the one the version-dependent rows are run on. One owner, so "tested" and "pinned" can never drift. A machine NEWER than it is
+ * `unverified` (a person's explicit yes to update past it, never a block); an OLDER one is `older` (told, never blocked).
  */
-export const VERIFIED_CLAUDE_CODE_VERSION = '2.1.220';
+export const VERIFIED_CLAUDE_CODE_VERSION: string = CLAUDE_VERSION;
 
 /** This repository, `<owner>/<repo>`: the root package.json `repository` is the one source, and scripts/local/move-repo.sh moves this line with it. */
 const REPOSITORY = 'kirinnee/ferretry';

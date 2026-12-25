@@ -50,6 +50,8 @@ function world(proofs: readonly ConversationFollowProof[] = [YES]) {
   );
   const service = new FerretsService(base.registry, base.tokens, { ...base.ports, leases });
   const asked: { reported: string; bound: string }[] = [];
+  /** What Ferrets said it had typed, as each question to the harness carried it. */
+  const askedTyped: (readonly { text: string; atMs: number }[] | undefined)[] = [];
   const homes: string[] = [];
   /** `home` is the conversation the harness's own home names now: a launch on OLD wrote it. */
   const control = {
@@ -62,10 +64,12 @@ function world(proofs: readonly ConversationFollowProof[] = [YES]) {
     pid: 1001 as number | undefined,
     moveFails: false,
     moves: 0,
+    typedNow: [] as readonly { text: string; atMs: number }[],
   };
   let answered = 0;
-  base.harness.followedConversation = async ({ reported, bound }) => {
+  base.harness.followedConversation = async ({ reported, bound, typed }) => {
     asked.push({ reported, bound });
+    askedTyped.push(typed);
     const proof = proofs[Math.min(answered, proofs.length - 1)] ?? YES;
     answered += 1;
     return proof;
@@ -130,6 +134,7 @@ function world(proofs: readonly ConversationFollowProof[] = [YES]) {
             (event.data.from === conversation || event.data.to === conversation),
         );
       },
+      typed: () => control.typedNow,
       warn: sentence => void warns.push(sentence),
       sleep: async ms => {
         sleeps.push(ms);
@@ -156,6 +161,7 @@ function world(proofs: readonly ConversationFollowProof[] = [YES]) {
     follower,
     make,
     asked,
+    askedTyped,
     homes,
     control,
     warns,
@@ -192,6 +198,22 @@ describe('a ferret whose harness went on in another conversation by itself', () 
     expect(w.only('session.conversation_not_followed')).toEqual([]);
     // Nothing else of the record moved: still the same pane, still running.
     expect(w.registry.get(w.id)).toMatchObject({ handle: before.handle, state: before.state });
+  });
+
+  test('hands the harness what Ferretry typed into the pane lately with every question, nothing when it typed nothing', async () => {
+    const w = world([MISSING, YES]);
+    await w.runningOn();
+    w.control.typedNow = [
+      { text: 'hello after the clear', atMs: 1_000 },
+      { text: 'and one more', atMs: 2_000 },
+    ];
+    expect(await w.follower.follow(w.id, NEW)).toBe('followed');
+    // The file was not there yet, so the harness was asked twice: both questions carry the texts.
+    expect(w.askedTyped).toEqual([w.control.typedNow, w.control.typedNow]);
+    const quiet = world();
+    await quiet.runningOn();
+    expect(await quiet.follower.follow(quiet.id, NEW)).toBe('followed');
+    expect(quiet.askedTyped).toEqual([[]]);
   });
 
   test('stays a ferret that ran: its launches and their count are kept and it always names a conversation, there and back', async () => {

@@ -17,6 +17,7 @@
  * the next one and never throws.
  */
 import type { AskFindQuery, AskRow, AsksApiV2, CloseInput, RaiseInput } from '@ferretry/core-asks/contract/v2';
+import { TASK_ID_BODY } from '@ferretry/plugin-board/contract';
 import { createHash } from 'node:crypto';
 import type { LeadStanding } from '../lead-standing.ts';
 import type { MovedBy } from './texts.ts';
@@ -103,7 +104,7 @@ const PAGE = 100;
 /** How many times one digest is asked about at most (it returns only when its folder does). */
 const MAX_ASKED = 20;
 const MAX_PAGES = 20;
-const HOLD_KEY = /^loops\.trip:(F[1-9][0-9]*):g([1-9][0-9]*):(0|[1-9][0-9]*)$/u;
+const HOLD_KEY = new RegExp(`^loops\\.trip:(${TASK_ID_BODY}):g([1-9][0-9]*):(0|[1-9][0-9]*)$`, 'u');
 
 const requestIdOf = (what: string, key: string): string =>
   `loops.${what}:${createHash('sha256').update(key).digest('hex').slice(0, 24)}`;
@@ -222,12 +223,13 @@ export class OwnerItems {
           const known = await this.known(asks, key);
           if (known === 'open' || known === 'dismissed') return;
           if (known === 'none') {
+            const taskTitle = (await this.deps.board.hold(watch.task))?.title;
             await asks.raise(
               {
                 kind: 'reply',
-                title: watchItemTitle(watch.task),
+                title: watchItemTitle(taskTitle),
                 why: watchItemWhy(),
-                context: watchItemContext(watch),
+                context: watchItemContext({ lead: watch.lead, taskTitle }),
                 urgency: 2,
                 about: { kind: 'task', ref: watch.task },
                 raisedBy: 'daemon',
@@ -301,7 +303,7 @@ export class OwnerItems {
         const round = Number(parts[3]);
         const key = heldAskKey(run.task, run.generation, round);
         if ((await this.known(asks, key)) !== 'none') return;
-        const facts = { task: run.task, round, words: hold.words, taskTitle: board?.title };
+        const facts = { round, words: hold.words, taskTitle: board?.title };
         await asks.raise(
           {
             kind: 'reply',

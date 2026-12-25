@@ -5,7 +5,9 @@
  * never touch the DOM, the URL or the clock, so each is a plain value-to-value test.
  */
 
+import { type BoardStateFilter, WORK_LANES } from '../../contract/index.ts';
 import type { BoardGroupOf } from './board-view.ts';
+import { showsCategory } from './board-work-lanes.ts';
 
 /** How far a swipe must travel sideways to switch lanes, in CSS pixels. */
 export const SWIPE_DISTANCE = 56;
@@ -39,6 +41,14 @@ export const stepLane = (ids: readonly string[], current: string, step: LaneStep
   const id = ids[next];
   return id === undefined || id === current ? null : id;
 };
+
+/** The lane the address names, when the board has it and the state filter shows it; else `null`, and every lane is read. */
+export const readableLane = (wanted: string | null, state: BoardStateFilter): string | null =>
+  WORK_LANES.some(lane => lane.id === wanted && showsCategory(state, lane.category)) ? wanted : null;
+
+/** What a lane with no task on the page says: it is empty, or its tasks have not been read. */
+export const emptyLaneWords = ({ name, count }: PhoneLane): string =>
+  count === 0 ? `Nothing in ${name}` : `${String(count)} ${count === 1 ? 'task in' : 'tasks in'} ${name}, not here yet`;
 
 /** A lane on the strip: one chip. */
 export interface PhoneLane {
