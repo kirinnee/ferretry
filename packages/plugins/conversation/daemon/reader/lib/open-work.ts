@@ -8,8 +8,10 @@ import { endReport, leftRunning } from './time-facts.ts';
  * helper agent, a monitor, a timer): the harness wakes it when that ends. A computer restart kills the work, so a ferret
  * brought back without a word would sleep for ever. `'none'` is therefore said ONLY for what the transcript proves:
  *
- * - `whole`: the events are the ferret's WHOLE transcript, read from byte zero, with fewer raw records than the read's limit (a window
- *   that may be cut says `'open'`: a start outside it cannot be seen, and neither can its end report);
+ * - `proved`: the events reach back to the ferret's LAST START: they are its whole transcript (read from byte zero, with fewer raw
+ *   records than the read's limit), or their oldest timed event is older than that start. A window that may be cut and proves
+ *   neither says `'open'`: a start outside it cannot be seen, and neither can its end report. `since` is that start: a command
+ *   begun before it died with the process that began it, so only what came after counts.
  * - the newest event is the ferret's OWN answer: an assistant message the model wrote, not the harness's (a limit line, an API
  *   error and the like are written by the harness: that turn was cut, not finished) and not a limit or error sentence;
  * - every tool call has its result, and the tool is one KNOWN to leave nothing running: a file or search tool, or Claude's shell
@@ -42,6 +44,12 @@ const SHELL = new Set(['bash']);
 /** Claude's tools that end a background command. */
 const KILLS = new Set(['killshell', 'killbash', 'taskstop']);
 
+/** The statuses a task notice ends a command with; any other (or none) leaves it running. */
+const ENDING_STATUS = /<status>\s*(?:completed|failed|killed)\s*<\/status>/u;
+
+/** The record Claude writes for a `/clear` the person typed. */
+const CLEARED = /<command-name>\s*\/clear\s*<\/command-name>/u;
+
 /** How far into a shell result the lines that say the command went to the background are looked for. */
 const HEAD_CHARS = 600;
 
@@ -54,8 +62,10 @@ const fieldOf = (input: unknown, key: string): unknown =>
     ? (input as Record<string, unknown>)[key]
     : undefined;
 
-export function openWorkIn(events: readonly TranscriptEvent[], whole: boolean): OpenWork {
-  if (!whole || events.length === 0) return 'open';
+export function openWorkIn(events: readonly TranscriptEvent[], proved: boolean, since?: number): OpenWork {
+  if (!proved || events.length === 0) return 'open';
+  // `/clear` begins a NEW file while background work goes on, so a transcript holding one is not the whole story.
+  if (events.some(event => event.kind === 'message' && event.role === 'user' && CLEARED.test(event.text))) return 'open';
   const newest = events.at(-1);
   if (newest === undefined || newest.kind !== 'message') return 'open';
   if (newest.role !== 'assistant' || newest.inputSource === 'harness') return 'open';
@@ -72,8 +82,9 @@ export function openWorkIn(events: readonly TranscriptEvent[], whole: boolean): 
   const ended = new Set<string>();
   for (const event of events) {
     if (event.kind === 'message' && event.role !== 'assistant') {
+      // A notice with no end status is not an end (Claude may send one while the command still runs, waiting for input).
       const report = endReport(event.text);
-      if (report !== undefined) ended.add(report.handle);
+      if (report !== undefined && ENDING_STATUS.test(event.text.slice(0, 4_000))) ended.add(report.handle);
     }
     if (event.kind === 'tool-call' && KILLS.has(event.call.name.toLowerCase())) {
       const id =
@@ -85,6 +96,8 @@ export function openWorkIn(events: readonly TranscriptEvent[], whole: boolean): 
   }
   for (const event of events) {
     if (event.kind !== 'tool-call') continue;
+    // Work begun before the ferret's last start died with the process that began it: only what came after can still be open.
+    if (since !== undefined && event.timestamp !== undefined && Date.parse(event.timestamp) < since) continue;
     const name = event.call.name.toLowerCase();
     if (LEAVES_NOTHING.has(name) || KILLS.has(name)) continue;
     if (!SHELL.has(name)) return 'open';

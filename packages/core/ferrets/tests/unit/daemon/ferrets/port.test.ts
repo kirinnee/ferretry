@@ -42,6 +42,28 @@ test('endedBetweenTurns says yes only for a ferret whose last reported state was
   expect(await ferretsPort(unbound.service, 'warden').endedBetweenTurns!(unbound.id)).toBeUndefined();
 });
 
+test('lastResumedAt is the time of the latest resume line the session files serve; every doubt is unknown', async () => {
+  let at: string | undefined = '2026-12-25T01:00:00.000Z';
+  let throws = false;
+  const f = additivesFixture({
+    session: {
+      resumedAt: async () => {
+        if (throws) throw new Error('the journal could not be read');
+        return at;
+      },
+    } as never,
+  });
+  const port = ferretsPort(f.service, 'warden');
+
+  expect(await port.lastResumedAt!(f.id)).toBe('2026-12-25T01:00:00.000Z');
+  at = undefined;
+  expect(await port.lastResumedAt!(f.id)).toBeUndefined();
+  throws = true;
+  expect(await port.lastResumedAt!(f.id)).toBeUndefined();
+  const unbound = additivesFixture();
+  expect(await ferretsPort(unbound.service, 'warden').lastResumedAt!(unbound.id)).toBeUndefined();
+});
+
 test('through the port, a live ferret keeps its pane and runtime even when a plugin passes the move’s options anyway', async () => {
   const f = additivesFixture();
   await f.service.resume(f.id, undefined, { origin: PERSON_ORIGIN });
@@ -163,6 +185,7 @@ test('through the port, the service’s own members are not there: revokeToken, 
       'harnesses',
       'importConversation',
       'historySources',
+      'lastResumedAt',
       'lastSnapshot',
       'launchFacts',
       'list',

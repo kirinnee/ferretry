@@ -69,6 +69,9 @@ const PENDING_TOOL_TAIL = 200;
  */
 const OPEN_WORK_TAIL = 2_000;
 
+/** How far before the latest resume line a ferret's process is taken to have started: the line is written after the launch succeeded. */
+const START_MARGIN_MS = 5 * 60_000;
+
 /** How long after start the conversation index starts reading: after the daemon is answering, before anyone asks. */
 const INDEX_WARM_DELAY_MS = 2_000;
 
@@ -419,7 +422,14 @@ export function buildReading(deps: {
         const summary = await ferrets.get(ferret);
         if (summary === undefined || harnessFamily(summary.harness) === 'codex') return undefined;
         const { tail, whole } = await reader.reads.transcriptEventsWhole(ferret, OPEN_WORK_TAIL, true);
-        return openWorkIn(tail.events, whole);
+        // The start of the process that died: the latest resume line, written AFTER its launch, so less a margin (too early is
+        // always safe, too late never). No such line is the first start, and only a whole transcript proves anything then.
+        const resumed = await ferrets.lastResumedAt?.(ferret).catch(() => undefined);
+        const start = resumed === undefined ? Number.NaN : Date.parse(resumed) - START_MARGIN_MS;
+        const oldest = tail.events.find(event => event.timestamp !== undefined)?.timestamp;
+        const oldestAt = oldest === undefined ? Number.NaN : Date.parse(oldest);
+        const reaches = Number.isFinite(start) && Number.isFinite(oldestAt) && oldestAt < start;
+        return openWorkIn(tail.events, whole || reaches, Number.isFinite(start) ? start : undefined);
       } catch {
         return undefined;
       }
