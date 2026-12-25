@@ -224,6 +224,20 @@ describe('the monitor at its real values', () => {
       return looked.map(id => id[0]).join('');
     };
     should(await looksOf(15)).equal('ibibibib');
-    should(await looksOf(30)).equal('bibbib');
+    // The first look takes the resting ferret too (it is not seen yet), then every second look.
+    should(await looksOf(30)).equal('ibibbib');
+  });
+
+  it('looks at a resting ferret it has never seen in the very first look, so a pick-up finds a track to judge on', async () => {
+    const idle = target({ id: 'idle', turnState: 'your-turn' });
+    const { monitor, looked, advance } = subject({ targets: () => [idle], idleLookSeconds: 30 });
+    const counts: number[] = [];
+    for (let look = 0; look < 4; look += 1) {
+      await monitor.tick({ nudgeAllowed: true });
+      counts.push(looked.length);
+      advance(LOOK_MS);
+    }
+    // Looked at in looks 1, 2 and 4: the first because it is not seen yet, the third is the resting ferret's own pause.
+    should(counts).eql([1, 2, 2, 3]);
   });
 });
