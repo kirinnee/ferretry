@@ -13,6 +13,8 @@ import {
   type TurnPaneEvidence,
   transcriptTurnPhase,
   transcriptLoginEnded,
+  limitIsOfNow,
+  limitKeyOf,
   transcriptUsageLimit,
   type UsageLimit,
 } from '../peers/turn.ts';
@@ -23,8 +25,25 @@ export const TURN_TAIL_EVENTS = 80;
 /** The durable fields a turn decision reads — what the main thread tells an observer about a session. */
 export type TurnFacts = Pick<
   SessionState,
-  'status' | 'turn' | 'pendingQuestion' | 'turnState' | 'turnPrompt' | 'permissionRequest' | 'harnessDialog'
+  | 'status'
+  | 'turn'
+  | 'pendingQuestion'
+  | 'turnState'
+  | 'turnPrompt'
+  | 'permissionRequest'
+  | 'harnessDialog'
+  // when the ferret was last launched: a limit written before it belongs to an earlier login (see `limitIsOfNow`)
+  | 'startedAt'
+  | 'launchedAt'
 >;
+
+/** The instant the ferret was last launched, epoch milliseconds, or nothing when its document does not say. */
+function launchedAtMsOf(facts: TurnFacts): number | undefined {
+  const times = [facts.launchedAt, facts.startedAt]
+    .map(each => (each === undefined ? NaN : Date.parse(each)))
+    .filter(each => Number.isFinite(each));
+  return times.length === 0 ? undefined : Math.max(...times);
+}
 
 /** A recorded change, as the journal and the event stream carry it. */
 export interface TurnStateChange {
@@ -56,6 +75,8 @@ export interface TurnLook {
   readonly pane: TurnPaneEvidence | undefined;
   /** Whether the ferret's owner stores an open question (`turn.question-open`); absent when nothing answers. */
   readonly questionOpen?: boolean | undefined;
+  /** The daemon's clock for this look, epoch milliseconds: a limit whose own reset has passed is not a limit of now. Absent: not judged. */
+  readonly nowMs?: number | undefined;
 }
 
 /** The turn part's answer: the observation to remember for the next look, and the change to record. */
@@ -91,19 +112,29 @@ export function stepTurn(
       : undefined;
   // A transcript tail that says the turn failed because the sign-in ended is the same HINT as the pane dialog (Codex writes no
   // dialog): carried on the observation, so it is edge-triggered once per failed turn. It never touches the turn state.
-  const observation =
+  const hinted =
     observed !== undefined && look?.transcript !== undefined && transcriptLoginEnded(look.transcript)
       ? { ...observed, loginEndedHint: true as const }
       : observed;
+  // The limit the transcript's end shows, when it is one of NOW (not the leftover of an earlier login, not one whose reset has
+  // passed). It rides on the OBSERVATION like the sign-in hint, so it is edge-triggered: a turn that begins and ends between two
+  // looks (your-turn to your-turn, the login already full) changes no turn state and still records the limit, once.
+  const found = live && look?.transcript !== undefined ? transcriptUsageLimit(look.transcript) : undefined;
+  const limit = found !== undefined && limitIsOfNow(found, launchedAtMsOf(facts), look?.nowMs) ? found : undefined;
+  const observation = hinted !== undefined && limit !== undefined ? { ...hinted, limitKey: limitKeyOf(limit) } : hinted;
+  // A turn recorded as WORKING proves no limit (the provider took it), so the edge changes nothing there: the change that ends
+  // the turn carries the limit itself, once the look after has confirmed the turn ended.
+  const freshLimit =
+    observation?.limitKey !== undefined && observation.limitKey !== previous?.limitKey && next !== 'working';
   const next = settleTurnState(facts.turnState, observation, previous, live);
   const prompt = settleTurnPrompt(facts.turnPrompt, next, observation);
   const request = settlePermissionRequest(facts.permissionRequest, next, observation);
   const dialog = settleHarnessDialog(facts.harnessDialog, next, observation);
-  const limit = live && look?.transcript !== undefined ? transcriptUsageLimit(look.transcript) : undefined;
   // Edge-triggered: once per appearance, so a dialog that stays on screen hints once.
   const hint = observation?.loginEndedHint === true && previous?.loginEndedHint !== true;
   if (
     !hint &&
+    !freshLimit &&
     next === facts.turnState &&
     prompt === facts.turnPrompt &&
     request?.id === facts.permissionRequest?.id &&
@@ -149,5 +180,7 @@ export function turnFactsOf(state: SessionState): TurnFacts {
     ...(state.turnPrompt === undefined ? {} : { turnPrompt: state.turnPrompt }),
     ...(state.permissionRequest === undefined ? {} : { permissionRequest: state.permissionRequest }),
     ...(state.harnessDialog === undefined ? {} : { harnessDialog: state.harnessDialog }),
+    ...(state.startedAt === undefined ? {} : { startedAt: state.startedAt }),
+    ...(state.launchedAt === undefined ? {} : { launchedAt: state.launchedAt }),
   };
 }
