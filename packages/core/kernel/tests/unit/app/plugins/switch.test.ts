@@ -211,6 +211,56 @@ describe('restart to apply', () => {
     expect(step(FRESH, { kind: 'dismissed' })).toEqual(FRESH);
   });
 
+  it('a restart waits for what was pressed, never for another plugin the file names that does not start', () => {
+    const says = new Map([
+      ['board', 'on' as const],
+      ['voice', 'on' as const],
+    ]);
+    const set = (board: boolean, voice: boolean) =>
+      new Map([
+        ['board', board],
+        ['voice', voice],
+      ]);
+    // Voice is on in the file and does not run; Board is pressed.
+    const pressed = run([
+      { kind: 'file', says: new Map([['voice', 'on' as const]]), running: set(false, false) },
+      { kind: 'answered', plugin: 'board', answer: answer({ to: 'on', shown: ['board'] }) },
+      { kind: 'restarting' },
+    ]);
+    expect(bannerOf(pressed)).toEqual({ kind: 'restarting', starts: ['voice', 'board'], stops: [] });
+    expect(step(pressed, { kind: 'running', running: set(false, false) })).toBe(pressed);
+    // The pressed one is what counts, also when the other came first.
+    expect(step(pressed, { kind: 'running', running: set(false, true) })).toBe(pressed);
+    const applied = step(pressed, { kind: 'running', running: set(true, false) });
+    expect(bannerOf(applied)).toEqual({ kind: 'applied' });
+    // The file still says Voice on: a restart has just not brought it, so none is offered again.
+    const read = step(applied, { kind: 'file', says, running: set(true, false) });
+    expect(bannerOf(read)).toEqual({ kind: 'applied' });
+    // A press on it, or another word in the file, is a new wish.
+    const again = step(read, { kind: 'answered', plugin: 'voice', answer: answer({ to: 'on', shown: ['voice'] }) });
+    expect(bannerOf(again)).toEqual({ kind: 'restart', starts: ['voice'], stops: [] });
+    const off = step(read, { kind: 'file', says: new Map([['board', 'off' as const]]), running: set(true, false) });
+    expect(bannerOf(off)).toEqual({ kind: 'restart', starts: [], stops: ['board'] });
+  });
+
+  it('with nothing pressed (a yes given elsewhere) the first change shows that the machine came back', () => {
+    const says = new Map([
+      ['board', 'on' as const],
+      ['voice', 'on' as const],
+    ]);
+    const old = new Map([
+      ['board', false],
+      ['voice', false],
+    ]);
+    const restarting = run([{ kind: 'file', says, running: old }, { kind: 'restarting' }]);
+    expect(step(restarting, { kind: 'running', running: old }).phase).toBe('restarting');
+    const back = new Map([
+      ['board', true],
+      ['voice', false],
+    ]);
+    expect(step(restarting, { kind: 'running', running: back }).phase).toBe('applied');
+  });
+
   it('drops the banner when someone restarted by hand, and goes back when a restart is refused', () => {
     const waiting = run([{ kind: 'answered', plugin: 'streaming', answer: answer() }]);
     expect(bannerOf(step(waiting, { kind: 'running', running: new Map([['streaming', false]]) }))).toEqual({

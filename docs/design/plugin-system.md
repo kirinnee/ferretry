@@ -380,7 +380,8 @@ built with. A manifest carries no summary, so the purpose lines are a table by i
   Declared gap: a plugin the file does not name (on by default) and that does not run is not offered a restart after such a reading, because it may have
   failed to start.
 - **A switch changes nothing until a restart**, so a written switch shows a banner, "Restart to apply", naming what starts and stops, and **Restart now**
-  (`POST /v1/daemon/restart`). It is never silent: Restarting…, then the page asks what the machine runs until it is the new set, then Applied. A refused
+  (`POST /v1/daemon/restart`). It is never silent: Restarting…, then the page asks what the machine runs until what was PRESSED runs, then Applied. Another plugin the file turns on that
+  does not start is never waited for, and not offered again until the page is loaded anew. A refused
   restart shows the machine's own sentence (it says how to restart by hand); with Updates off the page says "Restart it on the machine: fy daemon restart".
   The state of the banner lives outside the screen, per machine, so the app redrawing its views mid-restart does not lose it.
 
