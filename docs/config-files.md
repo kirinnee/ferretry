@@ -938,7 +938,7 @@ autoMigrate:
   waitMinutes: 10 # a move by itself waits this long for the ferret’s background jobs to end
   maxMovesPerHour: 1 # 1 to 6, per ferret
   minHeadroomPercent: 20 # 0 to 90: a target must have at least this share of its quota left
-  nearLimitPercent: 95 # 50 to 100: a login this full (5-hour or weekly window) has its idle ferrets moved; 100 = off
+  nearLimitPercent: 95 # 50 to 100: a login this full (5-hour or weekly window) has its idle ferrets moved; 100 = off. By hand only (the form does not offer it): a version before this one refuses a file that names it
 ```
 
 - **When.** `rate_limited`: the sweep finds the ferret waiting on a usage limit. `login_ended`: the ferret's login expired

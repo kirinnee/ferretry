@@ -60,6 +60,8 @@ function rig(
       mayNudge?: boolean;
       stretch?: number;
       heldForLoad?: boolean;
+      heldForHour?: boolean;
+      lastRows?: readonly { key: string; line: string; since: string }[];
       overdue?: ReadonlySet<string>;
       port?: WardenIdleAlonePort | undefined;
       sends?: boolean;
@@ -88,6 +90,8 @@ function rig(
       down: async () => over.down === true,
       stretch: options.stretch ?? 1,
       ...(options.heldForLoad === undefined ? {} : { heldForLoad: options.heldForLoad }),
+      ...(options.heldForHour === undefined ? {} : { heldForHour: options.heldForHour }),
+      ...(options.lastRows === undefined ? {} : { lastRows: options.lastRows }),
     });
   return { run, typed, journal };
 }
@@ -182,6 +186,48 @@ describe('held for load: said once, and one push when the load falls', () => {
     const done = await r.run({ stretch: 3, enabled: false });
     expect(done.heldForLoad).toBe(false);
     expect(r.journal).toEqual([]);
+  });
+});
+
+describe('the hour cap: said once, and when it lets go', () => {
+  const many = Array.from({ length: 21 }, (_, index) => ferret(`c${String(index)}`, {}, 'lead'));
+  const crowd = [lead, ...many];
+  const ordered = (id: string): readonly ExchangeSend[] =>
+    id.startsWith('c') ? [send('lead', NOW - 40 * MINUTE)] : [];
+  const pushedBefore = (minutesAgo: number): IdleAloneMemory =>
+    Object.fromEntries(
+      many.slice(0, 20).map(view => [
+        view.config.id,
+        {
+          episode: `${view.config.id}|${iso(NOW - 40 * MINUTE)}`,
+          pushedAt: iso(NOW - minutesAgo * MINUTE),
+          wayUpAt: iso(NOW),
+        },
+      ]),
+    );
+
+  it('the 21st push of an hour waits and says so ONCE', async () => {
+    const r = rig();
+    const first = await r.run({ fleet: crowd, sendsOf: ordered, state: { idleAlone: pushedBefore(30) } });
+    expect(r.typed).toEqual([]);
+    expect(first.heldForHour).toBe(true);
+    expect(r.journal).toEqual(['fleet.warden_idle_alone_held']);
+    const again = await r.run({ fleet: crowd, sendsOf: ordered, state: first.state, heldForHour: true });
+    expect(again.heldForHour).toBe(true);
+    expect(r.journal).toEqual(['fleet.warden_idle_alone_held']);
+  });
+
+  it('when the hour has passed it goes on, says so once, and pushes the one that waited', async () => {
+    const r = rig();
+    const done = await r.run({
+      fleet: crowd,
+      sendsOf: ordered,
+      state: { idleAlone: pushedBefore(90) },
+      heldForHour: true,
+    });
+    expect(done.heldForHour).toBe(false);
+    expect(r.typed.map(t => t.ferret)).toEqual(['c20']);
+    expect(r.journal).toEqual(['fleet.warden_idle_alone_resumed', 'fleet.warden_idle_alone_told']);
   });
 });
 
@@ -311,5 +357,17 @@ describe('the way up', () => {
     const r = rig();
     await r.run({ state: { idleAlone: pushed }, overdue: new Set(['child']) });
     expect(r.typed).toEqual([]);
+  });
+});
+
+describe('the rows of "Stuck work" are kept while the rule is held back', () => {
+  const rows = [
+    { key: 'idle:child', line: ':rebecca stands still: its turn ended 2 hours ago.', since: iso(NOW - 120 * MINUTE) },
+  ];
+  it('held for load, or the internet down: the last rows stay, so an item does not leave and come back as new', async () => {
+    const r = rig();
+    expect((await r.run({ stretch: 3, lastRows: rows })).rows).toEqual(rows);
+    const offline = rig({ down: true });
+    expect((await offline.run({ lastRows: rows })).rows).toEqual(rows);
   });
 });
