@@ -1,0 +1,320 @@
+/* THE FACE LAYER (piece 7, 1b). Over the whole app, under the app's own dialogs (the passkey prompt and the sheets portal to
+   the document body). Fills the window; the frame and our real chat sit inside the stage. */
+.fy-face {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  /* The layer takes no press where it draws nothing; the stage and the corner turn it back on. */
+  pointer-events: none;
+}
+
+.fy-face__stage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: var(--bg);
+  pointer-events: auto;
+}
+
+/* Hidden, not dimmed: no pixel of the face, no focus, no press. The app below shows. */
+.fy-face__stage:not([data-shown]) {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* Waiting for the first picture: not seen and not pressed, but painted (a hidden frame may be slowed or stopped by a browser). */
+.fy-face__stage[data-pending] {
+  visibility: visible;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.fy-face__stage > :first-child:not(.fy-face__chat) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* Our real chat: a box whose left, top, width and height are the hole's. It never moves in the page. */
+.fy-face__chat {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-cap, 22px);
+}
+
+.fy-face__chat[data-place='none'] {
+  display: none;
+}
+
+/* Over the whole face, with Back. */
+.fy-face__chat[data-place='whole'] {
+  inset: 0;
+  border: 0;
+  border-radius: 0;
+  /* The corner's three buttons stand at the top right (8 to 52 px, CORNER_ROOM_PX = 60): the name line and Back start below them. */
+  padding-top: calc(var(--inset-top, 0px) + 60px);
+}
+
+.fy-face__chat[inert],
+.fy-face__chat-body[inert] {
+  /* A chat that is not armed yet looks the same: nothing flickers, it only takes no press. */
+  pointer-events: none;
+}
+
+.fy-face__chat-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+/* PanelSlot puts a slot box and a panel box between the body and the chat: both must hand their height on, or the list of messages gets none. */
+.fy-face__chat-body > .fy-slot,
+.fy-face__chat-body > .fy-slot > .fy-panel[data-panel] {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+.fy-face__back {
+  align-self: flex-start;
+  min-width: 44px;
+  min-height: 44px;
+  margin: 8px;
+  padding: 0 var(--pad-control-x, 16px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-round, 22px);
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+}
+
+.fy-face__line {
+  margin: 0;
+  padding: var(--pad-panel, 16px);
+  color: var(--fg-soft);
+}
+
+/* The corner button: 44 px, always above the stage, also while the face is hidden. */
+.fy-face__corner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  position: fixed;
+  /* Above every cover of ours (in the document body): the corner and Normal look are always reachable. */
+  z-index: 2147483001;
+  top: calc(var(--inset-top, 0px) + 8px);
+  right: 8px;
+  pointer-events: auto;
+}
+
+.fy-face__normal,
+.fy-face__needs,
+.fy-face__corner-button {
+  min-width: 44px;
+  /* One line, always: the corner stays 44 px high and never grows over the chat's name line and Back. */
+  white-space: nowrap;
+  padding: 0 var(--pad-control-x, 16px);
+  min-height: 44px;
+  border: 1px solid var(--border-strong, var(--border));
+  border-radius: var(--radius-round, 22px);
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+  font-weight: 600;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.2);
+}
+
+.fy-face__corner-button:focus-visible,
+.fy-face__menu [role='menuitem']:focus-visible,
+.fy-face__back:focus-visible,
+.fy-face__normal:focus-visible,
+.fy-face__needs:focus-visible,
+.fy-face__problem button:focus-visible,
+.fy-face__notice button:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.fy-face__menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  display: flex;
+  min-width: 220px;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-cap, 22px);
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.25);
+}
+
+.fy-face__menu [role='menuitem'] {
+  min-height: 44px;
+  padding: 0 var(--pad-control-x, 16px);
+  border: 0;
+  border-radius: var(--radius-control, 12px);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+
+.fy-face__menu [role='menuitem']:hover {
+  background: var(--surface-2);
+}
+
+.fy-face__menu-line {
+  margin: 0;
+  padding: 12px var(--pad-control-x, 16px);
+  color: var(--fg-soft);
+}
+
+/* The line that says why the app is in the Normal look. */
+.fy-face__notice {
+  position: fixed;
+  /* The page's own lines (drawn in the body) never cover this line: they begin BELOW it (the margin on [data-page-lines] below). */
+  z-index: 35;
+  right: 8px;
+  top: calc(var(--inset-top, 0px) + 8px);
+  left: 8px;
+  max-width: 480px;
+  margin-inline: auto;
+  padding: var(--pad-panel, 16px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-cap, 22px);
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.25);
+}
+
+/* The page's own lines stand below our line of the Normal look (its height is told by the line itself); with no line of ours the margin is 0. */
+[data-page-lines] {
+  margin-top: max(0px, calc(var(--fy-face-notice-h, 0px) - 40px));
+}
+
+.fy-face__notice p {
+  margin: 0 0 8px;
+}
+
+.fy-face__notice-quote {
+  color: var(--fg-soft);
+  overflow-wrap: anywhere;
+}
+
+.fy-face__notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.fy-face__notice button {
+  /* Never narrower than its own words (the row wraps instead), never under 44 px high, one line each. */
+  flex: 0 0 auto;
+  white-space: nowrap;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 var(--pad-control-x, 16px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-round, 22px);
+  background: var(--surface-2);
+  color: var(--fg);
+  font: inherit;
+}
+
+/* The line that says the look could not draw what is new: ours, fixed words, and it takes its own presses (the layer lets none through). */
+.fy-face__problem {
+  position: fixed;
+  z-index: 35;
+  right: 8px;
+  bottom: calc(var(--safe-bottom, 0px) + 8px);
+  left: 8px;
+  max-width: 480px;
+  margin-inline: auto;
+  padding: var(--pad-panel, 16px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-cap, 22px);
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.25);
+  pointer-events: auto;
+}
+
+.fy-face__problem p {
+  margin: 0 0 8px;
+}
+
+.fy-face__problem button {
+  min-width: 44px;
+  min-height: 44px;
+  margin-right: 8px;
+  padding: 0 var(--pad-control-x, 16px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-round, 22px);
+  background: var(--surface-2);
+  color: var(--fg);
+  font: inherit;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fy-face * {
+    scroll-behavior: auto;
+    transition: none;
+    animation: none;
+  }
+}
+
+/* Dead time: a cover of ours while a press must wait (clear, so nothing flickers). 'window' = in the document body above the app's sheets;
+   'stage' = over the stage only. The corner (z-index above both) is never covered. Each press that lands on it starts the wait again. */
+.fy-face__cover {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  background: transparent;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.fy-face__cover[data-scope='stage'] {
+  position: absolute;
+  z-index: 3;
+}
+
+/* Our line with the ferret's name, at the top of the real chat, always in view: a face can write another name above this chat, never in it. */
+.fy-face__name {
+  flex: none;
+  margin: 0;
+  padding: 8px var(--pad-panel, 16px);
+  overflow: hidden;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--fg);
+}
+
+/* The chat open in the look asks: only the FACE goes, our chat stays over the whole window (place whole, with Back). */
+.fy-face__stage[data-chat-held] {
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.fy-face__stage[data-chat-held] > :first-child:not(.fy-face__chat) {
+  visibility: hidden;
+  pointer-events: none;
+}
