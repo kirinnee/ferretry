@@ -8,6 +8,7 @@
  *   free    a box with no height of its own: the loader holds a small minimum (and no more), is centred across the box, and the box
  *           does not scroll
  *   deep    the loader sits one box DEEPER than the panel's root (a list pane in a column, as Processes and Files draw it): still the middle
+ *   long    a PAGE loader whose wait is long: the sentence and its button come under the words, and nothing above them moves
  *
  * Set `FY_LOADERS_SHOTS_DIR` to keep `<viewport>-<theme>-<case>.png`.
  */
@@ -138,6 +139,22 @@ it('a first read is a loader in the middle of its part, at 390 and 1280', async 
       expect(whole.scrolls).toBe(false);
       await page.waitForTimeout(700);
       await run.shot(page, `${look.name}-page-loading`);
+
+      // long: the sentence of a long wait hangs under the words, so the mark and the words keep their place to the pixel.
+      await run.goto(url('long'));
+      const still = async () =>
+        await page.evaluate(() =>
+          ['.fy-loading__orb', '.fy-loading__label'].map(part => {
+            const r = document.querySelector(part)?.getBoundingClientRect();
+            return r === undefined ? null : { x: r.x, y: r.y };
+          }),
+        );
+      await page.waitForSelector('[data-loading="page"]');
+      const alone = await still();
+      expect(alone).not.toContain(null);
+      expect(await page.locator('[data-long-wait]').count()).toBe(0);
+      await page.waitForSelector('[data-long-wait] button');
+      expect(await still()).toEqual(alone);
     });
   }
 });
