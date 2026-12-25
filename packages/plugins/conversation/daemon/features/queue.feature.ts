@@ -209,7 +209,6 @@ export default {
                 ...(summary.cause === undefined ? {} : { cause: summary.cause.kind }),
               };
             },
-            () => Date.parse(clock.now()),
           ),
           // Where the Mailbox keeps a ferret's queue and send ledger: the files stay in this plugin's folder.
           'mailbox.host:ferret': mailboxHost,
