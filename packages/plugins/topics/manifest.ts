@@ -1,4 +1,4 @@
-import { AsksPortV2, TopicsLive } from '@ferretry/core-asks/contract/v2';
+import { AsksPortV2, TopicsLive, TopicsServedPortV2 } from '@ferretry/core-asks/contract/v2';
 import { definePlugin, route } from '@ferretry/kernel/manifest';
 import { TOPICS } from './contract/index.ts';
 
@@ -26,6 +26,7 @@ export default definePlugin({
   chatSet: true,
 
   needs: { asks: AsksPortV2 },
+  provides: { served: TopicsServedPortV2 },
 
   // While this plugin runs, Asks reads and applies a topic's stored permission; off, a stored `own` counts as `ask` (the gate).
   hooks: { takes: [{ hook: TopicsLive, key: 'topics' }] },

@@ -14,6 +14,7 @@ export default implementDaemon(manifest, {
   build: ({ needs }) => {
     const handlers = needs.asks.topicRoutes;
     return {
+      provides: { served: { served: true as const } },
       hooks: { 'topics.live:topics': { live: true as const } },
       routes: {
         'POST /v1/topics': handlers?.['POST /v1/topics'] ?? unavailable,

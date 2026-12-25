@@ -11,9 +11,9 @@ import { idText } from '../store/rows.ts';
 import type { TopicsContext } from './context.ts';
 
 /** The most open items one read gives: a ferret holds a handful, and the page that asks lists a dozen. */
-export const OWN_AGENDAS_LISTED = 100;
+const OWN_AGENDAS_LISTED = 100;
 /** The most answered items one read gives (newest first). */
-export const OWN_ANSWERED_LISTED = 20;
+const OWN_ANSWERED_LISTED = 20;
 
 export interface OwnAgenda {
   readonly id: AskId;

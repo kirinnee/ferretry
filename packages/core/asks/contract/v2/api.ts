@@ -240,6 +240,13 @@ export interface AsksApiV2 {
 
 export const AsksPortV2 = definePort<AsksApiV2>('asks.v2');
 
+/**
+ * The word that the topic routes (`/v1/topics…`) are served by a running Topics plugin. It carries nothing: Asks' own CLI pages (`fy agenda all`,
+ * `fy topic …`) CALL those routes, and a client half may only call the routes of a package its manifest consumes (`contract-consumes`), so Asks
+ * `uses` this port, which Topics provides. `uses` is optional and adds no start order: with Topics off the page works without them.
+ */
+export const TopicsServedPortV2 = definePort<{ readonly served: true }>('topics.served.v2');
+
 /** The engine read the request and said no, in its own sentence (the ask changed, the board is full, …). Asking again is refused again. */
 export class AskRefusedError extends Error {
   override readonly name = 'AskRefusedError';
