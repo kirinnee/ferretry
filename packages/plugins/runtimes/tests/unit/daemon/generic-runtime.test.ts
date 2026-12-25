@@ -2272,7 +2272,13 @@ describe('native tools: a governed device removes or moves a runtime with ONE pa
     expect(refused.status).toBe(403);
     expect(refused.json()).toMatchObject({
       code: 'grant_step_up_required',
-      demand: { capability: 'fleet', axis: 'configure', act: 'loosen-config', subject: id },
+      demand: {
+        capability: 'fleet',
+        axis: 'configure',
+        act: 'loosen-config',
+        subject: id,
+        summary: 'Remove runtime custom',
+      },
     });
     expect(await f.api.get(RuntimeIdSchema.parse('custom'))).toBeDefined();
     expect((await f.host.request('GET', `/v1/runtimes/proposals/${id}`)).json()).toMatchObject({ state: 'pending' });
@@ -2301,7 +2307,7 @@ describe('native tools: a governed device removes or moves a runtime with ONE pa
     expect(refused.status).toBe(403);
     expect(refused.json()).toMatchObject({
       code: 'grant_step_up_required',
-      demand: { act: 'loosen-config', subject: id },
+      demand: { act: 'loosen-config', subject: id, summary: 'Move runtime custom from login key to login solo' },
     });
     governed.fresh = 1;
     expect((await f.apply(id)).status).toBe(200);
@@ -2360,7 +2366,7 @@ describe('native tools: a FIRST runtime file over another login’s own runtime 
     expect(refused.status).toBe(403);
     expect(refused.json()).toMatchObject({
       code: 'grant_step_up_required',
-      demand: { act: 'loosen-config', subject: id },
+      demand: { act: 'loosen-config', subject: id, summary: 'Add runtime key' },
     });
     governed.fresh = 1;
     expect((await f.apply(id)).status).toBe(200);

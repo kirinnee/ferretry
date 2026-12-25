@@ -45,7 +45,7 @@ import {
   type ToolInstallRequest,
   type ToolInstallResult,
 } from '../../contract/index.ts';
-import type { CallerGovernance } from '@ferretry/core-gate/contract';
+import { approvalWords, type CallerGovernance } from '@ferretry/core-gate/contract';
 import type { RuntimesAssembly } from '../index.ts';
 import { builtinProfileName } from './account/builtin-autonomous.ts';
 import { slugName } from './account/document.ts';
@@ -1012,7 +1012,10 @@ export class GenericRuntimes {
       revision,
       mutation: change,
       payload: { documents, dependencies, consequences },
-      summary: `${change.kind === 'runtime.remove' ? 'Remove' : current === undefined ? 'Add' : 'Update'} runtime ${change.name}`,
+      summary:
+        change.kind === 'runtime.put' && current?.login !== undefined && current.login !== change.credential
+          ? `Move runtime ${change.name} from login ${current.login} to login ${change.credential}`
+          : `${change.kind === 'runtime.remove' ? 'Remove' : current === undefined ? 'Add' : 'Update'} runtime ${change.name}`,
     });
     return this.view(record);
   }
@@ -1132,7 +1135,7 @@ export class GenericRuntimes {
               const asks = await this.wouldHold(record.payload.documents);
               assertRequestLive(bracket);
               // Asked here, in the serialised section, for the change as it is now: with no proof nothing is written and it stays pending.
-              act = bracket?.open?.(mutation.kind, asks);
+              act = bracket?.open?.(mutation.kind, asks, approvalWords([record.summary]));
               const outcome = await this.deps.kernel.config.writeAll([
                 ...record.payload.documents,
                 ...record.payload.dependencies,

@@ -75,7 +75,7 @@ import type {
   RuntimeCatalog,
   RuntimesHarnessKit,
 } from '../../../contract/index.ts';
-import { cap, type CallerGovernance } from '@ferretry/core-gate/contract';
+import { approvalWords, cap, type CallerGovernance } from '@ferretry/core-gate/contract';
 import { ApiError } from '@ferretry/kernel/contract';
 import {
   type ApplyAct,
@@ -783,7 +783,14 @@ export class FleetCatalogService {
       // (its act opens first, so no path runs it outside the act); the check after the proof stays for every change.
       if (needsOwnConfirmation) await this.#assertCurrent(record);
       assertRequestLive(bracket);
-      act = bracket?.open?.(kind, needsOwnConfirmation);
+      // The window names the change: what it is, and for a login change its first consequences (the daemon's own words).
+      const words =
+        payload.kind === 'login'
+          ? approvalWords([payload.summary, ...payload.consequences])
+          : payload.kind === 'apply'
+            ? approvalWords([record.summary])
+            : undefined;
+      act = bracket?.open?.(kind, needsOwnConfirmation, words);
       // Again, now that the proof is taken: the early read only saves the passkey, this one is the guard.
       await this.#assertCurrent(record);
       assertRequestLive(bracket);

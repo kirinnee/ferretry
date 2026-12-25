@@ -951,6 +951,9 @@ function putRuntime(
     consequences.push(`${change.name} is now this machine's default runtime for new agents.`);
   }
   if (exists) consequences.push('Running sessions keep the old setup until restarted.');
+  const from = model.runtimes[change.name]?.credential;
+  if (from !== undefined && from !== change.credential)
+    return `Move runtime ${change.name} from login ${from} to login ${change.credential}`;
   return exists ? `Change runtime ${change.name}` : `Add runtime ${change.name}`;
 }
 

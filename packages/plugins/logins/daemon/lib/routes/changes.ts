@@ -6,7 +6,7 @@
  * passkey step-up before a login is added, labelled, switched, signed out or removed.
  */
 import { ApiError, decodeParameter, jsonResponse, type RouteHandler } from '@ferretry/kernel/contract';
-import { openLooseningAct } from '@ferretry/core-gate/contract';
+import { approvalWords, openLooseningAct } from '@ferretry/core-gate/contract';
 import { LoginChangeOutcomeSchema, LoginChangeSchema, LoginChangeViewSchema } from '../../../contract/index.ts';
 import { LoginChangeError, type LoginChangeService } from '../changes/service.ts';
 import { parseBody } from './body.ts';
@@ -42,9 +42,12 @@ export function changeRoutes(subsystem: LoginChangesSubsystem) {
     'POST /v1/logins/changes/:changeId/apply': (async call => {
       try {
         const id = changeId(call.params);
-        const { addsSecretReferences } = subsystem.view(id);
+        const { addsSecretReferences, summary, consequences } = subsystem.view(id);
         // This fact comes from the held derived writes, including preset metadata, never the request's input shape.
-        const act = addsSecretReferences === true ? openLooseningAct(call, 'save this login change', id) : undefined;
+        const act =
+          addsSecretReferences === true
+            ? openLooseningAct(call, 'save this login change', id, approvalWords([summary, ...consequences]))
+            : undefined;
         if (act !== undefined && 'refused' in act) return act.refused;
         try {
           return jsonResponse(LoginChangeOutcomeSchema.parse(await subsystem.apply(id)));

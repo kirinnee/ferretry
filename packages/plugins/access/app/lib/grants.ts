@@ -155,6 +155,8 @@ export const stepUpAct = (demand: StepUpDemand): string => {
       return ACCESS_ACTS[demand.act];
     }
   }
+  // The daemon's own words for the exact change this proof is bound to: said as they are (text only), never the generic act.
+  if (demand.act === 'loosen-config' && demand.summary !== undefined) return demand.summary;
   if (demand.act !== undefined) return ACCESS_ACTS[demand.act];
   return demand.axis === 'use'
     ? USE_ACTS[demand.capability]

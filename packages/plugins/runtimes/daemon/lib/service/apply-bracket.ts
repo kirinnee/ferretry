@@ -118,7 +118,7 @@ export interface ApplyBracket {
    * `undefined` when the kind is not an act and this one change needs no confirmation of its own (a login edit that adds a
    * secret reference, or a write of an instructions file: see {@link writesInstructions}); THROWS to refuse (the change is put back, nothing was written).
    */
-  readonly open?: (kind: string, needsOwnConfirmation?: boolean) => ApplyAct | undefined;
+  readonly open?: (kind: string, needsOwnConfirmation?: boolean, words?: string) => ApplyAct | undefined;
   /** Told what the executor left held, refused or unfinished (see `ExecutorCaller.left`). */
   readonly left?: (state: ApplyLeft, kind: string) => void;
 }
