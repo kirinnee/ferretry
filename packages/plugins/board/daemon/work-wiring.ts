@@ -11,13 +11,12 @@ import {
   type WorkDispatchTaker,
   type BoardConfig,
   DEFAULT_WORK_CONFIG,
-  type RoundRole,
-  RoundRoleSchema,
-  type RoundRolesSource,
+  type TaskCourse,
   type Task,
   type TaskId,
 } from '../contract/index.ts';
 import type { ConversationMessages } from './adapters/messages.ts';
+import { readCourse } from './lib/work/course.ts';
 import { UNIT_READ_STAGES } from './lib/work/units.ts';
 import { ScheduledFerrets } from './adapters/scheduled-ferrets.ts';
 import { UsageSpend } from './adapters/usage-spend.ts';
@@ -44,8 +43,8 @@ export interface WorkPlannerNeeds {
   readonly config: () => BoardConfig | undefined;
   readonly usage: () => Pick<UsageApi, 'spentToday'> | undefined;
   readonly projects: () => Pick<ProjectsApi, 'find'> | undefined;
-  /** The sources of live round ferrets (Loops, through Board's `board.round-roles` hook), asked afresh each time. */
-  readonly roundRoles: () => readonly RoundRolesSource[];
+  /** Whoever takes part in a task beside its own ferret (`board.course`), asked afresh each time. */
+  readonly course: () => readonly TaskCourse[];
   /** The IANA zone the owner's spend day is read in. */
   readonly zone: string;
 }
@@ -116,12 +115,7 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
     const project = ProjectIdSchema.safeParse(task.projectId);
     return project.success ? (await needs.projects()?.find(project.data))?.path : undefined;
   };
-  const readRoles = async (live: ReadonlySet<string>): Promise<readonly RoundRole[]> => {
-    const roles: RoundRole[] = [];
-    for (const source of needs.roundRoles())
-      for (const row of await source.liveRoles(live)) roles.push(RoundRoleSchema.parse(row));
-    return roles;
-  };
+  const readRoles = readCourse(needs.course).workers;
   const snapshot = async (live: ReadonlySet<string>, task?: TaskId) =>
     // The open board and the roster's holdings are ONE snapshot: no card was written while they were read (a board that keeps
     // changing is refused, and the planner then plans nothing). The snapshot is named by the board's change counter, which a

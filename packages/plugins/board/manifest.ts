@@ -49,6 +49,7 @@ import {
   CardMoved,
   CardMoving,
   ResultRepair,
+  Course,
   RoundRoles,
   LoopNowSources,
   WorkDispatch,
@@ -1144,6 +1145,7 @@ export default definePlugin({
     // ferret holds (a make task's rounds, a watch's timer): Board DECLARES both and Loops contributes them.
     offers: [
       { hook: CardMoving, timeoutMs: 200 },
+      { hook: Course },
       { hook: RoundRoles },
       { hook: WorkDispatch },
       { hook: LoopNowSources },

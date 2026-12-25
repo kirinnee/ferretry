@@ -45,7 +45,7 @@ test('a closed task with a live role holds its slot without freezing plans', asy
       config: () => BoardConfigSchema.parse({ work: caps(1) }),
       usage: () => undefined,
       projects: () => undefined,
-      roundRoles: () => [{ liveRoles: async () => [{ task: 'F1', project: PROJECT, ferret: 'role1' }] }],
+      course: () => [{ workers: async () => [{ task: 'F1', project: PROJECT, ferret: 'role1' }] }],
       zone: 'UTC',
     });
     const report = await planner.preview();
