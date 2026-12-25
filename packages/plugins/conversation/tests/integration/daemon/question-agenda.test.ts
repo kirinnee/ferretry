@@ -545,6 +545,7 @@ describe('a ferret parked on a permission prompt reaches the Agenda on the same 
     const { w, d } = withPrompt();
     parkedOn.current = {
       turnState: 'needs-input',
+      turnStateAt: '2020-01-01T00:00:00.000Z',
       permissionRequest: { id: '0123456789abcdef', tool: 'Bash', what: 'ls', question: 'Proceed?' },
     };
     await d.tick();
@@ -554,7 +555,7 @@ describe('a ferret parked on a permission prompt reaches the Agenda on the same 
       type: 'task',
       from: 'cody',
       title: 'Cody is waiting for permission',
-      why: 'Answer it in its terminal. Then this closes by itself.',
+      why: 'It cannot go on until it gets an answer.',
       context: 'Permission: Bash ls. Proceed?',
       urgency: 2,
     });
@@ -569,6 +570,7 @@ describe('a ferret parked on a permission prompt reaches the Agenda on the same 
     const { w, d } = withPrompt();
     parkedOn.current = {
       turnState: 'needs-input',
+      turnStateAt: '2020-01-01T00:00:00.000Z',
       permissionRequest: { id: '0123456789abcdef', tool: 'Bash', what: 'ls', question: 'Proceed?' },
     };
     w.asks.api.raise = async () => {
