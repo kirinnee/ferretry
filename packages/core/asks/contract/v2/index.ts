@@ -14,6 +14,7 @@ export * from './reconcile-one-off.ts';
 export { clipText, unstorablePath, UNSTORABLE_TEXT_MESSAGE } from './text.ts';
 export * from './page.ts';
 export * from './item-page.ts';
+export * from './links.ts';
 export * from './receipts.ts';
 export { ferretInTitle, idInWords, NOTICE_LINE_LENGTH, NOTICE_TITLE_LENGTH } from './notice-words.ts';
 export * from './search.ts';
@@ -22,6 +23,7 @@ export * from './state.ts';
 export * from './requests.ts';
 export * from './changes.ts';
 export * from './topics.ts';
+export * from './questions.ts';
 
 // Snapshot-folder constants plugins still need (A1 decides whether they survive). Re-exported, never copied.
 export {
@@ -32,6 +34,7 @@ export {
 export { ANSWER_ON_ITEM, parseAgendaMessage } from '../snapshot/agenda-message.ts';
 export * from './commit-press.ts';
 export * from './delivery.ts';
+export * from './delivery-text.ts';
 export * from './document.ts';
 
 /**
@@ -49,6 +52,8 @@ export {
   AgendaContext,
   TOPIC_ACTIVITY_KEYS,
   TopicActivity,
+  TopicsLive,
+  type TopicsLiveSource,
   type TopicActivitySource,
   type WatchActivitySource,
 } from '../context.ts';

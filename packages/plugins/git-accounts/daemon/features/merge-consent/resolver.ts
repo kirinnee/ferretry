@@ -70,6 +70,8 @@ export interface MergeConsentDeps {
   readonly reviewProof: (request: GrantRequest) => Promise<ReviewProof>;
   /** Whether the owner's word on the pull request's topic covers this merge now (D18). Never rejects. */
   readonly topicGrant: (request: GrantRequest) => Promise<TopicGrant>;
+  /** Whether the Topics plugin is on, asked at each refusal: off, the words name no topic. Absent: on. */
+  readonly topicsLive?: () => boolean;
   /** Atomic durable claim of one yes for one merge or push; absent means one-time consent cannot dispatch. */
   readonly claim?: (identity: string, ask: string) => Promise<boolean>;
   /** Whether that yes was already spent: then the next call asks the owner anew. */
@@ -196,7 +198,10 @@ export class MergeConsent {
       return {
         allowed: false,
         reason: 'no-grant',
-        sentence: `Merging through the API needs the owner's topic grant, and it does not cover this: ${grant.why}. Use \`gh pr merge <number>\` and the owner will be asked, or ask the owner to merge it.`,
+        sentence:
+          this.deps.topicsLive?.() === false
+            ? "Merging through the API needs the owner's yes, and there is none for this. Use `gh pr merge <number>` and the owner will be asked, or ask the owner to merge it."
+            : `Merging through the API needs the owner's topic grant, and it does not cover this: ${grant.why}. Use \`gh pr merge <number>\` and the owner will be asked, or ask the owner to merge it.`,
       };
     const where = `${target.repo}#${target.number}`;
     const answer = await this.#ask({
@@ -209,7 +214,7 @@ export class MergeConsent {
     if ((await this.deps.setting(target.project)) === 'never')
       return { allowed: false, reason: 'never', sentence: 'This project is now set to never let ferrets merge.' };
     // Said with the waiting sentence, so the lead knows what a topic grant still needs.
-    return !answer.allowed && answer.sentence.startsWith('Still waiting')
+    return !answer.allowed && answer.sentence.startsWith('Still waiting') && this.deps.topicsLive?.() !== false
       ? { ...answer, sentence: `${answer.sentence} (No topic grant covers it: ${grant.why}.)` }
       : answer;
   }
@@ -359,7 +364,10 @@ export class MergeConsent {
     return {
       allowed: false,
       reason: 'unreviewed',
-      sentence: `The judge has not passed this commit, so no ferret merges it, whoever says yes: ${proof.why}. Run the rounds on this head, or ask the owner to merge it on GitHub.`,
+      sentence:
+        proof.loopsOff === true
+          ? `No ferret merges this pull request: ${proof.why}. Ask the owner to merge it on GitHub.`
+          : `The judge has not passed this commit, so no ferret merges it, whoever says yes: ${proof.why}. Run the rounds on this head, or ask the owner to merge it on GitHub.`,
     };
   }
 

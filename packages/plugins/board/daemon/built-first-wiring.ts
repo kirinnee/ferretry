@@ -15,6 +15,7 @@ import {
   type WorkStageRequest,
 } from '../contract/index.ts';
 import { GitChangeRead } from './adapters/change-read.ts';
+import { startRefusal } from './adapters/may-start.ts';
 import { OwnerAnswers } from './adapters/owner-answers.ts';
 import { ConversationLedger } from './adapters/owner-said.ts';
 import { AsksSpecAsks } from './adapters/spec-asks.ts';
@@ -39,7 +40,7 @@ const HISTORY = 200;
 export interface BuiltFirstNeeds {
   readonly asks: AsksApiV2;
   readonly kernel: Pick<KernelPorts, 'spawn' | 'roots' | 'clock'>;
-  readonly ferrets: Pick<FerretsApi, 'get' | 'workFolder'>;
+  readonly ferrets: Pick<FerretsApi, 'get' | 'workFolder' | 'list' | 'causes' | 'rosterComplete'>;
   readonly store: Pick<WorkPorts['store'], 'workAt'> & {
     get(id: TaskId, options?: { readonly tail?: number }): Promise<Task | undefined>;
     read(scope: 'all'): Promise<{ readonly cards: readonly Task[] }>;
@@ -62,17 +63,20 @@ export interface BuiltFirstNeeds {
   readonly ownerAskedLoop?: ResultNeeds['ownerAskedLoop'];
   readonly whyNoRounds?: ResultNeeds['whyNoRounds'];
   readonly roundRoles: () => readonly RoundRolesSource[];
+  /** The tasks something still runs on (`board.course`); it throws when a source cannot say. */
+  readonly openOn: () => Promise<readonly string[]>;
   /** The other rule about work nobody looked at: its item, its topic, its look at the rounds, and its step before a move. */
   readonly unreviewed: {
     readonly asks: Pick<UnreviewedAsks, 'raise' | 'state' | 'openUnder'>;
-    readonly topicOf: (task: Task) => Promise<string>;
+    readonly topicOf: (task: Task) => Promise<string | undefined>;
     readonly rounds: (task: Task) => Promise<RoundsHere>;
     readonly beforeMove: (id: TaskId, request: WorkStageRequest, caller: BoardCaller) => Promise<void>;
   };
   /** Moves a tiny task whose result he has to done. Absent: none ends by itself. */
   readonly resultTold?: (id: TaskId) => Promise<void>;
   readonly note: (id: TaskId, text: string, requestId: string) => Promise<void>;
-  readonly tell: (ferret: string, text: string, key: string, about: AlertAbout) => Promise<void>;
+  /** Whether the ferret was stopped, so the words were not delivered: `'stopped'`. */
+  readonly tell: (ferret: string, text: string, key: string, about: AlertAbout) => Promise<'stopped' | undefined>;
   readonly warn: (message: string) => void;
 }
 
@@ -146,6 +150,18 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
     hisPress: async (ferret, task) =>
       task.work.triage === undefined || smallAndSafe(task) ? await hisPress(task, ferret) : undefined,
     boardOn: needs.boardOn,
+    // When it stopped, or nothing: it runs, it cannot be read, or the Board may not start it again (the owner's or the Warden's stop, a limit),
+    // where "Have it planned" would reach nobody: nobody is asked then.
+    stoppedSince: async ferret => {
+      const id = FerretIdSchema.safeParse(ferret);
+      const record = id.success ? await needs.ferrets.get(id.data) : undefined;
+      if (record?.state !== 'stopped') return undefined;
+      if ((await startRefusal(needs.ferrets, ferret).catch(() => 'cannot be read')) !== undefined) return undefined;
+      const at = Date.parse(record.stateAt);
+      return Number.isFinite(at) ? at : undefined;
+    },
+    nowMs: () => needs.kernel.clock.nowMs(),
+    cases: async () => (await needs.store.read('all')).cards,
     skipped: async ferret => (await needs.focus.skipOf(ferret)) !== null,
     tail: needs.tail,
     leads,
@@ -175,36 +191,42 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
       raise: async (entry, task, kind, name, facts) => {
         const plan = kind === 'before';
         const none = facts.noRounds;
+        // Loops off: what is missing is a plan, and nothing here may offer a second look.
+        const off = none === 'off';
         await needs.unreviewed.asks.raise(entry, {
           task,
           topic: await needs.unreviewed.topicOf(task),
-          about: 'Built, nobody looked',
-          premise: `${name} built something that nobody reviewed.`,
+          about: off ? 'Built with no plan' : 'Built, nobody looked',
+          premise: `${name} built something ${off ? 'with no plan you said yes to' : 'that nobody reviewed'}.`,
           context: [
             plan
-              ? `${name} changed files in its folder, but the task has no plan you said yes to.`
+              ? `${name} changed files in its folder, but the task has no plan${off ? ' yet' : ' you said yes to'}.`
               : 'Your yes to the plan stands, but its rounds were never started.',
-            `The Board sent ${name} back twice, and nothing came of it. What was written is still there.`,
+            facts.stopped === true
+              ? `${name} has stopped, so the Board could not send it back. What was written is still there: leave it as it is, or have a plan written for your yes.`
+              : `The Board sent ${name} back twice, and nothing came of it. What was written is still there.`,
           ]
             // As a list: the page runs plain lines together.
             .map(line => `- ${line}`)
             .join('\n'),
-          whereWeAre: `${inWords(task)} stands where it was, and nobody else is looking at it.`,
+          whereWeAre: `${inWords(task)} stands where it was${off ? '' : ', and nobody else is looking at it'}.`,
           presses: [
             {
               id: REVIEW_IT,
-              label: 'Have it reviewed',
+              label: off ? 'Have it planned' : 'Have it reviewed',
               detail: plan
-                ? none === undefined
-                  ? 'You get a short plan for your yes, then somebody else builds and checks it.'
-                  : `You get a short plan for your yes. No review can run here: ${none === 'off' ? 'rounds are switched off' : NO_ROUNDS_REASON[none]}.`
+                ? off
+                  ? 'You get a short plan for your yes, then it is finished.'
+                  : none === undefined
+                    ? 'You get a short plan for your yes, then somebody else builds and checks it.'
+                    : `You get a short plan for your yes. No review can run here: ${NO_ROUNDS_REASON[none]}.`
                 : 'Somebody else builds it from the plan and checks it.',
             },
             { id: LEAVE_OPEN, label: 'Leave it', detail: 'Nothing moves, and nothing is taken back.' },
           ],
           recommended: REVIEW_IT,
-          why: 'Only the ferret that wrote it has seen it.',
-          after: `${name} is told what you pressed.`,
+          why: off ? 'A plan says what is built before you say yes.' : 'Only the ferret that wrote it has seen it.',
+          after: facts.stopped === true ? 'Your answer is kept on the task.' : `${name} is told what you pressed.`,
         });
       },
       state: async entry => await needs.unreviewed.asks.state(entry),
@@ -217,7 +239,10 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
 
   /** The other end of a job: the one item that tells the owner it is finished. */
   const results = resultWiring({
-    ...{ store: needs.store, ferrets: needs.ferrets, tail: needs.tail, tell: needs.tell, warn: needs.warn },
+    ...{ store: needs.store, ferrets: needs.ferrets, tail: needs.tail, warn: needs.warn },
+    tell: async (ferret, text, key, about) => {
+      await needs.tell(ferret, text, key, about);
+    },
     now: () => needs.kernel.clock.nowMs(),
     standing: needs.standing,
     find: needs.asks,
@@ -228,12 +253,13 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
           tinyDone: {
             heldBy: needs.heldBy,
             finish: needs.resultTold,
-            watched: async () => await needs.roundRoles()[0]?.watched?.(),
+            watched: needs.openOn,
           },
         }),
     asks: needs.unreviewed.asks,
     topicOf: needs.unreviewed.topicOf,
     ...(needs.withoutLoop === undefined ? {} : { withoutLoop: needs.withoutLoop }),
+    loopsOff: () => needs.roundRoles().length === 0,
     ...(needs.ownerAskedLoop === undefined ? {} : { ownerAskedLoop: needs.ownerAskedLoop }),
     ...(needs.whyNoRounds === undefined ? {} : { whyNoRounds: needs.whyNoRounds }),
   });

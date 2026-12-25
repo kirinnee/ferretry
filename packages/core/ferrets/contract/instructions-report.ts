@@ -90,7 +90,7 @@ export function instructionsReport(environment: Readonly<Record<string, string |
 /**
  * Agenda mode has no text of its own at launch (its old words taught verbs 5.0 does not have). What the switch does: the chat draws
  * the ferret's agenda line, and the reminder at the end of a turn says to raise an item (on) or send a notice (off). It is not a
- * permission and it withholds no instruction: the Asks instructions (asks.md, notify.md) reach a lead whatever it says.
+ * permission and it withholds no instruction: the Asks instructions (agenda.md, chat.md, notify.md) reach a lead whatever it says.
  */
 const AGENDA_ON_NOTE =
   ' (the chat draws its agenda line; the reminder at the end of a turn says to raise an item. Not a text of its own)';

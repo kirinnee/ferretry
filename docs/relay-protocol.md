@@ -401,6 +401,10 @@ that record with generic teardown; it never echoes the inner code or reason into
 { "maxFrameBytes": 65536, "creditWindowFrames": 32, "maxSessions": 8, "heartbeatSeconds": 30 }
 ```
 
+`maxSessions` is the number of client sessions a rendezvous always carries, not where it must stop: the
+reference rendezvous admits **16** (§9) and still announces 8, because every installed app and daemon
+accepts exactly 8 here and closes on any other number.
+
 ---
 
 ## 6. The handshake (`kind = 0x02`)
@@ -735,8 +739,9 @@ The cost of a handover is what a dropped daemon already costs, and no more: its 
 reconnect. A socket that did not ask for the feature is still refused `4409` the moment it arrives,
 before it is challenged.
 
-**Many clients, each in its own session.** Up to `maxSessions` (8) clients may be connected at once —
-a phone and a laptop, say. There is no shared "the client" slot to be ambiguous about. Each session
+**Many clients, each in its own session.** At least `maxSessions` (8) client sessions may be connected at
+once, and the reference rendezvous admits 16 before it refuses `4429` — three devices on a chat, say, at
+five sessions each. The hosted relay's own ceiling per daemon (§13) sits above that number on purpose. There is no shared "the client" slot to be ambiguous about. Each session
 is an independent end-to-end conversation with its own keys, and one client can never address
 another's session.
 
@@ -785,20 +790,30 @@ the two disagree. Before every arrival, frame and sweep the reference rendezvous
 - any other socket carrying a claim is refused `4410`, so its daemon claims again rather than waiting
   on a socket nobody can reach it through.
 
-**Forwarding does not wait for the write.** Every forwarded frame moves its session's credit window
-(§8), the window is part of the rendezvous's stored state, and so the reference rendezvous writes that
-state on every frame. On Cloudflare a Durable Object's outgoing messages are held until its storage
-writes are confirmed durable — the runtime's _output gate_ — so every relayed keystroke and every
-redraw used to leave the rendezvous only after a durable write. A step that changed nothing but a
-window is therefore written with `allowUnconfirmed`: the frame leaves at once and the counter is
-persisted behind it. A step that changed nothing at all — a claim probe's `held` — is not written,
-and every step that admits, ends or reshapes a session is still written and confirmed before anything
-it sends. What that gives up is bounded and stated: should the runtime fail to confirm such a write it
-resets the object, and a session that outlives the reset holding counters older than its traffic is
-ended (`4430`) by the first frame its restored window disagrees with, after at most the frames
-forwarded since the last confirmed write. Nothing about the end-to-end channel depends on the
-counters. How long Cloudflare takes to confirm a write is not measurable from this repository; the
-local benchmark models it (§14, "What a keystroke costs").
+**Forwarding does not wait for the write, except once.** Every forwarded frame moves
+its session's credit window (§8), and the window is part of the rendezvous's stored state. On Cloudflare a
+Durable Object's outgoing messages are held until its storage writes are confirmed durable — the runtime's
+_output gate_ — and every write is billed. So the reference rendezvous keeps the windows in memory while
+frames flow:
+
+- the first frame after a pause writes the state at once, marked as having its windows in memory, and the
+  output gate holds that frame until the write is confirmed;
+- the frames after it write nothing, so they wait for no write of their own;
+- **5 seconds** after the last frame (`WINDOW_SETTLE_MS`) the alarm writes the exact state and the mark is
+  gone. It is the alarm the meter uses too (§13). A `setTimeout` would keep the object awake, and awake
+  time is billed; an idle object that may hibernate is not.
+
+An object that ends in between, or that hibernates because its alarm came more than about 5 seconds late,
+leaves the mark behind. The next one then trusts none of the windows: it ends every session (`4430`, "the
+rendezvous lost its credit windows"), tells both sides, and clients open new sessions. A step that changed
+nothing at all — a claim probe's `held` — is not written, and every step that admits, ends or reshapes a
+session is still written and confirmed before anything it sends. Nothing about the end-to-end channel
+depends on the windows.
+
+**A frame the storage refuses is never lost in silence.** When the state cannot be read or written for a
+frame, the rendezvous closes every socket it holds with `4500`, "the rendezvous storage is unavailable".
+Otherwise both ends could wait for each other's credit on sockets that still answer `fy-ping`. A failed
+write at the end of a run loses nothing: the windows stay in memory, and the mark stays in storage.
 
 **Reconnection is normal, and it is not resumption.** A session is bound to its sockets. When either
 socket drops, the session ends and both sides are told. Frames in flight are lost — and _known_ to be
@@ -1096,7 +1111,7 @@ and the `relay-hosted.yaml` header). Publishing restarts the Worker and its Dura
 **Not dropped:** tunnels (traffic goes straight to the host through Cloudflare, and the tunnel control
 object holds provisioning rows only), direct connections, anything the daemon is doing (only its carrier
 restarts), the hosted meter and its leases (durable rows; the dead sockets' reservations are reclaimed on the
-next report or by the 10-minute lease, and a daemon is nowhere near its 16-socket ceiling with one stale
+next report or by the 10-minute lease, and a daemon is nowhere near its 24-socket ceiling with one stale
 slot), and the link store (its own Worker).
 
 **Healthy-path expectation (unmeasured): about 1 to 3 seconds of reconnecting.** The new version is serving
@@ -1107,7 +1122,7 @@ that is invisible; the screen keeps showing the last good content meanwhile.
 **There is no upper bound on the outage.** The 10 s figure caps _each_ browser retry delay, not the total:
 browser retries continue forever. Slower paths exist: a daemon dial can itself wait up to 15 s
 (`carrier.ts`) before it fails and backs off; detection of a dead socket can take a ping interval plus the 10 s pong bound
-("Endpoint keepalive"); and a deployment sitting at the 16-per-daemon or 512-global socket ceiling can have reservations
+("Endpoint keepalive"); and a deployment sitting at the 24-per-daemon or 512-global socket ceiling can have reservations
 stranded until the 10-minute lease, because an admission without live evidence cannot reclaim them at once
 (`hosted-control.ts`, `hosted.ts`) — a `4432` then makes the daemon wait 60–120 s before its next try
 (`bun-relay-carrier.ts`, `carrier.ts`). **Durable daemon work is preserved**, because the relay holds no
@@ -1210,9 +1225,15 @@ Default limits are deliberately configuration, not protocol constants:
 
 | Ceiling                   | Per daemon |  Global |
 | ------------------------- | ---------: | ------: |
-| Concurrent WebSockets     |         16 |     512 |
+| Concurrent WebSockets     |         24 |     512 |
 | Encoded bytes per minute  |    512 MiB |   4 GiB |
 | Encoded bytes per UTC day |     20 GiB | 200 GiB |
+
+The ordinary peak is 21: the 16 client sessions a rendezvous admits, the daemon's own socket and the 4 unproved
+daemon sockets a rendezvous holds at most (§9). 24 leaves three spare for connections that are counted for a
+moment longer than they live, so that a daemon redialling past its own dead socket finds room: refused `4432`
+it waits minutes, and every device waits with it. It is room, not a promise. The global ceiling, four unproved
+sockets a stranger holds, or many reservations stranded at once can still refuse that redial.
 
 At most 10,000 daemon metric rows are created. The operator can replace all limits through the same
 runtime configuration endpoint.
@@ -1239,7 +1260,8 @@ on its first dial after the deploy. The one thing an operator cannot express is 
 identical to a superseded default set; changing any one value is enough. A connection ceiling is checked before routing. **A byte ceiling is
 checked within one meter interval of the bytes that crossed it, never on a frame's path.** A
 rendezvous forwards a frame first and then counts it; it keeps at most one report to the control
-object in flight, starts no two reports less than **5 seconds** apart (`HOSTED_METER_INTERVAL_MS`), and
+object in flight, starts no two reports less than **5 seconds** apart (`HOSTED_METER_INTERVAL_MS`; an alarm
+that fires anyway may take a batch up to 1 second before its time), and
 every frame it forwards in between goes into the next one, as one batch of `events` and `bytes`. A
 batch still waiting when traffic stops is flushed by the rendezvous's alarm at its due time, and a batch the control object could not take is asked for again by an alarm 30 seconds on (`HOSTED_METER_RETRY_MS`), so hibernation does not lose it. The bytes a report names were relayed, so they are counted even
 when they cross a ceiling — the refusal stops what follows, not what already crossed. A refusal sends
@@ -2663,7 +2685,8 @@ printed with every result.
   emulator, and showing the tab again pays one complete redraw. A client also sends a resize only for a
   pane it can measure and never repeats the size it last sent on that stream.
 
-**The rendezvous does not hold a frame behind a write** (§9, "Forwarding does not wait for the write").
+**The rendezvous holds only the first frame after a pause of about 5 seconds behind a write** (§9, "Forwarding does
+not wait for the write"). The echo of a key is in the same run, so it waits for nothing.
 
 **Measured,** on one machine, `bun harness/relay-terminal-bench.ts` from `packages/pwa`, 30 keystrokes
 per case, p50 / p95 in milliseconds, before (`main` at `191a5634b`) and after this change. _WAN_ is
@@ -2725,8 +2748,8 @@ active terminal, as "What a stream session costs" says).
 Each live stream is one rendezvous session and one client socket, and the ceilings in §5, §9 and §13
 now bound product behaviour, so the arithmetic is stated rather than discovered. A tab showing a
 fleet holds a request session, an event stream, and one attached terminal — the reference client
-attaches only the active terminal in a deck — which is **3 of the 8 sessions** a rendezvous serves;
-a third tab on the same daemon exceeds the ceiling and is refused `4429`. That refusal must be
+attaches only the active terminal in a deck — which is **3 of the 16 sessions** a rendezvous admits;
+a sixth tab on the same daemon exceeds the ceiling and is refused `4429`. That refusal must be
 **rendered with its reason** — "this daemon already has as many relayed sessions as the rendezvous
 carries" — rather than surfacing as a stream that never opens, because a person with three tabs open
 did nothing wrong and can act on the sentence. **No surface renders it yet**, and this sentence is
@@ -2734,8 +2757,8 @@ therefore the obligation rather than a report: the client half that exists is `o
 the close code intact instead of demoting the carrier, and §13 carries the rest as an outstanding
 gap, including the live event feed that swallows the refusal entirely. Every session open is also a
 socket arrival against
-§9's 30-per-minute admission (shared with the daemon's own redial), and a hosted daemon holds at
-most 16 concurrent sockets (§13); a reconnect loop backing off to a 15-second cap costs about four
+§9's 30-per-minute client admission (the daemon's redials have their own 30), and a hosted daemon holds at
+most 24 concurrent sockets (§13); a reconnect loop backing off to a 15-second cap costs about four
 arrivals a minute per stream, so the budgets hold — but they are budgets, not slack.
 
 One conformance rule for clients, because it is a credential-lifetime hazard and not a style point:

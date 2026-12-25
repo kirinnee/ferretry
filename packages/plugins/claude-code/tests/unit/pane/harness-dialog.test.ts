@@ -31,6 +31,17 @@ const opt = (number: number, label: string, grantsTrust = false, detail?: string
 
 type Shape = Omit<HarnessDialog, 'id'>;
 
+/** What both recordings (80 and 120 columns) read as: the same words, one answer. */
+const AUTO_MODE_NOTICE: Shape = {
+  harness: 'claude-code',
+  kind: 'other',
+  title: "We're changing auto mode to no longer charge for classifier requests in Claude Code.",
+  body: "However, this session isn't eligible because your requests go through api.deepseek.com, which isn't compatible with this update. Auto mode works for now, and its classifier requests are billed as before. These classifier requests will end by February 16, 2027. After that, in sessions like this one, actions that need a check ask you first or don't run. Auto mode will need a Claude model. Otherwise, use another permission mode. To fix it and access the new version of auto mode, ask your gateway to implement: https://code.claude.com/docs/en/auto-mode-classifier-billing",
+  options: [opt(1, 'Continue')],
+  escape: 'cancel',
+  selected: 1,
+};
+
 const MCP_BODY =
   'MCP servers may execute code or access system resources. All tool calls require approval. Learn\nmore in the MCP documentation.';
 const MCP_OPTIONS = [
@@ -160,6 +171,9 @@ const EXPECTED: Readonly<Record<string, Shape>> = {
     options: [],
     escape: 'close',
   },
+  // A full page with one answer (2.1.353, a login that is not Anthropic's own): Enter continues, Esc cancels.
+  'claude-2.1.353-auto-mode-notice-120': AUTO_MODE_NOTICE,
+  'claude-2.1.353-auto-mode-notice-80': AUTO_MODE_NOTICE,
 };
 
 const parsed = (name: string): HarnessDialog => parseHarnessDialog(fixture(name)) as HarnessDialog;
@@ -505,7 +519,7 @@ describe('readHarnessDialogFrame — a dialog whose cursor cannot be read is sti
     should(read?.dialog.harness).equal('codex');
     should(unread?.cursorRead).be.false();
     should(unread?.names).containEql(read?.dialog.id);
-    should(unread?.names).containEql(read && read.names[1]);
+    should(unread?.names).containEql(read?.names[1]);
   });
 
   it('reads nothing from a frame with no dialog in it', () => {
@@ -532,6 +546,8 @@ describe('readHarnessDialogFrame — every shipped dialog fixture, cursor remove
       // An UNNAMED list drawn with no digits and no cursor is not a dialog by design (the markerless case below): these
       // two screens are `other`, and the home keys / startup answers clear them before a person could see a redraw.
       if (/claude-2\.1\.327-(?:api-key|bypass-warning)/u.test(path)) continue;
+      // The auto-mode notice has no list: the `❯` above its rule is the prompt echo, not a cursor row, so blanking it changes nothing.
+      if (/claude-2\.1\.353-auto-mode-notice/u.test(path)) continue;
       const frame = readFileSync(path, 'utf8');
       const read = readHarnessDialogFrame(frame);
       if (read === undefined || !read.cursorRead || read.dialog.options.length === 0) continue;
@@ -756,5 +772,61 @@ describe('the login-ended line (Claude Code 2.1.327 wording, read off real dead-
   it('is not shadowed by, and does not shadow, a real dialog with a footer', () => {
     should(parseHarnessDialog(fixture('claude-2.1.281-spend-limit'))?.kind).equal('usage-limit');
     should(parseHarnessDialog(fixture('claude-2.1.220-mcp-servers'))?.kind).equal('mcp-servers');
+  });
+});
+
+describe('a full page with one answer, Enter to continue (Claude Code 2.1.353 auto-mode notice)', () => {
+  const AT_80 = fixture('claude-2.1.353-auto-mode-notice-80');
+  const AT_120 = fixture('claude-2.1.353-auto-mode-notice-120');
+
+  const idle = ['● Done.', '', RULE, '❯ ', RULE, '  ? for shortcuts'].join('\n');
+  const quoted = [
+    '● The page ends with its footer, which reads:',
+    '  enter to continue · esc to cancel',
+    '',
+    RULE,
+    '❯ ',
+    RULE,
+    '  ? for shortcuts',
+  ].join('\n');
+  const footer = '  enter to continue · esc to cancel';
+  const noRule = ['● It said:', '  We are changing something.', '  It needs a person.', '', footer].join('\n');
+  const oneLine = [RULE, '  We are changing something.', '', footer].join('\n');
+  const underComposer = [RULE, '  We are changing something.', '❯ a draft', '', footer].join('\n');
+  const numbered = [RULE, '  We are changing something.', '  1. Fix it', '', footer].join('\n');
+  const notWhole = [
+    RULE,
+    '  We are changing something.',
+    '  It needs a person.',
+    '',
+    '  enter to continue · esc to cancel now',
+  ].join('\n');
+
+  it('is one dialog at 80 and at 120 columns: same words, same id, one answer, Continue, and Esc where the footer names it', () => {
+    const read = readHarnessDialogFrame(AT_80);
+
+    should(withoutId(read?.dialog as HarnessDialog)).deepEqual(AUTO_MODE_NOTICE);
+    should(read?.cursorRead).be.true();
+    should(parseHarnessDialog(AT_120)?.id).equal(parseHarnessDialog(AT_80)?.id);
+    should(paneBlockingDialog(AT_80)).equal(`Harness dialog — ${AUTO_MODE_NOTICE.title}`);
+    should(HarnessDialogSchema.safeParse(read?.dialog).success).be.true();
+  });
+
+  it('answers by Enter alone: its cursor is already on Continue', () => {
+    should(dialogCursorMoves(parseHarnessDialog(AT_80) as HarnessDialog, 1)).eql([]);
+  });
+
+  it('a footer that only closes reads Esc as close, and one that names no Esc has none', () => {
+    const close = AT_80.replace('enter to continue · esc to cancel', 'enter to continue · esc to close');
+    const bare = AT_80.replace('enter to continue · esc to cancel', 'enter to continue');
+
+    should([parseHarnessDialog(close)?.escape, parseHarnessDialog(bare)?.escape]).eql(['close', undefined]);
+    should(parseHarnessDialog(bare)?.options).eql([opt(1, 'Continue')]);
+  });
+
+  it('reads nothing when a message only quotes the footer, and nothing from a frame that is not whole', () => {
+    should(
+      [idle, quoted, noRule, oneLine, underComposer, numbered, notWhole].map(frame => parseHarnessDialog(frame)),
+    ).deepEqual([undefined, undefined, undefined, undefined, undefined, undefined, undefined]);
   });
 });

@@ -1,0 +1,100 @@
+/**
+ * THE ITEMS A FERRET RAISED THAT STILL NEED IT, each with the topic it stands on (`fy agenda all`, which finds an item that no topic
+ * read holds): the open ones, Requests among them (a Request is the question that blocks the ferret), and the latest ones the owner
+ * ANSWERED that the ferret has not closed with a result yet, so that with topics off a ferret does not lose his answer after a
+ * compaction. A Got it he pressed is not one: every item a ferret finishes with `done --result` becomes a Got it, and listing it would put it
+ * before him again and push his real answers off the 20. An item that is its own topic, or has none, comes with no `topic`.
+ */
+
+import type { AskId, TopicRead } from '../../../contract/v2/index.ts';
+import { idText } from '../store/rows.ts';
+import { type TopicsContext, topicsOff } from './context.ts';
+import { readTopic, topics as topicRows } from './reads.ts';
+
+/** The most open items one read gives: a ferret holds a handful, and the page that asks lists a dozen. */
+const OWN_AGENDAS_LISTED = 100;
+/** The most answered items one read gives (newest first). */
+const OWN_ANSWERED_LISTED = 20;
+
+export interface OwnAgenda {
+  readonly id: AskId;
+  readonly title: string;
+  readonly state: 'open' | 'answered';
+  readonly waiting: string;
+  /** When it was raised (open), or when the owner answered it. */
+  readonly at: string;
+  /** The topic it stands on; left out when it stands on none (or is its own topic). */
+  readonly topic?: AskId;
+  /** A Request: the question that blocks the ferret. */
+  readonly request?: true;
+}
+
+interface Row {
+  readonly id: number;
+  readonly title: string;
+  readonly waiting: string;
+  readonly at: string;
+  readonly topic_id: number | null;
+  readonly is_request: number;
+}
+
+const SELECT =
+  "SELECT a.id, a.title, a.waiting, COALESCE(a.closed_at, a.raised_at) AS at, o.topic_id, r.ask_id IS NOT NULL AS is_request FROM asks a JOIN ask_objects o ON o.ask_id = a.id LEFT JOIN ask_requests r ON r.ask_id = a.id WHERE a.kind = 'agenda' AND a.raised_by = 'agent' AND a.raiser = ?";
+const OPEN = `${SELECT} AND a.state = 'open' ORDER BY a.id DESC LIMIT ?`;
+const ANSWERED = `${SELECT} AND a.state = 'answered' AND a.close_reason IS NULL AND o.action IS NOT 'got-it' ORDER BY a.closed_at DESC, a.id DESC LIMIT ?`;
+
+const itemOf = (row: Row, state: OwnAgenda['state']): OwnAgenda => ({
+  id: idText(row.id),
+  title: row.title,
+  state,
+  waiting: row.waiting,
+  at: row.at,
+  ...(row.topic_id === null || row.topic_id === row.id ? {} : { topic: idText(row.topic_id) }),
+  ...(row.is_request === 1 ? { request: true as const } : {}),
+});
+
+/** The open items `by` raised, newest first, then the latest answered ones the ferret has not closed, newest first. */
+export async function ownAgendas(ctx: TopicsContext, by: string): Promise<readonly OwnAgenda[]> {
+  const { store } = ctx.deps;
+  const open = await store.rows<Row>({ sql: OPEN, params: [by, OWN_AGENDAS_LISTED] });
+  const answered = await store.rows<Row>({ sql: ANSWERED, params: [by, OWN_ANSWERED_LISTED] });
+  return [...open.map(row => itemOf(row, 'open')), ...answered.map(row => itemOf(row, 'answered'))];
+}
+
+/** The most open topics one read gives back whole: the page that asks lists a dozen and names the rest. */
+const OWN_TOPICS_READ = 50;
+
+interface OwnTopics {
+  /** Each open topic the ferret raised or leads, exactly as a topic read gives it. */
+  readonly topics: readonly TopicRead[];
+  /** Topics that were found but whose read failed: named, never allowed to take the others with them. */
+  readonly unread: readonly { readonly id: AskId; readonly title: string }[];
+  /** More topics exist than were read (the list is longer than the cap or than the pages walked). */
+  readonly more: boolean;
+}
+
+/**
+ * The open topics a ferret raised or leads, each read the way `GET /v1/topics/:id` reads it (the same core function: the open and
+ * answered items on it, others' too, the counts, `moreClosed`). `undefined` while topics are off: the answer then leaves the field out.
+ */
+export async function ownTopics(ctx: TopicsContext, by: string): Promise<OwnTopics | undefined> {
+  if (topicsOff(ctx)) return undefined;
+  const mine: { id: AskId; title: string }[] = [];
+  let cursor: string | undefined;
+  // The list is walked a page at a time until the ferret's own topics are more than are read: no more pages are needed to say "more".
+  for (;;) {
+    const page = await topicRows(ctx, 'asks', { limit: 200, ...(cursor === undefined ? {} : { cursor }) });
+    for (const row of page.rows) if (row.from === by || row.raiser === by) mine.push({ id: row.id, title: row.title });
+    if (mine.length > OWN_TOPICS_READ || page.next === null || page.next === undefined) break;
+    cursor = page.next;
+  }
+  const more = mine.length > OWN_TOPICS_READ;
+  const topics: TopicRead[] = [];
+  const unread: { id: AskId; title: string }[] = [];
+  for (const row of mine.slice(0, OWN_TOPICS_READ)) {
+    const read = await readTopic(ctx, row.id, { existing: false }).catch(() => undefined);
+    if (read === undefined) unread.push(row);
+    else topics.push(read);
+  }
+  return { topics, unread, more };
+}

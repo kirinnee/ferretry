@@ -37,6 +37,8 @@ export interface ResultNeeds {
   readonly standing: (task: Task) => Promise<ReviewStanding>;
   /** Whether it was decided that this task needs no loop; absent: nobody decides that here. */
   readonly withoutLoop?: (task: Task) => Promise<boolean>;
+  /** Whether Loops is off; absent: it is on. */
+  readonly loopsOff?: () => boolean;
   /** Whether the OWNER's own word on this task is "loop: yes"; absent: nobody decides that here. */
   readonly ownerAskedLoop?: (task: Task) => Promise<boolean>;
   /** Why no review can run for a task, read now from the folder and the runtimes (never from what the gate remembered while it was at work); `undefined`: one can, or nobody can say. */
@@ -47,13 +49,13 @@ export interface ResultNeeds {
   /** What git says was changed for a task in its ferret's folder. */
   readonly change?: (task: Task, from?: string) => Promise<RealChange>;
   readonly asks: Pick<UnreviewedAsks, 'raise' | 'state'>;
-  readonly topicOf: (task: Task) => Promise<string>;
+  readonly topicOf: (task: Task) => Promise<string | undefined>;
   /** The open tasks a ferret holds, and the move to done of one whose result he has; absent: no task ends by itself here. */
   readonly tinyDone?: {
     readonly heldBy: (ferret: string) => Promise<readonly Pick<Task, 'id' | 'owner' | 'assignee'>[]>;
     readonly finish: (id: TaskId) => Promise<void>;
     /** The tasks a watch runs on; `undefined`: nobody can say. */
-    readonly watched: () => Promise<readonly string[] | undefined>;
+    readonly watched: () => Promise<readonly string[]>;
   };
   readonly tell: (ferret: string, text: string, key: string, about: AlertAbout) => Promise<void>;
   readonly warn: (message: string) => void;
@@ -112,6 +114,7 @@ export function resultWiring(needs: ResultNeeds) {
     finished: async () => await needs.store.workAt(['built', 'proven', 'done']),
     now: needs.now,
     withoutLoop: async task => (await needs.withoutLoop?.(task)) ?? false,
+    ...(needs.loopsOff === undefined ? {} : { loopsOff: needs.loopsOff }),
     // He asked for a loop and none can run (one runtime, no git): the item says that, not only "Finished without a loop.".
     askedLoopNone: async task => {
       if (!((await needs.ownerAskedLoop?.(task)) ?? false)) return undefined;

@@ -55,13 +55,22 @@ import { defaultFreedBy } from './blocks.ts';
 import { cycleCheck } from './blocks-service.ts';
 import { waitingOn } from './dependencies.ts';
 import { type Holds, holdsOf } from './holds.ts';
+import { endOf } from './no-review-service.ts';
 import { isQuick, isUntriaged, quickStart, quickStartRefusal } from './quick-path.ts';
 import { chainOf, holdSentence, isHisAsk, tinyAskPromotion, waitsSentence } from './triage-first.ts';
 import { admitted } from './stage-admission.ts';
 import { claimedGo, startedOnHisWord } from './owner-go.ts';
 import { builtByMerge } from './github-moves.ts';
-import { type LoopDecisions, LOOP_ASKED_WORDS, loopChange, OWNER_WANTS_LOOP } from './loop-decisions.ts';
+import {
+  type LoopDecisions,
+  LOOP_ASKED_WORDS,
+  LOOPS_OFF_WORDS,
+  loopChange,
+  OWNER_WANTS_LOOP,
+} from './loop-decisions.ts';
+import { neverTinyNoLoop, neverTinyRefusal } from './never-tiny.ts';
 import type { LoopAnswer, LoopDecision } from '../../../contract/loops-file.ts';
+import { type CourseRead, courseUnreadWords } from './course.ts';
 import { type ReviewMarks, reviewStandingOf } from './review-marks.ts';
 import type { RoundRuns } from './round-runs.ts';
 import { planBeforeOwner } from './spec-rules.ts';
@@ -110,6 +119,8 @@ export type WorkPorts = Pick<
   readonly actorOf: (caller: BoardCaller) => Promise<Task['createdBy']>;
   /** Which tasks a round passed: read by a ferret's move to built, written by the rounds' pass. */
   readonly reviews: ReviewMarks;
+  /** Whoever takes part in a task beside its own ferret: asked before a FERRET calls it built. Absent: nobody. */
+  readonly course?: Pick<CourseRead, 'hold'>;
   /** Which tasks have a round run now (`round-runs.ts`): the lane of a task at work. Absent in a board with no Loops. */
   readonly rounds?: RoundRuns;
   /** Loop or no loop (`loops.json`): asked at the triage of a make task while Loops is live. Absent: no such question (tests, Loops off). */
@@ -202,6 +213,8 @@ export class WorkService {
       if (caller.kind === 'ferret') {
         const refused = await helperRefusal(this.ports.helpers ?? NO_HELPERS, caller.ferret, 'triage tasks');
         if (refused !== null) throw new BoardError('forbidden', refused);
+        const never = neverTinyRefusal(task, record, this.ports.loops?.asked() === true, request.title);
+        if (never !== undefined) throw new BoardError('invalid', never);
       }
       // What the record calls for is read once to know whether the write reserves an id; the write judges it again on the task it holds.
       return triageChildOf(task, (await this.judgedTriage(task, record)).route);
@@ -323,25 +336,29 @@ export class WorkService {
    */
   private async loopOf(id: TaskId, record: TriageRecord, answer: LoopAnswer | undefined, caller: BoardCaller) {
     const loops = this.ports.loops;
-    if (loops === undefined || record.kind !== 'make') return undefined;
+    // Loops off: nothing is asked, and an answer given all the same is not written.
+    if (loops === undefined || !loops.asked() || record.kind !== 'make') return undefined;
     const prior = await loops.of(id);
     // A file that cannot be read asks nothing and writes nothing: a review is asked for as before (the file's own promise).
     if (prior === 'unreadable') return undefined;
     if (answer === undefined) {
-      if (prior === undefined && loops.asked()) throw new BoardError('invalid', LOOP_ASKED_WORDS);
-      return prior === undefined ? undefined : ({ ok: true, decision: prior, changed: false } as const);
+      if (prior === undefined) throw new BoardError('invalid', LOOP_ASKED_WORDS);
+      return { ok: true, decision: prior, changed: false } as const;
     }
     const change = this.loopChanged(await this.requireTask(id), prior, answer, caller);
     if (!change.ok) throw new BoardError('forbidden', change.words);
     return change;
   }
 
-  /** {@link loopChange} for `task`. A run the breaker stopped is on the task itself; any other is known since the boot. */
+  /** {@link loopChange} for `task`, and no ferret says no loop by itself for what is always reviewed. A run the breaker stopped is on the task itself; any other is known since the boot. */
   private loopChanged(task: Task, prior: LoopDecision | undefined, answer: LoopAnswer, caller: BoardCaller) {
     const rounds = this.ports.rounds;
     const known = (task.work.roundTrips?.length ?? 0) > 0 || rounds?.ran(task.id) === true;
     const ran = !known && rounds?.settling() === true ? 'not-known' : known;
     const who = caller.kind === 'owner' ? 'owner' : 'ferret';
+    const its = who === 'ferret' && answer.answer === 'no' && answer.said === undefined && prior?.by !== 'owner';
+    const never = its && this.ports.loops?.asked() === true ? neverTinyNoLoop(task) : undefined;
+    if (never !== undefined) return { ok: false, words: never } as const;
     return loopChange(prior, answer, who, this.ports.clock.now(), ran, planBeforeOwner(task));
   }
 
@@ -355,6 +372,7 @@ export class WorkService {
     const loops = this.ports.loops;
     if (answer === undefined || loops === undefined)
       throw new BoardError('invalid', 'there is no loop decision to make here');
+    if (!loops.asked()) throw new BoardError('invalid', LOOPS_OFF_WORDS);
     const task = await this.requireTask(id);
     await this.requireMayMove(caller, task);
     if (caller.kind === 'ferret') {
@@ -475,6 +493,12 @@ export class WorkService {
     return started;
   }
 
+  /** The lock of `board.course`: a task somebody still holds is not built, and neither is one where that cannot be read. */
+  private async requireNothingHolds(task: Task): Promise<void> {
+    const hold = await this.ports.course?.hold(task).catch(() => ({ why: courseUnreadWords(task.id) }));
+    if (hold !== undefined) throw new BoardError('blocked-by', hold.why);
+  }
+
   /** `fy task stage`: moves the task to `request.stage` by part A's table, or records what discovery found. */
   async move(
     id: TaskId,
@@ -523,7 +547,8 @@ export class WorkService {
           const fannedInto = await this.fannedInto(held, request);
           // Only a FERRET's move to built waits for a passed round: the owner and the daemon are not asked.
           const review =
-            caller.kind === 'ferret' && request.stage === 'built'
+            caller.kind === 'ferret' &&
+            (request.stage === 'built' || (request.stage === 'done' && held.work.stage === 'work'))
               ? await reviewStandingOf(held, this.ports.reviews)
               : undefined;
           const holds = await this.holdsOn(held);
@@ -532,6 +557,7 @@ export class WorkService {
               ? startedOnHisWord(held, request.reason, now, waiting, holds)
               : stagedWork(held, request, now, waiting, holds, caller.kind === 'owner', review);
           if (!decided.ok) throw refusal(decided.error);
+          if (review !== undefined) await this.requireNothingHolds(held);
           const { work, from, to, reason } = decided.value;
           const lane = workLaneOfTask({ work, assignee: held.assignee });
           const actor = await this.ports.actorOf(caller);
@@ -730,7 +756,7 @@ export class WorkService {
   /** Why a move of `task` to built would be refused with a passed review too; `undefined` when only the review is missing. */
   async otherwiseRefused(task: Task): Promise<BoardError | undefined> {
     const waiting = await waitingOn(task, this.ports);
-    const decided = stagedWork(task, { stage: 'built' }, this.ports.clock.now(), waiting, await this.holdsOn(task));
+    const decided = stagedWork(task, { stage: endOf(task) }, this.ports.clock.now(), waiting, await this.holdsOn(task));
     return decided.ok ? undefined : refusal(decided.error);
   }
 

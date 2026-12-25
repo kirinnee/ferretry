@@ -305,9 +305,7 @@ describe('runFy', () => {
       inventory: inventoryOf({ id: 'board', on: false, contract: 'h-board' }),
     });
     should(await runFy(['task', 'show'], world)).equal(69);
-    should(io.stderr()).containEql(
-      'Board is off until you turn Work on: `fy plugin on board` (Board and Agenda come on together; it restarts the daemon).',
-    );
+    should(io.stderr()).containEql('Board is turned off: turn it on with `fy plugin on board`.');
     should(transport.sent).deepEqual([]);
   });
 

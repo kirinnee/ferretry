@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
 
 /**
- * THE WORDS OF THE ASKS INSTRUCTION ARE TRUE, end to end and offline: a made-up ferret reads `core/asks/instructions/asks.md`
+ * THE WORDS OF THE ASKS INSTRUCTION ARE TRUE, end to end and offline: a made-up ferret reads `core/asks/instructions/agenda.md`, `topics.md`, `agenda-topics.md`
  * and does what it says with the REAL `fy` against a REAL `fyd`: makes a topic, raises a choice and a to-do from the shapes
  * the text names (`fy agenda add --file`), reads them again with `fy agenda all`, rewrites one whole with `fy agenda put`
  * (the refusal of a rewrite that names nothing says the command), takes his answer as the next round, and finishes with
@@ -18,10 +18,14 @@ let daemon: RealDaemon;
 let scratch: string;
 
 beforeAll(async () => {
-  daemon = await bootRealDaemon([
-    { id: 'fx-lead', mode: 'auto' },
-    { id: 'fx-other', mode: 'auto' },
-  ]);
+  daemon = await bootRealDaemon(
+    [
+      { id: 'fx-lead', mode: 'auto' },
+      { id: 'fx-other', mode: 'auto' },
+    ],
+    {},
+    { workOn: true },
+  );
   scratch = await mkdtemp(join(tmpdir(), 'fy-topic-words-'));
 });
 afterAll(async () => {
@@ -244,7 +248,7 @@ describe('the start text, with the real CLI and a real daemon', () => {
     expect(refused.code).not.toBe(0);
     expect(words).toContain('Not written:');
     // The refusal prints the command: typed as it stands (its file in place of "--file f"), it writes the item.
-    const printed = /`(fy topic agenda put [^\s`]+ --file f --still-true [^\s`]+)`/u.exec(words)?.[1] ?? '';
+    const printed = /`(fy agenda doc put [^\s`]+ --file f --still-true [^\s`]+)`/u.exec(words)?.[1] ?? '';
     expect(printed).not.toBe('');
     const again = await daemon.fy(
       'fx-lead',
@@ -255,7 +259,7 @@ describe('the start text, with the real CLI and a real daemon', () => {
   });
 
   it('tells a ferret with no topic of its own how to make one', async () => {
-    const quiet = await bootRealDaemon([{ id: 'fx-new', mode: 'auto' }]);
+    const quiet = await bootRealDaemon([{ id: 'fx-new', mode: 'auto' }], {}, { workOn: true });
     try {
       const ran = await quiet.fy('fx-new', ['topic', 'ls']);
       expect(ran.code).toBe(0);

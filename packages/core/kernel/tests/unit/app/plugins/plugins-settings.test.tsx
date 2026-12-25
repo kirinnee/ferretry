@@ -308,7 +308,7 @@ describe('Settings › General › Plugins', () => {
   };
   const waiting = {
     etag: 'e9',
-    changes: ['turns work on (Board and Agenda start)', 'turns voice on'],
+    changes: ['turns work on (Board, Agenda and Topics start)', 'turns voice on'],
     madeByLine: 'Made by your own save, together with an earlier change whose maker is not known.',
     text: 'work: on\nplugins:\n  voice: on\n',
   };

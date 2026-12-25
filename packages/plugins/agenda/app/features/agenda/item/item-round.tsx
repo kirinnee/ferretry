@@ -8,6 +8,7 @@
 import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
 import { type ReactNode, useEffect, useRef } from 'react';
 import { useTopic } from '../../../hooks/use-topic.ts';
+import { TOPICS_OFF_PAGE_LINE, useTopicsOff } from '../../../hooks/use-topics-off.ts';
 import type { AgendaRound, AgendaRoundReply } from '../../../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../../../lib/agenda-runtime.ts';
 import { itemPageOf, tickItem, topicOf } from '../../../lib/item-page.ts';
@@ -77,7 +78,7 @@ function WithTopic({ topic, ...props }: ItemRoundProps & { readonly topic: strin
         if (state.kind === 'gone')
           return (
             <p className="fy-item__line" role="status">
-              This topic is not on this machine any more.
+              This topic can’t be shown here: it is gone, or topics are switched off on this machine.
             </p>
           );
         if (state.kind === 'failed')
@@ -113,9 +114,11 @@ function Parts({
   wordsStay,
   onAsk,
   renderTopicTab,
+  topicNotice,
   topicTabTitle,
 }: ItemRoundProps & {
   readonly renderTopicTab: (tab: string) => ReactNode;
+  readonly topicNotice?: ReactNode;
   readonly topicTabTitle?: ((tab: string) => string | undefined) | undefined;
 }) {
   useRoundRefresh(runtime, onRefresh);
@@ -134,15 +137,28 @@ function Parts({
       pressed={pressed}
       read={read}
       renderTopicTab={renderTopicTab}
+      topicNotice={topicNotice}
       topicTabTitle={topicTabTitle}
       wordsStay={wordsStay}
     />
   );
 }
 
+/** On an item with a topic's page while topics are switched off: what he is asked about is missing here, so it says why. */
+function TopicsOff() {
+  return (
+    <p className="fy-item__line" data-item-topics-off="" role="status">
+      {TOPICS_OFF_PAGE_LINE}
+    </p>
+  );
+}
+
 export function ItemRound(props: ItemRoundProps) {
+  const topicsOff = useTopicsOff(props.runtime.connection.daemonId);
   const page = itemPageOf(props.read);
   if (page === undefined) return null;
+  // Off is said, not read: the machine would answer "no such topic", and that is not true.
+  if (topicsOff) return <Parts {...props} renderTopicTab={() => null} topicNotice={<TopicsOff />} />;
   const topic = topicOf(props.read);
   if (topic !== undefined && page.tabs.some(tab => tab.kind === 'topic')) return <WithTopic {...props} topic={topic} />;
   return <Parts {...props} renderTopicTab={() => null} />;

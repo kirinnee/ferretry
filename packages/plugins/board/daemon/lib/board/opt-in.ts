@@ -86,7 +86,14 @@ export const approvalProblem = (
  * The refusal a ferret reads: the board is off, so put what the owner must decide on the agenda; to track the work
  * anyway, ask first. `problem` is why a named approval did not count.
  */
-export const offBoardRefusal = (board: string, problem?: string): string =>
+export const offBoardRefusal = (board: string, problem?: string, agendaOn = true): string =>
+  agendaOn ? withAgendaRefusal(board, problem) : withoutAgendaRefusal(board);
+
+/** With the Agenda off there is no item to put it on and no question to ask first: do it, and say so in the chat. Never a yes, whatever was named. */
+const withoutAgendaRefusal = (board: string): string =>
+  `The ${board} board is off, so this work needs no task: do it, and tell the owner in the chat. Tasks are made here once the owner turns this board on.`;
+
+const withAgendaRefusal = (board: string, problem?: string): string =>
   [
     `The ${board} board is off, so this work needs no task: put only what the owner must decide or do on your agenda (fy agenda add …).`,
     problem === undefined ? undefined : `The approval does not count: ${problem}.`,

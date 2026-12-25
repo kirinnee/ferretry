@@ -233,12 +233,46 @@ describe('AsksSpecAsks', () => {
     checkNoticeWords({ title: agenda.title, why: agenda.premise, context: agenda.context });
   });
 
-  it('should raise nothing on a build with no topics', async () => {
+  it('should say no word of a loop, of rounds or of another ferret on any item while Loops is off', async () => {
+    const make = { id: 'F1', title: 'Badge colour', work: { kind: 'make' as const } } as never;
+    for (const byMerge of [{}, { byMerge: true as const }]) {
+      const { raised, adapter } = view();
+      const draft = { task: make, topic: TOPIC, version: 1, markdown: PLAN, reasons: [], ...byMerge };
+      await adapter.approval({ ...draft, loopsOff: true });
+      await adapter.autonomy({ topic: TOPIC, loopsOff: true });
+      const said = JSON.stringify(raised.map(each => each.input.agenda));
+      should(said).not.match(/\bloops?\b|another ferret|other ferret|Rounds|may run rounds|what rounds cost/u);
+      should(said).containEql(
+        byMerge.byMerge === true
+          ? 'Work starts. It is done when it is merged and the tests are green.'
+          : '"detail":"Work starts."',
+      );
+      should(said).containEql('may be built without asking you.');
+
+      const on = view();
+      await on.adapter.approval(draft);
+      should(JSON.stringify(on.raised.map(each => each.input.agenda))).containEql(
+        byMerge.byMerge === true ? 'No other ferret checks it. It is done when' : 'another ferret checks it.',
+      );
+    }
+  });
+
+  it('should leave the topic out of the plan question while topics are off, never send an empty one', async () => {
+    const { raised, adapter } = view();
+    await adapter.approval({ task: TASK, topic: undefined, version: 1, markdown: '', reasons: [] });
+    should(raised).have.length(1);
+    should(Object.keys(raised[0]?.input.agenda ?? {})).not.containEql('topic');
+  });
+
+  it('should say so when there is no agenda to raise a question on, never drop it without a word', async () => {
     const adapter = new AsksSpecAsks({ find: async () => ({ rows: [] }), close: async () => undefined } as never);
 
     should(await adapter.takeBack('spec:F1:v1', 'it changed')).be.undefined();
-    await adapter.approval({ task: TASK, topic: TOPIC, version: 1, markdown: '', reasons: [] });
-    await adapter.autonomy({ topic: TOPIC });
+    const none = 'this build has no agenda to raise it on';
+    await should(adapter.approval({ task: TASK, topic: TOPIC, version: 1, markdown: '', reasons: [] })).be.rejectedWith(
+      none,
+    );
+    await should(adapter.autonomy({ topic: TOPIC })).be.rejectedWith(none);
   });
 
   it('should close the open ask of an entry and nothing for an entry with none', async () => {
@@ -276,6 +310,22 @@ describe('AsksSpecAsks', () => {
       { key: 'board.spec:F1:v1', state: ['open', 'answered'] },
       { keyPrefix: 'board.spec:F1:v1:after-', state: ['open', 'answered'] },
     ]);
+  });
+});
+
+describe('AsksSpecTopics.off', () => {
+  it('should see topics go off and come back on the one view it was given', () => {
+    let on = true;
+    const topics = new AsksSpecTopics({
+      get standingTopic() {
+        return on ? async () => 'A1' : undefined;
+      },
+    } as never);
+    should(topics.off()).be.false();
+    on = false;
+    should(topics.off()).be.true();
+    on = true;
+    should(topics.off()).be.false();
   });
 });
 

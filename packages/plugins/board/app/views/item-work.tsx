@@ -14,7 +14,7 @@
  *  - A task that is unknown, that this caller cannot read, or a board that cannot be read is ONE sentence, never an empty tab.
  */
 
-import { useViewPlace } from '@ferretry/app';
+import { usePluginOffered, useViewPlace } from '@ferretry/app';
 import { useNow } from '@ferretry/app/ui';
 import type { AppComponent, PanelProps } from '@ferretry/kernel/manifest';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
@@ -151,6 +151,7 @@ function SpecTab({
 }) {
   const now = useNow();
   const daemon = useViewPlace()?.daemon;
+  const loopsOn = usePluginOffered(daemon, 'loops');
   // Moves after a refused yes: the board's answer for the task is read again, so the tab never keeps a version the daemon has left.
   const [turn, setTurn] = useState(0);
   const stateOf = useSpecState(runtime.store, THIS_MACHINE, task, `${stamp}:${turn}`);
@@ -222,7 +223,7 @@ function SpecTab({
       {!newer && view.canApprove && view.version === shown.version ? (
         settled ? (
           <ApproveSpec
-            note={stopsBesideApprove(task.work?.kind, view.reasons)}
+            note={stopsBesideApprove(task.work?.kind, view.reasons, loopsOn)}
             onApprove={approve}
             version={shown.version}
           />

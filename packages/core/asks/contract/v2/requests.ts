@@ -169,6 +169,7 @@ export interface RequestRead {
 export interface RequestSummary {
   readonly id: string;
   readonly title: string;
+  /** The topic it is on; the Request's own id when it has none (raised while topics were off). */
   readonly topic: string;
   readonly expiresAt: string;
   readonly default: RequestDefault;

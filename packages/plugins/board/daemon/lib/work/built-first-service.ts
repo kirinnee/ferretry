@@ -7,6 +7,10 @@
  * THE COUNT IS THE TASK'S HISTORY: every message leaves a line there, written before it is sent, so a restart forgets nothing, the
  * owner can read it, and one turn end seen twice is one message (a turn that began before the last line was judged already).
  *
+ * A FERRET THAT HAS STOPPED CANNOT BE SENT BACK: a Board message never starts one (that stays), so there is no second try to wait for. The
+ * owner is asked AT ONCE, without counting, and the same on the Board's clock for a ferret that stopped after the first message. One
+ * item per change, kept in the item's own entry, so a restart and a second look never ask twice.
+ *
  * NEVER for a helper or a round role: they have a lead, and their work is looked at there. Silence when unsure: whatever cannot be
  * read says nothing.
  */
@@ -45,6 +49,12 @@ export const parseBuiltFirstEntry = (entry: string): { readonly id: TaskId; read
 /** What the send ids of the messages about one case start with (the wiring puts `board-` in front). */
 const tellKey = (id: TaskId, kind: BuiltFirst): string => `built-first-${id}-${kind}-`;
 
+/** The Board's clock asks only when the ferret has been stopped this long: a move to another login or a restart of the computer asks nothing. */
+const STOPPED_FOR_MS = 10 * 60 * 1000;
+
+/** The Board's clock asks only when the last message of this rule is younger than this: nothing old is asked about by itself. */
+const STOPPED_ASK_WITHIN_MS = 24 * 60 * 60 * 1000;
+
 /** A ferret as this rule reads it. */
 export interface TurnFerret {
   readonly name: string;
@@ -58,6 +68,15 @@ export interface BuiltFirstPorts {
   /** `undefined`: it cannot be read, or its folder is not known. */
   readonly ferret: (ferret: string) => Promise<TurnFerret | undefined>;
   readonly boardOn: (ferret: string) => Promise<boolean>;
+  /**
+   * When the ferret stopped (milliseconds), or `undefined`: it runs, it cannot be read, or the Board may not start it again (the owner's or
+   * the Warden's stop, a limit), where "Have it planned" would reach nobody.
+   */
+  readonly stoppedSince: (ferret: string) => Promise<number | undefined>;
+  /** Now, in milliseconds: the Board's clock asks only about work that was sent back lately. */
+  readonly nowMs: () => number;
+  /** The open tasks: the Board's clock looks at the ones a ferret left after a message. */
+  readonly cases: () => Promise<readonly Task[]>;
   readonly skipped: (ferret: string) => Promise<boolean>;
   readonly tail: (ferret: string, limit: number) => Promise<readonly TranscriptEvent[]>;
   /** Whether the opener only points at the file that holds a message whose send id starts with `prefix`. */
@@ -84,7 +103,8 @@ export interface BuiltFirstPorts {
   readonly hisPress: (ferret: string, task: Task) => Promise<HisPress | undefined>;
   readonly note: (id: TaskId, text: string, requestId: string) => Promise<void>;
   /** One message to a ferret, once per key; `about` says whether it hands work over, for a ferret that is stopped by then. */
-  readonly tell: (ferret: string, text: string, key: string, about: AlertAbout) => Promise<void>;
+  /** `'stopped'`: the ferret was stopped, so the words were not delivered. */
+  readonly tell: (ferret: string, text: string, key: string, about: AlertAbout) => Promise<'stopped' | undefined>;
   readonly warn: (message: string) => void;
 }
 
@@ -127,7 +147,13 @@ export class BuiltFirstService {
       const key = `${tellKey(task.id, kind)}${String(time)}`;
       await this.ports.note(task.id, toldNote(kind, time), `board.${key}`);
       // Its turn just ended, so it is there; stopped in between, it is not started for this: the next move or done says it again.
-      await this.ports.tell(ferret, builtFirstMessage(kind, task, facts), key, { task: task.id, start: false });
+      const outcome = await this.ports.tell(ferret, builtFirstMessage(kind, task, facts), key, {
+        task: task.id,
+        start: false,
+      });
+      // The send itself found it stopped: there is no second try, so the owner has it now, unless the Board may not start it (the owner's stop).
+      if (outcome === 'stopped' && most === MAX_TOLD && (await this.stoppedFor(ferret)) !== undefined)
+        await this.askOwner(task, kind, who.name, { ...facts, stopped: true });
     } else if (most === MAX_TOLD) await this.askOwner(task, kind, who.name, facts);
     return true;
   }
@@ -152,6 +178,38 @@ export class BuiltFirstService {
     const [leave] = messages.flatMap(message => leaveIn(quote, message) ?? []);
     if (leave === undefined) throw new BoardError('blocked-by', notHisWords(task, quote));
     return leave;
+  }
+
+  private async stoppedFor(ferret: string): Promise<number | undefined> {
+    return await this.ports.stoppedSince(ferret).catch(() => undefined);
+  }
+
+  /**
+   * On the Board's clock: a task whose lead was sent back once and then stopped has no turn end left to count a second time, so the owner
+   * is asked here. Never for a task that is no case any more, a helper, a ferret that works without the Board, or work with no review to ask for.
+   */
+  private async askForStopped(): Promise<void> {
+    for (const card of await this.ports.cases()) {
+      if (builtFirstOf(card) === undefined) continue;
+      const name = card.assignee ?? card.owner;
+      // Stopped for ten minutes or more, and one the Board may start again: a restart of the computer, or Kirin's own stop, asks nothing.
+      const since = await this.stoppedFor(name);
+      if (since === undefined || this.ports.nowMs() - since < STOPPED_FOR_MS) continue;
+      // The list carries no history: the count of messages is read from the task itself.
+      const task = await this.ports.get(card.id);
+      const kind = task === undefined ? undefined : builtFirstOf(task);
+      if (task === undefined || kind === undefined) continue;
+      const sent = toldOf(task, kind);
+      // Only work that was sent back lately: a line with no readable time, or one a day old or more, is not asked about by itself.
+      const at = Date.parse(sent.at ?? '');
+      if (sent.times === 0 || !Number.isFinite(at) || this.ports.nowMs() - at >= STOPPED_ASK_WITHIN_MS) continue;
+      const who = await this.ports.ferret(name);
+      if (who === undefined || who.helper) continue;
+      if (!(await this.ports.boardOn(name)) || (await this.ports.skipped(name))) continue;
+      const facts = await this.factsOf(task, kind, who);
+      if (facts === undefined || (kind === 'work' && facts.noRounds !== undefined)) continue;
+      await this.askOwner(task, kind, who.name, { ...facts, stopped: true });
+    }
   }
 
   private async changedFiles(ferret: string, folder: string, turn: Turn): Promise<boolean> {
@@ -210,6 +268,11 @@ export class BuiltFirstService {
     } catch (error) {
       this.ports.warn(`the items about work nobody planned were not looked at: ${said(error)}`);
     }
+    try {
+      await this.askForStopped();
+    } catch (error) {
+      this.ports.warn(`the stopped ferrets that left work nobody planned were not looked at: ${said(error)}`);
+    }
   }
 
   /** The owner pressed. Before it is recorded (`committed`) it is only checked. */
@@ -225,13 +288,16 @@ export class BuiltFirstService {
     const ref = formatTaskRef(task);
     const lead = task.assignee ?? task.owner;
     const key = `built-first-${answerId}`;
+    const off = (await this.ports.standing(task)).kind === 'off';
     if (choice === LEAVE_OPEN) {
-      await this.ports.note(task.id, 'the owner leaves it as it is: nobody else has looked at it', `board.${key}`);
-      const words = `The owner leaves ${ref} as it is. Raise no item about it.`;
+      const seen = off ? 'it has no plan' : 'nobody else has looked at it';
+      await this.ports.note(task.id, `the owner leaves it as it is: ${seen}`, `board.${key}`);
+      const words = `The owner leaves ${ref} as it is. Ask nothing about it yourself.`;
       await this.ports.tell(lead, words, key, { task: task.id, start: false });
       return 'applied';
     }
-    await this.ports.note(task.id, 'the owner wants somebody else to look at it', `board.${key}`);
+    const wants = off ? 'a plan first' : 'somebody else to look at it';
+    await this.ports.note(task.id, `the owner wants ${wants}`, `board.${key}`);
     // Its yes came meanwhile, or its rounds did: then the ordinary way is on already.
     if (builtFirstOf(task) !== asked.kind) return 'applied';
     const who = await this.ports.ferret(lead);
@@ -239,7 +305,7 @@ export class BuiltFirstService {
     if (facts !== undefined)
       await this.ports.tell(
         lead,
-        `The owner wants somebody else to look at ${ref}. Keep what you wrote, and do this now:\n${builtFirstSteps(asked.kind, task, facts)}`,
+        `The owner wants ${off ? `a plan of ${ref} first` : `somebody else to look at ${ref}`}. Keep what you wrote, and do this now:\n${builtFirstSteps(asked.kind, task, facts)}`,
         key,
         { task: task.id, start: true },
       );
@@ -249,12 +315,13 @@ export class BuiltFirstService {
   /** The owner wrote instead of pressing: his words reach the task's lead. */
   async wrote(id: TaskId, words: string, answerId: string): Promise<void> {
     const task = await this.ports.get(id);
-    if (task !== undefined)
-      await this.ports.tell(
-        task.assignee ?? task.owner,
-        `The owner wrote about ${formatTaskRef(task)}, which nobody else has looked at: ${words}`,
-        `built-first-${answerId}`,
-        { task: task.id, start: true },
-      );
+    if (task === undefined) return;
+    const off = (await this.ports.standing(task)).kind === 'off';
+    await this.ports.tell(
+      task.assignee ?? task.owner,
+      `The owner wrote about ${formatTaskRef(task)}${off ? '' : ', which nobody else has looked at'}: ${words}`,
+      `built-first-${answerId}`,
+      { task: task.id, start: true },
+    );
   }
 }

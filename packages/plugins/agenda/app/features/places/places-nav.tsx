@@ -16,6 +16,7 @@ export function PlacesNav({
   counts,
   cut,
   onPlace,
+  topicsOff = false,
 }: {
   readonly place: Place;
   /** The number on a place's tab, from the list the page already holds: a place with none shows no badge. */
@@ -23,10 +24,12 @@ export function PlacesNav({
   /** The read behind the counts did not reach its end: each count is a floor and says so (`3+`, `99+`). */
   readonly cut: boolean;
   readonly onPlace: (place: Place) => void;
+  /** Topics are switched off on this machine: there is no such place. */
+  readonly topicsOff?: boolean;
 }) {
   return (
     <nav aria-label="Places" className="fy-places__nav" data-places-nav="">
-      {PLACES.map(each => {
+      {PLACES.filter(each => each !== 'topics' || !topicsOff).map(each => {
         const count = counts[each] ?? 0;
         return (
           <button

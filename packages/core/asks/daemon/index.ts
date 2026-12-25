@@ -20,7 +20,13 @@ import {
   AskArchivedV2,
   AsksChangedV2,
   AsksDbFile,
+  OWNER_WORDS_KEY,
+  OwnerWordsReads,
   TopicActivity,
+  TopicsLive,
+  type AskRef,
+  type RequestMeta,
+  type StandingTopicInput,
 } from '../contract/v2/index.ts';
 import { OutboxDrainer } from './lib/drainer.ts';
 import { OUTBOX_TRIES, REVIVE_WINDOW_MS } from './lib/store/outbox-tries.ts';
@@ -29,8 +35,12 @@ import { withTopics } from './lib/retention/topics-archivable.ts';
 import { RequestsService } from './lib/requests/service.ts';
 import { TopicFieldsService } from './lib/topics/fields.ts';
 import { TopicsService, type TopicsServiceDeps } from './lib/topics/service.ts';
+import { ownerAnswerReadsOf, ownerTypedAnswers } from './lib/rules/owner-answers.ts';
+import { RulesService } from './lib/rules/service.ts';
+import { ruleRoutes } from './lib/routes/rule-routes.ts';
+import { questionRoutes } from './lib/routes/question-routes.ts';
 import { requestRoutes } from './lib/routes/request-routes.ts';
-import { topicRoutes } from './lib/routes/topic-routes.ts';
+import { splitObjectRoutes, topicRoutes } from './lib/routes/topic-routes.ts';
 import { AsksService } from './lib/service.ts';
 import { AsksStore } from './adapters/store/asks-store.ts';
 import { lazyDb } from './adapters/store/lazy-db.ts';
@@ -108,7 +118,10 @@ export default implementDaemon(manifest, {
       warn,
     });
     // The two objects (topics, agendas): asks written whole; what still runs on a topic is asked of Board and Loops at each pruning.
+    /** Asked at each call: the Topics plugin is live while it takes `topics.live`. ONE fact, read by the service's writes and by this view. */
+    const topicsLive = (): boolean => hooks.provider(TopicsLive, 'topics') !== 'unavailable';
     const topics = new TopicsService({
+      topicsLive,
       store,
       asks: v2,
       clock: { now },
@@ -229,6 +242,51 @@ export default implementDaemon(manifest, {
       ),
     );
 
+    const rules = new RulesService({
+      state: kernel.state,
+      now,
+      warn,
+      // A rule that would write a saved secret's value into the owner's page is refused: the vault's redaction says whether the words change when masked.
+      holdsSecret: async (words: string) => await kernel.redaction.read(async scope => scope.text(words) !== words),
+      // What the owner said to a ferret: their typed chat messages (Conversation, read late so it turned on or off later is followed) and
+      // what they typed in an answer on one of its items (Asks' own store). Either read failing throws: nothing is then confirmed.
+      ownerSaid: () => {
+        const found = hooks.provider(OwnerWordsReads, OWNER_WORDS_KEY);
+        const asked = ownerAnswerReadsOf(v2.view('asks'));
+        return async (ferret: string) => [
+          ...(found === 'unavailable' ? [] : await found.said(ferret)),
+          ...(await ownerTypedAnswers(ferret, asked)),
+        ];
+      },
+      notices: {
+        // A notice about a rule is not an act of the owner's: it never starts a stopped ferret (it is typed once the ferret runs).
+        toFerret: async (ferret, text, sendId) => void (await v2.tell('asks', ferret, text, sendId, { hold: true })),
+        toOwner: async notice =>
+          void (await v2.raise(
+            'asks',
+            {
+              kind: 'notice',
+              title: notice.title,
+              why: notice.body,
+              howToResolve: 'Read it in the agenda; opening it clears it.',
+              urgency: 1,
+              about: { kind: 'ferret', ref: notice.ferret },
+              raisedBy: 'daemon',
+            },
+            { requestId: `rule-notice:${notice.key}` },
+          )),
+      },
+    });
+    // The topic object's five routes are the Topics plugin's to mount (its manifest declares them); the handlers are built here, over the one
+    // service, and given to that plugin's view alone. The agenda's routes stay Asks'.
+    const objectRoutes = splitObjectRoutes(
+      topicRoutes(
+        topics,
+        (caller, body, meta, near) => requests.create(caller, body, meta, undefined, { near }),
+        true,
+        context.subFerrets,
+      ),
+    );
     return {
       hooks: { 'sync.objects': () => [{ id: 'agenda', item: summary }] },
       routes: {
@@ -243,13 +301,15 @@ export default implementDaemon(manifest, {
           },
           { now },
         ),
-        ...topicRoutes(
-          topics,
-          (caller, body, meta, near) => requests.create(caller, body, meta, undefined, { near }),
-          true,
-          context.subFerrets,
-        ),
+        ...objectRoutes.rest,
         ...requestRoutes(requests),
+        ...questionRoutes({
+          find: (query, raiser = 'asks') => v2.find(raiser, query),
+          show: ref => v2.show(ref),
+          readAgenda: (ref, options) => topics.readAgenda(ref, options),
+          ferretsOf: context.ferretsOf,
+        }),
+        ...ruleRoutes(rules),
       },
       provides: {
         // Typing into a ferret is not for every plugin that holds Asks: `tell` is on the view of the plugins that owe a
@@ -258,18 +318,31 @@ export default implementDaemon(manifest, {
         asksV2: perNeeder(needer => ({
           ...v2.view(needer.id),
           oneOff: input => topics.oneOff(needer.id, input),
-          standingTopic: input => topics.standingTopic(needer.id, input),
+          rulesOf: ferret => rules.read(ferret, false),
+          // ABSENT while the Topics plugin is not live (asked at each call): Board then asks its question with no topic, never on one nobody can open.
+          get standingTopic() {
+            return topicsLive() ? (input: StandingTopicInput) => topics.standingTopic(needer.id, input) : undefined;
+          },
           raiseAgenda: (agenda, meta) => topics.raiseAgenda(needer.id, agenda, meta),
           touchTopic: topic => topics.touch(topic),
+          ...(needer.id === 'topics' ? { topicRoutes: objectRoutes.topics } : {}),
           readTopic: topic => topics.readTopic(topic, { existing: false }),
           readAgenda: agenda => topics.readAgenda(agenda, { existing: false }),
           ...(needer.id === 'board' ? { addFact: (ref, fact, meta) => topics.addFact(ref, fact, meta) } : {}),
           raiseRequest: (input, meta) => requests.raise(needer.id, input, meta),
           endRequest: (ref, reason, meta) => requests.end(needer.id, ref, reason, meta),
           requestPush: ref => requests.push(ref),
-          topicFields: topic => fields.topicFields(topic),
-          setTopicAutonomy: (topic, autonomy, proof, meta) =>
-            fields.setTopicAutonomy(needer.id, topic, autonomy, proof, meta),
+          // The permission gate: with the Topics plugin off, no topic has a stored permission to read (it counts as `ask`) and none is applied.
+          topicFields: async topic => (topicsLive() ? await fields.topicFields(topic) : undefined),
+          // ABSENT while the plugin is not live (asked at each call): Board then refuses the owner's press ("this build cannot record a
+          // topic's word"), nothing is recorded and the question stays open. Never a quiet no-op (the answer would be swallowed) and
+          // never a throw (an answer that throws is tried again for 30 minutes and holds up every later one).
+          get setTopicAutonomy() {
+            return topicsLive()
+              ? (topic: AskRef, autonomy: 'own' | 'ask', proof: { answerId: string }, meta: RequestMeta) =>
+                  fields.setTopicAutonomy(needer.id, topic, autonomy, proof, meta)
+              : undefined;
+          },
         })),
       },
     };

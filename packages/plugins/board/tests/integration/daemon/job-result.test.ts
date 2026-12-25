@@ -5,7 +5,7 @@ import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import type { Instant } from '@ferretry/std';
-import { RoundRoles } from '../../../contract/index.ts';
+import { Course, RoundRoles } from '../../../contract/index.ts';
 import { triage } from '../../unit/work/fixtures.ts';
 import { as, boot, makeTask } from './harness.ts';
 
@@ -31,14 +31,13 @@ const loopsSaying = (watched: () => readonly string[]) =>
   implementDaemon(
     definePlugin({
       ...{ id: 'rounds', title: 'Rounds (fake)', version: '5.0.0', api: 5, core: false, kinds: [] },
-      hooks: { takes: [{ hook: RoundRoles }] },
+      hooks: { takes: [{ hook: RoundRoles }, { hook: Course }] },
     }),
     {
       build: () => ({
         hooks: {
-          'board.round-roles': () => [
-            { id: 'rounds', item: { liveRoles: async () => [], watched: async () => watched() } },
-          ],
+          'board.round-roles': () => [{ id: 'rounds', item: {} }],
+          'board.course': () => [{ id: 'rounds', item: { open: async () => watched() } }],
         },
       }),
     },
@@ -195,7 +194,7 @@ describe('a tiny job', () => {
     expect(w.items()).toHaveLength(1);
     const [item] = w.items();
     expect(item?.title).toBe('Done: Fix the typing mistake');
-    expect(item?.why).toBe('Finished without a loop.');
+    expect(item?.why).toBe('It is finished.');
     expect(item?.context).toBe('nova says: The word is right now. I read the page again.');
     expect(JSON.stringify(item)).not.toMatch(/nobody|reviewed|looked/iu);
 
@@ -263,7 +262,7 @@ describe('a tiny job', () => {
     await w.quiet();
     const [item] = w.items();
     if (item === undefined) throw new Error('there is no item');
-    expect(item.why).toBe('The change lies in the folder, not committed. Finished without a loop.');
+    expect(item.why).toBe('The change lies in the folder, not committed. It is finished.');
     const before = (await w.read()).length;
     await w.ownerAnswer(item.id, 'commit-it');
     const answer = w.asks.answers.filter(each => each.ask === item.id).at(-1);
@@ -299,6 +298,15 @@ describe('a tiny job', () => {
     expect(await w.stageNow()).toBe('done');
     await w.sweep();
     expect(w.items()).toHaveLength(0);
+    await w.host.stop();
+  });
+
+  test('with Loops switched off nothing can watch it: it ends by itself just the same', async () => {
+    const w = await world('make', 'tiny', [], true);
+    await w.raisesItself();
+    await w.turnEnds();
+    await w.quiet();
+    expect(await w.stageNow()).toBe('done');
     await w.host.stop();
   });
 
@@ -338,12 +346,14 @@ describe('a tiny job', () => {
     await w.sweep();
     expect(await w.stageNow()).toBe('done');
     await w.host.stop();
-    const off = await world('make', 'tiny', [], true);
-    await off.raisesItself();
-    await off.turnEnds();
-    await off.quiet();
-    expect(await off.stageNow()).toBe('work');
-    await off.host.stop();
+    const broken = await world('make', 'tiny', [], true, () => {
+      throw new Error('the watches cannot be read');
+    });
+    await broken.raisesItself();
+    await broken.turnEnds();
+    await broken.quiet();
+    expect(await broken.stageNow()).toBe('work');
+    await broken.host.stop();
   });
 
   test('an older Got it and a change git cannot see: the Board’s item comes', async () => {
