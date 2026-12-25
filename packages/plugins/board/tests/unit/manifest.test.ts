@@ -104,7 +104,7 @@ describe('board manifest', () => {
       'board.work-dispatch',
       'board.loop-now',
     ]);
-    expect(Object.keys(manifest.uses ?? {})).toEqual(['projects', 'conversation', 'usage']);
+    expect(Object.keys(manifest.uses ?? {})).toEqual(['projects', 'conversation', 'usage', 'places']);
   });
   test('state files are the cards database, the boards, the sweep, the lines for stopped ferrets, the answers cursor, the review marks, the loop answers, the watch and the planning skill, all format 1', () => {
     expect(manifest.data.state.map(file => [file.path, file.format])).toEqual([

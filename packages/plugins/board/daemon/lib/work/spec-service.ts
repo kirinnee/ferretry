@@ -36,10 +36,12 @@ import {
   type OpenWorkWire,
   type WorkSupersedeRequest,
   MAX_EARLIER_MILESTONES,
+  MAX_WORK_SPEC_BYTES,
   WorkSpecResponseSchema,
   approvalInputOf,
   boundMoved,
   formatTaskRef,
+  specBytes,
   specPhaseFacts,
   supersede as planSupersede,
   tinyAndClear,
@@ -52,9 +54,11 @@ import {
   shapeMakeSpec,
   validateSpec,
   whoApproves,
+  withAdded,
   workLaneOfTask,
   workSpecOf,
 } from '../../../contract/index.ts';
+import type { PlacePlanLine } from '@ferretry/core-asks/contract';
 import type { BoardCaller } from '../board/authority.ts';
 import { BoardError, BoardUnavailableError } from '../board/errors.ts';
 import { BoardIndex } from '../board/graph.ts';
@@ -179,6 +183,8 @@ export interface SpecEffects {
    * he is asked, as ever.
    */
   hisPress?(task: Task, ferret: string): Promise<HisPress | undefined>;
+  /** What other plugins add to the plan of `task` while this version of it is written (`places`); it never rejects. Absent: nobody adds. */
+  planLines?(task: Task, version: number, markdown: string): Promise<readonly PlacePlanLine[]>;
 }
 
 /** The two things a write asks about the rounds: are they in use, and where could their CI checks run. */
@@ -316,8 +322,8 @@ export class SpecService {
       // of that form and every fault of the fit section come in ONE answer with what is missing.
       const rounds = await this.shapedOrRefusal(held, work, fitted.markdown);
       this.requireComplete(work, request.markdown, fitted.faults, rounds.refusal);
-      const markdown = rounds.markdown;
       const version = (work.spec?.version ?? 0) + 1;
+      const markdown = await this.added(held, version, rounds.markdown);
       // A bound the discovery or an earlier rewrite crossed stays crossed until a yes settles it.
       const next: WorkBlock = {
         ...work,
@@ -356,6 +362,13 @@ export class SpecService {
       await this.asks.withdraw(specEntry(id, done.version - 1), 'superseded').catch(() => undefined);
     if (done.current) await this.ensureAsks(done.task, caller);
     return await this.withNext(done, caller);
+  }
+
+  /** The plan with what other plugins add to it, in the text that is stored and approved. Lines that no longer fit into a plan are left out. */
+  private async added(task: Task, version: number, markdown: string): Promise<string> {
+    const lines = (await this.effects.planLines?.(task, version, markdown)) ?? [];
+    const text = withAdded(markdown, lines);
+    return specBytes(text) <= MAX_WORK_SPEC_BYTES ? text : markdown;
   }
 
   /** The answer with the next step in it, for a ferret whose plan was just taken: "at work" alone was read as "build it yourself". */
@@ -520,7 +533,9 @@ export class SpecService {
           ? { markdown: old.markdown ?? '', changes: [], after: '' }
           : await this.shapedOrRefusal(held, work, fitted.markdown);
       this.requireComplete(work, request.markdown ?? old.markdown ?? '', fitted?.faults ?? [], rounds.refusal);
-      const text = rounds.markdown;
+      // A plan kept as it was is not asked about again: what plugins added to it stands in its text.
+      const text =
+        fitted === undefined ? rounds.markdown : await this.added(held, plan.newVersion.version, rounds.markdown);
       await this.requireNoLoop(held);
       // The old version's build and proof are history now: the new spec stands on none of it.
       const { milestones: earlierMilestones, ...stripped } = voided(work);

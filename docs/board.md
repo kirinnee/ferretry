@@ -1472,6 +1472,10 @@ merged by the owner. Git accounts reads the topic's word from here
 (the merge gate and the task's effective topic) and stores nothing: [secrets.md](secrets.md), "A ferret merges only with
 consent".
 
+### What other plugins add to a plan
+
+Any plugin can add lines to a plan, a text to the start of the ferret and a sentence after a verb: [places.md](places.md).
+
 ### How a plan fits the open work
 
 A make plan that is not quick and not tiny has a section `## Fits with the open work` (owner's wish, 19 Dec: "figure out ALL the

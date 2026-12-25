@@ -30,7 +30,8 @@ import { assemble, type BoardDefs, machineIdOf } from './wiring.ts';
 import { type BoardCaller, BoardError, BOARD_SWEEP_INTERVAL_MS, cardWaits } from './lib/board/index.ts';
 import { boardRoutes } from './routes/board.ts';
 import { topicRoutes } from './routes/topics.ts';
-import { workRoutes, workSubsystem } from './routes/work.ts';
+import { boardPlaces } from './places.ts';
+import { withPlaces, workRoutes, workSubsystem } from './routes/work.ts';
 import { findRoutes } from './routes/find.ts';
 import { workPlanRoutes } from './routes/work-plan.ts';
 import { workUnitsRoutes } from './routes/work-units.ts';
@@ -97,9 +98,11 @@ export default implementDaemon(manifest, {
     };
     // The planner is built after the world (it reads its store); a write before then has nothing to wake.
     let kickPlanner = (): void => undefined;
+    const places = boardPlaces(() => ctx.uses.places.current());
     const world = assemble({
       kernel,
       asks: ctx.needs.asks,
+      places,
       ferrets: ctx.needs.ferrets,
       projects: () => ctx.uses.projects.current(),
       conversation: () => ctx.uses.conversation.current(),
@@ -332,7 +335,7 @@ export default implementDaemon(manifest, {
     return {
       routes: {
         ...boardRoutes(acting),
-        ...workRoutes(workSubsystem(world.work, world.spec)),
+        ...workRoutes(withPlaces(workSubsystem(world.work, world.spec), places)),
         ...findRoutes({
           page: query => world.find.page(query),
           delta: query => world.find.delta(query),
@@ -366,7 +369,12 @@ export default implementDaemon(manifest, {
         // Off until the owner names an age; a read that fails keeps every ferret live.
         'session.archive-keeps': () => [{ id: 'board', item: boardArchiveKeeps(service) }],
         // What a launch's compaction texts say of the ferret's task (core's frame, Board's words), only while Board is on.
-        'launch.parts': () => boardLaunchParts(kernel, stateOf('planning-skill')),
+        'launch.parts': () =>
+          boardLaunchParts(kernel, stateOf('planning-skill'), {
+            focusOf: async ferret => await world.focus.focusOf(ferret),
+            get: async id => await world.store.get(id),
+            places,
+          }),
         // A turn ended (Conversation): the turn-end check.
         'turn.ended': async payload => {
           await world.turnEnded(payload.ferret);
