@@ -166,6 +166,37 @@ describe('a ferret’s own pane', () => {
     should(await ferretClearPane(refused.ferrets).key('f1', 'Escape', () => true)).equal(false);
   });
 
+  it('should answer true for a key that MAY have been typed (a rejected write, an unconfirmed one), false only for a proved refusal', async () => {
+    const seamOf = (key: () => Promise<unknown>) => ({
+      harness: async () => ({
+        form: { capture: async () => ({ ok: true, value: { visible: 'the screen', blocking: 'dialog' } }), key },
+      }),
+    });
+    const keyOf = async (key: () => Promise<unknown>): Promise<boolean> =>
+      await ferretClearPane(seamOf(key) as unknown as Pick<FerretsApi, 'harness'>).key('f1', 'Enter', () => true);
+    should(await keyOf(async () => Promise.reject(new Error('send-keys timed out')))).equal(true);
+    should(await keyOf(async () => ({ ok: false, error: { unconfirmed: true, stranded: false } }))).equal(true);
+    should(await keyOf(async () => ({ ok: false, error: { refused: 'held' } }))).equal(false);
+    should(await keyOf(async () => ({ ok: true, value: undefined }))).equal(true);
+  });
+
+  it('should answer the same for the launch-bound key: a rejection or an unconfirmed result is true, a proved refusal false', async () => {
+    const paneOf = (keyOnly: () => Promise<unknown>) =>
+      ferretClearPane({
+        harness: async () => ({
+          form: { capture: async () => ({ ok: true, value: { visible: 'the screen', blocking: 'dialog' } }), keyOnly },
+        }),
+      } as unknown as Pick<FerretsApi, 'harness'>);
+    const only = { launch: 'l1', confirm: async () => true };
+    should(await paneOf(async () => Promise.reject(new Error('timed out'))).key('f1', 'Enter', () => true, only)).equal(true);
+    should(
+      await paneOf(async () => ({ ok: false, error: { unconfirmed: true, stranded: false } })).key('f1', 'Enter', () => true, only),
+    ).equal(true);
+    should(
+      await paneOf(async () => ({ ok: false, error: { refused: 'launch_changed', reason: 'x' } })).key('f1', 'Enter', () => true, only),
+    ).equal(false);
+  });
+
   it('should re-read the pane at the write, and press nothing unless the frame it reads passes the guard', async () => {
     // Arrange
     const guarded = formOf();
