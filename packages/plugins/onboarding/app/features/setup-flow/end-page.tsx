@@ -46,6 +46,7 @@ export function EndPage({
   unsaved = [],
   runtimesRead = 'made',
   onRetry,
+  retrying = false,
   away = false,
   machine = 'This machine',
   onLeave,
@@ -63,6 +64,8 @@ export function EndPage({
   /** Answers the machine did not take: each is named as the setup names it, with one button that sends them all again. */
   readonly unsaved?: readonly Unsaved[];
   readonly onRetry?: () => void;
+  /** Try again was pressed and has not begun yet. */
+  readonly retrying?: boolean;
   /** The machine has not been online for a while: the page says so, and what is left goes on by itself when it is back. */
   readonly away?: boolean;
   /** The machine's name: on a phone, "this machine" could be the phone. */
@@ -115,7 +118,7 @@ export function EndPage({
             ? 'It is offline. Stay on this page: your answers are saved as soon as it is back.'
             : 'It is offline. This page goes on by itself when it is back.',
       }
-    : unsaved.length > 0 && unsure && !failedRead
+    : unsaved.length > 0 && !failedRead
       ? { title: 'Setup is partly done', line: 'Some of your answers are not saved yet.' }
       : unsure
         ? { title: 'Done', line: failedRead ? "Could not check this machine's runtimes." : 'Checking this machine…' }
@@ -130,7 +133,7 @@ export function EndPage({
     <StepPageFrame
       title={heading.title}
       line={heading.line}
-      pose={unsure || waiting ? 'think' : left.length === 0 ? 'cheer' : 'sit'}
+      pose={unsure || waiting ? 'think' : left.length === 0 && unsaved.length === 0 ? 'cheer' : 'sit'}
       {...(onBack === undefined ? {} : { back: { onClick: onBack } })}
       next={{ label: opens?.label ?? 'Open this machine', plain: waiting, onClick: home }}
     >
@@ -148,7 +151,7 @@ export function EndPage({
               ))}
             </ul>
             {waiting ? null : (
-              <Button size="sm" onClick={onRetry} data-flow-retry-save="">
+              <Button size="sm" busy={retrying} onClick={onRetry} data-flow-retry-save="">
                 {notSaved.length === 1 ? 'Try again' : 'Try all again'}
               </Button>
             )}
