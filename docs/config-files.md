@@ -938,6 +938,7 @@ autoMigrate:
   waitMinutes: 10 # a move by itself waits this long for the ferret’s background jobs to end
   maxMovesPerHour: 1 # 1 to 6, per ferret
   minHeadroomPercent: 20 # 0 to 90: a target must have at least this share of its quota left
+  nearLimitPercent: 95 # 50 to 100: a login this full (5-hour or weekly window) has its idle ferrets moved; 100 = off. By hand only (the form does not offer it): a version before this one refuses a file that names it
 ```
 
 - **When.** `rate_limited`: the sweep finds the ferret waiting on a usage limit. `login_ended`: the ferret's login expired
@@ -1009,7 +1010,8 @@ ago)` (or `unknown (never read)`) instead. An unknown login ranks **below** ever
   like one of the ferret's jobs, and is stopped too.**
 - **Held for the owner:** switching it on, switching `forceStopBackground` on, adding a trigger or a target
   (including a named target where any login was allowed, or going back from a list to any login), raising
-  `maxMovesPerHour`, lowering `minHeadroomPercent`, and raising `staleAfterMs`.
+  `maxMovesPerHour`, lowering `minHeadroomPercent`, lowering `nearLimitPercent` (more moves, earlier), and raising
+  `staleAfterMs`.
 
 Every move, hold and failure is a `failover` under Recent triggers by `auto`, with the login it left and the one
 it went to, and is counted in Insights › Warden. The moves are kept in the Warden's own `auto-migrate.json`, which the sweep keeps under one lock, so the
@@ -1093,15 +1095,57 @@ against today's cap — even with the LLM layer off, because the owner asked. `G
 a thin read of the Warden's own open notifications on this machine's live ferrets — never a second list —
 with a degraded banner when a board, the reports or the sweep could not be read.
 
+## The `build:` block of the loop settings
+
+`loops.yaml` (the machine) and `loop-projects/<id>.yaml` (one project) may carry a `build:` block beside their other keys: the numbers of the rebuild loop
+([loops-rebuild.md](loops-rebuild.md) names each key and its default). A key a project names replaces the machine's, key by key (the three `minutes` one by one); a key nobody names is the
+default. A file without the block reads exactly as before, and a key that is not in the block is refused.
+
+**What is held for the owner:** a number going DOWN applies at once (`rounds`, `thinkAfter`, `sentBack`, `minutes.builder`, `minutes.reviewer`, `minutes.other`).
+Everything else waits for a confirm: any of them going up, `makers`, `areas`, `loop`, `engine` and the command list `quickFix` (a command runs as the lead, so a
+list is judged as one value and its commands are never quoted in the sentence). The two files are judged differently. The machine file is compared with the defaults a missing block means. A project's block REPLACES the machine's values, and the project's own file cannot see the machine's, so a default is no yardstick for it: in a project file every key of `build:` that is new or changed waits, except a number that goes down from the number the same file had. That holds for a FIRST project file too, so a first file with fewer rounds waits as well: nothing can tell a file written before the first start from one an agent wrote a minute ago. Confirm it as any held
+edit: `fy config confirm <file>`, or Settings › Files with a passkey. There is no settings page: a ferret or a person edits the file.
+
 ## Settings that are saved but not in effect
 
 A few money and authority keys are accepted and kept but **have no effect yet on what they describe**. Each file that holds one gets ONE warning
 (`fy config check`, Settings › Files, and the Allow screen of a held change), in plain words: "Not in effect yet: how many lesson miners one run may start (maxMinersPerRun). This version does not use it; a later update may, with the value that stands here." (several keys: "does not use them" and "the values that stand here"; the update is never promised, so a high amount written today is not a safe yes) It names only keys that are not at their default, so a file that never touched them is quiet, and it says what does hold. A
 key goes on this list only with two proofs: the trace of why it has no effect (no code reads it, or what reads it is wired so that it does nothing), and a
-test where changing the value changes nothing. One proof is "not sure" and gets no warning. The list today: `lessons.yaml` `enabled`, `intervalMinutes`, `maxMinersPerRun` and
-`minSpawnGapMinutes` (nothing schedules a scan); `loops.yaml` `usdPerDay`, `runsPerDay`, `startsPerMinute` and `queueMax`; `loop-projects/<id>.yaml` `run.usd`, `perLoop.usdPerDay`, `perLoop.runsPerDay`, `perLoop.maxRuns`, `perLoop.concurrent`, `usdPerDay`, `runsPerDay`, `haltAfter` and `selfHalt` (only `concurrentRuns` and `run.minutes` are read); a `loops/<name>.yaml` that is on (nothing starts a run from a loop file); `packs.yaml` `decision` and `jev.usdPerDay`; `gate.yaml` `security.memberUnlockDays` (the
-registry reads its own in `registries.yaml`); `warden.yaml` `autoMove.forceStopBackground: true` (the Warden stops no background job; it waits `autoMove.waitMinutes` for them to end by themselves and does not move a ferret while background jobs that block the move are still running). A page that draws one of them says "not in
-effect yet" beside it. No stored value is dropped.
+test where changing the value changes nothing. One proof is "not sure" and gets no warning. The list is the table below. A page that draws one of them says "not in effect yet" beside it. No stored value is dropped.
+
+### The list
+
+The one place the keys are listed, one key a row, so that work which makes a setting real takes exactly its own row out. The note is made where the last column says; a hold or a confirm page (and `fy config confirm`) shows it too. A value that EQUALS the default says nothing, though it is just as unread: a note names only a value that differs, because only that one promises something.
+
+| File                           | Setting nothing reads                                                         | Note made in                                                           |
+| ------------------------------ | ----------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| `lessons.yaml`                 | `maxMinersPerRun`                                                             | `packages/plugins/lessons/contract/config.ts` (NOT_IN_EFFECT_WORDS)    |
+| `lessons.yaml`                 | `minSpawnGapMinutes`                                                          | `packages/plugins/lessons/contract/config.ts` (NOT_IN_EFFECT_WORDS)    |
+| `lessons.yaml`                 | enabled (only the status view reads it)                                       | `packages/plugins/lessons/contract/config.ts` (NOT_IN_EFFECT_WORDS)    |
+| `lessons.yaml`                 | intervalMinutes (only the status view reads it)                               | `packages/plugins/lessons/contract/config.ts` (NOT_IN_EFFECT_WORDS)    |
+| `loops.yaml`                   | `usdPerDay`                                                                   | `packages/plugins/loops/contract/not-in-effect.ts` (MACHINE_DEAD_KEYS) |
+| `loops.yaml`                   | `runsPerDay`                                                                  | `packages/plugins/loops/contract/not-in-effect.ts` (MACHINE_DEAD_KEYS) |
+| `loops.yaml`                   | `startsPerMinute`                                                             | `packages/plugins/loops/contract/not-in-effect.ts` (MACHINE_DEAD_KEYS) |
+| `loops.yaml`                   | `queueMax`                                                                    | `packages/plugins/loops/contract/not-in-effect.ts` (MACHINE_DEAD_KEYS) |
+| `loop-projects/<project>.yaml` | `run.usd`                                                                     | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
+| `loop-projects/<project>.yaml` | `perLoop.usdPerDay`                                                           | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
+| `loop-projects/<project>.yaml` | `perLoop.runsPerDay`                                                          | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
+| `loop-projects/<project>.yaml` | `perLoop.maxRuns`                                                             | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
+| `loop-projects/<project>.yaml` | `perLoop.concurrent`                                                          | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
+| `loop-projects/<project>.yaml` | `haltAfter`                                                                   | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
+| `loop-projects/<project>.yaml` | `selfHalt`                                                                    | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
+| `loop-projects/<project>.yaml` | `usdPerDay`                                                                   | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
+| `loop-projects/<project>.yaml` | `runsPerDay`                                                                  | `packages/plugins/loops/contract/not-in-effect.ts` (PROJECT_DEAD_KEYS) |
+| `packs.yaml`                   | `decision`                                                                    | `packages/plugins/packs/contract/config.ts:29-42`                      |
+| `packs.yaml`                   | `jev.usdPerDay`                                                               | `packages/plugins/packs/contract/config.ts:29-42`                      |
+| `warden.yaml`                  | `autoMove.waitMinutes`                                                        | `packages/plugins/warden/contract/wire.ts:291-302`                     |
+| `warden.yaml`                  | `autoMove.forceStopBackground: true` (the Warden stops no background job)     | `packages/plugins/warden/contract/wire.ts:291-302`                     |
+| `gate.yaml`                    | `security.memberUnlockDays` (the registry reads its own in `registries.yaml`) | `packages/core/gate/contract/gate-config.ts:257-266`                   |
+| `loops/<name>.yaml`            | a loop that is `on` (nothing starts a run from a loop file)                   | the loops plugin notes (PR 4805)                                       |
+
+A launch flag the launch decides itself (a permission flag) is saved and dropped at every start: the sentence of `launchFlagsLoosen` in `packages/plugins/claude-code/contract/launch-flags.ts` and its Codex twin say so.
+
+**Read, but with no warning yet** (no test proves the reading, so no note is made): `agenda.yaml` `deadlineWarnHours`, `harness-ferretry.yaml` `resumeCutTurn` and `showApps`, `warden.yaml` `providerOutage`.
 
 ## Copy and Export
 

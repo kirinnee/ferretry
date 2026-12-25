@@ -16,7 +16,7 @@ class Ledger {
   readonly windows: Record<string, { micros: number; calls: number; unpricedCalls: number }> = {};
   spend(atIso: string, dollars: number): void {
     const bucket = Math.floor(Date.parse(atIso) / WINDOW_BUCKET_MS) * WINDOW_BUCKET_MS;
-    const key = `${String(bucket)}|liftoff|claude-opus-5-5`;
+    const key = `${String(bucket)}|office|claude-opus-5-5`;
     const held = this.windows[key] ?? { micros: 0, calls: 0, unpricedCalls: 0 };
     this.windows[key] = {
       micros: held.micros + dollars * 1_000_000,
@@ -57,8 +57,8 @@ function serviceOver(
   remembered: Readonly<Record<string, Pause>>[] = [],
 ): BudgetService {
   const meter = new SpendMeter({
-    ferrets: async () => [{ id: 's1', login: 'liftoff', running: true }],
-    history: async () => ['liftoff'],
+    ferrets: async () => [{ id: 's1', login: 'office', running: true }],
+    history: async () => ['office'],
     archived: () => [],
     read: async ids =>
       new Map(
@@ -81,7 +81,7 @@ function serviceOver(
       world.republished += 1;
     },
     liveSessions: async agents => world.live.filter(session => agents.has(session.agent)),
-    recentSession: async () => ({ id: 's0', name: 'old', agent: 'liftoff' }),
+    recentSession: async () => ({ id: 's0', name: 'old', agent: 'office' }),
     ...(world.movable === undefined
       ? {}
       : {
@@ -127,11 +127,11 @@ function serviceOver(
 const freshWorld = (): World => ({
   now: Date.parse('2026-10-30T12:00:00Z'),
   config: {
-    logins: [{ id: 'liftoff', budget: { daily: { trigger: 40, hard: 60 } }, agents: ['liftoff'] }],
+    logins: [{ id: 'office', budget: { daily: { trigger: 40, hard: 60 } }, agents: ['office'] }],
   },
   live: [
-    { id: 's1', name: 'hadi', agent: 'liftoff' },
-    { id: 's2', name: 'marin', agent: 'liftoff' },
+    { id: 's1', name: 'hadi', agent: 'office' },
+    { id: 's2', name: 'marin', agent: 'office' },
     { id: 's3', name: 'other', agent: 'home' },
   ],
   republished: 0,
@@ -154,27 +154,27 @@ describe('BudgetService, a tick that could not measure', () => {
   it('should keep a restored pause and read the amount as partial when the ferrets cannot be read', async () => {
     const world = { ...freshWorld(), unreadable: true };
     const remembered: Readonly<Record<string, Pause>>[] = [];
-    const service = serviceOver(world, new Ledger(), { liftoff: RESTORED }, remembered);
+    const service = serviceOver(world, new Ledger(), { office: RESTORED }, remembered);
 
     await service.tick();
     await service.tick();
 
-    should(service.holds()).eql({ liftoff: RESTORED });
-    should(service.view('liftoff')).match({ partial: true, measured: true });
-    should(remembered.at(-1)).eql({ liftoff: RESTORED });
+    should(service.holds()).eql({ office: RESTORED });
+    should(service.view('office')).match({ partial: true, measured: true });
+    should(remembered.at(-1)).eql({ office: RESTORED });
   });
 
   it('should lift a restored pause once a tick has measured the login completely and it is under its limits', async () => {
     const world = { ...freshWorld(), unreadable: true };
-    const service = serviceOver(world, new Ledger(), { liftoff: RESTORED });
+    const service = serviceOver(world, new Ledger(), { office: RESTORED });
     await service.tick();
-    should(service.holds()).eql({ liftoff: RESTORED });
+    should(service.holds()).eql({ office: RESTORED });
 
     world.unreadable = false;
     await service.tick();
 
     should(service.holds()).eql({});
-    should(service.view('liftoff')?.partial).equal(undefined);
+    should(service.view('office')?.partial).equal(undefined);
     // And a later unreadable tick does not bring the old pause back.
     world.unreadable = true;
     await service.tick();
@@ -184,13 +184,13 @@ describe('BudgetService, a tick that could not measure', () => {
   it('should not keep a restored pause past its reset, nor for a login whose budget was removed', async () => {
     const reset = { ...freshWorld(), unreadable: true, now: Date.parse('2026-10-31T00:30:00Z') };
     const afterReset = serviceOver(reset, new Ledger(), {
-      liftoff: { ...RESTORED, resetsAtMs: Date.parse('2026-10-31T00:00:00Z') },
+      office: { ...RESTORED, resetsAtMs: Date.parse('2026-10-31T00:00:00Z') },
     });
     await afterReset.tick();
     should(afterReset.holds()).eql({});
 
     const removed = { ...freshWorld(), unreadable: true };
-    const service = serviceOver(removed, new Ledger(), { liftoff: RESTORED });
+    const service = serviceOver(removed, new Ledger(), { office: RESTORED });
     removed.config = { logins: [] };
     await service.tick();
     should(service.holds()).eql({});
@@ -200,9 +200,9 @@ describe('BudgetService, a tick that could not measure', () => {
     const world = freshWorld();
     const ledger = new Ledger();
     ledger.spend('2026-10-30T09:00:00Z', 45);
-    const service = serviceOver(world, ledger, { liftoff: { ...RESTORED, level: 'over_hard', limitUsd: 60 } });
+    const service = serviceOver(world, ledger, { office: { ...RESTORED, level: 'over_hard', limitUsd: 60 } });
     await service.tick();
-    should(service.holds().liftoff).match({ level: 'over_trigger', limitUsd: 40 });
+    should(service.holds().office).match({ level: 'over_trigger', limitUsd: 40 });
   });
 });
 
@@ -215,8 +215,8 @@ describe('BudgetService', () => {
     await service.tick();
     should(world.republished).equal(1);
     should(service.holds()).eql({});
-    should(service.view('liftoff')).match({ level: 'ok', measured: true, timeZone: 'UTC', timeZoneSet: false });
-    should(service.view('liftoff')?.daily).match({ trigger: 40, hard: 60, spentUsd: 10, level: 'ok' });
+    should(service.view('office')).match({ level: 'ok', measured: true, timeZone: 'UTC', timeZoneSet: false });
+    should(service.view('office')?.daily).match({ trigger: 40, hard: 60, spentUsd: 10, level: 'ok' });
     await service.tick();
     should(world.republished).equal(1);
 
@@ -224,7 +224,7 @@ describe('BudgetService', () => {
     ledger.spend('2026-10-30T10:00:00Z', 31);
     await service.tick();
     should(world.republished).equal(2);
-    should(service.holds().liftoff).match({ period: 'daily', level: 'over_trigger', limitUsd: 40 });
+    should(service.holds().office).match({ period: 'daily', level: 'over_trigger', limitUsd: 40 });
     should(world.stopped).eql([]);
     should(world.notices).eql([]);
     // More spend under the hard limit moves no hold, so nothing is published again.
@@ -242,11 +242,11 @@ describe('BudgetService', () => {
     should(world.stopped).eql(['s1', 's2']);
     // The cause record says WHY: the login's spend cap, naming the login and the limit. NOT the amount: other ferrets can read it.
     should(world.reasons).eql(
-      Array(2).fill('login spend limit: "liftoff" is past its hard limit of $60.00 this day on this machine'),
+      Array(2).fill('login spend limit: "office" is past its hard limit of $60.00 this day on this machine'),
     );
     should(world.notices).have.length(1);
     should(world.notices[0]).match({
-      login: 'liftoff',
+      login: 'office',
       period: 'daily',
       spentUsd: 61,
       hardUsd: 60,
@@ -255,11 +255,11 @@ describe('BudgetService', () => {
       resetsAtMs: Date.parse('2026-10-31T00:00:00Z'),
     });
     should(world.notices[0]?.stopped.map(session => session.name)).eql(['hadi', 'marin']);
-    should(world.told).eql(['liftoff|daily|2026-10-30T00:00:00.000Z']);
-    should(service.view('liftoff')?.level).equal('over_hard');
+    should(world.told).eql(['office|daily|2026-10-30T00:00:00.000Z']);
+    should(service.view('office')?.level).equal('over_hard');
 
     // A ferret that started anyway is stopped too, and the owner is not told again.
-    world.live.push({ id: 's4', name: 'late', agent: 'liftoff' });
+    world.live.push({ id: 's4', name: 'late', agent: 'office' });
     await service.tick();
     should(world.stopped).eql(['s1', 's2', 's4']);
     should(world.notices).have.length(1);
@@ -281,7 +281,7 @@ describe('BudgetService', () => {
     await service.tick();
     should(world.notices).have.length(1);
     should(world.notices[0]?.stopped.map(session => session.name)).eql(['hadi', 'marin']);
-    should(world.told).eql(['liftoff|daily|2026-10-30T00:00:00.000Z']);
+    should(world.told).eql(['office|daily|2026-10-30T00:00:00.000Z']);
 
     // And once it went, it is not said again.
     await service.tick();
@@ -306,7 +306,7 @@ describe('BudgetService', () => {
     await serviceOver(world, ledger).tick();
     should(world.notices).have.length(1);
     // The daemon restarts: a new service, the same told record.
-    world.live.push({ id: 's5', name: 'resumed', agent: 'liftoff' });
+    world.live.push({ id: 's5', name: 'resumed', agent: 'office' });
     await serviceOver(world, ledger).tick();
     should(world.notices).have.length(1);
     should(world.stopped).containEql('s5');
@@ -332,14 +332,14 @@ describe('BudgetService', () => {
     };
     const lapsed: Pause = { ...held, resetsAtMs: Date.parse('2026-10-30T00:00:00Z') };
     const remembered: Readonly<Record<string, Pause>>[] = [];
-    const service = serviceOver(world, ledger, { liftoff: held, home: lapsed }, remembered);
+    const service = serviceOver(world, ledger, { office: held, home: lapsed }, remembered);
     // Before the first count: a publish now still holds the login.
-    should(service.holds()).eql({ liftoff: held });
+    should(service.holds()).eql({ office: held });
     ledger.spend('2026-10-30T09:00:00Z', 45);
     await service.tick();
-    should(service.holds().liftoff).match({ level: 'over_trigger' });
+    should(service.holds().office).match({ level: 'over_trigger' });
     should(remembered).have.length(1);
-    should(Object.keys(remembered[0] ?? {})).eql(['liftoff']);
+    should(Object.keys(remembered[0] ?? {})).eql(['office']);
   });
 
   it('should stop the ferrets past a hard limit even while the fleet will not publish', async () => {
@@ -368,7 +368,7 @@ describe('BudgetService', () => {
     ledger.spend('2026-10-30T09:00:00Z', 45);
     await service.tick();
     const held = service.holds();
-    should(held.liftoff).match({ level: 'over_trigger' });
+    should(held.office).match({ level: 'over_trigger' });
     const published = world.republished;
     const working = world.config;
     world.config = undefined as unknown as BudgetConfig;
@@ -420,8 +420,8 @@ describe('BudgetService', () => {
     ledger.spend('2026-10-30T05:00:00Z', 45);
     const service = serviceOver(world, ledger);
     await service.tick();
-    should(service.view('liftoff')).match({ timeZone: 'America/Los_Angeles', timeZoneSet: true, level: 'ok' });
-    should(service.view('liftoff')?.daily?.resetsAt).equal('2026-10-31T07:00:00.000Z');
+    should(service.view('office')).match({ timeZone: 'America/Los_Angeles', timeZoneSet: true, level: 'ok' });
+    should(service.view('office')?.daily?.resetsAt).equal('2026-10-31T07:00:00.000Z');
   });
 
   it('should hold nothing and read nothing for a machine with no budget', async () => {
@@ -430,7 +430,7 @@ describe('BudgetService', () => {
     const service = serviceOver(world, new Ledger());
     await service.tick();
     should(service.holds()).eql({});
-    should(service.view('liftoff')).be.undefined();
+    should(service.view('office')).be.undefined();
   });
 });
 
@@ -439,11 +439,11 @@ describe('BudgetService, a restored pause and the limit it was made for', () => 
     // Restored at $40; the owner has raised the trigger to $400; one ferret is not read (the amount is partial).
     const world = { ...freshWorld(), unreadable: true };
     world.config = {
-      logins: [{ id: 'liftoff', budget: { daily: { trigger: 400, hard: 600 } }, agents: ['liftoff'] }],
+      logins: [{ id: 'office', budget: { daily: { trigger: 400, hard: 600 } }, agents: ['office'] }],
     };
     const ledger = new Ledger();
     ledger.spend('2026-10-30T09:00:00Z', 50);
-    const service = serviceOver(world, ledger, { liftoff: RESTORED });
+    const service = serviceOver(world, ledger, { office: RESTORED });
 
     await service.tick();
 
@@ -452,11 +452,11 @@ describe('BudgetService, a restored pause and the limit it was made for', () => 
 
   it('should keep a restored pause whose limit is still the configured one while a ferret is not read', async () => {
     const world = { ...freshWorld(), unreadable: true };
-    const service = serviceOver(world, new Ledger(), { liftoff: RESTORED });
+    const service = serviceOver(world, new Ledger(), { office: RESTORED });
 
     await service.tick();
 
-    should(service.holds()).eql({ liftoff: RESTORED });
+    should(service.holds()).eql({ office: RESTORED });
   });
 });
 
@@ -478,7 +478,7 @@ describe('BudgetService, requests with no price', () => {
 
     await service.tick();
 
-    should(service.view('liftoff')).match({ unpriced: 2, requests: 3, level: 'over_hard' });
+    should(service.view('office')).match({ unpriced: 2, requests: 3, level: 'over_hard' });
     should(world.stopped).eql(['s1', 's2']);
     should(world.reasons[0]).not.containEql('61');
     should(world.notices[0]?.unpriced).equal(2);
@@ -500,22 +500,22 @@ describe('BudgetService, requests with no price', () => {
 
     await service.tick();
 
-    should(service.view('liftoff')).match({ unpriced: 5, requests: 6, level: 'ok' });
+    should(service.view('office')).match({ unpriced: 5, requests: 6, level: 'ok' });
   });
 });
 
 describe('budgetNoticeText', () => {
   const notice: BudgetNotice = {
-    anchor: { id: 's1', name: 'hadi', agent: 'liftoff' },
-    login: 'liftoff',
+    anchor: { id: 's1', name: 'hadi', agent: 'office' },
+    login: 'office',
     period: 'daily',
     spentUsd: 61.234,
     hardUsd: 60,
     resetsAtMs: Date.parse('2026-10-31T07:00:00Z'),
     timeZone: 'America/Los_Angeles',
     stopped: [
-      { id: 's1', name: 'hadi', agent: 'liftoff' },
-      { id: 's2', name: 'marin', agent: 'liftoff' },
+      { id: 's1', name: 'hadi', agent: 'office' },
+      { id: 's2', name: 'marin', agent: 'office' },
     ],
     failed: [],
     alternative: 'home',
@@ -523,20 +523,20 @@ describe('budgetNoticeText', () => {
 
   it('should say the spend is at least the figure, and the limit may have acted late, when it is a floor', () => {
     for (const patch of [{ unpriced: 1 }, { partial: true as const }]) {
-      const text = budgetNoticeText({ ...notice, ...patch }, 'fy', 'Liftoff EC2');
-      should(text.summary).match(/spent at least \$61\.23 today on Liftoff EC2/u);
+      const text = budgetNoticeText({ ...notice, ...patch }, 'fy', 'Office EC2');
+      should(text.summary).match(/spent at least \$61\.23 today on Office EC2/u);
       should(text.body).match(/Some use is not counted, so the hard limit may have acted late\./u);
     }
-    should(budgetNoticeText(notice, 'fy', 'Liftoff EC2').body).not.match(/acted late/u);
+    should(budgetNoticeText(notice, 'fy', 'Office EC2').body).not.match(/acted late/u);
   });
 
   it('should name the spend on this machine, the ferrets stopped and the way forward', () => {
-    const text = budgetNoticeText(notice, 'fy', 'Liftoff EC2');
+    const text = budgetNoticeText(notice, 'fy', 'Office EC2');
     should(text.ref).equal(budgetNoticeRef(notice));
-    should(text.title).equal('liftoff hit its $60.00 daily spend limit');
+    should(text.title).equal('office hit its $60.00 daily spend limit');
     should([text.limit, text.resets]).eql(['$60.00', 'Sat 12:00 AM PDT']);
-    should(text.body).match(/raise the limit: `fy login budget liftoff --daily-hard <amount>`/u);
-    should(text.summary).match(/\$61\.23 today on Liftoff EC2, past its \$60\.00 hard limit/u);
+    should(text.body).match(/raise the limit: `fy login budget office --daily-hard <amount>`/u);
+    should(text.summary).match(/\$61\.23 today on Office EC2, past its \$60\.00 hard limit/u);
     should(text.body).match(/Stopped, with their turns saved: :hadi, :marin\./u);
     should(text.body).match(/such as home, or raise the limit\. It resets Sat 12:00 AM PDT\./u);
     should(text.body).match(/Ferretry does not move them for you\./u);
@@ -591,7 +591,7 @@ describe('budgetNoticeText', () => {
     ];
     for (const [label, patch] of cases) {
       for (const zone of [undefined, 'Asia/Singapore']) {
-        const text = budgetNoticeText({ ...notice, ...patch }, 'fy', 'Liftoff EC2', zone);
+        const text = budgetNoticeText({ ...notice, ...patch }, 'fy', 'Office EC2', zone);
         const row = rowOf(text.body);
         const alternative = 'alternative' in patch ? patch.alternative : notice.alternative;
         const way =
@@ -620,7 +620,7 @@ describe('budgetNoticeText', () => {
       'Could not stop yet (tried again every minute): :hadi.',
       'Ferretry does not move them for you.',
       'resume them with `fy resume <id>`',
-      'raise the limit: `fy login budget liftoff --daily-hard <amount>` (a raise waits for your confirmation)',
+      'raise the limit: `fy login budget office --daily-hard <amount>` (a raise waits for your confirmation)',
     ])
       should(text.body).containEql(fact);
   });

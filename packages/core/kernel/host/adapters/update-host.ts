@@ -5,15 +5,17 @@
  */
 import { closeSync, openSync } from 'node:fs';
 import { mkdir, realpath } from 'node:fs/promises';
-import { dirname, isAbsolute, join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { ExecutableFacts, UpdateHostPort, UpdateLaunchOutcome } from '../../contract/ports.ts';
+import { launchedFolder } from '../launched-folder.ts';
 import { pluginStateRoot } from '../state/state-port.ts';
 
 /**
- * The client verb the launch runs: `<fy> update --run --to <target> --report <file>` (lead decision, batch 2 #1).
- * `update` is the fy shell's own verb, so it works with Updates off; `--run` is the transaction itself, not the plan.
+ * The client verb the launch runs: `<fy> update --run --yes --to <target> --report <file>`. `update` is the fy shell's own
+ * verb, so it works with Updates off. `--yes` is the consent the person gave in the app: the child has no terminal to ask at,
+ * and without it every update from the app ends as "Pass --yes to confirm off a terminal". It allows no newer major.
  */
-const UPDATE_LAUNCH_VERB: readonly string[] = Object.freeze(['update', '--run']);
+const UPDATE_LAUNCH_VERB: readonly string[] = Object.freeze(['update', '--run', '--yes']);
 
 /** The client verb a restart launch runs: `<fy> daemon restart` (ferrets keep running through it). */
 const RESTART_LAUNCH_VERB: readonly string[] = Object.freeze(['daemon', 'restart']);
@@ -96,9 +98,7 @@ export function updateHostFor(options: UpdateHostOptions): (plugin: string, file
     const compiled = facts.main.startsWith('/$bunfs/');
     /** Starts `<fy> <verb…>` detached, its output appended to the plugin's declared log. */
     const launch = async (verb: readonly string[]): Promise<UpdateLaunchOutcome> => {
-      // THE LAUNCHED PATH IS argv0 when absolute: the install's link, not the store path behind it.
-      const launched = isAbsolute(facts.argv0) ? facts.argv0 : facts.execPath;
-      const client = join(dirname(launched), options.binary);
+      const client = join(launchedFolder(facts), options.binary);
       try {
         // today's ensureDirectory(dirname(report), 0o700)
         const logFile = join(directory, files.log);

@@ -6,13 +6,14 @@ import { PullsPort } from '@ferretry/plugin-pulls/contract';
 import { AgendaPort } from '@ferretry/plugin-agenda/contract';
 import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
 import { PlacementPort } from '@ferretry/plugin-terminals/contract';
+import { UsagePort } from '@ferretry/plugin-usage/contract';
 import { definePlugin } from '@ferretry/kernel/manifest';
 import {
   DecisionPort,
   LOOP_CEILING_CONFIG,
   LOOP_PROJECTS_CONFIG,
   LOOPS_CONFIG,
-  LOOPS_STORE,
+  LOOPS_STATE,
   LoopsPort,
   WATCH_CONFIG,
 } from './contract/index.ts';
@@ -52,6 +53,7 @@ export default definePlugin({
     placement: PlacementPort,
     runtimes: RuntimesPort,
     decisions: DecisionPort,
+    usage: UsagePort,
   },
   provides: { loops: LoopsPort },
 
@@ -63,7 +65,7 @@ export default definePlugin({
   instructions: [{ id: 'loops', text: 'instructions/loops.md', when: { role: 'lead' } }],
 
   data: {
-    state: [LOOPS_STORE],
+    state: [...LOOPS_STATE],
     config: [LOOPS_CONFIG, LOOP_PROJECTS_CONFIG, LOOP_CEILING_CONFIG, WATCH_CONFIG],
     ...data,
   },
@@ -80,6 +82,6 @@ export default definePlugin({
     spawn: ['git', 'sh', 'curl', 'env', 'systemd-run', 'ionice', 'taskpolicy', 'nice'],
     network: [],
     secrets: [],
-    roots: ['work'],
+    roots: ['work', 'worktrees'],
   },
 });

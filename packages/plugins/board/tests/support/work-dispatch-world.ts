@@ -2,7 +2,7 @@ import {
   type BoardConfig,
   BoardConfigSchema,
   type Task,
-  type RoundRolesSource,
+  type TaskCourse,
   type TaskId,
   type WorkBlock,
   type WorkDispatchTaker,
@@ -110,7 +110,7 @@ export const world = async (tasks: readonly Task[], config: unknown = {}, ferret
     retrySend: async () => ({ fate: 'delivered' }),
   };
   /** Who runs rounds (the round-roles sources) and who takes a make task's orders: a test fills them. */
-  const sources: RoundRolesSource[] = [];
+  const sources: TaskCourse[] = [];
   const takers: WorkDispatchTaker[] = [];
   const rig = await boardDbRig();
   rigs.push(rig);
@@ -127,7 +127,7 @@ export const world = async (tasks: readonly Task[], config: unknown = {}, ferret
     config: (): BoardConfig => BoardConfigSchema.parse({ work: { dispatch: 'on', ...(config as object) } }),
     usage: () => undefined,
     projects: () => ({ find: async () => ({ path: '/work/p' }) }) as never,
-    roundRoles: () => sources,
+    course: () => sources,
     zone: 'UTC',
   });
   const dispatch: WorkDispatchNeeds = {

@@ -8,6 +8,7 @@ import type { KernelPorts } from '@ferretry/kernel/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import {
   formatTaskRef,
+  type ResultRepairTaker,
   type RoundRolesSource,
   type Task,
   type TaskId,
@@ -31,7 +32,7 @@ import { type HisPress, hisPressFor, smallAndSafe } from './lib/work/his-press.t
 import { specEntry } from './lib/work/spec-service.ts';
 import type { WorkPorts } from './lib/work/stage-service.ts';
 import { type ResultNeeds, resultWiring } from './job-result-wiring.ts';
-import { inWords } from './unreviewed-wiring.ts';
+import { changeOf, inWords } from './unreviewed-wiring.ts';
 
 /** How much of a task's history is read to count in. */
 const HISTORY = 200;
@@ -62,14 +63,20 @@ export interface BuiltFirstNeeds {
   readonly ownerAskedLoop?: ResultNeeds['ownerAskedLoop'];
   readonly whyNoRounds?: ResultNeeds['whyNoRounds'];
   readonly roundRoles: () => readonly RoundRolesSource[];
+  /** The tasks something still runs on (`board.course`); it throws when a source cannot say. */
+  readonly openOn: () => Promise<readonly string[]>;
   /** The other rule about work nobody looked at: its item, its topic, its look at the rounds, and its step before a move. */
   readonly unreviewed: {
-    readonly asks: Pick<UnreviewedAsks, 'raise' | 'state' | 'openUnder'>;
+    readonly asks: Pick<UnreviewedAsks, 'raise' | 'state' | 'openUnder' | 'raisedSince'>;
     readonly topicOf: (task: Task) => Promise<string>;
     readonly rounds: (task: Task) => Promise<RoundsHere>;
     readonly beforeMove: (id: TaskId, request: WorkStageRequest, caller: BoardCaller) => Promise<void>;
   };
+  /** Moves a tiny task whose result he has to done. Absent: none ends by itself. */
+  readonly resultTold?: (id: TaskId) => Promise<void>;
   readonly note: (id: TaskId, text: string, requestId: string) => Promise<void>;
+  /** Whoever repairs the small notes of a loop's result: the first taker of `board.result-repair`. */
+  readonly repairer?: () => ResultRepairTaker | undefined;
   readonly tell: (ferret: string, text: string, key: string, about: AlertAbout) => Promise<void>;
   readonly warn: (message: string) => void;
 }
@@ -173,35 +180,39 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
       raise: async (entry, task, kind, name, facts) => {
         const plan = kind === 'before';
         const none = facts.noRounds;
+        // Loops off: what is missing is a plan, and nothing here may offer a second look.
+        const off = none === 'off';
         await needs.unreviewed.asks.raise(entry, {
           task,
           topic: await needs.unreviewed.topicOf(task),
-          about: 'Built, nobody looked',
-          premise: `${name} built something that nobody reviewed.`,
+          about: off ? 'Built with no plan' : 'Built, nobody looked',
+          premise: `${name} built something ${off ? 'with no plan you said yes to' : 'that nobody reviewed'}.`,
           context: [
             plan
-              ? `${name} changed files in its folder, but the task has no plan you said yes to.`
+              ? `${name} changed files in its folder, but the task has no plan${off ? ' yet' : ' you said yes to'}.`
               : 'Your yes to the plan stands, but its rounds were never started.',
             `The Board sent ${name} back twice, and nothing came of it. What was written is still there.`,
           ]
             // As a list: the page runs plain lines together.
             .map(line => `- ${line}`)
             .join('\n'),
-          whereWeAre: `${inWords(task)} stands where it was, and nobody else is looking at it.`,
+          whereWeAre: `${inWords(task)} stands where it was${off ? '' : ', and nobody else is looking at it'}.`,
           presses: [
             {
               id: REVIEW_IT,
-              label: 'Have it reviewed',
+              label: off ? 'Have it planned' : 'Have it reviewed',
               detail: plan
-                ? none === undefined
-                  ? 'You get a short plan for your yes, then somebody else builds and checks it.'
-                  : `You get a short plan for your yes. No review can run here: ${none === 'off' ? 'rounds are switched off' : NO_ROUNDS_REASON[none]}.`
+                ? off
+                  ? 'You get a short plan for your yes, then it is finished.'
+                  : none === undefined
+                    ? 'You get a short plan for your yes, then somebody else builds and checks it.'
+                    : `You get a short plan for your yes. No review can run here: ${NO_ROUNDS_REASON[none]}.`
                 : 'Somebody else builds it from the plan and checks it.',
             },
             { id: LEAVE_OPEN, label: 'Leave it', detail: 'Nothing moves, and nothing is taken back.' },
           ],
           recommended: REVIEW_IT,
-          why: 'Only the ferret that wrote it has seen it.',
+          why: off ? 'A plan says what is built before you say yes.' : 'Only the ferret that wrote it has seen it.',
           after: `${name} is told what you pressed.`,
         });
       },
@@ -219,9 +230,22 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
     now: () => needs.kernel.clock.nowMs(),
     standing: needs.standing,
     find: needs.asks,
+    change: changeOf(needs.kernel, needs.ferrets),
+    ...(needs.resultTold === undefined
+      ? {}
+      : {
+          tinyDone: {
+            heldBy: needs.heldBy,
+            finish: needs.resultTold,
+            watched: needs.openOn,
+          },
+        }),
     asks: needs.unreviewed.asks,
     topicOf: needs.unreviewed.topicOf,
     ...(needs.withoutLoop === undefined ? {} : { withoutLoop: needs.withoutLoop }),
+    ...(needs.repairer === undefined ? {} : { repairer: needs.repairer }),
+    note: needs.note,
+    loopsOff: () => needs.roundRoles().length === 0,
     ...(needs.ownerAskedLoop === undefined ? {} : { ownerAskedLoop: needs.ownerAskedLoop }),
     ...(needs.whyNoRounds === undefined ? {} : { whyNoRounds: needs.whyNoRounds }),
   });
@@ -232,6 +256,8 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
       results.moved(move.card);
       publish(move);
     },
+    /** A loop passed a task and hands in its result: the one item, at once (`work.loopResult`). */
+    handIn: results.handIn,
     /** Whether this rule judged the turn (see {@link BuiltFirstService.turnEnded}); one turn end of a ferret at a time. */
     turnEnded: async (ferret: string): Promise<boolean> =>
       await serial.run(ferret, async () => {

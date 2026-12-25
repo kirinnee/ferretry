@@ -12,6 +12,7 @@ import type {
   TaskView,
   Progress,
 } from './wire.ts';
+import type { LoopResult, LoopResultHanded } from './work-result.ts';
 import type { RoundMoved, RoundPass, RoundTrip } from './work-round.ts';
 import type { WindowEnd, WindowEnded } from './work-window.ts';
 
@@ -60,6 +61,12 @@ export interface BoardApi {
    * caller works cannot make it skip or repeat another (paging with `cardsPage` can). Not limited to a page.
    */
   orphanedCards(): Promise<OrphanedTasks>;
+  /**
+   * When the board's sweep last reminded each open task's ferret (task id to instant): the sweep's own mark, which a reminder that
+   * woke the ferret leaves untouched on the card. A task the sweep never reminded, or that closed, is not in it. A daemon-side read
+   * for the Warden's stuck-work list, no route.
+   */
+  remindedAt(): Promise<Readonly<Record<string, string>>>;
   /** Daemon-only wait-list read: every open card/target pair, without pagination that could falsely close a wait. */
   cardWaits(): Promise<readonly CardWait[]>;
   /**
@@ -114,9 +121,15 @@ export interface BoardApi {
      */
     roundsRunning(tasks: readonly TaskId[]): Promise<void>;
     /**
+     * Work (the loop's result): the loop passed a task and hands in what the owner is to read. The board raises its one result item AT
+     * ONCE, before the task is built, under the time of the pass: told twice, it is one item, and the item the built task would get is
+     * not raised again. Same answer and throw rules as {@link roundPassed}. Optional like the rest of `work`.
+     */
+    loopResult?(task: TaskId, result: LoopResult): Promise<Result<LoopResultHanded, BoardRefusal>>;
+    /**
      * Loop or no loop (`state/board/loops.json`, decided at triage): `'yes'` or `'no'`, `undefined` when none was decided or the file cannot be read
      * (then a review is asked for as before). The loops plugin reads it before it starts a run: a `'no'` is the owner's or the ferret's word that no loop
-     * builds this task, so none starts. A run that is active already is not ended by it: whoever says no is told to end it (`fy round stop`).
+     * builds this task, so none starts. An active run of today's loop is not ended by it: whoever says no is told to end it (`fy round stop`); the rebuild loop ends its own.
      */
     loopOf(task: TaskId): Promise<'yes' | 'no' | undefined>;
   };

@@ -7,18 +7,19 @@
  *  - `config/loops.yaml`                 the machine safety ceiling (absent: the defaults in `limits.ts`)
  */
 import { defineConfig } from '@ferretry/kernel/contract';
-import {
-  DEFAULT_MACHINE_LOOP_CEILING,
-  DEFAULT_PROJECT_LOOP_SETTINGS,
-  DEFAULT_RUN_MINUTES,
-  type MachineLoopCeiling,
-  MachineLoopCeilingSchema,
-  type ProjectLoopSettings,
-  ProjectLoopSettingsSchema,
-} from './limits.ts';
+import { DEFAULT_MACHINE_LOOP_CEILING, DEFAULT_PROJECT_LOOP_SETTINGS, DEFAULT_RUN_MINUTES } from './limits.ts';
 import { type LoopFile, LoopFileSchema } from './loop-file.ts';
 import { loopFileNotes, machineCeilingNotes, projectSettingsNotes } from './not-in-effect.ts';
-import { loopFileLoosens, MACHINE_CEILING_RULES, PROJECT_SETTINGS_RULES, settingsLoosens } from './loosens.ts';
+import { loopFileLoosens, MACHINE_CEILING_RULES, PROJECT_SETTINGS_RULES } from './loosens.ts';
+import {
+  MachineSettingsFileSchema,
+  type MachineSettingsFile,
+  type ProjectSettingsFile,
+  ProjectSettingsFileSchema,
+  projectBuildLoosens,
+  rebuildLoosens,
+  settingsFileLoosens,
+} from './rebuild-block.ts';
 
 /** The file name of a loop under `config/loops/`, without `.yaml`: also the `slug` of its row. */
 export const LOOP_SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/u;
@@ -40,8 +41,8 @@ export const LOOPS_CONFIG = defineConfig({
  * unnamed one as {@link DEFAULT_RUN_MINUTES}: a number above that gives every repeating loop of the project more time, so it waits for the owner.
  */
 const repeatingLoopRaise = (
-  before: ProjectLoopSettings | undefined,
-  after: ProjectLoopSettings | undefined,
+  before: ProjectSettingsFile | undefined,
+  after: ProjectSettingsFile | undefined,
 ): readonly string[] => {
   const now = after?.run.minutes;
   return before?.run.minutes === undefined && now !== undefined && now > DEFAULT_RUN_MINUTES
@@ -52,10 +53,10 @@ const repeatingLoopRaise = (
 export const LOOP_PROJECTS_CONFIG = defineConfig({
   collection: 'loop-projects',
   name: LOOP_PROJECT_NAME_PATTERN,
-  schema: ProjectLoopSettingsSchema,
+  schema: ProjectSettingsFileSchema,
   axis: 'configure',
-  loosens: (before: ProjectLoopSettings | undefined, after: ProjectLoopSettings | undefined) => [
-    ...settingsLoosens(PROJECT_SETTINGS_RULES, DEFAULT_PROJECT_LOOP_SETTINGS)(before, after),
+  loosens: (before: ProjectSettingsFile | undefined, after: ProjectSettingsFile | undefined) => [
+    ...settingsFileLoosens(PROJECT_SETTINGS_RULES, DEFAULT_PROJECT_LOOP_SETTINGS, projectBuildLoosens)(before, after),
     ...repeatingLoopRaise(before, after),
   ],
   notes: projectSettingsNotes,
@@ -63,9 +64,9 @@ export const LOOP_PROJECTS_CONFIG = defineConfig({
 
 export const LOOP_CEILING_CONFIG = defineConfig({
   file: 'loops.yaml',
-  schema: MachineLoopCeilingSchema,
+  schema: MachineSettingsFileSchema,
   axis: 'configure',
-  loosens: (before: MachineLoopCeiling | undefined, after: MachineLoopCeiling | undefined) =>
-    settingsLoosens(MACHINE_CEILING_RULES, DEFAULT_MACHINE_LOOP_CEILING)(before, after),
+  loosens: (before: MachineSettingsFile | undefined, after: MachineSettingsFile | undefined) =>
+    settingsFileLoosens(MACHINE_CEILING_RULES, DEFAULT_MACHINE_LOOP_CEILING, rebuildLoosens)(before, after),
   notes: machineCeilingNotes,
 });

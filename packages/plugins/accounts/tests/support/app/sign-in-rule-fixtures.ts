@@ -22,10 +22,10 @@ const EXPIRES = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
 const STAGE_EXPIRES = '2026-11-01T10:00:00.000Z';
 
 export const sitePlace: Place = { kind: 'site', domains: ['github.com'], match: [] };
-export const sudoPlace: Place = { kind: 'terminal', tool: 'sudo', host: 'kirin-box' };
+export const sudoPlace: Place = { kind: 'terminal', tool: 'sudo', host: 'studio-box' };
 
 const usage = { count: 0 };
-const device = { deviceId: 'fy_device_id_AAAAAAAAAAAAAAAAAAAAAA', device: 'Kirin’s phone' };
+const device = { deviceId: 'fy_device_id_AAAAAAAAAAAAAAAAAAAAAA', device: 'Sam’s phone' };
 
 /**
  * The usual hand-made rule of the UI's tests: sudo on a box (the password only, root). Since W1-12b only sudo, su and
@@ -37,8 +37,8 @@ export const handRule = (extra: Partial<SignInRuleView> = {}): SignInRuleView =>
     id: RULE_ID,
     revision: 1,
     signIn: SITE_SIGN_IN,
-    account: { id: 'SUDO_BOX', label: 'kirin' },
-    username: 'kirin',
+    account: { id: 'SUDO_BOX', label: 'sam' },
+    username: 'sam',
     place: sudoPlace,
     fields: ['password'],
     totp: false,
@@ -59,7 +59,7 @@ export const pageRule = (extra: Partial<SignInRuleView> = {}): SignInRuleView =>
     revision: 1,
     signIn: SITE_SIGN_IN,
     account: { id: 'GITHUB_WORK', label: 'github work' },
-    username: 'kirin@atomi.cloud',
+    username: 'sam@acorn.example',
     place: sitePlace,
     fields: ['username', 'password'],
     totp: false,
@@ -99,8 +99,8 @@ export const terminalRule = (extra: Partial<SignInRuleView> = {}): SignInRuleVie
     id: RULE_ID_2,
     revision: 1,
     signIn: SUDO_SIGN_IN,
-    account: { id: 'SUDO_BOX', label: 'kirin' },
-    username: 'kirin',
+    account: { id: 'SUDO_BOX', label: 'sam' },
+    username: 'sam',
     place: sudoPlace,
     fields: ['password'],
     totp: false,
@@ -144,7 +144,7 @@ export const stagedRule = (extra: Partial<SignInRuleStaged> = {}, facts: StageWo
     stageExpiresAt: STAGE_EXPIRES,
     ...extra,
   } as const;
-  const username = facts.username ?? (base.place.kind === 'site' ? 'kirin@atomi.cloud' : undefined);
+  const username = facts.username ?? (base.place.kind === 'site' ? 'sam@acorn.example' : undefined);
   const codeKey = facts.codeKey ?? ((base.fields as readonly string[]).includes('totp') ? CODE_KEY : undefined);
   const words = signInRuleWords({
     ...base,
@@ -157,12 +157,12 @@ export const stagedRule = (extra: Partial<SignInRuleStaged> = {}, facts: StageWo
 /** A terminal stage lasts a day, the most a daemon stages for sudo without a longer pick, and never past 7. */
 export const machineStage = (
   extra: Partial<SignInRuleStaged> = {},
-  facts: StageWordFacts = { username: 'kirin' },
+  facts: StageWordFacts = { username: 'sam' },
 ): SignInRuleStaged =>
   stagedRule(
     {
       signIn: SUDO_SIGN_IN,
-      account: { id: 'SUDO_BOX', label: 'kirin' },
+      account: { id: 'SUDO_BOX', label: 'sam' },
       place: sudoPlace,
       fields: ['password'],
       root: true,

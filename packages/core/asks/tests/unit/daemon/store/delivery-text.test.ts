@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { deliveryText } from '../../../../daemon/lib/delivery-text.ts';
+import { deliveryText } from '../../../../contract/v2/index.ts';
 
 test('an approval tells the ferret what the owner said, with its reference and title', () => {
   expect(deliveryText('^A12', 'Ship it?', { effect: 'approve' }, 'host')).toBe(
@@ -125,4 +125,13 @@ test('a to-do read with the form fields too says the steps once: no "(skipped)" 
       open: ['C'],
     }),
   ).toBe('The owner answered ^A13 (Three jobs): sent, not everything is done\ndone: «A», «B»\nstill open: «C»');
+});
+
+test('a pressed Commit it says whose changes are meant, before what he wrote; no other press does', () => {
+  const said = (choice: string, more: object = {}) =>
+    deliveryText('^A8', 'Seed labels tidied', { effect: 'choose', choice, ...more } as never, 'host');
+  expect(said('commit-it', { text: 'on a branch please' })).toBe(
+    'The owner answered ^A8 (Seed labels tidied): chose\ncommit-it\nCommit what you changed for it in your folder, and nothing else there.\non a branch please',
+  );
+  expect(said('leave-it')).toBe('The owner answered ^A8 (Seed labels tidied): chose\nleave-it');
 });

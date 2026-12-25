@@ -73,7 +73,8 @@ import {
 } from './assess.ts';
 import { type Checkpoint, CheckpointSchema, runCheckpoint } from './checkpoint.ts';
 import { stoppedWhen, tripKey, tripOutcome } from './breaker.ts';
-import { forLead, type Placement, passWords, tripWords } from './lead-words.ts';
+import { HELPERS_LINE } from './ended-leads.ts';
+import { forLead, helpersWords, type Placement, passWords, tripWords } from './lead-words.ts';
 import { passPull, runPullUrl } from './pull.ts';
 import { readPlacement } from './placement.ts';
 import { QUICK_FIX_SLOT, quickFixDue, quickFixPrompt, quickFixTools } from './quick-fix.ts';
@@ -100,7 +101,10 @@ import {
 } from './prompts.ts';
 import { withOwnerWords } from './owner-words.ts';
 import { type DesignDecision, isAnswered, MAX_LAUNCH_FAILURES } from './design-store.ts';
+import { firstLaunchId, idOfNextLaunch, launchNumber } from './start-again.ts';
+import type { RunFamily } from './run-family.ts';
 import type { RunStore } from './run-store.ts';
+import type { LoopElsewhere } from '../rebuild/ports.ts';
 import { type StepOutcome, type WaitReason, waits } from './step-outcome.ts';
 
 export interface RunnerDeps {
@@ -114,6 +118,9 @@ export interface RunnerDeps {
   readonly commands: RoundCommands;
   readonly wake: RoundWake;
   readonly limits: RoundLimits;
+  readonly elsewhere?: LoopElsewhere | undefined; // the rebuild loop: it steps and stops the runs it owns
+  /** Stops what an ended run leaves behind: its roles and everybody started below them (`run-family.ts`). */
+  readonly family: Pick<RunFamily, 'look' | 'helpersOf'>;
   readonly nowMs: () => number;
   readonly warn: (what: string, detail: Readonly<Record<string, string | number | boolean | null | undefined>>) => void;
 }
@@ -324,8 +331,8 @@ export class RoundRunner {
   readonly #waitedForRoom = new Set<string>();
   /** Observed time of an unbroken SURE refusal, by request id (memory only: a restart begins the count again). */
   readonly #certainSince = new Map<string, { readonly ms: number; readonly at: number }>();
-  /** Answers of a request id that a failed launch used up, by id: three of them make the round missed. */
-  readonly #burnt = new Map<string, number>();
+  /** Why the last launch of a seat failed, by the seat's first request id (memory only): the note of a missed round says it. */
+  readonly #launchWhy = new Map<string, string>();
 
   /** The line of a run whose step fails every time: its own file. */
   readonly #failing: StepFailing;
@@ -343,9 +350,10 @@ export class RoundRunner {
     return { stuck: this.#failing.stuckRuns(), recovered: this.#failing.recovered() };
   }
 
-  /** One pass over every active run, then the outbox. A run that fails is warned about and left for the next tick; the others still move. */
+  /** One pass over every active run, then the outbox, beside a look at the ferrets of the runs that ended. A run that fails is warned about and left for the next tick; the others still move. */
   async tick(): Promise<void> {
     for (const run of await this.deps.runs.active()) {
+      if (this.deps.elsewhere?.owns(run) === true) continue;
       try {
         await this.#failing.looked(run, await this.step(run));
       } catch (error) {
@@ -353,7 +361,10 @@ export class RoundRunner {
         await this.#failing.failed(run);
       }
     }
+    // Beside each other: a helper that is slow to stop never makes the lead wait for the news.
+    const stops = this.deps.family.look();
     await this.deliverOutbox();
+    await stops;
   }
 
   // ── one step of one run ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -572,11 +583,13 @@ export class RoundRunner {
         await ledger.progress(entry, { built });
         current = { ...entry, built };
       }
+      const move = JSON.parse(built) as { moved: boolean; reason?: string };
       // The small notes are counted from the ledger at the moment of telling: the stored message never carries them (an older build refuses a row with a key it does not know).
-      const small = smallNotesOf((await readRoundLedger(this.deps.rounds, entry, undefined)).rounds).length;
+      const small = async () => smallNotesOf((await readRoundLedger(this.deps.rounds, entry, undefined)).rounds).length;
+      const told = await this.deps.elsewhere?.passWords(entry, message.sha, move);
       // Where the work lives is read from git at the moment of telling, and never stored: a stored row carries no key an older build does not know.
-      const placed = await readPlacement(this.deps, entry.task, message.sha);
-      text = this.passText(entry, JSON.parse(built) as { moved: boolean; reason?: string }, message, small, placed);
+      const placed = async () => await readPlacement(this.deps, entry.task, message.sha);
+      text = told ?? this.passText(entry, move, message, await small(), await placed());
     }
     if (message.type === 'trip') {
       // The Board moves first, and what it answered is KEPT at once (its own part of the row): a retry then never asks the Board
@@ -717,6 +730,8 @@ export class RoundRunner {
       const refusal = typeof started.error === 'string' ? started.error : started.error.sentence;
       const certain = typeof started.error !== 'string' && 'certain' in started.error;
       const burnt = typeof started.error !== 'string' && 'over' in started.error;
+      // The launch's own sentence, said once, at the answer that first heard it was over; a replayed answer says only that it is over.
+      const own = typeof started.error !== 'string' && 'launch' in started.error ? started.error.launch : undefined;
       this.deps.warn('a round role could not start', {
         task: run.task,
         n: step.round.n,
@@ -728,7 +743,10 @@ export class RoundRunner {
       // A computer that has no room now is not a failed launch: it never counts toward a missed round (it is a wait named by its cause,
       // and after 45 minutes the owner gets an item). Busy = wait, never counted, never given up.
       const busy = busyCauseOf(refusal);
-      if (intent.role === 'design-reviewer' && busy === undefined) await this.deps.rounds.designs.launchFailed(run);
+      // A failed launch counts ONCE for the design reviewer: when it is first told (a plain answer or an `over` that carries its own sentence);
+      // the stock `over` of the next look is the same launch heard again.
+      if (intent.role === 'design-reviewer' && busy === undefined && (!burnt || own !== undefined))
+        await this.deps.rounds.designs.launchFailed(run);
       // A busy line on the run is true only while the refusals say so.
       if (busy === undefined) await this.#failing.notBusy(run);
       else {
@@ -743,15 +761,39 @@ export class RoundRunner {
       const seen = this.#certainSince.get(intent.requestId);
       const ms = (seen?.ms ?? 0) + (seen === undefined ? 0 : Math.min(30_000, Math.max(0, now - seen.at)));
       if (busy === undefined && certain) this.#certainSince.set(intent.requestId, { ms, at: now });
-      const count = busy === undefined && burnt ? (this.#burnt.get(intent.requestId) ?? 0) + 1 : 0;
-      if (busy === undefined && burnt) this.#burnt.set(intent.requestId, count);
-      if (busy === undefined && ((certain && ms >= CERTAIN_REFUSAL_MS) || (burnt && count >= MAX_LAUNCH_FAILURES))) {
+      // A launch that FAILED (the program showed no box in time) is tried again under a NEW request id, up to `MAX_LAUNCH_FAILURES` real
+      // launches, then the round is missed. ONLY `over` says that nothing of the launch lives (the ferret is recorded stopped, `start_failed`,
+      // with no terminal held): any other refusal (busy, a login's limit, a launch whose terminal cannot be checked) behaves as before, so
+      // there are never two living builders in one folder. The new id is written and the seat is launched at the NEXT look: one launch per look.
+      if (busy === undefined && burnt) {
+        const first = firstLaunchId(intent.requestId);
+        if (own !== undefined) this.#launchWhy.set(first, own);
+        const next = idOfNextLaunch(intent.requestId);
+        if (next === undefined) {
+          const why = this.#launchWhy.get(first);
+          this.#launchWhy.delete(first);
+          return await this.missed(
+            step,
+            `the ${intent.role} could not be started, tried ${String(MAX_LAUNCH_FAILURES)} times${why === undefined ? '' : `: ${why}`}`,
+            intent.role === 'design-reviewer',
+          );
+        }
+        // Only the run that holds the seat writes it: a stop, a newer run or a moved visit changes nothing and starts nothing.
+        if (!(await this.deps.ledger.startAgain(intent, next))) return;
+        this.deps.warn('a round role is started again after a launch that failed', {
+          task: run.task,
+          n: step.round.n,
+          role: intent.role,
+          launch: launchNumber(next),
+          why: own ?? refusal,
+        });
+        return waits('start-refused');
+      }
+      if (busy === undefined && certain && ms >= CERTAIN_REFUSAL_MS) {
         this.forgetRefusals(intent.requestId);
         return await this.missed(
           step,
-          burnt
-            ? `the ${intent.role} could not be started: its request id was used by a launch that failed`
-            : `the ${intent.role} could not be started: ${refusal}`,
+          `the ${intent.role} could not be started: ${refusal}`,
           intent.role === 'design-reviewer',
         );
       }
@@ -790,7 +832,6 @@ export class RoundRunner {
 
   private forgetRefusals(requestId: string): void {
     this.#certainSince.delete(requestId);
-    this.#burnt.delete(requestId);
   }
 
   /** Whether the lead's folder is on `head` right now (a head that cannot be read is not). */
@@ -1354,6 +1395,7 @@ export class RoundRunner {
             ...passPull(step.facts.prs, step.run.config, head),
           },
         },
+        ...(await this.helpersLine(step.run, { round: step.round.n, visit })),
       ],
     );
   }
@@ -1366,8 +1408,34 @@ export class RoundRunner {
       step.run,
       step.round.state === 'closed' ? undefined : epoch,
       { state: 'tripped', reason: tripOutcome(trip).text, at: this.deps.nowMs() },
-      [tripLine({ round: step.round.n, visit, recipient: step.run.lead }, trip)],
+      [
+        tripLine({ round: step.round.n, visit, recipient: step.run.lead }, trip),
+        ...(await this.helpersLine(step.run, { round: step.round.n, visit })),
+      ],
     );
+  }
+
+  /**
+   * Told ONCE, in the same write as the run's end: a short message to the lead with who stops, and a note on the task with every name and
+   * folder. Nobody to stop: no line.
+   */
+  private async helpersLine(
+    run: RoundRunRow,
+    at: Pick<OutboxEntry, 'round' | 'visit'>,
+  ): Promise<readonly OutboxEntry[]> {
+    const helpers = await this.deps.family.helpersOf(run);
+    if (helpers.length === 0) return [];
+    const named = helpers.map(each => (each.folder === undefined ? each.name : `${each.name} (${each.folder})`));
+    const line = { ...at, terminal: true, recipient: run.lead };
+    const text = helpersWords(
+      run.task,
+      helpers.map(each => each.name),
+    );
+    const all = `The helpers that stopped with the loop, and their folders: ${named.join(', ')}.`;
+    return [
+      { ...line, kind: HELPERS_LINE, message: { type: 'text', text, note: false, wake: true } },
+      { ...line, kind: 'helpers-note', message: { type: 'text', text: all, note: true, wake: false } },
+    ];
   }
 
   /** A round in which a role never came back. It costs no round against the cap, but two of them trip the breaker. */
@@ -1424,8 +1492,9 @@ export class RoundRunner {
   // ── ending a run ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
   /**
-   * Ends a run by its own decision (a stop, a deadline, a spec that is gone or changed): every live role of the open round is
-   * asked to stop, then the run's end, the round's close and the two lines that tell it are ONE transaction.
+   * Ends a run by its own decision (a stop, a deadline, a spec that is gone or changed): the run's end, the round's close and the
+   * lines that tell it are ONE transaction. Its ferrets are stopped AFTER that (`RunFamily.look`): one that cannot be stopped now never
+   * holds the end back.
    */
   private async end(
     run: RoundRunRow,
@@ -1434,11 +1503,6 @@ export class RoundRunner {
     trip?: BreakerTrip,
   ): Promise<StepOutcome> {
     const before = await this.deps.rounds.latestRoundMeta(run.task);
-    const open = before !== undefined && before.generation === run.generation && before.state !== 'closed';
-    if (open)
-      for (const role of await this.deps.rounds.roles(run.task, before.n))
-        if ((await this.deps.ferrets.standing(role.ferret)) === 'live')
-          await this.deps.ferrets.stop(role.ferret, `rounds ended: ${reason}`);
     const at = (before: RoundMeta | undefined): Pick<OutboxEntry, 'round' | 'visit' | 'terminal' | 'recipient'> => ({
       round: before?.n ?? 0,
       visit: before?.visit ?? 0,
@@ -1455,13 +1519,16 @@ export class RoundRunner {
             },
           ]
         : [tripLine(at(before), trip)];
+    lines.push(...(await this.helpersLine(run, at(before))));
     await this.deps.ledger.decide(run, undefined, { state, reason, at: this.deps.nowMs() }, lines);
     return undefined;
   }
 
-  /** The lead's own stop (`fy round stop`): every live role is asked to stop and the run ends `stopped`. */
+  /** The lead's own stop (`fy round stop`): the run ends `stopped` and its ferrets are asked to stop now, not at the next tick. */
   async stopRun(run: RoundRunRow, reason: string): Promise<void> {
+    if (this.deps.elsewhere?.owns(run) === true) return await this.deps.elsewhere.stop(run, reason);
     await this.end(run, 'stopped', reason);
+    await this.deps.family.look();
   }
 
   /** What `start` may say about whether a config can run (the round-start rules that need no I/O). */

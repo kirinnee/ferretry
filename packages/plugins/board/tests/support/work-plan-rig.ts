@@ -1,4 +1,4 @@
-import { type RoundRole, type Task, type WorkBlock, type WorkConfig, WorkConfigSchema } from '../../contract/index.ts';
+import { type TaskWorker, type Task, type WorkBlock, type WorkConfig, WorkConfigSchema } from '../../contract/index.ts';
 import { BoardError, BoardIndex, type WriteGuard } from '../../daemon/lib/board/index.ts';
 import type { Reconciler } from '../../daemon/lib/work/reconciler.ts';
 import { WorkPlanJob } from '../../daemon/lib/work/plan-job.ts';
@@ -63,7 +63,7 @@ export const rig = (
     beforeWrite: undefined as (() => void) | undefined,
   };
   // `set.roles` says how many round ferrets a task runs: each is a distinct live ferret working that task in the rig's project
-  const roundRows = (): RoundRole[] =>
+  const roundRows = (): TaskWorker[] =>
     [...set.roles].flatMap(([task, count]) =>
       Array.from({ length: count }, (_, each) => ({
         task,

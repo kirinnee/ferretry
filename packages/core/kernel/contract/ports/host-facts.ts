@@ -36,6 +36,14 @@ export interface HostLaunchGuard {
   readonly active: boolean;
   /** The daemon's `PATH`; absent when it has none. */
   readonly searchPath?: string;
+  /**
+   * Where the client program this daemon belongs to would stand, as an absolute path: BESIDE the running daemon (the install's link,
+   * not the store path behind it). Never one found on a `PATH`: another version's client, or a ferret's own folder, could stand
+   * there. No file is looked at: whether a runnable file stands there is for the caller to ask. Absent for a daemon run from source
+   * (its folder is the runtime's, not an install), and when no name or no absolute
+   * program is known. Read when asked.
+   */
+  readonly clientProgram?: string;
 }
 
 /**
@@ -108,4 +116,11 @@ export interface HostFactsPort {
   launchGuard(): HostLaunchGuard;
   /** The neutral-launch fact (see {@link HostNeutralLaunch}); like every host fact, refused to a plugin without `permissions.hostFacts`. */
   neutralLaunch(): Promise<HostNeutralLaunch>;
+  /**
+   * The client program this daemon belongs to, as an absolute path, when a regular file this user may run stands BESIDE the running
+   * compiled daemon (the install's link, not the store path behind it): what {@link HostLaunchGuard.clientProgram} names, looked at
+   * on the disk (links followed, never run, never opened). `undefined` when none stands there, for a daemon run from source and when
+   * the host was not told. Never one found on a `PATH`. Read when asked.
+   */
+  launchedClient(): Promise<string | undefined>;
 }

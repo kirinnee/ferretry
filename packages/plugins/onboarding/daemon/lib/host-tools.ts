@@ -6,6 +6,7 @@
  * Nothing is installed and nothing is run to find a tool: a name is looked up on the daemon's search path. A tool the check could
  * not look for says `unknown`, never `missing`.
  */
+import { gitAdvice, PACKAGE_MANAGER_PROGRAMS } from '@ferretry/std';
 import type { HostPlatform, HostToolRow, HostToolsView } from '../../contract/index.ts';
 
 /** `xcode-select -p`: the Command Line Tools are there, are not, or the check could not run. */
@@ -82,32 +83,43 @@ async function tmuxRow(probe: HostProbe): Promise<HostToolRow> {
   return lacking('tmux', 'Claude Code and Codex ferrets need tmux, and it is not on this machine.', fix, row);
 }
 
+/** Which package managers are on the search path, looked up by name (nothing is run); a lookup the kernel refuses counts as absent. */
+async function managersThere(probe: HostProbe): Promise<ReadonlySet<string>> {
+  const found = await Promise.all(
+    PACKAGE_MANAGER_PROGRAMS.map(async program => ({
+      program,
+      path: await probe.which(program).catch(() => undefined),
+    })),
+  );
+  return new Set(found.filter(entry => entry.path !== undefined).map(entry => entry.program));
+}
+
 async function gitRow(probe: HostProbe): Promise<HostToolRow> {
-  const row = { id: 'git', needed: 'required' } as const;
+  const row = { id: 'git', needed: 'optional' } as const;
   const path = await probe.which('git');
+  const managers = await managersThere(probe);
+  const there = (program: string): boolean => managers.has(program);
   if (probe.platform === 'darwin') {
     // `/usr/bin/git` on a Mac is a stub that opens the Xcode install dialog when run: ask `xcode-select -p`, never run git.
     if (path !== undefined && path !== MAC_GIT_STUB)
-      return here('git', 'git is here. Projects and the board use it.', path, row);
+      return here('git', 'git is here. Branches, worktrees and pull requests use it.', path, row);
     const tools = await probe.commandLineTools();
     if (tools === 'installed')
-      return here('git', 'git is here. Projects and the board use it.', path ?? MAC_GIT_STUB, row);
+      return here('git', 'git is here. Branches, worktrees and pull requests use it.', path ?? MAC_GIT_STUB, row);
     if (tools === 'unknown')
-      return unknown('git', 'Could not tell whether git is here. Projects and the board need it.', row);
+      return unknown('git', 'Could not tell whether git is here. Branches, worktrees and pull requests need it.', row);
     return lacking(
       'git',
-      'Projects and the board need git, and this Mac has only the stub that asks to install it.',
-      'Run `xcode-select --install`, then check again.',
+      'Branches, worktrees and pull requests need git, and this Mac has only the stub that asks to install it.',
+      `${gitAdvice(there, probe.platform)} Then check again.`,
       row,
     );
   }
-  if (path !== undefined) return here('git', 'git is here. Projects and the board use it.', path, row);
+  if (path !== undefined) return here('git', 'git is here. Branches, worktrees and pull requests use it.', path, row);
   return lacking(
     'git',
-    'Projects and the board need git, and it is not on this machine.',
-    probe.platform === 'linux'
-      ? 'Install it with `sudo apt install git` (Debian, Ubuntu) or `sudo dnf install git` (Fedora).'
-      : 'Install git with your system’s package manager.',
+    'Branches, worktrees and pull requests need git, and it is not on this machine.',
+    gitAdvice(there, probe.platform),
     row,
   );
 }
@@ -188,7 +200,7 @@ export async function readHostTools(probe: HostProbe): Promise<HostToolsView> {
   };
   const tools: HostToolRow[] = [
     await guarded('tmux', 'tmux', 'required', () => tmuxRow(probe)),
-    await guarded('git', 'git', 'required', () => gitRow(probe)),
+    await guarded('git', 'git', 'optional', () => gitRow(probe)),
     await guarded('chrome', 'Chrome', 'optional', () => chromeRow(probe)),
     ...(probe.platform === 'linux' ? [await guarded('x11', 'Xvfb and x11vnc', 'optional', () => x11Row(probe))] : []),
     await guarded('cloudflared', 'cloudflared', 'optional', () => cloudflaredRow(probe)),

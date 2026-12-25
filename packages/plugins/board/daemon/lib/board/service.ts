@@ -132,6 +132,8 @@ export interface BoardServiceDependencies {
   readonly asks: TaskAskLinkSource;
   /** Which rounds passed a task, so the views can say a built task nobody else looked at. Absent: they say nothing of it. */
   readonly reviews?: Pick<ReviewMarks, 'standing' | 'snapshot'>;
+  /** Whether Loops is on: a sentence names a loop only then. Absent: on. */
+  readonly loopsOn?: () => boolean;
   /** Which tasks have a round run now (`round-runs.ts`), so the views read them under Doing. Absent: none is known. */
   readonly rounds?: { has(id: TaskId): boolean; settling?(): boolean };
   readonly changes: BoardChangeSink;
@@ -357,7 +359,7 @@ export class BoardService {
   /** Whether the task is still in New (before work), why and what to do: {@link heldInNewIn}, read from the store. */
   async heldInNew(id: TaskId): Promise<NewHold | undefined> {
     const [task] = await this.ports.store.many([id]);
-    return task === undefined ? undefined : await heldInNewIn(this.ports.store, task);
+    return task === undefined ? undefined : await heldInNewIn(this.ports.store, task, this.ports.loopsOn?.());
   }
 
   async snapshotAround(id: TaskId): Promise<Snapshot> {
@@ -678,6 +680,11 @@ export class BoardService {
     return outcome;
   }
 
+  /** The owner has the result of this tiny task and its ferret said no done (`tiny-done.ts`): it ends as with one. */
+  async resultTold(id: TaskId): Promise<void> {
+    await this.recorded.told(id);
+  }
+
   /** One action on one task. */
   async act(id: TaskId, request: TaskActionRequest, caller: BoardCaller, requestId?: string): Promise<TaskResponse> {
     // An assign is judged inside the write: a helper that is the task's assignee may hand it down (`decide`).
@@ -991,7 +998,7 @@ export class BoardService {
       ) {
         throw new BoardError(
           error.code,
-          `${error.message}; your lead holds it: claim it first: fy task claim ${formatTaskRef(task)}`,
+          `${error.message}; your lead holds it: claim it first: fy task claim ${task.id}`,
           error.allowed,
         );
       }
@@ -1020,11 +1027,11 @@ export class BoardService {
     return await this.claimCommand(caller, task);
   }
 
-  /** `fy task claim &F12` when the caller may claim the task; `undefined` when it may not. */
+  /** `fy task claim F12` when the caller may claim the task; `undefined` when it may not. */
   private async claimCommand(caller: BoardCaller, task: Task): Promise<string | undefined> {
     if (caller.kind !== 'ferret') return undefined;
     const from = claimableFrom(caller, task, await ancestorsOf(caller.ferret, this.ports.parents));
-    return from === undefined ? undefined : `fy task claim ${formatTaskRef(task)}`;
+    return from === undefined ? undefined : `fy task claim ${task.id}`;
   }
 
   /**
@@ -1080,6 +1087,7 @@ export class BoardService {
       standing,
       ...(handsDown ? { handsDown } : {}),
       index,
+      loops: this.ports.loopsOn?.() ?? true,
     };
   }
 

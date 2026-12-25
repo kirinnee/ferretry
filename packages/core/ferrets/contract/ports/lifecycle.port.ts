@@ -172,6 +172,11 @@ export interface StartRequest {
   readonly conversationSource?: ConversationSource;
   readonly by: 'owner' | 'ferret' | 'pack' | 'board' | 'warden' | 'loop';
   /**
+   * A loop's start that may stand in the start line when the machine has no room, as an agent's own helper does: its loop counts no
+   * time against a ferret that has not begun. Without it a loop's start is refused, as every other housekeeping start is.
+   */
+  readonly mayWait?: true;
+  /**
    * `fy start --detach` (v4's meaning): answer as soon as the ferret is recorded (`starting`); the launch carries on in the
    * background and a launch that fails settles the ferret as a failed start, as any other does. A request-only fact: it is
    * never written into the ferret's `details.json`.

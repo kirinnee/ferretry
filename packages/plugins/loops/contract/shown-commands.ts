@@ -16,9 +16,14 @@ export const SHOWN_COMMANDS = {
   taskStageWork: (task: string) => `fy task stage ${task} work`,
   taskLoop: (task: string) => `fy task loop ${task} yes --why "<why>"`,
   taskDrop: (task: string) => `fy task drop ${task} --reason "<why>"`,
+  taskToSpec: (task: string) => `fy task stage ${task} spec --reason "<why>"`,
+  taskTemplate: () => 'fy task spec --template make',
+  taskTinyTemplate: () => 'fy task spec --template tiny',
+  taskSpec: (task: string) => `fy task spec ${task} --file <path>`,
   taskSupersede: (task: string) => `fy task supersede ${task} --words "<what changed>"`,
   roundRule: (task: string) => `fy round rule ${task} <issue> --reason "<why>"`,
   loopHalt: () => 'fy loop halt --clear',
+  ferretResume: () => 'fy resume <name>',
 } as const;
 
 export type ShownCommand = keyof typeof SHOWN_COMMANDS;
@@ -41,6 +46,11 @@ export const SHOWN_FOR = {
   taskStageWork: 'owner',
   taskLoop: 'holder',
   taskDrop: 'owner',
+  taskToSpec: 'holder',
+  taskTemplate: 'holder',
+  taskTinyTemplate: 'holder',
+  taskSpec: 'holder',
   taskSupersede: 'owner-ferret',
   loopHalt: 'owner',
+  ferretResume: 'lead',
 } as const satisfies Record<ShownCommand, ShownFor>;

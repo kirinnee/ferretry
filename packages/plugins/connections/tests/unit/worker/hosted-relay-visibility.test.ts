@@ -11,7 +11,7 @@ import {
   hostedBandwidthReason,
   initialHostedRelayGlobalMetrics,
   initialRendezvousState,
-  MAX_SESSIONS_PER_RENDEZVOUS,
+  ADMITTED_SESSIONS_PER_RENDEZVOUS,
   meterHostedRelayRequest,
   readHostedBandwidthRefusal,
   type RendezvousEffect,
@@ -240,7 +240,7 @@ describe('hosted relay visibility and squatting', () => {
 
       // SESSION CAP (the 4433 family): fill the daemon's session slots, then ask for one more.
       let state = carried.state;
-      for (let index = 1; index < MAX_SESSIONS_PER_RENDEZVOUS; index += 1) {
+      for (let index = 1; index < ADMITTED_SESSIONS_PER_RENDEZVOUS; index += 1) {
         state = reduceRendezvous(state, {
           kind: 'client-arrived',
           socketId: `phone-${index}`,

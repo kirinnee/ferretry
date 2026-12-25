@@ -4,14 +4,20 @@
  * missing answer as "no" (a run is stopped only on a fact, never on an absence).
  */
 import { type BoardApi, type TaskView, livePrs } from '@ferretry/plugin-board/contract';
-import { type FerretId, type FerretsApi, RESUME_LEFT_TO_WARDEN } from '@ferretry/core-ferrets/contract';
+import {
+  type FerretId,
+  type FerretsApi,
+  RESUME_LEFT_TO_WARDEN,
+  STOP_DECLINED,
+  STOP_LAUNCH_MOVED,
+} from '@ferretry/core-ferrets/contract';
 import { clipLines } from '@ferretry/core-asks/contract/v2';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { PullsApi } from '@ferretry/plugin-pulls/contract';
 import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
 import type { RuntimeHere } from './round-roles-source.ts';
 import type { PlacementApi } from '@ferretry/plugin-terminals/contract';
-import type { ChildHandle, Clock, RootHandle, SpawnPort } from '@ferretry/kernel/contract';
+import { ApiError, type ChildHandle, type Clock, type RootHandle, type SpawnPort } from '@ferretry/kernel/contract';
 import { createHash } from 'node:crypto';
 import { milliseconds, err, ok, type Result } from '@ferretry/std';
 import {
@@ -24,6 +30,7 @@ import type { Reconciler } from '../reconcile.ts';
 import { leadStandingOf } from '../lead-standing.ts';
 import { standingAfterRestart } from './restart-wait.ts';
 import { ownerWordsOf } from './owner-words.ts';
+import type { RoundFamily } from './run-family.ts';
 import type {
   CommandResult,
   CommandSnapshot,
@@ -181,13 +188,20 @@ export function ferretsAdapter(ferrets: FerretsApi, restart?: RestartWatch): Rou
       );
       if (started.ok) return ok({ ferret: started.value });
       const sentence = started.error.reason;
-      return err(
-        'over' in started.error && started.error.over === true
-          ? { over: true as const, sentence }
-          : CERTAIN_REFUSALS.has(started.error.code)
-            ? { certain: true as const, sentence }
-            : sentence,
-      );
+      if ('over' in started.error && started.error.over === true) return err({ over: true as const, sentence });
+      if (CERTAIN_REFUSALS.has(started.error.code)) return err({ certain: true as const, sentence });
+      // The FIRST answer of a launch that failed carries no `over`: only the next ask of the same id hears it. Ferrets says exactly what
+      // `over` means (`failed`: recorded stopped, `start_failed`, no terminal held), so the loop asks, and a launch that failed is then ONE
+      // answer, not a refusal that wakes the lead. A read that fails or says anything else is today's answer: the next look hears `over`.
+      // A loop's start never names a machine (Ferrets' port refuses a plugin that does), so a `failed` launch is always one of THIS machine, the only
+      // kind the start gate itself calls `over`: there is no linked computer where the launch may still run.
+      try {
+        const held = await ferrets.reservationOf(request.requestId);
+        if (held?.state === 'failed') return err({ over: true as const, sentence, launch: sentence });
+      } catch {
+        // Not read: the refusal stands as it was.
+      }
+      return err(sentence);
     },
     standing: async (ferret): Promise<RoleStanding> => {
       const summary = await ferrets.get(ferret as FerretId);
@@ -222,6 +236,54 @@ export function ferretsAdapter(ferrets: FerretsApi, restart?: RestartWatch): Rou
       await ferrets.stop(ferret as FerretId, 'polite', reason);
     },
     leadStanding: lead => leadStandingOf(ferrets, lead),
+  };
+}
+
+/** Who lives, who was started below whom and by whom, for the end of a loop (`run-family.ts`). */
+export function familyAdapter(
+  ferrets: Pick<FerretsApi, 'list' | 'mayTouch' | 'causes' | 'handle' | 'stop'>,
+): RoundFamily {
+  return {
+    living: async () =>
+      (await ferrets.list({ live: true })).map(each => ({
+        id: each.id,
+        name: each.name,
+        folder: each.folder,
+        person: each.birth === 'person',
+      })),
+    below: (root, ferret) => ferrets.mayTouch(root as FerretId, ferret as FerretId),
+    lastStart: async ferret => {
+      const read = await ferrets.causes?.(ferret as FerretId);
+      if (read?.kind !== 'read') return { kind: 'unknown', why: read?.kind ?? 'unavailable' };
+      const starts = read.causes.filter(each => each.act !== 'stop');
+      const asked = starts.findLast(
+        ({ act, actor }) => act === 'start' || !['daemon', 'warden', 'reboot'].includes(actor.kind),
+      );
+      const last = asked ?? starts[0];
+      if (last === undefined) return { kind: 'unknown', why: 'no start among its latest causes' };
+      const { act, actor } = last;
+      const machine = act === 'start' ? 'machine' : actor.kind === 'plugin' ? 'plugin' : 'recovered';
+      return {
+        kind: 'known',
+        at: Date.parse(last.at),
+        by: actor.kind === 'owner' ? 'owner' : actor.kind === 'ferret' ? { ferret: actor.id } : machine,
+      };
+    },
+    stop: async (ferret, reason, still) => {
+      const id = ferret as FerretId;
+      const launch = await ferrets.handle(id);
+      try {
+        // One that waits to start has no launch to name: it is asked once more here, then its wait is cancelled.
+        if (launch === undefined && !(await still())) return false;
+        await ferrets.stop(id, 'polite', reason, launch === undefined ? undefined : { launch, confirm: still });
+        return true;
+      } catch (error) {
+        // Somebody started it again between the look and the stop: the next look reads who.
+        if (error instanceof ApiError && (error.code === STOP_DECLINED || error.code === STOP_LAUNCH_MOVED))
+          return false;
+        throw error;
+      }
+    },
   };
 }
 

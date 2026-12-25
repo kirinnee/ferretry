@@ -91,7 +91,7 @@ export const compactionReabsorbTemplate = (
   ...[
     assignmentItem(cause),
     ...(extras === undefined ? [] : [extras.reabsorb]),
-    'Your topics, if you have any: `fy agenda all` prints them with every open item on one page; `fy topic ls` marks yours; `fy topic show <id>` for each of yours, `fy topic agenda show <id>` for each item.',
+    'Your rules and topics, if you have any: `fy agenda all` prints your rules in force and your topics with every open item on one page; `fy agenda rules` prints the rules alone; `fy topic ls` marks yours; `fy topic show <id>` for each of yours, `fy topic agenda show <id>` for each item.',
     'Your other open agenda items: `fy agenda ls`, then `fy agenda show <id>` for each.',
     owedItem(cause),
   ].map((item, at) => `${at + 1}. ${item}`),
@@ -110,7 +110,7 @@ export const compactionPageTemplate = (
   const items = [
     assignmentItem(cause),
     ...(extras === undefined ? [] : [extras.reabsorb]),
-    'Your topics and your open agenda items are printed below, as of now; `fy agenda all` prints them again.',
+    'Your rules, topics and open agenda items are printed below, as of now; `fy agenda all` prints them again, `fy agenda rules` prints the rules alone.',
     owedItem(cause),
   ].map((item, at) => `${at + 1}. ${item}`);
   return {
@@ -128,9 +128,9 @@ export const compactionPageTemplate = (
 
 /** What the summary of a compaction must keep, for one launch. */
 export const compactionKeepLines = (extras?: CompactionExtras): readonly string[] => [
-  `When you summarise this conversation, keep: your assignment and how far you are;${extras === undefined ? '' : ` ${extras.keep};`} your topic ids and open agenda item ids;`,
+  `When you summarise this conversation, keep: your assignment and how far you are;${extras === undefined ? '' : ` ${extras.keep};`} your topic ids and open agenda item ids; the rules in force from the owner (their ids and words);`,
   'every message you still owe a reply to and who sent it; and the branch and PR links you own. After the compaction',
-  `you will be told to read ${['the assignment', ...(extras === undefined ? [] : [extras.reread]), 'the agenda'].join(', ')} and the owed messages again, so the summary must name where each one is.`,
+  `you will be told to read ${['the assignment', ...(extras === undefined ? [] : [extras.reread]), 'the agenda', 'the rules'].join(', ')} and the owed messages again, so the summary must name where each one is.`,
 ];
 
 /** What the ferret reads again after a compaction with nothing added (every plugin off). */

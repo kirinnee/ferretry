@@ -43,7 +43,9 @@ import { taskCategory } from './graph.ts';
 import type { BoardDiagnostics, ProjectBoards, ProjectAdopter, FerretFocus } from './ports.ts';
 import type { BoardService, TaskHolders, SignalDoneOutcome } from './service.ts';
 import { clip } from './signal-done.ts';
+import { doneButAtWork } from '../work/finish-line.ts';
 import { roundStartLine, standingKey, unreviewedDoneWords } from '../work/review-gate.ts';
+import { type CourseRead, courseUnreadWords } from '../work/course.ts';
 import { type ReviewMarks, reviewStandingOf } from '../work/review-marks.ts';
 
 /** The longest ask a task keeps; a longer brief is cut, and the brief field says so. */
@@ -97,8 +99,12 @@ export interface FerretTasksPorts {
   readonly bin: string;
   /** Says something to a ferret as the board (Conversation, when it is on); `key` makes a resend one message. Absent: it is only logged. */
   readonly tell?: (ferret: string, message: string, key: string, about?: AlertAbout) => Promise<void>;
+  /** Whether Loops is on: the way on after a plan names rounds only then. Absent: on. */
+  readonly loopsOn?: () => boolean;
   /** Which tasks a round passed: a done at work with no pass is told the one next step (absent: nothing is asked). */
   readonly reviews?: Pick<ReviewMarks, 'standing'>;
+  /** Whoever takes part in a task beside its own ferret: a done says what still holds it at work. Absent: nobody. */
+  readonly course?: Pick<CourseRead, 'hold'>;
   /** Asks the owner about a task no review can run for, BEFORE the gate is read; `words` when the gate's own sentence would not be true. */
   readonly unreviewed?: (task: TaskId) => Promise<{ readonly words?: string; readonly key?: string }>;
 }
@@ -306,7 +312,7 @@ export class FerretTasks {
       const notes =
         parent === null
           ? [
-              `The helper's task has no parent, so it is at the top level of the board: \`${this.ports.bin} task reparent ${formatTaskRef({ id })} --parent <id>\` moves it, and \`${this.ports.bin} task focus <id>\` (or \`--task <id>\`) says where your helpers' tasks go next time.`,
+              `The helper's task has no parent, so it is at the top level of the board: \`${this.ports.bin} task reparent ${id} --parent <id>\` moves it, and \`${this.ports.bin} task focus <id>\` (or \`--task <id>\`) says where your helpers' tasks go next time.`,
             ]
           : [];
       return {
@@ -553,18 +559,22 @@ export class FerretTasks {
     const ref = formatTaskRef(task);
     return saidItself
       ? ` Then say done again (\`${bin} signal done\`): until it is triaged the done is not kept.`
-      : ` Then finish ${ref} yourself, with \`${bin} task stage\`: ${this.finishWords(task, bin, ref)}. Do not run \`${bin} signal done\`: it ends you and finishes the task you have in focus.`;
+      : ` Then finish ${ref} yourself, with \`${bin} task stage\`: ${this.finishWords(task, bin)}. Do not run \`${bin} signal done\`: it ends you and finishes the task you have in focus.`;
   }
 
   /** The stage commands that finish `task` once it is triaged: a PR still open must merge first (a stage move does not look at PRs). */
-  private finishWords(task: Task, bin: string, ref: string): string {
+  private finishWords(task: Task, bin: string): string {
     if (livePrs(task).some(pr => pr.state !== 'merged' && pr.state !== 'closed'))
-      return `its PR is still open: wait for the merge (a green merge moves it to built), then \`${bin} task stage ${ref} done\``;
-    if (task.work.kind !== 'make') return `\`${bin} task stage ${ref} done\``;
+      return `its PR is still open: wait for the merge (a green merge moves it to built), then \`${bin} task stage ${task.id} done\``;
+    if (task.work.kind !== 'make') return `\`${bin} task stage ${task.id} done\``;
     // A helper's task under the owner's ask takes the quick path once that ask is triaged: built, then done. The owner's own ask is judged by its triage.
     return task.parent !== null
-      ? `\`${bin} task stage ${ref} built\`, and then \`${bin} task stage ${ref} done\``
-      : `if you triaged it tiny: \`${bin} task stage ${ref} built\`, and then \`${bin} task stage ${ref} done\`; otherwise its plan, a yes, and its rounds build it (${roundStartLine(task.id)})`;
+      ? `\`${bin} task stage ${task.id} built\`, and then \`${bin} task stage ${task.id} done\``
+      : `if you triaged it tiny: \`${bin} task stage ${task.id} built\`, and then \`${bin} task stage ${task.id} done\`; otherwise its plan, a yes, and ${
+          this.ports.loopsOn?.() === false
+            ? `then build it, run its checks and finish it the same way`
+            : `its rounds build it (${roundStartLine(task.id)})`
+        }`;
   }
 
   /**
@@ -643,14 +653,15 @@ export class FerretTasks {
 
   /**
    * A done on a make task at work that no round passed moves nothing: say so to the ferret that signalled it or, for a helper's task,
-   * to its owner, with the one next step (the rounds), so it is never silent. Never rejects.
+   * to its owner, with the one next step (the rounds, or the command that finishes it where none run), so it is never silent. What somebody still holds comes first: a held task is not the ferret's to finish. Never rejects.
    */
   private async stillUnreviewed(ferret: string, task: Task): Promise<void> {
     try {
       if (this.ports.reviews === undefined || this.ports.tell === undefined) return;
+      if (await this.stillHeld(ferret, task)) return;
       const asked = await this.ports.unreviewed?.(task.id);
       const standing = await reviewStandingOf(task, this.ports.reviews);
-      const words = unreviewedDoneWords(task, standing);
+      const words = unreviewedDoneWords(task, standing) ?? doneButAtWork(task, standing);
       if (words === null) return;
       const to = task.owner === ferret ? ferret : task.owner;
       await this.ports.tell(
@@ -664,6 +675,22 @@ export class FerretTasks {
     } catch (error) {
       this.ports.diagnostics.warn(`could not say that ${formatTaskRef(task)} was not reviewed: ${said(error)}`);
     }
+  }
+
+  /** The same for what a source of `board.course` holds back: its own words, once per hold. A task that is not at work is held by nothing. */
+  private async stillHeld(ferret: string, task: Task): Promise<boolean> {
+    if (task.work.stage !== 'work' || this.ports.course === undefined || this.ports.tell === undefined) return false;
+    const hold = await this.ports.course
+      .hold(task)
+      .catch(() => ({ why: courseUnreadWords(task.id), asksOwner: undefined }));
+    if (hold === undefined) return false;
+    await this.ports.tell(
+      task.owner === ferret ? ferret : task.owner,
+      `${ferret}'s done leaves ${formatTaskRef(task)} at work: ${hold.why}`,
+      `held-done-${task.id}-${new Bun.CryptoHasher('sha256').update(hold.why).digest('hex').slice(0, 16)}`,
+      { task: task.id, start: hold.asksOwner !== true },
+    );
+    return true;
   }
 
   /** The repository's board for a session on the Unfiled board; `null` when it stays where it is. */

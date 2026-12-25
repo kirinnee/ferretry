@@ -495,9 +495,9 @@ describe('triggerRows: result', () => {
     // Act
     const labels = kinds.map(action => only({ actions: [wardenAction({ action })] }).result.label);
     const moved = only({
-      actions: [wardenAction({ action: 'failover', agent: 'claude-llm1', fromAgent: 'claude-atomi' })],
+      actions: [wardenAction({ action: 'failover', agent: 'claude-team1', fromAgent: 'claude-acorn' })],
     });
-    const movedTo = only({ actions: [wardenAction({ action: 'failover', agent: 'claude-llm1' })] });
+    const movedTo = only({ actions: [wardenAction({ action: 'failover', agent: 'claude-team1' })] });
 
     // Assert
     expect(labels).toEqual([
@@ -510,8 +510,8 @@ describe('triggerRows: result', () => {
       'Moved login',
       'Closed browser',
     ]);
-    expect(moved.result).toMatchObject({ key: 'moved', label: 'Moved login claude-atomi → claude-llm1' });
-    expect(movedTo.result.label).toBe('Moved login → claude-llm1');
+    expect(moved.result).toMatchObject({ key: 'moved', label: 'Moved login claude-acorn → claude-team1' });
+    expect(movedTo.result.label).toBe('Moved login → claude-team1');
   });
 
   it('should say Held and Failed with their reason', () => {

@@ -139,6 +139,42 @@ The test build turns the passkey off, keeps pairing codes for two hours and star
 - **`#v5` never disappears:** with no preview workflow in the tree, `#v5`, `#fy-v5` and `#fyd-v5` are the production build.
 - **Both builds say `5.0.0`.** A version compare cannot tell the test build from the real one, or one commit from the next.
 
+### The way back only when no stored form changed
+
+A failed update puts the old programs back **only when it is proved that no stored form changed**. In doubt it stays on the new
+version and says so: an old build over a database it does not know is how a machine loses a part of Ferretry.
+
+The updater proves it **from outside**, so it works from the first update and the old build knows nothing of it. It looks at the
+**forms** of what is stored under `state/`, never at what it says: for each database its `user_version` and a hash of its
+`sqlite_master`; for each `.json` or `.jsonl` file its `format` (its first key). A database is read from a copy of the file and
+its `-wal`, made outside the home, so looking changes nothing on disk. Places another program writes in (a harness's own home,
+downloads, the shared history pool, conversation leases) and the update's own folder `state/updates/` are left out.
+
+| when                                                                | what is written                                                                                                      |
+| ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| **before the programs are replaced** (the old daemon may still run) | the first look, synced, in `state/updates/update/forms.json`; a look that cannot be written means nothing is changed |
+| **after the old daemon is stopped, before the new one starts**      | the look at the stop, beside it                                                                                      |
+| **the new one failed**                                              | a look, and a look again after the new one is stopped and proved gone, with no program holding a database open       |
+
+The data is **the same only when it equals BOTH looks**, the one before the swap and the one at the stop (a missing look at the stop is fine): between the swap and the stop the service can start the new programs by itself, and a look taken after that change would hide it. The first look is tried up to three times (the old daemon writes while it is copied); one that cannot be made at all means stay. The rule: no format in both looks is the same. A format that appears, goes away or changes number is **changed**. A new file in a
+folder that already held files of the same ending and format is no reason to stay (every start makes new files of kinds already
+there; `kernel/identity.json` and `kernel/fence-departed/*.json` never say a format). A new file that is the first of its kind in its
+folder, a new folder with stored files, a new database, a database that is gone, or a changed `user_version` or schema is **changed**.
+A look that cannot be made, a missing or damaged first look, a program still holding a database open, or a daemon that would not
+stop are **unchecked**, and unchecked also stays. The known limit: **a new kind of value inside an old form is not seen**.
+
+What the guard does when the new one does not report in time:
+
+- **It looks BEFORE it stops anything.** A slow first start is often a rewrite of a big database, and a stopped daemon means nothing reaches the machine. If a form already changed, the new daemon is **not ended** (a rewrite is never cut in half): it is waited for up to about two minutes more. If it answers, the update **worked, late**, and says so. If it never answers, the programs stay, the service stays on (it tries again by itself), and the outcome is `failed` with what happened, that nothing is lost, and one thing to do (`fy daemon status` says why; `fy update` again when a newer version is out).
+- **Nothing changed yet:** it stops the new one, proved gone, and looks once more. Still the same: the old programs come back, as always. Changed after all: the new one is started again and stays.
+- **The old daemon would not stop:** nothing was started, so the programs go back as before.
+
+"Stopped" is said only when it is proved: a service that is loaded is always asked to stop, whatever state it reports (a build that crashes at once is between two starts, and launchd then says `failed` while it is about to start it again); only a job that is not loaded counts as stopped. A direct daemon is stopped by every pid known for it, and with none known after a start was made, nothing is proved and that is said.
+
+Every way back obeys it: standalone, `nix profile rollback`, the nix shell install, an update started from the app (the same updater), and the recovery of a cut-short standalone update. That recovery reads the first look at the next `fy update`: no change = the old programs go back; a change, or no look on disk = the new programs **stay**, and a half-swapped set is first finished forward from the staged files (or, when those are gone, said, with the installer line; the installer removes the update's record and the staged and backup files of the programs it installs, so `fy update` works after it). Homebrew keeps no previous version and has no way back; it only says that the new version stays.
+
+Not covered: no copy of the data, no put-back of data, nothing for older 5.0 builds (an update they cut short left no first look, so it stays).
+
 ### Going back to an older build
 
 A newer build may change the shape of a database in your Ferretry folder, for example by adding a table. An older build then refuses that database and leaves it as it is, and the part of Ferretry that needs it does not work.
@@ -151,7 +187,7 @@ Without a copy there is no safe way back. Keep your folder as it is and install 
 To take a newer build with a copy first, run this one line. It runs a script that stops the daemon, makes the copy, updates and starts the daemon again. The Get started page shows the same line:
 
 ```bash
-bash <(curl -fsSL --connect-timeout 30 --max-time 60 https://raw.githubusercontent.com/kirinnee/ferretry/7501aaf593e53264df862d04027cfa384eaded67/scripts/release/nix-update.sh) update v5
+bash <(curl -fsSL --connect-timeout 30 --max-time 60 https://raw.githubusercontent.com/kirinnee/ferretry/22c29ee1b468abb489e6aebc65cff9f6ef3c4f37/scripts/release/nix-update.sh) update v5
 ```
 
 It asks nothing. Ferrets go on running; Ferretry itself is away for some seconds. It first gets the new version, then stops, copies and starts. Nothing new = nothing stopped.
@@ -159,7 +195,7 @@ It asks nothing. Ferrets go on running; Ferretry itself is away for some seconds
 To go back to the copy the update made, the same script with `back`:
 
 ```bash
-bash <(curl -fsSL --connect-timeout 30 --max-time 60 https://raw.githubusercontent.com/kirinnee/ferretry/7501aaf593e53264df862d04027cfa384eaded67/scripts/release/nix-update.sh) back v5
+bash <(curl -fsSL --connect-timeout 30 --max-time 60 https://raw.githubusercontent.com/kirinnee/ferretry/22c29ee1b468abb489e6aebc65cff9f6ef3c4f37/scripts/release/nix-update.sh) back v5
 ```
 
 It says what will happen and waits for Enter. It ends the running ferrets. What you did since the copy is kept in a folder beside it, called …-newer-…. Nothing is deleted: the copies take disk space until you delete them.
@@ -327,8 +363,8 @@ it does not require a still-existing old Caskroom executable.
 ## Applying an update
 
 `fy update` is the one implementation. The app's **Update** button asks the daemon, which
-starts `fy update --run --to <version> --report <file>` (the `fy` beside the daemon
-executable; `<file>` is the path Updates declares for its `report` state file) as a detached process and answers at once. Both service managers let that process
+starts `fy update --run --yes --to <version> --report <file>` (the `fy` beside the daemon
+executable; `--yes`, because the person already said yes in the app and the process has no terminal to ask at; `<file>` is the path Updates declares for its `report` state file) as a detached process and answers at once. Both service managers let that process
 survive the daemon's own restart: the systemd unit uses `KillMode=process` and the launchd agent
 `AbandonProcessGroup`, for the same reason the session panes do.
 
@@ -346,9 +382,10 @@ Every self-update is the same transaction:
    `--major`. Before any restart the installed version is read again. After restarting, `/healthz` must
    report that installed version within 30 seconds. Wrong, unreadable or older versions fail validation.
    A newly discovered newer major leaves the running daemon up and prints recovery instructions.
-6. **Roll back** when it does not: `nix profile rollback`, or putting the previous standalone binary
+6. **Roll back** when it does not, **but only when no stored form changed**
+   ([the guard](#the-way-back-only-when-no-stored-form-changed)): `nix profile rollback`, or putting the previous standalone binary
    back, then try to restart and check whether the previous version serves. That puts back the programs only, and a version that answers does not prove that every database
-   opened: see [Going back to an older build](#going-back-to-an-older-build).
+   opened: see [Going back to an older build](#going-back-to-an-older-build). When a form did change, or that could not be checked, the new version stays and the outcome says so.
 7. **Report** the outcome. The new daemon reads the report file and shows it in the app.
 
 The restart in step 4 is made by the `fy` that is running the update — the **previous** release — so
@@ -510,16 +547,29 @@ The waiting state is still shown if the installed daemon cannot answer `--versio
 **First upgrade from a build without this journal:** that first update runs the older updater, so it has none of the transaction or recovery guarantees above. Stop the daemon and worker, install one complete matching release with the installer, then restart them. Later updates run this journal-aware updater and have the guarantee described here.
 
 **No key, no self-update.** A build that carries no release key refuses the standalone update and
-prints the `install.sh` command, which verifies checksums only. Signing is set up once by the owner:
+prints the `install.sh` command, which verifies checksums only. 5.0.0 is the first release that carries one.
+
+**The release key** was made on 2026-12-24 in memory and put straight into the `DAEMON_RELEASE_SIGNING_KEY` secret of the
+`daemon-release` environment. It was never written to a disk, **there is no copy**, and nobody has seen it. Only a run of a tag
+`v*.*.*` can use that environment. Its public half is in `DAEMON_RELEASE_KEYS` (`packages/plugins/updates/contract/keys.ts`).
+`cd.yaml` signs each release with it; `scripts/ci/sign-daemon-release.sh` refuses a key whose public half is not listed.
+
+**The key is lost** (the secret was deleted or overwritten): nothing is unsafe, but no new release can be signed for the builds already
+installed. Make a new key, put its public half in the list, and release. A standalone install that knows only the old key refuses that
+release and prints the install line; its owner runs that line **once**, and from then on updates work again.
+
+**The key has leaked:** first delete the secret (`gh secret delete DAEMON_RELEASE_SIGNING_KEY --env daemon-release`). A thief also needs to
+put files on this repository's GitHub release before the key is of use to them, so check who can. Then the same steps as for a lost key, and take the old public half **out** of the list. A build that still lists it goes on trusting
+it, so say in the release notes that every standalone install must run the install line once.
+
+To make a new one, in memory only (the secret takes the private key as a PKCS#8 PEM; the public half is printed only when the secret was stored):
 
 ```bash
-openssl genpkey -algorithm ed25519 -out daemon-release-key.pem
-openssl pkey -in daemon-release-key.pem -pubout -outform DER | openssl base64 -A | tr '+/' '-_' | tr -d '='
+key="$(openssl genpkey -algorithm ed25519)"
+printf '%s\n' "$key" | gh secret set DAEMON_RELEASE_SIGNING_KEY --env daemon-release &&
+  printf '%s\n' "$key" | openssl pkey -pubout -outform DER | openssl base64 -A | tr '+/' '-_' | tr -d '='
+unset key
 ```
-
-Put the private PEM in the `DAEMON_RELEASE_SIGNING_KEY` secret of the `daemon-release` environment,
-add the printed public key to `DAEMON_RELEASE_KEYS` in `packages/plugins/updates/contract/keys.ts`, and delete the local PEM. `cd.yaml` signs when the
-secret is present; `scripts/ci/sign-daemon-release.sh` refuses a key whose public half is not listed.
 
 ## Safety
 
@@ -700,7 +750,8 @@ around either. The agent hands the person the command instead:
 ## Declared GAPs
 
 - Homebrew updates cannot be rolled back automatically (Homebrew keeps no previous cask).
-- The standalone path refuses until the owner sets up the release key above.
+- The release key has no copy: if its secret is lost, every standalone install needs the install line once (above).
+- A preview or `-rc` build is not signed: a standalone install takes it only through the installer.
 - `apt`/`dnf` and module installs show steps; they never self-update.
 
 ## Updating Claude Code and Codex
@@ -830,10 +881,10 @@ The Updates plugin (`packages/plugins/updates`) owns `/v1/daemon/update` (view, 
   daemon holds the edit for the owner (`202` with the sentence) instead of applying it. Whether a remote device also
   confirms with a passkey is Gate's step-up decision for the act, not a handler's.
 - **Two things the daemon half takes from the host, because the kernel ports do not carry them yet:** the running
-  build's facts (release number, `argv0`, `execPath`, links, a detached launch of `fy update --run`) and the config
+  build's facts (release number, `argv0`, `execPath`, links, a detached launch of `fy update --run --yes`) and the config
   write door. Without the first, the routes answer `503 update_host_unavailable` instead of guessing a version; without
-  the second, changing the setting answers `503 update_config_unavailable`. `fy update --run` (the transaction that
+  the second, changing the setting answers `503 update_config_unavailable`. `fy update --run --yes` (the transaction that
   restarts the daemon) likewise needs the `fy` shell's machine ports and exits `69` without them.
-- **Release signing.** `DAEMON_RELEASE_KEYS` (empty until the owner sets up signing) and
+- **Release signing.** `DAEMON_RELEASE_KEYS` (the key made for 5.0.0) and
   `DAEMON_RELEASE_SIGNATURE_CONTEXT` are exported by the plugin's contract; `scripts/ci/sign-daemon-release.sh` finds
   each by name and refuses to sign with a key that is not listed.

@@ -544,7 +544,7 @@ describe('a pick-many answer stays a list (GPT 4)', () => {
   });
 
   test('a ferret told of the answer reads the list as words', async () => {
-    const { deliveryText } = await import('../../../../daemon/lib/delivery-text.ts');
+    const { deliveryText } = await import('../../../../contract/v2/index.ts');
     expect(
       deliveryText('^A1', 'T', { effect: 'done', values: { regions: ['EU', 'US'], note: 'ok' } }, 'host'),
     ).toContain('regions: EU, US\nnote: ok');

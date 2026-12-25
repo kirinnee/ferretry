@@ -4,6 +4,7 @@ import { WorkLaneIdSchema } from './work-lanes.ts';
 import { CardIdSchema } from './refs.ts';
 import type { LoopNowSource } from './loop-now.ts';
 import { WorkKindSchema } from './work/kinds.ts';
+import type { RepairPressed } from './work-result.ts';
 import { BoardChangedSchema, CardActorSchema } from './wire.ts';
 
 /** Takers say yes or no to a task moving lanes (decide, 200 ms). The first no wins with its reason. Taken by none yet. */
@@ -19,30 +20,11 @@ export const CardMoved = defineEvent(
 );
 export const BoardChanged = defineEvent('board.changed', BoardChangedSchema);
 
-/** One live ferret of a task's rounds (the builder, a reviewer, the fixer): the task, the ferret and the project it works in. */
-export const RoundRoleSchema = z.strictObject({
-  task: CardIdSchema,
-  ferret: z.string().min(1),
-  project: z.string().min(1),
-  /**
-   * `false` when the ferret belongs to a round that has CLOSED (a reviewer still winding down): it still holds its place, but it no longer fills the
-   * run's reservation for the places its NEXT round will launch. Absent: its round is the open one.
-   */
-  open: z.boolean().optional(),
-});
-export type RoundRole = z.infer<typeof RoundRoleSchema>;
-
 /**
- * The live ferrets of a task's rounds (the scheduler counts every ferret, so a make task in a round weighs its builder or fixer
- * and its reviewers). The round runner (Loops) knows them; Board never imports Loops, so Board DECLARES this source (the hook
- * `board.round-roles`) and Loops provides it.
- *
- * `roster` is the ONE snapshot of live ferrets the board took for this tick: a source answers only the role ferrets in it, one
- * row each (never a bare count). A source that cannot answer for EVERY role (it fails, or its list may be cut short) must throw:
- * the board then treats capacity as unknown for the tick and plans nothing, never as "no rounds".
+ * What the Board still asks of whoever runs a task's rounds, for the words about a review (the hook `board.round-roles`; Loops provides it).
+ * Who works on a task and what is open on it is asked through `board.course`.
  */
 export interface RoundRolesSource {
-  liveRoles(roster: ReadonlySet<string>): Promise<readonly RoundRole[]>;
   /**
    * Whether this machine has NO second runtime to review on, by the round runner's own rule (a reviewer never runs on the builder's).
    * It throws when it cannot say, and the board then takes rounds as possible. Absent: it cannot say.
@@ -54,7 +36,7 @@ export interface RoundRolesSource {
   runtimes?(): Promise<readonly string[]>;
 }
 
-/** Every live round ferret, by task: contributed by the round runner and read afresh by each planning tick. */
+/** Contributed while rounds can run on this machine; read afresh each time. */
 export const RoundRoles = defineHook('board.round-roles', { mode: 'contribute', item: z.custom<RoundRolesSource>() });
 
 /**
@@ -102,3 +84,18 @@ export const WorkDispatch = defineHook('board.work-dispatch', {
  * Loops runs the loops; Board never imports Loops, so Board DECLARES this hook (`board.loop-now`) and Loops contributes the source.
  */
 export const LoopNowSources = defineHook('board.loop-now', { mode: 'contribute', item: z.custom<LoopNowSource>() });
+
+/**
+ * WHO REPAIRS THE SMALL NOTES of a loop's result. The result item has a second press, "Repair them all"; the Board does not start
+ * ferrets for a loop (and never imports Loops), so it DECLARES this hook (`board.result-repair`) and Loops contributes the taker.
+ * `repair` starts ONE ferret with every note of the pass made at `at` (ms, the time in the item's own key). A press on a pass that is
+ * not the newest comes to 'nothing', and asked again for the same pass it starts nothing new.
+ */
+export interface ResultRepairTaker {
+  repair(task: string, at: number): Promise<RepairPressed>;
+}
+
+export const ResultRepair = defineHook('board.result-repair', {
+  mode: 'contribute',
+  item: z.custom<ResultRepairTaker>(),
+});

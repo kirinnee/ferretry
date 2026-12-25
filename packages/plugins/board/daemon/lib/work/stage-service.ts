@@ -49,18 +49,27 @@ import { queueMoved } from '../board/queue-view.ts';
 import { type FollowUps, heldThenFollowed } from '../board/section-followups.ts';
 import { type BoardServiceDependencies, DEPENDENCY_SECTION } from '../board/service.ts';
 import { newTask, requireStanding, withEvent } from '../board/task-actions.ts';
+import { isBornTitle } from '../board/task-title.ts';
 import { workingIndex, writeStamp } from '../board/working-index.ts';
 import { defaultFreedBy } from './blocks.ts';
 import { cycleCheck } from './blocks-service.ts';
 import { waitingOn } from './dependencies.ts';
 import { type Holds, holdsOf } from './holds.ts';
-import { isUntriaged, quickStart, quickStartRefusal } from './quick-path.ts';
+import { isQuick, isUntriaged, quickStart, quickStartRefusal } from './quick-path.ts';
 import { chainOf, holdSentence, isHisAsk, tinyAskPromotion, waitsSentence } from './triage-first.ts';
 import { admitted } from './stage-admission.ts';
 import { claimedGo, startedOnHisWord } from './owner-go.ts';
 import { builtByMerge } from './github-moves.ts';
-import { type LoopDecisions, LOOP_ASKED_WORDS, loopChange, OWNER_WANTS_LOOP } from './loop-decisions.ts';
+import {
+  type LoopDecisions,
+  LOOP_ASKED_WORDS,
+  LOOPS_OFF_WORDS,
+  loopChange,
+  OWNER_WANTS_LOOP,
+} from './loop-decisions.ts';
+import { neverTinyNoLoop, neverTinyRefusal } from './never-tiny.ts';
 import type { LoopAnswer, LoopDecision } from '../../../contract/loops-file.ts';
+import { type CourseRead, courseUnreadWords } from './course.ts';
 import { type ReviewMarks, reviewStandingOf } from './review-marks.ts';
 import type { RoundRuns } from './round-runs.ts';
 import { planBeforeOwner } from './spec-rules.ts';
@@ -109,6 +118,8 @@ export type WorkPorts = Pick<
   readonly actorOf: (caller: BoardCaller) => Promise<Task['createdBy']>;
   /** Which tasks a round passed: read by a ferret's move to built, written by the rounds' pass. */
   readonly reviews: ReviewMarks;
+  /** Whoever takes part in a task beside its own ferret: asked before a FERRET calls it built. Absent: nobody. */
+  readonly course?: Pick<CourseRead, 'hold'>;
   /** Which tasks have a round run now (`round-runs.ts`): the lane of a task at work. Absent in a board with no Loops. */
   readonly rounds?: RoundRuns;
   /** Loop or no loop (`loops.json`): asked at the triage of a make task while Loops is live. Absent: no such question (tests, Loops off). */
@@ -186,7 +197,12 @@ export class WorkService {
     const stamp =
       requestId === undefined
         ? undefined
-        : writeStamp(caller, requestId, { id, triage: record }, () => (replayed = true));
+        : writeStamp(
+            caller,
+            requestId,
+            { id, triage: record, ...(request.title === undefined ? {} : { title: request.title }) },
+            () => (replayed = true),
+          );
     // A request this caller already made is answered from the first write, before anything that could have changed since.
     const seen = await this.answerOf(stamp);
     if (seen !== undefined) return this.repeated(seen.answer);
@@ -196,6 +212,8 @@ export class WorkService {
       if (caller.kind === 'ferret') {
         const refused = await helperRefusal(this.ports.helpers ?? NO_HELPERS, caller.ferret, 'triage tasks');
         if (refused !== null) throw new BoardError('forbidden', refused);
+        const never = neverTinyRefusal(task, record, this.ports.loops?.asked() === true, request.title);
+        if (never !== undefined) throw new BoardError('invalid', never);
       }
       // What the record calls for is read once to know whether the write reserves an id; the write judges it again on the task it holds.
       return triageChildOf(task, (await this.judgedTriage(task, record)).route);
@@ -219,7 +237,12 @@ export class WorkService {
           await this.requireMayMove(caller, held);
           const decided = await this.triagedOf(held, record);
           if (!decided.ok) throw refusal(decided.error);
-          const child = triageChildOf(held, decided.value.route);
+          // A title somebody set stays, whoever triages: judged here, on the row this write holds.
+          const named =
+            request.title !== undefined && request.title !== held.title && isBornTitle(held.title, held.ask.text)
+              ? { ...held, title: request.title }
+              : held;
+          const child = triageChildOf(named, decided.value.route);
           if (child?.purpose !== planned.value?.purpose)
             throw new BoardError(
               'version-conflict',
@@ -231,7 +254,7 @@ export class WorkService {
           const born =
             child === null || reservedId === undefined
               ? []
-              : [this.ports.valid(await this.childTask(held, child, reservedId, caller))];
+              : [this.ports.valid(await this.childTask(named, child, reservedId, caller))];
           // The ids a route made are stored on the PARENT's block, the fact its holds are read from: no edit of the child's
           // parent pointer or of an edge can release them.
           const triagedBlock: WorkBlock =
@@ -251,8 +274,10 @@ export class WorkService {
           const work: WorkBlock = triagedBlock;
           const assignee = promotion !== null && claimer !== null ? claimer : held.assignee;
           const lane = workLaneOfTask({ work, assignee });
+          const titled =
+            named === held ? held : withEvent(named, { type: 'field-edited', field: 'title' }, { now, actor });
           let written: Task = withEvent(
-            { ...held, assignee, work, laneId: lane },
+            { ...titled, assignee, work, laneId: lane },
             {
               type: 'triaged',
               kind: decided.value.work.kind,
@@ -310,25 +335,29 @@ export class WorkService {
    */
   private async loopOf(id: TaskId, record: TriageRecord, answer: LoopAnswer | undefined, caller: BoardCaller) {
     const loops = this.ports.loops;
-    if (loops === undefined || record.kind !== 'make') return undefined;
+    // Loops off: nothing is asked, and an answer given all the same is not written.
+    if (loops === undefined || !loops.asked() || record.kind !== 'make') return undefined;
     const prior = await loops.of(id);
     // A file that cannot be read asks nothing and writes nothing: a review is asked for as before (the file's own promise).
     if (prior === 'unreadable') return undefined;
     if (answer === undefined) {
-      if (prior === undefined && loops.asked()) throw new BoardError('invalid', LOOP_ASKED_WORDS);
-      return prior === undefined ? undefined : ({ ok: true, decision: prior, changed: false } as const);
+      if (prior === undefined) throw new BoardError('invalid', LOOP_ASKED_WORDS);
+      return { ok: true, decision: prior, changed: false } as const;
     }
     const change = this.loopChanged(await this.requireTask(id), prior, answer, caller);
     if (!change.ok) throw new BoardError('forbidden', change.words);
     return change;
   }
 
-  /** {@link loopChange} for `task`. A run the breaker stopped is on the task itself; any other is known since the boot. */
+  /** {@link loopChange} for `task`, and no ferret says no loop by itself for what is always reviewed. A run the breaker stopped is on the task itself; any other is known since the boot. */
   private loopChanged(task: Task, prior: LoopDecision | undefined, answer: LoopAnswer, caller: BoardCaller) {
     const rounds = this.ports.rounds;
     const known = (task.work.roundTrips?.length ?? 0) > 0 || rounds?.ran(task.id) === true;
     const ran = !known && rounds?.settling() === true ? 'not-known' : known;
     const who = caller.kind === 'owner' ? 'owner' : 'ferret';
+    const its = who === 'ferret' && answer.answer === 'no' && answer.said === undefined && prior?.by !== 'owner';
+    const never = its && this.ports.loops?.asked() === true ? neverTinyNoLoop(task) : undefined;
+    if (never !== undefined) return { ok: false, words: never } as const;
     return loopChange(prior, answer, who, this.ports.clock.now(), ran, planBeforeOwner(task));
   }
 
@@ -342,6 +371,7 @@ export class WorkService {
     const loops = this.ports.loops;
     if (answer === undefined || loops === undefined)
       throw new BoardError('invalid', 'there is no loop decision to make here');
+    if (!loops.asked()) throw new BoardError('invalid', LOOPS_OFF_WORDS);
     const task = await this.requireTask(id);
     await this.requireMayMove(caller, task);
     if (caller.kind === 'ferret') {
@@ -375,13 +405,16 @@ export class WorkService {
           ? await write()
           : await this.turnLoop(id, caller, write);
       await this.noteLoop(id, task, change.decision, caller);
-      const written = `the loop answer of ${formatTaskRef(task)} is written, but its plan is not before the owner now`;
-      if (turned?.notAsked === 'needs-check') throw new BoardError('blocked-by', `${written}: ${OWNER_WANTS_LOOP}`);
-      if (turned?.notAsked === 'write-again')
-        throw new BoardError(
-          'blocked-by',
-          `${written}: write it again with \`fy task spec\`, then it goes on, or the owner is asked if a yes is needed`,
-        );
+      // The answer IS written, so this is no refusal: the ferret is told what is left to do.
+      if (turned?.notAsked !== undefined)
+        return await this.responseOf(task, [], {
+          made: [],
+          next: `The answer is written, but its plan is not before the owner now: ${
+            turned.notAsked === 'needs-check'
+              ? OWNER_WANTS_LOOP
+              : `write it again with \`fy task spec ${task.id} --file <plan>\`, then it goes on, or the owner is asked if a yes is needed`
+          }.`,
+        });
     }
     return await this.responseOf(task, [], { made: [], ...this.stillOnRounds(task, change.decision) });
   }
@@ -459,6 +492,12 @@ export class WorkService {
     return started;
   }
 
+  /** The lock of `board.course`: a task somebody still holds is not built, and neither is one where that cannot be read. */
+  private async requireNothingHolds(task: Task): Promise<void> {
+    const hold = await this.ports.course?.hold(task).catch(() => ({ why: courseUnreadWords(task.id) }));
+    if (hold !== undefined) throw new BoardError('blocked-by', hold.why);
+  }
+
   /** `fy task stage`: moves the task to `request.stage` by part A's table, or records what discovery found. */
   async move(
     id: TaskId,
@@ -477,6 +516,20 @@ export class WorkService {
       await this.requireMayMove(caller, await this.requireTask(id));
     });
     if ('twin' in checked) return checked.twin;
+    // A tiny task is over in one word: it is built first and then done, each move with every check of its own.
+    const standing = await this.requireTask(id);
+    if (
+      request.stage === 'done' &&
+      isQuick(standing) &&
+      standing.work.stage === 'work' &&
+      standing.work.kind === 'make'
+    )
+      await this.move(
+        id,
+        { ...request, stage: 'built' },
+        caller,
+        requestId === undefined ? undefined : `${requestId}.built`,
+      );
     const onHisWord = await this.beforeMove?.(id, request, caller);
     let queued = false;
     // archived: refuse (default) — a person's or a ferret's stage move on an archived board is turned away, inside this write.
@@ -502,6 +555,7 @@ export class WorkService {
               ? startedOnHisWord(held, request.reason, now, waiting, holds)
               : stagedWork(held, request, now, waiting, holds, caller.kind === 'owner', review);
           if (!decided.ok) throw refusal(decided.error);
+          if (review !== undefined) await this.requireNothingHolds(held);
           const { work, from, to, reason } = decided.value;
           const lane = workLaneOfTask({ work, assignee: held.assignee });
           const actor = await this.ports.actorOf(caller);
@@ -675,7 +729,7 @@ export class WorkService {
   private async responseOf(
     written: Task,
     born: readonly Task[],
-    extra: Pick<WorkMoveResponse, 'route' | 'made' | 'rounds'>,
+    extra: Pick<WorkMoveResponse, 'route' | 'made' | 'rounds' | 'next'>,
   ): Promise<WorkMoveResponse> {
     return WorkMoveResponseSchema.parse({ ...(await this.host.view(written.id, [written, ...born])), ...extra });
   }

@@ -61,14 +61,9 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
         db,
         store,
         rounds: records.rounds,
-        ferrets: needs.ferrets,
         reconciler,
-        board: () => uses.board.current(),
-        asks: () => uses.asks.current(),
-        pulls: () => uses.pulls.current(),
-        conversation: () => uses.conversation.current(),
-        placement: () => uses.placement.current(),
-        runtimes: () => uses.runtimes.current(),
+        needs,
+        uses,
       });
 
       const ownerItems = buildOwnerItems({
@@ -94,7 +89,9 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
           rounds: records.service,
           roundRuns: runner.service,
           detail: runner.detail,
+          loopRead: runner.loopRead,
           watches: watches.service,
+          rebuild: runner.rebuild,
         }),
         provides: { loops: api },
         hooks: buildHooks({

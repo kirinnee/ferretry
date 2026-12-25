@@ -1114,8 +1114,8 @@ describe('a held sentence applies the settings masking rule', () => {
 // masking-walk: a plain kebab flag in a sentence is not a credential, so the owner reads what is being allowed.
 describe('a held sentence keeps a plain flag readable', () => {
   test.each([
-    'a launch flag sets the permission mode (--dangerously-bypass-approvals-and-sandbox)',
-    'a launch flag sets the permission mode (--allow-dangerously-skip-permissions)',
+    'the launch flag --dangerously-bypass-approvals-and-sandbox is not used: Ferretry drops it at every start',
+    'the launch flag --allow-dangerously-skip-permissions is not used: Ferretry drops it at every start',
   ])('%s', sentence => {
     expect(heldChanges([sentence])).toEqual([`- ${sentence}`]);
   });

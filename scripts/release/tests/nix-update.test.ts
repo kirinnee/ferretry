@@ -6,6 +6,7 @@
 import { afterEach, describe as describeAnywhere, expect, test as testAnywhere } from 'bun:test';
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   linkSync,
   mkdirSync,
@@ -28,8 +29,22 @@ const test = testAnywhere.skipIf(process.platform !== 'linux');
 
 const SCRIPT = join(import.meta.dir, '..', 'nix-update.sh');
 const BASH = Bun.which('bash') ?? '/bin/bash';
+
+/**
+ * The stand-in for `tar` in 'a daemon that came while the data was copied': it writes the daemon's trace into `run/` a minute AFTER the
+ * script's `scratch/stopped` mark, and refuses (exit 2) when that mark is not there yet. The script finds a trace with `find -newer
+ * scratch/stopped` (strictly newer) and the file clock ticks in whole kernel ticks, so a trace written a few ms after the mark can carry
+ * the mark's own time and be no newer. The mark's time plus a minute is newer in any tick, and a script that copied before it marked
+ * still goes red (the mark is missing when the trace is written).
+ */
+const TRACE_AFTER_THE_MARK = [
+  'm=$(find "$TMPDIR" -maxdepth 2 -name stopped | tail -n 1)',
+  '[ -n "$m" ] || exit 2',
+  'echo x >"$HOME/.ferretry/run/daemon.json"',
+  'touch -d "@$(( $(date -r "$m" +%s) + 60 ))" "$HOME/.ferretry/run/daemon.json"',
+].join('; ');
 const REAL_TOOLS =
-  'awk basename cat cmp cut date df dirname du find flock grep ln mkdir mktemp mountpoint mv readlink rm sed sort tail touch tty uname'.split(
+  'awk basename cat chmod cmp cut date df dirname du find flock grep ln mkdir mktemp mountpoint mv readlink rm sed sort tail touch tty uname'.split(
     ' ',
   );
 
@@ -133,6 +148,23 @@ const machine = (made: Machine = {}) => {
       *pane_tty*) echo '${made.paneTty ?? '/dev/pts/none'}' ;;
       *kill-server) rm -f '${root}/ferrets' ;;
     esac`,
+  );
+  // A daemon in its first seconds: its program runs, and nothing is in `run/` yet. The first word names another folder it serves.
+  // It is a shell under the daemon's name that waits at an empty pipe, and ends by itself once this case's folder is gone. The second
+  // word is the first word of its command line: a helper of a daemon runs the same program, as `fyd tails`.
+  const daemon = join(root, 'fyd');
+  const pipe = join(root, 'pipe');
+  copyFileSync(BASH, daemon);
+  chmodSync(daemon, 0o755);
+  Bun.spawnSync(['mkfifo', pipe]);
+  for (const word of ['daemon', 'tails'])
+    writeFileSync(join(root, word), 'exec 3<>"$1"; while [ -e "$1" ]; do read -r -t 0.1 _ <&3; done');
+  stub(
+    'start-a-daemon',
+    `[ -z "\${1:-}" ] || export FY_HOME="$1"
+    cd '${root}'
+    '${daemon}' "\${2:-daemon}" '${pipe}' </dev/null >/dev/null 2>&1 &
+    until [ "$(readlink "/proc/$!/exe")" = '${daemon}' ]; do :; done`,
   );
   if (made.freeKb !== undefined) stub('df', `printf 'h\\nd 1 1 ${String(made.freeKb)} 1%% /\\n'`);
 
@@ -305,11 +337,49 @@ describe('update', () => {
     });
 
   test('a daemon that came while the data was copied and does not answer: seen by its traces in run/', () => {
-    const it = machine({ before: { 'tar -C': 'echo x >"$HOME/.ferretry/run/daemon.json"' } });
+    const it = machine({
+      before: { 'tar -C': TRACE_AFTER_THE_MARK },
+    });
     const ran = it.run(['update']);
     expect(ran.code).toBe(1);
     expect(ran.err).toContain('Ferretry was started meanwhile');
     expect(it.program()).toBe('old');
+  });
+
+  test('a daemon that is only starting while the data is copied, with nothing in run/ yet: no update, no good copy', () => {
+    const it = machine({ before: { 'tar -C': 'start-a-daemon' } });
+    const ran = it.run(['update']);
+    expect(ran.code).toBe(1);
+    expect(ran.err).toContain('Ferretry was started meanwhile');
+    expect(it.program()).toBe('old');
+    expect(it.beside().filter(name => /-before-.*\d$/u.test(name))).toEqual([]);
+  });
+
+  test('a daemon that took its lock and is gone again: seen by the change time of the lock file', () => {
+    // Until the file's change time is past the mark of the stop: file times go in whole ticks, and both can fall into one.
+    const lock = '"$HOME/.ferretry/run/daemon.lock"';
+    const takesTheLock = `m=$(find "$TMPDIR" -maxdepth 2 -name stopped)
+      [ -z "$m" ] || until [ -n "$(find ${lock} -newercm "$m")" ]; do chmod 600 ${lock}; done`;
+    const it = machine({ before: { 'fy daemon status': takesTheLock } });
+    writeFileSync(join(it.home, 'run/daemon.lock'), '');
+    const ran = it.run(['update']);
+    expect(ran.code).toBe(1);
+    expect(ran.err).toContain('Ferretry was started meanwhile');
+    expect(it.program()).toBe('old');
+  });
+
+  test('a daemon of another folder that starts meanwhile does not stand in the way', () => {
+    const it = machine({ before: { 'tar -C': 'start-a-daemon /somewhere/else' } });
+    expect(it.run(['update']).code).toBe(0);
+    expect(it.program()).toBe('new');
+  });
+
+  test('a helper of a daemon that lives on, with no word of its folder: it is no daemon, and the update goes on', () => {
+    const it = machine({ before: { 'tar -C': "start-a-daemon '' tails" } });
+    const ran = it.run(['update']);
+    expect(ran.err).toBe('');
+    expect(ran.code).toBe(0);
+    expect(it.program()).toBe('new');
   });
 
   test('Ferretry was off before: it is not started', () => {
@@ -533,6 +603,37 @@ describe('back', () => {
     expect(ran.err).toContain(started);
     expect(it.data()).toBe('new data');
     expect(it.beside().some(name => name.includes('-newer-'))).toBe(false);
+  });
+
+  test('a daemon that is only starting before the folders are renamed: nothing is renamed', () => {
+    const it = updated({ before: { 'nix profile rollback': 'start-a-daemon' } });
+    const ran = it.run(['back'], '\n');
+    expect(ran.code).toBe(1);
+    expect(ran.err).toContain(started);
+    expect(it.data()).toBe('new data');
+    expect(it.beside().some(name => name.includes('-newer-'))).toBe(false);
+  });
+
+  test('a daemon that shows only after the renames: nobody is told they are back, and no folder is moved again', () => {
+    const it = updated();
+    it.wrapMove('start-a-daemon');
+    const ran = it.run(['back'], '\n');
+    expect(ran.code).toBe(1);
+    expect(ran.err).toContain(started);
+    expect(ran.err).toMatch(/NOT done\. The older version and the older data are in place, .* is untouched/u);
+    expect(ran.out + ran.err).not.toContain('You are back');
+    expect(it.data()).toBe('old data');
+    expect(it.data(it.beside().find(name => name.includes('-newer-')))).toBe('new data');
+    expect(it.data(it.beside().find(name => /-before-.*\d$/u.test(name)))).toBe('old data');
+    expect(touched(it.calls()).at(-1)).toBe('fy daemon restart');
+  });
+
+  test('a helper of a daemon that lives on, before and after the renames: you are back', () => {
+    const it = updated({ before: { 'nix profile rollback': "start-a-daemon '' tails" } });
+    const ran = it.run(['back'], '\n');
+    expect(ran.out).toContain('You are back.');
+    expect(ran.code).toBe(0);
+    expect(it.data()).toBe('old data');
   });
 
   test('a new home that appears between the two renames is never moved into, and nobody is told they are back', () => {

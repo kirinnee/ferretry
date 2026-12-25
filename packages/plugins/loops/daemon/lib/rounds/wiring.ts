@@ -12,8 +12,8 @@ import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
 import type { PlacementApi } from '@ferretry/plugin-terminals/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import type { WorkerDb } from '@ferretry/kernel/worker-db';
-import { seconds } from '@ferretry/std';
-import { LOOP_CEILING_CONFIG, LOOP_PROJECTS_CONFIG } from '../../../contract/index.ts';
+import { milliseconds, seconds } from '@ferretry/std';
+import { LOOP_CEILING_CONFIG, LOOP_PROJECTS_CONFIG, type RoundRunRow } from '../../../contract/index.ts';
 import type { Reconciler } from '../reconcile.ts';
 import type { RoundStore } from '../round-store.ts';
 import type { LoopsStore } from '../store.ts';
@@ -21,12 +21,14 @@ import {
   boardAdapter,
   ciAdapter,
   commandsAdapter,
+  familyAdapter,
   ferretsAdapter,
   gitAdapter,
   limitsAdapter,
   makersAdapter,
   wakeAdapter,
 } from './adapters.ts';
+import { EndedRuns } from './ended-runs.ts';
 import { judgePassedOn } from './judged.ts';
 import { Ledger } from './ledger.ts';
 import type { WatchService } from '../watch/service.ts';
@@ -34,12 +36,19 @@ import { leadEndedItems } from '../items/lead-ended-items.ts';
 import { stuckRunItems } from '../items/stuck-run-items.ts';
 import { endedLeads, leadNow } from './ended-leads.ts';
 import { RoundDetailService } from './detail-service.ts';
+import { RunFamily } from './run-family.ts';
 import { placementWords } from './lead-words.ts';
 import { readPlacement } from './placement.ts';
 import { LoopNow } from './loop-now.ts';
 import { RunStore } from './run-store.ts';
 import { RoundRunner } from './runner.ts';
 import { RunsService } from './runs-service.ts';
+import type { LoopReadService } from '../rebuild/loop-read-service.ts';
+import { buildLoopRead } from '../rebuild/loop-read-wiring.ts';
+import { besideWords } from '../rebuild/start.ts';
+import { todaysStandstills } from '../rebuild/todays-standstills.ts';
+import { type RebuildWiring, buildRebuild } from '../rebuild/wiring.ts';
+import type { UsageApi } from '@ferretry/plugin-usage/contract';
 
 /** How often the runner looks at its runs. A step is one row; a kick (a start, a verdict) makes it look now. */
 const ROUNDS_TICK_SECONDS = 15;
@@ -55,10 +64,17 @@ export interface RoundsWiring {
   readonly judged: (task: string, head: string) => Promise<boolean>;
   /** The runs the runner keeps: read by the board's scheduler orders (`board.work-dispatch`). */
   readonly runs: RunStore;
+  readonly rebuild: RebuildWiring;
+  readonly loopRead: LoopReadService;
   /** Where each task's loop is now, for the Board's cards (`board.loop-now`). */
   readonly loopNow: LoopNow;
   /** Where a PASSED run's work lives, in words (`fy round show`): its branch, whether it is pushed, whether main has it. Undefined when the run did not pass or nothing is known. */
   readonly placed: (task: string, sha: string) => Promise<string | undefined>;
+}
+
+/** A plugin that may be off, or come later: asked at each use. */
+interface Late<Api> {
+  current(): Api | undefined;
 }
 
 export function buildRounds(input: {
@@ -67,23 +83,26 @@ export function buildRounds(input: {
   readonly db: WorkerDb;
   readonly store: LoopsStore;
   readonly rounds: RoundStore;
-  readonly ferrets: FerretsApi;
   readonly reconciler: Reconciler;
-  readonly board: () => BoardApi | undefined;
-  readonly asks: () => AsksApiV2 | undefined;
-  readonly pulls: () => PullsApi | undefined;
-  readonly conversation: () => ConversationApi | undefined;
-  readonly placement: () => PlacementApi | undefined;
-  readonly runtimes: () => RuntimesApi | undefined;
+  readonly needs: { readonly ferrets: FerretsApi };
+  readonly uses: {
+    readonly board: Late<BoardApi>;
+    readonly asks: Late<AsksApiV2>;
+    readonly pulls: Late<PullsApi>;
+    readonly conversation: Late<ConversationApi>;
+    readonly placement: Late<PlacementApi>;
+    readonly runtimes: Late<RuntimesApi>;
+    readonly usage: Late<UsageApi>;
+  };
 }): RoundsWiring {
-  const { kernel } = input;
+  const { kernel, needs, uses } = input;
   const warn = (what: string, detail: Readonly<Record<string, string | number | boolean | null | undefined>>): void =>
     kernel.log.warn(`loops: ${what}`, detail);
   const runs = new RunStore(input.store, input.db);
-  const board = boardAdapter(input.board);
-  const ferrets = ferretsAdapter(input.ferrets, {
+  const board = boardAdapter(() => uses.board.current());
+  const ferrets = ferretsAdapter(needs.ferrets, {
     nowMs: () => kernel.clock.nowMs(),
-    isMember: ferret => input.rounds.isActiveMember(ferret),
+    isMember: async ferret => (await input.rounds.isActiveMember(ferret)) || (await rebuild.repairs(ferret)),
   });
   const limits = limitsAdapter({
     reconciler: input.reconciler,
@@ -94,21 +113,33 @@ export function buildRounds(input: {
     spawn: kernel.spawn,
     clock: kernel.clock,
     work: (ferret: FerretId) => kernel.roots.root('work', { ferret }),
-    placement: input.placement,
+    placement: () => uses.placement.current(),
   };
   const commands = commandsAdapter(host);
   const ledger = new Ledger(input.store, input.db);
   const git = gitAdapter(host);
-  const ci = ciAdapter(input.pulls);
+  const ci = ciAdapter(() => uses.pulls.current());
+  const family = new RunFamily({
+    ended: new EndedRuns(input.db),
+    active: async () => await runs.active(),
+    family: familyAdapter(needs.ferrets),
+    nowMs: () => kernel.clock.nowMs(),
+    after: (ms, fire) => kernel.clock.after(milliseconds(ms), fire),
+    info: (what, detail) => kernel.log.info(`loops: ${what}`, detail),
+    warn,
+  });
+  // The rebuild loop over the same rows: the runs it owns are never stepped by the runner below.
+  const rebuild = buildRebuild({ ...input, parts: { runs, ledger, board, git, commands, limits, ferrets, family } });
+  const asks = () => uses.asks.current();
   // The item's title names the task by its own title (the owner reads only the agenda); a Board that is off leaves the plain sentence.
   const titleOf = async (task: string): Promise<string | undefined> => (await board.facts(task))?.title;
   const endedItems = leadEndedItems({
-    asks: input.asks,
+    asks,
     titleOf,
-    leadNow: async lead => await leadNow(input.ferrets, lead),
+    leadNow: async lead => await leadNow(needs.ferrets, lead),
     warn,
   });
-  const stuckItems = stuckRunItems({ asks: input.asks, warn, titleOf });
+  const stuckItems = stuckRunItems({ asks, warn, titleOf });
   const runner = new RoundRunner({
     rounds: input.rounds,
     runs,
@@ -118,8 +149,10 @@ export function buildRounds(input: {
     git,
     ci,
     commands,
-    wake: wakeAdapter(input.conversation, warn),
+    wake: wakeAdapter(() => uses.conversation.current(), warn),
     limits,
+    elsewhere: rebuild.elsewhere,
+    family,
     nowMs: () => kernel.clock.nowMs(),
     warn,
   });
@@ -130,7 +163,7 @@ export function buildRounds(input: {
     ferrets,
     limits,
     commands,
-    makers: makersAdapter(input.runtimes),
+    makers: makersAdapter(() => uses.runtimes.current()),
     runner,
     nowMs: () => kernel.clock.nowMs(),
     kick: () => kernel.jobs.kick(ROUNDS_JOB),
@@ -147,13 +180,9 @@ export function buildRounds(input: {
       itemsRunning = true;
       void (async () => {
         try {
-          await endedItems.reconcile(await endedLeads({ ledger, ferrets: input.ferrets }));
-          const { stuck, recovered } = runner.stuckRuns();
-          const active = await runs.active().then(
-            list => new Set(list.map(each => each.task)),
-            () => undefined,
-          );
-          await stuckItems.reconcile({ stuck, recovered, active });
+          await endedItems.reconcile(await endedLeads({ ledger, ferrets: needs.ferrets }));
+          const active = await runs.active().catch(() => undefined);
+          await stuckItems.reconcile(todaysStandstills(runner.stuckRuns(), active, rebuild.elsewhere));
         } catch (error) {
           warn('the owner items of the rounds could not be updated', { error: String(error) });
         } finally {
@@ -162,8 +191,14 @@ export function buildRounds(input: {
       })();
     },
   });
+  // A run of the rebuild loop is told by that loop's own source: named by both, the card would change its words at every look.
+  const notElsewhere = (rows: readonly RoundRunRow[]): readonly RoundRunRow[] =>
+    rows.filter(row => !rebuild.elsewhere.owns(row));
   const loopNow = new LoopNow({
-    runs,
+    runs: {
+      active: async () => notElsewhere(await runs.active()),
+      endedSince: async since => notElsewhere(await runs.endedSince(since)),
+    },
     rounds: input.rounds,
     ferrets,
     limits,
@@ -187,11 +222,21 @@ export function buildRounds(input: {
     nowMs: () => kernel.clock.nowMs(),
     watch: task => input.watch.show(task),
     ask: async key =>
-      (await input.asks()?.find({ key, state: ['open', 'answered', 'dismissed', 'archived'], limit: 1 }))?.rows[0]
-        ?.ref ?? null,
+      (await uses.asks.current()?.find({ key, state: ['open', 'answered', 'dismissed', 'archived'], limit: 1 }))
+        ?.rows[0]?.ref ?? null,
+  });
+  const loopRead = buildLoopRead({
+    kernel,
+    runner: { runs },
+    records: { rounds: input.rounds },
+    needs,
+    uses,
+    waitsFor: rebuild.waitsFor,
   });
   const placed = async (task: string, sha: string): Promise<string | undefined> => {
-    if ((await runs.get(task))?.state !== 'passed') return undefined;
+    const run = await runs.get(task);
+    if (run?.state !== 'passed') return undefined;
+    if (rebuild.elsewhere.owns(run)) return besideWords(sha);
     const words = placementWords(await readPlacement({ runs, board, git }, task, sha, false));
     return words === '' ? undefined : words;
   };
@@ -200,6 +245,8 @@ export function buildRounds(input: {
     runner,
     detail,
     runs,
+    rebuild,
+    loopRead,
     loopNow,
     placed,
     judged: judgePassedOn({ runs, rounds: input.rounds, board, ledger }),
