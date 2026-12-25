@@ -184,8 +184,15 @@ describe('the lead is told once PER checkpoint, not once per round (R1: 6 / O2)'
     r.fakes.checks = { kind: 'unknown', why: 'rate limited' };
     r.fakes.wakeRefusals = 1000;
     await r.ticks(3);
-    r.fakes.standings.set('fy-lead', 'ended');
+    // Right after a start the lead is not known yet: nothing is struck out then, whatever the age.
+    r.fakes.leads.delete('fy-lead');
+    r.fakes.rosterComplete = false;
     r.fakes.advance(25 * 60 * 60_000);
+    await r.ticks(1);
+    expect((await r.ledger.outboxOf('F12')).find(row => row.kind.startsWith('wait:'))?.voided ?? null).toBeNull();
+    r.fakes.leads.add('fy-lead');
+    r.fakes.rosterComplete = true;
+    r.fakes.standings.set('fy-lead', 'ended');
     await r.ticks(1);
     const rows = await r.ledger.outboxOf('F12');
     expect(rows.find(row => row.kind.startsWith('wait:'))?.voided ?? null).toBeNull();

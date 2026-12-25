@@ -489,9 +489,13 @@ export class RoundRunner {
 
   /** Why an entry is no longer worth telling, or `undefined` when it still is. */
   private async stale(entry: PendingEntry): Promise<string | typeof LEAD_NOT_KNOWN | undefined> {
+    // Whether the lead is known comes BEFORE the clock: right after a start the records are loading, and an entry must not be struck out then.
     // What is owed to a lead that has ENDED is never struck out by the clock: the lead is told when it runs again (an item says so meanwhile).
-    if (this.deps.nowMs() - entry.createdAt > OUTBOX_GIVE_UP_MS && !(await this.leadHasEnded(entry)))
-      return 'it was not delivered within a day';
+    if (this.deps.nowMs() - entry.createdAt > OUTBOX_GIVE_UP_MS) {
+      if (entry.recipient === entry.lead && (await this.deps.ferrets.leadStanding(entry.lead)) === 'unknown')
+        return LEAD_NOT_KNOWN;
+      if (!(await this.leadHasEnded(entry))) return 'it was not delivered within a day';
+    }
     // A stored decision is told whatever the run does next. A wait or a wake is about a moment: gone with the moment.
     if (!entry.terminal) {
       if (entry.runState !== 'active' || entry.runGeneration !== entry.generation)

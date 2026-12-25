@@ -32,9 +32,16 @@ export function leadEndedItems(input: {
   /** The Board's press "Start <name>", when it exists. */
   readonly askToStart?: AskToStart | undefined;
   readonly warn?: (what: string, detail: Readonly<Record<string, string>>) => void;
-}): { reconcile(found: { readonly leads: readonly EndedLead[] }): Promise<void> } {
+}): {
+  reconcile(found: {
+    readonly leads: readonly EndedLead[];
+    /** The look was complete: a lead that is not named then has nothing waiting for it. */
+    readonly complete?: boolean;
+  }): Promise<void>;
+} {
   return {
-    reconcile: async ({ leads }) => {
+    reconcile: async ({ leads, complete }) => {
+      const named = new Set(leads.map(each => keyOf(each.lead, each.stop)));
       const asks = input.asks();
       if (asks === undefined) return;
       const boardHolds = new Set<string>();
@@ -94,7 +101,9 @@ export function leadEndedItems(input: {
           const now = await input.leadNow(lead);
           const over =
             now.state === 'running' || now.state === 'gone' || (now.state === 'stopped' && now.stop !== stop);
-          if (!over && !boardHolds.has(key)) continue;
+          // Nothing waits any more (a complete look that does not name this end): "X is waiting for it" would be untrue.
+          const nothingWaits = complete === true && !named.has(key);
+          if (!over && !nothingWaits && !boardHolds.has(key)) continue;
           await asks.close(item.id, { reason: 'withdrawn' }, { requestId: `lead-ended-closed:${key}:${item.id}` });
         }
       } catch (error) {

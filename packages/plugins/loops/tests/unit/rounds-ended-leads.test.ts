@@ -174,13 +174,15 @@ describe('one item for each END of a lead', () => {
     expect(rows[0]?.reason).toBe('withdrawn');
   });
 
-  test('an open item stays while nothing is owed any more, as long as the same lead is still ended (not struck out with the outbox)', async () => {
+  test('nothing waits any more: a COMPLETE look that does not name the lead closes the item; a look that could not finish does not', async () => {
     standing = { state: 'stopped', stop: '1000' };
     const a = agenda();
     const items = make(a);
-    await items.reconcile({ leads: [nova()] });
-    await items.reconcile({ leads: [] });
+    await items.reconcile({ leads: [nova()], complete: true });
+    await items.reconcile({ leads: [], complete: false });
     expect([...a.rows.values()].map(row => row.state)).toEqual(['open']);
+    await items.reconcile({ leads: [], complete: true });
+    expect([...a.rows.values()].map(row => row.state)).toEqual(['answered']);
   });
 
   test('it closes when the lead is gone', async () => {

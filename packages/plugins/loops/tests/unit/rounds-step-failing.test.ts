@@ -184,7 +184,16 @@ describe('after 45 minutes of the same standstill the run is named for an item, 
     expect(r.failing.recovered()).toEqual([]);
     await r.failing.looked(run, { did: true });
     expect(r.failing.stuckRuns()).toEqual([]);
+    // Reading does not empty it (an item is settled by its own look); the first step after a start counts too; standing still again takes it away.
     expect(r.failing.recovered()).toEqual(['F1']);
+    expect(r.failing.recovered()).toEqual(['F1']);
+    await r.failing.failed(run);
     expect(r.failing.recovered()).toEqual([]);
+  });
+
+  test('the first step that works after a start names the task as moved, with no standstill remembered', async () => {
+    const r = rig();
+    await r.failing.looked(run, { did: true });
+    expect(r.failing.recovered()).toEqual(['F1']);
   });
 });

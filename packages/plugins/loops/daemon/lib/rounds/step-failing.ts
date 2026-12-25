@@ -99,8 +99,8 @@ export class StepFailing {
   readonly #open = new Map<string, Open>();
   /** Runs this daemon has already tried to clear once: a line left by an earlier daemon is cleared by the first step that works. */
   readonly #cleared = new Set<string>();
-  /** The tasks whose standstill ended since the items last looked: the only proof an item may be closed on (never "the list is empty"). */
-  readonly #recovered = new Set<string>();
+  /** The tasks whose latest outcome is a step that worked: the only proof an item may be closed on (never "the list is empty"). Leaves when the task stands still again. */
+  readonly #moved = new Set<string>();
   #seq = 0;
 
   constructor(private readonly deps: StepFailingDeps) {}
@@ -131,7 +131,7 @@ export class StepFailing {
   stuckRuns(): readonly StuckRun[] {
     const now = this.deps.nowMs();
     return [...this.#open.values()]
-      .filter(each => each.wrote !== undefined && now - each.since >= STUCK_ITEM_AFTER_MS)
+      .filter(each => now - each.since >= STUCK_ITEM_AFTER_MS)
       .map(each => ({
         task: each.run.task,
         generation: each.run.generation,
@@ -142,11 +142,9 @@ export class StepFailing {
       }));
   }
 
-  /** The tasks that moved again since the last call (each is named once). */
+  /** The tasks whose latest step worked. Not emptied by reading: an item is settled by its own reconcile, and a task leaves when it stands still again. */
   recovered(): readonly string[] {
-    const list = [...this.#recovered];
-    this.#recovered.clear();
-    return list;
+    return [...this.#moved];
   }
 
   private async stuck(run: Run, what: Standstill): Promise<void> {
@@ -156,6 +154,7 @@ export class StepFailing {
       const current: Open = { run, what, since: before?.since ?? now, wrote: before?.wrote };
       this.#open.set(run.task, current);
       this.#cleared.delete(run.task);
+      this.#moved.delete(run.task);
       const key = keyOf(what);
       if (now - current.since < STEP_FAILING_AFTER_MS || current.wrote === key) return;
       const applied = await this.deps.setReason(run, standstillLine(current.since, what), this.requestId(run, now));
@@ -170,7 +169,7 @@ export class StepFailing {
   async worked(run: Run): Promise<void> {
     try {
       const had = this.#open.delete(run.task);
-      if (had) this.#recovered.add(run.task);
+      this.#moved.add(run.task);
       if (!had && this.#cleared.has(run.task)) return;
       await this.deps.setReason(run, null, this.requestId(run, this.deps.nowMs()));
       this.#cleared.add(run.task);
