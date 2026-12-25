@@ -1,9 +1,11 @@
 import { describe, it } from 'bun:test';
 import { type LocalModels, ModelCatalogFileSchema } from '@ferretry/plugin-logins/contract';
 import should from 'should';
+import { type AccountModelDocument, parseAccountModel } from '../../../daemon/lib/account/schema.ts';
+import { resolveProfile } from '../../../daemon/lib/account/layering.ts';
 import type { Instant } from '@ferretry/std';
 import { loginModelCatalog } from '../../../daemon/lib/models/catalog.ts';
-import { runtimeModels } from '../../../daemon/lib/models/runtime.ts';
+import { ownModelsOf, runtimeModels } from '../../../daemon/lib/models/runtime.ts';
 import type { ModelCatalog } from '../../../daemon/lib/models/schema.ts';
 import { builtInModelCatalogs, builtInPresets } from './fixtures/built-ins.ts';
 
@@ -104,6 +106,220 @@ describe('runtimeModels', () => {
     should(
       runtimeModels({ harness: 'claude', modelSet: modelSet('deepseek-v4-pro'), catalog: CATALOGS.deepseek }).default,
     ).equal('deepseek-v4-pro[1m]');
+  });
+
+  describe('which default wins on Claude’s own models', () => {
+    const anthropic = CATALOGS.anthropic as ModelCatalog;
+    /** Whatever the shipped list calls Opus today, so a new version never turns this red. */
+    const OPUS = runtimeModels({ harness: 'claude', modelSet: modelSet('opus'), catalog: anthropic }).default as string;
+    const shipped = (declaredDefault: string) => {
+      const set = modelSet(declaredDefault);
+      return { ...set, layer: { ...set.layer, name: 'ferretry-claude' } } as const;
+    };
+    const of = (more: Partial<Parameters<typeof runtimeModels>[0]>) =>
+      runtimeModels({ harness: 'claude', modelSet: undefined, catalog: anthropic, ...more });
+
+    it('should take the model set the person chose, then their settings, then the shipped one', () => {
+      const chosen = { modelSet: modelSet('claude-haiku-5-5'), settingsModel: 'opus' };
+      should(of(chosen).default).equal('claude-haiku-5-5');
+      should(of({ modelSet: shipped(OPUS), settingsModel: 'claude-sonnet-5-5' }).default).equal('claude-sonnet-5-5');
+      should(of({ settingsModel: 'haiku' }).default).equal('claude-haiku-5-5');
+      should(of({ modelSet: shipped(OPUS) }).default).equal(OPUS);
+    });
+
+    it('should name a model that holds a million tokens by itself without the mark the person wrote: same window, no switch', () => {
+      const plain = of({});
+      should(plain.models.find(entry => entry.id === OPUS)?.context).equal(1_000_000);
+      should(of({ modelSet: shipped(OPUS), settingsModel: 'opus[1m]' })).eql(plain);
+      should(of({ modelSet: modelSet('opus[1m]') })).eql(plain);
+    });
+
+    it('should show a fixed model exactly as written, over every choice: what a nickname means there is Claude Code’s to say', () => {
+      const chosen = { modelSet: modelSet('claude-haiku-5-5'), settingsModel: 'haiku' };
+      should(of({ ...chosen, fixedModel: 'claude-sonnet-5-5' })).match({ default: 'claude-sonnet-5-5' });
+      should(of({ ...chosen, fixedModel: 'claude-sonnet-5-5' }).models).eql(of({}).models);
+      const nickname = of({ ...chosen, fixedModel: 'opus[1m]' });
+      should(nickname.default).equal('opus[1m]');
+      should(nickname.models).eql([
+        ...of({}).models,
+        { id: 'opus[1m]', label: 'opus[1m]', efforts: [], available: true },
+      ]);
+    });
+
+    it('should put a marked name beside the plain row of a model whose window is smaller, or not stated', () => {
+      const claude = {
+        models: [
+          model('big', { context: 1_000_000, default: true }),
+          model('small', { context: 200_000 }),
+          model('bare'),
+        ],
+        tiers: { opus: 'big', sonnet: 'small', haiku: 'bare' },
+      };
+      const catalog = catalogOf({ claude }, 'anthropic');
+      const small = of({ catalog, settingsModel: 'sonnet[1m]' });
+      should(small.default).equal('small[1m]');
+      // The plain row stays: the Warden, a move and a switch ask for it by its exact name.
+      should(small.models.map(entry => [entry.id, entry.label])).eql([
+        ['big', 'big'],
+        ['small', 'small'],
+        ['bare', 'bare'],
+        ['small[1m]', 'small [1m]'],
+      ]);
+      should(of({ catalog, settingsModel: 'haiku[1m]' }).default).equal('bare[1m]');
+      should(of({ catalog, settingsModel: 'opus[1m]' }).default).equal('big');
+    });
+
+    it('should add no second row for a model whose own list name carries the mark', () => {
+      const claude = {
+        models: [model('big', { context: 1_000_000, default: true }), model('long', { suffix: '[1m]' })],
+      };
+      const derived = of({ catalog: catalogOf({ claude }, 'anthropic'), settingsModel: 'long[1m]' });
+      should(derived.default).equal('long[1m]');
+      should(derived.models.map(entry => entry.id)).eql(['big', 'long[1m]']);
+    });
+
+    it('should take the shipped set by its name AND its model: a file of that name with another model is the person’s choice', () => {
+      should(of({ modelSet: shipped(OPUS), settingsModel: 'haiku' }).default).equal('claude-haiku-5-5');
+      should(of({ modelSet: shipped('claude-sonnet-5-5'), settingsModel: 'haiku' }).default).equal('claude-sonnet-5-5');
+    });
+
+    it('should hear the person’s settings on an own list that names no tier slots', () => {
+      const claude = { models: [model('big', { context: 1_000_000, default: true }), model('small')] };
+      const catalog = catalogOf({ claude }, 'anthropic');
+      should(of({ catalog, settingsModel: 'small' }).default).equal('small');
+    });
+
+    it('should make no row of a model set’s default that no command line takes', () => {
+      should(of({ modelSet: modelSet('two words; rm'), settingsModel: 'haiku' }).default).equal('claude-haiku-5-5');
+      should(of({ modelSet: modelSet('two words; rm') }).models).eql(of({}).models);
+    });
+
+    it('should list a model the catalog does not know and start on it, never on another in its place', () => {
+      const derived = of({ settingsModel: 'claude-next' });
+      should(derived.default).equal('claude-next');
+      should(derived.models.at(-1)).eql({ id: 'claude-next', label: 'claude-next', efforts: [], available: true });
+      should(derived.models).have.length(of({}).models.length + 1);
+    });
+
+    it('should leave another company’s login alone: a Claude name in the settings means nothing there', () => {
+      const plain = of({ catalog: zai });
+      should(plain.default).equal('glm-5.3');
+      should(of({ catalog: zai, modelSet: modelSet('claude-opus-5'), settingsModel: 'opus[1m]' })).eql(plain);
+      should(of({ catalog: zai, settingsModel: 'haiku', fixedModel: 'claude-next' })).eql(plain);
+    });
+
+    it('should leave Codex alone, whatever its settings name', () => {
+      const openai = CATALOGS.openai as ModelCatalog;
+      const plain = runtimeModels({ harness: 'codex', modelSet: undefined, catalog: openai });
+      should(runtimeModels({ harness: 'codex', modelSet: undefined, catalog: openai, settingsModel: 'gpt-9' })).eql(
+        plain,
+      );
+    });
+  });
+
+  describe('ownModelsOf', () => {
+    interface Item {
+      readonly document?: Record<string, unknown>;
+      readonly env?: Record<string, string>;
+      readonly flags?: readonly string[];
+    }
+    /** A profile over these settings items, layered in the order given and really resolved. */
+    const profileOf = (items: Readonly<Record<string, Item>>) => {
+      const parts = Object.entries(items).map(
+        ([name, { document = {}, ...rest }]) => [name, { harness: 'claude', document, ...rest }] as const,
+      );
+      const model = parseAccountModel({
+        version: 1,
+        credentials: { me: { harness: 'claude', store: 'host' } },
+        components: { settings: Object.fromEntries(parts) },
+        profiles: { p: { layers: Object.keys(items).map(name => `settings/${name}`) } },
+        runtimes: { a: { credential: 'me', profile: 'p' } },
+      } as unknown as AccountModelDocument);
+      const settingsBodies = Object.fromEntries(parts.map(([name, { document }]) => [name, document])) as never;
+      const answer = resolveProfile({ model, profile: 'p', harness: 'claude', settingsBodies });
+      if (!answer.ok) throw new Error('the profile did not resolve');
+      return { profile: answer.resolved, bodies: settingsBodies };
+    };
+    const resolved = (document: Record<string, unknown>, env?: Record<string, string>, flags: readonly string[] = []) =>
+      profileOf({
+        own: { document, ...(env === undefined ? {} : { env }), ...(flags.length === 0 ? {} : { flags }) },
+      });
+    const login = (env?: Record<string, string>) =>
+      ({
+        harness: 'claude',
+        store: env === undefined ? 'host' : 'environment',
+        ...(env === undefined ? {} : { env }),
+      }) as never;
+    const read = ({ profile, bodies }: ReturnType<typeof profileOf>, credential?: ReturnType<typeof login>) =>
+      ownModelsOf(profile, bodies, credential);
+    const M = 'ANTHROPIC_MODEL';
+
+    it('should read the settings’ model, and the fixed one from where the launch obeys it first', () => {
+      should(read(resolved({ model: 'opus[1m]' }), login())).eql({ settingsModel: 'opus[1m]' });
+      const env = login({ [M]: 'of-login' });
+      should(read(resolved({}), env)).eql({ fixedModel: 'of-login' });
+      should(read(resolved({}, { [M]: 'of-profile' }), env)).eql({ fixedModel: 'of-profile' });
+      const inSettings = { env: { [M]: 'of-settings' } };
+      should(read(resolved(inSettings, { [M]: 'of-profile' }), env)).eql({ fixedModel: 'of-settings' });
+      for (const flags of [
+        ['--model', 'of-flag'],
+        ['--model=of-flag'],
+        ['--model=first', '--verbose', '--model', 'of-flag'],
+      ])
+        should(read(resolved(inSettings, undefined, flags), env)).eql({ fixedModel: 'of-flag' });
+    });
+
+    it('should read a flag only from a word of its own', () => {
+      for (const flags of [
+        ['--fallback-model', 'haiku'],
+        ['--append-system-prompt', 'use --model opus'],
+        ['--model'],
+        ['--model', '--verbose'],
+      ])
+        should(read(resolved({}, undefined, flags))).eql({});
+    });
+
+    it('should let the item later in the alphabet win, as the launch does, whatever order the profile layers them in', () => {
+      const flag = (name: string) => ({ flags: ['--model', name] });
+      const says = (name: string) => ({ document: { model: name, env: { [M]: `env-${name}` } } });
+      for (const items of [
+        { 'z-last': flag('haiku'), 'a-first': flag('opus') },
+        { 'a-first': flag('opus'), 'z-last': flag('haiku') },
+      ])
+        should(read(profileOf(items))).eql({ fixedModel: 'haiku' });
+      for (const items of [
+        { 'z-last': says('haiku'), 'm-mid': says('sonnet'), 'a-first': says('opus') },
+        { 'a-first': says('opus'), 'z-last': says('haiku'), 'm-mid': says('sonnet') },
+      ])
+        should(read(profileOf(items))).eql({ fixedModel: 'env-haiku', settingsModel: 'haiku' });
+      // Two that agree and a third between them: the profile's own record of who overrode whom forgets the first.
+      const agree = { 'z-last': says('opus'), 'a-first': says('opus'), 'm-mid': says('haiku') };
+      should(read(profileOf(agree))).eql({ fixedModel: 'env-opus', settingsModel: 'opus' });
+    });
+
+    it('should say that a model is fixed which it cannot read: a secret, or a value that is no model name', () => {
+      should(ownModelsOf(undefined, undefined, login())).eql({});
+      should(read(resolved({ model: 'default' }), login({ [M]: '${secret:M}' }))).eql({ fixedModel: null });
+      should(read(resolved({ model: 'haiku' }, { [M]: '${secret:M}' }))).eql({
+        fixedModel: null,
+        settingsModel: 'haiku',
+      });
+      should(read(resolved({ env: { [M]: '' } }), login({ [M]: 'of-login' }))).eql({});
+      for (const name of ['', 'two words', 7]) should(read(resolved({ model: name }), login())).eql({});
+    });
+
+    it('should not weigh the settings where a flag makes Claude Code read none of the person’s own', () => {
+      for (const flags of [['--setting-sources=project'], ['--setting-sources', 'project,local']])
+        should(read(resolved({ model: 'haiku' }, undefined, flags))).eql({ fixedModel: null, settingsModel: 'haiku' });
+      // Their settings' own variable is left out with them; a flag or a variable of the login still counts.
+      const theirs = { env: { [M]: 'haiku' } };
+      const out = '--setting-sources=project';
+      should(read(resolved(theirs, undefined, [out]))).eql({ fixedModel: null });
+      should(read(resolved(theirs, undefined, [out]), login({ [M]: 'of-login' }))).eql({ fixedModel: 'of-login' });
+      should(read(resolved(theirs, undefined, [out, '--model=of-flag']))).eql({ fixedModel: 'of-flag' });
+      for (const flags of [['--setting-sources=user,project'], ['--setting-sources', 'user']])
+        should(read(resolved({ model: 'haiku' }, undefined, flags))).eql({ settingsModel: 'haiku' });
+    });
   });
 
   it("should never pin a variable the preset leaves to the person, and mark what the login can't use", () => {

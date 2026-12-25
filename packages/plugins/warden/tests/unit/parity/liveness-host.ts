@@ -7,20 +7,25 @@ import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing
 import type { LivenessSample, TerminalsApi } from '@ferretry/plugin-terminals/contract';
 import { fakeTerminals } from '@ferretry/plugin-terminals/contract/testing';
 import { createWardenSubsystem, WARDEN_LIVENESS_TICK_SECONDS } from '../../../daemon/subsystem.ts';
+import { WARDEN_LIVENESS_JUDGING_SECONDS } from '../../../daemon/features/shared.ts';
 import { fakeKernel, wardenConfig } from '../../support/kernel.ts';
 import { waitFor } from '../../support/wait-for.ts';
 
 const START = '2026-11-07T12:00:00.000Z';
 export const FERRET = ferretId('f1');
 const TICK_MS = WARDEN_LIVENESS_TICK_SECONDS * 1000;
+/** Looks in one judging unit (30 s): a test's "tick" is a unit, so a script written for a look every 30 s keeps its meaning at a look every 15 s. */
+const LOOKS_PER_UNIT = Math.round(WARDEN_LIVENESS_JUDGING_SECONDS / WARDEN_LIVENESS_TICK_SECONDS);
 
 export interface LivenessHostOptions {
   /** The ferret's state: `working` is mid-turn, `idle` has ended its turn (`your-turn`). */
   readonly state?: FerretState;
-  /** What Terminals' look at the pane shows on the n-th look (1-based). */
+  /** What Terminals' look at the pane shows in the n-th judging unit of 30 s (1-based; every look of the unit sees the same). */
   readonly sample?: (look: number) => LivenessSample;
   /** The transcript cannot be read (Conversation refuses), so the only evidence is the pane's. */
   readonly transcript?: 'unreadable';
+  /** Conversation's one-stat stamp of the transcript, read at every whole look (absent: the port offers none). The tail is read again only when it moves. */
+  readonly stamp?: () => string | undefined;
   /** Terminals off: no look at any pane. */
   readonly terminalsOff?: boolean;
   /** Browsers off, or the fake that closes leftovers (default: one that closes one). */
@@ -68,12 +73,27 @@ export function livenessHost(options: LivenessHostOptions = {}) {
           },
         }
       : base;
+  let tailReads = 0;
+  const reading =
+    options.stamp === undefined
+      ? conversation
+      : {
+          ...conversation,
+          transcriptStamp: async () => options.stamp?.(),
+          transcriptEvents: async (...args: Parameters<typeof base.transcriptEvents>) => {
+            tailReads += 1;
+            return await base.transcriptEvents(...args);
+          },
+        };
   let looks = 0;
+  /** What each look asked of Terminals: the whole look (the process tree too) or the screen alone. */
+  const kinds: Array<'full' | 'screen'> = [];
   const terminals: TerminalsApi = {
     ...fakeTerminals(),
-    liveness: async () => {
+    liveness: async (_ferret, callOptions) => {
       looks += 1;
-      return options.sample?.(looks) ?? {};
+      kinds.push(callOptions?.screenOnly === true ? 'screen' : 'full');
+      return options.sample?.(Math.ceil(looks / LOOKS_PER_UNIT)) ?? {};
     },
   };
   const browsers =
@@ -83,7 +103,7 @@ export function livenessHost(options: LivenessHostOptions = {}) {
   const subsystem = createWardenSubsystem({
     kernel: fake.kernel,
     ferrets,
-    conversation,
+    conversation: reading,
     asks: fakeAsks(),
     usage: () => undefined,
     board: () => undefined,
@@ -102,14 +122,23 @@ export function livenessHost(options: LivenessHostOptions = {}) {
     /** The daemon log lines the Warden's journal wrote (`kernel.log.info`). */
     logged: fake.logged,
     looks: () => looks,
+    /** How many times the transcript's tail was read as events (once for every look that read it; needs the `stamp` option). */
+    tailReads: () => tailReads,
+    /** The kind of every look so far, in order. */
+    lookKinds: (): readonly ('full' | 'screen')[] => kinds,
     /** Arms the subsystem: the sweep timer and the liveness tick. */
     arm: () => subsystem.arm(),
-    /** `n` liveness ticks, each let finish. */
+    /** `n` judging units of 30 s (two looks each at a look every 15 s), every look let finish. */
     ticks: async (n: number): Promise<void> => {
-      for (let tick = 0; tick < n; tick += 1) {
+      for (let tick = 0; tick < n * LOOKS_PER_UNIT; tick += 1) {
         const before = looks;
         await fake.clock.advance(TICK_MS);
-        if (options.terminalsOff !== true) await waitFor(() => looks > before, 'a liveness look');
+        // A ferret at its prompt is looked at every second look (30 s): the look in between is skipped, so a short wait is the answer.
+        if (options.terminalsOff !== true) {
+          if (options.state === 'idle')
+            await waitFor(() => looks > before, 'a liveness look', 60).catch(() => undefined);
+          else await waitFor(() => looks > before, 'a liveness look');
+        }
         await settle();
       }
     },

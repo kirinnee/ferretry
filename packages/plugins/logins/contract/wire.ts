@@ -11,7 +11,13 @@
  *   `InstantSchema`/`NonEmptyStringSchema`/`NonNegativeIntegerSchema` come from `@ferretry/std`;
  * - the budget and disabled views are kept; the reading of them is the port's.
  */
-import { type Brand, InstantSchema, NonEmptyStringSchema, NonNegativeIntegerSchema } from '@ferretry/std';
+import {
+  type Brand,
+  HARNESS_HOME_VARIABLES,
+  InstantSchema,
+  NonEmptyStringSchema,
+  NonNegativeIntegerSchema,
+} from '@ferretry/std';
 import { z } from 'zod';
 import { ModelDiscoverySchema } from './model-discovery.ts';
 import { copilotEnvIssues } from './copilot-provider.ts';
@@ -550,12 +556,7 @@ const EnvNameSchema = z.string().regex(POSIX_ENV_NAME, 'a POSIX environment vari
  * three bind a harness to the configuration directory Ferretry derives from the runtime; `CLAUDE_SECURESTORAGE_CONFIG_DIR`
  * binds a Claude runtime to its credential, so a value set here could point a runtime at another login's store.
  */
-export const RESERVED_LOGIN_ENV_NAMES = [
-  'CLAUDE_CONFIG_DIR',
-  'CODEX_HOME',
-  'CODEX_SQLITE_HOME',
-  'CLAUDE_SECURESTORAGE_CONFIG_DIR',
-] as const;
+export const RESERVED_LOGIN_ENV_NAMES = HARNESS_HOME_VARIABLES;
 
 /**
  * The one check every login environment passes, wherever it is written (a login file, a harness half, `login.add`,
@@ -788,7 +789,10 @@ export type LoginRuntimePreview = z.infer<typeof LoginRuntimePreviewSchema>;
 export const LoginChangeViewSchema = z.strictObject({
   id: NonEmptyStringSchema,
   change: LoginChangeSchema,
-  /** The held derived file edit adds a secret name absent from that login; requires this change's named proof. */
+  /**
+   * The held derived file edit needs the owner's own confirmation (the passkey, bound to this change) because it adds a secret name
+   * absent from that login, OR would send the login's key to an address, or by another secret, it did not go to before.
+   */
   addsSecretReferences: z.literal(true).optional(),
   summary: NonEmptyStringSchema,
   /** The sentences a confirm card shows: who else it changes, what it signs out, what it leaves behind. */

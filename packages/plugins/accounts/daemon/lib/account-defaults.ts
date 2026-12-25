@@ -204,8 +204,8 @@ export class AccountDefaults {
   }
 
   /**
-   * The owner turns docker sign-in on or off. Off is a tightening: written at once. On is the loosening: Gate's judge holds
-   * the write for the owner (the route answers `held_for_owner`), and it is refused outright where it cannot be made safe.
+   * The owner turns docker sign-in on or off. Off is a tightening: written at once. On is the loosening: the route
+   * asks a paired device for its passkey first, without which Gate's judge holds the write (`held_for_owner`), and it is refused outright where it cannot be made safe.
    */
   async setDockerSignIn(enabled: boolean): Promise<DockerSignInView> {
     if (enabled && this.deps.dockerSignIn?.() === 'linux-only') throw new DockerSignInUnsupported();

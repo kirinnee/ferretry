@@ -46,7 +46,7 @@ describe('the auto-move failures item', () => {
     should(last.members).eql(['a', 'b']);
     should(last.request.title).equal('2 ferrets could not switch logins');
     should(last.request.context).containEql('A ferret (`a`) on `claude-1`: No login could take it.');
-    should(last.request.context).not.containEql('fy move');
+    should(last.request.context).not.containEql('fy ferret move');
     should(last.request.why).equal('They stay where they are. The reasons are below.');
   });
 
@@ -103,7 +103,7 @@ describe('the auto-move failures item', () => {
     await failures.note('a', 'Not moved although its login hit its limit: a background job runs');
     const request = raised.at(-1)!.request;
     should(request.context).equal(
-      'A ferret (`a`) on `claude-1`: A background job runs.\nSwitch it now: `fy move a -a codex-2`',
+      'A ferret (`a`) on `claude-1`: A background job runs.\nSwitch it now: `fy ferret move a -a codex-2`',
     );
     should(request.why).equal('It stays where it is. Switch it with the command below, or wait.');
   });
