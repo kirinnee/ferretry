@@ -30,7 +30,10 @@ export function loopFerrets(ferrets: Port, today: LoopParts['ferrets'], missing:
     const said = endedWhy(cause) ?? `it ended before it said it was done (${cause.kind})`;
     const read = await ferrets.causes?.(ferret as FerretId).catch(() => undefined);
     if (read?.kind !== 'read') return { by: 'unread', why: said, atMs };
-    const newest = read.causes.at(-1);
+    // The loop's own stops (it stops a living builder before it wakes it again) say nothing about why the builder ended.
+    const own = (line: (typeof read.causes)[number]): boolean =>
+      line.act === 'stop' && line.actor.kind === 'plugin' && (line.actor.id === 'loops' || line.actor.id === 'loop');
+    const newest = read.causes.filter(line => !own(line)).at(-1);
     if (newest?.act !== 'stop') return { by: 'other', why: said, atMs };
     const { actor } = newest;
     if (actor.kind === 'plugin' && actor.id === 'usage')
@@ -51,12 +54,19 @@ export function loopFerrets(ferrets: Port, today: LoopParts['ferrets'], missing:
     // Asked first: a roster that is still loading after a restart does not know the ferret yet, which is no sign that it ended.
     const complete = (await ferrets.rosterComplete?.()) !== false;
     const seen = await ferrets.get(ferret as FerretId);
-    if (seen === undefined) return { standing: complete ? 'gone' : 'live' };
+    // A ferret nobody knows any more ended in a way nobody recorded: it did not say it was done.
+    if (seen === undefined)
+      return complete
+        ? { standing: 'gone', stop: { by: 'other', why: 'its record is gone', atMs: 0 } }
+        : { standing: 'live' };
     if (seen.state === 'stopped') {
       const standing = await today.standing(ferret);
-      // Only the ferret's own done is an end of work; a stop with no cause on record is read as it always was.
-      if (standing !== 'ended' || seen.cause === undefined || seen.cause.kind === 'completed') return { standing };
-      return { standing, stop: await stopOf(ferret, seen.cause, Date.parse(seen.stateAt)) };
+      // Only the ferret's own done is an end of work; with no cause on record nobody can say it was done.
+      if (standing !== 'ended' || seen.cause?.kind === 'completed') return { standing };
+      const atMs = Date.parse(seen.stateAt);
+      if (seen.cause === undefined)
+        return { standing, stop: { by: 'unread', why: 'it ended and no cause is on record', atMs } };
+      return { standing, stop: await stopOf(ferret, seen.cause, atMs) };
     }
     // Only a ferret that has not begun waits for the machine: one that runs may say "waiting" about its own work.
     return seen.state === 'starting' && seen.waiting?.condition !== undefined
