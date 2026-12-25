@@ -10,7 +10,13 @@ import {
 } from '../../../contract/index.ts';
 import type { LoopDecision } from '../../../contract/loops-file.ts';
 import { BoardError } from '../../../daemon/lib/board/index.ts';
-import { LOOP_ASKED_WORDS, loopChange, loopLine } from '../../../daemon/lib/work/loop-decisions.ts';
+import {
+  DONE_BY_MERGE,
+  LOOP_ASKED_WORDS,
+  LOOP_BUT_MERGE,
+  loopChange,
+  loopLine,
+} from '../../../daemon/lib/work/loop-decisions.ts';
 import {
   type ReviewStanding,
   reviewRefusal,
@@ -555,6 +561,29 @@ describe('once the plan is before the owner, a ferret turns the loop answer roun
     );
   });
 
+  it('should promise no check for a plan that is built by its merge, whatever the loop answer is, and say why there is none', async () => {
+    const merged = plan.replace(/## Built check\n[\s\S]*?(?=\n## |$)/u, '## Built check\nmerged green\n');
+    should(merged).containEql('merged green');
+    const topic = { ferret: 'lead', id: 'A7' };
+    for (const [decision, line, reason] of [
+      [ownerSaid('yes', 'loop it'), `Loop: yes. You said: "loop it". ${LOOP_BUT_MERGE}`, DONE_BY_MERGE],
+      [undefined, undefined, DONE_BY_MERGE],
+      [ferretSaid('no'), 'Loop: no. easy to see.', 'Loop: no. easy to see.'],
+    ] as const) {
+      const loops = new MemoryLoopDecisions('on');
+      if (decision !== undefined) loops.rows.set('F12', decision);
+      const world = workWorld([fresh({ stage: 'spec', triage: small, topic }, { askedBy: 'person' })], { loops });
+      await world.spec.write(F12, { markdown: merged }, LEAD);
+      const [draft] = world.raised.approvals;
+      should(draft?.byMerge).equal(true);
+      should(draft?.loop).equal(line);
+      const { reasons } = await world.spec.approvalState(F12, OWNER);
+      should(reasons.filter(each => each.code === 'no-loop')).eql([{ code: 'no-loop', text: reason }]);
+    }
+    const { world } = await written('yes');
+    should(world.raised.approvals[0]?.byMerge).be.undefined();
+  });
+
   it('should leave the item as it is when the owner’s words say what it says already, or when no item is open', async () => {
     const { world, answer } = await written('yes');
     await world.work.triage(F12, { loop: { answer: 'yes', why: 'said so', said: 'yes, loop it' } }, LEAD);
@@ -581,6 +610,29 @@ describe('once the plan is before the owner, a ferret turns the loop answer roun
     should(loops.rows.get('F12')?.loop).equal('no');
     should(world.raised.approvals).have.length(1);
     should(world.loopNotes).eql([]);
+  });
+
+  it('should tell the ferret when the plan could not be put before the owner again, and ask with the next version', async () => {
+    const loops = new MemoryLoopDecisions('on');
+    loops.rows.set('F12', ferretSaid('no'));
+    const topic = { ferret: 'lead', id: 'A7' };
+    const world = workWorld([fresh({ stage: 'spec', triage: small, topic }, { askedBy: 'person' })], {
+      loops,
+      askedAnewFails: 'Asks is down',
+    });
+    await world.spec.write(F12, { markdown: plan }, LEAD);
+    const said = { loop: { answer: 'yes', why: 'said so', said: 'loop it' } } as const;
+    const refused = await refusalOf(world.work.triage(F12, said, LEAD));
+    should(refused.message).containEql('is written, but its plan could not be put before the owner again');
+    should(refused.message).containEql('fy task spec');
+    // The answer stands, its history line too, and no item is open.
+    should(loops.rows.get('F12')?.loop).equal('yes');
+    should(world.loopNotes).have.length(1);
+    should((await world.spec.approvalState(F12, OWNER)).agenda).be.undefined();
+    // What the ferret is told to do puts it before the owner.
+    await world.spec.write(F12, { markdown: plan }, LEAD);
+    should(world.raised.approvals.at(-1)).containEql({ version: 2, loop: 'Loop: yes. You said: "loop it".' });
+    should((await world.spec.approvalState(F12, OWNER)).agenda).be.a.String();
   });
 
   it('should ask with the answer that stands when the new one cannot be written', async () => {

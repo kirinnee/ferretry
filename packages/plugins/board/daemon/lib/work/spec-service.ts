@@ -69,7 +69,7 @@ import { isBeingBuilt, isFinished } from './fits-judge.ts';
 import { decidedOnTheWay, type HisPress, pressNote, pressReason, smallAndSafe, takesHisPress } from './his-press.ts';
 import { waitingOn } from './dependencies.ts';
 import type { LoopDecision } from '../../../contract/loops-file.ts';
-import { loopLine } from './loop-decisions.ts';
+import { DONE_BY_MERGE, LOOP_BUT_MERGE, loopLine } from './loop-decisions.ts';
 import { asksMergedGreen } from './github-moves.ts';
 import {
   approvalAnswer,
@@ -111,6 +111,8 @@ export interface SpecApprovalDraft {
   readonly fits?: string;
   /** The decision is "no loop": no rounds build it, so nothing on the item may promise another ferret's check or name when rounds stop. */
   readonly noLoop?: true;
+  /** The merge builds it (`Built check: merged green`): no round reads such a plan, so nothing may promise another ferret's check here either. */
+  readonly byMerge?: true;
   /** The item of this same version that was taken back because the loop answer turned: this one takes its place. */
   readonly after?: string;
 }
@@ -186,6 +188,9 @@ export interface SpecTold {
   /** The request the write was stamped with; for an answer of the owner's it names the answer. */
   readonly requestId?: string;
 }
+
+/** A make task whose merge finishes it: Loops refuses its plan, which names no check to run (`readMakeSpec`). */
+const builtByMerge = (task: Task): boolean => task.work.kind === 'make' && asksMergedGreen(task.work.spec?.markdown);
 
 /** With `:after-A12` when the item took the place of an earlier one of the same version ({@link SpecApprovalDraft.after}). */
 const SPEC_ENTRY = /^spec:([A-Za-z0-9]+):v([1-9][0-9]*)(?::after-A[1-9][0-9]*)?$/u;
@@ -443,7 +448,7 @@ export class SpecService {
       state: answer.state,
       approver: answer.approver,
       canApprove,
-      reasons: [...answer.reasons, ...(await this.noLoopReason(held.id, answer.state === 'waiting-owner'))],
+      reasons: [...answer.reasons, ...(await this.noLoopReason(held, answer.state === 'waiting-owner'))],
       ...(agenda === undefined ? {} : { agenda }),
     };
   }
@@ -1042,10 +1047,10 @@ export class SpecService {
     task: Task,
     caller: BoardCaller,
     again?: { readonly after: string; readonly teller?: string },
-  ): Promise<void> {
+  ): Promise<{ readonly failed?: true }> {
     const spec = task.work?.spec;
-    if (spec === undefined) return;
-    if (task.work?.stage !== 'spec' || spec.approved !== undefined) return;
+    if (spec === undefined) return {};
+    if (task.work?.stage !== 'spec' || spec.approved !== undefined) return {};
     let decided = await this.decide(task, spec.markdown ?? '');
     if (decided.topic === undefined && decided.approver === 'owner') {
       // Not started from a topic of its own: the project's one standing approvals topic carries it (the top task holds the topic).
@@ -1061,19 +1066,25 @@ export class SpecService {
           caller,
           `spec version ${String(spec.version)} needs the owner's yes but no topic could be made to ask it on: say the yes with fy task approve`,
         );
-      return;
+      return {};
     }
     try {
       if (decided.approver === 'owner') {
         const loop = await this.loopDecisionOf(task.id);
+        const byMerge = builtByMerge(task);
         await this.asks.approval({
           task,
           topic: decided.topic,
           version: spec.version,
           markdown: spec.markdown ?? '',
           reasons: decided.reasons.map(reason => reason.code),
-          ...(loop === undefined ? {} : { loop: loopLine(loop, again?.teller) }),
+          ...(loop === undefined
+            ? {}
+            : {
+                loop: `${loopLine(loop, again?.teller)}${byMerge && loop.loop === 'yes' ? ` ${LOOP_BUT_MERGE}` : ''}`,
+              }),
           ...(loop?.loop === 'no' ? { noLoop: true as const } : {}),
+          ...(byMerge ? { byMerge: true as const } : {}),
           ...(again === undefined ? {} : { after: again.after }),
           ...(await this.fitsText(task, spec.markdown ?? '')),
         });
@@ -1084,20 +1095,26 @@ export class SpecService {
         caller,
         `the owner’s question about spec version ${String(spec.version)} could not be raised: ${error instanceof Error ? error.message : String(error)}`,
       );
+      return { failed: true };
     }
+    return {};
   }
 
   /**
    * Runs `write`, which turns the loop answer of a task round. While its plan waits for the owner, the item says the old answer ("No other
    * ferret checks it"), and a yes to that would start what it does not say. So the item is taken back FIRST, and asked anew with the new
    * line: never two, and never a yes to the old one. While the owner is just answering, nothing is changed and the caller is told so. One
-   * turn at a time for a task: the last one's words are the ones on the item.
+   * turn at a time for a task: the last one's words are the ones on the item. `notAsked`: written, but the owner has no item now.
    */
-  async turnLoop(id: TaskId, caller: BoardCaller, write: () => Promise<void>): Promise<void> {
-    await this.ports.serial.run(`board:loop:${id}`, async () => await this.turnedLoop(id, caller, write));
+  async turnLoop(id: TaskId, caller: BoardCaller, write: () => Promise<void>): Promise<{ readonly notAsked?: true }> {
+    return await this.ports.serial.run(`board:loop:${id}`, async () => await this.turnedLoop(id, caller, write));
   }
 
-  private async turnedLoop(id: TaskId, caller: BoardCaller, write: () => Promise<void>): Promise<void> {
+  private async turnedLoop(
+    id: TaskId,
+    caller: BoardCaller,
+    write: () => Promise<void>,
+  ): Promise<{ readonly notAsked?: true }> {
     const work = (await this.ports.store.get(id))?.work;
     const { spec } = work ?? {};
     const taken =
@@ -1113,6 +1130,7 @@ export class SpecService {
         `the owner is just answering the plan of ${formatTaskRef({ id })}, so the loop answer was not changed: look at the answer, then run it again if it is still true`,
       );
     let written = false;
+    let asked: { readonly failed?: true } = {};
     try {
       await write();
       written = true;
@@ -1122,15 +1140,18 @@ export class SpecService {
       if (taken !== undefined && task !== undefined) {
         const actor = await this.ports.actorOf(caller);
         const teller = written && actor.kind === 'ferret' ? { teller: actor.name } : {};
-        await this.ensureAsks(task, caller, { after: taken.id, ...teller });
+        asked = await this.ensureAsks(task, caller, { after: taken.id, ...teller });
       }
     }
+    return asked.failed === true ? { notAsked: true } : {};
   }
 
-  /** "Loop: no …" beside why a yes is needed, so the task's page names no stops of rounds for a plan no rounds build. */
-  private async noLoopReason(id: TaskId, waits: boolean): Promise<readonly { code: string; text: string }[]> {
-    const loop = waits ? await this.loopDecisionOf(id) : undefined;
-    return loop?.loop === 'no' ? [{ code: NO_LOOP_REASON, text: loopLine(loop) }] : [];
+  /** That no rounds build the plan, and why, beside why a yes is needed: the task's page then names no stops of rounds. */
+  private async noLoopReason(task: Task, waits: boolean): Promise<readonly { code: string; text: string }[]> {
+    if (!waits) return [];
+    const loop = await this.loopDecisionOf(task.id);
+    if (loop?.loop === 'no') return [{ code: NO_LOOP_REASON, text: loopLine(loop) }];
+    return builtByMerge(task) ? [{ code: NO_LOOP_REASON, text: DONE_BY_MERGE }] : [];
   }
 
   /** The loop decision for the plan item, or `undefined` (none made, or the file cannot be read: the item says nothing by guess). */

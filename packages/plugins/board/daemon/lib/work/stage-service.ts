@@ -157,7 +157,11 @@ export class WorkService {
       caller: BoardCaller,
     ) => Promise<((task: Task) => Promise<void>) | undefined>,
     /** Runs the write of a loop answer that turns round, so that the owner's open plan item never goes on saying the old one. Absent: the write alone. */
-    private readonly turnLoop?: (id: TaskId, caller: BoardCaller, write: () => Promise<void>) => Promise<void>,
+    private readonly turnLoop?: (
+      id: TaskId,
+      caller: BoardCaller,
+      write: () => Promise<void>,
+    ) => Promise<{ readonly notAsked?: true }>,
   ) {}
 
   /**
@@ -363,9 +367,16 @@ export class WorkService {
     if (change.changed) {
       const write = async (): Promise<void> => await loops.decide(id, change.decision);
       // No answer yet reads as a yes, on the item too: only another answer changes what the item says.
-      if (this.turnLoop === undefined || change.decision.loop === (prior?.loop ?? 'yes')) await write();
-      else await this.turnLoop(id, caller, write);
+      const turned =
+        this.turnLoop === undefined || change.decision.loop === (prior?.loop ?? 'yes')
+          ? await write()
+          : await this.turnLoop(id, caller, write);
       await this.noteLoop(id, task, change.decision, caller);
+      if (turned?.notAsked === true)
+        throw new BoardError(
+          'blocked-by',
+          `the loop answer of ${formatTaskRef(task)} is written, but its plan could not be put before the owner again, so nobody is asked now: write the plan again with \`fy task spec\`, then the owner is asked`,
+        );
     }
     return await this.responseOf(task, [], { made: [], ...this.stillOnRounds(task, change.decision) });
   }
