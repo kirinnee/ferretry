@@ -552,7 +552,32 @@ export interface AutoMoveMemory {
   readonly sessions: Readonly<Record<string, AutoMoveSessionMemory>>;
   /** Login-ended episodes by {@link endKey}. Absent: none. */
   readonly ends?: Readonly<Record<string, LoginEndRecord>>;
+  /**
+   * The owner's Yes to moving the ferrets off a login that ENDED, by `from|episode` ({@link loginYesKey}): the one question for the login
+   * was answered Yes (for the ferret it was asked about, onto `to`), so the others of the same end are moved by the Warden itself, each
+   * once, onto `to`. A No is held by the ferret's own rejected proposal. Forgotten after two days. Absent: none.
+   */
+  readonly loginYes?: Readonly<Record<string, { readonly to: string; readonly at: string }>>;
+  /**
+   * The owner's No to moving the ferrets off a login that ENDED, by the same key: it holds for every ferret of that end, also when the ferret it was
+   * asked about has since stopped or ended (its own memory is dropped then), and also between two logins marked allowed. A new sign-in is a new end,
+   * so a new key. Forgotten after two days. Absent: none.
+   */
+  readonly loginNo?: Readonly<Record<string, { readonly at: string }>>;
 }
+
+/** The key of {@link AutoMoveMemory.loginYes}: the login the ferret stands on and the end it is in (its episode without a stay suffix). */
+export const loginYesKey = (from: string, episode: string): string => `${from}|${episode.replace(/-s\d+$/, '')}`;
+
+export const withLoginNo = (memory: AutoMoveMemory, key: string, nowMs: number): AutoMoveMemory =>
+  memory.loginNo?.[key] !== undefined
+    ? memory
+    : { ...memory, loginNo: { ...memory.loginNo, [key]: { at: new Date(nowMs).toISOString() } } };
+
+export const withLoginYes = (memory: AutoMoveMemory, key: string, to: string, nowMs: number): AutoMoveMemory => ({
+  ...memory,
+  loginYes: { ...memory.loginYes, [key]: { to, at: new Date(nowMs).toISOString() } },
+});
 
 export const withEnd = (memory: AutoMoveMemory, key: string, record: LoginEndRecord): AutoMoveMemory => ({
   ...memory,
@@ -626,7 +651,18 @@ export function pruneAutoMoveMemory(memory: AutoMoveMemory, live: ReadonlySet<st
       ([, end]) => live.has(end.ferret) && (end.phase !== 'done' || nowMs - (instantMs(end.at) ?? 0) < 24 * HOUR_MS),
     ),
   );
-  return { sessions, ...(Object.keys(ends).length === 0 ? {} : { ends }) };
+  const loginYes = Object.fromEntries(
+    Object.entries(memory.loginYes ?? {}).filter(([, yes]) => nowMs - (instantMs(yes.at) ?? 0) < 48 * HOUR_MS),
+  );
+  const loginNo = Object.fromEntries(
+    Object.entries(memory.loginNo ?? {}).filter(([, no]) => nowMs - (instantMs(no.at) ?? 0) < 48 * HOUR_MS),
+  );
+  return {
+    sessions,
+    ...(Object.keys(ends).length === 0 ? {} : { ends }),
+    ...(Object.keys(loginYes).length === 0 ? {} : { loginYes }),
+    ...(Object.keys(loginNo).length === 0 ? {} : { loginNo }),
+  };
 }
 
 /** Why a ferret was held, as a key: the same trigger, login and reason is one episode, told once. */
@@ -648,6 +684,8 @@ const LoginEndRecordSchema = z.object({
 
 const AutoMoveMemorySchema = z.object({
   ends: z.record(z.string(), LoginEndRecordSchema).optional(),
+  loginYes: z.record(z.string(), z.object({ to: z.string().min(1), at: Instant })).optional(),
+  loginNo: z.record(z.string(), z.object({ at: Instant })).optional(),
   sessions: z.record(
     z.string(),
     z.object({

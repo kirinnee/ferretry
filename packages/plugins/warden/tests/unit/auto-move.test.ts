@@ -1043,6 +1043,22 @@ describe('approval ledger identity', () => {
       },
     };
     should(parseAutoMoveMemory(ledger)).deepEqual(ledger);
+    // A file written before the owner's Yes and No by login existed has neither field and reads as it did: nothing is lost, nothing invented.
+    const older = parseAutoMoveMemory({ sessions: { s1: { stay: { from: 'claude-a-wrapper', since: iso(NOW) } } } });
+    should(older).not.be.undefined();
+    should(older?.loginYes).be.undefined();
+    should(older?.loginNo).be.undefined();
+    should(
+      parseAutoMoveMemory({
+        sessions: {},
+        loginYes: { 'claude-a-wrapper|e3': { to: 'claude-b-wrapper', at: iso(NOW) } },
+        loginNo: { 'claude-a-wrapper|e4': { at: iso(NOW) } },
+      }),
+    ).deepEqual({
+      sessions: {},
+      loginYes: { 'claude-a-wrapper|e3': { to: 'claude-b-wrapper', at: iso(NOW) } },
+      loginNo: { 'claude-a-wrapper|e4': { at: iso(NOW) } },
+    });
     should(
       parseAutoMoveMemory({ sessions: { s1: { proposed: { ...ledger.sessions.s1.proposed, rejected: false } } } }),
     ).be.undefined();
