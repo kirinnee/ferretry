@@ -396,6 +396,12 @@ interface Machine {
   readonly harnesses?: readonly HarnessView[];
 }
 
+const fleetConfigure = (configure: boolean, configureRefusal: string) => ({
+  capability: 'fleet',
+  configure,
+  configureRefusal,
+});
+
 function setup(options: {
   readonly machines?: readonly Machine[];
   readonly search?: string;
@@ -441,6 +447,8 @@ function setup(options: {
   readonly chaos?: (route: string, request: unknown) => Promise<unknown> | unknown;
   /** File names whose write the machine refuses (403). */
   readonly refusePut?: Set<string>;
+  /** What this device may do with a change (`GET /v1/grants`): everything, unless a test says otherwise. */
+  readonly grants?: () => Promise<unknown>;
   /** Holds a daemon answer until the returned promise settles (the test releases it). */
   readonly gate?: (state: string, step: string) => Promise<void> | undefined;
 }) {
@@ -539,6 +547,8 @@ function setup(options: {
             setUp: false,
           };
         }
+        if (route === 'GET /v1/grants')
+          return (await options.grants?.()) ?? { capabilities: [fleetConfigure(true, 'granted')] };
         arrived.push({ step: request?.params?.stepId ?? '', state: request?.body?.state ?? '' });
         await options.gate?.(request?.body?.state ?? '', request?.params?.stepId ?? '');
         if (options.failAnswers === true || options.failSteps?.has(request?.params?.stepId ?? '') === true)
@@ -1227,6 +1237,49 @@ describe('answers the machine did not take', () => {
     const said = readNotSaved().get(A);
     leaveNotSaved(A, new Map());
     expect(said).toBeUndefined();
+  });
+
+  it('a machine that locked itself while it was away is sent nothing before the unlock, even before the page knows of the lock', async () => {
+    const failSteps = new Set(['name']);
+    let unlock: (rows: unknown) => void = () => undefined;
+    const run = setup({ failSteps, grants: () => new Promise(resolve => (unlock = resolve)) });
+    view = await mount(run.tree);
+    await settle();
+    await walkToEnd();
+    await interact(() => run.reach(true, false));
+    await later(3_100);
+    failSteps.clear();
+    const before = run.arrived.length;
+    await interact(() => run.reach(true));
+    await later(5_000);
+    expect(run.arrived).toHaveLength(before);
+    expect(unsavedSteps()).toHaveLength(1);
+    await interact(() => unlock({ capabilities: [fleetConfigure(true, 'granted')] }));
+    await later(100);
+    expect(run.arrived.slice(before).map(answer => answer.step)).toEqual(['name']);
+    expect(unsavedSteps()).toEqual([]);
+  });
+
+  it('a machine that asks for a passkey for every act is sent nothing by itself: the answers wait for Try all again', async () => {
+    const failSteps = new Set(['name']);
+    const run = setup({
+      failSteps,
+      grants: async () => ({ capabilities: [fleetConfigure(false, 'step-up-required')] }),
+    });
+    view = await mount(run.tree);
+    await settle();
+    await walkToEnd();
+    await interact(() => run.reach(true, false));
+    await later(3_100);
+    failSteps.clear();
+    const before = run.arrived.length;
+    await interact(() => run.reach(true));
+    await later(5_000);
+    expect(run.arrived).toHaveLength(before);
+    expect(unsavedSteps()).toHaveLength(1);
+    await press('[data-flow-retry-save]');
+    await settle();
+    expect(unsavedSteps()).toEqual([]);
   });
 
   it('a short drop sends nothing again and says nothing', async () => {
@@ -2516,7 +2569,7 @@ describe('the flow ends in project setup (C59 O8-13)', () => {
   const CHAT = '/d/fy_daemon_a/ferrets/f1/chat';
   const toTheFerret = async (
     defaults: readonly (readonly [plugin: string, id: string, title: string, side?: 'client'])[],
-    options: Pick<Parameters<typeof setup>[0], 'gate' | 'failSteps'> = {},
+    options: Pick<Parameters<typeof setup>[0], 'gate' | 'failSteps' | 'grants'> = {},
   ) => {
     window.history.replaceState(null, '', '/d/fy_daemon_a/onboarding/setup');
     const run = finishingSetup(defaults, options);
@@ -2528,7 +2581,7 @@ describe('the flow ends in project setup (C59 O8-13)', () => {
   };
   const finishingSetup = (
     defaults: readonly (readonly [plugin: string, id: string, title: string, side?: 'client'])[],
-    options: Pick<Parameters<typeof setup>[0], 'gate' | 'failSteps' | 'holdSteps'> = {},
+    options: Pick<Parameters<typeof setup>[0], 'gate' | 'failSteps' | 'holdSteps' | 'grants'> = {},
   ) => {
     const base = atlas();
     const steps = defaults.map(([plugin, id, title, side], index) => ({
@@ -2867,6 +2920,72 @@ describe('the flow ends in project setup (C59 O8-13)', () => {
         defaults.refuse.clear();
       }
     });
+  });
+
+  /** The machine is away while the defaults run: the Warden's save fails, the ones after it are not started, no record lands. */
+  const awayAtTheEnd = async (
+    body: (run: ReturnType<typeof setup>, back: () => Promise<void>) => Promise<void>,
+    grants?: () => Promise<unknown>,
+  ): Promise<void> =>
+    asFerretStarts(async () => {
+      const failSteps = new Set(['warden', 'lessons', 'speedups']);
+      defaults.writes = [];
+      defaults.refuse.add('warden.warden');
+      try {
+        const run = await toTheFerret(
+          [
+            ['warden', 'warden', 'Warden'],
+            ['lessons', 'lessons', 'Lessons'],
+          ],
+          { failSteps, ...(grants === undefined ? {} : { grants }) },
+        );
+        await interact(() => run.reach(true, false));
+        await later(3_100);
+        expect(window.location.pathname).not.toBe(CHAT);
+        expect(defaults.writes).toEqual(['warden.warden=rules']);
+        await body(run, async () => {
+          failSteps.clear();
+          defaults.refuse.clear();
+          await interact(() => run.reach(true));
+        });
+      } finally {
+        defaults.refuse.clear();
+        defaults.hold = undefined;
+        defaults.writes = [];
+      }
+    });
+
+  it('a default whose save failed while the machine was away is saved when it is back, before the ferret page opens', async () => {
+    await awayAtTheEnd(async (run, back) => {
+      let release: () => void = () => undefined;
+      defaults.hold = new Promise<void>(resolve => (release = resolve));
+      await back();
+      await later(500);
+      expect(window.location.pathname).not.toBe(CHAT);
+      release();
+      await later(200);
+      expect(defaults.writes).toEqual(['warden.warden=rules', 'warden.warden=rules']);
+      expect(run.answers.map(answer => `${answer.step}:${answer.state}`)).toEqual(['warden:done', 'lessons:done']);
+      expect(window.location.pathname).toBe(CHAT);
+      expect(unsavedNames()).toEqual([]);
+    });
+  });
+
+  it('with a passkey for every act no default is saved by itself: they stay named, and Try all again saves them', async () => {
+    await awayAtTheEnd(
+      async (run, back) => {
+        await back();
+        await later(5_000);
+        expect(defaults.writes).toHaveLength(1);
+        expect(run.answers).toEqual([]);
+        expect(window.location.pathname).not.toBe(CHAT);
+        await press('[data-flow-retry-save]');
+        await later(200);
+        expect(defaults.writes).toHaveLength(2);
+        expect(run.answers.map(answer => `${answer.step}:${answer.state}`)).toEqual(['warden:done', 'lessons:done']);
+      },
+      async () => ({ capabilities: [fleetConfigure(false, 'step-up-required')] }),
+    );
   });
 
   it('a record the machine refuses keeps the end page, which says so with Try again', async () => {
@@ -3363,6 +3482,43 @@ describe('steps the setup never asks (asked: false)', () => {
     await next();
     await settleAll();
     expect(defaults.writes).toEqual(['warden.warden=rules']);
+  });
+
+  /** The machine holds "later" for the Warden's default; `named`: the line on the page before still names it. */
+  const wardenLeft = async (named: boolean): Promise<ReturnType<typeof setup>> => {
+    const left: Machine = {
+      ...machine('done'),
+      steps: machine('done').steps.map(step => (step.id === 'warden' ? { ...step, state: 'later' as const } : step)),
+    };
+    if (named) leaveNotSaved(A, new Map([['warden.warden', 'Warden']]));
+    const run = setup({ machines: [left] });
+    view = await mount(<RouterProvider>{run.tree}</RouterProvider>);
+    await settleAll();
+    return run;
+  };
+
+  it('Open setup from "steps not finished" saves the default it names, and only then is the line gone', async () => {
+    reset();
+    const run = await wardenLeft(true);
+    expect(defaults.writes).toEqual(['warden.warden=rules']);
+    expect(run.answers.map(answer => `${answer.step}:${answer.state}`)).toEqual(['warden:done']);
+    expect(readNotSaved().get(A)).toBeUndefined();
+  });
+
+  it('refused again, the line still names it after the page is left', async () => {
+    reset();
+    defaults.refuse = new Set(['warden.warden']);
+    await wardenLeft(true);
+    await press('[data-step-next]');
+    const said = [...(readNotSaved().get(A)?.values() ?? [])];
+    reset();
+    expect(said).toHaveLength(1);
+  });
+
+  it('a default left for later that no line names is not written by opening the setup', async () => {
+    reset();
+    await wardenLeft(false);
+    expect(defaults.writes).toEqual([]);
   });
 
   it('a refused default is left for later and stops the rest: nothing else is written, one refusal meets the person', async () => {

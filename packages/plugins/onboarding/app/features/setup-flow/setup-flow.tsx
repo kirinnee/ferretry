@@ -171,7 +171,7 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
     const openNow = useRef(open);
     openNow.current = open;
     // Only a plan that was READ can say that nothing is open: while it is read there is nothing in it, which is not the same.
-    const settledAll = waits && planned && flow.toSettle.length === 0 && flow.unheard === 0;
+    const settledAll = waits && planned && flow.toSettle.length === 0 && !flow.redoing && flow.unheard === 0;
     useEffect(() => {
       if (settledAll) openNow.current();
     }, [settledAll]);

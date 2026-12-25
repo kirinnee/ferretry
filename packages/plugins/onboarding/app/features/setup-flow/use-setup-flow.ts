@@ -47,7 +47,7 @@ import {
 import type { SummaryStep } from '../../views/steps-screen.tsx';
 import { readLater } from './client-later.ts';
 import { finishingOf, PROJECTS_PLUGIN } from './finishing.ts';
-import { nowSaved } from './not-saved.ts';
+import { nowSaved, readNotSaved } from './not-saved.ts';
 import { forgetProjectDraft, markProjectSetupShown, PROJECT_SETUP_STEP } from './project-resume.ts';
 import type { Settled } from './defaults-host.tsx';
 import { type Unsaved, useAnswers } from './use-answers.ts';
@@ -166,6 +166,8 @@ export interface SetupFlow {
   readonly runtimesRead: RuntimesRead;
   /** The steps the closing page answers with their own default, in the order they run (permissions first); empty until the run is at its end. */
   readonly toSettle: readonly FlowStep[];
+  /** Defaults whose save failed while the machine was away are about to run again. */
+  readonly redoing: boolean;
   /** How many answers were sent to the machine and are not answered yet. */
   readonly unheard: number;
   /** The steps the machine has not said are saved: still to settle, sent and not answered, or a default that was left for later. */
@@ -223,6 +225,9 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     applied,
     answered: answeredInRun,
     unheard,
+    left,
+    redo,
+    maySend,
     answeredOf,
     answeredKeys,
     sendDaemon,
@@ -322,9 +327,13 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
       const pages = pagesOf(flow);
       const later = readLater(env.current.storage());
       const answered = answeredBefore(pages, later, flow.harnesses);
+      // A default an earlier run could not save is still named to the person (not-saved.ts): opening the setup runs its save again.
+      const named = readNotSaved().get(mine.daemon);
+      const owed = (step: FlowStep): boolean =>
+        named?.has(step.key) === true && (step.phase === 'client' || step.state === 'later');
       const unaskedAnswered = new Set(
         [...unaskedSteps(flow.daemon), ...unaskedSteps(flow.client)]
-          .filter(step => isAnsweredBefore(step, later))
+          .filter(step => isAnsweredBefore(step, later) && !owed(step))
           .map(step => step.key),
       );
       if (!live) return;
@@ -444,6 +453,26 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     !unaskedAnswered.has(step.key) && !(step.key in outcomes) && !answeredInRun.has(step.key);
   const toSettle =
     run.at === END ? unasked.filter(step => !isOffer(step.key) && unsettled(step)).sort(byAuthority) : [];
+  // Back after it was away: the defaults whose save failed are run once more, before the page goes on.
+  const [redone, setRedone] = useState(0);
+  const redoing =
+    returns !== redone &&
+    open &&
+    toSettle.length === 0 &&
+    left.size > 0 &&
+    ![...left.keys()].some(key => unheard.has(key));
+  useEffect(() => {
+    if (!redoing) return;
+    let live = true;
+    void maySend().then(may => {
+      if (!live) return;
+      setRedone(returns);
+      if (may) redo();
+    });
+    return () => {
+      live = false;
+    };
+  }, [redoing, returns, maySend, redo]);
   const offers = unasked.filter(step => isOffer(step.key) && unsettled(step));
   const notSaved = [
     ...toSettle,
@@ -536,6 +565,7 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     ),
     runtimesRead,
     toSettle,
+    redoing,
     unheard: unheard.size,
     notSaved,
     settled,
