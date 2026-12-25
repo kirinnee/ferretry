@@ -21,6 +21,7 @@ const twenty = Array.from({ length: 20 }, (_, index) => ({
 }));
 const calls: { route: string; body?: unknown }[] = [];
 const client: RulesClient = {
+  subscribe: (() => () => undefined) as RulesClient['subscribe'],
   call: (async (route: string, options?: { body?: unknown }) => {
     calls.push({ route, body: options?.body });
     if (route.startsWith('GET')) return { inForce: view === 'none' ? [] : view === 'twenty' ? twenty : three };
