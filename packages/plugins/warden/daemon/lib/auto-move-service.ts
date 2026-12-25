@@ -423,8 +423,16 @@ export class WardenAutoMoveService {
       if ((await this.holdNow(subject.id)) !== undefined) return none;
       // Many ferrets on one login: one in this look, the next the look after.
       if (driven && this.wentOn.has(subject.agent)) return none;
-      if (driven && this.ports.say === undefined) return none;
+      if (driven && (this.ports.say === undefined || this.ports.movedSince === undefined)) return none;
       const next = withSession(memory, subject.id, entry => ({ ...entry, resumed: reset }));
+      if (driven) {
+        // "Still limited" proves nothing: Claude may have gone on and finished between two looks, or while the daemon was down over the
+        // reset. Anything in the transcript after the reset (Claude's or the owner's) = it has moved: nothing is sent, the reset counts as
+        // used. An end that cannot be read = nothing now, tried again at the next look.
+        const seen = await this.ports.movedSince?.(subject.id, resetAt);
+        if (seen === 'unread' || seen === undefined) return none;
+        if (seen === 'moved') return { memory: next, resumed: false };
+      }
       const base = {
         at: isoFromMs(nowMs),
         sessionId: subject.id,
@@ -433,13 +441,17 @@ export class WardenAutoMoveService {
         actor: 'auto' as const,
         fromAgent: subject.agent,
       };
+      let withdrawn = false;
       try {
         if (driven && this.ports.say !== undefined) {
           this.wentOn.add(subject.agent);
-          await this.ports.say(
+          // The same id for the same reset: a repeat after a ledger write that was lost is the same message, never a second one.
+          const fate = await this.ports.say(
             subject.id,
             `Ferretry's Warden: the usage limit on ${subject.agent} has reset (${pacificOf(resetAt)}). Continue from where you stopped.`,
+            `${subject.id}:go-on:${reset}`,
           );
+          withdrawn = fate === 'withdrawn';
         } else
           await this.ports.resume(
             subject.id,
@@ -462,6 +474,13 @@ export class WardenAutoMoveService {
           true,
         );
         return { memory: next, action: { ...base, outcome: 'failed', detail }, resumed: false };
+      }
+      // Mailbox could only KEEP the message (a person has text in the box): it was taken back, nothing was typed, and this reset counts
+      // as used, so it can never arrive hours later after the person went on by themselves.
+      if (withdrawn) {
+        this.ports.journal.record('fleet.warden_go_on_not_sent', { sessionId: subject.id, agent: subject.agent });
+        const detail = `Not sent: the ${subject.agent} limit reset at ${dayTimeOf(resetAt)}, but the owner has text waiting in its box, so the message was taken back and nothing was typed. This reset is not tried again.`;
+        return { memory: next, action: { ...base, outcome: 'held', detail }, resumed: false };
       }
       this.ports.journal.record('fleet.warden_auto_resumed', { sessionId: subject.id, agent: subject.agent });
       const detail = driven

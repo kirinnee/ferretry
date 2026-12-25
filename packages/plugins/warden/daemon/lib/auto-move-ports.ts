@@ -85,11 +85,17 @@ export interface WardenAutoMovePorts {
    */
   resume(sessionId: string, message: string): Promise<void>;
   /**
-   * ONE ordinary queued message to a ferret that is alive and idle at its prompt (the Warden's `nudgeReceipt`: what Mailbox said of it comes
-   * back, and the message is held only while a turn runs, which a ferret stopped by a limit has none). Used for a ferret the owner drives,
-   * where `resume` could start its pane again. Absent: such a ferret is never gone on for. Throws when the message was refused.
+   * ONE message to a ferret the owner drives, typed now or not at all (`sayNowOrTakeBack`): `sent` when it was typed (or its fate is not
+   * known, which counts as sent), `withdrawn` when Mailbox could only KEEP it (a person has text in the box) and it was taken back from the
+   * queue, so it can never arrive hours later and start a turn nobody wants. `sendId` is the same for the same reset, so a repeat after a
+   * lost ledger write is the same message, not another. Absent: such a ferret is never gone on for. Throws when the message was refused.
    */
-  say?(sessionId: string, message: string): Promise<{ readonly delivered: boolean }>;
+  say?(sessionId: string, message: string, sendId: string): Promise<'sent' | 'withdrawn'>;
+  /**
+   * Whether the ferret's transcript shows any message or tool call AFTER `resetMs` (`moved-after-reset.ts`): the proof taken right before
+   * the one go-on message to a ferret the owner drives. `unread` when the end of the transcript cannot be read. Absent: nothing is sent.
+   */
+  movedSince?(sessionId: string, resetMs: number): Promise<'moved' | 'quiet' | 'unread'>;
   /**
    * The login the ferret is on NOW, read inside the mover's lock — a sweep and a budget stop may both have meant to
    * move it, and the second must see that the first already did. `undefined` when it cannot be read or is gone.

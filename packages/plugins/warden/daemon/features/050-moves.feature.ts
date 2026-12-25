@@ -8,6 +8,8 @@ import { WardenFleetFacts } from '../adapters/fleet-facts.ts';
 import { maskedRedactor } from '../lib/masked-redactor.ts';
 import { AUTO_MOVE_FAILED_REF, AutoMoveFailures, type FailedFacts } from '../lib/auto-move-failures.ts';
 import { WARDEN_SWEEP_ORIGIN } from '../lib/remedy.ts';
+import { sayNowOrTakeBack } from '../request-coach.ts';
+import { movedAfterReset } from '../lib/moved-after-reset.ts';
 import { EMPTY_AUTO_MOVE_MEMORY, parseAutoMoveMemory, waitingFerrets } from '../lib/auto-move.ts';
 import { WardenAutoMoveService } from '../lib/auto-move-service.ts';
 import { gated } from '../lib/offline-guard.ts';
@@ -22,6 +24,7 @@ function register({
   ferrets,
   asks,
   nowMs,
+  conversation,
   agenda,
   machineNotices,
   nowIso,
@@ -36,6 +39,7 @@ function register({
   | 'ferrets'
   | 'asks'
   | 'nowMs'
+  | 'conversation'
   | 'agenda'
   | 'machineNotices'
   | 'nowIso'
@@ -206,11 +210,19 @@ function register({
       await remedies.resume(sessionId, message, WARDEN_SWEEP_ORIGIN);
     },
     // One queued message, with Mailbox's receipt: the way a driven ferret is gone on for (never a start of its pane).
-    say: async (sessionId, message) => {
-      if (remedies.nudgeReceipt === undefined) throw new Error('the delivery of a message cannot be confirmed here');
-      const receipt = await remedies.nudgeReceipt(sessionId, message);
-      return { delivered: receipt.delivered };
+    movedSince: async (sessionId, resetMs) => {
+      const tail = await conversation.transcriptEvents(sessionId as FerretId, { limit: 60 }).catch(() => undefined);
+      return tail?.ok === true ? movedAfterReset(tail.value.events, resetMs) : 'unread';
     },
+    say: async (sessionId, message, sendId) =>
+      await sayNowOrTakeBack(
+        remedies.nudgeReceipt === undefined
+          ? undefined
+          : async (ferret, words) => await remedies.nudgeReceipt!(ferret, words, sendId),
+        conversation,
+        sessionId,
+        message,
+      ),
     agentOf: async sessionId => {
       const ferret = await ferrets.get(sessionId as FerretId).catch(() => undefined);
       return ferret === undefined ? undefined : (ferret.runtime ?? ferret.harness);
