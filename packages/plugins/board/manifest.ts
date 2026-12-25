@@ -718,6 +718,10 @@ export default definePlugin({
             flag: '--loop-said <text>',
             help: "the owner's own words, when he said it: from then on only new words of his turn it round (with --loop)",
           },
+          {
+            flag: '--title <text>',
+            help: 'name the task in 2 to 5 words; taken only while its title is still cut from the first words of the wish',
+          },
         ],
       }),
       verb('task loop', {
