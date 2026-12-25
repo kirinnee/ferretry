@@ -4,7 +4,7 @@
 # kteam + kfleet → standalone product — split proposal
 
 Status: **draft for review** · Task: `&F192` · Date: 2026-07-30
-Research inputs: full surveys of `modules/kteam-ts`, `modules/kfleet-ts` + `kfleet/` assets + repo coupling, and `~/Workspace/acorn/meadow` (bun-cli branch of `meadow.all`).
+Research inputs: full surveys of `modules/kteam-ts`, `modules/kfleet-ts` + `kfleet/` assets + repo coupling, and `~/Workspace/acorn/upstream` (bun-cli branch of `upstream.all`).
 
 ---
 
@@ -18,7 +18,7 @@ One personal product, out of the home-manager repo, in two halves:
   (tailnet or Cloudflare tunnel).
 - **PWA** (one install, centrally hosted): pairs with **many** daemons via single-use pairing
   codes (QR or copy-paste), holds a per-daemon device token, multiplexes their event streams.
-- **CLI**: one binary, copied structurally from meadow's `bun-cli` template; both the human tool
+- **CLI**: one binary, copied structurally from the upstream template's `bun-cli` template; both the human tool
   and the agent-facing tool inside panes (as today).
 
 ---
@@ -80,8 +80,8 @@ dev-tools/agents space. Checked candidates (2026-07-30):
                      tmux · harness homes · fleet manifest · files-first state
 ```
 
-Monorepo (bun workspaces) — a deliberate deviation from meadow's one-repo-per-template rule,
-because this is one product, not a template fleet; every package still follows meadow's _internal_
+Monorepo (bun workspaces) — a deliberate deviation from the upstream template's one-repo-per-template rule,
+because this is one product, not a template fleet; every package still follows the upstream template's _internal_
 conventions (§7):
 
 ```
@@ -91,7 +91,7 @@ pitwall/
     ├── protocol/   zod schemas for every API type + typed client SDK (shared by cli & pwa)
     ├── daemon/     kteam-ts src, de-kfleeted            → bin pitwalld
     ├── fleet/      kfleet-ts as a library + subcommands → `pitwall fleet apply|login|usage`
-    ├── cli/        meadow bun-cli skeleton               → bin pitwall
+    ├── cli/        upstream bun-cli skeleton             → bin pitwall
     └── pwa/        kteam-ts ui/, multi-daemon aware     → static dist (CF Pages/Workers)
 ```
 
@@ -124,7 +124,7 @@ Key structural decisions:
 
 ## 5. Pairing & security (req 3 + 5)
 
-Model: adapted from meadow `concepts/deferred-login.md` (opaque single-use nonce, redeem-time
+Model: adapted from the upstream template `concepts/deferred-login.md` (opaque single-use nonce, redeem-time
 minting, revoke-on-failure) with the carrier swapped for QR/short-code. Today's "loopback = full
 admin token in index.html" model is retired for remote clients; loopback keeps working unchanged
 so on-host UX never regresses.
@@ -191,10 +191,10 @@ adapters, both wired by one command:
 - Anything else that terminates TLS (ssh -L, Caddy, nginx) keeps working — the daemon only ever
   sees HTTP; links are configuration, not code paths, except for the two managed adapters.
 
-## 7. What we copy from meadow (per your follow-up)
+## 7. What we copy from the upstream template (per your follow-up)
 
-Source of truth: **branch `bun-cli` of `~/Workspace/acorn/meadow/meadow.all`** (the `bun-cli/`
-folder is a stale v1.0.0 snapshot). Read with `git -C …/meadow.all show bun-cli:<path>`.
+Source of truth: **branch `bun-cli` of `~/Workspace/acorn/upstream/upstream.all`** (the `bun-cli/`
+folder is a stale v1.0.0 snapshot). Read with `git -C …/upstream.all show bun-cli:<path>`.
 
 Copied structurally (per package):
 
@@ -219,8 +219,8 @@ Copied structurally (per package):
 - **Docs/skills**: ship `.claude/skills/` in-repo (cli-authoring, testing, three-layer doctrine),
   CLAUDE.md as a pure index.
 
-Deliberate deviations: bun-workspaces monorepo (meadow: one package per repo); we keep websocket +
-PWA code meadow doesn't have; Cloudflare tunnel stays (meadow retired it for CI previews — our use
+Deliberate deviations: bun-workspaces monorepo (upstream template: one package per repo); we keep websocket +
+PWA code the upstream template doesn't have; Cloudflare tunnel stays (it retired it for CI previews — our use
 case is different); personal branding/namespace throughout, no AcmeHarbor org references.
 
 ## 8. Dependency map — what moves, what must be untangled
@@ -260,7 +260,7 @@ transition period, so kloop/kautopilot/skills/muscle memory don't break on day o
 
 ## 9. Migration phases
 
-- **P0 — scaffold**: new repo `sam-oss/pitwall` from meadow bun-cli conventions (nix, Taskfile,
+- **P0 — scaffold**: new repo `sam-oss/pitwall` from the upstream template's bun-cli conventions (nix, Taskfile,
   pre-commit, release, probes), empty packages wired, CI green on hello-world.
 - **P1 — lift & rename**: kteam-ts src → `packages/daemon`+`cli`, ui → `packages/pwa`,
   kfleet-ts → `packages/fleet`; extract `packages/protocol`; behavior-preserving; shims in
@@ -283,4 +283,4 @@ invisible to the fleet).
 2. **PWA hosting** — Cloudflare Pages/Workers on which personal domain?
 3. **Repo visibility** — public or private? (affects install channels: Homebrew tap, curl|bash)
 4. Fold fleet into the `pitwall` CLI as `pitwall fleet …` (proposed) or keep a separate binary?
-5. Monorepo (proposed) vs meadow-style multi-repo — confirm the deviation is acceptable.
+5. Monorepo (proposed) vs upstream-template-style multi-repo — confirm the deviation is acceptable.

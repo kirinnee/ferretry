@@ -878,7 +878,7 @@ that origin (§2.9).
 └─────────────────────────────────────────────────────────────────┘
 
 ┌ Add "pdf-tools" to a registry ────────────────────────────────────┐
-│ ( ) Sam's skills      12 items · 3 members                     │
+│ ( ) Sam's skills      12 items · 3 members                       │
 │ ( ) Workshop kit         4 items · public                        │
 │ (•) New registry:  [ Data tools                    ]              │
 │                                                                  │
@@ -900,7 +900,7 @@ with the sentence saying which variable.
 ### 5.2 Share sheet
 
 ```text
-┌ Share "Sam's skills" ─────────────────────────────────────────┐
+┌ Share "Sam's skills" ─────────────────────────────────────────  ┐
 │ Who is it for?                                                   │
 │   (•) A new person   Name: [ Alice                 ]            │
 │   ( ) Someone already in: [ Bob ▾ ]                              │
@@ -929,16 +929,16 @@ with the sentence saying which variable.
 │ [ + Add more skills ]                                            │
 ├ Add more skills ────────────────────────────────────────────────┤
 │ [ 🔍 pdf                                         ]               │
-│ From:  ☑ Sam's skills (studio-box)  ☑ Workshop kit  ☐ Data …   │
+│ From:  ☑ Sam's skills (studio-box)  ☑ Workshop kit  ☐ Data …    │
 │                                                                  │
-│ pdf-tools        v3  Sam's skills · studio-box   ● installed v2 │
+│ pdf-tools        v3  Sam's skills · studio-box   ● installed v2  │
 │   Split, merge and OCR PDFs              [ Update… ]             │
 │ pdf-forms        v1  Workshop kit · ana-laptop                   │
 │   Fill PDF forms from JSON               [ Add… ▾ ]              │
 │                                            ├ to this project     │
 │                                            └ to runtime claude-a │
 │                                                                  │
-│ studio-box is offline · showing the copy from 3 hours ago         │
+│ studio-box is offline · showing the copy from 3 hours ago        │
 │ [ Join a registry… ]  (paste or scan a share link)                │
 └─────────────────────────────────────────────────────────────────┘
 ```
@@ -949,9 +949,9 @@ The MCP side panel has the same "Add more MCP servers".
 
 ```text
 ┌ Install "github-issues" (MCP) on my-box ────────────────────────┐
-│ From  Sam's MCP setups · studio-box  · fy_daemon_q3Xk…          │
+│ From  Sam's MCP setups · studio-box  · fy_daemon_q3Xk…           │
 │       First install from this publisher. Check the fingerprint   │
-│       with Sam if this matters.                                │
+│       with Sam if this matters.                                  │
 │ Into  runtime claude-a, profile default                          │
 │ Version 2 · sha256:9f2c…                                         │
 │                                                                  │
@@ -975,8 +975,8 @@ is newest each time a ferret starts, so it can change without an update."_
 ### 5.5 Members and revoke
 
 ```text
-┌ Settings › studio-box › Sharing › Members ───────────────────────┐
-│ Alice                          Sam's skills, Sam's MCP       │
+┌ Settings › studio-box › Sharing › Members ──────────────────────┐
+│ Alice                          Sam's skills, Sam's MCP           │
 │   Firefox on a Mac     joined Oct 31 · seen 2h ago · 1 passkey   │
 │   Safari on iPhone     joined Nov 2  · seen 5d ago · 1 passkey   │
 │                         [ Remove this browser ]                  │

@@ -1616,7 +1616,7 @@ describe('the machine agent browser — a page’s lifecycle', () => {
 
 describe('I154 I155 the machine agent browser — who a page signs in (secrev-1331-delta N1)', () => {
   const HOST = 'accounts.google.com';
-  /** The browser with the daemon's real record of who each page signs in, the ferret having typed sam-oss-97 on `app`. */
+  /** The browser with the daemon's real record of who each page signs in, the ferret having typed sam-oss@mail.example on `app`. */
   async function signingIn(tabs = new Tabs()) {
     const identities = new TypedIdentities(() => Date.parse('2026-10-16T10:00:00.000Z'));
     const { service } = harness(tabs, undefined, identities);

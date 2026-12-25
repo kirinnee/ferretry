@@ -499,7 +499,7 @@ describe('who the page is signing in', () => {
   const GOOGLE = 'accounts.google.com';
   const sam = () => account('ACCOUNTS_GOOGLE_COM', { label: 'accounts.google.com', username: 'sam-oss@mail.example' });
 
-  it('I143 I157 should offer no one-tap of sam-oss-97 to a page signing in sam@acorn, and say so (the owner scenario)', () => {
+  it('I143 I157 should offer no one-tap of sam-oss@mail.example to a page signing in sam@acorn.example, and say so (the owner scenario)', () => {
     const saved = savedFor('secret', GOOGLE, listing([sam()], [site('ACCOUNTS_GOOGLE_COM', [GOOGLE])]), {
       typedUsername: 'sam@acorn.example',
     });
@@ -519,7 +519,7 @@ describe('who the page is signing in', () => {
 
   it('should keep the one-tap when the page signs in the saved account’s own username, whatever its case', () => {
     const saved = savedFor('secret', GOOGLE, listing([sam()], [site('ACCOUNTS_GOOGLE_COM', [GOOGLE])]), {
-      typedUsername: '  KirinNee97@gmail.com ',
+      typedUsername: '  Sam-OSS@Mail.example ',
     });
 
     should(offersOf(saved)).deepEqual([['ACCOUNTS_GOOGLE_COM', true, 'only']]);

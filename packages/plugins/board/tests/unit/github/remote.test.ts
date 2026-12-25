@@ -22,7 +22,7 @@ describe('a GitHub remote as written', () => {
     ]) {
       should(githubRepositoryOfRemote(url)).equal('kirinnee/ferretry');
     }
-    should(githubRepositoryOfRemote('https://github.com/kirinnee/my.repo.git')).equal('sam-oss/my.repo');
+    should(githubRepositoryOfRemote('https://github.com/kirinnee/my.repo.git')).equal('kirinnee/my.repo');
   });
 
   it('should name nothing for another host, a local path or a malformed URL', () => {
