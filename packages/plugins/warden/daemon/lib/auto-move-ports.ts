@@ -116,7 +116,13 @@ export interface WardenAutoMovePorts {
    * reading: unknown (last read 4 min ago)"), so the owner is told it is not known to have room. `'raised'`, or why it could
    * not be asked (a full board, say).
    */
-  propose(proposal: MoveProposal, because: string, reading?: string): Promise<'raised' | { readonly refused: string }>;
+  propose(
+    proposal: MoveProposal,
+    because: string,
+    reading?: string,
+    /** For a login that ended: how many ferrets stand on it this look (the one question is for all of them). */
+    standing?: number,
+  ): Promise<'raised' | { readonly refused: string }>;
   /**
    * Put the ferret on the ONE machine notice of ferrets that wait for a login or could not move (never a notice of its own).
    * Throws when it was refused, so the Warden knows the owner was NOT told and tries again.

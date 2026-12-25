@@ -1663,4 +1663,80 @@ describe('ONE question for a login that ended, not one per ferret', () => {
     should(yes).have.property('refused');
     should((yes as { refused: string }).refused).containEql('works again');
   });
+
+  it('should keep the No for the login and its end after the ferret it was asked about is gone, and ask nothing new', async () => {
+    // Arrange: asked, answered No while the ferret was there
+    const first = rig(world(), onDead(names));
+    await first.service.run({ fleet, config: unmarked(), nowMs: NOW });
+    const said = rig(world(), onDead(names), { ledger: first.ledger, standing: first.proposed, rejected: true });
+    await said.service.run({ fleet, config: unmarked(), nowMs: NOW + 60_000 });
+    await said.service.run({ fleet, config: unmarked(), nowMs: NOW + 120_000 });
+
+    // Act: the asked ferret has stopped; the nine others still stand on the login
+    const rest = names.slice(1);
+    const gone = rig(world(), onDead(rest), { ledger: said.ledger, standing: [] });
+    for (let look = 3; look <= 5; look++)
+      await gone.service.run({ fleet: fleet.slice(1), config: unmarked(), nowMs: NOW + 60_000 * look });
+
+    // Assert
+    should((said.ledger as AutoMoveMemory).loginNo).not.be.undefined();
+    should(gone.proposed).deepEqual([]);
+    should(gone.moves).deepEqual([]);
+  });
+
+  it('should move nothing by the marks after a No, though a fresh number would now allow it', async () => {
+    // Arrange: both logins marked, the target's number old: the question is asked, the owner says No
+    const base = world();
+    const marked = (ageMs: number) =>
+      ({
+        ...base,
+        credentials: base.credentials.map(each =>
+          ['claude-4-login', 'claude-2-login', 'claude-3-login'].includes(each.id)
+            ? {
+                ...each,
+                allowAutoMove: true as const,
+                ...(each.id === 'claude-4-login'
+                  ? {}
+                  : { usage: { ...measured(20).usage, at: new Date(NOW - ageMs).toISOString() } }),
+              }
+            : each,
+        ),
+      }) as ReturnType<typeof world>;
+    const old = rig(base, onDead(names), { facts: () => marked(5 * 60_000) });
+    await old.service.run({ fleet, config: unmarked(), nowMs: NOW });
+    const said = rig(base, onDead(names), {
+      ledger: old.ledger,
+      standing: old.proposed,
+      rejected: true,
+      facts: () => marked(5 * 60_000),
+    });
+    await said.service.run({ fleet, config: unmarked(), nowMs: NOW + 60_000 });
+
+    // Act: a minute later the numbers are fresh
+    const fresh = rig(base, onDead(names), { ledger: said.ledger, standing: [], facts: () => marked(0) });
+    for (let look = 2; look <= 4; look++)
+      await fresh.service.run({ fleet, config: unmarked(), nowMs: NOW + 60_000 * look });
+
+    // Assert
+    should(old.proposed).have.length(1);
+    should(fresh.moves).deepEqual([]);
+    should(fresh.proposed).deepEqual([]);
+  });
+
+  it('should ask again, with a question of its own, when the login read alive once and ended again with the SAME sign-in', async () => {
+    // Arrange: asked, then read alive (the question is closed), then ended again with the same sign-in counter
+    const first = rig(world(), onDead(names));
+    await first.service.run({ fleet, config: unmarked(), nowMs: NOW });
+    const alive = rig(world({ dead: { ended: undefined } }), onDead(names), { ledger: first.ledger, standing: first.proposed });
+    await alive.service.run({ fleet, config: unmarked(), nowMs: NOW + 60_000 });
+
+    // Act
+    const again = rig(world(), onDead(names), { ledger: alive.ledger, standing: [] });
+    await again.service.run({ fleet, config: unmarked(), nowMs: NOW + 120_000 });
+
+    // Assert: a new question, whose raise key differs from the closed one's
+    should(alive.withdrawn).have.length(1);
+    should(again.proposed).have.length(1);
+    should(again.proposed[0]?.proposal.episode).not.equal(first.proposed[0]?.proposal.episode);
+  });
 });
