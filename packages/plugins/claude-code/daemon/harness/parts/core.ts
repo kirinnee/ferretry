@@ -71,8 +71,6 @@ export interface ClaudeHarnessDeps {
 export interface ClaudeCore {
   readonly deps: ClaudeHarnessDeps;
   readonly delivered: Set<string>;
-  /** What Ferretry typed lately into each ferret's pane (newest last): the proof that a new file after a `/clear` is that ferret's own. Memory only. */
-  readonly typed: Map<string, { text: string; at: number }[]>;
 }
 
 export const TMUX_TIMEOUT_MS = 5_000;

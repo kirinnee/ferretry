@@ -9,6 +9,7 @@ import {
 } from '@ferretry/kernel/contract';
 import { type DaemonContext, type DaemonHalf, implementDaemon, perNeeder } from '@ferretry/kernel/manifest';
 import { createStartGate } from './lib/ferrets/start-gate.ts';
+import { TypedTexts } from './lib/ferrets/typed-texts.ts';
 import { lazyReservations } from './lib/ferrets/reservations.ts';
 import { archivedAccess, revivingService } from './lib/registry/archived-access.ts';
 import { afterLineageReconcile, retryLineage } from './lib/registry/lineage-retry.ts';
@@ -638,6 +639,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   // What a feature builds that this composition's ports reach lazily: the turn watch's wake-up, the managed worktrees and
   // the moves. Assigned when the features register, read only when a call is made.
   const late: LateBindings = {};
+  const typedTexts = new TypedTexts(() => kernel.clock.nowMs());
   late.tailLook = tails.look;
   late.processIdentity = async ferret => await (await service.harness(ferret))?.processIdentity?.();
   const lateOf = <T>(held: T | undefined, feature: string): T => {
@@ -896,7 +898,8 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     // The folder the ferret will really work in, judged by the kernel's identity fence (a work folder or a link swapped
     // in after the route's check lands here).
     stateHomeHolding: async path => await kernel.paths.stateHomeHolding(path),
-    delivered: ferret => {
+    delivered: (ferret, text) => {
+      if (text !== undefined) typedTexts.remember(ferret, text);
       late.wakeTurnWatch?.(ferret);
       tails.refresh(ferret);
     },
@@ -906,6 +909,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       followStatus(payload.ferret, payload.state, 'lifecycle');
       if (payload.state === 'stopped') {
         transcripts.forget(payload.ferret);
+        typedTexts.forget(payload.ferret);
         removeEnvironment(payload.ferret);
       }
       hooks.observe(FerretChanged, payload);
@@ -1288,6 +1292,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     transcripts,
     followStatus,
     removeEnvironment,
+    typedTexts,
     parkedFile,
     sessionFilesystemOf,
     sessionGit,
