@@ -33,9 +33,12 @@ async function run(program: string, args: readonly string[]): Promise<Uint8Array
   return new Uint8Array(out);
 }
 
-/** A program that prints its version, and with `--hold` stays alive (a running ferret) until it is ended. */
+/**
+ * A program that prints its version, and with `--hold` stays alive (a running ferret) until it is ended.
+ * The held shell ends its own `sleep` when it is told to stop, so nothing is left running after the test.
+ */
 const program = (printed: string): string =>
-  `#!/bin/sh\nif [ "$1" = --hold ]; then sleep 120; exit 0; fi\necho "${printed} (Claude Code)"\n`;
+  `#!/bin/sh\nif [ "$1" = --hold ]; then sleep 120 & trap 'kill $!; exit 0' TERM; wait $!; exit 0; fi\necho "${printed} (Claude Code)"\n`;
 
 /** A machine: real downloads root, real spawn, and a registry that serves a tarball whose `claude` prints `printed`. */
 async function world(printed: string = CLAUDE_VERSION) {
