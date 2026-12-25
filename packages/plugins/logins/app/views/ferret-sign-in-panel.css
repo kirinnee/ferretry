@@ -91,5 +91,5 @@
    space between pieces. The chat's rule for that space takes only direct children of the transcript, and this card is a panel inside a
    slot, so it asks for the same space itself. Only these cards (not the box above the message field, which has its own place). */
 .fy-lg-chat[data-show-sign-in] {
-  margin-top: var(--flow-chrome);
+  margin-top: var(--flow-2);
 }

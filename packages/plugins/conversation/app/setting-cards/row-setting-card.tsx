@@ -7,6 +7,7 @@
  * THE PLACE IS KEPT: while the chunk comes, the row holds the height a card has (`.fy-setting-reserve`), so the chat does not
  * jump when the card draws. A chunk that cannot be fetched is one "Could not load the setting card" line with Reload, not a blank chat.
  */
+import { useSettingsHere } from '@ferretry/app';
 import { useMemo } from 'react';
 import { lazyPiece } from '../lazy-piece.tsx';
 import { rowFyCommands, useRowSlotPlace } from '../chat/row-slots.tsx';
@@ -32,10 +33,19 @@ export const LazySettingRequestCard = lazyPiece<RequestProps>(
 const drawable = (command: ConversationRowFyCommand): boolean =>
   command.state !== 'running' && !(command.alone && command.state === 'failed');
 
+/**
+ * Whether any word after `fy setting set` names a setting this app has. A row that names none (a setting of a plugin this app does not
+ * have, a typo) draws no card, so it must not hold a place for one either: the place would be kept for a moment and then dropped,
+ * and the chat would jump once. A false "known" only keeps today's short empty place.
+ */
+export const namesAKnownSetting = (commands: readonly ConversationRowFyCommand[], known: readonly string[]): boolean =>
+  commands.some(command => command.words.slice(2).some(word => known.includes(word)));
+
 /** The card of one transcript row, inside a chat that said which ferret it draws; nothing for a row that asked for none. */
 export function RowSettingCard({ entry }: { readonly entry: TranscriptEntry }) {
   const place = useRowSlotPlace();
+  const known = useSettingsHere(place?.daemon).map(here => here.decl.name);
   const commands = useMemo(() => rowFyCommands(entry).filter(command => command.words[0] === 'setting'), [entry]);
-  if (place === null || !commands.some(drawable)) return null;
+  if (place === null || !commands.some(drawable) || !namesAKnownSetting(commands, known)) return null;
   return <LazySettingRequestCard commands={commands} saidAt={entry.at} {...place} />;
 }

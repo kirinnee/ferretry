@@ -119,6 +119,11 @@
 .fy-setting-linkrow {
   align-self: flex-start;
 }
+/* The quiet second after a press: the buttons look resting (they are aria-disabled, and every click on the card is swallowed). */
+.fy-setting-card[data-resting] .fy-setting-press,
+.fy-setting-card[data-resting] .fy-setting-link {
+  opacity: 0.6;
+}
 .fy-setting-foot > .fy-setting-press,
 .fy-setting-foot > .fy-setting-keeps {
   align-self: flex-end;
