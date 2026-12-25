@@ -39,6 +39,8 @@ function world(
     readonly held?: boolean;
     /** What the Kernel says of the machine from the start (it is read live at every look and can be set later: `world.machine`). */
     readonly machine?: Hold;
+    /** The machine is calm at the nudge's first final check and the daemon is late by its second: the hold lands between the two. */
+    readonly lateAfterFirstCheck?: boolean;
     /** The ferret has a lead; `false`: it is a top-level ferret and the owner is told instead. */
     readonly lead?: boolean;
     /** Mailbox answers `ok` but the harness withheld the key (a dialog on screen): nothing was pressed. */
@@ -170,8 +172,21 @@ function world(
       holdStarts: options.restartRung === true && options.restartRefusal === 'machine',
     },
   };
+  let firstChecked = false;
   if (options.restartRung || options.machine !== undefined)
-    Object.assign(fake.kernel, { loop: { machineHold: () => machine.hold, machineStrain: () => ({}) } });
+    Object.assign(fake.kernel, {
+      loop: {
+        machineHold: () => machine.hold,
+        machineStrain: () => {
+          // The nudge's gate reads the strain right after the hold: the first read is the first check, so the hold is set after it.
+          if (options.lateAfterFirstCheck === true && !firstChecked) {
+            firstChecked = true;
+            machine.hold = LATE;
+          }
+          return {};
+        },
+      },
+    });
   if (options.restartRung) {
     runtimes.setCatalog([
       {
@@ -649,6 +664,22 @@ describe('a silent ferret on a busy machine', () => {
     should(await nudgesTo(w)).have.length(1);
   });
 
+  it('should put the back-off back, and spend no try, when the daemon is late only at the nudge\'s second final check', async () => {
+    // Arrange: calm at the first check, late by the second (both are made before the line is typed)
+    const w = world({ machine: CALM, lateAfterFirstCheck: true });
+
+    // Act
+    await w.pass(8 * 60);
+    const waiting = { nudges: await nudgesTo(w), delay: await delays(w) };
+    w.machine.hold = CALM;
+    await w.pass(60);
+
+    // Assert: nothing was typed and the try the first check began was given back; one look after it is calm, the line is typed once
+    should(waiting).eql({ nudges: [], delay: undefined });
+    should(await nudgesTo(w)).have.length(1);
+    should(await delays(w)).containDeep({ count: 1 });
+  });
+
   it('should send ONE nudge, never two, when the hold flickers between looks', async () => {
     // Arrange
     const w = world({ machine: LATE });
@@ -661,6 +692,26 @@ describe('a silent ferret on a busy machine', () => {
 
     // Assert
     should(await nudgesTo(w)).have.length(1);
+  });
+
+  it('should say a hold on the interrupt once, and say it again only after five minutes of it', async () => {
+    // Arrange: a nudge the ferret never answers, with the machine held for load from the start
+    const w = world({ machine: LOAD });
+    const said = async (): Promise<number> =>
+      (((await w.state()).actions ?? []) as { action: string; outcome: string }[]).filter(
+        act => act.action === 'interrupt' && act.outcome === 'held',
+      ).length;
+
+    // Act: past the frozen verdict (the interrupt is due and refused for load), then two minutes, then five more
+    await w.pass(16 * 60);
+    const first = await said();
+    await w.pass(2 * 60);
+    const soon = await said();
+    await w.pass(5 * 60);
+    const later = await said();
+
+    // Assert: said once at the first look it was refused, not again within five minutes, and again once those five minutes were past
+    should({ first, soon, later }).eql({ first: 1, soon: 1, later: 2 });
   });
 
   it('should keep the interrupt and the stop shed for load as before, and spend no try on them', async () => {
