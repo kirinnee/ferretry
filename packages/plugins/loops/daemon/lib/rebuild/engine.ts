@@ -163,7 +163,8 @@ export class RebuildEngine {
    * holds up another. A run already under way looks once more when it is done.
    */
   async tick(): Promise<void> {
-    void this.clear();
+    // One that is still at it is enough: a stop may take a while, and looks must not queue up behind it.
+    if (this.sweeping === undefined) void this.clear();
     for (const run of await this.deps.runs.active()) {
       if (!RebuildEngine.owns(run)) continue;
       const under = this.driving.get(run.task);
