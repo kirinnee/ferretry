@@ -291,7 +291,18 @@ async function owner(args: readonly string[]): Promise<void> {
  */
 async function advance(): Promise<void> {
   const spec = await file('pine-spec.md', SPEC);
-  const triage = ['--kind', 'make', '--size', 'small', '--risk', 'low'];
+  const triage = [
+    '--kind',
+    'make',
+    '--size',
+    'small',
+    '--risk',
+    'low',
+    '--loop',
+    'yes',
+    '--loop-why',
+    'a wrong order is hard to see',
+  ];
   for (const id of [ids.round, ids.stage, ids.supersede]) {
     await owner(['task', 'triage', id, ...triage]);
     await owner(['task', 'stage', id, 'spec', '--reason', 'triaged, the spec is next']);

@@ -113,6 +113,12 @@ export interface BoardApi {
      * that cannot read its runs says nothing: an empty set would put every task back. A throw means the board is not available.
      */
     roundsRunning(tasks: readonly TaskId[]): Promise<void>;
+    /**
+     * Loop or no loop (`state/board/loops.json`, decided at triage): `'yes'` or `'no'`, `undefined` when none was decided or the file cannot be read
+     * (then a review is asked for as before). The loops plugin reads it before it starts a run and on each tick of an active run: a `'no'` is the
+     * owner's or the ferret's word that no loop builds this task, and the loops plugin stops its own run by its ordinary stop (the board stops nothing).
+     */
+    loopOf(task: TaskId): Promise<'yes' | 'no' | undefined>;
   };
 }
 export const BoardPort = definePort<BoardApi>('board');
