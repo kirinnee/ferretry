@@ -41,7 +41,7 @@ export interface WindowEndsDeps {
   readonly wake: WakeSender;
   readonly clock: Clock;
   /** How the Board says the task ended (`undefined`: not ended or cannot tell): a dropped or superseded task is told nothing more. */
-  readonly taskEnd?: (task: string) => Promise<'dropped' | 'done' | 'superseded' | undefined>;
+  readonly taskEnd?: (task: string) => Promise<'dropped' | 'done' | 'superseded' | 'rests' | undefined>;
   readonly warn: (what: string, detail: Readonly<Record<string, string>>) => void;
 }
 
