@@ -12657,7 +12657,7 @@ async function s109(rig: Rig, w: World): Promise<void> {
       const { m } = w;
       const mode = process.env.MW_L_MODE ?? 'three';
       api.seen(
-        `${STAND_IN}; build ${rig.build}; sha ${rig.sha}; MODEL: made up; MW_L_MODE=${mode} (three: a:m1 b:m1 c:m2 | only: a alone | same: a:m1 b:m1)`,
+        `${STAND_IN}; build ${rig.build}; sha ${rig.sha}; MODEL: made up; MW_L_MODE=${mode} (three: a:m1 b:m1 c:m2 | only: a alone | same: runtimes a and b on ONE sign-in)`,
       );
       const fileEtag = async (path: string): Promise<string> => {
         const cur = await rig.api(m, 'GET', `/v1/config/file?path=${path}`);
@@ -12681,7 +12681,9 @@ async function s109(rig: Rig, w: World): Promise<void> {
         lb: 'claude-haiku-5-5',
         lc: 'claude-sonnet-5-5',
       };
-      for (const n of names) {
+      // mode 'same': two runtimes on ONE sign-in (one login file): they count as one login
+      const loginOf = (n: string): string => (mode === 'same' ? 'la' : n);
+      for (const n of mode === 'same' ? ['la'] : names) {
         await rig.api(m, 'POST', '/v1/secrets', { name: `WALK_L_${n.toUpperCase()}`, value: `made-up-oauth-${n}` });
         await putFile(
           `logins/walk-${n}.yaml`,
@@ -12696,7 +12698,7 @@ async function s109(rig: Rig, w: World): Promise<void> {
           'add',
           `claude-${n}`,
           '--login',
-          `walk-${n}`,
+          `walk-${loginOf(n)}`,
           '--profile',
           `walk-plain-claude-${n}`,
           '--yes',
