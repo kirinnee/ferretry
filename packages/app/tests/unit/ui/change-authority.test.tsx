@@ -200,6 +200,6 @@ describe('a limited device: the answer buttons go, once, with one line', () => {
   });
 
   test('says the sentence the owner asked for', () => {
-    expect(LIMITED_DEVICE_LINE).toBe('This device can read and chat. Answer on another one.');
+    expect(LIMITED_DEVICE_LINE).toBe('This device can read and chat. Answer on another one, or at the computer.');
   });
 });

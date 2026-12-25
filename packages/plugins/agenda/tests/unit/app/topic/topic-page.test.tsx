@@ -218,7 +218,7 @@ describe('Decisions', () => {
       const item = root.querySelector('[data-agenda="A2"]') as HTMLElement;
       expect(item.querySelectorAll('.fy-topic__answers button').length === 0).toBe(buttons === 0);
       expect(item.querySelector('[data-ask-limited]')?.textContent ?? null).toBe(
-        configure ? null : 'This device can read and chat. Answer on another one.',
+        configure ? null : 'This device can read and chat. Answer on another one, or at the computer.',
       );
       await mounted?.unmount();
       mounted = null;
