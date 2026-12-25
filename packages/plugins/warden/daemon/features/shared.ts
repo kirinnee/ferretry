@@ -50,8 +50,34 @@ import type { WardenHost } from '../subsystem-types.ts';
 /** A turn's wall-clock is the kernel's: monotonic time for the guard's latency. */
 export const stopwatch = { monotonicMs: (): number => performance.now() };
 
-/** How often the liveness monitor looks at every working ferret: kteam's own tick (today's). */
-export const WARDEN_LIVENESS_TICK_SECONDS = 30;
+/**
+ * How often the liveness monitor looks at every running ferret. Every wait it judges is counted in SECONDS
+ * ({@link WARDEN_LIVENESS_JUDGING_SECONDS}), never in looks, so this value can change without moving one of them.
+ */
+export const WARDEN_LIVENESS_TICK_SECONDS = 15;
+
+/**
+ * The unit the monitor's short windows are measured in (a command "running" = seen within two of them, a frozen verdict =
+ * two of them apart, a late look = a gap of two of them, the quiet time after a start). It is the old look of 30 s and
+ * stays 30 whatever the look is: a window in looks would be halved by every faster look.
+ */
+export const WARDEN_LIVENESS_JUDGING_SECONDS = 30;
+
+/**
+ * How often a ferret that waits on its owner (its turn is over) is looked at. Equal to the look = every ferret every look.
+ * Measured by umar (100 ferrets, a busy server): a full round at 15 s is about 40 percent of one core, so the idle ones are looked at
+ * every second look (30 s); 15 here would look at all of them every look.
+ */
+export const WARDEN_IDLE_LOOK_SECONDS = 30;
+
+/** The full look (process tree, transcript) of every ferret: every 30 s; the 15 s looks between take the screen alone. */
+export const WARDEN_FULL_LOOK_SECONDS = 30;
+
+/** The same for a ferret at rest (its turn is over and no program ran at the last full look): the 100 idle ones are where the cost is. */
+export const WARDEN_REST_FULL_LOOK_SECONDS = 60;
+
+/** How often the loop detector runs: its own clock, not the look's (it reads 200 events per ferret in the Warden's one queue). */
+export const WARDEN_LOOP_DETECTOR_TICK_SECONDS = 30;
 
 /** How often the stop check looks for a stop whose grace has run out. */
 export const STOP_CHECK_TICK_SECONDS = 5;

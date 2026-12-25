@@ -80,6 +80,8 @@ type LongStep =
     };
 
 const MAX_LOOKS = 6;
+/** A kept answer is good this long after the last whole look (a ferret at rest has a whole look every 60 s). */
+const KEPT_ANSWER_MS = 2 * MINUTE_MS;
 
 /** A short stable key of a text (FNV-1a over its code units), enough to compare two screens. */
 function keyOf(text: string): string {
@@ -289,10 +291,35 @@ export class LongProcessService {
     { readonly key: string; readonly lastMs: number | undefined; readonly seconds: number }
   >();
 
+  /** The answer of the last WHOLE look of each ferret, handed back for a look that carries nothing about any command. */
+  private readonly kept = new Map<string, { readonly atMs: number; readonly hold: boolean }>();
+
   constructor(private readonly ports: LongProcessPorts) {}
 
-  /** One tick for one ferret; returns true while the command looks like real work. Never throws. */
+  /**
+   * One tick for one ferret; returns true while the command looks like real work. Never throws.
+   * A screen-only look (no command key, no processor time, and no word that no command runs) says nothing about any command: it gives
+   * back the LAST whole look's answer, builds no processor sum and counts as no look. Only a whole look moves the judge.
+   */
   async look(
+    target: { readonly id: string; readonly mode?: string },
+    sample: Pick<LivenessSample, 'subprocessKey' | 'subprocessAlive' | 'pane' | 'treeCpuMs' | 'subprocessName'>,
+    nowMs: number,
+    declared: boolean,
+  ): Promise<boolean> {
+    if (sample.subprocessKey === undefined && sample.treeCpuMs === undefined && sample.subprocessAlive !== false) {
+      const kept = this.kept.get(target.id);
+      if (kept !== undefined && nowMs - kept.atMs <= KEPT_ANSWER_MS) return kept.hold;
+      this.forget(target.id);
+      return false;
+    }
+    const hold = await this.lookWhole(target, sample, nowMs, declared);
+    if (sample.subprocessKey === undefined) this.kept.delete(target.id);
+    else this.kept.set(target.id, { atMs: nowMs, hold });
+    return hold;
+  }
+
+  private async lookWhole(
     target: { readonly id: string; readonly mode?: string },
     sample: Pick<LivenessSample, 'subprocessKey' | 'pane' | 'treeCpuMs' | 'subprocessName'>,
     nowMs: number,
@@ -352,5 +379,6 @@ export class LongProcessService {
   forget(id: string): void {
     this.states.delete(id);
     this.activity.delete(id);
+    this.kept.delete(id);
   }
 }

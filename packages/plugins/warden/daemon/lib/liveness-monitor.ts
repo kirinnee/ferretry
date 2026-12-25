@@ -17,7 +17,7 @@
  *
  * ═══ UNWATCHED IS COUNTED IN LOOKS, NOT IN WALL-CLOCK TIME ═══
  *
- * A ferret is unwatched after {@link MISSED_LOOKS_LIMIT} on-time looks in a row saw nothing of it — never
+ * A ferret is unwatched after on-time looks in a row (90 s of them: three at a 30 s look, six at 15 s) saw nothing of it — never
  * because time passed. Measured in time, two things that are not a ferret's fault read as one fault per
  * ferret (both seen on 2026-10-29): a starved host, whose ticks ran minutes late, aged EVERY ferret out
  * together and raised fifteen `dead_monitor` flags in one sweep, twice; and a ferret started between
@@ -44,6 +44,7 @@ import {
 import type { StuckVerdict } from './stuck-judge.ts';
 import { waitingOnOwner } from './sus.ts';
 import type { InterruptPhase } from './state.ts';
+import { growingBlessingMs } from './bless.ts';
 import { instantMs } from './time.ts';
 import type { WardenLivenessLedger, WardenSessionStatus } from './types.ts';
 
@@ -70,8 +71,13 @@ export interface LivenessTarget {
 export interface WardenLivenessPorts {
   /** Every ferret this daemon runs, warden sessions excluded. */
   targets(): Promise<readonly LivenessTarget[]>;
-  /** One look at a ferret. Total: what could not be read is left undefined. */
-  sample(target: LivenessTarget): Promise<LivenessSample>;
+  /**
+   * One look at a ferret. Total: what could not be read is left undefined. `whole` asks for the whole look (the process tree, the
+   * transcript and what the model wrote too) where a cheaper one would do for a ferret nobody waits on: a ferret with an open
+   * Escape episode, or one quiet for ninety seconds, is judged on what it read, and a look without the model counts as one that could not
+   * read it. Absent or false: the port may take the screen alone.
+   */
+  sample(target: LivenessTarget, options?: { readonly whole?: boolean }): Promise<LivenessSample>;
   nowMs(): number;
   /** Whether a nudge Mailbox accepted but had only queued has since been DELIVERED (its ledger's fate). Absent: it never is. */
   receipt?(sessionId: string, sendId: string): Promise<boolean>;
@@ -146,14 +152,32 @@ function declaredLongWork(target: LivenessTarget, nowMs: number): boolean {
   return Number.isFinite(until) && nowMs < until;
 }
 
-/** A tick is late enough to discount when it ran this long after it was due. */
+/**
+ * A look is late enough to discount when it ran this long after it was due, counted from one judging unit after the last
+ * look (a gap of two units, 60 s, whatever the look is: a round of many ferrets that takes longer than one look is not late).
+ */
 const LIVENESS_LAG_MS = 30_000;
 
-/** On-time looks in a row that saw nothing of a ferret before it counts as unwatched. */
-const MISSED_LOOKS_LIMIT = 3;
+/** How long on-time looks in a row may see nothing of a ferret before it counts as unwatched (three looks at 30 s, six at 15 s). */
+const MISSED_LOOKS_SECONDS = 90;
 
-/** Ticks without one that saw anything before the monitor itself counts as stalled: five minutes at 30 s. */
-const STALLED_TICKS = 10;
+/** A ferret whose signals are mixed is asked about (when there is a model to ask) after this long quiet, not only at the nudge. */
+const JUDGE_AFTER_QUIET_SECONDS = 120;
+
+/** A ferret quiet for this long is looked at whole at every look, so what it is judged on is no older than one look. */
+const WHOLE_LOOK_AFTER_QUIET_SECONDS = 90;
+
+/** An `unsure` answer (or a failed call) is asked again after this long. */
+const JUDGE_UNSURE_AGAIN_SECONDS = 300;
+
+/** A `working` answer leaves the ferret alone this many minutes; each repeat doubles it, up to four hours (growingBlessingMs). */
+const JUDGE_WORKING_BASE_MINUTES = 15;
+
+/** When no model answers (`unavailable`), the quiet question is not tried again for this long: asking costs a read of the Warden's state. */
+const JUDGE_UNAVAILABLE_AGAIN_SECONDS = 300;
+
+/** How long no look that saw anything may have finished before the monitor itself counts as stalled. */
+const STALLED_SECONDS = 300;
 
 export class WardenLivenessMonitor {
   private readonly tracks = new Map<string, LivenessTrack>();
@@ -191,10 +215,29 @@ export class WardenLivenessMonitor {
   /** Monotonic end of the last complete look that saw something. Repeated overlong looks are stalled. */
   private lastSightedTickMs: number | undefined;
 
+  /** Looks made so far: the idle ones are looked at every Nth. */
+  private looks = 0;
+
+  /** Until when no quiet question is asked about a ferret, because no model answered the last one. */
+  private readonly judgeUnavailableUntil = new Map<string, number>();
+  /** How long each ferret had been quiet at its last look: a ferret quiet for ninety seconds is looked at whole, so a question or a nudge never rests on a stale read. */
+  private readonly lastQuiet = new Map<string, number>();
+
+  /**
+   * `tickSeconds` is how often a look runs; `judgingSeconds` the unit every short window is measured in (default: the look);
+   * `idleLookSeconds` how often a ferret that waits on its owner is looked at (default: every look).
+   */
   constructor(
     private readonly ports: WardenLivenessPorts,
     readonly tickSeconds: number,
+    readonly judgingSeconds: number = tickSeconds,
+    private readonly idleLookSeconds: number = tickSeconds,
   ) {}
+
+  /** The on-time looks in a row that may see nothing of a ferret. */
+  private get missedLooksLimit(): number {
+    return Math.max(1, Math.round(MISSED_LOOKS_SECONDS / this.tickSeconds));
+  }
 
   private monotonicMs(): number {
     return this.ports.monotonicMs?.() ?? this.ports.nowMs();
@@ -248,7 +291,7 @@ export class WardenLivenessMonitor {
   }
 
   private settings(target: LivenessTarget) {
-    const settings = reflexSettingsFor(target, this.tickSeconds);
+    const settings = reflexSettingsFor(target, this.tickSeconds, this.judgingSeconds);
     const learned = hungAfterSeconds(this.paces.get(target.id)?.pace);
     // Learning may defer the frozen verdict; it must never shorten the existing wait (including explicit settings).
     return { ...settings, frozenAfterSeconds: Math.max(settings.frozenAfterSeconds, learned ?? 0) };
@@ -334,8 +377,10 @@ export class WardenLivenessMonitor {
       (monoGap !== undefined && monoGap < 0) ||
       (wallGap !== undefined && monoGap !== undefined && Math.abs(wallGap - monoGap) >= LIVENESS_LAG_MS);
     const late =
-      (this.lastTickMs !== undefined && nowMs - this.lastTickMs - this.tickSeconds * 1000 >= LIVENESS_LAG_MS) ||
-      (this.lastMono !== undefined && mono - this.lastMono - this.tickSeconds * 1000 >= LIVENESS_LAG_MS);
+      (this.lastTickMs !== undefined && nowMs - this.lastTickMs - this.judgingSeconds * 1000 >= LIVENESS_LAG_MS) ||
+      (this.lastMono !== undefined && mono - this.lastMono - this.judgingSeconds * 1000 >= LIVENESS_LAG_MS);
+    const everyNth = Math.max(1, Math.round(this.idleLookSeconds / this.tickSeconds));
+    this.looks += 1;
     this.lastTickMs = nowMs;
     this.lastMono = mono;
     // An interrupted ferret stays watched while its status says so: the interrupt itself moves it there.
@@ -355,6 +400,8 @@ export class WardenLivenessMonitor {
       ...this.marks.keys(),
       ...this.paces.keys(),
       ...this.watchedEpisodes.keys(),
+      ...this.judgeUnavailableUntil.keys(),
+      ...this.lastQuiet.keys(),
     ])) {
       if (present.has(id) || starting.has(id)) continue;
       this.tracks.delete(id);
@@ -364,6 +411,8 @@ export class WardenLivenessMonitor {
       this.paces.delete(id);
       this.marks.delete(id);
       this.watchedEpisodes.delete(id);
+      this.judgeUnavailableUntil.delete(id);
+      this.lastQuiet.delete(id);
     }
     // Reflex messages/frozen marks are the parent's. Holds protect only open ladder episodes.
     const episodeSteps = new Map<string, () => void>();
@@ -371,11 +420,18 @@ export class WardenLivenessMonitor {
     const events: (ReflexEvent | LadderEvent)[] = [];
     const blind: string[] = [];
     for (const target of targets) {
+      // A ferret that waits on its owner is looked at every Nth look (one value, WARDEN_IDLE_LOOK_SECONDS); the others every look.
+      if (everyNth > 1 && waitingOnOwner(target.turnState, false) && this.looks % everyNth !== 0) continue;
       if (!this.firstLookAt.has(target.id)) this.firstLookAt.set(target.id, nowMs);
-      const sample = await this.ports.sample(target).catch((): LivenessSample => ({}));
+      const watch = interrupted?.get(target.id);
+      // A ferret that waits on its owner is quiet by nature and judged on nothing it reads: only the others are looked at whole when quiet.
+      const whole =
+        watch !== undefined ||
+        (!waitingOnOwner(target.turnState, false) &&
+          (this.lastQuiet.get(target.id) ?? 0) >= WHOLE_LOOK_AFTER_QUIET_SECONDS);
+      const sample = await this.ports.sample(target, { whole }).catch((): LivenessSample => ({}));
       const launchMs = this.launchedAt.get(target.id);
       this.launchedAt.delete(target.id);
-      const watch = interrupted?.get(target.id);
       let previous = this.tracks.get(target.id);
       if (watch?.at !== undefined) this.watchedEpisodes.set(target.id, watch.at);
       else if (this.watchedEpisodes.delete(target.id)) {
@@ -479,11 +535,24 @@ export class WardenLivenessMonitor {
         suspended,
       });
       this.tracks.set(target.id, step.track);
+      this.lastQuiet.set(target.id, step.assessment.quietSeconds);
       // Watched only when the look SAW something: a ferret whose screen and transcript both could not be
       // read is exactly the one nothing is watching.
       if (sample.paneHash !== undefined || sample.transcriptHash !== undefined) this.missedLooks.delete(target.id);
       else blind.push(target.id);
-      const judged = step.nudge ? await this.judged(target, step, anchored, sample, nowMs) : step;
+      // The model step: at the nudge as before, and now also after two quiet minutes of a ferret whose signals are mixed. Time with a
+      // hold of the owner, a declared wait, grace after a start or a compaction, a late look or a lost connection counts for no question
+      // (the same `suspended` test as every other verdict), and nothing is asked when nothing could be done with the answer.
+      const quietQuestion =
+        !suspended &&
+        options.nudgeAllowed &&
+        !step.nudge &&
+        step.track.nudgedAt === undefined &&
+        step.assessment.quietSeconds >= JUDGE_AFTER_QUIET_SECONDS &&
+        (this.judgeUnavailableUntil.get(target.id) ?? 0) <= nowMs &&
+        !(await this.held(target.id));
+      const judged =
+        step.nudge || quietQuestion ? await this.judged(target, step, anchored, sample, nowMs, step.nudge) : step;
       const modelAt = instantMs(sample.model?.at);
       const lastAct = instantMs(watch?.lastActAt ?? watch?.pressedAt ?? watch?.nudge?.at ?? watch?.at);
       const progressAfter =
@@ -631,49 +700,79 @@ export class WardenLivenessMonitor {
     before: LivenessTrack,
     sample: LivenessSample,
     nowMs: number,
+    atNudge: boolean,
   ): Promise<ReflexStep> {
     const ports = this.ports;
     if (ports.judge === undefined || !workCountersMoved(step.track.ledger)) return step;
     const settings = this.settings(target);
     /** No nudge, nothing frozen on a guess: the track as it was, minus the nudge, with the question's time. */
-    const hold = (judgedAt: string | undefined): ReflexStep => {
+    const hold = (judgedAt: string | undefined, streak: number): ReflexStep => {
       const { nudgedAt: _nudged, judgedUnsure: _unsure, ...rest } = step.track;
       return {
         ...step,
         nudge: false,
-        track: { ...rest, ...(judgedAt === undefined ? {} : { judgedAt }), frozenTicks: 0 },
+        track: {
+          ...rest,
+          ...(judgedAt === undefined ? {} : { judgedAt }),
+          ...(streak > 0 ? { judgedStreak: streak } : {}),
+          frozenTicks: 0,
+        },
       };
     };
     /** No nudge, but `frozenTicks` keep counting so the frozen step still fires; `judgedAt` throttles the next ask. */
-    const frozenOnly = (judgedAt: string | undefined): ReflexStep => {
+    const frozenOnly = (judgedAt: string | undefined, unsure = false): ReflexStep => {
       const quiet = reflexStep(before, nowMs, settings, { nudgeAllowed: false, suspended: false });
-      return judgedAt === undefined ? quiet : { ...quiet, track: { ...quiet.track, judgedAt } };
+      // An unsure answer stays unsure for its whole window: a sign-of-life test inside the step can strip it from a ferret asked early.
+      return judgedAt === undefined
+        ? quiet
+        : { ...quiet, track: { ...quiet.track, judgedAt, ...(unsure ? { judgedUnsure: true } : {}) } };
     };
     const asked = before.judgedAt === undefined ? Number.NaN : Date.parse(before.judgedAt);
-    if (Number.isFinite(asked) && nowMs - asked < settings.nudgeAfterSeconds * 1000) {
+    const streak = before.judgedStreak ?? 0;
+    // Left alone after `working` for 15 min, then 30, 60 .. four hours (the answers in a row); asked again after `unsure` in five minutes.
+    const leftAloneMs =
+      before.judgedUnsure === true
+        ? JUDGE_UNSURE_AGAIN_SECONDS * 1000
+        : growingBlessingMs(JUDGE_WORKING_BASE_MINUTES, Math.max(0, streak - 1));
+    if (Number.isFinite(asked) && nowMs - asked < leftAloneMs) {
       // `unsure` keeps the frozen backstop; `working` holds (the track records which).
-      return before.judgedUnsure === true ? frozenOnly(before.judgedAt) : hold(before.judgedAt);
+      return before.judgedUnsure === true ? frozenOnly(before.judgedAt, true) : hold(before.judgedAt, streak);
     }
+    // No model answered a moment ago: not asked again before the pause is over (each question reads the Warden's settings and state).
+    if ((this.judgeUnavailableUntil.get(target.id) ?? 0) > nowMs) return atNudge ? frozenOnly(undefined) : step;
     const verdict = await ports
       .judge(target, { assessment: step.assessment, ledger: step.track.ledger, sample, nowMs })
       .catch((): StuckVerdict => 'unsure');
     const at = new Date(nowMs).toISOString();
-    if (verdict === 'stuck') return step;
-    if (verdict === 'unavailable') return frozenOnly(undefined);
-    if (verdict === 'working') return hold(at);
+    if (verdict === 'stuck') {
+      if (atNudge) return step;
+      // Asked before the nudge was due: a stuck answer nudges at once, as the reflex would have at five minutes.
+      const { frozenAt: _earlier, ...fresh } = step.track;
+      return {
+        track: { ...fresh, nudgedAt: at, frozenTicks: 0 },
+        nudge: true,
+        frozen: false,
+        assessment: step.assessment,
+      };
+    }
+    if (verdict === 'unavailable') {
+      this.judgeUnavailableUntil.set(target.id, nowMs + JUDGE_UNAVAILABLE_AGAIN_SECONDS * 1000);
+      return atNudge ? frozenOnly(undefined) : step;
+    }
+    if (verdict === 'working') return hold(at, streak + 1);
     const quiet = frozenOnly(at);
     return { ...quiet, track: { ...quiet.track, judgedUnsure: true } };
   }
 
   /**
    * Whether the monitor itself has stopped seeing: armed, and no complete look that saw anything
-   * has finished for {@link STALLED_TICKS} ticks (since it was armed, when none has). While it is stalled
+   * has finished for five minutes (since it was armed, when none has). While it is stalled
    * no ferret is watched, and that is ONE fault of this daemon, not one per ferret.
    */
   stalled(): boolean {
     if (this.armedAtMs === undefined) return false;
     const since = this.lastSightedTickMs ?? this.armedAtMs;
-    return this.monotonicMs() - since >= STALLED_TICKS * this.tickSeconds * 1000;
+    return this.monotonicMs() - since >= STALLED_SECONDS * 1000;
   }
 
   /** The ledger the monitor has built for a ferret, or `undefined` when it has none. */
@@ -717,14 +816,14 @@ export class WardenLivenessMonitor {
 
   /**
    * Whether the monitor is watching a ferret: armed, still inside its first three ticks (before which no
-   * ferret can have been looked at), or not {@link stalled} and fewer than {@link MISSED_LOOKS_LIMIT}
-   * on-time looks in a row saw nothing of it. A ferret no tick has reached yet — one started since the
+   * ferret can have been looked at), or not {@link stalled} and fewer than the missed-looks limit
+   * (90 s of on-time looks) in a row saw nothing of it. A ferret no tick has reached yet — one started since the
    * last — has missed nothing, so it is watched.
    */
   watching(sessionId: string): boolean {
     if (this.armedAtMs === undefined) return false;
-    if (this.monotonicMs() - this.armedAtMs < MISSED_LOOKS_LIMIT * this.tickSeconds * 1000) return true;
+    if (this.monotonicMs() - this.armedAtMs < MISSED_LOOKS_SECONDS * 1000) return true;
     if (this.stalled()) return false;
-    return (this.missedLooks.get(sessionId) ?? 0) < MISSED_LOOKS_LIMIT;
+    return (this.missedLooks.get(sessionId) ?? 0) < this.missedLooksLimit;
   }
 }

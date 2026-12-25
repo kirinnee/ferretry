@@ -151,7 +151,7 @@ describe('LongProcessService', () => {
     expect(
       await service.look({ id: 'b' }, { subprocessKey: 'pid:1', pane: 'b', treeCpuMs: 90_000 }, T0 + 16 * MIN, false),
     ).toBe(true);
-    expect(await service.look({ id: 'b' }, {}, T0 + 17 * MIN, false)).toBe(false);
+    expect(await service.look({ id: 'b' }, { subprocessAlive: false }, T0 + 17 * MIN, false)).toBe(false);
   });
 });
 
@@ -207,32 +207,37 @@ describe('through a real monitor: the old quiet flag and the look', () => {
   const target: LivenessTarget = { id: 's1', status: 'running', turn: 1, mode: 'auto', waiting: false };
 
   /** A ferret waiting on one command under a running Claude clock; the processor of the tree grows `cpuPerTick` ms a tick. */
-  async function flagsAfter(minutes: number, cpuPerTick: number): Promise<readonly string[]> {
+  async function flagsAfter(minutes: number, cpuPerTick: number, alternating = false): Promise<readonly string[]> {
+    const step = alternating ? TICK / 2 : TICK;
     let now = START;
     let tick = 0;
     const service = new LongProcessService({ tell: async () => true });
     const monitor = new WardenLivenessMonitor(
       {
         targets: async () => [target],
-        sample: async () => ({
-          paneHash: `h${tick}`,
-          transcriptHash: 'same',
-          pane: claudeScreen(Math.floor(tick / 2), 'compiling crate'),
-          subprocessAlive: true,
-          subprocessKey: 'pid:40',
-          treeCpuMs: tick * cpuPerTick,
-          subprocessName: 'cargo',
-        }),
+        sample: async () =>
+          // Alternating: every second look carries the screen alone (nothing about any command, no transcript).
+          alternating && tick % 2 === 1
+            ? { paneHash: `h${tick}`, pane: claudeScreen(Math.floor(tick / 2), 'compiling crate') }
+            : {
+                paneHash: `h${tick}`,
+                transcriptHash: 'same',
+                pane: claudeScreen(Math.floor(tick / 2), 'compiling crate'),
+                subprocessAlive: true,
+                subprocessKey: 'pid:40',
+                treeCpuMs: tick * cpuPerTick,
+                subprocessName: 'cargo',
+              },
         longProcess: async (who, sample, at, declared) => await service.look(who, sample, at, declared),
         nowMs: () => now,
       },
-      TICK / 1000,
+      step / 1000,
     );
     monitor.arm();
     const seen = new Set<string>();
-    for (; tick < (minutes * 60_000) / TICK; tick += 1) {
+    for (; tick < (minutes * 60_000) / step; tick += 1) {
       await monitor.tick({ nudgeAllowed: false });
-      now += TICK;
+      now += step;
       for (const finding of susFindings(monitor.ledger('s1') ?? {}, now, options)) seen.add(finding.kind);
     }
     return [...seen];
@@ -243,6 +248,9 @@ describe('through a real monitor: the old quiet flag and the look', () => {
   });
   it('a dead command under a running clock: the old flag still comes', async () => {
     expect(await flagsAfter(100, 0)).toContain('sus_subprocess');
+  });
+  it('a quiet real build for 45 minutes, a screen-only look between every two whole ones: the old flag says nothing', async () => {
+    expect(await flagsAfter(45, 400, true)).not.toContain('sus_subprocess');
   });
 });
 
@@ -276,5 +284,45 @@ describe('the processor read tick by tick (the activity, not two instants)', () 
     );
     expect(told.length).toBe(1);
     expect(told[0]).toContain('look before you stop it');
+  });
+});
+
+describe('screen-only looks between whole ones (a look every 15 s, the whole look every 30 s)', () => {
+  /** Even ticks are whole looks, odd ticks are screen-only: the screen and nothing about any command. */
+  const alternate = async (minutes: number, whole: (n: number) => { treeCpuMs: number; pane: string }) => {
+    const told: string[] = [];
+    const holds: boolean[] = [];
+    const service = new LongProcessService({ tell: async input => (told.push(input.sentence), true) });
+    for (let tick = 0; tick <= minutes * 4; tick += 1) {
+      const sample =
+        tick % 2 === 0
+          ? { subprocessAlive: true, subprocessKey: 'pid:5', subprocessName: 'sh', ...whole(tick / 2) }
+          : { pane: `screen only look ${tick}` };
+      holds.push(await service.look({ id: 'a', mode: 'auto' }, sample, T0 + tick * 15_000, false));
+    }
+    return { told, holds };
+  };
+  it('a real quiet build for 45 minutes: never a word, the answer never flips', async () => {
+    const { told, holds } = await alternate(45, n => ({ treeCpuMs: n * 400, pane: 'compiling' }));
+    expect(told).toEqual([]);
+    expect(holds.every(hold => hold)).toBe(true);
+  });
+  it('a dead command for 50 minutes: one word, and the screen-only looks do not count as looks', async () => {
+    const { told } = await alternate(50, () => ({ treeCpuMs: 1_000, pane: 'waiting' }));
+    expect(told.length).toBe(1);
+  });
+  it('a kept answer is not kept for ever: a ferret with no whole look for 3 minutes holds nothing', async () => {
+    const service = new LongProcessService({ tell: async () => true });
+    const whole = { subprocessAlive: true, subprocessKey: 'pid:5', treeCpuMs: 0, pane: 'x', subprocessName: 'sh' };
+    expect(await service.look({ id: 'a' }, whole, T0, false)).toBe(true);
+    expect(await service.look({ id: 'a' }, { pane: 'y' }, T0 + 60_000, false)).toBe(true);
+    expect(await service.look({ id: 'a' }, { pane: 'y' }, T0 + 3 * MIN, false)).toBe(false);
+  });
+  it('a whole look that says no command runs ends the kept answer', async () => {
+    const service = new LongProcessService({ tell: async () => true });
+    const whole = { subprocessAlive: true, subprocessKey: 'pid:5', treeCpuMs: 0, pane: 'x', subprocessName: 'sh' };
+    await service.look({ id: 'a' }, whole, T0, false);
+    expect(await service.look({ id: 'a' }, { subprocessAlive: false, pane: 'x' }, T0 + 30_000, false)).toBe(false);
+    expect(await service.look({ id: 'a' }, { pane: 'y' }, T0 + 45_000, false)).toBe(false);
   });
 });

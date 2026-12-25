@@ -31,7 +31,7 @@ test('the feature timers preserve their order, including the wait list, each can
   // The fourth 30 before the hourly one is the stray-login catcher's.
   // The scratch guard's hourly tick follows the disk guard's.
   // The clean-up of old notices (every ten minutes) arms last.
-  const order = [30, 30, 15, 5, 10, 60, 120, 60, 30, 30, 30, 30, 3600, 3600, 15, 600, 15, 10, 30, 600];
+  const order = [15, 30, 15, 5, 10, 60, 120, 60, 30, 30, 30, 30, 3600, 3600, 15, 600, 15, 10, 30, 600];
   expect(trace).toEqual(order.map(seconds => `set ${seconds}`));
   trace.length = 0;
   const settled = disarm();

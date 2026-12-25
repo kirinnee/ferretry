@@ -951,7 +951,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     of: async ferret => (await service.list(ferret).catch(() => ({ terminals: [] }))).terminals,
     holders: async () => await service.holders(),
     // The Warden's looks at a ferret's own pane: read only, through the attach proof (`lib/session/pane-look.ts`).
-    liveness: async ferret => await processes.look.liveness(ferret).catch(() => ({})),
+    liveness: async (ferret, options) => await processes.look.liveness(ferret, options).catch(() => ({})),
     paneBrowsers: async ferret => await processes.look.browsers(ferret),
     // Who has the ferret's OWN pane open: the Console's polling lease and any person's tmux client (read only).
     paneWatchers: async ferret => await processes.look.watchers(ferret),
