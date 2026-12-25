@@ -1,5 +1,13 @@
 /** The words `fy round` prints: the answer first, short lines, ids a reviewer can copy back. */
-import type { DesignAnswer, FindingsAnswer, RoundsAnswer, Ruling, VerdictAnswer } from '../../contract/index.ts';
+import {
+  type DesignAnswer,
+  type Finding,
+  type FindingsAnswer,
+  isSmallNote,
+  type RoundsAnswer,
+  type Ruling,
+  type VerdictAnswer,
+} from '../../contract/index.ts';
 
 export const renderFindings = (answer: FindingsAnswer): string =>
   `${[
@@ -16,7 +24,21 @@ export const renderDesign = (answer: DesignAnswer): string =>
 export const renderVerdict = (answer: VerdictAnswer): string =>
   `${answer.verdict.verdict} on ${answer.verdict.sha} recorded for ${answer.task} round ${String(answer.round)}\n`;
 
-export const renderRound = (answer: RoundsAnswer): string => {
+/** The findings written down and not fixed because they are small (weighed low): listed apart so the lead can have them repaired in one go. */
+const smallNotes = (findings: readonly Finding[]): readonly string[] => {
+  // Every round's findings (the same issue once, the latest wording), and none whose issue also has a finding that is not small.
+  const blocking = new Set(findings.filter(finding => !isSmallNote(finding)).map(finding => finding.issue));
+  const byIssue = new Map<string, Finding>();
+  for (const finding of findings.filter(isSmallNote))
+    if (!blocking.has(finding.issue)) byIssue.set(finding.issue, finding);
+  const small = [...byIssue.values()];
+  return small.length === 0
+    ? []
+    : [`Small notes, not fixed (${String(small.length)})`, ...small.map(note => `  ${note.id}  ${note.text}`)];
+};
+
+/** `earlier`: the findings of the run's other rounds (oldest first), so the small notes of the whole run are listed, not only this round's. */
+export const renderRound = (answer: RoundsAnswer, earlier: readonly Finding[] = []): string => {
   const round = answer.round;
   if (round === null) return `${answer.task} has no round yet\n`;
   const lines = [
@@ -34,6 +56,7 @@ export const renderRound = (answer: RoundsAnswer): string => {
           : ` ${finding.file}${finding.line === undefined ? '' : `:${String(finding.line)}`}`;
       return `  ${finding.id}  ${finding.issue}  ${finding.severity} ${finding.lens}${place}  by ${finding.reviewer}\n    ${finding.text}`;
     }),
+    ...smallNotes([...earlier, ...round.findings]),
   ];
   return `${lines.join('\n')}\n`;
 };
