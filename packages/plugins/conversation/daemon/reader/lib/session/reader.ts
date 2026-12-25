@@ -107,6 +107,11 @@ export interface TranscriptTailIntegrity {
   readonly issues: number;
   readonly pendingBytes: number;
   readonly complete: boolean;
+  /**
+   * The window began at byte zero of the file: nothing older exists. Absent where a read cannot say, which is read as "not from the start".
+   * A tail that is `complete` only says it was read to the END, never from the start.
+   */
+  readonly fromStart?: boolean;
 }
 
 /** A fresh tail with evidence ordinary event-only displays do not need. */
@@ -120,7 +125,12 @@ export async function readTranscriptTail(
   const opened = await openTail(source, file, sessionId, limit, bytes);
   return {
     events: opened.events,
-    integrity: { issues: opened.issues, pendingBytes: opened.pendingBytes, complete: opened.complete },
+    integrity: {
+      issues: opened.issues,
+      pendingBytes: opened.pendingBytes,
+      complete: opened.complete,
+      fromStart: opened.fromStart,
+    },
   };
 }
 

@@ -1,6 +1,6 @@
 import { PERSON_ORIGIN, type RunnerHandle } from '../../../../contract/index.ts';
 import { afterEach, describe, expect, test } from 'bun:test';
-import { chmod, lstat, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import type { RootHandle, RootName, RootsPort } from '@ferretry/kernel/contract';
 import { diskRoot, diskSessionsRoot } from '@ferretry/kernel/testing';
@@ -9,6 +9,7 @@ import {
   FileSessionEnvironmentStore,
   FileSessionTaskStore,
 } from '../../../../daemon/adapters/session/lifecycle/index.ts';
+import { SAY_NOTHING } from '../../../../contract/index.ts';
 import { SessionFiles, type SessionFilesDeps } from '../../../../daemon/modules/session-files.ts';
 import { parseSessionId } from '../../../../daemon/lib/session-id.ts';
 import { SessionConfigSchema } from '../../../../daemon/lib/protocol/session.ts';
@@ -1028,4 +1029,186 @@ test('a fenced ferret with no pane to stop through keeps its fence and says why'
   } finally {
     await world.close();
   }
+});
+
+describe('a revive that has nothing to type writes no turn (the silent return of a finished turn)', () => {
+  const turnFiles = async (folder: string): Promise<readonly string[]> =>
+    await readdir(`${folder}/turns`).catch(() => []);
+
+  const revived = async (request: { readonly message?: string; readonly mode: 'auto' | 'interactive' }) => {
+    const kernel = await wired();
+    const { subject, storage } = await files(kernel.roots);
+    await storage.writeConfig(FERRET, sessionConfig(FERRET, {}));
+    await storage.upsertState(FERRET, () => ({ id: FERRET, status: 'stopped', turn: 0 }));
+    await subject.port.prepare(ferretId(FERRET));
+    const turn = await subject.port.revive?.(ferretId(FERRET), request);
+    return { turn, turns: await turnFiles(kernel.first.folder) };
+  };
+
+  test('an auto ferret resumed with NO message still gets the default turn (undefined is not the same as nothing)', async () => {
+    const { turn, turns } = await revived({ mode: 'auto' });
+
+    expect(turn).toBeDefined();
+    expect(turns.length).toBeGreaterThan(0);
+  });
+
+  test('an auto ferret resumed with SAY_NOTHING comes back with no turn written and none typed', async () => {
+    const { turn, turns } = await revived({ message: SAY_NOTHING, mode: 'auto' });
+
+    expect(turn).toBeUndefined();
+    expect(turns).toEqual([]);
+  });
+
+  test('an auto ferret resumed with a text still gets that text as its turn', async () => {
+    const { turn } = await revived({
+      message: 'Ferretry resumed you after the machine restarted mid-turn.',
+      mode: 'auto',
+    });
+
+    expect(turn).toBeDefined();
+  });
+
+  test('an interactive ferret resumed with no message gets no turn, as before', async () => {
+    const { turn } = await revived({ mode: 'interactive' });
+
+    expect(turn).toBeUndefined();
+  });
+});
+
+describe('the last state a ferret reported before it ended (the journal event session.exited)', () => {
+  const NOTHING = undefined;
+
+  type Written = { readonly type: string; readonly data: unknown; readonly viaIndex?: true };
+
+  /** The events as the program writes them: the settle's end and a resume go through `appendHistory`, which does not touch the index. */
+  const exitedWith = async (events: readonly Written[]) => {
+    const kernel = await wired();
+    const { subject, storage } = await files(kernel.roots);
+    await storage.writeConfig(FERRET, sessionConfig(FERRET, {}));
+    for (const event of events)
+      if (event.viaIndex === true) await storage.append(FERRET, event.type, event.data);
+      else await storage.appendHistory(FERRET, event.type, event.data);
+    return await subject.port.exitedFrom?.(ferretId(FERRET));
+  };
+
+  const filler = (count: number): readonly Written[] =>
+    Array.from({ length: count }, (_, index) => ({ type: 'session.note', data: { index }, viaIndex: true as const }));
+  const exited = (from: string): Written => ({ type: 'session.exited', data: { from, status: 'failed' } });
+  const resumed: Written = { type: 'session.resumed', data: { automatic: true } };
+
+  test('is the status the latest session.exited said the ferret was in', async () => {
+    expect(await exitedWith([exited('running'), exited('awaiting_user')])).toBe('awaiting_user');
+    expect(await exitedWith([exited('awaiting_user'), exited('running')])).toBe('running');
+  });
+
+  test('is unknown when there is no session.exited, or it names no status', async () => {
+    expect(await exitedWith([])).toBe(NOTHING);
+    expect(await exitedWith([{ type: 'session.exited', data: { status: 'failed' } }])).toBe(NOTHING);
+  });
+
+  test('finds the exit written by appendHistory behind 300 indexed events (the index does not count it)', async () => {
+    expect(await exitedWith([...filler(300), exited('awaiting_user')])).toBe('awaiting_user');
+  });
+
+  test("is unknown when the ferret was resumed after its exit: that exit is an older death's", async () => {
+    expect(await exitedWith([exited('awaiting_user'), resumed])).toBe(NOTHING);
+  });
+
+  test('is unknown for a cut ferret whose own exit event is missing: the older exit at rest has a resume after it', async () => {
+    expect(await exitedWith([exited('awaiting_user'), resumed, ...filler(3)])).toBe(NOTHING);
+  });
+
+  /** Whether a declared wait stood open at the last exit, with the journal written as the program writes it. */
+  const waitedWith = async (events: readonly Written[]) => {
+    const kernel = await wired();
+    const { subject, storage } = await files(kernel.roots);
+    await storage.writeConfig(FERRET, sessionConfig(FERRET, {}));
+    for (const event of events)
+      if (event.viaIndex === true) await storage.append(FERRET, event.type, event.data);
+      else await storage.appendHistory(FERRET, event.type, event.data);
+    return await subject.port.waitingAtEnd?.(ferretId(FERRET));
+  };
+  const waiting: Written = { type: 'session.waiting', data: { reason: 'a long test run' } };
+  const cleared: Written = { type: 'session.waiting_cleared', data: {} };
+
+  test('a declared wait with no clearing before the last exit is open at the end', async () => {
+    expect(await waitedWith([waiting, exited('awaiting_user')])).toBe(true);
+    expect(await waitedWith([waiting, ...filler(300), exited('awaiting_user')])).toBe(true);
+  });
+
+  test('a wait that was cleared, or none at all, is not open at the end', async () => {
+    expect(await waitedWith([waiting, cleared, exited('awaiting_user')])).toBe(false);
+    expect(await waitedWith([exited('awaiting_user')])).toBe(false);
+  });
+
+  test('a wait from before the ferret was brought back and ended again without a new wait is not open', async () => {
+    expect(await waitedWith([waiting, exited('awaiting_user'), resumed, exited('awaiting_user')])).toBe(false);
+    expect(await waitedWith([waiting, { type: 'session.stopped', data: {} }, resumed, exited('awaiting_user')])).toBe(
+      false,
+    );
+  });
+
+  /** Lines that decide nothing, each `kilobytes` KB wide: enough of them push everything before them out of a 64 KB window. */
+  const bulky = (count: number, kilobytes = 1): readonly Written[] =>
+    Array.from({ length: count }, (_, index) => ({
+      type: 'session.note',
+      data: { index, pad: 'x'.repeat(kilobytes * 1024) },
+      viaIndex: true as const,
+    }));
+
+  test('a wait followed by more than a 64 KB window of other lines before the exit is still open (a larger read finds it)', async () => {
+    expect(await waitedWith([waiting, ...bulky(100), exited('awaiting_user')])).toBe(true);
+  });
+
+  test('more than a 64 KB window of other lines since the last return, and no wait, is not open: still silent', async () => {
+    expect(await waitedWith([waiting, exited('awaiting_user'), resumed, ...bulky(100), exited('awaiting_user')])).toBe(
+      false,
+    );
+    // the beginning of the journal is in the larger read: nothing decides, nothing waited
+    expect(await waitedWith([...bulky(100), exited('awaiting_user')])).toBe(false);
+  });
+
+  test("no deciding line even in the larger read, and not the journal's beginning, is not answered: the read throws, so the text is typed", async () => {
+    const kernel = await wired();
+    const { subject, storage } = await files(kernel.roots);
+    await storage.writeConfig(FERRET, sessionConfig(FERRET, {}));
+    await storage.appendHistory(FERRET, 'session.waiting', {});
+    for (const event of bulky(40, 120)) await storage.append(FERRET, event.type, event.data);
+    await storage.appendHistory(FERRET, 'session.exited', { from: 'awaiting_user', status: 'failed' });
+    await expect(subject.port.waitingAtEnd?.(ferretId(FERRET))).rejects.toThrow('no line that decides');
+  });
+
+  test("says nothing when there is no exit, or a line after it shows the exit is an older death's", async () => {
+    expect(await waitedWith([waiting])).toBe(NOTHING);
+    expect(await waitedWith([waiting, exited('awaiting_user'), resumed])).toBe(NOTHING);
+  });
+
+  /** The time of the latest resume line, written as the program writes it (appendHistory, behind the index). */
+  const resumedWith = async (events: readonly Written[]) => {
+    const kernel = await wired();
+    const { subject, storage } = await files(kernel.roots);
+    await storage.writeConfig(FERRET, sessionConfig(FERRET, {}));
+    for (const event of events)
+      if (event.viaIndex === true) await storage.append(FERRET, event.type, event.data);
+      else await storage.appendHistory(FERRET, event.type, event.data);
+    return await subject.port.resumedAt?.(ferretId(FERRET));
+  };
+
+  test('the latest resume line has a time, also behind 300 indexed events', async () => {
+    expect(await resumedWith([resumed])).toMatch(/^\d{4}-\d{2}-\d{2}T/u);
+    expect(await resumedWith([...filler(300), resumed, exited('awaiting_user')])).toMatch(/^\d{4}-\d{2}-\d{2}T/u);
+  });
+
+  test('has no resume time when the journal holds no resume line: a first start', async () => {
+    expect(await resumedWith([])).toBe(NOTHING);
+    expect(await resumedWith([exited('awaiting_user')])).toBe(NOTHING);
+  });
+
+  test("is unknown when the CLI was restarted after the exit: a restart line shows the exit is an older death's", async () => {
+    expect(await exitedWith([exited('awaiting_user'), { type: 'session.restarted', data: {} }])).toBe(NOTHING);
+  });
+
+  test('is unknown after the owner stopped it: a stop is not a state it ended in', async () => {
+    expect(await exitedWith([exited('awaiting_user'), { type: 'session.stopped', data: {} }])).toBe(NOTHING);
+  });
 });

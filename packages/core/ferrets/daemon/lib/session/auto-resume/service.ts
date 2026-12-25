@@ -180,7 +180,10 @@ export class AutoResumeService {
       }
       return await this.settle(candidate.id, { kind: 'skipped', reason: reasonOf(error) });
     }
-    return await this.settle(candidate.id, { kind: 'resumed', notified: message !== undefined });
+    return await this.settle(candidate.id, {
+      kind: 'resumed',
+      notified: message !== undefined,
+    });
   }
 
   /** Why the ferret's runtime and login cannot serve it now: a skip, a wait before asking again, or the stop; `undefined` when they can. */

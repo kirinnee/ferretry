@@ -198,6 +198,21 @@ export interface ReadsApi {
    */
   bootId?(): Promise<string | undefined>;
   /**
+   * Whether the ferret's turn was FINISHED when it last ended: `true` when it sat at its prompt (so a restart can bring it back
+   * with nothing typed, `SAY_NOTHING`), `false` when it was somewhere else (mid-turn, retrying, rate limited), `undefined` when
+   * that cannot be said (no such ferret, no journal, a read that fails): a caller then keeps what it said before. Read only.
+   * Additive and optional.
+   */
+  endedBetweenTurns?(ferret: FerretId): Promise<boolean | undefined>;
+  /**
+   * The instant of the latest `session.resumed` line at the end of the ferret's journal file: the ferret was brought back with its
+   * conversation then. It is written AFTER the launch succeeded, so it is LATER than the process's real start (a reader subtracts
+   * a margin), and a start that wrote no such line (a first start, a Restart CLI, a move) leaves an OLDER one or none: too early
+   * is always safe for a reader, too late never. `undefined` when there is none in the journal's end, no journal, or a read that
+   * fails. Read only. Additive and optional.
+   */
+  lastResumedAt?(ferret: FerretId): Promise<string | undefined>;
+  /**
    * One folder of a ferret's work tree, listed the way the file browser lists it (`GET /v1/ferrets/:ferretId/fs`), so
    * the composer's `@` menu offers exactly what the browser would. Additive, read only, names only.
    *

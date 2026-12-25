@@ -100,6 +100,12 @@ export const PendingToolUseSchema = z.strictObject({
 export type PendingToolUse = z.infer<typeof PendingToolUseSchema>;
 
 /**
+ * Whether a ferret at rest still has work of its own open (`ConversationApi.openWork`): `'none'` only when its own transcript
+ * proves that nothing it started is still running or due, `'open'` for everything else.
+ */
+export type OpenWork = 'none' | 'open';
+
+/**
  * The newest events of a ferret's transcript as ONE masked text, every kind rendered as the operator's log reads it —
  * messages, reasoning, tool calls and results, usage, turn markers, compactions, errors, attachments
  * (`ConversationApi.transcriptLog`).

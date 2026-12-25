@@ -27,6 +27,7 @@ import { indexSourcesOf } from './links/lib/history-groups.ts';
 import { readFromHandle } from './links/lib/title-follower.ts';
 import type { LinkKeeper } from './links/lib/service.ts';
 import { ContextEventsError } from './reader/lib/context-events.ts';
+import { openWorkIn } from './reader/lib/open-work.ts';
 import type { TranscriptOpener } from './reader/adapters/file-reads.ts';
 import type { HarnessTranscripts } from './reader/adapters/entries-source.ts';
 import { registerReader } from './reader/index.ts';
@@ -61,6 +62,15 @@ const KEEP_PENDING = HARNESS_PENDING;
  * window is simply refused.
  */
 const PENDING_TOOL_TAIL = 200;
+
+/**
+ * How many RAW records are read to say whether a ferret at rest has work of its own open: the widest tail a read may take. Only a
+ * read that began at the start of the file and holds fewer raw records than this is the whole transcript (`openWorkIn`).
+ */
+const OPEN_WORK_TAIL = 2_000;
+
+/** How far before the latest resume line a ferret's process is taken to have started: the line is written after the launch succeeded. */
+const START_MARGIN_MS = 5 * 60_000;
 
 /** How long after start the conversation index starts reading: after the daemon is answering, before anyone asks. */
 const INDEX_WARM_DELAY_MS = 2_000;
@@ -124,6 +134,7 @@ type ReadingApi = Pick<
   | 'events'
   | 'transcriptStamp'
   | 'pendingToolUse'
+  | 'openWork'
   | 'transcriptLog'
   | 'addAttachment'
   | 'attachment'
@@ -401,6 +412,30 @@ export function buildReading(deps: {
         if (harnessFamily(summary.harness) !== 'codex')
           return pendingToolUseIn((await reader.reads.transcriptEvents(ferret, PENDING_TOOL_TAIL, true)).events);
         return await codexPending(ferret, summary.state);
+      } catch {
+        return undefined;
+      }
+    },
+    // Whether the ferret's own transcript PROVES it left no work of its own open; any failure, or a harness it cannot read, is "unknown".
+    openWork: async ferret => {
+      try {
+        const summary = await ferrets.get(ferret);
+        if (summary === undefined || harnessFamily(summary.harness) === 'codex') return undefined;
+        const { tail, whole } = await reader.reads.transcriptEventsWhole(ferret, OPEN_WORK_TAIL, true);
+        // The start of the process that died: the latest resume line, written AFTER its launch, so less a margin (too early is
+        // always safe, too late never). No such line is the first start, and only a whole transcript proves anything then.
+        const resumed = await ferrets.lastResumedAt?.(ferret).catch(() => undefined);
+        const start = resumed === undefined ? Number.NaN : Date.parse(resumed) - START_MARGIN_MS;
+        // Older work is dead only for a ferret that has SPOKEN since its last start: the newest event is its own answer and it is
+        // LATER than the resume line itself (no margin). One cut twice before it said a word still knows nothing of the work it
+        // began before the first cut, so it ignores nothing and only a whole transcript proves anything.
+        const answered = tail.events.at(-1)?.timestamp;
+        const spoke = resumed !== undefined && answered !== undefined && Date.parse(answered) > Date.parse(resumed);
+        const oldest = tail.events.find(event => event.timestamp !== undefined)?.timestamp;
+        const oldestAt = oldest === undefined ? Number.NaN : Date.parse(oldest);
+        const known = spoke && Number.isFinite(start);
+        const reaches = known && Number.isFinite(oldestAt) && oldestAt < start;
+        return openWorkIn(tail.events, whole || reaches, known ? start : undefined);
       } catch {
         return undefined;
       }

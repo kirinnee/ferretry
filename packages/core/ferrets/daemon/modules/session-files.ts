@@ -20,6 +20,7 @@ import { FileResumeTurnStore } from '../adapters/session/resume/file-resume-turn
 import { StorageResumeRepository } from '../adapters/session/resume/storage-resume-repository.ts';
 import type { DaemonStorage } from '../adapters/storage/session-storage.ts';
 import { KeyedSerialExecutor } from '../adapters/storage/keyed-serial-executor.ts';
+import type { SessionExitRead } from '../lib/ferrets/ended-between-turns.ts';
 import type { FerretSessionPort, OpeningFile, ReviveTurn, ReviveTurnRequest } from '../lib/ferrets/service.ts';
 import { type SessionDocumentSeed, sessionDocument, sessionStateDocument } from '../lib/ferrets/session-document.ts';
 import {
@@ -100,6 +101,12 @@ const ATTACHMENTS_FOLDER = 'attachments';
  *
  * One launch gate and one serial queue for the whole process: a second of either would not see the first one's launches.
  */
+/** The journal lines that, standing after a `session.exited`, show the exit was an older death's: the ferret was brought back or stopped since. */
+const AFTER_AN_EXIT: ReadonlySet<string> = new Set(['session.resumed', 'session.restarted', 'session.stopped']);
+
+/** The two windows of the journal's end a declared wait is looked for in: the usual one, then (only when it decides nothing) a larger. */
+const WAIT_READS: readonly number[] = [64 * 1024, 4 * 1024 * 1024];
+
 export class SessionFiles {
   /** ONE gate, shared by the sends and the exit observer and the interrupted-launch reconciler (the latter
    * through the registry's own record of when a launch began, since FerretsService does not register in it). */
@@ -119,7 +126,7 @@ export class SessionFiles {
   /** The environment of any ferret, read through its own folder. There is no member that returns it to a caller. */
   readonly environment: SessionEnvironmentStore;
   /** The spawn stamp and the private folder, as a launch asks for them. */
-  readonly port: FerretSessionPort;
+  readonly port: FerretSessionPort & SessionExitRead;
   /** Settles once every held ferret has a session document (`backfill`); a stamp and a carry wait for it. */
   private documented: Promise<void> = Promise.resolve();
 
@@ -289,6 +296,9 @@ export class SessionFiles {
         await this.effectLedger(id).settle(key, fingerprint, this.deps.clock.now());
       },
       revive: async (ferret, request) => await this.revive(parseSessionId(ferret), request),
+      exitedFrom: async ferret => await this.exitedFrom(parseSessionId(ferret)),
+      resumedAt: async ferret => await this.resumedAt(parseSessionId(ferret)),
+      waitingAtEnd: async ferret => await this.waitingAtEnd(parseSessionId(ferret)),
       turns: async (ferret, options) => {
         const id = parseSessionId(ferret);
         return await this.turnStore(id).list(id, options);
@@ -397,6 +407,68 @@ export class SessionFiles {
   }
 
   /**
+   * The status the ferret was in when it last ended: the `from` of the latest `session.exited` event at the end of its journal FILE
+   * (the settle of its end writes it; `appendHistory` does not touch the session index, so the file is read, not the index).
+   * `undefined` whenever that exit may be an OLDER death's: a `session.resumed`, `session.restarted` or `session.stopped` line stands after it (the
+   * ferret was brought back or stopped since, and the exit of THIS end was never written: the record is made durable before the
+   * event and a failed write is only logged). `undefined` too when it has no journal, no such event, or the read fails: whoever
+   * asks then keeps what it did before.
+   */
+  private async exitedFrom(id: SessionId): Promise<string | undefined> {
+    try {
+      const records = await this.deps.storage.tailRecords(id);
+      const at = records.findLastIndex(record => record.type === 'session.exited');
+      if (at < 0) return undefined;
+      // A line that brings the ferret back or stops it AFTER the exit means the exit is an older death's.
+      if (records.slice(at + 1).some(record => AFTER_AN_EXIT.has(record.type))) return undefined;
+      const from = (records[at]?.data as { readonly from?: unknown } | undefined)?.from;
+      return typeof from === 'string' ? from : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * Whether a declared wait (`fy signal waiting`) was still OPEN when the ferret last ended, read from the journal FILE: the
+   * registry and `waiting.json` are no witness, because settling a ferret that was found dead takes its wait away (a stopped ferret
+   * holds none) BEFORE anyone asks. A `session.waiting` line opens it; a `session.waiting_cleared`, or any line that brought the
+   * ferret back or stopped it, closes it; what stands open at the last `session.exited` is the answer. `undefined` when there is no
+   * such exit, or a line after it shows the exit is an older death's. A read that fails THROWS: whoever asks keeps today's text.
+   * A wait older than the tail that is read is not seen.
+   */
+  private async waitingAtEnd(id: SessionId): Promise<boolean | undefined> {
+    // Back from the last exit to the first line that DECIDES (a wait opens it; a clearing, a return or a stop closes it). The answer
+    // is proved by such a line, or by the read reaching the journal's beginning: a window that holds neither is read once more, larger
+    // and only then; one that still holds neither throws, so whoever asks keeps today's text (never a silent return on a guess).
+    for (const maxBytes of WAIT_READS) {
+      const { records, fromStart } = await this.deps.storage.tailRecordsReaching(id, maxBytes);
+      const at = records.findLastIndex(record => record.type === 'session.exited');
+      if (at < 0) return undefined;
+      if (records.slice(at + 1).some(record => AFTER_AN_EXIT.has(record.type))) return undefined;
+      for (let index = at - 1; index >= 0; index -= 1) {
+        const type = records[index]?.type;
+        if (type === 'session.waiting') return true;
+        if (type === 'session.waiting_cleared' || (type !== undefined && AFTER_AN_EXIT.has(type))) return false;
+      }
+      if (fromStart) return false;
+    }
+    throw new Error('the journal holds no line that decides whether a wait was open');
+  }
+
+  /**
+   * The time of the latest `session.resumed` line at the end of the journal FILE (`undefined` when there is none, it has no time,
+   * or the read fails). It is the instant the ferret was brought back with its conversation: written after the launch succeeded.
+   */
+  private async resumedAt(id: SessionId): Promise<string | undefined> {
+    try {
+      const records = await this.deps.storage.tailRecords(id);
+      return records.findLast(record => record.type === 'session.resumed')?.time;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
    * A revive's turn (today's `SessionResumeService.relaunch`, the turn half): the markers the previous turn left are
    * cleared, and unless the revive invents no turn (an interactive ferret resumed with no message, today's `bare`) the
    * numbered document is written durably first, then counted, all before the relaunch (today's order). Each attempt
@@ -408,7 +480,10 @@ export class SessionFiles {
     await this.ensureDocument(id).catch(() => false);
     const store = this.turnStore(id);
     const trimmed = request.message?.trim();
-    const bare = request.mode === 'interactive' && !trimmed;
+    // No turn is invented when there is nothing to type: an interactive ferret resumed with no message (today's `bare`), and any
+    // ferret resumed with the explicit `SAY_NOTHING` (a finished turn that comes back silently). An auto ferret resumed with NO
+    // message at all still gets the default prompt.
+    const bare = !trimmed && (request.mode === 'interactive' || request.message !== undefined);
     let turn: ReviveTurn | undefined;
     if (!bare) {
       const settings = defaultSessionResumeSettings;

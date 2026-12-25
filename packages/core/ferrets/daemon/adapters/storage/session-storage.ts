@@ -904,6 +904,35 @@ export class DaemonStorage {
   }
 
   /**
+   * The last records of a session's journal FILE, oldest first, read from the file itself and not through the session index:
+   * `appendHistory` (the settle of an end, a resume's own line) writes lines the index does not count, so an index-relative
+   * window can miss them. A torn last line is not a record. At most `maxBytes` of the end are read.
+   */
+  async tailRecordsReaching(
+    id: SessionId,
+    maxBytes: number,
+  ): Promise<{ readonly records: Awaited<ReturnType<SessionStorage['tailRecords']>>; readonly fromStart: boolean }> {
+    const records = await this.tailRecords(id, maxBytes);
+    // The size is taken AFTER the window was read, so a file that grew meanwhile is never taken for one the window covered.
+    const version = await this.state.version(FerretHistoryFiles, id);
+    return { records, fromStart: version === undefined || version.size <= maxBytes };
+  }
+
+  /** {@link tailRecordsReaching}'s sibling with no start-of-file proof: the last records of the journal FILE, oldest first. */
+  async tailRecords(
+    id: SessionId,
+    maxBytes = 64 * 1024,
+  ): Promise<readonly { readonly type: string; readonly data: unknown; readonly time?: string }[]> {
+    this.assertOpen();
+    const read = await this.state.tail(FerretHistoryFiles, { maxBytes, name: id });
+    return read.records.map(record => ({
+      type: String(record.type),
+      data: record.data,
+      ...(typeof record.time === 'string' ? { time: record.time } : {}),
+    }));
+  }
+
+  /**
    * The journal's next line without the session index: the sequence after the last readable event, chosen and written
    * in the session's serial lane, the SAME lane {@link append} takes. This storage is the one owner of a journal's
    * sequence, so two writers (a service ferret's history and a session's) can never both be given the next number.
