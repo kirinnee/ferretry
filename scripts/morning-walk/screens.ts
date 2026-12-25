@@ -12749,6 +12749,10 @@ async function s100(rig: Rig, w: World): Promise<void> {
               `buttons: Allow once ${String(hasAllow)}, Deny ${String(hasDeny)}, a terminal way named ${String(hasTerm)}; card text: ${at >= 0 ? body.slice(Math.max(0, at - 30), at + 900) : body.slice(-500)}`,
             );
             api.picture(await rig.shot(p, `S100-${c.key}-pane${String(cols)}x${String(rows)}-w${label}`));
+            if (process.env.MW_THEME === 'dark' || process.env.MW_THEME === 'both')
+              await inDark(rig, api, p, `S100-${c.key}-pane${String(cols)}x${String(rows)}-w${label}`, async () => {
+                await go(p, m, chatPath(id), 4000);
+              });
             if (!hasAllow) {
               const openTerm = p.page.getByRole('button', { name: /open the terminal/i }).first();
               const named = (await openTerm.count().catch(() => 0)) > 0;
