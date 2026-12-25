@@ -356,18 +356,43 @@ type Ran = Awaited<ReturnType<typeof idle>>;
 /** Every panel of the registry, mounted alone and left idle once; the rows below read these runs. */
 const ran = new Map<string, Ran>();
 /**
- * WHAT THE CHAT PAGE ASKS BY ITSELF, at phone width with a side column: the lines (and counts) EVERY run has. A page with no column at
- * all is another page (it does not mount the phone workspace) and asks other things, so it is no baseline. A panel's own asks are what
- * its run holds beyond this.
+ * WHAT THE CHAT PAGE ASKS BY ITSELF, at phone width with a side column: the lines EVERY run has, each up to the MOST any run asked it. A
+ * page with no column at all is another page (it does not mount the phone workspace) and asks other things, so it is no baseline. A panel's
+ * own asks are what its run holds beyond this.
+ *
+ * WHY THE MOST AND NOT THE LEAST: how often the chat asks one of its own lines in a window depends on when each answer lands, and under a
+ * loaded machine that differs from run to run (18 against 2 times in 30 s of the same line). With the LEAST as the baseline, ONE quiet
+ * run lowered it for every panel and many rows turned red at once, for the chat's own asks. A line only SOME runs have is a panel's, and
+ * counts in full; so does a panel that asks one more line of its own, however seldom (see the rows on this baseline below).
  */
 const common = (runs: readonly (readonly string[])[]): string[] => {
-  const least = new Map<string, number>();
-  for (const [line, times] of count(runs[0] ?? [])) least.set(line, times);
-  for (const lines of runs.slice(1)) {
-    const here = count(lines);
-    for (const [line, times] of least) least.set(line, Math.min(times, here.get(line) ?? 0));
+  const counted = runs.map(count);
+  const most = new Map<string, number>();
+  for (const [line, times] of counted[0] ?? []) most.set(line, times);
+  for (const [line] of most) {
+    if (counted.some(run => !run.has(line))) most.delete(line);
+    else most.set(line, Math.max(...counted.map(run => run.get(line) ?? 0)));
   }
-  return [...least].flatMap(([line, times]) => Array.from({ length: times }, () => line));
+  return [...most].flatMap(([line, times]) => Array.from({ length: times }, () => line));
+};
+
+/**
+ * Whether a panel's run holds a stream or a socket beyond what the chat holds, CONFIRMED by a second, fresh run of the same panel: a panel
+ * that really holds one holds it every time, while the chat's own stream (a reconnect, a late chunk) lands in one run and not the next, and
+ * the baseline is the LEAST over all runs. Only a hold that shows twice is the panel's.
+ */
+const holdsBeyondChat = async (panel: { readonly id: string; readonly key: string }, first: Ran) => {
+  const over = (run: Ran) => ({
+    sockets: [...beyond(run.sockets, chatSockets).keys()],
+    streams: run.eventStreams - chatStreams,
+  });
+  const once = over(first);
+  if (once.sockets.length === 0 && once.streams <= 0) return once;
+  const again = over(await idle([panel.id], [panel.key]));
+  return {
+    sockets: once.sockets.filter(socket => again.sockets.includes(socket)),
+    streams: Math.min(once.streams, again.streams),
+  };
 };
 const controlsOf = (): HTMLElement[] => [
   ...document.querySelectorAll<HTMLElement>('button, [role="tab"], [role="menuitem"], [role="option"]'),
@@ -583,8 +608,11 @@ describe('a ferret page at phone width, every side panel mounted and none on sho
       });
 
     test(`${panel.key} holds no event stream or socket open while it is not on show`, async () => {
-      const sockets = [...beyond(ran.get(panel.key)?.sockets ?? [], chatSockets).keys()];
-      const streams = (ran.get(panel.key)?.eventStreams ?? 0) - chatStreams;
+      const held = await holdsBeyondChat(
+        panel,
+        ran.get(panel.key) ?? { requests: [], sockets: [], eventStreams: 0, drawn: [] },
+      );
+      const { sockets, streams } = held;
       const listens = sockets.length > 0 || streams > 0;
       const allowed = LISTENS_WHILE_HIDDEN_FOR_NOW[panel.key];
       if (allowed === undefined)
@@ -598,4 +626,35 @@ describe('a ferret page at phone width, every side panel mounted and none on sho
         ).toBe(true);
     }, 60_000);
   }
+});
+
+describe('the baseline of what the chat asks by itself', () => {
+  const times = (line: string, n: number): string[] => Array.from({ length: n }, () => line);
+  // Three runs of the chat page on a loaded machine: how often it asks its own lines differs from run to run.
+  const runs = [
+    [...times('GET /v1/ferrets/zoe', 2), 'GET /v1/ferrets'],
+    [...times('GET /v1/ferrets/zoe', 18), 'GET /v1/ferrets'],
+    [...times('GET /v1/ferrets/zoe', 3), ...times('GET /v1/ferrets', 2)],
+  ];
+
+  test('it takes the most any run asked a line of the chat, so a busier run is no panel', () => {
+    const baseline = common(runs);
+    for (const run of runs) expect([...beyond(run, baseline)]).toEqual([]);
+  });
+
+  test('it still sees a panel that asks ONE line of its own, once', () => {
+    const panel = [...(runs[0] ?? []), 'GET /v1/a-panel-line'];
+    expect([...beyond(panel, common([...runs, panel]))]).toEqual([['GET /v1/a-panel-line', 1]]);
+  });
+
+  test('it counts a line only some of the runs have in full, as a panel line', () => {
+    const panel = [...(runs[0] ?? []), ...times('GET /v1/only-this-panel', 4)];
+    expect([...beyond(panel, common([...runs, panel]))]).toEqual([['GET /v1/only-this-panel', 4]]);
+  });
+
+  test('it sees a panel that asks a line of the chat more often than any run of the chat did', () => {
+    const baseline = common(runs);
+    const panel = [...times('GET /v1/ferrets/zoe', 19), 'GET /v1/ferrets'];
+    expect([...beyond(panel, baseline)]).toEqual([['GET /v1/ferrets/zoe', 1]]);
+  });
 });
