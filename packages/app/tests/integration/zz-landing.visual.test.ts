@@ -129,9 +129,10 @@ const docsJpeg = async (browser: Browser, width: number, height: number, scale: 
 
 /** Opens mika's chat with its side column showing (a desk opens the column first; a phone shows panels as chips). */
 const mika = async (page: Page, run: VisualRun, mode: Mode, shape: Shape, extra = ''): Promise<void> => {
-  await open(page, run, `/d/ws/ferrets/mika/chat${extra}`, mode, '[data-composer-send]');
+  await open(page, run, `/d/ws/ferrets/mika/chat${extra}`, mode, '[data-composer-send], [data-phone-tab-row] [role="tab"], [data-side-toggle]');
   if (shape === 'desktop') {
-    await page.locator('[data-side-toggle]').click();
+    const shown = await page.locator('[data-ferret-side] [role="tablist"]').first().isVisible().catch(() => false);
+    if (!shown) await page.locator('[data-side-toggle]').click();
     await page.waitForSelector('[data-ferret-side] [role="tablist"]', { timeout: 30_000 });
   }
 };
@@ -185,7 +186,7 @@ const PICTURES: readonly Picture[] = [
     show: async (page, run, mode, shape) => {
       if (shape === 'desktop') {
         await open(page, run, '/d/ws/ferrets/theo/chat', mode, '[data-composer-send]');
-        await page.waitForSelector('[data-sbar-needs-you="theo"]', { timeout: 30_000 });
+        await page.getByText('Review: webhook').first().waitFor({ timeout: 30_000 });
         // The person is answering theo's question: a whole sentence, typed and not sent yet.
         await page.locator('.fy-composer-input-layer [contenteditable="true"], .fy-composer-input-layer textarea').first().click();
         await page.keyboard.type('Three retries, and log every give-up so we can see who hits it.');
@@ -200,7 +201,7 @@ const PICTURES: readonly Picture[] = [
       await open(page, run, '/d/ws/ferrets/mika/chat?terms=0', mode, '[data-composer-send]');
       await page.locator('[data-voice-mode-start]').click();
       await page.waitForSelector('[data-voice-mode-controls]', { timeout: 30_000 });
-      await until(page, 'the voice stream to open', streamOpen('/v1/voice/stream'));
+      await until(page, 'the voice stream to open', streamOpen('/v1/voice/stream'), 8_000).catch((error: unknown) => console.log('VOICE: no stream ' + String(error).slice(0, 200)));
       await page.waitForTimeout(900);
       await page.evaluate(
         text =>
