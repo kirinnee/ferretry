@@ -1258,6 +1258,50 @@ describe("a ferret's done on the board", () => {
     ]);
   });
 
+  it('should tell the ferret of a tiny, clear task where no review can run to finish it itself, and wake it for that', async () => {
+    const told: { ferret: string; message: string; key: string }[] = [];
+    const starts: unknown[] = [];
+    const reviews = new MemoryReviewMarks('on');
+    reviews.noRounds = 'no-git';
+    const work = { kind: 'make' as const, stage: 'work' as const, triage: triage({ size: 'tiny' }) };
+    const { subject, focus } = build({
+      told,
+      reviews,
+      tell: async (ferret, message, key, about) => {
+        told.push({ ferret, message, key });
+        starts.push(about);
+      },
+      // Where nobody is asked (a tiny, clear task), the gate still answers a key of its own for each done.
+      unreviewed: async () => ({ key: '1700000000000' }),
+      cards: [boardTask({ id: 'F2', owner: 'lead', assignee: 'child', ask: AGENT_ASK, work })],
+    });
+    focus.focused.set('child', { id: 'F2' });
+
+    await subject.signalled('child', 'shipped it');
+
+    should(told).have.length(1);
+    should(told[0]?.message).containEql("child's done leaves &F2 at work: no review can run here and it needs none");
+    should(told[0]?.message).containEql('fy task stage F2 built --reason');
+    should(starts).deepEqual([{ task: 'F2', start: true }]);
+  });
+
+  it('should say nothing of a done on a tiny, clear task that is built already', async () => {
+    const told: { ferret: string; message: string; key: string }[] = [];
+    const reviews = new MemoryReviewMarks('on');
+    reviews.noRounds = 'no-git';
+    const work = { kind: 'make' as const, stage: 'built' as const, triage: triage({ size: 'tiny' }) };
+    const { subject, focus } = build({
+      told,
+      reviews,
+      cards: [boardTask({ id: 'F2', owner: 'lead', assignee: 'child', ask: AGENT_ASK, work })],
+    });
+    focus.focused.set('child', { id: 'F2' });
+
+    await subject.signalled('child', 'shipped it');
+
+    should(told.filter(each => each.message.includes('no review can run'))).have.length(0);
+  });
+
   it('should log, and never throw, when nobody can be told that a task was not reviewed', async () => {
     // Arrange
     const { subject, focus, warnings } = build({

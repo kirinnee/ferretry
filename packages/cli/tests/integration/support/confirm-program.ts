@@ -1,5 +1,5 @@
 /**
- * An MCP server or Claude hook file a test writes onto the disk by hand waits for the owner (the disk cannot say who wrote
+ * A file that says what a ferret runs with (an MCP server, a hook, settings, a profile, a runtime), written onto the disk by hand, waits for the owner (the disk cannot say who wrote
  * it). The owner at the machine confirms it by path and etag, as `fy config confirm` does; a failed confirmation stops the
  * test at its setup instead of leaving a later, opaque failure.
  */

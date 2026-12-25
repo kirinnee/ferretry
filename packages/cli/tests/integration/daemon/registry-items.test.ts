@@ -98,8 +98,9 @@ async function boot(): Promise<{ started: StartedDaemon; root: string }> {
     seed: async home => await write(home, OWNER_CONFIG),
   });
   daemon = started;
-  // The rig boots once on an empty home before it seeds: the seeded MCP server file waits for the owner, who confirms it as at the machine.
-  await confirmProgram(started, 'mcp/acme.yaml');
+  // The rig boots once on an empty home before it seeds: the seeded files wait for the owner, who confirms them as at the machine.
+  for (const path of ['profiles/default.yaml', 'runtimes/claude-default.yaml', 'mcp/acme.yaml'])
+    await confirmProgram(started, path);
   ok(
     await call(started, 'POST', '/v1/projects', { kind: 'existing-folder', path: root }),
     'registering the project',
@@ -113,6 +114,10 @@ async function boot(): Promise<{ started: StartedDaemon; root: string }> {
   );
   return { started, root };
 }
+
+/** The owner's own install or removal is in effect at once: no file of it waits for a yes (profiles wait for a ferret or the disk). */
+const nothingWaits = async (started: StartedDaemon): Promise<void> =>
+  expect((await call(started, 'GET', '/v1/config/status')).body.pending).toEqual([]);
 
 describe('a registry on the real daemon lists, adds, exports and installs skill and MCP items', () => {
   test('the list answers (it was 503 "Skills is not available"), and a skill and an MCP server are added from this machine', async () => {
@@ -192,6 +197,7 @@ describe('a registry on the real daemon lists, adds, exports and installs skill 
       'installing into the runtime',
       started,
     );
+    await nothingWaits(started);
 
     const item = await readFile(join(started.home, 'config', 'skills', 'pdf-tools.yaml'), 'utf8');
     expect(item).toContain('pdf-tools');
@@ -208,6 +214,7 @@ describe('a registry on the real daemon lists, adds, exports and installs skill 
 
     const installId = (installed.body.install?.installId ?? installed.body.installId) as string;
     ok(await call(started, 'DELETE', `/v1/registry-installs/runtime/${installId}`), 'removing the install', started);
+    await nothingWaits(started);
     await expect(readFile(join(started.home, 'config', 'skills', 'pdf-tools.yaml'), 'utf8')).rejects.toThrow();
     expect(await readFile(join(started.home, 'config', 'profiles', 'default.yaml'), 'utf8')).not.toContain(
       'skills/pdf-tools',

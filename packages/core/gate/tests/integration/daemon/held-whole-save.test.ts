@@ -20,7 +20,7 @@ import { PROJECT_SETTINGS_CONFIG } from '../../../../../plugins/projects/contrac
 import { MCP_CONFIG } from '../../../../../plugins/mcp/contract/index.ts';
 import { ClientMachineGateway } from '../../../../../cli/src/lib/machine/gateway.ts';
 import { savePermissionMode } from '../../../../../plugins/runtimes/app/lib/harness-permission-files.ts';
-import { CLAUDE_CODE_CONFIG } from '../../../../../plugins/claude-code/contract/index.ts';
+import { CLAUDE_CODE_CONFIG, CLAUDE_CODE_SETTINGS } from '../../../../../plugins/claude-code/contract/index.ts';
 import { CODEX_CONFIG } from '../../../../../plugins/codex/contract/index.ts';
 import { effectiveAgentControl, LimitsConfigFile } from '../../../../ferrets/contract/state/limits.state.ts';
 import { setAgentControl } from '../../../../../cli/src/lib/commands/machine.ts';
@@ -956,5 +956,47 @@ describe('a ferret’s waiting PROGRAM is not put into effect by the owner’s w
     expect(code).toBe(1);
     expect(out.join('')).toContain('not in effect yet');
     expect(m.files.writer().held()).toHaveLength(1);
+  });
+});
+
+describe('a ferret’s waiting SETTING or launch flag is not put into effect by the owner’s whole save of that text (second hold)', () => {
+  const FILE_SETTINGS = 'claude-code/settings/work.yaml';
+  const BASE = 'settings:\n  theme: dark\n';
+  const STATUS_LINE = `${BASE}  statusLine:\n    type: command\n    command: ./made-up.sh\n`;
+  const FLAG = `${BASE}flags:\n  - --plugin-dir\n  - /made/up/dir\n`;
+  const settingsMachine = (ferret: string) =>
+    machine({
+      defs: [{ plugin: 'claude-code', def: CLAUDE_CODE_SETTINGS }],
+      seed: { [FILE_SETTINGS]: BASE },
+      ferret: { [FILE_SETTINGS]: ferret },
+    });
+
+  test('a ferret’s statusLine command, then a person’s whole save of that text with one more harmless key: held', async () => {
+    const m = await settingsMachine(STATUS_LINE);
+    await m.prove();
+    const answer = await m.save('fresh-phone', `${STATUS_LINE}  model: opus\n`, undefined, FILE_SETTINGS);
+    expect(answer.json.outcome).toBe('pending');
+    expect(m.files.writer().held()).toHaveLength(1);
+    expect(m.files.writer().held()[0]?.sentences.join(' ')).toContain('statusLine.command');
+  });
+
+  test('a ferret’s launch flag, then the host admin’s whole save of that text: held', async () => {
+    const m = await settingsMachine(FLAG);
+    const answer = await m.save('host-admin', `${FLAG}  - --model\n  - opus\n`, undefined, FILE_SETTINGS);
+    expect(answer.json.outcome).toBe('pending');
+    expect(m.files.writer().held()).toHaveLength(1);
+  });
+
+  test('a person’s whole save of only harmless keys over a file nothing waits in takes effect at once', async () => {
+    const m = await machine({
+      defs: [{ plugin: 'claude-code', def: CLAUDE_CODE_SETTINGS }],
+      seed: { [FILE_SETTINGS]: BASE },
+      ferret: {},
+      held: 0,
+    });
+    await m.prove();
+    expect((await m.save('fresh-phone', `${BASE}  model: opus\n`, undefined, FILE_SETTINGS)).json.outcome).toBe(
+      'applied',
+    );
   });
 });

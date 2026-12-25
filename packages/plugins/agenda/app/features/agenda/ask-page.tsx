@@ -989,7 +989,14 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
             <p className="fy-ask-page__meta" data-ask-closed="">
               {approvedStays === null ? closedWord(subject) : `Approved: ${approvedStays}`}
             </p>
-          ) : later === null && subject.waiting === 'snoozed' && subject.snoozedUntil !== undefined ? (
+          ) : null}
+          {/* What the item says about its answer's delivery ("<name> is stopped, so your answer waits ..."): the daemon derives it, the page only draws it. */}
+          {!open && shown?.delivery !== undefined ? (
+            <p className="fy-ask-page__meta" data-ask-delivery="">
+              {shown.delivery}
+            </p>
+          ) : null}
+          {open && later === null && subject.waiting === 'snoozed' && subject.snoozedUntil !== undefined ? (
             <p className="fy-ask-page__meta">snoozed until {pacificMoment(subject.snoozedUntil)}</p>
           ) : null}
         </AskHead>

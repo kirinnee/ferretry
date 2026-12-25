@@ -293,7 +293,7 @@ export async function bootRealDaemon(
 }
 
 /**
- * The owner at the machine confirms the MCP servers and Claude hooks a test wrote onto the disk by hand: such a file waits for
+ * The owner at the machine confirms every configuration file a test wrote onto the disk by hand and that waits: such a file waits for
  * the owner at the next load (a hand edit of a program is held), and the owner's own `confirm` puts it into effect, as the
  * test means "the owner's own files". Named by path and the etag it reads, as the route wants.
  */
@@ -301,7 +301,7 @@ async function confirmWrittenPrograms(url: string, admin: string, paths: readonl
   const headers = { authorization: `Bearer ${admin}`, 'x-ferretry-client': 'cli', 'content-type': 'application/json' };
   for (const path of paths) {
     const relative = path.replace(/^config\//u, '');
-    if (!/^(mcp|claude-code\/hooks)\//u.test(relative)) continue;
+    if (relative === path) continue;
     const got = await fetch(`${url}/v1/config/file?path=${encodeURIComponent(relative)}`, { headers });
     if (!got.ok) continue;
     const { etag, state } = (await got.json()) as { etag: string; state: string };

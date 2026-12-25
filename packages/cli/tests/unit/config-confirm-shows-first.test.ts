@@ -25,6 +25,8 @@ interface Waiting {
 class WaitingDaemon extends RecordingTransport {
   confirmed: string[] = [];
   issues: unknown[] = [];
+  /** Set: the daemon refuses the owner's yes and says why (a change too long to be shown whole, or one with a hidden value). */
+  refuses: string | undefined;
   constructor(readonly waiting: Record<string, Waiting>) {
     super();
   }
@@ -64,6 +66,8 @@ class WaitingDaemon extends RecordingTransport {
     }
     if (route === 'POST /v1/config/confirm') {
       const body = request.body as { path: string; etag: string };
+      if (this.refuses !== undefined)
+        return { status: 200, body: { path: body.path, confirmed: false, reason: this.refuses } };
       const held = this.waiting[body.path];
       const confirmed = held !== undefined && held.etag === body.etag;
       if (confirmed) {
@@ -209,6 +213,18 @@ describe('fy config confirm <file> at a terminal: shows first, asks, No is the d
     should(t.daemon.confirmed).eql([]);
     should(t.io.stderr()).containEql('changed');
     should(t.io.stderr()).containEql('config confirm warden.yaml');
+  });
+
+  it('the daemon refuses the yes and says why: its reason is printed, not "changed after it was shown", and nothing is in effect', async () => {
+    const t = rig(HELD(), { answers: ['y'] });
+    t.daemon.refuses =
+      'You cannot allow this here. Open the file and add it yourself, or discard this and add it in the app or with fy.';
+    should(await runFy(['config', 'confirm', 'warden.yaml'], t.world)).not.equal(0);
+    should(t.daemon.posts()).eql([{ path: 'warden.yaml', etag: ETAG_A }]);
+    should(t.daemon.confirmed).eql([]);
+    should(t.io.stderr()).containEql(`warden.yaml: ${t.daemon.refuses}`);
+    should(t.io.stderr()).not.containEql('changed after it was shown');
+    should(t.io.stdout()).not.containEql('It is in effect now');
   });
 
   it('with --etag at a terminal: no question, the same comparison', async () => {

@@ -6,7 +6,7 @@
  *
  * Pure: the standing is read by the caller (one read of the mark file) and handed in. `unreadable` is never taken for a pass.
  */
-import type { CardStage, Task, TaskId } from '../../../contract/index.ts';
+import { type CardStage, type Task, type TaskId, tinyAndClear } from '../../../contract/index.ts';
 import { needsRounds } from './needs-rounds.ts';
 
 /** Why no review can run for a task on this machine: only one runtime, a folder with no git, a part of a split plan that is empty, or no plan to review against (the owner let it begin without one). */
@@ -64,9 +64,17 @@ export const reviewRefusal = (task: Task, to: CardStage, standing: ReviewStandin
   if (standing.kind === 'merge-built') return standing.merged ? null : mergeBuildsWords(task.id);
   if (standing.kind === 'unreadable')
     return `whether &${task.id} was reviewed cannot be read: the board's file state/board/reviews.json is unreadable, so ask the owner to look at it`;
-  if (standing.kind === 'none' && standing.noRounds !== undefined) return noRoundsWords(task.id, standing.noRounds);
+  if (standing.kind === 'none' && standing.noRounds !== undefined)
+    return tinyAndClear(task.work.triage) ? null : noRoundsWords(task.id, standing.noRounds);
   return passedFor(task, standing) ? null : nobodyLookedWords(task.id);
 };
+
+/**
+ * A tiny, clear task where no review can run has no loop to wait for, but a done moves only a QUICK task: this one stays at work until
+ * its ferret moves it. The done says that, so the job never stands still unsaid.
+ */
+const needsNoReviewWords = (id: string): string =>
+  `no review can run here and it needs none: finish it with \`fy task stage ${id} built --reason "<what you checked>"\`. If the owner asked for a loop, say on your result item why none could run: "You asked for a loop. None could run: <why>."`;
 
 /** What a done said by a ferret leaves unsaid on `task` at work (it moves nothing), or `null` when the rule does not apply. */
 export const unreviewedDoneWords = (task: Task, standing: ReviewStanding): string | null => {
@@ -74,7 +82,8 @@ export const unreviewedDoneWords = (task: Task, standing: ReviewStanding): strin
   if (standing.kind === 'merge-built') return standing.merged ? null : mergeBuildsWords(task.id);
   if (standing.kind === 'unreadable')
     return `whether &${task.id} was reviewed cannot be read: the board's file state/board/reviews.json is unreadable, so ask the owner to look at it`;
-  if (standing.kind === 'none' && standing.noRounds !== undefined) return noRoundsWords(task.id, standing.noRounds);
+  if (standing.kind === 'none' && standing.noRounds !== undefined)
+    return tinyAndClear(task.work.triage) ? needsNoReviewWords(task.id) : noRoundsWords(task.id, standing.noRounds);
   return passedFor(task, standing) ? null : nobodyLookedWords(task.id);
 };
 
