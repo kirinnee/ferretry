@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { Task, TaskId, TriageRecord } from '../../../contract/index.ts';
+import { requiredSections, type Task, type TaskId, type TriageRecord } from '../../../contract/index.ts';
 import type { LoopAnswer } from '../../../contract/loops-file.ts';
 import { BoardError } from '../../../daemon/lib/board/index.ts';
 import { neverTinyIn, speaksOfMoney } from '../../../daemon/lib/work/never-small.ts';
@@ -12,6 +12,7 @@ import { triage } from './fixtures.ts';
 const LEAD = { kind: 'ferret', ferret: 'lead' } as const;
 const OWNER = { kind: 'owner' } as const;
 const F8 = 'F8' as TaskId;
+const PLAN_SECTIONS = requiredSections('make', 'full');
 
 /** Harmless small wishes, many with a word of the sign-in, money or data in them. */
 const SMALL = [
@@ -311,6 +312,41 @@ describe('a ferret does not call such a task tiny, low risk or without a loop', 
     expect(refused?.message).toContain('which always gets a plan first: run `fy task triage F8');
     expect(refused?.message).toContain('--risk medium` and write the plan');
     expect(refused?.message).not.toContain('loop');
+  });
+
+  test('while Loops is off each of the four still gets a plan and the owner’s yes, and no word promises a second look', async () => {
+    const asks = {
+      'the sign-in': 'Please keep people signed in for a month.',
+      money: 'Raise the price of the small plan from 5 to 6 dollars.',
+      'deleting something': 'Delete all notes older than a year.',
+      'going live': 'Publish the new garden page tonight.',
+    };
+    for (const [what, text] of Object.entries(asks)) {
+      const task = boardTask({
+        ...{ id: 'F8', title: 'Garden', owner: 'lead', assignee: 'lead', askedBy: 'person' },
+        ask: { text, source: 'the owner' },
+        work: { kind: 'make', stage: 'triage', topic: { ferret: 'lead', id: 'A7' } },
+      } as Partial<Task>);
+      const world = workWorld([task], { loops: new MemoryLoopDecisions('off'), loopsOff: true, roundsInUse: false });
+      const refused = await world.work
+        .triage(F8, { triage: triage({ size: 'tiny', risk: { level: 'low', tags: [] } }) }, LEAD)
+        .then(
+          () => '',
+          (error: unknown) => (error as Error).message,
+        );
+      expect(refused).toContain(`is about ${what} `);
+      expect(refused).not.toMatch(/loop|round|second look|another ferret/iu);
+
+      await world.work.triage(F8, { triage: triage({ size: 'small', risk: { level: 'medium', tags: [] } }) }, LEAD);
+      await world.work.move(F8, { stage: 'spec', reason: 'triaged' }, LEAD);
+      const markdown = `# Garden\n\n${PLAN_SECTIONS.map(name => `## ${name}\n\n${name === 'Done when' ? '- G1: it is so' : name === 'Built check' ? '- run: bun test (proves G1)' : 'said'}\n`).join('\n')}`;
+      const answer = await world.spec.write(F8, { markdown }, LEAD);
+      expect(answer.approval.state).toBe('waiting-owner');
+      expect(world.store.cards.get(F8)?.work.stage).toBe('spec');
+      expect(world.raised.approvals).toHaveLength(1);
+      expect(world.raised.approvals[0]?.loop).toBe(`This is about ${what}, so I show you the plan first.`);
+      expect(world.raised.approvals[0]?.loopsOff).toBe(true);
+    }
   });
 
   test('its own "no loop" is refused, at the triage and later', async () => {
