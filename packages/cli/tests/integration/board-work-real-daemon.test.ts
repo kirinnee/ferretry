@@ -124,8 +124,8 @@ describe('fy task triage and fy task stage', () => {
 
     const triaged = await daemon.fy('owner', ['task', 'triage', id, ...FLAGS]);
     expect(triaged.code, triaged.err).toBe(0);
-    should(triaged.out).startWith('Change no file yet. The plan comes first; ');
-    const again = /triage it again as tiny: `fy ([^`]+)`/u.exec(triaged.out)?.[1] ?? '';
+    should(triaged.out).startWith('Change no file yet. Write the plan now, in this same turn: ');
+    const again = /triage it again as tiny and do it: `fy ([^`]+)`/u.exec(triaged.out)?.[1] ?? '';
     should(again).equal(`task triage ${id} --kind make --size tiny --risk low`);
 
     // The command as it is printed: from small to tiny, still at triage, and it goes straight to work.
