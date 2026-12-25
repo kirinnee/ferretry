@@ -70,6 +70,7 @@ import {
   type FleetUsageProbeResult,
   FleetUsageWindowSchema,
   type PassiveUsageRecord,
+  rebasedPassiveUsage,
 } from './usage.ts';
 import type { CredentialStoreResolution, StoredCredentialResolution } from './credentials.ts';
 import type { LoginEndedReason } from '../../../contract/index.ts';
@@ -843,6 +844,11 @@ export interface CredentialStatusPorts {
   /** The newest passive reading for a credential: its statusLine file, or its attributed rollouts. */
   passiveUsage(subject: CredentialSubject): Promise<PassiveUsageRecord | undefined>;
   /**
+   * Stores `record` as the passive reading of the credential in place of the one there, whatever its figures (a real read that found
+   * a LOWER number for the same window: a limit reset by hand). Absent: nothing is stored (a store with no passive file).
+   */
+  rebasePassiveUsage?(subject: CredentialSubject, record: PassiveUsageRecord): Promise<void>;
+  /**
    * The free read — one bodyless GET, and the Codex one is never login evidence — made with a token from
    * ONE read of the store, whose facts come back with the answer so nothing reads the store again.
    */
@@ -943,7 +949,7 @@ export class CredentialStatusService {
       if (resolution !== undefined) {
         const passive = await this.#passive(subject);
         if (needsActiveUsageRead(passive, this.ports.now(), this.ports.usageIntervalMs)) {
-          local = await this.#activeRead(subject.id, resolution);
+          local = await this.#activeRead(subject, resolution);
         }
       }
       return await this.#view(subject, false, local);
@@ -963,14 +969,14 @@ export class CredentialStatusService {
       await renewing.catch(() => undefined);
       return await this.#flight.run(subject.id, async () => {
         const resolution = stored(subject.resolution);
-        const local = resolution === undefined ? undefined : await this.#activeRead(subject.id, resolution);
+        const local = resolution === undefined ? undefined : await this.#activeRead(subject, resolution);
         return await this.#view(subject, false, local);
       });
     }
     return await this.#flight.run(subject.id, async () => {
       const resolution = stored(subject.resolution);
       if (resolution !== undefined && isHarness(resolution, 'codex')) await this.#codexRefresh(subject.id, resolution);
-      const local = resolution === undefined ? undefined : await this.#activeRead(subject.id, resolution);
+      const local = resolution === undefined ? undefined : await this.#activeRead(subject, resolution);
       return await this.#view(subject, false, local);
     });
   }
@@ -1046,7 +1052,11 @@ export class CredentialStatusService {
   }
 
   /** The free read, folded into the head. The facts of the material it read, when the read happened. */
-  async #activeRead(id: string, resolution: StoredCredentialResolution): Promise<LocalCredentialFacts | undefined> {
+  async #activeRead(
+    subject: CredentialSubject,
+    resolution: StoredCredentialResolution,
+  ): Promise<LocalCredentialFacts | undefined> {
+    const id = subject.id;
     let read: ActiveUsageRead | undefined;
     try {
       read = await this.ports.activeUsage(resolution);
@@ -1069,6 +1079,11 @@ export class CredentialStatusService {
       next = foldClaudeSignal(next, result.credentialSignal, at, read?.local.fingerprint);
     }
     await this.ports.heads.write(id, next);
+    // A real read that finds the same window LOWER than the stored passive number takes its place (a limit reset by hand).
+    if (usage !== undefined && this.ports.rebasePassiveUsage !== undefined) {
+      const rebased = rebasedPassiveUsage(await this.#passive(subject), usage);
+      if (rebased !== undefined) await this.ports.rebasePassiveUsage(subject, rebased).catch(() => undefined);
+    }
     return read?.local;
   }
 

@@ -137,4 +137,29 @@ describe('the usage of a login shared with the terminal', () => {
     await writeFile(file, 'not json');
     expect(await f.ports.passiveUsage(host('odd'))).toBeUndefined();
   });
+
+describe('a real read replaces the stored passive number', () => {
+  test('a lower figure of the same window takes its place, and the next status-line number counts again', async () => {
+    const f = await fixture();
+    const reset = NOW + 3_600_000;
+    await f.store.recordPassiveUsage(host('terminal-login'), reading(NOW - 60_000, 96, reset));
+    // The status line alone would drop 4 (lower, same reset):
+    await f.store.recordPassiveUsage(host('terminal-login'), reading(NOW - 30_000, 4, reset));
+    expect((await f.ports.passiveUsage(host('terminal-login')))?.fiveHour?.usedPercent).toBe(96);
+
+    await f.ports.rebasePassiveUsage?.(host('terminal-login'), reading(NOW - 20_000, 3, reset));
+    await f.store.recordPassiveUsage(host('terminal-login'), reading(NOW - 10_000, 4, reset));
+
+    expect(await f.ports.passiveUsage(host('terminal-login'))).toEqual(reading(NOW - 10_000, 4, reset));
+  });
+
+  test('never replaces a passive record newer than the read', async () => {
+    const f = await fixture();
+    await f.store.recordPassiveUsage(host('terminal-login'), reading(NOW, 50, NOW + 3_600_000));
+
+    await f.ports.rebasePassiveUsage?.(host('terminal-login'), reading(NOW - 60_000, 3, NOW + 3_600_000));
+
+    expect((await f.ports.passiveUsage(host('terminal-login')))?.fiveHour?.usedPercent).toBe(50);
+  });
+});
 });

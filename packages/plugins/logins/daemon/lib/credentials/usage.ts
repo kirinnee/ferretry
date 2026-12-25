@@ -300,6 +300,38 @@ export function growingPassiveUsage(
   };
 }
 
+/**
+ * A REAL read (Check now, the scheduled free read) beats the stored passive number, also a lower one: Kirin sometimes has a limit
+ * reset by hand before its time, so the same reset with a LOWER percent is the truth and the stored high number would stand for
+ * up to a week (and `growingPassiveUsage` would drop every status-line number below it). This answers the passive record to
+ * store in its place (each window alone, the real read's window where it is the same reset with a lower percent, the stored
+ * window otherwise, the time of the real read), or `undefined` when nothing of it lowers the stored one.
+ */
+export function rebasedPassiveUsage(
+  stored: PassiveUsageRecord | undefined,
+  real: { readonly at: number; readonly fiveHour?: FleetUsageWindow | undefined; readonly weekly?: FleetUsageWindow | undefined },
+): PassiveUsageRecord | undefined {
+  if (stored === undefined || real.at < stored.at) return undefined;
+  const lowered = (kept: FleetUsageWindow | undefined, now: FleetUsageWindow | undefined): FleetUsageWindow | undefined =>
+    kept?.resetAt !== undefined &&
+    now?.resetAt !== undefined &&
+    Math.abs(now.resetAt - kept.resetAt) <= SAME_WINDOW_MS &&
+    kept.usedPercent !== undefined &&
+    now.usedPercent !== undefined &&
+    now.usedPercent < kept.usedPercent
+      ? now
+      : undefined;
+  const short = lowered(stored.fiveHour, real.fiveHour);
+  const long = lowered(stored.weekly, real.weekly);
+  if (short === undefined && long === undefined) return undefined;
+  return {
+    ...stored,
+    at: real.at,
+    ...(short === undefined ? {} : { fiveHour: short }),
+    ...(long === undefined ? {} : { weekly: long }),
+  };
+}
+
 /** Where a passive reading came from. Each is free: nothing was requested to produce it. */
 const PassiveUsageSourceSchema = z.enum(['claude-statusline', 'codex-rollout']);
 
