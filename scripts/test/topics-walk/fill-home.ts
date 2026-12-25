@@ -40,6 +40,7 @@ const need = (reply: Reply, what: string): any => {
 
 const rig = await makeRig(join(OUT, 'gen'));
 await seedFerret(rig, OLD);
+await writeFile(join(rig.home, 'config/plugins.yaml'), 'work: on\n');
 let d: Running = await boot(rig, OLD);
 say(`# old build ${OLD}, home ${rig.home}`);
 
@@ -361,6 +362,7 @@ await step('a Request on a topic of its own', async () => {
   const r = await call(d, 'POST', '/v1/agendas', {
     agenda: {
       title: 'Enter the 6-digit code the shed shop sent',
+      topic: String(ids.T3),
       premise: 'A made-up sign-in is waiting for a code.',
       context: '',
       whereWeAre: 'The made-up shop asked for a code.',
@@ -382,4 +384,23 @@ say('# fill done; stopping to read what the old build wrote');
 const seconds = await d.stop();
 say(`# daemon stood ${String(seconds)} s`);
 await writeFile(join(OUT, 'fill-ids.json'), JSON.stringify(ids, null, 2));
+await writeFile(join(OUT, 'fill.log'), lines.join('\n'));
+// what the old build wrote, from a copy of its file (the daemon is stopped): who raised what, to read the dismiss and the Board rows
+const { Database } = await import('bun:sqlite');
+const { copyFileSync, mkdtempSync } = await import('node:fs');
+const scratch = mkdtempSync('/tmp/tw-fill-');
+const asksFile = join(rig.home, 'state/asks/asks.sqlite');
+for (const suffix of ['', '-wal', '-shm']) {
+  try {
+    copyFileSync(asksFile + suffix, join(scratch, `a.sqlite${suffix}`));
+  } catch {
+    /* no such part */
+  }
+}
+const rowsDb = new Database(join(scratch, 'a.sqlite'));
+for (const row of rowsDb
+  .query('SELECT id, kind, state, from_ferret, raised_by, raiser, about_kind, raise_key FROM asks ORDER BY id')
+  .all() as Record<string, unknown>[])
+  say(`ROW ${JSON.stringify(row)}`);
+rowsDb.close();
 await writeFile(join(OUT, 'fill.log'), lines.join('\n'));
