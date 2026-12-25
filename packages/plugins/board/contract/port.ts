@@ -1,4 +1,4 @@
-import { definePort } from '@ferretry/kernel/contract';
+
 import type { Result } from '@ferretry/std';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { TaskId } from './refs.ts';
@@ -120,11 +120,6 @@ export interface BoardApi {
      */
     roundsRunning(tasks: readonly TaskId[]): Promise<void>;
     /**
-     * Loop or no loop (`state/board/loops.json`, decided at triage): `'yes'` or `'no'`, `undefined` when none was decided or the file cannot be read
-     * (then a review is asked for as before). The loops plugin reads it before it starts a run: a `'no'` is the owner's or the ferret's word that no loop
-     * builds this task, so none starts. A run that is active already is not ended by it: whoever says no is told to end it (`fy round stop`).
-     */
-    loopOf(task: TaskId): Promise<'yes' | 'no' | undefined>;
   };
 }
 export const BoardPort = definePort<BoardApi>('board');

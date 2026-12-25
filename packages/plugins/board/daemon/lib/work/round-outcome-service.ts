@@ -143,8 +143,11 @@ export class RoundOutcomeService {
   async running(tasks: readonly TaskId[]): Promise<void> {
     const runs = this.ports.rounds;
     if (runs === undefined) return;
-    runs.replace(tasks);
+    // The first set since a start is held against every task at work: a loop may have ended while nobody was told.
+    const first = runs.settling();
+    const changed = new Set(runs.replace(tasks));
     for (const held of await this.ports.store.workAt(['work'])) {
+      if (first || changed.has(held.id)) await this.ports.markLoop?.(held.id, runs.has(held.id));
       const lane = workLaneOfTask({ work: held.work, assignee: held.assignee, onRounds: runs.has(held.id) });
       if (lane === held.laneId) continue;
       await this.host
