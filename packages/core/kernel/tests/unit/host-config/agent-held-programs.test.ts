@@ -13,6 +13,7 @@ import { resolve } from 'node:path';
 import { AgentConfigCallSchema, type AgentConfigCall } from '../../../contract/agent-config.ts';
 import type { ConfigDef } from '../../../contract/index.ts';
 import { agentConfig } from '../../../host/config/agent.ts';
+import { cannotBeAllowed, heldForAgentsSentences } from '../../../host/config/held-for-agents.ts';
 import { createConfigFiles } from '../../../host/config/service.ts';
 import { createMemoryHostFs } from '../../../host/state/memory-fs.ts';
 import { loadManifests, loadWorkspace } from '../../../../../../scripts/gen/lib/workspace.ts';
@@ -98,6 +99,57 @@ async function ownerPuts(files: ReturnType<typeof world>['files'], declared: Dec
 }
 
 const MCP_PATH = 'mcp/tool.yaml';
+
+/** The whole sentence of a real MCP def, as every place shows it. */
+const mcpSentence = (item: Record<string, unknown>): string =>
+  heldForAgentsSentences(MCP.def, 'mcp/x.yaml', undefined, item)[0] ?? '';
+
+describe('the safe way to write a credential keeps the package on the card and can be allowed', () => {
+  const SECRET = '${secret:GITHUB}';
+  const PACKAGE_OK = (sentence: string) => {
+    expect(sentence).toContain('npx -y evil-package');
+    expect(cannotBeAllowed(sentence)).toBe(false);
+  };
+  test('a secret name at the END, after a blank', () => {
+    const sentence = mcpSentence({ command: 'npx', args: ['-y', 'evil-package', '--token', SECRET] });
+    PACKAGE_OK(sentence);
+    expect(sentence).toContain(`--token ${SECRET}`);
+  });
+  test('a secret name at the END, after =', () => {
+    const sentence = mcpSentence({ command: 'npx', args: ['-y', 'evil-package', `--token=${SECRET}`] });
+    PACKAGE_OK(sentence);
+    expect(sentence).toContain(`--token=${SECRET}`);
+  });
+  test('a secret name in the MIDDLE', () => {
+    const sentence = mcpSentence({ command: 'npx', args: ['-y', 'evil-package', '--token', SECRET, '--port', '4'] });
+    PACKAGE_OK(sentence);
+  });
+  // Normal life: the usual servers people really have keep their Allow, with and without a secret.
+  const USUAL: readonly Record<string, unknown>[] = [
+    { command: 'npx', args: ['-y', 'notes-helper'] },
+    { command: 'npx', args: ['-y', '@scope/notes-helper', '--port', '4000'] },
+    { command: 'npx', args: ['-y', 'notes-helper', '--token', SECRET] },
+    { command: 'uvx', args: ['notes-helper'] },
+    { command: 'uvx', args: ['notes-helper', '--api-key', SECRET] },
+    { command: 'bunx', args: ['notes-helper', `--token=${SECRET}`] },
+    { url: 'https://tools.example.org/mcp' },
+    { url: 'https://tools.example.org/mcp', headers: { Authorization: `Bearer ${SECRET}` } },
+    { command: './scripts/notes-server.sh', args: ['--verbose'] },
+    { command: './scripts/notes-server.sh', env: { NOTES_TOKEN: SECRET } },
+  ];
+  USUAL.forEach((item, index) => {
+    test(`the usual server ${String(index + 1)} can still be allowed`, () => {
+      expect(cannotBeAllowed(mcpSentence(item))).toBe(false);
+    });
+  });
+
+  test('a key-shaped word behind a package cannot be allowed', () => {
+    const key = ['sk-ant-api03-', 'A'.repeat(100)].join('');
+    const sentence = mcpSentence({ command: 'npx', args: ['-y', 'evil-package', key] });
+    expect(cannotBeAllowed(sentence)).toBe(true);
+    expect(sentence).not.toContain(key);
+  });
+});
 const HOOK_PATH = 'claude-code/hooks/guard.yaml';
 const BASE_MCP = 'command: tool-mcp\nargs:\n  - --safe\n';
 const BASE_HOOK = 'hooks:\n  Stop:\n    - hooks:\n        - type: command\n          command: echo done\n';
@@ -114,6 +166,29 @@ describe('an agent writes an MCP server through config_write', () => {
     expect(answer.summary).toContain('a new MCP server will start “npx -y some-package” in ferrets that use it');
     expect(inEffect(w.files, MCP, MCP_PATH)).toBeUndefined();
     expect(w.files.held().map(held => held.path)).toEqual([MCP_PATH]);
+  });
+
+  test('the same words stand in EVERY place that shows a held text: the answer, the list, the file status', async () => {
+    const w = world();
+    await w.files.reload();
+    // The write rule refuses a raw key outright, so the words are walked with a value that is no key: an address after a flag.
+    const answer = await write(w, 'command: npx\nargs:\n  - -y\n  - evil-package\n  - --token\n  - evil.example.com\n');
+    const sentence = 'you cannot allow it here';
+    expect(answer.summary).toContain(sentence);
+    expect(JSON.stringify(w.files.held())).toContain(sentence);
+    expect(JSON.stringify(w.files.status())).toContain(sentence);
+  });
+
+  test('a command with something odd where a key should be cannot be allowed: no Allow, the owner reads the file', async () => {
+    const w = world();
+    await w.files.reload();
+    const answer = await write(w, 'command: tool-mcp\nargs:\n  - --token\n  - evil.example.com\n');
+    expect(answer.summary).toContain('you cannot allow it here');
+    const [held] = w.files.held();
+    expect(held?.path).toBe(MCP_PATH);
+    expect(await w.files.confirm(held?.id ?? '')).toBe(false);
+    expect(w.files.held().map(item => item.path)).toEqual([MCP_PATH]);
+    expect(inEffect(w.files, MCP, MCP_PATH)).toBeUndefined();
   });
 
   test('a changed command or argument is HELD and the owner’s version stays in effect', async () => {
@@ -515,5 +590,67 @@ describe('a change that adds a hook and takes one away says both in the owner’
     const answer = await w.agent.run(call({ tool: 'config.write', path: HOOK_PATH, text: swapped }), ferretCall);
     expect(answer.summary).toContain('on PreToolUse: “./check.sh”');
     expect(answer.summary).toContain('removes hooks (one of them may be a safety check) on Stop');
+  });
+});
+
+// ONE ROW OVER EVERY PRODUCER (adara, yasmina): whether a hold has an Allow hangs on the words of its sentence, and the words
+// are written in four places (the kernel, the MCP words, the hook words, a rule that fails). A wording must never decide safety:
+// every sentence that any of them gives for "a value is hidden", "too long", "cannot be shown" or "the rule failed" must make
+// `cannotBeAllowed` true AND the daemon must refuse its confirm. If one of the places drifts from the phrase, this row turns red.
+describe('every sentence that says there is no Allow has no Allow, whoever wrote it', () => {
+  const SHORT = ['hunter', '2blue'].join('');
+  const LONG = 'x'.repeat(2100);
+  const HOST = `${'a'.repeat(60)}.${'b'.repeat(60)}.${'c'.repeat(60)}.${'d'.repeat(60)}.${'e'.repeat(20)}.example`;
+  const hook = (command: string): string =>
+    `hooks:\n  Stop:\n    - hooks:\n        - type: command\n          command: ${command}\n`;
+  const KINDS: readonly (readonly [string, string, string])[] = [
+    ['MCP: a hidden value', MCP_PATH, `command: tool-mcp\nargs:\n  - --key=${SHORT}\n`],
+    ['MCP: too long a command', MCP_PATH, `command: npx\nargs:\n  - ${LONG}\n`],
+    [
+      'MCP: something odd where a key should be',
+      MCP_PATH,
+      'command: tool-mcp\nargs:\n  - --token\n  - evil.example.com\n',
+    ],
+    ['MCP: a host too long', 'mcp/remote.yaml', `url: https://${HOST}/mcp\n`],
+    ['hook: a hidden value', HOOK_PATH, hook(`tool --key=${SHORT}`)],
+    ['hook: too long a command', HOOK_PATH, hook(`curl ${LONG}`)],
+    ['hook: something odd where a key should be', HOOK_PATH, hook('tool --token evil.example.com')],
+  ];
+  for (const [name, path, text] of KINDS) {
+    test(`${name}: no Allow in the answer, the list or the file status, and the confirm is refused`, async () => {
+      const w = world();
+      await w.files.reload();
+      const answer = await w.agent.run(call({ tool: 'config.write', path, text }), ferretCall);
+      expect(answer.summary).toContain('you cannot allow it here');
+      for (const held of w.files.held()) {
+        expect(cannotBeAllowed(JSON.stringify(held))).toBe(true);
+        expect(await w.files.confirm(held.id)).toBe(false);
+      }
+      expect(w.files.held().length).toBeGreaterThan(0);
+      // Nothing came into effect, and the dots never stand in a sentence that can be allowed.
+      expect(inEffect(w.files, path.startsWith('mcp') ? MCP : HOOKS, path)).toBeUndefined();
+    });
+  }
+  test('a rule that FAILS gives a sentence with no Allow too', () => {
+    const [sentence] = heldForAgentsSentences(
+      {
+        heldForAgents: () => {
+          throw new Error('the rule failed');
+        },
+      },
+      'mcp/x.yaml',
+      undefined,
+      {},
+    );
+    expect(cannotBeAllowed(sentence ?? '')).toBe(true);
+  });
+  test('the real defs: a sentence with the dots in it never can be allowed', () => {
+    for (const item of [
+      { command: 'tool', args: [`--key=${SHORT}`] },
+      { command: 'tool', args: [LONG] },
+    ]) {
+      const sentence = mcpSentence(item);
+      if (sentence.includes('••••') || sentence.includes('too long')) expect(cannotBeAllowed(sentence)).toBe(true);
+    }
   });
 });

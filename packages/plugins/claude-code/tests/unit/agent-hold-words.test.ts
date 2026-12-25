@@ -40,9 +40,11 @@ describe('the words of a held Claude Code hook', () => {
     ]);
   });
 
-  test('a long command says it is CUT and that the whole command is in the file', () => {
-    const [sentence] = words(undefined, hook('Stop', `curl ${'x'.repeat(300)}`));
-    expect(sentence).toContain('…” (cut, the whole command is in the file)');
+  test('a command over 2000 letters is cut and cannot be allowed', () => {
+    const [sentence] = words(undefined, hook('Stop', `curl ${'x'.repeat(2100)}`));
+    expect(sentence).toContain(
+      '…” (too long to show here, so you cannot allow it here: open the file and add it yourself)',
+    );
   });
 
   test('an entry with no command says so; one of another kind says this machine does not know it', () => {
@@ -65,9 +67,11 @@ describe('the words of a held Claude Code hook', () => {
 
   test('a long command in the args form is cut and says so', () => {
     const after = {
-      hooks: { Stop: [{ hooks: [{ type: 'command', command: 'sh', args: ['-c', `echo ${'x'.repeat(300)}`] }] }] },
+      hooks: { Stop: [{ hooks: [{ type: 'command', command: 'sh', args: ['-c', `echo ${'x'.repeat(2100)}`] }] }] },
     };
-    expect(words(undefined, after)[0]).toContain('…” (cut, the whole command is in the file)');
+    expect(words(undefined, after)[0]).toContain(
+      '…” (too long to show here, so you cannot allow it here: open the file and add it yourself)',
+    );
   });
 
   test('a group that holds a command AND a hook of another kind says both', () => {
@@ -175,7 +179,7 @@ describe('the words of a held Claude Code hook', () => {
     }));
     const [held] = hooksItemAgentHeld(undefined, { hooks: { Stop: entries } } as never);
     const named = (held?.words.match(/run-number-/gu) ?? []).length;
-    const more = Number(/and (\d+) more \(see the file\)/u.exec(held?.words ?? '')?.[1]);
+    const more = Number(/and (\d+) more \(too long/u.exec(held?.words ?? '')?.[1]);
     expect(named).toBeGreaterThan(0);
     expect(named + more).toBe(200);
     expect(held?.plain).toContain('and more (see the file)');

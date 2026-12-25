@@ -49,7 +49,7 @@ import type {
   StatePort,
 } from '../../contract/index.ts';
 import { judgeLoosening, type LooseningPlace } from '../../contract/define.ts';
-import { heldForAgentsSentences } from './held-for-agents.ts';
+import { cannotBeAllowed, heldForAgentsSentences } from './held-for-agents.ts';
 import { StoreDamagedError } from '../state/errors.ts';
 import type { HostFs } from '../state/host-fs.ts';
 import { createStatePort } from '../state/state-port.ts';
@@ -1762,6 +1762,8 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
       await load();
       const held = heldOf(settled).find(item => item.id === id);
       if (held === undefined) return false;
+      // A hold that says it cannot be allowed here has no Allow: the owner reads the file and adds it themselves.
+      if (held.sentences.some(cannotBeAllowed)) return false;
       const found = settled.get(held.path);
       await writeAccepted(
         held.plugin,

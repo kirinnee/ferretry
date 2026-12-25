@@ -420,7 +420,7 @@ export function judgeHeldForAgents<Shape>(
   try {
     return def.heldForAgents(before, after);
   } catch {
-    const words = 'This change could not be checked, so it waits for the owner.';
+    const words = 'This change could not be checked, so you cannot allow it here. Open the file and add it yourself.';
     return [{ words, plain: words }];
   }
 }
