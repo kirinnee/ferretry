@@ -16,6 +16,7 @@ import { fakeWardenClient } from '../../support/app/clients.ts';
 import {
   jevNeedsKeyLine,
   markNames,
+  marksHint,
   marksChange,
   recommendedRows,
   unfinishedLine,
@@ -54,7 +55,7 @@ describe('which marks a Save changes', () => {
     expect(marksChange(LOGINS, new Set(['alpha', 'beta']))).toEqual({ allow: ['alpha'], stop: [] });
     expect(marksChange(LOGINS, new Set())).toEqual({ allow: [], stop: ['beta'] });
     expect(marksChange(LOGINS, new Set(['alpha']))).toEqual({ allow: ['alpha'], stop: ['beta'] });
-    expect(markNames(LOGINS, ['alpha', 'ghost'])).toBe('“Work”, “ghost”');
+    expect(markNames(LOGINS, ['alpha', 'ghost'])).toBe('“Work” (alpha), “ghost”');
   });
 
   it('reads the login list by shape: id, label else email else id, and whether the mark is on', () => {
@@ -88,10 +89,22 @@ describe('the line for a save that did not finish', () => {
       ],
     };
     expect(unfinishedLine(report)).toBe(
-      'The last save did not finish. In effect: warden.yaml. Not saved: logins/alpha.yaml.',
+      'The last save did not finish. In effect: the Warden settings. Not saved: alpha’s mark.',
     );
     expect(unfinishedLine({ ...report, unfinished: false })).toBeUndefined();
     expect(unfinishedLine(undefined)).toBeUndefined();
+  });
+});
+
+describe('what the switches say about themselves', () => {
+  it('says so when only one login is on, and when moving between logins is off altogether', () => {
+    expect(marksHint(new Set(['beta']), LOGINS, true)).toBe(
+      'Only one login is on, so nothing moves by itself yet. Switch on a second one.',
+    );
+    expect(marksHint(new Set(['alpha', 'beta']), LOGINS, true)).toBeUndefined();
+    expect(marksHint(new Set(['alpha', 'beta']), LOGINS, false)).toBe(
+      'These switches do nothing while “Move the ferret to another login” is off.',
+    );
   });
 });
 
@@ -109,11 +122,15 @@ describe('the closed list of recommended values', () => {
 
   it('offers Jev ONLY when its key is stored, else one line says it needs a key from the owner', () => {
     expect(recommendedRows(wardenConfig(), { state: 'set' }).map(row => row.id)).toEqual(['layers.llm', 'layers.jev']);
-    for (const state of ['missing', 'not_named', 'unknown', 'off'] as const) {
+    for (const state of ['missing', 'not_named', 'unknown', 'off'] as const)
       expect(recommendedRows(wardenConfig(), { state }).some(row => row.id === 'layers.jev')).toBe(false);
-      expect(jevNeedsKeyLine({ state })).toBe('Jev stays off: it needs a key from you.');
-    }
+    expect(jevNeedsKeyLine({ state: 'missing' })).toBe('Jev is not filled in: it needs a key from you.');
+    expect(jevNeedsKeyLine({ state: 'not_named' })).toContain('a key is stored, but the Warden does not use it yet');
+    expect(jevNeedsKeyLine({ state: 'unknown' })).toContain('its key could not be checked just now');
+    // Nothing is missing when Voice is off, when the key is stored, or when Jev is already on.
+    expect(jevNeedsKeyLine({ state: 'off' })).toBeUndefined();
     expect(jevNeedsKeyLine({ state: 'set' })).toBeUndefined();
+    expect(jevNeedsKeyLine({ state: 'missing' }, true)).toBeUndefined();
   });
 
   it('never touches the daily amounts, who may act alone, the move targets or a login’s mark', () => {
@@ -131,10 +148,12 @@ describe('the card with switches and the button', () => {
   function Harness(props: {
     readonly saves: { patch: WardenConfigPatch; marks: WardenAutoMoveLogins | undefined }[];
     readonly view?: WardenConfigView;
-    readonly jevState?: 'set' | 'missing';
+    readonly jevState?: 'set' | 'missing' | 'not_named';
+    readonly expose?: (set: (next: (config: WardenConfig) => WardenConfig) => void) => void;
   }) {
-    const base = props.view ?? view();
+    const [base, setBase] = useState(props.view ?? view());
     const [draft, setDraft] = useState(base.config);
+    props.expose?.(setDraft);
     const [markOn, setMarkOn] = useState<ReadonlySet<string>>(
       new Set(LOGINS.filter(login => login.on).map(login => login.id)),
     );
@@ -152,14 +171,18 @@ describe('the card with switches and the button', () => {
           else copy.delete(id);
           return copy;
         }),
-      onSave: (patch, marks) => props.saves.push({ patch, marks }),
+      onSave: (patch, marks) => {
+        props.saves.push({ patch, marks });
+        // The machine now has what was saved: the answer replaces the view.
+        setBase(view(draft));
+      },
     };
     return <WardenConfigCard {...shared} />;
   }
 
   it('draws one switch per login by name, as the machine has them, and a Save with nothing changed stays off', () => {
     const renderer = render(<Harness saves={[]} />);
-    expect(text(renderer)).toContain('May move by itself');
+    expect(text(renderer)).toContain('Logins ferrets may move between by themselves');
     expect(text(renderer)).toContain('Work');
     expect(text(renderer)).toContain('Home');
     expect(renderer.root.findByProps({ 'aria-label': 'Work may move ferrets by itself' }).props.checked).toBe(false);
@@ -175,9 +198,9 @@ describe('the card with switches and the button', () => {
     toggle(renderer, 'Work', true);
 
     expect(button(renderer, 'Save Warden settings').props.disabled).toBe(false);
-    expect(text(renderer)).toContain(
-      'Saving also lets “Work” move ferrets by itself. This asks for your passkey once.',
-    );
+    expect(text(renderer)).toContain('Save changes 1 thing:');
+    expect(text(renderer)).toContain('Ferrets may move by themselves between logins: “Work” (alpha) switched on.');
+    expect(text(renderer)).toContain('You confirm once with your passkey.');
     run(() => button(renderer, 'Save Warden settings').props.onClick());
     expect(saves).toEqual([{ patch: {}, marks: { allow: ['alpha'], stop: [] } }]);
     run(() => renderer.unmount());
@@ -188,7 +211,7 @@ describe('the card with switches and the button', () => {
     const renderer = render(<Harness saves={saves} />);
 
     toggle(renderer, 'Home', false);
-    expect(text(renderer)).toContain('Saving also stops “Home” moving ferrets by itself.');
+    expect(text(renderer)).toContain('Ferrets no longer move by themselves for: “Home” (beta).');
     run(() => button(renderer, 'Save Warden settings').props.onClick());
     expect(saves).toEqual([{ patch: {}, marks: { allow: [], stop: ['beta'] } }]);
 
@@ -214,7 +237,7 @@ describe('the card with switches and the button', () => {
       />,
     );
     expect(text(renderer)).toContain(
-      'The last save did not finish. In effect: warden.yaml. May be in effect: logins/alpha.yaml.',
+      'The last save did not finish. In effect: the Warden settings. May be in effect: Work’s mark.',
     );
     run(() => renderer.unmount());
   });
@@ -228,16 +251,76 @@ describe('the card with switches and the button', () => {
 
     expect(saves).toEqual([]);
     expect(text(renderer)).toContain('Filled in, not saved yet.');
-    expect(text(renderer)).toContain('Was: off. Now: on.');
-    expect(text(renderer)).toContain('Jev stays off: it needs a key from you.');
+    expect(text(renderer)).toContain('Off now, on after Save.');
+    expect(text(renderer)).toContain('Jev is not filled in: it needs a key from you.');
+    // The money sentence says the number, and that only no NEW one starts after it; the amount is not "below".
+    expect(text(renderer)).toContain('no new one starts after $2.00 in a day');
+    expect(text(renderer)).not.toContain('below');
+    // It says that the AI acts by itself, with the values as they come.
+    expect(text(renderer)).toContain('nudge, resume or restart a ferret by itself');
     expect(button(renderer, 'Save Warden settings').props.disabled).toBe(false);
 
     run(() => button(renderer, 'Save Warden settings').props.onClick());
     expect(saves).toEqual([{ patch: { layers: { llm: true } }, marks: undefined }]);
 
+    // The save landed: the box that said "not saved yet" is gone, and so is its Put back.
+    expect(text(renderer)).not.toContain('Filled in, not saved yet.');
+    expect(text(renderer)).not.toContain('Put back');
+    run(() => renderer.unmount());
+  });
+
+  it('Discard takes the "not saved yet" box away too', () => {
+    const renderer = render(<Harness saves={[]} />);
+    run(() => button(renderer, 'Fill in the recommended values').props.onClick());
+    expect(text(renderer)).toContain('Filled in, not saved yet.');
+
+    run(() => button(renderer, 'Discard changes').props.onClick());
+
+    expect(text(renderer)).not.toContain('Filled in, not saved yet.');
+    run(() => renderer.unmount());
+  });
+
+  it('"Put back" puts back only the rows the button filled in: what was typed since stays', () => {
+    let setDraft: ((next: (config: WardenConfig) => WardenConfig) => void) | undefined;
+    const high = view(wardenConfig({ investigation: { effort: 'high' } as WardenConfig['investigation'] }));
+    const renderer = render(<Harness saves={[]} view={high} expose={set => (setDraft = set)} />);
+    run(() => button(renderer, 'Fill in the recommended values').props.onClick());
+    run(() => setDraft?.(config => ({ ...config, autoMove: { ...config.autoMove, maxMovesPerHour: 5 } })));
+
     run(() => button(renderer, 'Put back').props.onClick());
-    expect(button(renderer, 'Save Warden settings').props.disabled).toBe(true);
-    expect(text(renderer)).toContain('Fill in the recommended values');
+
+    const changed = JSON.stringify(renderer.toJSON());
+    expect(changed).toContain('Fill in the recommended values');
+    expect(button(renderer, 'Save Warden settings').props.disabled).toBe(false);
+    run(() => renderer.unmount());
+  });
+
+  it('stands what Save changes at the button, one line per change, and says the passkey is asked once', () => {
+    const high = view(wardenConfig({ investigation: { effort: 'high' } as WardenConfig['investigation'] }));
+    const renderer = render(<Harness saves={[]} view={high} />);
+    run(() => button(renderer, 'Fill in the recommended values').props.onClick());
+    toggle(renderer, 'Work', true);
+
+    const foot = JSON.stringify(
+      renderer.root
+        .findByProps({ 'data-warden-save-plan': '' })
+        .children.map(child => (typeof child === 'string' ? child : '')),
+    );
+    const planText = text(renderer);
+    expect(planText).toContain('Save changes 3 things:');
+    expect(planText).toContain(
+      'An AI on your own login may investigate ferrets that look stuck; no new one starts after $2.00 in a day',
+    );
+    expect(planText).toContain('The investigation thinks less: low instead of high.');
+    expect(planText).toContain('Ferrets may move by themselves between logins: “Work” (alpha) switched on.');
+    expect(planText).toContain('You confirm once with your passkey.');
+    expect(foot).toBeDefined();
+    run(() => renderer.unmount());
+  });
+
+  it('names what is missing for Jev: a stored key the Warden does not use yet says to press Use stored key', () => {
+    const renderer = render(<Harness saves={[]} jevState="not_named" />);
+    expect(text(renderer)).toContain('a key is stored, but the Warden does not use it yet');
     run(() => renderer.unmount());
   });
 
@@ -291,7 +374,7 @@ describe('the surface: the switches are read from the machine, saved with the se
     );
     await settle();
     expect(reads).toBe(1);
-    expect(text(renderer)).toContain('May move by itself');
+    expect(text(renderer)).toContain('Logins ferrets may move between by themselves');
 
     toggle(renderer, 'Work', true);
     run(() => button(renderer, 'Save Warden settings').props.onClick());
@@ -315,7 +398,7 @@ describe('the surface: the switches are read from the machine, saved with the se
     );
     await settle();
 
-    expect(text(renderer)).not.toContain('May move by itself');
+    expect(text(renderer)).not.toContain('Logins ferrets may move between by themselves');
     expect(text(renderer)).toContain('Warden on');
     run(() => renderer.unmount());
   });

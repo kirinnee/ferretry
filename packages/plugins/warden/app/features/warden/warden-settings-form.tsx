@@ -23,6 +23,7 @@ import { FlagLayers, wardenPrivacyNote } from './form/flag-layers.tsx';
 import { InvestigationSection } from './form/investigation.tsx';
 import { MoveToAnotherLogin } from './form/login-runs-out.tsx';
 import { MarksSection } from './form/marks-section.tsx';
+import { marksHint } from './warden-marks-model.ts';
 import { RecommendedValues } from './form/recommended-values.tsx';
 import type { LoginMark } from '../../lib/login-marks.ts';
 import { SweepSection } from './form/sweep.tsx';
@@ -59,6 +60,8 @@ export interface WardenSettingsFormProps {
   readonly onMarkChange?: (id: string, next: boolean) => void;
   /** Offers the button "Fill in the recommended values". The setup step does not (it has its own choices). */
   readonly recommended?: boolean;
+  /** What the machine has: the recommended box reads "not saved yet" only while the page differs from it. */
+  readonly savedConfig?: WardenConfig;
 }
 
 const ACT_ALONE: readonly {
@@ -111,6 +114,7 @@ export function WardenSettingsForm({
   markOn,
   onMarkChange,
   recommended = false,
+  savedConfig,
 }: WardenSettingsFormProps) {
   const base = value.accounts[0] ?? (machineDefault === undefined ? undefined : { agent: machineDefault });
   const alone = value.layers.llm || value.layers.jev;
@@ -184,10 +188,17 @@ export function WardenSettingsForm({
         <MoveToAnotherLogin value={value} errors={errors} runtimes={runtimes} onChange={onChange} />
 
         {marks === undefined || markOn === undefined || onMarkChange === undefined ? null : (
-          <MarksSection marks={marks} on={markOn} onChange={onMarkChange} />
+          <MarksSection
+            marks={marks}
+            on={markOn}
+            hint={marksHint(markOn, marks, value.autoMove.enabled)}
+            onChange={onMarkChange}
+          />
         )}
 
-        {recommended ? <RecommendedValues value={value} jevKey={jevKey} onChange={onChange} /> : null}
+        {recommended ? (
+          <RecommendedValues value={value} saved={savedConfig ?? value} jevKey={jevKey} onChange={onChange} />
+        ) : null}
       </fieldset>
 
       <p aria-live="polite" className="m-0 text-ui leading-base text-fg-soft" data-warden-summary="">
