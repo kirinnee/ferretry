@@ -186,7 +186,9 @@ function register({
       restore: async id => await overrules.restore(id),
     },
     ...ferretCommandPrompt(ferrets, conversation),
-    screenState: screenStateOf,
+    // Answering a SAFE COMMAND QUESTION: a side terminal is another pane, shown or not, so it is no hold (the count is still read; an unread
+    // one is not idle). The own pane, typing, Accounts, pages and every unreadable fact hold as before; every other act keeps this too.
+    screenState: async id => await screenStateOf(id, { sideTerminalsHold: false }),
     ...ferretClearPane(ferrets, mayNudge, sayHint),
     sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
     nowMs,
