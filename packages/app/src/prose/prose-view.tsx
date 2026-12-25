@@ -43,7 +43,11 @@ export type ProseProps = Pick<MarkdownProps, 'text' | 'className' | 'copyable' |
 /** One term of a task's glossary: the words, and what they mean. */
 export interface ProseTerm {
   readonly term: string;
+  /** Other names of the same thing, its plurals among them: each is marked like the word itself. */
+  readonly aliases?: readonly string[];
   readonly meaning: string;
+  /** Where the word is explained, in plain words (`From this item`). */
+  readonly from?: string;
 }
 
 /** What Conversation provides as `ShellProvides.prose`: a view of {@link ProseProps}, which may suspend while it loads. */

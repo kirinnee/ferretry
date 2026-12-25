@@ -134,7 +134,7 @@ describe('the words', () => {
     expect(steps).toBe(
       [
         `You changed files, but ${ref} has no plan the owner said yes to, and nobody has reviewed it. Do not build on. Keep what you wrote.`,
-        `1. \`fy task triage ${task.id} --kind make --size small --risk low --loop yes|no --loop-why "<one line>" --title "<2 to 5 words that name the wish>"\` (say the true size and risk: tiny, small, medium or large; low, medium or high; and whether a mistake here hurts: loop yes, else no). When the answer says it is at work (tiny), skip ALL steps below: finish it, check it yourself, then put the result on ONE item (\`fy agenda add --file f\`). The item says whether the change is committed.`,
+        `1. \`fy task triage ${task.id} --kind make --size small --risk low --loop yes|no --loop-why "<one line>" --title "<2 to 5 words that name the wish>"\` (say the true size and risk: tiny, small, medium or large; low, medium or high; the sign-in, money, deleting and going live are never tiny or low; and whether a mistake here hurts: loop yes, else no). When the answer says it is at work (tiny), skip ALL steps below: finish it, check it yourself, then put the result on ONE item (\`fy agenda add --file f\`). The item says whether the change is committed.`,
         `2. \`fy task stage ${task.id} spec --reason "the plan comes before the code"\``,
         `3. \`fy task spec --template make > /tmp/plan-${task.id}.md\`, then fill that file in: what you built already, and what is still missing.`,
         `4. \`fy task spec ${task.id} --file /tmp/plan-${task.id}.md\` (the owner gets it by itself; raise no item).`,
@@ -167,6 +167,14 @@ describe('the words', () => {
     const off = builtFirstMessage('work', workTask(), { ...FACTS, noRounds: 'off' });
     expect(off).toContain('rounds are switched off');
     expect(off).toContain('Raise none yourself.');
+  });
+
+  test('while Loops is off a lead sent back for a plan reads no word of a loop, a round or a review', () => {
+    const off = builtFirstMessage('before', workTask({ stage: 'triage' }), { ...FACTS, noRounds: 'off' });
+    expect(off).not.toMatch(/loop|round|review|nobody else/iu);
+    expect(off).toContain('has no plan the owner said yes to. Do not build on.');
+    expect(off).toContain('--risk low --title ');
+    expect(off).toMatch(/Then build it, run its checks, and run `fy task stage F\d+ built --reason "…"`\.$/mu);
   });
 
   test('a tiny, clear task where no review can run goes straight on, and says where the owner learns that no loop ran', () => {

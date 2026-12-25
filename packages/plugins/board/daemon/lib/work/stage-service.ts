@@ -60,7 +60,14 @@ import { chainOf, holdSentence, isHisAsk, tinyAskPromotion, waitsSentence } from
 import { admitted } from './stage-admission.ts';
 import { claimedGo, startedOnHisWord } from './owner-go.ts';
 import { builtByMerge } from './github-moves.ts';
-import { type LoopDecisions, LOOP_ASKED_WORDS, loopChange, OWNER_WANTS_LOOP } from './loop-decisions.ts';
+import {
+  type LoopDecisions,
+  LOOP_ASKED_WORDS,
+  LOOPS_OFF_WORDS,
+  loopChange,
+  OWNER_WANTS_LOOP,
+} from './loop-decisions.ts';
+import { neverTinyNoLoop, neverTinyRefusal } from './never-tiny.ts';
 import type { LoopAnswer, LoopDecision } from '../../../contract/loops-file.ts';
 import { type ReviewMarks, reviewStandingOf } from './review-marks.ts';
 import type { RoundRuns } from './round-runs.ts';
@@ -202,6 +209,8 @@ export class WorkService {
       if (caller.kind === 'ferret') {
         const refused = await helperRefusal(this.ports.helpers ?? NO_HELPERS, caller.ferret, 'triage tasks');
         if (refused !== null) throw new BoardError('forbidden', refused);
+        const never = neverTinyRefusal(task, record, this.ports.loops?.asked() === true, request.title);
+        if (never !== undefined) throw new BoardError('invalid', never);
       }
       // What the record calls for is read once to know whether the write reserves an id; the write judges it again on the task it holds.
       return triageChildOf(task, (await this.judgedTriage(task, record)).route);
@@ -323,25 +332,29 @@ export class WorkService {
    */
   private async loopOf(id: TaskId, record: TriageRecord, answer: LoopAnswer | undefined, caller: BoardCaller) {
     const loops = this.ports.loops;
-    if (loops === undefined || record.kind !== 'make') return undefined;
+    // Loops off: nothing is asked, and an answer given all the same is not written.
+    if (loops === undefined || !loops.asked() || record.kind !== 'make') return undefined;
     const prior = await loops.of(id);
     // A file that cannot be read asks nothing and writes nothing: a review is asked for as before (the file's own promise).
     if (prior === 'unreadable') return undefined;
     if (answer === undefined) {
-      if (prior === undefined && loops.asked()) throw new BoardError('invalid', LOOP_ASKED_WORDS);
-      return prior === undefined ? undefined : ({ ok: true, decision: prior, changed: false } as const);
+      if (prior === undefined) throw new BoardError('invalid', LOOP_ASKED_WORDS);
+      return { ok: true, decision: prior, changed: false } as const;
     }
     const change = this.loopChanged(await this.requireTask(id), prior, answer, caller);
     if (!change.ok) throw new BoardError('forbidden', change.words);
     return change;
   }
 
-  /** {@link loopChange} for `task`. A run the breaker stopped is on the task itself; any other is known since the boot. */
+  /** {@link loopChange} for `task`, and no ferret says no loop by itself for what is always reviewed. A run the breaker stopped is on the task itself; any other is known since the boot. */
   private loopChanged(task: Task, prior: LoopDecision | undefined, answer: LoopAnswer, caller: BoardCaller) {
     const rounds = this.ports.rounds;
     const known = (task.work.roundTrips?.length ?? 0) > 0 || rounds?.ran(task.id) === true;
     const ran = !known && rounds?.settling() === true ? 'not-known' : known;
     const who = caller.kind === 'owner' ? 'owner' : 'ferret';
+    const its = who === 'ferret' && answer.answer === 'no' && answer.said === undefined && prior?.by !== 'owner';
+    const never = its && this.ports.loops?.asked() === true ? neverTinyNoLoop(task) : undefined;
+    if (never !== undefined) return { ok: false, words: never } as const;
     return loopChange(prior, answer, who, this.ports.clock.now(), ran, planBeforeOwner(task));
   }
 
@@ -355,6 +368,7 @@ export class WorkService {
     const loops = this.ports.loops;
     if (answer === undefined || loops === undefined)
       throw new BoardError('invalid', 'there is no loop decision to make here');
+    if (!loops.asked()) throw new BoardError('invalid', LOOPS_OFF_WORDS);
     const task = await this.requireTask(id);
     await this.requireMayMove(caller, task);
     if (caller.kind === 'ferret') {

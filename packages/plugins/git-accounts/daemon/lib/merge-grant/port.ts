@@ -31,4 +31,6 @@ export interface MergeGrantFacts {
   autonomy(topic: string): Promise<'own' | 'ask' | undefined>;
   /** Whether the judge passed the task on exactly this commit (Loops). */
   judgePassed(task: string, head: string): Promise<boolean>;
+  /** Loops is off, so nothing here passes a commit: the refusal stands and says no word of rounds. Absent: it is on. */
+  loopsOff?(): boolean;
 }

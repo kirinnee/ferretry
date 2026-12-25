@@ -25,6 +25,7 @@ export {
   ListRefresh,
   type ListRefreshEnvironment,
   PanelSlot,
+  ShownTextProvider,
   WorkProse,
   type ReferenceSurface,
   ReferenceSurfaceProvider,

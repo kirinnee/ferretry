@@ -248,7 +248,10 @@ export function realAdapters(
   const log = scopedLog(logSink, 'kernel');
   const stateFs = createNodeHostFs();
   const fileEvents = nodeFileEvents(clock);
-  const hostFacts = nodeHostFacts({ launchGuard: launchGuardFor({ home }), neutralLaunch: neutralLaunchFactsFor() });
+  const hostFacts = nodeHostFacts({
+    launchGuard: launchGuardFor({ home, binary: options.binary }),
+    neutralLaunch: neutralLaunchFactsFor(),
+  });
   return {
     clock,
     logSink,

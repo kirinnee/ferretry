@@ -104,6 +104,13 @@ describe('SpecService.write', () => {
       should(world.raised.approvals[0]?.loop).equal(`Loop: ${loop}. easy to see.`);
       should(world.raised.approvals[0]?.noLoop).equal(loop === 'no' ? true : undefined);
     }
+    const his = new MemoryLoopDecisions('on');
+    his.rows.set('F1', { loop: 'no', why: 'so said', by: 'owner', words: 'no loop', at: NOW });
+    const door = workWorld([atSpec(record, { title: 'Stay signed in for weeks' })], { loops: his });
+    await door.spec.write(F1, { markdown: spec(record) }, LEAD);
+    should(door.raised.approvals[0]?.loop).equal(
+      'This is about the sign-in, so I show you the plan first. Loop: no. You said: "no loop".',
+    );
     const damaged = workWorld([atSpec(record)], { loops: new MemoryLoopDecisions('unreadable') });
     await damaged.spec.write(F1, { markdown: spec(record) }, LEAD);
     should(damaged.raised.approvals[0]).not.have.any.keys('loop', 'noLoop');
@@ -148,6 +155,28 @@ describe('SpecService.write', () => {
     ]);
     should(world.raised.approvals).have.length(0);
     should(world.raised.autonomy).have.length(0);
+  });
+
+  it('should bring an act of the four to the owner on a topic left to run on its own, and leave any other act alone', async () => {
+    const record = triage({ kind: 'act', size: 'small', risk: { level: 'medium', tags: [] } });
+    const steps = spec(record, { Steps: '1. Move them out.\n   Undo: Move them back.' });
+    const own = { topics: { A7: { autonomy: 'own' as const, pinned: [] } } };
+    const old = workWorld([atSpec(record, { askedBy: 'agent', title: 'Delete the old accounts' })], own);
+    const { approval } = await old.spec.write(F1, { markdown: steps }, LEAD);
+    should(approval).containEql({ state: 'waiting-owner', approver: 'owner' });
+    should(approval.reasons.map(reason => reason.text)).deepEqual([
+      'it is about deleting something: such an act always comes to the owner',
+    ]);
+    should(old.raised.approvals[0]?.loop).equal('This is about deleting something, so I show you the plan first.');
+
+    // The owner's own wish keeps its own reason.
+    const his = workWorld([atSpec(record, { askedBy: 'person', title: 'Delete the old accounts' })], own);
+    const wished = await his.spec.write(F1, { markdown: steps }, LEAD);
+    should(wished.approval.reasons.map(reason => reason.code)).deepEqual(['owner-idea']);
+
+    const sorted = workWorld([atSpec(record, { askedBy: 'agent', title: 'Sort the old accounts' })], own);
+    const free = await sorted.spec.write(F1, { markdown: steps }, LEAD);
+    should(free.approval).containEql({ state: 'approved', approver: 'none' });
   });
 
   it('should ask the owner for an agent idea when the topic has no word yet, and raise NO topic question at the first plan', async () => {

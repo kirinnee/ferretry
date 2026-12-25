@@ -7,6 +7,7 @@ import {
 import { useViewPlace } from '../shell/view-place.tsx';
 import { PENDING_PROSE_ATTRIBUTE } from './pending-prose.ts';
 import { type ProseProps, type ProseTerm, ProseView } from './prose-view.tsx';
+import { useShownWords } from './shown-words.tsx';
 import { deviceHeights, heightKey, type RenderedHeights, textKey } from './rendered-height.ts';
 
 /**
@@ -52,7 +53,7 @@ export const useProseFocusTarget = (): RefObject<HTMLElement | null> | null => u
 export function WorkProse({
   text,
   className,
-  terms,
+  terms: own,
   docKey,
   fileKey,
   heights = deviceHeights,
@@ -71,6 +72,7 @@ export function WorkProse({
   /** Plugins that asked to post-process this kind of text may change how it is drawn (never what is stored or copied). Absent: none. */
   readonly postProcessing?: ProseProps['postProcessing'];
 }) {
+  const terms = useShownWords(own);
   const inherited = useReferenceSurface();
   const daemon = useViewPlace()?.daemon;
   const surface = useMemo<ReferenceSurface>(() => {

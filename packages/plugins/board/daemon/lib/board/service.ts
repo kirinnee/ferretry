@@ -132,6 +132,8 @@ export interface BoardServiceDependencies {
   readonly asks: TaskAskLinkSource;
   /** Which rounds passed a task, so the views can say a built task nobody else looked at. Absent: they say nothing of it. */
   readonly reviews?: Pick<ReviewMarks, 'standing' | 'snapshot'>;
+  /** Whether Loops is on: a sentence names a loop only then. Absent: on. */
+  readonly loopsOn?: () => boolean;
   /** Which tasks have a round run now (`round-runs.ts`), so the views read them under Doing. Absent: none is known. */
   readonly rounds?: { has(id: TaskId): boolean; settling?(): boolean };
   readonly changes: BoardChangeSink;
@@ -357,7 +359,7 @@ export class BoardService {
   /** Whether the task is still in New (before work), why and what to do: {@link heldInNewIn}, read from the store. */
   async heldInNew(id: TaskId): Promise<NewHold | undefined> {
     const [task] = await this.ports.store.many([id]);
-    return task === undefined ? undefined : await heldInNewIn(this.ports.store, task);
+    return task === undefined ? undefined : await heldInNewIn(this.ports.store, task, this.ports.loopsOn?.());
   }
 
   async snapshotAround(id: TaskId): Promise<Snapshot> {
@@ -1085,6 +1087,7 @@ export class BoardService {
       standing,
       ...(handsDown ? { handsDown } : {}),
       index,
+      loops: this.ports.loopsOn?.() ?? true,
     };
   }
 

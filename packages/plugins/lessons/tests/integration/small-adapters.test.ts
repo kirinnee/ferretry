@@ -138,7 +138,7 @@ describe('ConversationPassiveChannel', () => {
     expect(await new ConversationPassiveChannel(conversation as never).reinstruct('f1', 'File lessons.')).toBe(
       'send-7',
     );
-    expect(sent).toEqual([['f1', { kind: 'owner' }, { message: 'File lessons.' }]]);
+    expect(sent).toEqual([['f1', { kind: 'owner', feature: 'Lessons' }, { message: 'File lessons.' }]]);
   });
 
   it('names the disposition when the send has no id, and refuses with the sentence when it is not accepted', async () => {

@@ -1264,6 +1264,18 @@
         "react-test-renderer": "^19.0.0",
       },
     },
+    "packages/plugins/ul": {
+      "name": "@ferretry/plugin-ul",
+      "version": "5.0.0",
+      "dependencies": {
+        "@ferretry/app": "workspace:*",
+        "@ferretry/core-asks": "workspace:*",
+        "@ferretry/core-ferrets": "workspace:*",
+        "@ferretry/core-gate": "workspace:*",
+        "@ferretry/kernel": "workspace:*",
+        "zod": "4.4.3",
+      },
+    },
     "packages/plugins/voice": {
       "name": "@ferretry/plugin-voice",
       "version": "5.0.0",
@@ -1563,6 +1575,8 @@
     "@ferretry/plugin-updates": ["@ferretry/plugin-updates@workspace:packages/plugins/updates"],
 
     "@ferretry/plugin-usage": ["@ferretry/plugin-usage@workspace:packages/plugins/usage"],
+
+    "@ferretry/plugin-ul": ["@ferretry/plugin-ul@workspace:packages/plugins/ul"],
 
     "@ferretry/plugin-voice": ["@ferretry/plugin-voice@workspace:packages/plugins/voice"],
 

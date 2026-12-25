@@ -20,7 +20,8 @@ export interface MailboxRefusal {
 }
 
 /**
- * Who is calling a write: the owner, a ferret (named), or the Warden. Gate stamps the caller of a ROUTE; a caller of
+ * Who is calling a write: the owner (a part of Ferretry that sends in the owner's name says which, with `feature`: Board, Asks, Lessons,
+ * Writing; the owner speaking, Voice included, names none), a ferret (named), or the Warden. Gate stamps the caller of a ROUTE; a caller of
  * THIS port is bound by the kernel instead: the provider binds each consumer from its own manifest id, and `warden` is accepted only from the Warden's plugin (`agenda`, only from Agenda's; `loops`, only from the loops plugin's). Any
  * other consumer naming it is refused `forbidden` before anything is read or typed.
  * `warden` (additive, D2 #19) is Ferretry's own watchdog speaking: its words are typed bare, recorded as the DAEMON's
@@ -43,7 +44,7 @@ export interface MailboxRefusal {
  * stopped since.
  */
 export type MailboxCaller =
-  | { readonly kind: 'owner' }
+  | { readonly kind: 'owner'; readonly feature?: string }
   | { readonly kind: 'ferret'; readonly ferret: FerretId }
   | { readonly kind: 'warden'; readonly delivery?: 'live-lead' }
   | { readonly kind: 'agenda' }

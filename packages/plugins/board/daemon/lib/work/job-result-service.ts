@@ -36,6 +36,8 @@ export interface ResultPorts {
   readonly askedLoopNone?: (task: Task) => Promise<NoRoundsWhy | undefined>;
   /** Whether a round passed it, for the plan that stands. */
   readonly reviewed: (task: Task) => Promise<boolean>;
+  /** Whether Loops is off: then the item says no word of a loop. Absent: it is on. */
+  readonly loopsOff?: () => boolean;
   /** Whether git says that its change lies in the folder uncommitted; `undefined`: git had no time, ask again. Absent: nobody asks git here. */
   readonly notCommitted?: (task: Task) => Promise<boolean | undefined>;
   /** Whether git shows that this task was built before `since` and not touched after it, and its ferret holds no other open task. Absent: nobody can say. */
@@ -152,6 +154,7 @@ export class ResultService {
       entry,
       {
         ...{ task, by, words, reviewed },
+        ...(this.ports.loopsOff?.() === true ? { loopsOff: true as const } : {}),
         ...(askedLoopNone === undefined ? {} : { askedLoopNone }),
         ...(notCommitted === true ? { notCommitted } : {}),
       },

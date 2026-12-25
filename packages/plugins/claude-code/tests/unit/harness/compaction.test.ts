@@ -1,5 +1,6 @@
 import { describe, it } from 'bun:test';
 import { join } from 'node:path';
+import { compactionPageTemplate, compactionReabsorbTemplate } from '@ferretry/core-ferrets/contract';
 import should from 'should';
 import { fixedLayer } from '../../../daemon/lib/harness/fixed-layer.ts';
 import {
@@ -111,6 +112,16 @@ describe('the compaction hooks in the fixed layer', () => {
     }
   });
 
+  it('holds no quote, backslash or stray percent sign: the Claude hook prints these lines through a single-quoted printf', () => {
+    // After a compaction AND after a /clear: both go through the same printf, and the clear text names the session folder (`%F`).
+    const lines = (['compact', 'clear'] as const).flatMap(cause => {
+      const page = compactionPageTemplate(undefined, cause);
+      return [...compactionReabsorbTemplate(undefined, cause), ...page.before, ...page.after];
+    });
+    for (const line of [...CLAUDE_REABSORB_LINES, ...CLAUDE_KEEP_LINES, ...lines])
+      should(line.replaceAll(/%[sF]/gu, '')).not.match(/['\\%]/u);
+  });
+
   it('names only verbs the 5.0 manifests declare, and exactly the ones it should', async () => {
     const declared = await declaredVerbs();
     for (const real of [
@@ -118,6 +129,7 @@ describe('the compaction hooks in the fixed layer', () => {
       'board status',
       'agenda all',
       'agenda ls',
+      'agenda rules',
       'agenda show',
       'topic ls',
       'topic show',
@@ -133,6 +145,7 @@ describe('the compaction hooks in the fixed layer', () => {
     should(found).eql([
       'agenda all',
       'agenda ls',
+      'agenda rules',
       'agenda show',
       'reply',
       'topic agenda show',
