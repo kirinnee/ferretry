@@ -48,6 +48,8 @@ export interface ExchangeSend {
   readonly turn?: number | undefined;
   readonly replyExpected?: boolean | null | undefined;
   readonly fate: string;
+  /** The label the sender gave it (`blocker`, `action`, `fyi`), when the queue still holds the message. */
+  readonly label?: string | undefined;
 }
 
 /** What passed between a sub-ferret and its parent, newest of each way. */
@@ -64,6 +66,7 @@ export interface ExchangeQueued {
   readonly from?: string | undefined;
   readonly replyExpected?: boolean | undefined;
   readonly deliveredAs?: string | undefined;
+  readonly label?: string | undefined;
 }
 
 /**
@@ -91,6 +94,7 @@ export function withBatchMembers(
           ...send,
           from: member.from,
           replyExpected: member.replyExpected === true,
+          ...(member.label === undefined ? {} : { label: member.label }),
         })),
   );
 }
@@ -295,8 +299,8 @@ function overdueParentMessage(
   const idle = anomaly.idleMinutes === undefined ? '' : ` for ${anomaly.idleMinutes}m`;
   return (
     `${ref} has not answered your last message and has been idle${idle}. ${why} ` +
-    `Re-ask it (\`${cli} send ${id} "<message>"\`), move it to another login (\`${cli} move ${id} --agent <runtime>\`), ` +
-    `or stop it and hand its work on (\`${cli} stop cascade ${id} --reason "<why>"\`).`
+    `Re-ask it (\`${cli} send ${id} "<message>"\`), move it to another login (\`${cli} ferret move ${id} -a <runtime>\`), ` +
+    `or stop it if its work is not needed any more (\`${cli} stop ${id} -r "<why>"\`).`
   );
 }
 
