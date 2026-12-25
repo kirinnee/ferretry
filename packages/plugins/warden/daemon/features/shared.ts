@@ -22,6 +22,7 @@ import type { WardenFleetFacts } from '../adapters/fleet-facts.ts';
 import { readFleet, statusOf, TurnOrdinals } from '../fleet.ts';
 import { maskedSummary } from '../lib/masked-summary.ts';
 import { createWardenRemedies } from '../remedies.ts';
+import { endOwnStop, recordOwnStop, type OwnStopKind, type OwnStopPorts } from '../lib/stop-acts.ts';
 import { LadderLaunches } from '../lib/fix-ladder-launch.ts';
 import { ownerFacingDialog } from '../login-ended-dialog.ts';
 import type { dialogLearnService } from '../dialog-learn.ts';
@@ -41,6 +42,7 @@ import type { WardenSweepLoop } from '../lib/runtime.ts';
 import type { StuckAskerPorts, WardenStuckAsker } from '../lib/stuck-asker.ts';
 import type { WardenStuckLadder } from '../lib/stuck-ladder.ts';
 import type { WardenStopCheck } from '../lib/stop-check.ts';
+import type { StopLadderService } from '../lib/stop-ladder-service.ts';
 import type { WardenStrayLogins } from '../lib/stray-logins.ts';
 import { ownPaneViewers, sideTerminalViewers } from '../lib/terminal-holds.ts';
 import { SweepPulse } from '../lib/sweep-watch.ts';
@@ -118,6 +120,8 @@ export interface WardenBindings {
   /** The silence watch, read by the status and the doctor (`225-sweep-silence.feature.ts`). */
   selfWatch: SweepSilence;
   stopCheck: WardenStopCheck;
+  /** Every stop needs somebody who takes it over (`056-stops.feature.ts`): the open points and the ladder. */
+  stopLadder: StopLadderService;
   strayLogins: WardenStrayLogins;
   syncMachineReading: () => Promise<void>;
   /** The one question of every act, asked right before it acts: is the internet definitely down? (`190-offline.feature.ts`) */
@@ -189,9 +193,9 @@ export function createWardenShared(host: WardenHost) {
   const launches = new LadderLaunches();
   const launchKey = async (id: string) => await launches.capture(id, async () => await ferrets.handle(id as FerretId));
   const {
-    remedies,
+    remedies: plainRemedies,
     resume: automaticResume,
-    stopIf,
+    stopIf: plainStopIf,
     startStopped,
   } = createWardenRemedies({
     ferrets,
@@ -206,6 +210,53 @@ export function createWardenShared(host: WardenHost) {
     // Every outward call a remedy makes asks the outage gate (bound late, by 190-offline) right before it is made.
     gate: () => late.outage,
   });
+  // ── every stop needs somebody who takes it over: the Warden's OWN stops write their open point BEFORE the act (`lib/stop-acts.ts`) ──
+  const ownStops: OwnStopPorts = {
+    report: async stop => {
+      if (late.stopLadder === undefined) throw new Error('the stop ladder is not there');
+      return await late.stopLadder.report(stop);
+    },
+    settle: async (key, why) => await late.stopLadder?.settle(key, why),
+    nameOf: async ferret => (await ferrets.get(ferret as FerretId))?.name,
+    nowMs,
+  };
+  /** A stop of the Warden's own, recorded first: no point written, no stop; a stop that did not take settles its point. */
+  const stopIf = async (
+    ferret: string,
+    launch: string,
+    reason: string,
+    confirm: () => Promise<boolean>,
+    kind?: Extract<OwnStopKind, 'stuck' | 'finished'>,
+  ): Promise<'stopped' | 'moved' | 'declined'> => {
+    if (kind === undefined) return await plainStopIf(ferret, launch, reason, confirm);
+    const key = await recordOwnStop(ownStops, { ferret, kind, reason, launch });
+    if (key === undefined) return 'declined';
+    try {
+      // "stopped" without the confirmation ever passing is a ferret that had ended before the stop entered the queue: the Warden stopped
+      // nothing, so its point must not stand (the ladder would tell a lead "the Warden stopped it").
+      let confirmed = false;
+      const outcome = await plainStopIf(ferret, launch, reason, async () => (confirmed = await confirm()));
+      if (outcome !== 'stopped' || !confirmed) await endOwnStop(ownStops, key);
+      return outcome;
+    } catch (error) {
+      await endOwnStop(ownStops, key);
+      throw error;
+    }
+  };
+  /** The judge's stop (a verdict's STOP) is recorded first too. */
+  const remedies: typeof plainRemedies = {
+    ...plainRemedies,
+    stop: async (ferret, reason) => {
+      const key = await recordOwnStop(ownStops, { ferret, kind: 'judge', reason });
+      if (key === undefined) throw new Error('the stop could not be written down first, so the ferret was not stopped');
+      try {
+        await plainRemedies.stop(ferret, reason);
+      } catch (error) {
+        await endOwnStop(ownStops, key);
+        throw error;
+      }
+    },
+  };
   const fleetNow = async () => {
     const fleet = await readFleet(ferrets, conversation, asks, turns, ferret => `ferrets/${ferret}`);
     launches.retain(fleet.map(row => row.config.id));
@@ -312,6 +363,7 @@ export function createWardenShared(host: WardenHost) {
     remedies,
     automaticResume,
     stopIf,
+    ownStops,
     startStopped,
     launches,
     launchKey,
