@@ -1091,8 +1091,14 @@ describe('a countdown on a Bash dialog, read by the real parser', () => {
     should(later?.what).equal('curl -s https://example.com | head\nFetch example');
   });
 
-  it('spelled INTO the question line, the frame is no prompt the parser reads (a declared gap: the notice path keeps it)', () => {
+  it('spelled INTO the question line, the countdown is folded out first: the frame reads like any other, with the same id each second', () => {
     const inline = bash.replace('Do you want to proceed?', 'Do you want to proceed? (auto-refuse in 1:52)');
-    should(parsePermissionPrompt(inline)).equal(undefined);
+    const later = bash.replace('Do you want to proceed?', 'Do you want to proceed? (auto-refuse in 1:51)');
+    const request = parsePermissionPrompt(inline);
+    should(request).not.equal(undefined);
+    should(request?.id).equal(parsePermissionPrompt(bash)?.id);
+    should(request?.id).equal(parsePermissionPrompt(later)?.id);
+    should(request?.question).equal('Do you want to proceed?');
+    should(request?.what).equal('curl -s https://example.com | head\nFetch example');
   });
 });

@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'bun:test';
 import should from 'should';
+import { parseHarnessDialog } from '../../../../daemon/lib/tmux/harness-dialog.ts';
 import { parsePermissionPrompt, permissionAnswerKeys } from '../../../../daemon/lib/tmux/permission-prompt.ts';
 
 /**
@@ -95,6 +96,55 @@ describe('a question broken over rows by a narrow pane', () => {
     should(parsePermissionPrompt(amend)?.question).equal('What is this?');
     should(allowed(amend)).be.false();
     should(denied(amend)).be.true();
+  });
+
+  it('a countdown Claude spells into the question row is folded out first: the dialog reads like any other, with the same id each second', () => {
+    const prompt = (name: string): string =>
+      readFileSync(join(import.meta.dir, '../../../fixtures/permission-prompts', `claude-2.1.353-${name}.txt`), 'utf8');
+    // One row, or broken over two by the narrow pane (a countdown breaks like any words).
+    const withCountdown = (pane: string, question: string, clock: string, wrapAt?: string): string => {
+      const rows = `${question} (auto-refuse in ${clock})`;
+      return pane.replace(
+        ` ${question}`,
+        ` ${wrapAt === undefined ? rows : rows.replace(` ${wrapAt}`, `\n ${wrapAt}`)}`,
+      );
+    };
+    const cases: readonly (readonly [string, string, string, string | undefined])[] = [
+      [real('overwrite-120x24'), 'Do you want to overwrite permit-over.txt?', '', undefined],
+      [real('overwrite-40x24'), 'permit-over.txt?', '', undefined],
+      [real('overwrite-40x24'), 'permit-over.txt?', '', 'in'],
+      [real('overwrite-40x50'), 'permit-over.txt?', '', 'in'],
+      [prompt('bash-short-100'), 'Do you want to proceed?', '', undefined],
+      [prompt('bash-short-45'), 'Do you want to proceed?', '', undefined],
+      [prompt('bash-short-45'), 'Do you want to proceed?', '', '1:52)'],
+    ];
+    for (const [pane, question, , wrapAt] of cases) {
+      const plain = parsePermissionPrompt(pane);
+      should(plain).not.equal(undefined);
+      const early = withCountdown(
+        pane,
+        question,
+        '1:52',
+        wrapAt === '1:52)' ? wrapAt : wrapAt === 'in' ? 'in' : undefined,
+      );
+      const late = withCountdown(
+        pane,
+        question,
+        '1:51',
+        wrapAt === '1:52)' ? '1:51)' : wrapAt === 'in' ? 'in' : undefined,
+      );
+      should(early).not.equal(pane);
+      const request = parsePermissionPrompt(early);
+      should(request?.id).equal(plain?.id);
+      should(parsePermissionPrompt(late)?.id).equal(plain?.id);
+      should(request?.what).equal(plain?.what);
+      should(request?.question).equal(plain?.question);
+      should(JSON.stringify(request)).not.containEql('auto-refuse');
+      // The general dialog reader gives nothing for it: no Yes, no "don't ask again", no auto mode.
+      should(parseHarnessDialog(early)).be.undefined();
+      should(allowed(early)).equal(allowed(pane));
+      should(denied(early)).be.true();
+    }
   });
 
   it('a list with neither a dashed rule nor "tab to amend" is still not a permission question', () => {

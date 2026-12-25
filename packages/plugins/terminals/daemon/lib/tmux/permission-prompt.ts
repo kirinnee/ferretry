@@ -56,8 +56,11 @@ const CODEX_QUESTION_REACH_LINES = 120;
 /** A question broken over rows by a narrow pane: this many at most. */
 const QUESTION_ROWS = 3;
 
-/** The countdown a harness may print beside its question. */
-const AUTO_REFUSE = /auto-refuse in \d/iu;
+/**
+ * The countdown Claude prints INSIDE its question row ("(auto-refuse in 1:52)"): it changes every second and is no part of what a person
+ * decides on, so it is folded out before anything is read or digested; the dialog then reads like any other, with the same id each second.
+ */
+const AUTO_REFUSE = /\s*\(auto-refuse in \d+:\d+\)/giu;
 
 /** The hint under a tool dialog's choices. */
 const TAB_TO_AMEND = /\btab to amend\b/iu;
@@ -381,8 +384,10 @@ function findQuestion(
         const earlier = bare(lines[before] as string);
         if (earlier === '') break;
         parts.unshift(earlier);
-        if (QUESTION.test(parts.join(' '))) {
-          text = parts.join(' ');
+        // (A countdown broken over two rows is folded out of the joined question as well.)
+        const joined = parts.join(' ').replace(AUTO_REFUSE, '');
+        if (QUESTION.test(joined)) {
+          text = joined;
           start = before;
           break;
         }
@@ -416,8 +421,6 @@ function unreadFrame(lines: readonly string[], first: number): ReturnType<typeof
     if (text === '' || FENCE.test(text)) break;
     rows.unshift(text);
   }
-  // A countdown the harness spells into the question row changes every second: no stable id, so it stays the declared gap.
-  if (AUTO_REFUSE.test(rows.join(' '))) return undefined;
   return {
     at: first,
     start: first,
@@ -484,7 +487,11 @@ function codexSubject(
  * changed on screen — another command, another file, other choices — is a different id.
  */
 export function parsePermissionPrompt(pane: string): PermissionRequest | undefined {
-  const lines = pane.replaceAll('\r\n', '\n').trimEnd().split('\n');
+  const lines = pane
+    .replaceAll('\r\n', '\n')
+    .trimEnd()
+    .split('\n')
+    .map(row => row.replace(AUTO_REFUSE, ''));
   const rows = choiceRows(lines, Math.max(0, lines.length - OPTION_WINDOW_LINES));
   if (rows === undefined) return undefined;
   const first = (rows[0] as Row).index;
