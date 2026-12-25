@@ -93,13 +93,13 @@ export class SeatStore {
     );
   }
 
-  /** The ferrets of rebuild runs whose round is closed (every round of an ended run is): each is to be stopped, with its helpers. */
+  /** The ferrets a closed round of a rebuild run that GOES ON left: each is to be stopped, with its helpers. */
   async leftOver(): Promise<readonly UnendedSeat[]> {
     return unwrap(
       await this.db.page<UnendedSeat>(
         `SELECT r.task AS task, r.round AS round, r.ferret AS ferret, r.generation AS generation, r.lead AS lead
            FROM round_roles r JOIN round_runs p ON p.task = r.task JOIN rounds d ON d.task = r.task AND d.n = r.round
-          WHERE r.ended_at IS NULL AND d.state = 'closed' AND r.slot IN (SELECT slot FROM round_starts
+          WHERE r.ended_at IS NULL AND d.state = 'closed' AND p.state = 'active' AND p.generation = r.generation AND r.slot IN (SELECT slot FROM round_starts
                  WHERE task = r.task AND round = r.round AND ferret = r.ferret AND request_id LIKE 'rebuild:%')
           ORDER BY r.started_at LIMIT ?`,
         [PAGE],
