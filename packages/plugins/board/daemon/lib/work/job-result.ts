@@ -66,9 +66,7 @@ export const resultWords = (record: ResultRecord): { readonly premise: string; r
       ? ''
       : [`Small notes (${String(record.notes.length)}):`, ...shown, ...(more > 0 ? [`...and ${String(more)} more.`] : [])].join('\n');
   return {
-    premise: premiseOf(record)
-        ? 'One other ferret reviewed it.'
-        : 'Finished without a loop.',
+    premise: premiseOf(record),
     context: [said, checks, notes].filter(part => part !== '').join('\n\n'),
   };
 };
