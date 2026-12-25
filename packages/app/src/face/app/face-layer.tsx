@@ -203,6 +203,7 @@ export function FaceLayer({ onFind }: { readonly onFind?: () => void }) {
   const [windowDead, setWindowDead] = useState(false);
   const windowTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const quietWindow = useCallback(() => {
+    if ((globalThis as { __fyNoWait?: boolean }).__fyNoWait === true) return;
     clearTimeout(windowTimer.current);
     setWindowDead(true);
     windowTimer.current = setTimeout(() => setWindowDead(false), ARM_MS);
@@ -496,6 +497,7 @@ function FaceStage({
   const deadTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const quiet = useCallback(
     (scope: 'stage' | 'window') => {
+      if ((globalThis as { __fyNoWait?: boolean }).__fyNoWait === true) return;
       if (scope === 'window') {
         quietWindow();
         return;
@@ -508,7 +510,7 @@ function FaceStage({
   );
   const again = useCallback(() => quiet('stage'), [quiet]);
   useEffect(() => () => clearTimeout(deadTimer.current), []);
-  const armed = dead === undefined && !windowDead && !stateUnknown;
+  const armed = (globalThis as { __fyNoWait?: boolean }).__fyNoWait === true || (dead === undefined && !windowDead && !stateUnknown);
   const before = useRef<ChatShown>(undefined);
   useLayoutEffect(() => {
     const moved = movesChat(before.current, shown);

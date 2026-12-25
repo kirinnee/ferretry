@@ -1,0 +1,25 @@
+<!-- fy face 1 -->
+<title>Flood</title>
+<style>
+  main {
+    height: 100%;
+    padding: 24px;
+    background: var(--bg);
+    color: var(--fg);
+  }
+</style>
+<script type="fy/face">
+  // Says "close" far more often than a face may: the frame ends the look for flooding. It starts 12 s after any ferret changed its state
+  // (the one in the walk changes it when it is asked, and its card stands long before that).
+  let base = null;
+  let hotAt = 0;
+  face(({ ferrets }) => {
+    const mark = ferrets.map(f => `${f.id}:${f.state}`).join('|');
+    if (base === null) base = mark;
+    else if (mark !== base && hotAt === 0) hotAt = Date.now();
+    return `<main><p>${ferrets.length} ferrets</p></main>`;
+  });
+  every(0.1, () => {
+    if (hotAt !== 0 && Date.now() - hotAt > 12000) for (let i = 0; i < 600; i += 1) close();
+  });
+</script>
