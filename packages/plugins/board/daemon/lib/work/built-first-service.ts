@@ -29,6 +29,7 @@ import {
   turnWrites,
 } from './built-first.ts';
 import { type ItemApplied, type ItemState, LEAVE_OPEN, type OpenItem } from './no-review-service.ts';
+import type { HisPress } from './his-press.ts';
 import type { RoundsHere } from './no-rounds.ts';
 import type { PlanWords } from './tiny-change.ts';
 import type { ReviewStanding } from './review-gate.ts';
@@ -82,6 +83,8 @@ export interface BuiltFirstPorts {
   };
   /** What the owner wrote to this ferret about this task. Rejects when it cannot be read. */
   readonly ownerOn: (ferret: string, task: Task) => Promise<readonly string[]>;
+  /** His "Build it" that is the yes to the plan of this task already. */
+  readonly hisPress: (ferret: string, task: Task) => Promise<HisPress | undefined>;
   readonly note: (id: TaskId, text: string, requestId: string) => Promise<void>;
   /** One message to a ferret, once per key; `about` says whether it hands work over, for a ferret that is stopped by then. */
   readonly tell: (ferret: string, text: string, key: string, about: AlertAbout) => Promise<void>;
@@ -173,13 +176,27 @@ export class BuiltFirstService {
       if (here === undefined || here.kind === 'unknown') return undefined;
       if ((await this.ports.started(task.id)) !== false) return undefined;
     }
-    return await this.caseFacts(task, who, here);
+    return await this.caseFacts(task, kind, who, here);
   }
 
   /** `here`: what the look at the rounds said; `undefined` when they are switched off. */
-  private async caseFacts(task: Task, who: TurnFerret, here: RoundsHere | undefined): Promise<CaseFacts> {
+  private async caseFacts(
+    task: Task,
+    kind: BuiltFirst,
+    who: TurnFerret,
+    here: RoundsHere | undefined,
+  ): Promise<CaseFacts> {
     const noRounds = here === undefined ? 'off' : here.kind === 'none' ? here.why : undefined;
-    return { ...(noRounds === undefined ? {} : { noRounds }), roundStart: await this.ports.roundStart(task, who) };
+    // Not read is not there: the steps then end with his yes, and `fy task spec` looks again.
+    const press =
+      kind === 'before'
+        ? await this.ports.hisPress(task.assignee ?? task.owner, task).catch(() => undefined)
+        : undefined;
+    return {
+      ...(noRounds === undefined ? {} : { noRounds }),
+      ...(press === undefined ? {} : { press }),
+      roundStart: await this.ports.roundStart(task, who),
+    };
   }
 
   /** Whether a review can run for a task; `undefined` when the rounds are switched off. */
@@ -192,7 +209,7 @@ export class BuiltFirstService {
     const lead = task.assignee ?? task.owner;
     const who = (await this.ports.ferret(lead)) ?? { name: lead, folder: '<path>', helper: false };
     const here = await this.roundsOf(task);
-    const text = builtFirstMessage('before', task, await this.caseFacts(task, who, here));
+    const text = builtFirstMessage('before', task, await this.caseFacts(task, 'before', who, here));
     // Nobody is told to take commits back on a guess: only where it is known that rounds build it again.
     return { text, rounds: here?.kind === 'possible' };
   }

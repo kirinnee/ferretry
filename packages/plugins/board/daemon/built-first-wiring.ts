@@ -15,6 +15,7 @@ import {
   type WorkStageRequest,
 } from '../contract/index.ts';
 import { GitChangeRead } from './adapters/change-read.ts';
+import { OwnerAnswers } from './adapters/owner-answers.ts';
 import { ConversationLedger } from './adapters/owner-said.ts';
 import { AsksSpecAsks } from './adapters/spec-asks.ts';
 import type { UnreviewedAsks } from './adapters/unreviewed-asks.ts';
@@ -27,6 +28,7 @@ import type { RoundsHere } from './lib/work/no-rounds.ts';
 import { finished } from './lib/work/no-rounds.ts';
 import type { RealChange } from './lib/work/real-change.ts';
 import { NO_ROUNDS_REASON, type ReviewStanding, roundStartLine } from './lib/work/review-gate.ts';
+import { type HisPress, hisPressFor, smallAndSafe } from './lib/work/his-press.ts';
 import { specEntry } from './lib/work/spec-service.ts';
 import type { WorkHost, WorkPorts, WorkService } from './lib/work/stage-service.ts';
 import { tinyWiring } from './tiny-wiring.ts';
@@ -38,7 +40,10 @@ export interface BuiltFirstNeeds {
   readonly asks: AsksApiV2;
   readonly kernel: Pick<KernelPorts, 'spawn' | 'roots'>;
   readonly ferrets: Pick<FerretsApi, 'get' | 'workFolder'>;
-  readonly store: { get(id: TaskId, options?: { readonly tail?: number }): Promise<Task | undefined> };
+  readonly store: {
+    get(id: TaskId, options?: { readonly tail?: number }): Promise<Task | undefined>;
+    read(scope: 'all'): Promise<{ readonly cards: readonly Task[] }>;
+  };
   readonly machineId: () => string | undefined;
   readonly focus: {
     focusOf(ferret: string): Promise<TaskRef | null>;
@@ -105,7 +110,15 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
       : { name: found.name, folder, helper: false, ...(found.runtime === undefined ? {} : { runtime: found.runtime }) };
   };
 
-  const ledger = new ConversationLedger(needs.conversation);
+  const answers = new OwnerAnswers(needs.asks);
+  const ledger = new ConversationLedger(needs.conversation, answers);
+  /** His "Build it" that is the yes to the task's plan. Not when he wrote to the ferret after it: that may change what he wants. */
+  const hisPress = async (task: Task, ferret: string): Promise<HisPress | undefined> => {
+    const presses = await answers.presses(ferret, task);
+    if (presses.length === 0) return undefined;
+    const press = hisPressFor(task, presses, (await needs.store.read('all')).cards, ferret);
+    return press === undefined || (await ledger.wroteSince(ferret, press.at)) ? undefined : press;
+  };
   const plans = new AsksSpecAsks(needs.asks);
 
   /** Once the task has begun on his word: his sentence goes into its history, and a plan that still waited for his yes asks nothing more. The move stands whatever fails here. */
@@ -151,6 +164,8 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
     ferret: ferretOf,
     pointsAt: async (ferret, opener, prefix) => await ledger.pointsAt(ferret, opener, prefix),
     ownerOn: async (ferret, task) => await ledger.ownerOn(ferret, task),
+    hisPress: async (ferret, task) =>
+      task.work.triage === undefined || smallAndSafe(task) ? await hisPress(task, ferret) : undefined,
     boardOn: needs.boardOn,
     skipped: async ferret => (await needs.focus.skipOf(ferret)) !== null,
     tail: needs.tail,
@@ -193,7 +208,10 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
               ? `${name} changed files in its folder, but ${ref} has no plan you said yes to.`
               : `Your yes to the plan of ${ref} stands, but its rounds were never started.`,
             `The Board sent ${name} back twice, and nothing came of it. What was written is still there.`,
-          ].join('\n'),
+          ]
+            // As a list: the page runs plain lines together.
+            .map(line => `- ${line}`)
+            .join('\n'),
           whereWeAre: `${ref} stands where it was, and nobody else is looking at it.`,
           presses: [
             {
@@ -237,6 +255,10 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
         async asked => await needs.work.move(id, asked, caller, requestId),
       )) satisfies WorkService['move'],
     tinyDone: tiny.done,
+    /** What the owner wrote to a ferret, in the chat and on his agenda: ONE reader, so nobody makes a second one that misses the agenda. */
+    ledger,
+    /** His "Build it" that is the yes to a plan of this task already: `fy task spec` looks for it (`his-press.ts`). */
+    hisPress,
     /**
      * Before a stage move is written: what the review gate asks first, then whether a move to work stands on the owner's own word.
      * Then it answers what is left to do once the move is written: his sentence goes into the task's history,
