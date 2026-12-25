@@ -73,3 +73,16 @@ prints them on one page), and the messages it still owes a reply to. The text is
   resume: that is a fresh start, and a fresh start prints nothing (a first start must not either; a hook cannot tell the two apart).
 - A hook that cannot reach `fy` (missing, failing, silent for 4 s) prints the plain re-read sentence instead, with the same true
   opening, and always exits 0.
+
+### What the texts name, and why not `fy logs --turn`
+
+- **The assignment is a file**: the text names `<ferret's session folder>/turns/turn-001.md` (only if it is there: a ferret started by hand
+  may have none). The folder is `FY_HOME` + `state/ferrets/sessions/` + the ferret's id (Claude's hook builds it from `FY_HOME` and
+  `FY_SESSION_ID`; Codex's prompt takes it from the launch's readable folders and says so when a launch has none). `fy logs <id> --turn 1`
+  is NOT named any more: the reader finds a turn only where the transcript says one **started**, which Claude's transcript never does
+  (every Claude ferret got `turn_partition_unavailable`, measured on a server), and it counts from zero where Codex's does, so for Codex
+  `--turn 1` was the second turn, not the assignment.
+- **After a `/clear`, the long messages are files too**: Ferretry follows the ferret into the NEW conversation, so `fy transcript <id> --tail`
+  shows only what came after the clear. The text names `turns/turn-002.md` and later and `channel/queued-*.md` (read the newest first),
+  keeps the transcript line with what it shows, and says plainly that short messages sent before the clear are not listed anywhere. After
+  a compaction the conversation is the same one, so its transcript line is unchanged.

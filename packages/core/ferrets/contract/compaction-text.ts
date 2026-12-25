@@ -13,9 +13,35 @@
  */
 
 import type { LaunchPart } from './kinds/launch.ts';
+import {
+  FERRET_CHANNEL_FOLDER,
+  FERRET_SESSIONS_FOLDER,
+  FERRET_TURNS_FOLDER,
+  ferretTurnFile,
+  ferretTurnFileName,
+} from './sessions-root.ts';
 
 /** The session id placeholder in {@link COMPACTION_REABSORB_LINES}: a `printf` conversion, replaced by the harness. */
 export const COMPACTION_SESSION_PLACEHOLDER = '%s';
+
+/**
+ * The placeholder for the ferret's own session folder (absolute), where its turn documents and queued messages are files it may
+ * read. Each harness fills it its own way: Claude's hook from `FY_HOME` and `FY_SESSION_ID`, Codex's prompt from the launch's readable
+ * folders. `fy logs --turn` is not how a ferret reads its first turn again: the reader finds a turn only where the transcript says
+ * one STARTED, which Claude's does not, and counts from zero where Codex's does.
+ */
+export const COMPACTION_FOLDER_PLACEHOLDER = '%F';
+
+const FOLDER = COMPACTION_FOLDER_PLACEHOLDER;
+
+/** The assignment item: the first turn is a file in the ferret's own session folder. */
+const ASSIGNMENT_ITEM = `Your assignment: read the file \`${FOLDER}/${ferretTurnFile(1)}\` if it is there (it is your first turn and names what to do) and follow it.`;
+
+/** The owed-messages item. After a `/clear` the transcript is the NEW conversation, so the long messages sent since are named as files. */
+const owedItem = (cause: ContextLoss): string =>
+  cause === 'clear'
+    ? `Messages you still owe a reply to: the long ones sent to you are files, \`${FOLDER}/${FERRET_TURNS_FOLDER}/${ferretTurnFileName(2)}\` and any later turn, and \`${FOLDER}/${FERRET_CHANNEL_FOLDER}/queued-*.md\` (list them, read the newest first); \`fy transcript %s --tail\` shows only what came after the clear, and short messages sent before it are not listed anywhere, so ask whoever may be waiting for you. Answer with \`fy reply <id> <text>\`.`
+    : 'Messages you still owe a reply to: `fy transcript %s --tail`, then answer with `fy reply <id> <text>`.';
 
 /**
  * What a plugin adds to the two texts while it is on, in its own words (Board: a ferret's task, which the `work` switch
@@ -59,11 +85,11 @@ export const compactionReabsorbTemplate = (
   compactionOpening(cause),
   'Before you continue, take back in everything you still owe:',
   ...[
-    'Your assignment: read your first turn again with `fy logs %s --turn 1`; it names the turn file to read and follow.',
+    ASSIGNMENT_ITEM,
     ...(extras === undefined ? [] : [extras.reabsorb]),
     'Your topics, if you have any: `fy agenda all` prints them with every open item on one page; `fy topic ls` marks yours; `fy topic show <id>` for each of yours, `fy topic agenda show <id>` for each item.',
     'Your other open agenda items: `fy agenda ls`, then `fy agenda show <id>` for each.',
-    'Messages you still owe a reply to: `fy transcript %s --tail`, then answer with `fy reply <id> <text>`.',
+    owedItem(cause),
   ].map((item, at) => `${at + 1}. ${item}`),
   'Then carry on with your next step. Do not ask the owner for what your assignment or agenda already says.',
 ];
@@ -78,10 +104,10 @@ export const compactionPageTemplate = (
   cause: ContextLoss = 'compact',
 ): { readonly before: readonly string[]; readonly after: readonly string[] } => {
   const items = [
-    'Your assignment: read your first turn again with `fy logs %s --turn 1`; it names the turn file to read and follow.',
+    ASSIGNMENT_ITEM,
     ...(extras === undefined ? [] : [extras.reabsorb]),
     'Your topics and your open agenda items are printed below, as of now; `fy agenda all` prints them again.',
-    'Messages you still owe a reply to: `fy transcript %s --tail`, then answer with `fy reply <id> <text>`.',
+    owedItem(cause),
   ].map((item, at) => `${at + 1}. ${item}`);
   return {
     before: [
@@ -110,5 +136,13 @@ export const COMPACTION_REABSORB_LINES = compactionReabsorbTemplate();
 export const COMPACTION_KEEP_LINES = compactionKeepLines();
 
 /** The re-read lines with the placeholder replaced by `session`. */
-export const compactionReabsorbLines = (session: string, extras?: CompactionExtras): readonly string[] =>
-  compactionReabsorbTemplate(extras).map(line => line.replaceAll(COMPACTION_SESSION_PLACEHOLDER, session));
+export const compactionReabsorbLines = (
+  session: string,
+  extras?: CompactionExtras,
+  folder?: string,
+): readonly string[] =>
+  compactionReabsorbTemplate(extras).map(line =>
+    line
+      .replaceAll(COMPACTION_FOLDER_PLACEHOLDER, folder ?? `<your Ferretry home>/${FERRET_SESSIONS_FOLDER}/${session}`)
+      .replaceAll(COMPACTION_SESSION_PLACEHOLDER, session),
+  );

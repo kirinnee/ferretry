@@ -1,8 +1,15 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { describe, it } from 'bun:test';
-import type { LaunchPart } from '@ferretry/core-ferrets/contract';
+import {
+  FERRET_CHANNEL_FOLDER,
+  FERRET_SESSIONS_FOLDER,
+  FERRET_TURNS_FOLDER,
+  type LaunchPart,
+  ferretTurnFile,
+  ferretTurnFileName,
+} from '@ferretry/core-ferrets/contract';
 import should from 'should';
 import { homeText } from '../../daemon/lib/harness/launch.ts';
 import {
@@ -32,6 +39,9 @@ async function run(command: string, env: Record<string, string>): Promise<{ code
 
 const SECRET = 'sk-ant-secret-value-1234';
 
+/** The ferret's session folder as the hook spells it with no `FY_HOME` in the pane: a plain stand-in for the home. */
+const folderOf = (id: string, home = '<your Ferretry home>'): string => `${home}/${FERRET_SESSIONS_FOLDER}/${id}`;
+
 describe('the compaction hooks in the fixed layer', () => {
   it('prints, after a compaction, the assignment, the agenda and the owed messages with the 5.0 verbs and this ferretâ€™s id, and no verb the work switch turns off', async () => {
     const { code, out, err } = await run(CLAUDE_REABSORB_COMMAND, { FY_SESSION_ID: 'sess-42', FY_TOKEN: SECRET });
@@ -40,7 +50,7 @@ describe('the compaction hooks in the fixed layer', () => {
     for (const needle of [
       'You were just compacted',
       'session sess-42',
-      'fy logs sess-42 --turn 1',
+      `${folderOf('sess-42')}/${ferretTurnFile(1)}`,
       'Your assignment',
       'Your topics, if you have any',
       'fy topic ls',
@@ -64,7 +74,7 @@ describe('the compaction hooks in the fixed layer', () => {
   it('still prints, with a plain stand-in, in a pane that has no session id', async () => {
     const { code, out } = await run(CLAUDE_REABSORB_COMMAND, {});
     should(code).equal(0);
-    should(out).containEql('fy logs <your session id> --turn 1');
+    should(out).containEql(`${folderOf('<your session id>')}/${ferretTurnFile(1)}`);
   });
 
   it('prints before a compaction what the summary must keep, and nothing secret', async () => {
@@ -83,7 +93,7 @@ describe('the compaction hooks in the fixed layer', () => {
 const BASE_REABSORB = [
   'You were just compacted, so part of your earlier context is gone. This is session sess-42.',
   'Before you continue, take back in everything you still owe:',
-  '1. Your assignment: read your first turn again with `fy logs sess-42 --turn 1`; it names the turn file to read and follow.',
+  `1. Your assignment: read the file \`${folderOf('sess-42')}/${ferretTurnFile(1)}\` if it is there (it is your first turn and names what to do) and follow it.`,
   '2. Your board task, if you have one: `fy task show <task id>` (add --yaml for the editable form); if you do not know the id, `fy board status` says whether the board is on.',
   '3. Your topics, if you have any: `fy agenda all` prints them with every open item on one page; `fy topic ls` marks yours; `fy topic show <id>` for each of yours, `fy topic agenda show <id>` for each item.',
   '4. Your other open agenda items: `fy agenda ls`, then `fy agenda show <id>` for each.',
@@ -166,7 +176,7 @@ describe('the re-read hook hands over `fy agenda all`, and falls back to todayâ€
         should(code).equal(0);
         should(err).equal('');
         should(out).containEql('This is session sess-42.');
-        should(out).containEql('fy logs sess-42 --turn 1');
+        should(out).containEql(`${folderOf('sess-42')}/${ferretTurnFile(1)}`);
         should(out).containEql('fy transcript sess-42 --tail');
         should(out).containEql('Your topics and your open agenda items are printed below');
         should(out).containEql('A107  [choice]  ANSWERED, your turn');
@@ -280,7 +290,7 @@ describe('the page after a /clear (the hook with the matcher clear)', () => {
         'Your context was cleared, so all of your earlier context is gone. This is session sess-42.',
       );
       should(out).not.containEql('compacted');
-      should(out).containEql('fy logs sess-42 --turn 1');
+      should(out).containEql(`${folderOf('sess-42')}/${ferretTurnFile(1)}`);
       should(out).containEql('A107  [choice]  ANSWERED, your turn');
       should(out).containEql('fy transcript sess-42 --tail');
       should(out).not.containEql('%s');
@@ -353,7 +363,7 @@ describe('the page after a /clear (the hook with the matcher clear)', () => {
     should(off.out).not.match(/\bfy (?:task|board)\b/u);
   });
 
-  it('costs next to nothing for a ferret with nothing open: the lines around an empty page stay under 850 bytes (741 measured: about 130 words)', async () => {
+  it('costs next to nothing for a ferret with nothing open: the lines around an empty page stay under 1,700 bytes', async () => {
     // The page an empty ferret gets is core Asks's own sentence (its own test pins it); the hook adds only the framing around it.
     const EMPTY =
       'You hold no open topics or items. A lead records work with `fy topic new --file t.yaml`; a helper tells its lead.';
@@ -367,8 +377,48 @@ describe('the page after a /clear (the hook with the matcher clear)', () => {
       const { out } = await run(CLAUDE_CLEAR_COMMAND, { FY_SESSION_ID: 'mwk9aqzd-bd4e1844', PATH: path });
       const bytes = Buffer.byteLength(out);
       should(out).containEql(EMPTY);
-      should(bytes).be.below(850);
+      should(bytes).be.below(1_700);
     });
+  });
+
+  it('names no `fy logs`, and every path it names is a file a ferret can open in its own session folder (after a clear and after a compaction)', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'hook-home-'));
+    try {
+      const id = 'mwk9aqzd-bd4e1844';
+      const folder = `${home}/${FERRET_SESSIONS_FOLDER}/${id}`;
+      await mkdir(`${folder}/${FERRET_TURNS_FOLDER}`, { recursive: true });
+      await mkdir(`${folder}/${FERRET_CHANNEL_FOLDER}`, { recursive: true });
+      await writeFile(`${folder}/${ferretTurnFile(1)}`, 'Do the made-up task.\n');
+      await writeFile(`${folder}/${FERRET_TURNS_FOLDER}/${ferretTurnFileName(2)}`, 'A later long message.\n');
+      await writeFile(`${folder}/${FERRET_CHANNEL_FOLDER}/queued-abc.md`, 'A queued long message.\n');
+      await withPage(async path => {
+        for (const command of [CLAUDE_CLEAR_COMMAND, CLAUDE_REABSORB_COMMAND]) {
+          const { code, out } = await run(command, { FY_SESSION_ID: id, FY_HOME: home, PATH: path });
+          should(code).equal(0);
+          should(out).not.containEql('fy logs');
+          should(out).not.containEql('%F');
+          const named = [...out.matchAll(/`(\/[^`]+)`/gu)].map(each => each[1] ?? '');
+          should(named).containEql(`${folder}/${ferretTurnFile(1)}`);
+          for (const file of named.filter(each => !each.includes('*')))
+            should(await Bun.file(file).exists()).equal(true);
+          for (const glob of named.filter(each => each.includes('*'))) {
+            const pattern = new RegExp(`^${basename(glob).replaceAll('.', '\\.').replaceAll('*', '.*')}$`, 'u');
+            should((await readdir(dirname(glob))).filter(name => pattern.test(name))).not.eql([]);
+          }
+        }
+        // After a clear the later files are named and the transcript line says what it shows; after a compaction it is the old line.
+        const cleared = (await run(CLAUDE_CLEAR_COMMAND, { FY_SESSION_ID: id, FY_HOME: home, PATH: path })).out;
+        should(cleared).containEql(`${folder}/${FERRET_TURNS_FOLDER}/${ferretTurnFileName(2)}`);
+        should(cleared).containEql(`${folder}/${FERRET_CHANNEL_FOLDER}/queued-*.md`);
+        should(cleared).containEql('shows only what came after the clear');
+        should(cleared).containEql('short messages sent before it are not listed anywhere');
+        const compacted = (await run(CLAUDE_REABSORB_COMMAND, { FY_SESSION_ID: id, FY_HOME: home, PATH: path })).out;
+        should(compacted).containEql(`fy transcript ${id} --tail`);
+        should(compacted).not.containEql('shows only what came after the clear');
+      });
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
   });
 
   it('leaves the compaction text as it was', async () => {

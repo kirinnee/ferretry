@@ -132,7 +132,6 @@ describe('the compaction hooks in the fixed layer', () => {
       'agenda all',
       'agenda ls',
       'agenda show',
-      'logs',
       'reply',
       'topic agenda show',
       'topic ls',

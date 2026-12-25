@@ -21,6 +21,7 @@ import {
   type ContextLoss,
   COMPACTION_KEEP_LINES,
   COMPACTION_REABSORB_LINES,
+  FERRET_SESSIONS_FOLDER,
   compactionKeepLines,
   compactionPageTemplate,
   compactionReabsorbTemplate,
@@ -49,7 +50,17 @@ export const CLAUDE_REABSORB_LINES = COMPACTION_REABSORB_LINES;
 /** What the summary must keep, printed before the compaction. */
 export const CLAUDE_KEEP_LINES = COMPACTION_KEEP_LINES;
 
+/** `printf` argument for the ferret's own session folder: `FY_HOME` (every launch hands the pane) + the folder Ferrets keeps sessions in + the id. */
+const FOLDER = `"\${FY_HOME:-<your Ferretry home>}/${FERRET_SESSIONS_FOLDER}/\${FY_SESSION_ID:-<your session id>}"`;
+
 const print = (lines: readonly string[], args: string): string => `printf '${lines.join('\\n')}\\n' ${args}; exit 0`;
+
+/** The lines as a `printf` format and its arguments, in the order the placeholders stand: `%s` is the session id, `%F` the session folder. */
+const spell = (lines: readonly string[]): { readonly format: string; readonly args: string } => {
+  const text = lines.join('\n');
+  const args = [...text.matchAll(/%[sF]/gu)].map(each => (each[0] === '%F' ? FOLDER : SESSION)).join(' ');
+  return { format: text.replaceAll('%F', '%s').replaceAll('\n', '\\n'), args };
+};
 
 export const CLAUDE_KEEP_COMMAND = print(CLAUDE_KEEP_LINES, '');
 
@@ -64,13 +75,12 @@ const PAGE_WAIT_SECONDS = 4;
  */
 const reabsorbCommand = (extras?: CompactionExtras, cause: ContextLoss = 'compact'): string => {
   const { before, after } = compactionPageTemplate(extras, cause);
-  const args = (count: number): string => Array.from({ length: count }, () => SESSION).join(' ');
-  const count = (lines: readonly string[]): number => lines.join('\n').split('%s').length - 1;
+  const [head, tail, plain] = [before, after, compactionReabsorbTemplate(extras, cause)].map(spell);
   return [
     // No `timeout` program is needed (a Mac has none): the command runs in the background and a second background job stops it.
     `page=""; out="$(mktemp 2>/dev/null)"; if [ -n "$out" ]; then fy agenda all >"$out" 2>/dev/null & job=$!; ( trap 'kill $nap; exit' TERM; sleep ${PAGE_WAIT_SECONDS} & nap=$!; wait $nap && kill $job ) >/dev/null 2>&1 & dog=$!; if wait $job; then page="$(cat "$out")"; fi; kill $dog >/dev/null 2>&1; rm -f "$out"; fi`,
-    `if [ -n "$page" ]; then printf '${before.join('\\n')}\\n' ${args(count(before))}; printf '%s\\n' "$page"; printf '${after.join('\\n')}\\n' ${args(count(after))}; exit 0; fi`,
-    print(compactionReabsorbTemplate(extras, cause), args(3)),
+    `if [ -n "$page" ]; then printf '${head?.format}\\n' ${head?.args}; printf '%s\\n' "$page"; printf '${tail?.format}\\n' ${tail?.args}; exit 0; fi`,
+    `printf '${plain?.format}\\n' ${plain?.args}; exit 0`,
   ].join('; ');
 };
 
