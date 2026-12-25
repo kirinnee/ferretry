@@ -168,8 +168,8 @@ export const CHECKS: readonly Check[] = [
   },
   {
     id: 'dead-monitor-waits-wreckage',
-    driven: 'later',
-    said: `A dead monitor, a declared wait overdue, a wait for a ferret that is gone, wreckage (${OWNER_WORDS})`,
+    driven: 'runs',
+    said: `A dead monitor, a declared wait overdue, a wait for a ferret that is gone, wreckage: SEEN and TOLD to the owner, nothing pressed, started or stopped (${OWNER_WORDS}; \`driven-sightings.ts\`)`,
     date: SAID,
   },
   {
