@@ -188,13 +188,18 @@ export function ferretsAdapter(ferrets: FerretsApi, restart?: RestartWatch): Rou
       );
       if (started.ok) return ok({ ferret: started.value });
       const sentence = started.error.reason;
-      return err(
-        'over' in started.error && started.error.over === true
-          ? { over: true as const, sentence }
-          : CERTAIN_REFUSALS.has(started.error.code)
-            ? { certain: true as const, sentence }
-            : sentence,
-      );
+      if ('over' in started.error && started.error.over === true) return err({ over: true as const, sentence });
+      if (CERTAIN_REFUSALS.has(started.error.code)) return err({ certain: true as const, sentence });
+      // The FIRST answer of a launch that failed carries no `over`: only the next ask of the same id hears it. Ferrets says exactly what
+      // `over` means (`failed`: recorded stopped, `start_failed`, no terminal held), so the loop asks, and a launch that failed is then ONE
+      // answer, not a refusal that wakes the lead. A read that fails or says anything else is today's answer: the next look hears `over`.
+      try {
+        const held = await ferrets.reservationOf(request.requestId);
+        if (held?.state === 'failed') return err({ over: true as const, sentence, launch: sentence });
+      } catch {
+        // Not read: the refusal stands as it was.
+      }
+      return err(sentence);
     },
     standing: async (ferret): Promise<RoleStanding> => {
       const summary = await ferrets.get(ferret as FerretId);

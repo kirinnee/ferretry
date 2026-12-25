@@ -320,3 +320,32 @@ export async function toReviewing(r: Rig, head: string, n = 1): Promise<string> 
   await r.ticks(1); // starts the reviewer
   return r.fakes.ferretOf(n, 'reviewer-0');
 }
+
+/** What a launch that failed says, as the real start gate words it (the first answer of the launch, and the stock answer of every later ask). */
+export const FAILED_LAUNCH =
+  "the ferret's assigned task was typed into its pane but its agent did not take it, so the ferret was stopped.";
+export const LAUNCH_OVER =
+  'this request id started a ferret whose launch was cut short and never ran, so nothing was started again: use a new request id to start another';
+
+/**
+ * The first `failures` launches of the rig FAIL (a program that showed no box in time). A request id whose launch failed answers `over` for ever
+ * after; a new id is a new launch. `first`: the answer to the launch itself, `over` (the adapter read the reservation: the launch's own
+ * sentence, marked) or `plain` (today's: a sentence only, the next ask hears `over`). A refusal the test sets (`startRefusal`) comes first and is
+ * no launch. Returns the request ids that were launched for real, in order.
+ */
+export function failingLaunches(r: Pick<Rig, 'fakes'>, failures: number, first: 'over' | 'plain' = 'over'): string[] {
+  const launched: string[] = [];
+  const dead = new Set<string>();
+  const good = r.fakes.ferrets.start;
+  r.fakes.ferrets.start = async request => {
+    if (r.fakes.startRefusal !== undefined) return err(r.fakes.startRefusal);
+    if (dead.has(request.requestId)) return err({ over: true as const, sentence: LAUNCH_OVER });
+    launched.push(request.requestId);
+    if (launched.length > failures) return await good(request);
+    dead.add(request.requestId);
+    return err(
+      first === 'over' ? { over: true as const, sentence: FAILED_LAUNCH, launch: FAILED_LAUNCH } : FAILED_LAUNCH,
+    );
+  };
+  return launched;
+}
