@@ -322,7 +322,7 @@ describe('Waiting on you', () => {
     expect(mounted.container.querySelector('[data-ask]')).toBeNull();
     await press(mounted.container, 'Confirm it’s you to see this');
     expect(mounted.container.querySelector('[data-ask="f1/A1"]')).not.toBeNull();
-    expect(w.calls.at(-1)?.quiet).toBe(false);
+    expect(w.calls.findLast(call => call.route === 'GET /v1/ferrets/:ferretId/agenda')?.quiet).toBe(false);
   });
 
   it('says in one quiet sentence that notices show only with the Agenda on: only when the plugin list says Agenda is not there, with the list empty or not', async () => {

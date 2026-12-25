@@ -18,6 +18,8 @@ export interface BoundAgendaContext {
   readonly subFerrets: SubFerretDirectory;
   /** The task a ferret works on: an ask that names none belongs to it. */
   readonly focus: { focusOf(ferret: string): Promise<{ readonly id: string } | null> };
+  /** The ferrets of a task; none while no plugin has tasks. */
+  readonly ferretsOf: (task: string) => Promise<readonly string[]>;
   /** Lineage and the Warden's own sessions, for what a ferret may read of a Warden notice. */
   readonly reach: FerretReach;
 }
@@ -71,6 +73,7 @@ export function agendaContext(source: AgendaContextSource): BoundAgendaContext {
       lineage: async id => await lineageOf(id),
     },
     focus: { focusOf: async id => (await board()?.focusOf(id)) ?? null },
+    ferretsOf: async task => (await board()?.ferretsOf?.(task)) ?? [],
     reach: {
       // The same rule as Ferrets' `mayTouch`: the ferret itself, or a ferret whose lead chain reaches it. A chain that
       // cannot be read is not a lineage.
