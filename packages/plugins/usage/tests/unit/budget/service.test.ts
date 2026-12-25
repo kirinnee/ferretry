@@ -886,6 +886,33 @@ describe('BudgetService, the limit notice closes by itself', () => {
     should(world.open.map(row => row.ref.split(':').at(-1))).eql(['h10000']);
   });
 
+  it('should not close a brand-new notice for good when the limit is lowered while a slow list is still out', async () => {
+    const world = freshWorld();
+    world.config = budgetOf(100);
+    const ledger = new Ledger();
+    ledger.spend('2026-10-30T09:00:00Z', 61);
+    const service = serviceOver(world, ledger);
+    let release: () => void = () => undefined;
+    world.openGate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const tick = async (): Promise<void> => await BudgetService.prototype.tick.call(service);
+    // Tick 1: $61 of a $100 limit; its closing asks Asks for the list, and Asks is slow.
+    await tick();
+    should(world.notices).have.length(0);
+    // The owner lowers the limit to $60: tick 2 stops the ferrets and raises the notice.
+    world.config = budgetOf(60);
+    await tick();
+    should(world.stopped).eql(['s1', 's2']);
+    should(world.notices).have.length(1);
+    should(world.open).have.length(1);
+    // The list answers late: it is judged by what stands NOW (past $60), not by tick 1's states ($100, not past it).
+    release();
+    await service.idle();
+    should(world.open).have.length(1);
+    should(world.closed).eql([]);
+  });
+
   it('should never let a list that Asks does not answer hold the hard limit: the next ticks still stop ferrets', async () => {
     const world = freshWorld();
     const ledger = new Ledger();

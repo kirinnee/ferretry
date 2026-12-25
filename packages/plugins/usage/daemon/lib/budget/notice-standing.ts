@@ -62,8 +62,6 @@ export function staleNoticeRefs(
       if (period === undefined || hard === undefined) return true;
       // The limit in effect is not the one the title names: the title is untrue whatever was spent.
       if (parsed.hardCents !== undefined && parsed.hardCents !== hardCents(hard)) return true;
-      // Past it now, in this very period: it holds.
-      if (period.level === 'over_hard' && period.span.endMs === parsed.resetsAtMs) return false;
       // An item of an earlier build names no amount: once the item of this build stands for the same period, it goes (they say one thing).
       if (
         parsed.hardCents === undefined &&
@@ -76,6 +74,8 @@ export function staleNoticeRefs(
         )
       )
         return true;
+      // Past it now, in this very period: it holds.
+      if (period.level === 'over_hard' && period.span.endMs === parsed.resetsAtMs) return false;
       // Not past it now. A partial reading is a floor of what was spent: it can prove a limit is still passed, never that it is not.
       return measured && !state.periods.daily?.partial && !state.periods.weekly?.partial;
     })
