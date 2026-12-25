@@ -1,8 +1,8 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import type { RepairPressed, Task, TaskId } from '../../../contract/index.ts';
-import { agendaTexts, checkItemWords } from '@ferretry/core-asks/contract/v2/testing';
-import { resultWiring, type ResultNeeds } from '../../../daemon/job-result-wiring.ts';
+import type { RepairPressed, ResultRepairTaker, Task, TaskId } from '../../../contract/index.ts';
+import { checkItemWords } from '@ferretry/core-asks/contract/v2/testing';
+import { type ResultNeeds, resultWiring } from '../../../daemon/job-result-wiring.ts';
 import { workTask } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
 
@@ -25,11 +25,13 @@ const job: Task = workTask(
 const PASS = { at: 5_000, words: 'It passed.', checks: ['unit tests'], notes: ['one unused import'] };
 const choose = (choice: string) => ({ answerId: 'a1', answer: { effect: 'choose', choice } }) as never;
 
-const rig = (repair?: ResultNeeds['repair']) => {
+const rig = (repair?: ResultRepairTaker['repair']) => {
   const seen = {
     items: [] as { entry: string; item: Record<string, unknown> }[],
     warned: [] as string[],
     noted: [] as { text: string; requestId: string }[],
+    /** Who repairs now: a test takes it away, as when Loops is switched off. */
+    repairs: repair,
   };
   const needs = {
     store: { workAt: async () => [], get: async () => job },
@@ -47,14 +49,14 @@ const rig = (repair?: ResultNeeds['repair']) => {
     tell: async () => undefined,
     warn: (message: string) => void seen.warned.push(message),
     note: async (_task: TaskId, text: string, requestId: string) => void seen.noted.push({ text, requestId }),
-    ...(repair === undefined ? {} : { repair }),
+    repairer: () => (seen.repairs === undefined ? undefined : { repair: seen.repairs }),
   } as unknown as ResultNeeds;
   return { seen, wiring: resultWiring(needs) };
 };
 
 describe('the result item of a loop, as the board wires it', () => {
   it('should raise it with "Repair them all" beside "Got it" when there are notes, and "Got it" alone without', async () => {
-    const { seen, wiring } = rig();
+    const { seen, wiring } = rig(async () => ({ kind: 'started', ferret: 'fixer' }));
     await wiring.handIn(ID, PASS);
     await wiring.handIn(ID, { ...PASS, at: 6_000, notes: [] });
     should(seen.items.map(each => (each.item.presses as { id: string }[]).map(press => press.id))).eql([
@@ -62,6 +64,24 @@ describe('the result item of a loop, as the board wires it', () => {
       ['got-it'],
     ]);
     should(seen.items[0]?.item).match({ recommended: 'got-it', about: 'Done' });
+  });
+
+  it('should list the notes and offer "Got it" alone while nobody here repairs them', async () => {
+    const { seen, wiring } = rig();
+    await wiring.handIn(ID, PASS);
+    const item = seen.items[0]?.item as { context: string; presses: { id: string }[] };
+    should(item.presses.map(press => press.id)).eql(['got-it']);
+    should(item.context).containEql('- one unused import');
+  });
+
+  it('should ask who repairs when the item is raised and again at the press, for Loops comes and goes', async () => {
+    const { seen, wiring } = rig();
+    seen.repairs = async () => ({ kind: 'started', ferret: 'fixer' });
+    await wiring.handIn(ID, PASS);
+    should((seen.items[0]?.item.presses as { id: string }[]).map(press => press.id)).eql(['got-it', 'repair-all']);
+    seen.repairs = undefined;
+    await wiring.apply('result:F1:5000', choose('repair-all'), true);
+    should(seen.noted[0]?.text).containEql('nobody repairs small notes on this machine');
   });
 
   it('should hold no command, path, file name or check name in what it raises', async () => {
@@ -93,7 +113,7 @@ describe('the result item of a loop, as the board wires it', () => {
     should(refused.seen.noted).eql([{ text: '"Repair them all" could not start: no runtime', requestId: 'repair-a1' }]);
     const none = rig();
     await none.wiring.apply('result:F1:5000', choose('repair-all'), true);
-    const idle = rig(async () => undefined);
+    const idle = rig(async (): Promise<RepairPressed> => ({ kind: 'nothing', why: 'there is nothing to repair' }));
     await idle.wiring.apply('result:F1:5000', choose('repair-all'), true);
     should(none.seen.warned.concat(idle.seen.warned)).eql([]);
   });
