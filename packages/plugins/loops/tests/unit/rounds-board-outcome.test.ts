@@ -91,7 +91,7 @@ describe('a breaker trip stalls the task and keeps it stalled', () => {
     const hold = world.store.cards.get('F12' as never)?.work.ownerHold;
     expect(hold?.ask).toBe(TRIP_KEY);
     expect(run.fakes.sent.find(each => each.sendId.endsWith(':trip'))?.message).toContain(
-      'one item on his agenda with three choices (More rounds | New spec | Drop it)',
+      'the owner has one item (More rounds | New spec | Drop it)',
     );
 
     // a start of rounds again is refused until the owner's disposition: the task is not at work

@@ -179,8 +179,8 @@ describe('the runner on rows that are not what it wrote', () => {
     r.fakes.end(r.fakes.ferretOf(1, 'verify-fnd-1')); // and ends with no proof: the finding stays a note
     await r.ticks(3);
     const told = r.fakes.sent.find(each => each.sendId === 'round:F12:g1:1:pass');
-    expect(told?.message).toContain('was NOT moved to built (the Board refused: its deadline has passed)');
-    expect(told?.message).toContain('1 finding(s) were code reading only and a verifier could not turn them');
+    expect(told?.message).toContain('NOT built (the Board refused: its deadline has passed): move it yourself');
+    expect(told?.message).toContain('1 small note: fy round show F12');
   });
 
   test('a round with only a low finding passes in round 1 with no verifier, and the pass says how many small notes were left', async () => {
@@ -198,7 +198,7 @@ describe('the runner on rows that are not what it wrote', () => {
     expect((await r.run())?.state).toBe('passed');
     expect(() => r.fakes.ferretOf(1, 'verify-fnd-1')).toThrow('no verify-fnd-1 was started');
     const told = r.fakes.sent.find(each => each.sendId === 'round:F12:g1:1:pass');
-    expect(told?.message).toContain('1 small note(s) were written down and not fixed');
+    expect(told?.message).toContain('1 small note: fy round show F12');
     expect(told?.message).toContain('fy round show F12');
   });
 
@@ -216,19 +216,19 @@ describe('the runner on rows that are not what it wrote', () => {
     };
 
     test('names the run’s own PR when repository, branch and the checked head agree', async () => {
-      expect(await noticeFor([pr(MINE, { revision: HEAD_A })])).toContain(`Pull request: ${MINE}.`);
+      expect(await noticeFor([pr(MINE, { revision: HEAD_A })])).toContain(`PR: ${MINE}.`);
     });
 
     test('says there is no live PR when the task has none', async () => {
       const notice = await noticeFor([]);
-      expect(notice).toContain('The task has no live pull request linked.');
-      expect(notice).not.toContain('none can be tied');
+      expect(notice).toContain('No pull request is linked.');
+      expect(notice).not.toContain('unclear');
     });
 
     test('says which when the task HAS PRs and none can be tied to this run: it does not claim there are none', async () => {
       const notice = await noticeFor([pr(MINE), pr('https://github.com/o/other/pull/8', { revision: HEAD_A })]);
-      expect(notice).toContain('2 live pull request link(s) but none can be tied to this run');
-      expect(notice).not.toContain('no live pull request');
+      expect(notice).toContain('Its pull request is unclear: find it.');
+      expect(notice).not.toContain('No pull request');
     });
   });
 

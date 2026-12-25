@@ -58,7 +58,6 @@ import {
   smallNotesOf,
   stepBackLine,
 } from '../../../contract/index.ts';
-import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
 import { busyCauseOf, busyToLead, startedToLead, type StuckRun, StepFailing } from './step-failing.ts';
 import type { RoleRecord, RoundMeta, RoundPatch, RoundRecord, RoundStore } from '../round-store.ts';
 import {
@@ -74,6 +73,7 @@ import {
 } from './assess.ts';
 import { type Checkpoint, CheckpointSchema, runCheckpoint } from './checkpoint.ts';
 import { stoppedWhen, tripKey, tripOutcome } from './breaker.ts';
+import { forLead, passWords, tripWords } from './lead-words.ts';
 import { passPull, runPullUrl } from './pull.ts';
 import { QUICK_FIX_SLOT, quickFixDue, quickFixPrompt, quickFixTools } from './quick-fix.ts';
 import { pendingName, verifierPrompt, verifyQueue, verifySlot } from './verify.ts';
@@ -560,7 +560,7 @@ export class RoundRunner {
       await ledger.progress(current, { noted: true });
     }
     if ((message.type !== 'text' || message.wake) && !entry.sent) {
-      const sent = await wake.send(entry.recipient, this.sendId(entry), `${entry.task}: ${text}`);
+      const sent = await wake.send(entry.recipient, this.sendId(entry), forLead(entry.task, text));
       if (!sent) return await ledger.progress(current, { tried: true });
       await ledger.progress(current, { sent: true });
     }
@@ -572,12 +572,14 @@ export class RoundRunner {
     moved: { readonly moved: boolean; readonly reason?: string },
     message: Extract<PendingEntry['message'], { type: 'trip' }>,
   ): string {
-    const head = `Rounds stopped ${stoppedWhen(entry.round)}: ${message.text}`;
-    if (!moved.moved)
-      return `${head} ${entry.task} was NOT moved to ${message.stage} (${moved.reason ?? 'the Board said no'}): move it yourself. Nobody was asked: the owner has no item for this, so tell him yourself what you need.`;
-    if (message.stage === 'stalled')
-      return `${head} ${entry.task} is now stalled, held for the owner: only the owner sends it back to work. The owner has one item on his agenda with three choices (More rounds | New spec | Drop it); do not start the rounds again until he answers, and you are told what he chose.`;
-    return `${head} ${entry.task} is now ${message.stage}: the task failed on its deadline. Nobody was asked and no item was raised: you decide what comes next (tell the owner, or write a new spec).`;
+    return tripWords({
+      task: entry.task,
+      when: stoppedWhen(entry.round),
+      text: message.text,
+      stage: message.stage,
+      moved: moved.moved,
+      ...(moved.reason === undefined ? {} : { reason: moved.reason }),
+    });
   }
 
   private passText(
@@ -585,24 +587,15 @@ export class RoundRunner {
     moved: { readonly moved: boolean; readonly reason?: string },
     message: Extract<PendingEntry['message'], { type: 'pass' }>,
   ): string {
-    const where =
-      message.pr !== null
-        ? `Pull request: ${message.pr}.`
-        : (message.prLinks ?? 0) === 0
-          ? 'The task has no live pull request linked.'
-          : `The task has ${String(message.prLinks)} live pull request link(s) but none can be tied to this run (its repository, its branch and the head it checked): find the right one yourself.`;
-    const board = moved.moved
-      ? `${entry.task} is moved to built.`
-      : `${entry.task} was NOT moved to built (${moved.reason ?? 'the Board said no'}): move it yourself.`;
-    const verify =
-      message.unverified === 0
-        ? ''
-        : ` ${String(message.unverified)} finding(s) were code reading only and a verifier could not turn them into a test or an input, so they are notes: read them with \`${SHOWN_COMMANDS.roundShow(entry.task)}\`.`;
-    const smallNotes =
-      (message.small ?? 0) === 0
-        ? ''
-        : ` ${String(message.small)} small note(s) were written down and not fixed (they do not block; the owner can have them repaired in one go): read them with \`${SHOWN_COMMANDS.roundShow(entry.task)}\`.`;
-    return `Rounds passed on ${message.sha} (round ${String(entry.round)}). ${board} ${where} Auto-merge is not armed. Merge only this exact commit: your topic's grant covers it, or the owner is asked (\`gh pr merge --squash --match-head-commit ${message.sha}\`); otherwise tell the owner it is ready.${verify}${smallNotes}`;
+    return passWords({
+      task: entry.task,
+      sha: message.sha,
+      moved: moved.moved,
+      ...(moved.reason === undefined ? {} : { reason: moved.reason }),
+      pr: message.pr,
+      prLinks: message.prLinks ?? 0,
+      notes: message.unverified + (message.small ?? 0),
+    });
   }
 
   // ── opening a round and starting its roles ──────────────────────────────────────────────────────────────────────────────
