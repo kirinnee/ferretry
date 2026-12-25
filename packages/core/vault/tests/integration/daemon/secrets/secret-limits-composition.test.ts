@@ -419,7 +419,7 @@ describe('the limits adapter when the kernel’s config service misbehaves, thro
 
   test('a write that loses a race with another edit is refused with a sentence to read the limits again', async () => {
     const { host } = await world(limited, {
-      config: real => ({ ...real, write: async () => ({ kind: 'conflict', etag: 'newer' }) as never }),
+      config: real => ({ ...real, writeAsOwner: async () => ({ kind: 'conflict', etag: 'newer' }) as never }),
     });
 
     const set = await host.request('PUT', '/v1/secrets/' + NAME + '/limits', { body: { hosts: ['api.groq.com'] } });
@@ -432,7 +432,7 @@ describe('the limits adapter when the kernel’s config service misbehaves, thro
     const { host } = await world(limited, {
       config: real => ({
         ...real,
-        write: async () =>
+        writeAsOwner: async () =>
           ({ kind: 'refused', reason: 'schema', issues: [{ path: 'hosts', message: 'hosts must be names' }] }) as never,
       }),
     });

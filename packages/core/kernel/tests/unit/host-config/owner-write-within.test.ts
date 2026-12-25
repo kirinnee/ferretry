@@ -174,7 +174,7 @@ describe('writeAsOwner within: the judge, the loosening hold and the owner check
       within: ['caps'],
     });
     expect(h.asked).toEqual([
-      { plugin: 'warden', path: 'warden.yaml', removal: false, sentences: ['raises the daily cap'] },
+      { plugin: 'warden', path: 'warden.yaml', removal: false, sentences: ['raises the daily cap'], ownSave: true },
     ]);
     expect(outcome).toMatchObject({ kind: 'written', loosened: ['raises the daily cap'] });
     expect(h.port.file(wardenDef)).toEqual({ ...DEFAULTS, caps: { daily: 8, price: 2 } });

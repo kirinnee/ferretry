@@ -529,9 +529,9 @@ describe('5) a login’s budget removed, and one added', () => {
 describe('6) the time zone is its OWN, second call', () => {
   test('the budget is in effect at once and the zone alone asks for a passkey: the answer of each says which half is in effect', async () => {
     const m = await machine();
+    await m.unlock();
     await m.prove(STEP_UP_ACTS.loosenConfig);
     // A budget lowered first (in effect) …
-    await m.unlock();
     const first = await m.patch('unlocked-phone', { login: 'beta', budget: BETA_DAILY_LOWER });
     expect([first.status, first.json.outcome]).toEqual([200, 'applied']);
     expect(first.json.timeZone).toBeUndefined();
