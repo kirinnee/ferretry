@@ -12886,6 +12886,35 @@ async function s110(rig: Rig, w: World): Promise<void> {
         'sent its lead a report after its last input, then rests: NEVER a word',
         `RUN: fy send ${lead} 'report: my part is done' ; SAY: waiting`,
       );
+      await make(
+        'h-other',
+        'a plain helper that asks h-giver a question (not the lead of h-giver)',
+        'SAY: other standing by',
+      );
+      await make(
+        'h-giver',
+        'asked by a ferret that is NOT its lead, it answers THAT ferret (not its lead): quiet, never pushed',
+        'SAY: ready',
+      );
+      const hOther = made['h-other']?.id;
+      const hGiver = made['h-giver']?.id;
+      const hQuiet = made['h-quiet']?.id;
+      if (hOther !== undefined && hGiver !== undefined) {
+        await sleep(10_000);
+        const q = await rig.sayAs(
+          m,
+          hOther,
+          `RUN: fy send ${hGiver} "RUN: fy send ${hOther} 'my answer to you, not to the lead'"`,
+        );
+        api.seen(`h-other asked h-giver: ${String(q.code)} ${flat(q.out + q.err).slice(0, 120)}`);
+      }
+      if (hQuiet !== undefined) {
+        await sleep(5000);
+        const t = await rig.sayAs(m, lead, `RUN: fy send ${hQuiet} --kind fyi 'thank you'`);
+        api.seen(
+          `the lead sent h-quiet a 'thank you' (--kind fyi): ${String(t.code)} ${flat(t.out + t.err).slice(0, 120)}`,
+        );
+      }
       api.seen(
         `helpers: ${JSON.stringify(made)}; lead ${lead}; started at +${String(Math.round((Date.now() - t0) / 1000))} s`,
       );
@@ -12913,7 +12942,7 @@ async function s110(rig: Rig, w: World): Promise<void> {
         for (const [key, h] of Object.entries(made)) {
           const chat = (await rig.api(m, 'GET', `/v1/${chatPath(h.id)}`)).text;
           const pushes = count(chat, /The Warden checked on you/giu);
-          const said = `pushes ${String(pushes)} | error words '${/cut off by an error of the service/iu.test(chat) ? 'yes' : 'no'}'`;
+          const said = `pushes ${String(pushes)} | error words '${/error of the service/iu.test(chat) ? 'yes' : 'no'}'`;
           if (last[key] !== said) {
             api.seen(`+${String(minute)} min ${key}: ${said}`);
             last[key] = said;
