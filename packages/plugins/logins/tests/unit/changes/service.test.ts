@@ -98,6 +98,17 @@ describe('LoginChangeService', () => {
     should(events).deepEqual([{ id: 'work', change: 'edited' }]);
   });
 
+  it('should take back only a login of a name nobody had: a file that is there, or waits for the owner, makes it no new one', async () => {
+    for (const absent of [true, false]) {
+      const { service } = world({ absent: () => absent, etag: async () => 'e' });
+      const add = await service.stage({ kind: 'login.add', id: 'amber', harness: 'claude-code', store: 'ferretry' });
+      await service.apply(add.id, 'route', 'phone');
+      const remove = await service.stage({ kind: 'login.remove', id: 'amber' });
+      should(await service.takesBack(remove.id, 'phone')).equal(absent);
+      should(await service.takesBack(remove.id, 'laptop')).equal(false);
+    }
+  });
+
   it('should say which file a change saves and which runtimes are on the login', async () => {
     const { service } = world({ usedBy: async () => ['alpha'] });
 

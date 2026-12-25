@@ -45,6 +45,12 @@ describe('taking back one’s own fresh add', () => {
     expect([fresh.takesBack('amber', ME, 'e1'), fresh.goneJustNow('amber')]).toEqual([false, false]);
   });
 
+  it('is used up as well when the removal did not go through and the file is still there', async () => {
+    const { fresh } = adds();
+    await fresh.takingBack('amber', async () => 'refused');
+    expect(fresh.takesBack('amber', ME, 'e1')).toBe(false);
+  });
+
   it('knows for an hour which logins were taken away', () => {
     const { clock, fresh } = adds();
     fresh.moved('amber', 'absent', true);
