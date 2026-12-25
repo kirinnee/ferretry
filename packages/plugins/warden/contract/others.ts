@@ -63,7 +63,7 @@ export interface LoginFactsApi {
   /**
    * Read these logins' usage NOW, once, because a move is about to be made to one of them (a ferret stands near its limit and
    * the number of its targets is too old). Never rejects. The free usage read only, on demand, at most once a minute for each
-   * login, nothing kept but the number; it never refreshes a token, and the terminal's own sign-in (`store: host`) is read too, when it is marked.
+   * login, nothing kept but the number; it never refreshes a token, and the Claude sign-in of the terminal (`store: host`) is read too, when both logins are marked; the terminal's Codex sign-in is never read.
    * Absent: a Logins without it, and the numbers stay as they were.
    */
   observeForMove?(loginIds: readonly string[]): Promise<void>;
