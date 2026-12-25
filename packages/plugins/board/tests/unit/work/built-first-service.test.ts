@@ -67,6 +67,7 @@ const world = (work: Partial<WorkBlock> = { stage: 'triage' }, over: Partial<Tas
     boardOn: true,
     stoppedAt: undefined as number | undefined,
     bounce: false,
+    casesFail: false,
     clock: Date.parse('2026-12-24T12:00:00.000Z'),
     cases: [] as readonly Task[],
     skipped: false,
@@ -92,7 +93,10 @@ const world = (work: Partial<WorkBlock> = { stage: 'triage' }, over: Partial<Tas
     boardOn: async () => now.boardOn,
     stoppedSince: async () => now.stoppedAt,
     nowMs: () => now.clock,
-    cases: async () => (now.task === undefined ? [] : now.cases.length > 0 ? now.cases : [now.task]),
+    cases: async () => {
+      if (now.casesFail) throw new Error('the board cannot be read');
+      return now.task === undefined ? [] : now.cases.length > 0 ? now.cases : [now.task];
+    },
     skipped: async () => now.skipped,
     tail: async () => now.tail,
     pointsAt: async () => now.pointsAt,
@@ -305,6 +309,17 @@ describe('a ferret that has stopped cannot be sent back: the owner has it, once'
       await w.service.tidy();
       expect(w.heard.raised).toEqual(asks ? [builtFirstEntry(ID, 'before')] : []);
     }
+  });
+
+  test('a look of the clock that cannot read the tasks says so once and goes on', async () => {
+    const w = world({ stage: 'triage' }, { history: told('before', 1) });
+    w.now.stoppedAt = minutesAgo(60);
+    w.now.casesFail = true;
+    await w.service.tidy();
+    expect(w.warned).toEqual([
+      'the stopped ferrets that left work nobody planned were not looked at: the board cannot be read',
+    ]);
+    expect(w.heard.raised).toEqual([]);
   });
 
   test('the clock leaves a task nobody was sent back for, and a ferret that runs, alone', async () => {
