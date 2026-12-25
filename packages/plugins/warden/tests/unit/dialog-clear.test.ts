@@ -1329,41 +1329,29 @@ it('skips a dialog key if connectivity fails during its frame read', async () =>
   should(h.memory()).eql({});
 });
 
-it('a guarded prompt hint preserves immediate delivery and queue fallback', async () => {
-  for (const allow of [false, true])
-    for (const accepts of [false, true]) {
-      const trace: string[] = [];
-      const pane = ferretClearPane(
-        {
-          harness: async () => {
-            trace.push('harness');
-            return {
-              deliver: async () => {
-                trace.push('deliver');
-                return { ok: accepts };
-              },
-              queue: async () => {
-                trace.push('queue');
-              },
-            } as never;
-          },
-          prompt: async () => undefined,
+it('a guarded prompt hint is said once through the verified send, and not at all while the guard says no', async () => {
+  for (const allow of [false, true]) {
+    const trace: string[] = [];
+    const pane = ferretClearPane(
+      {
+        harness: async () => {
+          trace.push('harness');
+          return {} as never;
         },
-        async () => {
-          trace.push('guard');
-          return allow;
-        },
-      );
-      pane.nudge('f1', 'try again');
-      await new Promise(resolve => setImmediate(resolve));
-      should(trace).eql(
-        allow
-          ? accepts
-            ? ['harness', 'guard', 'deliver']
-            : ['harness', 'guard', 'deliver', 'guard', 'queue']
-          : ['harness', 'guard'],
-      );
-    }
+        prompt: async () => undefined,
+      },
+      async () => {
+        trace.push('guard');
+        return allow;
+      },
+      async () => {
+        trace.push('say');
+      },
+    );
+    pane.nudge('f1', 'try again', 'k');
+    await new Promise(resolve => setImmediate(resolve));
+    should(trace).eql(allow ? ['guard', 'say'] : ['guard']);
+  }
 });
 
 it('keeps the receipt of a dialog key completed just before an outage', async () => {
@@ -1512,27 +1500,24 @@ it('r1-3 probes outside the dialog conditional confirmation budget', async () =>
   expect(probes).toBe(0);
   expect(pane.state.pressed).toEqual(['Escape']);
 });
-it('r1-7 keeps the automatic hint queued when online immediate delivery fails', async () => {
+it('r1-7 says the automatic hint ONCE when the pane is busy: queueing is the verified send\u2019s own business', async () => {
   const trace: string[] = [];
   const pane = ferretClearPane(
     {
-      harness: async () =>
-        ({
-          deliver: async () => {
-            trace.push('deliver');
-            return { ok: false };
-          },
-          queue: async () => {
-            trace.push('queue');
-          },
-        }) as never,
+      harness: async () => {
+        trace.push('harness');
+        return {} as never;
+      },
       prompt: async () => undefined,
     },
     async () => true,
+    async (_id, text, sendId) => {
+      trace.push(`say:${text}:${sendId}`);
+    },
   );
-  pane.nudge('f1', 'try again');
+  pane.nudge('f1', 'try again', 'k');
   await new Promise(resolve => setImmediate(resolve));
-  expect(trace).toEqual(['deliver', 'queue']);
+  expect(trace).toEqual(['say:try again:warden-hint-f1-k']);
 });
 
 it('the pane adapter binds captures and conditional keys to the current live launch', async () => {

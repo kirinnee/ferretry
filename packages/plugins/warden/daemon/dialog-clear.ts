@@ -57,9 +57,16 @@ const mayHaveTyped = (typed: { readonly ok: boolean; readonly error?: unknown } 
   typed.ok ||
   !(typeof typed.error === 'object' && typed.error !== null && 'refused' in typed.error);
 
+/**
+ * The Warden's one way to say a word to a ferret after a decline: Conversation's verified send (its ledger drops a repeat of the same
+ * `sendId`, retries and queues a busy ferret's message, and answers a dead ferret with a refusal).
+ */
+export type SayHint = (sessionId: string, text: string, sendId: string) => Promise<unknown>;
+
 export function ferretClearPane(
   ferrets: Pick<FerretsApi, 'harness' | 'prompt'> & Partial<Pick<FerretsApi, 'handle'>>,
   mayNudge?: (sessionId: string) => Promise<boolean>,
+  say?: SayHint,
 ): Pick<DialogClearPorts, 'frame' | 'key' | 'nudge' | 'words'> {
   const form = async (sessionId: string) => (await ferrets.harness?.(sessionId as FerretId))?.form;
   const launch = async (id: string) => await ferrets.handle?.(id as FerretId).catch(() => undefined);
@@ -105,14 +112,17 @@ export function ferretClearPane(
       return mayHaveTyped(typed);
     },
     // Connectivity is checked after acquiring the harness, and again before a queued fallback.
-    nudge: (sessionId, text) => {
+    // ONE call, never a second: whether it was typed, queued, retried or refused is the verified send's own record. A hint with no
+    // key still gets one id of its own, so even a caller that forgot the key says it at most once per call.
+    nudge: (sessionId, text, key) => {
+      if (say === undefined) return;
       void (async () => {
-        const harness = await ferrets.harness?.(sessionId as FerretId);
         if (mayNudge !== undefined && !(await mayNudge(sessionId))) return;
-        if ((await harness?.deliver({ text }))?.ok !== true) {
-          if (mayNudge !== undefined && !(await mayNudge(sessionId))) return;
-          await harness?.queue(text);
-        }
+        await say(
+          sessionId,
+          text,
+          key === undefined ? `warden-hint-${crypto.randomUUID()}` : `warden-hint-${sessionId}-${key}`,
+        );
       })().catch(() => undefined);
     },
   };
