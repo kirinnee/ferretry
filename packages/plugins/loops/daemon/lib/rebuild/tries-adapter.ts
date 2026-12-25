@@ -265,14 +265,14 @@ export function triesAdapter(host: TriesHost): Tries {
         shaIsBehind: current !== undefined && (await behind(commit, current)),
       });
       // The commit is kept under its own ref in every case: the words of a pass name it when the branch stands elsewhere.
-      const ref = commitRef(run, commit);
-      if ((await resolveCommit(git, ref)) !== commit) {
-        const kept = await git.must(['update-ref', ref, commit]);
+      const keptAs = commitRef(run, commit);
+      if ((await resolveCommit(git, keptAs)) !== commit) {
+        const kept = await git.must(['update-ref', keptAs, commit]);
         if (!kept.ok) return kept;
       }
       if (how === 'same') return ok({ branch });
       // The branch has gone on past the passed commit: it is left, and the lead is told it stands elsewhere, never that all is well.
-      if (how === 'behind') return ok({ branch, standsElsewhere: { ref } });
+      if (how === 'behind') return ok({ branch, standsElsewhere: { ref: keptAs } });
       if (how === 'apart')
         return err(`${branch} holds other work than this commit and is left as it is; nothing was moved`);
       const shown = await git.must(['worktree', 'list', '--porcelain']);
