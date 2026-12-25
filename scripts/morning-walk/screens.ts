@@ -20,7 +20,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { deflateSync } from 'node:zlib';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { cpus, loadavg, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import {
@@ -11585,6 +11585,7 @@ async function s105(rig: Rig, w: World): Promise<void> {
           ['DR8d', 'git status', true],
           ['DR8e', 'git status', true],
           ['DR8f', 'git status', true],
+          ['DR8g', 'git status', false],
         ] as const) {
           if (!rows.includes(key)) continue;
           const tag = `${key}x${String(Date.now() % 100000)}`;
@@ -11595,13 +11596,34 @@ async function s105(rig: Rig, w: World): Promise<void> {
                 ? await newFerret(rig, m, 'Control DR8f', 'SAY: READY')
                 : await newDriven(
                     `Driven ${key}`,
-                    key === 'DR8c' ? `PERMIT: ${cmd} ## ${tag}` : key === 'DR8e' ? 'SAY: READY' : undefined,
+                    key === 'DR8c'
+                      ? `PERMIT: ${cmd} ## ${tag}`
+                      : key === 'DR8e' || key === 'DR8g'
+                        ? 'SAY: READY'
+                        : undefined,
                   );
-          if (key === 'DR8e' || key === 'DR8f') {
+          if (key === 'DR8e' || key === 'DR8f' || key === 'DR8g') {
             for (let i = 0; i < 90 && !paneOfId(id).includes('READY'); i += 1) await sleep(1000);
             await sleep(8000);
           }
-          if (key !== 'DR8c' && key !== 'DR8d' && key !== 'DR8e' && key !== 'DR8f') await sleep(20000);
+          let attached = '';
+          if (key === 'DR8g') {
+            // a person opens the ferret's terminal: a real (not control-mode) tmux client attached to its pane, as the app's Console does
+            const pa0 = paneAddr(id);
+            if (pa0 === undefined) attached = 'no pane to attach to';
+            else {
+              const att = spawn('script', ['-qfc', `tmux -S ${pa0.sock} attach -t ${pa0.target}`, '/dev/null'], {
+                stdio: 'ignore',
+                detached: false,
+              });
+              attached = `a terminal client attached (script/tmux attach, pid ${String(att.pid)})`;
+              await sleep(4000);
+              process.on('exit', () => att.kill('SIGTERM'));
+              (globalThis as { __dr8gAtt?: typeof att }).__dr8gAtt = att;
+            }
+          }
+          if (key !== 'DR8c' && key !== 'DR8d' && key !== 'DR8e' && key !== 'DR8f' && key !== 'DR8g')
+            await sleep(20000);
           const t0 = Date.now();
           if (key !== 'DR8c' && key !== 'DR8d') await rig.sayAs(m, id, `PERMIT: ${cmd} ## ${tag}`, 'owner');
           for (let i = 0; i < 200 && !(await standsNow(id)); i += 1) await sleep(100);
@@ -11626,8 +11648,15 @@ async function s105(rig: Rig, w: World): Promise<void> {
             `a DRIVEN ferret, '${cmd}' asked | wanted: ${wantYes ? 'ONE Yes, ran once' : 'NOT declined by the Warden, the question stays for the person'} | ran (tool results): ${String(ran.length)} | question still standing after ${process.env.MW_DR8_SECS ?? '75'} s: ${String(stood)} | folder there: ${String(existsSync(join(PROJECT, 'made-up-folder', 'keep.txt')))} | Warden log lines: ${wl.join(', ') || 'none'} | ${facts}`,
           );
           if (!wantYes && (!stood || ran.length > 0 || wl.some(l => /refused|approved/u.test(l))))
-            api.broken('the Warden answered a dangerous question of a driven ferret');
+            api.broken(
+              `the Warden answered a question it must leave alone (${key}: ${attached || 'dangerous command'})`,
+            );
           if (wantYes && ran.length !== 1) api.broken('the safe question of a driven ferret did not run exactly once');
+          if (key === 'DR8g') {
+            const att = (globalThis as { __dr8gAtt?: { kill(sig: string): boolean } }).__dr8gAtt;
+            att?.kill('SIGTERM');
+            row('DR8g-attach', attached);
+          }
         }
         if (rows.some(r => r === 'DR1' || r === 'DR2' || r === 'DR3')) {
           // the limit rows: a made-up login whose model server refuses like a subscription at its limit and ends it MW_LIMIT_RESET_S seconds after the ferret started
