@@ -501,12 +501,12 @@ export class RequestsService {
 
   /**
    * Closes the Requests an older build ended and left open in the Inbox, once per process: nothing is said to anybody, their default was applied
-   * and told when they ended.
+   * and told when they ended. One whose answer is still with its raiser is left for a later pass.
    */
   async #closeEnded(): Promise<void> {
     if (this.#endedClosed) return;
-    const left = await this.deps.store.rows<{ ask_id: number }>(planEndedOpenRequests(SWEEP_CHUNK));
-    for (const { ask_id } of left)
+    const left = await this.deps.store.rows<{ ask_id: number; answering: number }>(planEndedOpenRequests(SWEEP_CHUNK));
+    for (const { ask_id } of left.filter(each => each.answering === 0))
       await this.deps.asks.exclusive(idText(ask_id), async () => {
         const row = await this.deps.store.ask(ask_id);
         if (row?.state !== 'open') return;
@@ -517,7 +517,7 @@ export class RequestsService {
             digest: digestOf('request.ended-close', ask_id),
             result: '{}',
           },
-          statements: [this.#closed(row)],
+          statements: [this.#closed(row, this.deps.clock.now())],
           changes: [mark(ask_id)],
         });
         // Somebody moved it first: the next pass reads it again.
@@ -528,11 +528,11 @@ export class RequestsService {
     this.#endedClosed = left.length === 0;
   }
 
-  /** The row of a Request that ran out of time, closed: it waits for nobody and takes no answer. */
-  #closed(row: AskDb): Statement {
+  /** The row of a Request that ran out of time, closed: it waits for nobody and takes no answer. `at`: the instant of its last message, if it gets one. */
+  #closed(row: AskDb, at: string): Statement {
     return moveAsk(row.id, row.version, {
       state: 'dismissed',
-      closedAt: this.deps.clock.now(),
+      closedAt: at,
       closeReason: 'expired',
     });
   }
@@ -563,7 +563,7 @@ export class RequestsService {
     const statements: Statement[] = [
       stampExpired(id, at, { ...stored, ...(ends ? {} : { place: 'inbox' as const }), expired }),
       ends
-        ? this.#closed(row)
+        ? this.#closed(row, at)
         : {
             sql: "UPDATE asks SET version = version + 1 WHERE id = ? AND state = 'open' AND version = ?",
             params: [id, row.version],

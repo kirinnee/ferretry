@@ -422,6 +422,41 @@ describe('expiry', () => {
       r.at -= minutes(11);
     });
 
+    test('its history says which default was used, also when the clock moves while it ends', async () => {
+      const made = await ahead('k-note');
+      r.at += minutes(11);
+      r.tick = 1;
+      await r.requests.expireDue();
+      r.tick = 0;
+      const notes = await r.rig.service().closeNotes([Number(made.id.slice(1))]);
+      expect(JSON.stringify([...notes])).toContain('expired: park was used');
+      r.at -= minutes(11);
+    });
+
+    test('an old one whose answer is still with its raiser is left until that is settled, and holds up no other', async () => {
+      const [held, free] = [await ahead('k-held'), await ahead('k-free')];
+      const at = r.iso(minutes(1));
+      for (const id of [held.id, free.id])
+        await write(r.rig, [
+          {
+            sql: "UPDATE ask_requests SET place = 'inbox', expired_at = ?, request_json = json_set(request_json, '$.place', 'inbox', '$.expired', json_object('at', ?, 'default', 'park')) WHERE ask_id = ?",
+            params: [at, at, Number(id.slice(1))],
+          },
+        ]);
+      const answering = async (value: string | null) =>
+        await write(r.rig, [
+          { sql: 'UPDATE ask_objects SET answering = ? WHERE ask_id = ?', params: [value, Number(held.id.slice(1))] },
+        ]);
+      await r.restart();
+      await answering('{}');
+      await r.requests.expireDue();
+      expect((await r.rig.service().row(held.id as AskRef))?.state).toBe('open');
+      expect((await r.rig.service().row(free.id as AskRef))?.state).toBe('dismissed');
+      await answering(null);
+      await r.requests.expireDue();
+      expect((await r.rig.service().row(held.id as AskRef))?.state).toBe('dismissed');
+    });
+
     test('one an older build ended and left open in the Inbox is closed once, with no act and no word; a ferret’s own row stays', async () => {
       const made = await ahead('k-old');
       const ferrets = await raise({ key: 'k-old-item', request: { default: 'deny' } });

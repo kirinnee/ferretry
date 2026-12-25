@@ -124,11 +124,13 @@ export const setRequest = (id: number, previous: string | null, next: StoredRequ
 
 /**
  * The Requests an older build ended and left OPEN in the Inbox, found from the open rows (read once per process, so it needs no index of its
- * own). Only what the program raised: a ferret's row with a request block is an item and stays.
+ * own). Only what the program raised: a ferret's row with a request block is an item and stays. A round still ANSWERING comes last and is not
+ * closed: its owner's answer is with the raiser.
  */
 export const planEndedOpenRequests = (limit: number): Plan => ({
-  sql: `SELECT a.id AS ask_id FROM asks a CROSS JOIN ask_requests r ON r.ask_id = a.id
-        WHERE a.state = 'open' AND r.expired_at IS NOT NULL AND ${REQUEST_ROW_SQL} ORDER BY a.id LIMIT ?`,
+  sql: `SELECT a.id AS ask_id, o.answering IS NOT NULL AS answering
+        FROM asks a CROSS JOIN ask_requests r ON r.ask_id = a.id JOIN ask_objects o ON o.ask_id = a.id
+        WHERE a.state = 'open' AND r.expired_at IS NOT NULL AND ${REQUEST_ROW_SQL} ORDER BY answering, a.id LIMIT ?`,
   params: [limit],
 });
 
