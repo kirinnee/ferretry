@@ -34,13 +34,17 @@ export const COMPACTION_FOLDER_PLACEHOLDER = '%F';
 
 const FOLDER = COMPACTION_FOLDER_PLACEHOLDER;
 
-/** The assignment item: the first turn is a file in the ferret's own session folder. */
-const ASSIGNMENT_ITEM = `Your assignment: read the file \`${FOLDER}/${ferretTurnFile(1)}\` if it is there (it is your first turn and names what to do) and follow it.`;
+/**
+ * The assignment item: the first turn is a file in the ferret's own session folder. After a `/clear` the ferret also does not know what it
+ * already did, so it is told to look at its branch, PR and messages before it starts the work again.
+ */
+const assignmentItem = (cause: ContextLoss): string =>
+  `Your assignment: read the file \`${FOLDER}/${ferretTurnFile(1)}\` if it is there (it is your first turn and names what to do) and follow it.${cause === 'clear' ? ' It may be done already, in part or whole: look at your branch, PR and messages first.' : ''}`;
 
 /** The owed-messages item. After a `/clear` the transcript is the NEW conversation, so the long messages sent since are named as files. */
 const owedItem = (cause: ContextLoss): string =>
   cause === 'clear'
-    ? `Messages you still owe a reply to: the long ones sent to you are files, \`${FOLDER}/${FERRET_TURNS_FOLDER}/${ferretTurnFileName(2)}\` and any later turn, and \`${FOLDER}/${FERRET_CHANNEL_FOLDER}/queued-*.md\` (list them, read the newest first); \`fy transcript %s --tail\` shows only what came after the clear, and short messages sent before it are not listed anywhere, so ask whoever may be waiting for you. Answer with \`fy reply <id> <text>\`.`
+    ? `Messages you still owe a reply to: the long ones sent to you are files, \`${FOLDER}/${FERRET_TURNS_FOLDER}/${ferretTurnFileName(2)}\` and any later turn, and \`${FOLDER}/${FERRET_CHANNEL_FOLDER}/queued-*.md\` (list them, read the newest first); \`fy transcript %s --tail\` shows only what came after the clear, and short messages sent before it are not listed anywhere, if you have a lead, tell your lead that your context was cleared. Answer with \`fy reply <id> <text>\`.`
     : 'Messages you still owe a reply to: `fy transcript %s --tail`, then answer with `fy reply <id> <text>`.';
 
 /**
@@ -85,7 +89,7 @@ export const compactionReabsorbTemplate = (
   compactionOpening(cause),
   'Before you continue, take back in everything you still owe:',
   ...[
-    ASSIGNMENT_ITEM,
+    assignmentItem(cause),
     ...(extras === undefined ? [] : [extras.reabsorb]),
     'Your topics, if you have any: `fy agenda all` prints them with every open item on one page; `fy topic ls` marks yours; `fy topic show <id>` for each of yours, `fy topic agenda show <id>` for each item.',
     'Your other open agenda items: `fy agenda ls`, then `fy agenda show <id>` for each.',
@@ -104,7 +108,7 @@ export const compactionPageTemplate = (
   cause: ContextLoss = 'compact',
 ): { readonly before: readonly string[]; readonly after: readonly string[] } => {
   const items = [
-    ASSIGNMENT_ITEM,
+    assignmentItem(cause),
     ...(extras === undefined ? [] : [extras.reabsorb]),
     'Your topics and your open agenda items are printed below, as of now; `fy agenda all` prints them again.',
     owedItem(cause),

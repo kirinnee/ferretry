@@ -12,7 +12,7 @@
  *   hook's stdout becomes context the ferret reads.
  *
  * The verbs are the ones the 5.0 CLI manifests declare (a CLI test reads the registry and fails on a verb that is not
- * there): `agenda all`, `topic ls`, `topic show`, `topic agenda show`, `agenda ls`, `agenda show`, `logs --turn`, `transcript --tail`, `reply`. The only
+ * there): `agenda all`, `topic ls`, `topic show`, `topic agenda show`, `agenda ls`, `agenda show`, `transcript --tail`, `reply`; the first turn is a FILE in the ferret's own session folder, not `logs --turn` (the reader finds no turn in a Claude transcript). The only
  * ferret-specific value is `FY_SESSION_ID`, which every launch hands the pane; nothing secret is read or printed.
  */
 
