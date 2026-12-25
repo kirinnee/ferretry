@@ -36,6 +36,8 @@ export const ALL_GRACE_MS = 500;
 
 const PARALLEL = 8;
 /** Items listed under one topic (answered ones count first), old-kind items and answered old-kind items listed in all. */
+/** How many items, in all, are read one by one (`GET /v1/agendas/:id`) before the page is cut: the 8 KB page cannot show more topics than that. */
+const ITEM_READ_BUDGET = 20;
 const ITEMS_PER_TOPIC = 6;
 /** Answered items listed under a topic that also has open ones: the rest are counted, so the open ones stay on the page. */
 const ANSWERED_PER_TOPIC = 4;
@@ -125,6 +127,8 @@ interface ItemView {
   readonly at: string;
   /** Whether its own words were read (else it stands by its title). */
   readonly detailed: boolean;
+  /** Left with its title ON PURPOSE (its topic is below the ones the page has room to read): not "late", and the page says how to read it. */
+  readonly byChoice?: true;
 }
 interface TopicView {
   readonly id: string;
@@ -440,79 +444,122 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
     at: summary.state === 'answered' ? (summary.closedAt ?? summary.at) : summary.at,
     detailed: false,
   });
-  await pool(
-    mine,
-    async (row, index): Promise<void> => {
-      const read = readsById.get(row.id);
-      if (read === undefined) return;
-      const open = read.agendas.filter(each => each.state === 'open');
-      const answeredAll = read.agendas.filter(each => each.state === 'answered' && each.closeReason === undefined);
-      const gotIts = answeredAll.filter(each => each.action === 'got-it');
-      const answeredNow = answeredAll.filter(each => each.action !== 'got-it');
-      // While open items wait too, only a few answered ones are listed, so the open ones stay on the page; the rest are counted.
-      const answeredShown = open.length > 0 ? answeredNow.slice(0, ANSWERED_PER_TOPIC) : answeredNow;
-      const chosen = [...answeredShown, ...open].slice(0, ITEMS_PER_TOPIC);
-      const answeredListed = chosen.filter(each => each.state === 'answered').length;
-      const shape = (items: readonly ItemView[]): TopicView => ({
-        id: row.id,
-        title: plain(read.topic.title, 100),
-        first: firstLine(read.topic),
-        at: read.updatedAt,
-        items,
-        open: open.length,
-        answered: answeredNow.length,
-        gotIts: gotIts.length,
-        openMore: open.length - (chosen.length - answeredListed),
-        answeredMore: answeredNow.length - answeredListed,
-        moreClosed: read.moreClosed !== undefined,
-      });
-      viewOf[index] = shape(chosen.map(titleView));
-      await pool(
-        chosen,
-        async (summary, at): Promise<void> => {
-          const item = (await client.call('GET /v1/agendas/:id', {
-            params: { id: summary.id },
-            signal,
-          })) as AgendaReadShape;
-          const reply = item.agenda.rounds.findLast(round => round.reply !== undefined)?.reply;
-          const view: ItemView = {
-            ...titleView(summary),
-            asked: plain(`${item.agenda.title} — ${item.agenda.premise}`, 200),
-            said: reply !== undefined && summary.state === 'answered' ? sayAnswer(reply.answer) : '',
-            detailed: true,
-          };
-          // Each item that is read replaces its title in the stored view at once.
-          const stored = viewOf[index];
-          if (stored !== undefined)
-            viewOf[index] = shape(stored.items.map((one, place) => (place === at ? view : one)));
-        },
-        aborted,
+  // Every topic is shaped from its ONE read first (its items by title, its counts): the sorting below needs only those, so the items are
+  // read only for the topics that can stand on the page. Reading them for all, and sorting after, cost 240 reads on a home of 40 topics.
+  interface Plan {
+    readonly index: number;
+    readonly chosen: readonly Summary[];
+    readonly shape: (items: readonly ItemView[]) => TopicView;
+  }
+  const plans: Plan[] = [];
+  mine.forEach((row, index) => {
+    const read = readsById.get(row.id);
+    if (read === undefined) return;
+    const open = read.agendas.filter(each => each.state === 'open');
+    const answeredAll = read.agendas.filter(each => each.state === 'answered' && each.closeReason === undefined);
+    const gotIts = answeredAll.filter(each => each.action === 'got-it');
+    const answeredNow = answeredAll.filter(each => each.action !== 'got-it');
+    // While open items wait too, only a few answered ones are listed, so the open ones stay on the page; the rest are counted.
+    const answeredShown = open.length > 0 ? answeredNow.slice(0, ANSWERED_PER_TOPIC) : answeredNow;
+    const chosen = [...answeredShown, ...open].slice(0, ITEMS_PER_TOPIC);
+    const answeredListed = chosen.filter(each => each.state === 'answered').length;
+    const shape = (items: readonly ItemView[]): TopicView => ({
+      id: row.id,
+      title: plain(read.topic.title, 100),
+      first: firstLine(read.topic),
+      at: read.updatedAt,
+      items,
+      open: open.length,
+      answered: answeredNow.length,
+      gotIts: gotIts.length,
+      openMore: open.length - (chosen.length - answeredListed),
+      answeredMore: answeredNow.length - answeredListed,
+      moreClosed: read.moreClosed !== undefined,
+    });
+    viewOf[index] = shape(chosen.map(titleView));
+    plans.push({ index, chosen, shape });
+  });
+  // The topics that owe the most come first: an answered item the ferret has not dealt with, then the owner's turn, then quiet ones.
+  const rank = (view: TopicView): number => (view.answered > 0 ? 0 : view.open > 0 ? 1 : 2);
+  const byRank = (left: TopicView, right: TopicView): number =>
+    rank(left) - rank(right) || (left.at < right.at ? 1 : left.at > right.at ? -1 : 0);
+  const ordered = plans.toSorted((left, right) => {
+    const one = viewOf[left.index];
+    const two = viewOf[right.index];
+    return one === undefined || two === undefined ? 0 : byRank(one, two);
+  });
+  // Items are read from the front of that order until the budget is spent (a topic is read whole; the first is always read); every other
+  // topic stays with its titles, which is what the page would have cut it to anyway.
+  let budget = ITEM_READ_BUDGET;
+  const reading: Plan[] = [];
+  for (const plan of ordered) {
+    if (reading.length > 0 && plan.chosen.length > budget) continue;
+    budget -= plan.chosen.length;
+    reading.push(plan);
+  }
+  // A topic left with its titles by choice is not one that "could not be read in time": its items count as read (the note is for the deadline).
+  for (const plan of ordered)
+    if (!reading.includes(plan))
+      viewOf[plan.index] = plan.shape(
+        plan.chosen.map(summary => ({ ...titleView(summary), detailed: true, byChoice: true as const })),
       );
+  // The ferret's own open items that no topic holds, found through the item list (what stands on a topic is already in hand).
+  // With topics off every one is listed; else only one that stands on no topic (the list says which topic each is on).
+  const onTopicIds = new Set(viewOf.flatMap(view => (view === undefined ? [] : view.items.map(item => item.id))));
+  const listed = ownList.items.filter(
+    item => !onTopicIds.has(item.id) && (topicsFailure !== undefined || item.topic === undefined),
+  );
+  const noTopic = listed.filter(item => item.state === 'open');
+  // What he answered and the ferret has not dealt with, newest first: his words are read from each item (a late or failed read leaves them out).
+  const answeredNoTopic = listed.filter(item => item.state === 'answered').slice(0, OWN_ANSWERED);
+
+  // ALL the item reads go through ONE pool of {@link PARALLEL}: a pool inside a pool made up to 64 reads at once, which fills the
+  // database's own line of 64 and gets "busy". What he ANSWERED is read before anything that is only open, on every topic and on no
+  // topic; a read that fails or is late leaves the title on the page and never takes the page with it.
+  type Job =
+    | { readonly answered: boolean; readonly summary: Summary; readonly plan: Plan; readonly at: number }
+    | { readonly answered: true; readonly own: OwnItem };
+  const jobs: Job[] = [
+    ...answeredNoTopic.map((own): Job => ({ answered: true, own })),
+    ...reading.flatMap(plan =>
+      plan.chosen.map((summary, at): Job => ({ answered: summary.state === 'answered', summary, plan, at })),
+    ),
+  ].toSorted((left, right) => Number(right.answered) - Number(left.answered));
+  await pool(
+    jobs,
+    async (job): Promise<void> => {
+      if ('own' in job) {
+        const read = (await client.call('GET /v1/agendas/:id', {
+          params: { id: job.own.id },
+          signal,
+        })) as AgendaReadShape;
+        const reply = read.agenda.rounds.findLast(round => round.reply !== undefined)?.reply;
+        if (reply !== undefined) job.own.said = sayAnswer(reply.answer);
+        return;
+      }
+      const { summary, plan, at } = job;
+      const item = (await client.call('GET /v1/agendas/:id', {
+        params: { id: summary.id },
+        signal,
+      })) as AgendaReadShape;
+      const reply = item.agenda.rounds.findLast(round => round.reply !== undefined)?.reply;
+      const view: ItemView = {
+        ...titleView(summary),
+        asked: plain(`${item.agenda.title} — ${item.agenda.premise}`, 200),
+        said: reply !== undefined && summary.state === 'answered' ? sayAnswer(reply.answer) : '',
+        detailed: true,
+      };
+      // Each item that is read replaces its title in the stored view at once.
+      const stored = viewOf[plan.index];
+      if (stored !== undefined)
+        viewOf[plan.index] = plan.shape(stored.items.map((one, place) => (place === at ? view : one)));
     },
     aborted,
   );
   const topics = viewOf.flatMap(each => (each === undefined ? [] : [each]));
   const unreadIds = mine.filter((_row, at) => viewOf[at] === undefined).map(row => row.id);
-  // Items on the page by their title only: counted from the topics that ARE on it.
+  // Items on the page by their title only because their read failed or was late: counted from the topics that ARE on it.
   const unread = topics.reduce((sum, view) => sum + view.items.filter(item => !item.detailed).length, 0);
-
-  // 2b. the ferret's own open items that no topic read holds, found through the item list. With topics off every one is listed.
-  const onTopics = new Set(topics.flatMap(view => view.items.map(item => item.id)));
-  const candidates = ownList.items.filter(item => !onTopics.has(item.id));
-  // With topics off every open item is listed; else only one that stands on no topic (the list says which topic each is on).
-  const listed = topicsFailure !== undefined ? candidates : candidates.filter(item => item.topic === undefined);
-  const noTopic = listed.filter(item => item.state === 'open');
-  // What he answered and the ferret has not dealt with, newest first: his words are read from each item (a late or failed read leaves them out).
-  const answeredNoTopic = listed.filter(item => item.state === 'answered').slice(0, OWN_ANSWERED);
-  await pool(
-    answeredNoTopic,
-    async (item): Promise<void> => {
-      const read = (await client.call('GET /v1/agendas/:id', { params: { id: item.id }, signal })) as AgendaReadShape;
-      const reply = read.agenda.rounds.findLast(round => round.reply !== undefined)?.reply;
-      if (reply !== undefined) item.said = sayAnswer(reply.answer);
-    },
-    aborted,
-  );
 
   // 3. the old-kind board: items on no topic, notices, and what he answered.
   const snapshot = await Promise.race([board, aborted.then(() => undefined)]);
@@ -531,9 +578,7 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
     return `he ${plain(words, 160)}${words.length > 160 ? ` (the rest: \`fy agenda show ${plain(item.id, 30)} --json\`)` : ''}`;
   };
 
-  // The topics that owe the most come first: an answered item the ferret has not dealt with, then the owner's turn, then quiet ones.
-  const rank = (view: TopicView): number => (view.answered > 0 ? 0 : view.open > 0 ? 1 : 2);
-  topics.sort((left, right) => rank(left) - rank(right) || (left.at < right.at ? 1 : left.at > right.at ? -1 : 0));
+  topics.sort(byRank);
 
   // What stands on the owner's list for this ferret's tasks and is not its own item: one line each, nothing to press or close.
   const own = new Set(topics.flatMap(view => view.items.map(item => item.id)));
@@ -585,6 +630,7 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
         oldAnsweredShown += 1;
   }
 
+  let byChoiceShown = 0;
   let hidden = 0;
   let hiddenAnswered = 0;
   let shrunk = 0;
@@ -607,7 +653,10 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
         ? [`    older closed items are not listed: fy topic agenda ls --topic ${view.id} --state closed`]
         : []),
     ];
-    if (fit(full)) continue;
+    if (fit(full)) {
+      byChoiceShown += view.items.filter(item => item.byChoice === true).length;
+      continue;
+    }
     // Too big for what is left: one line with the counts, never nothing.
     const counts = [
       ...(view.answered > 0 ? [`${view.answered} answered by him, your turn`] : []),
@@ -704,6 +753,10 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
       `Not read in time: ${plural(unreadIds.length, 'topic')}: ${unreadIds.slice(0, UNREAD_IDS_NAMED).join(', ')}${unreadIds.length > UNREAD_IDS_NAMED ? ', …' : ''}. \`fy topic show <id>\` reads one.`,
     );
   if (unread > 0) notes.push(`${plural(unread, 'item')} shown by title only (could not be read in time).`);
+  if (byChoiceShown > 0)
+    notes.push(
+      `${plural(byChoiceShown, 'item')} on the topics further down ${byChoiceShown === 1 ? 'is' : 'are'} shown by title only, to keep this page short: \`fy agenda show <id> --json\` reads one.`,
+    );
   if (listIncomplete) notes.push('The topic list goes on past what was read: `fy topic ls`.');
   if (snapshot === undefined) notes.push('Your old-kind board was not read: `fy agenda ls`.');
   notes.push(

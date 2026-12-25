@@ -650,6 +650,98 @@ describe('what the daemon really gives, and what is left out', () => {
     expect(page).not.toContain('his answer:');
   });
 
+  /** Forty open topics of the ferret, three open items each; the last in the list is the oldest and holds the one answer he gave. */
+  const FORTY: Fake['topics'] = Array.from({ length: 40 }, (_, index) => ({
+    id: `A${1000 + index}`,
+    title: `Topic number ${index}`,
+    at: new Date(Date.UTC(2026, 11, 24, 12, 0) - index * 60_000).toISOString(),
+    items:
+      index === 39
+        ? [{ id: 'A9001', title: 'Ship it?', waiting: 'ferret' as const, answer: { effect: 'choose', choice: 'yes' } }]
+        : [0, 1, 2].map(item => ({
+            id: `A${2000 + index * 3 + item}`,
+            title: `Question ${index}.${item}`,
+            waiting: 'owner' as const,
+          })),
+  }));
+  const itemReads = (calls: readonly string[]): number => calls.filter(call => call === 'GET /v1/agendas/:id').length;
+
+  test('forty topics: the topics are sorted from the one read and only the first few have their items read, one by one', async () => {
+    const { client, calls } = world(FORTY);
+    const page = await agendaAll(client, options());
+    expect(itemReads(calls)).toBeLessThanOrEqual(20);
+    expect(itemReads(calls)).toBeGreaterThan(0);
+    // None of them is "not read in time", and every topic keeps its counts: the page says how many there are.
+    // The counts come from the topic read alone: 39 topics of three open items, and the one answered item he gave.
+    expect(page).toContain('40 open topics, 117 open items on them, 1 answered by him and waiting on YOU');
+    expect(page).not.toContain('Not read in time');
+    expect(page).not.toContain('could not be read in time');
+    // What was left with its title on purpose says so, with the command that reads one.
+    expect(page).toMatch(/\d+ items? on the topics further down are? shown by title only, to keep this page short: /u);
+  });
+
+  test('the item reads go through ONE pool of eight, what he answered first, and a read that fails leaves its title and the page stands', async () => {
+    const { client } = world(FORTY);
+    let flying = 0;
+    let most = 0;
+    const order: string[] = [];
+    const watched: AllClient = {
+      call: async (route, request) => {
+        if (route !== 'GET /v1/agendas/:id') return await client.call(route, request);
+        const id = String(request?.params?.id);
+        order.push(id);
+        flying += 1;
+        most = Math.max(most, flying);
+        try {
+          await new Promise(resolve => setTimeout(resolve, 2));
+          if (id === 'A2003') throw new Error('the asks database did not answer (busy)');
+          return await client.call(route, request);
+        } finally {
+          flying -= 1;
+        }
+      },
+    };
+    const page = await agendaAll(watched, options());
+    expect(most).toBeLessThanOrEqual(8);
+    // The answered item (he gave an answer) is the very first read: before anything that is only open.
+    expect(order[0]).toBe('A9001');
+    // One read failed (busy): the page is still whole, with that item by its title, and says so truthfully.
+    expect(page).toContain('Question 1.0');
+    expect(page).toContain('his answer: choose "yes"');
+    expect(page).toContain('1 item shown by title only (could not be read in time)');
+  });
+
+  test('on a small home the page is as it was: nothing is left with its title on purpose', async () => {
+    const page = await agendaAll(world(SIX).client, options());
+    expect(page).not.toContain('to keep this page short');
+    expect(page).not.toContain('shown by title only');
+  });
+
+  test('the topic with an answered item comes first and WITH his words, also when it stands last in the list', async () => {
+    const { client } = world(FORTY);
+    const page = await agendaAll(client, options());
+    expect(page).toContain('his answer: choose "yes"');
+    expect(page.indexOf('A1039')).toBeGreaterThan(-1);
+    expect(page.indexOf('A1039')).toBeLessThan(page.indexOf('A1000'));
+  });
+
+  test('the time runs out in the item reads: every topic is still counted and none is named as not read', async () => {
+    const { slow, signal } = (() => {
+      const { client } = world(FORTY);
+      const reads = new AbortController();
+      setTimeout(() => reads.abort(), 20);
+      const hung: AllClient = {
+        call: async (route, request) =>
+          route === 'GET /v1/agendas/:id' ? await new Promise(() => undefined) : await client.call(route, request),
+      };
+      return { slow: hung, signal: reads.signal };
+    })();
+    const page = await agendaAll(slow, options({ signal }));
+    expect(page).toContain('40 open topics');
+    expect(page).not.toContain('Not read in time');
+    expect(page).toContain('The time allowed for reading ran out');
+  });
+
   test('a daemon that gave nothing before the deadline is an error, so the hook prints today’s sentence', async () => {
     const reads = new AbortController();
     const never: AllClient = {
