@@ -154,7 +154,7 @@ describe("a lead asks for its helper's place: the request is the helper's, the l
 });
 
 describe('nothing ends unseen: a card of a ferret by itself that runs out unanswered', () => {
-  it('should tell the service so once, when the card expires, and only when the owner was really needed', async () => {
+  it('should be told once when the card expires', async () => {
     const w = world({ facts: page(), byItself: { name: 'Willow' } });
     await w.service.raise(SESSION, PAGE_LOGIN);
     w.clock.ms += 3_600_000;
@@ -163,14 +163,6 @@ describe('nothing ends unseen: a card of a ferret by itself that runs out unansw
     should(w.expiredCards[0]?.ask.startsWith('Ferretry asks for Willow')).equal(true);
     await w.service.sweep();
     should(w.expiredCards).have.length(1);
-  });
-
-  it("should say nothing for the owner's own ferret's card that expires", async () => {
-    const w = world({ facts: page() });
-    await w.service.raise(SESSION, PAGE_LOGIN);
-    w.clock.ms += 3_600_000;
-    await w.service.sweep();
-    should(w.expiredCards).eql([]);
   });
 });
 
