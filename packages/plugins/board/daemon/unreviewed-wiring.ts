@@ -17,8 +17,12 @@ import {
 } from '../contract/index.ts';
 import { GitChangeRead } from './adapters/change-read.ts';
 import { AsksSpecTopics } from './adapters/spec-topics.ts';
+import { stoppedLead } from './adapters/stopped-lead.ts';
 import { UnreviewedAsks } from './adapters/unreviewed-asks.ts';
 import type { AlertAbout, BoardCaller } from './lib/board/index.ts';
+import type { Reach } from './lib/work/above.ts';
+import { lookedLine } from './lib/work/lead-look.ts';
+import { LeadLookService } from './lib/work/lead-look-service.ts';
 import {
   ACCEPT,
   asksAgainWords,
@@ -32,8 +36,11 @@ import {
 import { roundsHere } from './lib/work/no-rounds.ts';
 import { named, plural, type RealChange, shortSha } from './lib/work/real-change.ts';
 import { NO_ROUNDS_REASON, type NoRoundsWhy, type ReviewStanding } from './lib/work/review-gate.ts';
+import type { WorkHost, WorkPorts } from './lib/work/stage-service.ts';
 
 type Ferrets = Pick<FerretsApi, 'get' | 'workFolder'>;
+/** How much of a task's history is read: who was asked to look at it is a note among others. */
+const HISTORY = 200;
 
 /** The real change of a task in its holder's folder: since the task was made, or since the holder was, whichever came later. */
 export const changeOf = (kernel: Pick<KernelPorts, 'spawn' | 'roots'>, ferrets: Ferrets) => {
@@ -58,6 +65,23 @@ export const changeOf = (kernel: Pick<KernelPorts, 'spawn' | 'roots'>, ferrets: 
     }
   };
 };
+
+/** What the rules about unreviewed work read of a ferret: what was changed in its folder, and whether it still runs. */
+export const looksOf = (
+  kernel: Pick<KernelPorts, 'spawn' | 'roots'>,
+  ferrets: Ferrets & Pick<FerretsApi, 'list' | 'causes' | 'rosterComplete'>,
+) => ({
+  change: changeOf(kernel, ferrets),
+  reach: async (ferret: string): Promise<Reach> => {
+    try {
+      if ((await stoppedLead(ferrets, ferret)) === 'running') return 'live';
+      // While the records are still being read, a ferret that is missing has not ended.
+      return (await ferrets.rosterComplete?.()) === false ? 'unknown' : 'ended';
+    } catch {
+      return 'unknown';
+    }
+  },
+});
 
 /** How the owner gets reviews here, for each reason there are none. */
 const HOW_TO_GET_REVIEWS: Readonly<Record<NoRoundsWhy, string>> = {
@@ -123,13 +147,11 @@ const changeNote = (change: RealChange): string | undefined => {
 };
 
 export interface UnreviewedNeeds {
-  readonly ports: {
-    readonly store: {
-      get(id: TaskId): Promise<Task | undefined>;
-      childrenOf(ids: readonly TaskId[]): Promise<readonly Task[]>;
-    };
-    readonly clock: { now(): string };
-  };
+  readonly ports: Pick<WorkPorts, 'store' | 'clock' | 'names' | 'valid' | 'actorOf'>;
+  readonly host: WorkHost;
+  readonly reach: (ferret: string) => Promise<Reach>;
+  /** Words to one running ferret that are waited for: why they were not taken, `undefined` when they were. */
+  readonly ask: (ferret: string, text: string, key: string) => Promise<string | undefined>;
   readonly change: (task: Task) => Promise<RealChange>;
   /** Whoever runs the rounds: it says whether this machine has a second runtime to review on. */
   readonly roundRoles: () => readonly RoundRolesSource[];
@@ -160,7 +182,7 @@ export function unreviewedWiring(needs: UnreviewedNeeds) {
     await needs.send(task.assignee ?? task.owner, text, key, { task: task.id, start });
 
   const items: NoReviewItems = {
-    raise: async (entry, task, why, change) => {
+    raise: async (entry, task, why, change, part) => {
       const again = asksAgainWords(parseNoReviewEntry(entry)?.at ?? '').replace('the owner', 'you');
       const found = change.kind === 'read' ? change.commits : [];
       const lost = task.links.commits.filter(commit => !found.some(sha => sha.startsWith(commit)));
@@ -175,11 +197,21 @@ export function unreviewedWiring(needs: UnreviewedNeeds) {
             needs.warn(`the names of what changed are not in the history of ${formatTaskRef(task)}: ${String(error)}`),
           );
       await asks.raise(entry, {
-        task,
-        topic: await topicOf(task),
+        // A task under another one is told by the title the owner knows; the answer is about the task itself.
+        task: part === undefined ? task : { id: task.id, title: part.top.title },
+        topic: await topicOf(part?.top ?? task),
         about: 'Built, not reviewed',
-        premise: `Its ferret says it is built; nobody else has looked. No review can run here: ${WHY[why]}.`,
-        context: [changeWords(change), linked, riskWords(task), HOW_TO_GET_REVIEWS[why]]
+        premise: `Its ferret says ${part === undefined ? 'it' : 'a part of it'} is built; nobody else has looked. No review can run here: ${WHY[why]}.`,
+        context: [
+          // Its title may be long, and the first line of an item is short.
+          part === undefined ? '' : `The part: ${inWords(task)}.`,
+          part?.because ?? '',
+          changeWords(change),
+          linked,
+          riskWords(task),
+          lookedLine(await look.lookedUnder(task)),
+          HOW_TO_GET_REVIEWS[why],
+        ]
           .filter(line => line !== '')
           .join('\n')
           // As a list: the page runs plain lines together.
@@ -207,6 +239,7 @@ export function unreviewedWiring(needs: UnreviewedNeeds) {
       });
     },
     state: async entry => await asks.state(entry),
+    ever: async prefix => await asks.ever(prefix),
     openUnder: async prefix => await asks.openUnder(prefix),
   };
 
@@ -215,13 +248,23 @@ export function unreviewedWiring(needs: UnreviewedNeeds) {
     change: needs.change,
     oneRuntime: async () => await needs.roundRoles()[0]?.oneRuntime?.(),
   });
-  const service = new NoReviewService({
+  const look = new LeadLookService({
+    get: async id => await needs.ports.store.get(id, { tail: HISTORY }),
+    ...{ reach: needs.reach, work: needs.ports, host: needs.host },
+    ...{ otherwiseRefused: needs.otherwiseRefused, note: needs.note, warn: needs.warn },
+    unasked: async task => await service.unasked(task),
+    again: async id => await service.beforeRefusal(id),
+    his: async id => await service.his(id),
+    tell: needs.ask,
+  });
+  const service: NoReviewService = new NoReviewService({
     get: async id => await needs.ports.store.get(id),
     standing: needs.standing,
     rounds,
     change: needs.change,
     otherwiseRefused: needs.otherwiseRefused,
     items,
+    ask: look.ask.bind(look),
     moveAsOwner: async (id, request, requestId) => await needs.move(id, request, { kind: 'owner' }, requestId),
     note: needs.note,
     tell,
@@ -235,6 +278,8 @@ export function unreviewedWiring(needs: UnreviewedNeeds) {
     rounds,
     /** For the review gate: why no review can run for a task, only while the owner has the item that asks him about it. */
     owned: async (id: TaskId): Promise<NoRoundsWhy | undefined> => service.owned(id),
+    /** A lead's word that its helper's task is built, where no review can run; `undefined`: not such a case. */
+    looked: look.built.bind(look),
     /** Before a ferret's stage move: raises what the owner has to be asked, so the refusal that follows is true. */
     beforeMove: async (id: TaskId, request: WorkStageRequest, caller: BoardCaller): Promise<void> =>
       await service.beforeMove(id, request, caller),
@@ -251,7 +296,10 @@ export function unreviewedWiring(needs: UnreviewedNeeds) {
         return { key, words: error instanceof Error ? error.message : String(error) };
       }
     },
-    tidy: async (): Promise<void> => await service.tidy(),
+    tidy: async (): Promise<void> => {
+      await service.tidy();
+      await look.tidy();
+    },
     /** An answer to one of these items; `undefined` when the entry is another's. Before it is recorded it is only checked. */
     apply: async (entry: string, answer: ApplyingAnswer, committed: boolean): Promise<ItemApplied | undefined> => {
       const item = parseNoReviewEntry(entry);

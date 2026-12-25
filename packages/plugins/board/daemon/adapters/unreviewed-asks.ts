@@ -89,6 +89,12 @@ export class UnreviewedAsks {
     return settled ? 'answered' : 'again';
   }
 
+  /** Whether there was ever an item, open or answered, whose entry starts with `prefix`. */
+  async ever(prefix: string): Promise<boolean> {
+    const query = { keyPrefix: boardKeyOf(prefix), state: [...ASK_STATES], limit: 1 };
+    return (await this.asks.find(query)).rows.length > 0;
+  }
+
   /** The open items whose entry starts with `prefix`, each with its close. */
   async openUnder(prefix: string): Promise<readonly OpenItem[]> {
     const open: OpenItem[] = [];

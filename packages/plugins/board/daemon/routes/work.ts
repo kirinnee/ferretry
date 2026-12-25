@@ -77,6 +77,8 @@ export const workSubsystem = (
     /** The task's open-work list; `undefined` for a task whose plan is not asked how it fits. */
     openWork(id: TaskId, options?: { readonly all?: boolean }): Promise<OpenWorkWire | undefined>;
   },
+  /** A lead's word that its helper's task is built, where no review can run; `undefined`: not such a case, an ordinary move. */
+  looked: (id: TaskId, request: WorkStageRequest, caller: BoardCaller) => Promise<WorkMoveResponse | undefined>,
 ): WorkSubsystem => ({
   triage: async (id, request, caller, requestId) => {
     const moved = await work.triage(id, request, caller, requestId);
@@ -84,7 +86,8 @@ export const workSubsystem = (
     const openWork = moved.route === 'spec' ? await spec.openWork(id) : undefined;
     return openWork === undefined ? moved : { ...moved, openWork };
   },
-  move: (id, request, caller, requestId) => work.move(id, request, caller, requestId),
+  move: async (id, request, caller, requestId) =>
+    (await looked(id, request, caller)) ?? (await work.move(id, request, caller, requestId)),
   hold: (id, request, caller, requestId) => work.hold(id, request, caller, requestId),
   writeSpec: (id, request, caller, requestId) => spec.write(id, request, caller, requestId),
   approve: (id, request, caller, requestId) => spec.approve(id, request, caller, requestId),

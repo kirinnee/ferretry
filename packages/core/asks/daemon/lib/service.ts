@@ -1869,7 +1869,29 @@ export class AsksService {
     if (!parsed.success) return undefined;
     const row = await this.#deps.store.ask(idNumber(parsed.data));
     if (row === undefined) return undefined;
-    return toFull(row, this.#deps.clock.now());
+    const full = toFull(row, this.#deps.clock.now());
+    if (row.state !== 'answered') return full;
+    const delivery = await this.#deliveryLine(row.id);
+    return delivery === undefined ? full : { ...full, delivery };
+  }
+
+  /**
+   * The item's own newest delivery line after its LATEST answer (the four lines the drainer's hooks write), or `undefined`. A person's or a ferret's
+   * message with the same words is theirs and never counts (only who = asks); a line is recognised by its fixed part, so a renamed ferret still reads.
+   */
+  async #deliveryLine(askId: number): Promise<string | undefined> {
+    const { store } = this.#deps;
+    const act = await store.one<{ at: string }>({
+      sql: "SELECT at FROM ask_acts WHERE ask_id = ? AND effect NOT IN ('dismiss', 'needs-info') ORDER BY seq DESC LIMIT 1",
+      params: [askId],
+    });
+    if (act === undefined) return undefined;
+    const rows = await store.rows<{ text: string }>({
+      sql: "SELECT text FROM ask_messages WHERE ask_id = ? AND who = 'asks' AND at >= ? ORDER BY seq DESC LIMIT 20",
+      params: [askId, act.at],
+    });
+    const fixed = [AsksService.WAITS_FIXED, AsksService.GONE_FIXED, AsksService.ARRIVED_FIXED, AsksService.LOST_FIXED];
+    return rows.find(row => fixed.some(part => row.text.includes(part)))?.text;
   }
 
   /**

@@ -2,7 +2,7 @@
  * NO REVIEW CAN RUN HERE: the way out of the review gate (`review-gate.ts`) for a task that can have no rounds at all (one runtime,
  * a folder with no git, a part of a split plan with nothing of its own). Without it such a task would stand at work for ever: a ferret
  * may not move it, and the owner has no hand control on the board. So the OWNER gets one item: accept it without a review, or leave it
- * open.
+ * open. A task UNDER another one goes to its lead first (`lead-look-service.ts`); once the owner was asked about a task, it stays his.
  *
  * WHO SAYS WHAT. This service looks once per move or done (`rounds`), raises the item, and only then lets the gate say "the owner gets
  * an item" (`owned`): the gate never looks itself, so the two cannot differ. What is not known asks nobody and closes nothing.
@@ -11,8 +11,9 @@
  * stored here: said again, the same case finds its item. "Leave it open" is an answer to that case only: a new commit or another
  * reason brings the question back, once. When a review has become possible meanwhile, the open item closes itself.
  */
-import { formatTaskRef, type Task, type TaskId, type WorkStageRequest } from '../../../contract/index.ts';
+import { formatTaskRef, type Task, type TaskId, tinyAndClear, type WorkStageRequest } from '../../../contract/index.ts';
 import { type BoardCaller, BoardError, BoardUnavailableError } from '../board/index.ts';
+import type { Asked } from './lead-look-service.ts';
 import type { RoundsHere } from './no-rounds.ts';
 import { type RealChange, shortSha } from './real-change.ts';
 import { builtFirstSteps } from './built-first.ts';
@@ -90,11 +91,15 @@ export interface OpenItem {
   readonly close: (why: string) => Promise<void>;
 }
 
+type PartOf = NonNullable<Extract<Asked, { kind: 'owner' }>['part']>;
+
 /** The items of this kind, by entry. */
 export interface NoReviewItems {
-  /** Raises the case's item. Rejects when it could not be raised. */
-  raise(entry: string, task: Task, why: NoRoundsWhy, change: RealChange): Promise<void>;
+  /** Raises the case's item; `part`: the task belongs to one the owner knows, and why it comes to him. Rejects when it could not be raised. */
+  raise(entry: string, task: Task, why: NoRoundsWhy, change: RealChange, part?: PartOf): Promise<void>;
   state(entry: string): Promise<ItemState>;
+  /** Whether there was ever an item, open or answered, whose entry starts with `prefix`. */
+  ever(prefix: string): Promise<boolean>;
   /** The open items whose entry starts with `prefix`. */
   openUnder(prefix: string): Promise<readonly OpenItem[]>;
 }
@@ -109,6 +114,8 @@ export interface NoReviewPorts {
   /** Why the move to built would be refused with a passed review too (it waits on another task, say); `undefined` when only the review is missing. */
   readonly otherwiseRefused: (task: Task) => Promise<Error | undefined>;
   readonly items: NoReviewItems;
+  /** Asks who is to look at the task: its lead, or nobody but the owner. `his`: the owner was asked about it before. */
+  readonly ask: (task: Task, why: NoRoundsWhy, change: RealChange, entry: string, his: boolean) => Promise<Asked>;
   /** The stage move as the owner's act, once per request id. */
   readonly moveAsOwner: (id: TaskId, request: WorkStageRequest, requestId: string) => Promise<unknown>;
   /** A line in the task's own history, once per request id: the task page shows it. */
@@ -160,7 +167,9 @@ export class NoReviewService {
     if (task === undefined) return undefined;
     const standing = await this.ports.standing(task);
     // A pass, a gate that does not hold this task, or a file nobody can read: no question for the owner.
-    if (standing.kind !== 'none' || reviewRefusal(task, 'built', standing) === null) return undefined;
+    // Judged WITHOUT the reason it already carries: a tiny, clear task is let through when its reason is known, and a look that then ended
+    // here would delete the note and make the gate refuse the very move it just told the ferret to make (the next try worked, never the one after a done).
+    if (standing.kind !== 'none' || reviewRefusal(task, 'built', { kind: 'none' }) === null) return undefined;
     const here = await this.ports.rounds(task);
     if (here.kind === 'possible') {
       // An item that cannot be closed now is closed by `tidy`: it is no reason to hide the ordinary next step.
@@ -169,11 +178,15 @@ export class NoReviewService {
     }
     if (here.kind === 'unknown') return await this.unknown(task, here);
     const { why, change } = here;
+    // A tiny, clear task decided "loop: yes" where no review can run goes straight on, with no loop (the brief: never stuck): the gate
+    // learns the reason from here, raises no item, and its result item says "Finished without a loop."
+    if (tinyAndClear(task.work.triage)) return why;
     // The owner is asked only when his yes would build it: until then the ferret reads what is really in the way.
     const other = await this.ports.otherwiseRefused(task);
     if (other !== undefined) throw other;
     const first = noReviewEntry(task, why, change);
     let state: ItemState;
+    let lead: string | undefined;
     try {
       let entry = first;
       state = await this.ports.items.state(entry);
@@ -182,18 +195,40 @@ export class NoReviewService {
         entry = again(first, time);
         state = await this.ports.items.state(entry);
       }
-      if (state === 'none') await this.ports.items.raise(entry, task, why, change);
+      if (state === 'none') {
+        const asked = await this.ports.ask(task, why, change, entry, await this.his(id));
+        if (asked.kind === 'wait') throw new Error(asked.why);
+        if (asked.kind === 'lead') lead = asked.words;
+        else await this.ports.items.raise(entry, task, why, change, asked.part);
+      }
       // An older case of the same task is not asked beside this one.
       await this.closeUnder(ofTask(id), 'There is a newer question about this task.', entry);
     } catch (error) {
-      throw this.notNow(task, "no review can run for it, and the owner's item about it could not be raised", error);
+      throw this.notNow(task, 'no review can run for it, and nobody could be asked about it yet', error);
     }
+    if (lead !== undefined) throw new BoardError('blocked-by', lead);
     if (state === 'answered')
       throw new BoardError(
         'blocked-by',
         `no review can run for ${formatTaskRef(task)} (${NO_ROUNDS_REASON[why]}), and the owner has answered that already: it stays at work. Raise no item; ${asksAgainWords(parseNoReviewEntry(first)?.at ?? NO_COMMIT)}${why === 'no-plan' ? `. To have it reviewed it needs a plan first: \`fy task stage ${task.id} spec --reason "…"\`` : ''}`,
       );
     return why;
+  }
+
+  /** Whether the owner has, or had, an item about the task: from then on the question is his. */
+  async his(id: TaskId): Promise<boolean> {
+    return await this.ports.items.ever(ofTask(id));
+  }
+
+  /** Why no review can run for `task`, while nothing else keeps it from being built and the owner was never asked about it. */
+  async unasked(task: Task): Promise<{ readonly why: NoRoundsWhy; readonly change: RealChange } | undefined> {
+    const standing = await this.ports.standing(task);
+    if (standing.kind !== 'none' || reviewRefusal(task, 'built', { kind: 'none' }) === null) return undefined;
+    // A tiny, clear one is built on its ferret's own word (`askedAbout`): nobody is asked, so nobody looks in its place.
+    if (tinyAndClear(task.work.triage)) return undefined;
+    const here = await this.ports.rounds(task);
+    if (here.kind !== 'none' || (await this.ports.otherwiseRefused(task)) !== undefined) return undefined;
+    return (await this.his(task.id)) ? undefined : { why: here.why, change: here.change };
   }
 
   /**

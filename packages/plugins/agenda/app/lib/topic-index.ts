@@ -4,9 +4,9 @@
  * a few at a time, and only when the open list or the topics changed since the last read. It is a read model over what the
  * daemon already stores: nothing here is written back, and a topic that cannot be read simply has no count and no chips.
  *
- * It also holds what each answer button was DRAWN for: every agenda on the owner's turn whose round is a got-it or a choice with a
- * default is read once more (`GET /v1/agendas/:id`), and its etag, action type and default are kept as the {@link ShownRound}
- * its row's button stands for. A tap answers that round and nothing else (`agenda-reply.ts`).
+ * It also holds what each answer button was DRAWN for: every agenda on the owner's turn whose round is a got-it, a choice or a form
+ * is read once more (`GET /v1/agendas/:id`), and its etag, action type and default are kept as the {@link ShownRound}
+ * its row's button stands for (a form's says Open). A tap answers that round and nothing else (`agenda-reply.ts`).
  */
 
 import { z } from 'zod';
@@ -40,9 +40,11 @@ export interface TopicsSnapshot {
 
 const NONE: TopicsSnapshot = { facts: new Map(), topicOfAgenda: new Map(), shown: new Map() };
 
-/** Whether an agenda row can offer an answer at all: it is open, on the owner's turn, and its round is one a tap can answer. */
+const ROUNDS_READ: ReadonlySet<string> = new Set(['got-it', 'choice', 'form']);
+
+/** Whether a row can show a button at all: the agenda is open, on the owner's turn, and its round is one a tap answers or opens (a form). */
 const answerable = (agenda: { readonly state: string; readonly waiting?: string; readonly action?: string }): boolean =>
-  agenda.state === 'open' && agenda.waiting === 'owner' && (agenda.action === 'got-it' || agenda.action === 'choice');
+  agenda.state === 'open' && agenda.waiting === 'owner' && ROUNDS_READ.has(agenda.action ?? '');
 
 export class TopicIndex {
   #snapshot: TopicsSnapshot = NONE;
