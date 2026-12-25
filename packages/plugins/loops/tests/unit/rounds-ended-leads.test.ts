@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { checkItemWords, checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
 import { leadEndedItems } from '../../daemon/lib/items/lead-ended-items.ts';
 import { endedLeads, leadNow, type EndedLead, type LeadNow } from '../../daemon/lib/rounds/ended-leads.ts';
 
@@ -155,11 +156,23 @@ describe('one item for each END of a lead', () => {
     await items.reconcile({ leads: [nova()] });
     expect(a.rows.size).toBe(1);
     const raised = [...a.rows.values()][0]?.raised as { title: string; why: string; context: string };
-    expect(raised.title).toBe('Nova has ended, and F1 is waiting for it');
+    expect(raised.title).toBe('Nova has ended, and 2 tasks are waiting for it');
     expect(raised.why).toBe('Resume Nova so that it gets the result of the last round.');
-    expect(raised.context).toContain('F1 and F2 are waiting.');
+    expect(raised.context).toContain('The rounds of the task wait for the result.');
     expect(raised.context).toContain('Open :Nova, then press Resume.');
     expect(raised.context).not.toContain('Send');
+  });
+
+  test('the owner reads the item in his words, even for the longest name and the most tasks', async () => {
+    standing = { state: 'stopped', stop: '1000' };
+    for (const lead of [nova(), { lead: 'lead-2', name: 'A-very-long-callsign-that-goes-on-and-on-and-on-and-on-and-on-forever', tasks: ['F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12'], stop: '1000' }]) {
+      const a = agenda();
+      await make(a).reconcile({ leads: [lead] });
+      const raised = [...a.rows.values()][0]?.raised as { title: string; why: string; context: string };
+      expect(raised).toBeDefined();
+      checkItemWords({ title: raised.title, why: raised.why, context: raised.context });
+      checkNoticeWords({ title: raised.title, why: raised.why, context: raised.context });
+    }
   });
 
   test('a restart that could not read the lead closes nothing and brings nothing twice; the item is still there afterwards', async () => {
