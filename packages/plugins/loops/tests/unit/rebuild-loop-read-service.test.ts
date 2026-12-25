@@ -102,6 +102,28 @@ describe('the loop read service', () => {
     expect(answer.rounds[0]?.seats[0]?.context).toBeNull();
   });
 
+  it('a ferret Usage has read only in part keeps what was read and is marked partial', async () => {
+    const answer = await new LoopReadService(
+      deps({
+        spend: async () =>
+          new Map([
+            [
+              'f-b',
+              {
+                status: 'partial' as const,
+                inputTokens: 10,
+                cachedInputTokens: 0,
+                outputTokens: 2,
+                cost: { usdMicros: 500_000, unpricedCalls: 0 },
+              },
+            ],
+          ]),
+      }),
+    ).show('F1');
+    expect(answer.rounds[0]?.seats[0]).toMatchObject({ tokens: { input: 10, cached: 0, output: 2 }, usdMicros: 500_000, partial: true });
+    expect(answer.rounds[0]?.seats[1]).toMatchObject({ partial: false });
+  });
+
   it('a read that throws leaves that one fact unknown and the rest stands', async () => {
     const answer = await new LoopReadService(
       deps({

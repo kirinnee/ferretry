@@ -1091,8 +1091,7 @@ default. A file without the block reads exactly as before, and a key that is not
 
 **What is held for the owner:** a number going DOWN applies at once (`rounds`, `thinkAfter`, `sentBack`, `minutes.builder`, `minutes.reviewer`, `minutes.other`).
 Everything else waits for a confirm: any of them going up, `makers`, `areas`, `loop`, `engine` and the two command lists `quickFix` and `checks` (a command runs as the lead, so a
-list is judged as one value and its commands are never quoted in the sentence). A FIRST file is judged against the defaults a missing block means, so a first file that
-switches the new loop on or raises a number waits too: nothing can tell a file written before the first start from one an agent wrote a minute ago. Confirm it as any held
+list is judged as one value and its commands are never quoted in the sentence). The two files are judged differently. The machine file is compared with the defaults a missing block means. A project's block REPLACES the machine's values, and the project's own file cannot see the machine's, so a default is no yardstick for it: in a project file every key of `build:` that is new or changed waits, except a number that goes down from the number the same file had. That holds for a FIRST project file too, so a first file with fewer rounds waits as well: nothing can tell a file written before the first start from one an agent wrote a minute ago. Confirm it as any held
 edit: `fy config confirm <file>`, or Settings › Files with a passkey. There is no settings page: a ferret or a person edits the file.
 
 ## Settings that are saved but not in effect

@@ -58,10 +58,29 @@ describe('what the block loosens is held, what only tightens applies', () => {
     ]);
   });
 
-  it('the first file is judged against the defaults a missing block means', () => {
-    expect(held(undefined, project({ rounds: 3 }))).toEqual([]);
-    expect(held(undefined, project({ rounds: 12 }))).toEqual(['build.rounds goes up from 6 to 12']);
+  it('the machine file is judged against the defaults a missing block means', () => {
+    expect(heldMachine(undefined, machine({ rounds: 3 }))).toEqual([]);
+    expect(heldMachine(undefined, machine({ rounds: 12 }))).toEqual(['build.rounds goes up from 6 to 12']);
     expect(heldMachine(machine({ rounds: 9 }), undefined)).toEqual([]);
+  });
+
+  // A project's block replaces the machine's values and its file cannot see the machine's, so a default is no yardstick: every key
+  // that is new or changed waits, except a number that goes down from the number this same file had.
+  it('a first project file waits for every key it names, a lower number too', () => {
+    expect(held(undefined, project({ rounds: 3 }))).toEqual(['build.rounds was added']);
+    expect(held(undefined, project({ rounds: 12, minutes: { builder: 5 } }))).toEqual([
+      'build.minutes.builder was added',
+      'build.rounds was added',
+    ]);
+  });
+
+  it('a number this file adds waits, one it lowers applies, one it drops waits', () => {
+    expect(held(project({ rounds: 6 }), project({ rounds: 6, sentBack: 1 }))).toEqual(['build.sentBack was added']);
+    expect(held(project({ rounds: 6, sentBack: 2 }), project({ rounds: 4, sentBack: 1 }))).toEqual([]);
+    expect(held(project({ rounds: 6 }), project({ sentBack: 1 }))).toEqual([
+      'build.rounds was dropped',
+      'build.sentBack was added',
+    ]);
   });
 
   it.each([
@@ -91,8 +110,8 @@ describe('a file that stands before anything was in effect', () => {
   // loop on from the first start writes its file and confirms the held edit, or lets the owner do it.
   it('is held when it switches the new loop on or raises a number, and names the key', () => {
     expect(LOOP_PROJECTS_CONFIG.loosens(undefined, project({ engine: 'rebuild', rounds: 9 }))).toEqual([
-      'build.engine changed',
-      'build.rounds goes up from 6 to 9',
+      'build.engine was added',
+      'build.rounds was added',
     ]);
   });
 });
