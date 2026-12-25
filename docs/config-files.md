@@ -1083,6 +1083,18 @@ against today's cap — even with the LLM layer off, because the owner asked. `G
 a thin read of the Warden's own open notifications on this machine's live ferrets — never a second list —
 with a degraded banner when a board, the reports or the sweep could not be read.
 
+## The `build:` block of the loop settings
+
+`loops.yaml` (the machine) and `loop-projects/<id>.yaml` (one project) may carry a `build:` block beside their other keys: the numbers of the rebuild loop
+([loops-rebuild.md](loops-rebuild.md) names each key and its default). A key a project names replaces the machine's, key by key (the three `minutes` one by one); a key nobody names is the
+default. A file without the block reads exactly as before, and a key that is not in the block is refused.
+
+**What is held for the owner:** a number going DOWN applies at once (`rounds`, `thinkAfter`, `sentBack`, `minutes.builder`, `minutes.reviewer`, `minutes.other`).
+Everything else waits for a confirm: any of them going up, `makers`, `areas`, `loop`, `engine` and the two command lists `quickFix` and `checks` (a command runs as the lead, so a
+list is judged as one value and its commands are never quoted in the sentence). A FIRST file is judged against the defaults a missing block means, so a first file that
+switches the new loop on or raises a number waits too: nothing can tell a file written before the first start from one an agent wrote a minute ago. Confirm it as any held
+edit: `fy config confirm <file>`, or Settings › Files with a passkey. There is no settings page: a ferret or a person edits the file.
+
 ## Settings that are saved but not in effect
 
 A few money and authority keys are accepted and kept but **have no effect yet on what they describe**. Each file that holds one gets ONE warning
