@@ -72,7 +72,8 @@ export class StuckWorkSweep {
     if (enabled) for (const row of extra) things[row.key] = before[row.key] ?? { since: row.since };
     // WRITTEN FIRST: the lead steps of this look are on disk before a message is typed.
     for (const tell of plan.tell)
-      for (const key of tell.keys) things[key] = { ...(things[key] ?? { since: now }), lead: now };
+      for (const key of tell.keys)
+        things[key] = { ...(things[key] ?? { since: now }), lead: now, told: tell.sessionId };
     await ports.write({ firstLook: plan.memory.firstLook, things });
     let unsent = false;
     for (const tell of plan.tell) {
@@ -89,7 +90,7 @@ export class StuckWorkSweep {
       // refused because the internet went is no failure of the lead: nothing is listed, and the next look tries it again.
       if (typed === 'failed') rows.push(...tell.fallbacks);
       for (const key of tell.keys) {
-        const { lead: _untold, ...unstamped } = things[key] ?? { since: now };
+        const { lead: _untold, told: _nobody, ...unstamped } = things[key] ?? { since: now };
         things[key] = unstamped;
       }
       unsent = true;

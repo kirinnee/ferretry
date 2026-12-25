@@ -8,6 +8,8 @@ const StuckSeenSchema = z.strictObject({
   since: Instant,
   /** When its lead step was taken: the lead was told, or there was none to tell. */
   lead: Instant.optional(),
+  /** The session its lead step typed to (absent when there was none to tell): the row names THAT one, even after it has ended. */
+  told: z.string().min(1).optional(),
   /** When it became a row of the machine item "Stuck work". */
   listed: Instant.optional(),
 });

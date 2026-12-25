@@ -306,6 +306,7 @@ describe('what a look says to leads and to the item', () => {
     should(typed[0]).containEql('&F2');
     should(subject.stored?.things['task:F1']?.lead).equal(at(DUE));
     should(subject.stored?.things['task:F2']?.lead).equal(at(DUE));
+    should(subject.stored?.things['task:F1']?.told).equal('lead');
     should(subject.logs.find(log => log.type === 'warden.stuck_work_told')?.data.things).equal(2);
   });
 
@@ -329,6 +330,7 @@ describe('what a look says to leads and to the item', () => {
     should(context).containEql('&F2');
     should(subject.stored?.things['task:F1']?.lead).be.undefined();
     should(subject.stored?.things['task:F2']?.lead).be.undefined();
+    should(subject.stored?.things['task:F2']?.told).be.undefined();
   });
 
   it('should bring the item back for a listed task after the Warden was switched off and on', async () => {

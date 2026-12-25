@@ -90,13 +90,14 @@ describe('stuck work: the way up for work its ferret did not move', () => {
     should(due.tell[0]?.message).startWith('One thing under you is stuck:');
     should(due.tell[0]?.message).containEql('(id worker)');
     should(due.tell[0]?.message).containEql('fy send <id>');
+    should(due.tell[0]?.message).containEql('If the work is done, move the task on. Otherwise ask a ferret');
     should(due.list).be.empty();
     should(due.tell[0]?.fallbacks.map(row => row.key)).eql(['task:F1']);
   });
 
   it('should not tell the lead again once it was told, and list the task one period later', () => {
     // Arrange
-    const told = memoryOf({ 'task:F1': { since: at(0), lead: at(2 * PERIOD) } });
+    const told = memoryOf({ 'task:F1': { since: at(0), lead: at(2 * PERIOD), told: 'lead' } });
 
     // Act
     const waiting = plan({ minutes: 3 * PERIOD - 1, tasks: [stale()], memory: told });
@@ -357,7 +358,7 @@ describe('stuck work: what a lead is told, and what the owner reads', () => {
     // Arrange
     const worker = named(withParent('lead', { id: 'worker' }), 'alvina');
     const boss = named(lead, 'bob');
-    const told = memoryOf({ 'task:F1': { since: at(0), lead: at(2 * PERIOD) } });
+    const told = memoryOf({ 'task:F1': { since: at(0), lead: at(2 * PERIOD), told: 'lead' } });
 
     // Act
     const row = plan({
@@ -371,6 +372,22 @@ describe('stuck work: what a lead is told, and what the owner reads', () => {
     should(row?.line).equal(
       '&F1 “Ship it”: :alvina has not moved it since Jul 30, 5:00 PM PDT (in Doing). Its lead :bob was told at Jul 30, 9:00 PM PDT.',
     );
+  });
+
+  it('should name the lead that WAS told, even when it has ended since, and no lead at all when none was told', () => {
+    // Arrange
+    const worker = named(withParent('lead', { id: 'worker' }), 'alvina');
+    const gone = named(session({ id: 'bob', status: 'stopped' }), 'bob');
+    const told = memoryOf({ 'task:F1': { since: at(0), lead: at(2 * PERIOD), told: 'bob' } });
+    const untold = memoryOf({ 'task:F1': { since: at(0), lead: at(2 * PERIOD) } });
+
+    // Act
+    const withTold = plan({ minutes: 3 * PERIOD, tasks: [stale()], memory: told, fleet: [worker, lead, gone] }).list[0];
+    const none = plan({ minutes: 3 * PERIOD, tasks: [stale()], memory: untold, fleet: [worker, lead, gone] }).list[0];
+
+    // Assert
+    should(withTold?.line).containEql('Its lead :bob was told at Jul 30, 9:00 PM PDT.');
+    should(none?.line).not.containEql('was told');
   });
 
   it('should say an ended ferret has ended, for a task and for an agenda item, and never claim a lead was told where none was', () => {

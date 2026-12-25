@@ -69,6 +69,8 @@ interface StuckSeen {
   readonly since: string;
   /** When its lead was told (or when nobody above could be: then there is no lead to name). */
   readonly lead?: string;
+  /** The session its lead message went to: a row says "its lead :x was told" only for this one, and only when there is one. */
+  readonly told?: string;
   /** When it became a row of the item. */
   readonly listed?: string;
 }
@@ -134,6 +136,9 @@ interface Stuck {
   readonly laneName: string;
 }
 
+/** What is remembered of a thing, less the step that put it on the item: the Warden is off, so the item is closed. */
+const withoutListed = ({ listed: _listed, ...kept }: StuckSeen): StuckSeen => kept;
+
 /** The ferret a task is for: its assignee, else its owner (Board's rule). */
 const taskFerret = (view: Pick<TaskView, 'owner' | 'assignee'>): string => view.assignee ?? view.owner;
 
@@ -193,8 +198,10 @@ const rowOf = (
   ended: boolean,
 ): StuckRow => {
   const who = ferretRef(thing.ferret, fleet);
-  const lead = seen.lead === undefined ? undefined : leadOf(thing.ferret, fleet);
-  const told = lead === undefined ? '' : ` Its lead ${ferretRef(lead, fleet)} was told at ${when(seen.lead)}.`;
+  const told =
+    seen.lead === undefined || seen.told === undefined
+      ? ''
+      : ` Its lead ${ferretRef(seen.told, fleet)} was told at ${when(seen.lead)}.`;
   const facts =
     thing.kind === 'task'
       ? ended
@@ -232,7 +239,7 @@ const leadMessage = (lines: readonly string[], hidden: number, cli: string): str
     lines.length + hidden === 1 ? 'One thing under you is stuck:' : 'Things under you are stuck:',
     ...lines.map(line => `- ${line}`),
     ...(hidden > 0 ? [`…and ${String(hidden)} more.`] : []),
-    `Ask a ferret what stands in the way (\`${cli} send <id> "<message>"\`), start an ended one again (\`${cli} resume <id>\`), or take the work over.`,
+    `If the work is done, move the task on. Otherwise ask a ferret what stands in the way (\`${cli} send <id> "<message>"\`), start an ended one again (\`${cli} resume <id>\`), or take the work over.`,
   ].join('\n');
 
 /** The title of the machine item: one thing, or how many. */
@@ -262,9 +269,7 @@ export function planStuckWork(input: StuckPlanInput): StuckPlan {
     const seen: StuckSeen = kept ?? { since: input.now };
     const sinceMs = instantMs(seen.since) ?? nowMs;
     // Off: what was listed is not any more (the item is closed), so it is news again when the Warden is switched on.
-    things[thing.key] = input.enabled
-      ? seen
-      : { since: seen.since, ...(seen.lead === undefined ? {} : { lead: seen.lead }) };
+    things[thing.key] = input.enabled ? seen : withoutListed(seen);
     if (!input.enabled || quiet) continue;
     const ended = !alive(thing.ferret);
     // Listed already: it stays a row while it stays stuck.
