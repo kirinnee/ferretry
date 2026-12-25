@@ -112,7 +112,7 @@ export async function applyAsOneAct(input: {
     known: () => {
       recognised = true;
     },
-    open: (named, needsOwnConfirmation): ApplyAct | undefined => {
+    open: (named, needsOwnConfirmation, words): ApplyAct | undefined => {
       known(named);
       if (!ACT_KINDS.has(named) && needsOwnConfirmation !== true) return undefined;
       const act = openLooseningAct(
@@ -120,6 +120,8 @@ export async function applyAsOneAct(input: {
         ACT_WORDS[named] ?? 'save this change',
         // The proof is for THIS staged change, by its id: one given for another never saves it.
         needsOwnConfirmation === true ? input.id : undefined,
+        // What the window says it approves: the resolved change's own words, only for a change bound to its id.
+        needsOwnConfirmation === true ? words : undefined,
       );
       if ('refused' in act) throw new ActRefused(act.refused);
       let ended = false;

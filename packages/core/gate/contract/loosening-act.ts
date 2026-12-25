@@ -39,11 +39,14 @@ export interface LooseningActRefused {
  * Fail closed: a governed standing with no claim function is refused. One proof is one act: an act that then fails has
  * used the proof up, as {@link claimOwnerOnly}'s does.
  * With `subject`, only a proof challenged for that immutable staged id is claimed; imports and clones omit it.
+ * `summary` (daemon-made words, see {@link approvalWords}) rides in the demand so the passkey window can say WHAT it approves;
+ * it is only ever carried together with a `subject` (bound to one staged change), never for an import or a clone.
  */
 export function openLooseningAct(
   call: OwnerOnlyCall,
   act: string,
   subject?: string,
+  summary?: string,
 ): LooseningAct | LooseningActRefused {
   if (isFerretCall(call)) throw new ApiError(403, `a ferret cannot ${act}; the owner does`, 'forbidden');
   if (call.governance?.governed !== true) return { covered: false, end: () => undefined };
@@ -61,6 +64,7 @@ export function openLooseningAct(
             axis: 'configure',
             act: STEP_UP_ACTS.loosenConfig,
             ...(subject === undefined ? {} : { subject }),
+            ...(subject === undefined || summary === undefined || summary === '' ? {} : { summary }),
           },
         } satisfies StepUpRequiredBody,
         403,
@@ -75,4 +79,34 @@ export function openLooseningAct(
     },
     end,
   };
+}
+
+/** The most characters the passkey window's words may hold (`StepUpDemandSchema.summary`). */
+const APPROVAL_WORDS_MAX = 256;
+
+/**
+ * The words a passkey window shows for ONE staged change: its lines (what the change is, then its first consequences), each
+ * flattened to a single line (a line break, tab or control character inside a name or label becomes a space, so a name cannot
+ * make a line of its own), joined by a line break, WHOLE lines only up to ${APPROVAL_WORDS_MAX} characters: a line that does not fit
+ * is left out, never cut inside a word or a host. A first line that alone is too long is cut with an ellipsis. Text only.
+ */
+export function approvalWords(lines: readonly (string | undefined)[]): string | undefined {
+  const flat = lines
+    .map(line =>
+      (line ?? '')
+        // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are exactly what is taken out
+        .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/gu, ' ')
+        .replace(/ {2,}/gu, ' ')
+        .trim(),
+    )
+    .filter(line => line !== '');
+  const [first, ...rest] = flat;
+  if (first === undefined) return undefined;
+  let words = first.length > APPROVAL_WORDS_MAX ? `${first.slice(0, APPROVAL_WORDS_MAX - 1)}…` : first;
+  for (const line of rest) {
+    const next = `${words}\n${line}`;
+    if (next.length > APPROVAL_WORDS_MAX) break;
+    words = next;
+  }
+  return words;
 }

@@ -458,3 +458,23 @@ it('names the complete worker and proxy in the exact-pair passkey prompt, with a
   expect(stepUpAct(demand)).toContain('home-proxy');
   expect(stepUpAct({ ...demand, subject: 'unreadable' })).toBe('let a worker hold a proxy sign-in in memory');
 });
+
+describe('the passkey window says WHAT a loosening act approves', () => {
+  it('says the daemon-made words for the change when the demand carries them', () => {
+    expect(
+      stepUpAct({
+        capability: 'fleet',
+        axis: 'configure',
+        act: 'loosen-config',
+        subject: 'c1',
+        summary: 'Remove runtime a',
+      }),
+    ).toBe('Remove runtime a');
+  });
+
+  it('keeps the old words without them', () => {
+    expect(stepUpAct({ capability: 'fleet', axis: 'configure', act: 'loosen-config', subject: 'c1' })).toBe(
+      stepUpAct({ capability: 'fleet', axis: 'configure', act: 'loosen-config' }),
+    );
+  });
+});

@@ -67,7 +67,42 @@ export const NOT_CONFIRMED = 'No passkey was confirmed, so this change still wai
 const DECIDED_STAYS_MS = 3_000;
 
 /** The shell's passkey prompt for putting one held edit into effect: `true` once the person confirmed. */
-export type AskPasskey = (path: string) => Promise<boolean>;
+export type AskPasskey = (pending: ConfigPending) => Promise<boolean>;
+
+/** One line: a line break, tab or other control character inside a name becomes a space, runs of spaces become one. */
+const flatLine = (text: string): string =>
+  [...text]
+    .map(char => {
+      const code = char.codePointAt(0) ?? 0;
+      return code < 0x20 || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029 ? ' ' : char;
+    })
+    .join('')
+    .replace(/ {2,}/gu, ' ')
+    .trim();
+
+/** The most characters the words of a passkey prompt hold. */
+const ACT_WORDS_MAX = 256;
+
+/**
+ * What the passkey prompt says it is for: the held change's OWN sentences (the ones the card draws), never a path. Each sentence is
+ * flattened to one line (a line break or control character inside a name becomes a space), and only WHOLE sentences are kept up to
+ * ${ACT_WORDS_MAX} characters; a first sentence that alone is too long is cut with an ellipsis. This prompt is not bound to one staged
+ * id, so it never says "exactly": the dialog says that by itself, only when it is bound.
+ */
+export function heldChangeAct(pending: ConfigPending): string {
+  const lead = 'put this change into effect';
+  const sentences = pending.changes.map(sentence => flatLine(sentence)).filter(sentence => sentence !== '');
+  const [first, ...rest] = sentences;
+  if (first === undefined) return lead;
+  let act = `${lead}: ${first}`;
+  if (act.length > ACT_WORDS_MAX) return `${act.slice(0, ACT_WORDS_MAX - 1)}…`;
+  for (const sentence of rest) {
+    const next = `${act} ${sentence}`;
+    if (next.length > ACT_WORDS_MAX) break;
+    act = next;
+  }
+  return act;
+}
 
 /** One held edit: what it changes, who made it, and the two acts. */
 export function HeldChangeCard({
@@ -105,7 +140,7 @@ export function HeldChangeCard({
     if (!mayDecide) return;
     setDoing({ status: 'busy', act });
     const allow = async (): Promise<string | null> =>
-      askPasskey === undefined || (await askPasskey(pending.path)) ? await confirmHeld(client, pending) : NOT_CONFIRMED;
+      askPasskey === undefined || (await askPasskey(pending)) ? await confirmHeld(client, pending) : NOT_CONFIRMED;
     void (act === 'allow' ? allow() : discardHeld(client, pending)).then(sentence => {
       if (sentence === null) {
         setDoing({ status: 'done', act });
@@ -347,11 +382,9 @@ export function HeldChangeSource({ daemon, client }: BackgroundViewProps) {
     () =>
       ask === undefined
         ? undefined
-        : async path =>
+        : async pending =>
             // A prompt that broke confirmed nothing: the card says so and stays usable.
-            await ask(daemon, { actId: 'loosen-config', act: `put the change to ${path} into effect` }).catch(
-              () => false,
-            ),
+            await ask(daemon, { actId: 'loosen-config', act: heldChangeAct(pending) }).catch(() => false),
     [ask, daemon],
   );
   const kind = useMemo(() => heldChangeKind(client, daemon, askPasskey), [client, daemon, askPasskey]);

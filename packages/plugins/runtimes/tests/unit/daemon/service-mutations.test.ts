@@ -207,6 +207,13 @@ describe('runtime.put', () => {
     should(single.consequences).eql(['claude-default already uses this login and profile.']);
   });
 
+  it('should say a change of profile alone as a change, and a change of login as a move naming both logins', () => {
+    const same = derive(
+      put({ name: 'claude-default', create: false, credential: 'claude-a', profile: 'plain', addAnother: true }),
+    );
+    should(same.summary).equal('Change runtime claude-default');
+  });
+
   it('should keep what an edit does not own: disabled, compactAt, clone provenance and the CLI pin', () => {
     const model = modelOf({
       runtimes: {
@@ -232,7 +239,7 @@ describe('runtime.put', () => {
       {},
       model,
     );
-    should(edit.summary).equal('Change runtime claude-default');
+    should(edit.summary).equal('Move runtime claude-default from login claude-a to login claude-b');
     should(edit.model.runtimes['claude-default']).containEql({
       credential: 'claude-b',
       profile: 'base',
