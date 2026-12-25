@@ -159,6 +159,8 @@ describe('"Commit it" on a result whose ferret does not run', () => {
     });
     should(commit.said).equal('applied');
     should(commit.items[0]?.context).equal('You wrote: With the old title.');
+    should(commit.items[0]?.after).containEql('Write your words again with your press');
+    should((await pressed({ stopped: true })).items[0]?.after).not.containEql('Write your words');
     const wrote = await pressed({ stopped: true, words: 'It is still wrong.', effect: 'reply' });
     should(wrote.items[0]?.presses.map(press => press.id)).deepEqual(['got-it']);
     should(wrote.items[0]?.premise).not.containEql('not committed');

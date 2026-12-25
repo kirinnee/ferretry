@@ -194,7 +194,7 @@ export function resultWiring(needs: ResultNeeds) {
           ? {
               ...COMMIT_QUESTION,
               recommended: COMMIT_IT,
-              after: `First press Resume on ${name}'s page. ${COMMIT_QUESTION.after}`,
+              after: `First press Resume on ${name}'s page.${said.words === undefined ? '' : ' Write your words again with your press: it does not send the old ones.'} ${COMMIT_QUESTION.after}`,
             }
           : {
               presses: [{ id: GOT_IT, label: 'Got it', detail: 'You have read it.' }],
