@@ -505,7 +505,7 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
     !listIncomplete
   )
     notes.unshift(
-      'You hold no open topics or items. Work that goes on stands on a topic (`fy topic new --file t.yaml`); a helper tells its lead.',
+      'You hold no open topics or items. You answer to the owner: put the result on an item (`fy agenda add --file f`). Work that goes on stands on a topic (`fy topic new --file t.yaml`).',
     );
   // The last thing read before the answer is written: where that answer goes. (A helper never gets here: its page is one line.)
   notes.push(

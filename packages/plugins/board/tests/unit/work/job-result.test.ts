@@ -178,19 +178,99 @@ const rig = (task: Task | undefined = job()) => {
   return { world, service: make(), make };
 };
 
+/** The quiet the Board keeps after a turn ends (the agenda reminder may still send the ferret to raise its own item). */
+const QUIET = 30_000;
+/** A turn of nova ends, the ferret is idle, and the quiet has passed: what the clock now sees. */
+const ended = async (world: { working: boolean; now: number }, service: ResultService): Promise<void> => {
+  await service.turnEnded('nova');
+  world.working = false;
+  world.now += QUIET + 1_000;
+  await service.tidy();
+};
+
 describe('the one result item', () => {
-  it('should come when the turn of its ferret is over, once, also when the task is then done', async () => {
+  it('should come when its ferret has been quiet since its turn ended, once, also when the task is then done', async () => {
     const { world, service } = rig();
     service.moved(ID);
     await service.tidy();
     should(world.raised).eql([]);
     await service.turnEnded('somebody else');
     should(world.raised).eql([]);
-    await service.turnEnded('nova');
+    await ended(world, service);
     should(world.raised.map(each => each.record.words)).eql(['The word is right now.']);
     world.task = job('done', [staged('built', 3), staged('done', 9)]);
     service.moved(ID);
+    await ended(world, service);
+    await service.tidy();
+    should(world.raised).have.length(1);
+  });
+  it('should wait while the reminder may still send the ferret to raise its own item (built, turn ends without an item)', async () => {
+    const { world, service } = rig();
+    service.moved(ID);
     await service.turnEnded('nova');
+    world.working = false;
+    world.now += 1_000;
+    await service.tidy();
+    should(world.raised).eql([]);
+    // The reminder is answered: the ferret raises its own item, in a turn of its own.
+    world.working = true;
+    world.now += 5_000;
+    await service.tidy();
+    world.own = [{ tasks: ['F1'], at: T(3), open: true, gotIt: true }];
+    world.working = false;
+    world.now += QUIET + 1_000;
+    await service.tidy();
+    should(world.raised).eql([]);
+  });
+  it('should raise its own after the quiet when the reminder is off or not answered', async () => {
+    const { world, service } = rig();
+    service.moved(ID);
+    await service.turnEnded('nova');
+    world.working = false;
+    world.now += QUIET - 1_000;
+    await service.tidy();
+    should(world.raised).eql([]);
+    world.now += 2_000;
+    await service.tidy();
+    should(world.raised).have.length(1);
+  });
+  it('should keep the quiet when the job was finished more than five minutes before the turn ended', async () => {
+    const { world, service } = rig();
+    service.moved(ID);
+    world.now += 6 * 60_000;
+    await service.turnEnded('nova');
+    world.working = false;
+    world.now += 1_000;
+    await service.tidy();
+    should(world.raised).eql([]);
+    world.now += QUIET;
+    await service.tidy();
+    should(world.raised).have.length(1);
+  });
+  it('should start the quiet again when a new turn ends', async () => {
+    const { world, service } = rig();
+    service.moved(ID);
+    await service.turnEnded('nova');
+    world.working = false;
+    world.now += QUIET - 5_000;
+    await service.turnEnded('nova');
+    world.now += 10_000;
+    await service.tidy();
+    should(world.raised).eql([]);
+    world.now += QUIET;
+    await service.tidy();
+    should(world.raised).have.length(1);
+  });
+  it('should tell once after a restart that falls inside the quiet', async () => {
+    const { world, service, make } = rig();
+    service.moved(ID);
+    await service.turnEnded('nova');
+    world.working = false;
+    world.finished = [job()];
+    world.now += 5_000;
+    const restarted = make();
+    await restarted.tidy();
+    await restarted.tidy();
     await service.tidy();
     should(world.raised).have.length(1);
   });
@@ -210,7 +290,7 @@ describe('the one result item', () => {
     const { world, service } = rig();
     world.own = [{ tasks: ['F1'], at: T(3), open: true, gotIt: true }];
     service.moved(ID);
-    await service.turnEnded('nova');
+    await ended(world, service);
     world.own = [];
     await service.tidy();
     should(world.raised).eql([]);
@@ -229,34 +309,34 @@ describe('the one result item', () => {
   it('should serve a bigger task only when it was decided that it needs no loop', async () => {
     const { world, service } = rig(job('built', undefined, 'medium'));
     service.moved(ID);
-    await service.turnEnded('nova');
+    await ended(world, service);
     should(world.raised).eql([]);
     world.withoutLoop = true;
     service.moved(ID);
-    await service.turnEnded('nova');
+    await ended(world, service);
     should(world.raised[0]?.record).match({ reviewed: false, by: 'Nova' });
   });
   it('should say it was reviewed when the loop of a tiny job passed', async () => {
     const { world, service } = rig();
     world.reviewed = true;
     service.moved(ID);
-    await service.turnEnded('nova');
+    await ended(world, service);
     should(world.raised[0]?.record.reviewed).be.true();
   });
   it('should forget a task that is gone', async () => {
     const { world, service } = rig();
     world.task = undefined;
     service.moved(ID);
-    await service.turnEnded('nova');
+    await ended(world, service);
     world.task = job();
-    await service.turnEnded('nova');
+    await ended(world, service);
     should(world.raised).eql([]);
   });
   it('should be tried again when it could not be raised', async () => {
     const { world, service } = rig();
     world.fails = true;
     service.moved(ID);
-    await service.turnEnded('nova');
+    await ended(world, service);
     should(world.warned[0]).containEql('was not told yet: asks is down');
     world.fails = false;
     world.working = false;

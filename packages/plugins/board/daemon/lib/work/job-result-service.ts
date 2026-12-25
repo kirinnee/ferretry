@@ -1,7 +1,8 @@
 /**
  * WHO RAISES THE RESULT OF A JOB, AND WHEN (`job-result.ts` is the rule). A move of a task to its end puts it on a short list; once
- * its ferret is through (its turn ended, it was stopped, or it has had long enough) the Board looks whether the ferret told the owner, and
- * tells him if not.
+ * its ferret is through (it is not in a turn, half a minute has passed since its last turn ended, or it has had long enough) the Board looks whether
+ * the ferret told the owner, and tells him if not. A turn end only NOTES that quiet: the agenda reminder that follows a turn without an
+ * item makes the ferret raise its own, and the Board must not raise a second one beside it.
  *
  * Nothing is stored: the item's raise key says which finish it is about, so a repeat, a retry or a restart ends in the same one item.
  */
@@ -47,12 +48,16 @@ export interface ResultPorts {
 const LONG_ENOUGH_MS = 5 * 60_000;
 /** After a start only what ended this recently is looked at: older results were told, or are no news. */
 const RECENT_MS = 60 * 60_000;
+/** After a turn ends the agenda reminder may still send the ferret to raise its own item; the Board waits this long before it speaks for it. */
+const GRACE_MS = 30_000;
 
 const said = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 export class ResultService {
   private readonly waiting = new Set<TaskId>();
   private started = false;
+  /** When each ferret's last turn ended: the Board only notes it. */
+  private readonly ended = new Map<string, number>();
 
   constructor(private readonly ports: ResultPorts) {}
 
@@ -61,9 +66,9 @@ export class ResultService {
     this.waiting.add(id);
   }
 
-  /** A ferret's turn ended: what it finished in it is told now. Never rejects. */
+  /** A ferret's turn ended: noted, not told. The clock tells once the ferret has had its half minute and is not working again. */
   async turnEnded(ferret: string): Promise<void> {
-    for (const id of [...this.waiting]) await this.look(id, ferret);
+    this.ended.set(ferret, this.ports.now());
   }
 
   /** On the Board's clock. Never rejects. */
@@ -81,8 +86,7 @@ export class ResultService {
     for (const id of [...this.waiting]) await this.look(id);
   }
 
-  /** `over`: the ferret whose turn just ended; the tasks of others are left to the clock. */
-  private async look(id: TaskId, over?: string): Promise<void> {
+  private async look(id: TaskId): Promise<void> {
     try {
       const task = await this.ports.get(id);
       const finish = task === undefined ? undefined : finishOf(task);
@@ -91,9 +95,11 @@ export class ResultService {
         return;
       }
       const ferret = effectiveAssignee(task);
-      if (over !== undefined && over !== ferret) return;
       const late = this.ports.now() - Date.parse(finish.at) >= LONG_ENOUGH_MS;
-      if (over === undefined && !late && (await this.ports.working(ferret))) return;
+      // The quiet since its last turn ended holds even for a job finished long ago: the reminder is still on its way.
+      const endedAt = this.ended.get(ferret);
+      if (endedAt !== undefined && this.ports.now() - endedAt < GRACE_MS) return;
+      if (!late && (await this.ports.working(ferret))) return;
       await this.tellOnce(task, finish, ferret);
       this.waiting.delete(id);
     } catch (error) {

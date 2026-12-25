@@ -56,13 +56,31 @@ export async function boardSteps(daemon: RealDaemon, scratch: string): Promise<s
     'small',
     '--risk',
     'low',
+    '--loop',
+    'no',
+    '--loop-why',
+    'easy to see and to undo',
     '--no',
     'placeKnown',
     '--discovery',
     'investigation',
   ]);
   expect(triaged.code, triaged.err).toBe(0);
-  const clear = await fy('owner', ['task', 'triage', id, '--kind', 'make', '--size', 'small', '--risk', 'low']);
+  const clear = await fy('owner', [
+    'task',
+    'triage',
+    id,
+    '--kind',
+    'make',
+    '--size',
+    'small',
+    '--risk',
+    'low',
+    '--loop',
+    'no',
+    '--loop-why',
+    'easy to see and to undo',
+  ]);
   expect(clear.code, clear.err).toBe(0);
 
   // Spec: move the task to the spec stage, print the template, fill it in, write it.

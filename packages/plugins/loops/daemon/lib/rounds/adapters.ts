@@ -102,6 +102,7 @@ export function boardAdapter(board: () => BoardApi | undefined): RoundBoard {
       const view = await present('the Board', board()).card(task as never);
       return view === undefined ? undefined : factsOf(view);
     },
+    loopOf: async task => await board()?.work?.loopOf(task as never),
     words: async task => {
       const api = present('the Board', board());
       const view = await api.card(task as never);
@@ -141,6 +142,16 @@ export function boardAdapter(board: () => BoardApi | undefined): RoundBoard {
 
 // ── ferrets ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+/** Ferrets' own codes of a refusal that waiting never clears. Any other code (and a code this build does not know) is NOT certain. */
+const CERTAIN_REFUSALS: ReadonlySet<string> = new Set([
+  'harness_not_installed',
+  'harness_no_member',
+  'unservable_model',
+  'folder',
+  'state_home',
+  'state_home_unresolved',
+]);
+
 export function ferretsAdapter(ferrets: FerretsApi): RoundFerrets {
   return {
     start: async request => {
@@ -157,7 +168,15 @@ export function ferretsAdapter(ferrets: FerretsApi): RoundFerrets {
         { kind: 'agent', ferret: request.lead as FerretId },
         { requestId: request.requestId },
       );
-      return started.ok ? ok({ ferret: started.value }) : err(started.error.reason);
+      if (started.ok) return ok({ ferret: started.value });
+      const sentence = started.error.reason;
+      return err(
+        'over' in started.error && started.error.over === true
+          ? { over: true as const, sentence }
+          : CERTAIN_REFUSALS.has(started.error.code)
+            ? { certain: true as const, sentence }
+            : sentence,
+      );
     },
     standing: async (ferret): Promise<RoleStanding> => {
       const summary = await ferrets.get(ferret as FerretId);

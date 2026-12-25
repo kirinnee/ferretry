@@ -379,6 +379,39 @@ describe('a spec’s yes, through real Asks', () => {
     expect(JSON.stringify(changed?.history.filter(event => event.type === 'note'))).toContain('make it smaller');
   });
 
+  test('the item shows exactly the stored text its yes is for, and a rewritten plan is a new item with the new text', async () => {
+    const { world, wiring, drain, reply, agendaOf } = await rigged([{ id: id(8), askedBy: 'person' }]);
+    const text = (colour: string) =>
+      spec().replace('## Done when\nsaid', `## Done when\n- G1: the badge is ${colour} in badge_list_`);
+    const read = async (version: number) => {
+      const found = await topics.readAgenda((await agendaOf(`board.spec:F8:v${String(version)}`)) as never, {
+        existing: false,
+      });
+      const page = (found as { page?: { tabs: { id: string; title: string; body: string }[] } } | undefined)?.page;
+      return { id: found?.id, state: found?.state, where: found?.agenda.whereWeAre, tab: page?.tabs[0] };
+    };
+    await wiring.service.write(id(8), { markdown: text('green') }, OWNER);
+    const first = await read(1);
+    expect(first.where).toContain('- the badge is green in badge_list\\_');
+    expect(first.tab).toMatchObject({ id: 'plan', title: 'Plan' });
+    expect(first.tab?.body).toContain('the badge is green in badge_list\\_');
+
+    await wiring.service.write(id(8), { markdown: text('blue') }, OWNER);
+
+    // The old item still says what it said, and is no longer open; the yes to the new one is for the new words.
+    const old = await topics.readAgenda(first.id as never, { existing: false });
+    expect(old?.state).not.toBe('open');
+    expect(old?.agenda.whereWeAre).toContain('the badge is green');
+    const second = await read(2);
+    expect(second.state).toBe('open');
+    expect(second.where).toContain('the badge is blue');
+    expect(second.tab?.body).not.toContain('green');
+    await reply(second.id as string, 'approve');
+    await drain();
+    expect(world.store.cards.get(id(8))?.work?.spec).toMatchObject({ version: 2, approved: { via: 'owner' } });
+    expect(world.store.cards.get(id(8))?.work?.stage).toBe('work');
+  });
+
   test('a yes to a version the lead has since replaced moves nothing', async () => {
     const { world, wiring, drain, reply, agendaOf } = await rigged([{ id: id(7), askedBy: 'person' }]);
     await wiring.service.write(id(7), { markdown: spec() }, OWNER);
