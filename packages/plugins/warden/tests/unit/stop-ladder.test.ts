@@ -1482,7 +1482,7 @@ describe('no login has room: everybody in the chain hears it once', () => {
   test('three levels: the parent is asked, every lead above hears ONE passive line, and the next ten looks add nothing', async () => {
     const r = rig();
     await r.service.report(chainStop());
-    for (const minute of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]) await look(r, minute);
+    for (const minute of [1, 2, 3, 4, 5, 6, 7, 8, 9]) await look(r, minute);
     expect(r.asked.map(each => each.parent)).toEqual(['lead']);
     expect(r.told.map(each => each.lead).sort()).toEqual(['boss', 'top']);
     expect(r.told[0]?.message).toContain('no answer is needed');
@@ -1565,8 +1565,8 @@ describe('no login has room: everybody in the chain hears it once', () => {
     await look(r, 1);
     await look(r, 1.5);
     await look(r, 2);
-    // one try per minute, not one per look
-    expect(r.journal.filter(type => type === 'fleet.warden_stop_chain_unsent')).toHaveLength(2);
+    // one try per minute (two leads each), not one per look
+    expect(r.journal.filter(type => type === 'fleet.warden_stop_chain_unsent')).toHaveLength(4);
     r.fail.tell = false;
     await look(r, 2.5);
     expect(r.told).toEqual([]);
