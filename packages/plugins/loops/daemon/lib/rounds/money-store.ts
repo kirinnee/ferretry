@@ -2,6 +2,7 @@
 import type { WorkerDb } from '@ferretry/kernel/worker-db';
 import type { RoundRunRow } from '../../../contract/round-run.ts';
 import { type LoopsStore, unwrap } from '../store.ts';
+import type { MoneyUnknownBecause } from '../../../contract/money.ts';
 import type { MoneyRun, MoneyScope } from './money.ts';
 import type { MoneyMember } from './money-source.ts';
 import { runMoneyLimits, type MoneyRunLimits, type LimitLevel } from '../../../contract/effective.ts';
@@ -40,13 +41,15 @@ export interface MoneyStop {
   readonly setBy?: LimitLevel;
   readonly usedUsd?: number;
   readonly limitUsd?: number;
+  /** Of an 'unknown' stop: why, by its name, so that the item adds only a way on that helps (never read from the sentence). */
+  readonly because?: MoneyUnknownBecause;
   /** The saved details could not be read: `runs` then come from the runs that still carry this key, and no time or amount is known. */
   readonly damaged?: true;
   /** With `damaged`: the runs table could not be read either, so nobody can say that every run is settled. */
   readonly carriersUnread?: true;
 }
 
-type StopDetails = Pick<MoneyStop, 'runs' | 'resetsAtMs' | 'timeZone' | 'setBy' | 'usedUsd' | 'limitUsd'>;
+type StopDetails = Pick<MoneyStop, 'runs' | 'resetsAtMs' | 'timeZone' | 'setBy' | 'usedUsd' | 'limitUsd' | 'because'>;
 
 /**
  * One stop row with its saved details. A row whose details cannot be read becomes a stop that says so, ALONE: the others stay readable, so
@@ -411,6 +414,7 @@ export class MoneyStore {
               setBy: stop.setBy,
               usedUsd: stop.usedUsd,
               limitUsd: stop.limitUsd,
+              because: stop.because,
             }),
             ...affected.flatMap(run => [run.task, run.generation]),
           ],

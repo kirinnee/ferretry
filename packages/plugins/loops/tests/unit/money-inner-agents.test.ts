@@ -41,7 +41,7 @@ test('a member whose own agent wrote usage after the membership began is unknown
   const stops = await w.store.stops();
   expect(stops).toHaveLength(1);
   expect(stops[0]?.sentence).toBe(
-    'Stopped: peggie started agents of its own, and we cannot see what they spent. Take it out of the run, or press Go on.',
+    'Stopped: peggie started agents of its own, and we cannot see what they spent. Take it out of this run, then press Go on.',
   );
   expect(w.stopped).toContain('builder');
 });
@@ -106,4 +106,36 @@ test('a ferret that ENDS a minute after its agents began is not stored as whole:
   const stops = await w.store.stops();
   expect(stops).toHaveLength(1);
   expect(stops[0]?.sentence).toContain('started agents of its own, and we cannot see what they spent');
+});
+
+test('what the stop says is what works: Go on waits until the ferret is taken out, then the card says to press it', async () => {
+  const w = await peggie();
+  const facts = await w.deps.facts('F12');
+  if (facts === undefined) throw new Error('no facts');
+  w.deps.facts = async () => ({ ...facts, specVersion: 1, specDigest: '1:invented', specApproved: true });
+  w.inner.set('builder', { files: 1, lastUsageAtMs: w.r.fakes.now + 1_000 });
+  await looks(w, 6 * 60_000);
+  const [stop] = await w.store.stops();
+  expect(stop?.because).toBe('inner-agents');
+  const card = await w.money.snapshot('F12');
+  expect(card).toMatchObject({ allowAvailable: false, refusal: { because: 'inner-agents' } });
+  await w.money.detach(
+    'F12',
+    { version: card.version, generation: card.generation, amountUsd: card.amountUsd } as never,
+    'builder',
+  );
+  const after = await w.money.snapshot('F12');
+  expect(after.allowAvailable).toBe(true);
+  expect(after.sentence).toEndWith('Press Go on here.');
+});
+
+test('a price list that could not be read says nothing beside a current figure: the agents are still told', async () => {
+  const w = await peggie();
+  w.inner.set('builder', { files: 1, lastUsageAtMs: w.r.fakes.now + 1_000 });
+  w.r.fakes.advance(2_000);
+  const spend = w.spends.get('builder');
+  if (spend === undefined) throw new Error('no spend');
+  w.spends.set('builder', { ...spend, readAtMs: w.r.fakes.now, incompleteBecause: 'price-list' } as never);
+  const held = await w.money.check(w.run, true);
+  expect(held.kind === 'refuse' ? held.sentence : held.kind).toBe(WAIT);
 });

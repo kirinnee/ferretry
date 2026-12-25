@@ -19,6 +19,19 @@ const Detach = MoneyConsentSchema.extend({
     .max(100)
     .regex(/^[A-Za-z0-9_-]+$/u),
 });
+/**
+ * Why a spend is not known, as a NAMED reason (never read from a sentence): a ferret left without a figure (nobody reads it again; taking it
+ * out helps at once), or something a person can settle: a model without a price, a price list or a ferret's own record that cannot be read, a ferret that could not be ended. Absent: it is only not read yet, or a reason with no name.
+ */
+const MoneyUnknownBecauseSchema = z.enum([
+  'left-unread',
+  'price',
+  'price-list',
+  'inner-agents',
+  'record-unread',
+  'cannot-end',
+]);
+export type MoneyUnknownBecause = z.infer<typeof MoneyUnknownBecauseSchema>;
 export const MoneySnapshotSchema = z.strictObject({
   task: RoundTaskSchema,
   generation: z.number().int().positive(),
@@ -28,6 +41,8 @@ export const MoneySnapshotSchema = z.strictObject({
   sentence: z.string(),
   /** A read of current capacity, never approval. Missing on an older response means do not offer Allow. */
   allowAvailable: z.boolean().optional(),
+  /** The run's ferrets are still being stopped: it can be allowed in a few seconds. */
+  stopping: z.literal(true).optional(),
   /** Capacity of the new run after all overlapping day spend; independent of the consent amount. */
   leftUsd: z.number().nonnegative().max(1_000_000).refine(wholeUsdMicros, 'whole USD micros').optional(),
   refusal: z
@@ -42,6 +57,7 @@ export const MoneySnapshotSchema = z.strictObject({
       passes: z.literal(true).optional(),
       /** How many ferrets LEFT with a partial figure inside this limit: their reserve stays all day, so the words say "could not be read". */
       closed: z.number().int().positive().optional(),
+      because: MoneyUnknownBecauseSchema.optional(),
     })
     .optional(),
 });
