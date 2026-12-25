@@ -71,6 +71,7 @@ import { decidedOnTheWay, type HisPress, pressNote, pressReason, smallAndSafe, t
 import { waitingOn } from './dependencies.ts';
 import type { LoopDecision } from '../../../contract/loops-file.ts';
 import { CHANGE_FOR_LOOP, DONE_BY_MERGE, LOOP_BUT_MERGE, loopLine, OWNER_WANTS_LOOP } from './loop-decisions.ts';
+import { neverTiny, neverTinyByMerge, planFirst } from './never-tiny.ts';
 import { asksMergedGreen, builtByMerge } from './github-moves.ts';
 import {
   approvalAnswer,
@@ -908,7 +909,7 @@ export class SpecService {
    * A make task that rounds will build has its plan put in the form the rounds read (`readyForRounds`) before it is stored or asked of the
    * owner, and is refused when the rounds still could not read it, ALL faults at once, with the lines to copy (the rounds refuse the same
    * text with the same words). Left alone: a quick task, another kind, a spec
-   * whose one built check is "merged green" (the merge of its pull requests finishes that task, no rounds; refused when the owner said "use a loop"),
+   * whose one built check is "merged green" (the merge of its pull requests finishes that task, no rounds; refused when the owner said "use a loop", and for what always gets a second look),
    * and any case where rounds are not in use.
    */
   private async shapedForRounds(
@@ -921,6 +922,8 @@ export class SpecService {
       return { markdown, changes: [], after: '' };
     if (asksMergedGreen(markdown)) {
       if (await this.ownerWantsLoop(held.id)) throw new BoardError('invalid', OWNER_WANTS_LOOP);
+      const never = (await this.loopIsYes(held.id)) ? neverTinyByMerge(held) : undefined;
+      if (never !== undefined) throw new BoardError('invalid', never);
       return { markdown, changes: [], after: '' };
     }
     // Where CI could run is asked of the project only when the plan names a CI check: nothing else needs the answer.
@@ -957,7 +960,10 @@ export class SpecService {
     const fields = topic === undefined ? undefined : await this.topics.fieldsOf(topic);
     // On the project's standing approvals topic the word always reads as "ask me every time", whatever is stored: an answer given there
     // before the topic stopped asking must not open anything for every plan of the whole project.
-    const word = topic !== undefined && isStandingTopic(topic) ? 'ask' : fields?.autonomy;
+    // And an ACT of the four always comes to the owner, whatever the topic says: no round reads an act, so nobody else would look.
+    const always = work.kind === 'act' ? neverTiny(task) : undefined;
+    const asks = always !== undefined || (topic !== undefined && isStandingTopic(topic));
+    const word = asks ? 'ask' : fields?.autonomy;
     const input = approvalInputOf(
       {
         kind: work.kind,
@@ -977,7 +983,15 @@ export class SpecService {
     );
     const result = whoApproves(input);
     const besidesNew = whoApproves({ ...input, decisions: input.decisions.filter(each => each !== 'new') }).reasons;
-    return { approver: result.approver, reasons: result.reasons, besidesNew, topic, autonomy: word };
+    const reasons =
+      always === undefined
+        ? result.reasons
+        : result.reasons.map(reason =>
+            reason.code === 'topic-asks'
+              ? { ...reason, text: `it is about ${always.what}: such an act always comes to the owner` }
+              : reason,
+          );
+    return { approver: result.approver, reasons, besidesNew, topic, autonomy: word };
   }
 
   /**
@@ -1096,21 +1110,24 @@ export class SpecService {
       if (decided.approver === 'owner') {
         const loop = await this.loopDecisionOf(task.id);
         const byMerge = builtByMerge(task);
+        const looped = loop?.loop === 'yes';
+        const lines =
+          loop === undefined
+            ? []
+            : [
+                loopLine(loop, again?.teller),
+                ...(byMerge && looped ? [LOOP_BUT_MERGE] : []),
+                ...(byMerge && looped && loop.by === 'ferret' ? [CHANGE_FOR_LOOP] : []),
+              ];
+        const checked = looped && !byMerge && task.work.kind === 'make' && this.effects.rounds?.inUse() === true;
+        const loopLines = planFirst(task, loop, lines, checked);
         await this.asks.approval({
           task,
           topic: decided.topic,
           version: spec.version,
           markdown: spec.markdown ?? '',
           reasons: decided.reasons.map(reason => reason.code),
-          ...(loop === undefined
-            ? {}
-            : {
-                loop: [
-                  loopLine(loop, again?.teller),
-                  ...(byMerge && loop.loop === 'yes' ? [LOOP_BUT_MERGE] : []),
-                  ...(byMerge && loop.loop === 'yes' && loop.by === 'ferret' ? [CHANGE_FOR_LOOP] : []),
-                ].join(' '),
-              }),
+          ...(loopLines.length === 0 ? {} : { loop: loopLines.join(' ') }),
           ...(loop?.loop === 'no' ? { noLoop: true as const } : {}),
           ...(byMerge ? { byMerge: true as const } : {}),
           ...(again === undefined ? {} : { after: again.after }),
