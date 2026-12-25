@@ -12,7 +12,10 @@ import { startRefusal } from '../../../daemon/adapters/may-start.ts';
 
 const F1 = ferretId('f1');
 
-const world = (state: 'working' | 'stopped' = 'working') => {
+const world = (
+  state: 'working' | 'stopped' = 'working',
+  options: { note?: (task: string, text: string, key: string) => Promise<void> } = {},
+) => {
   const warnings: string[] = [];
   const notes: { task: string; text: string; key: string }[] = [];
   const conversation = fakeConversation();
@@ -32,7 +35,7 @@ const world = (state: 'working' | 'stopped' = 'working') => {
     {
       refusal: async ferret => await startRefusal(ferrets, ferret),
       resume: async ferret => await new ScheduledFerrets(ferrets).resume(ferret),
-      note: async (task, text, key) => void notes.push({ task, text, key }),
+      note: options.note ?? (async (task, text, key) => void notes.push({ task, text, key })),
     },
   );
   return { conversation, ferrets, messages, warnings, notes };
@@ -235,5 +238,64 @@ describe('the Board’s start refusal reads a ferret it cannot place as one it m
     expect(await startRefusal(ferrets, 'nobody')).toContain('stopped on purpose');
     expect(await startRefusal(ferrets, 'not a ferret id!')).toContain('stopped on purpose');
     expect(await startRefusal(ferrets, 'f1')).toBeUndefined();
+  });
+});
+
+describe('what the Board says when its words cannot be sent', () => {
+  test('a running ferret whose send is refused (not a stop) gets one warning that names the refusal; nothing is started and no note is written', async () => {
+    const { conversation, ferrets, messages, notes, warnings } = world();
+    conversation.send = async () =>
+      ({ ok: false, error: { code: 'send_refused', message: 'the queue is full' } }) as never;
+
+    await messages.send('f1', 'CI is red on &F7', 'board-alert-1', { task: 'F7', start: true });
+
+    expect(warnings).toEqual(['a board message for f1 was refused: the queue is full']);
+    expect(ferrets.resumes).toEqual([]);
+    expect(notes).toEqual([]);
+  });
+
+  test('a ferret that stops between the look and the send (the send is refused) is handled as a stopped one: one note, never a start', async () => {
+    const { conversation, ferrets, messages, notes } = world();
+    conversation.send = async () => {
+      // The owner stops it in that very moment, and the Mailbox refuses the Board's words.
+      ferrets.add({ id: F1, state: 'stopped' } as never);
+      ferrets.setCauses(F1, {
+        kind: 'read',
+        causes: [{ at: '2026-12-24T10:00:00.000Z', act: 'stop', actor: { kind: 'owner' }, bootId: 'b' }],
+      } as never);
+      return { ok: false, error: { code: 'ferret_stopped', message: 'it is stopped' } } as never;
+    };
+
+    await messages.send('f1', 'F7: its start was refused', 'board-start-refused-F7', { task: 'F7', start: false });
+
+    expect(ferrets.resumes).toEqual([]);
+    expect(notes.map(note => note.task)).toEqual(['F7']);
+    expect(notes[0]?.text).toContain('F7: its start was refused');
+  });
+
+  test('a start that worked but whose words THROW is one start and one note that says why', async () => {
+    const { conversation, ferrets, messages, notes } = world('stopped');
+    conversation.send = async () => {
+      throw new Error('the pane fell over');
+    };
+
+    await messages.send('f1', 'CI is red on &F7', 'board-alert-1', { task: 'F7', start: true });
+
+    expect(ferrets.resumes).toHaveLength(1);
+    expect(notes).toHaveLength(1);
+    expect(notes[0]?.text).toContain('the pane fell over');
+  });
+
+  test('a note the board cannot write is SAID in the log (the words are not lost in silence), and nothing is started', async () => {
+    const { ferrets, messages, warnings } = world('stopped', {
+      note: async () => {
+        throw new Error('the task is gone');
+      },
+    });
+
+    await messages.send('f1', 'F7: its start was refused', 'board-start-refused-F7', { task: 'F7', start: false });
+
+    expect(ferrets.resumes).toEqual([]);
+    expect(warnings).toEqual(['a board message for f1 could not be written on &F7: the task is gone']);
   });
 });
