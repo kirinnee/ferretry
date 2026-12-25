@@ -1,0 +1,282 @@
+import { describe, expect, test } from 'bun:test';
+import type { Task } from '../../../contract/index.ts';
+import { OwnerAnswers } from '../../../daemon/adapters/owner-answers.ts';
+import { ConversationLedger } from '../../../daemon/adapters/owner-said.ts';
+import { hisPressFor } from '../../../daemon/lib/work/his-press.ts';
+import { workTask } from '../../support/work.ts';
+
+const MADE = '2026-12-24T11:00:00.000Z';
+const LATER = '2026-12-24T12:00:00.000Z';
+const BEFORE = '2026-12-24T10:00:00.000Z';
+const TOPIC = { ferret: 'f1', id: 'A7' };
+const task = { ...workTask({ stage: 'triage', topic: TOPIC }), createdAt: MADE } as unknown as Task;
+
+interface Given {
+  readonly choice?: string;
+  readonly text?: string;
+  readonly values?: Record<string, string | string[]>;
+  readonly by?: string;
+  readonly at?: string;
+  readonly tasks?: readonly string[];
+  readonly topic?: string;
+  readonly talk?: readonly { who: string; text: string; at: string }[];
+}
+const OPTIONS = [
+  { id: 'just-do-it-no-plan', label: 'Yes' },
+  { id: 'b', label: 'Build it without a plan' },
+  { id: 'c', label: 'Write a plan' },
+];
+/** Asks with one answered agenda, as `TopicsService` reads it: an option id in the answer and in the talk, the labels in the round. */
+const asks = (given: Given) => {
+  const by = given.by ?? 'device:phone';
+  const at = given.at ?? LATER;
+  const said = given.text ?? given.choice;
+  const answer = { effect: 'choose', choice: given.choice, text: given.text, values: given.values };
+  const action = given.values === undefined ? { type: 'choice', options: OPTIONS } : { type: 'form', fields: [] };
+  return {
+    find: async (query: { in: string }) => ({ rows: query.in === 'ferret:f1' ? [{ id: 'A9' }] : [], next: null }),
+    show: async () => ({ id: 'A9', about: { kind: 'ferret', ref: 'f1' }, title: 'Just do it, no plan?' }),
+    child: async () => ({
+      rows: [...(said === undefined ? [] : [{ who: by, text: said, at }]), ...(given.talk ?? [])],
+    }),
+    readAgenda: async () => ({
+      id: 'A9',
+      topic: given.topic ?? 'A7',
+      agenda: { rounds: [{ action, reply: { at, by, answer } }], links: { tasks: given.tasks ?? [] } },
+    }),
+  };
+};
+const words = async (given: Given) => await new OwnerAnswers(asks(given) as never).to('f1', task);
+
+describe('what the owner wrote on his agenda', () => {
+  test('the label he pressed and the text he typed, each once a message of his', async () => {
+    expect(await words({ choice: 'b' })).toEqual(['Build it without a plan']);
+    expect(await words({ choice: 'c', text: 'but short' })).toEqual(['Write a plan', 'but short']);
+  });
+
+  test('never the id of an option: he saw its label, and that says only Yes', async () => {
+    expect(await words({ choice: 'just-do-it-no-plan' })).toEqual(['Yes']);
+  });
+
+  test('the fields of a form, a list of picks too', async () => {
+    expect(await words({ values: { a: 'no plan, please', b: ['Small', 'Today'] } })).toEqual([
+      'no plan, please',
+      'Small',
+      'Today',
+    ]);
+  });
+
+  test('a text on an item that is still open, and none a ferret or the program wrote there', async () => {
+    const talk = [
+      { who: 'host', text: 'just do it, no plan', at: LATER },
+      { who: 'f1', text: 'no plan then?', at: LATER },
+      { who: 'daemon', text: 'no plan', at: LATER },
+      { who: 'host', text: 'skip the plan', at: BEFORE },
+    ];
+    expect(await words({ by: 'f1', talk })).toEqual(['just do it, no plan']);
+  });
+
+  test('a lead that answers for its helper is not the owner, and an answer from before the task is about something else', async () => {
+    expect(await words({ choice: 'b', by: 'my-lead' })).toEqual([]);
+    expect(await words({ choice: 'b', at: BEFORE })).toEqual([]);
+  });
+
+  test('an item that names another task or lies on another topic never opens this one', async () => {
+    expect(await words({ choice: 'b', tasks: ['F99'] })).toEqual([]);
+    expect(await words({ choice: 'b', topic: 'A8' })).toEqual([]);
+    expect(await words({ choice: 'b', topic: 'A8', tasks: [task.id] })).toEqual(['Build it without a plan']);
+  });
+
+  test('an older item with no rounds: its form, and what stands in its talk', async () => {
+    const old = {
+      find: async () => ({ rows: [{ id: 'A3' }], next: null }),
+      show: async () => ({
+        id: 'A3',
+        about: { kind: 'task', ref: task.id },
+        answeredBy: 'host',
+        closedAt: LATER,
+        answer: { effect: 'done', values: { a: 'no plan' } },
+      }),
+      child: async () => ({ rows: [{ who: 'host', text: 'Build it', at: LATER }], next: null }),
+    };
+    expect(await new OwnerAnswers(old as never).to('f1', task)).toEqual(['no plan', 'Build it']);
+  });
+
+  test('ownerOn gives them after the chat; Asks that cannot be read is no "he said nothing"', async () => {
+    const chat = () =>
+      ({
+        sends: async () => ({ sends: [{ sendId: 's1', acceptedAt: LATER, senderKind: 'human', message: 'go on' }] }),
+        ownerWords: async () => ({ ok: true, value: { words: ['go on'] } }),
+      }) as never;
+    const both = new ConversationLedger(chat, new OwnerAnswers(asks({ choice: 'b' }) as never));
+    expect(await both.ownerOn('f1', task)).toEqual(['go on', 'Build it without a plan']);
+    const down = { to: async () => await Promise.reject(new Error('the store is busy')) };
+    await expect(new ConversationLedger(chat, down).ownerOn('f1', task)).rejects.toThrow('the store is busy');
+  });
+});
+
+/** One item of the ferret, its last round answered; what is not named is as the first of the ten wishes had it. */
+const item = (
+  given: {
+    readonly answer?: Record<string, unknown>;
+    readonly by?: string;
+    readonly etag?: string;
+    readonly raiser?: string;
+    readonly at?: string;
+    readonly request?: unknown;
+    readonly more?: readonly unknown[];
+    readonly talk?: readonly { who: string; text: string; at: string }[];
+    readonly options?: readonly { id: string; label: string; detail?: string }[];
+    readonly context?: string;
+  } = {},
+) => {
+  const options = given.options ?? [
+    { id: 'build-it', label: 'Build it', detail: 'An option for underscores. Dash stays the default.' },
+    { id: 'no', label: 'No', detail: 'Leave it as it is.' },
+  ];
+  const answer = given.answer ?? { effect: 'choose', choice: 'build-it', version: 1 };
+  const reply = { at: LATER, by: given.by ?? 'device:phone', answer };
+  const line = { who: reply.by, text: String(answer['text'] ?? answer['choice']), at: LATER };
+  const asked: { query?: { state?: readonly string[] } } = {};
+  const port = {
+    find: async (query: { state?: readonly string[] }) => {
+      asked.query = query;
+      return { rows: [{ id: 'A2', raiser: given.raiser ?? 'f1', at: given.at ?? LATER }], next: null };
+    },
+    child: async () => ({ rows: [line, ...(given.talk ?? [])], next: null }),
+    readAgenda: async () => ({
+      id: 'A2',
+      etag: given.etag ?? 'A2.v3',
+      topic: 'A1',
+      ...(given.request === undefined ? {} : { request: given.request }),
+      agenda: {
+        context: given.context ?? 'Finished. It is built. Nobody looked at it.',
+        rounds: [{ action: { type: 'choice', options }, reply }, ...(given.more ?? [])],
+        links: { tasks: [] },
+      },
+    }),
+  };
+  return { asked, presses: async () => await new OwnerAnswers(port as never).presses('f1', task) };
+};
+
+describe('his "Build it" on an item of the ferret', () => {
+  test('the press, and only the text of that option once the ferret has rewritten the item', async () => {
+    const one = item();
+    expect(await one.presses()).toEqual([
+      {
+        item: 'A2' as never,
+        topic: 'A1',
+        names: [],
+        raisedAt: LATER,
+        words: 'Build it',
+        at: LATER,
+        option: 'An option for underscores. Dash stays the default.',
+        shown: 'An option for underscores. Dash stays the default.\n',
+        unchanged: false,
+      },
+    ]);
+    // Withdrawn, dismissed and archived items are not even read.
+    expect(one.asked.query?.state).toEqual(['open', 'answered']);
+  });
+
+  test('the item’s own body counts while it stands as he answered it', async () => {
+    const [press] = await item({ etag: 'A2.v2' }).presses();
+    expect(press?.unchanged).toBe(true);
+    expect(press?.shown).toContain('Nobody looked at it.');
+    // A press with no version on it cannot say what he read.
+    expect((await item({ etag: 'A2.v2', answer: { choice: 'build-it' } }).presses())[0]?.unchanged).toBe(false);
+  });
+
+  test('typed instead of pressed: the words are his, the text is the one option’s that says so', async () => {
+    const [press] = await item({ answer: { effect: 'reply', text: 'yes, build it', version: 1 } }).presses();
+    expect(press?.words).toBe('yes, build it');
+    expect(press?.shown).toContain('Dash stays the default.');
+    expect((await item({ answer: { text: 'go ahead' } }).presses())[0]?.words).toBe('go ahead');
+    expect(await item({ answer: { text: 'yes' } }).presses()).toEqual([]);
+    const both = [
+      { id: 'a', label: 'Build it', detail: 'One way.' },
+      { id: 'b', label: 'Build this', detail: 'Another way.' },
+    ];
+    expect(await item({ answer: { text: 'build it' }, options: both }).presses()).toEqual([]);
+  });
+
+  test.each([
+    ['No', { answer: { choice: 'no', version: 1 } }],
+    ['a word of his beside the press', { answer: { choice: 'build-it', text: 'but with dots', version: 1 } }],
+    ['a lead’s press', { by: 'my-lead' }],
+    ['an item another ferret raised', { raiser: 'f7' }],
+    ['an item from before the task', { at: BEFORE }],
+    ['a request (a permission, a risky yes)', { request: { yes: 'build-it' } }],
+    ['a word of his after it', { talk: [{ who: 'host', text: 'wait, not yet', at: '2026-12-24T12:01:00.000Z' }] }],
+    [
+      'a label that only starts so',
+      { options: [{ id: 'build-it', label: 'Build it later', detail: 'One. Two. Three.' }] },
+    ],
+    [
+      'a yes to something else on the same task',
+      {
+        options: [
+          { id: 'build-it', label: 'Go ahead', detail: 'I delete the old branch. Nothing else uses it.' },
+          { id: 'no', label: 'No' },
+        ],
+      },
+    ],
+    [
+      'a later No on the same item',
+      {
+        more: [
+          {
+            action: { type: 'choice', options: [{ id: 'no', label: 'No' }] },
+            reply: { at: LATER, by: 'host', answer: { choice: 'no' } },
+          },
+        ],
+      },
+    ],
+    [
+      'a newer question that still waits on the same item',
+      { more: [{ action: { type: 'choice', options: [{ id: 'dot', label: 'Dots' }] } }] },
+    ],
+    [
+      'a form after it, answered or not',
+      { more: [{ action: { type: 'form', fields: [] }, reply: { at: LATER, by: 'host', answer: { values: {} } } }] },
+    ],
+  ])('not %s', async (_what, given) => expect(await item(given).presses()).toEqual([]));
+
+  test('a bare "Build it" that the ferret filled with text only after the press showed him nothing', async () => {
+    const bare = [
+      { id: 'build-it', label: 'Build it' },
+      { id: 'no', label: 'No' },
+    ];
+    const presses = await item({ options: bare }).presses();
+    expect(presses).toHaveLength(1);
+    expect(presses[0]?.shown.trim()).toBe('');
+    expect(hisPressFor(task, presses, [task], 'f1')).toBeUndefined();
+  });
+
+  test('how to answer it is no word about the work, so a small change with nothing said asks him', async () => {
+    const context = '**What I need from you:** Choose Build it or No.\n\nYou asked for this in the chat.';
+    const says = async (detail?: string) =>
+      await item({
+        etag: 'A2.v2',
+        context,
+        options: [
+          { id: 'build-it', label: 'Build it', ...(detail === undefined ? {} : { detail }) },
+          { id: 'no', label: 'No' },
+        ],
+      }).presses();
+    expect((await says('Small change, easy to undo.'))[0]?.shown).not.toContain('Choose');
+    expect(hisPressFor(task, await says(), [task], 'f1')).toBeUndefined();
+    const bare = await item({
+      etag: 'A2.v2',
+      context: '**What I need from you:** Choose Build it or No.',
+      options: [{ id: 'build-it', label: 'Build it', detail: 'Small change, easy to undo.' }],
+    }).presses();
+    expect(hisPressFor(task, bare, [task], 'f1')).toBeUndefined();
+  });
+
+  test('a ferret’s own line after the press, and a Got it on the rewritten item, change nothing', async () => {
+    const more = [{ action: { type: 'got-it' }, reply: { at: LATER, by: 'host', answer: { effect: 'done' } } }];
+    const talk = [{ who: 'f1', text: 'I begin', at: '2026-12-24T12:01:00.000Z' }];
+    expect(await item({ more, talk }).presses()).toHaveLength(1);
+  });
+});

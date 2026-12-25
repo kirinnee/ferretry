@@ -238,6 +238,13 @@ function world(
           (await findAll(asks, { state: ['open'] })).map(async ask => String((await asks.show(ask.id))?.raiseKey)),
         )
       ).filter(key => key.includes('warden-lead-report.unanswered')),
+    /** The owner's ONE joint item for the stops that need them (the stop ladder's). */
+    stopItems: async () =>
+      (
+        await Promise.all(
+          (await findAll(asks, { state: ['open'] })).map(async ask => String((await asks.show(ask.id))?.raiseKey)),
+        )
+      ).filter(key => key.includes('warden-stops')),
     pressed,
     hold,
     asked,
@@ -268,7 +275,8 @@ function world(
   };
 }
 
-const TOLD = /does not answer(, so the Warden stopped it|\. The Warden did not stop it)/u;
+// A stop the Warden made is asked by the stop ladder (its question, after the one-message window); one it did not make is the lead's old notice.
+const TOLD = /(does not answer(, so the Warden stopped it|\. The Warden did not stop it))|a stop needs your answer/u;
 
 describe('a ferret that ignores Escape', () => {
   it('should be nudged, interrupted, then stopped as the Warden, and its lead told once', async () => {
@@ -419,7 +427,9 @@ describe('a ferret that ignores Escape', () => {
 
     // Assert
     should(w.ferrets.stops).have.length(1);
-    should(await w.notices()).have.length(1);
+    // Nobody leads it: the stop ladder raises the owner's ONE item at once, and the old notice is not made beside it.
+    should(await w.stopItems()).have.length(1);
+    should(await w.notices()).have.length(0);
   });
 
   it('should leave it alone, whatever it was doing, when the model answers within a minute of Escape', async () => {

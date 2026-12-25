@@ -147,7 +147,11 @@ async function heldByOthers(core: ClaudeCore, ferret: FerretId): Promise<Readonl
  * Any other ferret's home counts, running or not: a file an ENDED ferret's home still names (a `/resume` onto it) is left out
  * as "held", which the caller reads as nothing newer. That is the known gap of this look; Ferrets alone knows who runs.
  */
-async function newerConversations(core: ClaudeCore, ferret: FerretId, since: Instant): Promise<readonly string[]> {
+export async function newerConversations(
+  core: ClaudeCore,
+  ferret: FerretId,
+  since: Instant,
+): Promise<readonly string[]> {
   const from = Date.parse(since);
   if (!Number.isFinite(from)) throw new Error('the instant to look from is not a time');
   const home = claudeHome(core, ferret);
