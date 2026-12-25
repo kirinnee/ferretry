@@ -93,12 +93,11 @@ function installedPackage(): Installed {
 /** `true` for a source file inside the Durian package (an importer Vite resolved to its real path). */
 const insideDurian = (importer: string, root: string): boolean => importer.startsWith(root + sep);
 
-/** Our stand-ins for Durian's own modules (`hypermedia/durian-shims/`, headers there). */
-const shim = (name: string): string => fileURLToPath(new URL(`./hypermedia/durian-shims/${name}`, import.meta.url));
-const HELD_ENGINES = shim('held-engines.ts');
-const PAGE_MARKDOWN = shim('page-markdown.ts');
-const TEXT_WIDTH = shim('text-width.ts');
-const UNDRAWN_PARTS = shim('undrawn-parts.ts');
+/** Our stand-ins for Durian's own modules (`hypermedia/durian-shims/`, headers there). Each path is written whole: knip follows no built one. */
+const HELD_ENGINES = fileURLToPath(new URL('./hypermedia/durian-shims/held-engines.ts', import.meta.url));
+const PAGE_MARKDOWN = fileURLToPath(new URL('./hypermedia/durian-shims/page-markdown.ts', import.meta.url));
+const TEXT_WIDTH = fileURLToPath(new URL('./hypermedia/durian-shims/text-width.ts', import.meta.url));
+const UNDRAWN_PARTS = fileURLToPath(new URL('./hypermedia/durian-shims/undrawn-parts.ts', import.meta.url));
 
 /** The files of the parser, and the drawing engines they import: every one of those parts is held as code before the parser reads it. */
 const PARSER_FILES = ['core/dh-lib.ts', 'document.ts', 'core/doccheck.ts', 'core/narration.ts'];

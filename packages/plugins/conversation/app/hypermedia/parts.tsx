@@ -33,7 +33,7 @@ import { MERMAID_COMPONENT_BLOCK } from './mermaid-slot.tsx';
  *                                                     reached, until upstream bounds the evaluator. Durian's chart renderer
  *                                                     is NOT imported here (r12 H8: it and the evaluator were ~9 KB of every
  *                                                     first load), and the build resolves the parser's own chart reader to a
- *                                                     stub (`durian-shims/chart-held.ts`). Our `fy-render` chart is the chart
+ *                                                     stub (`durian-shims/held-engines.ts`). Our `fy-render` chart is the chart
  *                                                     that draws.
  *   animation                                         Held as code before parsing, like chart and codewalk.
  *   mermaid                                           OURS, a host block (`mermaid-slot.tsx`): Durian has no such part since 0.7.0.
