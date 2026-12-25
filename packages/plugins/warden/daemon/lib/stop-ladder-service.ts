@@ -288,7 +288,6 @@ export class StopLadderService {
         const message = await this.ports.mask(stopQuestion(items as readonly StopQuestionItem[], question.parent.name));
         await this.ports.ask(question.parent.id, message, sendIdOf(question.parent.id, question.numbers, memory));
         memory = await this.put(markAsked(memory, question, this.ports.nowMs()), nowMs);
-        this.unaskable.delete(question.parent.id);
       } catch (error) {
         this.ports.journal.record('fleet.warden_stop_question_unsent', {
           parent: question.parent.id,
