@@ -9,6 +9,13 @@ import type { FerretSessionPort } from './service.ts';
  */
 export interface SessionExitRead {
   exitedFrom?(ferret: FerretId): Promise<string | undefined>;
+  resumedAt?(ferret: FerretId): Promise<string | undefined>;
+}
+
+/** The instant of the ferret's latest `session.resumed` line (`FerretsApi.lastResumedAt`); `undefined` on any doubt. */
+export async function lastResumedAt(core: FerretsCore, ferret: FerretId): Promise<string | undefined> {
+  const session = core.ports.session as (FerretSessionPort & SessionExitRead) | undefined;
+  return await session?.resumedAt?.(ferret).catch(() => undefined);
 }
 
 /**

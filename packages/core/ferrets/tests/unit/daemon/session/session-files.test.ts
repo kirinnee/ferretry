@@ -1118,6 +1118,27 @@ describe('the last state a ferret reported before it ended (the journal event se
     expect(await exitedWith([exited('awaiting_user'), resumed, ...filler(3)])).toBe(NOTHING);
   });
 
+  /** The time of the latest resume line, written as the program writes it (appendHistory, behind the index). */
+  const resumedWith = async (events: readonly Written[]) => {
+    const kernel = await wired();
+    const { subject, storage } = await files(kernel.roots);
+    await storage.writeConfig(FERRET, sessionConfig(FERRET, {}));
+    for (const event of events)
+      if (event.viaIndex === true) await storage.append(FERRET, event.type, event.data);
+      else await storage.appendHistory(FERRET, event.type, event.data);
+    return await subject.port.resumedAt?.(ferretId(FERRET));
+  };
+
+  test('the latest resume line has a time, also behind 300 indexed events', async () => {
+    expect(await resumedWith([resumed])).toMatch(/^\d{4}-\d{2}-\d{2}T/u);
+    expect(await resumedWith([...filler(300), resumed, exited('awaiting_user')])).toMatch(/^\d{4}-\d{2}-\d{2}T/u);
+  });
+
+  test('has no resume time when the journal holds no resume line: a first start', async () => {
+    expect(await resumedWith([])).toBe(NOTHING);
+    expect(await resumedWith([exited('awaiting_user')])).toBe(NOTHING);
+  });
+
   test('is unknown after the owner stopped it: a stop is not a state it ended in', async () => {
     expect(await exitedWith([exited('awaiting_user'), { type: 'session.stopped', data: {} }])).toBe(NOTHING);
   });
