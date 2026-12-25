@@ -759,7 +759,11 @@ export class ShellRuntime {
    */
   unaskedNeed(daemon: string): PasskeyNeed | undefined {
     const connection = this.#connections.get(daemon);
-    return connection?.kind === 'connected' ? connection.client.unaskedNeed() : undefined;
+    if (connection?.kind !== 'connected') return undefined;
+    // A machine whose list names nothing offers no Gate either: the press would confirm nothing (`machine-stop.ts` says what helps).
+    const { inventory } = connection.client;
+    if (inventory?.kind === 'unreadable' && inventory.empty === true) return undefined;
+    return connection.client.unaskedNeed();
   }
 
   /**
