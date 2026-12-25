@@ -44,6 +44,7 @@ import {
   triedLine,
   withEnd,
   withoutEnd,
+  withoutApprovedWait,
   withSession,
 } from './auto-move.ts';
 import type { WardenMoveCandidates } from './prompt.ts';
@@ -139,8 +140,20 @@ export class WardenAutoMoveService {
       const actions: WardenAction[] = [];
       const moved = new Set<string>();
       const resumed = new Set<string>();
+      // An approval that waits for its ferret's jobs is carried on first, by the same checks the approval made.
+      const stuck = new Set(subjects.map(subject => subject.id));
+      for (const [id, session] of Object.entries(memory.sessions)) {
+        if (session.approvedWait === undefined) continue;
+        // An ended login is read from a fresh look at the logins: while that look failed, nothing says the ferret got free.
+        const unknown = session.approvedWait.trigger === 'login_ended' && opened.wave === undefined;
+        if (await this.continueApproved(session.approvedWait, id, stuck.has(id) || unknown, config, nowMs)) moved.add(id);
+        memory = await this.load();
+      }
       for (const subject of subjects) {
-        const result = await this.guarded(subject, config, memory, nowMs, opened.wave);
+        const result =
+          sessionMemory(memory, subject.id).approvedWait === undefined
+            ? await this.guarded(subject, config, memory, nowMs, opened.wave)
+            : { memory, moved: false };
         // Written after each ferret, not at the end: a daemon that dies mid-run has already counted the moves made.
         if (!sameMemory(result.memory, memory))
           await this.ports.ledger.write(result.memory, result.action === undefined ? [] : [result.action]);
@@ -935,78 +948,186 @@ export class WardenAutoMoveService {
    * The owner approved a proposal: make the move now, under the same lock and the same safety checks as any move (an input
    * card open on the ferret, background jobs, the move's own preflight), and only if it is still on the login it was
    * proposed from and the target is still ready. Every refusal is the sentence the owner reads; the approval then stays open.
+   *
+   * With the ferret's background jobs in the way it answers `'waiting'`: the approval is accepted, and the move is made — with no
+   * second approval — by the sweep that finds the jobs gone, within `autoMove.waitMinutes` ({@link continueApproved}).
    */
   async approve(
     proposal: MoveProposal,
     config: WardenConfig,
     nowMs: number,
     askId: string,
-  ): Promise<'moved' | { readonly refused: string }> {
-    let failure: LeadCause | undefined;
-    const result = await this.exclusive<'moved' | { readonly refused: string }>(async () => {
-      try {
-        if (!askId) return { refused: 'the answering approval identity is missing, so it was not moved' };
-        const current = await this.ports.agentOf(proposal.sessionId);
-        if (current === undefined) return { refused: 'that ferret is gone, so it was not moved' };
-        if (current !== proposal.from) return { refused: `it is no longer on ${proposal.from}, so it was not moved` };
-        const blocked = await this.holdNow(proposal.sessionId);
-        if (blocked !== undefined) return { refused: `not moved: ${blocked}` };
-        const facts = await this.ports.facts();
-        const own = facts.runtimes.find(runtime => runtimeNamed(runtime, proposal.from));
-        if (own === undefined) return { refused: `${proposal.from} is not a login on this machine any more` };
-        const trigger = proposal.trigger === 'verdict' ? undefined : proposal.trigger;
-        const launch = await this.ports.launchOf(proposal.sessionId);
-        // The owner named this login by approving it: the same readiness rules hold, the owner's target list does not.
-        const ranked = rankMoveTargets({
-          source: { agent: proposal.from, harness: own.harness, ...launch },
-          facts,
-          targets: [proposal.to],
-          minHeadroomPercent: config.autoMove.minHeadroomPercent,
-          ...(trigger === undefined ? {} : { trigger }),
-        });
-        const target = ranked.ready.find(runtime => runtime.wrapper === proposal.to);
-        if (target === undefined) return { refused: `${proposal.to} cannot take it now. ${triedLine(ranked.tried)}` };
-        const subject: AutoMoveSubject = {
-          id: proposal.sessionId,
-          agent: proposal.from,
-          harness: own.harness,
-          ...launch,
-          mode: 'auto',
-          trigger: trigger ?? 'rate_limited',
-        };
-        const memory = observeStay(await this.load(), proposal.sessionId, current, nowMs);
-        const result = await this.carryOut(
-          subject,
-          config,
-          memory,
-          nowMs,
-          target,
-          await this.proposalBecause(proposal),
-          askId,
-          true,
-        );
-        failure = result.failure;
-        if (!sameMemory(result.memory, memory))
-          await this.ports.ledger.write(result.memory, result.action === undefined ? [] : [result.action]);
-        return result.moved ? 'moved' : { refused: result.refused ?? result.action?.detail ?? 'it was not moved' };
-      } catch (error) {
-        return { refused: `not moved: ${failureMessage(error)}` };
-      }
-    });
+  ): Promise<'moved' | 'waiting' | { readonly refused: string }> {
+    const done = await this.exclusive(async () => await this.approvedMove(proposal, config, nowMs, askId, false));
+    if (done.kind === 'moved' || done.kind === 'waiting') return done.kind;
     // The owner reads the refusal where they approved it; the lead is told it too, so it knows the move did not happen.
-    if (result !== 'moved')
-      await this.toLead(
-        proposal.sessionId,
-        `${proposal.from}->${proposal.to}:${proposal.episode}:approve`,
-        failure ?? {
-          kind: 'move_rejected',
-          from: proposal.from,
-          to: proposal.to,
-          because: await this.proposalBecause(proposal),
-          why: { code: 'refused', reason: result.refused, approved: true },
-        },
+    await this.tellApprovalRefused(proposal, done.refused, done.failure);
+    return { refused: done.refused };
+  }
+
+  private async tellApprovalRefused(
+    proposal: MoveProposal,
+    refused: string,
+    failure: LeadCause | undefined,
+  ): Promise<void> {
+    await this.toLead(
+      proposal.sessionId,
+      `${proposal.from}->${proposal.to}:${proposal.episode}:approve`,
+      failure ?? {
+        kind: 'move_rejected',
+        from: proposal.from,
+        to: proposal.to,
+        because: await this.proposalBecause(proposal),
+        why: { code: 'refused', reason: refused, approved: true },
+      },
+    );
+  }
+
+  /**
+   * Everything an approval does, under the lock the caller holds: the checks, the jobs, the move. `continuing` is a sweep carrying
+   * out an approval that waited for the jobs: a refusal then ENDS the approval (its mark is cleared and a row says why), since the
+   * ask is already answered and there is no click left to try again. A read that failed (`unread`) never ends it.
+   */
+  private async approvedMove(
+    proposal: MoveProposal,
+    config: WardenConfig,
+    nowMs: number,
+    askId: string,
+    continuing: boolean,
+  ): Promise<
+    | { readonly kind: 'moved' }
+    | { readonly kind: 'waiting' }
+    | {
+        readonly kind: 'refused';
+        readonly refused: string;
+        readonly failure?: LeadCause;
+        /** The refusal is a read that failed, not an answer: a sweep keeps waiting and looks again. */
+        readonly unread?: true;
+      }
+  > {
+    const refuse = async (refused: string) => {
+      if (continuing) await this.endApproved(proposal, refused, nowMs);
+      return { kind: 'refused' as const, refused };
+    };
+    try {
+      if (!askId) return await refuse('the answering approval identity is missing, so it was not moved');
+      const current = await this.ports.agentOf(proposal.sessionId);
+      if (current === undefined) return await refuse('that ferret is gone, so it was not moved');
+      if (current !== proposal.from) return await refuse(`it is no longer on ${proposal.from}, so it was not moved`);
+      const blocked = await this.holdNow(proposal.sessionId);
+      if (blocked !== undefined) return await refuse(`not moved: ${blocked}`);
+      const facts = await this.ports.facts();
+      const own = facts.runtimes.find(runtime => runtimeNamed(runtime, proposal.from));
+      if (own === undefined) return await refuse(`${proposal.from} is not a login on this machine any more`);
+      const trigger = proposal.trigger === 'verdict' ? undefined : proposal.trigger;
+      const launch = await this.ports.launchOf(proposal.sessionId);
+      // The owner named this login by approving it: the same readiness rules hold, the owner's target list does not.
+      const ranked = rankMoveTargets({
+        source: { agent: proposal.from, harness: own.harness, ...launch },
+        facts,
+        targets: [proposal.to],
+        minHeadroomPercent: config.autoMove.minHeadroomPercent,
+        ...(trigger === undefined ? {} : { trigger }),
+      });
+      const target = ranked.ready.find(runtime => runtime.wrapper === proposal.to);
+      if (target === undefined) return await refuse(`${proposal.to} cannot take it now. ${triedLine(ranked.tried)}`);
+      const subject: AutoMoveSubject = {
+        id: proposal.sessionId,
+        agent: proposal.from,
+        harness: own.harness,
+        ...launch,
+        mode: 'auto',
+        trigger: trigger ?? 'rate_limited',
+      };
+      const memory = observeStay(await this.load(), proposal.sessionId, current, nowMs);
+      const result = await this.carryOut(
+        subject,
+        config,
+        memory,
+        nowMs,
+        target,
+        await this.proposalBecause(proposal),
+        askId,
+        true,
+        continuing,
       );
-    return result;
+      // The mark of the wait is written with the first answer that waits, and cleared by every other one (made or refused).
+      const next = result.waiting
+        ? sessionMemory(result.memory, proposal.sessionId).approvedWait === undefined
+          ? withSession(result.memory, proposal.sessionId, entry => ({
+              ...entry,
+              approvedWait: {
+                at: isoFromMs(nowMs),
+                askId,
+                from: proposal.from,
+                to: proposal.to,
+                trigger: proposal.trigger,
+                episode: proposal.episode,
+              },
+            }))
+          : result.memory
+        : withoutApprovedWait(result.memory, proposal.sessionId);
+      if (!sameMemory(next, memory)) await this.ports.ledger.write(next, result.action === undefined ? [] : [result.action]);
+      if (result.moved) return { kind: 'moved' };
+      if (result.waiting) return { kind: 'waiting' };
+      return {
+        kind: 'refused',
+        refused: result.refused ?? result.action?.detail ?? 'it was not moved',
+        ...(result.failure === undefined ? {} : { failure: result.failure }),
+      };
+    } catch (error) {
+      return { kind: 'refused', refused: `not moved: ${failureMessage(error)}`, unread: true };
+    }
+  }
+
+  /** An approval that waited is over: its mark goes and one row says why. */
+  private async endApproved(proposal: MoveProposal, why: string, nowMs: number): Promise<void> {
+    const memory = withoutApprovedWait(await this.load(), proposal.sessionId);
+    await this.ports.ledger.write(memory, [
+      {
+        at: isoFromMs(nowMs),
+        sessionId: proposal.sessionId,
+        action: 'failover',
+        outcome: 'held',
+        by: 'warden',
+        actor: 'auto',
+        fromAgent: proposal.from,
+        detail: `The move you approved to ${proposal.to} was not made: ${why}. The approval is over.`,
+      },
+    ]);
+  }
+
+  /**
+   * One sweep's look at the approvals that wait for their ferret's jobs. Each is checked again from the start — the ferret still
+   * on its limit, still on the login it was approved from, nobody holding it, the login it goes to still ready, the jobs — and is
+   * then made, kept waiting (jobs still there, inside `waitMinutes`) or ended with a row that says why.
+   */
+  private async continueApproved(
+    wait: NonNullable<AutoMoveSessionMemory['approvedWait']>,
+    sessionId: string,
+    stillLimited: boolean,
+    config: WardenConfig,
+    nowMs: number,
+  ): Promise<boolean> {
+    const proposal: MoveProposal = {
+      sessionId,
+      from: wait.from,
+      to: wait.to,
+      trigger: wait.trigger,
+      episode: wait.episode,
+    };
+    if (!stillLimited) {
+      await this.endApproved(
+        proposal,
+        'it is no longer waiting on its limit (it started a new turn, was stopped or was restarted)',
+        nowMs,
+      );
+      return false;
+    }
+    const done = await this.approvedMove(proposal, config, nowMs, wait.askId, true);
+    if (done.kind === 'refused' && done.unread !== true)
+      await this.tellApprovalRefused(proposal, done.refused, done.failure);
+    return done.kind === 'moved';
   }
 
   /** The owner said No to this proposal: the lead hears it, so it does not wait for a move that will not come. */
@@ -1067,6 +1188,8 @@ export class WardenAutoMoveService {
     config: WardenConfig,
     memory: AutoMoveMemory,
     askId?: string,
+    /** An approval that waited for the jobs and is being carried out: its ask is ANSWERED, so it is not looked up as open. */
+    continuing = false,
   ): Promise<
     | { readonly kind: 'hold'; readonly why: string }
     | { readonly kind: 'propose'; readonly target: FleetRuntimeView; readonly reading?: string }
@@ -1092,6 +1215,10 @@ export class WardenAutoMoveService {
             ? 'your No prevents an automatic move off this login.'
             : 'the move approval is still unanswered.',
         };
+    } else if (continuing) {
+      // The owner answered Yes before the wait, and the mark of the wait (same login, same episode) is what ties this move to it;
+      // an owner No since then (on this login) ends it.
+      if (seen.rejected) return { kind: 'hold', why: 'a later owner No prevents this move.' };
     } else {
       const exact = await this.ports.approvals(subject.id, subject.agent, 0, askId);
       const approval = exact.approval;
@@ -1161,6 +1288,7 @@ export class WardenAutoMoveService {
     because: string,
     askId?: string,
     approved = false,
+    continuing = false,
   ): Promise<Considered> {
     // The wait for its jobs may clear its mark (the jobs ended), so what follows works on this copy.
     let memory = incoming;
@@ -1196,26 +1324,36 @@ export class WardenAutoMoveService {
     let stopped: readonly AgentJob[] = [];
     // Its wait for the jobs (`autoMove.waitMinutes`) is marked on its ledger entry as `asked`: the Warden is not asking the
     // ferret anything (a ferret at its limit or off its login cannot answer), it gives the jobs time to end by themselves.
-    const waiting = sessionMemory(memory, subject.id).asked;
+    // A move the owner approved keeps its own mark (`approvedWait`, written by `approvedMove` with the proposal it answers).
+    const marked = sessionMemory(memory, subject.id);
+    const waiting = approved ? marked.approvedWait : marked.asked;
     const waitStarted = waiting?.from === subject.agent ? instantMs(waiting.at) : undefined;
     // A job that ended by itself ends the wait: the move goes on at once, and a later job starts a wait of its own.
     if (jobs.length === 0 && waiting !== undefined)
-      memory = withSession(memory, subject.id, ({ asked: _ended, ...entry }) => entry);
-    if (jobs.length > 0 && !approved) {
+      memory = approved
+        ? withoutApprovedWait(memory, subject.id)
+        : withSession(memory, subject.id, ({ asked: _ended, ...entry }) => entry);
+    if (jobs.length > 0) {
       const waitMs = config.autoMove.waitMinutes * 60_000;
       if (waitStarted === undefined) {
         this.ports.journal.record('fleet.warden_auto_move_jobs_waiting', {
           sessionId: subject.id,
           minutes: config.autoMove.waitMinutes,
+          approved,
         });
-        const detail = `Not moved yet although ${because}: its background jobs are running (${jobList(jobs)}). The Warden waits up to ${config.autoMove.waitMinutes} minutes for them to end by themselves, and moves it at once if they do.`;
+        const detail = approved
+          ? `Approved: it waits up to ${config.autoMove.waitMinutes} minutes for its background jobs (${jobList(jobs)}) to end, and is then moved to ${target.wrapper} without a second approval.`
+          : `Not moved yet although ${because}: its background jobs are running (${jobList(jobs)}). The Warden waits up to ${config.autoMove.waitMinutes} minutes for them to end by themselves, and moves it at once if they do.`;
         return {
           moved: false,
+          waiting: true,
           refused: detail,
-          memory: withSession(memory, subject.id, entry => ({
-            ...entry,
-            asked: { at: isoFromMs(nowMs), trigger: subject.trigger, from: subject.agent },
-          })),
+          memory: approved
+            ? memory
+            : withSession(memory, subject.id, entry => ({
+                ...entry,
+                asked: { at: isoFromMs(nowMs), trigger: subject.trigger, from: subject.agent },
+              })),
           action: {
             at: isoFromMs(nowMs),
             sessionId: subject.id,
@@ -1229,16 +1367,16 @@ export class WardenAutoMoveService {
         };
       }
       // Still inside the wait: nothing to say, nothing to do; the next sweep looks again.
-      if (nowMs < waitStarted + waitMs) return { memory, moved: false };
+      if (nowMs < waitStarted + waitMs) return { memory, moved: false, waiting: true };
     }
     if (jobs.length > 0) {
-      // The wait ran out (an approval never waits): the hold says how long the Warden gave them.
-      const waitedMinutes = waitStarted === undefined || approved ? undefined : config.autoMove.waitMinutes;
+      // The wait ran out: the hold says how long the Warden gave them.
+      const waitedMinutes = waitStarted === undefined ? undefined : config.autoMove.waitMinutes;
       // A wiring that cannot stop jobs (`stopsJobs` false) is treated exactly as the owner not allowing it.
       if (!config.autoMove.forceStopBackground || this.ports.stopsJobs?.() === false)
         return await heldCause(
           'jobs',
-          `Not moved although ${because}: its background jobs are still running (${jobList(jobs)})${waitedMinutes === undefined ? '' : ` after waiting ${waitedMinutes} minutes for them to end`}. The Warden does not stop a ferret's background jobs yet. ${approved ? 'Approve it again once they have ended.' : 'The Warden will check again.'}`,
+          `Not moved although ${because}: its background jobs are still running (${jobList(jobs)})${waitedMinutes === undefined ? '' : ` after waiting ${waitedMinutes} minutes for them to end`}. The Warden does not stop a ferret's background jobs yet. ${approved ? 'The approval is over: move it yourself once they have ended.' : 'The Warden will check again.'}`,
           {
             kind: 'move_rejected',
             from: subject.agent,
@@ -1289,7 +1427,7 @@ export class WardenAutoMoveService {
     const late = await this.holdNow(subject.id);
     if (late !== undefined)
       return this.hold(subject, memory, nowMs, 'owner', `Not moved although ${because}: ${late}.`);
-    const gate = await this.finalGate(subject, target.wrapper, config, memory, askId).catch(error => ({
+    const gate = await this.finalGate(subject, target.wrapper, config, memory, askId, continuing).catch(error => ({
       kind: 'hold' as const,
       why: `the live move checks could not be read (${failureMessage(error)}). The Warden will check again.`,
     }));
