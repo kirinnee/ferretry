@@ -8,6 +8,7 @@ import { WardenFleetFacts } from '../adapters/fleet-facts.ts';
 import { maskedRedactor } from '../lib/masked-redactor.ts';
 import { AUTO_MOVE_FAILED_REF, AutoMoveFailures, type FailedFacts } from '../lib/auto-move-failures.ts';
 import { WARDEN_SWEEP_ORIGIN } from '../lib/remedy.ts';
+import { movedSinceReset, sayNowOrTakeBack } from '../request-coach.ts';
 import { EMPTY_AUTO_MOVE_MEMORY, parseAutoMoveMemory, waitingFerrets } from '../lib/auto-move.ts';
 import { WardenAutoMoveService } from '../lib/auto-move-service.ts';
 import { gated } from '../lib/offline-guard.ts';
@@ -22,12 +23,14 @@ function register({
   ferrets,
   asks,
   nowMs,
+  conversation,
   agenda,
   machineNotices,
   nowIso,
   configStore,
   remedies,
   ladderHeld,
+  launchKey,
   late,
 }: Pick<
   WardenContext,
@@ -36,12 +39,14 @@ function register({
   | 'ferrets'
   | 'asks'
   | 'nowMs'
+  | 'conversation'
   | 'agenda'
   | 'machineNotices'
   | 'nowIso'
   | 'configStore'
   | 'remedies'
   | 'ladderHeld'
+  | 'launchKey'
 > & { readonly late: Pick<WardenBindings, 'leadMemory' | 'leadTeller' | 'outage' | 'stopLadder'> }) {
   // ── auto-move: a ferret on a login that hit its limit goes to one with room (`auto-move-service.ts`) ────────────────
   // No Jev, no investigation, no spend: a rule over recorded facts and the owner's `autoMove` setting. The act is
@@ -206,6 +211,20 @@ function register({
     resume: async (sessionId, message) => {
       await remedies.resume(sessionId, message, WARDEN_SWEEP_ORIGIN);
     },
+    // One queued message, with Mailbox's receipt: the way a driven ferret is gone on for (never a start of its pane).
+    launchKeyOf: async sessionId => await launchKey(sessionId),
+    movedSince: async (sessionId, resetMs) => {
+      return await movedSinceReset(conversation, sessionId, resetMs);
+    },
+    say: async (sessionId, message, sendId) =>
+      await sayNowOrTakeBack(
+        remedies.nudgeReceipt === undefined
+          ? undefined
+          : async (ferret, words) => await remedies.nudgeReceipt!(ferret, words, sendId),
+        conversation,
+        sessionId,
+        message,
+      ),
     agentOf: async sessionId => {
       const ferret = await ferrets.get(sessionId as FerretId).catch(() => undefined);
       return ferret === undefined ? undefined : (ferret.runtime ?? ferret.harness);
