@@ -541,6 +541,12 @@ export async function startRig(options: RigOptions): Promise<Rig> {
       'harness: claude-code\nstore: environment\nenv:\n  ANTHROPIC_AUTH_TOKEN: ${secret:WALK_STANDIN_TOKEN}\n',
     );
     put('runtimes.yaml', 'defaultRuntime: claude-default\nautoResume: false\n');
+    // THE SAFE WAY (nella, keturah): any fy command that starts the daemon again drops FY_RELAY_DIRECTORY_ORIGIN, so the file says it too
+    // (seeded AFTER the first boot: a home needs its home.json before anything else is in it): the discovery relay entry, the tunnel and webrtc are off
+    put(
+      'connections.yaml',
+      'relay:\n  - source: discovery\n    enabled: false\n\ntunnel:\n  enabled: false\n\nwebrtc:\n  enabled: false\n',
+    );
     for (const [path, text] of Object.entries(extra)) put(path, text);
   };
 
@@ -620,13 +626,6 @@ export async function startRig(options: RigOptions): Promise<Rig> {
       const parent = join(work, name);
       const home = join(parent, 'h');
       mkdirSync(join(parent, 'user-home'), { recursive: true });
-      // THE SAFE WAY (nella, keturah): any fy command that starts the daemon again drops FY_RELAY_DIRECTORY_ORIGIN, so the file says it too, before the first start:
-      // the discovery relay entry, the tunnel and webrtc are all off; the live relay costs money and is never dialled from a test home
-      mkdirSync(join(home, 'config'), { recursive: true });
-      writeFileSync(
-        join(home, 'config', 'connections.yaml'),
-        'relay:\n  - source: discovery\n    enabled: false\n\ntunnel:\n  enabled: false\n\nwebrtc:\n  enabled: false\n',
-      );
       const env: Record<string, string> = {
         // the stand-in `claude` first; then the ordinary tools (tmux, sh, bun)
         PATH: `${shimDir}:${runBin}:${dirname(process.execPath)}:${process.env.PATH ?? '/usr/bin:/bin'}`,
