@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { StopSchema, type StopInput } from '../../contract/stops.ts';
-import { StopLadderService, type StopLadderPorts } from '../../daemon/lib/stop-ladder-service.ts';
+import { StopLadderService, StopQuestionKept, type StopLadderPorts } from '../../daemon/lib/stop-ladder-service.ts';
 import { ferretNameOf, ferretsNow, isAncestorOf, parentLine, parentStateOf } from '../../daemon/lib/stop-line.ts';
 import {
   ackStops,
@@ -583,6 +583,8 @@ interface Rig {
   fleet: ReadonlyMap<string, WardenSessionView> | 'broken';
   fail: {
     ask?: boolean;
+    /** The mailbox kept the question (accepted / queued) but has not delivered it. */
+    keep?: boolean;
     mask?: boolean;
     strict?: boolean;
     item?: 'closed' | 'unread';
@@ -611,6 +613,10 @@ function rig(fleet: ReadonlyMap<string, WardenSessionView> = LINE): Rig {
     },
     ask: async (parent, message, sendId) => {
       if (state.fail.ask === true) throw new Error('not delivered');
+      if (state.fail.keep === true) {
+        asked.push({ parent, message, sendId });
+        throw new StopQuestionKept('kept');
+      }
       asked.push({ parent, message, sendId });
     },
     mask: async text => {
@@ -985,6 +991,32 @@ describe('the service', () => {
     ordinary.fail.ask = false;
     await ordinary.service.tick();
     expect(ordinary.asked.map(each => each.parent)).toEqual(['lead']);
+  });
+  test('a ferret a person drives, whose question the mailbox only KEPT (accepted, then delivered on the repeat), is asked once, gets its ten minutes, and its answer is taken', async () => {
+    const r = rig(fleetOf({ id: 'worker', parent: 'me', status: 'stopped' }, { id: 'me', mode: 'interactive' }));
+    await r.service.report(stopOf());
+    r.clock.now = T0 + MIN;
+    r.fail.keep = true;
+    await r.service.tick();
+    r.fail.keep = false;
+    r.clock.now = T0 + 2 * MIN;
+    await r.service.tick();
+    await r.service.tick();
+    expect(r.asked.map(each => each.parent)).toEqual(['me']);
+    expect(parseStopsMemory(r.store.memory).points['warden:stuck:worker']?.asked.map(each => each.name)).toEqual(['me']);
+    expect(r.listed.at(-1) ?? []).toEqual([]);
+    const done = await r.service.ack({ numbers: [1], outcome: 'handled', words: 'on it' }, { kind: 'ferret', id: 'me' });
+    expect(done.taken).toEqual([1]);
+    // an ordinary parent whose question was only kept is asked again at the next look under the same send id, never passed over
+    const ordinary = rig();
+    await ordinary.service.report(stopOf());
+    ordinary.clock.now = T0 + MIN;
+    ordinary.fail.keep = true;
+    await ordinary.service.tick();
+    ordinary.fail.keep = false;
+    await ordinary.service.tick();
+    expect(ordinary.asked.map(each => each.parent)).toEqual(['lead', 'lead']);
+    expect(ordinary.asked[0]?.sendId).toBe(ordinary.asked[1]?.sendId);
   });
   test('Mark as done on the owner item answers its stops as the owner: they are not asked again and do not come back', async () => {
     const r = rig(fleetOf({ id: 'worker', status: 'stopped' }));

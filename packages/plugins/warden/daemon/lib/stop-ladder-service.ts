@@ -91,6 +91,13 @@ export interface StopLadderPorts {
 /** Who answers an ack: the ferret whose login the route read, or the owner. */
 export type StopCaller = { readonly kind: 'owner' } | { readonly kind: 'ferret'; readonly id: string };
 
+/**
+ * The port's way to say: the mailbox KEPT the question (accepted, or queued behind a busy ferret) but has not delivered it yet. For an
+ * ordinary parent that is retried at the next look under the same send id; for a ferret a PERSON drives it counts as asked now (the real
+ * mailbox never answers "delivered" to the first call), so it has its ten minutes and its answer is taken.
+ */
+export class StopQuestionKept extends Error {}
+
 export class StopLadderService {
   private chain: Promise<unknown> = Promise.resolve();
 
@@ -262,8 +269,11 @@ export class StopLadderService {
           parent: question.parent.id,
           message: error instanceof Error ? error.message : String(error),
         });
-        // A person-driven ferret that cannot be written to is gone past at once: the owner's item must not wait a step for it.
-        if (question.parent.person === true) {
+        if (question.parent.person === true && error instanceof StopQuestionKept) {
+          // Kept in the queue of the ferret a person drives: it IS asked now (its ten minutes, its answer counts); nothing is sent twice.
+          memory = await this.put(markAsked(memory, question, this.ports.nowMs()), nowMs);
+        } else if (question.parent.person === true) {
+          // A person-driven ferret that cannot be written to (held, offline, refused) is gone past at once: the owner's item must not wait a step for it.
           memory = markPassedOver(memory, question);
           await this.ports.memory.write(memory).catch(() => undefined);
         }
