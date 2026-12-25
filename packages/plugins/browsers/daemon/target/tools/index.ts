@@ -11,7 +11,7 @@
  * no URL, no title, nothing the page wrote. Resolving the page, the ownership and takeover checks, the driving marker
  * and the hand-over are the agent browser's (`PageToolHost`, bound by the daemon half).
  */
-import type { InputRaise, VaultApi } from '@ferretry/core-vault/contract';
+import type { HelperChoice, InputRaise, VaultApi } from '@ferretry/core-vault/contract';
 import type { CallContext, FerretId, KernelPorts } from '@ferretry/kernel/contract';
 import type { ToolHandler, ToolResult } from '@ferretry/kernel/manifest';
 import { actOnPage, type HoldAudience, heldOrMasked } from '../../holds/index.ts';
@@ -100,6 +100,8 @@ export interface PageApprovals {
     caller: PageCaller,
     page: ResolvedPage,
     push: BrowserPushApprovalInput,
+    /** The lead that asked on behalf of the ferret the page is of. */
+    askedBy?: string,
   ): Promise<{ readonly ok: true; readonly summary: string } | { readonly ok: false; readonly message: string }>;
 }
 
@@ -129,6 +131,11 @@ export interface PageToolDeps {
   readonly vault?: Pick<VaultApi, 'raiseInput'>;
   readonly identities?: PageIdentities;
   readonly approvals?: PageApprovals;
+  /**
+   * Which ferret a lead means by `helper`: only a helper it leads that still runs (`helperOf`). Absent: a lead cannot ask for a helper's
+   * place at all (fail closed).
+   */
+  readonly helperOf?: (lead: string, reference: string) => Promise<HelperChoice>;
   /** Told of every page act a ferret makes, before it runs (the Vault's sign-in lock, I99 and I100). */
   readonly acts?: PageActs;
 }
@@ -271,14 +278,27 @@ export function pageInputTools(deps: PageToolDeps): {
 
   const browser_request_input: ToolHandler = guarded(async (call, raw) => {
     const request = parsed(BrowserRequestInputSchema, raw);
-    const caller = callerOf(call);
+    const asker = callerOf(call);
+    // A lead asking for its helper's place (`helper`): the page is looked up among the HELPER's pages and cleared as the helper's own, exactly
+    // as today for one's own; the lead gets no other power over it.
+    let caller = asker;
+    let askedBy: FerretId | undefined;
+    if (request.helper !== undefined) {
+      if (asker.kind !== 'agent') throw new PageToolError('Only an agent asks for a place on behalf of a helper.');
+      if (deps.helperOf === undefined)
+        throw new PageToolError("Asking for a helper's place is not available on this machine.");
+      const chosen = await deps.helperOf(asker.ferret, request.helper);
+      if (!chosen.ok) throw new PageToolError(chosen.sentence);
+      caller = { kind: 'agent', ferret: chosen.helper as FerretId };
+      askedBy = asker.ferret;
+    }
     const page = await host.resolve(caller, request.name);
     const reference = surfaceReference(page);
     if (request.push === true) {
       if (deps.approvals === undefined)
         throw new PageToolError('Phone approvals are not available on this machine: ask for the value instead.');
       if (caller.kind !== 'agent') throw new PageToolError('Only an agent asks for a phone approval.');
-      const raised = await deps.approvals.raise(caller, page, request);
+      const raised = await deps.approvals.raise(caller, page, request, askedBy);
       if (!raised.ok) throw new PageToolError(raised.message);
       return { text: raised.summary };
     }
@@ -303,10 +323,13 @@ export function pageInputTools(deps: PageToolDeps): {
       ...(request.chain === undefined ? {} : { chain: request.chain }),
       ...(request.secretHint === undefined ? {} : { secretHint: request.secretHint }),
     };
-    const raised = await deps.vault.raiseInput(caller.ferret, raise);
+    const raised = await deps.vault.raiseInput(caller.ferret, raise, askedBy);
     if (!raised.ok) throw new PageToolError(raised.error);
     return {
-      text: `Asked the owner for ${plural(request.fields.length, 'value')} (${raised.value}) for ${reference}. Wait with input_wait; do not type into those fields yourself.`,
+      text:
+        askedBy === undefined
+          ? `Asked the owner for ${plural(request.fields.length, 'value')} (${raised.value}) for ${reference}. Wait with input_wait; do not type into those fields yourself.`
+          : `Asked the owner for ${plural(request.fields.length, 'value')} (${raised.value}) for ${reference} of your helper. The values go from the owner to that page; neither you nor the helper reads them. Wait with input_wait.`,
       data: { request: raised.value },
     };
   });

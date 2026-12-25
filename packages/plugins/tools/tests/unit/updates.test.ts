@@ -95,7 +95,7 @@ describe('which tools can be updated', () => {
       'python3Packages.requests',
     );
     for (const other of [
-      'github:kirin/aws-login',
+      'github:sam/aws-login',
       'github:NixOS/nixpkgs-evil#jq',
       'path:/x#jq',
       'nixpkgs',
@@ -216,7 +216,7 @@ describe('what a project can update or undo', () => {
 describe('update, per project', () => {
   test('pins this project only, remembers the version before and starts building both', async () => {
     const w = await updateWorld();
-    await w.service.add({ project: 'liftoff-infra', as: 'main', tool: 'jq' });
+    await w.service.add({ project: 'office-infra', as: 'main', tool: 'jq' });
     w.prepared.length = 0;
     expect(await w.go('ferretry')).toEqual({
       project: { id: ID_A, name: 'ferretry' },
@@ -308,11 +308,11 @@ describe('update, per project', () => {
   test('says which project: one that lacks the tool, none at all, or two', async () => {
     const w = await updateWorld();
     const approve = await w.offered();
-    await expect(w.updates.update({ tool: 'jq', project: 'liftoff-infra', approve })).rejects.toThrow(
-      'not installed in liftoff-infra',
+    await expect(w.updates.update({ tool: 'jq', project: 'office-infra', approve })).rejects.toThrow(
+      'not installed in office-infra',
     );
     await expect(w.updates.update({ tool: 'gh', approve })).rejects.toThrow('not installed in any project');
-    await w.service.add({ project: 'liftoff-infra', as: 'main', tool: 'jq' });
+    await w.service.add({ project: 'office-infra', as: 'main', tool: 'jq' });
     await expect(w.updates.update({ tool: 'jq', approve })).rejects.toThrow('name one with --project');
   });
 
@@ -433,6 +433,7 @@ describe('a ferret asks for the newer version', () => {
       packages: w.packages,
       installs: w.installs,
       workFolder: async () => '/work/ferretry',
+      ownerReach: async () => ({ allowed: true }),
       asks: {
         raise: async request => {
           raised.push(request);

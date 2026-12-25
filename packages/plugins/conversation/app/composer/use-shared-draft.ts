@@ -777,7 +777,7 @@ export function useSharedDraft({
   };
 }
 
-/** "also typing on Kirin's iPhone", "… on Kirin's iPhone and Desktop": the hint's words, or nothing. */
+/** "also typing on Sam's iPhone", "… on Sam's iPhone and Desktop": the hint's words, or nothing. */
 export const sharedDraftTypingHint = (typing: readonly SharedDraftPeer[]): string | null => {
   const devices = [...new Set(typing.map(peer => peer.device))];
   if (devices.length === 0) return null;

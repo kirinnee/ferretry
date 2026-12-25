@@ -45,6 +45,27 @@ import { inputRequestRoutes } from './lib/runtime/mounts/inputs.ts';
 import { inputTools } from './lib/runtime/tools/input-wait.ts';
 
 /**
+ * Who works by itself, as the service asks it: `undefined` for the owner's own ferret, else the name and job Asks describes (one that cannot be
+ * read counts as one that works by itself). The ONE reading, shared by the service and the tests that run it over a real Asks.
+ */
+export const byItselfOf =
+  (asks: Pick<AsksApiV2, 'ownerReach'>) =>
+  async (ferret: string): Promise<{ readonly name?: string; readonly job?: string } | undefined> => {
+    const reach = await asks.ownerReach?.(ferret).catch(() => undefined);
+    if (reach?.allowed === true) return undefined;
+    const who = await (asks as AsksThatDescribe).describeFerret?.(ferret).catch(() => undefined);
+    return {
+      ...(who?.name === undefined ? {} : { name: who.name }),
+      ...(who?.job === undefined ? {} : { job: who.job }),
+    };
+  };
+
+/** The read-only description Asks gives of a ferret (its callsign, and the title of its focus card), when it offers one. */
+interface AsksThatDescribe {
+  describeFerret?(ferret: string): Promise<{ readonly name?: string; readonly job?: string } | undefined>;
+}
+
+/**
  * THE INPUT BRIDGE (today's `bin/modules/input-requests.ts`): a ferret stuck at a password prompt, a code or a
  * question asks the owner through an input card (an ask of source `input`), and the Vault types the owner's value into
  * the terminal or page through that tool's `input.targets` adapter (§4.7), then holds the target and masks the value.
@@ -207,6 +228,11 @@ export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
       deps.secretStore === undefined ? undefined : new SecretStoreTarget(deps.secretStore, deps.projectOf, deps.limits),
     ),
     agenda,
+    // A ferret that works by itself (Asks' one rule; one that cannot be read counts as one) has its card worded as Ferretry's own,
+    // naming it and the job it serves from what the program holds. The owner's own ferret: `undefined`, its words as ever.
+    byItself: byItselfOf(ctx.needs.asks),
+    nameOf: async ferret =>
+      (await (ctx.needs.asks as AsksThatDescribe).describeFerret?.(ferret).catch(() => undefined))?.name,
     notifier: new InputAgentNotifierAdapter(ctx.needs.asks),
     journal,
     audit: new InputGateAudit(ctx.needs.gate),

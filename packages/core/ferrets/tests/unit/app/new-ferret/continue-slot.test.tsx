@@ -105,13 +105,13 @@ describe('the New ferret page and the continue slot', () => {
     typeInto(h.view, 'fy-new-ferret-prompt', 'Port the page');
     typeInto(h.view, 'fy-new-ferret-title', 'Port it');
     typeInto(h.view, 'fy-new-ferret-model', 'opus');
-    run(() => modeBox(h.view).props.onChange('interactive'));
+    run(() => modeBox(h.view).props.onChange('auto'));
     run(() => choice(h.view, CONTINUE).props.onClick());
     run(() => choice(h.view, NEW).props.onClick());
     expect(byId(h.view, 'fy-new-ferret-prompt').props.value).toBe('Port the page');
     expect(byId(h.view, 'fy-new-ferret-title').props.value).toBe('Port it');
     expect(byId(h.view, 'fy-new-ferret-model').props.value).toBe('opus');
-    expect(modeBox(h.view).props.value).toBe('interactive');
+    expect(modeBox(h.view).props.value).toBe('auto');
   });
 
   it('opens with the list shown when the address asks for it (`?continue=1`: the Runtimes and setup links)', () => {

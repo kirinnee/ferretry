@@ -328,6 +328,55 @@ describe('a ferret proposing steps', () => {
   });
 });
 
+describe('the door told before anything is filed whether the recipe applies or asks the owner', () => {
+  const door = async (service: LoginRecipeService, gate: (outcome: 'applies' | 'asks') => Promise<void>) =>
+    await service.propose(
+      'session-1',
+      { signIn: GITHUB_SIGN_IN },
+      'new steps',
+      'the button moved',
+      undefined,
+      undefined,
+      gate,
+    );
+
+  it("should say 'asks' for a sign-in whose switch is off, and 'applies' where the owner turned auto-apply on", async () => {
+    const seen: string[] = [];
+    await door(world().service, async outcome => void seen.push(outcome));
+    await door(
+      world({ signIns: [withRecipe({ autoApplyRecipe: true })], applied: true }).service,
+      async outcome => void seen.push(outcome),
+    );
+    should(seen).eql(['asks', 'applies']);
+  });
+
+  it("should say 'asks' when the recipe would bind a host it is not bound to, or carries steps: auto-apply never covers them", async () => {
+    const on = world({ signIns: [withRecipe({ autoApplyRecipe: true })] });
+    const seen: string[] = [];
+    await on.service.propose(
+      'session-1',
+      { signIn: GITHUB_SIGN_IN },
+      'new',
+      'why',
+      ['evil.example.test'],
+      undefined,
+      async outcome => void seen.push(outcome),
+    );
+    should(seen).eql(['asks']);
+  });
+
+  it('should file nothing, raise no card and audit nothing when the door refuses', async () => {
+    const w = world();
+    const refused = await door(w.service, async () => {
+      throw new Error('your lead hears of it');
+    }).then(unexpected, asError);
+    should(refused.message).equal('your lead hears of it');
+    should(w.calls.filed).eql([]);
+    should(w.calls.cards).eql([]);
+    should(w.calls.audit).eql([]);
+  });
+});
+
 describe('a listing as it may be served', () => {
   it('should mask every recipe, proposal and reason again now, keeping the version and who wrote the recipe', async () => {
     const w = world();

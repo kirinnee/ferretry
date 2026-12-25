@@ -28,6 +28,35 @@ import type {
   TopicRead,
 } from './topics.ts';
 
+/**
+ * MAY THIS FERRET REACH THE OWNER ITSELF. A ferret that works by itself (mode `auto`, with or without a lead) never asks the owner: it
+ * tells its lead, with the whole question. Every door that is a ferret's OWN ask (the agenda, a notice, a terminal or browser question, a
+ * request for a value) asks this first. What the PROGRAM holds for a ferret (a permission prompt, a spend limit, a sign-in stop) is not asked.
+ *
+ * Mode `interactive` is allowed. Anything else is refused: mode `auto`, a mode that is missing, a ferret nobody can read.
+ */
+export type OwnerReach =
+  | { readonly allowed: true }
+  | {
+      readonly allowed: false;
+      /** The one sentence the ferret reads (its lead's address filled in). */
+      readonly sentence: string;
+      /**
+       * What `fy send` takes to reach the NEAREST ferret above that still runs: its lead, or the lead's lead when the lead has stopped (a
+       * message to a stopped ferret starts it again, which costs money). Absent when nothing above runs or can be read.
+       */
+      readonly lead?: string;
+      /** The id of that same ferret: what `tell` takes (the call name above is for the sentence, `fy send` and nothing else). */
+      readonly leadId?: string;
+      /**
+       * Whether a LIVE interactive ferret stands above it, at any height: the lead chain reaches a ferret the owner drives that still runs.
+       * `false` means no one above can pass the question on, so Ferretry itself must (the standing item of Ferretry's own).
+       */
+      readonly interactiveAbove: boolean;
+      /** Present (`true`) when the ferret itself could not be read: nobody knows whether it works by itself, so a door raises nothing for it. */
+      readonly unreadable?: true;
+    };
+
 /** What a notice is: a raise without a question's shape (no kind, options or fields). */
 export type NoticeInput = Omit<RaiseInput, 'kind' | 'options' | 'fields'>;
 
@@ -58,6 +87,20 @@ export class AskForbiddenError extends Error {
 export class AskQueryError extends Error {
   override readonly name = 'AskQueryError';
   readonly code = 'bad-query';
+}
+
+/** What the program knows of a ferret's result and the item leaves out (see {@link AsksApiV2.addFact}). */
+export interface ItemFact {
+  /** One line for the item's first words; left out when they say it already. */
+  readonly line?: string;
+  /** What an item that only wants to be read asks for from now on; any other item keeps its own question. */
+  readonly offer?: {
+    readonly need: string;
+    /** Two or three presses, the first one recommended. */
+    readonly options: readonly { readonly label: string; readonly detail: string }[];
+    readonly why: string;
+    readonly after: string;
+  };
 }
 
 /**
@@ -103,6 +146,25 @@ export interface AsksApiV2 {
    * transport (the Agenda plugin) speaks for the owner here; the ask must be one the machine agenda holds. Returns the ask after.
    */
   ownerAction(action: OwnerAction, meta: RequestMeta): Promise<AskFull>;
+  /**
+   * May this ferret reach the owner itself ({@link OwnerReach})? Read-only, on every caller's view; the answer is the daemon's, from the
+   * ferret's own record, never from what the caller says about it.
+   */
+  ownerReach?(ferret: string): Promise<OwnerReach>;
+  /**
+   * Who a ferret is for the owner's eyes, from the facts the program holds and never from the ferret's words: its callsign (not the session
+   * id) and the task it works on (`task F12`) when it has one. Read-only, on every caller's view. A ferret nobody can read answers its id.
+   */
+  describeFerret?(ferret: string): Promise<{ readonly name: string; readonly job?: string }>;
+  /**
+   * Ferretry's own ONE item for a ferret that works by itself and has nobody above it to pass a question on (or, for a value or a code,
+   * always): the ferret's whole `question`, under a title that names it. A second question while the item is open JOINS it (`joined`;
+   * nothing of the first is lost). The owner's answer is typed into the ferret like any answer. Throws for a ferret
+   * {@link AsksApiV2.ownerReach} allows. It tells nobody: a door that must tell the lead calls `tell` itself. For QUESTIONS in words ONLY: the answer is
+   * typed into the ferret as text, so it lands in its transcript, and the item says never to type a password or code there. A value, a code or a phone
+   * approval is asked through its own input ask, never through this.
+   */
+  passToOwner?(ferret: string, question: string): Promise<{ readonly ref: AskRef; readonly joined: boolean }>;
   /** Which of these asks are open notices their ferret finished (they wait for the owner's Got it). Tidy's port; no wire shape carries it. */
   finishedAmong?(refs: readonly AskRef[]): Promise<readonly AskRef[]>;
   /**
@@ -110,7 +172,7 @@ export interface AsksApiV2 {
    * Vault's, Accounts' and Board's views have this (Board tells a task's lead what the owner decided about its plan); every
    * other caller's view has no `tell`. The text is the caller's and never a secret.
    */
-  tell?(ferret: string, text: string, sendId: string): Promise<'queued' | 'known'>;
+  tell?(ferret: string, text: string, sendId: string, options?: { readonly hold?: true }): Promise<'queued' | 'known'>;
   /**
    * A one-off request's own small topic and its agenda (a code, a sign-in, a full disk), made once per `key` (a repeat answers the same
    * two ids). The agenda is found again by `find({ key: oneOffKey(key) })` and closed with `close` when the request ends.
@@ -157,6 +219,12 @@ export interface AsksApiV2 {
   readTopic?(topic: AskRef): Promise<TopicRead | undefined>;
   /** An agenda as Asks reads it (its tasks, thread and replies), or `undefined` when the id is no agenda. Read-only. Absent on a build with no topics. */
   readAgenda?(agenda: AskRef): Promise<AgendaRead | undefined>;
+  /**
+   * Puts a fact on the item in which `by` (the ferret that raised it) told a result: the line stands before its words, and a Got it
+   * (with its `after` and the sentence that asks for it) becomes the offered choice, whose answer reaches the ferret like any other. One he already put away with Got it comes back with it; never one he
+   * answered otherwise, dismissed, or a Request. `false`: nothing was written. ONLY the Board's view has this. Absent on a build with no topics.
+   */
+  addFact?(ref: AskRef, fact: ItemFact, meta: RequestMeta & { readonly by: string }): Promise<boolean>;
   /** Live topic fields, readable by any plugin. Absence of autonomy means the owner has not answered. */
   topicFields?(
     topic: AskRef,

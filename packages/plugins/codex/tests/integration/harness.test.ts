@@ -253,6 +253,22 @@ describe('the Codex harness', () => {
     should(seen[0]?.call).equal('start');
   });
 
+  it('starts with the same command and environment whether the ferret is auto or interactive', async () => {
+    // owner, Dec 25: a ferret a person starts is Interactive, a program's is Auto. The permission mode and the fixed layer come from
+    // the machine's setting, never from the ferret's mode, so what a person starts runs with the same permissions as any other.
+    const startedAs = async (mode: 'auto' | 'interactive') => {
+      const { harness } = harnessOver(LOCATED);
+      const { runner, seen } = fakeRunner();
+      const started = await harness.start(specOf({ model: 'gpt-5.6-codex', prompt: 'hello', mode }), runner, ENV);
+      should(started.ok).be.true();
+      return seen[0]?.spec;
+    };
+    const auto = await startedAs('auto');
+    const interactive = await startedAs('interactive');
+    should(auto?.command?.length).be.above(4);
+    should(interactive).eql(auto);
+  });
+
   it('starts Ferretry’s own pinned copy with its codex-path folder first on PATH, so rg is found', async () => {
     const pinned = '/downloads/codex/0.174.0/vendor/x86_64-unknown-linux-musl/bin/codex';
     const { harness } = harnessOver({

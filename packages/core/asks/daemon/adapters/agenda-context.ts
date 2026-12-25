@@ -69,6 +69,20 @@ export function agendaContext(source: AgendaContextSource): BoundAgendaContext {
       addressOf: async id => (await ferrets()?.addressOf(id)) ?? id,
       readable: async id => (await lineageOf(id)).readable,
       lineage: async id => await lineageOf(id),
+      // The owner-reach rule reads the record: mode (a missing one reads as `auto`, as the home rule does) and whether it still runs.
+      // Ferrets off, or a ferret it cannot read, is no answer: the rule refuses.
+      session: async id => {
+        const found = await ferrets()
+          ?.get(id)
+          .catch(() => undefined);
+        return found === undefined
+          ? undefined
+          : {
+              mode: found.mode,
+              ...(found.live === undefined ? {} : { live: found.live }),
+              ...(found.birth === undefined ? {} : { birth: found.birth }),
+            };
+      },
     },
     focus: { focusOf: async id => (await board()?.focusOf(id)) ?? null },
     reach: {

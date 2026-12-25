@@ -8,7 +8,12 @@ export interface StartCommandFlags extends StartFlags {
   /** `--request-id`: the idempotency key; a start retried with the same key answers the ferret it already started. */
   readonly requestId?: string;
   readonly json?: boolean;
+  /** A person typed it (no ferret started this command): an Auto start then says in one line what Auto means for them. */
+  readonly byPerson?: boolean;
 }
+
+/** What a person is told when they start an Auto ferret themselves: it asks through Ferretry, and how to get one they can talk to. */
+const AUTO_START_LINE = 'Works alone: asks through Ferretry. To talk to it: --mode interactive';
 
 /** Starts a ferret: `fy start`. */
 export class StartSessionController {
@@ -29,6 +34,8 @@ export class StartSessionController {
     // The daemon started it, but without something it asked for (fast mode): say so on its own line, on stderr like
     // every advisory, so `--json` stdout stays parseable.
     if (started.notice !== undefined) this.presenter.note(started.notice);
+    // One line on stderr, so `--json` stdout stays parseable: a script of theirs keeps starting Auto (never changed under it), and it says so.
+    if (flags.byPerson === true && flags.mode === 'auto') this.presenter.note(AUTO_START_LINE);
     // A launch that outran the request is not a failure: the ferret is recorded and keeps coming up, so say where to
     // watch it rather than implying something broke.
     // A start the machine could not take yet is in line, not slow: say where it stands, that it starts by itself and (when it

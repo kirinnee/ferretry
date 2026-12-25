@@ -426,6 +426,8 @@ refusal (a failure of the command itself is 1).
   says why: a broken Jev never stops a sub-ferret starting. Switching to `jev` is a loosening, held for the
   owner's confirmation ([config-files.md](config-files.md)).
 
+A sub-ferret that works by itself never reaches the owner; its lead does (the rule: [agenda.md](agenda.md#who-may-reach-the-owner)).
+
 ## Limits
 
 Enforced by the daemon on **every** start that names a parent — `fy new` and a plain `fy start` inside a pane

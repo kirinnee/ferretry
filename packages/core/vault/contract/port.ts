@@ -1,5 +1,6 @@
 import { defineEvent, definePort, type FerretId, type TargetRef } from '@ferretry/kernel/contract';
 import type { Result } from '@ferretry/std';
+import type { OwnerReachView } from './owner-reach.ts';
 import { z } from 'zod';
 import type { EveryTerminalOutcome } from './every-terminal.ts';
 import type { InputRaise, InputRequestId, InputRequestState } from './inputs.ts';
@@ -205,7 +206,24 @@ export interface VaultApi {
    */
   everyTerminalEnvironment?(): Promise<EveryTerminalOutcome>;
   /** Input requests: a ferret raises one, the owner answers on its card. */
-  raiseInput(ferret: FerretId, raise: InputRaise): Promise<Result<InputRequestId, string>>;
+  /**
+   * `askedBy` is a LEAD asking for its helper's place: `ferret` is the helper whose terminal or page it is, `askedBy` the lead that
+   * leads it (the caller checked that with `helperOf`). The request is bound to the helper's surface exactly as today; the card says who
+   * asks; the value goes from the owner straight there. The lead may wait on it (`input_wait`, state only) and never reads the value.
+   */
+  raiseInput(ferret: FerretId, raise: InputRaise, askedBy?: FerretId): Promise<Result<InputRequestId, string>>;
+  /**
+   * May this ferret reach the owner ITSELF? Asks' one rule (`AsksApiV2.ownerReach`), handed on to the plugins that hold no Asks view (Terminals,
+   * Browsers) so their "hand it to the owner" doors can ask it. Read-only, per call, never cached. Absent: the door refuses (a read that
+   * cannot be made is never an allowance).
+   */
+  ownerReach?(ferret: FerretId): Promise<OwnerReachView>;
+  /**
+   * Ferretry's own ONE item for a ferret that works by itself and has nobody live above it (`AsksApiV2.passToOwner`), handed on to Terminals and
+   * Browsers for the same reason as `ownerReach`. A QUESTION in words only: a value, a code or a phone approval is never asked this way.
+   * Throws when it cannot be raised (the door then says what it can). Absent: the door says the sentence alone.
+   */
+  passToOwner?(ferret: FerretId, question: string): Promise<void>;
   cancelInput(ferret: FerretId, id: InputRequestId): Promise<void>;
   inputState(id: InputRequestId): Promise<InputRequestState | undefined>;
   /**
@@ -299,7 +317,11 @@ export interface VaultApi {
    * provides `input.phone-approval` (Accounts). Refused with {@link PHONE_APPROVAL_UNAVAILABLE} while none is bound.
    * Present only for the plugins whose tools carry the raise; the ferret is the CALLER's credential, never a body.
    */
-  raisePhoneApproval?(ferret: FerretId, ask: PhoneApprovalAsk): Promise<Result<PhoneApprovalAgentView, string>>;
+  raisePhoneApproval?(
+    ferret: FerretId,
+    ask: PhoneApprovalAsk,
+    askedBy?: FerretId,
+  ): Promise<Result<PhoneApprovalAgentView, string>>;
   /**
    * SECURE COPY (docs/secure-copy.md). Additive, optional and present for Accounts and the trusted core callers (which are
    * handed the Vault's full reach), and ABSENT for every other needer: the Vault owns the

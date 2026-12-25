@@ -11,6 +11,7 @@ import { type Call, scripted } from '../support/client.ts';
 
 const draft = (overrides: Partial<NewFerretDraft> = {}): NewFerretDraft => ({
   ...emptyNewFerretDraft,
+  mode: 'auto',
   runtime: 'claude-a',
   folder: '/work/a',
   prompt: 'Go',
@@ -36,6 +37,13 @@ const withoutWebCrypto = async (body: () => Promise<void>): Promise<void> => {
     else Object.defineProperty(globalThis, 'crypto', host);
   }
 };
+
+describe('the default mode', () => {
+  it('starts a ferret the person makes from the form as interactive, so it can ask them directly', () => {
+    expect(emptyNewFerretDraft.mode).toBe('interactive');
+    expect(canStartFerret({ ...emptyNewFerretDraft, runtime: 'claude-a', folder: '/work/a' }, false)).toBeTrue();
+  });
+});
 
 describe('canStartFerret', () => {
   it('needs a runtime, a folder and — in auto mode — a prompt', () => {

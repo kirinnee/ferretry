@@ -7,6 +7,7 @@
 import { clipAtWord } from '@ferretry/core-asks/contract/v2';
 import type { Task, TaskId } from '../../../contract/index.ts';
 import { DONE_PREFIX } from '../board/signal-done.ts';
+import { NOT_COMMITTED } from './not-committed.ts';
 import type { NoRoundsWhy } from './review-gate.ts';
 import { isHisAsk } from './triage-first.ts';
 
@@ -20,6 +21,8 @@ export interface ResultRecord {
   readonly reviewed: boolean;
   /** Set when the OWNER said loop and none could run here: why (the reason the gate gives); the item then says so instead of only "Finished without a loop.". */
   readonly askedLoopNone?: NoRoundsWhy;
+  /** Whether git says that the change lies in the folder uncommitted. */
+  readonly notCommitted?: boolean;
 }
 
 /** Why no loop could run, as the owner reads it after "None could run:". */
@@ -44,11 +47,14 @@ export const isTiny = (task: Pick<Task, 'work'>): boolean => task.work.triage?.s
 const MAX_WORDS = 1_200;
 /** What the owner reads under the title. */
 export const resultWords = (record: ResultRecord): { readonly premise: string; readonly context: string } => ({
-  premise: record.reviewed
-    ? 'One other ferret reviewed it.'
-    : record.askedLoopNone === undefined
-      ? 'Finished without a loop.'
-      : `You asked for a loop. None could run: ${NO_LOOP_WHY[record.askedLoopNone]}.`,
+  premise: [
+    ...(record.notCommitted === true ? [NOT_COMMITTED] : []),
+    record.reviewed
+      ? 'One other ferret reviewed it.'
+      : record.askedLoopNone === undefined
+        ? 'Finished without a loop.'
+        : `You asked for a loop. None could run: ${NO_LOOP_WHY[record.askedLoopNone]}.`,
+  ].join(' '),
   context:
     record.words === ''
       ? ''
@@ -69,6 +75,20 @@ export const finishOf = (task: Pick<Task, 'work' | 'history' | 'createdAt'>): Fi
   return finished === undefined ? undefined : { begunAt: task.history[begun]?.at ?? task.createdAt, at: finished.at };
 };
 
+/** Where a result of this finish can begin: the finish before it, else when the task was made. */
+export const roomForResult = (task: Pick<Task, 'history' | 'createdAt'>, finish: Finish): string =>
+  task.history.findLast(
+    event =>
+      event.type === 'staged' && FINISHED.includes(event.to) && Date.parse(event.at) < Date.parse(finish.begunAt),
+  )?.at ?? task.createdAt;
+
+/**
+ * Whether a Got it from BEFORE this work began can be its result: a ferret that built first and was sent back for its plan told the owner then. The caller knows that
+ * it was built by then and nothing was changed since, and that the ferret has no other task an item without a name could be about.
+ */
+export const toldEarlier = (id: TaskId, room: string, item: OwnItem): boolean =>
+  item.gotIt && (item.tasks.length === 0 || item.tasks.includes(id)) && Date.parse(item.at) >= Date.parse(room);
+
 const RESULT = 'result:';
 /** One item per finish: a job that was opened again and finished again has a new result. */
 export const resultEntry = (id: TaskId, finish: Finish): string => `${RESULT}${id}:${String(Date.parse(finish.at))}`;
@@ -87,6 +107,13 @@ export const closingWords = (task: Pick<Task, 'history'>, finish: Finish, last: 
 
 /** An item the ferret raised itself, as far as it matters here. */
 export interface OwnItem {
+  readonly id: string;
+  /** Its first page: title, what it is about, where it stands, what it needs. */
+  readonly words: string;
+  /** Whether it offers, or offered in an earlier round, to commit the change: only a result does. */
+  readonly offersCommit: boolean;
+  /** What he pressed on that offer, when it is the last thing asked on it: `commit`, or anything else (`left`). */
+  readonly answered?: 'commit' | 'left';
   /** The tasks it names; none: it lies on its topic alone. */
   readonly tasks: readonly string[];
   readonly at: string;
@@ -97,7 +124,7 @@ export interface OwnItem {
 
 /** Whether the owner reads the result of this job there already, so that nothing more is said. */
 export const tellsResult = (id: TaskId, finish: Finish, item: OwnItem): boolean => {
-  if (item.tasks.includes(id) && item.gotIt) return true;
+  if (item.tasks.includes(id) && (item.gotIt || item.offersCommit)) return true;
   if (item.tasks.length > 0 && !item.tasks.includes(id)) return false;
-  return Date.parse(item.at) >= Date.parse(finish.begunAt) && (item.gotIt || item.open);
+  return Date.parse(item.at) >= Date.parse(finish.begunAt) && (item.gotIt || item.open || item.offersCommit);
 };

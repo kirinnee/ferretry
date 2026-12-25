@@ -23,6 +23,7 @@ import {
 } from '@ferretry/kernel/contract';
 import { err, ok, type Result } from '@ferretry/std';
 import type { InputRaise, InputRequestId, InputRequestState } from '../inputs.ts';
+import type { OwnerReachView } from '../owner-reach.ts';
 import type { ActedPage, ChildEnvironment, PageActNote, PutNewOutcome, VaultApi } from '../port.ts';
 import {
   PHONE_APPROVAL_UNAVAILABLE,
@@ -535,7 +536,11 @@ export class FakeVault implements VaultApi {
     this.taintedAsked.push({ ferret, kind, since });
     return this.steered;
   }
-  async raisePhoneApproval(ferret: FerretId, ask: PhoneApprovalAsk): Promise<Result<PhoneApprovalAgentView, string>> {
+  async raisePhoneApproval(
+    ferret: FerretId,
+    ask: PhoneApprovalAsk,
+    _askedBy?: FerretId,
+  ): Promise<Result<PhoneApprovalAgentView, string>> {
     return this.phoneApprovals === undefined
       ? err(PHONE_APPROVAL_UNAVAILABLE)
       : await this.phoneApprovals.raise(ferret, ask);
@@ -711,6 +716,16 @@ export class FakeVault implements VaultApi {
     env: Readonly<Record<string, string>>,
   ): Promise<Result<ChildEnvironment, { readonly unknown: readonly SecretName[] }>> {
     return await this.childEnvironment('runtime-check' as FerretId, env);
+  }
+  /** What the fake says a ferret may do: nothing set = the owner's own ferret (allowed). */
+  readonly ownerReaches = new Map<string, OwnerReachView>();
+  /** The questions passed on to the owner as Ferretry's own item. */
+  readonly passed: { readonly ferret: string; readonly question: string }[] = [];
+  async passToOwner(ferret: FerretId, question: string): Promise<void> {
+    this.passed.push({ ferret, question });
+  }
+  async ownerReach(ferret: FerretId): Promise<OwnerReachView> {
+    return this.ownerReaches.get(ferret) ?? { allowed: true };
   }
   async raiseInput(_ferret: FerretId, _raise: InputRaise): Promise<Result<InputRequestId, string>> {
     this.#nextInput += 1;

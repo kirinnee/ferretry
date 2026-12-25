@@ -1,7 +1,7 @@
 /**
  * THE SETUP FLOW'S LAST STEP, "Your first ferret" (`projects.first-ferret`, onboarding O7): what it should do, where it works,
  * and (only when more than one AI tool is ready) which tool runs it. ONE primary, the footer's "Start ferret": it makes the
- * project, starts the ferret in `auto` mode on the tool's default model, and the flow opens its conversation. The page draws
+ * project, starts the ferret in `interactive` mode (it is the person's own) on the tool's default model, and the flow opens its conversation. The page draws
  * only its body; the shell owns the title, the step bar and the footer (step-host rule 6).
  *
  * - The prompt box comes FIRST, with the first job prefilled and its chip pressed. The chips are four ready-made jobs; a

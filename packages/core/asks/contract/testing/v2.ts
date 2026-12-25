@@ -31,6 +31,7 @@ import {
   type AskTab,
   type AskVersion,
   type AsksApiV2,
+  type OwnerReach,
   clipAtWord,
   CLOSE_REASONS,
   type CloseInput,
@@ -127,6 +128,12 @@ export class StubAsksV2Store {
   readonly told = new Set<string>();
   /** Who started whom: sub-ferret → its lead. */
   readonly leads = new Map<string, string>();
+  /** What `ownerReach` answers for a ferret: absent is allowed (an interactive ferret), so a test names only the ferrets that work by themselves. */
+  readonly ownerReaches = new Map<string, OwnerReach>();
+  /** What `passToOwner` recorded: one entry per ferret, its questions joined in order. */
+  readonly passed = new Map<string, string[]>();
+  /** What `describeFerret` answers for a ferret a test names. */
+  readonly described = new Map<string, { readonly name: string; readonly job?: string }>();
   /** `true` only in a test about HIDING words: it raises what no part may say, to prove that a ferret never reads it. */
   anyWords = false;
   seq = 0;
@@ -153,6 +160,20 @@ export class StubAsksV2 implements AsksApiV2 {
   readonly tell?: (ferret: string, text: string, sendId: string) => Promise<'queued' | 'known'>;
   readonly #store: StubAsksV2Store;
   readonly #caller: string;
+  readonly ownerReach = async (ferret: string): Promise<OwnerReach> =>
+    this.#store.ownerReaches.get(ferret) ?? { allowed: true };
+  /** What `describeFerret` answers: absent is the id itself with no job. */
+  readonly describeFerret = async (ferret: string): Promise<{ readonly name: string; readonly job?: string }> =>
+    this.#store.described.get(ferret) ?? { name: ferret };
+  readonly passToOwner = async (
+    ferret: string,
+    question: string,
+  ): Promise<{ readonly ref: AskRef; readonly joined: boolean }> => {
+    if ((await this.ownerReach(ferret)).allowed) throw new Error(`"${ferret}" may reach the owner itself`);
+    const held = this.#store.passed.get(ferret);
+    this.#store.passed.set(ferret, [...(held ?? []), question]);
+    return { ref: `A${this.#store.passed.size}` as AskRef, joined: held !== undefined };
+  };
 
   constructor(store: StubAsksV2Store = new StubAsksV2Store(), caller = 'stub') {
     this.#store = store;

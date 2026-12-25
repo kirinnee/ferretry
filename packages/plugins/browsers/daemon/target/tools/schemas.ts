@@ -155,6 +155,8 @@ const BrowserPushApprovalInputSchema = z.strictObject({
   secretHint: SecretNameSchema.optional(),
   factor: z.string().min(1).max(128).optional(),
   waitSeconds: z.number().int().min(PHONE_APPROVAL_MIN_WAIT_SECONDS).max(PHONE_APPROVAL_MAX_WAIT_SECONDS).optional(),
+  /** A LEAD asking for the place of one of its helpers (an id or callsign): the page is the helper's. */
+  helper: z.string().min(1).max(128).optional(),
 });
 export type BrowserPushApprovalInput = z.infer<typeof BrowserPushApprovalInputSchema>;
 
@@ -176,6 +178,8 @@ const BrowserValuesInputSchema = z.strictObject({
   blocking: z.boolean().optional(),
   chain: ChainSchema.optional(),
   secretHint: SecretNameSchema.optional(),
+  /** A LEAD asking for the place of one of its helpers (an id or callsign): the page is the helper's. */
+  helper: z.string().min(1).max(128).optional(),
 });
 
 /** `browser_request_input`: a push approval, or a card of values. */

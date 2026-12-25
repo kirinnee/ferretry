@@ -52,7 +52,8 @@ import { lintAgendaWriting } from '../agenda/writing-lint.ts';
 import type { AsksService } from '../service.ts';
 import { AskUnavailableError } from '../store/ports.ts';
 import type { AskDb } from '../store/rows.ts';
-import { SUB_FERRET_MAY_ON_AGENDA, type SubFerretDirectory, subFerretRefusal } from '../sub-ferret/index.ts';
+import { ownerDoor, SUB_FERRET_MAY_ON_AGENDA, type SubFerretDirectory } from '../sub-ferret/index.ts';
+import { wordsOfAdd } from '../question-words.ts';
 import { parseBody } from './body.ts';
 import { GONE_ACTIONS, gone } from './gone.ts';
 import { type Dismissers, itemOf, resolvedOf, snapshotOf } from './project.ts';
@@ -64,6 +65,8 @@ export interface AskRouteContext {
   readonly subFerrets: SubFerretDirectory;
   readonly focus: { focusOf(ferret: string): Promise<{ readonly id: string } | null> };
   readonly reach: FerretReach;
+  /** Ferretry's own ONE item for a ferret that works by itself and has nobody live above it ({@link ownerDoorRefusal}). */
+  readonly passToOwner?: (ferret: string, question: string) => Promise<unknown>;
   /** The near check on a ferret's add. On unless a rig that raises one item many times says `false`. */
   readonly near?: boolean;
   /** `done --result` on an agenda (an object, not an old-kind item): the Topics part writes the Got it through its one door. */
@@ -642,7 +645,16 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     if (!(await ctx.sessions.has(ferret).catch(() => false)))
       throw new NoEffectError(404, 'no such ferret', 'not-found');
     if (caller !== undefined) {
-      const refused = await subFerretRefusal(ctx.subFerrets, caller, 'raise an agenda item', SUB_FERRET_MAY_ON_AGENDA);
+      // A sub-ferret is refused as it always was (naming the nearest ferret above it that still runs); a ferret that works by itself with nobody
+      // above it has its WHOLE question (choices and fields too) passed on by Ferretry, and a notice of it is refused.
+      const refused = await ownerDoor(
+        ctx.subFerrets,
+        caller,
+        'raise an agenda item',
+        SUB_FERRET_MAY_ON_AGENDA,
+        { words: wordsOfAdd(request), notice: kindOf(request) === 'notice' },
+        ctx.passToOwner,
+      );
       if (refused !== null) throw new NoEffectError(403, refused, 'forbidden');
     }
     const kind = kindOf(request);

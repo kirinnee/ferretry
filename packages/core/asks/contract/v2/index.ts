@@ -30,7 +30,9 @@ export {
   type AgendaFormField,
 } from '../snapshot/agenda.ts';
 export { ANSWER_ON_ITEM, parseAgendaMessage } from '../snapshot/agenda-message.ts';
+export * from './commit-press.ts';
 export * from './delivery.ts';
+export * from './delivery-text.ts';
 export * from './document.ts';
 
 /**

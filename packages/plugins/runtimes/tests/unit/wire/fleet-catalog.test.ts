@@ -486,7 +486,7 @@ describe('the account-model catalogue wire contract', () => {
         mode: 'replace',
         bundle: { version: 1 },
         defaultRuntime: 'claude-default',
-        names: { source: 'Liftoff EC2', target: 'Liftoff MBP' },
+        names: { source: 'Office EC2', target: 'Office MBP' },
       },
       { kind: 'clone.import', mode: 'replace', bundle: { version: 1 }, defaultRuntime: null },
     ];

@@ -4,6 +4,7 @@ import {
   askBuzzPath,
   buzzBody,
   buzzTitle,
+  isOwner,
   REQUEST_PUSH_BODY,
   REQUEST_PUSH_TITLE,
   requestBuzzWords,
@@ -28,13 +29,19 @@ import { StateModeStore, StateNudgeStore, StateRestNudgeStore, StateSeenStore } 
 import { AgendaModeService, adoptAgendaDefault } from './lib/agenda-mode.ts';
 import { agendaArchiveKeeps } from './lib/archive-keeps.ts';
 import { agendaLaunchPart } from './lib/launch-parts.ts';
-import { stopBuzzKey, stopBuzzWords, waitingOnOwner } from './lib/buzz-policy.ts';
+import { stopBuzzAsks, stopBuzzKey, stopBuzzWords, waitingOnOwner } from './lib/buzz-policy.ts';
 import { BuzzService } from './lib/buzz-service.ts';
 import { AgendaAgentClearer } from './lib/clear-agents.ts';
 import { MachineAgendaView } from './lib/machine-agenda.ts';
 import { AgendaReferenceMenu } from './lib/reference-menu.ts';
 import { AGENDA_REST_NUDGE_ID_PREFIX, AgendaRestNudger, REST_NUDGE_SWEEP_MS } from './lib/rest-nudge.ts';
-import { AGENDA_NUDGE_ID_PREFIX, AgendaTurnNudge, NudgeSendFailure } from './lib/turn-nudge.ts';
+import {
+  AGENDA_NUDGE_ID_PREFIX,
+  AgendaTurnNudge,
+  NudgeSendFailure,
+  sentByOwner,
+  sentSeveral,
+} from './lib/turn-nudge.ts';
 import { AgendaRollup } from './lib/rollup.ts';
 import { AskReads } from './lib/ask-reads.ts';
 import { readRows } from './lib/find-pages.ts';
@@ -119,7 +126,15 @@ export default implementDaemon(manifest, {
 
     /** A ferret went idle with asks waiting: ONE buzz for the stop, named by the instant it began. */
     const buzzStop = async (ferret: FerretId): Promise<void> => {
-      const waiting = waitingOnOwner((await readRows(asks, { in: `ferret:${ferret}`, state: ['open'] }, 1)).rows);
+      // A ferret that works by itself never reaches the owner on its own: what it needs itself does not buzz at its stop. A read of the rule
+      // that fails is no refusal here (the owner's own ferret keeps its buzz).
+      const refused = await asks
+        .ownerReach?.(ferret)
+        .then(reach => !reach.allowed)
+        .catch(() => false);
+      const waiting = waitingOnOwner(
+        stopBuzzAsks((await readRows(asks, { in: `ferret:${ferret}`, state: ['open'] }, 1)).rows, refused === true),
+      );
       const [first, ...rest] = waiting;
       if (first === undefined) return;
       const name = (await ferrets.get(ferret))?.name ?? ferret;
@@ -159,12 +174,8 @@ export default implementDaemon(manifest, {
               acceptedAt: send.acceptedAt,
               message: send.message,
               ...(send.turn === undefined ? {} : { turn: send.turn }),
-              // The ledger says `human` for anything sent without a sending ferret, Board's and Lessons' notices included:
-              // a named author that is not the owner and a Ferretry feature are none of them the owner's.
-              owner:
-                send.senderKind === 'human' &&
-                send.from === undefined &&
-                (send.by === undefined || (send.by.kind === 'owner' && send.by.feature === undefined)),
+              owner: sentByOwner(send),
+              ...(sentSeveral(send) ? { several: true as const } : {}),
               agenda:
                 send.by?.feature === 'Agenda' ||
                 send.sendId.startsWith(AGENDA_NUDGE_ID_PREFIX) ||
@@ -182,6 +193,16 @@ export default implementDaemon(manifest, {
                   ? 'owner'
                   : 'other',
           })),
+        // What the owner TYPED in their answer on one of this ferret's items (Asks' own record: an answer the owner gave, never a picked option).
+        typedOn: async (ferret, item) => {
+          const answered = await readRows(asks, { in: `ferret:${ferret}`, state: ['answered'] }, 1);
+          const row = answered.rows.find(each => each.ref === `^${item}`);
+          const full = row === undefined ? undefined : await asks.show(row.id);
+          const text = (full?.answer as { readonly text?: unknown } | undefined)?.text;
+          return full?.answeredBy !== undefined && isOwner(full.answeredBy) && typeof text === 'string'
+            ? text
+            : undefined;
+        },
         enabled: () => config().agendaNudge,
         subject: async ferret => {
           const summary = await ferrets.get(ferret as FerretId);

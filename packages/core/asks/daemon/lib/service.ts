@@ -78,6 +78,8 @@ import {
   requireOwnerOrRaiser,
   WARDEN_RAISER,
   doneStepsOf,
+  deliveryText,
+  type StepsNote,
 } from '../../contract/v2/index.ts';
 import { AskSearch, FindReader } from '../find/index.ts';
 import { patchedWords, readDocument } from './document.ts';
@@ -138,7 +140,17 @@ import {
   sameReply,
 } from './agenda-answers.ts';
 import type { AgendaFormField } from '../../contract/snapshot/agenda.ts';
-import { deliveryText, type StepsNote } from './delivery-text.ts';
+import {
+  PASS_RAISER,
+  PASS_SAFETY_LINE,
+  passedFerret,
+  passKey,
+  passQuoted,
+  passRequestId,
+  passRoom,
+  passTitle,
+  passWords,
+} from './pass-to-owner.ts';
 
 /** What the service needs from the daemon: a clock, the wake-ups it publishes, and who may `tell`. */
 export interface AsksServiceDeps {
@@ -347,7 +359,7 @@ export class AsksService {
         this.child(ref, which, query)) as AsksApiV2['child'],
     };
     return this.#deps.tellers.has(caller)
-      ? { ...api, tell: (ferret, text, sendId) => this.tell(caller, ferret, text, sendId) }
+      ? { ...api, tell: (ferret, text, sendId, options) => this.tell(caller, ferret, text, sendId, options) }
       : api;
   }
 
@@ -369,7 +381,10 @@ export class AsksService {
     const { requestId, raiseKey, mode } = RaiseMetaSchema.parse(meta);
     const by = actorOf(caller, meta.by, 'raise');
     checkRaiseAuthority(parsed, by, caller);
-    if (mode === 'standing' && parsed.kind !== 'notice' && parsed.kind !== 'task')
+    // A standing ask is a notice or a task, never a question: the ONE exception is Ferretry's own item for a ferret that works by itself (a reply, by
+    // Asks itself, under `autonomous:<ferret>`), which is a standing question by design (one open item per ferret, its questions joined).
+    const ownItem = parsed.kind === 'reply' && passedFerret(parsed.raisedBy, raiseKey ?? null, by) !== null;
+    if (mode === 'standing' && parsed.kind !== 'notice' && parsed.kind !== 'task' && !ownItem)
       throw new AskRefusedError('a standing ask is a notice or a task', 'invalid');
     if (near?.reason !== undefined && !storableText(near.reason))
       throw new AskRefusedError(UNSTORABLE_TEXT_MESSAGE, 'invalid');
@@ -388,6 +403,53 @@ export class AsksService {
     // One at a time per ferret and per card (the card first, always), so two ferrets on one card cannot both pass the check.
     const byFerret = async (): Promise<AskRef> => await this.#raises.run(`ferret:${by}`, run);
     return near.card === undefined ? await byFerret() : await this.#raises.run(`card:${near.card}`, byFerret);
+  }
+
+  /**
+   * Ferretry's own ONE item for a ferret that works by itself ({@link AsksApiV2.passToOwner}): a standing task raised by Ferretry
+   * (the owner reads Ferretry as the asker; the ferret is named in it) under the key `autonomous:<ferret>`. The owner's answer is typed
+   * into the ferret named in the key ({@link passedFerret}). A question while it is open joins its words; once it is answered or dismissed
+   * a question makes a NEW item, and an answered text is never written again. The caller says `name` (its address) and may say the `job`
+   * it serves; whether the ferret may reach the owner is the caller's to have checked. For QUESTIONS in words only: the answer is typed
+   * into the ferret as text, so the item says to type no password or code, and a value, a code or a phone approval never comes this way.
+   */
+  async passToOwner(
+    ferret: string,
+    question: string,
+    label: { readonly name: string; readonly job?: string },
+  ): Promise<{ readonly ref: AskRef; readonly joined: boolean }> {
+    // ONE AT A TIME PER FERRET: two questions at the same moment both read the same item, so both land in it and both calls are true.
+    return await this.#raises.run(`pass:${ferret}`, async () => {
+      const known = await this.#deps.store.keyed(PASS_RAISER, passKey(ferret));
+      const open = known !== undefined && known.state === 'open';
+      const words = passWords(open ? known.why : undefined, question, label.name);
+      if (words === undefined) {
+        if (!open)
+          throw new AskRefusedError(
+            `your question is ${String(passQuoted(question).length)} characters (each line is quoted) and the owner's item holds ${String(passRoom(label.name))}: shorten it and ask again`,
+            'invalid',
+          );
+        throw new AskRefusedError(
+          `your earlier question is still waiting for the owner on ^${idText(known?.id ?? 0)} and there is no room to add this one: wait for the answer, then ask again`,
+          'full',
+        );
+      }
+      // The item is ABOUT the ferret and asks in words (a reply): the app shows it with a box on the ferret's own list, and whatever the
+      // owner presses there (his words, Not needed) is typed back into the ferret.
+      const ref = await this.raise(
+        PASS_RAISER,
+        {
+          kind: 'reply',
+          title: passTitle(label.name, label.job),
+          why: words,
+          howToResolve: PASS_SAFETY_LINE,
+          about: { kind: 'ferret', ref: ferret },
+          raisedBy: 'daemon',
+        } as RaiseInput,
+        { requestId: passRequestId(ferret, question, known), raiseKey: passKey(ferret), mode: 'standing' },
+      );
+      return { ref, joined: open };
+    });
   }
 
   notify(caller: string, input: NoticeInput, meta: RaiseMeta): Promise<AskRef> {
@@ -693,7 +755,14 @@ export class AsksService {
             const answer: AnswerInput = { effect: 'dismiss' };
             const act = this.#act0(by, requestId, row, answer, at);
             statements.push(...insertAct(act));
-            outbox.push(...this.#deliver(row, by, act.answerId, answer));
+            // Ferretry's own item for a ferret that works by itself: what the owner wrote beside "Not needed" goes to the ferret (the ferret
+            // asked in words; a bare dismissal would leave it guessing). Every other ask keeps today's one line.
+            const said = closing.note?.trim() ?? '';
+            const told =
+              said !== '' && passedFerret(row.raised_by, row.raise_key, row.raiser) !== null
+                ? { ...answer, text: clipText(said, MAX_MESSAGE) }
+                : answer;
+            outbox.push(...this.#deliver(row, by, act.answerId, told));
           }
           // The receipt keeps whether this request took effect, so an identical retry answers the same and a different request never borrows it.
           return { statements, changes: [mark(row.id)], outbox, result: { consumed: true } };
@@ -1021,7 +1090,13 @@ export class AsksService {
     return found;
   }
 
-  async tell(caller: string, ferret: string, text: string, sendId: string): Promise<'queued' | 'known'> {
+  async tell(
+    caller: string,
+    ferret: string,
+    text: string,
+    sendId: string,
+    options?: { readonly hold?: true },
+  ): Promise<'queued' | 'known'> {
     const digest = digestOf('tell', [ferret, text]);
     const done = unwrap(
       await this.#deps.store.commit({
@@ -1032,7 +1107,12 @@ export class AsksService {
           {
             effectId: `tell:${caller}:${sendId}`,
             kind: 'deliver',
-            payload: JSON.stringify({ ferret, text, at: this.#deps.clock.now() }),
+            payload: JSON.stringify({
+              ferret,
+              text,
+              at: this.#deps.clock.now(),
+              ...(options?.hold === true ? { hold: true } : {}),
+            }),
           },
         ],
       }),
@@ -1307,13 +1387,16 @@ export class AsksService {
     fields?: readonly AgendaFormField[],
     steps?: StepsNote,
   ): NonNullable<Decision['outbox']>[number][] {
-    if (row.raised_by !== 'agent' || row.from_ferret === null) return [];
+    // A ferret's own ask is typed back into it. So is Ferretry's ONE item for a ferret that works by itself, and ONLY that item
+    // (the key `autonomous:<ferret>`): no other program item ever types into a ferret.
+    const ferret = row.raised_by === 'agent' ? row.from_ferret : passedFerret(row.raised_by, row.raise_key, row.raiser);
+    if (ferret === null) return [];
     return [
       {
         effectId: `deliver:${answerId}`,
         kind: 'deliver',
         payload: JSON.stringify({
-          ferret: row.from_ferret,
+          ferret,
           text: deliveryText(`^${idText(row.id)}`, row.title, answer, by, fields, steps),
         }),
       },

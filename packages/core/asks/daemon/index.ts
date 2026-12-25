@@ -18,8 +18,11 @@ import {
   type AskId,
   AskAnsweredV2,
   AskArchivedV2,
+  AskRefusedError,
   AsksChangedV2,
   AsksDbFile,
+  OWNER_WORDS_KEY,
+  OwnerWordsReads,
   TopicActivity,
 } from '../contract/v2/index.ts';
 import { OutboxDrainer } from './lib/drainer.ts';
@@ -29,6 +32,9 @@ import { withTopics } from './lib/retention/topics-archivable.ts';
 import { RequestsService } from './lib/requests/service.ts';
 import { TopicFieldsService } from './lib/topics/fields.ts';
 import { TopicsService, type TopicsServiceDeps } from './lib/topics/service.ts';
+import { ownerAnswerReadsOf, ownerTypedAnswers } from './lib/rules/owner-answers.ts';
+import { RulesService } from './lib/rules/service.ts';
+import { ruleRoutes } from './lib/routes/rule-routes.ts';
 import { requestRoutes } from './lib/routes/request-routes.ts';
 import { topicRoutes } from './lib/routes/topic-routes.ts';
 import { AsksService } from './lib/service.ts';
@@ -38,7 +44,7 @@ import { AsksRetentionDb } from './adapters/store/retention-db.ts';
 import { AsksSummaryDb } from './adapters/store/summary-db.ts';
 import { AgendaSummarySource } from './lib/sync/agenda-summary.ts';
 import { askRoutes } from './lib/routes/ask-routes.ts';
-import { isAncestorOf } from './lib/sub-ferret/index.ts';
+import { isAncestorOf, ownerReachOf } from './lib/sub-ferret/index.ts';
 
 /** The asks database's worker program: `fyd --check` starts it, and a compiled binary embeds it beside the entry. */
 const ASKS_DB_WORKER_URL = new URL('./workers/asks.worker.ts', import.meta.url);
@@ -64,6 +70,11 @@ export default implementDaemon(manifest, {
     // Lineage and task context are Ferrets' and Board's (`agenda.context`), read at each call; an answer that cannot be had
     // is the safe side of its question (see `agendaContext`).
     const context = agendaContext(key => hooks.provider(AgendaContext, key));
+    const describeFerret = async (ferret: string): Promise<{ readonly name: string; readonly job?: string }> => {
+      const name = await context.subFerrets.addressOf(ferret).catch(() => ferret);
+      const task = (await context.focus.focusOf(ferret).catch(() => null))?.id;
+      return { name, ...(task === undefined ? {} : { job: `&${task}` }) };
+    };
 
     // The machine's one agenda in asks.sqlite, on a worker thread of its own. A damaged file is told once
     // here and answered to every call as a typed failure; it is never read as empty.
@@ -239,6 +250,8 @@ export default implementDaemon(manifest, {
             subFerrets: context.subFerrets,
             focus: context.focus,
             reach: context.reach,
+            passToOwner: async (ferret, question) =>
+              await v2.passToOwner(ferret, question, await describeFerret(ferret)),
             finishAgenda: (ref, result, meta) => topics.finishAgenda(ref, result, meta),
           },
           { now },
@@ -248,8 +261,54 @@ export default implementDaemon(manifest, {
           (caller, body, meta, near) => requests.create(caller, body, meta, undefined, { near }),
           true,
           context.subFerrets,
+          async (ferret, question) => await v2.passToOwner(ferret, question, await describeFerret(ferret)),
         ),
-        ...requestRoutes(requests),
+        ...requestRoutes(
+          requests,
+          context.subFerrets,
+          async (ferret, question) => await v2.passToOwner(ferret, question, await describeFerret(ferret)),
+        ),
+        ...ruleRoutes(
+          new RulesService({
+            state: kernel.state,
+            now,
+            warn,
+            // A ferret that works by itself writes its own notes without a notice to the owner (the one rule of who may reach the owner).
+            ownerReach: ferret => ownerReachOf(context.subFerrets, ferret),
+            // A rule that would write a saved secret's value into the owner's page is refused: the vault's redaction says whether the words change when masked.
+            holdsSecret: async (words: string) =>
+              await kernel.redaction.read(async scope => scope.text(words) !== words),
+            // What the owner said to a ferret: their typed chat messages (Conversation, read late so it turned on or off later is followed) and
+            // what they typed in an answer on one of its items (Asks' own store). Either read failing throws: nothing is then confirmed.
+            ownerSaid: () => {
+              const found = hooks.provider(OwnerWordsReads, OWNER_WORDS_KEY);
+              const asked = ownerAnswerReadsOf(v2.view('asks'));
+              return async (ferret: string) => [
+                ...(found === 'unavailable' ? [] : await found.said(ferret)),
+                ...(await ownerTypedAnswers(ferret, asked)),
+              ];
+            },
+            notices: {
+              // A notice about a rule is not an act of the owner's: it never starts a stopped ferret (it is typed once the ferret runs).
+              toFerret: async (ferret, text, sendId) =>
+                void (await v2.tell('asks', ferret, text, sendId, { hold: true })),
+              toOwner: async notice =>
+                void (await v2.raise(
+                  'asks',
+                  {
+                    kind: 'notice',
+                    title: notice.title,
+                    why: notice.body,
+                    howToResolve: 'Read it in the agenda; opening it clears it.',
+                    urgency: 1,
+                    about: { kind: 'ferret', ref: notice.ferret },
+                    raisedBy: 'daemon',
+                  },
+                  { requestId: `rule-notice:${notice.key}` },
+                )),
+            },
+          }),
+        ),
       },
       provides: {
         // Typing into a ferret is not for every plugin that holds Asks: `tell` is on the view of the plugins that owe a
@@ -257,12 +316,23 @@ export default implementDaemon(manifest, {
         // A one-off request's own small topic and agenda (D19): the view of every plugin that raises asks.
         asksV2: perNeeder(needer => ({
           ...v2.view(needer.id),
+          // May this ferret reach the owner itself? One rule for every door (sub-ferret/index.ts), read-only on every caller's view.
+          ownerReach: ferret => ownerReachOf(context.subFerrets, ferret),
+          // Who a ferret is for the owner's eyes, from Ferrets' and Board's own facts (a failed read is its id, never a guess).
+          // Ferretry's own item for a ferret that works by itself: only for one the rule refuses, never read from the caller.
+          passToOwner: async (ferret, question) => {
+            const reach = await ownerReachOf(context.subFerrets, ferret);
+            if (reach.allowed) throw new AskRefusedError(`"${ferret}" may reach the owner itself`, 'invalid');
+            return await v2.passToOwner(ferret, question, await describeFerret(ferret));
+          },
+          describeFerret: ferret => describeFerret(ferret),
           oneOff: input => topics.oneOff(needer.id, input),
           standingTopic: input => topics.standingTopic(needer.id, input),
           raiseAgenda: (agenda, meta) => topics.raiseAgenda(needer.id, agenda, meta),
           touchTopic: topic => topics.touch(topic),
           readTopic: topic => topics.readTopic(topic, { existing: false }),
           readAgenda: agenda => topics.readAgenda(agenda, { existing: false }),
+          ...(needer.id === 'board' ? { addFact: (ref, fact, meta) => topics.addFact(ref, fact, meta) } : {}),
           raiseRequest: (input, meta) => requests.raise(needer.id, input, meta),
           endRequest: (ref, reason, meta) => requests.end(needer.id, ref, reason, meta),
           requestPush: ref => requests.push(ref),

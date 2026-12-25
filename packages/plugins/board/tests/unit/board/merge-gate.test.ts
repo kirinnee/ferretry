@@ -29,11 +29,11 @@ const gate = (tasks: readonly Task[], unreadable: readonly string[] = []) =>
   mergeGateOf(PR, { index: new BoardIndex(tasks, MACHINE), unreadable });
 
 describe('mergeGateOf across repos', () => {
-  const ZINC = 'https://github.com/AtomiCloud/zinc/pull/42';
-  const ARGON = 'https://github.com/AtomiCloud/argon/pull/7';
-  const orders = new Map([[PROJECT as string, ['atomicloud/zinc', 'atomicloud/argon']]]);
-  const zinc = (extra: Partial<PrLink> = {}): PrLink => ({ ...prLink(42, 'AtomiCloud/zinc'), ...extra });
-  const argon = (extra: Partial<PrLink> = {}): PrLink => ({ ...prLink(7, 'AtomiCloud/argon'), ...extra });
+  const ZINC = 'https://github.com/AcmeHarbor/zinc/pull/42';
+  const ARGON = 'https://github.com/AcmeHarbor/argon/pull/7';
+  const orders = new Map([[PROJECT as string, ['acmeharbor/zinc', 'acmeharbor/argon']]]);
+  const zinc = (extra: Partial<PrLink> = {}): PrLink => ({ ...prLink(42, 'AcmeHarbor/zinc'), ...extra });
+  const argon = (extra: Partial<PrLink> = {}): PrLink => ({ ...prLink(7, 'AcmeHarbor/argon'), ...extra });
   const across = (url: string, tasks: readonly Task[], repoOrders: ReadonlyMap<string, readonly string[]> = orders) =>
     mergeGateOf(url, { index: new BoardIndex(tasks, MACHINE), unreadable: [], repoOrders });
   const card = (...prs: PrLink[]) => [boardTask({ id: 'F20', ...linking(...prs) })];
@@ -61,7 +61,7 @@ describe('mergeGateOf across repos', () => {
   });
 
   it('should never wait on a PR of the same repo, and not at all when the card has one PR', () => {
-    should(across(ARGON, card(argon(), prLink(8, 'AtomiCloud/argon')))?.repoWaits).eql([]);
+    should(across(ARGON, card(argon(), prLink(8, 'AcmeHarbor/argon')))?.repoWaits).eql([]);
     should(across(ARGON, card(argon()))?.repoWaits).eql([]);
   });
 

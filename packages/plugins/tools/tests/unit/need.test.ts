@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import type { ApplyingAnswer } from '@ferretry/core-asks/contract/v2';
+import type { ApplyingAnswer, OwnerReach } from '@ferretry/core-asks/contract/v2';
+import { COULD_NOT_PASS_ON } from '@ferretry/core-vault/contract';
 import { CHANGED_SINCE, type ProjectToolsFile, type ToolRequestApproval } from '../../contract/index.ts';
 import { AsksNeeds } from '../../daemon/adapters/asks-needs.ts';
 import { installApproval } from '../../daemon/lib/need-install.ts';
@@ -21,7 +22,15 @@ describe('the raise key', () => {
 });
 
 /** A service on the real `ToolsService` fakes: the folder of a ferret, and an agenda that records what it was asked. */
-function needWorld(over: { folder?: string | undefined; raised?: NeedRaised } = {}) {
+function needWorld(
+  over: {
+    folder?: string | undefined;
+    raised?: NeedRaised;
+    reach?: OwnerReach | 'unreadable' | 'throws';
+    pass?: 'fails';
+  } = {},
+) {
+  const passed: { ferret: string; question: string }[] = [];
   const w = world();
   const raised: NeedRequest[] = [];
   const need = new ToolNeedService({
@@ -30,6 +39,14 @@ function needWorld(over: { folder?: string | undefined; raised?: NeedRaised } = 
     packages: w.packages,
     installs: w.installs,
     workFolder: async () => ('folder' in over ? over.folder : '/work/ferretry/src'),
+    ownerReach: async () => {
+      if (over.reach === 'throws') throw new Error('directory down');
+      return over.reach === 'unreadable' ? undefined : (over.reach ?? { allowed: true as const });
+    },
+    passToOwner: async (ferret, question) => {
+      if (over.pass === 'fails') throw new Error('the agenda is paused');
+      passed.push({ ferret, question });
+    },
     offer: async () => ({ refused: 'no update is asked for here' }),
     asks: {
       raise: async request => {
@@ -38,13 +55,13 @@ function needWorld(over: { folder?: string | undefined; raised?: NeedRaised } = 
       },
     },
   });
-  return { ...w, need, raised };
+  return { ...w, need, raised, passed };
 }
 
 describe('a ferret needs a tool', () => {
   test('a known tool the project lacks raises one ask naming the ferret, the project and the reason', async () => {
     const w = needWorld();
-    await w.service.add(addRequest({ project: 'liftoff-infra' }));
+    await w.service.add(addRequest({ project: 'office-infra' }));
     expect(await w.need.need('f1', { tool: 'aws', why: 'list buckets' })).toEqual({ ask: 'A3', repeat: false });
     expect(w.raised).toHaveLength(1);
     expect(w.raised[0]).toMatchObject({ tool: 'aws', ferret: 'f1', why: 'list buckets', project: { id: ID_A } });
@@ -56,7 +73,7 @@ describe('a ferret needs a tool', () => {
 
   test('the ask a person approves from carries the full address, hash, skill and secret names, before any approval', async () => {
     const w = needWorld();
-    await w.service.add(addRequest({ project: 'liftoff-infra' }));
+    await w.service.add(addRequest({ project: 'office-infra' }));
     await w.need.need('f1', { tool: 'aws', why: 'list buckets' });
     const pkg = manifest();
     const shown = w.raised[0]?.about.join('\n') ?? '';
@@ -79,7 +96,7 @@ describe('a ferret needs a tool', () => {
 
   test('a refusal of the agenda is passed on in its own sentence', async () => {
     const w = needWorld({ raised: { refused: 'that ferret already has the most open asks it may (20)' } });
-    await w.service.add(addRequest({ project: 'liftoff-infra' }));
+    await w.service.add(addRequest({ project: 'office-infra' }));
     expect(await w.need.need('f1', { tool: 'aws', why: 'x' })).toEqual({
       refused: 'that ferret already has the most open asks it may (20)',
     });
@@ -140,7 +157,7 @@ function applyWorld() {
 describe('the owner answers a tool request', () => {
   test('Approve installs the tool into the ferret’s project under its own name, through the add path', async () => {
     const w = applyWorld();
-    await w.service.add(addRequest({ project: 'liftoff-infra' }));
+    await w.service.add(addRequest({ project: 'office-infra' }));
     const before = w.installs.writes;
     expect(await w.apply.apply(answerOf())).toBe('applied');
     const file = w.installs.files.get(ID_A) as ProjectToolsFile;
@@ -154,7 +171,7 @@ describe('the owner answers a tool request', () => {
     for (const change of ['record', 'flake', 'skill', 'secrets', 'pin']) {
       const w = world();
       const pkg = manifest();
-      await w.service.add(addRequest({ project: 'liftoff-infra' }));
+      await w.service.add(addRequest({ project: 'office-infra' }));
       let approved: ToolRequestApproval | undefined = installApproval(pkg, skill());
       if (change === 'record') approved = undefined;
       if (change === 'flake')
@@ -184,7 +201,7 @@ describe('the owner answers a tool request', () => {
 
   test('a package changed between the answer check and locked add is refused', async () => {
     const w = world();
-    await w.service.add(addRequest({ project: 'liftoff-infra' }));
+    await w.service.add(addRequest({ project: 'office-infra' }));
     const apply = new NeedApply({
       packages: w.packages,
       installs: w.installs,
@@ -203,14 +220,14 @@ describe('the owner answers a tool request', () => {
 
   test('Reject installs nothing', async () => {
     const w = applyWorld();
-    await w.service.add(addRequest({ project: 'liftoff-infra' }));
+    await w.service.add(addRequest({ project: 'office-infra' }));
     for (const effect of ['reject', 'dismiss']) expect(await w.apply.apply(answerOf({ effect }))).toBe('applied');
     expect(w.installs.files.has(ID_A)).toBe(false);
   });
 
   test('only the owner allows: a lead ferret, another effect or another ask is refused in a sentence', async () => {
     const w = applyWorld();
-    await w.service.add(addRequest({ project: 'liftoff-infra' }));
+    await w.service.add(addRequest({ project: 'office-infra' }));
     expect(await w.apply.apply(answerOf({ by: 'lead-ferret' }))).toEqual({ refused: 'only you can allow a tool' });
     expect(await w.apply.apply(answerOf({ by: 'device:abc' }))).toBe('applied');
     expect(await w.apply.apply(answerOf({ effect: 'good' }))).toEqual({ refused: 'answer Approve or Reject' });
@@ -222,7 +239,7 @@ describe('the owner answers a tool request', () => {
   test('a tool that is gone, a held write and a refused add leave the ask open with a sentence', async () => {
     const w = applyWorld();
     expect(await w.apply.apply(answerOf())).toMatchObject({ refused: expect.stringContaining('no longer a tool') });
-    await w.service.add(addRequest({ project: 'liftoff-infra' }));
+    await w.service.add(addRequest({ project: 'office-infra' }));
     w.installs.holdNext.add(ID_A);
     expect(await w.apply.apply(answerOf())).toMatchObject({ refused: expect.stringContaining('waits for the owner') });
     const otherProject = answerOf({ raiseKey: needKey('33333333-3333-4333-8333-333333333333', 'aws', 1) });
@@ -234,7 +251,7 @@ describe('the owner answers a tool request', () => {
 
   test('a fault that is not a refusal is not hidden', async () => {
     const w = applyWorld();
-    await w.service.add(addRequest({ project: 'liftoff-infra' }));
+    await w.service.add(addRequest({ project: 'office-infra' }));
     const broken = new NeedApply({
       packages: w.packages,
       installs: w.installs,
@@ -274,5 +291,86 @@ describe('rounds of one tool and project', () => {
     expect(await needs.raise(request)).toEqual({ ask: 'new-ask', repeat: false });
     expect(raisedKeys).toEqual([needKey(ID_A, 'jq', 26)]);
     expect(await needs.raise(request)).toEqual({ ask: 'new-ask', repeat: true });
+  });
+});
+
+describe('a ferret that works by itself does not ask the owner for a tool', () => {
+  const byItself: OwnerReach = {
+    allowed: false,
+    sentence:
+      'You work by yourself, so you do not ask the owner. Tell your lead, with the whole question: fy send lead-1 "…"',
+    lead: 'lead-1',
+    interactiveAbove: true,
+  };
+
+  test("is refused with the lead's command and the words to say, and raises nothing", async () => {
+    const w = needWorld({ reach: byItself });
+    await w.service.add(addRequest({ project: 'office-infra' }));
+    const answer = await w.need.need('f1', { tool: 'aws', why: 'list buckets' });
+    expect(answer).toHaveProperty('refused');
+    const said = (answer as { refused: string }).refused;
+    expect(said).toContain('fy send lead-1');
+    expect(said).toContain('allow the tool aws: list buckets');
+    expect(w.raised).toEqual([]);
+  });
+
+  test('an update wish is refused the same way, naming the update', async () => {
+    const w = needWorld({ reach: byItself });
+    await w.service.add(addRequest({ project: 'office-infra' }));
+    const answer = await w.need.need('f1', { tool: 'aws', why: 'newer', update: true });
+    expect((answer as { refused: string }).refused).toContain('to be updated');
+    expect(w.raised).toEqual([]);
+  });
+
+  test('with no lead above it is refused too, and when the rule cannot be read', async () => {
+    const alone: OwnerReach = {
+      allowed: false,
+      sentence: 'You work by yourself, and no ferret above you can pass it on.',
+      interactiveAbove: false,
+    };
+    for (const reach of [alone, 'unreadable', 'throws'] as const) {
+      const w = needWorld({ reach });
+      await w.service.add(addRequest({ project: 'office-infra' }));
+      const answer = await w.need.need('f1', { tool: 'aws', why: 'list buckets' });
+      expect(answer).toHaveProperty('refused');
+      expect(w.raised).toEqual([]);
+    }
+  });
+
+  test('a tool that is installed already answers installed, whoever asks: nothing is refused and nobody is asked', async () => {
+    const w = needWorld({ reach: byItself });
+    await w.service.add(addRequest());
+    const answer = await w.need.need('f1', { tool: 'aws', why: 'list buckets' });
+    expect(answer).toMatchObject({ installed: true, tool: 'aws' });
+    expect(w.raised).toEqual([]);
+  });
+
+  test("with no lead above, the ask is passed on as Ferretry's own item and the ferret reads that; with a lead nothing is passed", async () => {
+    const alone: OwnerReach = {
+      allowed: false,
+      sentence: 'You work by yourself, and no ferret above you can pass it on.',
+      interactiveAbove: false,
+    };
+    const w = needWorld({ reach: alone });
+    await w.service.add(addRequest({ project: 'office-infra' }));
+    const answer = await w.need.need('f1', { tool: 'aws', why: 'list buckets' });
+    expect(answer).toEqual({ refused: alone.sentence });
+    expect(w.passed).toHaveLength(1);
+    expect(w.passed[0]?.ferret).toBe('f1');
+    expect(w.passed[0]?.question).toContain('allow the tool aws: list buckets');
+    expect(w.raised).toEqual([]);
+    const lead = needWorld({ reach: byItself });
+    await lead.service.add(addRequest({ project: 'office-infra' }));
+    await lead.need.need('f1', { tool: 'aws', why: 'x' });
+    expect(lead.passed).toEqual([]);
+    const failing = needWorld({ reach: alone, pass: 'fails' });
+    await failing.service.add(addRequest({ project: 'office-infra' }));
+    expect(await failing.need.need('f1', { tool: 'aws', why: 'x' })).toEqual({ refused: COULD_NOT_PASS_ON });
+  });
+
+  test("the owner's own interactive ferret asks as today", async () => {
+    const w = needWorld({ reach: { allowed: true } });
+    await w.service.add(addRequest({ project: 'office-infra' }));
+    expect(await w.need.need('f1', { tool: 'aws', why: 'list buckets' })).toEqual({ ask: 'A3', repeat: false });
   });
 });

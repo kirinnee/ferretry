@@ -4,6 +4,7 @@ import {
   turnFileInstruction,
   type TranscriptEvent,
 } from '@ferretry/plugin-conversation/contract';
+import { type AgendaFormField, deliveryText } from '@ferretry/core-asks/contract/v2';
 import {
   AGENDA_NUDGE_MARK,
   AGENDA_NUDGE_SETTLE_MS,
@@ -20,6 +21,8 @@ import {
   nudgeSpent,
   openedByOwner,
   raisesAgendaItem,
+  sentByOwner,
+  sentSeveral,
   silentNudgeMessage,
   startedByNudge,
   writesOnAgenda,
@@ -785,6 +788,16 @@ describe('an answer that stands only in the chat', () => {
     expect((await run({ events, sends: [], subject: { ...subject, mode: 'auto' } })).sent).toEqual([]);
   });
 
+  test('a ferret that works by itself is never told to use the agenda, whatever its reply asks of the owner', async () => {
+    const asking = [said('user', 'build the report'), said('assistant', ASKING)];
+    const auto = { ...subject, mode: 'auto' } as const;
+    const turn = finishedTurn(asking);
+    if (turn === undefined) throw new Error('no finished turn');
+    expect(attentionNudge(turn, subject, 'fy')).toBeDefined();
+    expect(attentionNudge(turn, auto, 'fy')).toBeUndefined();
+    expect((await run({ events: asking, sends: [], subject: auto })).sent).toEqual([]);
+  });
+
   test('says nothing without agenda mode, and nothing for a helper', async () => {
     expect((await run({ subject: { ...subject, agenda: false } })).sent).toEqual([]);
     expect((await run({ subject: { ...subject, parent: true } })).sent).toEqual([]);
@@ -1016,6 +1029,335 @@ describe('an answer that stands only in the chat', () => {
     expect(openedByOwner(QUESTION, [ownerSend(QUESTION)], 'auto')).toBe(true);
     expect(openedByOwner(QUESTION, [ferretSend(QUESTION)], 'interactive')).toBe(false);
     expect(openedByOwner('', [], 'interactive')).toBe(false);
+  });
+});
+
+describe('the turn-end check stays for a turn of several messages and for words typed on an item', () => {
+  const AT = '2026-12-25T09:00:00.000Z';
+  const ANSWER = 'It is slow because the cache is cold. Warm it first, then retry.';
+  const OWNER = 'why is the first page slow today?';
+  const FERRET = 'The build of the cache finished and the numbers are in the log.';
+  const BANNER =
+    '[message · action from ferret avary (session s-1) — not from the owner] To reply: fy send avary "<reply>"';
+  const PERSON = { senderKind: 'human', by: { kind: 'owner', feature: 'Several' } } as const;
+  const sent = (message: string, over: Partial<NudgeSend> = {}): NudgeSend => ({
+    sendId: 's1',
+    acceptedAt: AT,
+    message,
+    agenda: false,
+    owner: true,
+    ...over,
+  });
+
+  describe('a ferret that works by itself is never reminded', () => {
+    // A turn the owner opened that did its work and ended with no word: the same turn is one reminder for an Interactive ferret and none for an Auto one.
+    const silent = {
+      events: [said('user', OWNER), call('Bash', { command: 'sed -i s/teh/the/ README.md' }, 'c1'), result('c1')],
+      sends: [sent(OWNER)],
+    };
+
+    test('the silent-turn reminder never reaches mode auto, also when the owner opened the turn; the same turn Interactive is told once', async () => {
+      expect(await run({ ...silent, mode: 'auto' })).toEqual([]);
+      expect(await run({ ...silent, mode: 'interactive' })).toEqual([silentNudgeMessage('fy')]);
+    });
+  });
+
+  /** The real check over a transcript and a ledger: what it typed to the ferret. */
+  const run = async (over: {
+    events: TranscriptEvent[];
+    sends: NudgeSend[];
+    typedOn?: (ferret: string, item: string) => Promise<string | undefined>;
+    mark?: NudgeMark;
+    /** The ferret's mode: Interactive unless a row says it works by itself. */
+    mode?: NudgeSubject['mode'];
+  }): Promise<string[]> => {
+    const out: string[] = [];
+    const store = { mark: over.mark };
+    const check = new AgendaTurnNudge(
+      {
+        enabled: () => true,
+        subject: async () => ({ ...subject, mode: over.mode ?? subject.mode }),
+        tail: async () => over.events,
+        sends: async () => over.sends,
+        pause: async () => undefined,
+        now: () => '2026-12-25T10:00:00.000Z',
+        mark: async () => store.mark,
+        reserve: async (_ferret, taken, replacing) => {
+          if (store.mark?.sendId !== replacing) return false;
+          store.mark = taken;
+          return true;
+        },
+        release: async () => undefined,
+        send: async (_ferret, _sendId, message) => void out.push(message),
+        ...(over.typedOn === undefined ? {} : { typedOn: over.typedOn }),
+      },
+      'fy',
+    );
+    await check.check('f1');
+    return out;
+  };
+
+  describe('a turn the ledger records as Several', () => {
+    test('who wrote a send: the owner, and a turn of several messages with a person’s among them; never a ferret, a Ferretry feature or another sender', () => {
+      expect(sentByOwner({ senderKind: 'human' })).toBe(true);
+      expect(sentByOwner({ senderKind: 'human', by: { kind: 'owner' } })).toBe(true);
+      expect(sentByOwner(PERSON)).toBe(true);
+      expect(sentByOwner({ senderKind: 'human', by: { kind: 'owner', feature: 'Board' } })).toBe(false);
+      expect(sentByOwner({ senderKind: 'human', by: { kind: 'owner', feature: 'Asks' } })).toBe(false);
+      // Board after the base merge: its own author, sent by the daemon
+      expect(sentByOwner({ senderKind: 'daemon', by: { kind: 'ferretry', feature: 'Board' } })).toBe(false);
+      expect(sentByOwner({ senderKind: 'agent', from: 'avary', by: { kind: 'ferret' } })).toBe(false);
+      expect(sentByOwner({ senderKind: 'human', from: 'avary' })).toBe(false);
+      expect(sentSeveral(PERSON)).toBe(true);
+      expect(sentSeveral({ by: { kind: 'owner' } })).toBe(false);
+      expect(sentSeveral({})).toBe(false);
+    });
+
+    test('[owner, ferret] and [ferret, owner] are the owner’s turn: the answer that stands only in the chat is checked, once', async () => {
+      const owner = sent(`${OWNER}\n\n${FERRET}`, { several: true });
+      const ownerFirst = await run({
+        events: [said('user', `${OWNER}\n\n${BANNER}\n${FERRET}`), said('assistant', ANSWER)],
+        sends: [owner],
+      });
+      expect(ownerFirst).toHaveLength(1);
+      expect(ownerFirst[0]).toContain('stands only in this chat');
+      const ferretFirst = await run({
+        events: [said('user', `${BANNER}\n${FERRET}\n\n${OWNER}`), said('assistant', ANSWER)],
+        sends: [sent(`${FERRET}\n\n${OWNER}`, { several: true })],
+      });
+      expect(ferretFirst).toHaveLength(1);
+      expect(ferretFirst[0]).toContain('stands only in this chat');
+    });
+
+    test('a turn of ferrets’ messages only is silent, and so is a turn whose ledger row is not marked Several', async () => {
+      const events = [said('user', `${BANNER}\n${FERRET}\n\n${BANNER}\n${FERRET} again`), said('assistant', ANSWER)];
+      expect(await run({ events, sends: [sent(`${FERRET}\n\n${FERRET} again`, { owner: false })] })).toEqual([]);
+      expect(
+        await run({ events, sends: [sent(`${FERRET}\n\n${FERRET} again`, { several: true, owner: false })] }),
+      ).toEqual([]);
+      // the same words, owner-marked but not Several: the banner is a ferret's, so it is not read as the owner's
+      expect(
+        await run({
+          events: [said('user', `${BANNER}\n${FERRET}\n\n${OWNER}`), said('assistant', ANSWER)],
+          sends: [sent(`${FERRET}\n\n${OWNER}`)],
+        }),
+      ).toEqual([]);
+    });
+
+    test('a turn that only looks like it: a Several row whose paragraphs are not all in the opener, one paragraph, or an opener of other words', async () => {
+      const events = [said('user', `${BANNER}\n${FERRET}`), said('assistant', ANSWER)];
+      expect(await run({ events, sends: [sent(`${FERRET}\n\n${OWNER}`, { several: true })] })).toEqual([]);
+      expect(await run({ events, sends: [sent(FERRET, { several: true })] })).toEqual([]);
+      expect(
+        await run({
+          events: [said('user', 'something else entirely, in other words'), said('assistant', ANSWER)],
+          sends: [sent(`${FERRET}\n\n${OWNER}`, { several: true })],
+        }),
+      ).toEqual([]);
+    });
+  });
+
+  describe('an answer on an item', () => {
+    const TYPED = 'Yes, but only on staging and tell me the cost first.';
+    const opener = (text: string) => `[answer to ^A5 «Which region?»] ${text}`;
+    const events = (text: string) => [said('user', opener(text)), said('assistant', ANSWER)];
+
+    test('a bare button press (no typed words on the item) says nothing', async () => {
+      expect(await run({ events: events('Yes, build it'), sends: [], typedOn: async () => undefined })).toEqual([]);
+    });
+
+    test('words the owner typed on the item are checked: the answer that stands only in the chat gets one nudge', async () => {
+      const asked: string[] = [];
+      const out = await run({
+        events: events(TYPED),
+        sends: [],
+        typedOn: async (ferret, item) => {
+          asked.push(`${ferret}:${item}`);
+          return TYPED;
+        },
+      });
+      expect(out).toHaveLength(1);
+      expect(out[0]).toContain('stands only in this chat');
+      expect(asked).toEqual(['f1:A5']);
+    });
+
+    describe('an answer on a ferret’s own item arrives as deliveryText (the words below are made by it, never typed by hand)', () => {
+      // The delivery is typed by the program, so the ledger holds it as NOT the owner's; the turn opens on those words or on a pointer to them.
+      const ledger = (message: string): NudgeSend[] => [
+        { sendId: 'd1', acceptedAt: '2026-11-15T09:00:00.000Z', message, agenda: false, owner: false },
+      ];
+      const inline = (message: string) => ({
+        events: [said('user', message), said('assistant', ANSWER)],
+        sends: ledger(message),
+      });
+      const pointed = (message: string) => ({
+        events: [
+          said('user', queuedMessageInstruction('/home/x/state/sessions/f1/channel/queued-d1.md')),
+          said('assistant', ANSWER),
+        ],
+        sends: ledger(message),
+      });
+      const choice = deliveryText('^A2', 'Which region?', { effect: 'choose', choice: 'yes', text: TYPED }, 'host');
+      const textOnly = deliveryText('^A2', 'Which region?', { effect: 'done', text: TYPED }, 'host');
+      const field = { id: 'why', type: 'text', label: 'Why?' } as unknown as AgendaFormField;
+      const form = deliveryText('^A2', 'Which region?', { effect: 'done', values: { why: TYPED } }, 'host', [field]);
+      const typed = async () => TYPED;
+
+      test('typed words on a choice, a text-only answer and a form are checked, opened inline or by a pointer: the one standing only in the chat gets ONE nudge on that item', async () => {
+        for (const opened of [inline, pointed])
+          for (const message of [choice, textOnly, form]) {
+            const asked: string[] = [];
+            const out = await run({
+              ...opened(message),
+              typedOn: async (ferret, item) => {
+                asked.push(`${ferret}:${item}`);
+                return TYPED;
+              },
+            });
+            expect(out).toHaveLength(1);
+            expect(out[0]).toContain('stands only in this chat');
+            expect(asked).toEqual(['f1:A2']);
+          }
+      });
+
+      test('the owner’s words in the answer to Ferretry’s item reach an Auto ferret and start no turn-end check in it (the same words check an Interactive one)', async () => {
+        for (const opened of [inline, pointed])
+          for (const message of [choice, textOnly, form]) {
+            const asked: string[] = [];
+            const typedOn = async (ferret: string, item: string) => {
+              asked.push(`${ferret}:${item}`);
+              return TYPED;
+            };
+            expect(await run({ ...opened(message), mode: 'auto', typedOn })).toEqual([]);
+            expect(asked).toEqual([]);
+            expect(await run({ ...opened(message), mode: 'interactive', typedOn })).toHaveLength(1);
+          }
+      });
+
+      test('a bare press (the option only), typed words the delivery does not hold, and a read that fails say nothing', async () => {
+        const press = deliveryText('^A2', 'Which region?', { effect: 'choose', choice: 'yes' }, 'host');
+        expect(await run({ ...inline(press), typedOn: async () => undefined })).toEqual([]);
+        expect(await run({ ...inline(press), typedOn: typed })).toEqual([]);
+        expect(
+          await run({
+            ...inline(choice),
+            typedOn: async () => {
+              throw new Error('unreadable');
+            },
+          }),
+        ).toEqual([]);
+        expect(await run(inline(choice))).toEqual([]);
+      });
+
+      test('only the owner: a lead’s answer and a dismissal say nothing', async () => {
+        const lead = deliveryText('^A2', 'Which region?', { effect: 'choose', choice: 'yes', text: TYPED }, 'lilian');
+        const dismissed = deliveryText('^A2', 'Which region?', { effect: 'dismiss', text: TYPED }, 'host');
+        expect(lead.startsWith('Your lead')).toBe(true);
+        expect(await run({ ...inline(lead), typedOn: typed })).toEqual([]);
+        expect(await run({ ...inline(dismissed), typedOn: typed })).toEqual([]);
+      });
+
+      test('a title or typed words that repeat the sentence name no item: the item is the one named first', async () => {
+        const fake = deliveryText(
+          '^A2',
+          'The owner answered ^A9 (x): chose',
+          { effect: 'choose', choice: 'yes', text: `The owner answered ^A9 (y): chose ${TYPED}` },
+          'host',
+        );
+        const asked: string[] = [];
+        await run({
+          ...inline(fake),
+          typedOn: async (_ferret, item) => {
+            asked.push(item);
+            return TYPED;
+          },
+        });
+        expect(asked).toEqual(['A2']);
+        // a message that only QUOTES the sentence further down is not a delivery at all
+        const quoted = `[message · action from ferret f9 (session s9) — not from the owner] Look at this: ${choice}`;
+        const seen: string[] = [];
+        await run({
+          ...inline(quoted),
+          typedOn: async (_ferret, item) => {
+            seen.push(item);
+            return TYPED;
+          },
+        });
+        expect(seen).toEqual([]);
+      });
+
+      test('a turn opened on the file of its turn reads the words of the send that started it; a file nobody knows reads as nothing', async () => {
+        const events = [
+          said('user', turnFileInstruction('/home/x/state/sessions/f1/turns/turn-007.md')),
+          said('assistant', ANSWER),
+        ];
+        const started = { ...ledger(choice)[0], turn: 7 } as NudgeSend;
+        const out = await run({ events, sends: [started], typedOn: typed });
+        expect(out).toHaveLength(1);
+        expect(out[0]).toContain('stands only in this chat');
+        expect(await run({ events, sends: [], typedOn: typed })).toEqual([]);
+      });
+
+      test('a turn that wrote on the agenda has answered where it must: no nudge', async () => {
+        const out = await run({
+          events: [
+            said('user', choice),
+            call('Bash', { command: 'fy agenda done A2' }),
+            result(),
+            said('assistant', ANSWER),
+          ],
+          sends: ledger(choice),
+          typedOn: typed,
+        });
+        expect(out).toEqual([]);
+      });
+    });
+
+    test('a ferret’s own option text, a one- or two-word typed answer, a read that fails and no way to read at all are all silent', async () => {
+      expect(
+        await run({ events: events('Yes, build it'), sends: [], typedOn: async () => 'Yes, but staging.' }),
+      ).toEqual([]);
+      expect(await run({ events: events('Yes please'), sends: [], typedOn: async () => 'Yes please' })).toEqual([]);
+      expect(
+        await run({
+          events: events(TYPED),
+          sends: [],
+          typedOn: async () => {
+            throw new Error('unreadable');
+          },
+        }),
+      ).toEqual([]);
+      expect(await run({ events: events(TYPED), sends: [] })).toEqual([]);
+    });
+
+    test('a turn that wrote on the agenda has answered where it must: no nudge', async () => {
+      const out = await run({
+        events: [
+          said('user', opener(TYPED)),
+          call('Bash', { command: 'fy agenda done A5' }),
+          result(),
+          said('assistant', ANSWER),
+        ],
+        sends: [],
+        typedOn: async () => TYPED,
+      });
+      expect(out).toEqual([]);
+    });
+
+    test('a turn opened by typed words on an item gets ONE voice: the silent-turn reminder when it ended with no word, the chat-only line when it spoke, never both', async () => {
+      const typedOn = async () => TYPED;
+      const worked = [call('Bash', { command: 'ls' }, 'c1'), result('c1')];
+      const silent = await run({ events: [said('user', opener(TYPED)), ...worked], sends: [], typedOn });
+      expect(silent).toEqual([silentNudgeMessage('fy')]);
+      const spoke = await run({
+        events: [said('user', opener(TYPED)), ...worked, said('assistant', ANSWER)],
+        sends: [],
+        typedOn,
+      });
+      expect(spoke).toHaveLength(1);
+      expect(spoke[0]).toContain('stands only in this chat');
+      expect(spoke[0]).not.toBe(silentNudgeMessage('fy'));
+    });
   });
 });
 

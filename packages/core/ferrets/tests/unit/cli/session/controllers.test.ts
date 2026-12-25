@@ -390,6 +390,22 @@ describe('fy start', () => {
     expect(io.err).toEqual(['note: lead is still starting — watch it with `fy ps` or `fy status lead`']);
   });
 
+  test('a person who starts an Auto ferret is told in one line that it works alone and how to talk to one; a ferret and an Interactive start are not', async () => {
+    const run = async (flags: { mode: 'auto' | 'interactive'; byPerson?: boolean }): Promise<readonly string[]> => {
+      const { io, presenter } = capturedPresenter();
+      await new StartSessionController(new RecordingApi({ get: fleet[0] }), presenter, { cwd: '/w' }, 'fy').execute({
+        ...flags,
+        prompt: 'go',
+      });
+      return io.err;
+    };
+    expect(await run({ mode: 'auto', byPerson: true })).toEqual([
+      'Works alone: asks through Ferretry. To talk to it: --mode interactive',
+    ]);
+    expect(await run({ mode: 'auto' })).toEqual([]);
+    expect(await run({ mode: 'interactive', byPerson: true })).toEqual([]);
+  });
+
   test('a start that is waiting for the machine says where it stands, that it starts by itself and that its lead is told, how to wait for it and how to cancel it', async () => {
     const waiting = {
       since: '2026-12-22T10:00:00.000Z',

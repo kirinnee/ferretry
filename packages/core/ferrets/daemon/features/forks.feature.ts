@@ -1,6 +1,7 @@
 import { harnessFrom } from '../lib/harnesses.ts';
 import { randomUUID } from 'node:crypto';
 import type { FerretId } from '@ferretry/kernel/contract';
+import { effectiveMode } from '../lib/registry/registry.ts';
 import type { FerretsApi, Harness } from '../../contract/index.ts';
 import type { BuiltWorktrees } from '../modules/worktrees.ts';
 import type { SessionFiles } from '../modules/session-files.ts';
@@ -208,6 +209,9 @@ function register(f: FerretsContext): FeatureContribution | undefined {
             ...(record.login === undefined ? {} : { login: record.login }),
             folder: record.folder,
             ...(title === undefined ? {} : { title }),
+            ...(effectiveMode(record, registry.detailsOf(ferret)) === undefined
+              ? {}
+              : { mode: effectiveMode(record, registry.detailsOf(ferret)) }),
             running: record.state === 'starting' || record.state === 'working',
             ...(registry.detailsOf(ferret)?.options?.secureBrowser === true ? { secureBrowser: true } : {}),
           };

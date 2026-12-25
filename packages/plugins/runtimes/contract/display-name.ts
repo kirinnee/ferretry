@@ -136,7 +136,7 @@ export const runtimeAccountsFrom = (answer: unknown): RuntimeAccounts => {
  *
  * `others` is the machine's other runtimes, when the caller has the list (a picker, the Runtimes list). Two machine-made
  * runtimes can read the same (two sign-ins of one kind, or two profiles on one sign-in). Each of them then also says
- * which ACCOUNT it is (`Claude · signed in on this machine — kirin@example.com`, from `accounts`); when the account does not
+ * which ACCOUNT it is (`Claude · signed in on this machine — sam@example.com`, from `accounts`); when the account does not
  * tell them apart (the same account, or one the login does not show) it says its profile (`— Fast profile`), and its
  * stored name when the profile does not either. A caller with one runtime alone passes none.
  */

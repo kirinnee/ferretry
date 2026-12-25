@@ -64,8 +64,12 @@ export class PhoneApprovalReach
     return this.steering === undefined ? true : this.steering.tainted(ferret, kind, since);
   }
 
-  async raisePhoneApproval(ferret: FerretId, ask: PhoneApprovalAsk): Promise<Result<PhoneApprovalAgentView, string>> {
+  async raisePhoneApproval(
+    ferret: FerretId,
+    ask: PhoneApprovalAsk,
+    askedBy?: FerretId,
+  ): Promise<Result<PhoneApprovalAgentView, string>> {
     const provider = this.phone();
-    return provider === undefined ? err(PHONE_APPROVAL_UNAVAILABLE) : await provider.raise(ferret, ask);
+    return provider === undefined ? err(PHONE_APPROVAL_UNAVAILABLE) : await provider.raise(ferret, ask, askedBy);
   }
 }

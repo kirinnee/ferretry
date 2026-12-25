@@ -4,7 +4,12 @@ import type {
   PhoneApprovalAgentView,
   PhoneApprovalAsk,
 } from '@ferretry/core-vault/contract';
-import { PHONE_APPROVAL_UNAVAILABLE } from '@ferretry/core-vault/contract';
+import {
+  type HelperChoice,
+  type OwnerReachView,
+  ownerReachRefusal,
+  PHONE_APPROVAL_UNAVAILABLE,
+} from '@ferretry/core-vault/contract';
 import type { Ack, Content, HoldRefusal, Op, RedactionScope, ResultOf } from '@ferretry/kernel/contract';
 import type { Result } from '@ferretry/std';
 import {
@@ -103,12 +108,16 @@ export type TerminalToolCall =
       readonly tool: 'terminal.request_input';
       readonly name: string;
       readonly raise: Omit<InputRaise, 'target'>;
+      /** A LEAD asking for the place of one of its helpers (an id or callsign): the terminal is the helper's. */
+      readonly helper?: string;
     }
   | {
       /** `terminal_request_input push:true`: the owner approves a sign-in on their phone; nothing is typed. */
       readonly tool: 'terminal.request_push';
       readonly name: string;
       readonly ask: Omit<PhoneApprovalAsk, 'target'>;
+      /** A LEAD asking for the place of one of its helpers (an id or callsign): the terminal is the helper's. */
+      readonly helper?: string;
     };
 
 /** One terminal as an agent lists it. */
@@ -143,12 +152,29 @@ export interface TerminalToolPorts {
   readonly read: <T>(fn: (scope: RedactionScope) => T) => Promise<T>;
   readonly clock: AgentToolClock;
   readonly sleep: (milliseconds: number) => Promise<void>;
+  /**
+   * May this ferret reach the owner ITSELF (Asks' one rule, through the Vault)? Asked per call by the doors that hand a terminal to the
+   * owner. Absent, or a read that fails: refused, never allowed.
+   */
+  readonly ownerReach?: (ferret: string) => Promise<OwnerReachView | undefined>;
+  /** Ferretry's own item for a ferret with nobody above it: a QUESTION in words (`ask_owner`'s), never a value. */
+  readonly passToOwner?: (ferret: string, question: string) => Promise<void>;
   /** Raises an input card through the Vault (I68: the only way a ferret gets a password typed). Not an act. */
-  readonly raiseInput?: (ferret: string, raise: InputRaise) => Promise<Result<InputRequestId, string>>;
+  readonly raiseInput?: (
+    ferret: string,
+    raise: InputRaise,
+    askedBy?: string,
+  ) => Promise<Result<InputRequestId, string>>;
+  /**
+   * Which ferret a lead means by `helper`: only one it leads that still runs (`helperOf`, the lineage the program keeps). Absent: a lead
+   * cannot ask for a helper's place at all (fail closed).
+   */
+  readonly helperOf?: (lead: string, reference: string) => Promise<HelperChoice>;
   /** Raises a phone approval through the Vault to Accounts, which owns the approval, its gates and its card. Not an act. */
   readonly raisePhoneApproval?: (
     ferret: string,
     ask: PhoneApprovalAsk,
+    askedBy?: string,
   ) => Promise<Result<PhoneApprovalAgentView, string>>;
 }
 
@@ -223,6 +249,8 @@ export class TerminalToolService {
     const { sessionId } = caller;
     if (call.tool === 'terminal.list') return await this.listTerminals(caller);
     if (call.tool === 'terminal.open') {
+      // A ferret that works by itself never hands a terminal to the owner: refused BEFORE anything is opened.
+      if (call.askOwner !== undefined) await this.refuseUnlessOwnerReach(caller, call.name, call.askOwner);
       const opened = await this.ports.terminals.create(
         sessionId,
         { name: call.name, ...(call.folder === undefined ? {} : { folder: call.folder }) },
@@ -246,8 +274,15 @@ export class TerminalToolService {
         summary: `Opened ${surfaceReference('terminal', call.name)}${call.command === undefined ? '' : ' and started the command'}${handedNote(call.askOwner)}.`,
       };
     }
-    const surface = await this.resolve(sessionId, call.name);
-    if (caller.kind === 'agent') await this.assertAgentMay(sessionId, surface);
+    // A lead asking for its helper's place (`helper`): the terminal is looked up in the HELPER's session and checked as the helper's own,
+    // exactly as today for one's own; the lead gets no other power over it. Only a request for a value or a phone approval may name one.
+    const helper =
+      (call.tool === 'terminal.request_input' || call.tool === 'terminal.request_push') && call.helper !== undefined
+        ? await this.helperSession(caller, call.helper)
+        : undefined;
+    const owner = helper ?? sessionId;
+    const surface = await this.resolve(owner, call.name);
+    if (caller.kind === 'agent') await this.assertAgentMay(owner, surface);
     const reference = surfaceReference('terminal', surface.name ?? surface.id);
     switch (call.tool) {
       case 'terminal.send': {
@@ -282,13 +317,20 @@ export class TerminalToolService {
           );
         if (this.ports.raiseInput === undefined)
           throw new AgentToolError('unavailable', 'Input requests are not available on this machine.');
-        const raised = await this.ports.raiseInput(sessionId, {
-          ...call.raise,
-          target: { kind: 'terminal', key: surface.name ?? surface.id },
-        } as InputRaise);
+        const raised = await this.ports.raiseInput(
+          owner,
+          {
+            ...call.raise,
+            target: { kind: 'terminal', key: surface.name ?? surface.id },
+          } as InputRaise,
+          helper === undefined ? undefined : sessionId,
+        );
         if (!raised.ok) throw new AgentToolError('conflict', raised.error);
         return {
-          summary: `Asked the owner for the value (${ASK_REFERENCE_SIGIL}${raised.value}) for ${reference}. Wait with input.wait; do not type there yourself.`,
+          summary:
+            helper === undefined
+              ? `Asked the owner for the value (${ASK_REFERENCE_SIGIL}${raised.value}) for ${reference}. Wait with input.wait; do not type there yourself.`
+              : `Asked the owner for the value (${ASK_REFERENCE_SIGIL}${raised.value}) for ${reference} of your helper. The value goes from the owner to that terminal; neither you nor the helper reads it. Wait with input_wait; the helper does not need to type there.`,
           input: { id: raised.value },
         };
       }
@@ -301,18 +343,23 @@ export class TerminalToolService {
         if (this.ports.raisePhoneApproval === undefined)
           throw new AgentToolError('unavailable', PHONE_APPROVAL_UNAVAILABLE);
         // The terminal is the one this session owns (resolved above); Accounts re-checks it and owns the approval.
-        const raised = await this.ports.raisePhoneApproval(sessionId, {
-          ...call.ask,
-          target: { kind: 'terminal', key: surface.name ?? surface.id },
-        });
+        const raised = await this.ports.raisePhoneApproval(
+          owner,
+          {
+            ...call.ask,
+            target: { kind: 'terminal', key: surface.name ?? surface.id },
+          },
+          helper === undefined ? undefined : sessionId,
+        );
         if (!raised.ok) throw new AgentToolError('conflict', raised.error);
         return {
-          summary: `Asked the owner to approve the sign-in on their phone (${raised.value.id}) for ${reference}. Wait with input_wait on ${raised.value.id}; never tell the owner a number.`,
+          summary: `Asked the owner to approve the sign-in on their phone (${raised.value.id}) for ${reference}${helper === undefined ? '' : ' of your helper'}. Wait with input_wait on ${raised.value.id}; never tell the owner a number.`,
         };
       }
       case 'terminal.ask_owner':
         if (caller.kind !== 'agent')
           throw new AgentToolError('bad_request', 'Only an agent hands a surface to its owner; you already have it.');
+        await this.refuseUnlessOwnerReach(caller, surface.name ?? surface.id, call.message ?? true);
         await this.announce(caller, surface, call.message ?? true, true);
         return {
           summary: `Asked the owner to take over ${reference}${call.message === undefined ? '' : ' and told them what to do'}. Wait for them: read the surface to see when they are done.`,
@@ -494,6 +541,17 @@ export class TerminalToolService {
     };
   }
 
+  /** The helper a lead names, or a refusal: only an agent, only a helper it leads that still runs, the same sentence for every other name. */
+  private async helperSession(caller: AgentToolCaller, reference: string): Promise<string> {
+    if (caller.kind !== 'agent')
+      throw new AgentToolError('bad_request', 'Only an agent asks for a place on behalf of a helper.');
+    const chosen = await this.ports.helperOf?.(caller.sessionId, reference);
+    if (chosen === undefined)
+      throw new AgentToolError('unavailable', "Asking for a helper's place is not available on this machine.");
+    if (!chosen.ok) throw new AgentToolError('forbidden', chosen.sentence);
+    return chosen.helper;
+  }
+
   /** Whether an agent may act on this terminal now: it is the agent's, and nobody is holding it. */
   private async assertAgentMay(sessionId: string, surface: ResolvedSurface): Promise<void> {
     const mine = openedByAgent(surface.openedBy, sessionId) || (await this.ports.control.isHanded(sessionId, surface));
@@ -522,6 +580,28 @@ export class TerminalToolService {
     await this.ports.control
       .drove(caller.sessionId, surface, caller.name === undefined ? {} : { name: caller.name })
       .catch(() => undefined);
+  }
+
+  /**
+   * The door where the FERRET hands a terminal to the owner: a ferret that works by itself (mode auto, a lead or none, or one whose mode
+   * cannot be read) is refused with the rule's sentence and the words its lead needs. Raises nothing, announces nothing. A person is never
+   * asked; the owner's own ferret goes on.
+   */
+  private async refuseUnlessOwnerReach(
+    caller: AgentToolCaller,
+    terminal: string,
+    askOwner: true | string,
+  ): Promise<void> {
+    if (caller.kind !== 'agent') return;
+    const reach = await this.ports.ownerReach?.(caller.sessionId).catch(() => undefined);
+    const refusal = await ownerReachRefusal(
+      reach,
+      {
+        lead: `I need the owner to take over ${surfaceReference('terminal', terminal)}${typeof askOwner === 'string' ? `: ${askOwner}` : '.'}`,
+      },
+      async question => await this.ports.passToOwner?.(caller.sessionId, question),
+    );
+    if (refusal !== undefined) throw new AgentToolError('forbidden', refusal);
   }
 
   /**

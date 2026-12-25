@@ -68,7 +68,7 @@ export const describeRemote = (
 };
 
 /**
- * {@link describeRemote} for a remote whose SSH host may be a nickname (`github-atomi:Org/repo.git`): when the host as
+ * {@link describeRemote} for a remote whose SSH host may be a nickname (`github-acorn:Org/repo.git`): when the host as
  * written is not GitHub's, `hostOf` says where the alias really goes, and a GitHub answer reads as GitHub. A host that
  * cannot be told (or is another host) stays as written.
  */

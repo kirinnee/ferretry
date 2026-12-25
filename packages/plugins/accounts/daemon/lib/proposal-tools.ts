@@ -3,9 +3,10 @@ import type { ToolHandler, ToolResult } from '@ferretry/kernel/manifest';
 import { AccountProposeCallSchema, type LoginRecipeProposed, type SignInId } from '../../contract/routes/index.ts';
 import { LoginEntryError } from './accounts.ts';
 import { type IdentityLinkFiled, IdentityLinkError } from './identity-links.ts';
-import { RecipeValueError } from './secrets/login-recipes.ts';
+import { type RecipeOutcome, RecipeRefusedError, RecipeValueError } from './secrets/login-recipes.ts';
 import { SecureCopyError } from './secure-copy/errors.ts';
 import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract/v2';
+import { type OwnerReachView, ownerReachRefusal } from '@ferretry/core-vault/contract';
 
 /**
  * THE AGENT'S ASKING TOOL: `account_propose` (a recipe for a sign-in and/or the browser identity it lives in). It only ASKS: it
@@ -26,6 +27,8 @@ export interface ProposalToolDeps {
       recipe: string,
       why: string,
       hosts?: readonly string[],
+      steps?: undefined,
+      beforeFiling?: (outcome: RecipeOutcome) => Promise<void>,
     ): Promise<LoginRecipeProposed & { readonly signIn: SignInId }>;
   };
   /** Holds "S lives in I" for the owner's decision: a pending proposal, never an edge of the graph. */
@@ -36,6 +39,13 @@ export interface ProposalToolDeps {
       readonly why: string;
     }): Promise<IdentityLinkFiled>;
   };
+  /**
+   * Asks' one rule: may this ferret reach the owner ITSELF? A recipe proposal is a ferret's own ask (it raises a card), so a ferret that
+   * works by itself is refused with its lead's command. Required, so no wiring leaves the door open; no answer refuses.
+   */
+  readonly ownerReach: (ferret: string) => Promise<OwnerReachView | undefined>;
+  /** Ferretry's own item for a ferret with nobody above it: the ask in words, never a value. */
+  readonly passToOwner?: (ferret: string, question: string) => Promise<unknown>;
   /** The vault redactor, over every sentence on its way out. */
   readonly redact: (text: string) => Promise<string>;
 }
@@ -65,6 +75,7 @@ const refusalWords = (error: unknown, fallback: string): string => {
   if (
     error instanceof LoginEntryError ||
     error instanceof RecipeValueError ||
+    error instanceof RecipeRefusedError ||
     error instanceof IdentityLinkError ||
     error instanceof SecureCopyError
   )
@@ -111,12 +122,33 @@ export function proposalTools(deps: ProposalToolDeps): {
       return await say(`${issue.path.length === 0 ? '' : `${issue.path.join('.')}: `}${issue.message}`, true);
     }
     const call = parsed.data;
+    // Only a recipe that ASKS raises a card, so only that is a door: a "lives in" proposal alone is filed with no card, and a recipe the owner's
+    // own switch applies is applied as ever. The check runs once the sign-in is known, before anything is filed.
+    const askingTheOwner = async (outcome: RecipeOutcome): Promise<void> => {
+      if (outcome === 'applies') return;
+      const refusal = await ownerReachRefusal(
+        await deps.ownerReach(ferret).catch(() => undefined),
+        {
+          lead: `I propose a new sign-in recipe for ${call.signIn} and need the owner to approve it. Why: ${call.why}`,
+        },
+        async question => await deps.passToOwner?.(ferret, question),
+      );
+      if (refusal !== undefined) throw new RecipeRefusedError(refusal);
+    };
     let filed: LoginRecipeProposed | undefined;
     let words = '';
     if (call.recipe !== undefined) {
       let proposed: LoginRecipeProposed & { readonly signIn: SignInId };
       try {
-        proposed = await deps.recipes.propose(ferret, { signIn: call.signIn }, call.recipe, call.why, call.hosts);
+        proposed = await deps.recipes.propose(
+          ferret,
+          { signIn: call.signIn },
+          call.recipe,
+          call.why,
+          call.hosts,
+          undefined,
+          askingTheOwner,
+        );
       } catch (error) {
         return await say(refusalWords(error, RECIPE_FAILED), true);
       }

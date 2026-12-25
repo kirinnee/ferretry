@@ -43,8 +43,8 @@ export type PhoneApprovalAgentView = z.infer<typeof PhoneApprovalAgentViewSchema
 /** What Accounts provides under `input.phone-approval:phone`. Total: a refusal is a sentence, never a throw. */
 export interface PhoneApprovalProvider {
   /** A ferret asks (`push: true`). Refused with the sentence the ferret reads. */
-  raise(ferret: FerretId, ask: PhoneApprovalAsk): Promise<Result<PhoneApprovalAgentView, string>>;
-  /** The ferret waits on its OWN approval (`input_wait` with a `pa_` id), up to `waitMs`. */
+  raise(ferret: FerretId, ask: PhoneApprovalAsk, askedBy?: FerretId): Promise<Result<PhoneApprovalAgentView, string>>;
+  /** The ferret waits on its OWN approval (`input_wait` with a `pa_` id), up to `waitMs`; so does the lead that asked for it (`askedBy`), seeing the state only. */
   agentView(ferret: FerretId, id: string, waitMs: number): Promise<Result<PhoneApprovalAgentView, string>>;
 }
 

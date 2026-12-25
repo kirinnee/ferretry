@@ -49,12 +49,13 @@ import { queueMoved } from '../board/queue-view.ts';
 import { type FollowUps, heldThenFollowed } from '../board/section-followups.ts';
 import { type BoardServiceDependencies, DEPENDENCY_SECTION } from '../board/service.ts';
 import { newTask, requireStanding, withEvent } from '../board/task-actions.ts';
+import { isBornTitle } from '../board/task-title.ts';
 import { workingIndex, writeStamp } from '../board/working-index.ts';
 import { defaultFreedBy } from './blocks.ts';
 import { cycleCheck } from './blocks-service.ts';
 import { waitingOn } from './dependencies.ts';
 import { type Holds, holdsOf } from './holds.ts';
-import { isUntriaged, quickStart, quickStartRefusal } from './quick-path.ts';
+import { isQuick, isUntriaged, quickStart, quickStartRefusal } from './quick-path.ts';
 import { chainOf, holdSentence, isHisAsk, tinyAskPromotion, waitsSentence } from './triage-first.ts';
 import { admitted } from './stage-admission.ts';
 import { claimedGo, startedOnHisWord } from './owner-go.ts';
@@ -186,7 +187,12 @@ export class WorkService {
     const stamp =
       requestId === undefined
         ? undefined
-        : writeStamp(caller, requestId, { id, triage: record }, () => (replayed = true));
+        : writeStamp(
+            caller,
+            requestId,
+            { id, triage: record, ...(request.title === undefined ? {} : { title: request.title }) },
+            () => (replayed = true),
+          );
     // A request this caller already made is answered from the first write, before anything that could have changed since.
     const seen = await this.answerOf(stamp);
     if (seen !== undefined) return this.repeated(seen.answer);
@@ -219,7 +225,12 @@ export class WorkService {
           await this.requireMayMove(caller, held);
           const decided = await this.triagedOf(held, record);
           if (!decided.ok) throw refusal(decided.error);
-          const child = triageChildOf(held, decided.value.route);
+          // A title somebody set stays, whoever triages: judged here, on the row this write holds.
+          const named =
+            request.title !== undefined && request.title !== held.title && isBornTitle(held.title, held.ask.text)
+              ? { ...held, title: request.title }
+              : held;
+          const child = triageChildOf(named, decided.value.route);
           if (child?.purpose !== planned.value?.purpose)
             throw new BoardError(
               'version-conflict',
@@ -231,7 +242,7 @@ export class WorkService {
           const born =
             child === null || reservedId === undefined
               ? []
-              : [this.ports.valid(await this.childTask(held, child, reservedId, caller))];
+              : [this.ports.valid(await this.childTask(named, child, reservedId, caller))];
           // The ids a route made are stored on the PARENT's block, the fact its holds are read from: no edit of the child's
           // parent pointer or of an edge can release them.
           const triagedBlock: WorkBlock =
@@ -251,8 +262,10 @@ export class WorkService {
           const work: WorkBlock = triagedBlock;
           const assignee = promotion !== null && claimer !== null ? claimer : held.assignee;
           const lane = workLaneOfTask({ work, assignee });
+          const titled =
+            named === held ? held : withEvent(named, { type: 'field-edited', field: 'title' }, { now, actor });
           let written: Task = withEvent(
-            { ...held, assignee, work, laneId: lane },
+            { ...titled, assignee, work, laneId: lane },
             {
               type: 'triaged',
               kind: decided.value.work.kind,
@@ -375,13 +388,16 @@ export class WorkService {
           ? await write()
           : await this.turnLoop(id, caller, write);
       await this.noteLoop(id, task, change.decision, caller);
-      const written = `the loop answer of ${formatTaskRef(task)} is written, but its plan is not before the owner now`;
-      if (turned?.notAsked === 'needs-check') throw new BoardError('blocked-by', `${written}: ${OWNER_WANTS_LOOP}`);
-      if (turned?.notAsked === 'write-again')
-        throw new BoardError(
-          'blocked-by',
-          `${written}: write it again with \`fy task spec\`, then it goes on, or the owner is asked if a yes is needed`,
-        );
+      // The answer IS written, so this is no refusal: the ferret is told what is left to do.
+      if (turned?.notAsked !== undefined)
+        return await this.responseOf(task, [], {
+          made: [],
+          next: `The answer is written, but its plan is not before the owner now: ${
+            turned.notAsked === 'needs-check'
+              ? OWNER_WANTS_LOOP
+              : `write it again with \`fy task spec ${task.id} --file <plan>\`, then it goes on, or the owner is asked if a yes is needed`
+          }.`,
+        });
     }
     return await this.responseOf(task, [], { made: [], ...this.stillOnRounds(task, change.decision) });
   }
@@ -477,6 +493,20 @@ export class WorkService {
       await this.requireMayMove(caller, await this.requireTask(id));
     });
     if ('twin' in checked) return checked.twin;
+    // A tiny task is over in one word: it is built first and then done, each move with every check of its own.
+    const standing = await this.requireTask(id);
+    if (
+      request.stage === 'done' &&
+      isQuick(standing) &&
+      standing.work.stage === 'work' &&
+      standing.work.kind === 'make'
+    )
+      await this.move(
+        id,
+        { ...request, stage: 'built' },
+        caller,
+        requestId === undefined ? undefined : `${requestId}.built`,
+      );
     const onHisWord = await this.beforeMove?.(id, request, caller);
     let queued = false;
     // archived: refuse (default) — a person's or a ferret's stage move on an archived board is turned away, inside this write.
@@ -675,7 +705,7 @@ export class WorkService {
   private async responseOf(
     written: Task,
     born: readonly Task[],
-    extra: Pick<WorkMoveResponse, 'route' | 'made' | 'rounds'>,
+    extra: Pick<WorkMoveResponse, 'route' | 'made' | 'rounds' | 'next'>,
   ): Promise<WorkMoveResponse> {
     return WorkMoveResponseSchema.parse({ ...(await this.host.view(written.id, [written, ...born])), ...extra });
   }

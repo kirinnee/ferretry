@@ -35,9 +35,27 @@ const processes = bunSpawn({ PATH: process.env.PATH ?? '', HOME: process.env.HOM
 const spawn = restrictSpawn('ferrets', ['git'], processes, undefined, pins, undefined, WORKTREE_GIT_READS);
 
 /** `ferret: false` stands NO ferret in the repository: the daemon has nothing but its project registry to reach it by. */
+/**
+ * The same restricted spawn over a REAL child whose search path holds no git at all: what a computer without git does. The error
+ * a missing program really raises (Bun's, through the kernel's wrappers) comes out of it, not a stand-in.
+ */
+export const spawnWithoutGit: typeof spawn = restrictSpawn(
+  'ferrets',
+  ['git'],
+  bunSpawn({ PATH: '/nonexistent-no-git', HOME: process.env.HOME ?? '' }),
+  undefined,
+  pins,
+  undefined,
+  WORKTREE_GIT_READS,
+);
+
 export interface WorktreeWorldOptions {
   readonly ferret?: boolean;
   readonly repoPins?: string[];
+  /** Replaces the real git spawn: a test of a computer without git. */
+  readonly spawn?: typeof spawn;
+  /** What the daemon says when git is missing (the package manager lookup). */
+  readonly gitAdvice?: () => Promise<string>;
   /** The repository the ferret stands in, when a test needs more than the one-commit default (a copy of a seed, see `repository.ts`). */
   readonly repository?: (label: string) => Promise<TempRepository>;
 }
@@ -73,7 +91,8 @@ export async function composeWorktreeWorld(label: string, options: WorktreeWorld
     worktrees: observed(roots.root('worktrees')),
     work: (ferret: FerretId) => observed(roots.root('work', { ferret })),
     ferrets: () => (options.ferret === false ? [] : [{ id: WORLD_FERRET, folder: repository.root }]),
-    spawn,
+    spawn: options.spawn ?? spawn,
+    ...(options.gitAdvice === undefined ? {} : { gitAdvice: options.gitAdvice }),
   };
   function observed(root: RootHandle): RootHandle {
     return {

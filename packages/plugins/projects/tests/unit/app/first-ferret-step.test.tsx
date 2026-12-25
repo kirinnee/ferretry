@@ -1,7 +1,7 @@
 /**
  * The setup flow's last step, "Your first ferret" (O7): the prompt box with one chip pressed and the first job prefilled, a
  * choose-one list of the scan's folders (the top one chosen, a new empty project when none), a tool dropdown only when more than
- * one is ready, and ONE primary (the footer's "Start ferret") that makes the project, starts the ferret in auto mode once, and
+ * one is ready, and ONE primary (the footer's "Start ferret") that makes the project, starts the ferret in interactive mode once, and
  * moves the flow on. A refusal says one sentence and stays.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
@@ -187,7 +187,7 @@ describe('the First ferret step', () => {
     expect(answers).toBe(2);
   });
 
-  it('registers one project and starts one ferret in auto mode, then moves the flow on to its conversation', async () => {
+  it('registers one project and starts one ferret in interactive mode, then moves the flow on to its conversation', async () => {
     const { recorder, calls } = await open({});
     expect(recorder.act?.label).toBe('Start ferret');
     await start(recorder);
@@ -200,7 +200,7 @@ describe('the First ferret step', () => {
     expect(starts[0]?.body).toEqual({
       runtime: 'claude-default',
       folder: ANSWERED.path,
-      mode: 'auto',
+      mode: 'interactive',
       prompt: 'Explain what this project does, in five bullets.',
     });
     expect(starts[0]?.headers?.['x-fy-request-id']).toMatch(/\S+/u);
@@ -212,7 +212,7 @@ describe('the First ferret step', () => {
   });
 
   it('a chosen folder inside a project starts the ferret there, in that project, and makes no new project (B5-19 S2)', async () => {
-    const inside = refusal(422, 'zinc is inside nitroso, which is already a project.', 'inside_project');
+    const inside = refusal(422, 'zinc is inside lantern, which is already a project.', 'inside_project');
     Object.assign(inside, { body: { code: 'inside_project', project: { id: PROJECT.id, name: PROJECT.name } } });
     const { recorder, calls } = await open({ [LIST]: [PROJECT], [REGISTER]: inside });
     await start(recorder);

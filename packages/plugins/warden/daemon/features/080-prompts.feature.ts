@@ -43,6 +43,7 @@ function register({
   browsers,
   fleetNow,
   currentConfig,
+  configStore,
   late,
 }: Pick<
   WardenContext,
@@ -58,6 +59,7 @@ function register({
   | 'browsers'
   | 'fleetNow'
   | 'currentConfig'
+  | 'configStore'
 > & {
   readonly late: Pick<WardenBindings, 'service' | 'leadTeller' | 'dialogProposals' | 'dialogLearn' | 'outage'>;
 }) {
@@ -186,7 +188,9 @@ function register({
       restore: async id => await overrules.restore(id),
     },
     ...ferretCommandPrompt(ferrets, conversation),
-    screenState: screenStateOf,
+    // Answering a SAFE COMMAND QUESTION: a side terminal is another pane, shown or not, so it is no hold (the count is still read; an unread
+    // one is not idle). The own pane, typing, Accounts, pages and every unreadable fact hold as before; every other act keeps this too.
+    screenState: async id => await screenStateOf(id, { sideTerminalsHold: false }),
     ...ferretClearPane(ferrets, mayNudge, sayHint),
     sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
     nowMs,
@@ -275,7 +279,8 @@ function register({
         if (dialogLooking || stopped()) return;
         dialogLooking = true;
         try {
-          await dialogWatch.look((await currentConfig()).enabled);
+          // Every key the Warden presses is pressed in this look: with nothing of warden.yaml in effect it answers no prompt, as when it is off.
+          await dialogWatch.look((await currentConfig()).enabled && configStore.unread() === undefined);
         } catch (error) {
           kernel.log.warn('warden: a dialog look failed', { error: String(error) });
         } finally {

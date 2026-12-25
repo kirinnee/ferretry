@@ -175,6 +175,12 @@ export default implementDaemon(manifest, {
       workFolder,
       nameOf: async ferret => (await needs.ferrets.get(ferret as FerretId))?.name,
       asks: new AsksNeeds(needs.asks, approvals),
+      ownerReach: async ferret => await needs.asks.ownerReach?.(ferret),
+      passToOwner: async (ferret, question) => {
+        const pass = needs.asks.passToOwner;
+        if (pass === undefined) throw new Error('this view cannot pass a question on');
+        await pass(ferret, question);
+      },
       offer: async (project, tool) => await updates.offer(project, tool),
     });
     const waiting = new AsksOpenNeeds(needs.asks, manifest.id);

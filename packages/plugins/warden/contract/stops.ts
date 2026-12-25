@@ -1,5 +1,5 @@
 /**
- * EVERY STOP NEEDS SOMEBODY WHO TAKES IT OVER (Kirin, Dec 24, 3:47 PM: "a stop by warden that no one acknowledges should
+ * EVERY STOP NEEDS SOMEBODY WHO TAKES IT OVER (Sam, Dec 24, 3:47 PM: "a stop by warden that no one acknowledges should
  * bubble up to the parent, then to the parent and so on ... get someone intelligent (an agent, or if no agent can ack
  * that, the human to touch it)").
  *

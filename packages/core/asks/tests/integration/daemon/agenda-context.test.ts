@@ -3,7 +3,8 @@ import type { AgendaBoardContext, AgendaFerretsContext } from '../../../contract
 import { MACHINE_AGENDA_ID } from '../../../contract/snapshot/agenda.ts';
 import { agendaContext } from '../../../daemon/adapters/agenda-context.ts';
 import { coverOf } from '../../../daemon/lib/routes/visibility.ts';
-import { subFerretRefusal } from '../../../daemon/lib/sub-ferret/index.ts';
+import { ownerReachOf, subFerretRefusal } from '../../../daemon/lib/sub-ferret/index.ts';
+import { asksRig } from '../../support/daemon/asks-db-rig.ts';
 
 /**
  * The agenda context Asks binds from `agenda.context`, read the way the daemon reads it: each half is looked up again
@@ -115,5 +116,40 @@ describe('the agenda context Asks binds from agenda.context, over real lineage',
     expect(await coverOf(reach, undefined, 'lead', row)).toBe('plain');
     expect(await coverOf(reach, 'lead', 'lead', row)).toBe('project');
     expect(await coverOf(reach, 'stranger', 'lead', row)).toBe('omit');
+  });
+});
+
+describe('the rule and the delivery, over the real binding and a real store: a lead is told by its ID', () => {
+  // `lead` is a ferret whose callsign (`lizzette`) is not its id; `child` is an autonomous helper of it; `lead` is the owner's own.
+  const reachFerrets: AgendaFerretsContext = {
+    ...ferrets,
+    get: async id =>
+      id === 'lead'
+        ? ({ id, mode: 'interactive', birth: 'person', updatedAt: '1', live: true } as never)
+        : id === 'child'
+          ? ({ id, mode: 'auto', birth: 'agent', updatedAt: '1', live: true } as never)
+          : undefined,
+    leadOf: async id => (id === 'child' ? 'lead' : undefined),
+  };
+
+  test('the rule answers the call name for the sentence and the id for tell; the vault’s view queues the message to that ID', async () => {
+    const rig = await asksRig();
+    try {
+      const reach = await ownerReachOf(bind({ ferrets: reachFerrets }).subFerrets, 'child');
+      if (reach.allowed) throw new Error('an autonomous helper must be refused');
+      expect(reach.lead).toBe('lizzette');
+      expect(reach.leadId).toBe('lead');
+      expect(reach.sentence).toContain('fy send lizzette');
+      const sent = await rig
+        .service()
+        .view('vault')
+        .tell?.(reach.leadId ?? '', 'Your helper needs a decision.', 'send-1');
+      expect(sent).toBe('queued');
+      const queued = await rig.db().read<{ payload: string }>('SELECT payload FROM outbox LIMIT 5');
+      const rows = queued.ok ? queued.value.map(row => JSON.parse(row.payload) as { ferret: string }) : [];
+      expect(rows.map(row => row.ferret)).toEqual(['lead']);
+    } finally {
+      await rig.dispose();
+    }
   });
 });
