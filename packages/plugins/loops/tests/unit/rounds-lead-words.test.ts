@@ -23,7 +23,7 @@ describe('the words to a lead are short', () => {
     expect(text).toContain('Rounds passed for F1 on f758908d.');
     expect(text).toContain('The task is built.');
     expect(text).toContain('Merge only this commit');
-    expect(text).toContain("owner's yes");
+    expect(text).toContain('only with leave to merge');
     expect(text).toContain('2 small notes: fy round show F1');
     expect(text.length).toBeLessThanOrEqual(LEAD_MESSAGE_MAX);
   });

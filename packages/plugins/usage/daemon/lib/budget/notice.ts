@@ -8,9 +8,16 @@
 import { budgetAmountWords, budgetIsFloor, budgetResetWords, usdWords } from '../../../contract/index.ts';
 import type { BudgetNotice } from './service.ts';
 
-/** One reference per login per period start, so the notice never repeats. */
-export const budgetNoticeRef = (notice: Pick<BudgetNotice, 'login' | 'period' | 'resetsAtMs'>): string =>
-  `budget:${notice.login}:${notice.period}:${new Date(notice.resetsAtMs).toISOString()}`;
+/** A hard limit as a whole number of cents: the part of a notice's key that tells one limit from another. */
+export const hardCents = (hardUsd: number): number => Math.round(hardUsd * 100);
+
+/**
+ * One reference per login per period start PER HARD LIMIT: told once for a limit, never twice for the same one (a retry, a restart),
+ * and told again when a second, different limit is hit in the same period (the owner raised it and it was reached again). The limit
+ * is the last part, `:h<cents>`; a reference from before it existed has none (`notice-standing.ts` reads both).
+ */
+export const budgetNoticeRef = (notice: Pick<BudgetNotice, 'login' | 'period' | 'resetsAtMs' | 'hardUsd'>): string =>
+  `budget:${notice.login}:${notice.period}:${new Date(notice.resetsAtMs).toISOString()}:h${String(hardCents(notice.hardUsd))}`;
 
 export interface BudgetNoticeText {
   readonly ref: string;

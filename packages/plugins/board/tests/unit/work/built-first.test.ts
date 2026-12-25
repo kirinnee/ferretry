@@ -134,10 +134,10 @@ describe('the words', () => {
     expect(steps).toBe(
       [
         `You changed files, but ${ref} has no plan the owner said yes to, and nobody has reviewed it. Do not build on. Keep what you wrote.`,
-        `1. \`fy task triage ${task.id} --kind make --size small --risk low --loop yes|no --loop-why "<one line>" --title "<2 to 5 words that name the wish>"\` (say the true size and risk: tiny, small, medium or large; low, medium or high; the sign-in, money, deleting and going live are never tiny or low; and whether a mistake here hurts: loop yes, else no). When the answer says it is at work (tiny), skip ALL steps below: finish it, check it yourself, then put the result on ONE item (\`fy agenda add --file f\`). The item says whether the change is committed.`,
+        `1. \`fy task triage ${task.id} --kind make --size small --risk low --loop yes|no --loop-why "<one line>" --title "<2 to 5 words that name the wish>"\` (say the true size and risk: tiny, small, medium or large; low, medium or high; the sign-in, money, deleting and going live are never tiny or low; and whether a mistake here hurts: loop yes, else no). When the answer says it is at work (tiny), skip ALL steps below: finish it, check it yourself, then tell the owner the result.`,
         `2. \`fy task stage ${task.id} spec --reason "the plan comes before the code"\``,
         `3. \`fy task spec --template make > /tmp/plan-${task.id}.md\`, then fill that file in: what you built already, and what is still missing.`,
-        `4. \`fy task spec ${task.id} --file /tmp/plan-${task.id}.md\` (the owner gets it by itself; raise no item).`,
+        `4. \`fy task spec ${task.id} --file /tmp/plan-${task.id}.md\` (the owner is asked by itself; ask nothing about it yourself).`,
         `5. Wait for the owner's yes. Then start its rounds: \`${FACTS.roundStart}\` (or another reviewer from \`fy recommend\`).`,
       ].join('\n'),
     );
@@ -147,7 +147,7 @@ describe('the words', () => {
     const lines = builtFirstMessage('before', workTask({ stage: 'triage' }), FACTS).split('\n');
     const first = lines.findIndex(line => line.includes('skip ALL steps below'));
     expect(first).toBe(1);
-    expect(lines[first]).toContain('put the result on ONE item');
+    expect(lines[first]).toContain('tell the owner the result');
     expect(lines[first]).not.toContain('fy round start');
     expect(lines.findIndex(line => line.includes('fy round start'))).toBeGreaterThan(first);
   });
@@ -166,7 +166,7 @@ describe('the words', () => {
     expect(one).not.toContain('fy round start');
     const off = builtFirstMessage('work', workTask(), { ...FACTS, noRounds: 'off' });
     expect(off).toContain('rounds are switched off');
-    expect(off).toContain('Raise none yourself.');
+    expect(off).toContain('ask nothing about it yourself.');
   });
 
   test('while Loops is off a lead sent back for a plan reads no word of a loop, a round or a review', () => {
@@ -184,7 +184,7 @@ describe('the words', () => {
     });
     expect(tiny).toContain('it goes straight on, with no review and no question for the owner');
     expect(tiny).toContain('You asked for a loop. None could run: <why>.');
-    expect(tiny).not.toContain('Raise none yourself.');
+    expect(tiny).not.toContain('ask nothing about it yourself.');
   });
 
   test('no command holds a bare "&F7": in a shell that ends the command before it', () => {
