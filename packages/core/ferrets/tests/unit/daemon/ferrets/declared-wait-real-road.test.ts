@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { ferretsPort } from '../../../../daemon/lib/ferrets/port.ts';
 import { parseSessionId } from '../../../../daemon/lib/session-id.ts';
 import type { RunnerHandle } from '../../../../contract/index.ts';
+import { WAIT_CLEARED_BY } from '../../../../daemon/lib/session/signal/wait-clearing.ts';
 import { liveSession } from '../../../support/daemon/live-session.ts';
 
 /**
@@ -11,7 +12,7 @@ import { liveSession } from '../../../support/daemon/live-session.ts';
  * finished. The journal is the only witness left, and it must still say "not finished".
  */
 
-const settledWithWait = async (declare: boolean) => {
+const settledWithWait = async (declare: boolean, clearedBy?: 'clock' | 'ferret') => {
   const world = await liveSession();
   // The daemon's own wiring of two ports: history goes to the session journal, a stopped ferret holds no declared wait.
   world.ports.history = async (ferret, type, data) => {
@@ -26,6 +27,11 @@ const settledWithWait = async (declare: boolean) => {
     world.registry.putWaiting(world.id, { since, until: new Date(Date.now() + 4 * 3_600_000).toISOString() });
     await world.ports.history?.(world.id, 'session.waiting', { reason: 'a long test run' });
   }
+  if (clearedBy !== undefined)
+    await world.ports.history?.(world.id, 'session.waiting_cleared', {
+      reason: clearedBy === 'clock' ? 'declared wait elapsed (4 h)' : 'signalled working',
+      ...(clearedBy === 'clock' ? { by: WAIT_CLEARED_BY } : {}),
+    });
   await world.runner.stop(handle, 'now', world.id);
   const settled = await world.service.settleGone(
     world.id,
@@ -45,6 +51,26 @@ test('a ferret with a declared wait, found dead and settled, is still not finish
     // the journal still says the turn ended at its prompt, so only the journal's wait line keeps today's text
     expect(await world.files.port.exitedFrom?.(world.id)).toBe('awaiting_user');
     expect(await ferretsPort(world.service, 'warden').endedBetweenTurns!(world.id)).toBe(false);
+  } finally {
+    await world.close();
+  }
+});
+
+test('a wait the clock ended while the machine was off (the wake went nowhere) is still owed: not finished', async () => {
+  const { world, settled } = await settledWithWait(true, 'clock');
+  try {
+    expect(settled).toBe(true);
+    expect(await ferretsPort(world.service, 'warden').endedBetweenTurns!(world.id)).toBe(false);
+  } finally {
+    await world.close();
+  }
+});
+
+test('a wait the ferret itself ended (signalled working) before the cut is finished: silent', async () => {
+  const { world, settled } = await settledWithWait(true, 'ferret');
+  try {
+    expect(settled).toBe(true);
+    expect(await ferretsPort(world.service, 'warden').endedBetweenTurns!(world.id)).toBe(true);
   } finally {
     await world.close();
   }
