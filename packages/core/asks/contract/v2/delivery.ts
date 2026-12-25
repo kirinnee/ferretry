@@ -14,6 +14,36 @@ export class AskNotTypedError extends Error {
   override readonly name = 'AskNotTypedError';
 }
 
+/**
+ * Thrown by a delivery when the ferret is GONE for good (deleted, forgotten: the send path answered `not_found`): trying again
+ * can never work, so the drainer ends the answer's outbox row and says on the item that it did not arrive. Any other refusal,
+ * a stopped ferret included, is retried without end: an answer of the owner is never given up.
+ */
+export class AskFerretGoneError extends Error {
+  override readonly name = 'AskFerretGoneError';
+}
+
+/**
+ * Thrown by a delivery when the ferret is STOPPED and this try may not start it (a later try of a waiting answer, or a ferret somebody stopped after the
+ * answer): the answer waits, is retried, and the item says so at the first such refusal. Nobody compares its text.
+ */
+export class AskFerretStoppedError extends Error {
+  override readonly name = 'AskFerretStoppedError';
+}
+
+/**
+ * How one try may go. `mayStart: false` (a later try of a waiting answer): a ferret that is stopped is a plain refusal and NOTHING is sent,
+ * so a waiting answer never starts a ferret that somebody stopped; a running ferret gets the message once. Absent = today's: it may start it.
+ */
+export interface AskSendOptions {
+  readonly mayStart: boolean;
+  /**
+   * When the owner gave the answer (ISO instant). A try that may start the ferret still does NOT when the ferret was stopped AFTER this time:
+   * somebody stopped it on purpose after the answer, and a stop stays stopped. Absent (a `tell`, an act not found): only `mayStart` decides.
+   */
+  readonly answeredAt?: string;
+}
+
 /** What a ferret's composer holds: nothing (a dim ghost suggestion is nothing), text, or no reading. */
 export type AskComposerState = 'empty' | 'occupied' | 'unreadable';
 
@@ -29,18 +59,11 @@ export type AskReceipt =
  * Conversation's, so Conversation provides it under `ask.delivery:ferret`. Unprovided, answers stay held in the
  * ferret's outbox exactly as when nothing could be typed.
  */
-/**
- * How one send differs from an owner's answer. `holdWhileStopped`: a notice, not an act of the owner's: while the ferret is stopped it must NOT be
- * started by it (reject with {@link AskNotTypedError}: the drainer tries again later and types it once the ferret runs).
- */
-export interface AskSendOptions {
-  readonly holdWhileStopped?: true;
-}
-
 export interface AskDelivery {
   /**
    * Resolves once the send path has ACCEPTED the message — not once it arrived. Rejects with {@link AskNotTypedError}
-   * when nothing was typed and it may be tried again, and with any other error when the send was refused outright.
+   * when nothing was typed and it may be tried again, with {@link AskFerretGoneError} when the ferret is gone for good (never
+   * tried again), and with any other error when the send was refused outright (tried again, without end, with a warning).
    */
   send(ferret: string, message: string, sendId: string, options?: AskSendOptions): Promise<void>;
   /** Read before anything is typed; absent, the composer is taken as empty. */

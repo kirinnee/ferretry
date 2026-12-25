@@ -1,4 +1,6 @@
 import {
+  statusOf,
+  TERMINAL_SEND_STATUSES,
   type MailboxHost,
   type MailboxRefusal,
   type QueueRefusal,
@@ -196,10 +198,21 @@ export default {
           clearSentDraft: sentDraftClearer(built(f.late.drafts, 'shared draft')),
         };
         return {
-          'ask.delivery:ferret': askDeliveryOf(api, async ferret => {
-            const id = tryParseSessionId(ferret);
-            return id !== undefined && (await ferrets.get(id))?.state === 'stopped';
-          }),
+          'ask.delivery:ferret': askDeliveryOf(
+            api,
+            async () => (await ferrets.rosterComplete?.()) === true,
+            async ferret => {
+              const id = tryParseSessionId(ferret);
+              const summary = id === undefined ? undefined : await ferrets.get(id);
+              if (summary === undefined) return { state: 'unknown' as const };
+              return {
+                state: TERMINAL_SEND_STATUSES.has(statusOf(summary)) ? ('stopped' as const) : ('running' as const),
+                since: summary.stateAt,
+                ...(summary.cause === undefined ? {} : { cause: summary.cause.kind }),
+              };
+            },
+            () => Date.parse(clock.now()),
+          ),
           // What the owner said to a ferret, for the rules a ferret writes down: strict, so a read that fails throws and nothing is confirmed.
           'ask.owner-words:ferret': {
             said: async (ferret: string): Promise<readonly string[]> => {

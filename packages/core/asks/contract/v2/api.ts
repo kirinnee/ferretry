@@ -110,12 +110,7 @@ export interface AsksApiV2 {
    * Vault's, Accounts' and Board's views have this (Board tells a task's lead what the owner decided about its plan); every
    * other caller's view has no `tell`. The text is the caller's and never a secret.
    */
-  tell?(
-    ferret: string,
-    text: string,
-    sendId: string,
-    options?: { readonly holdWhileStopped?: true },
-  ): Promise<'queued' | 'known'>;
+  tell?(ferret: string, text: string, sendId: string, options?: { readonly hold?: true }): Promise<'queued' | 'known'>;
   /**
    * A one-off request's own small topic and its agenda (a code, a sign-in, a full disk), made once per `key` (a repeat answers the same
    * two ids). The agenda is found again by `find({ key: oneOffKey(key) })` and closed with `close` when the request ends.
