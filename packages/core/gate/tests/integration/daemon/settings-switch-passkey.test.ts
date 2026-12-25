@@ -111,10 +111,10 @@ function halfOf(id: string): DaemonImplementation<any> {
 }
 
 /** A settings file as the writer leaves it: its schema line first. */
-const written = (page: Page, lines: string): string =>
+const written = (page: Pick<Page, 'file'>, lines: string): string =>
   `# yaml-language-server: $schema=.schema/${page.file.replace('.yaml', '.json')}\n\n${lines}`;
 
-async function machine(page: Page, seed: string) {
+async function machine(page: Pick<Page, 'plugin' | 'file'> & Partial<Page>, seed: string) {
   const access = fixture({ nowMs: NOW_MS, settings: {}, unlockOn: () => false });
   const subject = { deviceId: phone.deviceId, appSession: `session-${phone.deviceId}` };
   access.registry.open(subject);
@@ -177,12 +177,14 @@ async function machine(page: Page, seed: string) {
   const def = defs.find((each: { readonly file?: string }) => each.file === page.file);
   return {
     press: async (on: boolean) =>
-      await host.request(page.method, page.path, { as: device(phone.deviceId), body: page.body(on) }),
+      await host.request(page.method ?? 'PUT', page.path ?? '', { as: device(phone.deviceId), body: page.body?.(on) }),
+    call: async (method: 'GET' | 'PATCH' | 'PUT', path: string, body?: unknown) =>
+      await host.request(method, path, { as: device(phone.deviceId), ...(body === undefined ? {} : { body }) }),
     /** The person gives the passkey the refusal asked for. */
     prove: async () => await ceremony(STEP_UP_ACTS.loosenConfig),
     /** What the daemon goes by, the text on disk, and how many changes wait for the owner. */
     now: async () => ({
-      on: page.isOn(files.port(page.plugin).file(def) ?? {}),
+      on: page.isOn?.(files.port(page.plugin).file(def) ?? {}),
       text: await fs.readText(path),
       waiting: files.writer().held().length,
     }),
@@ -233,3 +235,27 @@ for (const page of PAGES)
       expect(await m.now()).toEqual({ on: false, text: written(page, page.off), waiting: 0 });
     });
   });
+
+describe('the two pages of the same save that loosen nothing', () => {
+  test('Lessons: what a new ferret is told is saved at once, without a passkey', async () => {
+    const m = await machine({ plugin: 'lessons', file: 'lessons.yaml' }, 'passiveDefault: false\n');
+
+    const saved = await m.call('PATCH', '/v1/lessons/config', { passiveDefault: true });
+
+    expect([saved.status, saved.json<{ passiveDefault?: boolean }>().passiveDefault]).toEqual([200, true]);
+    expect((await m.now()).waiting).toBe(0);
+  });
+
+  test('Writing: the prompt is saved at once, without a passkey', async () => {
+    const m = await machine({ plugin: 'writing', file: 'writing.yaml' }, 'prompt: Short sentences.\n');
+    const { etag } = (await m.call('GET', '/v1/writing')).json<{ etag: string }>();
+
+    const saved = await m.call('PUT', '/v1/writing', { text: 'Plain words.', etag });
+
+    expect([saved.status, saved.json<{ text?: string; inEffect?: boolean }>()]).toMatchObject([
+      200,
+      { text: 'Plain words.', inEffect: true },
+    ]);
+    expect((await m.now()).waiting).toBe(0);
+  });
+});
