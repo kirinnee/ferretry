@@ -115,9 +115,6 @@ function readWords(words: readonly string[]): {
 
 const flagItems = (words: readonly string[]): readonly FlagItem[] => readWords(words).items;
 
-/** The words of this list that belong to no flag. In one settings item alone the launch refuses them, but it joins the words of all items first. */
-export const wordsOfNoFlag = (words: readonly string[]): readonly string[] => readWords(words).refused;
-
 /** An item as ONE word with its value attached, so nothing that follows it can be taken for its value or for the item. */
 const spelled = ({ name, value }: FlagItem): string =>
   value === undefined ? name : name.startsWith('--') ? `${name}=${value}` : `${name}${value}`;
@@ -135,6 +132,15 @@ export function launchFlagsKept(words: readonly string[]): readonly string[] {
     .filter(item => !owned(item))
     .map(spelled);
 }
+
+/**
+ * Whether the launch passes every word of this list: none belongs to no flag, and no flag is one the launch decides itself.
+ * A list where it does not is judged as it is WRITTEN (`settings-hold.ts`), so a word it leaves out is never left out of what the owner reads.
+ */
+export const launchPassesAll = (words: readonly string[]): boolean => {
+  const { items, refused } = readWords(words);
+  return refused.length === 0 && !items.some(item => owned(item));
+};
 
 /** The permission switches among the words, by name (never a value): a flag, or the `-c` key that sets one. */
 function switchesOf(words: readonly string[]): ReadonlySet<string> {

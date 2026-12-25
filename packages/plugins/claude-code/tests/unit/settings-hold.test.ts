@@ -106,6 +106,12 @@ describe('a launch flag is read as the launch reads it', () => {
     expect(flagged('--model', 'opus', '/x')[0]?.words).toContain('/x');
   });
 
+  test('a flag the launch decides itself and leaves out waits as it is written, value and all', () => {
+    for (const flags of [['--permission-mode', 'plan'], ['--resume=made-up'], ['-rmade-up'], ['--settings', '/x.json']])
+      expect(flagged(...flags)[0]?.words).toContain(flags.at(-1) as string);
+    expect(flagged('--model', 'opus', '--session-id', 'made-up')[0]?.words).toContain('--session-id made-up');
+  });
+
   test('another order of flags that wait is a change', () => {
     const words = settingsItemAgentHeld(item({}, ['--a=1', '--b=2']), item({}, ['--b=2', '--a=1']))[0]?.words;
     expect(words).toContain('--b=2 --a=1');

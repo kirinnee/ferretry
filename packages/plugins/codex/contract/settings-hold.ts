@@ -11,7 +11,7 @@
  */
 import type { HeldWords } from '@ferretry/kernel/contract';
 import { type HarmlessValue, heldSettingsItem, isModelWord, isOnOff, oneOfWords } from '@ferretry/std';
-import { configKeyOf, launchFlagsKept, wordsOfNoFlag } from './launch-flags.ts';
+import { configKeyOf, launchFlagsKept, launchPassesAll } from './launch-flags.ts';
 import type { SettingsItem } from './wire.ts';
 
 const HARMLESS_SETTINGS: ReadonlyMap<string, HarmlessValue> = new Map([
@@ -53,11 +53,12 @@ const harmlessFlag = (word: string): boolean => {
 
 /**
  * The flags that wait, read by the LAUNCH's own rule (`launchFlagsKept`; a second reading would let through what the two read
- * differently). With a word that belongs to no flag the whole list waits as it is written: the launch joins the words of every
- * settings item before it reads them, so such a word can become the value of the flag another item ends with.
+ * differently). A list with a word the launch leaves out waits whole, as it is written: a word of no flag (the launch joins the
+ * words of every settings item before it reads them, so it can become the value of the flag another item ends with), and a flag
+ * the launch decides itself (a permission mode, a conversation): the owner reads its value too, or there is no Allow.
  */
 export const flagsThatWait = (words: readonly string[]): readonly string[] =>
-  wordsOfNoFlag(words).length > 0 ? words : launchFlagsKept(words).filter(word => !harmlessFlag(word));
+  launchPassesAll(words) ? launchFlagsKept(words).filter(word => !harmlessFlag(word)) : words;
 
 export const settingsItemAgentHeld = (
   before: SettingsItem | undefined,

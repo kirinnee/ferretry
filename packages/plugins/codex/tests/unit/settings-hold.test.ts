@@ -81,4 +81,14 @@ describe('a launch flag is read as the launch reads it', () => {
     expect(flagged('--model')).toHaveLength(1);
     expect(flagged('--search')).toHaveLength(1);
   });
+
+  test('a flag the launch decides itself and leaves out waits as it is written, value and all', () => {
+    for (const flags of [
+      ['--sandbox', 'read-only'],
+      ['-anever'],
+      ['--profile=made-up'],
+      ['-c', 'sandbox_mode=made-up'],
+    ])
+      expect(flagged(...flags)[0]?.words).toContain(flags.at(-1) as string);
+  });
 });
