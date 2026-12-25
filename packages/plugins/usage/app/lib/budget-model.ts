@@ -10,7 +10,13 @@ import { budgetAmountWords, budgetCannotBeJudged, budgetIsFloor, budgetSpan, usd
 
 /** A zone as a person reads it: the short label first ("PST, America/Los_Angeles"), the label alone when it is the name. */
 const zoneWords = (zone: string): string => {
-  const label = viewerZoneLabel({ timeZone: zone });
+  // A zone the browser does not know has no short label: it is said by its name (the sentence must still read).
+  let label = '';
+  try {
+    label = viewerZoneLabel({ timeZone: zone });
+  } catch {
+    label = '';
+  }
   return label === '' || label === zone ? zone : `${label}, ${zone}`;
 };
 
