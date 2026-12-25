@@ -18,7 +18,8 @@
 import { type AskListSnapshot, AskListSnapshotSchema } from '@ferretry/core-asks/contract/v2';
 import type { ReadPress } from '@ferretry/app/ui';
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { heldRead, peekHeld, type HeldReadClient } from '@ferretry/kernel/manifest';
+import { heldRead, holdRead, isGrantRefusal, peekHeld, type HeldReadClient } from '@ferretry/kernel/manifest';
+import { z } from 'zod';
 import {
   type BoardServerQuery,
   type BoardUnit,
@@ -34,6 +35,7 @@ import {
   BoardErrorCodeSchema,
   BoardIdsResponseSchema,
   type BoardProject,
+  BoardProjectIdSchema,
   BoardProjectsResponseSchema,
   type BoardCountsResponse,
   BoardCountsResponseSchema,
@@ -125,6 +127,8 @@ export interface BoardPort {
   ids(daemon: DaemonConnection): Promise<readonly TaskId[]>;
   /** The projects. `press` marks a Try again / Reload a person pressed for. */
   projects(daemon: DaemonConnection, press?: ReadPress): Promise<readonly BoardProject[]>;
+  /** The projects' names this device kept, with no request; none when it kept none. */
+  peekProjectNames(daemon: DaemonConnection): Promise<KeptProjectNames>;
   /** The daemon's own version, or `null` when it cannot be read. */
   version(daemon: DaemonConnection): Promise<string | null>;
   act(
@@ -227,6 +231,23 @@ const held = async <Answer>(
   }
 };
 
+const PROJECTS = 'GET /v1/board/projects';
+
+/** What the device keeps of the project list: the names, in their order. Never the folder or the merge order. */
+const KeptProjectNamesSchema = z.strictObject({
+  projects: z.array(z.strictObject({ id: BoardProjectIdSchema, name: z.string().min(1) })),
+});
+export type KeptProjectNames = z.infer<typeof KeptProjectNamesSchema>['projects'];
+
+/** Keeps the names under a tag no daemon names: this is the app's own cut of the answer, never sent as a validator. */
+const keepNames = async (client: BoardClient, projects: KeptProjectNames): Promise<void> =>
+  await holdRead(
+    client as HeldReadClient,
+    PROJECTS,
+    {},
+    { etag: '"names"', body: { projects: projects.map(({ id, name }) => ({ id, name })) } },
+  );
+
 const FIND = 'GET /v1/board/find';
 const COUNTS = 'GET /v1/board/counts';
 
@@ -269,8 +290,21 @@ export const clientBoardPort = (client: BoardClient): BoardPort => ({
     return answer === null ? null : readTask(answer);
   },
   ids: async () => BoardIdsResponseSchema.parse(await read<unknown>(client, 'GET /v1/board/ids', {}, false)).ids,
-  projects: async (_daemon, press = {}) =>
-    BoardProjectsResponseSchema.parse(await read<unknown>(client, 'GET /v1/board/projects', press, false)).projects,
+  projects: async (_daemon, press = {}) => {
+    try {
+      const { projects } = BoardProjectsResponseSchema.parse(await read<unknown>(client, PROJECTS, press, false));
+      await keepNames(client, projects);
+      return projects;
+    } catch (failure) {
+      // A device that may no longer read the projects must not keep drawing their names.
+      if (isGrantRefusal(failure)) await keepNames(client, []);
+      throw failure;
+    }
+  },
+  peekProjectNames: async () => {
+    const parsed = KeptProjectNamesSchema.safeParse((await peekHeld(client as HeldReadClient, PROJECTS))?.body);
+    return parsed.success ? parsed.data.projects : [];
+  },
   agenda: async (_daemon, ferret) => {
     try {
       const answer = await client.call<unknown>('GET /v1/ferrets/:ferretId/agenda', { params: { ferretId: ferret } });
