@@ -443,6 +443,7 @@ const WardenJevBeforeWhySchema = z.enum([
   'owner_request',
   'forced',
   'not_judgeable',
+  'busy',
   'backoff',
   'unredacted',
   'no_record',

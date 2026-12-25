@@ -15,8 +15,15 @@ function register({
 }) {
   // What the sweep and the stuck ladder's model step (`stuck-asker.ts`) share: one guard, one redactor, one state.
   const investigationsHeld = (): boolean => kernel.loop?.machineHold?.().shedOptional === true;
+  // Jev's ONE small question is one web call and costs the machine nothing: it is held only when the DAEMON itself is late or
+  // out of memory, never for load, a processor stall or the disk (starting an investigator stays held for those).
+  const jevHeld = (): boolean => {
+    const hold = kernel.loop?.machineHold?.();
+    return hold?.shedOptional === true && (hold.reason === 'delay' || hold.reason === 'daemon-memory');
+  };
   const stuckPorts: StuckAskerPorts = {
     investigationsHeld,
+    jevHeld,
     guard: () => new JevTriageGuard(kernelSecretSender(kernel.secrets), stopwatch),
     redactor: maskedRedactor(kernel.redaction),
     state: new StateWardenStateStore(kernel.state, late.leadMemory),
@@ -26,7 +33,7 @@ function register({
   };
   const stuckAsker = new WardenStuckAsker(stuckPorts);
 
-  return { bindings: { investigationsHeld, stuckPorts, stuckAsker } };
+  return { bindings: { investigationsHeld, jevHeld, stuckPorts, stuckAsker } };
 }
 
 export default {
