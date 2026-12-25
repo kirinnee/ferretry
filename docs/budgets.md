@@ -326,7 +326,10 @@ until a restart.
 configuration, the list of ferrets, the read of the cells, a login history) an answer that came late is KEPT and used the next minute when the same question is late again — never one
 older than 3 minutes, and never over a newer one (amounts only grow within a period; the limits, the periods and the clock are still those of now). The list of what runs on one login
 is never taken from an old answer (a ferret may have moved to another login): it gets 15 s instead, which is free inside the minute because it holds only its own login. The
-third late answer in a row of one key is said in the log once. Without this a check that is always a second too slow would never see a spend and nobody would be stopped.
+third late answer in a row of one key is said in the log once, for EVERY wait (the list of one login too: there it says that nothing of it is used). The two reads of the telling
+(the told record and the last session of a login) keep a late answer as well: only this process writes the told record, so a late answer of it is safe, and without it an owner would never
+be told while those reads are slow. A history used from a kept answer is asked again next minute (the ferret may have moved since). A late answer, and a read that refuses, both end the
+count of let-go reads of a key: it is asked every minute again, not once in ten. Without this a check that is always a second too slow would never see a spend and nobody would be stopped.
 
 What is left running after a step (a late stop, a late raise) holds nothing: the daemon's shutdown does not wait for it. Declared: a stop that never ends keeps its ferret out of
 later stops and takes one of the 4 workers of its login until it does (never the last one); a raise that never answers keeps the owner from being told until a restart (the

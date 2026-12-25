@@ -689,3 +689,37 @@ describe('a read that always takes a little too long does not switch the limit o
     });
   }
 });
+
+describe('the list of one login that is always late', () => {
+  it('should be said in the log, and the other login is still stopped in the same minute', async () => {
+    const r = rig();
+    // The first login's list always takes 16 s (its limit is 15 s); nothing of an old list is ever used.
+    r.gate('liveSessions').delayMs = 16_000;
+    for (let at = 0; at < 4; at += 1) await minute(r);
+    should(
+      r.logs.some(line => line.includes('"live:office" has answered after its 15 s limit 3 times in a row')),
+    ).be.true();
+    should(r.stopped).containEql('h1');
+    should(r.stopped).not.containEql('s1');
+  });
+});
+
+describe('the two reads of the telling that are always late', () => {
+  it('should tell each login once when the told record always answers after 6 s', async () => {
+    const r = rig();
+    r.gate('told.read').delayMs = 6_000;
+    for (let at = 0; at < 60; at += 1) await minute(r);
+    should(r.stopped).have.length(4);
+    should(r.raised.filter(notice => notice.login === 'office')).have.length(1);
+    should(r.raised.filter(notice => notice.login === 'home')).have.length(1);
+  });
+
+  it('should tell each login once when nobody runs on it and the last session always answers after 6 s', async () => {
+    const r = rig();
+    r.live = [];
+    r.gate('recentSession').delayMs = 6_000;
+    for (let at = 0; at < 60; at += 1) await minute(r);
+    should(r.raised.filter(notice => notice.login === 'office')).have.length(1);
+    should(r.raised.filter(notice => notice.login === 'home')).have.length(1);
+  });
+});

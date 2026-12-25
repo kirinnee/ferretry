@@ -170,6 +170,21 @@ describe('SpendMeter waits', () => {
     should(world.spent('home').partial).be.true();
   });
 
+  it('should ask a ferret history again next minute when the one used was an old answer', async () => {
+    const world = rig({ stopped: true });
+    world.delays.set('history:a', 6_000);
+    await world.refresh();
+    await world.clock.elapse(2_000);
+    // The second history of the ferret is late again: the first one that came is used, and it is NOT stored with the key.
+    world.calls.length = 0;
+    await world.refresh();
+    await world.clock.elapse(2_000);
+    world.delays.delete('history:a');
+    world.calls.length = 0;
+    await world.refresh();
+    should(world.calls).containEql('history:a');
+  });
+
   it('should wait for forty histories that never answer once, together, not one after the other', async () => {
     const world = rig({ manyHung: 40 });
     for (let at = 0; at < 40; at += 1) world.hung.add(`history:o${String(at)}`);

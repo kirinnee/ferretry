@@ -161,6 +161,8 @@ export class SpendMeter {
   #listLate = false;
   /** This refresh used an answer that came late before (not a fresh one). */
   #oldAnswer = false;
+  /** The ferrets whose history of this refresh is an old answer: it is used, but it is asked again next minute (its key is not stored). */
+  readonly #keptHistories = new Set<string>();
   #tracks = new Map<string, FerretTrack>();
   #nowMs = 0;
   #measured = false;
@@ -204,6 +206,7 @@ export class SpendMeter {
   async refresh(sinceMs: number, nowMs: number, budgeted: ReadonlySet<string> = new Set()): Promise<void> {
     this.#nowMs = nowMs;
     this.#oldAnswer = false;
+    this.#keptHistories.clear();
     const listed = await this.#wait('ferrets', async () => await this.ports.ferrets(sinceMs));
     // A list that did not come is a mark of THIS refresh (no amount reads whole until one has come), never of the tracks: what was held stays,
     // and the next list that answers makes every ferret what it was.
@@ -303,15 +306,15 @@ export class SpendMeter {
     const asked = await Promise.all(
       live
         .filter(ferret => this.#needsHistory(ferret))
-        .map(
-          async ferret =>
-            [
-              ferret.id,
-              await this.#wait(`history:${ferret.id}`, async () => await this.ports.history?.(ferret.id)),
-            ] as const,
-        ),
+        .map(async ferret => [ferret.id, await this.#askHistory(ferret.id)] as const),
     );
     return new Map(asked);
+  }
+
+  async #askHistory(id: string): Promise<readonly string[] | undefined | typeof NO_ANSWER> {
+    const answer = await this.#wait(`history:${id}`, async () => await this.ports.history?.(id));
+    if (this.#reads?.usedKept(`history:${id}`)) this.#keptHistories.add(id);
+    return answer;
   }
 
   /** Whether a ferret's logins are looked up this time: new, changed since (a move is a change), or running. */
@@ -363,7 +366,8 @@ export class SpendMeter {
       // A history that did not come in time leaves what was known (or nothing known, which reads "at least") and is asked again next time.
       if (answer !== NO_ANSWER) {
         track.history = answer ?? undefined;
-        track.historyKey = key;
+        // An old answer is not stored with the new key: the ferret may have moved since, so it is asked again next minute.
+        if (!this.#keptHistories.has(ferret.id)) track.historyKey = key;
         if (track.cells.size > 0 && before?.join('|') !== track.history?.join('|')) track.correcting = true;
       }
     }

@@ -146,8 +146,9 @@ const toldKey = (login: string, period: BudgetPeriod, startMs: number, hardUsd: 
 /**
  * The time limit of each wait inside the step, in milliseconds of the kernel's clock. A polite stop takes at most about 12 s today (5 s
  * of grace for the session to end by itself, then two steps of 2 s each for what is left of its tree), so a stop gets 20 s. The whole step
- * ends before 58 s of the kernel's clock whatever answers (a wait is never longer than what is left of that): config 5 + measure 15, then the list of what runs
- * (5) and the stops (no new one starts after 20 s; the publish runs beside them), under the minute the tick runs at.
+ * ends before 58 s of the kernel's clock whatever answers (a wait is never longer than what is left of that): config 5 + measure 15, then the list of what
+ * runs (15), so the stops may begin until 55 s (no new one starts after 20 s of their own part; the last ones are cut at 58 and named late; the publish
+ * runs beside them), under the minute the tick runs at.
  */
 const LIMITS = {
   configMs: 5_000,
@@ -554,6 +555,8 @@ export class BudgetService {
       'told.read',
       async () => await this.ports.told.read().catch((): readonly string[] => []),
       LIMITS.readMs,
+      // Kept: only this process writes the record and #told holds what it told itself, so a late answer of it is safe to use next minute.
+      true,
     );
     // The record did not answer: not told is not known either, so nothing is raised this minute (the next one looks again).
     if (read === LATE || read === BUSY) return;
@@ -613,7 +616,7 @@ export class BudgetService {
 
   /** One answer within the limit of a read, one at a time per name; `undefined` when it is late, still out or failed. */
   async #answer<T>(key: string, work: () => Promise<T | undefined>): Promise<T | undefined> {
-    const answer = await this.#reads.read(key, async () => await work().catch(() => undefined), LIMITS.readMs);
+    const answer = await this.#reads.read(key, async () => await work().catch(() => undefined), LIMITS.readMs, true);
     return answer === LATE || answer === BUSY ? undefined : answer;
   }
 
