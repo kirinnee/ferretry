@@ -447,16 +447,6 @@ export const FACE_EXAMPLES_TEXT = `## single.html
   .ferret:focus-visible .hit { stroke: var(--accent); }
   .label-box { fill: var(--surface); stroke: var(--border); }
   .label { fill: var(--fg); font-size: 11px; font-weight: 700; text-anchor: start; }
-  /* Most ferrets have no label: a small dot for the state, and the name when the pointer or the focus is on it. */
-  .lab-off .label-box { fill: transparent; stroke: transparent; }
-  .lab-off .label, .lab-off .ldot { fill: transparent; }
-  .ferret:hover .lab-off .label-box, .ferret:focus .lab-off .label-box { fill: var(--surface); stroke: var(--border); }
-  .ferret:hover .lab-off .label, .ferret:focus .lab-off .label { fill: var(--fg); }
-  .ferret:hover .lab-off .ldot, .ferret:focus .lab-off .ldot { fill: var(--muted); }
-  .sdot { fill: var(--muted); stroke: var(--bg); stroke-width: 1.5px; }
-  .working .sdot { fill: var(--ok); }
-  .needs-you .sdot { fill: var(--warn); }
-  .stopped .sdot { fill: var(--faint); }
   .zzz { fill: var(--fg-soft); font-size: 11px; font-weight: 700; text-anchor: middle; }
   .ldot { fill: var(--muted); }
   .working .ldot { fill: var(--ok); }
@@ -519,24 +509,22 @@ export const FACE_EXAMPLES_TEXT = `## single.html
   }
 </style>
 <script type="fy/face">
-  // A lawn seen from the side. Every ferret is a small SVG drawing with a posture for its state: a working one runs across the
-  // lawn on a path of its own, in and out of the burrow, and digs where it arrives; an idle one sleeps curled; a waiting one
-  // sits up; one that needs the person stands, hops and waves. There are no rows: a place is a fixed throw per ferret, far ones
-  // stand high and small, near ones low and big. Moving is glide (transform only); on less motion nobody moves.
+  // A lawn seen from the side. Every ferret is a small SVG drawing with a posture for its state. THE RULE: each drawn ferret has a place of
+  // its own that no other ferret's body, name or bubble can enter. A working one runs alone in a lane across the whole lawn (sideways, a turn
+  // at each end, never standing still, dust behind it); the others stand in cells of a row, one ferret to a cell: an idle one sleeps curled,
+  // a waiting one sits up, one that needs the person stands, hops and waves and says so in a bubble. Far rows are small, near rows big.
+  // Names and bubbles are drawn above every body. Moving is glide (transform only); on less motion nobody moves.
   const FUR = [['#c9a27a', '#f1e2c8'], ['#8a6a50', '#d8c3a5'], ['#d8cfc0', '#fff7ea'], ['#7a5a45', '#dcc4a4'], ['#b98b5e', '#ecd2ac'], ['#a8785a', '#e8c9a8']];
   const MASK = '#3a2d2b';
   const STOPPED = ['#7d7d85', '#b9b9c1'];
-  // At most this many are drawn one by one, and at most this many in the heap: 200 ferrets stay far below 2,000 elements.
-  const ONE_BY_ONE = 18;
+  // At most 14 ferrets are drawn one by one (8 on a phone) and at most this many small ones in the heap: 200 ferrets stay far below 2,000 elements.
   const HEAP_DRAWN = 12;
   const LIST_ROWS = 200;
-  const NAMED = 6; // the ones that need the person and are named and ask aloud; the rest of them only wave
   const ORDER = ['needs-you', 'working', 'starting', 'waits', 'idle', 'stopped'];
-  const LEGEND = ['running or digging = working · curled up = asleep', 'waving = needs you · sitting up = waiting', 'grey = stopped', 'Tap a ferret to open its chat.'];
-  const [, setStep] = state('step', 0);
-  // The first run starts after 0.6 s; then a new place every 5 s.
-  every(0.6, () => setStep(n => (n === 0 ? 1 : n)));
-  every(5, () => setStep(n => n + 1));
+  const LEGEND = ['running = working · curled up = asleep', 'waving = needs you · sitting up = waiting', 'grey = stopped', 'dot by a name: green = working, orange = needs you', 'Tap a ferret to open its chat.'];
+  // One tick a second: a runner goes on to where it will stand one second later (a steady pace).
+  const [, setTick] = state('tick', 0);
+  every(1, () => setTick(n => n + 1));
   // A tap on the heap opens the list of every ferret that is not drawn one by one; each row opens its chat.
   const [, setListing] = state('listing', false);
   tap('heap', () => setListing(true));
@@ -575,25 +563,7 @@ export const FACE_EXAMPLES_TEXT = `## single.html
       \${head(26, -20, fur, cream, false)}
     </g>\`;
 
-  // Digging: nose down at the ground, hind legs planted, front paws scratching, soil flying out behind.
-  const digger = (fur, cream) => \`
-    <ellipse class="shadow" cx="0" cy="2" rx="28" ry="5"/>
-    <circle class="spray" cx="14" cy="-2" r="2.6" fill="#9b6b43"/>
-    <circle class="spray" cx="9" cy="-4" r="2" fill="#b88458" style="animation-delay: -0.25s"/>
-    <circle class="spray" cx="18" cy="-3" r="1.8" fill="#7a5636" style="animation-delay: -0.45s"/>
-    <g class="body">
-      <path d="M-24 -20 C-42 -26 -48 -40 -40 -50" fill="none" stroke="\${fur}" stroke-width="6" stroke-linecap="round"/>
-      <path d="M-14 -10 v10 M-4 -9 v9" stroke="\${MASK}" stroke-width="5" stroke-linecap="round"/>
-      <g transform="rotate(13 0 -14)">
-        <ellipse cx="-2" cy="-17" rx="27" ry="10" fill="\${fur}"/>
-        <ellipse cx="0" cy="-13" rx="20" ry="4.5" fill="\${cream}"/>
-      </g>
-      <path class="scratch" d="M18 -9 l12 9" fill="none" stroke="\${fur}" stroke-width="5" stroke-linecap="round"/>
-      <path class="scratch2" d="M13 -10 l12 10" fill="none" stroke="\${MASK}" stroke-width="4.5" stroke-linecap="round"/>
-      \${head(30, -8, fur, cream, false)}
-    </g>\`;
-
-  const sleeper = (fur, cream) => \`
+  const sleeper = (fur, cream, z) => \`
     <ellipse class="shadow" cx="0" cy="2" rx="26" ry="5"/>
     <g class="body">
       <path d="M-20 -8 C-36 -6 -36 -22 -22 -22" fill="none" stroke="\${fur}" stroke-width="6" stroke-linecap="round"/>
@@ -603,7 +573,7 @@ export const FACE_EXAMPLES_TEXT = `## single.html
       </g>
       \${head(16, -10, fur, cream, true)}
     </g>
-    <text class="zzz" x="26" y="-26">z</text>\`;
+    \${z === false ? '' : '<text class="zzz" x="26" y="-26">z</text>'}\`;
 
   // Up on its hind legs: a long slim body leaning forward, a thick tail on the ground, short arms, the head low.
   const upright = (fur, cream) => \`
@@ -633,134 +603,182 @@ export const FACE_EXAMPLES_TEXT = `## single.html
 
   const POSE = {
     working: runner,
-    digging: digger,
     idle: sleeper,
-    stopped: sleeper,
+    stopped: (fur, cream) => sleeper(fur, cream, false),
     waits: (fur, cream) => sitter(fur, cream, false),
     starting: (fur, cream) => sitter(fur, cream, true),
     'needs-you': waver,
   };
 
   face(({ ferrets, needsYou, width, height, dark, still, phone }) => {
-    const [step] = state('step', 0);
+    const [tick] = state('tick', 0);
     const w = Math.max(width, 300);
     const h = Math.max(height, 300);
-    // The ones drawn one by one: those that need the person first, then the working, waiting and sleeping ones; the rest are a heap.
-    const byNeed = [...ferrets].sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || a.id - b.id);
-    const drawn = byNeed.slice(0, ONE_BY_ONE);
-    const heap = byNeed.slice(ONE_BY_ONE);
+    const narrow = phone || w < 600;
+    const short = name => (name.length > 10 ? \`\${name.slice(0, 9)}…\` : name);
+    const byId = (a, b) => a.id - b.id;
+    const needing = ferrets.filter(f => f.state === 'needs-you').sort(byId);
+    const working = ferrets.filter(f => f.state === 'working').sort(byId);
+    const quiet = ferrets.filter(f => f.state !== 'needs-you' && f.state !== 'working').sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || a.id - b.id);
+    // Who is drawn on the lawn: the lanes of the runners are kept (2 on a phone, 3 on a laptop), the other places go first to the ones that
+    // need the person, then to the waiting ones, then to the sleeping and stopped ones when places are left. A working one is never drawn sitting.
+    const cap = narrow ? 8 : 14;
+    const runners = working.slice(0, narrow ? 2 : 3);
+    const places = Math.max(0, cap - runners.length);
+    const named = needing.slice(0, places);
+    const waiting = quiet.filter(f => f.state === 'waits' || f.state === 'starting');
+    const sleeping = quiet.filter(f => f.state === 'idle' || f.state === 'stopped');
+    const waitSit = waiting.slice(0, Math.max(0, places - named.length));
+    const sleepSit = sleeping.slice(0, Math.max(0, places - named.length - waitSit.length));
+    const sitters = [...sleepSit, ...waitSit];
+    const heap = [...needing.slice(named.length), ...working.slice(runners.length), ...waiting.slice(waitSit.length), ...sleeping.slice(sleepSit.length)];
     const drawnHeap = heap.slice(0, HEAP_DRAWN);
-    const everyWaving = ferrets.filter(f => f.state === 'needs-you');
-    const moreWaving = everyWaving.length - drawn.filter(f => f.state === 'needs-you').length;
-    // The words say what is so: the sleepers are "asleep", the others that did not fit are "awake".
-    const sleepers = heap.filter(f => f.state === 'idle' || f.state === 'stopped').length;
-    const heapWords = [
-      moreWaving > 0 ? \`and \${moreWaving} more need you\` : '',
-      sleepers > 0 ? \`\${sleepers} asleep\` : '',
-      heap.length - sleepers - Math.max(0, moreWaving) > 0 ? \`\${heap.length - sleepers - Math.max(0, moreWaving)} more awake\` : '',
-    ]
-      .filter(Boolean)
-      .join(' · ');
     const hidden = heap;
+    // The words of the bar: who else needs the person (some names, then "and N more"), then the quiet ones that did not fit.
+    const needRest = needing.length - named.length;
+    const restNames = needing.slice(named.length, named.length + (narrow ? 2 : 3)).map(f => short(f.name));
+    const needLine = needRest > 0 ? \`\${restNames.join(', ')}\${needRest > restNames.length ? \` and \${needRest - restNames.length} more\` : ''} need you\` : '';
+    const inHeap = (...states) => heap.filter(f => states.includes(f.state)).length;
+    const countLine = [
+      [inHeap('working'), 'working'],
+      [inHeap('waits', 'starting'), 'waiting'],
+      [inHeap('idle'), 'asleep'],
+      [inHeap('stopped'), 'stopped'],
+    ]
+      .filter(([n]) => n > 0)
+      .map(([n, word]) => \`\${n} \${word}\`)
+      .join(' · ');
+    const heapWords = [needLine, countLine].filter(Boolean).join(' · ');
+    const barLines = [needLine, countLine, 'tap to see them'].filter(Boolean);
+    const pillH = 12 + 17 * barLines.length;
+
+    // THE RULE: every drawn ferret has a place of its own that no other ferret's body, name or bubble can enter.
+    // A runner is alone in a lane (a band across the whole lawn); the others stand in cells of a row, one ferret to a cell.
+    const cellMin = narrow ? 112 : 150;
+    const cols = Math.max(1, Math.floor((w - 16) / cellMin));
+    const sitList = [...sitters, ...named];
+    const sitRows = [];
+    if (sitList.length > 0) {
+      const rowsN = Math.ceil(sitList.length / cols);
+      const base = Math.floor(sitList.length / rowsN);
+      const extra = sitList.length - base * rowsN;
+      let at = 0;
+      for (let r = 0; r < rowsN; r += 1) {
+        const n = base + (r >= rowsN - extra ? 1 : 0);
+        sitRows.push(sitList.slice(at, at + n));
+        at += n;
+      }
+    }
+    const rows = [];
+    for (let i = 0; i < Math.max(sitRows.length, runners.length); i += 1) {
+      if (i < sitRows.length) rows.push({ lane: false, group: sitRows[i] });
+      if (i < runners.length) rows.push({ lane: true, group: [runners[i]] });
+    }
+    const sFar = narrow ? 0.62 : 0.8;
+    const sNear = narrow ? 0.85 : 1.15;
+    const sizeOf = r => (rows.length <= 1 ? sNear : sFar + ((sNear - sFar) * r) / (rows.length - 1));
+    const kOf = s => Math.min(1, s * 1.05);
+    // How far a body reaches above its feet, by pose; a bubble adds its own height on top.
+    const bodyUp = (pose, s) => (pose === 'needs-you' ? 100 * s : pose === 'working' ? 50 * s : pose === 'idle' || pose === 'stopped' ? 46 * s : 88 * s);
+    const upOf = (f, s) => bodyUp(f.state, s) + (f.state === 'needs-you' ? 30 * kOf(s) + 6 : 4);
+    const downOf = s => 36 + 4 * s;
+    const GAP = 10;
+
     const TOP = 60; // our three buttons stand at the top right: nothing is written above this
     const SKY = Math.round(clamp(h * 0.27, 120, 170));
     const legendBottom = TOP + 36 + 14 + LEGEND.length * 15;
-    const heapCols = Math.max(3, Math.floor((w - 24) / 58));
-    const heapZone = hidden.length === 0 ? 0 : Math.ceil(drawnHeap.length / heapCols) * 56 + 44;
-    // The lawn: feet of the far ferrets stand at LT, of the near ones at LB. Nothing is a row.
-    const LT = ferrets.length === 0 ? SKY + 76 : Math.max(SKY + 76, legendBottom + 66);
-    const H = Math.round(Math.max(h, LT + 430 + heapZone));
-    const LB = H - heapZone - 26;
-    const pad = 72;
-    const heapTop = LB + 10;
-    const depth = y => clamp((y - LT) / Math.max(1, LB - LT), 0, 1);
-    const sizeAt = y => (phone || w < 600 ? 0.62 + 0.52 * depth(y) : 0.8 + 0.7 * depth(y));
-
-    // A place for each ferret that is the same every time: an evenly spread throw (no grid), by the ferret's rank among the drawn ones.
-    const rank = new Map([...drawn].sort((a, b) => a.id - b.id).map((f, at) => [f.id, at]));
-    const home = f => {
-      const at = rank.get(f.id) ?? 0;
-      return [pad + frac(0.5 + 0.7548776662 * (at + 1)) * (w - 2 * pad), LT + frac(0.5 + 0.5698402909 * (at + 1)) * (LB - LT)];
-    };
-    // The burrow: a working ferret goes in and out of it now and then.
-    const burrow = [Math.round(w * 0.12), LT + 4];
-    // Where a working ferret goes at step k: a place of its own over the whole lawn, sometimes the burrow.
-    const waypoint = (f, k) => {
-      if (k <= 0) return home(f);
-      if (scatter(f.id * 17 + k * 5.3) < 0.2) return burrow;
-      return [pad + scatter(f.id * 31 + k * 2.9 + 5) * (w - 2 * pad), LT + scatter(f.id * 47 + k * 4.1 + 9) * (LB - LT)];
-    };
-
-    const label = (f, size, named) => {
-      const name = f.name.length > 11 ? \`\${f.name.slice(0, 10)}…\` : f.name;
-      const box = Math.round(name.length * 6.6 + 34);
-      return \`<g class="\${named ? 'lab-on' : 'lab-off'}" transform="translate(0 \${Math.round(10 + 4 * size)})"><rect class="label-box" x="\${-box / 2}" y="0" width="\${box}" height="20" rx="10"/>
-        <circle class="ldot" cx="\${-box / 2 + 12}" cy="10" r="4"/>
-        <text class="label" x="\${-box / 2 + 22}" y="14">\${esc(name)}</text></g>\`;
-    };
-
-    // One ferret at a place: its drawing flips to face the way it goes, its label never does. \`loud\` = it names itself and asks aloud.
-    const draw = (f, x, y, size, way, pose, loud, small) => {
-      const [fur, cream] = f.state === 'stopped' ? STOPPED : FUR[f.id % FUR.length];
-      const delay = (steady(\`\${f.name}d\`) * 1.4).toFixed(2);
-      const k = Math.min(1, size * 1.05).toFixed(2);
-      const sign =
-        f.state !== 'needs-you'
-          ? ''
-          : loud
-            ? \`<g transform="translate(0 \${Math.round(-100 * size)}) scale(\${k})">
-               <rect class="bubble" x="-44" y="-30" width="88" height="26" rx="13"/>
-               <path class="bubble" d="M-6 -4 l6 9 l6 -9"/>
-               <text class="bubble-text" x="0" y="-12">I need you!</text>
-               <g class="pulse" transform="translate(58 -17)"><circle class="badge" r="10"/><text class="badge-text" y="5">!</text></g>
-             </g>\`
-            : \`<g transform="translate(0 \${Math.round(-104 * size)}) scale(\${k})"><g class="pulse"><circle class="badge" r="10"/><text class="badge-text" y="5">!</text></g></g>\`;
-      const showDot = f.state !== 'needs-you' && !small;
-      return \`<g class="ferret \${f.state}" data-open="\${f.id}" role="button" tabindex="0"
-          aria-label="\${esc(says(f))}" transform="translate(\${Math.round(x)} \${Math.round(y)})">
-        <rect class="hit" x="-46" y="\${Math.round(-100 * size)}" width="92" height="\${Math.round(100 * size + (small ? 8 : 34))}" rx="12"/>
-        <g transform="scale(\${(way * size).toFixed(2)} \${size.toFixed(2)})" style="animation-delay: -\${delay}s">\${POSE[pose](fur, cream)}</g>
-        \${sign}
-        \${showDot ? \`<circle class="sdot" cx="0" cy="\${Math.round(9 + 4 * size)}" r="4"/>\` : ''}
-        \${small ? '' : label(f, size, loud)}
-      </g>\`;
-    };
-
-    const placed = [];
-    let named = 0;
-    drawn.forEach(f => {
-      const [hx, hy] = home(f);
-      let x = hx;
-      let y = hy;
-      let way = hx < w / 2 ? 1 : -1;
-      let pose = f.state;
-      if (f.state === 'working' && !still) {
-        // Run to the next place over the lawn in 2.5 to 4.5 s (the step is 5 s), then dig there until the next step.
-        const [tx, ty] = waypoint(f, step);
-        const [px, py] = waypoint(f, step - 1);
-        const secs = clamp(Math.hypot(tx - px, ty - py) / 170, 2.5, 4.5);
-        x = glide(\`x\${f.id}\`, tx, secs);
-        y = glide(\`y\${f.id}\`, ty, secs);
-        way = tx > px + 1 ? 1 : tx < px - 1 ? -1 : way;
-        pose = Math.hypot(tx - x, ty - y) > 2 ? 'working' : 'digging';
-      } else if (f.state === 'working') {
-        pose = 'digging';
-      }
-      const loud = f.state === 'needs-you' && named < NAMED;
-      if (loud) named += 1;
-      placed.push({ f, x: clamp(x, pad, w - pad), y, way, pose, loud });
+    const LT = ferrets.length === 0 ? SKY + 76 : legendBottom + 14;
+    let cursor = LT;
+    const geo = rows.map((row, r) => {
+      const s = sizeOf(r);
+      const y = cursor + Math.max(...row.group.map(f => upOf(f, s)));
+      cursor = y + downOf(s) + GAP;
+      return { s, y };
     });
-    // The ones in the heap near the bottom: small, close together, and a number.
+    const lawnEnd = cursor;
+    const heapCols = Math.max(3, Math.floor((w - 24) / 58));
+    const heapTop = lawnEnd + 6;
+    const moreWords = heap.length > drawnHeap.length ? \`and \${heap.length - drawnHeap.length} more\` : '';
+    const heapZone = heap.length === 0 ? 0 : pillH + 16 + Math.ceil(drawnHeap.length / heapCols) * 62 + 16 + (moreWords ? 24 : 0);
+    const H = Math.round(Math.max(h, lawnEnd + heapZone + 24, SKY + 200));
+
+    const pad = narrow ? 56 : 72;
+    const lane = w - 2 * pad;
+    const placed = [];
+    rows.forEach((row, r) => {
+      const { s, y } = geo[r];
+      if (row.lane) {
+        // Sideways along its lane at a pace of its own, a turn at each end, never standing still: each second it goes on to where it will be.
+        const f = row.group[0];
+        const pace = (narrow ? 0.8 : 1) * (50 + 45 * scatter(f.id * 3.1));
+        const phase = scatter(f.id * 5.7) * 2 * lane;
+        const at = k => lane - Math.abs((((k * pace + phase) % (2 * lane)) + 2 * lane) % (2 * lane) - lane);
+        const to = pad + at(tick + 1);
+        const from = pad + at(tick);
+        placed.push({ f, x: still ? from : glide(\`x\${f.id}\`, to, 1), y, s, way: to >= from ? 1 : -1, pose: 'working' });
+      } else {
+        const m = 8;
+        const cell = (w - 2 * m) / row.group.length;
+        row.group.forEach((f, i) => {
+          const spare = Math.max(0, Math.min(14, (cell - 124) / 2 - 6));
+          const x = m + (i + 0.5) * cell + (f.state === 'needs-you' ? -10 * s : 0) + (steady(\`\${f.name}j\`) - 0.5) * 2 * spare;
+          placed.push({ f, x, y, s, way: f.id % 2 === 0 ? 1 : -1, pose: f.state });
+        });
+      }
+    });
+    // The ones in the heap, small, close together at the bottom, under the bar. They have no name, no bubble.
     drawnHeap.forEach((f, at) => {
       const col = at % heapCols;
       const x = 34 + col * ((w - 68) / Math.max(1, heapCols - 1)) + (steady(\`\${f.name}px\`) - 0.5) * 8;
-      const y = heapTop + 44 + Math.floor(at / heapCols) * 56 + (steady(\`\${f.name}py\`) - 0.5) * 8;
-      placed.push({ f, x, y, way: col % 2 === 0 ? 1 : -1, pose: f.state === 'needs-you' ? 'needs-you' : f.state === 'working' ? 'working' : f.state, loud: false, small: true, heapFerret: true });
+      const y = heapTop + 2 + pillH + 62 + Math.floor(at / heapCols) * 62;
+      placed.push({ f, x, y, s: 0.5, way: col % 2 === 0 ? 1 : -1, pose: f.state, small: true });
     });
+
+    const label = (f, s) => {
+      const name = short(f.name);
+      const box = Math.round(name.length * 6.6 + 34);
+      return \`<g transform="translate(0 \${Math.round(10 + 4 * s)})"><rect class="label-box" x="\${-box / 2}" y="0" width="\${box}" height="20" rx="10"/>
+        <circle class="ldot" cx="\${-box / 2 + 12}" cy="10" r="4"/>
+        <text class="label" x="\${-box / 2 + 22}" y="14">\${esc(name)}</text></g>\`;
+    };
+    // The body of one ferret: its drawing flips to face the way it goes. A running one leaves three puffs of dust behind it.
+    const body = one => {
+      const { f, x, y, s, way, pose } = one;
+      const [fur, cream] = f.state === 'stopped' ? STOPPED : FUR[f.id % FUR.length];
+      const delay = (steady(\`\${f.name}d\`) * 1.4).toFixed(2);
+      const puffs =
+        pose === 'working' && !one.small && !still
+          ? [0, 1, 2].map(i => \`<circle cx="\${Math.round(-way * (46 + i * 24) * s)}" cy="\${Math.round(-(6 + i * 6) * s)}" r="\${((11 - i * 2.5) * s).toFixed(1)}" fill="rgba(140,104,66,\${(0.8 - i * 0.2).toFixed(2)})"/>\`).join('')
+          : '';
+      return \`<g class="ferret \${f.state}" data-open="\${f.id}" role="button" tabindex="0" aria-label="\${esc(says(f))}" transform="translate(\${Math.round(x)} \${Math.round(y)})">
+        <rect class="hit" x="\${Math.round(-52 * s)}" y="\${Math.round(-bodyUp(pose, s))}" width="\${Math.round(104 * s)}" height="\${Math.round(bodyUp(pose, s) + 8)}" rx="12"/>
+        \${puffs}
+        <g transform="scale(\${(way * s).toFixed(2)} \${s.toFixed(2)})" style="animation-delay: -\${delay}s">\${POSE[pose](fur, cream)}</g>
+      </g>\`;
+    };
+    // The name and the bubble of one ferret, drawn in a layer above every body.
+    const tag = one => {
+      const { f, x, y, s } = one;
+      const k = kOf(s).toFixed(2);
+      const sign =
+        f.state === 'needs-you'
+          ? \`<g transform="translate(0 \${Math.round(-100 * s)}) scale(\${k})">
+               <rect class="bubble" x="-44" y="-30" width="88" height="26" rx="13"/>
+               <path class="bubble" d="M-6 -4 l6 9 l6 -9"/>
+               <text class="bubble-text" x="0" y="-12">I need you!</text>
+               <g transform="translate(58 -17)"><g class="pulse"><circle class="badge" r="10"/><text class="badge-text" y="5">!</text></g></g>
+             </g>\`
+          : '';
+      return \`<g class="tag \${f.state}" data-open="\${f.id}" aria-hidden="true" transform="translate(\${Math.round(x)} \${Math.round(y)})">\${sign}\${label(f, s)}</g>\`;
+    };
     placed.sort((a, b) => a.y - b.y);
-    const bodies = placed
-      .map(one => draw(one.f, one.x, one.y, one.small === true ? 0.5 : sizeAt(one.y), one.way, one.pose === 'digging' ? 'digging' : one.pose, one.loud, one.small === true))
-      .join('');
+    const bodies = placed.map(body).join('');
+    const tags = placed.filter(one => one.small !== true).map(tag).join('');
+    const stripBottom = heapTop + 2 + pillH + 62 + Math.floor((drawnHeap.length - 1) / heapCols) * 62;
+    const pillSvg =
+      heap.length === 0
+        ? ''
+        : \`<g class="heapbox" data-tap="heap" role="button" tabindex="0" aria-label="\${heapWords}. Tap to see them"><rect class="pill" x="8" y="\${Math.round(heapTop + 2)}" width="\${w - 16}" height="\${pillH}" rx="16"/>\${barLines.map((line, at) => \`<text class="heap" x="20" y="\${Math.round(heapTop + 20 + at * 17)}">\${line}</text>\`).join('')}</g>\${moreWords ? \`<text class="heap" x="20" y="\${Math.round(stripBottom + 28)}">\${moreWords}</text>\` : ''}\`;
 
     // Tufts of grass, one path: a few dozen small arcs that stay where they are.
     let tufts = '';
@@ -773,7 +791,7 @@ export const FACE_EXAMPLES_TEXT = `## single.html
     for (let px = 6; px < w; px += 22) posts.push(\`M\${px} \${SKY - 6} v34 h9 v-34 z\`);
     const count = needsYou === 0 ? 'All quiet' : \`\${needsYou} \${needsYou === 1 ? 'needs' : 'need'} you\`;
     const countBox = Math.round(count.length * 7.4 + (needsYou === 0 ? 24 : 36));
-    const legendBox = Math.round(Math.max(...LEGEND.map(line => line.length)) * 5.6 + 22);
+    const legendBox = Math.round(Math.max(...LEGEND.map(line => line.length)) * 6.1 + 24);
     // The corner of the screen right-hand top belongs to the app's own button: nothing of ours under it.
     const sunX = w < 600 ? Math.round(w * 0.7) : w - 200;
 
@@ -811,15 +829,15 @@ export const FACE_EXAMPLES_TEXT = `## single.html
         <circle class="leaf" cx="\${Math.round(w * 0.88)}" cy="\${SKY - 56}" r="30"/>
         <circle class="leaf2" cx="\${Math.round(w * 0.88) - 22}" cy="\${SKY - 40}" r="22"/>
         <circle class="leaf2" cx="\${Math.round(w * 0.88) + 22}" cy="\${SKY - 38}" r="22"/>
-        <ellipse class="mound" cx="\${burrow[0]}" cy="\${burrow[1] + 2}" rx="40" ry="12"/>
-        <ellipse class="hole" cx="\${burrow[0]}" cy="\${burrow[1]}" rx="15" ry="7"/>
         <rect class="pill" x="10" y="\${TOP}" width="\${countBox}" height="28" rx="14"/>
         \${needsYou === 0 ? '' : \`<circle class="badge" cx="26" cy="\${TOP + 14}" r="6"/>\`}
         <text class="pill-text" x="\${needsYou === 0 ? 22 : 38}" y="\${TOP + 19}">\${count}</text>
         \${ferrets.length === 0 ? '' : \`<rect class="pill" x="10" y="\${TOP + 36}" width="\${legendBox}" height="\${14 + LEGEND.length * 15}" rx="12"/>\${LEGEND.map((line, at) => \`<text class="legend" x="20" y="\${TOP + 52 + at * 15}">\${line}</text>\`).join('')}\`}
         \${ferrets.length === 0 ? \`<text class="quiet" x="\${w / 2}" y="\${SKY + 110}">No ferrets yet. Start one and it moves in here.</text>\` : ''}
-        \${hidden.length === 0 ? '' : \`<g class="heapbox" data-tap="heap" role="button" tabindex="0" aria-label="\${heapWords}. Tap to see them"><rect class="hit" x="0" y="\${Math.round(heapTop)}" width="\${w}" height="\${heapZone}"/><text class="heap" x="16" y="\${Math.round(heapTop + 22)}">\${heapWords} · tap to see them</text></g>\`}
+        \${hidden.length === 0 ? '' : \`<g class="heapbox" data-tap="heap" aria-hidden="true"><rect class="hit" x="0" y="\${Math.round(heapTop)}" width="\${w}" height="\${heapZone}"/></g>\`}
         \${bodies}
+        \${tags}
+        \${pillSvg}
       </svg>
     </main>\`;
   });
