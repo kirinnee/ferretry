@@ -261,7 +261,7 @@ export class PacedTurnWatcher implements SessionTurnWatcher {
         this.ports.pane(session.id),
         this.questionOpen(session.id),
       ]);
-      look = { transcript, pane, questionOpen };
+      look = { transcript, pane, questionOpen, nowMs };
     }
     const before = this.previous.get(session.id);
     const lookedBeforeMs = this.lookedAt.get(session.id);
