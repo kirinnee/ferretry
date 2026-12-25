@@ -294,7 +294,13 @@ test('decision 18: the seam offers deliver, queue (U3), interrupt, transcript an
     'transcript',
     'transcriptBytes',
   ]);
-  expect(Object.keys(f.seam.transcript).sort()).toEqual(['find', 'follow', 'read', 'readCovering']);
+  expect(Object.keys(f.seam.transcript).sort()).toEqual([
+    'find',
+    'follow',
+    'newerConversations',
+    'read',
+    'readCovering',
+  ]);
 });
 
 test('decision 18: a ferret that stopped since has no pane to act on', async () => {
@@ -351,6 +357,29 @@ test('decision 18: a harness with no readCovering reads the whole conversation, 
     covered: true,
   });
   expect(reads).toEqual([[f.id]]);
+});
+
+test('a harness’s own newerConversations is bound to this ferret, and one that has none names no conversation', async () => {
+  const f = await running();
+  const since = '2026-11-07T00:00:00.000Z' as never;
+  const asked: unknown[][] = [];
+  (f.harness as { transcript: unknown }).transcript = {
+    read: async () => [],
+    newerConversations: async (...args: unknown[]) => {
+      asked.push(args);
+      return ['conv-2'];
+    },
+    follow: async function* () {},
+    find: async () => undefined,
+  };
+  expect(await f.seam.transcript.newerConversations?.(since)).toEqual(['conv-2']);
+  expect(asked).toEqual([[f.id, since]]);
+  (f.harness as { transcript: unknown }).transcript = {
+    read: async () => [],
+    follow: async function* () {},
+    find: async () => undefined,
+  };
+  expect(await f.seam.transcript.newerConversations?.(since)).toEqual([]);
 });
 
 test('decision 18: a ferret’s own seam reads only ITS OWN transcript, never another ferret’s', async () => {
