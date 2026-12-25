@@ -47,6 +47,53 @@ export const isTiny = (task: Pick<Task, 'work'>): boolean => task.work.triage?.s
 
 /** How much of the ferret's words stands on the item: a last line can be a whole report, which stays in the chat. */
 const MAX_WORDS = 1_200;
+/** A line of the ferret's words that warns of something: it is kept when the rest is cut. */
+const WARNING =
+  /\b(?:not|never|no|warn(?:s|ing)?|careful|caution|beware|caveat|unchecked|must|only|except|risk|known)\b/iu;
+
+/** The end of a sentence: a full stop, a question or an exclamation mark, and then a space or the end. */
+const SENTENCE_END = /[.!?](?=\s|$)/gu;
+
+/**
+ * The ferret's own words as the owner reads them: no raw marks of its message (code blocks are left out, backticks, emphasis, heading and quote marks
+ * stripped), its lines kept as lines, and, when too long, cut at the end of a sentence with the lines that warn of something kept after it, never one
+ * line cut in the middle of a word.
+ */
+export const plainWords = (words: string, max: number = MAX_WORDS): string => {
+  const lines = words
+    .replace(/```[\s\S]*?(?:```\n?|$)/gu, '')
+    .split('\n')
+    .map(line =>
+      line
+        .replace(/^\s{0,3}(?:#{1,6}|>)\s*/u, '')
+        .replace(/(\*\*|__|`)/gu, '')
+        .replace(/\s+/gu, ' ')
+        .trim(),
+    )
+    .filter((line, at, all) => line !== '' || (at > 0 && all[at - 1] !== ''));
+  const whole = lines.join('\n').trim();
+  if (whole.length <= max) return whole;
+  const sentenceCut = (text: string, limit: number): string => {
+    const head = text.slice(0, limit);
+    let end = -1;
+    for (const match of head.matchAll(SENTENCE_END)) end = (match.index ?? 0) + 1;
+    return end > limit / 3 ? head.slice(0, end) : clipAtWord(text, limit);
+  };
+  const warnings = lines.filter(line => WARNING.test(line) && line !== '');
+  const room = Math.floor(max * 0.7);
+  const head = sentenceCut(whole, room);
+  const kept: string[] = [];
+  let used = head.length;
+  for (const line of warnings) {
+    if (head.includes(line)) continue;
+    const piece = sentenceCut(line, 240);
+    if (used + piece.length + 2 > max || kept.length >= 4) break;
+    kept.push(piece);
+    used += piece.length + 2;
+  }
+  return kept.length === 0 ? head : `${head}\n${kept.join('\n')}`;
+};
+
 /** What the owner reads under the title. */
 export const resultWords = (record: ResultRecord): { readonly premise: string; readonly context: string } => ({
   premise: [
@@ -59,10 +106,7 @@ export const resultWords = (record: ResultRecord): { readonly premise: string; r
           ? 'Finished without a loop.'
           : `You asked for a loop. None could run: ${NO_LOOP_WHY[record.askedLoopNone]}.`,
   ].join(' '),
-  context:
-    record.words === ''
-      ? ''
-      : `${record.by} says: ${record.words.length > MAX_WORDS ? clipAtWord(record.words, MAX_WORDS) : record.words}`,
+  context: record.words === '' ? '' : `${record.by} says: ${plainWords(record.words)}`,
 });
 
 /** When its last work began and when that was finished; `undefined` while it is not. */
