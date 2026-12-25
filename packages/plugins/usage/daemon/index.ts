@@ -56,6 +56,7 @@ import { BudgetService, type BudgetNotice } from './lib/budget/service.ts';
 import { SpendMeter, type SpendMeterPorts } from './lib/budget/meter.ts';
 import { budgetAlternative, budgetedLogins } from './lib/budget/state.ts';
 import { budgetNoticeText } from './lib/budget/notice.ts';
+import { budgetNoticesOnAsks } from './lib/budget/notices-asks.ts';
 import { serialExecutor, type TurnUsageSource } from './lib/ports.ts';
 import { PerformanceProfiler } from './lib/performance/profiler.ts';
 import { PerformanceRecorder } from './lib/performance/recorder.ts';
@@ -297,6 +298,7 @@ export default implementDaemon(manifest, {
           stopped: notice.stopped.map(({ id, name }) => ({ id, name })),
         });
       },
+      notices: budgetNoticesOnAsks(() => uses.asks.current()),
       remember: async holds => {
         await pauses.write(holds);
         pauseRecordDamaged = false;

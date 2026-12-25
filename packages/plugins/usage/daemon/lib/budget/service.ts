@@ -33,6 +33,8 @@ import { instantFromEpochMs } from '@ferretry/std';
 import type { BudgetPeriod, LoginBudget, Pause } from '../../../contract/index.ts';
 import { budgetStopReason } from '../../../contract/index.ts';
 import type { SpendMeter } from './meter.ts';
+import { hardCents } from './notice.ts';
+import { staleNoticeRefs } from './notice-standing.ts';
 import {
   type BudgetedLogin,
   budgetView,
@@ -109,11 +111,24 @@ export interface BudgetServicePorts {
   notify(notice: BudgetNotice): Promise<void>;
   /** The holds last published, kept so a restart starts from them; `undefined` when it cannot be kept. */
   readonly remember?: (holds: Readonly<Record<string, Pause>>) => Promise<void>;
-  /** The (login, period, period start) keys the owner was already told about. */
+  /**
+   * The owner's OPEN limit notices (the Asks items under the `budget:` key), to close the ones whose limit no longer holds
+   * (`notice-standing.ts`). Only open ones are listed: what the owner answered or dismissed is never touched. Absent: none are closed.
+   */
+  readonly notices?: {
+    open(): Promise<readonly { readonly ref: string; readonly id: string }[]>;
+    close(id: string): Promise<void>;
+  };
+  /** The (login, period, period start, hard limit) keys the owner was already told about. */
   readonly told: { read(): Promise<readonly string[]>; write(keys: readonly string[]): Promise<void> };
 }
 
-const toldKey = (login: string, period: BudgetPeriod, startMs: number): string =>
+/** One per hard limit: after a raise, a second hit of the NEW limit in the same period is a new notice (the date stays the third part). */
+const toldKey = (login: string, period: BudgetPeriod, startMs: number, hardUsd: number): string =>
+  `${login}|${period}|${instantFromEpochMs(startMs)}|${String(hardCents(hardUsd))}`;
+
+/** What an earlier build wrote, without the limit: it covers the limit the login is past when this build first sees it. */
+const legacyToldKey = (login: string, period: BudgetPeriod, startMs: number): string =>
   `${login}|${period}|${instantFromEpochMs(startMs)}`;
 
 export class BudgetService {
@@ -221,6 +236,26 @@ export class BudgetService {
         if (state.level === 'over_hard') await this.#enforce(state, holds).catch(() => undefined);
       }
     }
+    await this.#settleNotices(states).catch(() => undefined);
+  }
+
+  /**
+   * Close the owner's limit notices that are no longer true. Read from the items themselves on every tick (not from an event), so a
+   * restart between the raise and the close leaves nothing open; `staleNoticeRefs` names only what it KNOWS is over.
+   */
+  async #settleNotices(states: ReadonlyMap<string, LoginBudgetState>): Promise<void> {
+    const notices = this.ports.notices;
+    if (notices === undefined) return;
+    const open = await notices.open();
+    if (open.length === 0) return;
+    const stale = new Set(
+      staleNoticeRefs(
+        open.map(row => row.ref),
+        states,
+        this.ports.meter.measured,
+      ),
+    );
+    for (const row of open) if (stale.has(row.ref)) await notices.close(row.id).catch(() => undefined);
   }
 
   /** Stop what runs on a login past its hard limit, and tell the owner once per period. */
@@ -244,11 +279,18 @@ export class BudgetService {
         () => failed.push(session),
       );
     }
-    const key = toldKey(state.id, period, over.span.startMs);
+    const key = toldKey(state.id, period, over.span.startMs, over.limit.hard);
     if (this.#told.has(key)) return;
     const told = await this.ports.told.read().catch((): readonly string[] => []);
     if (told.includes(key)) {
       this.#told.add(key);
+      return;
+    }
+    // Told by an earlier build, which kept no limit in the key: that notice is the one for the limit the login is past now, so it is
+    // NOT said twice at an update. The record is carried over with the new key beside the old one, and a later, different limit is new.
+    if (told.includes(legacyToldKey(state.id, period, over.span.startMs))) {
+      this.#told.add(key);
+      await this.ports.told.write([...told, key]).catch(() => undefined);
       return;
     }
     // What an earlier tick of this period stopped, when its notice did not go: a ferret stopped then is no longer running
