@@ -85,6 +85,8 @@ export const INVENTORY_ROUTE = 'GET /v1/plugins';
 export const HEALTH_ROUTE = 'GET /v1/health';
 /** Gate's grants read (`GET /v1/grants`): authenticated, not capability-gated, behind the unlock. */
 const GRANTS_PATH = '/v1/grants';
+/** Device Sync's stream: its keeper knows the lock, rests by itself and dials when the page wakes or a person asks. */
+const DEVICE_SYNC_ROUTE = 'GET /v1/sync';
 /** The package that owns the grants read: the shell's own read admits as it, caller and owner alike. */
 const GATE_PACKAGE = 'gate';
 
@@ -1467,10 +1469,11 @@ export class DaemonClient {
     params: Readonly<Record<string, string>>,
     listeners: SocketListeners,
     query?: Readonly<Record<string, string>>,
+    pressed = false,
   ): TransportSocket {
     if (listeners.confirm === true)
       return confirmedSocket(
-        next => this.#socket(caller, key, params, next, query),
+        next => this.#socket(caller, key, params, next, query, true),
         (first, resend, signal) => this.#confirmed('explicit', first, resend, signal),
         listeners,
       );
@@ -1481,8 +1484,12 @@ export class DaemonClient {
     // the LIVE list has answered (or closes as paused if that list says no), so a view that opens its socket in an
     // effect on a reload is never thrown at while the live read is still on its way.
     // A reconnect's re-read is waited for too (§3 above): the held list says nothing about the build now answering.
-    if (this.#socketsHeld() || this.#inventory?.kind === 'unreadable')
-      return this.#deferSocket(caller, owner, key, params, listeners, query);
+    // A machine that wants its unlock refuses every stream, and a view that is refused dials again on its own clock for as long
+    // as the page is open. So a stream waits here too, and opens the moment the unlock is given. Not one a person pressed
+    // for (its refusal brings the prompt), and not Device Sync's, which rests by itself and asks when the page wakes.
+    const waitsForUnlock = !pressed && key !== DEVICE_SYNC_ROUTE;
+    if (this.#socketsHeld() || this.#inventory?.kind === 'unreadable' || (waitsForUnlock && this.#locked()))
+      return this.#deferSocket(caller, owner, key, params, listeners, query, waitsForUnlock);
     return this.#openSocket(caller, owner, key, params, listeners, query);
   }
 
@@ -1493,6 +1500,7 @@ export class DaemonClient {
     params: Readonly<Record<string, string>>,
     listeners: SocketListeners,
     query?: Readonly<Record<string, string>>,
+    waitsForUnlock = false,
   ): TransportSocket {
     let inner: TransportSocket | undefined;
     let closed = false;
@@ -1503,7 +1511,11 @@ export class DaemonClient {
     };
     this.#waitingSockets.add(abandon);
     void (async () => {
-      while (this.#socketsHeld() && !this.#stopped) await this.#ready;
+      while (!closed && !this.#stopped) {
+        if (this.#socketsHeld()) await this.#ready;
+        else if (waitsForUnlock && this.#locked()) await this.#unlocked();
+        else break;
+      }
       this.#waitingSockets.delete(abandon);
       if (closed || this.#stopped) return;
       try {
@@ -1528,6 +1540,24 @@ export class DaemonClient {
         inner?.close(code, reason);
       },
     };
+  }
+
+  /** The machine refused something for want of the unlock, and nobody has given it since. */
+  #locked(): boolean {
+    return this.#unasked?.kind === 'unlock';
+  }
+
+  /** Resolves when {@link #unasked} changes next, or the client stops. */
+  async #unlocked(): Promise<void> {
+    await new Promise<void>(resolve => {
+      const over = (): void => {
+        this.#unaskedListeners.delete(over);
+        this.#waitingSockets.delete(over);
+        resolve();
+      };
+      this.#unaskedListeners.add(over);
+      this.#waitingSockets.add(over);
+    });
   }
 
   /** No live list yet, or a reconnect's re-read has not answered. */
