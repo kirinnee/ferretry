@@ -12,7 +12,7 @@ import { harnessFamily, type SendEvidenceReading, type SendEvidenceSource } from
 /** A ferret's conversation as its harness plugin reads it: which harness wrote it, and the reader bound to the ferret. */
 interface EvidenceTranscript {
   readonly harness: TranscriptHarness;
-  readonly reader: Pick<BoundTranscriptReader, 'read' | 'readCovering'>;
+  readonly reader: Pick<BoundTranscriptReader, 'read' | 'readCovering' | 'newerConversations'>;
 }
 
 /**
@@ -76,5 +76,25 @@ export class EntriesSendEvidence implements SendEvidenceSource {
       recent(entry) ? observedInputsOf(observer, entry, ordinal) : [],
     );
     return { readable: covered, inputs };
+  }
+
+  /**
+   * Asked only when the tracker is about to say "proven absent": did the harness go on in ANOTHER conversation of this ferret
+   * since the send (`/clear`)? Then the conversation read above never shows the message. Every doubt answers `true`: the
+   * ferret is not known here, the time is not a time, or the look cannot be made. A harness that never moves by itself offers
+   * no such look, and nothing is doubted.
+   */
+  async movedOn(id: string, since: string): Promise<boolean> {
+    const transcript = await this.transcripts(id).catch(() => undefined);
+    if (transcript === undefined) return true;
+    const look = transcript.reader.newerConversations;
+    if (look === undefined) return false;
+    const from = Date.parse(since) - WINDOW_MARGIN_MS;
+    if (!Number.isFinite(from)) return true;
+    try {
+      return (await look.call(transcript.reader, instantFromEpochMs(from))).length > 0;
+    } catch {
+      return true;
+    }
   }
 }
