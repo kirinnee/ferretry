@@ -1218,7 +1218,8 @@ One that fits in no sentence is given beside the text: a label, a target and a p
 `MAX_AGENDA_TERM_MEANING_LENGTH` characters, the bound a term's meaning has), because an address explains nothing. The daemon writes the
 ones that no always-open part names (the ask, why, where we are, the recommendation) into the item's tab **Links**, and the page
 draws that tab open under where things stand, with name, address and meaning; the papers of an item file (`links.artifacts`) stand there the
-same way. No link is ever in a folded place only. `fy agenda add --link "label=target=meaning"` gives one; `label=target` (new
+same way. A link that stands only in a folded place (the background, a further tab), or only where words are plain (a title, a recommendation, an
+answer), is listed too. One case stays: an item that already has six tabs and no "Where we are" gets them on its first tab, which is folded. `fy agenda add --link "label=target=meaning"` gives one; `label=target` (new
 with meanings) and a bare target (the only form before) are read too, and the `--json-file` form takes
 `{"label", "target", "meaning"}`. The label is read only when it looks like one: a word or two without `/`, `?`, `&`
 or `\`, so a bare target with an `=` of its own (`https://host/page?a=b`) stays a target. A target may hold an `=`

@@ -88,6 +88,10 @@ function fieldsOf(item: AgendaWriting): Field[] {
   return fields;
 }
 
+/** The parts an item draws as plain words: a link written there shows its signs and cannot be pressed. */
+const drawnPlain = ({ name }: Field): boolean =>
+  name === 'title' || name === 'ask' || name === 'recommendation' || name.startsWith('answer "');
+
 /** The words a `terms` entry defines, upper-cased so `oci` defines `OCI`. */
 function definedTerms(item: AgendaWriting): ReadonlySet<string> {
   return new Set((item.terms ?? []).map(entry => entry.term.trim().toUpperCase()));
@@ -290,8 +294,17 @@ export function lintAgendaWriting(item: AgendaWriting): string[] {
     );
   }
 
+  const unlinked = collect(written.filter(drawnPlain), URL);
+  if (unlinked.size > 0) {
+    warnings.push(
+      `addresses (${quoted([...unlinked.keys()])}) in ${whereFound(unlinked)}: a link does not work there; say it in words and put the link into why, context or where we are`,
+    );
+  }
+
   const bare = collect(
-    written.map(field => ({ ...field, text: field.text.replaceAll(NAMED_LINK, ' ') })),
+    written
+      .filter(field => !drawnPlain(field))
+      .map(field => ({ ...field, text: field.text.replaceAll(NAMED_LINK, ' ') })),
     URL,
   );
   if (bare.size > 0) {

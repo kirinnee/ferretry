@@ -419,6 +419,21 @@ describe('the brief, the focus and the ferret’s own words', () => {
     expect(warnings.filter(each => each.startsWith('links without a meaning'))).toHaveLength(1);
   });
 
+  test('a link named only where the page draws plain words, or nothing, is listed: a recommendation, a notice’s ask, a why that says the title again', async () => {
+    const links = [{ label: 'Plan', target: 'https://example.test/pond' }];
+    const listed = [['Links', '- [Plan](<https://example.test/pond>)']];
+    const said = 'Read https://example.test/pond';
+    const picked = await raisedWith('Is the pond plan right?', { recommendation: { decision: said }, links });
+    const notice = await raisedWith('The pond is planned.', {
+      kind: 'info',
+      ask: undefined,
+      howToResolve: said,
+      links,
+    });
+    const again = await raisedWith(said, { why: said, links });
+    expect([picked.tabs, notice.tabs, again.tabs]).toEqual([listed, listed, listed]);
+  });
+
   test('an item whose links are all in its sentences gets no tab for them', async () => {
     const { tabs } = await raisedWith('Is the greenhouse plan right?', {
       why: 'Read [the plan](https://example.test/greenhouse).',

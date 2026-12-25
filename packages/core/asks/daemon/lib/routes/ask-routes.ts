@@ -339,22 +339,23 @@ function headingOf(
 }
 
 /**
- * The links given beside the text (`--link`) that no sentence the page always shows holds already. The background and the ferret's further
- * tabs may be folded, so a link they hold is still listed.
+ * The links given beside the text (`--link`) that no part the page always draws open, AS TEXT, holds already: where things stand, why, and
+ * what the owner is asked to do. A title, a recommendation and an answer are plain words (an address in them is no link), a notice's ask is
+ * not drawn, and the background and the ferret's further tabs may be folded: a link that stands only there is listed.
  */
 function linksBeside(request: Extract<AgendaActionRequest, { action: 'add' }>) {
-  const shown = [
-    request.subject,
-    request.why,
-    request.howToResolve,
-    request.whereWeAre,
-    request.recommendation?.decision,
-    request.recommendation?.why,
-  ]
+  const kind = kindOf(request);
+  const { title, howToResolve } = headingOf(kind, request);
+  // The page leaves a why out that only says the title again, or opens the ask below it.
+  const why = squash(request.why);
+  const repeated = why === squash(title) || squash(howToResolve).startsWith(why);
+  const shown = [request.whereWeAre, repeated ? undefined : request.why, kind === 'notice' ? undefined : howToResolve]
     .filter(text => text !== undefined)
     .join('\n');
   return (request.links ?? []).filter(link => !holds(shown, link.target));
 }
+
+const squash = (text: string): string => text.replaceAll(/\s+/gu, ' ').trim().toLowerCase();
 
 /** Whether the text names this very target: `&F1` is not in `&F12`, nor is `/pull/1` in `/pull/12`. */
 function holds(text: string, target: string): boolean {

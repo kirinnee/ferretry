@@ -60,7 +60,7 @@ const ADD_OPTIONS: readonly VerbOptionDecl[] = [
   { flag: '--impact <point>', help: 'what happens if nobody answers (repeat); --urgency says by when' },
   {
     flag: '-l, --link <label=target=meaning>',
-    help: 'a link that fits in no sentence; best write it in the text: [what it is](address); repeat',
+    help: 'a link that fits in no sentence; best write it into why, the context or where we are: [what it is](address); repeat',
   },
   { flag: '--step <markdown>', help: 'one step the human follows, in order; repeat' },
   { flag: '--body-file <path>', help: '"The full picture", a Markdown file or - for stdin' },

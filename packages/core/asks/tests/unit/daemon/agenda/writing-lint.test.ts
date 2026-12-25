@@ -50,6 +50,18 @@ describe('attention writing lint', () => {
     should(actual[1]).not.match(/either\/or/u);
   });
 
+  it('should say that a link does not work where words are drawn plain, with or without its own words', () => {
+    const actual = lintAgendaWriting({
+      ...clean,
+      recommendation: { decision: 'Take [the plan](https://example.com/plan)', why: 'It is shorter.' },
+    });
+
+    should(actual).have.length(1);
+    should(actual[0]).startWith(
+      'addresses ("https://example.com/plan)") in recommendation: a link does not work there',
+    );
+  });
+
   it('should say nothing about a link that stands in its sentence with its words, whatever its address holds', () => {
     const context =
       'Read [the seed list](https://example.com/seeds/ABC-123/NAS.md) and [the plan](<https://example.com/a>).';
