@@ -1355,6 +1355,7 @@ export class MoneyService implements RoundMoney {
       keys.add(`${stamp.task}:${String(stamp.generation)}`);
       since = goodLook ?? since;
     }
+    console.log('DBGB', remembered, [...keys].join(), active.map(r => r.task + ':' + r.generation).join(), roster.map(r => r.state + '/' + (r.loopRun?.task ?? '-')).join());
     const out: RoundRunRow[] = [];
     for (const run of active) {
       if (!keys.has(`${run.task}:${String(run.generation)}`)) continue;
