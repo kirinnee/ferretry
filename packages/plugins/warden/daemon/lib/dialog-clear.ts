@@ -134,8 +134,8 @@ export interface DialogClearPorts {
    * presses ONLY if `stillOn` accepts that frame, so the screen a rule was planned for is the one the key lands on.
    */
   key(sessionId: string, key: FormKey, stillOn: (frame: ClearFrame) => boolean, only?: GuardedKey): Promise<boolean>;
-  /** Types a message to the ferret as its next turn. Never awaited, never fails the clear: it may wait for the pane. */
-  nudge(sessionId: string, text: string): void;
+  /** Says a message to the ferret as its next turn, through the verified send. Never awaited, never fails the clear. `key` names ONE hint: the same key is never said twice. */
+  nudge(sessionId: string, text: string, key?: string): void;
   sleep(ms: number): Promise<void>;
   /**
    * Whether the owner of this clearer is still armed: asked right before EVERY key (as the guarded key's synchronous last look, after
@@ -444,7 +444,7 @@ export class WardenDialogClear {
     if (!(await send(plan.confirm, onRow))) return failed();
     const nudge = this.ports.nudgeOf?.(rule.id);
     if (nudge !== undefined && !((await this.ports.offlineNow?.().catch(() => false)) === true))
-      this.ports.nudge(sessionId, nudge);
+      this.ports.nudge(sessionId, nudge, `rule-${rule.id}-${dialog.id}`);
     // Esc on a permission prompt declines a command: it reads as such in Activity, not as a dismissed screen.
     if (dialog.kind === 'permission')
       this.ports.acted(sessionId, 'refuse_command', 'done', `Declined a command prompt (rule ${rule.id}).`);

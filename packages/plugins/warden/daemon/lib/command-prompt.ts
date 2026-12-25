@@ -218,8 +218,11 @@ export interface CommandPromptPorts {
    * guard, a hold, a closed refusal); `true` when the key was typed OR MAY HAVE BEEN (a rejected write, an unconfirmed one): it is never sent again.
    */
   key(sessionId: string, key: FormKey, stillOn: (frame: ClearFrame) => boolean, only?: GuardedKey): Promise<boolean>;
-  /** Types a message to the ferret as its next turn. Never awaited, never fails the look. */
-  nudge(sessionId: string, text: string): void;
+  /**
+   * Says a message to the ferret as its next turn, through the verified send. Never awaited, never fails the look. `key` names ONE hint
+   * (the question's episode): the same key is the same message however often it is asked, so a hint is never said twice.
+   */
+  nudge(sessionId: string, text: string, key?: string): void;
   /** A managed work folder's named trash hint, once for these exact command bytes; all other cases keep today's hint. */
   deleteHint?(sessionId: string, command: string | undefined): Promise<string | undefined>;
   sleep(ms: number): Promise<void>;
@@ -607,7 +610,7 @@ export class WardenCommandPrompts {
           this.rowFor(sessionId, entry[2] === 'yes', entry[3] ?? 'other', byOf(entry[4]));
           // The hint a LATE No owed (the receipt says `no`): now, and only now that nothing stands.
           if (gone && entry[2] === 'no' && !((await this.ports.offlineNow?.().catch(() => false)) === true))
-            this.ports.nudge(sessionId, refusalNudge((entry[3] ?? 'other') as RefusalKind));
+            this.ports.nudge(sessionId, refusalNudge((entry[3] ?? 'other') as RefusalKind), `hint-${entry[0]}`);
         }
       }
       // A question left standing that is gone now was answered by a person (or the ferret ended): the Warden's No count starts from 0.
@@ -949,7 +952,7 @@ export class WardenCommandPrompts {
             ? await this.ports.deleteHint?.(sessionId, read.command).catch(() => undefined)
             : undefined;
         if (!((await this.ports.offlineNow?.().catch(() => false)) === true))
-          this.ports.nudge(sessionId, hint ?? refusalNudge(judged.kind));
+          this.ports.nudge(sessionId, hint ?? refusalNudge(judged.kind), `hint-${episode}`);
       }
       if (offerable)
         await this.ports.overrule
