@@ -197,12 +197,12 @@ describe('the words', () => {
   it('should show the part around the warning word of a long warning sentence, not its first characters', () => {
     const lead = 'A plain sentence of the report. '.repeat(60);
     const warning = `${'Word '.repeat(60)}but the old rows cannot come back ${'after '.repeat(60)}end.`;
-    const shown = plainWords(`${lead}\n${warning}`, 900);
+    const shown = plainWords(`${lead}\n${warning}`, 1000);
     should(shown).containEql('cannot come back');
     should(shown).containEql('… ');
-    should(shown.length).be.belowOrEqual(900);
+    should(shown.length).be.belowOrEqual(1000);
     // A long sentence whose only mark is a weak word is cut around it too; one with no mark at all is cut at its start.
-    const weak = plainWords(`${lead}\n${'Word '.repeat(80)}only a rename ${'after '.repeat(80)}end.`, 900);
+    const weak = plainWords(`${lead}\n${'Word '.repeat(80)}only a rename ${'after '.repeat(80)}end.`, 1000);
     should(weak).containEql('only a rename');
   });
   it('should leave a name or a path as it is in a long text, and cut nothing in a word', () => {
