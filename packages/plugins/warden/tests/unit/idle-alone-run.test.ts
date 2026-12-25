@@ -256,6 +256,13 @@ describe('the way up', () => {
     expect(done.state.idleAlone?.child?.wayUpFailedAt).toBe(AT);
   });
 
+  it('a way up refused because the link went keeps what was remembered of the episode (the push)', async () => {
+    const r = rig({ fail: new OfflineRefusedError() });
+    const done = await r.run({ state: { idleAlone: pushed } });
+    expect(r.typed).toEqual([]);
+    expect(done.state.idleAlone?.child).toEqual(pushed.child);
+  });
+
   it('with no way up wired the lead is told once, the old way', async () => {
     const r = rig();
     const done = await r.run({ state: { idleAlone: pushed } });

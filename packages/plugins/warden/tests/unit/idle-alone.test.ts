@@ -393,6 +393,33 @@ describe('step 2: the way up, only when the push woke nothing', () => {
     );
   });
 
+  it('an error that cut the turn off, and no push answered since, reads "it did not go on" for the lead and for the row', () => {
+    const errored = new Map([['child', quietReads({ endedInError: true })]]);
+    const stuck = fleetOf(idle(30));
+    const up = plan(candidatesOf(stuck), errored, stuck, { memory: pushed }).acts[0];
+    expect(up?.kind === 'wayUp' && up.sentence).toBe(
+      ':rebecca stands still: an error of the service cut off its last turn 30 minutes ago. The Warden asked it once, and it did not go on.',
+    );
+    const gone = view('lead', { state: { status: 'completed' as never } });
+    const alone = [gone, idle(150)];
+    const row = plan(candidatesOf(alone), errored, alone, { memory: pushed }).rows[0];
+    expect(row?.line).toBe(
+      ':rebecca stands still: an error of the service cut off its last turn 2 hours ago, and it did not go on when the Warden asked.',
+    );
+  });
+
+  it('a ferret with no callsign is named by its title, and with no title by what it is', () => {
+    const gone = view('lead', { state: { status: 'completed' as never } });
+    const titled = [gone, idle(150, { teammate: undefined, label: 'Fix the thing' })];
+    expect(plan(candidatesOf(titled), reads, titled, { memory: pushed }).rows[0]?.line).toStartWith(
+      '"Fix the thing" stands still: ',
+    );
+    const bare = [gone, idle(150, { teammate: undefined })];
+    expect(plan(candidatesOf(bare), reads, bare, { memory: pushed }).rows[0]?.line).toStartWith(
+      'A ferret that works alone stands still: ',
+    );
+  });
+
   it('a row leaves the item when the ferret is no longer stuck (an input arrives, or it works)', () => {
     const gone = view('lead', { state: { status: 'completed' as never } });
     const fleet = [gone, idle(150)];
