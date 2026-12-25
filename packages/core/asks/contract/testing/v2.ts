@@ -31,6 +31,7 @@ import {
   type AskTab,
   type AskVersion,
   type AsksApiV2,
+  type OwnerReach,
   clipAtWord,
   CLOSE_REASONS,
   type CloseInput,
@@ -127,6 +128,8 @@ export class StubAsksV2Store {
   readonly told = new Set<string>();
   /** Who started whom: sub-ferret → its lead. */
   readonly leads = new Map<string, string>();
+  /** What `ownerReach` answers for a ferret: absent is allowed (an interactive ferret), so a test names only the ferrets that work by themselves. */
+  readonly ownerReaches = new Map<string, OwnerReach>();
   /** `true` only in a test about HIDING words: it raises what no part may say, to prove that a ferret never reads it. */
   anyWords = false;
   seq = 0;
@@ -153,6 +156,8 @@ export class StubAsksV2 implements AsksApiV2 {
   readonly tell?: (ferret: string, text: string, sendId: string) => Promise<'queued' | 'known'>;
   readonly #store: StubAsksV2Store;
   readonly #caller: string;
+  readonly ownerReach = async (ferret: string): Promise<OwnerReach> =>
+    this.#store.ownerReaches.get(ferret) ?? { allowed: true };
 
   constructor(store: StubAsksV2Store = new StubAsksV2Store(), caller = 'stub') {
     this.#store = store;

@@ -1,3 +1,5 @@
+import type { OwnerReach } from '../../../contract/v2/api.ts';
+
 /**
  * WHAT A SUB-FERRET MAY NOT DO (docs/pack-mode.md § Sub-ferret limits).
  *
@@ -29,6 +31,11 @@ export interface SubFerretDirectory {
    * or `{ readable: false }` refuses.
    */
   lineage?(sessionId: string): Promise<Lineage>;
+  /**
+   * One ferret's record as the owner-reach rule reads it: its mode, and whether it still runs (unknown reads as live).
+   * `undefined` for a ferret that cannot be read. Optional: absent, nobody can be read, so {@link ownerReachOf} refuses.
+   */
+  session?(sessionId: string): Promise<{ readonly mode: string; readonly live?: boolean } | undefined>;
 }
 
 /** One read of a session's lineage: unreadable, or readable with the session that started it (absent for a lead). */
@@ -93,6 +100,55 @@ export const subFerretRefusal = async (
   if (lead === undefined) return null;
   const address = await directory.addressOf(lead).catch(() => lead);
   return subFerretRefusalMessage(doing, may, address, claim);
+};
+
+/** Deepest lead chain the owner-reach rule follows to find a live interactive ferret above; a longer one is not searched further. */
+const REACH_DEPTH = 16;
+
+/** The one sentence a ferret that works by itself reads when it asks the owner (the ferret's lead is named when it has one). */
+const worksByItself = (lead: string | undefined): string =>
+  lead === undefined
+    ? 'You work by yourself, so you do not ask the owner, and no ferret above you can pass it on.'
+    : `You work by yourself, so you do not ask the owner. Tell your lead, with the whole question: fy send ${lead} "…"`;
+
+/**
+ * MAY THIS FERRET REACH THE OWNER ITSELF ({@link OwnerReach}): ONE rule, asked by every door that is a ferret's own ask. Only a ferret whose
+ * mode is `interactive` is allowed; `auto` (a lead or none), a mode that is missing and a ferret that cannot be read are refused, because the
+ * owner's own ferret locked out for a moment is a retry and an autonomous one let through is a message the owner never wanted. Pure but for the
+ * reads of the {@link SubFerretDirectory}; a read that fails is a refusal, never an allowance.
+ */
+export const ownerReachOf = async (directory: SubFerretDirectory, ferret: string): Promise<OwnerReach> => {
+  const own = await directory.session?.(ferret).catch(() => undefined);
+  if (own?.mode === 'interactive') return { allowed: true };
+  // One walk up the lead chain gives both answers: the NEAREST ferret above that still runs (the one the sentence sends the question to: a
+  // stopped lead would be started again by a message, which costs money, so it is passed over) and whether a live INTERACTIVE one is above.
+  // A ferret above that cannot be read is not known to run, so it is passed over too.
+  let nearest: string | undefined;
+  let interactiveAbove = false;
+  const seen = new Set<string>([ferret]);
+  let current: string | undefined = await directory.leadOf(ferret).catch(() => undefined);
+  for (let depth = 0; current !== undefined && !seen.has(current) && depth < REACH_DEPTH; depth += 1) {
+    seen.add(current);
+    const above = await directory.session?.(current).catch(() => undefined);
+    if (above !== undefined && above.live !== false) {
+      nearest ??= current;
+      if (above.mode === 'interactive') {
+        interactiveAbove = true;
+        break;
+      }
+    }
+    current = await directory.leadOf(current).catch(() => undefined);
+  }
+  const lead = nearest === undefined ? undefined : await directory.addressOf(nearest).catch(() => nearest);
+  return {
+    allowed: false,
+    sentence:
+      own === undefined
+        ? "You can't ask the owner just now: who you are cannot be read. Tell your lead instead, or try again shortly."
+        : worksByItself(lead),
+    ...(lead === undefined ? {} : { lead }),
+    interactiveAbove,
+  };
 };
 
 /** Whether `sessionId` was started by another session. */

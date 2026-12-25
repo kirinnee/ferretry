@@ -37,7 +37,7 @@ import { AsksRetentionDb } from './adapters/store/retention-db.ts';
 import { AsksSummaryDb } from './adapters/store/summary-db.ts';
 import { AgendaSummarySource } from './lib/sync/agenda-summary.ts';
 import { askRoutes } from './lib/routes/ask-routes.ts';
-import { isAncestorOf } from './lib/sub-ferret/index.ts';
+import { isAncestorOf, ownerReachOf } from './lib/sub-ferret/index.ts';
 
 /** The asks database's worker program: `fyd --check` starts it, and a compiled binary embeds it beside the entry. */
 const ASKS_DB_WORKER_URL = new URL('./workers/asks.worker.ts', import.meta.url);
@@ -223,6 +223,8 @@ export default implementDaemon(manifest, {
         // A one-off request's own small topic and agenda (D19): the view of every plugin that raises asks.
         asksV2: perNeeder(needer => ({
           ...v2.view(needer.id),
+          // May this ferret reach the owner itself? One rule for every door (sub-ferret/index.ts), read-only on every caller's view.
+          ownerReach: ferret => ownerReachOf(context.subFerrets, ferret),
           oneOff: input => topics.oneOff(needer.id, input),
           standingTopic: input => topics.standingTopic(needer.id, input),
           raiseAgenda: (agenda, meta) => topics.raiseAgenda(needer.id, agenda, meta),
