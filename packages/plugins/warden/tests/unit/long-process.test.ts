@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'bun:test';
+import { meaningfulPaneText as meaningful } from '../../daemon/lib/liveness.ts';
+import { type LivenessTarget, WardenLivenessMonitor } from '../../daemon/lib/liveness-monitor.ts';
+import { susFindings } from '../../daemon/lib/sus.ts';
 import {
   LongProcessService,
   lineShape,
@@ -49,11 +52,14 @@ describe('line shape', () => {
 
 describe('readLook', () => {
   const previous = { at: 0, reading: 'unknown' as const, cpuSeconds: 10, ...screenKeys(loopScreen(1)) };
+  it('a loop that burns the processor is not called a loop', () => {
+    expect(readLook(previous, { cpuSeconds: 900, screen: loopScreen(2) })).toBe('real');
+  });
   it('real: the processor worked while the screen is quiet', () => {
     expect(readLook(previous, { cpuSeconds: 40, screen: loopScreen(1) })).toBe('real');
   });
-  it('loop: the same lines again with a moving clock, whatever the processor does', () => {
-    expect(readLook(previous, { cpuSeconds: 900, screen: loopScreen(2) })).toBe('loop');
+  it('loop: the same lines again with a moving clock, the processor idle', () => {
+    expect(readLook(previous, { cpuSeconds: 10.5, screen: loopScreen(2) })).toBe('loop');
   });
   it('dead: no processor time, no output', () => {
     expect(readLook(previous, { cpuSeconds: 10.5, screen: loopScreen(1) })).toBe('dead');
@@ -72,7 +78,7 @@ describe('the five rows', () => {
     expect(steps.some(({ step }) => step.kind === 'sure')).toBe(false);
   });
   it('a loop with a changing clock is found, and only on the second look that agrees', () => {
-    const steps = run([0, 15, 45, 105], m => ({ cpuSeconds: 100 + m, screen: loopScreen(m) }));
+    const steps = run([0, 15, 45, 105], m => ({ cpuSeconds: 100, screen: loopScreen(m) }));
     expect(steps.map(({ step }) => step.kind)).toEqual(['waiting', 'looked', 'sure', 'looked']);
     const sure = steps[2]?.step;
     expect(sure?.kind === 'sure' && sure.sentence).toContain('again and again');
@@ -146,5 +152,101 @@ describe('LongProcessService', () => {
       await service.look({ id: 'b' }, { subprocessKey: 'pid:1', pane: 'b', treeCpuMs: 90_000 }, T0 + 16 * MIN, false),
     ).toBe(true);
     expect(await service.look({ id: 'b' }, {}, T0 + 17 * MIN, false)).toBe(false);
+  });
+});
+
+/** A real Claude screen: its own running clock and token count move by themselves under the command's last output. */
+const claudeScreen = (minute: number, output: string): string =>
+  [
+    output,
+    '',
+    `✻ Running… (${minute}m ${(minute * 7) % 60}s · ↓ 1200 tokens · esc to interrupt)`,
+    '',
+    '──────────────────────────────',
+    '> ',
+    '  ? for shortcuts',
+  ].join('\n');
+
+describe('the rows a reader asked for', () => {
+  it('a quiet real build under a moving Claude clock, processor growing = never a word', () => {
+    const steps = run(
+      [0, 30, 60, 120, 240],
+      m => ({ cpuSeconds: m * 40, screen: meaningful(claudeScreen(m, 'compiling crate')) }),
+      'cargo',
+    );
+    expect(steps.some(({ step }) => step.kind === 'sure')).toBe(false);
+    expect(steps.every(({ step }) => step.kind !== 'sure' && step.hold)).toBe(true);
+  });
+  it('the same without processor time is dead, after two looks', () => {
+    const steps = run([0, 15, 45], m => ({
+      cpuSeconds: 5,
+      screen: meaningful(claudeScreen(m, 'waiting for the lock')),
+    }));
+    expect(steps.at(-1)?.step.kind).toBe('sure');
+  });
+  it('a counter going up is never a loop', () => {
+    const steps = run([0, 15, 45, 105], m => ({ cpuSeconds: 5, screen: `[${m + 1}/900] building\ncompiling` }));
+    expect(steps.some(({ step }) => step.kind === 'sure')).toBe(false);
+  });
+  it('children that end between looks (the processor sum falls) are work', () => {
+    const cpu = [500, 120, 400, 90];
+    const steps = run([0, 15, 45, 105], m => ({ cpuSeconds: cpu[[0, 15, 45, 105].indexOf(m)], screen: 'quiet' }));
+    expect(steps.some(({ step }) => step.kind === 'sure')).toBe(false);
+  });
+  it('the dead sentence says to look before stopping it', () => {
+    const steps = run([0, 15, 45], () => ({ cpuSeconds: 5, screen: 'waiting' }));
+    const sure = steps.at(-1)?.step;
+    expect(sure?.kind === 'sure' && sure.sentence).toContain('look before you stop it');
+  });
+});
+
+describe('through a real monitor: the old quiet flag and the look', () => {
+  const TICK = 30_000;
+  const START = Date.parse('2026-12-20T12:00:00.000Z');
+  const options = {
+    susThinkingSeconds: 900,
+    susSubprocessSeconds: 600,
+    tickSeconds: 30,
+    turnState: 'working' as const,
+  };
+  const target: LivenessTarget = { id: 's1', status: 'running', turn: 1, mode: 'auto', waiting: false };
+
+  /** A ferret waiting on one command under a running Claude clock; the processor of the tree grows `cpuPerTick` ms a tick. */
+  async function flagsAfter(minutes: number, cpuPerTick: number): Promise<readonly string[]> {
+    let now = START;
+    let tick = 0;
+    const service = new LongProcessService({ tell: async () => true });
+    const monitor = new WardenLivenessMonitor(
+      {
+        targets: async () => [target],
+        sample: async () => ({
+          paneHash: `h${tick}`,
+          transcriptHash: 'same',
+          pane: claudeScreen(Math.floor(tick / 2), 'compiling crate'),
+          subprocessAlive: true,
+          subprocessKey: 'pid:40',
+          treeCpuMs: tick * cpuPerTick,
+          subprocessName: 'cargo',
+        }),
+        longProcess: async (who, sample, at, declared) => await service.look(who, sample, at, declared),
+        nowMs: () => now,
+      },
+      TICK / 1000,
+    );
+    monitor.arm();
+    const seen = new Set<string>();
+    for (; tick < (minutes * 60_000) / TICK; tick += 1) {
+      await monitor.tick({ nudgeAllowed: false });
+      now += TICK;
+      for (const finding of susFindings(monitor.ledger('s1') ?? {}, now, options)) seen.add(finding.kind);
+    }
+    return [...seen];
+  }
+
+  it('a quiet real build for 40 minutes: the old command flag says nothing', async () => {
+    expect(await flagsAfter(40, 5_000)).not.toContain('sus_subprocess');
+  });
+  it('a dead command under a running clock: the old flag still comes', async () => {
+    expect(await flagsAfter(100, 0)).toContain('sus_subprocess');
   });
 });

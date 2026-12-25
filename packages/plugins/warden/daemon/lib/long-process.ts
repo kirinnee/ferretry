@@ -16,7 +16,7 @@
  * Pure: facts and clock arrive through the arguments.
  */
 
-import type { LivenessSample } from './liveness.ts';
+import { type LivenessSample, meaningfulPaneText } from './liveness.ts';
 
 const MINUTE_MS = 60_000;
 /** The windows between looks, minutes: the first look comes after the first, the next after the second, and so on; the last repeats. */
@@ -48,6 +48,8 @@ interface LongLook {
   /** The raw screen tail's key and its numbers-and-clocks-removed key. */
   readonly rawKey?: string;
   readonly shapeKey?: string;
+  /** The counters the screen shows (n of m, a percent) added up: real progress is only these numbers going up. */
+  readonly progress?: number;
   readonly filesSignature?: string;
 }
 
@@ -109,9 +111,17 @@ export function lineShape(line: string): string {
 }
 
 /** The two keys of a screen: the raw tail (moves when anything is printed) and its shape (moves only when something NEW is said). */
-export function screenKeys(screen: string): { readonly rawKey: string; readonly shapeKey: string } {
+export function screenKeys(screen: string): {
+  readonly rawKey: string;
+  readonly shapeKey: string;
+  readonly progress: number;
+} {
   const lines = tailLines(screen);
-  return { rawKey: keyOf(lines.join('\n')), shapeKey: keyOf(lines.map(lineShape).join('\n')) };
+  let progress = 0;
+  for (const line of lines)
+    for (const match of line.matchAll(/\b(\d+)\s*\/\s*\d+\b|\b(\d+(?:\.\d+)?)\s*%/gu))
+      progress += Number(match[1] ?? match[2]);
+  return { rawKey: keyOf(lines.join('\n')), shapeKey: keyOf(lines.map(lineShape).join('\n')), progress };
 }
 
 /** Whether the command's name says it is meant to run long: a build, a test run, a server, a watcher. */
@@ -138,7 +148,7 @@ function windowAfter(looksTaken: number, declaredOrKnownLong: boolean): number {
 /**
  * What one look reads, against the look before it.
  *  - REAL: the processor worked, or something NEW was printed, or files changed;
- *  - LOOP: the same lines again and again (the raw screen moved, its shape did not), whatever the processor does;
+ *  - LOOP: the same lines again and again (the screen moved, its shape did not, no counter went up) AND the processor idle;
  *  - DEAD: no processor time, no output, no files since the last look;
  *  - UNKNOWN: the facts needed are missing (a first look, or nothing could be read).
  */
@@ -151,15 +161,19 @@ export function readLook(previous: LongLook | undefined, facts: LongFacts): Long
     facts.filesSignature !== previous.filesSignature;
   const outputMoved = keys !== undefined && previous.rawKey !== undefined && keys.rawKey !== previous.rawKey;
   const sameWords = keys !== undefined && previous.shapeKey !== undefined && keys.shapeKey === previous.shapeKey;
-  // The same few lines again and again: new output, and nothing NEW said. Files that change do not clear it only when they do not move.
-  if (outputMoved && sameWords && !filesMoved) return 'loop';
+  const progressUp = keys !== undefined && previous.progress !== undefined && keys.progress > previous.progress;
   const cpuUsed =
     facts.cpuSeconds !== undefined && previous.cpuSeconds !== undefined
       ? facts.cpuSeconds - previous.cpuSeconds
       : undefined;
-  if (filesMoved) return 'real';
-  if (outputMoved) return 'real';
-  if (cpuUsed !== undefined && cpuUsed >= IDLE_CPU_SECONDS) return 'real';
+  // A processor sum that FELL means children ended between the looks (make, cargo, test runs start and end many): that is work.
+  const cpuWorked = cpuUsed !== undefined && (cpuUsed >= IDLE_CPU_SECONDS || cpuUsed < 0);
+  if (filesMoved || progressUp || cpuWorked) return 'real';
+  if (outputMoved) {
+    // The same words again and again, with the processor known to be idle: a loop. Anything less sure is unknown, never a loop.
+    if (!sameWords) return 'real';
+    return cpuUsed === undefined ? 'unknown' : 'loop';
+  }
   // A silent command whose processor time is unknown is not proven dead.
   if (cpuUsed === undefined || keys === undefined) return 'unknown';
   return 'dead';
@@ -177,7 +191,7 @@ function longSentence(input: {
   const how =
     input.reading === 'loop'
       ? 'it keeps printing the same lines again and again (only numbers and clocks change)'
-      : 'it used no processor time, printed nothing and changed no file in its folder over the last two looks';
+      : 'it used no processor time, printed nothing and changed no file in its folder over the last two looks, or it only waits for something elsewhere: look before you stop it';
   return `\`${input.command}\` has run for ${String(minutes(input.nowMs - input.sinceMs))} min and looks broken: ${how}.`;
 }
 
@@ -215,7 +229,7 @@ export function stepLongProcess(input: {
   }
   if (input.nowMs < start.nextLookAt) {
     const last = start.looks.at(-1);
-    return { kind: 'waiting', state: start, hold: last?.reading !== 'unknown' || start.looks.length < 2 };
+    return { kind: 'waiting', state: start, hold: last?.reading === 'real' || start.looks.length < 2 };
   }
   const previous = start.looks.at(-1);
   const reading = readLook(previous, input.facts);
@@ -288,7 +302,7 @@ export class LongProcessService {
         nowMs,
         facts: {
           ...(sample.treeCpuMs === undefined ? {} : { cpuSeconds: sample.treeCpuMs / 1000 }),
-          ...(sample.pane === undefined ? {} : { screen: sample.pane }),
+          ...(sample.pane === undefined ? {} : { screen: meaningfulPaneText(sample.pane) }),
         },
         declared,
         ...(sample.subprocessName === undefined ? {} : { argv: sample.subprocessName }),

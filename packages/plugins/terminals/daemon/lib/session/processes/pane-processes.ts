@@ -149,7 +149,11 @@ function treeFacts(
   const members = new Set(subtreeOf(command.pid, processes));
   const rows = processes.filter(entry => members.has(entry.pid));
   const complete = rows.length > 0 && rows.every(entry => entry.cpuSeconds !== undefined);
-  const name = head(command.argv).split('/').at(-1) ?? '';
+  // The command is nearly always the shell that runs it: name the first program under it that is no shell.
+  const named = [command, ...rows.filter(entry => entry.pid !== command.pid)].find(
+    entry => !SHELLS.has(programName(entry.argv)),
+  );
+  const name = programName((named ?? command).argv);
   return {
     ...(complete
       ? { treeCpuMs: Math.round(rows.reduce((sum, entry) => sum + (entry.cpuSeconds ?? 0), 0) * 1000) }
