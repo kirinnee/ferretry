@@ -17,7 +17,7 @@ interface Press {
   readonly detail: string;
 }
 
-/** An item about work nobody else has looked at: what it says, and its two presses. */
+/** An item about work nobody else has looked at: what it says, and its presses (with one alone it is a plain Got it). */
 export interface UnreviewedItem {
   readonly task: Pick<Task, 'id' | 'title'>;
   /** The topic it is raised on (an ask id). */
@@ -27,7 +27,7 @@ export interface UnreviewedItem {
   readonly premise: string;
   readonly context: string;
   readonly whereWeAre: string;
-  readonly presses: readonly [Press, Press];
+  readonly presses: readonly Press[];
   /** The id of the press that is recommended, and why. */
   readonly recommended: string;
   readonly why: string;
@@ -46,7 +46,7 @@ export class UnreviewedAsks {
   async raise(entry: string, item: UnreviewedItem): Promise<void> {
     if (this.asks.raiseAgenda === undefined) throw new Error('this build has no agenda to raise it on');
     const key = boardKeyOf(entry);
-    const [first, second] = item.presses;
+    const options = item.presses.map(press => ({ ...press }));
     await this.asks.raiseAgenda(
       {
         agenda: {
@@ -57,12 +57,10 @@ export class UnreviewedAsks {
           whereWeAre: item.whereWeAre,
           rounds: [
             {
-              action: {
-                type: 'choice',
-                options: [{ ...first }, { ...second }],
-                recommended: item.recommended,
-                why: item.why,
-              },
+              action:
+                options.length < 2
+                  ? { type: 'got-it' }
+                  : { type: 'choice', options, recommended: item.recommended, why: item.why },
               after: item.after,
             },
           ],
@@ -89,6 +87,15 @@ export class UnreviewedAsks {
       answer?.choice === LEAVE_OPEN ||
       answer?.choice === REVIEW_IT;
     return settled ? 'answered' : 'again';
+  }
+
+  /** Whether an item whose entry starts with `prefix` was raised at or after `since` (an instant), whatever became of it. */
+  async raisedSince(prefix: string, since: string): Promise<boolean> {
+    const from = Date.parse(since);
+    for (const row of await allRows(this.asks, { keyPrefix: boardKeyOf(prefix), state: [...ASK_STATES] }))
+      if (Date.parse(row.at) >= from && entryOfKey((await this.asks.show(row.id))?.raiseKey ?? '').startsWith(prefix))
+        return true;
+    return false;
   }
 
   /** The open items whose entry starts with `prefix`, each with its close. */
