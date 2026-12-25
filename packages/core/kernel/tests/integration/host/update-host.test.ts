@@ -10,7 +10,7 @@ afterAll(async () => {
 });
 
 describe('XX updateHostFor launch', () => {
-  test('<client beside argv0> update --run --to <target> --report <declared report>, FY_HOME set', async () => {
+  test('<client beside argv0> update --run --yes --to <target> --report <declared report>, FY_HOME set', async () => {
     const home = await mkdtemp(`${tmpdir()}/fy-update-`);
     homes.push(home);
     const calls: { argv: readonly string[]; environment: Record<string, string | undefined>; logFile: string }[] = [];
@@ -33,6 +33,7 @@ describe('XX updateHostFor launch', () => {
       '/home/owner/.local/bin/fy',
       'update',
       '--run',
+      '--yes',
       '--to',
       'v5.1.0',
       '--report',
