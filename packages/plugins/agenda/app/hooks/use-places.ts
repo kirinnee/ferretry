@@ -23,11 +23,12 @@ export function useTopicFacts(client: AgendaCall, topics: readonly AskRow[], ope
   const signature = `${topics.map(topic => `${topic.id}@${topic.at}`).join()}|${open.map(row => row.id).join()}`;
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-read only when the signature (what changed) does
   useEffect(() => {
-    if (topics.length === 0) return;
+    if (topics.length === 0 && open.length === 0) return;
     void index.refresh(
       client,
       topics.map(topic => topic.id),
       signature,
+      open,
     );
   }, [index, client, signature]);
   return { snapshot, drop: index.drop };
