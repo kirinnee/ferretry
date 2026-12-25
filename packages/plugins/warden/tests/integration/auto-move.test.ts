@@ -927,7 +927,7 @@ describe('a ferret at its limit that no login can take: the stops ladder, on the
     return { w, items, look };
   }
 
-  it('should ask the lead, then the next above, raise ONE item only when nobody took it, and nothing before', async () => {
+  it('should ask the lead, tell the next above once at the same time, ask it next, raise ONE item only when nobody took it, and nothing before', async () => {
     const { w, items, look } = await limitWorld();
 
     await w.sweep();
@@ -939,11 +939,16 @@ describe('a ferret at its limit that no login can take: the stops ladder, on the
     should((await w.typedTo('boss'))[0])
       .containEql('stands still')
       .and.containEql('fy warden ack');
-    should(await w.typedTo('top')).have.length(0);
+    // The lead above hears it once at the same time, "for your information, no answer needed": a line, not the question.
+    should(await w.typedTo('top')).have.length(1);
+    should((await w.typedTo('top'))[0])
+      .containEql('no answer is needed')
+      .and.not.containEql('fy warden ack');
     should(await items()).eql([]);
 
     await look(STEP);
-    should(await w.typedTo('top')).have.length(1);
+    should(await w.typedTo('top')).have.length(2);
+    should((await w.typedTo('top'))[1]).containEql('fy warden ack');
     should(await items()).eql([]);
 
     await look(STEP * 2);
@@ -965,7 +970,8 @@ describe('a ferret at its limit that no login can take: the stops ladder, on the
     await look(STEP * 4);
 
     should(await items()).eql([]);
-    should(await w.typedTo('top')).have.length(0);
+    // only the one line of information, never the question
+    should(await w.typedTo('top')).have.length(1);
     should((await w.stops().list()).map(stop => stop.state)).eql(['acked']);
   });
 
@@ -981,6 +987,7 @@ describe('a ferret at its limit that no login can take: the stops ladder, on the
 
     should(await items()).eql([]);
     should((await w.stops().list()).map(stop => stop.state)).eql(['settled']);
-    should(await w.typedTo('top')).have.length(0);
+    // the one line of information, never the question
+    should(await w.typedTo('top')).have.length(1);
   });
 });

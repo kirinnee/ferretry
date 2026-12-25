@@ -55,6 +55,31 @@ describe('the words of a move proposal', () => {
     should((words.details ?? []).join('\n')).containEql('This proposed move needs your approval');
     should((words.details ?? []).join('\n')).not.containEql('not both marked');
   });
+  it('should say that ONE question is for every ferret of a login that ended: no ferret as its subject, no number in the title, a Yes moves all', () => {
+    // Arrange
+    const ended: MoveProposal = { ...proposal, trigger: 'login_ended', episode: 'e3' };
+
+    // Act
+    const words = proposalWords(ended, 'Planner', 'claude-a-wrapper ended', undefined, 10);
+
+    // Assert
+    should(words.title).equal('Move claude-a-wrapper ferrets to claude-b-wrapper?');
+    should(words.title).not.containEql('Planner');
+    should(words.title).not.match(/\d/u);
+    should(words.why).containEql('claude-a-wrapper ended and needs signing in again. 10 ferrets stand on it.');
+    should(words.howToResolve).containEql('Approve to move all of them, each once.');
+    should(words.howToResolve).containEql('Reject to leave them all on claude-a-wrapper until it is signed in again.');
+    should(proposalWords(ended, 'Planner', 'x', undefined, 1).why).containEql('1 ferret stands on it.');
+    should((proposalWords(ended, 'Planner', 'x', 'no fresh usage reading').details ?? []).join('\n')).containEql(
+      'has no fresh usage reading, so the Warden needs your approval',
+    );
+    should(proposalWords(ended, 'Planner', 'x').why).containEql('Ferrets stand on it.');
+    should(proposedLine(ended, 'claude-a-wrapper ended')).containEql(
+      'ONE question for every ferret on claude-a-wrapper',
+    );
+    checkNoticeWords({ title: words.title, why: words.why, howToResolve: words.howToResolve });
+  });
+
   it('should lead with the question, say the Warden did not move it itself, and name the way to refuse', () => {
     // Act
     const words = proposalWords(proposal, 'Planner', 'claude-a-wrapper hit its usage limit');
