@@ -1,9 +1,9 @@
-/** Read-only inputs shared by the runner and its task detail. Every long list is drained to its end. */
-import type { MakeSpecChecks, RoundRunRow, VerdictAt } from '../../../contract/index.ts';
-import type { RoleRecord, RoundRecord, RoundStore } from '../round-store.ts';
-import { gatherChecks, needsLedger, performanceOf, type RoundFindings } from './assess.ts';
-import { type Checkpoint, CheckpointSchema, localChecks } from './checkpoint.ts';
-import type { RoundCi, TaskFacts } from './ports.ts';
+/** What the messages and the task's page read of a run's rounds. Every long list is drained to its end. */
+import type { RoundRunRow, VerdictAt } from '../../../contract/index.ts';
+import type { RoundRecord, RoundStore } from '../round-store.ts';
+import { needsLedger, performanceOf, type RoundFindings } from './assess.ts';
+import { CheckpointSchema } from './checkpoint.ts';
+import type { TaskFacts } from './ports.ts';
 
 /** A READY on an earlier visit of the same SHA is void. No readable checkpoint means no current verdict. */
 export const currentVerdicts = (
@@ -14,13 +14,6 @@ export const currentVerdicts = (
   return parsed.success
     ? verdicts.filter(verdict => verdict.sha === round.headSha && verdict.visit === parsed.data.visit)
     : [];
-};
-
-/** The reviewer each seat has now: the last started in it. */
-export const currentReviewers = (roles: readonly RoleRecord[]): readonly string[] => {
-  const seats = new Map<string, string>();
-  for (const role of roles) if (role.role === 'reviewer') seats.set(role.slot ?? '', role.ferret);
-  return [...seats.values()];
 };
 
 export const readRoundLedger = async (
@@ -50,17 +43,3 @@ export const readRoundLedger = async (
   };
 };
 
-/** Same CI and command snapshot as the runner; unknown is a wait, never green. */
-export const readRoundChecks = async (
-  ci: RoundCi,
-  run: RoundRunRow,
-  spec: MakeSpecChecks,
-  head: string,
-  checkpoint: Checkpoint,
-) => {
-  const { repo, branch } = run.config;
-  const local = localChecks(checkpoint);
-  if (repo === undefined) return gatherChecks({ spec, head, local, protection: undefined, ci: undefined });
-  const protection = branch === undefined ? undefined : await ci.required(run.project, repo, branch);
-  return gatherChecks({ spec, head, local, protection, ci: await ci.checksOn(run.project, repo, head) });
-};

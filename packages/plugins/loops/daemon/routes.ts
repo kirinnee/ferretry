@@ -157,8 +157,6 @@ export function loopRoutes(deps: LoopRouteDeps) {
         deps.rebuild?.kick();
         return answer;
       },
-      submitDesign: async ({ call, params, body }) =>
-        await rounds.submitDesign(loopCaller(call), requestId(call), params.task, body),
       weigh: async ({ call, params, body }) =>
         answerReceipt(params.task, await takeWeighing(answering(), loopCaller(call), params.task, body)),
       checkpoint: async ({ call, params, body }) =>

@@ -1,6 +1,6 @@
 /**
- * Loop limits that a file may name and nothing acts on yet. A loop's runner is told only three things (rounds/ports.ts
- * `RoundLimits`: the start gate, how many runs may be alive at once, how long one run may take), so every other number here is
+ * Loop limits that a file may name and nothing acts on yet. A loop is told only two things (rounds/ports.ts
+ * `RoundLimits`: the start gate, how many runs may be alive at once), so every other number here is
  * saved and read by nobody: it promises a limit that is not there. The lists are PLAIN DATA, one line per key, money first,
  * so the work that makes a limit real takes exactly its own line out (`docs/config-files.md`, the file's warning).
  */
@@ -21,7 +21,7 @@ export const MACHINE_DEAD_KEYS: readonly DeadKey[] = [
   { path: ['queueMax'], words: 'how many runs one loop may keep waiting (queueMax)' },
 ];
 
-/** `config/loop-projects/<id>.yaml`. Only `run.minutes` and `concurrentRuns` are read. Money first. */
+/** `config/loop-projects/<id>.yaml`. Only `concurrentRuns` is read. Money first. */
 export const PROJECT_DEAD_KEYS: readonly DeadKey[] = [
   { path: ['run', 'usd'], words: 'the most one run may spend (run.usd)' },
   { path: ['perLoop', 'usdPerDay'], words: 'the most one loop may spend in a day (perLoop.usdPerDay)' },
@@ -30,6 +30,10 @@ export const PROJECT_DEAD_KEYS: readonly DeadKey[] = [
   { path: ['runsPerDay'], words: 'how many runs the whole project may start in a day (runsPerDay)' },
   { path: ['perLoop', 'maxRuns'], words: 'how many rounds one trigger may get (perLoop.maxRuns)' },
   { path: ['perLoop', 'concurrent'], words: 'how many runs of one loop may be alive at once (perLoop.concurrent)' },
+  {
+    path: ['run', 'minutes'],
+    words: 'how long one run may take (run.minutes; how long each seat may take is build.minutes)',
+  },
   { path: ['haltAfter'], words: 'how many failures of one kind in a row halt a loop (haltAfter)' },
   { path: ['selfHalt'], words: 'how many loops halting within an hour pause the project (selfHalt)' },
 ];
@@ -51,7 +55,7 @@ const standingAway = (dead: readonly DeadKey[], written: unknown, defaults: unkn
 
 const INSTEAD_MACHINE = 'What holds today: how many runs may be alive at once on the machine (concurrentRuns).';
 const INSTEAD_PROJECT =
-  'What holds today: how many runs of the project may be alive at once (concurrentRuns) and how long one run may take (run.minutes).';
+  'What holds today: how many runs of the project may be alive at once (concurrentRuns).';
 
 export const machineCeilingNotes = (written: unknown) =>
   notInEffectYet(standingAway(MACHINE_DEAD_KEYS, written, DEFAULT_MACHINE_LOOP_CEILING), INSTEAD_MACHINE);

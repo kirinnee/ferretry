@@ -1,4 +1,4 @@
-/** The task's review picture projects recorded decisions and the runner's read-only gates. Pure. */
+/** The task's review picture, from recorded decisions. Pure. */
 import {
   RoundDetailSchema,
   smallNotesOf,
@@ -14,7 +14,6 @@ import { tripAsk } from './breaker.ts';
 import type { DesignDecision } from './design-store.ts';
 import type { PendingEntry } from './ledger.ts';
 import { currentVerdicts } from './snapshot.ts';
-import { pendingName, verifySlot, type VerifyQueue } from './verify.ts';
 
 export interface DetailFacts {
   readonly task: string;
@@ -25,7 +24,6 @@ export interface DetailFacts {
   readonly verdicts: readonly VerdictAt[];
   readonly judgement: string | null;
   readonly head: string | null;
-  readonly queue: VerifyQueue;
   readonly decision: PendingEntry | undefined;
   readonly watch: WatchRow | null;
   readonly askId: string | null;
@@ -67,11 +65,11 @@ export const projectRoundDetail = (input: DetailFacts): RoundDetail => {
                       reasons: [...input.recorded.reasons],
                       round: input.recorded.round,
                       head: input.recorded.head,
-                      waiting: input.judgement ?? 'waiting for the runner to record its judgement',
+                      waiting: input.judgement ?? 'the program judges the round',
                     }
                   : {
                       outcome: 'waiting' as const,
-                      reason: input.judgement ?? 'waiting for the runner to record its judgement',
+                      reason: input.judgement ?? 'the program judges the round',
                     };
   const board =
     decision?.built == null ? { moved: false } : (JSON.parse(decision.built) as { moved: boolean; reason?: string });
@@ -91,23 +89,22 @@ export const projectRoundDetail = (input: DetailFacts): RoundDetail => {
         })
       : null;
   const current = ledger.rounds.at(-1);
-  const verify = (current?.verify ?? []).filter(
-    finding =>
-      input.queue.toStart.some(next => next.id === finding.id) ||
-      input.queue.pending.includes(pendingName(verifySlot(finding.id))),
-  );
   // The small notes of the EARLIER rounds stay on the page: a second round does not make them disappear.
   const shown = new Set([...(current?.notes ?? []), ...(current?.needs ?? [])].map(finding => finding.issue));
   const earlierSmall = smallNotesOf(ledger.rounds.slice(0, -1)).filter(note => !shown.has(note.issue));
   const notes: readonly Finding[] = [
     ...earlierSmall,
     ...(current?.notes ?? []),
-    ...(current?.verify ?? []).filter(finding => !verify.includes(finding)),
+    ...(current?.verify ?? []),
   ];
   const recorded = message?.type === 'pass' ? message.sha : round?.headSha;
   const headStatus =
     run === undefined
       ? null
+      : run.config.loop === 'rebuild'
+        ? recorded == null
+          ? null
+          : `on ${recorded.slice(0, 7)}`
       : `${run.state === 'active' ? 'Checkpoint' : 'Recorded history'}${recorded == null ? '' : ` on ${recorded.slice(0, 7)}`}; ${input.head === null ? 'the head of the work folder cannot be read' : `the work folder is now at ${input.head.slice(0, 7)}`}`;
   return RoundDetailSchema.parse({
     task: input.task,
@@ -128,7 +125,6 @@ export const projectRoundDetail = (input: DetailFacts): RoundDetail => {
         ? []
         : currentVerdicts(round, input.verdicts),
     needs: [...ledger.open],
-    verify,
     notes,
     rulings: ledger.rulings,
     judge,

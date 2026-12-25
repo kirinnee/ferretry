@@ -2,12 +2,10 @@
  * THE ROUND VERBS (E9): what a reviewer ferret says in a round, and what anyone may read of it. Each act checks WHO is speaking
  * here (`round-authority.ts`), then WHAT the round allows (words are taken only while it is under review, and a verdict only on the
  * commit that is the head now). The rules about what a finding MEANS are the round rules' (`contract/round`) and are not here: this
- * stores what a reviewer said, with the engine's own ids, so the runner (E10) can hand it to those rules.
+ * stores what a reviewer said, with the engine's own ids, so the loop can hand it to those rules.
  */
 import { ApiError } from '@ferretry/kernel/contract';
 import {
-  type DesignAnswer,
-  type DesignRequest,
   type FindingsAnswer,
   type FindingsRequest,
   type RoundQuery,
@@ -21,14 +19,11 @@ import {
 import { type LoopCaller, callerKey } from './caller.ts';
 import type { RoundAuthority } from './round-authority.ts';
 import { type Landed, type RoundMeta, type RoundStore, findingsPayload, verdictPayload } from './round-store.ts';
-import { isAnswered } from './rounds/design-store.ts';
 import { LoopsStoreError } from './store.ts';
 
 export interface RoundsServiceDeps {
   readonly store: RoundStore;
   readonly authority: RoundAuthority;
-  /** The clock a design answer is held to its deadline by. */
-  readonly nowMs: () => number;
 }
 
 /** Finding ids in number order (fnd-9 before fnd-10). */
@@ -167,55 +162,6 @@ export class RoundsService {
           return await this.receipt(written.value);
         },
       );
-    });
-  }
-
-  /**
-   * THE DESIGN ANSWER (step back after round 3): the design reviewer sends ONE decision while the round is `designing`. The first
-   * answer is THE answer: the same words again are the same answer, other words are a conflict.
-   */
-  async submitDesign(
-    caller: LoopCaller,
-    requestId: string,
-    rawTask: string,
-    request: DesignRequest,
-  ): Promise<DesignAnswer> {
-    const task = this.task(rawTask);
-    return await asConflict(async () => {
-      const { store, authority } = this.deps;
-      const round = await store.latestRoundMeta(task);
-      if (round === undefined) throw new ApiError(404, `${task} has no round`, 'not-found');
-      // The answer already given by THIS ferret is read before authority: the run may have moved on to the next round since, and an
-      // exact retry of the call that won is the same answer, never a refusal.
-      const held = await store.designs.of(task, round.generation);
-      const told = (answered: number): DesignAnswer => ({
-        task,
-        round: answered,
-        decision: request.decision,
-        invariant: request.invariant,
-      });
-      if (isAnswered(held) && held.ferret === callerKey(caller)) {
-        if (held.decision === request.decision && held.invariant === request.invariant && held.why === request.why)
-          return told(held.round);
-        throw conflict(`${task} already has a design answer (${held.decision}): the first answer is final`);
-      }
-      const verdict = await authority.mayDesign(caller, task, round.n);
-      if (!verdict.allowed) throw forbidden(verdict.reason);
-      if (round.state !== 'designing')
-        throw conflict(
-          `${task} round ${String(round.n)} is ${round.state}: a design answer is taken only while it is designing`,
-        );
-      const landed = await store.designs.answer(
-        { caller: callerKey(caller), requestId },
-        { task, generation: round.generation, round: round.n, ferret: callerKey(caller) },
-        request,
-        this.deps.nowMs(),
-      );
-      if (!landed)
-        throw conflict(
-          `${task} round ${String(round.n)} cannot take a design answer now (it is answered, past its time, or its head moved)`,
-        );
-      return told(round.n);
     });
   }
 

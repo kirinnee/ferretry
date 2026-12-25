@@ -222,22 +222,3 @@ export const VerdictAnswerSchema = z.strictObject({
 });
 export type VerdictAnswer = z.infer<typeof VerdictAnswerSchema>;
 
-/**
- * THE DESIGN REVIEWER'S ANSWER (step back after round 3, `round/step-back.ts`): `patch` keeps the approach, `redesign` rebuilds it,
- * and `invariant` is the ONE rule the next fixer enforces and every later reviewer checks. It is read at this boundary, so an answer
- * that does not parse is refused here and the round is missed by the runner when no other one comes.
- */
-export const DesignRequestSchema = z.strictObject({
-  decision: z.enum(STEP_BACK_DECISIONS),
-  invariant: Words(500),
-  why: Words(MAX_TEXT),
-});
-export type DesignRequest = z.infer<typeof DesignRequestSchema>;
-
-export const DesignAnswerSchema = z.strictObject({
-  task: RoundTaskSchema,
-  round: z.number().int().min(1),
-  decision: z.enum(STEP_BACK_DECISIONS),
-  invariant: z.string().min(1),
-});
-export type DesignAnswer = z.infer<typeof DesignAnswerSchema>;

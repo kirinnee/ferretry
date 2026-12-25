@@ -14,7 +14,6 @@ import {
   type TaskView,
 } from '@ferretry/plugin-board/contract';
 import type { StartIntent } from './ledger.ts';
-import { QUICK_FIX_SLOT } from './quick-fix.ts';
 
 /** One thing that was said: on which task, when, how it reached the Board, and the words. */
 interface OwnerWord {
@@ -227,10 +226,3 @@ export const ownerWordsBlock = (
   ].join('\n\n');
 };
 
-/** A role's prompt with the words at its end. The quick fixer only runs the tools the spec names, so it is handed none. */
-export const withOwnerWords = (
-  prompt: string,
-  seat: Pick<StartIntent, 'role'> & Partial<Pick<StartIntent, 'slot'>>,
-  task: string,
-  words: OwnerWords,
-): string => (seat.slot === QUICK_FIX_SLOT ? prompt : `${prompt}\n\n${ownerWordsBlock(seat.role, task, words)}`);

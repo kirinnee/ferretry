@@ -1,21 +1,13 @@
 /**
- * WHAT A BREAKER TRIP DOES (E11; pure). The rule that decides a trip is Part C's `evaluateBreaker`; this file only turns its answer
- * into what the runner owes the Board and the owner:
- *
- *  - the task's stage: `failed` when the deadline is among the reasons (the work model: a task whose deadline passed FAILS and says
- *    why), `stalled` otherwise;
- *  - one sentence that keeps EVERY reason, each once and in the rule's own order, deadline first when it is there: a trip for the
- *    round cap and the deadline together must still name the deadline (C r2-gpt, C r2 #7);
- *  - the owner's item: a stalled task is HELD for the owner, and the item that offers him the choices is raised by the OWNER-ITEMS
- *    reconcile (`../items/`) while the Board's hold stands, under the key {@link heldAskKey} (never by this outbox). The choices are three:
- *    More rounds, New spec, Drop it. The fourth stored choice (Split) has no code behind it, so it is kept in `BreakerTripSchema` (stored
- *    rows need it) and never offered.
+ * WHAT A STOPPED LOOP ASKS (pure): the words of the one item the owner gets for a stalled task. The item is raised by the owner-items
+ * reconcile (`../items/`) while the Board's hold stands, under the key {@link heldAskKey}. The choices are three: More rounds, New spec,
+ * Drop it. The fourth stored choice (Split) has no code behind it, so it is kept in `BreakerTripSchema` (stored rows need it) and never
+ * offered.
  */
 import { clipAtWord, NOTICE_LINE_LENGTH, NOTICE_TITLE_LENGTH } from '@ferretry/core-asks/contract/v2';
 import {
   BREAKER_MESSAGES,
   type BreakerReason,
-  type BreakerTrip,
   heldAskKey,
   type OwnerChoice,
 } from '../../../contract/index.ts';
@@ -53,19 +45,6 @@ export const CHOICE_WORDS: Readonly<Record<OwnerChoice, { readonly label: string
     label: 'Drop it',
     description: 'Stop the work and close the task.',
   },
-};
-
-/** The trip as the Board and the owner read it. Total on a parsed trip. */
-export const tripOutcome = (trip: BreakerTrip): TripOutcome => {
-  const unique = [...new Set(trip.reasons)];
-  const reasons = unique.includes('deadline-passed')
-    ? ['deadline-passed' as const, ...unique.filter(reason => reason !== 'deadline-passed')]
-    : unique;
-  return {
-    stage: reasons[0] === 'deadline-passed' ? 'failed' : 'stalled',
-    reasons,
-    text: `${reasons.map(reason => BREAKER_MESSAGES[reason]).join(' ')} (${reasons.join(', ')})`,
-  };
 };
 
 /** One owner question: the breaker's answer as an Inbox item (a choice among the four). */

@@ -1,5 +1,5 @@
 /**
- * THE RUNNER'S ADAPTERS (E10): each port of `ports.ts` over the plugin that answers it. They hold no state and decide nothing; a
+ * THE LOOP'S ADAPTERS: each port of `ports.ts` over the plugin that answers it. They hold no state and decide nothing; a
  * port that cannot be answered (a plugin that is off) THROWS, so a tick leaves the run where it was and says so, never reading a
  * missing answer as "no" (a run is stopped only on a fact, never on an absence).
  */
@@ -13,7 +13,6 @@ import {
 } from '@ferretry/core-ferrets/contract';
 import { clipLines } from '@ferretry/core-asks/contract/v2';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
-import type { PullsApi } from '@ferretry/plugin-pulls/contract';
 import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
 import type { RuntimeHere } from './round-roles-source.ts';
 import type { PlacementApi } from '@ferretry/plugin-terminals/contract';
@@ -36,12 +35,10 @@ import type {
   CommandSnapshot,
   RoleStanding,
   RoundBoard,
-  RoundCi,
   RoundCommands,
   RoundFerrets,
   RoundGit,
   RoundLimits,
-  RoundMakers,
   RoundWake,
   TaskFacts,
 } from './ports.ts';
@@ -55,7 +52,7 @@ const present = <T>(what: string, value: T | undefined): T => {
 
 const REVIEW_TAGS = ['security', 'data'] as const;
 
-/** What the runner reads of a task view: the Work block's facts, flattened. */
+/** What a loop reads of a task view: the Work block's facts, flattened. */
 export const factsOf = (view: TaskView): TaskFacts => {
   const work = view.work;
   const triage = work?.triage;
@@ -287,22 +284,7 @@ export function familyAdapter(
   };
 }
 
-// ── CI ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-
-export const ciAdapter = (pulls: () => PullsApi | undefined): RoundCi => ({
-  checksOn: async (project, repo, sha) => await present('Pulls', pulls()).checksOn(project, repo, sha),
-  required: async (project, repo, branch) => await present('Pulls', pulls()).requiredChecks(project, repo, branch),
-});
-
-// ── who makes a runtime ─────────────────────────────────────────────────────────────────────────────────────────────────
-
-/** The maker of a runtime, from the Runtimes plugin's published catalogue: its model provider's catalogue id, else its harness. */
-export const makersAdapter = (runtimes: () => RuntimesApi | undefined): RoundMakers => ({
-  makerOf: async runtime => {
-    const view = (await present('Runtimes', runtimes()).catalog()).find(each => each.id === runtime);
-    return view === undefined ? undefined : (view.models?.catalog.id ?? view.harness);
-  },
-});
+// ── the machine's runtimes ──────────────────────────────────────────────────────────────────────────────────────────────
 
 /** Every runtime on this machine and whether it can launch now; it throws while Runtimes is off or cannot say. */
 export const runtimesHere = async (runtimes: () => RuntimesApi | undefined): Promise<readonly RuntimeHere[]> =>
@@ -340,11 +322,6 @@ export const limitsAdapter = (sources: LimitSources): RoundLimits => ({
     machine: (sources.machine() ?? DEFAULT_MACHINE_LOOP_CEILING).concurrentRuns,
     project: (sources.project(project) ?? DEFAULT_PROJECT_LOOP_SETTINGS).concurrentRuns,
   }),
-  // A project file that does not NAME `run.minutes` bounds no role (its own clock, 90 or 45 minutes, is the only one).
-  roleMs: project => {
-    const named = sources.project(project)?.run.minutes;
-    return named === undefined ? Number.POSITIVE_INFINITY : named * 60_000;
-  },
 });
 
 // ── git head and commands ───────────────────────────────────────────────────────────────────────────────────────────────

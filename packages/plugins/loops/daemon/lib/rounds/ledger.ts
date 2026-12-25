@@ -104,15 +104,6 @@ export interface RecordedJudgement {
   readonly reasons: readonly string[];
 }
 
-/** What a guarded round write may add: a guard it loses to, and the open-needs snapshot of the CHANGES judgement it records. */
-export interface StepOptions {
-  /** The write lands only when NO row answers this query (an answer that won the race, for a miss). */
-  readonly unless?: { readonly sql: string; readonly params: readonly unknown[] };
-  readonly judged?: NeedMarks;
-  /** The design review of this round (whatever head and visit it was about) goes in the SAME transaction (a push voided it, and the visit moves). */
-  readonly voidDesign?: { readonly round: number };
-}
-
 /** The run generation is still the task's ACTIVE one. Its two parameters: the task, the generation. */
 const RUN_ACTIVE = `EXISTS (SELECT 1 FROM round_runs WHERE task = ? AND state = 'active' AND generation = ?)`;
 /** The round is open at exactly this identity. Its five parameters: task, n, generation, rev, spec digest. */
@@ -203,10 +194,8 @@ export class Ledger {
     given: RoundPatch,
     startedAt: number,
     outbox: readonly OutboxEntry[] = [],
-    opts: StepOptions = {},
   ): Promise<boolean> {
     const { sets, params, patch } = roundSets(epoch.task, epoch.n, given);
-    const unless = opts.unless === undefined ? '' : ` AND NOT EXISTS (${opts.unless.sql})`;
     const written = await this.store.write(
       {
         caller: SELF_CALLER,
@@ -215,19 +204,10 @@ export class Ledger {
       },
       [
         {
-          sql: `UPDATE rounds SET ${sets.join(', ')}, rev = rev + 1 WHERE ${ROUND_AT} AND ${RUN_ACTIVE}${unless}`,
-          params: [...params, ...roundAt(epoch), ...runActive(epoch), ...(opts.unless?.params ?? [])],
+          sql: `UPDATE rounds SET ${sets.join(', ')}, rev = rev + 1 WHERE ${ROUND_AT} AND ${RUN_ACTIVE}`,
+          params: [...params, ...roundAt(epoch), ...runActive(epoch)],
           expectChanges: 1,
         },
-        ...(opts.judged === undefined ? [] : [this.judgedRow(epoch, opts.judged)]),
-        ...(opts.voidDesign === undefined
-          ? []
-          : [
-              {
-                sql: 'DELETE FROM round_designs WHERE task = ? AND generation = ? AND round = ?',
-                params: [epoch.task, epoch.generation, opts.voidDesign.round],
-              },
-            ]),
         ...outbox.map(entry => this.insertOutbox(epoch, entry, startedAt)),
       ],
       { entity: 'round', id: epoch.task },
@@ -402,20 +382,6 @@ export class Ledger {
 
   // ── start intents and roles ─────────────────────────────────────────────────────────────────────────────────────────────
 
-  /**
-   * Every start seat of a round, oldest first, WITHOUT the prompts: a prompt can be long, and no read that only needs to know
-   * who started where may be refused (or wedge a round) because of how much a prompt says. `promptOf` reads the one it launches.
-   */
-  async starts(task: string, round: number): Promise<readonly StartSeat[]> {
-    return unwrap(
-      await this.db.page<StartSeat>(
-        `SELECT task, round, slot, visit, generation, role, request_id AS requestId, runtime, title,
-                base_sha AS baseSha, ferret FROM round_starts WHERE task = ? AND round = ? ORDER BY created_at, visit, slot LIMIT 200`,
-        [task, round],
-      ),
-    );
-  }
-
   /** The prompt a saved seat was written with (one row), for the launch of that seat. */
   async promptOf(seat: Pick<StartSeat, 'task' | 'round' | 'slot' | 'visit'>): Promise<string | undefined> {
     return unwrap(
@@ -520,8 +486,6 @@ export class Ledger {
     ferret: string,
     lead: string,
     at: number,
-    /** For a design reviewer: the ONE time limit of its review, stored with its seat. */
-    deadline?: number,
   ): Promise<boolean> {
     const open = `${RUN_ACTIVE} AND EXISTS (SELECT 1 FROM rounds WHERE task = ? AND n = ? AND generation = ? AND state != 'closed')`;
     const where = [intent.task, intent.generation, intent.task, intent.round, intent.generation];
@@ -553,14 +517,6 @@ export class Ledger {
           ],
           expectChanges: 1,
         },
-        ...(deadline === undefined
-          ? []
-          : [
-              {
-                sql: `UPDATE round_designs SET deadline = ? WHERE task = ? AND generation = ? AND deadline IS NULL`,
-                params: [deadline, intent.task, intent.generation],
-              },
-            ]),
       ],
       { entity: 'round', id: intent.task },
     );

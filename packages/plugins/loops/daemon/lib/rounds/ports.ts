@@ -1,16 +1,15 @@
 /**
- * THE RUNNER'S PORTS (E10). Everything the round runner needs from outside the loops plugin is one of these small interfaces,
- * so the state machine is tested with fakes and the wiring (`wiring.ts`) is the only place that knows which plugin answers which.
- * Each is narrower than the plugin behind it on purpose: the runner asks for what it uses and cannot reach for more.
+ * THE LOOP'S PORTS. Everything a loop needs from outside the loops plugin is one of these small interfaces, so it is tested with
+ * fakes and the wiring (`wiring.ts`) is the only place that knows which plugin answers which. Each is narrower than the plugin
+ * behind it on purpose: the loop asks for what it uses and cannot reach for more.
  */
 import type { ReviewTag } from '../../../contract/index.ts';
 import type { Result } from '@ferretry/std';
 import type { MovedBy } from '../items/texts.ts';
 import type { LeadStanding } from '../lead-standing.ts';
 import type { OwnerWords } from './owner-words.ts';
-import type { ChecksRead, RequiredChecks } from '@ferretry/plugin-pulls/contract';
 
-/** One live pull request of a task, as far as picking the run's own takes it (see `pull.ts`). */
+/** One live pull request of a task. */
 export interface TaskPr {
   readonly url: string;
   /** `owner/name`, as the link names it. */
@@ -158,15 +157,6 @@ export interface RoundGit {
   ): Promise<{ readonly pushed?: boolean; readonly mainHas?: boolean }>;
 }
 
-export interface RoundCi {
-  checksOn(project: string, repo: { readonly owner: string; readonly name: string }, sha: string): Promise<ChecksRead>;
-  required(
-    project: string,
-    repo: { readonly owner: string; readonly name: string },
-    branch: string,
-  ): Promise<RequiredChecks>;
-}
-
 /** A checkout of ONE commit that commands run in, and its removal. */
 export interface CommandSnapshot {
   /** Runs ONE command of an APPROVED spec's `Built check` in the checkout, as the lead (its limits, a sealed environment, no secret), killed at `timeoutMs`. It never throws. */
@@ -192,12 +182,6 @@ export interface RoundCommands {
   open(lead: string, folder: string, sha: string): Promise<Result<CommandSnapshot, string>>;
 }
 
-/** Who makes the model a runtime runs: its model provider's catalogue, else its harness. */
-export interface RoundMakers {
-  /** The maker of the runtime named, or `undefined` when no runtime has that name (the sentence is the caller's). */
-  makerOf(runtime: string): Promise<string | undefined>;
-}
-
 export interface RoundWake {
   /** Types a line to a ferret as Ferretry's Loops; `sendId` makes a repeat a no-op. False when it could not be delivered. */
   send(ferret: string, sendId: string, message: string): Promise<boolean>;
@@ -207,8 +191,6 @@ export interface RoundWake {
 export interface RoundLimits {
   /** `open: false` says why nothing new may start (a halt, a broken settings file). */
   gate(project: string): Promise<{ readonly open: true } | { readonly open: false; readonly reason: string }>;
-  /** How many round ferrets may be alive at once on the machine (`concurrentRuns`), and in this project. */
+  /** How many loop ferrets may be alive at once on the machine (`concurrentRuns`), and in this project. */
   ceiling(project: string): { readonly machine: number; readonly project: number };
-  /** The wall clock the project bounds a role with: its `run.minutes` when its file NAMES one, else infinite (a role keeps only its own clock: `ROUND_TIMES`). */
-  roleMs(project: string): number;
 }

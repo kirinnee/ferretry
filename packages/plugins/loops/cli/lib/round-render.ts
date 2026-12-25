@@ -1,6 +1,5 @@
 /** The words `fy round` prints: the answer first, short lines, ids a reviewer can copy back. */
 import {
-  type DesignAnswer,
   type Finding,
   type FindingsAnswer,
   isSmallNote,
@@ -17,9 +16,6 @@ export const renderFindings = (answer: FindingsAnswer): string =>
 
 export const renderRuling = (ruling: Ruling): string =>
   `ruled on issue ${ruling.finding.issue} in round ${String(ruling.round)}: it does not block. It re-opens only with new proof.\n`;
-
-export const renderDesign = (answer: DesignAnswer): string =>
-  `${answer.decision} recorded for ${answer.task} round ${String(answer.round)}: invariant: ${answer.invariant}\n`;
 
 export const renderVerdict = (answer: VerdictAnswer): string =>
   `${answer.verdict.verdict} on ${answer.verdict.sha} recorded for ${answer.task} round ${String(answer.round)}\n`;

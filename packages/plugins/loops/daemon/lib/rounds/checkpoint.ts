@@ -15,7 +15,6 @@
 import { z } from 'zod';
 import { type BuiltCheck, ROUND_TIMES, checkName } from '../../../contract/index.ts';
 import { MAX_CHECKPOINT_BYTES } from '../round-store.ts';
-import type { CheckResult } from './assess.ts';
 import type { RoundCommands } from './ports.ts';
 
 /** What one command left: kept so the lead (and the next fixer) can read why a check failed. */
@@ -143,6 +142,3 @@ export async function runCheckpoint(input: {
   });
 }
 
-/** The commands' results as the judge's check list: each about the commit it ran on (only the head's are counted). */
-export const localChecks = (checkpoint: Checkpoint): readonly CheckResult[] =>
-  checkpoint.commands.map(command => ({ name: command.name, sha: command.sha, status: command.status }));
