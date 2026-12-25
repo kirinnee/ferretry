@@ -1270,8 +1270,8 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   A run the Board's own Built ends from outside (a lead's move, the watcher) is `completed` in Loops, never `passed`: only the judge's recorded pass is
   proof for a merge (`judgePassed`).
 - **Loops switched off: no word of it (owner, 25 Dec 9:10 AM: "if disabled, the agents dont know loops are an option right?").** One fact, `loopsOn` in `daemon/wiring.ts` (does Loops
-  contribute its rounds), decides every sentence of the Board; with Loops on each is word for word as it was. Off: a lead reads `instructions/board-no-loops.md` in place of
-  `board.md` (`when.withoutPlugin`, judged by the kernel from the plugins it started; a test holds the two equal but for the loop's own words); a triage asks for no loop answer
+  contribute its rounds), decides every sentence of the Board; with Loops on each is word for word as it was. Off: a lead is not given `loops.md`, the one text that speaks of a loop (`instructions/board.md` speaks of tasks alone, with Loops on too;
+  [Texts stack](launch-settings.md#where-a-plugins-instruction-words-come-from)); a triage asks for no loop answer
   and writes none; an answer kept from before says nothing; the plan item, the send-back lines and the result item name no loop, round or other ferret's check. A verb or an option that speaks of
   another plugin says so in the manifest (`withPlugin`): while that one is off `--help` does not list it, `fy task loop` answers that Loops is off, and `--loop` given all the
   same is left out with one line. Sign-in, money, deleting and going live keep their plan and the owner's yes. No ferret merges a pull request then (nothing passes its commit); the refusal says to ask the

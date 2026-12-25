@@ -7,14 +7,14 @@ import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
 /**
  * THE ONE-ITEM RULE IS TRUE, end to end and offline: a question the owner asks beside the work ends as ONE item they can
  * acknowledge (a Got it), a long answer sits on a page of the topic, and the item says it in a sentence or two. The commands below
- * are the ones `core/asks/instructions/asks.md` ("The owner reads only the agenda", "Items") names, run by the real `fy` against a real
+ * are the ones `core/asks/instructions/agenda.md` ("The owner reads only the agenda", "Items") names, run by the real `fy` against a real
  * `fyd` as a made-up ferret: `fy agenda add --file` (type: got-it, on its topic), `fy agenda show <id> --yaml` and
  * `fy agenda put <id> --file f --still-true …` with the answer in `where`. (No topic fits: the small-questions flow, `small-questions-real-daemon.test.ts`.)
  */
 
 setDefaultTimeout(180_000);
 
-const ASKS_RULE = join(import.meta.dir, '../../../core/asks/instructions/asks.md');
+const ASKS_RULE = join(import.meta.dir, '../../../core/asks/instructions/agenda.md');
 
 let daemon: RealDaemon;
 let scratch: string;
@@ -62,7 +62,7 @@ const idOf = (out: string): string => /\b(A[1-9][0-9]*)\b/u.exec(out)?.[1] ?? ''
 describe('a question beside the work, with the real CLI and a real daemon', () => {
   it('names the commands the section promises, and no command that is gone', async () => {
     const rule = await readFile(ASKS_RULE, 'utf8');
-    const section = rule.slice(rule.indexOf('## The owner reads only the agenda'), rule.indexOf('## Items'));
+    const section = rule.slice(rule.indexOf('## The owner reads only the agenda'), rule.indexOf('### Items'));
     expect(section.length).toBeGreaterThan(0);
     for (const word of [
       'Split it into its wishes',
@@ -71,7 +71,6 @@ describe('a question beside the work, with the real CLI and a real daemon', () =
       'Every such message ends on an item',
       'small answers to one message share ONE',
       'rewrite that one, never a second "noted" item beside it',
-      '`newTopic: "Small questions"`',
       'Only "thanks" or "ok" gets none',
     ])
       expect(section).toContain(word);

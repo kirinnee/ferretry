@@ -1152,9 +1152,10 @@ export default definePlugin({
   // A lead reads the whole rule; a helper (a sub-ferret) reads only its task lines. Both are Board's words, so with
   // Board off (the `work` switch) a ferret is told nothing of tasks. The roles are exclusive, so one id serves both.
   instructions: [
-    // One text with Loops and one without (docs/board.md § Loops switched off); a test holds them equal but for the loop's own words.
-    { id: 'board', text: 'instructions/board.md', when: { role: 'lead', withPlugin: 'loops' } },
-    { id: 'board', text: 'instructions/board-no-loops.md', when: { role: 'lead', withoutPlugin: 'loops' } },
+    // Tasks only: no word of a loop, an item or a topic; a text about two is given only where both run.
+    { id: 'board', text: 'instructions/board.md', when: { role: 'lead' } },
+    { id: 'tasks-agenda', text: 'instructions/tasks-agenda.md', when: { role: 'lead', withPlugin: 'agenda' } },
+    { id: 'tasks-topics', text: 'instructions/tasks-topics.md', when: { role: 'lead' } },
     { id: 'board', text: 'instructions/board-helper.md', when: { role: 'helper' } },
   ],
   doctor: ['board-store'],

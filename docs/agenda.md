@@ -1106,7 +1106,7 @@ ferret's raises (and one task's, and one topic's) go one at a time, so a lost re
 ### Headers are one short line
 
 An item's `about` and a topic's `premise` and `context` are **headers**: one short line saying what the thing is, never the news or the
-answer (the ferret's start text says so: `asks.md`, "Items"). The program holds it for a write a **ferret** sends: at most 160 characters
+answer (the ferret's start text says so: `agenda.md`, "Items"). The program holds it for a write a **ferret** sends: at most 160 characters
 (`MAX_HEADER` in `daemon/lib/topics/header-limit.ts`), one line; the word `not-needed` and an empty topic `context` pass. Over the limit,
 `POST|PUT /v1/topics` (premise, context) and `POST|PUT /v1/agendas` through the item door (`about`) answer 400 `invalid` with ONE sentence
 that names every part that is too long, its length and what to do (`premise is 412 characters: a header of one short line (160 at most);
