@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { type Task, workSpecOf } from '../../../contract/index.ts';
 import {
   agreesToBuild,
+  decidedOnTheWay,
   type HisPress,
   hisPressFor,
   pressNote,
@@ -130,6 +131,139 @@ describe('which plan may take his press', () => {
   test('not a part of another task, and not a find-out', () => {
     expect(takesHisPress(task({ parent: { id: 'F9' } as never }), 1, wish, press())).toBe(false);
     expect(takesHisPress(task({}, { kind: 'find-out' }), 1, wish, press())).toBe(false);
+  });
+});
+
+/** The plan a ferret wrote for the first of the ten wishes, after one "Build it": he was asked a second time because of its one "(new)". */
+const FIRST_WISH = [
+  '# Make spec',
+  '',
+  '## Goal',
+  '',
+  '"When a title becomes a web address I would sometimes like underscores between the words instead of dashes. Can slugify let me choose that?" The owner chose "Build it" on ^A2.',
+  '',
+  '## Done when',
+  '',
+  "- G1: `slugify(title, { separator: '_' })` joins words with underscores; the default stays a dash.",
+  '- G2: `bun bin/pebble.js slug --separator=_ "<title>"` prints the underscore form.',
+  '- G3: Any other separator throws `RangeError`.',
+  '- G4: `docs/functions.md` shows the option and the flag with one example each.',
+  '',
+  '## Approach',
+  '',
+  'Already built in the working tree, not committed: an optional `{ separator }` on `src/slugify.js`, a `--separator=_|-` flag in `bin/pebble.js`, three tests, doc lines. Still missing: a review, then a commit.',
+  '',
+  '## Decisions',
+  '',
+  '- Underscore is chosen per call; dash stays the default. (owner)',
+  '- The option sits on `slugify` and the `slug` command. (owner)',
+  '- Only `-` and `_` are allowed. (new)',
+  '',
+  '## Not doing',
+  '',
+  '- Other separators, or a global setting.',
+  '',
+  '## Risk',
+  '',
+  'Low. The default output is unchanged. Only `slugify` and the `slug` command are touched.',
+  '',
+  '## Repos',
+  '',
+  'pebble-garden-01',
+  '',
+  '## Built check',
+  '',
+  '- run: bun test (proves G1, G2, G3)',
+  '- run: grep -n separator docs/functions.md (proves G4)',
+  '',
+  '## Proven check',
+  '',
+  'none',
+  '',
+  '## Rollback',
+  '',
+  '`git revert` the commit.',
+].join('\n');
+const FIRST_OPTION =
+  "slugify(title, { separator: '_' }) gives watering_the_tomatoes. Default stays a dash. CLI gets --separator. Tests and docs updated.";
+
+describe('a small detail settled on the way is told, not asked', () => {
+  const wish = [{ code: 'owner-idea' }];
+  const deciding = (rows: string) =>
+    task(
+      {},
+      {
+        spec: workSpecOf({
+          version: 1,
+          markdown: `# Make spec\n\n## Goal\n\nUnderscores between the words.\n\n## Done when\n\n- G1: a flag picks them\n\n## Decisions\n\n${rows}\n\n## Built check\n\n- run: bun test (proves G1)\n`,
+        }),
+      },
+    );
+  const taken = (rows: string) => takesHisPress(deciding(rows), 1, wish, press());
+
+  test('the plan of the first of the ten wishes: he pressed once, and reads what was decided', () => {
+    const first = task({}, { spec: workSpecOf({ version: 1, markdown: FIRST_WISH }) });
+    expect(takesHisPress(first, 1, wish, press({ option: FIRST_OPTION }))).toBe(true);
+    const told = decidedOnTheWay(first);
+    expect(told).toEqual(['Only - and _ are allowed']);
+    expect(pressNote(press(), told)).toBe(
+      'the owner\'s yes to this plan: "Build it" on ^A2, so he is not asked a second time. Decided on the way: Only - and _ are allowed. What he pressed: An option for underscores, dash stays the default.',
+    );
+    expect(pressReason({ id: 'F1' as never }, press(), told).text).toContain(
+      '`where: "Being built. Decided on the way: Only - and _ are allowed."`',
+    );
+  });
+
+  test('every one is told: one with no mark, one with a second line, a line of prose', () => {
+    const rows =
+      '- Dots are refused [new].\n- Spaces count once\n- The flag is long\n  - no short form (new)\n\nCapitals stay: new';
+    expect(taken(rows)).toBe(true);
+    expect(decidedOnTheWay(deciding(rows))).toEqual([
+      'Dots are refused',
+      'Spaces count once',
+      'The flag is long no short form',
+      'Capitals stay',
+    ]);
+    expect(pressNote(press(), ['a', 'b'])).toContain('Decided on the way: a; b. What he pressed');
+    expect(decidedOnTheWay(deciding('- as it was (rule)'))).toEqual([]);
+    expect(decidedOnTheWay(task({}, { spec: undefined }))).toEqual([]);
+  });
+
+  test.each([
+    ['a price', '- The small plan has a price of 7 (new)'],
+    ['a price, with no mark', '- The small plan has a price of 7'],
+    ['a sum', '- It is $5 a month (new)'],
+    ['a price, marked as the owner’s', '- The price stays shown (owner)'],
+    ['deleting', '- Old notes are deleted after a week (new)'],
+    ['the sign-in', '- Only people who sign in see it (new)'],
+    ['stored data', '- The last choice is saved in the browser (new)'],
+    ['writing over', '- An older file is overwritten (new)'],
+    ['no way back', '- The change cannot be undone (new)'],
+    ['going live', '- It goes live at once (new)'],
+    ['the code of others', '- Use the package dayjs (new)'],
+    ['sending out', '- A copy goes to them by e-mail (new)'],
+    ['nothing at all', '- (new)'],
+  ])('it still asks when it speaks of %s', (_what, rows) => expect(taken(rows)).toBe(false));
+
+  test('"no new dependency" takes nothing in, and the folder of a file is no package', () => {
+    expect(taken('- No new dependency, and without any extra packages (new)')).toBe(true);
+    expect(taken('- It lives in packages/slug/slugify.ts (new)')).toBe(true);
+    expect(taken('- No new dependency, but install jq first (new)')).toBe(false);
+  });
+
+  test('everything else about the press stays: medium, a second version, another reason', () => {
+    const plain = deciding('- Dots are refused (new)');
+    const medium = { ...plain, work: { ...plain.work, triage: triage({ size: 'medium' }) } } as Task;
+    expect(takesHisPress(medium, 1, wish, press())).toBe(false);
+    expect(takesHisPress(plain, 2, wish, press())).toBe(false);
+    expect(takesHisPress(plain, 1, [{ code: 'mix-idea' }], press())).toBe(false);
+  });
+
+  test('a very long decision neither holds the daemon nor refuses the write, and the press is still found as used', () => {
+    const long = `- ${'.'.repeat(200_000)}x ${'word '.repeat(2_000)}(new)`;
+    const note = pressNote(press(), decidedOnTheWay(deciding(long)));
+    expect(note.length).toBeLessThanOrEqual(2048);
+    expect(note).toStartWith('the owner\'s yes to this plan: "Build it" on ^A2, so he is not asked a second time.');
   });
 });
 
