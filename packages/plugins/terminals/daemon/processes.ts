@@ -85,6 +85,7 @@ import { hasSessionArguments, startEmptyServerArguments } from './lib/tmux/comma
 import type { TmuxCommandPort } from './lib/tmux/contracts.ts';
 import type { FerretMemoryView } from '../contract/ferret-memory.ts';
 import { ferretMemoryView } from './lib/cgroups/memory-view.ts';
+import { launchNonce } from './lib/cgroups/scope.ts';
 import { TmuxController } from './lib/tmux/controller.ts';
 
 /** The pane the tmux runner recorded for a ferret: its runner handle (the pane id) and the identity proving it. */
@@ -167,7 +168,7 @@ export function redactorOf(read: KernelPorts['redaction']['read']): ProcessTextR
 }
 
 /** A nonce per launch, so a relaunch cannot collide with a scope that is still deactivating. */
-const nonce = (): string => crypto.randomUUID().slice(0, 8);
+const nonce = launchNonce;
 
 export function buildProcesses(deps: ProcessesDeps): Processes {
   const { kernel } = deps;

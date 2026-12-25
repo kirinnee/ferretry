@@ -345,6 +345,12 @@ export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folde
     },
     {
       pkg: 'terminals',
+      folder: 'cli/adapters/end-outside/proc-start.ts',
+      reason:
+        'the `fy terminal end-outside` process reads the start time of each process the ferret names from /proc/<pid>/stat, in the ferret terminal with no kernel port; the daemon proves the same start again before it ends anything',
+    },
+    {
+      pkg: 'terminals',
       folder: 'cli/adapters/attach/tmux-attacher.ts',
       reason: 'fy itself attaches the person terminal to tmux (lead ruling)',
     },

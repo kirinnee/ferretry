@@ -136,6 +136,7 @@ const ACCESS_ACTS: Readonly<Record<NonNullable<StepUpDemand['act']>, string>> = 
   'approve-account-default': 'use this account automatically',
   'import-accounts': 'save these logins on this machine',
   'relocate-ferret': 'move a ferret to another machine',
+  'give-clean-up-pass': 'let a ferret end the leftovers of ended ferrets without asking, for a set time',
   'approve-worker-proxy': 'let a worker hold a proxy sign-in in memory',
   'reveal-value': 'reveal this one value',
   'export-accounts': 'export exactly these accounts and included parts',

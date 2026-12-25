@@ -8,6 +8,7 @@ export * from './held-pipes.ts';
 export * from './processes.ts';
 export * from './surface-control.ts';
 export * from './limits-view.ts';
+export * from './end-outside.ts';
 export * from './endpoints.ts';
 export * from './call-meter.ts';
 export * from './ferret-memory.ts';

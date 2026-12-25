@@ -613,6 +613,11 @@ describe('session routes the archive mount builds', () => {
     expect(await h.provided(FerretsPort).waitingRestarts?.()).toEqual([]);
   });
 
+  test('whether the start line holds a ferret is on the port for Terminals: no file is "no", never an error', async () => {
+    const h = await host([record('lead')]);
+    expect(await h.provided(FerretsPort).holdsStart?.('lead' as never)).toBe(false);
+  });
+
   test('the archive list answers 200 with its count and sessions, and a restart answers a 2xx JSON object', async () => {
     const h = await host([record('lead')]);
     const archived = await h.request('GET', '/v1/archived-sessions');

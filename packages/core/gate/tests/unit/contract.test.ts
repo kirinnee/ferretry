@@ -156,6 +156,11 @@ describe('policy vocabulary', () => {
     expect(stepUpSkippableAtMachine(STEP_UP_ACTS.relocateFerret)).toBe(true);
     expect(stepUpKeepsProof(STEP_UP_ACTS.relocateFerret)).toBe(false);
   });
+  test('giving a ferret a clean-up pass is a named act, asked only when the owner turned per-act step-up on', () => {
+    expect(StepUpActSchema.parse('give-clean-up-pass')).toBe(STEP_UP_ACTS.giveCleanUpPass);
+    expect(stepUpSkippableAtMachine(STEP_UP_ACTS.giveCleanUpPass)).toBe(true);
+    expect(stepUpKeepsProof(STEP_UP_ACTS.giveCleanUpPass)).toBe(false);
+  });
   test('G79 only the owner’s per-act switch asks every act: turning the unlock off does not (owner ruling 2026-12-17)', () => {
     const settings = DEFAULT_SECURITY_SETTINGS;
     expect(asksStepUpPerAction(settings)).toBe(false);
