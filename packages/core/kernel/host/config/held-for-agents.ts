@@ -64,7 +64,8 @@ const MAX_JUDGED = 2000;
  * character (U+200B, U+202E…), a line or paragraph separator. A command that holds one reads differently from what it runs, so it is
  * shown as its program and the file and has no Allow. (`hasHidden` of the bash dialog says the same of a shell command.)
  */
-const HIDDEN_CHARACTER = /(?![\n\t])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+// Also the blanks that draw nothing or look like a space (U+3164, U+2800, U+115F, U+1160, U+FFA0, the no-break and wide spaces).
+const HIDDEN_CHARACTER = /(?![\n\t])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u00A0\u115F\u1160\u2000-\u200A\u202F\u205F\u2800\u3000\u3164\uFFA0]/u;
 /**
  * A value that is only the NAME of a secret (`${secret:NAME}`, `${NAME}`, `$NAME`) is the safe way to write a credential:
  * nothing to hide, shown as written. Anything glued to it, a substitution `$(…)`, a default `${X:-…}` or a backtick is not.
