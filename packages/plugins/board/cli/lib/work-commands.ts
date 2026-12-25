@@ -220,7 +220,7 @@ const planFirst = ({ card, route, made }: WorkMoveResponse, looped: boolean, bin
     made.length === 0;
   // The plan is written NOW, in this very turn, with the whole commands: a ferret told only "the plan comes first" ended its turn with nothing written.
   const file = `/tmp/plan-${card.id}.md`;
-  const now = `Write the plan now, in this same turn: \`${binary} task stage ${card.id} spec --reason "the plan comes before the code"\`, then \`${binary} task spec --template ${kind} > ${file}\`, fill that file in, then \`${binary} task spec ${card.id} --file ${file}\`. If it needs the owner's yes, the Board asks for it by itself. The answer to the last command says which: approved means go on and build it now.`;
+  const now = `Write the plan now, in this same turn: \`${binary} task stage ${card.id} spec --reason "the plan comes before the code"\`, then \`${binary} task spec --template ${kind} > ${file}\`, fill that file in, then \`${binary} task spec ${card.id} --file ${file}\`. If it needs the owner's yes, the Board asks for it by itself. The answer to the last command says which: approved means go on with it now.`;
   return `Change no file yet. ${now}${again ? `\nOr, if it is only minutes of work, triage it again as tiny and do it: \`${binary} task triage ${card.id} --kind make --size tiny --risk low\`` : ''}\n`;
 };
 
@@ -229,8 +229,16 @@ const planFirst = ({ card, route, made }: WorkMoveResponse, looped: boolean, bin
  * stood there. The refusal gets the next command, the plan, and where the work already done goes.
  */
 const withNextCommand = (error: unknown, id: string, binary: string): never => {
-  if (!(error instanceof Error) || !/a task at (new|triage|discovery|spec) cannot move to done/u.test(error.message))
-    throw error;
+  const at =
+    error instanceof Error
+      ? /a task at (new|triage|discovery|spec) cannot move to done/u.exec(error.message)?.[1]
+      : undefined;
+  if (!(error instanceof Error) || at === undefined) throw error;
+  // A task already at spec has no stage to go to, and a plan that is written waits for the owner's yes: it is not written twice.
+  if (at === 'spec')
+    return refuse(
+      `${error.message}\nIts plan has no yes yet. No plan written: \`${binary} task spec --template <kind> > /tmp/plan-${id}.md\`, fill that file in, then \`${binary} task spec ${id} --file /tmp/plan-${id}.md\`. Plan written: it waits for the owner's yes; do not write it again, end your turn.`,
+    );
   return refuse(
     `${error.message}\nA task is done after its plan. Write it now: \`${binary} task stage ${id} spec --reason "the plan comes before the code"\`, then \`${binary} task spec --template <kind> > /tmp/plan-${id}.md\`, fill that file in, then \`${binary} task spec ${id} --file /tmp/plan-${id}.md\`. Work that is already done goes in the plan, as what was built.`,
   );
