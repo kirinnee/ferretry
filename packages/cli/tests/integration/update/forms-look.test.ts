@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FsForms } from '../../../src/adapters/update/forms-look.ts';
@@ -190,6 +190,27 @@ describe('FsForms.holders — who still has a database open', () => {
       child.kill();
       await child.exited;
     }
+  });
+
+  test('a made-up process table: one with no fd folder and one whose fd is no link are passed over, one with no comm file is still named', async () => {
+    // The rows above read the REAL /proc, where a process closing a file at that very instant is luck: this table is made up, so
+    // every `continue` and the missing comm file are reached each time.
+    const root = await home();
+    const proc = join(root, 'proc');
+    await mkdir(join(proc, '101'), { recursive: true }); // no fd folder: readdir fails
+    await mkdir(join(proc, '102', 'fd'), { recursive: true });
+    await writeFile(join(proc, '102', 'fd', '3'), 'x'); // a plain file: readlink fails
+    // with only those two the order they are listed in cannot matter: both are read, and nothing is held
+    expect(await new FsForms(PLACE, proc).holders(root)).toBeUndefined();
+    await mkdir(join(root, 'state', 'conversation'), { recursive: true });
+    await writeFile(join(root, 'state', 'conversation', 'index.sqlite'), '');
+    await mkdir(join(proc, '103', 'fd'), { recursive: true });
+    await symlink(
+      join(await realpath(join(root, 'state')), 'conversation', 'index.sqlite'),
+      join(proc, '103', 'fd', '3'),
+    ); // no comm file
+    const said = await new FsForms(PLACE, proc).holders(root);
+    expect(said).toMatch(/^a program \(process 103\) still has conversation\/index\.sqlite open$/u);
   });
 
   test('a system without /proc (a Mac) claims nothing: only stopNew proves the new daemon is gone', async () => {
