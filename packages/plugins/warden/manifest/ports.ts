@@ -8,6 +8,7 @@ import {
   WARDEN_REMEMBERED,
   WARDEN_DIALOG_FRAMES,
   WARDEN_EPISODE_KEY,
+  WARDEN_ONE_PRESS,
   WARDEN_STOPS,
 } from '../contract/index.ts';
 import { BoardPort } from '@ferretry/plugin-board/contract';
@@ -24,7 +25,7 @@ import { BudgetReached } from '@ferretry/plugin-usage/contract';
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { FerretsPort } from '@ferretry/core-ferrets/contract';
 import { GatePort } from '@ferretry/core-gate/contract';
-import { AccountsPort, LoginsPort, UsagePort } from '../contract/others.ts';
+import { AccountsPort, LoginChangesPort, LoginsPort, UsagePort } from '../contract/others.ts';
 
 /** What the Warden hears: MCP's ferrets that miss a server, and Usage's hard spend cap (it tells the stopped ferrets' leads). */
 export const subscribes = [McpFerretsBehind, BudgetReached];
@@ -46,6 +47,8 @@ export const needs = { ferrets: FerretsPort, conversation: ConversationPort, ask
 export const uses = {
   usage: UsagePort,
   logins: LoginsPort,
+  // Marks a login "allowed for automatic moves" in the same save as the settings (off: such a save is refused, nothing written).
+  loginChanges: LoginChangesPort,
   accounts: AccountsPort,
   board: BoardPort,
   projects: ProjectsPort,
@@ -70,6 +73,7 @@ export const state = [
   WARDEN_REMEMBERED,
   WARDEN_DIALOG_FRAMES,
   WARDEN_EPISODE_KEY,
+  WARDEN_ONE_PRESS,
   WARDEN_STOPS,
 ];
 
