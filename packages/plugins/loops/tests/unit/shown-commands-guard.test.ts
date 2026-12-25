@@ -31,7 +31,7 @@ const SHOWN = new Set(Object.values(SHOWN_COMMANDS).flatMap(build => [build(TASK
 
 /** Every `fy watch|round|task <verb> <task>` with its flags, as written in a text (backticked or not). */
 const COMMAND =
-  /\bfy (?:(?:watch|round|task) [a-z]+ (?:F\d+|<task>)(?: work)?(?: <issue>)?|loop halt)(?: --clear\b| --[a-z]+ (?:"[^"]*"|<[^>\s]+>|[^\s`"<-][^\s`"<]*))*/gu;
+  /\bfy (?:(?:watch|round|task) [a-z]+ (?:F\d+|<task>)(?: work| yes)?(?: <issue>)?|loop halt)(?: --clear\b| --[a-z]+ (?:"[^"]*"|<[^>\s]+>|[^\s`"<-][^\s`"<]*))*/gu;
 const commandsIn = (text: string): string[] => [...text.matchAll(COMMAND)].map(found => found[0]);
 
 /** Commands found in `text`, each of which must be the table's. */
