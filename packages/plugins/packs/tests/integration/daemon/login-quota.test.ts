@@ -10,6 +10,8 @@ interface Seen {
   readonly id: string;
   readonly login?: string;
   readonly state?: string;
+  /** The instant the ferret's state last changed: its turn ended on the limit then. */
+  readonly stateAt?: string;
   readonly limit?: Limit | 'throws';
 }
 
@@ -21,7 +23,10 @@ function ferretsOf(seen: readonly Seen[], listFails = false) {
     port: {
       list: async () => {
         if (listFails) throw new Error('ferrets are not listing');
-        return seen.map(({ id, login, state }) => ({ id, login, state: state ?? 'idle' }) as unknown as FerretSummary);
+        return seen.map(
+          ({ id, login, state, stateAt }) =>
+            ({ id, login, state: state ?? 'idle', ...(stateAt === undefined ? {} : { stateAt }) }) as unknown as FerretSummary,
+        );
       },
       prompt: async (id: string) => {
         asked.push(id);
@@ -117,6 +122,44 @@ describe('the limits the panes announce', () => {
       dated('b', NOW + 10),
     ]);
     expect((await facts(openFirst.port).paneLimits()).get('shared')).toEqual({ notice: 'open', spend: true });
+  });
+
+  test('carry the instant the ferret’s turn ended on the limit, and none when that instant cannot be read', async () => {
+    const { port } = ferretsOf([
+      { id: 'a', login: 'work', stateAt: '2026-10-22T09:00:00.000Z', limit: { notice: 'hit it', spend: false } },
+      { id: 'b', login: 'home', stateAt: 'not a time', limit: { notice: 'hit it', spend: false } },
+      { id: 'c', login: 'away', limit: { notice: 'hit it', spend: false } },
+    ]);
+
+    const limits = await facts(port).paneLimits();
+
+    expect(limits.get('work')).toEqual({ notice: 'hit it', spend: false, since: Date.parse('2026-10-22T09:00:00.000Z') });
+    expect(limits.get('home')).toEqual({ notice: 'hit it', spend: false });
+    expect(limits.get('away')).toEqual({ notice: 'hit it', spend: false });
+  });
+
+  test('are as new as the NEWEST start where several ferrets on a login hit a limit with no time', async () => {
+    const open = (id: string, stateAt: string | undefined, spend = false): Seen => ({
+      id,
+      login: 'shared',
+      ...(stateAt === undefined ? {} : { stateAt }),
+      limit: { notice: id, spend },
+    });
+    const older = '2026-10-22T09:00:00.000Z';
+    const newer = '2026-10-22T11:00:00.000Z';
+
+    const two = await facts(ferretsOf([open('a', newer), open('b', older)]).port).paneLimits();
+    expect(two.get('shared')).toEqual({ notice: 'a', spend: false, since: Date.parse(newer) });
+
+    // One start nobody knows keeps the limit held, whichever way round they come.
+    const unknownLast = await facts(ferretsOf([open('a', older), open('b', undefined)]).port).paneLimits();
+    expect(unknownLast.get('shared')).toEqual({ notice: 'a', spend: false });
+    const unknownFirst = await facts(ferretsOf([open('a', undefined), open('b', older)]).port).paneLimits();
+    expect(unknownFirst.get('shared')).toEqual({ notice: 'a', spend: false });
+
+    // A spend limit on either is a spend limit of the login.
+    const spent = await facts(ferretsOf([open('a', older), open('b', newer, true)]).port).paneLimits();
+    expect(spent.get('shared')).toEqual({ notice: 'a', spend: true, since: Date.parse(newer) });
   });
 
   test('read the clock when none is injected', async () => {

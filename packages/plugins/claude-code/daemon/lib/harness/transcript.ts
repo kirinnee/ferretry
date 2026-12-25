@@ -303,16 +303,25 @@ const WINDOW_WORDS: Readonly<Record<string, string>> = {
  * model can write any words) and never `error: "rate_limit"`, which a plain 429 of an API key carries too. The code says the
  * limit is the whole login's (`usage_limit_reached`) or one model's (`usage_limit_model`); the sentence is ours, from the
  * window's name, so the tail still carries no text the harness wrote.
+ *
+ * The kind is the harness's own `limit_kind` WHEN IT IS THERE. Claude Code 2.1.337 (the copy Ferretry downloads itself) has
+ * no `limit_kind` at all (read in the program, no real record seen): the kind then stands in the window,
+ * `rateLimitType` `seven_day_opus` or `seven_day_sonnet` being one model's, every other window and none given the login's.
+ * Declared GAP: a limit answered as `error: "rate_limit"` WITHOUT `apiError` is not read at all.
  */
 function loginLimitOf(
   record: Json,
   message: Json | undefined,
 ): { readonly code: string; readonly notice: string } | undefined {
   if (message?.model !== '<synthetic>' || record.apiError !== 'usage_limit_reached') return undefined;
-  const info = asObject(asObject(record.apiErrorParams)?.rate_limit_info);
+  const params = asObject(record.apiErrorParams);
+  const info = asObject(params?.rate_limit_info);
   const window = typeof info?.rateLimitType === 'string' ? info.rateLimitType : '';
+  const kind = params?.limit_kind;
+  const oneModel =
+    typeof kind === 'string' ? kind === 'model' : window === 'seven_day_opus' || window === 'seven_day_sonnet';
   return {
-    code: asObject(record.apiErrorParams)?.limit_kind === 'model' ? 'usage_limit_model' : 'usage_limit_reached',
+    code: oneModel ? 'usage_limit_model' : 'usage_limit_reached',
     notice: `The login hit ${WINDOW_WORDS[window] ?? 'its usage limit'}`,
   };
 }
