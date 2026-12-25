@@ -61,22 +61,22 @@ const until = async <T>(what: string, read: () => Promise<T | undefined | false>
   }
 };
 const ferret = async () => await ok('GET', `/v1/ferrets/${ferretId}`);
-/** Every file of the machine, with its bytes, but the one made-up account file itself. */
-const files = async function* (): AsyncGenerator<readonly [string, Buffer]> {
+/** Every file of the machine, with its bytes, but the one made-up account file itself (unless asked for: the counter-proof of the search). */
+const files = async function* (withAccountFile = false): AsyncGenerator<readonly [string, Buffer]> {
   for await (const file of new Bun.Glob('**/*').scan({
     cwd: daemon.root,
     dot: true,
     onlyFiles: true,
     followSymlinks: false,
   })) {
-    if (path.join(daemon.root, file) === accountFile) continue;
+    if (!withAccountFile && path.join(daemon.root, file) === accountFile) continue;
     yield [file, await readFile(path.join(daemon.root, file)).catch(() => Buffer.alloc(0))];
   }
 };
 /** Where any marker stands, in a file of the machine, the daemon's log or an answer: the list of places, empty when nowhere. */
-const markersFound = async (): Promise<string[]> => {
+const markersFound = async (withAccountFile = false): Promise<string[]> => {
   const found: string[] = [];
-  for await (const [file, bytes] of files()) {
+  for await (const [file, bytes] of files(withAccountFile)) {
     const text = bytes.toString('utf8');
     for (const marker of MARKERS) if (text.includes(marker)) found.push(`${marker} in file ${file}`);
   }
@@ -235,5 +235,52 @@ describe('a move by hand onto the terminal’s own Claude login (SIT)', () => {
     expect(await stamp(credentialsFile)).toEqual(before.credentials);
     // The name, email, project and key of the file stand nowhere else.
     expect(await markersFound()).toEqual([]);
+  });
+
+  it('should hold the same after a restart of the CLI: the ids are asked again, the copy still names the terminal’s account, both files stay, and no word of the file stands anywhere', async () => {
+    const before = {
+      account: await stamp(accountFile),
+      credentials: await stamp(credentialsFile),
+      launches: (await ferret()).launchCount ?? 0,
+    };
+
+    const restarted = await ok(
+      'POST',
+      '/v1/restarts',
+      { scope: 'ids', ids: [ferretId], when: 'now' },
+      'restart-on-terminal-login',
+    );
+
+    expect(restarted, JSON.stringify(restarted)).toMatchObject({
+      restarted: [{ id: ferretId }],
+      queued: [],
+      failed: [],
+    });
+    await until('the ferret is back on the terminal’s login after the restart', async () => {
+      const now = await ferret();
+      return now.state === 'idle' && now.runtime === terminalRuntime && (now.launchCount ?? 0) > before.launches
+        ? now
+        : undefined;
+    });
+    const owners = await ownersByFile();
+    for (const [file, accounts] of owners)
+      if (accounts.includes(TERMINAL_IDS.accountUuid))
+        expect(
+          accounts.every(id => id === TERMINAL_IDS.accountUuid),
+          `a copy names two accounts: ${file}`,
+        ).toBe(true);
+    expect(await stamp(accountFile)).toEqual(before.account);
+    expect(await stamp(credentialsFile)).toEqual(before.credentials);
+    expect(await markersFound()).toEqual([]);
+  });
+
+  it('should find all four markers when the account file itself is in the search: an empty list can not come from a search that sees nothing', async () => {
+    const found = await markersFound(true);
+
+    for (const marker of MARKERS)
+      expect(
+        found.some(place => place.startsWith(marker)),
+        `not found: ${marker}`,
+      ).toBe(true);
   });
 });
