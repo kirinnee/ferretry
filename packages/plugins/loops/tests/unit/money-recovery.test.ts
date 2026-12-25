@@ -322,3 +322,17 @@ test('MUST 4: a lead that is gone says so and what to do; a lead that cannot be 
   expect(unread?.sentence).toBe('We could not read whether the ferret that leads this task still runs.');
   expect(await w.recovery.pending(w.stop.key)).toBe(true);
 });
+
+test('u1: no record is "gone" only in a whole roster; while the roster is not whole it is "could not read"', async () => {
+  const w = await world();
+  await afterGoOn(w);
+  w.records.delete(w.run.lead);
+  w.ferrets.rosterComplete = async () => false;
+  const unknown = (await w.recovery.read(w.stop.key)).runs[0];
+  expect(unknown?.sentence).toBe('We could not read whether the ferret that leads this task still runs.');
+  expect(unknown?.sentence).not.toContain('is gone');
+  w.ferrets.rosterComplete = async () => true;
+  expect((await w.recovery.read(w.stop.key)).runs[0]?.sentence).toBe(
+    'The ferret that led this task is gone. Give the task to another ferret.',
+  );
+});

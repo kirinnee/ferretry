@@ -13,7 +13,7 @@ export function moneyRecovery(input: {
   readonly store: MoneyStore;
   readonly runs: RunStore;
   readonly board: Pick<RoundBoard, 'facts' | 'hold'>;
-  readonly ferrets: Pick<FerretsApi, 'get'>;
+  readonly ferrets: Pick<FerretsApi, 'get' | 'rosterComplete'>;
 }) {
   /** Who can start the rounds again after Go on: a lead that works, one that has ended, one that is gone, or one that could not be read. */
   const leadOf = async (
@@ -26,7 +26,11 @@ export function moneyRecovery(input: {
   > => {
     try {
       const record = await input.ferrets.get(lead as FerretId);
-      if (record === undefined) return { kind: 'gone' };
+      // No record is `gone` only in a whole roster: while the roster is still loading (or a record is damaged) it is not known.
+      if (record === undefined)
+        return (await input.ferrets.rosterComplete?.().catch(() => false)) === true
+          ? { kind: 'gone' }
+          : { kind: 'unread' };
       return record.state === 'stopped'
         ? { kind: 'ended', id: record.id as string, name: record.name }
         : { kind: 'alive' };

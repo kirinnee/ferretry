@@ -1,9 +1,36 @@
+import { visibleControls } from '@ferretry/kernel/contract';
+
 /**
  * How a ferret is named to a person or to a lead in a sentence: by its call name, and when no name is known by its id in backticks.
  * Never a bare id (an id is not a word anybody can read or say), and never the machinery's own words ("transcript", "background reader").
  */
-export const ferretWho = (name: string | undefined, id: string): string =>
-  name !== undefined && name.trim() !== '' ? name.trim() : `\`${id}\``;
+/** The most visible characters of a call name that a sentence carries. */
+const FERRET_NAME_CHARS = 40;
+
+/**
+ * A call name as a sentence may carry it. A name is chosen by a ferret or a brief, so it can hold anything: hidden characters are made
+ * visible (the kernel's one rule), every run of white space is one space, a double quote never closes the quotes around it, and it is cut
+ * at FERRET_NAME_CHARS visible characters. Nothing left: no name.
+ */
+export const cleanFerretName = (name: string | undefined): string => {
+  const flat = visibleControls(name ?? '')
+    .replace(/\s+/gu, ' ')
+    .replaceAll('"', "'")
+    .trim();
+  const chars = [...flat];
+  return chars.length > FERRET_NAME_CHARS ? `${chars.slice(0, FERRET_NAME_CHARS).join('').trimEnd()}…` : flat;
+};
+
+export const ferretWho = (name: string | undefined, id: string): string => {
+  const clean = cleanFerretName(name);
+  return clean !== '' ? clean : `\`${id}\``;
+};
+
+/** The ferret named where a person must be sure WHICH one (a passkey is asked for it): "Maple" (`id`); no name: the id alone. */
+export const ferretNamed = (name: string | undefined, id: string): string => {
+  const clean = cleanFerretName(name);
+  return clean === '' ? `\`${id}\`` : `"${clean}" (\`${id}\`)`;
+};
 
 /** "peggie", "peggie and nova", "peggie, nova and kit". */
 const nameList = (whos: readonly string[]): string =>

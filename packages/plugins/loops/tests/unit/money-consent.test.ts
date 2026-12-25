@@ -139,7 +139,7 @@ describe('only the paired person can end a money hold', () => {
     const small = { ...consent, amountUsd: 3 };
     const named = world({ ...snapshot, ...small }, { invented: 'Maple' });
     const taken = await summaryOf(() => named.detach(context({ ...small, ferret: 'invented' })));
-    expect(taken).toContain('Maple');
+    expect(taken).toBe('Take "Maple" (`invented`) out of task F12 and end its share of the $3.00 money limit.');
     expect(taken).toContain('F12');
     expect(taken).toContain('$3.00');
     expect(taken).not.toContain('this ferret');

@@ -470,7 +470,10 @@ function MoneyBody({
                     {moneyDayRecovery(run.money?.refusal?.laterAtMs ?? value.resetsAtMs)}
                   </p>
                 ) : null}
-                {run.recovery === 'waiting-spec' || run.recovery === 'task' ? (
+                {(run.recovery === 'waiting-spec' || run.recovery === 'task') &&
+                run.state !== 'unreadable' &&
+                run.usedUsd !== undefined &&
+                run.limitUsd !== undefined ? (
                   <p className="fy-ask-card__line">{run.sentence}</p>
                 ) : null}
                 {unreadable ? (

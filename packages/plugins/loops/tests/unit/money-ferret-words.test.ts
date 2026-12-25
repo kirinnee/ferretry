@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { DEFAULT_MACHINE_LOOP_CEILING, DEFAULT_PROJECT_LOOP_SETTINGS, effectiveLimits } from '../../contract/index.ts';
-import { BARE_FERRET_ID, ferretWho } from '../../contract/ferret-words.ts';
+import { BARE_FERRET_ID, cleanFerretName, ferretNamed, ferretWho } from '../../contract/ferret-words.ts';
 import {
   decideMoney,
   MONEY_UNKNOWN_GRACE_MS,
@@ -116,4 +116,26 @@ test('the service reads the call name of a member from Ferrets and says it', asy
   const words = answer.allow === false ? (answer.sentence ?? '') : '';
   expect(words).toContain('We do not know yet what Invented has spent. We check again by ourselves.');
   expect(words).not.toMatch(BARE_FERRET_ID);
+});
+
+describe('t: a call name is cleaned and cut before a sentence carries it', () => {
+  test('hidden characters are made visible, white space is one space, quotes cannot close the quotes, 40 visible characters at most', () => {
+    expect(ferretWho('  Maple\n\tTwo  ', 'x-0')).toBe('Maple Two');
+    expect(cleanFerretName('Ma\u202Eple')).toBe('Ma\\u202eple');
+    expect(cleanFerretName('say "yes" now')).toBe("say 'yes' now");
+    const long = cleanFerretName('This name is a whole sentence that keeps going and going and going on');
+    expect([...long]).toHaveLength(41);
+    expect(long.endsWith('…')).toBe(true);
+    // A name of nothing but hidden characters is shown as what it is, never as an empty name.
+    expect(ferretWho('\u200b', ID)).toBe('\\u200b');
+    expect(ferretWho('   ', ID)).toBe(`\`${ID}\``);
+  });
+  test('the passkey form names the name in quotes AND the id: two ferrets of one name stay two', () => {
+    expect(ferretNamed('Maple', 'my2-aaaaaaaa')).toBe('"Maple" (`my2-aaaaaaaa`)');
+    expect(ferretNamed('Maple', 'my2-bbbbbbbb')).toBe('"Maple" (`my2-bbbbbbbb`)');
+    expect(ferretNamed(undefined, 'my2-aaaaaaaa')).toBe('`my2-aaaaaaaa`');
+    expect(
+      ferretNamed('A sentence of its own, with "quotes" and \u202Ehidden marks that goes on for long', 'my2-c'),
+    ).toBe('"A sentence of its own, with \'quotes\' and…" (`my2-c`)');
+  });
 });

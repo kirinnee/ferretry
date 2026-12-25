@@ -380,6 +380,7 @@ test('A2c: on the page read again, an ended lead is named and the card never say
   });
   const root = await draw(client);
   expect(root.textContent).toContain(sentence);
+  expect(root.textContent?.split(sentence).length, 'the sentence stands once (u3)').toBe(2);
   expect(root.textContent).not.toContain('Nothing is waiting');
   expect(
     root.querySelector('[data-money-go="F12"]'),
