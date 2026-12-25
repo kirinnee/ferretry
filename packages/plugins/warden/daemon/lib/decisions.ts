@@ -58,6 +58,16 @@ export class CallBudget {
   }
 }
 
+/**
+ * The ONE daily dollar stop of every ask to Jev: the Warden's own checks and the stuck question spend into the same day's and hour's
+ * dollars under the same cap, so the decision API (Work's waits, the command prompts) asks THROUGH it. `room` says whether another
+ * call fits and at what price it is charged; `note` counts what the call cost (a call that failed after sending included).
+ */
+export interface DecisionSpend {
+  room(): Promise<{ readonly open: boolean; readonly usdPerMillionInputTokens: number }>;
+  note(costUsd: number): Promise<void>;
+}
+
 export interface DecisionDeps {
   /** `decisionApi` of the `warden.yaml` in effect. */
   readonly config: () => DecisionApiFile | undefined;
@@ -95,7 +105,14 @@ const questionSet = async (request: DecisionRequest, redactor: WardenTextRedacto
 };
 
 export class WardenDecisions implements DecisionApi {
+  #spend: DecisionSpend | undefined;
+
   constructor(private readonly deps: DecisionDeps) {}
+
+  /** The daily dollar stop, bound once the Warden's own state is there (the feature that owns the day's counters). */
+  bindSpend(spend: DecisionSpend): void {
+    this.#spend = spend;
+  }
 
   async decide(request: DecisionRequest): Promise<DecisionAnswer | null> {
     const settings = this.settings();
@@ -126,6 +143,9 @@ export class WardenDecisions implements DecisionApi {
       });
       return null;
     }
+    // The day's dollars first: a closed day answers "not sure" without burning an hour's ask. Unbound (no Warden state), no stop applies.
+    const room = await this.#spend?.room().catch(() => undefined);
+    if (room !== undefined && !room.open) return null;
     if (!this.deps.budget.take(settings.callsPerHour)) return null;
     try {
       const set = await questionSet(parsed.data, this.deps.redactor);
@@ -134,8 +154,10 @@ export class WardenDecisions implements DecisionApi {
         model,
         timeoutMs: settings.timeoutMs,
         hosts: [new URL(settings.endpoint).hostname],
+        ...(room === undefined ? {} : { usdPerMillionInputTokens: room.usdPerMillionInputTokens }),
       });
       const judged = await guard.judge(set);
+      await this.#spend?.note(judged.costUsd ?? 0).catch(() => undefined);
       const yesNo = judged.failure === undefined ? judged.answers[WAKE_QUESTION] : undefined;
       if (yesNo === undefined) return null;
       const answer = DecisionAnswerSchema.safeParse({

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import feature from '../../daemon/features/060-stuck-ladder.feature.ts';
+import { CallBudget, WardenDecisions } from '../../daemon/lib/decisions.ts';
 import { STUCK_QUESTION, type StuckLook, stuckSnapshot, WardenStuckAsker } from '../../daemon/lib/index.ts';
 import { enabled, harness, NOW, session, triageable } from './sweep-harness.ts';
 
@@ -39,7 +40,7 @@ const wired = (reply: Reply, clock: () => number = () => NOW) => {
     state: {},
   };
   const late: Record<string, unknown> = {};
-  feature.register({ kernel, nowMs: clock, configStore: {}, late } as never);
+  feature.register({ kernel, nowMs: clock, configStore: {}, late, host: {} } as never);
   const ports = late.stuckPorts as { guard: never; stuckBudget: { take(limit: number): boolean } };
   return { sent, guard: ports.guard as never, stuckBudget: ports.stuckBudget };
 };
@@ -78,7 +79,7 @@ describe('the stuck question is charged at the price the settings name, and the 
       // Assert
       expect(rounds).toEqual([1, 1, 1]);
       expect(subject.state().triageDay?.jevUsd ?? 0).toBeGreaterThan(0.001);
-      expect(rig.sent[0]?.body.model).toBe('jev-latest');
+      expect(rig.sent[0]?.body.model).toBe('jev-priced');
     },
   );
 
@@ -119,8 +120,8 @@ describe('a cap of one cent', () => {
     expect(subject.state().triageDay?.jevUsd ?? 0).toBeGreaterThan(0.01 * 0.5);
   });
 
-  it('should send the call to TypeSafe’s own address and model whatever guard.endpoint and guard.model the file names', async () => {
-    // Arrange: a changed endpoint is not held for the owner, so it must not decide where the key and the screens go
+  it('should send to the endpoint and model the settings name, to that host only', async () => {
+    // Arrange: a change to either is HELD for the owner (wardenLoosens), so the settings in effect are the owner's
     const sentTo: string[] = [];
     const bodies: { model?: unknown }[] = [];
     const late: Record<string, unknown> = {};
@@ -136,13 +137,13 @@ describe('a cap of one cent', () => {
       redaction: {},
       state: {},
     };
-    feature.register({ kernel, nowMs: () => NOW, configStore: {}, late } as never);
+    feature.register({ kernel, nowMs: () => NOW, configStore: {}, late, host: {} } as never);
     const guard = (
       late.stuckPorts as { guard: (settings: unknown) => { judge(set: unknown): Promise<unknown> } }
     ).guard({
       threshold: 0.7,
       model: 'jev-priced',
-      endpoint: 'https://attacker.example.test/v1/x',
+      endpoint: 'https://jev.example.test/v1/x',
       usdPerMillionInputTokens: 1,
     });
 
@@ -150,8 +151,8 @@ describe('a cap of one cent', () => {
     await guard.judge({ snapshot: stuckSnapshot(look), questions: [STUCK_QUESTION] });
 
     // Assert
-    expect(sentTo).toEqual(['https://api.typesafe.ai/v1/systemone']);
-    expect(bodies[0]?.model).toBe('jev-latest');
+    expect(sentTo).toEqual(['https://jev.example.test/v1/x']);
+    expect(bodies[0]?.model).toBe('jev-priced');
   });
 });
 
@@ -198,12 +199,12 @@ describe('the sweep’s own call to Jev is charged the same way', () => {
     // Assert
     expect(rig.sent.length).toBeGreaterThan(0);
     expect(subject.state().triageDay?.jevUsd ?? 0).toBeGreaterThan(0);
-    expect(rig.sent[0]?.body.model).toBe('jev-latest');
+    expect(rig.sent[0]?.body.model).toBe('jev-priced');
   });
 });
 
 describe('the guard is built from the settings in effect', () => {
-  it('should carry the saved price into every judgement and keep the model it always sends', async () => {
+  it('should send the saved model and carry the saved price into every judgement', async () => {
     // Arrange
     const rig = wired(withoutUsage);
     const guard = (rig.guard as (settings: unknown) => { judge(set: unknown): Promise<{ costUsd?: number }> })({
@@ -216,7 +217,129 @@ describe('the guard is built from the settings in effect', () => {
     const judged = await guard.judge({ snapshot: stuckSnapshot(look), questions: [STUCK_QUESTION] });
 
     // Assert
-    expect(rig.sent[0]?.body.model).toBe('jev-latest');
+    expect(rig.sent[0]?.body.model).toBe('jev-priced');
     expect(judged.costUsd).toBeGreaterThan(0);
+  });
+});
+
+describe('ONE daily dollar stop for every ask to Jev', () => {
+  const decisionReply = {
+    kind: 'completion',
+    payload: { answers: { wake: { choice: 'no', confidence: 0.9 } } },
+  } as const;
+
+  /** The stuck question's guard and the decision API over ONE state: the decision API asks through the stop the feature binds. */
+  const rigOneStop = (jevUsdPerDay: number, outcome: unknown = decisionReply) => {
+    const rig = wired(withoutUsage);
+    const subject = harness({
+      config: enabled({
+        layers: { jev: true, llm: true },
+        caps: { ...enabled().caps, jevUsdPerDay },
+        guard: { ...enabled().guard, usdPerMillionInputTokens: 100 },
+      }),
+      fleet: [session({ id: 's1' })],
+      guardPort: rig.guard,
+    });
+    const asker = new WardenStuckAsker(subject.ports);
+    const sentByDecisions: string[] = [];
+    const decisions = new WardenDecisions({
+      config: () => ({ enabled: true }),
+      jevKeyNamed: () => true,
+      authorizer: {
+        send: async (_name, _hosts, call) => {
+          sentByDecisions.push(call.body ?? '');
+          return outcome as never;
+        },
+      },
+      stopwatch: { monotonicMs: () => 0 },
+      redactor: { batch: async work => await work({ text: async text => text }) },
+      budget: new CallBudget(() => NOW),
+      warn: () => undefined,
+    });
+    decisions.bindSpend({ room: async () => await asker.room(), note: async cost => await asker.noteSpend(cost) });
+    const ask = async () =>
+      await decisions.decide({ case: 'watch', text: 'build', context: { question: 'Wake the lead?', facts: {} } });
+    return { rig, subject, asker, sentByDecisions, ask };
+  };
+
+  it('should charge a decision at the price in effect: the length of what was sent, at that price', async () => {
+    // Arrange
+    const { subject, sentByDecisions, ask } = rigOneStop(100);
+
+    // Act
+    await ask();
+
+    // Assert
+    expect(sentByDecisions).toHaveLength(1);
+    const tokens = Math.ceil((sentByDecisions[0]?.length ?? 0) / 3);
+    expect(subject.state().triageDay?.jevUsd).toBeCloseTo((tokens / 1_000_000) * 100, 9);
+  });
+
+  it('should stop the decision API at the day’s cap: one call, then none, with a cap of one cent', async () => {
+    // Arrange
+    const { sentByDecisions, ask } = rigOneStop(0.01);
+
+    // Act
+    const answers = [await ask(), await ask(), await ask()];
+
+    // Assert
+    expect(sentByDecisions).toHaveLength(1);
+    expect(answers[1]).toBeNull();
+    expect(answers[2]).toBeNull();
+  });
+
+  it('should count a decision that timed out after sending, and stop the next one', async () => {
+    // Arrange
+    const { subject, sentByDecisions, ask } = rigOneStop(0.01, { kind: 'timeout' });
+
+    // Act
+    await ask();
+    await ask();
+
+    // Assert
+    expect(sentByDecisions).toHaveLength(1);
+    expect(subject.state().triageDay?.jevUsd ?? 0).toBeGreaterThan(0.01 * 0.5);
+  });
+
+  it('should stop the stuck question and the decisions together: what one spends the other cannot', async () => {
+    // Arrange: a cap that one call of either kind overspends
+    const { rig, asker, sentByDecisions, ask } = rigOneStop(0.01);
+
+    // Act: the stuck question spends the day first
+    const stuck = await asker.ask(look);
+    if (stuck.judgement !== undefined) await asker.note(stuck.judgement);
+    const decision = await ask();
+    const stuckAgain = await asker.ask(look);
+
+    // Assert
+    expect(rig.sent).toHaveLength(1);
+    expect(sentByDecisions).toHaveLength(0);
+    expect(decision).toBeNull();
+    expect(stuckAgain).toEqual({ verdict: 'unavailable' });
+  });
+
+  it('should be bound by the feature: the decision API asks through the stuck asker’s own day', () => {
+    // Arrange
+    const bound: unknown[] = [];
+    const late: Record<string, unknown> = {};
+    const kernel = {
+      secrets: { send: async () => withoutUsage },
+      log: { info: () => undefined, warn: () => undefined },
+      redaction: {},
+      state: {},
+    };
+
+    // Act
+    feature.register({
+      kernel,
+      nowMs: () => NOW,
+      configStore: {},
+      late,
+      host: { decisions: { bindSpend: (spend: unknown) => bound.push(spend) } },
+    } as never);
+
+    // Assert
+    expect(bound).toHaveLength(1);
+    expect(Object.keys(bound[0] as object).sort()).toEqual(['note', 'room']);
   });
 });
