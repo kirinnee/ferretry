@@ -320,7 +320,7 @@ describe('the updater guard — a way back only when no stored form changed', ()
     h.lifecycle.stuckStop = new Error('the daemon did not stop; nothing else was started');
     await h.run();
     should(h.report().outcome).equal('rolled-back');
-    should(h.forms.file).not.equal(undefined);
+    should(h.forms.file).equal(undefined);
     should(h.host.trail).not.containEql('stopNew');
   });
 
