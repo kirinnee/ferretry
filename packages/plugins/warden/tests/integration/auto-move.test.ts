@@ -931,7 +931,7 @@ describe('a ferret at its limit that no login can take: the stops ladder, on the
     const { w, items, look } = await limitWorld();
 
     await w.sweep();
-    // Kirin hears nothing of his own: no quiet-list notice, no approval, while the ladder has the stop.
+    // Sam hears nothing of his own: no quiet-list notice, no approval, while the ladder has the stop.
     should(await items()).eql([]);
     should(await w.proposals()).eql([]);
     await look(61_000);

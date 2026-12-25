@@ -335,7 +335,7 @@ describe('what a lead is told about a ferret that cannot be moved', () => {
     should(leadMessage(named)).not.containEql('Ask the owner');
     should(leadMessage(named)).not.containEql('just wait');
     should(leadMessage(named)).not.containEql('fy login signin');
-    // The same options go to the OWNER when no lead can take the report: Kirin is the one to sign it in, and gets the command.
+    // The same options go to the OWNER when no lead can take the report: Sam is the one to sign it in, and gets the command.
     const owner = leadOwnerNotice(named).why;
     should(owner).containEql('Sign login-a in again');
     should(owner).containEql('`fy login signin login-a`');
@@ -567,7 +567,7 @@ describe('the commands a lead is offered', () => {
     });
   }
 
-  // The same verbs, in the OTHER words the Warden and the usage reader give: the notice Kirin reads, the words to a lead, the prompt of the AI
+  // The same verbs, in the OTHER words the Warden and the usage reader give: the notice Sam reads, the words to a lead, the prompt of the AI
   // that investigates, and the remedy of a login that needs signing in. A verb that does not exist in 5.0 told a reader to run nothing.
   const otherWords = [
     'plugins/warden/daemon/lib/auto-move-failures.ts',

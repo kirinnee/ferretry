@@ -65,9 +65,9 @@ describe('pairing protocol', () => {
   });
 
   it('should validate and normalize a pairing exchange request', () => {
-    should(PairingRequestSchema.parse({ code: '7F3K-Q2ND', deviceName: '  Ernest phone  ' })).deepEqual({
+    should(PairingRequestSchema.parse({ code: '7F3K-Q2ND', deviceName: '  Sam phone  ' })).deepEqual({
       code: '7F3K-Q2ND',
-      deviceName: 'Ernest phone',
+      deviceName: 'Sam phone',
     });
     should(PairingRequestSchema.parse({ code: '  7f3k q2nd ', deviceName: 'phone' }).code).equal('7F3K-Q2ND');
     should(PairingRequestSchema.parse({ code: '7f3kq2nd', deviceName: 'phone' }).code).equal('7F3K-Q2ND');
@@ -423,14 +423,14 @@ describe('pairing protocol', () => {
         status: 'redeemed',
         expiresAt: '2026-08-03T12:02:00.000Z',
         redeemedAt: '2026-08-03T12:00:05.000Z',
-        deviceName: '  Ernest phone  ',
+        deviceName: '  Sam phone  ',
       }),
     ).deepEqual({
       pairingId,
       status: 'redeemed',
       expiresAt: '2026-08-03T12:02:00.000Z',
       redeemedAt: '2026-08-03T12:00:05.000Z',
-      deviceName: 'Ernest phone',
+      deviceName: 'Sam phone',
     });
     should(
       PairingCodeStatusResponseSchema.parse({

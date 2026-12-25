@@ -8,8 +8,8 @@ without being deleted**. (To have a login switch itself off at a dollar amount, 
 ## The switch
 
 ```yaml
-# logins/liftoff.yaml                 # runtimes/liftoff-agent.yaml
-harness: claude                       credential: liftoff
+# logins/office.yaml                 # runtimes/office-agent.yaml
+harness: claude                       credential: office
 store: ferretry                       profile: default
 disabled:                             disabled:
   reason: monthly spend limit           reason: resting it
