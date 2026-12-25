@@ -5,7 +5,8 @@
  *
  * WHAT COUNTS AS PROGRESS. A signal only the agent's own work makes: tokens advancing, a counter
  * advancing, a tool or subprocess running. The transcript growing counts only once it has grown past the
- * resume's own message. A ferret that finished (`completed`) after the revive progressed; one that ended
+ * resume's own message. A ferret that ANSWERED, whenever (its turn ended, or it stopped on a question, after the revive, with
+ * the transcript grown), counts too: one that answers within the first 30 seconds and then waits did take. A ferret that finished (`completed`) after the revive progressed; one that ended
  * any other way did not.
  *
  * NEVER INVENT A NUMBER. A revive nobody looked at until long after its window (the daemon was off) is
@@ -64,7 +65,13 @@ function judge(view: WardenSessionView | undefined, atMs: number, nowMs: number)
   const expired = nowMs - atMs >= REVIVE_PROGRESS_MS;
   if (view === undefined) return expired ? 'stalled' : 'waiting';
   const { state } = view;
+  // Its turn ended (or it asked a question) after the revive and the conversation grew: it answered, however fast.
+  const answered =
+    (state.turnState === 'your-turn' || state.turnState === 'needs-input') &&
+    after(state.turnStateAt, atMs) &&
+    after(state.lastTranscriptAt, atMs);
   const worked =
+    answered ||
     after(state.lastTokenAdvanceAt, atMs) ||
     after(state.lastCounterAdvanceAt, atMs) ||
     after(state.lastSubprocessAt, atMs) ||
