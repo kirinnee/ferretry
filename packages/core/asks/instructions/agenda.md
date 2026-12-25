@@ -21,7 +21,7 @@ Only what stands on the agenda is guaranteed to reach the owner. What you write 
   type: got-it
   title: "The bus to the museum"
   about: "You asked: how does the bus go?"
-  where: "Bus 12, every 20 minutes from the station."
+  where: "> how does the bus go?\n\nBus 12, every 20 minutes."
   need: "Press Got it."
   tabs: not-needed
   after: "Nothing more."
