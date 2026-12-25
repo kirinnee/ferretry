@@ -466,12 +466,24 @@ describe('ferret documents parity (the v4 session folder is state/ferrets/<ferre
     const files = h.state('ferrets').files;
     const documents = [...files.entries()].filter(([key]) => !key.endsWith('.jsonl'));
     expect(documents.length).toBeGreaterThan(5);
-    for (const [key, text] of documents) expect([key, text.startsWith('{"format":1')]).toEqual([key, true]);
+    for (const [key, text] of documents)
+      expect([
+        key,
+        text.startsWith(
+          key.endsWith('/details.json') || key.endsWith('/start-queue.json') ? '{"format":2' : '{"format":1',
+        ),
+      ]).toEqual([key, true]);
     const everyFile = [...files.keys(), ...h.state('ferrets').bytes.keys()];
     expect(everyFile.some(key => key.includes('session-version'))).toBe(false);
     expect(everyFile).toContain(`${id}/config.json`);
     // The index is a rebuilt cache, not a document: its format moves when its columns do (3 holds each event pointer's byte offset and length).
-    expect(manifest.data.state.every(file => file.format === (file.store === 'sqlite-cache' ? 3 : 1))).toBe(true);
+    expect(
+      manifest.data.state.every(
+        file =>
+          file.format ===
+          (file.store === 'sqlite-cache' ? 3 : /(^|\/)(details|start-queue)\.json$/.test(file.path) ? 2 : 1),
+      ),
+    ).toBe(true);
     await h.stop();
   });
 });

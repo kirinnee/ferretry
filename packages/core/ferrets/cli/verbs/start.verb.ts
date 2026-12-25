@@ -85,7 +85,8 @@ const start = (role: 'start' | 'new', { api, environment, env, readText, readByt
           : cwd !== undefined || !insideFerret
             ? false
             : undefined;
-    const bypass = text(invocation, 'bypass');
+    // A bare `--bypass` (no words) is sent as an empty reason: the daemon asks again instead of the flag vanishing.
+    const bypass = text(invocation, 'bypass') ?? (typed(invocation, 'bypass') ? '' : undefined);
     const title = text(invocation, 'name');
     const label = text(invocation, 'label');
     const purpose = text(invocation, 'purpose');
