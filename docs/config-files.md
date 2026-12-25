@@ -739,9 +739,10 @@ the status lists it in `spend.capsPaced` with `pacedUntil`, and the Warden page 
 rather than _until midnight_. An investigation it holds back is queued, never dropped; a flag Jev is not
 asked about is passed on as it would be with the cap hit. Jev is priced at
 `guard.usdPerMillionInputTokens` (default **$0.042** per million input tokens, output free, per docs.typesafe.ai/models.md as of 2026-10-29; a setting because the price can change). An investigation is
-priced from its own transcript once analytics has read it; until then it counts at the average priced
-investigation, for the cap only. The status's savings line — (Jev's leaves + the acts it did alone) × that
-average, minus Jev's own cost — appears only once an investigation has been priced. The caps are unchanged by
+priced from its own transcript once analytics has read it; until then it counts at the DEAREST investigation ever
+priced and at least $1.00, for the cap only (the day's and the hour's share alike; a look that already runs is never stopped
+by it, and the real price replaces the estimate the moment it lands). The status's savings line — (Jev's leaves + the acts it did alone) × that
+average (the honest one, never the estimate), minus Jev's own cost — appears only once an investigation has been priced. The caps are unchanged by
 Jev acting: an act costs the one Jev answer it came from.
 
 **Daily history, and who acted.** The state keeps a rollup per UTC day (`daily`, the last 14 days; the status's

@@ -1,5 +1,5 @@
 /**
- * THE ONE DAILY DOLLAR STOP, for an asker that is not the sweep (the decision API: Work's waits, the command prompts). The stored day
+ * THE ONE DAILY DOLLAR STOP, for EVERY lane that asks Jev (the stuck question, the sweep's big check, the decision API). The stored day
  * (`triageDay`) is written inside the sweep's exclusive section, and a look can hold that section for a long time (after a restart:
  * minutes), so the stop does not wait for it:
  *
@@ -10,7 +10,7 @@
  *    waiting; the stored day takes the sum when the section is free, and the sum is KEPT until a write succeeds;
  *  - a day that cannot be read is no stop: `claim` throws and the caller answers "not sure" without asking (fail closed).
  */
-import { HOURLY_CAP_SHARE } from './triage.ts';
+import { estimateAskUsd, jevAskFits } from './triage.ts';
 import type { DecisionSpend, SpendTicket } from './decisions.ts';
 
 export interface SpendStopDay {
@@ -28,6 +28,17 @@ export interface SpendStopDeps {
   readonly write: (costUsd: number) => Promise<void>;
 }
 
+/**
+ * What to book for a judgement that came back: its own cost, and NOTHING when the call was never sent (no key, refused before the send:
+ * no `costUsd`). The estimate stands only when the call THREW (`provider_error` with no cost), which `settle(undefined)` books.
+ */
+export function costToBook(judgement: {
+  readonly costUsd?: number;
+  readonly failure?: { readonly code: string };
+}): number | undefined {
+  return judgement.costUsd ?? (judgement.failure?.code === 'provider_error' ? undefined : 0);
+}
+
 export class SpendStop implements DecisionSpend {
   #pending = 0;
   #inflight = 0;
@@ -42,9 +53,10 @@ export class SpendStop implements DecisionSpend {
     const day = await this.deps.day();
     // What a write finished while the day was being read may or may not be in it: counting it twice only errs toward closed.
     const taken = this.#pending + this.#inflight + (this.#written - writtenBefore);
-    if (!(day.usd + taken < day.capUsd) || !(day.hourUsd + taken < day.capUsd * HOURLY_CAP_SHARE)) return undefined;
     const price = day.usdPerMillionInputTokens;
-    const estimate = (Math.ceil(estimatedChars / 3) / 1_000_000) * price;
+    const estimate = estimateAskUsd(estimatedChars, price);
+    // This ask's own estimate is part of the question: the first ask is no exception to the stop.
+    if (!jevAskFits({ dayUsd: day.usd + taken, hourUsd: day.hourUsd + taken }, day.capUsd, estimate)) return undefined;
     this.#inflight += estimate;
     let settled = false;
     return {
