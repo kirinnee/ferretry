@@ -3,7 +3,7 @@ import { milliseconds } from '@ferretry/std';
 import { livenessTargets } from '../fleet.ts';
 import { readToolLoop } from '../adapters/loop-transcript.ts';
 import { WardenLoopDetector } from '../lib/loop-detector-service.ts';
-import { WARDEN_LIVENESS_TICK_SECONDS } from './shared.ts';
+import { WARDEN_LOOP_DETECTOR_TICK_SECONDS } from './shared.ts';
 import type { WardenFeature } from './types.ts';
 
 export default {
@@ -68,7 +68,7 @@ export default {
           looking = false;
         }
       };
-      const stopTick = kernel.clock.every(milliseconds(WARDEN_LIVENESS_TICK_SECONDS * 1000), () => void check());
+      const stopTick = kernel.clock.every(milliseconds(WARDEN_LOOP_DETECTOR_TICK_SECONDS * 1000), () => void check());
       return { stopTick };
     },
   }),
