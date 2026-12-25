@@ -218,3 +218,14 @@ export const lineNeverSmall = (line: string): boolean => {
     kind => kind.lines.some(each => words.has(each)) || kind.lineForms.some(form => form.test(line)),
   );
 };
+
+/** Money in a sentence: an amount, or a word that means one. No `cost` alone: a look-up has one too. */
+const MONEY_AMOUNT =
+  /[$€£]\s?\d|\b\d+(?:[.,]\d+)?\s?(?:dollars?|euros?|cents?|usd|eur)\b|\bcosts? (?:about |only |up to )?\d/iu;
+const MONEY_WORDS = /\b(?:pric(?:e|es|ed|ing)|charg(?:e|es|ed|ing)|dollars?|euros?|subscriptions?|invoices?)\b/iu;
+
+/** Whether a line of a plan speaks of money, code spans (`$1`) left out: read in EVERY part of it, where the other words would say too much. */
+export const speaksOfMoney = (line: string): boolean => {
+  const said = line.replace(/`[^`\n]*`/gu, ' ');
+  return MONEY_AMOUNT.test(said) || MONEY_WORDS.test(said);
+};

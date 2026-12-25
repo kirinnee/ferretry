@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { lineNeverSmall, pathNeverSmall } from '../../../daemon/lib/work/never-small.ts';
+import { lineNeverSmall, pathNeverSmall, speaksOfMoney } from '../../../daemon/lib/work/never-small.ts';
 
 describe('which words mean sign-in, money, stored data or going live', () => {
   it('should know the files by the words of their path', () => {
@@ -72,5 +72,18 @@ describe('which words mean sign-in, money, stored data or going live', () => {
       'const found = PATTERN.exec(text);',
     ];
     for (const line of ordinary) should(lineNeverSmall(line)).be.false(line);
+  });
+
+  it('should find money in a line of a plan: an amount or a word for it, never the cost of a look-up or what a code span says', () => {
+    for (const line of [
+      'It is 5 dollars a month.',
+      'It costs 5 a month.',
+      'A price per seat.',
+      'We send an invoice.',
+      '€ 7',
+    ])
+      should(speaksOfMoney(line)).be.true(line);
+    for (const line of ['The cost of a lookup is one read.', 'Each token is read once.', 'The shell gets `$1`.'])
+      should(speaksOfMoney(line)).be.false(line);
   });
 });
