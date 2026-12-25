@@ -4176,6 +4176,14 @@ describe('the No to a question at a full login is kept for the login and its lim
     trigger: 'rate_limited' as const,
     rejected: true as const,
     rejectedAt: new Date(NOW + 30_000).toISOString(),
+    /** What Asks keeps of the question: the limit it was raised for (the reset in its episode). */
+    raiseKey: proposalKey({
+      sessionId: 'f1',
+      from: 'claude-a-wrapper',
+      to: 'claude-b-wrapper',
+      trigger: 'rate_limited',
+      episode: `r${String(NOW + 2 * HOUR)}`,
+    }),
   };
   const says = async (id: string) =>
     id === 'f1' ? { open: 0, rejected: true, approval: rejectedRow } : { open: 0, rejected: false };
@@ -4253,6 +4261,50 @@ describe('the No to a question at a full login is kept for the login and its lim
 
     // Assert
     should(later.recorded.proposed.map(each => each.episode)).containEql(`r${String(NOW + 8 * HOUR)}`);
+  });
+
+  it('should NOT hold a later limit of the same login behind a No that was given for an earlier one, while the ferret that was asked still stands there', async () => {
+    // Arrange: f1 is asked at the limit that resets at RESET and the owner says No
+    const first = subject();
+    first.recorded.agents.set('f1', 'claude-a-wrapper');
+    await first.sweep(NOW, config(), fleetOf('f1'));
+    const said = subject({ ledger: first.recorded.ledger, approvals: says });
+    said.recorded.agents.set('f1', 'claude-a-wrapper');
+    await said.sweep(NOW + MINUTE, config(), fleetOf('f1'));
+
+    // Act: days later the login is full again (another reset); f1 still sits on it, and so does f2
+    const later = subject({ ledger: said.recorded.ledger, approvals: says });
+    for (const id of ['f1', 'f2']) later.recorded.agents.set(id, 'claude-a-wrapper');
+    const again = [NOW + 8 * HOUR].flatMap(reset => ['f1', 'f2'].map(id => limited(id, 'rate_limited', 'claude-a-wrapper', reset)));
+    await later.sweep(NOW + 3 * HOUR, config(), again);
+
+    // Assert: f2 is asked about the new limit; no No was written for it
+    should(later.recorded.proposed.map(each => `${each.sessionId}:${each.episode}`)).containEql(
+      `f2:r${String(NOW + 8 * HOUR)}`,
+    );
+    should(Object.keys((later.recorded.ledger as AutoMoveMemory).loginNo ?? {})).not.containEql(
+      `claude-a-wrapper|r${String(NOW + 8 * HOUR)}`,
+    );
+  });
+
+  it('should write no No for the login when the row the No came from names no limit', async () => {
+    // Arrange: Asks reports a No without a raise key; the first look asked f1 and f2 shares its login
+    const first = subject();
+    for (const id of ['f1', 'f2']) first.recorded.agents.set(id, 'claude-a-wrapper');
+    await first.sweep(NOW, config(), fleetOf('f1', 'f2'));
+    const { raiseKey: _none, ...keyless } = rejectedRow;
+    const said = subject({
+      ledger: first.recorded.ledger,
+      approvals: async (id: string) =>
+        id === 'f1' ? { open: 0, rejected: true, approval: keyless } : { open: 0, rejected: false },
+    });
+    for (const id of ['f1', 'f2']) said.recorded.agents.set(id, 'claude-a-wrapper');
+
+    // Act
+    await said.sweep(NOW + MINUTE, config(), fleetOf('f1', 'f2'));
+
+    // Assert
+    should((said.recorded.ledger as AutoMoveMemory).loginNo).be.undefined();
   });
 
   it('should go on when Asks cannot be read at a look, and ask nothing it did not ask before', async () => {

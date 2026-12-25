@@ -375,20 +375,29 @@ export class WardenAutoMoveService {
     nowMs: number,
   ): Promise<AutoMoveMemory> {
     let next = memory;
-    // At a usage limit: the No is kept for the login and ITS limit (the reset it names) while a ferret of it still stands there to say which.
+    // At a usage limit: the No is kept for the login and the limit it was GIVEN for. A ferret's question row stays while it sits on the login, also over
+    // the reset, so the row alone does not say which limit the owner answered: its raise key does (the row Asks reports, else the kept one).
     for (const subject of subjects) {
       const asked = memory.sessions[subject.id]?.proposed;
       if (subject.trigger !== 'rate_limited' || asked?.trigger !== 'rate_limited' || asked.from !== subject.agent)
         continue;
       let rejected = asked.rejected === true;
+      let row = asked;
       if (!rejected) {
         try {
-          rejected = (await this.ports.approvals(subject.id, asked.from, 0)).rejected;
+          const seen = await this.ports.approvals(subject.id, asked.from, 0);
+          rejected = seen.rejected;
+          if (seen.approval !== undefined) row = seen.approval;
         } catch {
           rejected = false;
         }
       }
-      if (rejected) next = withLoginNo(next, loginYesKey(asked.from, episodeOf(subject, nowMs)), nowMs);
+      if (!rejected) continue;
+      const given = proposalOfKey(row.raiseKey)?.episode;
+      const now = episodeOf(subject, nowMs);
+      // No key, or the key of another limit: nothing is written for the login (the ferret's own No holds as before).
+      if (given !== undefined && (given === now || given.startsWith(`${now}-s`)))
+        next = withLoginNo(next, loginYesKey(asked.from, now), nowMs);
     }
     for (const [id, session] of wave === undefined ? [] : Object.entries(memory.sessions)) {
       const asked = session.proposed;
