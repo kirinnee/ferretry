@@ -14,11 +14,10 @@ describe('every file that raises something for the owner has a test that runs it
   test('no item about a task names an id, a command or a path: every raiser of the Board, Loops and Asks is held to it', () => {
     const raisers = findRaisers();
     expect(itemProblems(raisers)).toEqual([]);
-    // What it looks at is really there: the plan, the three items about unreviewed work, and Loops' own.
+    // What it looks at is really there: the plan, the two items about unreviewed work, and Loops' own.
     for (const known of [
       'packages/plugins/board/daemon/adapters/spec-asks.ts',
       'packages/plugins/board/daemon/built-first-wiring.ts',
-      'packages/plugins/board/daemon/tiny-wiring.ts',
       'packages/plugins/board/daemon/unreviewed-wiring.ts',
       'packages/plugins/loops/daemon/lib/items/owner-items.ts',
     ])
