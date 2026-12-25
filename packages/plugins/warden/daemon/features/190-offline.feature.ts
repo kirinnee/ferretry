@@ -4,6 +4,8 @@ import { PROVIDER_HOSTS } from '../../contract/outages.ts';
 import { ProviderProbe, StateOutageStore } from '../adapters/index.ts';
 import { Connectivity, type OutageGate } from '../lib/connectivity.ts';
 import { hasOpenQuestion } from '../fleet.ts';
+import { OutageNotice } from '../lib/outage-notice.ts';
+import { isTerminalStatus } from '../lib/types.ts';
 import { OutagePickup, type PickupReading } from '../lib/outage-pickup.ts';
 import { instantMs } from '../lib/time.ts';
 import { parseWardenRuntimeState } from '../lib/state.ts';
@@ -26,6 +28,8 @@ function register({
   launchKey,
   remedies,
   late,
+  machineNotices,
+  fleetNow,
 }: Pick<
   WardenContext,
   | 'kernel'
@@ -38,6 +42,8 @@ function register({
   | 'launchKey'
   | 'remedies'
   | 'late'
+  | 'machineNotices'
+  | 'fleetNow'
 >) {
   let stopped: () => boolean = () => true;
   const bounded = async <T>(work: () => Promise<T>, ms = READ_BOUND_MS): Promise<T> => {
@@ -52,12 +58,13 @@ function register({
     }
   };
   const probe = new ProviderProbe(kernel.fetch, kernel.clock);
+  const store = new StateOutageStore(kernel.state);
   const connectivity = new Connectivity({
     probe: async (host, signal) => await probe.reaches(host, signal),
     hosts: PROVIDER_HOSTS,
     nowMs,
     after: (ms, action) => kernel.clock.after(milliseconds(ms), action),
-    store: new StateOutageStore(kernel.state),
+    store,
     journal: (type, data) => kernel.log.info(type, scalars(data)),
     armed: () => !stopped(),
   });
@@ -70,6 +77,19 @@ function register({
     offlineFresh: async () => await connectivity.offlineFresh(),
     silenceFloor: async () => await connectivity.silenceFloor(),
   };
+
+  // ONE quiet item for the whole computer when an outage lasts 30 minutes (`lib/outage-notice.ts`); no lead is told.
+  const outageNotice = new OutageNotice({
+    notices: machineNotices,
+    outages: async () => await store.read(),
+    seenDown: () => connectivity.inOutage(),
+    test: async () => {
+      await connectivity.check();
+    },
+    waiting: async () => (await fleetNow()).filter(session => !isTerminalStatus(session.state.status)).length,
+    armed: async () => !stopped() && (await currentConfig()).enabled,
+    nowMs,
+  });
 
   const read = async (id: string): Promise<PickupReading | undefined> =>
     await bounded(async () => {
@@ -173,6 +193,8 @@ function register({
       if (connectivity.inOutage()) await connectivity.retest();
       // Bulk fleet/surface reads and probes never hold the sweep lane. Each admission takes it briefly, under a deadline.
       await pickup.batch();
+      // One quiet item once an outage has lasted 30 minutes (`lib/outage-notice.ts`); a refusal is tried again at the next tick.
+      await outageNotice.look();
     } catch {
       // The next tick tries again; nothing here may take a sweep down.
     } finally {
