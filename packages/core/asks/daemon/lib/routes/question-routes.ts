@@ -90,7 +90,7 @@ export function questionRoutes(reads: QuestionReads) {
             .map(async each => {
               const own: string[] = [];
               for (const task of each.read.agenda.links.tasks)
-                if ((await reads.ferretsOf(task).catch(() => [])).includes(caller)) own.push(task);
+                if ((await reads.ferretsOf(task).catch((): readonly string[] => [])).includes(caller)) own.push(task);
               return { id: each.read.id, title: each.read.agenda.title, tasks: own };
             }),
         );
