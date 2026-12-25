@@ -13,7 +13,9 @@ import { AGENDA_PLUGIN, AGENDA_PROVIDES } from './agenda-on.ts';
 import { type AsksClient, readEveryBoard } from './asks-api.ts';
 import { AsksList } from './asks-list.tsx';
 import { newestFirst } from './asks-model.ts';
+import { QuestionList } from './question-list.tsx';
 import { useAsks } from './use-asks.ts';
+import { useQuestions } from './use-questions.ts';
 
 export interface WaitingScreenProps {
   readonly client: AsksClient;
@@ -48,6 +50,11 @@ export function WaitingScreen({ client, daemon }: WaitingScreenProps) {
 function Everything({ client, daemon }: WaitingScreenProps) {
   const router = useOptionalRouter();
   const view = useAsks(client, quiet => readEveryBoard(client, { quiet }));
+  const questions = useQuestions(client, 'all');
+  // "Nothing is waiting on you" is said of BOTH lists, so only when both were read and hold nothing.
+  const { read } = view;
+  const noAsks = read.status === 'ready' && read.asks.length === 0 && read.unread.length === 0;
+  const nothing = noAsks && questions.read.status === 'ready' && questions.read.questions.length === 0;
   // Said only when the plugin list positively says Agenda is not there: an unread list or a lost connection must not claim it.
   const agendaMissing = !usePluginOffered(daemon, AGENDA_PLUGIN);
   const home = daemon === undefined ? '' : daemonHomeHref(daemon);
@@ -59,21 +66,24 @@ function Everything({ client, daemon }: WaitingScreenProps) {
           Notices from your ferrets and this machine show only with the Agenda on.
         </p>
       ) : null}
-      <AsksList
-        asks={newestFirst}
-        empty="Nothing is waiting on you."
-        ferretLink={ask => (
-          <RouteLink
-            className="min-w-0 break-words font-semibold text-fg underline"
-            data-ask-ferret={ask.ferret.id}
-            to={`${home}/ferrets/${encodeURIComponent(ask.ferret.id)}/chat`}
-            {...(router === null ? {} : { onNavigate: router.navigate })}
-          >
-            {ask.ferret.name}
-          </RouteLink>
-        )}
-        view={view}
-      />
+      <QuestionList asksToo={read.status === 'confirm'} view={questions} />
+      {noAsks && !nothing ? null : (
+        <AsksList
+          asks={newestFirst}
+          empty="Nothing is waiting on you."
+          ferretLink={ask => (
+            <RouteLink
+              className="min-w-0 break-words font-semibold text-fg underline"
+              data-ask-ferret={ask.ferret.id}
+              to={`${home}/ferrets/${encodeURIComponent(ask.ferret.id)}/chat`}
+              {...(router === null ? {} : { onNavigate: router.navigate })}
+            >
+              {ask.ferret.name}
+            </RouteLink>
+          )}
+          view={view}
+        />
+      )}
     </main>
   );
 }

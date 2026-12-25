@@ -1,0 +1,81 @@
+import { afterEach, describe, expect, it } from 'bun:test';
+import { ferretStanding } from '@ferretry/core-gate/contract/testing';
+import type { AskId, OpenQuestions } from '../../../contract/v2/index.ts';
+import { asksHalf } from '../../support/daemon/asks-half.ts';
+
+const halves: { close(): Promise<void> }[] = [];
+afterEach(async () => {
+  for (const half of halves.splice(0)) await half.close();
+});
+
+/** Board's questions about F12 (the plan) and F13 (a result), and the ferrets of a task. */
+const world = async (ferretsOf?: (task: string) => Promise<readonly string[]>) => {
+  const half = await asksHalf({
+    'agenda.context:board': { focusOf: async () => null, ...(ferretsOf === undefined ? {} : { ferretsOf }) },
+  } as never);
+  halves.push(half);
+  const asks = half.asksV2For('board');
+  const topic = (await asks.standingTopic?.({ key: 'shop', title: 'Shop', premise: 'The made-up shop.' })) as AskId;
+  const ask = async (title: string, task: string) =>
+    (await asks.raiseAgenda?.(
+      {
+        agenda: {
+          title,
+          topic,
+          premise: `Why ${title}.`,
+          context: '',
+          whereWeAre: 'It waits.',
+          rounds: [{ action: { type: 'got-it' }, after: 'It is put away.' }],
+          links: { tasks: [task], artifacts: [] },
+        },
+        urgency: 1,
+      },
+      { requestId: `r-${task}`, raiseKey: `board.test:${task}` },
+    )) as AskId;
+  const list = async (query: Record<string, string> = {}, standing?: Parameters<typeof half.call>[3]) =>
+    await half.call('GET /v1/questions', {}, undefined, standing, undefined, query);
+  const titles = async (query?: Record<string, string>) =>
+    (await list(query)).json<OpenQuestions>().questions.map(each => each.read.agenda.title);
+  return { half, asks, ask, list, titles };
+};
+
+describe('GET /v1/questions', () => {
+  it('gives the owner every open agenda that waits on them, whole, and none that was answered', async () => {
+    const w = await world();
+    const plan = await w.ask('the plan', 'F12');
+    await w.ask('the result', 'F13');
+    expect((await w.titles()).toSorted()).toEqual(['the plan', 'the result']);
+    const body = (await w.list()).json<OpenQuestions>();
+    expect(body.more).toBe(false);
+    expect(body.questions.every(each => each.read.etag !== '' && each.at !== '')).toBe(true);
+    await w.asks.close(plan, { reason: 'withdrawn' }, { requestId: 'c1' });
+    expect(await w.titles()).toEqual(['the result']);
+  });
+
+  it('narrows to a task, and to the tasks a ferret holds or works on', async () => {
+    const w = await world(async task => (task === 'F13' ? ['f1', 'f3'] : ['f3']));
+    await w.ask('the plan', 'F12');
+    await w.ask('the result', 'F13');
+    expect(await w.titles({ task: 'F12' })).toEqual(['the plan']);
+    expect(await w.titles({ ferret: 'f1' })).toEqual(['the result']);
+    expect((await w.titles({ ferret: 'f3' })).toSorted()).toEqual(['the plan', 'the result']);
+    expect(await w.titles({ ferret: 'f2' })).toEqual([]);
+  });
+
+  it('a machine that cannot say whose a task is still answers', async () => {
+    const w = await world(async () => {
+      throw new Error('tasks are not there');
+    });
+    await w.ask('the plan', 'F12');
+    expect(await w.titles({ ferret: 'f1' })).toEqual([]);
+    const older = await world();
+    await older.ask('the plan', 'F12');
+    expect(await older.titles({ ferret: 'f1' })).toEqual([]);
+  });
+
+  it('is the owner’s alone: a ferret is told it is not there', async () => {
+    const w = await world();
+    await w.ask('the plan', 'F12');
+    expect((await w.list({}, ferretStanding('f1' as never))).status).toBe(404);
+  });
+});

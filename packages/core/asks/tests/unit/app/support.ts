@@ -61,7 +61,12 @@ export async function world(home?: string) {
   const client: AsksClient = {
     call: async <Answer = unknown>(
       route: string,
-      init?: { readonly params?: Readonly<Record<string, string>>; readonly body?: unknown; readonly quiet?: boolean },
+      init?: {
+        readonly params?: Readonly<Record<string, string>>;
+        readonly query?: Readonly<Record<string, string>>;
+        readonly body?: unknown;
+        readonly quiet?: boolean;
+      },
     ): Promise<Answer> => {
       calls.push({ route, params: init?.params, body: init?.body, quiet: init?.quiet });
       if (refuse.next !== undefined) {
@@ -70,7 +75,14 @@ export async function world(home?: string) {
         refuse.next = undefined;
       }
       if (route === 'GET /v1/ferrets') return ferrets.map(id => ({ id, name: `ferret ${id}` })) as Answer;
-      const answered = await half.call(route, init?.params ?? {}, init?.body, deviceStanding('phone'));
+      const answered = await half.call(
+        route,
+        init?.params ?? {},
+        init?.body,
+        deviceStanding('phone'),
+        undefined,
+        init?.query,
+      );
       if (answered.status >= 400) {
         const sentence = (answered.json<{ error?: { message?: string } }>().error?.message ?? answered.body) as string;
         throw Object.assign(new Error(sentence), { status: answered.status });
