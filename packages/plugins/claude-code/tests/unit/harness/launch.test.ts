@@ -112,7 +112,7 @@ describe('homeText', () => {
         ...(permissionMode === 'skip'
           ? { skipDangerousModePermissionPrompt: true }
           : { skipAutoPermissionPrompt: true }),
-        hooks: withSignalHooks({ ...CLAUDE_COMPACTION_HOOKS }),
+        hooks: withSignalHooks({ ...CLAUDE_COMPACTION_HOOKS }, permissionMode === 'auto'),
       });
       should(JSON.parse(text.claudeJson)).eql({
         hasCompletedOnboarding: true,
@@ -650,7 +650,9 @@ describe('the question tool (^A527, again 2026-11-17: withheld from EVERY ferret
   // M7: a runtime that turns the tool back on has its open form read off the pane, so the layer writes no hook for it.
   it('writes no PreToolUse hook on AskUserQuestion, so the flag overlay carries the compaction and report hooks alone', () => {
     for (const mode of ['auto', 'skip'] as const) {
-      should(fixedLayer(mode, '/f').overlay.hooks).eql(withSignalHooks({ ...CLAUDE_COMPACTION_HOOKS }));
+      should(fixedLayer(mode, '/f').overlay.hooks).eql(
+        withSignalHooks({ ...CLAUDE_COMPACTION_HOOKS }, mode === 'auto'),
+      );
       should(JSON.stringify(fixedLayer(mode, '/f'))).not.containEql('AskUserQuestion');
     }
   });
