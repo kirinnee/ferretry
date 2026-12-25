@@ -115,7 +115,9 @@ const draw = async (panel: (props: unknown) => unknown, page: Page, extra: Recor
   );
   const view = await mount(element);
   mounted.push(view);
+  const t0 = realNow();
   await untilDrawn(view);
+  console.error('PROBE drawn-after-ms', String(realNow() - t0), 'matched', view.container.querySelector(DRAWN)?.outerHTML.slice(0, 60) ?? 'NONE', 'html', view.container.innerHTML.slice(0, 120));
   await settle();
   // The page re-renders with the draft the panel proposed, as a real page does.
   await view.render(
