@@ -22,7 +22,7 @@ import {
   parseTaskRef,
   writtenProgressParts,
 } from '../../../contract/index.ts';
-import { PanelSlot, useViewPlace } from '@ferretry/app';
+import { PanelSlot, usePluginOffered, useViewPlace } from '@ferretry/app';
 import { livePrs } from '../../../contract/pr-selection.ts';
 import { Loading } from '@ferretry/app/ui';
 import { ArrowLeft, Link, MessageSquare, X } from 'lucide-react';
@@ -235,6 +235,8 @@ function DetailBody({
   const specState = useSpecState(store, machine.connection, task);
   // The SHELL's id for this machine (the view's place), not the board's own local "this" sentinel: a panel is fetched through it.
   const shellDaemon = useViewPlace()?.daemon;
+  // A question opens in the Agenda only where the Agenda is offered: without it a row is plain words, never a dead link.
+  const agendaOffered = usePluginOffered(shellDaemon, 'agenda');
   const work = useMemo(
     () => ({ triage: triageView(task.work), spec: specView(task, specState, now) }),
     [task, specState, now],
@@ -387,8 +389,14 @@ function DetailBody({
       </DetailSection>
 
       {asks.open.length + asks.resolved.length === 0 ? null : (
-        <DetailSection count={asks.open.length + asks.resolved.length} id="asks" title="Agenda asks">
-          <AsksList asks={asks} names={names} onOpen={(ferret, id) => onNavigate(agendaAskPath(ferret, id))} />
+        <DetailSection count={asks.open.length + asks.resolved.length} id="asks" title="Questions">
+          <AsksList
+            asks={asks}
+            names={names}
+            {...(agendaOffered
+              ? { onOpen: (ferret: string, id: string) => onNavigate(agendaAskPath(ferret, id)) }
+              : {})}
+          />
         </DetailSection>
       )}
 
