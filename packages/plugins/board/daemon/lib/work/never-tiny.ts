@@ -4,7 +4,7 @@
  * its to call tiny, low risk or without a loop. The owner's own "no loop" and "just do it" win here too. The words are `never-small.ts`;
  * this module says whose words are read, what a refused ferret reads, and the one sentence the owner reads.
  */
-import { formatTaskRef, type RiskTag, specSection, type Task, type TriageRecord } from '../../../contract/index.ts';
+import { formatTaskRef, specSection, type Task, type TriageRecord } from '../../../contract/index.ts';
 import type { LoopDecision } from '../../../contract/loops-file.ts';
 import { type NeverTiny, neverTinyIn } from './never-small.ts';
 import { isHisAsk } from './triage-first.ts';
@@ -18,26 +18,16 @@ export const neverTiny = (task: Wish): ReturnType<typeof neverTinyIn> =>
 /** A plan says the sign-in like this too; read in its Risk part alone, a wish may mean a door. */
 const WHO_GETS_IN = /\bwho (?:gets|can get) in\b/iu;
 
-/** The risk tags that say it by themselves, in the words the owner reads. */
-const TAGGED = [
-  ['security', 'sign-in or security'],
-  ['money', 'money'],
-  ['data', 'stored data'],
-  ['prod', 'what runs live'],
-] as const satisfies readonly (readonly [RiskTag, string])[];
-
 /**
  * The same at the END, for the second look alone (`unseen.ts`): a wish need not name what its ferret then found ("an old code should stop
- * opening the garden"). So two more signs count there: a tag of the triage, and the approved plan's own Risk part, read with the same words
- * where the triage said risk medium or high (a harmless plan is low, and names them to say it leaves them alone). Neither asks for a plan
- * or a yes at the start.
+ * opening the garden"). So the approved plan's own Risk part is read there too, with the same words, where the triage said risk medium or
+ * high (a harmless plan is low, and names them to say it leaves them alone). It asks for no plan and no yes at the start. A tag alone is no
+ * sign: "security" and "data" reach further than the owner's four.
  */
 export const fourAtTheEnd = (task: Wish & Pick<Task, 'work'>): { readonly what: string } | undefined => {
   const { spec, triage } = task.work;
   const wish = neverTiny(task);
   if (wish !== undefined || triage === undefined) return wish;
-  const tagged = TAGGED.find(([tag]) => triage.risk.tags.includes(tag));
-  if (tagged !== undefined) return { what: tagged[1] };
   if (triage.risk.level === 'low' || spec?.approved === undefined) return undefined;
   const own = specSection(spec.markdown, 'Risk') ?? '';
   return neverTinyIn(own) ?? (WHO_GETS_IN.test(own) ? { what: 'the sign-in' } : undefined);

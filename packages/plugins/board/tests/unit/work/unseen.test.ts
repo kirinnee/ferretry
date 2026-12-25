@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import type { RiskTag, Task } from '../../../contract/index.ts';
+import type { Task } from '../../../contract/index.ts';
 import type { LoopDecision } from '../../../contract/loops-file.ts';
 import { reviewRefusal, unreviewedDoneWords } from '../../../daemon/lib/work/review-gate.ts';
 import { unseenRead, wholeOfTheFour } from '../../../daemon/lib/work/unseen.ts';
@@ -40,12 +40,16 @@ describe('one of the four that nobody else has looked at', () => {
         },
         { title: 'New code for guests' },
       );
+    // The Risk part of three real plans for that wish, as their ferrets wrote it.
     const own = 'This is the sign-in. A mistake could lock guests out or keep an old pass alive.';
     should(await asked(garden('high', own))).be.true();
     should(await asked(garden('high', 'Changes who gets in. Reaches every guest.'))).be.true();
+    const decides = 'This decides who gets in. A mistake could lock guests out or leave the old code working.';
+    should(await asked(garden('medium', decides))).be.true();
+    // Low, or none of the four in it: nobody is asked.
     should(await asked(garden('low', own))).be.false();
     should(await asked(garden('low', 'Low. This does not touch the sign-in.'))).be.false();
-    should(await asked(garden('medium', own))).be.true();
+    should(await asked(garden('medium', 'It changes how the stored planting dates are kept.'))).be.false();
     should(await asked(garden('high', 'The list can be slow for a large garden.'))).be.false();
     // A word outside the Risk part says nothing, and neither does a plan nobody approved.
     const elsewhere = '## Goal\n\nLike the sign-in.\n\n## Risk\n\nIt can be slow.\n';
@@ -54,12 +58,12 @@ describe('one of the four that nobody else has looked at', () => {
     should(await asked(garden('high', own, { spec: waiting }))).be.false();
   });
 
-  it('should count a task whose triage carries one of the four tags, whatever its risk says', async () => {
-    const tagged = async (...tags: RiskTag[]): Promise<boolean> =>
-      await asked(task({ triage: triage({ risk: { level: 'low', tags } }) }, { title: 'New code for guests' }));
-    for (const tag of ['security', 'money', 'data', 'prod'] as const) should(await tagged(tag)).be.true();
-    should(await tagged()).be.false();
-    should(await tagged('contract', 'multi-repo', 'hard-to-undo')).be.false();
+  it('should not count a tag of the triage by itself: it reaches further than the four', async () => {
+    for (const level of ['low', 'high'] as const) {
+      const tags = ['security', 'data', 'money', 'prod'] as const;
+      const held = task({ triage: triage({ risk: { level, tags: [...tags] } }) }, { title: 'New code for guests' });
+      should(await asked(held)).be.false();
+    }
   });
 
   it('should ask about the whole alone, also when only its plan says what it is about', async () => {
