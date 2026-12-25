@@ -37,6 +37,7 @@ import { stuckRunItems } from '../items/stuck-run-items.ts';
 import { endedLeads, leadNow } from './ended-leads.ts';
 import { RoundDetailService } from './detail-service.ts';
 import { RunFamily } from './run-family.ts';
+import { LoopNow } from './loop-now.ts';
 import { RunStore } from './run-store.ts';
 import { RoundRunner } from './runner.ts';
 import { RunsService } from './runs-service.ts';
@@ -44,6 +45,8 @@ import { RunsService } from './runs-service.ts';
 /** How often the runner looks at its runs. A step is one row; a kick (a start, a verdict) makes it look now. */
 const ROUNDS_TICK_SECONDS = 15;
 const ROUNDS_JOB = 'loops-rounds';
+/** Tells the Board where each loop is. Its own job: a step of the runner may take minutes, and the cards go on meanwhile. */
+const LOOP_NOW_JOB = 'loops-now';
 
 export interface RoundsWiring {
   readonly service: RunsService;
@@ -53,6 +56,8 @@ export interface RoundsWiring {
   readonly judged: (task: string, head: string) => Promise<boolean>;
   /** The runs the runner keeps: read by the board's scheduler orders (`board.work-dispatch`). */
   readonly runs: RunStore;
+  /** Where each task's loop is now, for the Board's cards (`board.loop-now`). */
+  readonly loopNow: LoopNow;
 }
 
 export function buildRounds(input: {
@@ -141,6 +146,7 @@ export function buildRounds(input: {
     schedule: { every: seconds(ROUNDS_TICK_SECONDS) },
     run: async () => {
       await runner.tick();
+      kernel.jobs.kick(LOOP_NOW_JOB);
       // The owner's items never stand in the way of the rounds: one pass at a time, not awaited by the tick.
       if (itemsRunning) return;
       itemsRunning = true;
@@ -161,6 +167,19 @@ export function buildRounds(input: {
       })();
     },
   });
+  const loopNow = new LoopNow({
+    runs,
+    rounds: input.rounds,
+    ferrets,
+    limits,
+    nowMs: () => kernel.clock.nowMs(),
+    warn,
+  });
+  kernel.jobs.add({
+    id: LOOP_NOW_JOB,
+    schedule: { every: seconds(ROUNDS_TICK_SECONDS) },
+    run: async () => await loopNow.look(),
+  });
   const detail = new RoundDetailService({
     rounds: input.rounds,
     runs,
@@ -176,5 +195,12 @@ export function buildRounds(input: {
       (await input.asks()?.find({ key, state: ['open', 'answered', 'dismissed', 'archived'], limit: 1 }))?.rows[0]
         ?.ref ?? null,
   });
-  return { service, runner, detail, runs, judged: judgePassedOn({ runs, rounds: input.rounds, board, ledger }) };
+  return {
+    service,
+    runner,
+    detail,
+    runs,
+    loopNow,
+    judged: judgePassedOn({ runs, rounds: input.rounds, board, ledger }),
+  };
 }

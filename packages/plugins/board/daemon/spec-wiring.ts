@@ -79,27 +79,45 @@ const sendIdOf = (told: SpecTold): string => {
     : `spec-answer-${answered[1]}`;
 };
 
+/** What the yes also did to other tasks, and what it left out and why: one sentence, or nothing when the plan touched no other task. */
+const fitsLine = (told: SpecTold): string => {
+  const fits = told.fits;
+  if (fits === undefined) return '';
+  const did = fits.done.length === 0 ? '' : ` His yes also: ${fits.done.join('; ')}.`;
+  const left = fits.left.length === 0 ? '' : ` Not done: ${fits.left.join('; ')}.`;
+  return `${did}${left}`;
+};
+
 /** What the task's lead is told, in one or two plain sentences. */
-const leadLine = (told: SpecTold, boardStarts: boolean, rounds: boolean): string => {
+const leadLine = (told: SpecTold, boardStarts: boolean, rounds: boolean, noLoop: boolean): string => {
   const ref = formatTaskRef({ id: told.task.id });
   const plan = `the spec of ${ref} (version ${String(told.version)})`;
   if (told.verb === 'approve') {
+    const also = fitsLine(told);
     // The yes passes a task that waits on another one, and it then stays at its spec: "go on" would be untrue until it is free.
     const blocked = told.waitsFor !== undefined;
     const waitsFor = (told.waitsFor ?? []).map(each => formatTaskRef(each)).join(', ');
     const waiting = waitsFor === '' ? 'something else' : waitsFor;
     if (boardStarts)
-      return blocked
-        ? `The owner approved ${plan}: it still waits for ${waiting}, and the board starts it when it is free.`
-        : `The owner approved ${plan}: the board starts it.`;
+      return `${
+        blocked
+          ? `The owner approved ${plan}: it still waits for ${waiting}, and the board starts it when it is free.`
+          : `The owner approved ${plan}: the board starts it.`
+      }${also}`;
     // "Go on with it" was read as "build it yourself": the ferret that starts the rounds is told that step.
-    if (rounds && startsItsRounds(told.task))
-      return blocked
-        ? `The owner approved ${plan}: it still waits for ${waiting}. When it is free, ${roundsByHand(told.task)}`
-        : `The owner approved ${plan}: now ${roundsByHand(told.task)}`;
-    return blocked
-      ? `The owner approved ${plan}: it still waits for ${waiting}; go on when it is free.`
-      : `The owner approved ${plan}: go on with it.`;
+    if (rounds && startsItsRounds(told.task)) {
+      // The owner said yes to a plan that says "no loop": an order to start rounds would undo that word, and rounds cost money.
+      const approved = `The owner approved ${plan}${noLoop ? ', with no loop' : ''}`;
+      const step = noLoop ? 'build it yourself, run its checks and report.' : roundsByHand(told.task);
+      return `${
+        blocked ? `${approved}: it still waits for ${waiting}. When it is free, ${step}` : `${approved}: now ${step}`
+      }${also}`;
+    }
+    return `${
+      blocked
+        ? `The owner approved ${plan}: it still waits for ${waiting}; go on when it is free.`
+        : `The owner approved ${plan}: go on with it.`
+    }${also}`;
   }
   if (told.verb === 'park') return `The owner parked ${ref} for now: do not go on with it until the owner asks for it.`;
   const words = (told.words ?? '').trim();
@@ -117,7 +135,10 @@ export function specWiring(wiring: SpecWiringPorts) {
    */
   const told = async (event: SpecTold): Promise<void> => {
     const boardStarts = wiring.dispatching?.() === true;
-    const line = leadLine(event, boardStarts, wiring.rounds?.inUse() === true);
+    // Read now, not when the plan was written. A decision that cannot be read is no "no loop": the line is then as without one.
+    const decision = await wiring.ports.loops?.of(event.task.id).catch(() => undefined);
+    const noLoop = decision !== undefined && decision !== 'unreadable' && decision.loop === 'no';
+    const line = leadLine(event, boardStarts, wiring.rounds?.inUse() === true, noLoop);
     const lead = event.task.owner;
     const { tell } = wiring;
     if (tell === undefined || !FerretIdSchema.safeParse(lead).success) {

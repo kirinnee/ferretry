@@ -17,9 +17,9 @@ const keyOf = (run: Pick<StuckRun, 'task' | 'generation' | 'sinceMs'>): string =
 const titleOf = (run: StuckRun): string =>
   run.kind === 'busy'
     ? run.cause === 'disk'
-      ? `${run.task} waits: the disk is nearly full`
-      : `${run.task} is waiting for this computer`
-    : `${run.task} is stuck`;
+      ? 'A task waits: the disk is nearly full'
+      : 'A task is waiting for this computer'
+    : 'A task has stopped moving';
 
 export function stuckRunItems(input: {
   readonly asks: () => Pick<AsksApiV2, 'find' | 'raise' | 'close' | 'show'> | undefined;

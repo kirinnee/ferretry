@@ -104,6 +104,7 @@ export function boardAdapter(board: () => BoardApi | undefined): RoundBoard {
       const view = await present('the Board', board()).card(task as never);
       return view === undefined ? undefined : factsOf(view);
     },
+    loopOf: async task => await board()?.work?.loopOf(task as never),
     words: async task => {
       const api = present('the Board', board());
       const view = await api.card(task as never);

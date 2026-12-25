@@ -7,7 +7,7 @@
 import { relativeTime } from '@ferretry/app';
 import type { QueuedMessage } from '@ferretry/core-mailbox/contract';
 import { type OutboxEntry, WAITING_REASON } from '../composer/send-outbox.ts';
-import { WAIT_REASON_COPY } from './send-queue.ts';
+import { type QueuedForPage, WAIT_REASON_COPY } from './send-queue.ts';
 
 /** How urgent the sender said it is (`fy send --kind`); a message with no label is an `action`. */
 type QueueKind = NonNullable<QueuedMessage['label']>;
@@ -66,10 +66,12 @@ const WHY: Readonly<Record<Exclude<QueuedMessage['state'], 'queued'>, string>> =
   failed: 'could not be sent',
 };
 
-const queuedWhy = (message: QueuedMessage): string =>
-  message.waitReason === undefined ? 'waiting for its turn' : `waiting — ${WAIT_REASON_COPY[message.waitReason]}`;
+const queuedWhy = (message: QueuedForPage): string =>
+  message.waitReason === undefined
+    ? 'waiting for its turn'
+    : `waiting — ${message.startWait ?? WAIT_REASON_COPY[message.waitReason]}`;
 
-export const queueRowOf = (daemonId: string, ferretId: string, ferret: string, message: QueuedMessage): QueueRow => {
+export const queueRowOf = (daemonId: string, ferretId: string, ferret: string, message: QueuedForPage): QueueRow => {
   const sender = senderOf(message);
   return {
     id: message.id,
@@ -168,7 +170,7 @@ export const ferretRows = (
   daemonId: string,
   ferretId: string,
   ferret: string,
-  messages: readonly QueuedMessage[],
+  messages: readonly QueuedForPage[],
   entries: readonly OutboxEntry[],
   now: number = Date.now(),
 ): readonly QueueRow[] => {

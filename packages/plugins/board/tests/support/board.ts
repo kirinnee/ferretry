@@ -671,3 +671,21 @@ export const withLane = <T extends { readonly laneId: WorkLaneId }>(
   lane: task.laneId,
   badges: [] as never[],
 });
+
+/**
+ * The ports a `FindViews` takes beside the service's own: the review marks and the set of runs are REQUIRED there (a Find that forgot
+ * them drew no "Built, not reviewed" chip and no Doing lane), so a test that builds one by hand says them. Here: no review is asked
+ * (`off`) and no round runs.
+ */
+export const findPorts = <Ports extends object>(
+  ports: Ports,
+): Ports & {
+  readonly reviews: {
+    standing: () => Promise<{ kind: 'off' }>;
+    snapshot: () => Promise<{ standing: () => Promise<{ kind: 'off' }> }>;
+  };
+  readonly rounds: { has: () => boolean };
+} => {
+  const standing = async () => ({ kind: 'off' as const });
+  return { ...ports, reviews: { standing, snapshot: async () => ({ standing }) }, rounds: { has: () => false } };
+};

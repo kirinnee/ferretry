@@ -27,10 +27,12 @@ export type ReviewStanding =
   | { readonly kind: 'passed'; readonly specVersion: number }
   /** No pass. `noRounds` is set only when it is KNOWN that no review can run here (never guessed: unknown means rounds are possible). */
   | { readonly kind: 'none'; readonly noRounds?: NoRoundsWhy }
-  /** The task's plan is built by the merge of its pull requests (`Built check: merged green`): rounds do not read such a plan. `merged` = a pull request is merged and none is open (`mergedAll`). */
-  | { readonly kind: 'merge-built'; readonly merged: boolean }
+  /** The task's plan is built by the merge of its pull requests (`Built check: merged green`): rounds do not read such a plan. `merged` = a pull request is merged and none is open (`mergedAll`). `noLoop` = it was also decided that no loop builds it, so the pages say nothing of a review. */
+  | { readonly kind: 'merge-built'; readonly merged: boolean; readonly noLoop?: true }
   /** Loops is switched off: there are no rounds to wait for, so nothing is held back (today's way). */
   | { readonly kind: 'off' }
+  /** It was decided at triage that no loop builds this task (`loops.json`: the ferret's word, or the owner's): nothing is held back and nothing is said. */
+  | { readonly kind: 'no-loop' }
   | { readonly kind: 'unreadable' };
 
 /** The command that puts a make task on rounds: the text the loops plugin shows (`SHOWN_COMMANDS.roundStart`), with the task filled in. */
@@ -58,7 +60,7 @@ const passedFor = (task: Task, standing: ReviewStanding): boolean =>
 
 /** The sentence that refuses a ferret's move of `task` to `to`, or `null` when the move is not held back by this rule. */
 export const reviewRefusal = (task: Task, to: CardStage, standing: ReviewStanding): string | null => {
-  if (to !== 'built' || !heldAtWork(task) || standing.kind === 'off') return null;
+  if (to !== 'built' || !heldAtWork(task) || standing.kind === 'off' || standing.kind === 'no-loop') return null;
   if (standing.kind === 'merge-built') return standing.merged ? null : mergeBuildsWords(task.id);
   if (standing.kind === 'unreadable')
     return `whether &${task.id} was reviewed cannot be read: the board's file state/board/reviews.json is unreadable, so ask the owner to look at it`;
@@ -68,7 +70,7 @@ export const reviewRefusal = (task: Task, to: CardStage, standing: ReviewStandin
 
 /** What a done said by a ferret leaves unsaid on `task` at work (it moves nothing), or `null` when the rule does not apply. */
 export const unreviewedDoneWords = (task: Task, standing: ReviewStanding): string | null => {
-  if (!heldAtWork(task) || standing.kind === 'off') return null;
+  if (!heldAtWork(task) || standing.kind === 'off' || standing.kind === 'no-loop') return null;
   if (standing.kind === 'merge-built') return standing.merged ? null : mergeBuildsWords(task.id);
   if (standing.kind === 'unreadable')
     return `whether &${task.id} was reviewed cannot be read: the board's file state/board/reviews.json is unreadable, so ask the owner to look at it`;

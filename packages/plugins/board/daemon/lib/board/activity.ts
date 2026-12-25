@@ -20,13 +20,13 @@ import {
   type TaskId,
   type TaskActivity,
   type TaskRef,
-  type LaneCategory,
+  STALE_AFTER_MINUTES,
   waitsOnWorld,
 } from '../../../contract/index.ts';
 import { effectiveAssignee } from './authority.ts';
 import { blockedBy, taskCategory } from './graph.ts';
 import { MAX_LINEAGE_DEPTH } from './lineage.ts';
-import type { ActivityDeriver, ActivityInputs, BoardClock, TaskActivityFacts } from './ports.ts';
+import type { ActivityDeriver, ActivityInputs, BoardClock, LoopNowReader, TaskActivityFacts } from './ports.ts';
 import { prHistory } from '../../../contract/pr-selection.ts';
 
 /**
@@ -43,18 +43,6 @@ const isTerminalStatus = (status: FerretStatus): boolean => status === 'stopped'
 
 /** A strong signal this recent makes its task `active` even between turns. */
 export const ACTIVE_WINDOW_MS = 2 * 60_000;
-
-/**
- * How long (in minutes) a lane's tasks may sit untouched. `null` is never: a `verify` lane is the owner's clock and a
- * `closed` one is finished.
- */
-const STALE_AFTER_MINUTES: Readonly<Record<LaneCategory, number | null>> = {
-  backlog: 3 * 24 * 60,
-  active: 2 * 60,
-  shipped: 3 * 24 * 60,
-  verify: null,
-  closed: null,
-};
 
 /** One session as the board reads it. Every instant is the later of its documents and the Warden's ledger. */
 export interface FerretLiveness {
@@ -198,6 +186,8 @@ export const deriveActivities = (
   inputs: ActivityInputs,
   roster: FerretRoster,
   nowMs: number,
+  /** Where each task's loop is (told by Loops): the words of the line on its card. */
+  loop?: LoopNowReader,
 ): ReadonlyMap<TaskId, TaskActivityFacts> => {
   const focused = new Map<TaskId, FerretLiveness[]>();
   for (const session of roster.sessions.values()) {
@@ -248,10 +238,12 @@ export const deriveActivities = (
   const activities = new Map<TaskId, TaskActivityFacts>();
   for (const task of inputs.cards) {
     const { touch, active } = walk(task);
+    const line = loop?.line(task.id);
     activities.set(task.id, {
       lastTouchedAt: touch?.at ?? null,
       touchedBy: touch?.by ?? null,
       activity: stateOf(task, { touch, active }, inputs, roster, nowMs, walk),
+      ...(line === undefined ? {} : { loopNow: line }),
     });
   }
   return activities;
@@ -291,9 +283,20 @@ const stateOf = (
 
 /** The activity deriver over the sessions this daemon holds: one roster read per board read. */
 export class LivenessActivityDeriver implements ActivityDeriver {
-  constructor(private readonly ports: { readonly sessions: FerretLivenessSource; readonly clock: BoardClock }) {}
+  constructor(
+    private readonly ports: {
+      readonly sessions: FerretLivenessSource;
+      readonly clock: BoardClock;
+      readonly loop?: LoopNowReader;
+    },
+  ) {}
 
   async derive(inputs: ActivityInputs): Promise<ReadonlyMap<TaskId, TaskActivityFacts>> {
-    return deriveActivities(inputs, await this.ports.sessions.roster(), Date.parse(this.ports.clock.now()));
+    return deriveActivities(
+      inputs,
+      await this.ports.sessions.roster(),
+      Date.parse(this.ports.clock.now()),
+      this.ports.loop,
+    );
   }
 }
