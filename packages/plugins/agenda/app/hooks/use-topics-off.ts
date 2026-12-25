@@ -8,8 +8,8 @@ export const useTopicsOff = (daemon: string): boolean => usePluginOff(daemon, 't
 
 /** Said in place of a topic that a link still names. */
 export const TOPICS_OFF_LINE =
-  'Topics are switched off on this machine, so this topic can’t be shown. It is back when they are switched on again.';
+  'This link leads to a topic, and Topics are off on this computer. Turn them on to see it again.';
 
 /** Said in place of a topic's page inside an item. */
 export const TOPICS_OFF_PAGE_LINE =
-  'This page belongs to a topic, and topics are switched off on this machine. It is back when they are switched on again.';
+  'This page belongs to Topics, and Topics are off on this computer. Turn them on to see it again.';

@@ -220,6 +220,9 @@ describe('a page of a topic inside an item', () => {
   it('says topics are switched off, never that the topic is gone, and does not ask for it', async () => {
     const { root, world } = await item('off');
     expect(root.querySelector('[data-item-topics-off]')?.textContent).toBe(TOPICS_OFF_PAGE_LINE);
+    expect(TOPICS_OFF_PAGE_LINE).toBe(
+      'This page belongs to Topics, and Topics are off on this computer. Turn them on to see it again.',
+    );
     expect(root.textContent).not.toContain('any more');
     expect(world.asked.filter(each => each.route === 'GET /v1/topics/:id')).toEqual([]);
   });
