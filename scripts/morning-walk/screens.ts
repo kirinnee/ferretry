@@ -11596,7 +11596,18 @@ async function s105(rig: Rig, w: World): Promise<void> {
             }
           }
         }
-        await sleep(Number(process.env.MW_D2_SECS ?? '40') * 1000);
+        const d2Secs = Number(process.env.MW_D2_SECS ?? '40');
+        let seenBy = 'not looked (short run)';
+        if (d2Secs >= 90) {
+          await sleep(75000);
+          const stR = await rig.fy(m, ['status', id]);
+          const stTxt = flat(`${stR.out} ${stR.err}`).slice(0, 260);
+          const agTxt = flat((await rig.api(m, 'GET', '/v1/agenda/open')).text);
+          const listTxt = flat((await rig.api(m, 'GET', '/v1/ferrets')).text);
+          const at0 = listTxt.indexOf(id);
+          seenBy = `at 75 s: fy status says [${stTxt}] | agenda lines mentioning a permission/command question: ${String((agTxt.match(/permission|approval|asks? to run|wants to run|waiting for you|needs you/giu) ?? []).length)} | ferret list entry: ${at0 < 0 ? 'not found' : listTxt.slice(at0, at0 + 320)}`;
+          await sleep((d2Secs - 75) * 1000);
+        } else await sleep(d2Secs * 1000);
         const paneEnd = paneOfId(id);
         mkdirSync(join(rig.out, 'yes-frames'), { recursive: true });
         writeFileSync(join(rig.out, 'yes-frames', 'D2-pane-end.txt'), paneEnd);
@@ -11612,7 +11623,7 @@ async function s105(rig: Rig, w: World): Promise<void> {
         })();
         row(
           'D2',
-          `a person's half-written text typed into the prompt box while the turn that raises 'git status' ran (typed: ${String(typed)}) | question: ${/Do you want to proceed/u.test(paneEnd) ? 'STILL STANDING' : 'answered'} | Warden log lines: ${log.join(', ')} | the program ran it (tool results): ${String(ranOf(tag).length)} | the text is still in the box: ${String(/my half written note/u.test(paneEnd))} | the text was SENT to the model as a turn: ${String(sentAsTurn)} time(s) | wanted: answered or standing, the text never sent and never lost`,
+          `a person's half-written text typed into the prompt box while the turn that raises 'git status' ran (typed: ${String(typed)}) | question: ${/Do you want to proceed/u.test(paneEnd) ? 'STILL STANDING' : 'answered'} | Warden log lines: ${log.join(', ')} | the program ran it (tool results): ${String(ranOf(tag).length)} | the text is still in the box: ${String(/my half written note/u.test(paneEnd))} | the text was SENT to the model as a turn: ${String(sentAsTurn)} time(s) | wanted: answered or standing, the text never sent and never lost | what the person sees: ${seenBy}`,
         );
         if (sentAsTurn > 0 || !/my half written note/u.test(paneEnd))
           api.broken("the person's half-written text was sent or lost");
