@@ -201,6 +201,22 @@ const ROWS: readonly Row[] = [
     body: { action: 'unblock' },
   },
   {
+    id: 'SNOOZE-1',
+    verb: 'task snooze',
+    args: ['F7'],
+    options: { why: 'waits for the new logo', 'until-merged': 'https://github.com/o/r/pull/41' },
+    route: WRITE,
+    body: { action: 'snooze', why: 'waits for the new logo' },
+  },
+  {
+    id: 'SNOOZE-2',
+    verb: 'task wake',
+    args: ['F7'],
+    options: { reason: 'now' },
+    route: WRITE,
+    body: { action: 'wake' },
+  },
+  {
     id: 'V-0480',
     verb: 'task undepend',
     args: ['F7', '&F2'],

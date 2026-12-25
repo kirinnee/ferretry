@@ -203,12 +203,17 @@ export const workBadges = (facts: BadgeFacts): readonly WorkBadge[] => {
   return WORK_BADGES.filter(badge => wanted[badge]);
 };
 
+/** The lanes a snoozed task leaves for Parked: work that is not built yet. Built work is proved and released all the same. */
+const SLEEPS_FROM: ReadonlySet<WorkLaneId> = new Set<WorkLaneId>(['new', 'discovery', 'spec', 'ready', 'doing']);
+
 /**
  * A task's lane. "Working" is "a ferret is assigned" (`assignee`), "proving"
  * is a live proof on the block (`work.proof`): the lane follows them with the same row write.
  */
-export const workLaneOfTask = (task: { readonly work: WorkBlock; readonly assignee: string | null }): WorkLaneId =>
-  workLaneOf(task.work.stage, { working: task.assignee !== null, proving: task.work.proof !== undefined });
+export const workLaneOfTask = (task: { readonly work: WorkBlock; readonly assignee: string | null }): WorkLaneId => {
+  const lane = workLaneOf(task.work.stage, { working: task.assignee !== null, proving: task.work.proof !== undefined });
+  return task.work.snooze !== undefined && SLEEPS_FROM.has(lane) ? 'parked' : lane;
+};
 
 /** The spec version a PR linked NOW is linked under: the stored spec's, none for a task with no spec. */
 export const linkedUnder = (work: WorkBlock): { readonly specVersion?: number } =>

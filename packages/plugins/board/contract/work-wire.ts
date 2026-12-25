@@ -15,6 +15,7 @@ import { WorkCardIdSchema, WorkKindSchema } from './work/kinds.ts';
 import { CARD_PHASES, CardPhaseSchema, CardStageSchema } from './work/phases.ts';
 import { TriageRecordSchema } from './work/triage.ts';
 import { RoundTripKeySchema, TRIPS_KEPT, WorkOwnerHoldSchema } from './work-round.ts';
+import { WorkSnoozeSchema } from './work-snooze.ts';
 import { NonNegativeIntegerSchema, PositiveIntegerSchema } from '@ferretry/std';
 
 /** The most bytes of a stored spec (Markdown). Every older version is a history event, not kept here. */
@@ -241,6 +242,8 @@ export const WorkBlockSchema = z
      */
     roundTrips: z.array(RoundTripKeySchema).max(TRIPS_KEPT).optional(),
     intent: WorkIntentSchema.optional(),
+    /** The task sleeps until the first of these ends comes (`work-snooze.ts`); its stage does not move. Absent: awake. */
+    snooze: WorkSnoozeSchema.optional(),
   })
   .superRefine((work, context) => {
     if (work.proof !== undefined && work.stage !== 'built')

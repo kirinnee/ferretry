@@ -38,6 +38,7 @@ import {
   SUPERSEDED_EVENT_FIELDS,
   TRIAGED_EVENT_FIELDS,
 } from './work-events.ts';
+import { SnoozeActionSchema, WakeActionSchema } from './work-snooze.ts';
 import { WorkBlockSchema } from './work-wire.ts';
 import {
   BlockExtrasShape,
@@ -955,6 +956,8 @@ export const CardActionRequestSchema = z.discriminatedUnion('action', [
     override: z.strictObject({ reason }).optional(),
   }),
   z.strictObject({ action: z.literal('undepend'), task: CardRefSchema, reason }),
+  SnoozeActionSchema,
+  WakeActionSchema,
   z.strictObject({ action: z.literal('drop'), reason }),
   z.strictObject({
     action: z.literal('clarify'),

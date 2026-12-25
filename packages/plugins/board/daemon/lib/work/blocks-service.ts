@@ -29,6 +29,7 @@ import {
   openNonCardBlocks,
   EXTERNAL_WAIT_KIND,
   MAX_NON_CARD_BLOCKS,
+  SNOOZE_KIND,
 } from '../../../contract/index.ts';
 import { BoardError } from '../board/errors.ts';
 import type { BoardIndex } from '../board/graph.ts';
@@ -104,6 +105,8 @@ export const putWorldBlock = (task: Task, input: WorldBlockInput, now: string): 
       'invalid',
       `${input.kind} is the older spelling of ${kindOfUntil(input.kind)}, which waits on a task: name it with --on`,
     );
+  if (input.kind === SNOOZE_KIND)
+    throw new BoardError('invalid', `a task is put to sleep with \`fy task snooze ${ref(task)}\`, not with a block`);
   if (openOfKind(task, input.kind))
     throw new BoardError(
       'invalid',
