@@ -10,7 +10,7 @@ export const MAX_LAUNCH_FAILURES = 3;
 const AGAIN = /:again(\d+)$/u;
 
 /** The id a seat was first launched under: the same for every launch of the seat. */
-export const firstLaunchId = (requestId: string): string => requestId.replace(AGAIN, '');
+const firstLaunchId = (requestId: string): string => requestId.replace(AGAIN, '');
 
 /** Which real launch of its seat a request id is: the plain id is the first, `:again2` the second. */
 export const launchNumber = (requestId: string): number => Number(AGAIN.exec(requestId)?.[1] ?? '1');
