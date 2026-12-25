@@ -391,7 +391,23 @@ describe('a yes never closes work that is done or running (dominik)', () => {
       part('F10', 'F9', { stage: 'work' }, { assignee: 'builder' }),
     ]);
     const said = await refusalOf(world.spec.write(F1, { markdown: plan(record, ['- replaces &F9: older try']) }, LEAD));
-    should(said).containEql('&F9 has a part (&F10) that is being built or built: write `waits for &F9`');
+    should(said).containEql('&F9 has a part (&F10) that is at work or built: write `waits for &F9`');
+  });
+
+  it('refuses a part that stands at work with nobody on it (it only waits for its turn), written and at the yes', async () => {
+    const record = triage();
+    const waiting = workWorld([atSpec(record), other('F9'), part('F10', 'F9', { stage: 'work' })]);
+    const said = await refusalOf(
+      waiting.spec.write(F1, { markdown: plan(record, ['- replaces &F9: older try']) }, LEAD),
+    );
+    should(said).containEql('&F9 has a part (&F10) that is at work or built: write');
+
+    const later = workWorld([atSpec(record), other('F9'), part('F10', 'F9', { stage: 'plans' })]);
+    await later.spec.write(F1, { markdown: plan(record, ['- replaces &F9: older try']) }, LEAD);
+    later.store.cards.set('F10' as TaskId, part('F10', 'F9', { stage: 'work' }));
+    await later.spec.approve(F1, {}, OWNER, 'answer-b3');
+    should(stored(later, 'F9' as TaskId).dropped).equal(null);
+    should(JSON.stringify(stored(later, F1).history.at(-1))).containEql('is at work or built now: not replaced');
   });
 
   it('refuses a part that is only a part of a part, and lets a parent whose parts are only planned go', async () => {
@@ -424,7 +440,7 @@ describe('a yes never closes work that is done or running (dominik)', () => {
     await parted.spec.approve(F1, {}, OWNER, 'answer-b2');
     should(stored(parted, 'F9' as TaskId).dropped).equal(null);
     should(JSON.stringify(stored(parted, F1).history.at(-1))).containEql(
-      'has a part (&F10) that is being built or built now',
+      'has a part (&F10) that is at work or built now',
     );
   });
 });

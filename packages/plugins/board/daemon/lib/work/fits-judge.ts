@@ -38,14 +38,16 @@ export const isBeingBuilt = (task: Task): boolean => {
 
 /**
  * Why a yes may not CLOSE this task (`replaces`), or `undefined` when it may: a ferret is building it, it is built and its pull request
- * waits for its check (the work is done, closing it throws that away), or one of its parts is being built or built (`drop` looks at the
+ * waits for its check (the work is done, closing it throws that away), or one of its parts is at work or built (`drop` looks at the
  * task alone, so the parent would close over them). `parts` are all the parts under it, at any depth.
  */
 const underWayWords = (task: Task, parts: readonly Task[] = []): string | undefined => {
   if (isBeingBuilt(task)) return 'is being built';
   if (task.work?.stage === 'built') return 'is built and waits for its check';
-  const part = parts.find(each => !isFinished(each) && (isBeingBuilt(each) || each.work?.stage === 'built'));
-  return part === undefined ? undefined : `has a part (${formatTaskRef(part)}) that is being built or built`;
+  // A PART counts as soon as it stands at work, even with nobody on it yet: it only waits for its turn, and the scheduler never looks at a
+  // closed parent, so it would be started later under a task the yes has closed.
+  const part = parts.find(each => !isFinished(each) && (each.work?.stage === 'work' || each.work?.stage === 'built'));
+  return part === undefined ? undefined : `has a part (${formatTaskRef(part)}) that is at work or built`;
 };
 
 /** What the owner reads of where a task stands, in one or two words. */
