@@ -18,6 +18,7 @@ import {
   isHisJob,
   isTiny,
   type OwnItem,
+  parseResultEntry,
   resultEntry,
   type ResultRecord,
   roomForResult,
@@ -175,10 +176,16 @@ export class ResultService {
 
   /** The ferret told him, and git knows more: the item he still has open says it, else the newest. */
   private async sayNotCommitted(told: readonly OwnItem[], ferret: string, entry: string): Promise<void> {
-    const [item] = told.toSorted(
+    // The item that NAMES this job first, then the open one, then the newest: another small job of the same file is not this one.
+    const id = parseResultEntry(entry);
+    const names = (each: OwnItem): number => (id !== undefined && each.tasks.includes(id) ? 1 : 0);
+    // When an item names this job, only those count: an item of another job of the same ferret that offers the commit does not answer for this one.
+    const named = told.filter(each => names(each) === 1);
+    const scope = named.length > 0 ? named : told;
+    const [item] = scope.toSorted(
       (one, other) => Number(other.open) - Number(one.open) || Date.parse(other.at) - Date.parse(one.at),
     );
-    if (item === undefined || told.some(each => each.offersCommit)) return;
+    if (item === undefined || scope.some(each => each.offersCommit)) return;
     await this.askCommit(item, ferret, `${entry}:${String(this.ports.now())}`);
   }
 
