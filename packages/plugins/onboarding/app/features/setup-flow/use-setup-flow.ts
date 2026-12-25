@@ -47,9 +47,11 @@ import {
 import type { SummaryStep } from '../../views/steps-screen.tsx';
 import { readLater } from './client-later.ts';
 import { finishingOf, PROJECTS_PLUGIN } from './finishing.ts';
+import { nowSaved, readNotSaved } from './not-saved.ts';
 import { forgetProjectDraft, markProjectSetupShown, PROJECT_SETUP_STEP } from './project-resume.ts';
 import type { Settled } from './defaults-host.tsx';
 import { type Unsaved, useAnswers } from './use-answers.ts';
+import { useAway } from './use-away.ts';
 import {
   advance,
   AGENTS_KEY,
@@ -164,6 +166,10 @@ export interface SetupFlow {
   readonly runtimesRead: RuntimesRead;
   /** The steps the closing page answers with their own default, in the order they run (permissions first); empty until the run is at its end. */
   readonly toSettle: readonly FlowStep[];
+  /** Defaults whose save failed while the machine was away are about to run again. */
+  readonly redoing: boolean;
+  /** Try again was pressed and waits for a default that still runs. */
+  readonly retrying: boolean;
   /** How many answers were sent to the machine and are not answered yet. */
   readonly unheard: number;
   /** The steps the machine has not said are saved: still to settle, sent and not answered, or a default that was left for later. */
@@ -176,8 +182,10 @@ export interface SetupFlow {
   readonly offers: readonly FlowStep[];
   /** Tries every unsaved answer again. */
   readonly retrySave: () => void;
-  /** Tries one step's unsaved answer again. */
-  readonly retryStep: (key: string) => void;
+  /** The machine has not been online for a while. */
+  readonly away: boolean;
+  /** The name of the machine being set up. */
+  readonly machine: string | undefined;
 }
 
 export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFlow {
@@ -210,22 +218,28 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     direction: 'forward',
     visit: 0,
   });
+  const targetRow = rows.find(row => row.daemon === target);
+  // Back after it was away: the answers it did not take are sent again (use-answers.ts), so the closing page goes on by itself.
+  const { away, returns, open } = useAway(targetRow?.online ?? false, targetRow?.locked ?? false);
   const {
     failed,
     outcomes,
     applied,
     answered: answeredInRun,
     unheard,
+    left,
+    pressed,
+    redo,
+    maySend,
     answeredOf,
     answeredKeys,
     sendDaemon,
     answer,
     settled,
     tookOver,
-    retryStep,
     retrySave,
     reset,
-  } = useAnswers(client, target, env);
+  } = useAnswers(client, target, env, { returns, open });
   /** The run as the last render saw it (for guards that must not wait for the next render). */
   const runNow = useRef<RunState | undefined>(undefined);
   const [attempt, setAttempt] = useState(0);
@@ -248,7 +262,6 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
   const stage = useRef(loading);
   stage.current = loading;
   runNow.current = run;
-  const targetRow = rows.find(row => row.daemon === target);
   const targetReady = targetRow !== undefined;
 
   // C59 O8-4 / O8-15: the machine's own Claude Code and Codex setup (tools, logins, runtimes, versions) is read ONCE, the moment
@@ -317,12 +330,19 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
       const pages = pagesOf(flow);
       const later = readLater(env.current.storage());
       const answered = answeredBefore(pages, later, flow.harnesses);
+      // A default an earlier run could not save is still named to the person (not-saved.ts): opening the setup runs its save again.
+      const named = readNotSaved().get(mine.daemon);
+      const owed = (step: FlowStep): boolean =>
+        named?.has(step.key) === true && (step.phase === 'client' || step.state === 'later');
       const unaskedAnswered = new Set(
         [...unaskedSteps(flow.daemon), ...unaskedSteps(flow.client)]
-          .filter(step => isAnsweredBefore(step, later))
+          .filter(step => isAnsweredBefore(step, later) && !owed(step))
           .map(step => step.key),
       );
       if (!live) return;
+      // An answer can be saved while only its reply was lost, or finished on another device: the machine says it here.
+      for (const { plugin, id, state } of landed.get(mine.daemon)?.steps ?? [])
+        if (state !== 'pending' && state !== 'later') nowSaved(mine.daemon, `${plugin}.${id}`);
       setLoading({ kind: 'ready', flow, pages, answered, unaskedAnswered, journey: address.journey });
       planRead.current = plan;
       setRun(resumed === undefined ? startRun(pages, answered) : finishRun(startRun(pages, answered), pages, answered));
@@ -418,7 +438,7 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
   }, [run.at, run.notNeeded, pages, answered, sendDaemon, answeredOf, target, ready]);
 
   // The closing summary ticks Runtimes only when the machine has a runtime (runtimes-made.ts).
-  const runtimesRead = useRuntimesRead(targetRow?.client, run.at === END);
+  const runtimesRead = useRuntimesRead(targetRow?.client, run.at === END, returns);
 
   // An offer reached with nothing drawn before it (a finished setup whose project page passed itself over) is passed over too.
   // It is decided here, before the page is drawn (a page draws, and so counts as drawn, the moment it mounts), and kept by the effect.
@@ -436,6 +456,31 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     !unaskedAnswered.has(step.key) && !(step.key in outcomes) && !answeredInRun.has(step.key);
   const toSettle =
     run.at === END ? unasked.filter(step => !isOffer(step.key) && unsettled(step)).sort(byAuthority) : [];
+  // Back after it was away, or Try again was pressed: the defaults whose save failed are run once more, before the page goes on. Never
+  // beside one that still runs: the host that draws it keeps what ended, and would not run a step it has seen end.
+  const [redone, setRedone] = useState(0);
+  const redoing =
+    (pressed || (returns !== redone && open)) &&
+    toSettle.length === 0 &&
+    left.size > 0 &&
+    ![...left.keys()].some(key => unheard.has(key));
+  useEffect(() => {
+    if (!redoing) return;
+    if (pressed) {
+      setRedone(returns);
+      redo();
+      return;
+    }
+    let live = true;
+    void maySend().then(may => {
+      if (!live) return;
+      setRedone(returns);
+      if (may) redo();
+    });
+    return () => {
+      live = false;
+    };
+  }, [redoing, pressed, returns, maySend, redo]);
   const offers = unasked.filter(step => isOffer(step.key) && unsettled(step));
   const notSaved = [
     ...toSettle,
@@ -528,12 +573,15 @@ export function useSetupFlow(client: PluginClient, deps: FlowDeps = {}): SetupFl
     ),
     runtimesRead,
     toSettle,
+    redoing,
+    retrying: pressed,
     unheard: unheard.size,
     notSaved,
     settled,
     tookOver,
     offers,
     retrySave,
-    retryStep,
+    away,
+    machine: targetRow?.machine,
   };
 }

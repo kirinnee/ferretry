@@ -21,6 +21,7 @@ import {
   installManualClock,
   type ManualClock,
 } from '@ferretry/app/testing';
+import { ScreenHrefProvider } from '@ferretry/app';
 import type { StepHost } from '@ferretry/kernel/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import type { Instant } from '@ferretry/std';
@@ -33,7 +34,8 @@ import { createSetupFlow } from '../../../app/features/setup-flow/setup-flow.tsx
 import { type HarnessView, ONBOARDING_CODES, sideOf } from '../../../contract/index.ts';
 import { isComplete } from '../../../daemon/lib/steps.ts';
 import { CLIENT_LATER_KEY } from '../../../app/features/setup-flow/client-later.ts';
-import { endFinishing } from '../../../app/features/setup-flow/finishing.ts';
+import { endFinishing, finishingOf } from '../../../app/features/setup-flow/finishing.ts';
+import { EndPage } from '../../../app/features/setup-flow/end-page.tsx';
 import { leaveNotSaved, readNotSaved } from '../../../app/features/setup-flow/not-saved.ts';
 import { SaidOnPage } from '../../../app/features/setup-flow/held-save.ts';
 import { CLIENT_LEDGER_KEY } from '../../../app/lib/client-ledger.ts';
@@ -173,7 +175,13 @@ function ProjectSetupPage({ step }: { readonly step: StepHost }): ReactNode {
  * A step the manifest declares `asked: false`: its page is never drawn, and the closing page runs the save it registers. Each
  * save records what it wrote, so a test can say what was written, in what order, and how many times.
  */
-const defaults: { writes: string[]; refuse: Set<string>; hold?: Promise<void> | undefined } = {
+const defaults: {
+  writes: string[];
+  refuse: Set<string>;
+  hold?: Promise<void> | undefined;
+  /** The one save `hold` holds; every save when none is named. */
+  holds?: string | undefined;
+} = {
   writes: [],
   refuse: new Set(),
 };
@@ -181,7 +189,7 @@ function DefaultWritePage({ step, subject, value }: { step: StepHost; subject: s
   useEffect(() => {
     step.ready();
     step.commit(async () => {
-      if (defaults.hold !== undefined) await defaults.hold;
+      if (defaults.hold !== undefined && (defaults.holds ?? subject) === subject) await defaults.hold;
       defaults.writes.push(`${subject}=${value}`);
       if (defaults.refuse.has(subject)) throw new Error('locked');
     });
@@ -310,7 +318,14 @@ function PickedPage({ step }: { readonly step: StepHost }): ReactNode {
   return <p data-picked="">{step.picked === undefined ? 'unanswered' : step.picked.join(',')}</p>;
 }
 
+/** A default that has nothing to do on this device, as Speed-ups while dictation is off. */
+function PassesPage({ step }: { readonly step: StepHost }): ReactNode {
+  useEffect(() => step.notNeeded(), [step]);
+  return null;
+}
+
 const PAGES: Readonly<Record<string, (step: StepHost) => ReactNode>> = {
+  'fake-pack.passes': step => <PassesPage step={step} />,
   'fake-pack.picked': step => <PickedPage step={step} />,
   'fake-pack.pick': step => <PickPage step={step} />,
   'fake-pack.alpha': step => <KindLikePage step={step} name="Alpha" />,
@@ -387,6 +402,12 @@ interface Machine {
   readonly harnesses?: readonly HarnessView[];
 }
 
+const fleetConfigure = (configure: boolean, configureRefusal: string) => ({
+  capability: 'fleet',
+  configure,
+  configureRefusal,
+});
+
 function setup(options: {
   readonly machines?: readonly Machine[];
   readonly search?: string;
@@ -432,6 +453,8 @@ function setup(options: {
   readonly chaos?: (route: string, request: unknown) => Promise<unknown> | unknown;
   /** File names whose write the machine refuses (403). */
   readonly refusePut?: Set<string>;
+  /** What this device may do with a change (`GET /v1/grants`): everything, unless a test says otherwise. */
+  readonly grants?: () => Promise<unknown>;
   /** Holds a daemon answer until the returned promise settles (the test releases it). */
   readonly gate?: (state: string, step: string) => Promise<void> | undefined;
 }) {
@@ -530,6 +553,8 @@ function setup(options: {
             setUp: false,
           };
         }
+        if (route === 'GET /v1/grants')
+          return (await options.grants?.()) ?? { capabilities: [fleetConfigure(true, 'granted')] };
         arrived.push({ step: request?.params?.stepId ?? '', state: request?.body?.state ?? '' });
         await options.gate?.(request?.body?.state ?? '', request?.params?.stepId ?? '');
         if (options.failAnswers === true || options.failSteps?.has(request?.params?.stepId ?? '') === true)
@@ -562,13 +587,15 @@ function setup(options: {
   };
   const harness = deviceViewHarness({ plugin: 'onboarding', fragments: [] });
   /** Every machine this device reaches; `reach(false)`: none of them for the moment, as while the shell reads a machine's list again. */
-  const reach = (on: boolean): void =>
+  const reach = (on: boolean, online = true, locked = false): void =>
     harness.setRows(
       on
         ? machines.map(machine =>
             fakeReachRow({
               daemon: machine.id,
               machine: machine.name,
+              online,
+              locked,
               client: must(clients.get(machine.id), 'a client'),
             }),
           )
@@ -1002,7 +1029,7 @@ describe('answers the machine did not take', () => {
       item.getAttribute('data-flow-unsaved-step'),
     );
 
-  it('keeps each failed answer per step to the end screen, which names them with a Try again', async () => {
+  it('keeps each failed answer per step to the end screen, which names them with one Try all again', async () => {
     const failSteps = new Set(['name', 'finish']);
     const run = setup({ failSteps });
     view = await mount(run.tree);
@@ -1010,21 +1037,288 @@ describe('answers the machine did not take', () => {
     await walkToEnd();
     expect(view.container.querySelector('[data-flow-end]')).not.toBeNull();
     // choose and welcome were saved after name failed: they did not clear the name's failure.
-    expect(unsavedSteps()).toEqual(['onboarding.name', 'fake-pack.finish']);
+    const [, second = ''] = unsavedSteps();
+    expect(unsavedSteps()).toEqual(['Machine name', second]);
     expect(view.container.querySelector('[data-flow-end] [role="alert"]')?.textContent).toContain('2 answers');
-    // Retry one step: only that one leaves the list.
+    expect(view.container.querySelectorAll('[data-flow-retry-save]')).toHaveLength(1);
+    expect(view.container.querySelector('[data-flow-retry-save]')?.textContent).toBe('Try all again');
+    // Both are sent; only the one the machine took leaves the list.
     failSteps.delete('name');
-    await press('[data-flow-retry-save="onboarding.name"]');
+    await press('[data-flow-retry-save]');
     await settle();
-    expect(unsavedSteps()).toEqual(['fake-pack.finish']);
+    expect(unsavedSteps()).toEqual([second]);
+    expect(view.container.querySelector('[data-flow-retry-save]')?.textContent).toBe('Try again');
     expect(run.answers.filter(answer => answer.step === 'name')).toEqual([
       { daemon: A, plugin: 'onboarding', step: 'name', state: 'done' },
     ]);
     failSteps.delete('finish');
-    await press('[data-flow-retry-save="fake-pack.finish"]');
+    await press('[data-flow-retry-save]');
     await settle();
     expect(unsavedSteps()).toEqual([]);
     expect(view.container.querySelector('[data-onboarding-summary]')).not.toBeNull();
+  });
+
+  it('a machine that is away is said, with nothing to press, and what it did not take is sent by itself when it is back', async () => {
+    const failSteps = new Set(['name', 'finish']);
+    const run = setup({ failSteps });
+    view = await mount(run.tree);
+    await settle();
+    await walkToEnd();
+    const says = (): string => view?.container.textContent ?? '';
+    await interact(() => run.reach(true, false));
+    await later(2_900);
+    expect(says()).not.toContain('Studio does not answer');
+    await later(200);
+    expect(says()).toContain('Studio does not answer');
+    expect(says()).toContain('Stay on this page: your answers are saved as soon as it is back.');
+    // While staying is the better choice, the way out is an ordinary button.
+    const wayOut = (): string | null | undefined =>
+      view?.container.querySelector('[data-step-next]')?.getAttribute('data-variant');
+    expect(wayOut()).toBeNull();
+    expect(says()).not.toContain('Checking this machine');
+    expect(unsavedSteps()).toHaveLength(2);
+    expect(view.container.querySelector('[data-flow-retry-save]')).toBeNull();
+    failSteps.clear();
+    await interact(() => run.reach(true));
+    await later(100);
+    expect(unsavedSteps()).toEqual([]);
+    expect(says()).not.toContain('Studio does not answer');
+    expect(run.answers.filter(answer => ['name', 'finish'].includes(answer.step))).toHaveLength(2);
+    expect(wayOut()).toBe('primary');
+  });
+
+  /** The walk to the end with one answer not saved, and the machine gone for good after it. */
+  const endThenAway = async (options: Parameters<typeof setup>[0], walk = walkToEnd) => {
+    const run = setup(options);
+    view = await mount(run.tree);
+    await settle();
+    await walk();
+    await interact(() => run.reach(true, false));
+    await later(3_100);
+    return { run, sent: run.arrived.length };
+  };
+
+  it('the first send after the return may still be lost with the old connection: it is sent once more, and never a third time', async () => {
+    let lost = 0;
+    const { run, sent } = await endThenAway({
+      gate: async (_state, step) => {
+        if (step !== 'name' || lost === 2) return;
+        lost += 1;
+        throw new Error('the connection died');
+      },
+    });
+    expect(lost).toBe(1);
+    await interact(() => run.reach(true));
+    await later(200);
+    expect(lost).toBe(2);
+    expect(run.arrived.length - sent).toBe(2);
+    expect(unsavedSteps()).toEqual([]);
+    await view?.unmount();
+
+    const refused = await endThenAway({ failSteps: new Set(['name']) });
+    await interact(() => refused.run.reach(true));
+    await later(5_000);
+    expect(refused.run.arrived.length - refused.sent).toBe(2);
+    expect(unsavedSteps()).toHaveLength(1);
+    expect(view?.container.querySelector('[data-flow-retry-save]')).not.toBeNull();
+    // It is there again and one answer is open: nothing is "checked" for good.
+    expect(view?.container.textContent).not.toContain('Checking this machine');
+  });
+
+  it('a machine that is back but locked is sent nothing until it is unlocked', async () => {
+    const failSteps = new Set(['name']);
+    const { run, sent } = await endThenAway({ failSteps });
+    failSteps.clear();
+    await interact(() => run.reach(true, true, true));
+    await later(5_000);
+    expect(run.arrived).toHaveLength(sent);
+    await interact(() => run.reach(true));
+    await later(100);
+    expect(run.arrived.length - sent).toBe(1);
+    expect(unsavedSteps()).toEqual([]);
+  });
+
+  it('locked again after a return: an answer that fails is not sent by itself, so a refused passkey prompt does not come back', async () => {
+    const failSteps = new Set<string>();
+    const run = setup({ failSteps });
+    view = await mount(run.tree);
+    await settle();
+    await interact(() => run.reach(true, false));
+    await later(3_100);
+    await interact(() => run.reach(true));
+    await later(20);
+    await interact(() => run.reach(true, true, true));
+    failSteps.add('name');
+    await next(); // name: the person's own send
+    await later(5_000);
+    const names = (): number => run.arrived.filter(answer => answer.step === 'name').length;
+    expect(names()).toBe(1);
+    failSteps.clear();
+    await interact(() => run.reach(true));
+    await later(100);
+    expect(names()).toBe(2);
+    expect(view.container.querySelector('[data-flow-unsaved]')).toBeNull();
+  });
+
+  it('a "later" that waited here never goes over what another device finished meanwhile', async () => {
+    for (const elsewhere of [true, false]) {
+      const machine = fakeDaemon(A, 'Studio');
+      const failSteps = new Set(['welcome']);
+      const { run, sent } = await endThenAway({ machines: [machine], failSteps }, async () => {
+        await next(); // name
+        await settle();
+        await click('Skip for now'); // welcome
+        await settle();
+        await walkToEnd();
+      });
+      expect(unsavedSteps()).toHaveLength(1);
+      if (elsewhere) {
+        const steps = machine.steps as unknown as { id: string; state: string }[];
+        for (const [index, step] of steps.entries())
+          if (step.id === 'welcome') steps[index] = { ...step, state: 'done' };
+      }
+      failSteps.clear();
+      await interact(() => run.reach(true));
+      await later(100);
+      expect(run.arrived.slice(sent)).toEqual(elsewhere ? [] : [{ step: 'welcome', state: 'later' }]);
+      expect(unsavedSteps()).toEqual([]);
+      await view?.unmount();
+    }
+  });
+
+  for (const failing of [['name'], []])
+    it(`left by the main button with ${failing.length} answers not saved: the next page can say which`, async () => {
+      const run = setup({ failSteps: new Set(failing) });
+      view = await mount(<RouterProvider>{run.tree}</RouterProvider>);
+      await settle();
+      await walkToEnd();
+      expect(unsavedSteps()).toHaveLength(failing.length);
+      await press('[data-step-next]');
+      const said = [...(readNotSaved().get(A)?.values() ?? [])];
+      leaveNotSaved(A, new Map());
+      expect(said).toEqual(failing.length === 0 ? [] : ['Machine name']);
+    });
+
+  it('the project and the conversation button are ways off the page too', async () => {
+    let left = 0;
+    view = await mount(
+      <ScreenHrefProvider href={(daemon, plugin, id) => `/d/${daemon}/${plugin}/${id}`}>
+        <RouterProvider>
+          <EndPage daemon={A} onBack={undefined} summary={[]} onLeave={() => (left += 1)} />
+        </RouterProvider>
+      </ScreenHrefProvider>,
+    );
+    for (const [index, button] of ['[data-flow-end-project]', '[data-flow-end-alternative]'].entries()) {
+      expect(view.container.querySelector(button)).not.toBeNull();
+      await press(button);
+      expect(left).toBe(index + 1);
+    }
+  });
+
+  it('a step the machine has after all loses its name when the setup is opened again', async () => {
+    const machine = fakeDaemon(A, 'Studio');
+    const name = must(
+      machine.steps.find(step => step.id === 'name'),
+      'the name step',
+    );
+    const answered = {
+      ...machine,
+      steps: machine.steps.map(step => (step.id === 'name' ? { ...step, state: 'done' as const } : step)),
+    };
+    leaveNotSaved(A, new Map([[`${name.plugin}.${name.id}`, 'Machine name']]));
+    view = await mount(setup({ machines: [answered] }).tree);
+    await settle();
+    const said = readNotSaved().get(A);
+    leaveNotSaved(A, new Map());
+    expect(said).toBeUndefined();
+  });
+
+  it('left with everything saved, an older line goes away', async () => {
+    const run = setup({});
+    view = await mount(<RouterProvider>{run.tree}</RouterProvider>);
+    await settle();
+    await walkToEnd();
+    leaveNotSaved(A, new Map([['fake-pack.other', 'Other']]));
+    await press('[data-step-next]');
+    const said = readNotSaved().get(A);
+    leaveNotSaved(A, new Map());
+    expect(said).toBeUndefined();
+  });
+
+  it('a machine that locked itself while it was away is sent nothing before the unlock, even before the page knows of the lock', async () => {
+    const failSteps = new Set(['name']);
+    let unlock: (rows: unknown) => void = () => undefined;
+    const run = setup({ failSteps, grants: () => new Promise(resolve => (unlock = resolve)) });
+    view = await mount(run.tree);
+    await settle();
+    await walkToEnd();
+    await interact(() => run.reach(true, false));
+    await later(3_100);
+    failSteps.clear();
+    const before = run.arrived.length;
+    await interact(() => run.reach(true));
+    await later(5_000);
+    expect(run.arrived).toHaveLength(before);
+    expect(unsavedSteps()).toHaveLength(1);
+    await interact(() => unlock({ capabilities: [fleetConfigure(true, 'granted')] }));
+    await later(100);
+    expect(run.arrived.slice(before).map(answer => answer.step)).toEqual(['name']);
+    expect(unsavedSteps()).toEqual([]);
+  });
+
+  it('a machine that asks for a passkey for every act is sent nothing by itself: the answers wait for Try all again', async () => {
+    const failSteps = new Set(['name']);
+    const run = setup({
+      failSteps,
+      grants: async () => ({ capabilities: [fleetConfigure(false, 'step-up-required')] }),
+    });
+    view = await mount(run.tree);
+    await settle();
+    await walkToEnd();
+    await interact(() => run.reach(true, false));
+    await later(3_100);
+    failSteps.clear();
+    const before = run.arrived.length;
+    await interact(() => run.reach(true));
+    await later(5_000);
+    expect(run.arrived).toHaveLength(before);
+    expect(unsavedSteps()).toHaveLength(1);
+    await press('[data-flow-retry-save]');
+    await settle();
+    expect(unsavedSteps()).toEqual([]);
+  });
+
+  it('a page that skipped itself and whose record was not taken: the end never says "You\'re set."', async () => {
+    const run = setup({ failSteps: new Set(['choose']) });
+    view = await mount(run.tree);
+    await settle();
+    await next();
+    await click('Everything');
+    for (let pages = 0; pages < 8 && view.container.querySelector('[data-flow-end]') === null; pages += 1) {
+      await next();
+      await settle();
+    }
+    expect(run.arrived.filter(answer => answer.step === 'choose').map(answer => answer.state)).toContain('skipped');
+    expect(unsavedSteps()).toHaveLength(1);
+    expect(view.container.querySelector('.fy-spf__title')?.textContent).toBe('Setup is partly done');
+  });
+
+  it('a short drop is not said, and what was not saved goes out again by itself', async () => {
+    const failSteps = new Set(['name']);
+    const run = setup({ failSteps });
+    view = await mount(run.tree);
+    await settle();
+    await walkToEnd();
+    expect(view.container.textContent).toContain('Setup is partly done');
+    expect(view.container.textContent).not.toContain("You're set");
+    failSteps.clear();
+    await interact(() => run.reach(true, false));
+    await later(1_000);
+    expect(view.container.textContent).not.toContain('Studio does not answer');
+    expect(unsavedSteps()).toHaveLength(1);
+    await interact(() => run.reach(true));
+    await later(100);
+    expect(unsavedSteps()).toEqual([]);
   });
 
   it('one successful answer does not clear an earlier failure on the page either', async () => {
@@ -2297,8 +2591,8 @@ describe('the flow ends in project setup (C59 O8-13)', () => {
   /** The first ferret has started and the setup is at its end, with these defaults still to settle; `gate` holds the machine's replies. */
   const CHAT = '/d/fy_daemon_a/ferrets/f1/chat';
   const toTheFerret = async (
-    defaults: readonly (readonly [plugin: string, id: string, title: string])[],
-    options: Pick<Parameters<typeof setup>[0], 'gate' | 'failSteps'> = {},
+    defaults: readonly (readonly [plugin: string, id: string, title: string, side?: 'client'])[],
+    options: Pick<Parameters<typeof setup>[0], 'gate' | 'failSteps' | 'grants'> = {},
   ) => {
     window.history.replaceState(null, '', '/d/fy_daemon_a/onboarding/setup');
     const run = finishingSetup(defaults, options);
@@ -2309,16 +2603,16 @@ describe('the flow ends in project setup (C59 O8-13)', () => {
     return run;
   };
   const finishingSetup = (
-    defaults: readonly (readonly [plugin: string, id: string, title: string])[],
-    options: Pick<Parameters<typeof setup>[0], 'gate' | 'failSteps' | 'holdSteps'> = {},
+    defaults: readonly (readonly [plugin: string, id: string, title: string, side?: 'client'])[],
+    options: Pick<Parameters<typeof setup>[0], 'gate' | 'failSteps' | 'holdSteps' | 'grants'> = {},
   ) => {
     const base = atlas();
-    const steps = defaults.map(([plugin, id, title], index) => ({
+    const steps = defaults.map(([plugin, id, title, side], index) => ({
       plugin,
       id,
       title,
       order: 60 + index,
-      side: 'daemon' as const,
+      side: side ?? ('daemon' as const),
       stepHost: true as const,
       asked: false as const,
       state: 'pending' as const,
@@ -2505,6 +2799,47 @@ describe('the flow ends in project setup (C59 O8-13)', () => {
     });
   });
 
+  it('a device step that is not needed after all is not said to be unsaved any more', async () => {
+    await asFerretStarts(async () => {
+      leaveNotSaved(A, new Map([['fake-pack.passes', 'Speed-ups']]));
+      const held: (() => void)[] = [];
+      await toTheFerret(
+        [
+          ['fake-pack', 'passes', 'Speed-ups', 'client'],
+          ['lessons', 'lessons', 'Lessons'],
+        ],
+        { gate: () => new Promise<void>(resolve => held.push(resolve)) },
+      );
+      await later(100);
+      expect(waiting()).toBe(true);
+      expect(unsavedNames()).toEqual([]);
+    });
+  });
+
+  it('a record the machine refused brings the closing page, and Try again waits anew instead of leaving at once', async () => {
+    await asFerretStarts(async () => {
+      const failSteps = new Set(['lessons']);
+      let hold = false;
+      await toTheFerret([['lessons', 'lessons', 'Lessons']], {
+        failSteps,
+        gate: () => (hold ? new Promise<void>(() => undefined) : Promise.resolve()),
+      });
+      await later(100);
+      expect(waiting()).toBe(false);
+      expect(finishingOf(A)).toBeUndefined();
+      await later(20_000);
+      failSteps.clear();
+      hold = true;
+      await press('[data-flow-retry-save]');
+      await later(500);
+      expect(waiting()).toBe(true);
+      expect(window.location.pathname).not.toBe(CHAT);
+      await later(9_100);
+      expect(window.location.pathname).toBe(CHAT);
+      expect(unsavedNames()).toEqual(['Lessons']);
+    });
+  });
+
   /** The Warden's default is being written when `act` happens; its write lands only after `release()`. */
   const whileFinishing = async (
     act: (run: Awaited<ReturnType<typeof toTheFerret>>, release: () => void) => Promise<void>,
@@ -2608,6 +2943,149 @@ describe('the flow ends in project setup (C59 O8-13)', () => {
         defaults.refuse.clear();
       }
     });
+  });
+
+  /** The machine is away while the defaults run: the Warden's save fails, the ones after it are not started, no record lands. */
+  const awayAtTheEnd = async (
+    body: (run: ReturnType<typeof setup>, back: () => Promise<void>) => Promise<void>,
+    grants?: () => Promise<unknown>,
+  ): Promise<void> =>
+    asFerretStarts(async () => {
+      const failSteps = new Set(['warden', 'lessons', 'speedups']);
+      defaults.writes = [];
+      defaults.refuse.add('warden.warden');
+      try {
+        const run = await toTheFerret(
+          [
+            ['warden', 'warden', 'Warden'],
+            ['lessons', 'lessons', 'Lessons'],
+          ],
+          { failSteps, ...(grants === undefined ? {} : { grants }) },
+        );
+        await interact(() => run.reach(true, false));
+        await later(3_100);
+        expect(window.location.pathname).not.toBe(CHAT);
+        expect(defaults.writes).toEqual(['warden.warden=rules']);
+        await body(run, async () => {
+          failSteps.clear();
+          defaults.refuse.clear();
+          await interact(() => run.reach(true));
+        });
+      } finally {
+        defaults.refuse.clear();
+        defaults.hold = undefined;
+        defaults.writes = [];
+      }
+    });
+
+  it('a default whose save failed while the machine was away is saved when it is back, before the ferret page opens', async () => {
+    await awayAtTheEnd(async (run, back) => {
+      let release: () => void = () => undefined;
+      defaults.hold = new Promise<void>(resolve => (release = resolve));
+      await back();
+      await later(500);
+      expect(window.location.pathname).not.toBe(CHAT);
+      release();
+      await later(200);
+      expect(defaults.writes).toEqual(['warden.warden=rules', 'warden.warden=rules']);
+      expect(run.answers.map(answer => `${answer.step}:${answer.state}`)).toEqual(['warden:done', 'lessons:done']);
+      expect(window.location.pathname).toBe(CHAT);
+      expect(unsavedNames()).toEqual([]);
+    });
+  });
+
+  it('a "later" that lands after a short cut does not open the ferret before the save has run again', async () => {
+    await asFerretStarts(async () => {
+      let land: () => void = () => undefined;
+      let release: () => void = () => undefined;
+      defaults.writes = [];
+      defaults.refuse.add('warden.warden');
+      try {
+        const run = await toTheFerret([['warden', 'warden', 'Warden']], {
+          gate: state => (state === 'later' ? new Promise<void>(resolve => (land = resolve)) : undefined),
+        });
+        await later(40);
+        await interact(() => run.reach(true, false));
+        await later(1_000);
+        await interact(() => run.reach(true));
+        defaults.refuse.clear();
+        defaults.hold = new Promise<void>(resolve => (release = resolve));
+        await interact(() => land());
+        await later(200);
+        expect(window.location.pathname).not.toBe(CHAT);
+        release();
+        await later(200);
+        expect(defaults.writes).toEqual(['warden.warden=rules', 'warden.warden=rules']);
+        expect(run.answers.map(answer => `${answer.step}:${answer.state}`)).toEqual(['warden:later', 'warden:done']);
+        expect(window.location.pathname).toBe(CHAT);
+      } finally {
+        release();
+        defaults.refuse.clear();
+        defaults.hold = undefined;
+        defaults.writes = [];
+      }
+    });
+  });
+
+  it('Try all again while another default still runs waits for it, then saves the one that failed', async () => {
+    await asFerretStarts(async () => {
+      const failSteps = new Set(['warden']);
+      let release: () => void = () => undefined;
+      defaults.writes = [];
+      defaults.hold = new Promise<void>(resolve => (release = resolve));
+      defaults.holds = 'voice.speedups';
+      defaults.refuse.add('warden.warden');
+      try {
+        // Lessons ends alone, first; then the two others run side by side: the Warden's save fails, the other one hangs.
+        const run = await toTheFerret(
+          [
+            ['lessons', 'lessons', 'Lessons'],
+            ['warden', 'warden', 'Warden'],
+            ['voice', 'speedups', 'Speed-ups'],
+          ],
+          { failSteps },
+        );
+        await later(100);
+        expect(defaults.writes).toEqual(['warden.warden=rules']);
+        failSteps.clear();
+        defaults.refuse.clear();
+        await press('[data-flow-retry-save]');
+        await later(100);
+        expect(defaults.writes).toHaveLength(1);
+        release();
+        await later(200);
+        expect(defaults.writes).toEqual(['warden.warden=rules', 'voice.speedups=off', 'warden.warden=rules']);
+        expect(run.answers.map(answer => `${answer.step}:${answer.state}`)).toEqual([
+          'lessons:done',
+          'speedups:done',
+          'warden:done',
+        ]);
+        expect(window.location.pathname).toBe(CHAT);
+      } finally {
+        release();
+        defaults.refuse.clear();
+        defaults.hold = undefined;
+        defaults.holds = undefined;
+        defaults.writes = [];
+      }
+    });
+  });
+
+  it('with a passkey for every act no default is saved by itself: they stay named, and Try all again saves them', async () => {
+    await awayAtTheEnd(
+      async (run, back) => {
+        await back();
+        await later(5_000);
+        expect(defaults.writes).toHaveLength(1);
+        expect(run.answers).toEqual([]);
+        expect(window.location.pathname).not.toBe(CHAT);
+        await press('[data-flow-retry-save]');
+        await later(200);
+        expect(defaults.writes).toHaveLength(2);
+        expect(run.answers.map(answer => `${answer.step}:${answer.state}`)).toEqual(['warden:done', 'lessons:done']);
+      },
+      async () => ({ capabilities: [fleetConfigure(false, 'step-up-required')] }),
+    );
   });
 
   it('a record the machine refuses keeps the end page, which says so with Try again', async () => {
@@ -3104,6 +3582,43 @@ describe('steps the setup never asks (asked: false)', () => {
     await next();
     await settleAll();
     expect(defaults.writes).toEqual(['warden.warden=rules']);
+  });
+
+  /** The machine holds "later" for the Warden's default; `named`: the line on the page before still names it. */
+  const wardenLeft = async (named: boolean): Promise<ReturnType<typeof setup>> => {
+    const left: Machine = {
+      ...machine('done'),
+      steps: machine('done').steps.map(step => (step.id === 'warden' ? { ...step, state: 'later' as const } : step)),
+    };
+    if (named) leaveNotSaved(A, new Map([['warden.warden', 'Warden']]));
+    const run = setup({ machines: [left] });
+    view = await mount(<RouterProvider>{run.tree}</RouterProvider>);
+    await settleAll();
+    return run;
+  };
+
+  it('Open setup from "steps not finished" saves the default it names, and only then is the line gone', async () => {
+    reset();
+    const run = await wardenLeft(true);
+    expect(defaults.writes).toEqual(['warden.warden=rules']);
+    expect(run.answers.map(answer => `${answer.step}:${answer.state}`)).toEqual(['warden:done']);
+    expect(readNotSaved().get(A)).toBeUndefined();
+  });
+
+  it('refused again, the line still names it after the page is left', async () => {
+    reset();
+    defaults.refuse = new Set(['warden.warden']);
+    await wardenLeft(true);
+    await press('[data-step-next]');
+    const said = [...(readNotSaved().get(A)?.values() ?? [])];
+    reset();
+    expect(said).toHaveLength(1);
+  });
+
+  it('a default left for later that no line names is not written by opening the setup', async () => {
+    reset();
+    await wardenLeft(false);
+    expect(defaults.writes).toEqual([]);
   });
 
   it('a refused default is left for later and stops the rest: nothing else is written, one refusal meets the person', async () => {
