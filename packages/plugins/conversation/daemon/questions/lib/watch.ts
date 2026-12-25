@@ -4,6 +4,7 @@ import type { PendingQuestion } from '@ferretry/core-mailbox/contract';
 import type { TranscriptEvent } from '../../seams/transcript-types.ts';
 import { createHash } from 'node:crypto';
 import { parseAskedQuestion } from './asked.ts';
+import type { Wake } from './tail-wake.ts';
 import { paneQuestionUpgrade, projectStructuredQuestion, storedQuestionCount } from './projection.ts';
 import type { OpenForm } from './rendered-form.ts';
 
@@ -77,7 +78,30 @@ export interface QuestionWatchDeps {
    * Claude is watched by its hook file and its transcript only. Needs {@link writeProjected} and {@link transcriptEvents}.
    */
   paneForm?(ferret: string): Promise<{ readonly form?: OpenForm; readonly ownsPane: boolean } | 'unreadable'>;
+  /**
+   * What the ferret's Tail mirror (memory, no disk) says now, against `since` (the newest row's version text that a look began
+   * with, or `undefined`): `head` is the newest row's version as a short text (`undefined` when it holds no row); `wake` says
+   * why a look is due (`asks`: a row after `since` is a call of a question tool; `moved`: `since` left the window or rows came where
+   * there were none); `up` is false when the
+   * ferret is late or its host is down. `undefined`: the ferret has no tail. The dependency absent: nothing is ever left alone.
+   */
+  tail?(
+    ferret: string,
+    since: string | undefined,
+  ): { readonly head: string | undefined; readonly wake: Wake | undefined; readonly up: boolean } | undefined;
+  /** The clock in milliseconds (the full look every {@link FULL_LOOK_MS} is read from it). Absent: `Date.now`. */
+  now?(): number;
 }
+
+/**
+ * No ferret is given the question tool, so a form is not expected: a ferret with nothing stored (working or idle) is looked at
+ * at once on a state change (unasked) and when a new Tail row calls a question tool, and otherwise once in this long.
+ */
+export const FULL_LOOK_MS = 60_000;
+/** After a question-tool row the ferret is looked at every sweep for this long (a Codex row may come before its line is in the file). */
+export const BURST_MS = 10_000;
+/** While a ferret has no usable Tail (none, late, host down) it is looked at every this many sweeps (2 s, going to 10 s). */
+export const BLIND_EVERY_SWEEPS = 5;
 
 /** What the first half of a look decided, and the transcript's events it read (for the pane half, so they are read once). */
 interface CodexLook {
@@ -178,6 +202,18 @@ export class QuestionWatch {
   readonly #looking = new Map<string, Promise<void>>();
   /** Looks in a row at which a stored pane question's form was missing from a readable pane. */
   readonly #gone = new Map<string, number>();
+  /**
+   * A ferret whose last look ended well with nothing stored: the newest Tail row it had at the START of that look (a row that
+   * lands during the look must count as new at the next sweep, so never the one after it) and when. A state change, a
+   * question-tool row, a minute or any other look wipes it. Only the sweep reads it.
+   */
+  readonly #rest = new Map<string, { readonly head: string | undefined; readonly at: number }>();
+  /** Sweeps in a row that found a resting ferret without a usable Tail (the back-off from 2 s to 10 s). */
+  readonly #blind = new Map<string, number>();
+  /** Until when (clock ms) a ferret is looked at every sweep, after a question-tool row. */
+  readonly #burst = new Map<string, number>();
+  /** Ferrets whose `question-asked.json` is there now: a file does not move the Tail, so they are always looked at. */
+  readonly #hooked = new Set<string>();
 
   constructor(private readonly deps: QuestionWatchDeps) {}
 
@@ -190,6 +226,7 @@ export class QuestionWatch {
         (ferret.state !== 'working' && ferret.state !== 'idle')
       )
         continue;
+      if (this.#resting(ferret.id)) continue;
       await this.look(ferret.id, ferret.harness, ferret.state === 'working').catch(() => undefined);
     }
   }
@@ -201,7 +238,15 @@ export class QuestionWatch {
    */
   async look(ferret: string, harness?: string, working = true): Promise<void> {
     const previous = this.#looking.get(ferret) ?? Promise.resolve();
-    const mine = previous.catch(() => undefined).then(async () => await this.#lookNow(ferret, harness, working));
+    const mine = previous
+      .catch(() => undefined)
+      .then(async () => {
+        // The Tail's newest row is taken BEFORE the look, never after it: a row that lands during the look is new at the next sweep.
+        const head = this.deps.tail?.(ferret, undefined)?.head;
+        this.#rest.delete(ferret);
+        this.#blind.delete(ferret);
+        if (await this.#lookNow(ferret, harness, working)) await this.#rested(ferret, head);
+      });
     this.#looking.set(ferret, mine);
     try {
       await mine;
@@ -215,19 +260,67 @@ export class QuestionWatch {
     this.#seen.delete(ferret);
     this.#failed.delete(ferret);
     this.#gone.delete(ferret);
+    this.#rest.delete(ferret);
+    this.#blind.delete(ferret);
+    this.#burst.delete(ferret);
+    this.#hooked.delete(ferret);
   }
 
-  async #lookNow(ferret: string, family: string | undefined, working: boolean): Promise<void> {
+  /** Whether this sweep leaves a ferret alone: its last look was good with nothing stored, nothing asked of the Tail since, and under a minute. */
+  #resting(ferret: string): boolean {
+    const rest = this.#rest.get(ferret);
+    if (rest === undefined) return false;
+    const tail = this.deps.tail?.(ferret, rest.head);
+    if (tail === undefined || !tail.up || tail.head === undefined) {
+      // No usable Tail: nothing says whether anything moved, so it is looked at again, only less often.
+      const sweeps = (this.#blind.get(ferret) ?? 0) + 1;
+      if (sweeps >= BLIND_EVERY_SWEEPS) {
+        this.#blind.delete(ferret);
+        return false;
+      }
+      this.#blind.set(ferret, sweeps);
+      return true;
+    }
+    this.#blind.delete(ferret);
+    const now = this.deps.now?.() ?? Date.now();
+    // A question row opens the burst; a moved window is one look. Either way this sweep looks.
+    if (tail.wake === 'asks') this.#burst.set(ferret, now + BURST_MS);
+    if (tail.wake !== undefined || (this.#burst.get(ferret) ?? 0) > now) return false;
+    this.#burst.delete(ferret);
+    const age = now - rest.at;
+    if (!(age >= 0 && age < FULL_LOOK_MS)) return false;
+    // Every row up to here was just looked through and none asks: the remembered row moves on, so a window that slides under a
+    // busy ferret does not read as a jump later. The time of the look stays, so the minute still ends.
+    if (tail.head !== rest.head) this.#rest.set(ferret, { head: tail.head, at: rest.at });
+    return true;
+  }
+
+  /** A look ended well: the ferret may rest, unless something is stored, a write failed or its hook file is there. */
+  async #rested(ferret: string, head: string | undefined): Promise<void> {
+    if (this.deps.tail === undefined || this.#failed.has(ferret) || this.#hooked.has(ferret)) return;
+    if ((await this.deps.current(ferret)) !== undefined) return;
+    this.#rest.set(ferret, { head, at: this.deps.now?.() ?? Date.now() });
+  }
+
+  /** One look; `true` when it ended well (every read it needed answered), the only look that lets a ferret rest. */
+  async #lookNow(ferret: string, family: string | undefined, working: boolean): Promise<boolean> {
     family ??= (await this.deps.roster()).find(known => known.id === ferret)?.harness;
-    if (family !== CLAUDE_CODE && family !== CODEX) return;
+    if (family !== CLAUDE_CODE && family !== CODEX) return false;
     const claude = family === CLAUDE_CODE;
     // The transcript's events are read ONCE per look (by the first half) and handed on to the pane half.
     const first = await this.#codex(ferret, claude);
-    if (first.done === 'handled') return;
+    // A transcript that could not be read decided nothing: that look was not a good one.
+    const good = first.events !== undefined && first.events !== 'unreadable';
+    if (first.done === 'handled') return good;
     const harness = await this.deps.harness(ferret);
-    if (harness === undefined) return;
+    if (harness === undefined) return false;
     await this.#hookFile(ferret, harness);
-    if (claude && this.deps.paneForm !== undefined) await this.#pane(ferret, working, first.events);
+    let screen = true;
+    if (claude && this.deps.paneForm !== undefined)
+      await this.#pane(ferret, working, first.events, () => {
+        screen = false;
+      });
+    return good && screen;
   }
 
   /** The question Claude's hook recorded, for a ferret launched with the hook (older launches; a new one writes none). */
@@ -245,6 +338,8 @@ export class QuestionWatch {
       open = undefined;
     }
     const file = await harness.askedQuestion?.();
+    if (file === undefined) this.#hooked.delete(ferret);
+    else this.#hooked.add(ferret);
     if (file === undefined || this.#seen.get(ferret) === file.payload) return;
     const parsed = parseAskedQuestion(file.payload, Date.parse(file.writtenAt), file.transcript);
     if (parsed !== undefined) {
@@ -372,6 +467,7 @@ export class QuestionWatch {
     ferret: string,
     working: boolean,
     events: readonly TranscriptEvent[] | 'unreadable' | undefined,
+    unreadable: () => void,
   ): Promise<void> {
     const read = this.deps.paneForm;
     const write = this.deps.writeProjected;
@@ -381,7 +477,7 @@ export class QuestionWatch {
     // The pane of an idle ferret with nothing stored is not read: a question is asked inside a turn.
     if ((open !== undefined && !mine) || (open === undefined && !working)) return;
     const seen = await read(ferret);
-    if (seen === 'unreadable') return;
+    if (seen === 'unreadable') return void unreadable();
     const retire = async (question: Question): Promise<void> => {
       this.#gone.delete(ferret);
       await this.deps.clear(ferret, question.toolUseId);
