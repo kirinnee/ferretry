@@ -126,4 +126,22 @@ describe('logins contract', () => {
       loginLoosening('a', { budget: { daily: { hard: 5 } } }, { ...on, budget: { daily: { hard: 9 } } }),
     ).toHaveLength(1);
   });
+
+  test('the collection’s loosens names the login through the place it is told, and says "this login" without one, in every sentence', () => {
+    const on = { allowAutoMove: true } as never;
+    const moved = (url: string) =>
+      ({ store: 'environment', harness: 'claude-code', env: { ANTHROPIC_AUTH_TOKEN: '${secret:ACME_KEY}', ANTHROPIC_BASE_URL: url } }) as never;
+    const place = { name: 'amber', names: () => [] };
+    expect(loginFileLoosens(undefined, on, place)[0]).toContain('login "amber" is allowed for automatic moves');
+    expect(loginFileLoosens(undefined, on)[0]).toContain('this login is allowed for automatic moves');
+    expect(loginFileLoosens(moved('https://a.example.test'), moved('https://b.example.test'), place)[0]).toBe(
+      'login "amber" would send its key to b.example.test (now a.example.test)',
+    );
+    expect(loginFileLoosens(moved('https://a.example.test'), moved('https://b.example.test'))[0]).toBe(
+      'this login would send its key to b.example.test (now a.example.test)',
+    );
+    expect(loginFileLoosens(moved('https://a.example.test'), undefined, place)).toEqual(
+      loginLoosening('amber', moved('https://a.example.test'), undefined),
+    );
+  });
 });

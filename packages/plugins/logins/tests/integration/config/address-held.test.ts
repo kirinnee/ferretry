@@ -363,19 +363,21 @@ describe('M2 the scheme, the user-info and the parsed host are the route', () =>
   });
 });
 
-describe('M4 remove, then add: two steps, each harmless alone', () => {
-  const GONE = undefined;
+describe('M4 remove, then add: two steps, the first now waits', () => {
   const reborn = (env: Record<string, string>): Doc => ({
     harness: 'claude-code',
     store: 'environment',
     env: { ANTHROPIC_AUTH_TOKEN: '${secret:GOLDEN_KEY}', ...env },
   });
+  // 4836 holds the removal of a login's file, so the old version stays in effect until the owner says yes: the file is never a first file.
+  const STAYS = reborn({ ANTHROPIC_BASE_URL: 'https://old.example.test' });
 
   test('a ferret removes a login, then writes it again with the SAME secret and a NEW address: the second step is held', async () => {
     logged.length = 0;
     const w = await world(reborn({ ANTHROPIC_BASE_URL: 'https://old.example.test' }), false);
-    await w.port.remove(LOGINS_CONFIG, 'work');
-    expect(w.inEffect()).toBe(GONE);
+    const removed = await w.port.remove(LOGINS_CONFIG, 'work');
+    expect(removed.kind).toBe('held');
+    expect(w.inEffect()).toEqual(STAYS);
 
     const outcome = await w.port.write(
       LOGINS_CONFIG,
@@ -384,7 +386,7 @@ describe('M4 remove, then add: two steps, each harmless alone', () => {
     );
 
     expect(outcome.kind).toBe('held');
-    expect(w.inEffect()).toBe(GONE);
+    expect(w.inEffect()).toEqual(STAYS);
   });
 
   test('the same by hand: the file is deleted on the disk, then written again with a new address', async () => {
@@ -395,7 +397,7 @@ describe('M4 remove, then add: two steps, each harmless alone', () => {
     await w.files.reload();
 
     expect(w.state().state).toBe('held');
-    expect(w.inEffect()).toBe(GONE);
+    expect(w.inEffect()).toEqual(STAYS);
   });
 
   test('the secret is still named by ANOTHER login (so it is not "added"): a NEW login with that secret and a new address is held', async () => {
@@ -1012,5 +1014,35 @@ describe('M14 more names that move a key', () => {
     ])
       await expectHeld(bare({}), bare({ [name]: '/tmp/x' }), 'connection setting', '');
     await expectHeld(bare({}), bare({ OPENAI_API_BASE: 'https://evil.example/v1' }), 'evil.example', '');
+  });
+});
+
+// ─── 4836 beside this PR: the name of the login in the card, and a removal that a new file cannot undo ───────────────────────
+
+describe('M15 the card names the login, and a removed login cannot come back at another address unasked', () => {
+  test('the sentences name the login by its file name, the way the mark does', async () => {
+    const said = await expectHeld(
+      claudeLogin(),
+      claudeLogin({ ANTHROPIC_BASE_URL: 'https://new.example.test' }),
+      'new.example.test',
+    );
+
+    expect(said).toContain('login "work" would send its key to new.example.test (now old.example.test)');
+  });
+
+  test('remove the login, then write the same name with another address: the REMOVAL waits, so the file is never a first file', async () => {
+    const w = await world(claudeLogin(), false);
+
+    const removed = await w.port.remove(LOGINS_CONFIG, 'work');
+
+    expect(removed.kind).toBe('held');
+    expect(w.inEffect()).toEqual(claudeLogin());
+    const again = await w.port.write(
+      LOGINS_CONFIG,
+      'work',
+      JSON.stringify(claudeLogin({ ANTHROPIC_BASE_URL: 'https://new.example.test' })),
+    );
+    expect(again.kind).toBe('held');
+    expect(w.inEffect()).toEqual(claudeLogin());
   });
 });
