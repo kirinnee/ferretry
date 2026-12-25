@@ -38,10 +38,10 @@ const world = async (work: Record<string, unknown> = {}, title = 'Change the pai
       headers: as(who),
     });
   const items = () => base.everyAsk().filter(ask => ask.raiseKey?.startsWith('board.no-review:'));
-  const press = async (choice: string, by?: string) => {
+  const press = async (choice: string, by?: string, words?: string) => {
     const open = items().find(ask => ask.state === 'open');
     if (open === undefined) throw new Error('there is no open item');
-    await base.ownerAnswer(open.id, choice, undefined, by);
+    await base.ownerAnswer(open.id, choice, words, by);
     const answer = base.asks.answers.filter(each => each.ask === open.id).at(-1);
     base.host.emit(AskAnsweredV2, { ask: open.id as never, answerId: answer?.answerId as never, raiser: 'board' });
     await base.host.settle();
@@ -149,12 +149,14 @@ describe('a task about one of the four, with Loops switched off', () => {
     await w.move('built');
     for (const press of [1, 2])
       expect(
-        await w.press('leave-open').then(
+        await w.press('leave-open', undefined, press === 2 ? 'Show me the old price first.' : undefined).then(
           () => 'taken',
           (error: unknown) => String(error),
         ),
         String(press),
       ).toContain('It stays open, and this stays here. Press Accept it when you have looked');
+    const task = await w.store.get(w.id as never);
+    expect(JSON.stringify(task)).toContain('the owner wrote: Show me the old price first.');
     const again = await w.move('built');
     expect(again.status).toBe(409);
     expect(w.items()).toHaveLength(1);
