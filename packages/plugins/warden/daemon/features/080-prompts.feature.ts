@@ -1,3 +1,4 @@
+import type { DrivenAssist } from '../lib/driven-keys.ts';
 import { MechanicalPrompts } from '../lib/mechanical-prompts.ts';
 import { trustedPromptFolder } from '../adapters/trusted-prompt-folder.ts';
 import { milliseconds } from '@ferretry/std';
@@ -66,16 +67,32 @@ function register({
   const offlineNow = async (): Promise<boolean> => (await late.outage?.offlineNow()) ?? false;
   const builtInRules = builtInDialogRules(host.dialogRules ?? (() => []), (type, data) => kernel.log.info(type, data));
   // A ferret the owner drives is pressed only while idle and unheld: the same reads the stuck ladder makes, plus a typing look.
-  const screenStateOf = ferretScreenState(ferrets, {
-    accountsHold: id => host.accounts?.()?.ownerHold?.(id),
-    // SIDE terminals the ferret opened, and its OWN pane (the app's Console, a `tmux attach`): the same two reads the stuck ladder makes
-    // (`terminal-holds.ts`). A read that cannot be proved is `undefined`, which is held.
-    viewers: async id => await sideTerminalViewers(terminals(), id as FerretId),
-    ownPane: async id =>
-      await ownPaneViewers(terminals(), id as FerretId, async ferret => await ferrets.handle(ferret)),
-    // No Browsers plugin: no page to hold. A plugin that cannot answer is an unread fact.
-    pages: async id => (browsers() === undefined ? 0 : (await browsers()?.pagesOf(id as FerretId))?.length),
-  });
+  const screenStateOf = ferretScreenState(
+    ferrets,
+    {
+      accountsHold: id => host.accounts?.()?.ownerHold?.(id),
+      // SIDE terminals the ferret opened, and its OWN pane (the app's Console, a `tmux attach`): the same two reads the stuck ladder makes
+      // (`terminal-holds.ts`). A read that cannot be proved is `undefined`, which is held.
+      viewers: async id => await sideTerminalViewers(terminals(), id as FerretId),
+      ownPane: async id =>
+        await ownPaneViewers(terminals(), id as FerretId, async ferret => await ferrets.handle(ferret)),
+      // No Browsers plugin: no page to hold. A plugin that cannot answer is an unread fact.
+      pages: async id => (browsers() === undefined ? 0 : (await browsers()?.pagesOf(id as FerretId))?.length),
+    },
+    nowMs,
+  );
+  // The proof every key in a ferret the owner drives passes, and the one Activity line it leaves (`driven-keys.ts`).
+  const driven: DrivenAssist = {
+    screen: screenStateOf,
+    memory: new StateMachineMembers(kernel.state, 'warden:driven-keys'),
+    note: ({ sessionId, outcome, detail, reason }) => {
+      acted(sessionId, 'nudge', outcome);
+      void late.service
+        .noteAct({ at: nowIso(), sessionId, action: 'nudge', outcome, by: 'warden', actor: 'auto', detail, reason })
+        .catch(error => kernel.log.info('fleet.warden_driven_note_failed', { reason: String(error).slice(0, 200) }));
+    },
+    record: (type, data) => kernel.log.info(type, data),
+  };
   const mayNudge = async (): Promise<boolean> => !(await offlineNow());
   const dialogRules = dialogRuleSource(kernel.config, builtInRules);
   // One row per screen Warden leaves on its own: the same Activity line for the rule clear and the trust-folder keys.
@@ -225,7 +242,7 @@ function register({
   };
   contributeRoutes(host.routes, commandOverruleRoutes(overrules));
   return {
-    bindings: { builtInRules, newDialogClear },
+    bindings: { builtInRules, newDialogClear, driven },
     port,
     lifecycleOrder: 3,
     arm: (stopped: () => boolean) => {

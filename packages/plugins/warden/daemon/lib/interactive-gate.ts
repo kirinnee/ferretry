@@ -1,84 +1,139 @@
 /**
- * INTERACTIVE GATE: in a ferret the OWNER drives, the Warden answers only the fixed list of mechanical screens below,
- * and only while the ferret sits idle on one that nobody holds. Everything else is left on screen and told ONCE.
- * (Owner decision 16 Dec 2026; design: https://ferretry-warden.pages.dev, Screens › Interactive ferrets.)
+ * THE DRIVEN-FERRET GATE: one table that says, for every check the Warden makes, whether it also runs for a ferret the
+ * OWNER drives (`mode !== 'auto'`), and the one proof every key it presses there must pass first.
  *
- * This file is the WHOLE rule, as data: {@link INTERACTIVE_ANSWERS} is the design's list, item for item. A reader
- * checks the rule here and nowhere else. Nothing on it is built here: each entry names the reader that already answers
- * that screen in an autonomous ferret (a dialog rule by id, or the command prompt), or says `not-yet` when base has none.
+ * ═══ THE RULE ═══
  *
- * ═══ THE GATE ═══
+ * The owner, 24 Dec 2026, 4:06 PM: "login moves, prompts stuck automated messages should STILL be handled by the warden! the
+ * only checks that dont go through is 'idle' is ok for interactive, because the user can idle, and its supposed to be
+ * long-running". This REPLACES the decision of 16 Dec ("only the fixed list of screens in an interactive ferret"): turned
+ * round, everything runs for a driven ferret except the idle family.
  *
- *   not on the list       → nothing is pressed; the notice path tells the owner once (`dialog-watch.ts`)
- *   on the list, held     → nothing is pressed, nothing is said: a person has the screen (the app's Console open on the
- *                           ferret's own pane, a `tmux attach` client, a side terminal, a browser page, an Accounts hold) — or the
- *                           ferret's own pane could not be read for who is looking at it: unread is held, never "nobody"
- *   on the list, typing   → the same: a person pressed a key a moment ago
- *   on the list, unknown  → nothing is pressed; the owner is told (a hold that cannot be read is never read as clear)
- *   on the list, idle     → answered, and the check is made again before EVERY key
+ * {@link CHECKS} is the WHOLE rule, as data. Every place that used to read `mode === 'interactive'` asks
+ * {@link drivenMayRun} instead; a reader checks the rule here and nowhere else. A row says one of:
+ *
+ *   `runs`  → the check runs for a driven ferret, behind the screen proof below
+ *   `never` → the owner said NO (the idle family, the owner's own browser pages): it runs for an autonomous ferret only
+ *   `later` → the owner said yes and it is not built yet, so it still runs for NOBODY driven. A table must not say yes
+ *             where the code says no.
+ *
+ * ═══ THE SCREEN PROOF ═══
+ *
+ *   held      → nothing is pressed, nothing is said: a person has the screen (the app's Console open on the ferret's own pane,
+ *               a `tmux attach` client, a side terminal, a browser page, an Accounts hold) — or the pane could not be read for who
+ *               is looking at it: unread is held, never "nobody"
+ *   typing    → the same: a person pressed a key a moment ago, or within {@link PERSON_KEY_QUIET_MS} of the last look that saw one
+ *   unknown   → nothing is pressed; it is said ONCE (a hold that cannot be read is never read as clear)
+ *   idle      → acts, and the check is made again before EVERY key
  *
  * Pure.
  */
 
-/** Which reader answers a listed screen in an autonomous ferret on base. */
-type InteractiveReader =
+/** Which reader performs a check in a driven ferret. */
+type CheckReader =
   | { readonly kind: 'dialog-rules'; readonly ruleIds: readonly string[] }
   | { readonly kind: 'command-prompt' }
   | { readonly kind: 'auto-move' }
   | { readonly kind: 'mechanical-prompt' }
   | { readonly kind: 'mailbox' }
+  | { readonly kind: 'revive' }
   | { readonly kind: 'not-yet'; readonly why: string };
 
-/** One screen the Warden may answer in an interactive ferret. `item` is the design's own number. */
-export interface InteractiveAnswer {
-  readonly item: number;
-  readonly screen: string;
-  readonly answer: string;
-  readonly reader: InteractiveReader;
+/** The checks the Warden makes, by the name every caller asks with. */
+export type CheckId =
+  | 'move-off-login'
+  | 'go-on-at-reset'
+  | 'go-on-after-signin'
+  | 'own-unsent-text'
+  | 'stuck-queue'
+  | 'trust-folder'
+  | 'known-screens'
+  | 'press-enter-no-choice'
+  | 'safe-command-question'
+  | 'start-again'
+  | 'dead-monitor-waits-wreckage'
+  | 'no-sign-of-life'
+  | 'circles-cut-internet'
+  | 'idle'
+  | 'done-check'
+  | 'coaching'
+  | 'overdue-report'
+  | 'unanswered-question'
+  | 'leftover-browsers';
+
+/** Whether a check runs for a driven ferret: yes, no (the owner said so), or not yet built (runs for nobody driven). */
+type DrivenRule = 'runs' | 'never' | 'later';
+
+/** One check. `said` is the owner's decision in short, `date` when it was made, `reader` who performs it. */
+export interface Check {
+  readonly id: CheckId;
+  readonly driven: DrivenRule;
+  readonly said: string;
+  readonly date: string;
+  readonly reader?: CheckReader;
 }
 
+const SAID = '2026-12-24';
+const OWNER_WORDS = 'everything but idle runs for a driven ferret';
+
 /**
- * THE LIST. Adding a row is a design decision, never a code one: a dialog rule that is not named here is never pressed
- * in an interactive ferret, however the harness plugin or the owner wrote it (a taught rule included).
- *
- * Rules left OFF the list on purpose: `claude-dangerous-rm` (a command prompt not judged safe is the owner's),
+ * THE TABLE. Adding or turning a row is a decision of the owner's, never a code one: a dialog rule that is not named in a
+ * `dialog-rules` row is never pressed in a driven ferret, however the harness plugin or the owner wrote it (a taught rule
+ * included). Rules left OFF on purpose: `claude-dangerous-rm` (a command prompt not judged safe is the owner's),
  * `codex-hooks-review` (hook trust is the owner's) and `codex-hooks-list` (the owner opened that list themselves).
  */
-export const INTERACTIVE_ANSWERS: readonly InteractiveAnswer[] = [
+export const CHECKS: readonly Check[] = [
   {
-    item: 1,
-    screen: 'Trust this folder?',
-    answer: 'Yes, only for a folder Ferretry made or a known project’s own repo',
-    reader: { kind: 'mechanical-prompt' },
-  },
-  {
-    item: 2,
-    screen: 'A login at its limit, or dead',
-    answer: 'Move to the same model on another login',
+    id: 'move-off-login',
+    driven: 'runs',
+    said: 'A login at its limit, or signed out: move to the same model on another login',
+    date: '2026-12-16',
     reader: { kind: 'auto-move' },
   },
   {
-    item: 3,
-    screen: 'Update or restart notices',
-    answer: 'Dismissed; the harness is never installed or restarted',
-    reader: { kind: 'dialog-rules', ruleIds: ['codex-update'] },
+    id: 'go-on-at-reset',
+    driven: 'later',
+    said: `Goes on at the limit's reset, once, only if the turn was cut by the limit and Claude does not go on by itself (${OWNER_WORDS})`,
+    date: SAID,
+    reader: { kind: 'auto-move' },
   },
   {
-    item: 4,
-    screen: '“Press Enter to continue” with no choice',
-    answer: 'Enter once',
-    reader: {
-      kind: 'not-yet',
-      why: 'needs a recorded frame of that screen first: the production parser never classifies it',
-    },
+    id: 'go-on-after-signin',
+    driven: 'later',
+    said: `Goes on after a sign-in, once, only if the turn was cut (${OWNER_WORDS})`,
+    date: SAID,
+    reader: { kind: 'auto-move' },
   },
   {
-    item: 5,
-    screen: 'Known dialogs with one safe answer',
-    answer: 'Dismissed; an offer to switch model or grant something is declined',
+    id: 'own-unsent-text',
+    driven: 'runs',
+    said: 'Ferretry’s own message typed and not sent: Enter once, only if the box holds exactly what Ferretry typed and the send is still owed',
+    date: SAID,
+    reader: { kind: 'mailbox' },
+  },
+  {
+    id: 'stuck-queue',
+    driven: 'runs',
+    said: 'Messages stuck in Ferretry’s queue: the same safe re-check, the same single verified Enter',
+    date: SAID,
+    reader: { kind: 'mailbox' },
+  },
+  {
+    id: 'trust-folder',
+    driven: 'later',
+    said: '“Trust this folder?” for a known folder: not before the second hold is live (dominik, condition 2)',
+    date: SAID,
+    reader: { kind: 'mechanical-prompt' },
+  },
+  {
+    id: 'known-screens',
+    driven: 'runs',
+    said: 'Known dialogs with one safe answer: dismissed; an offer to switch model or grant something is declined',
+    date: '2026-12-16',
     reader: {
       kind: 'dialog-rules',
       ruleIds: [
+        'codex-update',
         'claude-mcp-servers',
         'claude-settings-error',
         'claude-lsp-recommendation',
@@ -88,28 +143,103 @@ export const INTERACTIVE_ANSWERS: readonly InteractiveAnswer[] = [
     },
   },
   {
-    item: 6,
-    screen: 'Ferretry’s own text left unsent',
-    answer: 'Enter once, only if the box holds exactly what Ferretry typed',
-    reader: { kind: 'mailbox' },
+    id: 'press-enter-no-choice',
+    driven: 'later',
+    said: '“Press Enter to continue” with no choice: Enter once, needs a recorded frame of that screen first',
+    date: SAID,
+    reader: {
+      kind: 'not-yet',
+      why: 'needs a recorded frame of that screen first: the production parser never classifies it',
+    },
   },
   {
-    item: 7,
-    screen: 'A safe yes/no permission prompt',
-    answer: 'Yes, only on a command the same judge as the command prompt finds safe; never a decline',
+    id: 'safe-command-question',
+    driven: 'runs',
+    said: 'A safe yes/no permission prompt: yes, only on a command the same judge as the command prompt finds safe; never a decline',
+    date: '2026-12-16',
     reader: { kind: 'command-prompt' },
+  },
+  {
+    id: 'start-again',
+    driven: 'runs',
+    said: 'Dead: start it again',
+    date: '2026-12-16',
+    reader: { kind: 'revive' },
+  },
+  {
+    id: 'dead-monitor-waits-wreckage',
+    driven: 'later',
+    said: `A dead monitor, a declared wait overdue, a wait for a ferret that is gone, wreckage (${OWNER_WORDS})`,
+    date: SAID,
+  },
+  {
+    id: 'no-sign-of-life',
+    driven: 'later',
+    said: 'No sign of life in the middle of a turn: nudge, Escape, restart, the end a word to the owner and never a stop (dominik, condition 1: goes live last)',
+    date: SAID,
+  },
+  {
+    id: 'circles-cut-internet',
+    driven: 'later',
+    said: `Runs in circles, a cut internet in the middle of a turn (${OWNER_WORDS})`,
+    date: SAID,
+  },
+  {
+    id: 'idle',
+    driven: 'never',
+    said: 'Idle is the owner’s: a driven ferret may idle, it is long-running',
+    date: SAID,
+  },
+  {
+    id: 'done-check',
+    driven: 'never',
+    said: '“Are you done?” and stop when finished: not for a driven ferret',
+    date: SAID,
+  },
+  { id: 'coaching', driven: 'never', said: 'Coaching of a request: not for a driven ferret', date: SAID },
+  { id: 'overdue-report', driven: 'never', said: 'An overdue report: not for a driven ferret', date: SAID },
+  {
+    id: 'unanswered-question',
+    driven: 'never',
+    said: 'An unanswered question read as “nobody looks”: not for a driven ferret',
+    date: SAID,
+  },
+  {
+    id: 'leftover-browsers',
+    driven: 'never',
+    said: 'Leftover browsers of a driven ferret may be the owner’s own pages: left alone',
+    date: SAID,
   },
 ];
 
-/** The dialog rules an interactive ferret may have pressed, by id. Built from the list; no second copy. */
+/** The row of one check. Total: every {@link CheckId} has exactly one. */
+export function checkOf(id: CheckId): Check {
+  const row = CHECKS.find(check => check.id === id);
+  if (row === undefined) throw new Error(`the driven-ferret table has no row for ${id}`);
+  return row;
+}
+
+/**
+ * Whether a check runs for a ferret in this mode. An autonomous ferret is exactly as before (every check runs); a driven one
+ * (anything not KNOWN to be autonomous: a record with no mode is the owner's) runs it only on a `runs` row.
+ */
+export const drivenMayRun = (id: CheckId, mode: 'auto' | 'interactive' | undefined): boolean =>
+  mode === 'auto' || checkOf(id).driven === 'runs';
+
+/** How long after the last look that saw a person's key a driven ferret's screen still reads as theirs (nella: one constant). */
+export const PERSON_KEY_QUIET_MS = 60_000;
+
+/** The dialog rules a driven ferret may have pressed, by id. Built from the table; no second copy. */
 const LISTED_RULES: ReadonlySet<string> = new Set(
-  INTERACTIVE_ANSWERS.flatMap(answer => (answer.reader.kind === 'dialog-rules' ? answer.reader.ruleIds : [])),
+  CHECKS.flatMap(check =>
+    check.driven === 'runs' && check.reader?.kind === 'dialog-rules' ? check.reader.ruleIds : [],
+  ),
 );
 
 /**
- * Whether the owner's design lets the Warden press this dialog rule in an interactive ferret: the id is on the list AND
- * the rule is the built-in one (`builtIn`). A rule a person wrote in `warden-dialogs.yaml` that reuses a listed id is a
- * different rule with different keys, and the list was never a decision about it.
+ * Whether the table lets the Warden press this dialog rule in a driven ferret: the id is on a `runs` row AND the rule is
+ * the built-in one (`builtIn`). A rule a person wrote in `warden-dialogs.yaml` that reuses a listed id is a different rule
+ * with different keys, and the table was never a decision about it.
  */
 export const interactiveMayPress = (ruleId: string, builtIn: boolean): boolean => builtIn && LISTED_RULES.has(ruleId);
 
@@ -164,3 +294,10 @@ export function screenState(facts: ScreenFacts): ScreenState {
 /** What to do with a LISTED screen in an interactive ferret in this state. */
 export const stateAllows = (state: ScreenState): 'press' | 'wait' | 'tell' =>
   state === 'idle' ? 'press' : state === 'unknown' ? 'tell' : 'wait';
+
+/**
+ * A screen that reads `idle` still reads as a person's while the last key a look saw of theirs is younger than
+ * {@link PERSON_KEY_QUIET_MS}: the runner's own typing reading covers only the last few seconds. Any other state is unchanged.
+ */
+export const afterPersonKey = (state: ScreenState, lastKeyAtMs: number | undefined, nowMs: number): ScreenState =>
+  state === 'idle' && lastKeyAtMs !== undefined && nowMs - lastKeyAtMs < PERSON_KEY_QUIET_MS ? 'typing' : state;

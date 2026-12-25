@@ -1,0 +1,47 @@
+# The Warden and the ferrets you drive
+
+A **driven** ferret is one a person works in (`mode: interactive`, or a record with no mode). Since 24 Dec 2026 the Warden
+looks after it too: **every check runs for a driven ferret except the idle family**. This page owns the rule; the code is
+`packages/plugins/warden/daemon/lib/interactive-gate.ts` and `driven-keys.ts`.
+
+The owner's words (24 Dec 2026, 4:06 PM Pacific): "login moves, prompts stuck automated messages should STILL be handled by the
+warden! the only checks that dont go through is `idle` … the user can idle, and its supposed to be long-running". This replaces the
+decision of 16 Dec ("only a fixed list of screens").
+
+## One table
+
+`CHECKS` in `interactive-gate.ts` is the whole rule: one row per check, `runs` / `never` / `later`, with the owner's words and the
+date. Every place that used to read `mode === 'interactive'` asks `drivenMayRun(id, mode)`. A `later` row is a yes that is not
+built yet, so it runs for nobody driven: the table never says yes where the code says no.
+
+| Check                                                                                                                                                                        | A driven ferret  |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
+| Move off a login at its limit or signed out; known dialogs with one safe answer; a safe command question; start a dead ferret again                                          | runs             |
+| Ferretry's own message typed and not sent; messages stuck in Ferretry's queue                                                                                                | runs (this page) |
+| Going on at a limit's reset or after a sign-in; "Trust this folder?"; "Press Enter to continue"; dead monitors, waits, wreckage; no sign of life; circles and a cut internet | later            |
+| Idle, "are you done?", coaching, an overdue report, an unanswered question as "nobody looks", leftover browsers                                                              | never            |
+
+## What every key in a driven ferret must pass
+
+1. **The screen proof** (`ferretScreenState`) reads `idle` right before the key. A side terminal, the app's Console or a
+   `tmux attach` on its own pane, a browser page, an Accounts hold, or typing in the pane = nothing is pressed and **nothing
+   is said**. After a key a look saw, the screen reads as a person's for 60 seconds (`PERSON_KEY_QUIET_MS`, one constant).
+   A screen that cannot be read = nothing pressed, **said once** per episode (`fleet.warden_driven_unreadable`).
+2. **One key per message, written before the key** (`warden:driven-keys` in the Warden's state file). The token is claimed
+   first and settled after, so a daemon that dies between them, a screen that flaps, or the second check (own text, then the
+   queue) never presses that message twice.
+3. **The box holds exactly Ferretry's own text and the send is still owed** — the send path's verified Enter
+   (`resubmitStuck`). Another person's text, our text plus one letter, an answered or cleared message: refused, nothing
+   pressed. Text the harness took back after an answer is never a driven ferret's case.
+4. **One Activity line per key, with the reason** (`fleet.warden_driven_key` and a Warden action).
+
+A stuck queue of a driven ferret is re-checked the same way and is never handed to an investigation.
+
+## Declared gaps
+
+- **No line in the ferret's own chat yet.** Every key is in Activity; the chat line is its own piece, for everything the Warden
+  types, driven or not.
+- **No per-ferret switch yet** ("I drive this one alone"); it needs a contract and comes with that piece.
+- The 60 seconds are measured from the last look that saw a key; a daemon restart forgets it, and the runner's own
+  few-second typing reading is all there is until the next look.
+- A screen proof that fails between the look and the key leaves the episode refused (its notice tells the person), not retried.
