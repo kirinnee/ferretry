@@ -125,6 +125,12 @@ const unsure = (mcp: boolean, rows: readonly string[]): ToolDialogReading => ({
 export const SEVERAL_LINES =
   'This value has several lines, and Ferretry cannot tell yet if they are shown exactly: allow it in the terminal, or deny it here.';
 
+/**
+ * What every surface says of a question that cannot be answered NOW because the message box holds unsent text (`blockedBy:
+ * 'text-in-box'`): the card, the answer route's refusal. Nothing is pressed for it — Escape would go into the box.
+ */
+export const TEXT_IN_BOX = 'There is unsent text in the box. Send or clear it in the terminal, then answer here.';
+
 const isFence = (row: string): boolean => FENCE.test(row.trim());
 
 /** Two or more bar rows in a row: a long value broken over rows (a Fetch's address may not be, whatever its name). */

@@ -27,13 +27,16 @@ const ClearablePermissionSchema = z.object({
   harness: z.string().optional(),
   tool: z.string().min(1),
   question: z.string().min(1),
+  blockedBy: z.string().optional(),
 });
 
 /** A tool-permission prompt as a rule reads it: its question is the title and its tool opens the body. */
 function permissionWords(permissionRequest: unknown): ClearableDialogWords | undefined {
   const read = ClearablePermissionSchema.safeParse(permissionRequest);
   if (!read.success) return undefined;
-  const { id, harness, tool, question } = read.data;
+  const { id, harness, tool, question, blockedBy } = read.data;
+  // The message box holds unsent text: no words for a rule to read, so no key is chosen for it.
+  if (blockedBy !== undefined) return undefined;
   return {
     id,
     ...(harness === undefined ? {} : { harness }),

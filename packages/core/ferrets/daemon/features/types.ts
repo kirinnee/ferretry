@@ -1,3 +1,4 @@
+import type { BlockedBoxMemory } from '../lib/ferrets/blocked-box.ts';
 import type { LineageStore } from '../lib/registry/lineage-store.ts';
 import type { CallContext, FerretId, RouteHandler, SocketAccept, StateFileDef } from '@ferretry/kernel/contract';
 import type { DaemonContext, ToolHandler } from '@ferretry/kernel/manifest';
@@ -185,4 +186,6 @@ export interface FerretsContext {
   /** An archived ferret's summary, read by id from its own documents (a read: it does not bring it back). */
   readonly archivedSummary: (ferret: FerretId) => Promise<FerretSummary | undefined>;
   readonly late: LateBindings;
+  /** What each recorded look said of a question held back by text in the box: memory the turn watch writes and the served prompt reads. */
+  readonly blockedBox: BlockedBoxMemory;
 }

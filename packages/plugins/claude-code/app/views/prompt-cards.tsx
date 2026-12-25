@@ -22,6 +22,7 @@ import {
   PermissionPromptGone,
   answerPermissionRequest,
   DENY_ONLY_QUESTION,
+  blockedWords,
   hasNoAllowRow,
   DENY_ONLY_SENTENCE,
   commandUnreadable,
@@ -127,6 +128,7 @@ export function PermissionCard({
   // A request with no allow row at all was made so by its RUNNER (an ACP ferret: no terminal): the card says the runner's own sentence
   // and has no terminal to send a person to.
   const noAllowRow = hasNoAllowRow(request);
+  const blocked = blockedWords(request);
   const denyOnly = commandUnreadable(request) || noAllowRow;
   const daemon = daemonOfClient(client);
   return (
@@ -150,7 +152,8 @@ export function PermissionCard({
       {words.note === undefined ? null : <PermissionNote note={words.note} />}
       {words.reason === undefined ? null : <p data-permission-reason="">{words.reason}</p>}
       {words.raw === undefined ? null : <pre data-permission-raw="">{words.raw}</pre>}
-      {denyOnly && !severalLinesReason(request) ? (
+      {blocked === undefined ? null : <p data-permission-blocked="">{blocked}</p>}
+      {denyOnly && blocked === undefined && !severalLinesReason(request) ? (
         <p data-permission-deny-only="">
           {noAllowRow ? request.question : request.action === 'other' ? DENY_ONLY_QUESTION : DENY_ONLY_SENTENCE}
         </p>
@@ -183,7 +186,7 @@ export function PermissionCard({
             </Button>
           );
         })}
-        {denyOnly && !noAllowRow && daemon !== undefined ? (
+        {(denyOnly || blocked !== undefined) && !noAllowRow && daemon !== undefined ? (
           <Button
             className="!inline-block !h-auto max-w-full !whitespace-normal"
             data-permission-open-terminal=""

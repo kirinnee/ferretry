@@ -39,6 +39,12 @@ export const PermissionRequestSchema = z
     options: z.array(PermissionOptionSchema).min(2).max(9),
     /** The `number` of the option the harness's cursor is on; absent when the frame did not show exactly one cursor. */
     selected: z.number().int().min(1).max(9).optional(),
+    /**
+     * Why the question cannot be answered NOW, when it cannot: `text-in-box` = the message box holds unsent text and the
+     * harness will not take an answer (its Escape would go into the box). Absent for an ordinary question. Nothing is
+     * pressed for a blocked one — not Yes, not No, not Escape — by the app, the Warden or the answer route.
+     */
+    blockedBy: z.enum(['text-in-box']).optional(),
   })
   .refine(request => request.options.every((option, index) => option.number === index + 1), {
     message: 'options are numbered 1..n in order',

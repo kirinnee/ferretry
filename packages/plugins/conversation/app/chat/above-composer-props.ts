@@ -48,7 +48,8 @@ export function needsInputOf(
           permissionRequest: {
             tool: permission.tool,
             question: permission.question,
-            options: labelsOf(permission.options),
+            // A question the box holds back is answered at the terminal: no choices to pick from.
+            options: permission.blockedBy === undefined ? labelsOf(permission.options) : [],
           },
         }),
     ...(dialog === undefined || permission !== undefined

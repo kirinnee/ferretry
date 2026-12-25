@@ -102,6 +102,34 @@ describe('Ferrets’ summary, as the chat draws it', () => {
     expect(asked.state.harnessDialog?.title).toBe('Trust this folder?');
   });
 
+  test('a question the box holds back is read with its reason; one with a reason this build does not know drops only itself', () => {
+    const at = '2026-11-05T03:00:09.000Z';
+    const request = {
+      id: '0123456789abcdef',
+      harness: 'claude',
+      tool: 'Bash',
+      action: 'run',
+      question: 'Do you want to proceed?',
+      options: [
+        { number: 1, label: 'Yes', kind: 'allow' },
+        { number: 2, label: 'No', kind: 'deny' },
+      ],
+    };
+    const held = chatPromptOf({
+      turnState: 'needs-input',
+      turnStateAt: at,
+      permissionRequest: { ...request, blockedBy: 'text-in-box' },
+    });
+    expect(held?.permissionRequest?.blockedBy).toBe('text-in-box');
+    const later = chatPromptOf({
+      turnState: 'needs-input',
+      turnStateAt: at,
+      permissionRequest: { ...request, selected: 1, blockedBy: 'a-later-reason' },
+    });
+    expect(later?.turnState).toBe('needs-input');
+    expect(later?.permissionRequest).toBeUndefined();
+  });
+
   test('a ferret that is not live is stopped on nothing, whatever the prompt read says', () => {
     const prompt = chatPromptOf({
       turnState: 'needs-input',

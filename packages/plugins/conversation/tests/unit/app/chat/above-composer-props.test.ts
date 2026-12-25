@@ -83,6 +83,14 @@ describe('needsInputOf', () => {
     expect(JSON.stringify(offered)).not.toContain(SECRET);
   });
 
+  test('a question the message box holds back offers no choices: it is answered at the terminal', () => {
+    const { selected: _cursor, ...drawn } = PERMISSION;
+    const offered = needsInputOf(session({ permissionRequest: { ...drawn, blockedBy: 'text-in-box' } }), null, false);
+    expect(offered).toEqual({
+      permissionRequest: { tool: 'Bash', question: 'Do you want to run this?', options: [] },
+    });
+  });
+
   test('a harness dialog is its title and choices alone, and is never beside a permission prompt', () => {
     expect(needsInputOf(session({ harnessDialog: DIALOG }), null, false)).toEqual({
       harnessDialog: { title: 'Review hooks', options: [{ label: 'Trust' }] },

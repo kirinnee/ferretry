@@ -81,6 +81,7 @@ export {
   SessionReplyDraftSchema,
 } from './view/session-live.ts';
 export * from './view/session-search.ts';
+export { type PermissionRequest, PermissionRequestSchema } from './view/session-permission.ts';
 export { LOGIN_ENDED_CODE } from './view/session-dialog.ts';
 export * from './pins.ts';
 export * from './session-restart.ts';

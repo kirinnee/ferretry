@@ -81,6 +81,13 @@ const OPTION_ROW = /^(\s*[│|]?\s*)([>›❯»▌]\s*)?([1-9])[.)]\s+(\S.*)$/u;
 
 /** An input line: the composer a harness shows when it is NOT asking anything. */
 const COMPOSER = /^\s*[│|]?\s*[>›❯»](?:\s.*)?$/u;
+/**
+ * Claude's own footer under a question while the message box holds unsent text ("Send or clear your message to answer"):
+ * the question is up, and what the person half-wrote sits in the box below it. Whether it is THIS case is decided by the
+ * row directly under the choices (blank rows apart) and by nothing else — the same words typed into the box start with
+ * the box's own marker, and words a command printed stand above the choices.
+ */
+const TEXT_IN_BOX_FOOTER = /^Send or clear your message to answer\s*·\s*ctrl\+s to stash$/u;
 
 /** The question shapes a tool permission is asked in. */
 const QUESTION = /^(?:do you want to .+\?|would you like to .+\?|exit plan mode\?|allow command\?)$/iu;
@@ -131,7 +138,10 @@ const bare = (line: string): string =>
     .trim();
 
 /** The last run of numbered rows in the window, wrapped labels joined, or `undefined` when there is none. */
-function choiceRows(lines: readonly string[], from: number): Row[] | undefined {
+function choiceRows(
+  lines: readonly string[],
+  from: number,
+): { readonly rows: Row[]; readonly textInBox: boolean } | undefined {
   let current: Row[] = [];
   let last: Row[] = [];
   for (let index = from; index < lines.length; index += 1) {
@@ -164,7 +174,11 @@ function choiceRows(lines: readonly string[], from: number): Row[] | undefined {
   // A harness draws its choice list IN PLACE of the composer. A composer line below the list means the
   // list is something the agent wrote — "Would you like to: 1. … 2. …" — and the agent is idle.
   const below = lines.slice((last.at(-1) as Row).index + 1);
-  return below.some(line => COMPOSER.test(line)) ? undefined : last;
+  // The footer directly under the choices says the composer below it is only a box with text in it, not an idle agent.
+  const underChoices = below.find(line => line.trim() !== '');
+  const textInBox = underChoices !== undefined && TEXT_IN_BOX_FOOTER.test(bare(underChoices));
+  if (!textInBox && below.some(line => COMPOSER.test(line))) return undefined;
+  return { rows: last, textInBox };
 }
 
 function optionKind(label: string): PermissionOptionKind {
@@ -510,8 +524,9 @@ function codexSubject(
  */
 export function parsePermissionPrompt(pane: string): PermissionRequest | undefined {
   const lines = pane.replaceAll('\r\n', '\n').trimEnd().split('\n');
-  const rows = choiceRows(lines, Math.max(0, lines.length - OPTION_WINDOW_LINES));
-  if (rows === undefined) return undefined;
+  const found0 = choiceRows(lines, Math.max(0, lines.length - OPTION_WINDOW_LINES));
+  if (found0 === undefined) return undefined;
+  const { rows, textInBox } = found0;
   const first = (rows[0] as Row).index;
 
   const harness: Harness = asksCodex(rows) ? 'codex' : 'claude-code';
@@ -607,6 +622,8 @@ export function parsePermissionPrompt(pane: string): PermissionRequest | undefin
     ...(subject.detail === undefined ? {} : { detail: clip(subject.detail, LIMITS.detail) }),
     question: clip(question, LIMITS.question),
     options,
+    // Part of what the id digests: the same question with its box cleared is the ordinary question, with its own id.
+    ...(textInBox ? { blockedBy: 'text-in-box' as const } : {}),
   };
   return {
     id: promptDigest(JSON.stringify(request)),
@@ -636,6 +653,8 @@ export function permissionAnswerKeys(
   request: PermissionRequest,
   answer: { readonly kind: 'choice'; readonly number: number } | { readonly kind: 'deny' },
 ): { readonly moves: FormKey[]; readonly confirm: FormKey } | undefined {
+  // A question the box holds back takes no key at all: its Escape would go into the person's half-written text.
+  if (request.blockedBy !== undefined) return undefined;
   if (answer.kind === 'deny') return { moves: [], confirm: 'Escape' };
   // No fallback: a cursor that was not positively read is not row 1, and an Enter on it could confirm any row.
   if (request.selected === undefined) return undefined;

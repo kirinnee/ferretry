@@ -1462,6 +1462,11 @@ describe('the recorded prompt, as the adapter reads it', () => {
   });
 
   const prompt = (permissionRequest: unknown) => ({ prompt: async () => ({ permissionRequest }) });
+  it('reads a question the message box holds back as no prompt at all: nothing is judged, nothing is pressed, in any mode', async () => {
+    const request = { id: ID, tool: 'Bash', what: 'ls -la', question: QUESTION, blockedBy: 'text-in-box' };
+    should(await recordedCommandPrompt(prompt(request) as never, 's1')).be.undefined();
+    should(await ferretCommandPrompt(prompt(request) as never, {}).read('s1')).be.undefined();
+  });
   it('reads a Bash request and its command', async () => {
     const request = { id: ID, tool: 'Bash', what: 'ls -la', question: QUESTION };
     should(await recordedCommandPrompt(prompt(request) as never, 's1')).eql({

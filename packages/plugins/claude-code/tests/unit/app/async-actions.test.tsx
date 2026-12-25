@@ -345,6 +345,34 @@ describe('Claude Code: the permission card says only what was read', () => {
     expect(readable.container.querySelector('[data-permission-deny-only]')).toBeNull();
   });
 
+  it('a question the message box holds back says why, has no button at all (not even Deny), and sends a person to the terminal', async () => {
+    const client = scripted({}, []);
+    noteClientDaemon(client, 'd1');
+    const { selected: _cursor, ...drawn } = REQUEST;
+    const view = await open(
+      <PermissionCard
+        client={client}
+        ferret="f1"
+        agentName="Sam"
+        request={{ ...drawn, action: 'run', tool: 'Bash', what: 'ls', blockedBy: 'text-in-box' }}
+      />,
+    );
+    expect(view.container.querySelector('[data-permission-blocked]')?.textContent).toBe(
+      'There is unsent text in the box. Send or clear it in the terminal, then answer here.',
+    );
+    expect(view.container.querySelectorAll('[data-permission-option]')).toHaveLength(0);
+    expect(view.container.querySelector('[data-permission-deny-only]')).toBeNull();
+    expect(view.container.querySelector('[data-permission-open-terminal]')?.textContent).toBe(
+      'Open the terminal to answer',
+    );
+    // The same words with the box cleared are the ordinary card: its buttons and no such sentence.
+    const ordinary = await open(
+      <PermissionCard client={client} ferret="f1" agentName="Sam" request={{ ...REQUEST, what: 'ls' }} />,
+    );
+    expect(ordinary.container.querySelector('[data-permission-blocked]')).toBeNull();
+    expect(ordinary.container.querySelectorAll('[data-permission-option]')).toHaveLength(2);
+  });
+
   it('a request the RUNNER made deny-only (no allow row at all, an ACP ferret) says the runner’s own sentence and sends nobody to a terminal', async () => {
     const client = scripted({}, []);
     noteClientDaemon(client, 'd1');

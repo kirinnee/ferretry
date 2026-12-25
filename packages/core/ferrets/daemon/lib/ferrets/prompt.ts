@@ -47,6 +47,8 @@ export function promptOf(
     Partial<Pick<SessionState, 'turnStateAt'>> &
     Partial<Pick<SessionState, 'status' | 'quota'>>,
   mask: (text: string) => string,
+  /** The last look saw the question held back by text in the message box (memory; never in the stored request). */
+  blocked = false,
 ): FerretPrompt {
   const limit = limitOf(state, mask);
   return {
@@ -56,7 +58,14 @@ export function promptOf(
     ...(state.turnPrompt === undefined ? {} : { prompt: mask(state.turnPrompt) }),
     ...(state.permissionRequest === undefined
       ? {}
-      : { permissionRequest: maskedStrings(state.permissionRequest as unknown as JsonValue, mask) }),
+      : {
+          permissionRequest: maskedStrings(
+            (blocked
+              ? { ...state.permissionRequest, blockedBy: 'text-in-box' }
+              : state.permissionRequest) as unknown as JsonValue,
+            mask,
+          ),
+        }),
     ...(state.harnessDialog === undefined
       ? {}
       : { dialog: maskedStrings(state.harnessDialog as unknown as JsonValue, mask) }),

@@ -7,7 +7,7 @@
  * one request several ways.
  */
 
-import { SEVERAL_LINES, commandNotWhole } from '@ferretry/core-ferrets/contract';
+import { SEVERAL_LINES, TEXT_IN_BOX, commandNotWhole } from '@ferretry/core-ferrets/contract';
 import {
   type PermissionAnswerRequest,
   PermissionAnswerRequestSchema,
@@ -280,11 +280,17 @@ export const requestOptionWords = (request: PermissionRequest, option: Permissio
     : words;
 };
 
+/** The sentence a blocked question carries instead of buttons, or none for an ordinary one. */
+export const blockedWords = (request: PermissionRequest): string | undefined =>
+  request.blockedBy === undefined ? undefined : TEXT_IN_BOX;
+
 /**
  * The rows a card offers. A command not known WHOLE can only be denied: no Allow once, no Always, no switch to auto mode (the
  * daemon refuses every one of them too, see the pane reader).
  */
 export const offeredOptions = (request: PermissionRequest): readonly PermissionOption[] => {
+  // The box holds unsent text: no button at all, not even Deny (its Escape would go into the box).
+  if (request.blockedBy !== undefined) return [];
   if (!commandUnreadable(request) && !hasNoAllowRow(request)) return request.options;
   const refusals = request.options.filter(option => option.kind === 'deny');
   // A request the runner made deny-only carries two refusals (the wire wants two rows: the agent's own reject and a cancel): one button says it.

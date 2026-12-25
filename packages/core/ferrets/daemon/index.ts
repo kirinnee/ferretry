@@ -128,6 +128,7 @@ import { SessionConfigSchema, SessionStateSchema } from './lib/protocol/session.
 import { displayModel, ingestEvidence } from './lib/protocol/session-subtree.ts';
 import { loginTimeline } from './lib/ferrets/launch-evidence.ts';
 import { livePaneLimits } from './lib/ferrets/pane-limits.ts';
+import { BlockedBoxMemory } from './lib/ferrets/blocked-box.ts';
 import { promptOf } from './lib/ferrets/prompt.ts';
 import { FileLastSnapshotStore } from './adapters/session/snapshot/file-last-snapshot-store.ts';
 import { LastSnapshotCapture } from './lib/session/snapshot/capture.ts';
@@ -639,6 +640,8 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   // What a feature builds that this composition's ports reach lazily: the turn watch's wake-up, the managed worktrees and
   // the moves. Assigned when the features register, read only when a call is made.
   const late: LateBindings = {};
+  // What the turn watch's last look said of a question held back by text in the message box: memory only, never in state.json.
+  const blockedBox = new BlockedBoxMemory();
   late.tailLook = tails.look;
   late.processIdentity = async ferret => await (await service.harness(ferret))?.processIdentity?.();
   const lateOf = <T>(held: T | undefined, feature: string): T => {
@@ -983,7 +986,9 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
         await sessionStore.readState(ferret as unknown as SessionId).catch(() => undefined),
       );
       if (!state.success) return { unreadable: true };
-      return await kernel.redaction.read(scope => promptOf(state.data, text => scope.text(text)));
+      return await kernel.redaction.read(scope =>
+        promptOf(state.data, text => scope.text(text), blockedBox.held(ferret)),
+      );
     },
     // The stored last screen (`FerretsApi.lastSnapshot`): masked again with the Vault's values now; no frame on any failure.
     storedLastSnapshot: async ferret => await lastSnapshotReading.read(ferret),
@@ -1272,6 +1277,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     runnerOf,
     registry,
     service,
+    blockedBox,
     startGate,
     reservations,
     sessionStore,

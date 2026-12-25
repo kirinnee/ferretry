@@ -28,7 +28,11 @@ export async function recordedCommandPrompt(
   const prompt = await ferrets.prompt?.(sessionId as FerretId).catch(() => undefined);
   const request = prompt?.permissionRequest;
   if (typeof request !== 'object' || request === null || Array.isArray(request)) return undefined;
-  const { id, tool, what, detail, question, selected, options, harness } = request as Readonly<Record<string, unknown>>;
+  const { id, tool, what, detail, question, selected, options, harness, blockedBy } = request as Readonly<
+    Record<string, unknown>
+  >;
+  // The message box holds unsent text and the harness takes no answer: nothing is judged and nothing is pressed, in any mode.
+  if (blockedBy !== undefined) return undefined;
   if (typeof id !== 'string' || typeof tool !== 'string' || typeof question !== 'string') return undefined;
   // The family of the harness key the record names: a request that names none has none.
   const family = typeof harness === 'string' ? recordedFamilyOfKey(harness) : undefined;
