@@ -30,6 +30,7 @@ import { ClientConversationGateway } from '../../../cli/lib/gateway.ts';
 import daemon from '../../../daemon/index.ts';
 import { StateSendLedger } from '../../../daemon/delivery/adapters/index.ts';
 import { StateQueueStore } from '../../../daemon/queue/adapters/index.ts';
+import { askDeliveryOf } from '../../../daemon/delivery/adapters/ask-delivery.ts';
 import { queuedPayloadInstruction, turnInstruction } from '@ferretry/core-mailbox/contract';
 import { parseSessionId } from '../../../daemon/seams/ferret-id.ts';
 import { callOf } from '../../support/mount-call.ts';
@@ -1280,6 +1281,16 @@ describe('M3 a send to a stopped ferret revives it and carries the message', () 
     expect(sent.ok).toBe(false);
     expect(JSON.stringify(sent)).not.toContain('FIXTURE_SECRET');
     expect(await rowOf(api, 's-revive-boom')).toMatchObject({ withdrawn: true });
+    await host.stop();
+  });
+
+  test('M3 "Commit it" pressed on an item: the answer is delivered as the owner\'s send, so a finished (stopped) ferret wakes with it', async () => {
+    const { host, ferrets, api } = await conversation(stopped);
+
+    await askDeliveryOf(api()).send(F3, 'FIXTURE [answer] Commit it', 'deliver:A1-answer');
+
+    expect(ferrets.resumed).toEqual([{ ferret: F3, message: 'FIXTURE [answer] Commit it', origin: PERSON_ORIGIN }]);
+    expect(ferrets.typed).toEqual([]);
     await host.stop();
   });
 
