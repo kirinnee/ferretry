@@ -4,6 +4,8 @@ import should from 'should';
 import { fixedLayer } from '../../../daemon/lib/harness/fixed-layer.ts';
 import { homeText } from '../../../daemon/lib/harness/launch.ts';
 import {
+  CLAUDE_PERMISSION_TIMEOUT_SECONDS,
+  claudePermissionCommand,
   CLAUDE_IDLE_MATCHER,
   CLAUDE_PERMISSION_MATCHER,
   CLAUDE_SIGNAL_HOOKS,
@@ -29,6 +31,7 @@ describe('the Claude report hooks in the fixed layer', () => {
         );
       should(Object.keys(overlay.hooks).toSorted()).eql([
         'Notification',
+        'PermissionRequest',
         'PreCompact',
         'SessionStart',
         'Stop',
@@ -55,6 +58,16 @@ describe('the Claude report hooks in the fixed layer', () => {
         undefined,
       ]);
       should(commands('UserPromptSubmit')).eql([claudeConversationCommand()]);
+      // The one hook that ANSWERS: only the Bash tool, its own short limit (not Claude's 600 s), and never a block on failure.
+      should(overlay.hooks.PermissionRequest).eql([
+        {
+          matcher: 'Bash',
+          hooks: [
+            { type: 'command', command: claudePermissionCommand(), timeout: CLAUDE_PERMISSION_TIMEOUT_SECONDS },
+          ],
+        },
+      ]);
+      should(CLAUDE_PERMISSION_TIMEOUT_SECONDS).be.belowOrEqual(5);
       // Never in the fingerprinted settings entry, which is what a ferret's own folder reads.
       should('hooks' in fixedLayer(mode, '/work').settings).equal(false);
     }
