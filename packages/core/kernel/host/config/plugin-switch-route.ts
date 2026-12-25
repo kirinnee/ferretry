@@ -20,11 +20,11 @@ import {
   buildPluginGraph,
   type GraphSubject,
   inEffectSays,
-  offNotYetSentence,
   PLUGIN_SWITCH_NEEDS_CONFIRM,
   PluginSwitchBodySchema,
   type PluginSwitchAnswer,
   planSwitch,
+  shownOnSwitch,
   simpleModeOf,
   simpleModePlan,
   switchedPluginsText,
@@ -92,7 +92,6 @@ export function pluginSwitchRoute(sources: PluginSwitchSources): {
             `${refusal.title} is a core piece; core pieces cannot be turned on or off`,
             'core_plugin',
           );
-        if (refusal.kind === 'not-yet') throw new ApiError(409, offNotYetSentence(refusal.title), 'plugin_off_not_yet');
         const names = titleList(manifests, refusal.ids);
         return jsonResponse(
           {
@@ -129,7 +128,7 @@ export function pluginSwitchRoute(sources: PluginSwitchSources): {
       const base = {
         to: request.to,
         ids: [...plan.ids],
-        shown: [...plan.shown],
+        shown: [...shownOnSwitch(plan, file?.text ?? '')],
         ...(simple ? { simpleMode: true } : {}),
       };
       if (edit.kind === 'same') {

@@ -109,8 +109,6 @@ describe('the chat set is the plugins the registry marks', () => {
         'opencode',
         'runtimes',
         'terminals',
-        // until step 7 of the untangling: topics cannot be switched off yet, so simple mode keeps them
-        'topics',
       ].sort(),
     );
   });
