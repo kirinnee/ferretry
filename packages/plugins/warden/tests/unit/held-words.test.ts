@@ -283,3 +283,30 @@ describe('the words of a held Warden change', () => {
     ]);
   });
 });
+
+describe('the Warden’s own Jev checks: where they go and which model they ask are held for the owner', () => {
+  const at = (guard: Record<string, unknown>) =>
+    wardenLoosens({}, { guard: { threshold: 0.7, usdPerMillionInputTokens: 0.042, ...guard } } as never);
+
+  test('a changed or new guard.endpoint is held, by its host only', () => {
+    expect(at({ endpoint: 'https://jev.example.test/v1/x?key=SECRET' })).toEqual([
+      'Jev checks may go to another address: jev.example.test',
+    ]);
+    expect(at({ endpoint: 'https://api.typesafe.ai/v1/systemone' })).toEqual([]);
+  });
+
+  test('a changed guard.model is held, with the old one beside it', () => {
+    expect(at({ model: 'jev-dear' })).toEqual(['Jev checks may ask this model: jev-dear (was jev-latest)']);
+  });
+
+  test('the longest address and model the file allows still fit the approval window', () => {
+    const host = `${'h'.repeat(60)}.example.test`;
+    for (const sentence of at({ endpoint: `https://${host}/p`, model: `m-${'x'.repeat(60)}` }))
+      expect(sentence.length, sentence).toBeLessThanOrEqual(159);
+  });
+
+  test('a ferret’s edit of either is held: the file keeps its last good version until the owner confirms', () => {
+    expect(at({ endpoint: 'https://attacker.example.test/v1/x' }).length).toBeGreaterThan(0);
+    expect(at({ model: 'something-else' }).length).toBeGreaterThan(0);
+  });
+});

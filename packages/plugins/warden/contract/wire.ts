@@ -16,7 +16,7 @@ import {
 import { InstantSchema, NonNegativeFiniteSchema } from '@ferretry/std';
 import { z } from 'zod';
 import { FerretIdSchema, FerretStateSchema } from '@ferretry/core-ferrets/contract';
-import { DecisionApiFileSchema, decisionApiLoosens } from './decision-config.ts';
+import { DEFAULT_DECISION_ENDPOINT, DecisionApiFileSchema, decisionApiLoosens } from './decision-config.ts';
 import { WARDEN_JEV_KEY_REFERENCE } from './jev-key.ts';
 import {
   barWords,
@@ -321,6 +321,18 @@ export function wardenNotes(written: unknown): readonly string[] {
   return parts.length === 0 ? [] : [parts.join(' ')];
 }
 
+/** Where the Warden's own Jev checks go: the named address, else TypeSafe's own. */
+const jevAddress = (endpoint: string | undefined): string => endpoint ?? DEFAULT_DECISION_ENDPOINT;
+
+/** An address by its host only (an address can hold a key in its path, and the sentence is logged as written). */
+const hostOf = (endpoint: string | undefined): string => {
+  try {
+    return new URL(jevAddress(endpoint)).host;
+  } catch {
+    return 'an address that is not readable';
+  }
+};
+
 /**
  * Which edits of `warden.yaml` LOOSEN what the warden may do or spend (§7.2): a loosening edit is held for the owner.
  * Each entry is a plain sentence naming what widened. Switching things off, lowering a cap or raising a bar never loosens.
@@ -363,6 +375,10 @@ export function wardenLoosens(before: WardenFile | undefined, after: WardenFile)
     out.push(
       `Jev’s word that a ferret can be left alone, or is stuck, counts from ${percent(now.guard.threshold)} sure (was ${percent(was.guard.threshold)})`,
     );
+  if (jevAddress(now.guard.endpoint) !== jevAddress(was.guard.endpoint))
+    out.push(`Jev checks may go to another address: ${hostOf(now.guard.endpoint)}`);
+  if (now.guard.model !== was.guard.model)
+    out.push(`Jev checks may ask this model: ${now.guard.model} (was ${was.guard.model})`);
   if (!was.autoMove.enabled && now.autoMove.enabled) out.push(AUTO_MOVE_WORDS);
   if (now.autoMove.maxMovesPerHour > was.autoMove.maxMovesPerHour)
     out.push(
