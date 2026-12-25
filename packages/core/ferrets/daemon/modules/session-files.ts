@@ -295,6 +295,7 @@ export class SessionFiles {
       revive: async (ferret, request) => await this.revive(parseSessionId(ferret), request),
       exitedFrom: async ferret => await this.exitedFrom(parseSessionId(ferret)),
       resumedAt: async ferret => await this.resumedAt(parseSessionId(ferret)),
+      waitingAtEnd: async ferret => await this.waitingAtEnd(parseSessionId(ferret)),
       turns: async (ferret, options) => {
         const id = parseSessionId(ferret);
         return await this.turnStore(id).list(id, options);
@@ -422,6 +423,27 @@ export class SessionFiles {
     } catch {
       return undefined;
     }
+  }
+
+  /**
+   * Whether a declared wait (`fy signal waiting`) was still OPEN when the ferret last ended, read from the journal FILE: the
+   * registry and `waiting.json` are no witness, because settling a ferret that was found dead takes its wait away (a stopped ferret
+   * holds none) BEFORE anyone asks. A `session.waiting` line opens it; a `session.waiting_cleared`, or any line that brought the
+   * ferret back or stopped it, closes it; what stands open at the last `session.exited` is the answer. `undefined` when there is no
+   * such exit, or a line after it shows the exit is an older death's. A read that fails THROWS: whoever asks keeps today's text.
+   * A wait older than the tail that is read is not seen.
+   */
+  private async waitingAtEnd(id: SessionId): Promise<boolean | undefined> {
+    const records = await this.deps.storage.tailRecords(id);
+    const at = records.findLastIndex(record => record.type === 'session.exited');
+    if (at < 0) return undefined;
+    if (records.slice(at + 1).some(record => AFTER_AN_EXIT.has(record.type))) return undefined;
+    let open = false;
+    for (const record of records.slice(0, at)) {
+      if (record.type === 'session.waiting') open = true;
+      else if (record.type === 'session.waiting_cleared' || AFTER_AN_EXIT.has(record.type)) open = false;
+    }
+    return open;
   }
 
   /**
