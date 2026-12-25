@@ -903,7 +903,7 @@ export class WardenAutoMoveService {
           why: { code: 'no_login', tried: triedLine(ranked.tried) },
           ...resetFacts(subject, config, nowMs),
         };
-        return await this.holdNoTarget(subject, memory, nowMs, detail, cause, config);
+        return await this.holdNoTarget(subject, memory, nowMs, detail, cause, config, ranked.tried);
       }
       // A pause of the ASK (the minute, the hour) must never turn a move between two MARKED logins into a question for the owner:
       // the number is only too old because nobody may ask for it just now. In the minute nothing is said and nothing changes (the
