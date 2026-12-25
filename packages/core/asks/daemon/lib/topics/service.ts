@@ -5,6 +5,7 @@ import * as answers from './answers.ts';
 import type { Rest, TopicsContext, TopicsServiceDeps } from './context.ts';
 import * as itemWrites from './item-writes.ts';
 import * as lifecycle from './lifecycle.ts';
+import * as ownAgendaParts from './own-agendas.ts';
 import * as reads from './reads.ts';
 import * as topicWrites from './topic-writes.ts';
 
@@ -37,6 +38,10 @@ export class TopicsService {
 
   nearOpen(...args: Rest<typeof topicWrites.nearOpen>) {
     return topicWrites.nearOpen(this.#ctx, ...args);
+  }
+
+  ownAgendas(...args: Rest<typeof ownAgendaParts.ownAgendas>) {
+    return ownAgendaParts.ownAgendas(this.#ctx, ...args);
   }
 
   replaceTopic(...args: Rest<typeof topicWrites.replaceTopic>) {
