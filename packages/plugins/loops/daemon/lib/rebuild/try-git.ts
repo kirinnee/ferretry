@@ -96,7 +96,10 @@ export const tryGit = (host: GitHost, cwd: string): TryGit => {
     },
     dropInnerGit: async path => {
       try {
-        await host.spawn.run('sh', ['-c', 'rm -rf -- "$1"', 'sh', `./${path}/.git`], { cwd: cwd as never, sealed: true });
+        await host.spawn.run('sh', ['-c', 'rm -rf -- "$1"', 'sh', `./${path}/.git`], {
+          cwd: cwd as never,
+          sealed: true,
+        });
       } catch {
         // one that stays is met again by the next look, which says so
       }
@@ -204,7 +207,15 @@ const moduleIsSafe = async (git: TryGit, base: string, place: string): Promise<R
     return err(`files inside the sub-module ${place} were changed, and this loop cannot keep them: ${todo}`);
   const was = await git.call(['rev-parse', '--verify', '--quiet', `${base}:${place}`]);
   if (was.code === 0 && was.out.trim() === commit) return ok(undefined);
-  const shared = await git.call(['-C', `./${place}`, 'for-each-ref', '--count=1', '--contains', commit, 'refs/remotes']);
+  const shared = await git.call([
+    '-C',
+    `./${place}`,
+    'for-each-ref',
+    '--count=1',
+    '--contains',
+    commit,
+    'refs/remotes',
+  ]);
   return shared.code === 0 && shared.out.trim() !== ''
     ? ok(undefined)
     : err(`the sub-module ${place} stands on a commit that is only here, and this loop cannot keep it: ${todo}`);

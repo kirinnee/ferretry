@@ -656,28 +656,33 @@ describe('nothing may be lost in git', () => {
     ['with a commit of its own', 'app', true],
     ['without any commit', 'app', false],
     ['two folders deep', 'app/site', true],
-  ])('the files of a repository started inside the folder are in the one commit, not the ignored ones: %s', async (_name, place, isCommitted) => {
-    const f = fixture();
-    const folder = await opened(f);
-    generated(folder.path, place, isCommitted);
+  ])(
+    'the files of a repository started inside the folder are in the one commit, not the ignored ones: %s',
+    async (_name, place, isCommitted) => {
+      const f = fixture();
+      const folder = await opened(f);
+      generated(folder.path, place, isCommitted);
 
-    const made = await folder.squash('The page');
+      const made = await folder.squash('The page');
 
-    if (!made.ok || made.value.kind !== 'commit') throw new Error(JSON.stringify(made));
-    expect(filesOf(f.folder, made.value.sha)).toEqual([
-      'blob .gitignore',
-      'blob a.txt',
-      `blob ${place}/.gitignore`,
-      `blob ${place}/page.txt`,
-      `blob ${place}/src/new.txt`,
-      'blob src/b.txt',
-    ]);
-    expect(git(f.folder, 'show', `${made.value.sha}:${place}/page.txt`)).toBe(isCommitted ? 'made, then changed' : 'made');
-    // Asked again it is the same commit, and nothing of ours is left behind in the folder's git.
-    expect(await folder.squash('The page')).toEqual(made);
-    const dir = git(folder.path, 'rev-parse', '--absolute-git-dir');
-    expect(readdirSync(dir).filter(name => name.startsWith('fy-loop-index-'))).toEqual([]);
-  });
+      if (!made.ok || made.value.kind !== 'commit') throw new Error(JSON.stringify(made));
+      expect(filesOf(f.folder, made.value.sha)).toEqual([
+        'blob .gitignore',
+        'blob a.txt',
+        `blob ${place}/.gitignore`,
+        `blob ${place}/page.txt`,
+        `blob ${place}/src/new.txt`,
+        'blob src/b.txt',
+      ]);
+      expect(git(f.folder, 'show', `${made.value.sha}:${place}/page.txt`)).toBe(
+        isCommitted ? 'made, then changed' : 'made',
+      );
+      // Asked again it is the same commit, and nothing of ours is left behind in the folder's git.
+      expect(await folder.squash('The page')).toEqual(made);
+      const dir = git(folder.path, 'rev-parse', '--absolute-git-dir');
+      expect(readdirSync(dir).filter(name => name.startsWith('fy-loop-index-'))).toEqual([]);
+    },
+  );
 
   test('they are in it too when the builder committed the link itself, and when one repository stands in another', async () => {
     const f = fixture();
@@ -834,25 +839,35 @@ describe('nothing may be lost in git', () => {
   };
 
   test.each([
-    ['a rule for the top only', { '.gitignore': '/lib\nnode_modules\n' }, 'app', undefined, 'app/lib/work.ts', undefined],
+    [
+      'a rule for the top only',
+      { '.gitignore': '/lib\nnode_modules\n' },
+      'app',
+      undefined,
+      'app/lib/work.ts',
+      undefined,
+    ],
     ['a rule with a path', { '.gitignore': 'app/.env\nnode_modules\n' }, 'app', undefined, undefined, 'app/.env'],
     ['a rule file on the way', { 'apps/.gitignore': '.env\n' }, 'apps/site', undefined, undefined, 'apps/site/.env'],
     ['the rules of the owner', { 'a.txt': 'a\n' }, 'app', '.env\n', undefined, 'app/.env'],
-  ])('a repository inside is ignored and taken like an ordinary folder: %s', async (_name, project, place, rules, isIn, isOut) => {
-    const files = async (own: boolean): Promise<readonly string[]> => {
-      const { f, folder } = await builtWith(own, project, place, rules);
-      const made = await folder.squash('The page');
-      if (!made.ok || made.value.kind !== 'commit') throw new Error(JSON.stringify(made));
-      return filesOf(f.folder, made.value.sha);
-    };
+  ])(
+    'a repository inside is ignored and taken like an ordinary folder: %s',
+    async (_name, project, place, rules, isIn, isOut) => {
+      const files = async (own: boolean): Promise<readonly string[]> => {
+        const { f, folder } = await builtWith(own, project, place, rules);
+        const made = await folder.squash('The page');
+        if (!made.ok || made.value.kind !== 'commit') throw new Error(JSON.stringify(made));
+        return filesOf(f.folder, made.value.sha);
+      };
 
-    const own = await files(true);
+      const own = await files(true);
 
-    expect(own).toEqual(await files(false));
-    expect(own).toContain(`blob ${place}/page.txt`);
-    if (isIn !== undefined) expect(own).toContain(`blob ${isIn}`);
-    if (isOut !== undefined) expect(own).not.toContain(`blob ${isOut}`);
-  });
+      expect(own).toEqual(await files(false));
+      expect(own).toContain(`blob ${place}/page.txt`);
+      if (isIn !== undefined) expect(own).toContain(`blob ${isIn}`);
+      if (isOut !== undefined) expect(own).not.toContain(`blob ${isOut}`);
+    },
+  );
 
   test('a reset leaves the same with and without a git inside, and nothing only a new rule hid is in the next build', async () => {
     const left = async (own: boolean): Promise<readonly string[]> => {
