@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { undo } from '@codemirror/commands';
 import { EditorView } from '@codemirror/view';
 import { DaemonCallError } from '@ferretry/app';
@@ -254,6 +255,7 @@ describe('the reading view follows the file', () => {
   it('a file opened at a line is scrolled to it once: a change on disk does not pull a reader who scrolled away back', async () => {
     const mounted = await open(<Surface scope={fresh()} line={3} />);
     const original = HTMLElement.prototype.getBoundingClientRect;
+    const putRectBack = rememberOwn(HTMLElement.prototype, 'getBoundingClientRect');
     try {
       const pane = must(mounted.container.querySelector<HTMLElement>('[data-pane]'), 'the pane');
       pane.getBoundingClientRect = () => ({ top: 0 }) as DOMRect;
@@ -268,7 +270,7 @@ describe('the reading view follows the file', () => {
       expect(text(mounted.container)).toContain('L8');
       expect(pane.scrollTop).toBe(777);
     } finally {
-      HTMLElement.prototype.getBoundingClientRect = original;
+      putRectBack();
       await mounted.unmount();
     }
   });

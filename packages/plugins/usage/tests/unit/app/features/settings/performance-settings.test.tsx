@@ -1,5 +1,6 @@
 import { interact, mount, must, runAsync, settleUntil } from '@ferretry/app/testing';
 import { describe, expect, it } from 'bun:test';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import type { PerformanceProfileView, PerformanceReport } from '../../../../../contract/index.ts';
 import { fullReport, minimalReport } from '../../../contract/performance-report-fixtures.ts';
 import type { PerformanceClient } from '../../../../../app/features/settings/performance-api.ts';
@@ -392,7 +393,7 @@ describe('downloadText', () => {
       return 'blob:performance';
     };
     URL.revokeObjectURL = (url: string) => void urls.push(`revoked ${url}`);
-    const realClick = HTMLAnchorElement.prototype.click;
+    const putClickBack = rememberOwn(HTMLAnchorElement.prototype, 'click');
     const clicked: string[] = [];
     HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) {
       clicked.push(`${this.download} ${this.href}`);
@@ -404,7 +405,7 @@ describe('downloadText', () => {
     } finally {
       URL.createObjectURL = realCreate;
       URL.revokeObjectURL = realRevoke;
-      HTMLAnchorElement.prototype.click = realClick;
+      putClickBack();
     }
 
     // Assert

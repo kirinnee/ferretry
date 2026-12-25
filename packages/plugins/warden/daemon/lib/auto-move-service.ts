@@ -1155,13 +1155,15 @@ export class WardenAutoMoveService {
   private async carryOut(
     subject: AutoMoveSubject,
     config: WardenConfig,
-    memory: AutoMoveMemory,
+    incoming: AutoMoveMemory,
     nowMs: number,
     target: FleetRuntimeView,
     because: string,
     askId?: string,
     approved = false,
   ): Promise<Considered> {
+    // The wait for its jobs may clear its mark (the jobs ended), so what follows works on this copy.
+    let memory = incoming;
     // A pause that names a login (the Warden's rotation, or an approved move that was refused) holds that login alone.
     // A pause that names none (the ferret itself was the trouble) holds every Warden move, never an owner's Yes to a login
     // the pause does not name.
@@ -1192,18 +1194,62 @@ export class WardenAutoMoveService {
       });
     }
     let stopped: readonly AgentJob[] = [];
+    // Its wait for the jobs (`autoMove.waitMinutes`) is marked on its ledger entry as `asked`: the Warden is not asking the
+    // ferret anything (a ferret at its limit or off its login cannot answer), it gives the jobs time to end by themselves.
+    const waiting = sessionMemory(memory, subject.id).asked;
+    const waitStarted = waiting?.from === subject.agent ? instantMs(waiting.at) : undefined;
+    // A job that ended by itself ends the wait: the move goes on at once, and a later job starts a wait of its own.
+    if (jobs.length === 0 && waiting !== undefined)
+      memory = withSession(memory, subject.id, ({ asked: _ended, ...entry }) => entry);
+    if (jobs.length > 0 && !approved) {
+      const waitMs = config.autoMove.waitMinutes * 60_000;
+      if (waitStarted === undefined) {
+        this.ports.journal.record('fleet.warden_auto_move_jobs_waiting', {
+          sessionId: subject.id,
+          minutes: config.autoMove.waitMinutes,
+        });
+        const detail = `Not moved yet although ${because}: its background jobs are running (${jobList(jobs)}). The Warden waits up to ${config.autoMove.waitMinutes} minutes for them to end by themselves, and moves it at once if they do.`;
+        return {
+          moved: false,
+          refused: detail,
+          memory: withSession(memory, subject.id, entry => ({
+            ...entry,
+            asked: { at: isoFromMs(nowMs), trigger: subject.trigger, from: subject.agent },
+          })),
+          action: {
+            at: isoFromMs(nowMs),
+            sessionId: subject.id,
+            action: 'failover',
+            outcome: 'held',
+            by: 'warden',
+            actor: 'auto',
+            fromAgent: subject.agent,
+            detail,
+          },
+        };
+      }
+      // Still inside the wait: nothing to say, nothing to do; the next sweep looks again.
+      if (nowMs < waitStarted + waitMs) return { memory, moved: false };
+    }
     if (jobs.length > 0) {
+      // The wait ran out (an approval never waits): the hold says how long the Warden gave them.
+      const waitedMinutes = waitStarted === undefined || approved ? undefined : config.autoMove.waitMinutes;
       // A wiring that cannot stop jobs (`stopsJobs` false) is treated exactly as the owner not allowing it.
       if (!config.autoMove.forceStopBackground || this.ports.stopsJobs?.() === false)
         return await heldCause(
           'jobs',
-          `Not moved although ${because}: its background jobs are still running (${jobList(jobs)}). The Warden does not stop a ferret's background jobs yet. ${approved ? 'Approve it again once they have ended.' : 'The Warden will check again.'}`,
+          `Not moved although ${because}: its background jobs are still running (${jobList(jobs)})${waitedMinutes === undefined ? '' : ` after waiting ${waitedMinutes} minutes for them to end`}. The Warden does not stop a ferret's background jobs yet. ${approved ? 'Approve it again once they have ended.' : 'The Warden will check again.'}`,
           {
             kind: 'move_rejected',
             from: subject.agent,
             to: target.wrapper,
             because,
-            why: { code: 'jobs', jobs: jobList(jobs), ...(approved ? { approved: true as const } : {}) },
+            why: {
+              code: 'jobs',
+              jobs: jobList(jobs),
+              ...(approved ? { approved: true as const } : {}),
+              ...(waitedMinutes === undefined ? {} : { waitedMinutes }),
+            },
             ...resetFacts(subject, config, nowMs),
           },
           false,
