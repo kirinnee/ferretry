@@ -83,8 +83,12 @@ export interface TerminalsApi {
   of(ferret: FerretId): Promise<readonly TerminalView[]>;
   /** Who holds terminals across the machine, against its limit. */
   holders(): Promise<TerminalHoldersView>;
-  /** One liveness look at the pane the ferret runs in. Total: it never throws, and never touches the pane. */
-  liveness(ferret: FerretId): Promise<LivenessSample>;
+  /**
+   * One liveness look at the pane the ferret runs in. Total: it never throws, and never touches the pane.
+   * `screenOnly` takes the screen alone (its digest, the masked text for the work counters and the background-terminal footer):
+   * no process tree is walked, so the sample says nothing of any command (the fields are absent, which is no evidence either way).
+   */
+  liveness(ferret: FerretId, options?: { readonly screenOnly?: boolean }): Promise<LivenessSample>;
   /** The top-level browsers under the pane the ferret runs in, read afresh. Read only: closing them is Browsers'. */
   paneBrowsers(ferret: FerretId): Promise<PaneBrowsers>;
   /**
