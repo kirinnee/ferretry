@@ -12773,7 +12773,15 @@ async function s109(rig: Rig, w: World): Promise<void> {
           note: `walk look ${String(k)}`,
         });
         api.seen(`look ${String(k)} asked: HTTP ${String(inv.status)} ${flat(inv.text).slice(0, 220)}`);
-        await sleep(100_000);
+        // the look starts when the Warden's next sweep finds a free slot: wait until its provenance is written (up to 7 min), then 20 s more
+        for (let i = 0; i < 28; i += 1) {
+          await sleep(15_000);
+          const n = spawnSync('find', [m.home, '-iname', '*provenance*'], { encoding: 'utf8' })
+            .stdout.split('\n')
+            .filter(l => l !== '').length;
+          if (n >= k) break;
+        }
+        await sleep(20_000);
       }
       // what the looks recorded: the provenance sidecars and the journal lines of the Warden
       const found = spawnSync('find', [m.home, '-iname', '*provenance*'], { encoding: 'utf8' })
