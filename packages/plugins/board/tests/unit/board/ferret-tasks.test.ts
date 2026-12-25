@@ -11,6 +11,7 @@ import should from 'should';
 import { WorkService } from '../../../daemon/lib/work/stage-service.ts';
 import { triage } from '../work/fixtures.ts';
 import { MemoryReviewMarks } from '../../support/review-marks.ts';
+import { APPROVED_SPEC } from '../../support/work.ts';
 import {
   actorOf,
   askOf,
@@ -1240,6 +1241,34 @@ describe("a ferret's done on the board", () => {
     should(told[0]?.ferret).equal('lead');
     should(told[0]?.message).containEql("child's done leaves &F2 at work: nobody else has looked at &F2 yet");
     should(told[0]?.message).containEql('fy round start F2 --folder <path> --builder <builder-runtime>');
+  });
+
+  it('should name the finishing command on a done of a planned job that no rounds build, and start its ferret for it', async () => {
+    const told: { ferret: string; message: string; start: boolean | undefined }[] = [];
+    const work = {
+      kind: 'make' as const,
+      stage: 'work' as const,
+      triage: triage({ size: 'small' }),
+      spec: APPROVED_SPEC,
+    };
+    const { subject, focus, ports } = build({
+      tell: async (ferret, message, _key, about) => void told.push({ ferret, message, start: about?.start }),
+      reviews: new MemoryReviewMarks('off'),
+      cards: [boardTask({ id: 'F2', owner: 'lead', assignee: 'lead', work })],
+    });
+    focus.focused.set('lead', { id: 'F2' });
+
+    await subject.signalled('lead', 'shipped it');
+
+    should(told).eql([
+      {
+        ferret: 'lead',
+        message:
+          'lead\'s done leaves &F2 at work: when it is built and checked, finish it with `fy task stage F2 built --reason "<what you checked>"`',
+        start: true,
+      },
+    ]);
+    should(stored(ports, 'F2').work.stage).equal('work');
   });
 
   it('should start an ended lead for the next step, and never where the owner is asked about the task instead', async () => {
