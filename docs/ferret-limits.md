@@ -142,7 +142,7 @@ NEW scope. A pane that is still not in its scope is said in the daemon log and a
 the ferret (a ferret that does not run any more is left out: only a later start clears it); a pane that ended meanwhile is not said; a place that cannot be read is "not known", never "ok". Nothing is killed
 or restarted. Where limits are off, or the system is not Linux with cgroup v2, no pane is wrapped and nothing is looked at.
 Declared gaps: only a ferret's own pane is looked at (an agent's terminal and a job are not yet), and the look takes place after
-the start returns, so for about a second and a half a stray pane is outside its group, a ferret that strayed before an update is
+the start returns and is made ONCE (tmux asks for a pane's own scope once, so a pane taken out again seconds after the look was made would stay out and nothing would say it), so for about a second and a half a stray pane is outside its group, a ferret that strayed before an update is
 seen only at its next start, and a daemon restarted during the look leaves the pane where it is until that ferret's next start.
 
 ### macOS (no cgroups)
