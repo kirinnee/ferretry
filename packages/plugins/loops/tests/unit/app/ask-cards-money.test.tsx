@@ -395,3 +395,35 @@ test('A2c: the held card with an ended lead carries its own line (data-money-lea
     moneyLeadEndedSentence('Maple Lead'),
   );
 });
+
+test('A: a day stop held by ferrets that LEFT says so on the card itself, never "when they are done, press Go on here"', async () => {
+  const { client } = fakeClient({
+    [READ]: () =>
+      snapshot([
+        row({
+          recovery: 'day',
+          sentence:
+            'This task used $3.60 of $5.00 today. The rest is set aside, because the last costs of 2 ferrets could not be read.',
+          usedUsd: 3.6,
+          limitUsd: 5,
+          money: {
+            ...row().money,
+            refusal: { kind: 'later', scope: 'task-day', laterAtMs: 1_000, usedUsd: 3.6, limitUsd: 5, closed: 2 },
+          },
+        }),
+      ]),
+  });
+  const root = await draw(client);
+  expect(root.textContent).toContain('The rest is set aside, because the last costs of 2 ferrets could not be read.');
+  expect(root.textContent).not.toContain('When they are done');
+  expect(root.textContent).not.toContain('already started');
+});
+
+test('a damaged stop knows no folder, so the card does not say "Work kept" with nothing behind it', async () => {
+  const known = await draw(fakeClient({ [READ]: () => snapshot() }).client);
+  expect(known.textContent).toContain('Work kept: pine-ridge');
+  await mounted?.unmount();
+  const damaged = await draw(fakeClient({ [READ]: () => snapshot([row({ folder: '' })]) }).client);
+  shown(damaged);
+  expect(damaged.textContent).not.toContain('Work kept');
+});

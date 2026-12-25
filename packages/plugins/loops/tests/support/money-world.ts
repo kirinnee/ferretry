@@ -5,6 +5,7 @@ import type { TaskFacts } from '../../daemon/lib/rounds/ports.ts';
 import { MoneyService } from '../../daemon/lib/rounds/money-service.ts';
 import { MoneyStore, type MoneyStop } from '../../daemon/lib/rounds/money-store.ts';
 import { LoopsStore } from '../../daemon/lib/store.ts';
+import type { RoundRunConfig } from '../../contract/index.ts';
 import { rig } from './rounds-rig.ts';
 
 const priced = (usd: number, at: number): SessionSpend => ({
@@ -36,8 +37,14 @@ export async function elapse(
   w.r.fakes.advance(left);
 }
 
-export async function moneyWorld() {
-  const r = await rig();
+/**
+ * `sessionSpend`: the answer of Usage, when a test brings the REAL reader (scripts/test/loop-money/old-figure.ts); left out, the
+ * invented Usage below answers from `spends`. `config`: the run's own settings, when a test needs others than the usual ones.
+ */
+export async function moneyWorld(
+  options: { readonly sessionSpend?: UsageApi['sessionSpend']; readonly config?: RoundRunConfig } = {},
+) {
+  const r = await rig(options.config);
   const run = await r.run();
   if (run === undefined) throw new Error('no test run');
   const records = new Map<string, FerretSummary>();
@@ -48,8 +55,11 @@ export async function moneyWorld() {
   const cleared: string[] = [];
   const told: MoneyStop[][] = [];
   const store = new MoneyStore(new LoopsStore(r.w.db), r.w.db);
+  /** The agents a member's harness started inside itself, as its files show (the newest time written in them). */
+  const inner = new Map<string, { lastUsageAtMs?: number; files: number; unreadable?: true }>();
   const ferrets = {
     get: async (id: string) => records.get(id),
+    reading: async (id: string) => ({ innerAgents: async () => inner.get(id) }),
     list: async () => [...records.values()],
     rosterComplete: async () => true,
     neverLaunched: async (id: string) => proof.get(id) ?? 'unknown',
@@ -69,10 +79,21 @@ export async function moneyWorld() {
       stopped.push(id);
     },
   } as unknown as FerretsApi;
+  /** Ferrets whose read Usage does NOT keep fresh (a price list it cannot read, a reader that hangs): their figure ages with the clock. */
+  const frozen = new Set<string>();
   const usage = {
     budgets: async () => ({ budgets: [], limits: {}, timeZone: 'America/Los_Angeles', etag: 'invented' }),
-    sessionSpend: async (ids: readonly string[]) =>
-      new Map(ids.map(id => [id, spends.get(id) ?? ({ status: 'pending', note: 'Not read yet.' } as SessionSpend)])),
+    // A healthy Usage re-reads a ferret that still runs every few seconds: its figure carries the time of NOW, as in the real reader.
+    sessionSpend: async (ids: readonly string[], asked?: Parameters<UsageApi['sessionSpend']>[1]) =>
+      options?.sessionSpend !== undefined
+        ? await options.sessionSpend(ids, asked)
+        : new Map(
+            ids.map(id => {
+              const spend = spends.get(id) ?? ({ status: 'pending', note: 'Not read yet.' } as SessionSpend);
+              const fresh = 'cost' in spend && !frozen.has(id) && records.get(id)?.state !== 'stopped';
+              return [id, fresh ? { ...spend, readAtMs: r.fakes.now } : spend];
+            }),
+          ),
   } as unknown as UsageApi;
   const deps = {
     store,
@@ -117,5 +138,22 @@ export async function moneyWorld() {
       live: true,
     });
   };
-  return { r, run, records, spends, proof, stopped, cleared, told, store, ferrets, usage, deps, money, add };
+  return {
+    r,
+    run,
+    records,
+    spends,
+    frozen,
+    inner,
+    proof,
+    stopped,
+    cleared,
+    told,
+    store,
+    ferrets,
+    usage,
+    deps,
+    money,
+    add,
+  };
 }

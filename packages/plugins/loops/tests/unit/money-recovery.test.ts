@@ -226,9 +226,21 @@ test('R19: a stop another stop replaced reads as answered, and a task waiting fo
 
 test('R19: an unreadable spend is told in words, and a day limit names its owner, used and limit', async () => {
   const w = await world();
+  // Agents a ferret started inside itself never get a figure: the stored sentence says what helps, and Read again is not added.
+  const inner = await read(w, fakeMoney({ refusal: { kind: 'unknown', because: 'inner-agents' } }));
+  expect(inner?.sentence).toBe(w.stop.sentence);
+  expect(inner?.sentence).not.toContain('Read again');
   expect(await read(w, fakeMoney({ refusal: { kind: 'unknown' } }))).toMatchObject({
     recovery: 'unknown',
-    sentence: 'We could not read what this task spent, so it stopped. Open Usage to see why, then press Read again.',
+    sentence: 'We could not read what this task spent. Open Usage to see why, then press Read again.',
+  });
+  // A ferret that left without a figure is never read again: the card says so and never sends the owner to "Read again".
+  const never =
+    'We could not find out what peggie spent before it ended. This task can start new ferrets again after midnight.';
+  expect(
+    await read(w, fakeMoney({ sentence: never, refusal: { kind: 'unknown', because: 'left-unread' } })),
+  ).toMatchObject({
+    sentence: never,
   });
   const day = await read(
     w,

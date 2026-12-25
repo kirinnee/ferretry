@@ -22,6 +22,7 @@ const input = (patch: Partial<MoneyInput> = {}): MoneyInput => ({
   day: { startMs: 0, endMs: 10_000 },
   start: true,
   unknownForMs: 0,
+  next: 'lead',
   ...patch,
 });
 const unread = (patch: Partial<MoneySession> = {}): MoneySession => ({
@@ -31,6 +32,7 @@ const unread = (patch: Partial<MoneySession> = {}): MoneySession => ({
   endedAt: null,
   live: true,
   unknown: 'Not read yet: its transcript is queued for the background reader.',
+  notReadYet: true,
   ...patch,
 });
 const sentenceOf = (patch: Partial<MoneyInput>): string => {
@@ -60,25 +62,40 @@ describe('a ferret named in a money sentence is named by its call name, never by
     );
   });
 
-  test('a ferret that left the run with no final figure', () => {
+  test('a ferret that left the run with no final figure: nobody reads it again, so no "yet" and no "we check again"', () => {
     const closed = unread({
       ...run,
       closed: true,
       live: false,
       endedAt: 500,
-      unknown: undefined,
+      unknown: 'The final spend is not known.',
+      notReadYet: undefined,
       usdMicros: undefined,
     });
-    expect(sentenceOf({ sessions: [{ ...closed, name: 'peggie' }] })).toContain(
-      'We do not know yet what peggie has spent.',
+    expect(sentenceOf({ sessions: [{ ...closed, name: 'peggie' }] })).toBe(
+      'We could not find out what peggie spent before it ended. This task can start new ferrets again after midnight.',
     );
-    expect(sentenceOf({ sessions: [closed] })).toContain(`We do not know yet what \`${ID}\` has spent.`);
+    expect(sentenceOf({ sessions: [closed] })).toContain(`We could not find out what \`${ID}\` spent before it ended.`);
+    const answer = decideMoney(input({ sessions: [closed] }));
+    expect(answer.kind === 'allow' ? answer : answer.refusal, 'nothing passes before midnight').toEqual({
+      kind: 'unknown',
+    });
+    // Beside a ferret that is only not read yet, the one that left is the answer: it holds the longest.
+    const both = sentenceOf({ sessions: [unread({ name: 'nova' }), { ...closed, name: 'peggie' }] });
+    expect(both).toContain('peggie');
+    expect(both).not.toContain('We check again');
   });
 
   test('a note that is not about being unread keeps its words, after the name', () => {
     expect(
-      sentenceOf({ sessions: [unread({ name: 'peggie', unknown: 'Its transcript has only been read in part.' })] }),
-    ).toBe('No new ferret may start until spend is known. peggie: Its transcript has only been read in part.');
+      sentenceOf({
+        sessions: [
+          unread({ name: 'peggie', unknown: 'Its transcript has only been read in part.', notReadYet: undefined }),
+        ],
+      }),
+    ).toBe(
+      'No new ferret may start until spend is known. peggie: Its transcript has only been read in part. We check again by ourselves.',
+    );
   });
 
   test('several ferrets are named together', () => {
@@ -114,7 +131,9 @@ test('the service reads the call name of a member from Ferrets and says it', asy
   });
   expect(answer.allow).toBe(false);
   const words = answer.allow === false ? (answer.sentence ?? '') : '';
-  expect(words).toContain('We do not know yet what Invented has spent. We check again by ourselves.');
+  expect(words).toContain(
+    'We do not know yet what Invented has spent. Nothing was started. Start it again in a few minutes.',
+  );
   expect(words).not.toMatch(BARE_FERRET_ID);
 });
 
