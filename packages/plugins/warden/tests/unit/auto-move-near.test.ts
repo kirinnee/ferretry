@@ -295,7 +295,7 @@ describe('where to: fresh, under the threshold, with more room than the source, 
   it('should word the no-room line with the window and its reset, and key it by login and window', () => {
     const words = nearNoRoomWords(source());
     expect(words.detail).toContain('is at 97% of its 5-hour limit');
-    expect(words.detail).toContain('2026-11-01T15:00:00.000Z');
+    expect(words.detail).toMatch(/It resets Nov 1, 7:00\sAM PST/u);
     expect(words.key).toBe('near|claude-a-wrapper|5h|2026-11-01T15:00:00.000Z');
   });
 

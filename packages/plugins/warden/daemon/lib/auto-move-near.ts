@@ -32,7 +32,7 @@ import {
 } from './auto-move.ts';
 import { type PackFleetFacts, quotaOf } from './foreign.ts';
 import { TRIGGER_WORDS } from './auto-move-words.ts';
-import { instantMs } from './time.ts';
+import { instantMs, pacificOf } from './time.ts';
 import { isTerminalStatus, type WardenSessionView } from './types.ts';
 
 /** The share of its tightest window a login may have used before its idle ferrets are moved off it. */
@@ -242,10 +242,18 @@ export function nearTargets(
   });
 }
 
+/**
+ * Whether ANOTHER ferret on this ferret's login already has a question to the owner open or answered No: one question per
+ * login (the owner's answer holds for every ferret on it), the rest stay quiet.
+ */
+export const nearAsked = (memory: AutoMoveMemory, subject: AutoMoveSubject): boolean =>
+  Object.entries(memory.sessions).some(([id, entry]) => id !== subject.id && entry.proposed?.from === subject.agent);
+
 /** The one line it is said with, and the one key per login and window the lead is told under. */
 export function nearNoRoomWords(subject: AutoMoveSubject): { readonly detail: string; readonly key: string } {
   const near = subject.near;
-  const reset = near?.resetsAt === undefined ? '' : ` It resets ${near.resetsAt}.`;
+  const resetMs = instantMs(near?.resetsAt);
+  const reset = resetMs === undefined ? '' : ` It resets ${pacificOf(resetMs)}.`;
   return {
     detail: `Not moved although ${becauseOf(subject)}: no other login has room. Nothing is cut yet; it carries on where it is.${reset}`,
     key: `near|${subject.agent}|${near?.window ?? ''}|${near?.resetsAt ?? ''}`,

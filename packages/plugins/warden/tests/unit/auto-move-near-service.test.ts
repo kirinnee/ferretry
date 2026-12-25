@@ -45,38 +45,61 @@ interface Parts {
   readonly jobs?: readonly { pid: number; command: string }[];
   readonly hold?: string;
   readonly drivenQuiet?: () => Promise<string | undefined>;
-  readonly movesDriven?: boolean;
+  /** How old the targets' readings are, in seconds (default: read now). */
+  readonly targetAge?: number;
+  /** After the first read of the facts the targets stand at this percent (they fill up between the choice and the gate). */
+  readonly fillTo?: number;
+  /** How many ferrets rest on the source login. */
+  readonly ferrets?: number;
 }
 
 function rig(parts: Parts = {}) {
   const others = parts.others ?? { b: 10, c: 10 };
   const allowMark = parts.allowed === false ? {} : { allowAutoMove: true as const };
-  const fleet = facts({
-    runtimes: [runtime('claude-a'), ...Object.keys(others).map(name => runtime(`claude-${name}`))],
-    credentials: [
-      credential('claude-a-login', { ...allowMark, ...used('source' in parts ? parts.source : 96) }),
-      ...Object.entries(others).map(([name, percent]) =>
-        credential(`claude-${name}-login`, { ...allowMark, ...used(percent) }),
-      ),
-    ],
-    tools: [tool('claude', true)],
-  });
-  const moves: { sessionId: string; agent: string; note: string }[] = [];
+  const at = new Date(NOW - (parts.targetAge ?? 0) * 1000).toISOString();
+  const build = (override?: number) =>
+    facts({
+      runtimes: [runtime('claude-a'), ...Object.keys(others).map(name => runtime(`claude-${name}`))],
+      credentials: [
+        credential('claude-a-login', { ...allowMark, ...used('source' in parts ? parts.source : 96) }),
+        ...Object.entries(others).map(([name, percent]) =>
+          credential(`claude-${name}-login`, {
+            ...allowMark,
+            usage: { ...used(override ?? percent).usage, ...(parts.targetAge === undefined ? {} : { at }) },
+          }),
+        ),
+      ],
+      tools: [tool('claude', true)],
+    });
+  let factsReads = 0;
+  const moves: { sessionId: string; agent: string; note?: string }[] = [];
   const leads: LeadRequest[] = [];
   const proposed: string[] = [];
+  const proposedFor = new Set<string>();
+  const raised: {
+    sessionId: string;
+    askId: string;
+    at: string;
+    from: string;
+    trigger: 'rate_limited' | 'budget_exceeded' | 'login_ended' | 'verdict';
+  }[] = [];
   const notices: string[] = [];
-  const agents = new Map<string, string>([
-    ['s1', 'claude-a-wrapper'],
-    ['s2', 'claude-a-wrapper'],
-    ['s3', 'claude-a-wrapper'],
-  ]);
+  const agents = new Map<string, string>(
+    Array.from(
+      { length: Math.max(3, parts.ferrets ?? 3) },
+      (_, index) => [`s${String(index + 1)}`, 'claude-a-wrapper'] as const,
+    ),
+  );
   let ledger: unknown;
   const service = new WardenAutoMoveService({
     lead: async request => {
       leads.push(request);
       return 'pending';
     },
-    facts: async () => fleet,
+    facts: async () => {
+      factsReads += 1;
+      return build(parts.fillTo !== undefined && factsReads > 2 ? parts.fillTo : undefined);
+    },
     launchOf: async () => ({ model: 'exact-model' }),
     ownerHold: async () => parts.hold,
     ...(parts.drivenQuiet === undefined ? {} : { drivenQuiet: parts.drivenQuiet }),
@@ -84,11 +107,20 @@ function rig(parts: Parts = {}) {
     stopsJobs: () => false,
     stopJobs: async () => ({ stopped: [], survivors: [] }),
     move: async (sessionId, request) => {
-      moves.push({ sessionId, agent: request.agent, note: request.note });
+      moves.push({ sessionId, agent: request.agent, ...(request.note === undefined ? {} : { note: request.note }) });
       agents.set(sessionId, request.agent);
     },
-    propose: async (_proposal, because) => {
+    propose: async (proposal, because) => {
       proposed.push(because);
+      proposedFor.add(proposal.sessionId);
+      // The owner's open question, as Asks keeps it: it stands until answered.
+      raised.push({
+        sessionId: proposal.sessionId,
+        askId: `A${String(raised.length + 1)}`,
+        at: new Date(NOW).toISOString(),
+        from: proposal.from,
+        trigger: proposal.trigger,
+      });
       return 'raised';
     },
     resume: async () => undefined,
@@ -105,7 +137,19 @@ function rig(parts: Parts = {}) {
     emit: async () => undefined,
     journal: { record: () => undefined },
     failed: async () => undefined,
-    approvals: async () => ({ open: 0, rejected: false }),
+    approvals: async (sessionId, from, _since, askId) => {
+      const rows = raised.filter(
+        row => row.sessionId === sessionId && row.from === from && (askId === undefined || row.askId === askId),
+      );
+      const [first] = rows;
+      return {
+        open: rows.length,
+        rejected: false,
+        ...(first === undefined
+          ? {}
+          : { approval: { askId: first.askId, at: first.at, from: first.from, trigger: first.trigger } }),
+      };
+    },
   });
   const sweep = async (fleetViews: readonly WardenSessionView[], settings = config(), nowMs = NOW) =>
     await service.run({ fleet: fleetViews, config: settings, nowMs });
@@ -114,17 +158,19 @@ function rig(parts: Parts = {}) {
     moves,
     leads,
     proposed,
+    proposedFor,
     notices,
     ledger: () => (ledger ?? EMPTY_AUTO_MOVE_MEMORY) as AutoMoveMemory,
   };
 }
 
 describe('moving a ferret before its login is cut off', () => {
-  it('should move an idle ferret at 96 percent to a login with room, and say why in the note it is handed', async () => {
+  it('should move an idle ferret at 96 percent to a login with room, and hand it no note', async () => {
     const r = rig();
     const result = await r.sweep([view('s1')]);
     expect(r.moves.map(move => move.agent)).toEqual(['claude-b-wrapper']);
-    expect(r.moves[0]?.note).toContain('claude-a-wrapper is at 96% of its 5-hour limit');
+    // Its turn is over: a first message would start one nobody asked for, so a move before the cut sends no note.
+    expect(r.moves[0]?.note).toBeUndefined();
     expect([...result.moved]).toEqual(['s1']);
     expect(r.notices).toEqual([]);
   });
@@ -202,6 +248,36 @@ describe('moving a ferret before its login is cut off', () => {
     // The third finds no room left in THIS sweep, but that is a wait, not "no login has room": nobody is told.
     expect(r.leads).toEqual([]);
     expect(result.actions.filter(action => action.outcome === 'held')).toEqual([]);
+  });
+
+  it('should take a target reading 45 seconds old as a move, not a question; 91 seconds old as nothing at all', async () => {
+    const fresh = rig({ targetAge: 45 });
+    await fresh.sweep([view('s1')]);
+    expect(fresh.moves.map(move => move.agent)).toEqual(['claude-b-wrapper']);
+    expect(fresh.proposed).toEqual([]);
+    const old = rig({ targetAge: 91 });
+    await old.sweep([view('s1')]);
+    expect(old.moves).toEqual([]);
+    expect(old.proposed).toEqual([]);
+  });
+
+  it('should move nothing, and say nothing, when the target fills up between the choice and the gate', async () => {
+    const r = rig({ fillTo: 99 });
+    const result = await r.sweep([view('s1')]);
+    expect(r.moves).toEqual([]);
+    expect(result.actions).toEqual([]);
+    expect(r.leads).toEqual([]);
+    expect(r.notices).toEqual([]);
+  });
+
+  it('should ask the owner ONCE for a login of twelve resting ferrets, and not again for the others', async () => {
+    const r = rig({ allowed: false, ferrets: 12 });
+    const fleet = Array.from({ length: 12 }, (_, index) => view(`s${String(index + 1)}`));
+    await r.sweep(fleet);
+    await r.sweep(fleet, config(), NOW + 60_000);
+    expect(r.moves).toEqual([]);
+    expect([...r.proposedFor]).toEqual(['s1']);
+    expect(r.proposedFor.size).toBe(1);
   });
 
   it('should leave a ferret on a limit to today\u2019s rule, unchanged', async () => {

@@ -61,10 +61,10 @@ export interface WardenAutoMovePorts {
    * {@link stopJobs} is never called.
    */
   stopsJobs?(): boolean;
-  /** Move the ferret — same session — to `agent`. `note` opens the turn it is handed. Throws when it did not move. */
+  /** Move the ferret — same session — to `agent`. `note` opens the turn it is handed (a move made before the cut sends none: its turn is over). Throws when it did not move. */
   move(
     sessionId: string,
-    request: { readonly agent: string; readonly from: string; readonly note: string; readonly keep: MoveKeep },
+    request: { readonly agent: string; readonly from: string; readonly note?: string; readonly keep: MoveKeep },
   ): Promise<void>;
   /**
    * Resume the ferret in place — the guarded resume every Warden act shares, as the Warden's own origin — when the

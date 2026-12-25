@@ -175,7 +175,7 @@ function register({
           origin: WARDEN_SWEEP_ORIGIN,
           actor: 'warden',
           movedBy: 'warden',
-          note: request.note,
+          ...(request.note === undefined ? {} : { note: request.note }),
           expectedAgent: request.from,
           // The exact model and effort, held by Ferrets under its move lock: a plan that would change either is refused first.
           model: request.keep.model,

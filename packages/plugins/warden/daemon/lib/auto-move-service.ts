@@ -21,6 +21,7 @@ import type {
 import type { WardenAction, WardenConfig } from './protocol.ts';
 import {
   becauseOf,
+  nearAsked,
   nearCandidate,
   nearHold,
   nearLimitOn,
@@ -120,6 +121,9 @@ export class WardenAutoMoveService {
 
   /** The logins a near-limit ferret was moved to in this sweep: one per login, the rest wait for the next sweep's fresh reading. */
   private readonly nearPlaced = new Set<string>();
+
+  /** The near-limit "no login has room" lines already said, by login and window: a new turn does not say it again. */
+  private readonly nearTold = new Set<string>();
 
   constructor(private readonly ports: WardenAutoMovePorts) {}
 
@@ -785,7 +789,8 @@ export class WardenAutoMoveService {
         return await this.holdNoTarget(subject, memory, nowMs, detail, cause, config);
       }
       target = first;
-      reading = noFreshReading(first, facts);
+      // A near-limit target was judged on its own 90 s rule above; the 30 s rule would turn a marked pair into a question.
+      reading = subject.near === undefined ? noFreshReading(first, facts) : undefined;
     }
 
     // Every target is another login (never the one that ran out). Between two logins the owner marked allowed the Warden
@@ -796,8 +801,11 @@ export class WardenAutoMoveService {
     // A target with no fresh usage reading is never moved to by itself either: it is proposed, with the reason.
     const allowed =
       proposedFrom(memory, subject) || reading !== undefined ? undefined : allowedMove(facts, subject.agent, target);
-    if (allowed === undefined)
+    if (allowed === undefined) {
+      // ONE question per login before anything is cut: the owner's answer holds for every ferret on it.
+      if (subject.near !== undefined && nearAsked(memory, subject)) return { memory, moved: false };
       return await this.propose(subject, config, target, memory, nowMs, because, wave, reading);
+    }
     const result = await this.carryOut(subject, config, memory, nowMs, target, because);
     if (!result.moved) return result;
     wave?.placed.set(target.wrapper, (wave.placed.get(target.wrapper) ?? 0) + 1);
@@ -837,6 +845,9 @@ export class WardenAutoMoveService {
     config: WardenConfig,
   ): Promise<Considered> {
     const { detail, key } = nearNoRoomWords(subject);
+    // Said once per login and window, not again after every new turn of the ferret.
+    if (this.nearTold.has(key)) return { memory, moved: false };
+    this.nearTold.add(key);
     const held = this.hold(subject, memory, nowMs, 'near_no_room', detail);
     const resetAt = instantMs(subject.near?.resetsAt);
     await this.toLead(subject.id, key, {
@@ -1211,8 +1222,11 @@ export class WardenAutoMoveService {
     // The move port also compares this source under Ferrets' serial lock: a manual move after this read must fail.
     if ((await this.ports.agentOf(subject.id)) !== subject.agent)
       return { kind: 'hold', why: 'it is no longer on the validated source login.' };
+    // Near its limit the target is judged again on the near rule (still fresh within 90 s, still under the line, still roomier).
+    if (subject.near !== undefined && nearTargets([target], facts, subject, config, new Set()).length === 0)
+      return { kind: 'hold', why: `${to} no longer has room.` };
     const allowed = allowedMove(facts, subject.agent, target);
-    const reading = noFreshReading(target, facts);
+    const reading = subject.near === undefined ? noFreshReading(target, facts) : undefined;
     if (askId === undefined && (allowed === undefined || reading !== undefined))
       return { kind: 'propose', target, ...(reading === undefined ? {} : { reading }) };
     return { kind: 'move', target, keep, ...(askId !== undefined || allowed === undefined ? {} : { allowed }) };
@@ -1364,6 +1378,8 @@ export class WardenAutoMoveService {
       why: `the live move checks could not be read (${failureMessage(error)}). The Warden will check again.`,
     }));
     if (gate.kind === 'hold') {
+      // Near its limit nothing is cut: a gate that no longer holds is a quiet wait for the next look.
+      if (subject.near !== undefined) return { memory, moved: false };
       const detail = `Not moved: ${gate.why}`;
       // The approval path owns its one report (it carries `refused` back); a scheduled move tells the lead here.
       if (approved) return this.hold(subject, memory, nowMs, 'move_gate', detail);
@@ -1377,8 +1393,10 @@ export class WardenAutoMoveService {
       });
     }
     target = gate.target;
-    if (gate.kind === 'propose')
+    if (gate.kind === 'propose') {
+      if (subject.near !== undefined && nearAsked(memory, subject)) return { memory, moved: false };
       return await this.propose(subject, config, target, memory, nowMs, because, undefined, gate.reading);
+    }
     const allowed = gate.allowed;
 
     const note = moveNote(subject.agent, target.wrapper, because, stopped);
@@ -1395,7 +1413,13 @@ export class WardenAutoMoveService {
       // NEVER FORCED, force-stop or not. Stopping its jobs is all the owner allowed; the move's own safety
       // check then reads the pane afresh, and anything else in the way — work it cannot see, a blocker that is not
       // one of the ferret's jobs, a job that came back — still keeps the ferret where it is.
-      await this.ports.move(subject.id, { agent: target.wrapper, from: subject.agent, note, keep: gate.keep });
+      // A move before the cut sends no note: its turn is over, and a first message would start one nobody asked for.
+      await this.ports.move(subject.id, {
+        agent: target.wrapper,
+        from: subject.agent,
+        ...(subject.near === undefined ? { note } : {}),
+        keep: gate.keep,
+      });
     } catch (error) {
       // The internet was down at the call: nothing moved and nothing failed, so nothing is held, listed, told or counted.
       if (error instanceof OfflineRefusedError) return { memory, moved: false };
