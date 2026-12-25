@@ -156,7 +156,8 @@ const sameRun = (a: Pick<MoneyRun, 'task' | 'generation'>, b: Pick<MoneyRun, 'ta
 
 /** Whole cost on every local day the session overlaps: a midnight crossing never undercounts. */
 const moneyOnDay = (session: MoneySession, day: NonNullable<MoneyInput['day']>): boolean =>
-  session.startedAt < day.endMs && (session.endedAt === null || session.endedAt >= day.startMs);
+  // A start later than today can only come from a clock that was set back: it counts today (a ferret that "started tomorrow" is not free).
+  session.endedAt === null || session.endedAt >= day.startMs;
 
 const UNTIL_KNOWN = 'No new ferret may start until spend is known.';
 const DAY_UNREAD = 'Usage’s day and spend could not be read.';
@@ -416,7 +417,7 @@ export function decideMoney(input: MoneyInput): MoneyDecision {
   if (day === undefined) throw new Error('An unknown day must have refused before counting runs.');
   const dayRuns = [
     ...new Map(input.runs.map(each => [`${each.task}:${String(each.generation)}`, each])).values(),
-  ].filter(each => each.startedAt >= day.startMs && each.startedAt < day.endMs);
+  ].filter(each => each.startedAt >= day.startMs);
   const counts: readonly (readonly [number, Limit, string])[] = [
     [dayRuns.filter(each => each.task === run.task).length, limits.loopRunsPerDay, 'this task'],
     ...(ofProject(limits.projectRunsPerDay)
