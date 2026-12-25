@@ -19,6 +19,8 @@ import {
   type MachineSettingsFile,
   type ProjectSettingsFile,
   ProjectSettingsFileSchema,
+  projectBuildLoosens,
+  rebuildLoosens,
   settingsFileLoosens,
 } from './rebuild-block.ts';
 
@@ -43,7 +45,7 @@ export const LOOP_PROJECTS_CONFIG = defineConfig({
   schema: ProjectSettingsFileSchema,
   axis: 'configure',
   loosens: (before: ProjectSettingsFile | undefined, after: ProjectSettingsFile | undefined) =>
-    settingsFileLoosens(PROJECT_SETTINGS_RULES, DEFAULT_PROJECT_LOOP_SETTINGS)(before, after),
+    settingsFileLoosens(PROJECT_SETTINGS_RULES, DEFAULT_PROJECT_LOOP_SETTINGS, projectBuildLoosens)(before, after),
   notes: projectSettingsNotes,
 });
 
@@ -52,6 +54,6 @@ export const LOOP_CEILING_CONFIG = defineConfig({
   schema: MachineSettingsFileSchema,
   axis: 'configure',
   loosens: (before: MachineSettingsFile | undefined, after: MachineSettingsFile | undefined) =>
-    settingsFileLoosens(MACHINE_CEILING_RULES, DEFAULT_MACHINE_LOOP_CEILING)(before, after),
+    settingsFileLoosens(MACHINE_CEILING_RULES, DEFAULT_MACHINE_LOOP_CEILING, rebuildLoosens)(before, after),
   notes: machineCeilingNotes,
 });

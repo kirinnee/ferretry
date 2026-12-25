@@ -23,6 +23,8 @@ export interface SeatKnown {
         readonly tokens: { readonly input: number; readonly cached: number; readonly output: number } | null;
         readonly usdMicros: number | null;
         readonly context: { readonly tokens: number; readonly window: number | null } | null;
+        /** Usage has read it only in part: every figure here is a floor. */
+        readonly partial: boolean;
       }
     | undefined;
 }
@@ -71,6 +73,7 @@ const seatRead = (role: RoleRecord, seat: LoopSeatKind, facts: LoopReadFacts): L
     tokens: known.spend?.tokens ?? null,
     usdMicros: known.spend?.usdMicros ?? null,
     context: known.spend?.context ?? null,
+    partial: known.spend?.partial ?? false,
   };
 };
 
@@ -89,7 +92,7 @@ export const projectLoopRead = (facts: LoopReadFacts): LoopRead => {
     const weighing = here(weighings).at(-1)?.weighing;
     if (weighing !== undefined) {
       const of = (place: string) => weighing.places.filter(each => each.place === place).length;
-      decided.push(`Weighed: ${plural(of('need'), 'need')}, ${plural(of('note'), 'small note')}, ${String(of('merged'))} merged.`);
+      decided.push(`Weighed: ${String(of('need'))} must be fixed, ${plural(of('note'), 'small note')}, ${String(of('merged'))} merged.`);
     }
     const checkpoint = here(mine(book.checkpoints)).at(-1);
     if (checkpoint !== undefined)
@@ -110,6 +113,6 @@ export const projectLoopRead = (facts: LoopReadFacts): LoopRead => {
       .map(({ role, seat }) => seatRead(role, seat, facts));
     return { n: meta.n, state: meta.state, head: meta.headSha, seats, decided };
   });
-  const notes = smallNotes(book, run.generation);
+  const notes = [...smallNotes(book, run.generation)];
   return { task: facts.task, run: { state: run.state, reason: run.reason, of: facts.of }, rounds, notes };
 };

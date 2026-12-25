@@ -32,6 +32,8 @@ export const LoopSeatReadSchema = z.strictObject({
   usdMicros: Count.nullable(),
   /** The fullest its context got: tokens, and the window when it is known. */
   context: z.strictObject({ tokens: Count, window: Count.nullable() }).nullable(),
+  /** Usage has read this ferret only in part (still being read, or cut by a limit): its figures are a floor, never the whole. */
+  partial: z.boolean(),
 });
 export type LoopSeatRead = z.infer<typeof LoopSeatReadSchema>;
 

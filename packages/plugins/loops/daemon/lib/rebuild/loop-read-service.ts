@@ -45,13 +45,17 @@ const attempt = async <T>(read: () => Promise<T>): Promise<T | undefined> => {
   }
 };
 
-/** Money is known only when every call had a price: a part-priced sum is a floor, and a floor is not a figure. */
+/**
+ * Money is known only when every call had a price: a part-priced sum is a floor, and a floor is not a figure. A ferret Usage has
+ * read only in part keeps what was read and says so (`partial`), so the screen can say "at least" instead of showing a floor as exact.
+ */
 const spendKnown = (spend: SpendOf | undefined): SeatKnown['spend'] => {
   if (spend === undefined || (spend.status !== 'read' && spend.status !== 'partial')) return undefined;
   return {
     tokens: { input: spend.inputTokens, cached: spend.cachedInputTokens, output: spend.outputTokens },
-    usdMicros: spend.cost.unpricedCalls === 0 && spend.status === 'read' ? spend.cost.usdMicros : null,
+    usdMicros: spend.cost.unpricedCalls === 0 ? spend.cost.usdMicros : null,
     context: spend.peak ?? null,
+    partial: spend.status === 'partial',
   };
 };
 
