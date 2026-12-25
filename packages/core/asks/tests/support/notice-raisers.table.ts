@@ -150,6 +150,9 @@ export const COVERED: Readonly<Record<string, Covered>> = {
     tests: ['packages/plugins/accounts/tests/integration/daemon/ssh-end-to-end.test.ts'],
   },
   'packages/plugins/warden/daemon/asks.ts': { tests: ['packages/plugins/warden/tests/unit/dialog-watch.test.ts'] },
+  'packages/plugins/warden/daemon/lib/driven-sightings.ts': {
+    tests: ['packages/plugins/warden/tests/unit/driven-sightings-words.test.ts'],
+  },
   'packages/plugins/warden/daemon/lib/dialog-watch.ts': {
     tests: ['packages/plugins/warden/tests/unit/dialog-watch.test.ts'],
     via: 'dialogNotice',

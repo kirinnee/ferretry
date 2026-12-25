@@ -201,8 +201,10 @@ describe('what the Warden says of them', () => {
     const words = drivenWords(ended, 'alvina');
 
     // Assert
-    should(words.subject).equal('alvina waits for bob, and bob has ended');
-    should(words.why).match(/^Since .* P[SD]T\. No answer will come from bob\.$/u);
+    should(words.subject).equal('alvina waits for an ended ferret');
+    should(words.why).match(
+      /^alvina waits for bob, and bob has ended\.\nSince .* P[SD]T\. No answer will come from bob\.$/u,
+    );
     should(words.howToResolve).equal('Tell alvina in its chat to go on without the answer, or whom to ask.');
     should(words.context).equal('The Warden pressed no key and started, stopped and moved nothing.');
     should(JSON.stringify(words)).not.match(/backstop|monitor handle|not a known session|undefined/u);
@@ -213,7 +215,8 @@ describe('what the Warden says of them', () => {
     const words = drivenWords({ ...ended, peerKnown: false }, 'alvina');
 
     // Assert
-    should(words.subject).equal('alvina waits for bob, and there is no such ferret any more');
+    should(words.subject).equal('alvina waits for a missing ferret');
+    should(words.why).startWith('alvina waits for bob, and there is no such ferret any more.\n');
   });
 
   it('should say what a wait past its time waits for, leave a missing condition or time out, and never print undefined', () => {
@@ -228,13 +231,13 @@ describe('what the Warden says of them', () => {
 
     // Act and assert
     should(drivenWords(full, 'alvina').why).match(
-      /^It waits for: "the build"\. It said until .* P[SD]T, and nothing woke it\.$/u,
+      /^alvina still waits, past its own time\.\nIt waits for: "the build"\. It said until .* P[SD]T, and nothing woke it\.$/u,
     );
     should(drivenWords({ ...full, condition: undefined, until: undefined, since: undefined }, 'alvina').why).equal(
-      'Nothing woke it.',
+      'alvina still waits, past its own time.\nNothing woke it.',
     );
     should(drivenWords({ ...full, condition: undefined, until: undefined }, 'alvina').why).match(
-      /^It has waited since .* P[SD]T, and nothing woke it\.$/u,
+      /^alvina still waits, past its own time\.\nIt has waited since .* P[SD]T, and nothing woke it\.$/u,
     );
     should(drivenWords(full, 'alvina').howToResolve).equal(
       'Tell alvina in its chat to go on. If the wait is still right, press Got it.',
@@ -246,7 +249,7 @@ describe('what the Warden says of them', () => {
     const words = drivenWords({ sessionId: 'd1', kind: 'dead_monitor' }, undefined);
 
     // Assert
-    should(words.subject).equal('Ferretry no longer sees whether a ferret you drive moves');
+    should(words.subject).equal('Cannot see if a ferret you drive moves');
     should(words.why).equal('It shows as working, but the last looks saw nothing of it.');
     should(words.howToResolve).startWith('Open it.');
   });
