@@ -31,7 +31,7 @@ describe('the Topics manifest', () => {
       { id: 'topics', path: 'topics' },
       { id: 'topic', path: 'topic/:topic' },
     ]);
-    expect(manifest.ui.screens[0]?.nav).toMatchObject({ label: 'Topics', insteadOf: 'agenda' });
+    expect(manifest.ui.screens[0]?.nav).toMatchObject({ label: 'Topics', insteadOf: 'agenda.agenda' });
   });
   test('needs Asks and has no verb or capability of its own yet', () => {
     expect(Object.keys(manifest.needs ?? {})).toEqual(['asks']);

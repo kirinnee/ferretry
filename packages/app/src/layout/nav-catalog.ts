@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { useShell } from '../shell/context.tsx';
 import { navIconName } from '../shell/icons.tsx';
-import { type NavEntry, navCatalogEntries, viewsOf } from './engine.ts';
+import { type NavEntry, navCatalogEntries, pluginOfPlace, viewsOf } from './engine.ts';
 
 /**
  * THE FIXED SET OF PLACES A NAV CAN SHOW: what the Layout tab lists to reorder and hide, so nobody types a name. It is
@@ -67,7 +67,9 @@ export function useNavCatalog(): readonly NavCatalogItem[] {
     return navCatalogItems(
       navCatalogEntries(views).filter(
         entry =>
-          entry.kind !== 'screen' || entry.screen.insteadOf === undefined || !plugins.has(entry.screen.insteadOf),
+          entry.kind !== 'screen' ||
+          entry.screen.insteadOf === undefined ||
+          !plugins.has(pluginOfPlace(entry.screen.insteadOf)),
       ),
     );
   }, [views]);

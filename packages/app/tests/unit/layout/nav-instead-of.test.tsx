@@ -20,7 +20,7 @@ const plugin = (id: string, ui: NonNullable<Manifest['ui']>): SurfaceEntry => ({
 
 const inbox = plugin('inbox', { screens: [{ id: 'inbox', path: 'inbox', nav: { label: 'Inbox', order: 10 } }] });
 const notes = plugin('notes', {
-  screens: [{ id: 'notes', path: 'notes', nav: { label: 'Notes', order: 10, insteadOf: 'inbox' } }],
+  screens: [{ id: 'notes', path: 'notes', nav: { label: 'Notes', order: 10, insteadOf: 'inbox.inbox' } }],
 });
 const both = viewsOf([inbox, notes]);
 const screen = both.screens.get('notes.notes') as ScreenRef;
@@ -55,18 +55,18 @@ describe('a place that stands in for another', () => {
   });
 
   test('stands where the other one stands in a list that names only that one, and nowhere without it', () => {
-    const listed = (items: readonly string[]) =>
-      planFrame(
-        resolveLayout(LayoutSchema.parse({ id: 'mine', nav: { side: 'left', style: 'rail', items } }), 'wide'),
-        viewsOf([
-          inbox,
-          notes,
-          plugin('lamp', { screens: [{ id: 'lamp', path: 'lamp', nav: { label: 'Lamp', order: 5 } }] }),
-        ]),
-      ).nav.entries.map(entry => (entry.kind === 'shell' ? entry.item : entry.screen.id));
+    const lamp = plugin('lamp', { screens: [{ id: 'lamp', path: 'lamp', nav: { label: 'Lamp', order: 5 } }] });
+    const listed = (items: readonly string[], surfaces: readonly SurfaceEntry[] = [inbox, notes, lamp]) => {
+      const layout = LayoutSchema.parse({ id: 'mine', nav: { side: 'left', style: 'rail', items } });
+      const { entries } = planFrame(resolveLayout(layout, 'wide'), viewsOf(surfaces)).nav;
+      return entries.map(entry => (entry.kind === 'shell' ? entry.item : entry.screen.id));
+    };
     expect(listed(['lamp', 'inbox', 'settings'])).toEqual(['lamp', 'inbox', 'notes', 'settings']);
     expect(listed(['inbox', 'lamp', 'settings'])).toEqual(['inbox', 'notes', 'lamp', 'settings']);
     expect(listed(['lamp', 'settings'])).toEqual(['lamp', 'settings']);
+    // Every paired machine has the other one off: its place is not installed at all, only its name is in the list, in either spelling.
+    expect(listed(['lamp', 'inbox', 'settings'], [notes, lamp])).toEqual(['lamp', 'notes', 'settings']);
+    expect(listed(['inbox.inbox', 'lamp'], [notes, lamp])).toEqual(['notes', 'lamp', 'settings']);
   });
 
   test('is a row of the Layout tab only when no paired machine has the other plugin on', async () => {
