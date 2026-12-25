@@ -716,6 +716,12 @@ interface TriageBudget {
 /** How many logins one spawn tries before it waits for the next sweep. */
 const MAX_SPAWN_ATTEMPTS = 3;
 
+/**
+ * How long after a look's end its price may be taken. The price is final once taken, and Usage may still hold a row from a pass made
+ * WHILE the look ran (a long look would be booked for ever at half its price): until this has passed the estimate stands.
+ */
+const PRICE_SETTLE_MS = 10 * 60_000;
+
 /** The account and model the last look ran on, read from the records the Warden keeps anyway (no new fact is stored). */
 export function lastLookOf(state: WardenRuntimeState): {
   readonly last?: { readonly agent: string; readonly model?: string };
@@ -3420,7 +3426,9 @@ export class WardenSweepService {
     for (const record of records) {
       const finished = record.finishedAt ?? (live.has(record.id) || record.startedAt === at ? undefined : at);
       const finishedMs = finished === undefined ? undefined : Date.parse(finished);
-      const worthAsking = record.costUsd === undefined && finishedMs !== undefined && nowMs - finishedMs < 86_400_000;
+      const sinceEnd = finishedMs === undefined ? undefined : nowMs - finishedMs;
+      const worthAsking =
+        record.costUsd === undefined && sinceEnd !== undefined && sinceEnd >= PRICE_SETTLE_MS && sinceEnd < 86_400_000;
       // A finished investigator's report is the summary of its last `signal done`; only a read through the artifacts
       // adapter files it (masked, never over a report already filed). Done for every finished record, not only an
       // assignment's, and for a day — the summary may land after the session stops, so an absent one is retried.
