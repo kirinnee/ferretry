@@ -935,7 +935,7 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
     const [item] = await lineItems(set, task);
     expect(item?.context).toContain('the Warden stopped its ferret');
     expect(item?.round?.action).toEqual({ type: 'got-it' });
-    expect(item?.round?.after).toContain('Start Nova on its own page');
+    expect(item?.round?.after).toContain("Open Nova's page and press Resume: it then gets your answer");
     expect(item?.title).toBe('Nova has stopped.');
     const reply = { etag: item?.etag as never, reply: { type: 'got-it' } } as const;
     await topics.answerAgenda('asks', item?.id as never, reply, { ...meta(), by: 'host' });

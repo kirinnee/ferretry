@@ -11,7 +11,7 @@ export const isLineEntry = (entry: string): boolean => entry.startsWith(LINES);
 const requestIdOf = (verb: string, key: string): string =>
   `board.${verb}.${createHash('sha256').update(key).digest('hex').slice(0, 40)}`;
 
-const NOT_KEPT = 'and write it what you decided, because your answer could not be kept for it';
+const NOT_KEPT = ', and write it what you decided, because your answer could not be kept for it';
 
 /** The one question about a ferret that is stopped while the owner's answer waits for it. It shows the way; nothing starts by it. */
 export class LineAsks {
@@ -52,7 +52,7 @@ export class LineAsks {
               after:
                 stop.code === 'gone'
                   ? 'Nothing starts by this answer. Ask a ferret you started yourself in this project to take this task over: it goes on from where it stands.'
-                  : `Nothing starts by this answer. Start ${ferret ?? 'its ferret'} on its own page: ${kept ? 'it then gets your answer and goes on' : NOT_KEPT}.`,
+                  : `Nothing starts by this answer. Open ${ferret === undefined ? 'the page of its ferret' : `${ferret}'s page`} and press Resume${kept ? ': it then gets your answer and goes on' : NOT_KEPT}.`,
             },
           ],
           links: { tasks: [task.id], artifacts: [] },
