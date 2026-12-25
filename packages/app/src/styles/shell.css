@@ -1064,6 +1064,8 @@
 /* A machine page while its machine is known to be away: the line says so, and no loader turns under it for ever. */
 /* Only the two loaders that stand for a FIRST read (`ui/loading.tsx`: panel and page); the bar, the queued mark and the background mark are others, and nothing else in the app carries the attribute. */
 .fy-settings-page[data-machine-offline] [data-loading='panel'],
-.fy-settings-page[data-machine-offline] [data-loading='page'] {
+.fy-settings-page[data-machine-offline] [data-loading='page'],
+.fy-main[data-machine-offline] [data-loading='panel'],
+.fy-main[data-machine-offline] [data-loading='page'] {
   display: none;
 }

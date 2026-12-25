@@ -30,6 +30,7 @@ import { PageLines } from '../ui/page-lines.tsx';
 import { PasskeyMount } from './passkey-mount.tsx';
 import { MachineStopPage } from './machine-stop-page.tsx';
 import { stopOf } from './machine-stop.ts';
+import { MachineOfflineLine, openedAwayWords } from './settings-offline-line.tsx';
 import { useDrawerHoldsPage } from './side-column.tsx';
 import { ScreenView, ShellLine } from './views.tsx';
 
@@ -147,6 +148,9 @@ export function Frame() {
   // A machine this browser cannot use at all (refused, unreadable, needs an update, not paired…) is ONE full page, not an empty shell.
   const stop = daemon === undefined ? undefined : stopOf(runtime, daemon);
   const chat = isChatRoute(route) && stop === undefined;
+  // Opened while the machine is away: every page of it says so, and no loader turns for ever. A settings page has its own line.
+  const away =
+    daemon !== undefined && stop === undefined && route.kind !== 'daemon-settings' && runtime.openedAway(daemon);
   // A screen that declares `chrome: 'none'` (first-run setup), or the stop page, is drawn alone: no drawer, bars, side column or command bar.
   const bare = stop !== undefined || (route.kind === 'screen' && route.screen.chrome === 'none');
   const [bar, setBar] = useState({ open: false, signal: 0 });
@@ -203,6 +207,7 @@ export function Frame() {
               <DeviceViews />
               {/* Every plugin's background views, once per paired daemon where it may run (S5): watchers and overlays. */}
               <BackgroundViews />
+              {daemon === undefined ? null : <MachineOfflineLine daemon={daemon} away={away} words={openedAwayWords} />}
               {/* A machine a pairing just made, and that has no name of the owner's, offers to be named (skippable). */}
               {/* Not on a chrome-less screen: first-run setup owns the whole frame and draws its own Machine-name page,
       so the strip would be a second name form above it, pushing Back/Next off screen. */}
@@ -211,7 +216,12 @@ export function Frame() {
               ) : null}
             </div>
             <div className="fy-columns">
-              <main className="fy-main" data-slot="main" ref={setMainEl}>
+              <main
+                className="fy-main"
+                data-machine-offline={away ? '' : undefined}
+                data-slot="main"
+                ref={setMainEl}
+              >
                 {chat ? <ChatMenu /> : null}
                 <PageScrollRegion entryKey={entryKey} memory={scroll}>
                   {stop === undefined ? (
