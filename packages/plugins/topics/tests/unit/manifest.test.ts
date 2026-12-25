@@ -23,8 +23,8 @@ describe('the Topics manifest', () => {
     for (const key of ['GET /v1/topics', 'GET /v1/topics/:id', 'GET /v1/topics/:id/previous'])
       expect(byKey.get(key)?.idempotent).toBeUndefined();
   });
-  test('stays on in simple mode until step 7 (a chat-set plugin), so no home loses topics by itself', () => {
-    expect(manifest.chatSet).toBe(true);
+  test('is not in the simple-mode chat set: it can be turned off, so simple mode keeps only the chat', () => {
+    expect(manifest.chatSet).toBeUndefined();
   });
   test('needs Asks and has no verb or capability of its own yet', () => {
     expect(Object.keys(manifest.needs ?? {})).toEqual(['asks']);

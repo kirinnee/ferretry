@@ -148,6 +148,7 @@ describe('what a switch is refused for, before anything is read or written', () 
   test('topics ride the work switch: off writes only their own line, on writes work: on and says all three', async () => {
     const off = world({ running: { topics: true } });
     await off.files.reload();
+    await off.files.write('kernel', PluginsConfig, undefined, 'work: on\n', { confirmedLoosening: true });
     const done = json(await off.post({ id: 'topics', to: 'off' }));
     expect(done).toMatchObject({ outcome: 'applied', ids: ['topics'], shown: ['topics'], restartNeeded: true });
     expect(off.fs.snapshot().get(PLUGINS) ?? '').toContain('topics: off');
@@ -291,7 +292,12 @@ describe('what a switch writes', () => {
       running: { board: false, agenda: false },
     });
     const done = json(await w.post({ id: 'board', to: 'on' }));
-    expect(done).toMatchObject({ outcome: 'applied', ids: ['board'], shown: ['board', 'agenda'], restartNeeded: true });
+    expect(done).toMatchObject({
+      outcome: 'applied',
+      ids: ['board'],
+      shown: ['board', 'agenda', 'topics'],
+      restartNeeded: true,
+    });
     expect(claims).toBe(1);
     expect(w.fs.snapshot().get(PLUGINS)).toContain('work: on');
   });
@@ -325,7 +331,7 @@ describe('what a switch writes', () => {
     proof.held = true;
     expect(json(await w.post({ id: 'board', to: 'on' }))).toMatchObject({
       outcome: 'applied',
-      shown: ['board', 'agenda'],
+      shown: ['board', 'agenda', 'topics'],
       restartNeeded: true,
     });
     expect(w.files.writer().held()).toEqual([]);
@@ -439,7 +445,7 @@ describe('what a switch writes', () => {
     });
     expect(json(await w.post({ id: 'board', to: 'on' }))).toMatchObject({
       outcome: 'unchanged',
-      shown: ['board', 'agenda'],
+      shown: ['board', 'topics'],
       restartNeeded: false,
     });
   });
