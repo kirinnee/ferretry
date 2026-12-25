@@ -12505,6 +12505,121 @@ async function s107(rig: Rig, w: World): Promise<void> {
   );
 }
 
+async function s108(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S108',
+    'CLAUDE LOGIN ENDED for real (a 401 from the model): the transcript lines and the pane text, idle and in the middle of a turn (MODEL: made up)',
+    async api => {
+      const { m } = w;
+      api.seen(
+        `${STAND_IN}; build ${rig.build}; sha ${rig.sha}; MODEL: made up; MW_AUTH_FAIL_AT=${process.env.MW_AUTH_FAIL_AT ?? '(unset)'}`,
+      );
+      if ((process.env.MW_REAL_CLAUDE ?? '') === '' || process.env.MW_AUTH_FAIL_AT === undefined) {
+        api.broken('needs MW_REAL_CLAUDE and MW_AUTH_FAIL_AT (1 = idle, 2 = in the middle of a turn)');
+        return;
+      }
+      const mid = process.env.MW_AUTH_FAIL_AT !== '1';
+      const note = join(PROJECT, 'authnote.txt');
+      writeFileSync(note, 'a made-up note\n');
+      const rec = (id: string): string[] => {
+        const mask = (t: string): string =>
+          t
+            .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/giu, '<uuid>')
+            .split(PROJECT)
+            .join('<project>')
+            .split(m.home)
+            .join('<home>');
+        const files = spawnSync('find', [dirname(m.home), '-name', '*.jsonl', '-path', '*projects*'], {
+          encoding: 'utf8',
+        })
+          .stdout.split('\n')
+          .filter(l => l !== '');
+        api.seen(
+          `transcript files: ${String(files.length)} (${files
+            .map(x => x.split('/').pop())
+            .join(', ')
+            .slice(0, 160)})`,
+        );
+        void id;
+        const out: string[] = [];
+        for (const file of files) {
+          const lines = readFileSync(file, 'utf8')
+            .split('\n')
+            .filter(l => l.trim() !== '');
+          out.push(`## ${mask(file).split('/').slice(-2).join('/')} (${String(lines.length)} lines; the last 6)`);
+          for (const l of lines.slice(-6)) out.push(mask(l));
+        }
+        return out;
+      };
+      const paneTextOf = (mm: Machine, sid: string): string => {
+        for (const sock of spawnSync(
+          'find',
+          [mm.home, '-maxdepth', '5', '-name', '*.sock', '-not', '-name', 'fyd*.sock'],
+          { encoding: 'utf8' },
+        )
+          .stdout.split('\n')
+          .filter(l => l !== '')) {
+          for (const line of spawnSync(
+            'tmux',
+            ['-S', sock, 'list-panes', '-a', '-F', '#{session_name}:#{window_index}.#{pane_index} #{pane_pid}'],
+            { encoding: 'utf8' },
+          ).stdout.split('\n')) {
+            const [target, pid] = line.split(' ');
+            if (target === undefined || pid === undefined) continue;
+            try {
+              if (readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').includes(`FY_SESSION_ID=${sid}`))
+                return spawnSync('tmux', ['-S', sock, 'capture-pane', '-p', '-S', '-300', '-t', target], {
+                  encoding: 'utf8',
+                }).stdout;
+            } catch {
+              /* not ours */
+            }
+          }
+        }
+        return '(pane not found)';
+      };
+      const r = await rig.fy(m, [
+        'new',
+        '--mode',
+        'interactive',
+        '--runtime',
+        'claude-default',
+        '--cwd',
+        PROJECT,
+        '--name',
+        mid ? 'Login ends mid-turn' : 'Login ends idle',
+      ]);
+      const id = /\b([a-z0-9]{8}-[0-9a-f]{8})\b/u.exec(r.out + r.err)?.[1];
+      if (id === undefined) {
+        api.broken(`fy new failed: ${flat(r.out + r.err).slice(0, 200)}`);
+        return;
+      }
+      await sleep(20000);
+      await rig.sayAs(
+        m,
+        id,
+        mid ? `PERMIT-TOOL: Read ## {"file_path":"${note}"}` : 'hello, please answer in one word',
+        'owner',
+      );
+      await sleep(70000);
+      const pane = paneTextOf(m, id);
+      mkdirSync(join(rig.out, 'yes-frames'), { recursive: true });
+      const tag = mid ? 'mid-turn' : 'idle';
+      writeFileSync(join(rig.out, 'yes-frames', `claude-login-ended-${tag}-pane.txt`), pane);
+      const lines = rec(id);
+      writeFileSync(
+        join(rig.out, 'yes-frames', `claude-login-ended-${tag}-transcript-last6.jsonl`),
+        lines.join('\n') + '\n',
+      );
+      const st = await rig.fy(m, ['status', id]);
+      api.seen(
+        `ROW login-ended ${tag}: the pane says: ${flat(pane).slice(-420)} | fy status: ${flat(`${st.out} ${st.err}`).slice(0, 200)} | transcript lines saved: ${String(lines.length)}`,
+      );
+      for (const l of lines.slice(0, 14)) api.seen(`  ${l.slice(0, 600)}`);
+    },
+  );
+}
+
 async function s104(rig: Rig, w: World): Promise<void> {
   await rig.step(
     'S104',
@@ -13920,6 +14035,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S104')) await s104(rig, w);
     if (only?.includes('S106')) await s106(rig, w);
     if (only?.includes('S107')) await s107(rig, w);
+    if (only?.includes('S108')) await s108(rig, w);
     if (only?.includes('S105')) await s105(rig, w);
     if (only?.includes('S103')) await s103(rig, w);
     if (only?.includes('S48')) await s48(rig, w);
@@ -13998,6 +14114,7 @@ await runWalk({ out, machines: ['Walk'] }, async rig => {
     if (only?.includes('S104')) await s104(rig, w);
     if (only?.includes('S106')) await s106(rig, w);
     if (only?.includes('S107')) await s107(rig, w);
+    if (only?.includes('S108')) await s108(rig, w);
     if (only?.includes('S105')) await s105(rig, w);
     if (only?.includes('S103')) await s103(rig, w);
     if (only?.includes('S48')) await s48(rig, w);

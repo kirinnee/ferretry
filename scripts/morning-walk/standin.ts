@@ -83,6 +83,7 @@ if (process.env.MW_REAL_CLAUDE !== undefined && process.env.MW_REAL_CLAUDE !== '
   // the limit ends by itself at the reset: MW_LIMIT_RESET_S seconds after this model server started (one hour by default)
   // which window is spent: five_hour (default), seven_day, seven_day_opus, seven_day_sonnet (MW_LIMIT_KIND)
   const limitKind = process.env.MW_LIMIT_KIND ?? 'five_hour';
+  let authCalls = 0;
   const limitAbbrev =
     limitKind === 'five_hour'
       ? '5h'
@@ -99,6 +100,23 @@ if (process.env.MW_REAL_CLAUDE !== undefined && process.env.MW_REAL_CLAUDE !== '
       if (request.method === 'GET') return Response.json({ data: [], has_more: false });
       const text = await request.text();
       if (url.pathname.endsWith('/count_tokens')) return Response.json({ input_tokens: 10 });
+      // MW_AUTH_FAIL_AT=<n>: from the n-th message the program sends, the login is "ended": Anthropic's 401 for a revoked token (made-up words only).
+      // 1 = an idle ferret's first message; 2 = in the middle of a turn (the first call asked for a tool, the answer to its result is refused)
+      if (process.env.MW_AUTH_FAIL_AT !== undefined && url.pathname.endsWith('/messages')) {
+        authCalls += 1;
+        if (authCalls >= Number(process.env.MW_AUTH_FAIL_AT)) {
+          return new Response(
+            JSON.stringify({
+              type: 'error',
+              error: {
+                type: 'authentication_error',
+                message: 'OAuth token has been revoked. Please obtain a new token or refresh your existing token.',
+              },
+            }),
+            { status: 401, headers: { 'content-type': 'application/json' } },
+          );
+        }
+      }
       // MW_LIMIT=1: this login is "at its limit": every message the program sends is refused the way Anthropic refuses a subscription at its limit
       // (429 + the unified rate-limit headers; the reset is MW_LIMIT_RESET_S seconds from now, one hour by default). Made-up words only.
       if (process.env.MW_LIMIT === '1' && url.pathname.endsWith('/messages') && Date.now() / 1000 < limitUntil) {
