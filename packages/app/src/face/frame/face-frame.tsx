@@ -33,7 +33,8 @@ export interface FaceFrameProps {
   readonly paint: FacePaint;
   /** The accessible name of the frame. */
   readonly title: string;
-  /** Not shown: no pixel, no focus, no press, and the code stands still. It stays alive. */
+  /** Not shown: no pixel, no focus, no press, nothing is laid out, and our own words for its code (`every`, `face`) stand still. It stays
+   * alive, and code that starts a timer by itself goes on. */
   readonly shown: boolean;
   /** The first drawing stands. */
   readonly onReady?: () => void;
@@ -53,10 +54,18 @@ export interface FaceFrameProps {
 const FACE_SHELL_URL = '/fy-face.html';
 /** The shell is one small file of ours; a phone that has not read it by then will not. */
 const SHELL_MS = 15_000;
-/** The app looks at itself this often; so late, so many times in a row, and the face is what holds it. */
+/**
+ * The app looks at itself this often. Every pause over `LATE_MS` is added up, and more than `MOST_LATE_MS` of them within `LATELY_MS` end the
+ * face: a drawing that holds the app, rests, and holds it again is ended too. It is the net under every other limit, so it also looks
+ * while the face is hidden. The time an app was behind another one, or a computer slept, is nobody's pause: the browser says so, or the
+ * page's own clock stood. Where neither is so, a pause of a minute is a computer that slept, once in ten minutes.
+ */
 const LOOK_MS = 500;
 const LATE_MS = 250;
-const LATE_TIMES = 10;
+const LATELY_MS = 15_000;
+const MOST_LATE_MS = 3_000;
+const SLEPT_MS = 60_000;
+const SLEEP_AGAIN_MS = 600_000;
 
 const PAGE_TOKENS: ReadonlySet<string> = new Set(FY_RENDER_HTML_PAGE_TOKENS);
 
@@ -105,7 +114,11 @@ export function FaceFrame(props: FaceFrameProps) {
   }, [world, say]);
   useEffect(() => () => window.clearTimeout(worldTimer.current), []);
   useEffect(() => say({ kind: 'paint', paint }), [paint, say]);
-  useEffect(() => say({ kind: 'shown', shown }), [shown, say]);
+  useEffect(() => {
+    say({ kind: 'shown', shown });
+    // Some browsers leave the focus in a frame that is hidden, and the keys would go on to it.
+    if (!shown && document.activeElement === frameRef.current) frameRef.current?.blur();
+  }, [shown, say]);
 
   const { code, codeLine, css } = file;
   useEffect(() => {
@@ -116,7 +129,10 @@ export function FaceFrame(props: FaceFrameProps) {
     let ready = false;
     let beat = Date.now();
     let look = Date.now();
-    let late = 0;
+    let ticked = performance.now();
+    let away = document.visibilityState !== 'visible';
+    let late: { readonly at: number; readonly ms: number }[] = [];
+    let slept = Number.NEGATIVE_INFINITY;
 
     const end = (why: FaceEnd, problem?: FaceProblem): void => {
       if (done) return;
@@ -152,29 +168,67 @@ export function FaceFrame(props: FaceFrameProps) {
       port.onmessage = hear;
       portRef.current = port;
       beat = Date.now();
+      // What the app lost while it started itself is not the face's.
+      late = [];
       worldAt.current = Date.now();
       frame.contentWindow?.postMessage({ kind: 'init' }, '*', [channel.port2]);
       const { current } = latest;
       say({ code, codeLine, css, kind: 'start', paint: current.paint, world: current.world });
       if (!current.shown) say({ kind: 'shown', shown: false });
     };
+    /** How long the app stood still since the last look, and that look is now. */
+    const lost = (now: number): { readonly asleep: number; readonly behind: number } => {
+      const tick = performance.now();
+      const asleep = now - look - LOOK_MS;
+      const behind = Math.min(asleep, tick - ticked - LOOK_MS);
+      look = now;
+      ticked = tick;
+      return { asleep, behind };
+    };
+    // A phone stops an app that goes behind another one at once, so no look falls into that time. What stood still BEFORE it went counts.
+    const wentAway = (): void => {
+      const now = Date.now();
+      const { behind } = lost(now);
+      // More than a minute is not a drawing: a phone stopped a busy app and could only tell it afterwards.
+      if (!away && behind > LATE_MS && behind <= SLEPT_MS) late.push({ at: now, ms: behind });
+      away = true;
+    };
+    const cameBack = (): void => {
+      beat = Date.now();
+      lost(beat);
+      away = document.visibilityState !== 'visible';
+    };
+    const turned = (): void => (document.visibilityState === 'visible' ? cameBack() : wentAway());
+    const comings = [
+      [document, 'visibilitychange', turned],
+      [document, 'freeze', wentAway],
+      [document, 'resume', cameBack],
+      [window, 'pagehide', wentAway],
+      [window, 'pageshow', cameBack],
+    ] as const;
     /** Two watches in one: the frame that says nothing any more, and an app that stands still itself while a face is on the screen. */
     const watch = window.setInterval(() => {
       const now = Date.now();
-      const behind = now - look - LOOK_MS;
-      look = now;
-      if (document.visibilityState !== 'visible') {
+      const { asleep, behind } = lost(now);
+      if (away || document.visibilityState !== 'visible') {
+        // This look is forgiven also where the browser tells the coming back a moment later, or never. The next one counts.
+        away = document.visibilityState !== 'visible';
         beat = now;
-        late = 0;
         return;
       }
-      late = behind > LATE_MS && latest.current.shown ? late + 1 : 0;
-      if (late >= LATE_TIMES) {
+      if (behind > SLEPT_MS && now - slept > SLEEP_AGAIN_MS) {
+        beat = now;
+        slept = now;
+        return;
+      }
+      if (behind > LATE_MS) late.push({ at: now, ms: behind });
+      late = late.filter(({ at }) => now - at < LATELY_MS);
+      if (late.reduce((sum, { ms }) => sum + ms, 0) > MOST_LATE_MS) {
         end('slow');
         return;
       }
       // What the app itself slept through was not the frame's silence.
-      if (behind > LATE_MS) beat += behind;
+      if (asleep > LATE_MS) beat = Math.min(now, beat + asleep);
       if (now - beat > (port === null ? SHELL_MS : FACE_LIMITS.silentMs + 1_000)) end('closed');
     }, LOOK_MS);
     // The first `load` after `src` is our shell. A second one is the frame having been sent somewhere else.
@@ -184,11 +238,13 @@ export function FaceFrame(props: FaceFrameProps) {
       if (loads > 1) end('left');
     };
     window.addEventListener('message', meet);
+    for (const [where, what, then] of comings) where.addEventListener(what, then);
     frame.addEventListener('load', loaded);
     frame.src = FACE_SHELL_URL;
     return () => {
       done = true;
       window.clearInterval(watch);
+      for (const [where, what, then] of comings) where.removeEventListener(what, then);
       window.removeEventListener('message', meet);
       frame.removeEventListener('load', loaded);
       port?.close();
@@ -211,8 +267,8 @@ export function FaceFrame(props: FaceFrameProps) {
         colorScheme: paint.scheme,
         display: 'block',
         height: '100%',
-        // Not `display: none`: the frame would lose its size, and every hole with it.
-        visibility: shown ? 'visible' : 'hidden',
+        // Not `display: none`: the frame would lose its size, and every hole with it. Never `visible`: that would win over a hidden layer.
+        ...(shown ? {} : { visibility: 'hidden' }),
         width: '100%',
       }}
       // biome-ignore lint/a11y/noNoninteractiveTabindex: a face is what a person presses and plays with
