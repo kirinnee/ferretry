@@ -43,7 +43,7 @@ export function questionRoutes(reads: QuestionReads) {
    */
   const oneOffOf = async (row: AskRow): Promise<'drawn' | { readonly howTo?: string } | undefined> => {
     const raiseKey = (await reads.show(row.id))?.raiseKey;
-    if (isHeldChangeRow({ raiser: row.raiser, raise_key: raiseKey ?? null })) return 'drawn';
+    if (isHeldChangeRow({ raiser: row.raiser ?? '', raise_key: raiseKey ?? null })) return 'drawn';
     const key = oneOffProducerKey(raiseKey);
     if (key === undefined) return undefined;
     const [real] = (await reads.find({ key, limit: 1 }, row.raiser)).rows;
