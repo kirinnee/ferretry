@@ -141,16 +141,23 @@ function fingerprint(files: ReadonlyMap<string, LoginFile>): string {
 }
 
 /**
- * Whether the patch, applied the way the kernel writer applies it (a key it gives a value is set, one it gives `undefined` is
- * removed), would send the login's key to an address, or by another secret, it did not go to before (`keyRouteSentences`).
- * A patch the schema refuses is no write at all, so it moves nothing.
+ * What the patch, applied the way the kernel writer applies it (a key it gives a value is set, one it gives `undefined` is
+ * removed), would send the login's key to: an address, or another secret, it did not go to before (`keyRouteSentences`), new host
+ * first and the old one after. A patch the schema refuses is no write at all, so it moves nothing.
  */
-function sendsKeyElsewhere(before: LoginFile | undefined, patch: Readonly<Record<string, unknown>>): boolean {
-  if (before === undefined) return false;
+function keyRouteOf(
+  who: string,
+  before: LoginFile | undefined,
+  patch: Readonly<Record<string, unknown>>,
+): readonly string[] {
+  if (before === undefined) return [];
   const merged = Object.fromEntries(Object.entries({ ...before, ...patch }).filter(([, value]) => value !== undefined));
   const after = LoginFileSchema.safeParse(merged);
-  return after.success && keyRouteSentences('this login', before, after.data).length > 0;
+  return after.success ? keyRouteSentences(who, before, after.data) : [];
 }
+
+const sendsKeyElsewhere = (before: LoginFile | undefined, patch: Readonly<Record<string, unknown>>): boolean =>
+  keyRouteOf('this login', before, patch).length > 0;
 
 export class LoginChangeService {
   readonly #held: LoginChangeStore<Held['payload']>;
@@ -310,7 +317,13 @@ export class LoginChangeService {
     return {
       change,
       summary: edit.summary,
-      consequences: edit.consequences,
+      // What the change would do to where the key goes comes FIRST (new host, then the old one): the confirm card and the passkey window say it.
+      consequences: [
+        ...edit.writes.flatMap(write =>
+          'remove' in write ? [] : keyRouteOf(`login "${write.id}"`, files.get(write.id), write.patch),
+        ),
+        ...edit.consequences,
+      ],
       orphanedSecrets: edit.orphanedSecrets,
       saves: edit.writes.flatMap(write => ('remove' in write ? [] : [`logins/${write.id}.yaml`])),
       runtimes: named,
