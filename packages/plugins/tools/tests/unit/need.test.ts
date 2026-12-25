@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { ApplyingAnswer, OwnerReach } from '@ferretry/core-asks/contract/v2';
-import { PASSED_ON } from '@ferretry/core-vault/contract';
+import { COULD_NOT_PASS_ON } from '@ferretry/core-vault/contract';
 import { CHANGED_SINCE, type ProjectToolsFile, type ToolRequestApproval } from '../../contract/index.ts';
 import { AsksNeeds } from '../../daemon/adapters/asks-needs.ts';
 import { installApproval } from '../../daemon/lib/need-install.ts';
@@ -354,7 +354,7 @@ describe('a ferret that works by itself does not ask the owner for a tool', () =
     const w = needWorld({ reach: alone });
     await w.service.add(addRequest({ project: 'liftoff-infra' }));
     const answer = await w.need.need('f1', { tool: 'aws', why: 'list buckets' });
-    expect(answer).toEqual({ refused: PASSED_ON });
+    expect(answer).toEqual({ refused: alone.sentence });
     expect(w.passed).toHaveLength(1);
     expect(w.passed[0]?.ferret).toBe('f1');
     expect(w.passed[0]?.question).toContain('allow the tool aws: list buckets');
@@ -365,7 +365,7 @@ describe('a ferret that works by itself does not ask the owner for a tool', () =
     expect(lead.passed).toEqual([]);
     const failing = needWorld({ reach: alone, pass: 'fails' });
     await failing.service.add(addRequest({ project: 'liftoff-infra' }));
-    expect(await failing.need.need('f1', { tool: 'aws', why: 'x' })).toEqual({ refused: alone.sentence });
+    expect(await failing.need.need('f1', { tool: 'aws', why: 'x' })).toEqual({ refused: COULD_NOT_PASS_ON });
   });
 
   test("the owner's own interactive ferret asks as today", async () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { PASSED_ON } from '@ferretry/core-vault/contract';
+import { COULD_NOT_PASS_ON } from '@ferretry/core-vault/contract';
 import type { OwnerReachView } from '@ferretry/core-vault/contract';
 import type { Op } from '@ferretry/kernel/contract';
 import { err, ok } from '@ferretry/std';
@@ -611,7 +611,7 @@ describe('a ferret that works by itself does not hand a terminal to the owner', 
     const refused = await refusalOf(
       w.service.call(agent, { tool: 'terminal.ask_owner', name: 'dev', message: 'sign in' }),
     );
-    expect(refused.message).toBe(PASSED_ON);
+    expect(refused.message).toBe(alone.sentence);
     expect(refused.message).not.toContain('What your lead needs to hear');
     expect(w.passedOn).toHaveLength(1);
     expect(w.passedOn[0]?.ferret).toBe(SESSION);
@@ -634,7 +634,7 @@ describe('a ferret that works by itself does not hand a terminal to the owner', 
     };
     const failing = world({ rows: [mine], reach: alone, pass: 'fails' });
     const refused = await refusalOf(failing.service.call(agent, { tool: 'terminal.ask_owner', name: 'dev' }));
-    expect(refused.message).toBe('No ferret above you can pass it on.');
+    expect(refused.message).toBe(COULD_NOT_PASS_ON);
     const own = world({ rows: [mine], reach: { allowed: true } });
     await own.service.call(agent, { tool: 'terminal.ask_owner', name: 'dev' });
     expect(own.passedOn).toEqual([]);

@@ -20,9 +20,13 @@ describe('phoneReachOf', () => {
     should(phoneReachOf(above({ lead: 'willow', leadId: 'ses-9f3a' }))).eql({ lead: 'ses-9f3a' });
   });
 
-  it('should say "by itself, nobody to tell" when nothing runs above, or the lead has no id, or the rule cannot be read', () => {
+  it('should say "by itself, nobody to tell" when nothing runs above, or the lead has no id', () => {
     should(phoneReachOf(above())).eql({});
     should(phoneReachOf(above({ lead: 'willow' }))).eql({});
-    should(phoneReachOf(undefined)).eql({});
+  });
+
+  it('should say "unreadable" for a ferret nobody could read, or a rule that answers nothing: nothing is raised for it', () => {
+    should(phoneReachOf(above({ unreadable: true }))).eql({ unreadable: true });
+    should(phoneReachOf(undefined)).eql({ unreadable: true });
   });
 });

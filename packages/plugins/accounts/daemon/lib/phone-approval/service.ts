@@ -69,7 +69,7 @@ export type PhoneApprovalCaller = { readonly kind: 'owner'; readonly actor: Inpu
  */
 interface PhoneApprovalReach {
   /** `undefined`: the owner's own ferret (its push goes as ever). Otherwise it works by itself; `lead` is the nearest live ferret above, if any. */
-  byItself(ferret: string): Promise<{ readonly lead?: string } | undefined>;
+  byItself(ferret: string): Promise<{ readonly lead?: string; readonly unreadable?: true } | undefined>;
   /** One message to a ferret that runs (never starts a stopped one). Total. */
   tell(lead: string, text: string, sendId: string): Promise<void>;
   /** Ferretry's own item, in words, for a ferret with nobody live above it (a question: never a number or a value). Total. */
@@ -105,7 +105,7 @@ export interface PhoneApprovalDependencies {
 interface Held {
   approval: PhoneApproval;
   /** Set when this ferret works by itself (no push was sent): who is above it, so an expiry says so once. */
-  byItself?: { readonly lead?: string } | undefined;
+  byItself?: { readonly lead?: string; readonly unreadable?: true } | undefined;
   /** The lead that asked on behalf of this ferret, if any: it may wait on the approval, state only. */
   readonly askedBy?: string;
   readonly askId: string;
@@ -267,7 +267,9 @@ export class PhoneApprovalService {
       .record({ event: 'phone-approval.raised', actor: { kind: 'agent' }, approval: kept.approval })
       .catch(() => undefined);
     // A ferret that works by itself sends no push: the card stands, and its lead hears of it once.
-    const by = await this.deps.reach?.byItself(ferret).catch((): { readonly lead?: string } => ({}));
+    const by = await this.deps.reach
+      ?.byItself(ferret)
+      .catch((): { readonly lead?: string; readonly unreadable?: true } => ({ unreadable: true }));
     kept.byItself = by;
     if (by === undefined) await this.buzz(kept);
     else if (askedBy === undefined) await this.tellLead(kept, by.lead);
@@ -289,7 +291,10 @@ export class PhoneApprovalService {
   }
 
   /** The approval ran out unanswered: nothing ends unseen. Its lead is told once; with nobody above, Ferretry's item says it in words. Never a number. Total. */
-  private async expiredAlone(held: Held, lead: string | undefined): Promise<void> {
+  private async expiredAlone(held: Held, by: { readonly lead?: string; readonly unreadable?: true }): Promise<void> {
+    // A ferret nobody could read: nothing is raised for it.
+    if (by.unreadable === true) return;
+    const lead = by.lead;
     const words = phoneApprovalWords(held.approval);
     if (lead !== undefined) {
       await this.deps.reach
@@ -568,7 +573,7 @@ export class PhoneApprovalService {
     await this.deps.push.clear(sessionId, held.approval.id).catch(() => undefined);
     for (const wake of held.waiters) wake();
     held.waiters.clear();
-    if (state === 'timed-out' && held.byItself !== undefined) await this.expiredAlone(held, held.byItself.lead);
+    if (state === 'timed-out' && held.byItself !== undefined) await this.expiredAlone(held, held.byItself);
     if (state === 'refused')
       await this.deps.notifier
         ?.tell(

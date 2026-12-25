@@ -757,6 +757,15 @@ describe('a ferret that works by itself sends the owner no push, and its lead is
     should(JSON.stringify(w.passedOn)).not.containEql('77');
   });
 
+  it('should raise nothing and say nothing when a ferret nobody could read runs out, and send no push', async () => {
+    const w = await phoneWorld({ reach: 'unreadable', callsign: 'Willow' });
+    await w.raiseBrowser(FERRET, { waitSeconds: 30 });
+    await w.time.advance(36_000);
+    should(w.pushes).eql([]);
+    should(w.leadTold).eql([]);
+    should(w.passedOn).eql([]);
+  });
+
   it('should send no push and tell nobody when no live ferret is above, or when the rule cannot be read', async () => {
     for (const reach of [{}, 'unreadable'] as const) {
       const w = await phoneWorld({ reach });

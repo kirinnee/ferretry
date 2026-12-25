@@ -265,7 +265,7 @@ export class InputAsksAdapter implements InputAgendaPort {
   async expired(sessionId: string, card: InputCard, id: AgendaId): Promise<void> {
     try {
       const reach = await this.asks.ownerReach?.(sessionId);
-      if (card.askedBy !== undefined || reach === undefined || reach.allowed) return;
+      if (card.askedBy !== undefined || reach === undefined || reach.allowed || reach.unreadable === true) return;
       const words = clipAtWord(oneLine(card.ask), QUESTION_LENGTH);
       if (reach.leadId !== undefined) {
         await this.asks

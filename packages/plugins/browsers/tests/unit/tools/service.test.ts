@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fixedClock } from '@ferretry/kernel/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
-import { type OwnerReachView, PASSED_ON } from '@ferretry/core-vault/contract';
+import { COULD_NOT_PASS_ON, type OwnerReachView } from '@ferretry/core-vault/contract';
 import should from 'should';
 import { pageTarget } from '../../../daemon/pages/acts.ts';
 import type { BrowserActGuard } from '../../../daemon/pages/service.ts';
@@ -1667,7 +1667,7 @@ describe('a ferret that works by itself does not hand a page to the owner', () =
     const refused = await refusal(
       w.tools.call(agent, { tool: 'browser.ask_owner', name: 'app', message: 'solve the check' }),
     );
-    should(refused.message).equal(PASSED_ON);
+    should(refused.message).equal(alone.sentence);
     should(w.passedOn).have.length(1);
     should(w.passedOn[0]?.ferret).equal('s1');
     should(w.passedOn[0]?.question).containEql('%browser:app');
@@ -1680,7 +1680,7 @@ describe('a ferret that works by itself does not hand a page to the owner', () =
     const failing = await harness({ reach: alone, pass: 'fails' });
     await failing.tools.call(agent, { tool: 'browser.open', name: 'app' });
     const said = await refusal(failing.tools.call(agent, { tool: 'browser.ask_owner', name: 'app' }));
-    should(said.message).equal(alone.sentence);
+    should(said.message).equal(COULD_NOT_PASS_ON);
   });
 
   it("refuses the page tool's hand-over (what browser_ask_owner calls) too", async () => {

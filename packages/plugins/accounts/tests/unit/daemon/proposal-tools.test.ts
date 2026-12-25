@@ -1,5 +1,5 @@
 import { describe, it } from 'bun:test';
-import { type OwnerReachView, PASSED_ON } from '@ferretry/core-vault/contract';
+import { type OwnerReachView } from '@ferretry/core-vault/contract';
 import type { ToolHandler } from '@ferretry/kernel/manifest';
 import should from 'should';
 import { LoginEntryError } from '../../../daemon/lib/accounts.ts';
@@ -310,7 +310,7 @@ describe('a ferret that works by itself does not propose a recipe to the owner',
     });
     const answer = await w.run(w.tools.account_propose, PROPOSE);
     should(answer.isError).equal(true);
-    should(answer.text).equal(PASSED_ON);
+    should(answer.text).equal('No ferret above you can pass it on.');
     should(w.seen.passed).have.length(1);
     should(w.seen.passed[0]?.question).containEql(SIGN_IN);
     should(w.seen.recipes).eql([]);

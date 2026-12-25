@@ -5,7 +5,7 @@ import should from 'should';
 import { meetsRules, parsePasswordRules } from '../../../../daemon/lib/generator.ts';
 import type { PasswordChanges } from '../../../../daemon/lib/change-password/service.ts';
 import { changePasswordToolHandler, changePasswordWords } from '../../../../daemon/lib/change-password/tool.ts';
-import { type OwnerReachView, PASSED_ON } from '@ferretry/core-vault/contract';
+import { type OwnerReachView } from '@ferretry/core-vault/contract';
 import { account, everything, GITHUB, listing, OLD, settle, world } from './world.ts';
 
 describe('a ferret asks', () => {
@@ -424,7 +424,7 @@ describe('the tool, for a ferret that works by itself', () => {
       account: 'GitHub work',
     });
     should(answer.isError).be.true();
-    should(answer.text).equal(PASSED_ON);
+    should(answer.text).equal('You work by yourself, and no ferret above you can pass it on.');
     should(passed).have.length(1);
     should(passed[0]?.question).containEql('GitHub work');
     should(w.raised).eql([]);

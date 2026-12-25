@@ -260,6 +260,9 @@ describe('the adapter tells the nearest live lead once and raises nothing else',
     should(none.told).eql([]);
     should(none.passed).have.length(1);
     should(none.passed[0]?.question).containEql('has NOT been done');
+    const unreadable = adapter({ allowed: false, sentence: 'x', interactiveAbove: false, unreadable: true });
+    await unreadable.adapter.expired('helper-1', CARD, ID);
+    should([unreadable.told, unreadable.passed]).eql([[], []]);
     const allowed = adapter({ allowed: true } as OwnerReach);
     await allowed.adapter.expired('helper-1', CARD, ID);
     should([allowed.told, allowed.passed]).eql([[], []]);

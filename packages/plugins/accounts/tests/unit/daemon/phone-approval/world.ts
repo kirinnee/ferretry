@@ -181,7 +181,11 @@ export async function phoneWorld(options: WorldOptions = {}) {
       : {
           reach: {
             byItself: async () =>
-              options.reach === 'own' ? undefined : options.reach === 'unreadable' ? {} : options.reach,
+              options.reach === 'own'
+                ? undefined
+                : options.reach === 'unreadable'
+                  ? { unreadable: true as const }
+                  : options.reach,
             tell: async (lead: string, text: string, sendId: string) => {
               leadTold.push({ lead, text, sendId });
             },

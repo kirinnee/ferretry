@@ -495,6 +495,7 @@ export default implementDaemon(manifest, {
           sentence:
             "You can't ask the owner just now: who you are cannot be read. Tell your lead instead, or try again shortly.",
           interactiveAbove: false,
+          unreadable: true as const,
         },
       passToOwner: async (ferret, question) => {
         const pass = ctx.needs.asks.passToOwner;
