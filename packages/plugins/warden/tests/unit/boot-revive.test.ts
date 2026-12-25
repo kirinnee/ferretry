@@ -760,3 +760,27 @@ test('a computer restart is still held when memory, the disk or the internet hol
   await w.run(w.mount(), [...w.current.values()], NOW + 61_000);
   expect(w.starts).toEqual([]);
 });
+
+test('a revive after a computer restart is not added to the ferret’s streak of crashes', async () => {
+  const w = await world();
+  const streak = { times: [at(-300_000), at(-200_000)] };
+  w.setMemory({
+    ...EMPTY_REVIVE_STATE,
+    sessions: { a: { revivedAt: at(-200_000), attempts: 2, crashRevives: 2, streak } },
+  });
+
+  await w.run();
+
+  expect(w.starts).toEqual(['a']);
+  expect(w.memory().sessions.a?.streak).toEqual(streak);
+  expect(w.memory().sessions.a?.attempts).toBe(3);
+});
+
+test('a first revive after a computer restart starts no streak at all', async () => {
+  const w = await world();
+
+  await w.run();
+
+  expect(w.starts).toEqual(['a']);
+  expect(w.memory().sessions.a?.streak).toBeUndefined();
+});

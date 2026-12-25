@@ -43,6 +43,7 @@ import {
   AWAY_CAP_MS,
   breakerVerdict,
   BUSY_WORD_AFTER_MS,
+  byRestart,
   causeKey,
   causeText,
   classifyEnd,
@@ -60,6 +61,7 @@ import {
   type ReviveCause,
   type ReviveEvent,
   type ReviveRefusal,
+  type ReviveSessionRecord,
   type ReviveState,
   type ReviveSubject,
   reviveMessage,
@@ -280,7 +282,7 @@ export class WardenReviveService {
     await this.tellEnded(found.ended);
     // Every death seen (handled or not) is remembered on its wave, so a wave whose members die across several sweeps still counts whole.
     const breakerDeaths = found.subjects.filter(subject => state.refused[`breaker:${deathKey(subject)}`] === undefined);
-    state = noteDiedAgain(state, breakerDeaths);
+    state = noteDiedAgain(state, breakerDeaths, nowMs);
     const fresh = found.subjects.filter(
       subject => subject.cause.kind === 'reboot' || state.refused[deathKey(subject)] === undefined,
     );
@@ -871,7 +873,7 @@ export class WardenReviveService {
             attempts: (previous?.attempts ?? 0) + 1,
             recent: [...revivesInCapWindow(previous, nowMs), at],
             crashRevives: previous?.crashRevives ?? 0,
-            streak: withRevive(previous?.streak, planned.login, at),
+            ...streakAfter(previous, planned, at),
             ...(previous?.capNoticedAt === undefined ? {} : { capNoticedAt: previous.capNoticedAt }),
           },
         },
@@ -949,7 +951,7 @@ export class WardenReviveService {
             revivedAt: at,
             attempts,
             recent: [...revivesInCapWindow(previous, nowMs), at],
-            streak: withRevive(previous?.streak, planned.login, at),
+            ...streakAfter(previous, planned, at),
             crashRevives: (previous?.crashRevives ?? 0) + (planned.cause.kind === 'agent_crashed' ? 1 : 0),
             // The cap notice is once per ferret per hour: a revive that rolls the cap window forward must not forget it.
             ...(previous?.capNoticedAt === undefined ? {} : { capNoticedAt: previous.capNoticedAt }),
@@ -988,4 +990,17 @@ function leftWhy(why: ReviveRefusal, state: ReviveState, sessionId: string, nowM
     return { code: 'breaker_open', ...(state.breaker === undefined ? {} : { until: state.breaker.until }) };
   if (why.startsWith('refused:')) return { code: 'refused', reason: why.slice('refused:'.length) };
   return { code: why as Exclude<ReviveRefusal, 'hourly_cap' | 'breaker_open' | `refused:${string}`> };
+}
+
+/**
+ * The streak of crashes a ferret is in after this revive. A revive after a computer restart is no crash of its own, so it is
+ * not added: the streak stays as it was (and absent stays absent), and three quick restarts never reach the move.
+ */
+function streakAfter(
+  previous: ReviveSessionRecord | undefined,
+  planned: ReviveSubject,
+  at: string,
+): Pick<ReviveSessionRecord, 'streak'> {
+  if (byRestart(planned)) return previous?.streak === undefined ? {} : { streak: previous.streak };
+  return { streak: withRevive(previous?.streak, planned.login, at) };
 }
