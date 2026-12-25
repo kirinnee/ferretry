@@ -85,7 +85,7 @@ describe('one of the four that nobody else has looked at', () => {
     for (const risk of [
       'Nothing is deleted.',
       'No list is thrown away for good.',
-      'It does not remove any notes.',
+      'It never throws the old list away.',
       'The old button is removed from the page.',
       'The menu is dropped on small screens.',
       'It removes the notes column.',
