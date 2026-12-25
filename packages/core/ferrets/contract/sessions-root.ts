@@ -50,3 +50,12 @@ export const FERRET_READABLE_FOLDERS = Object.freeze([
 export function ferretTurnFile(turn: number): string {
   return `${FERRET_TURNS_FOLDER}/${ferretTurnFileName(turn)}`;
 }
+
+/**
+ * The ferret's own session folder (absolute) as a launch's readable folders name it: the parent of its `turns` folder. `undefined`
+ * when the launch handed none, so a text that names a file there says so instead of guessing a path.
+ */
+export function ferretSessionFolderOf(readable: readonly string[] | undefined): string | undefined {
+  const turns = readable?.find(folder => folder.endsWith(`/${FERRET_TURNS_FOLDER}`));
+  return turns === undefined ? undefined : turns.slice(0, -(FERRET_TURNS_FOLDER.length + 1));
+}
