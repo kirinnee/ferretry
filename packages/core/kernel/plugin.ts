@@ -52,7 +52,7 @@ export const PluginsConfig = defineConfig({
   axis: 'configure',
   personOnly: true,
   loosens: (before, after) =>
-    (after.work === 'on' && before?.work !== 'on' ? ['turns work on (Board and Agenda start)'] : [])
+    (after.work === 'on' && before?.work !== 'on' ? ['turns work on (Board, Agenda and Topics start)'] : [])
       .concat(
         before?.simple === 'on' && after.simple !== 'on' ? ['turns simple mode off (every plugin starts again)'] : [],
       )

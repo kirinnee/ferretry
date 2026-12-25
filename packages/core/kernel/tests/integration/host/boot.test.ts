@@ -558,7 +558,7 @@ describe('config/plugins.yaml `work`: the one switch for Board and Agenda (O8-14
      * A daemon on a home that carries a pre-P2 accepted graph (Board and Agenda in it) and a plugins.yaml that strands
      * an UNRELATED plugin (Pulls needs Accounts, which the file turns off), so boot takes the recovery path.
      */
-    async function recovering(yaml: string, confirmedWorkOn = false, withTopics = false) {
+    async function recovering(yaml: string, confirmedWorkOn = false, withTopics = false, namedInSet = false) {
       const home = await freshHome();
       // a home is only made by a boot, so it is booted bare once and then given the pre-P2 files
       const bare = await bootRaw(home, ownerJudge(), []);
@@ -568,7 +568,7 @@ describe('config/plugins.yaml `work`: the one switch for Board and Agenda (O8-14
       await mkdir(`${home}/state/kernel`, { recursive: true });
       await writeFile(
         `${home}/state/kernel/plugins-accepted.json`,
-        `${JSON.stringify({ format: 1, enabled: ['accounts', 'agenda', 'board', 'gate', 'pulls', 'voice'] })}\n`,
+        `${JSON.stringify({ format: 1, enabled: ['accounts', 'agenda', 'board', 'gate', 'pulls', 'voice', ...(namedInSet ? ['topics'] : [])] })}\n`,
       );
       await writeFile(`${home}/config/plugins.yaml`, yaml);
       const accounts = definePlugin({
@@ -615,7 +615,6 @@ describe('config/plugins.yaml `work`: the one switch for Board and Agenda (O8-14
                     api: 5,
                     core: false,
                     kinds: [],
-                    chatSet: true,
                   }),
                   { build: () => ({}) },
                 ),
@@ -666,21 +665,33 @@ describe('config/plugins.yaml `work`: the one switch for Board and Agenda (O8-14
       expect(agenda).toBe(404);
     });
 
-    // Until step 7 no home loses topics by itself: an accepted set an older build wrote does not name them, and only the owner's own line turns them off.
-    test('topics are not in the accepted set an older build wrote, and no line turns them off: they stay ON', async () => {
-      const { topics } = await recovering('plugins:\n  accounts: off\n', false, true);
+    // No home with `work: on` loses topics by itself: an accepted set an older build wrote does not name them, and only the owner's own line turns them off.
+    test('`work: on`, topics not in the accepted set an older build wrote, and no line turns them off: they stay ON', async () => {
+      const { topics } = await recovering('work: on\nplugins:\n  accounts: off\n', true, true);
       expect(topics).toBe('serving');
     });
 
+    test('topics ride the work switch: with no `work: on` they are off on the recovered set, as Board and Agenda are', async () => {
+      const { topics } = await recovering('plugins:\n  accounts: off\n', false, true);
+      expect(topics).toBe('off');
+    });
+
     test('the owner\u2019s own line `topics: off` keeps them off, and any other plugin missing from that set stays off as before', async () => {
-      const { topics, host } = await recovering('plugins:\n  accounts: off\n  topics: off\n', false, true);
+      const { topics, host } = await recovering('work: on\nplugins:\n  accounts: off\n  topics: off\n', true, true);
       expect(topics).toBe('off');
       expect(host.plugins.get('voice')?.status).not.toBe('serving');
     });
 
-    test('simple mode (no work: on) keeps topics on, even on the recovered set', async () => {
+    test('his own `topics: off` wins even over an accepted set that names topics (a fall back never turns them on against his word)', async () => {
+      const { topics } = await recovering('work: on\nplugins:\n  accounts: off\n  topics: off\n', true, true, true);
+      expect(topics).toBe('off');
+      const named = await recovering('work: on\nplugins:\n  accounts: off\n', true, true, true);
+      expect(named.topics).toBe('serving');
+    });
+
+    test('simple mode keeps only the chat set: topics are no longer in it, so they are off on the recovered set', async () => {
       const { topics } = await recovering('simple: on\nplugins:\n  accounts: off\n', false, true);
-      expect(topics).toBe('serving');
+      expect(topics).toBe('off');
     });
 
     test('`work: on`: the recovered set keeps Board and Agenda, as before', async () => {
@@ -707,7 +718,7 @@ describe('config/plugins.yaml `work`: the one switch for Board and Agenda (O8-14
   test('turning `work` on is a held loosening; turning it off, or leaving it, is not', async () => {
     const { PluginsConfig } = await import('../../../plugin.ts');
     expect(PluginsConfig.loosens(undefined, { work: 'on', plugins: {} })).toEqual([
-      'turns work on (Board and Agenda start)',
+      'turns work on (Board, Agenda and Topics start)',
     ]);
     expect(PluginsConfig.loosens({ plugins: {} }, { work: 'on', plugins: {} })).toHaveLength(1);
     expect(PluginsConfig.loosens({ work: 'off', plugins: {} }, { work: 'on', plugins: {} })).toHaveLength(1);

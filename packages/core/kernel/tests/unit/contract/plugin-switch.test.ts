@@ -6,7 +6,6 @@ import {
   parsePluginsFile,
   PluginSwitchAnswerSchema,
   PluginSwitchBodySchema,
-  offNotYetSentence,
   planSwitch,
   SIMPLE_MODE_ON_NOTE,
   SimpleModePlanSchema,
@@ -55,19 +54,20 @@ describe('planSwitch', () => {
     });
     expect(plan).toEqual({ kind: 'refused', refusal: { kind: 'core', title: 'GATE' } });
   });
-  test('topics cannot be turned off yet, even when the person confirmed everything; turning them on is fine', () => {
-    const base = { graph, running: running({}), withDependents: true, withNeeds: true } as const;
-    expect(planSwitch({ ...base, subject: subject('topics'), to: 'off' })).toEqual({
-      kind: 'refused',
-      refusal: { kind: 'not-yet', title: 'TOPICS' },
-    });
-    expect(planSwitch({ ...base, subject: subject('topics'), to: 'on' })).toMatchObject({
+  test('topics ride the work switch: turning them on says all three, turning them off says only them', () => {
+    const base = { graph, running: running({}), withDependents: false, withNeeds: false } as const;
+    expect(planSwitch({ ...base, subject: subject('topics'), to: 'on' })).toEqual({
       kind: 'ok',
       ids: ['topics'],
+      shown: ['board', 'agenda', 'topics'],
+      together: true,
     });
-    expect(offNotYetSentence('Topics')).toBe(
-      'Topics cannot be turned off yet: Agenda and Board still read them, and this switch opens once they work without them.',
-    );
+    expect(planSwitch({ ...base, subject: subject('topics'), to: 'off' })).toEqual({
+      kind: 'ok',
+      ids: ['topics'],
+      shown: ['topics'],
+      together: false,
+    });
   });
   test('off: what is running and needs it is named first; confirmed, it goes along; stopped ones are not named', () => {
     const base = {
@@ -110,12 +110,12 @@ describe('planSwitch', () => {
       ids: ['mid'],
     });
   });
-  test('turning either work plugin on says both, because Work comes on as one; off says only the one', () => {
+  test('turning any work plugin on says all three, because Work comes on as one; off says only the one', () => {
     const base = { graph, running: running({}), withDependents: false, withNeeds: false } as const;
     expect(planSwitch({ ...base, subject: subject('board'), to: 'on' })).toEqual({
       kind: 'ok',
       ids: ['board'],
-      shown: ['board', 'agenda'],
+      shown: ['board', 'agenda', 'topics'],
       together: true,
     });
     expect(planSwitch({ ...base, subject: subject('agenda'), to: 'off' })).toMatchObject({

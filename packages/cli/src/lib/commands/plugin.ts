@@ -3,7 +3,6 @@ import { DaemonRefusal, EXIT, errorText, ShellError } from '../errors.ts';
 import { renderTable } from '../render.ts';
 import type { PluginInventory } from '../world.ts';
 import {
-  offNotYetSentence,
   planSwitch,
   SIMPLE_MODE_ON_NOTE,
   simpleModeOf,
@@ -140,7 +139,7 @@ function switchedText(
   return edit.kind === 'text' ? edit.text : undefined;
 }
 
-/** The plugins' titles as a sentence: "Board and Agenda". */
+/** The plugins' titles as a sentence: "Board, Agenda and Topics". */
 const titleList = (ctx: ShellContext, ids: readonly string[]): string => {
   const titles = ids.map(id => ctx.world.registry.plugins.find(entry => entry.id === id)?.facts.title ?? id);
   return titles.length < 2
@@ -287,7 +286,7 @@ async function writePlugins(
   to: 'on' | 'off',
 ): Promise<number> {
   const { io, identity } = ctx.world;
-  // Turning one work plugin on turns Work on, so Board and Agenda both start; only `ids` are checked afterwards.
+  // Turning one work plugin on turns Work on, so Board, Agenda and Topics all start; only `ids` are checked afterwards.
   const { ids, shown, together } = plan;
   for (let attempt = 0; ; attempt += 1) {
     const file = await readFile(ctx, PLUGINS_FILE);
@@ -355,7 +354,6 @@ async function switchPlugin(ctx: ShellContext, to: 'on' | 'off'): Promise<number
       throw new ShellError(
         `${entry.facts.title} is a core piece; core pieces cannot be turned ${to === 'off' ? 'off' : 'on or off'}`,
       );
-    if (refusal.kind === 'not-yet') throw new ShellError(offNotYetSentence(entry.facts.title));
     if (refusal.kind === 'needed-by')
       throw new ShellError(
         `${entry.facts.title} is needed by ${refusal.ids.join(', ')}; turning it off stops them too. Run \`${binary} plugin off ${id} --with-dependents\` to confirm.`,
