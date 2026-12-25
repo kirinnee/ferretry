@@ -6,7 +6,7 @@
 import { describe, expect, test } from 'bun:test';
 import { DaemonClient } from '../../../src/client/daemon-client.ts';
 import { fullJitter, JITTER_FLOOR_MS } from '../../../src/client/link-patience.ts';
-import { CORE, FakeTransport, inventoryOf, json } from './fixtures.ts';
+import { CORE, FakeTransport, inventoryOf, json, surface } from './fixtures.ts';
 import { holdPageTime } from '../../support/page-time.ts';
 
 const { wait, until } = holdPageTime();
@@ -101,6 +101,57 @@ describe('an unreadable list is asked again at once', () => {
     stopped.retryNow();
     await wait(30);
     expect(pluginReads(down)).toBe(1);
+  });
+});
+
+describe('one session answers in the order it was asked', () => {
+  const NOTES = surface('notes', { routes: ['GET /v1/notes/badge', 'GET /v1/notes/kinds', 'GET /v1/notes'] });
+  const surfaces = [...CORE, NOTES];
+  /** Every read of the page waits for the plugin list; `list` answers it. */
+  function opening(entries: unknown) {
+    let list: () => void = () => {};
+    const transport = new FakeTransport(request =>
+      request.path === '/v1/plugins'
+        ? new Promise(resolve => {
+            list = () => resolve(json(entries));
+          })
+        : json({}),
+    );
+    const client = new DaemonClient({ transport, surfaces, rereadAfterMs: [] });
+    const started = client.start();
+    const sent = (): string[] =>
+      transport.requests.map(request => request.path).filter(path => path.startsWith('/v1/notes'));
+    return { client, sent, answer: async () => (list(), await started) };
+  }
+
+  test('what the screen reads leaves before the background reads that waited longer', async () => {
+    const { client, sent, answer } = opening(inventoryOf(surfaces));
+    const behind = client.forPackage('notes', { origin: 'background' });
+    const screen = client.forPackage('notes');
+    const reads = [
+      behind.call('GET /v1/notes/badge'),
+      behind.conditional('GET /v1/notes/kinds', {}),
+      screen.conditional('GET /v1/notes', {}),
+    ];
+    await wait(1);
+    expect(sent()).toEqual([]); // nothing leaves before the list
+    await answer();
+    await Promise.all(reads);
+    expect(sent()).toEqual(['/v1/notes', '/v1/notes/badge', '/v1/notes/kinds']);
+    client.stop();
+  });
+
+  test('a background read that stepped back is still refused for a plugin that is off, and never sent', async () => {
+    const { client, sent, answer } = opening(inventoryOf(surfaces, { notes: { on: false } }));
+    const read = client.forPackage('notes', { origin: 'background' }).call('GET /v1/notes/badge');
+    const refused = read.then(
+      () => 'answered',
+      (error: { readonly code?: string }) => error.code,
+    );
+    await answer();
+    expect(await refused).toBe('plugin_paused');
+    expect(sent()).toEqual([]);
+    client.stop();
   });
 });
 
