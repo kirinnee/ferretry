@@ -576,6 +576,22 @@ describe('nothing may be lost in git', () => {
     expect(refs(f.folder, 'refs/ferretry/loops/F12/g1/try-*')).toEqual(['refs/ferretry/loops/F12/g1/try-2']);
   });
 
+  test('a run with no folder is closed as done even when the lead’s folder cannot be reached any more', async () => {
+    const f = fixture();
+    expect(await f.tries.close({ ...f.run, folder: join(f.home, 'archived-lead') })).toEqual({ ok: true, value: {} });
+    const folder = await opened(f);
+    writeFileSync(join(folder.path, 'x.txt'), 'x\n');
+    expect((await folder.reset(2)).ok).toBe(true);
+    await f.tries.close(f.run);
+    // The folder is gone, the lead is not reachable: still done, and the repository is not read.
+    expect(await f.tries.close({ ...f.run, folder: join(f.home, 'archived-lead') })).toEqual({ ok: true, value: {} });
+    // The same folder that stands and cannot be reached is NOT done: nothing could be saved.
+    const standing = await opened(f);
+    const lost = await f.tries.close({ ...f.run, folder: join(f.home, 'archived-lead') });
+    expect(lost.ok).toBe(false);
+    expect(existsSync(standing.path)).toBe(true);
+  });
+
   test('a repository the builder cloned inside the folder is left at a reset, never wiped', async () => {
     const f = fixture();
     const folder = await opened(f);

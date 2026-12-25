@@ -284,8 +284,12 @@ export function triesAdapter(host: TriesHost): Tries {
     close: async run => {
       try {
         if (!checkRun(run).ok) return ok({});
+        // Look for the folder first: one that is not there needs nothing saved, so a lead that cannot be reached any more
+        // (archived) is no reason to say a folder that does not exist stays.
+        const dir = folderOf(run);
+        const there = dir.ok && (await host.worktrees().lstat(dir.value)) !== undefined;
         const at = reach(run);
-        if (!at.ok) return err(at.error);
+        if (!at.ok) return there ? err(at.error) : ok({});
         return await dropFolder(at.value, run);
       } catch (error) {
         return err(`the folder could not be taken away: ${String(error).slice(0, 200)}`);
