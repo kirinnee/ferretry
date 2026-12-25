@@ -814,7 +814,8 @@ describe('a pipe in a typed message is not a box frame', () => {
 
   it('should still show the typed text to the payload proof: a message ending in a pipe is its own text', () => {
     const frame = claude('❯ run a | b |');
-    should(showsPayload(composerInput(read(frame) as NonNullable<ReturnType<typeof read>>), 'run a | b |')).be.true();
+    const reading = readComposer(frame, { x: 15, y: 1 });
+    should(showsPayload(composerInput(reading), 'run a | b |')).be.true();
   });
 
   it("should keep a pipe at the wrap in Codex's composer too (`›`, no rule under the box)", () => {
