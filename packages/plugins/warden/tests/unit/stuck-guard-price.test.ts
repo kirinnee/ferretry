@@ -61,6 +61,14 @@ const stuckEstimate = async (): Promise<number> => {
   return (Math.ceil(JSON.stringify(rig.sent[0]?.body).length / 3) / 1_000_000) * 100;
 };
 
+/** A stuck asker and the ONE stop over the same state, as the feature builds them (060-stuck-ladder). */
+const oneStopFor = (ports: ConstructorParameters<typeof WardenStuckAsker>[0]) => {
+  let stop: SpendStop | undefined;
+  const asker: WardenStuckAsker = new WardenStuckAsker({ ...ports, spend: { claim: async chars => await stop?.claim(chars) } });
+  stop = new SpendStop({ day: async () => await asker.day(), write: async cost => await asker.noteSpend(cost) });
+  return { asker, stop };
+};
+
 /** The stop whose hour's share (a quarter) has exactly this much room: an ask of 1x fits once, of 2x never twice. */
 const stopWithHourRoom = (hourRoomUsd: number): number => hourRoomUsd / 0.25;
 
@@ -144,16 +152,18 @@ describe('the first ask is no exception to the stop', () => {
       fleet: [session({ id: 's1' })],
       guardPort: rig.guard,
     });
-    const asker = new WardenStuckAsker(subject.ports);
+    const { asker, stop } = oneStopFor(subject.ports);
 
     // Act
     for (let index = 0; index < 4; index += 1) {
       const answer = await asker.ask(look);
       if (answer.judgement !== undefined) await asker.note(answer.judgement);
     }
+    await stop.idle();
 
     // Assert
     expect(rig.sent).toHaveLength(1);
+    expect(subject.state().triageDay?.jevUsd ?? 0).toBeGreaterThan(0);
   });
 
   it('should send one when two ask at the same moment with room for one', async () => {
@@ -164,11 +174,12 @@ describe('the first ask is no exception to the stop', () => {
       fleet: [session({ id: 's1' })],
       guardPort: rig.guard,
     });
-    const asker = new WardenStuckAsker(subject.ports);
+    const { asker, stop } = oneStopFor(subject.ports);
 
     // Act
     const answers = await Promise.all([asker.ask(look), asker.ask(look)]);
     for (const answer of answers) if (answer.judgement !== undefined) await asker.note(answer.judgement);
+    await stop.idle();
 
     // Assert
     expect(rig.sent).toHaveLength(1);
@@ -306,21 +317,42 @@ describe('ONE daily dollar stop for every ask to Jev', () => {
       readonly exclusive?: <T>(work: () => Promise<T>) => Promise<T>;
       /** The decision's call stays out until this resolves: an ask on its way. */
       readonly hold?: Promise<void>;
+      /** The stuck question's call, the sweep's big check and the stuck question's redactor stay out until these resolve. */
+      readonly gates?: { readonly stuck?: Promise<void>; readonly sweep?: Promise<void>; readonly redactor?: Promise<void> };
+      readonly fleet?: ReturnType<typeof session>[];
     } = {},
   ) => {
     const rig = wired(withoutUsage);
+    const claimed: { readonly lane: string; readonly chars: number }[] = [];
+    let stop: SpendStop | undefined;
+    /** The one stop, as each lane reaches it; what each lane claims is written down. */
+    const through = (lane: string) => ({
+      claim: async (chars: number) => {
+        claimed.push({ lane, chars });
+        return await stop?.claim(chars);
+      },
+    });
+    // The real guard of the feature's wiring, its call held on a gate: the stuck question's and the sweep's are told apart by their question.
+    const gated = ((settings: unknown) => {
+      const real = (rig.guard as unknown as (s: unknown) => { judge(set: { questions: { id: string }[] }): Promise<unknown> })(settings);
+      return {
+        judge: async (set: { questions: { id: string }[] }) => {
+          await (set.questions.some(question => question.id === STUCK_QUESTION.id) ? options.gates?.stuck : options.gates?.sweep);
+          return await real.judge(set);
+        },
+      };
+    }) as never;
     const subject = harness({
       config: enabled({
         layers: { jev: true, llm: true },
         caps: { ...enabled().caps, jevUsdPerDay },
         guard: { ...enabled().guard, usdPerMillionInputTokens: 100 },
       }),
-      fleet: [session({ id: 's1' })],
-      guardPort: rig.guard,
+      fleet: options.fleet ?? [session({ id: 's1' })],
+      guardPort: gated,
+      spend: through('sweep'),
     });
     // The two lanes see each other's asks on their way, as the feature wires them (060-stuck-ladder).
-    let stopOfDecisions: SpendStop | undefined;
-    const asker = new WardenStuckAsker({ ...subject.ports, decisionsOnItsWay: () => stopOfDecisions?.onItsWay() ?? 0 });
     const sentByDecisions: string[] = [];
     const decisions = new WardenDecisions({
       config: () => ({ enabled: true }),
@@ -337,17 +369,50 @@ describe('ONE daily dollar stop for every ask to Jev', () => {
       budget: new CallBudget(() => NOW),
       warn: () => undefined,
     });
-    const stop = new SpendStop({
+    const asker: WardenStuckAsker = new WardenStuckAsker({
+      ...subject.ports,
+      spend: through('stuck'),
+      redactor: {
+        batch: async work => {
+          await options.gates?.redactor;
+          return await subject.ports.redactor.batch(work);
+        },
+      },
+    });
+    stop = new SpendStop({
       day: options.day ?? (async () => await asker.day()),
       write: async cost =>
         await (options.exclusive ?? (async work => await work()))(async () => await asker.noteSpend(cost)),
-      others: () => asker.onItsWay(),
     });
-    stopOfDecisions = stop;
-    decisions.bindSpend(stop);
+    decisions.bindSpend(through('decision'));
     const ask = async () =>
       await decisions.decide({ case: 'watch', text: 'build', context: { question: 'Wake the lead?', facts: {} } });
-    return { rig, subject, asker, sentByDecisions, ask, stop };
+    const runSweep = async () => await subject.service.run({ force: false });
+    return { rig, subject, asker, sentByDecisions, ask, stop, claimed, runSweep };
+  };
+
+  /** What one ask of each lane is estimated at (its length, at the price of 100), measured with a stop that has room. */
+  const laneEstimates = async () => {
+    const probe = rigOneStop(100, decisionReply, { fleet: [triageable('s1')] });
+    await probe.runSweep();
+    await probe.asker.ask(look);
+    await probe.ask();
+    await probe.stop.idle();
+    const of = (lane: string) => {
+      const chars = probe.claimed.find(claim => claim.lane === lane)?.chars ?? 0;
+      return (Math.ceil(chars / 3) / 1_000_000) * 100;
+    };
+    return { sweep: of('sweep'), stuck: of('stuck'), decision: of('decision') };
+  };
+  const until = async (done: () => boolean) => {
+    for (let index = 0; index < 1_000 && !done(); index += 1) await new Promise(resolve => setTimeout(resolve, 0));
+  };
+  const gate = () => {
+    let open: () => void = () => undefined;
+    const closed = new Promise<void>(resolve => {
+      open = resolve;
+    });
+    return { closed, open };
   };
 
   /** What one decision is estimated at (the length of what is sent at the price of 100), measured with a stop that has room. */
@@ -465,6 +530,95 @@ describe('ONE daily dollar stop for every ask to Jev', () => {
 
     // Assert
     expect(rig.sent.length + sentByDecisions.length).toBe(1);
+  });
+
+  it('should make the other two lanes wait while the sweep’s big check is on its way with the last room', async () => {
+    // Arrange: room for the sweep's check and half of the smaller of the others
+    const e = await laneEstimates();
+    const held = gate();
+    const r = rigOneStop(stopWithHourRoom(e.sweep + 0.5 * Math.min(e.stuck, e.decision)), decisionReply, {
+      fleet: [triageable('s1')],
+      gates: { sweep: held.closed },
+    });
+
+    // Act: the check has its room and is out; the other two ask meanwhile
+    const sweeping = r.runSweep();
+    await until(() => r.claimed.some(claim => claim.lane === 'sweep'));
+    const stuck = await r.asker.ask(look);
+    const decided = await r.ask();
+    held.open();
+    await sweeping;
+    await r.stop.idle();
+
+    // Assert
+    expect(stuck).toEqual({ verdict: 'unavailable' });
+    expect(decided).toBeNull();
+    expect(r.sentByDecisions).toHaveLength(0);
+    expect(r.rig.sent).toHaveLength(1);
+  });
+
+  it('should make the sweep’s big check wait while a decision on its way takes the last room', async () => {
+    // Arrange
+    const e = await laneEstimates();
+    const held = gate();
+    const r = rigOneStop(stopWithHourRoom(e.decision + 0.5 * Math.min(e.sweep, e.stuck)), decisionReply, {
+      fleet: [triageable('s1')],
+      hold: held.closed,
+    });
+
+    // Act
+    const deciding = r.ask();
+    await until(() => r.sentByDecisions.length > 0);
+    await r.runSweep();
+    held.open();
+    await deciding;
+    await r.stop.idle();
+
+    // Assert: the check was not sent and is said once on the page
+    expect(r.rig.sent).toHaveLength(0);
+    expect(r.subject.state().jevCapSkips ?? []).toHaveLength(1);
+  });
+
+  it('should make the sweep’s big check wait while a stuck question on its way takes the last room', async () => {
+    // Arrange
+    const e = await laneEstimates();
+    const held = gate();
+    const r = rigOneStop(stopWithHourRoom(e.stuck + 0.5 * Math.min(e.sweep, e.decision)), decisionReply, {
+      fleet: [triageable('s1')],
+      gates: { stuck: held.closed },
+    });
+
+    // Act
+    const asking = r.asker.ask(look);
+    await until(() => r.claimed.some(claim => claim.lane === 'stuck'));
+    await r.runSweep();
+    const decided = await r.ask();
+    held.open();
+    await asking;
+    await r.stop.idle();
+
+    // Assert
+    expect(r.rig.sent).toHaveLength(1);
+    expect(r.subject.state().jevCapSkips ?? []).toHaveLength(1);
+    expect(decided).toBeNull();
+  });
+
+  it('should count a cost that was stored while the stuck question’s redactor was working', async () => {
+    // Arrange: room for one decision and half of a stuck question
+    const e = await laneEstimates();
+    const held = gate();
+    const r = rigOneStop(stopWithHourRoom(e.decision + 0.5 * e.stuck), decisionReply, { gates: { redactor: held.closed } });
+
+    // Act: the stuck question read the day, and is in the redactor; a decision is asked and its cost stored meanwhile
+    const asking = r.asker.ask(look);
+    await r.ask();
+    await r.stop.idle();
+    held.open();
+    const stuck = await asking;
+
+    // Assert: it claims after the redactor, from the day as it is then
+    expect(stuck).toEqual({ verdict: 'unavailable' });
+    expect(r.rig.sent).toHaveLength(0);
   });
 
   it('should ask nothing when the stored day cannot be read: a day that cannot be read is closed', async () => {

@@ -1,5 +1,5 @@
 /**
- * THE ONE DAILY DOLLAR STOP, for an asker that is not the sweep (the decision API: Work's waits, the command prompts). The stored day
+ * THE ONE DAILY DOLLAR STOP, for EVERY lane that asks Jev (the stuck question, the sweep's big check, the decision API). The stored day
  * (`triageDay`) is written inside the sweep's exclusive section, and a look can hold that section for a long time (after a restart:
  * minutes), so the stop does not wait for it:
  *
@@ -26,8 +26,6 @@ export interface SpendStopDeps {
   readonly day: () => Promise<SpendStopDay>;
   /** Add a sum to the stored day, inside the sweep's section. May fail or wait. */
   readonly write: (costUsd: number) => Promise<void>;
-  /** What ANOTHER lane (the stuck question) has on its way, read at the very moment of the check, so every lane's sum stays within the stop. */
-  readonly others?: () => number;
 }
 
 export class SpendStop implements DecisionSpend {
@@ -43,7 +41,7 @@ export class SpendStop implements DecisionSpend {
     const writtenBefore = this.#written;
     const day = await this.deps.day();
     // What a write finished while the day was being read may or may not be in it: counting it twice only errs toward closed.
-    const taken = this.#pending + this.#inflight + (this.#written - writtenBefore) + (this.deps.others?.() ?? 0);
+    const taken = this.#pending + this.#inflight + (this.#written - writtenBefore);
     const price = day.usdPerMillionInputTokens;
     const estimate = estimateAskUsd(estimatedChars, price);
     // This ask's own estimate is part of the question: the first ask is no exception to the stop.
@@ -60,11 +58,6 @@ export class SpendStop implements DecisionSpend {
         this.#flushSoon();
       },
     };
-  }
-
-  /** What this lane has on its way or has not stored yet: the other lanes count it in their own check. */
-  onItsWay(): number {
-    return this.#pending + this.#inflight;
   }
 
   /** Resolves when no write is running: for a test, and for a shutdown that wants the sum stored. */
