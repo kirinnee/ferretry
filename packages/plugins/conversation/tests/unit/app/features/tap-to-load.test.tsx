@@ -8,7 +8,13 @@ import { TranscriptRow } from '../../../../app/chat/transcript-row.tsx';
 import type { TranscriptEntry } from '../../../../app/chat/transcript-entries.ts';
 import { AttachmentGalleryProvider } from '../../../../app/composer/attachment-gallery.tsx';
 import { daemonConnection } from '../../../../app/composer/seam.ts';
-import { heavyOnTap, sizeHint, TapToLoad } from '../../../../app/features/tap-to-load/tap-to-load.tsx';
+import { useKeepDrawn } from '../../../../app/features/tap-to-load/keep-drawn.ts';
+import {
+  forgetRemembered,
+  heavyOnTap,
+  sizeHint,
+  TapToLoad,
+} from '../../../../app/features/tap-to-load/tap-to-load.tsx';
 import { FY_RENDER_COMPONENT_BLOCK } from '../../../../app/hypermedia/fy-render-host.tsx';
 import { fyRenderFences } from '../../../../app/render/fences.tsx';
 
@@ -44,7 +50,10 @@ const linkMode = (initial: LinkMode) => {
 };
 
 let restore: () => void = () => undefined;
-afterEach(() => restore());
+afterEach(() => {
+  restore();
+  forgetRemembered();
+});
 /** Every element is near the screen, or none is; a number says how many are, the first ones. */
 const observeAs = (near: boolean | number): void => {
   restore();
@@ -347,6 +356,127 @@ describe('heavy content on tap', () => {
       await interact(() => mode.set('saver'));
       expect(view.container.querySelector('[data-tap-to-load]')).toBeNull();
       expect(drawn.every(part => part.isConnected)).toBe(true);
+    } finally {
+      await view.unmount();
+      mode.withdraw();
+    }
+  });
+
+  // What a row drawn ANEW (live row to settled row: another React key) must not forget: the tap, and what was drawn.
+  const Part = ({ drawn = true, id }: { readonly drawn?: boolean; readonly id: string }) => {
+    useKeepDrawn(drawn);
+    return <p data-body={id}>{id}</p>;
+  };
+
+  it('a tap is not forgotten when the row is drawn anew: the same content under another key stays loaded', async () => {
+    const mode = linkMode('saver');
+    const row = (key: string) => (
+      <TapToLoad key={key} memory="message-one" what="illustration">
+        <p data-body="">the look</p>
+      </TapToLoad>
+    );
+    const view = await mount(row('live'));
+    try {
+      expect(view.container.querySelector('[data-body]')).toBeNull();
+      await interact(() => (view.container.querySelector('[data-tap-to-load]') as HTMLElement).click());
+      expect(view.container.querySelector('[data-body]')).not.toBeNull();
+      await view.render(row('settled'));
+      expect(view.container.querySelector('[data-body]')).not.toBeNull();
+      expect(view.container.querySelector('[data-tap-to-load]')).toBeNull();
+    } finally {
+      await view.unmount();
+      mode.withdraw();
+    }
+  });
+
+  it('what was drawn stays after a new mount when the link turns slow, and a picture that failed is not remembered as drawn', async () => {
+    const mode = linkMode('normal');
+    const both = (key: string) => (
+      <>
+        <TapToLoad key={`ok-${key}`} memory="drawn-one" what="image">
+          <Part id="ok" />
+        </TapToLoad>
+        <TapToLoad key={`bad-${key}`} memory="failed-one" what="image">
+          <Part drawn={false} id="bad" />
+        </TapToLoad>
+      </>
+    );
+    const view = await mount(both('first'));
+    try {
+      expect(view.container.querySelectorAll('[data-body]')).toHaveLength(2);
+      await interact(() => mode.set('saver'));
+      await view.render(both('second'));
+      expect(view.container.querySelector('[data-body="ok"]')).not.toBeNull();
+      expect(view.container.querySelector('[data-body="bad"]')).toBeNull();
+      expect(view.container.querySelectorAll('[data-tap-to-load]')).toHaveLength(1);
+    } finally {
+      await view.unmount();
+      mode.withdraw();
+    }
+  });
+
+  it('what is mounted from memory and says nothing for its whole time is forgotten when it goes, with no clock', async () => {
+    const mode = linkMode('normal');
+    const row = (key: string, drawn: boolean) => (
+      <TapToLoad key={key} memory="drawn-before" what="image">
+        <Part drawn={drawn} id="x" />
+      </TapToLoad>
+    );
+    const view = await mount(row('first', true));
+    try {
+      expect(view.container.querySelector('[data-body]')).not.toBeNull();
+      await interact(() => mode.set('saver'));
+      // A new mount, silent: it stands as it did (no jump in size) for as long as it is there.
+      await view.render(row('second', false));
+      expect(view.container.querySelector('[data-body]')).not.toBeNull();
+      await interact(() => new Promise(resolve => setTimeout(resolve, 1_500)));
+      expect(view.container.querySelector('[data-body]')).not.toBeNull();
+      // It went without ever saying "drawn": the next mount asks again.
+      await view.render(row('third', false));
+      expect(view.container.querySelector('[data-body]')).toBeNull();
+      expect(view.container.querySelector('[data-tap-to-load]')).not.toBeNull();
+    } finally {
+      await view.unmount();
+      mode.withdraw();
+    }
+  });
+
+  it('a tap on the message is remembered for the pictures inside it too, each with its own key', async () => {
+    const mode = linkMode('saver');
+    const message = (key: string) => (
+      <TapToLoad key={key} memory="message-two" what="image">
+        <TapToLoad memory="picture-a" what="image">
+          <Part drawn={false} id="a" />
+        </TapToLoad>
+        <TapToLoad memory="picture-b" what="image">
+          <Part drawn={false} id="b" />
+        </TapToLoad>
+      </TapToLoad>
+    );
+    const view = await mount(message('live'));
+    try {
+      await interact(() => (view.container.querySelector('[data-tap-to-load]') as HTMLElement).click());
+      expect(view.container.querySelectorAll('[data-body]')).toHaveLength(2);
+      await view.render(message('settled'));
+      expect(view.container.querySelectorAll('[data-body]')).toHaveLength(2);
+      expect(view.container.querySelector('[data-tap-to-load]')).toBeNull();
+    } finally {
+      await view.unmount();
+      mode.withdraw();
+    }
+  });
+
+  it('a look says what waits behind the button, with its own words', async () => {
+    const mode = linkMode('saver');
+    const view = await mount(
+      <TapToLoad says="A look for the app. Tap to load its preview." what="illustration">
+        <p data-body="">x</p>
+      </TapToLoad>,
+    );
+    try {
+      const button = must(view.container.querySelector('[data-tap-to-load="illustration"]'), 'the button');
+      expect(button.textContent).toBe('A look for the app. Tap to load its preview.');
+      expect(button.getAttribute('aria-label')).toBe('A look for the app. Tap to load its preview.');
     } finally {
       await view.unmount();
       mode.withdraw();
