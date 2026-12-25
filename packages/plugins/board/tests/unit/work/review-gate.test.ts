@@ -312,6 +312,8 @@ describe('the door for a plan the merge builds', () => {
     mergeSha: 'a'.repeat(40),
     releasedIn: null,
     polledAt: NOW,
+    // Linked under the spec version that stands (an older one's PR is history, never a live PR of this task).
+    specVersion: 2,
     ...overrides,
   });
   const withPrs = (prs: readonly PrLink[]): Task => {
@@ -333,7 +335,10 @@ describe('the door for a plan the merge builds', () => {
 
   it('should let a closed unmerged pull request go, as the watcher does: one closed and one merged may move', async () => {
     const world = workWorld([
-      withPrs([pr(), pr({ number: 2, url: 'https://github.com/o/r/pull/2', state: 'closed', mergedAt: null })]),
+      withPrs([
+        pr(),
+        pr({ number: 2, url: 'https://github.com/o/r/pull/2', state: 'closed', mergedAt: null, mergeSha: null }),
+      ]),
     ]);
     world.reviews.mode = 'on';
 
@@ -343,8 +348,8 @@ describe('the door for a plan the merge builds', () => {
   });
 
   it('should hold it while a pull request is open, when only closed ones are left, or when there is none', async () => {
-    const closed = pr({ state: 'closed', mergedAt: null });
-    const open = pr({ number: 2, url: 'https://github.com/o/r/pull/2', state: 'open', mergedAt: null });
+    const closed = pr({ state: 'closed', mergedAt: null, mergeSha: null });
+    const open = pr({ number: 2, url: 'https://github.com/o/r/pull/2', state: 'open', mergedAt: null, mergeSha: null });
     for (const prs of [[open], [pr(), open], [closed], []]) {
       const world = workWorld([withPrs(prs)]);
       world.reviews.mode = 'on';
