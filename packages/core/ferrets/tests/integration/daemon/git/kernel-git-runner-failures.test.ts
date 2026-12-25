@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import { GitProcessError, KernelGitRunner, type GitByteSpawn } from '../../../../daemon/adapters/git/runner.ts';
+import { ApiError } from '@ferretry/kernel/contract';
+import {
+  GitNotInstalledError,
+  GitProcessError,
+  KernelGitRunner,
+  type GitByteSpawn,
+} from '../../../../daemon/adapters/git/runner.ts';
 import type { GitExecution } from '../../../../daemon/lib/worktrees/ports.ts';
 
 /** The runner over a scripted spawn: how it hands Git to the kernel and what it says when the kernel cannot start it. */
@@ -29,6 +35,58 @@ describe('KernelGitRunner over a spawn that fails', () => {
     expect(refusal.code).toBe('spawn_failed');
     expect(refusal.message).toBe('could not start Git');
     expect(refusal.cause).toBe(cause);
+  });
+
+  test('git itself missing (Bun: ENOENT, "Executable not found in $PATH") is a readable refusal with the command to get git', async () => {
+    const missing = Object.assign(new Error('Executable not found in $PATH: "git"'), {
+      code: 'ENOENT',
+      errno: -2,
+      path: 'git',
+    });
+    const refusal = await new KernelGitRunner(failing(missing))
+      .run({ cwd: '/work', args: ['status'] })
+      .catch(error => error);
+    expect(refusal).toBeInstanceOf(GitNotInstalledError);
+    expect(refusal).toBeInstanceOf(ApiError);
+    expect(refusal.status).toBe(409);
+    expect(refusal.code).toBe('git_not_installed');
+    expect(refusal.message).toContain('git is not on this computer');
+    expect(refusal.message).toContain('sudo apt install git');
+    expect(refusal.message).toContain('brew install git');
+  });
+
+  test('a missing working folder is ENOENT too, but it is NOT "git is missing": the spawn error names posix_spawn', async () => {
+    const noFolder = Object.assign(new Error("ENOENT: no such file or directory, posix_spawn 'git'"), {
+      code: 'ENOENT',
+      syscall: 'posix_spawn',
+      path: 'git',
+    });
+    const refusal = await new KernelGitRunner(failing(noFolder))
+      .run({ cwd: '/gone', args: ['status'] })
+      .catch(error => error);
+    expect(refusal).toBeInstanceOf(GitProcessError);
+    expect(refusal).not.toBeInstanceOf(GitNotInstalledError);
+    expect(refusal.cause).toBe(noFolder);
+  });
+
+  test('git there but unable to start (permission denied) stays the spawn_failed refusal', async () => {
+    const denied = Object.assign(new Error('EACCES: permission denied, posix_spawn'), {
+      code: 'EACCES',
+      syscall: 'posix_spawn',
+    });
+    const refusal = await new KernelGitRunner(failing(denied))
+      .run({ cwd: '/work', args: ['status'] })
+      .catch(error => error);
+    expect(refusal).toBeInstanceOf(GitProcessError);
+    expect(refusal.code).toBe('spawn_failed');
+  });
+
+  test('a refusal that is already an ApiError (a folder Ferretry may not reach) goes on with its own words', async () => {
+    const original = new ApiError(422, 'not here', 'folder_not_managed');
+    const refusal = await new KernelGitRunner(failing(original))
+      .run({ cwd: '/work', args: ['status'] })
+      .catch(error => error);
+    expect(refusal).toBe(original);
   });
 
   test('a refusal the spawn already raised as a Git process error passes through untouched', async () => {
