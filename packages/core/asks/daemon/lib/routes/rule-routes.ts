@@ -7,6 +7,14 @@ import { parseBody } from './body.ts';
 import { actorId } from './ask-routes.ts';
 
 /**
+ * Whoever passes this line acts as the OWNER (reads any ferret's rules, removes or changes one). `actorId` answers `host` or `device:…` for a
+ * person today, but this door does not lean on that: it refuses by itself when the id it is handed is anything else.
+ */
+export function ownerOnly(actor: string): void {
+  if (!isOwner(actor)) throw new RuleRefusal('rules are read and changed by the ferret and the owner only', 403);
+}
+
+/**
  * `GET|POST /v1/ferrets/:ferretId/agenda-rules`: one ferret's rules (the owner's standing words it keeps; see `contract/rules.ts`).
  * Who acts comes from the credential only: a ferret reads and changes its OWN rules and nobody else's; the owner (host token or a
  * paired device) reads any ferret's and removes or changes one; another ferret is refused. The body never names the actor.
@@ -22,12 +30,15 @@ export function ruleRoutes(service: RulesService) {
         if (caller !== ferret) throw new RuleRefusal('a ferret keeps its own rules only', 403);
         return jsonResponse(await run(ferret, 'ferret'));
       }
-      if (!isOwner(actorId(call)))
-        throw new RuleRefusal('rules are read and changed by the ferret and the owner only', 403);
+      ownerOnly(actorId(call));
       return jsonResponse(await run(ferret, 'owner'));
     } catch (error) {
       if (error instanceof RuleRefusal)
-        throw new NoEffectError(error.status, error.message, error.status === 403 ? 'forbidden' : 'refused');
+        throw new NoEffectError(
+          error.status,
+          error.message,
+          error.code ?? (error.status === 403 ? 'forbidden' : 'refused'),
+        );
       throw error;
     }
   };

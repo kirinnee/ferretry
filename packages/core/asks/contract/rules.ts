@@ -10,6 +10,10 @@ import { z } from 'zod';
 
 /** A rule is one sentence: the part of the owner's words that is the rule. (The page that hands rules back has 8 KB in all.) */
 export const RULE_MAX_CHARACTERS = 240;
+
+/** The refusal code of words over the limit: the rules panel words that refusal itself, by this code and never by the daemon's sentence. */
+export const RULE_TOO_LONG_CODE = 'rule_too_long';
+
 /** The most rules in force at once; the next is refused until one is replaced or dropped. */
 export const RULES_IN_FORCE_MAX = 20;
 /** Of the rules that ended (replaced or dropped) this many, the newest, stay. */

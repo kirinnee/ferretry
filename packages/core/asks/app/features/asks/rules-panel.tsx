@@ -2,18 +2,19 @@
  * "RULES YOU GAVE", on a ferret's page beside its asks: the standing words the ferret kept from the owner (`fy agenda rule add`),
  * each with its time in Pacific, who wrote it down, a Change (one text field, 240 characters) and a Remove that asks once.
  * Two lists, never one: the rules that are the owner's (their own words, or set by them here) and, apart, the ferret's own notes,
- * which are NOT confirmed by the owner and allow nothing. After each act the list is what the daemon answered; a refusal is drawn
- * as the daemon wrote it. The lists are read again whenever the ferret's asks change.
+ * which are NOT confirmed by the owner and allow nothing. After each act the list is what the daemon answered; a refusal is drawn as the
+ * owner's sentence when the page words that refusal (by its code, see `refusalText`), otherwise
+ * as the daemon wrote it. The lists are read again whenever the ferret’s asks change.
  *
  * It draws NOTHING while there are no rules, while the daemon has no such route, and while the read is on its way: the chat is
- * the chat, with no empty box. A damaged rules file is the one thing drawn without a rule: the daemon's own sentence.
+ * the chat, with no empty box. A damaged rules file is the one thing drawn without a rule: `damagedText`, what is wrong and what to do.
  *
  * A rule's words are DATA: they are drawn as text on one line in quotes, never as markup, never as a heading or a second rule,
  * and a quote mark inside them is drawn as a single quote so that it cannot look like the end of the quote.
  */
 import { Button, Textarea } from '@ferretry/app/ui';
-import { useCallback, useEffect, useId, useState } from 'react';
-import type { Rule } from '../../../contract/rules.ts';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { RULE_TOO_LONG_CODE, type Rule } from '../../../contract/rules.ts';
 import { AsksChangedV2 } from '../../../contract/v2/index.ts';
 import {
   changeRule,
@@ -60,9 +61,28 @@ export function whoWrote(rule: RuleRow): string {
   return 'Written by the ferret';
 }
 
-/** The rule's words inside the quotes of its row: any quote mark inside them is drawn as a single quote, so it cannot end the quote. */
+/** Zero-width and direction-control characters: invisible, and a right-to-left override turns the rest of the row (the closing quote too) backwards. */
+const INVISIBLE = /[\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/gu;
+
+/** The rule's words inside the quotes of its row: invisible characters are left out, and any quote mark inside them is drawn as a single quote, so it cannot end the quote. */
 export function quoted(words: string): string {
-  return `“${words.replace(/[“”"]/gu, "'")}”`;
+  return `“${words.replace(INVISIBLE, '').replace(/[“”"]/gu, "'")}”`;
+}
+
+/**
+ * The sentence a refused change shows the OWNER. A ferret reads the daemon's own sentences; the owner reads these, chosen by the
+ * refusal's CODE (`DaemonCallError.code`) and never by its words. A refusal with no sentence of its own here is drawn as the daemon wrote it.
+ */
+export function refusalText(error: unknown): string {
+  const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
+  if (code === RULE_TOO_LONG_CODE)
+    return `Not saved. Write one sentence of at most ${String(RULE_WORDS_MAX)} characters.`;
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** What the owner reads when the rules file cannot be read: the file, and the two things that work (tried on a real state port: a change is refused, the file is left as it is). */
+function damagedText(ferret: string): string {
+  return `This ferret’s rules cannot be read, so none of them counts now. The file is state/asks/rules/${ferret}.json in the Ferretry home. Mend it, or move it away to start with no rules.`;
 }
 
 type Row = { readonly id: string } & ({ readonly mode: 'edit'; readonly text: string } | { readonly mode: 'confirm' });
@@ -71,6 +91,17 @@ type Row = { readonly id: string } & ({ readonly mode: 'edit'; readonly text: st
 const focusKeep = (box: HTMLElement | null): void => {
   box?.querySelector<HTMLElement>('[data-keep]')?.focus();
 };
+
+/** The box that Change opens takes the focus, so a keyboard or a screen reader starts typing at once. */
+const focusField = (box: HTMLTextAreaElement | null): void => {
+  box?.focus();
+};
+
+/** Where the focus goes back to once the row it was in closes, or stays shut: the row's own button, its box, or its Keep. */
+interface Back {
+  readonly id: string;
+  readonly to: 'row' | 'field' | 'keep';
+}
 
 export function RulesPanel({ client, ferret }: RulesPanelProps) {
   const [now, setNow] = useState<RulesNow | undefined>(undefined);
@@ -81,6 +112,9 @@ export function RulesPanel({ client, ferret }: RulesPanelProps) {
   const [refusal, setRefusal] = useState<{ readonly id: string; readonly text: string } | undefined>(undefined);
   const ownersId = useId();
   const notesId = useId();
+  const box = useRef<HTMLDivElement>(null);
+  /** Set by every act that closes or fails a row; the effect below moves the focus once the page has settled. */
+  const back = useRef<Back | undefined>(undefined);
 
   // Read at first, and again whenever the ferret's asks change: a rule its ferret added or the owner answered shows up without a reload.
   useEffect(() => {
@@ -98,15 +132,35 @@ export function RulesPanel({ client, ferret }: RulesPanelProps) {
     };
   }, [client, ferret]);
 
+  // A closed row, a refused save and a Keep must not drop the focus on the page body: the keyboard would start again from the top.
+  useEffect(() => {
+    const want = back.current;
+    if (want === undefined || busy) return;
+    const mine = [...(box.current?.querySelectorAll<HTMLElement>('[data-rule]') ?? [])].find(
+      each => each.getAttribute('data-rule') === want.id,
+    );
+    if (want.to === 'row' && row !== undefined) return;
+    back.current = undefined;
+    const target =
+      want.to === 'field'
+        ? mine?.querySelector<HTMLElement>('textarea')
+        : want.to === 'keep'
+          ? mine?.querySelector<HTMLElement>('[data-keep]')
+          : mine?.querySelector<HTMLElement>('button');
+    (target ?? box.current)?.focus();
+  });
+
   const act = useCallback(
     async (change: RuleChange): Promise<void> => {
       setBusy(true);
       setRefusal(undefined);
       try {
         setNow(await changeRule(client, ferret, change));
+        back.current = { id: change.id, to: 'row' };
         setRow(undefined);
       } catch (error) {
-        setRefusal({ id: change.id, text: error instanceof Error ? error.message : String(error) });
+        back.current = { id: change.id, to: change.action === 'replace' ? 'field' : 'keep' };
+        setRefusal({ id: change.id, text: refusalText(error) });
       } finally {
         setBusy(false);
       }
@@ -184,6 +238,7 @@ export function RulesPanel({ client, ferret }: RulesPanelProps) {
               disabled={busy}
               maxLength={RULE_WORDS_MAX}
               onChange={event => setRow({ id: rule.id, mode: 'edit', text: event.target.value })}
+              ref={focusField}
               value={row.text}
             />
             <p className="m-0 text-cell leading-base text-muted">
@@ -203,6 +258,7 @@ export function RulesPanel({ client, ferret }: RulesPanelProps) {
                 className="min-h-[44px] min-w-0 flex-1"
                 disabled={busy}
                 onClick={() => {
+                  back.current = { id: rule.id, to: 'row' };
                   setRow(undefined);
                   setRefusal(undefined);
                 }}
@@ -233,6 +289,7 @@ export function RulesPanel({ client, ferret }: RulesPanelProps) {
                 data-keep=""
                 disabled={busy}
                 onClick={() => {
+                  back.current = { id: rule.id, to: 'row' };
                   setRow(undefined);
                   setRefusal(undefined);
                 }}
@@ -258,10 +315,10 @@ export function RulesPanel({ client, ferret }: RulesPanelProps) {
   };
 
   return (
-    <div className="flex min-w-0 flex-col gap-6 p-4" data-ferret-rules={ferret}>
+    <div className="flex min-w-0 flex-col gap-6 p-4 outline-none" data-ferret-rules={ferret} ref={box} tabIndex={-1}>
       {now.damaged === undefined ? null : (
         <p className="m-0 min-w-0 break-words text-cell leading-base text-err" data-rules-damaged="" role="alert">
-          {now.damaged}
+          {damagedText(ferret)}
         </p>
       )}
       {now.unreadable === 0 ? null : (
