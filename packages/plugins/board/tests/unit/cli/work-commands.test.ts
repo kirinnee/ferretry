@@ -119,9 +119,55 @@ describe('WorkController.triage', () => {
         performance: { params: ['latency'], mode: 'felt' },
       },
     });
-    should(output.lines[0]).match(
-      /&F7 triaged — next: discovery; made &F8\. Move it with `fy task stage &F7 <stage>`/u,
+    should(output.lines[0]).match(/&F7 triaged — next: discovery; made &F8\. Move it with `fy task stage F7 <stage>`/u);
+  });
+
+  it('should say first that no file changes before the plan, and how to say it is only minutes of work', async () => {
+    const triage = (over: object = {}) => ({
+      size: 'small',
+      risk: { level: 'low', tags: [] },
+      clarity: { answers: { placeKnown: true, easyToUndo: true }, goalUnclear: false },
+      assumptions: [],
+      discovery: null,
+      ...over,
+    });
+    const said = async (work: object, card: object = {}, extra: Partial<WorkMoveResponse> = {}, flags: object = {}) => {
+      const { gateway, output, work: commands } = controller();
+      const answer = moveOf({ kind: 'make', stage: 'triage', ...work }, { route: 'spec', ...extra });
+      gateway.answer = { ...answer, card: { ...answer.card, askedBy: 'person', parent: null, ...card } };
+      await commands.triage('F7', { ...FLAGS, ...flags });
+      return output.lines.join('\n');
+    };
+    const plan = "Change no file yet. The plan comes first; the answer to it says whether the owner's yes is needed.\n";
+    const again =
+      'If it is only minutes of work, triage it again as tiny: `fy task triage F7 --kind make --size tiny --risk low`\n';
+    const next = '&F7 triaged — next: spec. Move it with `fy task stage F7 <stage>`';
+
+    should(await said({ triage: triage() })).equal(plan + again + next);
+    should(await said({ triage: triage({ size: 'medium' }) })).equal(plan + again + next);
+    should(await said({ triage: triage() }, {}, {}, { loop: 'no', loopWhy: 'easy to see' })).equal(plan + again + next);
+    // Not offered where a tiny task would not go straight to work: a ferret's own task, a part of another one, a loop, a risk.
+    should(await said({ triage: triage() }, { askedBy: 'agent' })).equal(plan + next);
+    should(await said({ triage: triage() }, { parent: { id: 'F1' } })).equal(plan + next);
+    should(await said({ triage: triage() }, {}, {}, { loop: 'yes', loopWhy: 'it hurts' })).equal(plan + next);
+    should(await said({ triage: triage({ risk: { level: 'medium', tags: [] } }) })).equal(plan + next);
+    should(await said({ triage: triage({ risk: { level: 'low', tags: ['data'] } }) })).equal(plan + next);
+    should(await said({ triage: triage({ size: 'tiny' }) })).equal(plan + next);
+    should(await said({ triage: triage() }, {}, { made: [{ id: 'F8' as never }] })).startWith(
+      `${plan}&F7 triaged — next: spec; made &F8`,
     );
+    // Nor where the command would drop what the ferret said: an assumption, a speed to keep, a question to look into, a "no", an unclear goal.
+    const kept: readonly object[] = [
+      { assumptions: [{ text: 'a', blocking: false }] },
+      { performance: { params: ['latency'], mode: 'felt' } },
+      { discovery: ['scoping'] },
+      { clarity: { answers: { placeKnown: true, easyToUndo: false }, goalUnclear: false } },
+      { clarity: { answers: { placeKnown: true, easyToUndo: true }, goalUnclear: true } },
+    ];
+    for (const over of kept) should(await said({ triage: triage(over) })).equal(plan + next);
+    // Another kind, or another next step, has its own rules.
+    should(await said({ kind: 'find-out', triage: triage() })).equal(next);
+    should(await said({ triage: triage() }, {}, { route: 'discovery' })).startWith('&F7 triaged — next: discovery');
   });
 
   it('should say a tiny ask went to work, not "next: spec", when the answer stands at work', async () => {
