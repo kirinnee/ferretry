@@ -120,6 +120,8 @@ export interface CaseFacts {
   readonly roundStart: string;
   /** Decided no loop: after his yes the lead builds it, runs its checks and says built; no rounds are started. */
   readonly noLoop?: true;
+  /** The ferret stopped, so it could not be sent back: the owner is asked at once. */
+  readonly stopped?: true;
   /** His "Build it" on an item, when it is the yes to a small plan of exactly that. */
   readonly press?: Pick<HisPress, 'item' | 'words'>;
 }

@@ -18,7 +18,7 @@ import {
  */
 interface FerretMessenger {
   /** Sends one message to one ferret as the Board; the same `key` twice is one message. `about` says what becomes of it when the ferret is stopped. */
-  send(ferret: string, message: string, key: string, about?: AlertAbout): Promise<void>;
+  send(ferret: string, message: string, key: string, about?: AlertAbout): Promise<'stopped' | undefined>;
   /** How the ferret takes messages; `undefined` when it cannot be read. */
   mode: BoardAlertPorts['mode'];
   /** The newest transcript events of a ferret. */
@@ -84,11 +84,14 @@ export class ConversationMessages implements FerretMessenger {
   ) {}
 
   /** The ordinary send of one board message (an alert, a nudge), keyed so it is typed once. Held when Conversation is off. */
-  async send(ferret: string, message: string, key: string, about?: AlertAbout): Promise<void> {
+  async send(ferret: string, message: string, key: string, about?: AlertAbout): Promise<'stopped' | undefined> {
     const conversation = this.conversation();
-    if (conversation === undefined) return this.held(ferret, message);
+    if (conversation === undefined) {
+      this.held(ferret, message);
+      return undefined;
+    }
     const to = FerretIdSchema.safeParse(await nudgeTarget(this.helpers, ferret));
-    if (!to.success) return;
+    if (!to.success) return undefined;
     if (await this.isStopped(to.data)) return await this.whenStopped(to.data, message, key, about);
     try {
       const sent = await conversation.send(to.data, { kind: 'board' }, { message, sendId: sendIdOf(key) });
@@ -100,6 +103,7 @@ export class ConversationMessages implements FerretMessenger {
     } catch (error) {
       this.diagnostics.warn(`a board message for ${to.data} was not sent: ${errorText(error)}`);
     }
+    return undefined;
   }
 
   /** The words to a ferret as the Board, as ONE send named by its key; `undefined` when taken, else why not. */
@@ -128,7 +132,7 @@ export class ConversationMessages implements FerretMessenger {
     message: string,
     key: string,
     about: AlertAbout | undefined,
-  ): Promise<void> {
+  ): Promise<'stopped' | undefined> {
     // ONE AT A TIME PER FERRET: two alerts for the same ended ferret at the same moment must not both read it as stopped, or the
     // second one's resume (which starts nothing on a ferret that is already running) would carry its words nowhere.
     const mine = (this.lanes.get(ferret) ?? Promise.resolve()).then(
@@ -137,7 +141,7 @@ export class ConversationMessages implements FerretMessenger {
     const tail = mine.catch(() => undefined);
     this.lanes.set(ferret, tail);
     try {
-      await mine;
+      return await mine;
     } finally {
       if (this.lanes.get(ferret) === tail) this.lanes.delete(ferret);
     }
@@ -148,18 +152,18 @@ export class ConversationMessages implements FerretMessenger {
     message: string,
     key: string,
     about: AlertAbout | undefined,
-  ): Promise<void> {
+  ): Promise<'stopped' | undefined> {
     // The first of two alerts may have started it already: this one is then an ordinary send, and nothing is lost.
     if (!(await this.isStopped(ferret))) {
       const refused = await this.deliver(ferret, message, key);
       if (refused !== undefined) this.diagnostics.warn(`a board message for ${ferret} was refused: ${refused}`);
-      return;
+      return undefined;
     }
     if (about === undefined || this.stopped === undefined) {
       this.diagnostics.warn(
         `a board message for ${ferret} was dropped: the ferret is stopped, and the Board never starts one: ${message}`,
       );
-      return;
+      return 'stopped';
     }
     let why = 'the ferret is stopped';
     if (about.start) {
@@ -182,7 +186,7 @@ export class ConversationMessages implements FerretMessenger {
           else {
             // Started, WITHOUT words: they follow as the Board's own (the start itself has no author). One start, whatever happens now.
             const wordsRefused = await this.deliver(ferret, message, key);
-            if (wordsRefused === undefined) return;
+            if (wordsRefused === undefined) return undefined;
             why = `the ferret was started again but the words were refused (${wordsRefused})`;
           }
         }
@@ -195,6 +199,8 @@ export class ConversationMessages implements FerretMessenger {
         `a board message for ${ferret} could not be written on &${about.task}: ${errorText(error)}`,
       );
     }
+    // Not delivered: the ferret is stopped, and the words are a note on the task.
+    return 'stopped';
   }
 
   /**
@@ -210,7 +216,10 @@ export class ConversationMessages implements FerretMessenger {
     const to = FerretIdSchema.safeParse(await nudgeTarget(this.helpers, ferret));
     if (!to.success) return;
     // A stopped ferret is never started by a reminder: it is dropped (the next look makes a new one) and said in the log.
-    if (await this.isStopped(to.data)) return await this.whenStopped(to.data, message, reminderPrefix(task), undefined);
+    if (await this.isStopped(to.data)) {
+      await this.whenStopped(to.data, message, reminderPrefix(task), undefined);
+      return;
+    }
     try {
       const waiting = await this.waiting(conversation, to.data, task);
       const [newest] = waiting.slice(-1);
