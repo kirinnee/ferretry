@@ -42,8 +42,11 @@ describe('the state-backed prompt records', () => {
         (raised.set(String(meta.raiseKey), `A${raised.size + 1}` as AskId), raised.get(String(meta.raiseKey))!),
       close: async () => undefined,
     };
-    let read: { turnState: string; permissionRequest?: unknown } = {
+    // The question came long ago (the turn watch's stored instant), so its first minute is over.
+    const long = '2026-01-01T00:00:00.000Z';
+    let read: { turnState: string; turnStateAt?: string; permissionRequest?: unknown } = {
       turnState: 'needs-input',
+      turnStateAt: long,
       permissionRequest: { id: 'p1', tool: 'Bash', question: 'Proceed?' },
     };
     const make = () =>
@@ -64,7 +67,11 @@ describe('the state-backed prompt records', () => {
 
     read = { turnState: 'working' };
     await make().sweep(roster);
-    read = { turnState: 'needs-input', permissionRequest: { id: 'p1', tool: 'Bash', question: 'Proceed?' } };
+    read = {
+      turnState: 'needs-input',
+      turnStateAt: long,
+      permissionRequest: { id: 'p1', tool: 'Bash', question: 'Proceed?' },
+    };
     await make().sweep(roster);
     expect(raised.size).toBe(2);
     expect(await state.read(PROMPT_WAIT_STATE, 'f1')).toMatchObject({
