@@ -551,6 +551,28 @@ describe('the commands a lead is offered', () => {
     });
   }
 
+  // The same verbs, in the OTHER words the Warden and the usage reader give: the notice Kirin reads, the words to a lead, the prompt of the AI
+  // that investigates, and the remedy of a login that needs signing in. A verb that does not exist in 5.0 told a reader to run nothing.
+  const otherWords = [
+    'plugins/warden/daemon/lib/auto-move-failures.ts',
+    'plugins/warden/daemon/lib/report-overdue.ts',
+    'plugins/warden/daemon/lib/prompt.ts',
+    'plugins/usage/daemon/lib/usage/quota.ts',
+  ]
+    .map(path => readFileSync(join(packages, path), 'utf8'))
+    .join('\n');
+
+  it('should name no verb that is gone in the other words it gives', () => {
+    for (const gone of ['fy move', '} move ', 'credential signin', 'stop cascade'])
+      should(otherWords).not.containEql(gone);
+  });
+
+  it('should name the verbs that exist, and the CLI declares each of them', () => {
+    for (const named of ['ferret move', 'login signin']) should(otherWords).containEql(named);
+    should(otherWords).containEql('stop ${id} -r');
+    for (const verb of ['ferret move <id>', 'stop [ferret]', 'login signin']) should(source).containEql(`verb('${verb}`);
+  });
+
   it('should only offer flags that the move verb declares', () => {
     should(source).containEql("flag: '-a, --agent <agent>'");
     should(source).containEql("flag: '--conversation <choice>'");
