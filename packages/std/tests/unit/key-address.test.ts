@@ -1,9 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import {
   HARNESS_HOME_VARIABLES,
+  isBaseAddressName,
   isConnectionVariableName,
   isKeyVariableName,
   isProxyVariableName,
+  isRemovalHeldVariableName,
   keyAddressesIn,
   readKeyAddress,
   UNREADABLE_ADDRESS,
@@ -147,5 +149,32 @@ describe('the name rules', () => {
     expect(isConnectionVariableName('NODE_ENV')).toBe(false);
     expect(isProxyVariableName('NO_PROXY')).toBe(true);
     expect(isProxyVariableName('ANTHROPIC_BASE_URL')).toBe(false);
+  });
+
+  test('a variable whose removal changes the way a key goes, and a base address name', () => {
+    for (const name of ['NO_PROXY', 'https_proxy', 'ANTHROPIC_UNIX_SOCKET', 'CLAUDE_CODE_USE_BEDROCK'])
+      expect(isRemovalHeldVariableName(name)).toBe(true);
+    expect(isRemovalHeldVariableName('ANTHROPIC_BASE_URL')).toBe(false);
+    expect(isBaseAddressName('ANTHROPIC_FOUNDRY_BASE_URL')).toBe(true);
+    expect(isBaseAddressName('OTEL_ENDPOINT')).toBe(false);
+  });
+
+  test('more connection names, and an API_BASE name is an address', () => {
+    for (const name of [
+      'SSLKEYLOGFILE',
+      'CODEX_CA_CERTIFICATE',
+      'ZDOTDIR',
+      'PYTHONSTARTUP',
+      'PERL5OPT',
+      'RUBYOPT',
+      'JAVA_TOOL_OPTIONS',
+      'GIT_ASKPASS',
+      'GIT_CONFIG_GLOBAL',
+      'GOOGLE_APPLICATION_CREDENTIALS',
+      'AWS_PROFILE',
+    ])
+      expect(keyAddressesIn({ [name]: 'a-made-up-value' })[0]?.setting).toBe(name);
+    expect(keyAddressesIn({ OPENAI_API_BASE: 'https://x.example.test/v1' })[0]?.host).toBe('x.example.test');
+    expect(keyAddressesIn({ GIT_AUTHOR_NAME: 'Ada' })).toEqual([]);
   });
 });

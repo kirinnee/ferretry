@@ -38,7 +38,7 @@ export type IsSecret = (value: string) => boolean;
 const LONG_SEGMENT = /^[A-Za-z0-9_-]{20,}$/u;
 
 /** A variable name that says it holds an address, in any case. */
-const ADDRESS_NAME = /(?:URL|URI|ENDPOINT|HOST|PROXY)$/iu;
+const ADDRESS_NAME = /(?:URL|URI|ENDPOINT|HOST|PROXY|API_BASE)$/iu;
 
 /**
  * The variables that bind a harness to the configuration folder Ferretry derives from a runtime. A login may never set them
@@ -58,11 +58,14 @@ export const HARNESS_HOME_VARIABLES = [
  * `NODE_TLS_*`, `NODE_EXTRA_CA_CERTS`, `CLAUDE_CODE_USE_*`, `ANTHROPIC_CUSTOM_HEADERS`, `ANTHROPIC_UNIX_SOCKET`, `CLAUDE_CODE_REMOTE`.
  * NOT MEASURED, named from knowledge of how programs read their environment: `NODE_OPTIONS` and `BUN_*` (code preloaded beside the key),
  * `LD_*`, `DYLD_*`, `BASH_ENV`, `ENV`, `PATH`, `SHELL`, `GIT_SSH_COMMAND`, `OPENSSL_*`, `SSL_CERT_*`, the CA bundles, `HOME`, `XDG_*`,
- * `*_CONFIG_DIR`, `*_CONFIG_FILE`, `*_CONFIG` (another folder brings its own settings), `CLAUDE_CODE_SHELL*`, `CLAUDE_ENV_FILE`. `NODE_ENV`
+ * `*_CONFIG_DIR`, `*_CONFIG_FILE`, `*_CONFIG` (another folder brings its own settings), `CLAUDE_CODE_SHELL*`, `CLAUDE_ENV_FILE`, `SSLKEYLOGFILE`
+ * (writes the keys of the encrypted connection to a file), `CODEX_CA_CERTIFICATE`, `ZDOTDIR`, `PYTHON{STARTUP,PATH,HOME}`, `PERL5{OPT,LIB}`, `RUBYOPT`,
+ * `JAVA_TOOL_OPTIONS`, the `GIT_*` that run something, and `GOOGLE_APPLICATION_CREDENTIALS` / `AWS_PROFILE` (they choose another key). A value in any
+ * variable that merely looks like a host (`main.ts`) is read as one and asks once for nothing: accepted, a false question is cheaper than a key. `NODE_ENV`
  * is common and harmless, so it is out. A list chases new versions; the lasting cure (only known-harmless names pass) is not built.
  */
 const SETTING_NAME = new RegExp(
-  String.raw`^(?:NODE_(?!ENV$)|BUN_|OPENSSL_|SSL_CERT_|LD_|DYLD_|XDG_|CLAUDE_CODE_USE_|CLAUDE_CODE_SHELL)|^(?:BASH_ENV|ENV|PATH|HOME|SHELL|GIT_SSH_COMMAND|REQUESTS_CA_BUNDLE|CURL_CA_BUNDLE|ANTHROPIC_CUSTOM_HEADERS|CLAUDE_CODE_REMOTE|CLAUDE_ENV_FILE|${HARNESS_HOME_VARIABLES.join('|')})$|(?:_RESOURCE|_UNIX_SOCKET|_CONFIG_DIR|_CONFIG_FILE|_CONFIG)$`,
+  String.raw`^(?:NODE_(?!ENV$)|BUN_|OPENSSL_|SSL_CERT_|LD_|DYLD_|XDG_|CLAUDE_CODE_USE_|CLAUDE_CODE_SHELL)|^(?:BASH_ENV|ENV|PATH|HOME|SHELL|ZDOTDIR|SSLKEYLOGFILE|CODEX_CA_CERTIFICATE|PYTHON(?:STARTUP|PATH|HOME)|PERL5(?:OPT|LIB)|RUBYOPT|JAVA_TOOL_OPTIONS|GIT_(?:EXEC_PATH|ASKPASS|SSH_COMMAND|SSH|PROXY_COMMAND|CONFIG\w*)|GOOGLE_APPLICATION_CREDENTIALS|AWS_PROFILE|REQUESTS_CA_BUNDLE|CURL_CA_BUNDLE|ANTHROPIC_CUSTOM_HEADERS|CLAUDE_CODE_REMOTE|CLAUDE_ENV_FILE|${HARNESS_HOME_VARIABLES.join('|')})$|(?:_RESOURCE|_UNIX_SOCKET|_CONFIG_DIR|_CONFIG_FILE|_CONFIG)$`,
   'iu',
 );
 
@@ -71,6 +74,13 @@ export const isConnectionVariableName = (name: string): boolean => SETTING_NAME.
 
 /** A proxy variable (`HTTPS_PROXY`, `NO_PROXY`): taking one AWAY is held too, since without `NO_PROXY` the key goes through the proxy again. */
 export const isProxyVariableName = (name: string): boolean => /PROXY$/iu.test(name);
+
+/** A variable whose REMOVAL changes the way a key goes: a proxy, a unix socket, a `CLAUDE_CODE_USE_*` switch. */
+export const isRemovalHeldVariableName = (name: string): boolean =>
+  isProxyVariableName(name) || /_UNIX_SOCKET$|^CLAUDE_CODE_USE_/iu.test(name);
+
+/** A variable that is a harness's own base address: taking ONE away puts the key on the program's own address, whatever else stays. */
+export const isBaseAddressName = (name: string): boolean => /BASE_URL$/iu.test(name);
 
 const HOST_PART = String.raw`(?:\[[0-9A-Fa-f:.]+\]|(?:[\p{L}\p{N}-]+\.)+\p{L}{2,}\.?|\d{1,3}(?:\.\d{1,3}){3}|localhost)`;
 const USER_INFO = String.raw`[^\s@/]+:[^\s@/]*@`;

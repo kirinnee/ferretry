@@ -17,7 +17,8 @@
  */
 import { secretReferencesIn } from '@ferretry/core-vault/contract';
 import {
-  isProxyVariableName,
+  isBaseAddressName,
+  isRemovalHeldVariableName,
   type KeyPlace,
   keyAddressesIn,
   readKeyAddress,
@@ -39,17 +40,6 @@ const OWN_SLOT = 'own address';
 
 /** The slot of the Codex provider's base URL. */
 const PROVIDER_SLOT = 'provider';
-
-/**
- * The variables that are a harness's own address when set (the base URL of each harness): taking the last one away puts the key on
- * the program's own address, also when other address variables stay.
- */
-const PRIMARY_ADDRESS_VARIABLES: readonly string[] = [
-  'ANTHROPIC_BASE_URL',
-  'OPENAI_BASE_URL',
-  'GOOGLE_GEMINI_BASE_URL',
-  'COPILOT_PROVIDER_BASE_URL',
-];
 
 interface Unit {
   /** By slot: the variable's name, or a fixed word for a place that is no variable. */
@@ -102,8 +92,15 @@ function providerPlace(provider: CodexProvider, env: Env): KeyPlace | undefined 
 const secretsIn = (value: string | undefined): readonly string[] =>
   value === undefined ? [] : secretReferencesIn(value);
 
-function unitOf(file: LoginFile, env: Env, provider: CodexProvider | undefined, extra: readonly KeyPlace[] = []): Unit {
-  const variables = provider?.keyVariable === undefined ? Object.keys(env) : [provider.keyVariable];
+function unitOf(
+  file: LoginFile,
+  env: Env,
+  provider: CodexProvider | undefined,
+  extra: readonly KeyPlace[] = [],
+  narrows = true,
+): Unit {
+  // The Codex half reads only the provider's key variable; the TOP level is read by every harness, so all its variables send a key.
+  const variables = provider?.keyVariable === undefined || !narrows ? Object.keys(env) : [provider.keyVariable];
   const pairs = [
     ...variables.flatMap(name => secretsIn(env[name]).map(secret => [name, secret] as const)),
     ...secretsIn(file.token).map(secret => ['token', secret] as const),
@@ -143,7 +140,7 @@ function unitsOf(file: LoginFile): ReadonlyMap<string, Unit> {
   const top = file.env ?? {};
   const half = (env: Env | undefined): Env => ({ ...top, ...env });
   return new Map<string, Unit>([
-    [TOP, unitOf(file, top, file.codexProvider)],
+    [TOP, unitOf(file, top, file.codexProvider, [], false)],
     ...(file.claude === undefined
       ? []
       : [['claude', unitOf(file, half(file.claude.env), file.claude.codexProvider)] as const]),
@@ -164,16 +161,19 @@ function unitsOf(file: LoginFile): ReadonlyMap<string, Unit> {
   ]);
 }
 
+/** The place a key goes to when no variable names an address. */
+const ownPlace: KeyPlace = { slot: OWN_SLOT, identity: OWN_ADDRESS, host: OWN_ADDRESS, shown: OWN_ADDRESS };
+
 /** The places a unit's key may go: its own, and the program's own address when none of them is its primary address. */
 function placesOf(unit: Unit): ReadonlyMap<string, KeyPlace> {
   const primary = [...unit.places.keys()].some(
-    slot => slot === PROVIDER_SLOT || PRIMARY_ADDRESS_VARIABLES.includes(slot.toUpperCase()),
+    slot => slot === PROVIDER_SLOT || isBaseAddressName(slot),
   );
   return primary
     ? unit.places
     : new Map([
         ...unit.places,
-        [OWN_SLOT, { slot: OWN_SLOT, identity: OWN_ADDRESS, host: OWN_ADDRESS, shown: OWN_ADDRESS }],
+        [OWN_SLOT, ownPlace],
       ]);
 }
 
@@ -232,23 +232,37 @@ export function keyRouteSentences(
     const unit = now.get(name) ?? (now.get(TOP) as Unit);
     if (!unit.keyed) return [];
     const earlier = was.get(name) ?? (was.get(TOP) as Unit);
-    const old = placesOf(earlier);
+    // A login that sent no key before sends this one to every address it already names: a key newly given to it is judged against the
+    // program's own address alone.
+    const old = earlier.keyed ? placesOf(earlier) : new Map([[OWN_SLOT, ownPlace]]);
     const fresh = [...placesOf(unit).values()].filter(place => old.get(place.slot)?.identity !== place.identity);
-    // A proxy variable taken AWAY is held too: without `NO_PROXY` the key goes through the proxy again.
-    const dropped = [...old.keys()].filter(slot => isProxyVariableName(slot) && !placesOf(unit).has(slot));
-    if (fresh.length + dropped.length > 0)
-      return [
-        ...fresh.flatMap(place => placeSentences(who, place, old)),
-        ...dropped.map(slot => `${who} removes ${slot}, so its key may go through a proxy it did not before`),
-      ];
+    // Taken AWAY: a base address (the key then goes to the program's own address, whatever else stays), or a proxy, socket or
+    // `CLAUDE_CODE_USE_*` variable (without `NO_PROXY` the key goes through the proxy again). A last base address is the own
+    // address, said by the place above.
+    const here = placesOf(unit);
+    const gone = [...old.keys()].filter(slot => !here.has(slot) && slot !== OWN_SLOT);
+    const dropped = gone.flatMap(slot =>
+      isBaseAddressName(slot) || slot === PROVIDER_SLOT
+        ? [`${who} removes ${slot === PROVIDER_SLOT ? 'its provider address' : slot}, so its key goes to the program’s own address`]
+        : isRemovalHeldVariableName(slot)
+          ? [`${who} removes ${slot}, so its key may go another way than before`]
+          : [],
+    );
+    const said = fresh.filter(place => place.slot !== OWN_SLOT || dropped.length === 0);
+    if (said.length + dropped.length > 0)
+      return [...said.flatMap(place => placeSentences(who, place, old)), ...dropped];
     // Another key on a variable that held one, or a secret the unit did not hold at all. A variable newly given a secret the unit already
     // sent sends the same key to the same places.
     const had = new Set(earlier.pairs.map(([variable, secret]) => `${variable}\u0000${secret}`));
     const heldVariables = new Set(earlier.pairs.map(([variable]) => variable));
     const heldSecrets = new Set(earlier.pairs.map(([, secret]) => secret));
+    // A secret already sent, put on ANOTHER PROGRAM's variable (`OPENAI_API_KEY` beside `ANTHROPIC_AUTH_TOKEN`), goes to another company.
+    const family = (variable: string): string => variable.split('_')[0] ?? variable;
+    const heldFamilies = new Set(earlier.pairs.map(([variable, secret]) => `${family(variable)}\u0000${secret}`));
     const newKey = unit.pairs.some(
       ([variable, secret]) =>
-        !had.has(`${variable}\u0000${secret}`) && (heldVariables.has(variable) || !heldSecrets.has(secret)),
+        !had.has(`${variable}\u0000${secret}`) &&
+        (heldVariables.has(variable) || !heldSecrets.has(secret) || !heldFamilies.has(`${family(variable)}\u0000${secret}`)),
     );
     return newKey ? [`${who} would send another key to ${hostsOf(placesOf(unit))} (the secret is not named here)`] : [];
   });
