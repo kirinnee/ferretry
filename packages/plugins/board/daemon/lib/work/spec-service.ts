@@ -33,13 +33,13 @@ import {
   type WorkSpecRequest,
   type WorkSpecResponse,
   type WorkSpecState,
+  type OpenWorkWire,
   type WorkSupersedeRequest,
   MAX_EARLIER_MILESTONES,
   WorkSpecResponseSchema,
   approvalInputOf,
   boundMoved,
   formatTaskRef,
-  specIntent,
   specPhaseFacts,
   supersede as planSupersede,
   triageDepth,
@@ -60,8 +60,15 @@ import type { BoardWrite, WriteStamp } from '../board/ports.ts';
 import { requireStanding, withEvent } from '../board/task-actions.ts';
 import { openWorking, writeStamp } from '../board/working-index.ts';
 import { cycleCheck } from './blocks-service.ts';
+import { type FitsChecked, FitsGate, fitsAsked } from './fits-gate.ts';
+import { type FitsLine, fitsTasks, readFits } from '../../../contract/work/fits.ts';
+import { fitsPlanLines, yesAlsoLines } from '../../../contract/work/fits-yes.ts';
+import { type FitsApplied, FitsApply, type FitsHost } from './fits-apply.ts';
+import { isBeingBuilt, isFinished } from './fits-judge.ts';
 import { decidedOnTheWay, type HisPress, pressNote, pressReason, smallAndSafe, takesHisPress } from './his-press.ts';
 import { waitingOn } from './dependencies.ts';
+import type { LoopDecision } from '../../../contract/loops-file.ts';
+import { loopLine } from './loop-decisions.ts';
 import { asksMergedGreen } from './github-moves.ts';
 import {
   approvalAnswer,
@@ -89,12 +96,20 @@ export interface SpecTopics {
 }
 
 export interface SpecApprovalDraft {
-  readonly task: Pick<Task, 'id' | 'title'> & { readonly work?: Pick<Task['work'], 'kind'> };
+  readonly task: Pick<Task, 'id' | 'title'> & { readonly work?: Pick<Task['work'], 'kind' | 'triage'> };
   /** The topic the agenda is raised on: the task's own top task's. */
   readonly topic: AskRef;
   readonly version: number;
-  readonly intent: string;
+  /** The stored text of exactly that version: what the owner is shown is what the yes is for. */
+  readonly markdown: string;
+  /** The codes of the reasons this plan comes to the owner for. */
   readonly reasons: readonly string[];
+  /** The one line "Loop: no. <why>" when the task was decided loop or no loop (`loops.json`), read fresh; absent when none was. The plan item shows it under the goals. */
+  readonly loop?: string;
+  /** The plan's fit line(s) and "Your yes also:" rows as ONE text (lines joined by newlines, no ids); absent when the plan has none. */
+  readonly fits?: string;
+  /** The decision is "no loop": no rounds build it, so nothing on the item may promise another ferret's check or name when rounds stop. */
+  readonly noLoop?: true;
 }
 
 /** The once-per-topic word: its words are the topic's alone and name no task, so every task that needs it raises the same agenda. */
@@ -158,6 +173,8 @@ export interface SpecTold {
   readonly words?: string;
   /** An approved task that stays at its spec: the tasks it still waits on (only the open ones; empty when something else holds it). */
   readonly waitsFor?: readonly TaskRef[];
+  /** What the owner's yes also did to other tasks (`## Fits with the open work`), and what it left out and why. */
+  readonly fits?: FitsApplied;
   /** The request the write was stamped with; for an answer of the owner's it names the answer. */
   readonly requestId?: string;
 }
@@ -227,6 +244,14 @@ const roundsNote = (changes: readonly string[], after = ''): string =>
 /** The work block without what a change of mind voids: the approval, a live proof, and where it would resume. */
 const voided = ({ proof: _p, resumeTo: _r, ...rest }: WorkBlock): WorkBlock => rest;
 
+interface ShapedOrRefusal {
+  readonly markdown: string;
+  readonly changes: readonly string[];
+  readonly after: string;
+  /** The refusal of the form the rounds read, when the plan does not meet it. */
+  readonly refusal?: string;
+}
+
 export class SpecService {
   constructor(
     private readonly ports: WorkPorts,
@@ -251,9 +276,11 @@ export class SpecService {
           'invalid',
           `${formatTaskRef(held)} is at ${work.stage}: a spec is written while a task stands at spec; after a yes, a change of mind is \`fy task supersede\``,
         );
-      this.requireComplete(work, request.markdown);
-      // The plan is put in the form the rounds read BEFORE it is stored: the text the owner approves is the text the rounds read.
-      const rounds = await this.shapedForRounds(held, work, request.markdown);
+      const fitted = await this.fitted(held, request.markdown);
+      // The plan is put in the form the rounds read BEFORE it is stored: the text the owner approves is the text the rounds read. A refusal
+      // of that form and every fault of the fit section come in ONE answer with what is missing.
+      const rounds = await this.shapedOrRefusal(held, work, fitted.markdown);
+      this.requireComplete(work, request.markdown, fitted.faults, rounds.refusal);
       const markdown = rounds.markdown;
       const version = (work.spec?.version ?? 0) + 1;
       // A bound the discovery or an earlier rewrite crossed stays crossed until a yes settles it.
@@ -261,10 +288,17 @@ export class SpecService {
         ...work,
         spec: workSpecOf({ version, markdown, boundCrossed: work.spec?.boundCrossed }),
       };
-      const decided = await this.decide({ ...held, work: next }, markdown);
+      // `waits for` lines are real waits from this write on: a plan that needs no yes is approved just below and must find them.
+      const waiting = this.withFitsWaits(
+        held,
+        fitted.lines,
+        context,
+        this.fitsLinesOf(held, work.spec?.markdown ?? ''),
+      );
+      const decided = await this.decide({ ...waiting, work: next }, markdown);
       const free = decided.approver === 'none';
       const wrote = withEvent(
-        { ...held, work: next },
+        { ...waiting, work: next },
         { type: 'spec-written', version, bytes: next.spec?.bytes ?? 0, approver: decided.approver },
         context,
       );
@@ -272,7 +306,10 @@ export class SpecService {
         rounds.changes.length === 0 && rounds.after === ''
           ? wrote
           : withEvent(wrote, { type: 'note', text: roundsNote(rounds.changes, rounds.after).slice(0, 2000) }, context);
-      if (press !== undefined && takesHisPress(written, version, decided.besidesNew, press)) {
+      // A plan that joins or replaces another task is the owner's to say yes to ("Your yes also:"): his press on the item of this ferret
+      // is not that yes, so it is not taken here, and he is asked.
+      const touchesOthers = fitted.lines.some(line => line.kind === 'joins' || line.kind === 'replaces');
+      if (press !== undefined && !touchesOthers && takesHisPress(written, version, decided.besidesNew, press)) {
         const told = decidedOnTheWay(written);
         const said = withEvent(written, { type: 'note', text: pressNote(press, told) }, context);
         return await this.approved(said, { ...decided, reasons: [pressReason(held, press, told)] }, 'owner', context);
@@ -284,6 +321,14 @@ export class SpecService {
       await this.asks.withdraw(specEntry(id, done.version - 1), 'superseded').catch(() => undefined);
     if (done.current) await this.ensureAsks(done.task, caller);
     return done.response;
+  }
+
+  /** The open-work list of a task: what its plan must say how it fits (`## Fits with the open work`); `undefined` when the plan is not asked. */
+  async openWork(id: TaskId, options: { readonly all?: boolean } = {}): Promise<OpenWorkWire | undefined> {
+    const task = await this.ports.store.get(id);
+    if (task === undefined || !fitsAsked(task)) return undefined;
+    const list = await new FitsGate(this.ports.store, this.ports.machineId).list(task, options);
+    return { lines: [...list.lines], total: list.total, cut: list.cut };
   }
 
   /** `fy task approve`: the yes. WHO may say it is read from the stored spec, never claimed by the caller. */
@@ -311,12 +356,21 @@ export class SpecService {
       const decided = await this.decide(held, spec.markdown ?? '');
       this.requireMaySay(held, decided, context.standing);
       neededOwner = decided.approver === 'owner';
-      return await this.approved(held, decided, context.standing === 'owner-human' ? 'owner' : 'lead', context);
+      // A part of a task that is being built waits for it from the instant of the yes, so it never starts beside the ferret that builds it.
+      const joined = await this.withJoinWaits(held, spec.markdown ?? '', context);
+      return await this.approved(joined, decided, context.standing === 'owner-human' ? 'owner' : 'lead', context);
     });
     // The yes came another way (or this is the owner's own answer, whose agenda is closed already): no question is left open.
     await this.asks.withdraw(specEntry(done.task.id, done.version), 'approved').catch(() => undefined);
     // The lead hears what the owner decided; a lead's own yes is not the owner's word.
     if (caller.kind === 'owner') {
+      // What the yes also does to other tasks, each after a look at that task NOW; what no longer fits is left out and told.
+      const fits = await this.applyFits(
+        done.task,
+        done.version,
+        caller,
+        requestId ?? `spec:${id}:v${String(done.version)}`,
+      );
       // Still at its spec after the yes OF THIS VERSION (a newer one has no approval): it waits, and the lead is told on what (the
       // open ones only; what is done holds nothing).
       const waitsFor =
@@ -330,6 +384,7 @@ export class SpecService {
         task: done.task,
         version: done.version,
         ...(waitsFor === undefined ? {} : { waitsFor }),
+        ...(fits === undefined ? {} : { fits }),
         ...(requestId === undefined ? {} : { requestId }),
       });
     }
@@ -411,12 +466,14 @@ export class SpecService {
       );
       if (!planned.ok) throw new BoardError('invalid', planned.error.reason);
       const plan = planned.value;
-      this.requireComplete(work, request.markdown ?? old.markdown ?? '');
+      // Words the caller writes now are asked for their fit; the old text a change of mind keeps was written before, and stays valid.
+      const fitted = request.markdown === undefined ? undefined : await this.fitted(held, request.markdown);
       // Only text written now is put in the form: a plan kept as it was (a change of mind with words only) is not read again.
-      const rounds =
-        request.markdown === undefined
-          ? { markdown: old.markdown ?? '', changes: [] as readonly string[], after: '' }
-          : await this.shapedForRounds(held, work, request.markdown);
+      const rounds: ShapedOrRefusal =
+        fitted === undefined
+          ? { markdown: old.markdown ?? '', changes: [], after: '' }
+          : await this.shapedOrRefusal(held, work, fitted.markdown);
+      this.requireComplete(work, request.markdown ?? old.markdown ?? '', fitted?.faults ?? [], rounds.refusal);
       const text = rounds.markdown;
       await this.requireNoLoop(held);
       // The old version's build and proof are history now: the new spec stands on none of it.
@@ -462,7 +519,14 @@ export class SpecService {
         .join('; ');
       const written = withEvent(
         withEvent(
-          { ...held, work: next, laneId: lane },
+          {
+            // A change of mind with words only keeps the old text, so it keeps the waits that text made: they are touched only when new text is written.
+            ...(fitted === undefined
+              ? held
+              : this.withFitsWaits(held, fitted.lines, context, this.fitsLinesOf(held, old.markdown ?? ''))),
+            work: next,
+            laneId: lane,
+          },
           {
             type: 'superseded',
             fromVersion: old.version,
@@ -658,18 +722,155 @@ export class SpecService {
     return work as WorkBlock & { readonly triage: NonNullable<WorkBlock['triage']> };
   }
 
-  private requireComplete(work: WorkBlock, markdown: string): void {
+  /**
+   * Refused in ONE answer: the sections the depth asks for that are missing, `more` (every fault of the fit section, with its lines to
+   * copy) and, when the plan is complete, the refusal of the form the rounds read (`rounds`). The fit section is asked by `fitted`, never by
+   * `validateSpec`, so a missing one is told with the lines that always pass.
+   */
+  private requireComplete(work: WorkBlock, markdown: string, more: readonly string[] = [], rounds?: string): void {
     // Every way of writing a plan comes here first: one long run of spaces would hold the daemon in the patterns that read the plan.
     if (LONG_SPACE_RUN.test(markdown)) throw new BoardError('invalid', LONG_SPACE_RUN_SENTENCE);
     if (work.triage === undefined) return;
     const missing = validateSpec(work.kind, triageDepth(work.triage), markdown, {
       performance: work.triage.performance !== undefined,
     });
-    if (missing.length > 0)
-      throw new BoardError(
-        'invalid',
-        `the spec lacks ${missing.map(name => `"${name}"`).join(', ')}: write each as a \`## Section\` with words under it`,
+    const lacks =
+      missing.length === 0
+        ? []
+        : [
+            `the spec lacks ${missing.map(name => `"${name}"`).join(', ')}: write each as a \`## Section\` with words under it`,
+          ];
+    const form = lacks.length === 0 && rounds !== undefined ? [rounds] : [];
+    if (lacks.length + more.length + form.length > 0)
+      throw new BoardError('invalid', [...lacks, ...more, ...form].join('\n'));
+  }
+
+  /**
+   * How the plan fits the open work (`## Fits with the open work`): the plan as it is to be stored and every fault of the section. A make
+   * task that is not quick and not tiny is asked; a plan that joins or replaces a task must go to the owner, since only his yes does that.
+   */
+  private async fitted(held: Task, markdown: string): Promise<FitsChecked> {
+    // A long run of spaces is refused before any pattern reads the plan (the fit section's reader is one of them).
+    if (LONG_SPACE_RUN.test(markdown)) throw new BoardError('invalid', LONG_SPACE_RUN_SENTENCE);
+    if (!fitsAsked(held)) return { markdown, lines: [], faults: [] };
+    const decided = await this.decide(held, markdown);
+    return await new FitsGate(this.ports.store, this.ports.machineId).check(
+      held,
+      markdown,
+      decided.approver === 'owner',
+    );
+  }
+
+  /** The lines of the plan's fit section, when the plan is asked for them. */
+  private fitsLinesOf(task: Task, markdown: string): readonly FitsLine[] {
+    return fitsAsked(task) ? readFits(markdown).lines : [];
+  }
+
+  /** The `fits` field of the approval draft, or nothing when the plan has no line. */
+  private async fitsText(task: Task, markdown: string): Promise<{ readonly fits?: string }> {
+    const lines = await this.yesAlso(task, markdown);
+    return lines.length === 0 ? {} : { fits: lines.join('\n') };
+  }
+
+  /**
+   * What the approval item says of the plan's fit BEFORE the yes: the plan's own line(s) ("How it fits the open work:", also
+   * "stands alone" and what was looked at), then "Your yes also:" with a row for each task it joins, replaces or waits for.
+   */
+  private async yesAlso(task: Task, markdown: string): Promise<readonly string[]> {
+    const all = this.fitsLinesOf(task, markdown);
+    if (all.length === 0) return [];
+    const lines = all.filter(line => line.task !== undefined && line.kind !== 'nothing');
+    const named = lines.length === 0 ? [] : await this.ports.store.many(fitsTasks(lines) as TaskId[]);
+    const plan = fitsPlanLines(all, id => named.find(each => each.id === id)?.title);
+    const rows = lines.flatMap(line => {
+      const found = named.find(each => each.id === line.task);
+      return found === undefined || line.task === undefined || line.kind === 'nothing'
+        ? []
+        : [{ kind: line.kind, id: line.task, title: found.title, building: isBeingBuilt(found) }];
+    });
+    return rows.length === 0 ? plan : [...plan, '', ...yesAlsoLines(rows)];
+  }
+
+  /** The wait a `joins` line puts on the new part when the task it joins is being built, added inside the approval write. */
+  private async withJoinWaits(task: Task, markdown: string, context: Context): Promise<Task> {
+    const joins = this.fitsLinesOf(task, markdown).filter(line => line.kind === 'joins' && line.task !== undefined);
+    if (joins.length === 0) return task;
+    const found = await this.ports.store.many(fitsTasks(joins) as TaskId[]);
+    const building = joins.filter(line => {
+      const parent = found.find(each => each.id === line.task);
+      return parent !== undefined && !isFinished(parent) && parent.projectId === task.projectId && isBeingBuilt(parent);
+    });
+    return this.withFitsWaits(
+      task,
+      building.map(line => ({ ...line, kind: 'waits' as const })),
+      context,
+    );
+  }
+
+  /** The owner's yes, applied to the other tasks of the plan; `undefined` when it names none or this build cannot write to them. */
+  private async applyFits(
+    task: Task,
+    version: number,
+    caller: BoardCaller,
+    key: string,
+  ): Promise<FitsApplied | undefined> {
+    const spec = task.work?.spec;
+    if (spec === undefined || spec.version !== version || spec.approved === undefined) return undefined;
+    const act = (this.host as { act?: FitsHost['act'] }).act?.bind(this.host);
+    if (act === undefined) return undefined;
+    const lines = this.fitsLinesOf(task, spec.markdown ?? '');
+    const applied = await new FitsApply(this.ports.store, { act }).apply(task, lines, caller, key);
+    return applied.done.length + applied.left.length === 0 ? undefined : applied;
+  }
+
+  /** The `waits for` lines of a plan as waits of the task: the Board's own dependency (`fy task depend`, `shipped`), once for each task. */
+  private withFitsWaits(
+    task: Task,
+    lines: readonly FitsLine[],
+    context: Context,
+    previous: readonly FitsLine[] = [],
+  ): Task {
+    // A new version first takes out the waits the LAST version's lines made (only those) that it no longer says: a plan that now replaces the
+    // task, or stands alone, must not keep waiting for it, and a closed task would hold it back for ever.
+    const kept = new Set(lines.filter(line => line.kind === 'waits').map(line => line.task));
+    const cleared = previous
+      .filter(line => line.kind === 'waits' && line.task !== undefined && !kept.has(line.task))
+      .reduce((current, line) => {
+        const target = { id: line.task as TaskId };
+        const held = current.dependsOn.find(
+          dependency => dependency.task.id === target.id && dependency.freedAt === undefined,
+        );
+        if (held === undefined) return current;
+        return withEvent(
+          { ...current, dependsOn: current.dependsOn.filter(dependency => dependency !== held) },
+          { type: 'undepended', task: target, reason: 'the new version of the plan no longer waits for it' },
+          context,
+        );
+      }, task);
+    return lines.reduce((current, line) => {
+      if (line.kind !== 'waits' || line.task === undefined) return current;
+      const target = { id: line.task as TaskId };
+      if (current.dependsOn.some(dependency => dependency.task.id === target.id && dependency.freedAt === undefined))
+        return current;
+      return withEvent(
+        { ...current, dependsOn: [...current.dependsOn, { task: target, until: 'shipped' }] },
+        { type: 'depended', task: target, until: 'shipped' },
+        context,
       );
+    }, cleared);
+  }
+
+  /**
+   * The plan in the form the rounds read, or the refusal of that form as TEXT (not thrown), so the write can say it in one answer with the
+   * faults of the fit section: a refusal comes back with the plan as it was.
+   */
+  private async shapedOrRefusal(held: Task, work: WorkBlock, markdown: string): Promise<ShapedOrRefusal> {
+    try {
+      return await this.shapedForRounds(held, work, markdown);
+    } catch (error) {
+      if (error instanceof BoardError) return { markdown, changes: [], after: '', refusal: error.message };
+      throw error;
+    }
   }
 
   /**
@@ -850,14 +1051,19 @@ export class SpecService {
       return;
     }
     try {
-      if (decided.approver === 'owner')
+      if (decided.approver === 'owner') {
+        const loop = await this.loopDecisionOf(task.id);
         await this.asks.approval({
           task,
           topic: decided.topic,
           version: spec.version,
-          intent: specIntent(spec.markdown ?? ''),
-          reasons: decided.reasons.map(reason => reason.text),
+          markdown: spec.markdown ?? '',
+          reasons: decided.reasons.map(reason => reason.code),
+          ...(loop === undefined ? {} : { loop: loopLine(loop) }),
+          ...(loop?.loop === 'no' ? { noLoop: true as const } : {}),
+          ...(await this.fitsText(task, spec.markdown ?? '')),
         });
+      }
     } catch (error) {
       await this.noteFailure(
         task.id,
@@ -865,6 +1071,12 @@ export class SpecService {
         `the owner’s question about spec version ${String(spec.version)} could not be raised: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
+  }
+
+  /** The loop decision for the plan item, or `undefined` (none made, or the file cannot be read: the item says nothing by guess). */
+  private async loopDecisionOf(id: TaskId): Promise<LoopDecision | undefined> {
+    const decision = await this.ports.loops?.of(id).catch(() => undefined);
+    return decision === 'unreadable' ? undefined : decision;
   }
 
   /**

@@ -24,6 +24,7 @@ export interface ReviewMarks {
  */
 export const reviewStandingOf = async (task: Task, reviews: Pick<ReviewMarks, 'standing'>): Promise<ReviewStanding> => {
   const standing = await reviews.standing(task.id, task.work.spec?.version);
+  // A plan that is built by the merge keeps that check with no loop too: no loop is no reason to say built before the merge.
   if (standing.kind === 'off' || !asksMergedGreen(task.work.spec?.markdown)) return standing;
-  return { kind: 'merge-built', merged: mergedAll(task) };
+  return { kind: 'merge-built', merged: mergedAll(task), ...(standing.kind === 'no-loop' ? { noLoop: true } : {}) };
 };
