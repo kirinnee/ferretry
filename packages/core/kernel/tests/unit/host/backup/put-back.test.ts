@@ -237,20 +237,20 @@ describe('a put-back that dies halfway is finished by the next start', () => {
   test("a step run a second time never trades the new build's file in the aside folder for the restored one", async () => {
     const { home, copy } = await afterFailedUpdate();
     request(home, copy);
-    // every step runs, then the last journal write dies: the journal still says "step 0", so the next start runs them all again
+    // every step runs, then the last note of progress dies: nothing says any step is done, so the next start runs them all again
     let journalWrites = 0;
     const lagging: CopyDisk = {
       ...nodeCopyDisk(),
       async writeAtomic(path, text, mode) {
-        if (path.endsWith('put-back-journal.json')) {
+        if (path.endsWith('put-back-progress.json')) {
           journalWrites += 1;
-          if (journalWrites === 2) throw Object.assign(new Error('killed'), { code: 'EIO' });
+          if (journalWrites === 1) throw Object.assign(new Error('killed'), { code: 'EIO' });
         }
         await nodeCopyDisk().writeAtomic(path, text, mode);
       },
     };
     expect((await back(home, { disk: lagging })).kind).toBe('stopped');
-    expect(JSON.parse(readFileSync(`${home}/${PUT_BACK_JOURNAL_PATH}`, 'utf8')).next).toBe(0);
+    expect(existsSync(`${home}/backups/put-back-progress.json`)).toBe(false);
     expect((await back(home)).kind).toBe('done');
     expect(readFileSync(`${home}/state/mcp/evening.json`, 'utf8')).toBe('{"a":"old"}');
     const [aside] = readdirSync(`${home}/backups`).filter(name => name.startsWith('undone-'));
@@ -431,7 +431,7 @@ describe('a name in the request or the journal is input', () => {
     ]) {
       put(
         `${home}/${PUT_BACK_JOURNAL_PATH}`,
-        JSON.stringify({ format: 1, copy, at: NOW, aside: 'undone-20261224T153000Z', steps: [step], next: 0 }),
+        JSON.stringify({ format: 1, copy, at: NOW, aside: 'undone-20261224T153000Z', steps: [step] }),
       );
       const outcome = await back(home);
       expect(outcome.kind).toBe('stopped');
@@ -440,7 +440,7 @@ describe('a name in the request or the journal is input', () => {
     }
     put(
       `${home}/${PUT_BACK_JOURNAL_PATH}`,
-      JSON.stringify({ format: 1, copy: '../x', at: NOW, aside: '../../x', steps: [], next: 0 }),
+      JSON.stringify({ format: 1, copy: '../x', at: NOW, aside: '../../x', steps: [] }),
     );
     expect((await back(home)).kind).toBe('stopped');
   });
@@ -615,6 +615,76 @@ describe('the room is counted before the first move, and what is moved is made d
     const gone = log.lastIndexOf(`remove ${PUT_BACK_JOURNAL_PATH}`);
     expect(gone).toBeGreaterThan(-1);
     expect(log.slice(gone)).toContain(`sync ${home}/backups`);
+  });
+});
+
+describe('what a restart skips as done is made durable like what it did', () => {
+  test('a set-aside that was already done is skipped, and its folders are synced before the next note of progress', async () => {
+    const { home, copy } = await afterFailedUpdate();
+    request(home, copy);
+    let renames = 0;
+    const dying: CopyDisk = {
+      ...nodeCopyDisk(),
+      async rename(from, to) {
+        renames += 1;
+        if (renames === 3) throw Object.assign(new Error('killed'), { code: 'EIO' });
+        await nodeCopyDisk().rename(from, to);
+      },
+    };
+    expect((await back(home, { disk: dying })).kind).toBe('stopped');
+    // the folders that already hold a set-aside file: the renames behind them may be only in memory when the computer dies
+    const [aside] = readdirSync(`${home}/backups`).filter(name => name.startsWith('undone-'));
+    const folders = (below: string): string[] =>
+      readdirSync(below, { withFileTypes: true })
+        .filter(entry => entry.isDirectory())
+        .flatMap(entry => [`${below}/${entry.name}`, ...folders(`${below}/${entry.name}`)]);
+    const done = [`${home}/backups/${aside}`, ...folders(`${home}/backups/${aside}`)];
+    expect(done.length).toBeGreaterThan(1);
+    const real = nodeCopyDisk();
+    const log: string[] = [];
+    const recording: CopyDisk = {
+      ...real,
+      syncFolder: async path => (await real.syncFolder(path), void log.push(`sync ${path}`)),
+      writeAtomic: async (path, text, mode) => (
+        await real.writeAtomic(path, text, mode),
+        void log.push(path.endsWith('put-back-progress.json') ? 'progress' : 'other')
+      ),
+    };
+    expect((await back(home, { disk: recording })).kind).toBe('done');
+    const before = log.slice(0, log.indexOf('progress'));
+    for (const folder of done) expect(before).toContain(`sync ${folder}`);
+  });
+
+  test('the many steps are written once and only a small note of progress is written again, about a hundred times at most', async () => {
+    const root = await mkdtemp(`${tmpdir()}/fy-putback-`);
+    roots.push(root);
+    const h = `${root}/home`;
+    put(`${h}/home.json`, '{"format":1}');
+    for (let n = 0; n < 400; n += 1) put(`${h}/state/mcp/d${n % 8}/f${n}.json`, `old-${n}`);
+    put(`${h}/state/kernel/last-build.json`, serializeLastBuild({ format: 1, build: OLD, startedAt: 1, servedAt: 2 }));
+    const made = await copyBeforeStart({ home: h, build: NEW, skips: SKIPS, nowMs: NOW, disk: nodeCopyDisk() });
+    if (made.kind !== 'copied') throw new Error('no copy');
+    for (let n = 0; n < 400; n += 1) put(`${h}/state/mcp/d${n % 8}/f${n}.json`, `new-${n}-longer`);
+    put(`${h}/state/kernel/last-build.json`, serializeLastBuild({ format: 1, build: NEW, startedAt: NOW }));
+    request(h, made.name);
+    const real = nodeCopyDisk();
+    const written: { path: string; bytes: number }[] = [];
+    const counting: CopyDisk = {
+      ...real,
+      writeAtomic: async (path, text, mode) => (
+        await real.writeAtomic(path, text, mode),
+        void written.push({ path: path.slice(h.length + 1), bytes: text.length })
+      ),
+    };
+    expect((await back(h, { disk: counting })).kind).toBe('done');
+    const journal = written.filter(one => one.path === PUT_BACK_JOURNAL_PATH);
+    const progress = written.filter(one => one.path === 'backups/put-back-progress.json');
+    expect(journal).toHaveLength(1);
+    expect(progress.length).toBeGreaterThan(5);
+    expect(progress.length).toBeLessThanOrEqual(101);
+    // 800 steps (400 set-asides, 400 restores) are in the one journal; each later write is a few bytes
+    expect(Math.max(...progress.map(one => one.bytes))).toBeLessThan(60);
+    expect(journal[0]?.bytes).toBeGreaterThan(40_000);
   });
 });
 

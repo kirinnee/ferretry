@@ -26,11 +26,13 @@ import {
   LAST_PUT_BACK_PATH,
   type LastPutBack,
   PUT_BACK_JOURNAL_PATH,
+  PUT_BACK_PROGRESS_PATH,
   PUT_BACK_REQUEST_PATH,
   placeCovers,
   putBackRoomSentence,
   type PutBackJournal,
   PutBackJournalSchema,
+  PutBackProgressSchema,
   PutBackRequestSchema,
 } from '../../contract/copies.ts';
 import { type CopySkip, type PrivateFormat, skipFor } from '../../manifest/copy-skips.ts';
@@ -68,8 +70,11 @@ const LIMIT = 32 * 1024 * 1024;
 const STATE = 'state/';
 const FORMAT_HEAD = /^\s*\{\s*"format"\s*:\s*(\d+)/u;
 const TEMPORARY = '.put-back-tmp';
-/** The journal is written after this many steps (and at the end of the set-asides); a step is safe to run twice. */
-const JOURNAL_EVERY = 25;
+/**
+ * The progress note is written after this many steps, and never more than about a hundred times in all (every max(25, steps/100)):
+ * a step is safe to run twice, so the note may lag, and a home of 60 000 files must not spend its time on notes.
+ */
+const PROGRESS_EVERY = 25;
 /** What a stop for a reason that is there for good ends with: the one thing a person does, which also shows the data still serves. */
 const WAY_OUT = 'Start the newer Ferretry again to go on with your data as it is now.';
 /** What a stop for a reason that goes away by itself ends with: the request stays, so the next start does it. */
@@ -275,7 +280,11 @@ export async function putBackBeforeStart(input: PutBackInput): Promise<PutBack> 
   const sizes = new Map(list.files.map(file => [file.path, file.size] as const));
   const written = toRestore.map(path => sizes.get(path) ?? 0);
   const noRoom = putBackRoomSentence(
-    { files: written.length, bytes: written.reduce((sum, size) => sum + size, 0), biggest: Math.max(0, ...written) },
+    {
+      files: written.length,
+      bytes: written.reduce((sum, size) => sum + size, 0),
+      biggest: written.reduce((most, size) => Math.max(most, size), 0),
+    },
     await disk.freeBytes(home),
   );
   if (noRoom !== undefined) return await stopped(input, name, `Ferretry did not start: ${noRoom}`, true);
@@ -286,11 +295,12 @@ export async function putBackBeforeStart(input: PutBackInput): Promise<PutBack> 
     at: input.nowMs,
     aside: `undone-${stamp(input.nowMs)}`,
     steps,
-    next: 0,
   };
   try {
     await disk.mkdirp(`${home}/${BACKUPS_FOLDER}`, 0o700);
     await disk.syncFolder(home);
+    // A note of progress left by a put-back that ended cannot be about this one.
+    await disk.removeTree(`${home}/${PUT_BACK_PROGRESS_PATH}`);
     await writeJournal(input, planned);
   } catch (error) {
     return await stopped(
@@ -307,12 +317,19 @@ async function writeJournal(input: PutBackInput, journal: PutBackJournal): Promi
   await input.disk.writeAtomic(`${input.home}/${PUT_BACK_JOURNAL_PATH}`, `${JSON.stringify(journal)}\n`, 0o600);
 }
 
+async function writeProgress(input: PutBackInput, next: number): Promise<void> {
+  await input.disk.writeAtomic(`${input.home}/${PUT_BACK_PROGRESS_PATH}`, `${JSON.stringify({ format: 1, next })}\n`, 0o600);
+}
+
 /** Runs the steps from where the journal says, then finishes: result, request, journal — in that order. */
 async function resume(input: PutBackInput, journal: PutBackJournal): Promise<PutBack> {
   const { home, disk } = input;
   const copyFolder = `${home}/${BACKUPS_FOLDER}/${journal.copy}`;
   const asideFolder = `${home}/${BACKUPS_FOLDER}/${journal.aside}`;
-  let at = journal.next;
+  // Where it got to, from the small note (absent or unreadable: from the start; every step is safe to run twice).
+  const noted = PutBackProgressSchema.safeParse(await readJson(disk, `${home}/${PUT_BACK_PROGRESS_PATH}`));
+  let at = noted.success ? Math.min(noted.data.next, journal.steps.length) : 0;
+  const every = Math.max(PROGRESS_EVERY, Math.ceil(journal.steps.length / 100));
   // The folders whose entries changed since the last journal write. A rename is not durable until its folder is synced, and
   // the journal says "done up to here": on a filesystem that reorders them, a journal that is ahead of its renames would make
   // a restart skip a set-aside and rename OVER the new build's file. So every one of them is synced BEFORE each journal write.
@@ -325,7 +342,8 @@ async function resume(input: PutBackInput, journal: PutBackJournal): Promise<Put
         every.add(folder);
         if (folder === home) break;
       }
-    for (const folder of [...every].sort((a, b) => b.length - a.length)) await disk.syncFolder(folder);
+    for (const folder of [...every].sort((a, b) => b.length - a.length))
+      if (await disk.exists(folder)) await disk.syncFolder(folder);
     touched.clear();
   };
   try {
@@ -334,12 +352,14 @@ async function resume(input: PutBackInput, journal: PutBackJournal): Promise<Put
       const target = `${home}/${step.path}`;
       if (step.do === 'aside') {
         const destination = `${asideFolder}/${step.path}`;
+        // A step that is skipped may still be one whose rename is only in memory (the program died, the computer did not):
+        // its folders are synced before the next note like the ones it changed itself.
+        touched.add(folderOf(target));
+        touched.add(folderOf(destination));
         // Never over a file already set aside: a step run twice must not trade the new build's file for the restored one.
         if ((await disk.fileSize(target)) === undefined || (await disk.exists(destination))) continue;
         await disk.mkdirp(destination.slice(0, destination.lastIndexOf('/')), 0o700);
         await disk.rename(target, destination);
-        touched.add(folderOf(target));
-        touched.add(folderOf(destination));
       } else {
         const temporary = `${target}${TEMPORARY}`;
         await disk.removeTree(temporary);
@@ -348,13 +368,13 @@ async function resume(input: PutBackInput, journal: PutBackJournal): Promise<Put
         await disk.rename(temporary, target);
         touched.add(folderOf(target));
       }
-      if ((at + 1) % JOURNAL_EVERY === 0) {
+      if ((at + 1) % every === 0) {
         await flush();
-        await writeJournal(input, { ...journal, next: at + 1 });
+        await writeProgress(input, at + 1);
       }
     }
     await flush();
-    await writeJournal(input, { ...journal, next: journal.steps.length });
+    await writeProgress(input, journal.steps.length);
   } catch (error) {
     return {
       kind: 'stopped',
@@ -400,7 +420,9 @@ async function finish(
     ...(result.setAside > 0 ? { aside: journal.aside } : {}),
   });
   await input.disk.removeTree(`${input.home}/${PUT_BACK_REQUEST_PATH}`);
+  // The note of progress goes BEFORE the journal: a journal with no note starts from the first step, which is safe.
+  await input.disk.removeTree(`${input.home}/${PUT_BACK_PROGRESS_PATH}`);
   await input.disk.removeTree(`${input.home}/${PUT_BACK_JOURNAL_PATH}`);
-  // The two removals are entries of backups/: make them durable, so a restart never finds a finished journal with no result.
+  // The removals are entries of backups/: make them durable, so a restart never finds a finished journal with no result.
   await input.disk.syncFolder(`${input.home}/${BACKUPS_FOLDER}`);
 }

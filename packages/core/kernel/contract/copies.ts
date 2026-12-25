@@ -129,10 +129,16 @@ export const PutBackJournalSchema = z.strictObject({
   /** Where what is replaced or added lies afterwards: `backups/<aside>`. */
   aside: AsideNameSchema,
   steps: z.array(z.strictObject({ do: z.enum(['aside', 'restore']), path: StatePathSchema })),
-  /** How many steps are done; a step is idempotent, so the one after this is simply run again. */
-  next: z.number().int().nonnegative(),
 });
 export type PutBackJournal = z.infer<typeof PutBackJournalSchema>;
+
+/** How far a put-back got, kept apart from the steps so the many are written once and the few are written often. */
+export const PUT_BACK_PROGRESS_PATH = 'backups/put-back-progress.json';
+export const PutBackProgressSchema = z.strictObject({
+  format: z.literal(1),
+  /** How many steps are done AND durable; a step is idempotent, so the one after this is simply run again. */
+  next: z.number().int().nonnegative(),
+});
 
 export const LastPutBackSchema = z.strictObject({
   format: z.literal(1),

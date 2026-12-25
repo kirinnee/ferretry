@@ -3,7 +3,9 @@
  *
  * The home is made of what a real one holds: half of its bytes in a SQLite database (WAL mode, rows in the file), half in many
  * small JSON files. The copy is the real one (`copyBeforeStart` on the real disk adapter), judged WHOLE, so the time includes
- * the file count and size check and `quick_check` of every database from the copy. Prints one JSON line.
+ * the file count and size check and `quick_check` of every database from the copy. Then the new build "changes" every file
+ * (rewrites it, and the database too) and the OLD build puts the copy back (`putBackBeforeStart`: every file set aside, every
+ * file restored, every database checked): that is the second time. Prints one JSON line.
  * Fake bytes only; the home is made under `folder` (default: the temp folder) and removed at the end.
  */
 import { Database } from 'bun:sqlite';
@@ -11,7 +13,9 @@ import { randomBytes } from 'node:crypto';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { PUT_BACK_REQUEST_PATH } from '../../../packages/core/kernel/contract/copies.ts';
 import { copyBeforeStart, serializeLastBuild } from '../../../packages/core/kernel/host/backup/before-start.ts';
+import { putBackBeforeStart } from '../../../packages/core/kernel/host/backup/put-back.ts';
 import { nodeCopyDisk } from '../../../packages/core/kernel/host/adapters/copy-disk.ts';
 
 const megabytes = Number(process.argv[2]);
@@ -57,6 +61,30 @@ try {
     disk: nodeCopyDisk(),
   });
   const seconds = (performance.now() - started) / 1000;
+  // what the new build did to the home before it was judged unhealthy: every file written again, the database replaced
+  const disk = nodeCopyDisk();
+  for (const entry of await disk.walk(`${home}/state`))
+    if (entry.kind === 'file' && !entry.path.startsWith('kernel/') && !entry.path.startsWith('board/'))
+      writeFileSync(`${home}/state/${entry.path}`, randomBytes(entry.size));
+  rmSync(`${home}/state/board/board.sqlite`, { force: true });
+  rmSync(`${home}/state/board/board.sqlite-wal`, { force: true });
+  writeFileSync(`${home}/state/board/board.sqlite`, randomBytes(4096));
+  writeFileSync(
+    `${home}/${PUT_BACK_REQUEST_PATH}`,
+    JSON.stringify({ format: 1, copy: outcome.kind === 'copied' ? outcome.name : '', for: old, at: 1 }),
+  );
+  const backStarted = performance.now();
+  const back = await putBackBeforeStart({
+    home,
+    build: old,
+    binary: 'fy',
+    skips: [],
+    formats: [],
+    configs: [],
+    nowMs: Date.UTC(2026, 11, 24, 1),
+    disk,
+  });
+  const backSeconds = (performance.now() - backStarted) / 1000;
   console.log(
     JSON.stringify({
       megabytes,
@@ -64,6 +92,9 @@ try {
       files: outcome.kind === 'copied' ? outcome.files : undefined,
       bytes: outcome.kind === 'copied' ? outcome.bytes : undefined,
       seconds: Math.round(seconds * 100) / 100,
+      putBack: back.kind,
+      putBackFiles: back.kind === 'done' ? back.restored : undefined,
+      putBackSeconds: Math.round(backSeconds * 100) / 100,
       folder: parent,
     }),
   );

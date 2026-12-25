@@ -1,4 +1,4 @@
-import type { Health } from '@ferretry/kernel/contract';
+import type { CopyList, CopySize, Health, LastPutBack, PutBackRequest } from '@ferretry/kernel/contract';
 import { type DaemonUpdateView, DaemonUpdateViewSchema, type InstallFacts } from '@ferretry/plugin-updates/contract';
 import type { InstalledDaemonBinary } from '../../../src/lib/update/machine.ts';
 import type { CommandOutcome } from '../../../src/lib/update/machine.ts';
@@ -18,6 +18,7 @@ import type {
   StagedRelease,
   StandaloneRefusal,
 } from '../../../src/lib/update/ports.ts';
+import type { IWayBackPort, WayBackCopy } from '../../../src/lib/update/way-back.ts';
 import { health } from './support.ts';
 
 export const STORE = '/nix/store/0123456789abcdfghijklmnpqrsvwxyz-ferretry-1.2.3';
@@ -106,6 +107,8 @@ export class FakeHost {
   /** What the next restart serves instead of the installed version, once. */
   serveOnce: Array<string | undefined> = [];
   restartFailures = 0;
+  /** How many stores the serving build says it refuses; absent: it does not say. */
+  refusedStores: number | undefined;
   readonly trail: string[] = [];
 
   constructor(daemonPath: string, version: string, running: boolean) {
@@ -364,6 +367,7 @@ export class FakeLifecycle implements IUpdateLifecyclePort {
       return Promise.resolve({
         ...health({ version: this.host.running }),
         pid: this.servingPid ?? this.incumbentBind?.pid,
+        ...(this.host.refusedStores === undefined ? {} : { refusedStores: this.host.refusedStores }),
       });
     // Ours is down: the general lookup falls back to the default address, where another home's daemon may answer;
     // an ask at the saved address finds nothing there.
@@ -416,5 +420,85 @@ export class FakeReports {
     if (this.fails) return Promise.reject(new Error('read-only file system'));
     this.written.set(path, contents);
     return Promise.resolve();
+  }
+}
+
+const BUILD = (version: string, buildTime: number) => ({ version, buildTime, forms: `forms-${version}` });
+
+/** A copy as the new daemon would leave it in `backups/`. */
+export function copyOf(name: string, from: string, to: string): WayBackCopy {
+  const list: CopyList = {
+    format: 1,
+    from: BUILD(from, 100),
+    fromServed: true,
+    to: BUILD(to, 200),
+    at: 1,
+    files: [],
+    rules: [],
+    skipped: [],
+  };
+  return { name, list };
+}
+
+/**
+ * A home's copies and requests. The new daemon's start makes `made` appear (after the first restart); the old daemon's start
+ * (the second restart) reads the request and writes its answer: `answer`, or nothing when the old build predates the piece.
+ */
+export class FakeWayBack implements IWayBackPort {
+  size: CopySize | undefined = { files: 10, bytes: 1_000_000, biggest: 500_000 };
+  free: number | undefined = 10_000_000_000;
+  made: WayBackCopy | undefined;
+  /** What the old daemon writes when it reads a request: absent, it never reads one. */
+  answer: Omit<LastPutBack, 'format' | 'copy' | 'at'> | undefined;
+  readonly requests: PutBackRequest[] = [];
+  /** The progress number now and then, one per question: how a copy shows it is still being written. */
+  progress: Array<number | undefined> = [];
+  /** How many times the request was taken away (the old daemon had answered by serving). */
+  withdrawals = 0;
+  #asked = 0;
+  #standing = false;
+  #last: LastPutBack | undefined;
+
+  constructor(private readonly lifecycle: FakeLifecycle) {}
+
+  measure() {
+    return Promise.resolve(this.size === undefined ? undefined : { size: this.size, free: this.free });
+  }
+
+  copies(): Promise<readonly WayBackCopy[]> {
+    return Promise.resolve(this.lifecycle.restarts.length >= 1 && this.made !== undefined ? [this.made] : []);
+  }
+
+  workInProgress(): Promise<number | undefined> {
+    const value = this.progress[Math.min(this.#asked, this.progress.length - 1)];
+    this.#asked += 1;
+    return Promise.resolve(this.progress.length === 0 ? undefined : value);
+  }
+
+  request(_home: string, request: PutBackRequest): Promise<void> {
+    this.requests.push(request);
+    this.#standing = true;
+    return Promise.resolve();
+  }
+
+  /** The old daemon's start has happened by the time anybody asks: it read the request and wrote its answer, or never read it. */
+  #answered(): void {
+    if (this.answer === undefined || !this.#standing || this.requests[0] === undefined || this.#last !== undefined) return;
+    this.#last = { format: 1, copy: this.requests[0].copy, at: this.requests[0].at + 1, ...this.answer };
+    // a put-back that was done consumed the request; a stop left it where it was
+    if (this.answer.outcome === 'done') this.#standing = false;
+  }
+
+  withdraw(): Promise<boolean> {
+    this.withdrawals += 1;
+    this.#answered();
+    const stood = this.#standing;
+    this.#standing = false;
+    return Promise.resolve(stood);
+  }
+
+  lastPutBack(): Promise<LastPutBack | undefined> {
+    this.#answered();
+    return Promise.resolve(this.#last);
   }
 }
