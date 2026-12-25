@@ -376,8 +376,13 @@ export class WardenReviveService {
       );
     }
 
+    let startedBefore = false;
     for (const [index, wave] of plan.waves.entries()) {
-      if (index > 0) await this.ports.sleep(config.revive.waveGapSeconds * 1000);
+      // Under a hold the gap is only for a wave that follows one that started something and has one that may start: skipped
+      // ferrets (not their turn) must not make the sweep, and the locks behind it, wait many wave gaps for nothing.
+      const held = this.ports.startsHeld?.() === true;
+      if (index > 0 && (!held || (startedBefore && wave.some(planned => this.startGate(planned.cause, nowMs) !== 'shut'))))
+        await this.ports.sleep(config.revive.waveGapSeconds * 1000);
       if (this.ports.startsHeld?.() && this.ports.startsCpuOnly?.() !== true) break;
       const done: string[] = [];
       const waveActions: WardenAction[] = [];
@@ -402,6 +407,7 @@ export class WardenReviveService {
           ...state,
           batches: [...state.batches, { at: isoFromMs(nowMs), ids: done }].slice(-REVIVE_BATCH_LIMIT),
         };
+      startedBefore = done.length > 0;
       await persist(state, waveActions);
     }
     if (plan.waves.length === 0 || this.ports.startsHeld?.()) await persist(state, []);

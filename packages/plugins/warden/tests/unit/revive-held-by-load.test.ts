@@ -50,7 +50,8 @@ interface Load {
 }
 
 /** One Warden over a fleet whose ferrets turn `running` once they are resumed; the load is the test's to move. */
-function world(ids: readonly string[], options: { withLead?: boolean; parentOf?: string } = {}) {
+function world(ids: readonly string[], options: { withLead?: boolean; parentOf?: string; waveSize?: number } = {}) {
+  const sleeps: number[] = [];
   const load: Load = { held: true, cpuOnly: false };
   const resumed: string[] = [];
   const told: LeadRequest[] = [];
@@ -66,7 +67,9 @@ function world(ids: readonly string[], options: { withLead?: boolean; parentOf?:
       },
       tmuxReady: async () => true,
       autoResume: async () => true,
-      sleep: async () => {},
+      sleep: async ms => {
+        sleeps.push(ms);
+      },
       notifyOwner: async () => {},
       journal: { record: () => {} },
       startsHeld: () => load.held,
@@ -92,7 +95,10 @@ function world(ids: readonly string[], options: { withLead?: boolean; parentOf?:
     const result = await service.run(
       {
         fleet: fleet().filter(entry => only === undefined || only.includes(entry.config.id)),
-        config: { ...DEFAULT_WARDEN_CONFIG },
+        config: {
+          ...DEFAULT_WARDEN_CONFIG,
+          revive: { ...DEFAULT_WARDEN_CONFIG.revive, ...(options.waveSize === undefined ? {} : { waveSize: options.waveSize }) },
+        },
         revive,
         nowMs: at(ms),
       },
@@ -108,6 +114,7 @@ function world(ids: readonly string[], options: { withLead?: boolean; parentOf?:
   return {
     load,
     resumed,
+    sleeps,
     told,
     actions,
     stopped,
@@ -308,6 +315,20 @@ describe('only the CPU holding lets one ferret start now and then', () => {
     should(most).equal(1);
     should(new Set(w.resumed).size).equal(20);
     should(w.resumed).have.length(20);
+  });
+
+  it('should not wait a wave gap for ferrets that are skipped: nine crashed ones, one starts, the sleep is never called', async () => {
+    // Arrange: waves of three, so there are three waves and only the first has a ferret that may start.
+    const ids = Array.from({ length: 9 }, (_, index) => `g${String(index)}`);
+    const w = world(ids, { waveSize: 3 });
+    w.load.cpuOnly = true;
+
+    // Act
+    await w.look(0);
+
+    // Assert
+    should(w.resumed).have.length(1);
+    should(w.sleeps).eql([]);
   });
 
   it('should start nothing when memory, the disk or the internet holds, whatever time passes', async () => {
