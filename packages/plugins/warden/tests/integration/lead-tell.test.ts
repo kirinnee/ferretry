@@ -195,8 +195,8 @@ describe('a ferret that died, and its lead', () => {
     const early = await w.ownerItems();
     await w.pass(HARD_END_MS);
 
-    // Assert: nobody was marked as asked, and the owner heard once, through the one joint item
-    should((await w.points()).map(point => point.asked.length)).eql([0]);
+    // Assert: a lead that could not be asked for a whole step is written into the stop as asked at that time (his step is over and he is passed over), and the owner heard once, through the one joint item
+    should((await w.points()).map(point => point.asked.length)).eql([1]);
     should(early).eql([]);
     should(await w.ownerItems()).have.length(1);
     should(await w.notices()).eql([]);
