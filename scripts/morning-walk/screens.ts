@@ -13082,6 +13082,7 @@ async function s111(rig: Rig, w: World): Promise<void> {
       for (let i = 0; i < 120 && runsOf(tag1) === 0; i += 1) await sleep(500);
       await sleep(8000);
       const bigFile = join(PROJECT, 'big-heredoc.txt');
+      const oneRun = Math.ceil((Number(bigKb) * 1024) / 100) * (103 + 1);
       let bytes = 0;
       try {
         bytes = readFileSync(bigFile).length;
@@ -13091,9 +13092,9 @@ async function s111(rig: Rig, w: World): Promise<void> {
       const secs1 = Math.round((Date.now() - t1) / 1000);
       row(
         'BIG',
-        `a Bash call with a here-document of about ${bigKb} KB | question raised after ${String(askedAfter)} s, still standing after 25 s: ${String(standLate)} (the Warden leaves it: not whole), a person pressed Enter: ${String(pressed)} | tool results in the model log: ${String(runsOf(tag1))} | the file has ${String(bytes)} bytes = ${(bytes / (Number(bigKb) * 1024)).toFixed(2)} x the command (wanted 1.0 = ran exactly once) | ${String(secs1)} s from the message to the end`,
+        `a Bash call with a here-document of about ${bigKb} KB | question raised after ${String(askedAfter)} s, still standing after 25 s: ${String(standLate)} (the Warden leaves it: not whole), a person pressed Enter: ${String(pressed)} | tool results in the model log: ${String(runsOf(tag1))} | the file has ${String(bytes)} bytes = ${(bytes / oneRun).toFixed(2)} x the command (wanted 1.0 = ran exactly once) | ${String(secs1)} s from the message to the end`,
       );
-      if (runsOf(tag1) !== 1 || bytes < Number(bigKb) * 1000 || bytes > Number(bigKb) * 1100)
+      if (runsOf(tag1) !== 1 || bytes < oneRun * 0.99 || bytes > oneRun * 1.01)
         api.broken('the long command did not run exactly once');
       // (2) twenty short calls one after the other
       const safe = [
