@@ -938,6 +938,7 @@ autoMigrate:
   waitMinutes: 10 # a move by itself waits this long for the ferret’s background jobs to end
   maxMovesPerHour: 1 # 1 to 6, per ferret
   minHeadroomPercent: 20 # 0 to 90: a target must have at least this share of its quota left
+  nearLimitPercent: 95 # 50 to 100: a login this full (5-hour or weekly window) has its idle ferrets moved; 100 = off
 ```
 
 - **When.** `rate_limited`: the sweep finds the ferret waiting on a usage limit. `login_ended`: the ferret's login expired
@@ -1009,7 +1010,8 @@ ago)` (or `unknown (never read)`) instead. An unknown login ranks **below** ever
   like one of the ferret's jobs, and is stopped too.**
 - **Held for the owner:** switching it on, switching `forceStopBackground` on, adding a trigger or a target
   (including a named target where any login was allowed, or going back from a list to any login), raising
-  `maxMovesPerHour`, lowering `minHeadroomPercent`, and raising `staleAfterMs`.
+  `maxMovesPerHour`, lowering `minHeadroomPercent`, lowering `nearLimitPercent` (more moves, earlier), and raising
+  `staleAfterMs`.
 
 Every move, hold and failure is a `failover` under Recent triggers by `auto`, with the login it left and the one
 it went to, and is counted in Insights › Warden. The moves are kept in the Warden's own `auto-migrate.json`, which the sweep keeps under one lock, so the

@@ -1835,6 +1835,7 @@ const WARDEN_CONFIG = {
     waitMinutes: 10,
     maxMovesPerHour: 1,
     minHeadroomPercent: 20,
+    nearLimitPercent: 95,
   },
   layers: { jev: false, llm: true },
   guard: { threshold: 0.7, model: 'jev-latest', usdPerMillionInputTokens: 0.042 },
