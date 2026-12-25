@@ -29,6 +29,8 @@ import { finished } from './lib/work/no-rounds.ts';
 import { NO_ROUNDS_REASON, type ReviewStanding, roundStartLine } from './lib/work/review-gate.ts';
 import { type HisPress, hisPressFor, smallAndSafe } from './lib/work/his-press.ts';
 import { specEntry } from './lib/work/spec-service.ts';
+import type { WorkPorts } from './lib/work/stage-service.ts';
+import { type ResultNeeds, resultWiring } from './job-result-wiring.ts';
 import { inWords } from './unreviewed-wiring.ts';
 
 /** How much of a task's history is read to count in. */
@@ -36,9 +38,9 @@ const HISTORY = 200;
 
 export interface BuiltFirstNeeds {
   readonly asks: AsksApiV2;
-  readonly kernel: Pick<KernelPorts, 'spawn' | 'roots'>;
+  readonly kernel: Pick<KernelPorts, 'spawn' | 'roots' | 'clock'>;
   readonly ferrets: Pick<FerretsApi, 'get' | 'workFolder'>;
-  readonly store: {
+  readonly store: Pick<WorkPorts['store'], 'workAt'> & {
     get(id: TaskId, options?: { readonly tail?: number }): Promise<Task | undefined>;
     read(scope: 'all'): Promise<{ readonly cards: readonly Task[] }>;
   };
@@ -55,6 +57,8 @@ export interface BuiltFirstNeeds {
   readonly conversation: () => Pick<ConversationApi, 'sends' | 'ownerWords'> | undefined;
   readonly tail: (ferret: string, limit: number) => Promise<readonly TranscriptEvent[]>;
   readonly standing: (task: Task) => Promise<ReviewStanding>;
+  /** Whether it was decided that a task needs no loop; absent: nobody decides that here. */
+  readonly withoutLoop?: ResultNeeds['withoutLoop'];
   readonly roundRoles: () => readonly RoundRolesSource[];
   /** The other rule about work nobody looked at: its item, its topic, its look at the rounds, and its step before a move. */
   readonly unreviewed: {
@@ -207,11 +211,33 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
     warn: needs.warn,
   });
 
+  /** The other end of a job: the one item that tells the owner it is finished. */
+  const results = resultWiring({
+    ...{ store: needs.store, ferrets: needs.ferrets, tail: needs.tail, tell: needs.tell, warn: needs.warn },
+    now: () => needs.kernel.clock.nowMs(),
+    standing: needs.standing,
+    find: needs.asks,
+    asks: needs.unreviewed.asks,
+    topicOf: needs.unreviewed.topicOf,
+    ...(needs.withoutLoop === undefined ? {} : { withoutLoop: needs.withoutLoop }),
+  });
+
   return {
+    /** Every move of a task to another lane, before it is published: it may be the end of a job. */
+    moved: <Move extends { readonly card: TaskId }>(move: Move, publish: (move: Move) => void): void => {
+      results.moved(move.card);
+      publish(move);
+    },
     /** Whether this rule judged the turn (see {@link BuiltFirstService.turnEnded}); one turn end of a ferret at a time. */
     turnEnded: async (ferret: string): Promise<boolean> =>
-      await serial.run(ferret, async () => await service.turnEnded(ferret)),
-    tidy: async (): Promise<void> => await service.tidy(),
+      await serial.run(ferret, async () => {
+        await results.turnEnded(ferret);
+        return await service.turnEnded(ferret);
+      }),
+    tidy: async (): Promise<void> => {
+      await service.tidy();
+      await results.tidy();
+    },
     /** What the owner wrote to a ferret, in the chat and on his agenda: ONE reader, so nobody makes a second one that misses the agenda. */
     ledger,
     /** His "Build it" that is the yes to a plan of this task already: `fy task spec` looks for it (`his-press.ts`). */
@@ -236,7 +262,7 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
     /** An answer to one of these items; `undefined` when the entry is another's. */
     apply: async (entry: string, answer: ApplyingAnswer, committed: boolean): Promise<ItemApplied | undefined> => {
       const asked = parseBuiltFirstEntry(entry);
-      if (asked === undefined) return undefined;
+      if (asked === undefined) return await results.apply(entry, answer, committed);
       const { effect, text, choice } = answer.answer;
       if (effect !== 'choose') {
         if (committed && effect !== 'dismiss' && text !== undefined)

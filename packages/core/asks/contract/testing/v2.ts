@@ -1434,7 +1434,8 @@ export const withAgendas = (view: AsksApiV2): AsksApiV2 =>
           checkItemWords(agendaTexts(agenda));
           return (await target.raise(
             {
-              kind: 'choice',
+              // A plain Got it has no options, so it is a notice here: a choice without any is refused.
+              kind: action?.type === 'got-it' ? 'notice' : 'choice',
               title: agenda.title,
               why: agenda.premise,
               context: agenda.context,
