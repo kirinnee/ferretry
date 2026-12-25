@@ -614,9 +614,13 @@ export class WardenCommandPrompts {
         }
       }
       // A question left standing that is gone now was answered by a person (or the ferret ended): the Warden's No count starts from 0.
-      for (const [sessionId, entry] of Object.entries(memory))
-        if (entry[1] === OWNERS && !unreadable.includes(sessionId) && next[sessionId]?.[0] !== entry[0])
-          await this.ports.ends?.answered(sessionId);
+      for (const [sessionId, entry] of Object.entries(memory)) {
+        if (entry[1] !== OWNERS || unreadable.includes(sessionId) || next[sessionId]?.[0] === entry[0]) continue;
+        // A handed-back question of OUR key (Yes or No): its row is told now, late; it is not a person's answer, so the No count stays.
+        if (entry[2] === 'yes' || entry[2] === 'no')
+          this.rowFor(sessionId, entry[2] === 'yes', entry[3] ?? 'other', byOf(entry[4]), true);
+        else await this.ports.ends?.answered(sessionId);
+      }
       for (const [sessionId, entry] of Object.entries(memory)) {
         if (seen.has(sessionId) || entry[1] !== 'failed' || entry[0] === undefined) continue;
         if (unreadable.includes(sessionId)) next[sessionId] = entry;
@@ -799,7 +803,15 @@ export class WardenCommandPrompts {
   }
 
   /** The ordinary Activity row and journal line of a question that was answered (written once, when the screen has moved on). */
-  private rowFor(sessionId: string, safe: boolean, kind: string, by: 'jev' | 'owner' | undefined): void {
+  private rowFor(
+    sessionId: string,
+    safe: boolean,
+    kind: string,
+    by: 'jev' | 'owner' | undefined,
+    late = false,
+  ): void {
+    // A key we sent whose question was seen gone only AFTER it had been handed back: the log says so, so it is true (no hint follows).
+    const seenLate = ' The question was seen gone late: after the first looks it was still on screen.';
     this.ports.acted(
       sessionId,
       safe ? 'approve_command' : 'refuse_command',
@@ -807,8 +819,10 @@ export class WardenCommandPrompts {
       safe
         ? by === 'owner'
           ? 'Pressed Yes once on the exact command the owner allowed.'
-          : 'Pressed Yes on a command prompt: a command allowed by the local rules.'
-        : `Declined a command prompt (${kind}) and told the ferret how to send it again.`,
+          : `Pressed Yes on a command prompt: a command allowed by the local rules.${late ? seenLate : ''}`
+        : late
+          ? `Declined a command prompt (${kind}), seen late.${seenLate}`
+          : `Declined a command prompt (${kind}) and told the ferret how to send it again.`,
       by,
     );
     this.ports.record(safe ? 'fleet.warden_command_approved' : 'fleet.warden_command_refused', { sessionId, kind });
@@ -824,7 +838,8 @@ export class WardenCommandPrompts {
     const looks = Number(kept[5] ?? '0') + 1;
     if (looks >= SENT_LOOKS_BEFORE_HANDBACK) {
       this.ports.acted(sessionId, 'refuse_command', 'held', KEY_SENT_NOTE, byOf(kept[4]));
-      next[sessionId] = [episode, OWNERS];
+      // The answer we sent stays in the entry, so a question later seen gone is told as OUR key's, not as a person's.
+      next[sessionId] = [episode, OWNERS, kept[2] ?? '-', kept[3] ?? 'other', kept[4] ?? '-'];
       return { tell: true, pressed: 0 };
     }
     next[sessionId] = sentEntry(episode, kept[2] === 'yes', kept[3] ?? 'other', byOf(kept[4]), looks);

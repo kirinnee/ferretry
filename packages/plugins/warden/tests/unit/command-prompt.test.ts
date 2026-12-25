@@ -2874,3 +2874,47 @@ describe('a hint is said through the verified send under ONE key per question', 
     should(run.nudgeKeys[0]).match(/^hint-.+/u);
   });
 });
+
+describe('a question handed back after our key is later seen gone: the log says so, once', () => {
+  const lateRows = (run: ReturnType<typeof stand>) =>
+    run.acts.filter(each => /seen (?:gone )?late/u.test(String(each.detail ?? '')));
+
+  it('a late No: one row "Declined … seen late", no hint, and the No count is not reset', async () => {
+    const run = stand({ stuck: true, command: 'rm -rf x' });
+    for (let at = 0; at < 4; at += 1) await run.prompts.handle([watched()]);
+    should(lateRows(run)).have.length(0);
+    run.setup.gone = true;
+    await run.prompts.handle([]);
+    await run.prompts.handle([]);
+    await run.prompts.handle([]);
+    should(lateRows(run)).have.length(1);
+    should(lateRows(run)[0]?.action).equal('refuse_command');
+    should(lateRows(run)[0]?.outcome).equal('done');
+    should(run.nudges).eql([]);
+  });
+
+  it('a late Yes: one row "Pressed Yes … seen gone late"', async () => {
+    const run = stand({ stuck: true, command: 'ls' });
+    for (let at = 0; at < 4; at += 1) await run.prompts.handle([watched()]);
+    run.setup.gone = true;
+    await run.prompts.handle([]);
+    await run.prompts.handle([]);
+    await run.prompts.handle([]);
+    should(lateRows(run)).have.length(1);
+    should(lateRows(run)[0]?.action).equal('approve_command');
+  });
+
+  it('the same after a restart between the handback and the sighting', async () => {
+    const store = (() => {
+      let kept: Record<string, readonly string[]> = {};
+      return { read: async () => kept, write: async (next: Record<string, readonly string[]>) => { kept = next; } };
+    })();
+    const first = stand({ stuck: true, command: 'rm -rf x' }, { memory: store });
+    for (let at = 0; at < 4; at += 1) await first.prompts.handle([watched()]);
+    const second = stand({ gone: true, command: 'rm -rf x' }, { memory: store });
+    await second.prompts.handle([]);
+    await second.prompts.handle([]);
+    await second.prompts.handle([]);
+    should(lateRows(second)).have.length(1);
+  });
+});
