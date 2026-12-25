@@ -17,7 +17,12 @@ const world = (
   agoMs: number,
   skipped: readonly string[] = [],
   bootAgoMs = 120_000,
-  options: { readonly reportAgoMs?: number; readonly stopThrows?: boolean; readonly member?: boolean; readonly why?: string } = {},
+  options: {
+    readonly reportAgoMs?: number;
+    readonly stopThrows?: boolean;
+    readonly member?: boolean;
+    readonly why?: string;
+  } = {},
 ) => {
   let now = T0 - bootAgoMs;
   const stops: unknown[][] = [];
@@ -60,7 +65,9 @@ describe('standing of a stopped member', () => {
     const handed = world({ kind: 'terminal_gone' }, 60_000, ['b'], 120_000, { why: RESUME_LEFT_TO_WARDEN });
     expect(await handed.standing('b')).toBe('live');
     expect(handed.stops).toEqual([]);
-    const tooLong = world({ kind: 'terminal_gone' }, RESTART_GRACE_MS, ['b'], RESTART_GRACE_MS, { why: RESUME_LEFT_TO_WARDEN });
+    const tooLong = world({ kind: 'terminal_gone' }, RESTART_GRACE_MS, ['b'], RESTART_GRACE_MS, {
+      why: RESUME_LEFT_TO_WARDEN,
+    });
     expect(await tooLong.standing('b')).toBe('ended');
     expect(tooLong.stops).toHaveLength(1);
   });
