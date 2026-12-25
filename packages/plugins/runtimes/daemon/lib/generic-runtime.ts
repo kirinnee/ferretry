@@ -25,6 +25,8 @@ import {
   MODEL_SET_ITEMS,
   RUNTIMES_CONFIG,
   RuntimesChanged,
+  runtimeFileLoosens,
+  runtimesFileLoosens,
   type AccountChange,
   type AccountChangeView,
   CloneBundleSchema,
@@ -54,7 +56,7 @@ import { type createRuntimesApi, FALLBACK_DEFAULT_RUNTIME } from './service/runt
 import { InstallProgress } from './install-progress.ts';
 import { scrubInstallOutput } from './service/install-output.ts';
 import { FleetProposalStore, type FleetProposalRecord } from './service/proposals.ts';
-import { assertRequestLive } from './service/apply-bracket.ts';
+import { type ApplyAct, assertRequestLive } from './service/apply-bracket.ts';
 import { nativeModelPlan } from './native-model-profile.ts';
 import { nativeSettingsEdit } from './native-machine-settings.ts';
 import { WITHOUT_RUNTIME_WORDS } from './service/mutations.ts';
@@ -255,6 +257,26 @@ export class GenericRuntimes {
   /** The logins nothing is derived for (`runtimes.yaml` `withoutRuntime`). */
   private withoutRuntime(): readonly string[] {
     return this.deps.kernel.config.file(runtimesConfig)?.withoutRuntime ?? [];
+  }
+  /**
+   * Whether the config layer would hold this set for a device that may not loosen: judged by the files' own two rules, so there is
+   * no second one beside them. A held set is written nowhere, so the page has to ask for the passkey before the write.
+   */
+  private async wouldHold(documents: readonly ConfigWriteAllDocument[]): Promise<boolean> {
+    const logins = (await this.deps.logins.list()).logins.map(login => login.id as string);
+    const next = <T>(current: T | undefined, edit: ConfigWriteAllDocument['edit']): T | undefined => {
+      if (typeof edit === 'string') return JSON.parse(edit) as T;
+      return 'remove' in edit ? undefined : ({ ...current, ...edit.patch } as T);
+    };
+    return documents.some(({ def, name, edit }) => {
+      if (def === runtimeItems && name !== undefined) {
+        const current = this.file(name);
+        return runtimeFileLoosens(current, next(current, edit), { name, names: () => logins }).length > 0;
+      }
+      if (def !== runtimesConfig) return false;
+      const current = this.deps.kernel.config.file(runtimesConfig);
+      return runtimesFileLoosens(current, next(current, edit)).length > 0;
+    });
   }
   private nativeFile(name: string): boolean {
     const key = this.file(name)?.harness;
@@ -1074,6 +1096,7 @@ export class GenericRuntimes {
           if (!this.#changes.knows(id)) return await base.catalog.apply(id, governance, stepUp, bracket);
           return await base.catalog.serialise(async () => {
             let record: FleetProposalRecord<Staged, NativeChange>;
+            let act: ApplyAct | undefined;
             try {
               record = this.#changes.consume(id);
             } catch {
@@ -1093,6 +1116,8 @@ export class GenericRuntimes {
                 );
                 if (other !== undefined) this.machineSecond(registered, other[0]);
               }
+              // Asked here, in the serialised section, for the change as it is now: with no proof nothing is written and it stays pending.
+              act = bracket?.open?.(mutation.kind, await this.wouldHold(record.payload.documents));
               const outcome = await this.deps.kernel.config.writeAll([
                 ...record.payload.documents,
                 ...record.payload.dependencies,
@@ -1108,6 +1133,8 @@ export class GenericRuntimes {
             } catch (error) {
               this.#changes.restore(record);
               throw error;
+            } finally {
+              act?.end();
             }
             this.deps.kernel.events.publish(RuntimesChanged, {
               runtimes: record.mutation.kind === 'machine.settings' ? [] : [record.mutation.name],

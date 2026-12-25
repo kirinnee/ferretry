@@ -13,10 +13,10 @@ const all = (tag: string | undefined): string =>
 describe('the install lines of a release build (FY_RELEASE_TAG=vX.Y.Z)', () => {
   it('give that release: the 5.x cask and the versioned installer, never latest or the plain cask', () => {
     const text = all('v5.0.1');
-    expect(text).toContain('brew install --cask ferretry@5');
+    expect(text).toContain('brew install --cask kirinnee/ferretry/ferretry@5');
     expect(text).toContain('releases/download/v5.0.1/install.sh | VERSION=v5.0.1 bash');
     expect(text).not.toContain('releases/latest');
-    expect(text).not.toMatch(/--cask ferretry$/mu);
+    expect(text).not.toMatch(/--cask (\S+\/)?ferretry$/mu);
     expect(text).not.toContain('apt');
     expect(text).not.toContain('dnf');
   });
@@ -61,7 +61,7 @@ describe('the get-started page lines come from the same facts', () => {
     '<!-- release-only -->\n%FY_BREW_BLOCK%\n<!-- /release-only -->\n|%FY_SCRIPT_INSTALL%|%FY_NIX_INSTALL%|%FY_RELEASE_VERSION%';
   it('stamp the release lines for a release tag and the preview line otherwise', () => {
     const release = stampGetStarted(page, '5.0.1', 'v5.0.1');
-    expect(release).toContain('brew install --cask ferretry@5');
+    expect(release).toContain('brew install --cask kirinnee/ferretry/ferretry@5');
     expect(release).toContain('VERSION=v5.0.1');
     expect(release).not.toContain('release-only');
     expect(release).toContain('|nix profile install github:kirinnee/ferretry|');
@@ -82,7 +82,32 @@ describe('the install lines in the documents', () => {
   it('INSTALLATION.md points no install command at releases/latest or the plain cask', () => {
     for (const line of lines('INSTALLATION.md')) {
       expect(line).not.toContain('releases/latest/download');
-      expect(line).not.toMatch(/brew install --cask ferretry(\s|$)/u);
+      expect(line).not.toMatch(/brew install --cask (\S+\/)?ferretry(\s|$)/u);
     }
+  });
+  // Homebrew 7 refuses a short name from a tap a person has not trusted, and installs nothing. The full name is trusted by itself.
+  const SHORT_CASK = /brew (install|reinstall|upgrade) --cask ferretry(@\d+)?(\s|`|$)/u;
+  it.each(['INSTALLATION.md', 'docs/migration/v4-to-v5-prompt.md', 'docs/release-notes/5.0.0.md', 'docs/updating.md'])(
+    '%s gives every brew install, reinstall and upgrade the full cask name',
+    file => {
+      const casks = readFileSync(join(root, file), 'utf8')
+        .split('\n')
+        // The one line that tells what a person might type, not what to type.
+        .filter(
+          line =>
+            /--cask (kirinnee|ferretry)/u.test(line) && !line.startsWith('**Package managers bypass this guard.**'),
+        );
+      expect(casks.length).toBeGreaterThan(0);
+      expect(casks.filter(line => SHORT_CASK.test(line))).toEqual([]);
+    },
+  );
+  it('RED: the short name is caught, with and without a major', () => {
+    for (const line of [
+      'brew install --cask ferretry@5',
+      'brew upgrade --cask ferretry',
+      'x && brew reinstall --cask ferretry@4 && y',
+    ])
+      expect(SHORT_CASK.test(line)).toBe(true);
+    expect(SHORT_CASK.test('brew install --cask kirinnee/ferretry/ferretry@5')).toBe(false);
   });
 });

@@ -82,15 +82,10 @@ else
   [ "${ec}" -gt 1 ] && echo "❌ changelog diff failed" >&2 && exit 1
 fi
 
-# A hand-written page for this exact version (docs/release-notes/<version>.md) stands before the changelog section.
+# A hand-written page for this exact version (docs/release-notes/<version>.md) IS its notes, here and in Changelog.md (changelog-page.sh).
 version_page="docs/release-notes/${GITHUB_REF_NAME#v}.md"
 if [ "${PRERELEASE}" -eq 0 ] && [ -f "${version_page}" ]; then
-  {
-    cat "${version_page}"
-    printf '\n'
-    cat IncrementalChangelog.md
-  } >IncrementalChangelog.md.new
-  mv IncrementalChangelog.md.new IncrementalChangelog.md
+  cp "${version_page}" IncrementalChangelog.md
 fi
 
 # SUPERSEDED: look ONCE, as late as possible (after the compile and the notes, right before GoReleaser), at main and the tags as they are now.
