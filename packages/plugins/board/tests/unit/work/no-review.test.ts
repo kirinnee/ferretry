@@ -58,6 +58,7 @@ const rig = (task: Partial<Task> = {}) => {
     closed: [] as string[],
     moves: [] as { request: WorkStageRequest; requestId: string }[],
     notes: [] as string[],
+    noteFails: false,
     told: [] as { text: string; key: string; start: boolean }[],
     warned: [] as string[],
   };
@@ -96,7 +97,10 @@ const rig = (task: Partial<Task> = {}) => {
       if (world.task !== undefined)
         world.task = { ...world.task, work: { ...world.task.work, stage: request.stage } } as Task;
     },
-    note: async (_id, text) => void world.notes.push(text),
+    note: async (_id, text) => {
+      if (world.noteFails) throw new Error('the disk is full');
+      world.notes.push(text);
+    },
     tell: async (_task, text, key, start) => {
       if (!world.told.some(each => each.key === key)) world.told.push({ text, key, start });
     },
@@ -522,7 +526,32 @@ describe('one of the four, and nobody else has looked: the owner’s alone to fi
     await should(down.service.askedInstead(id)).be.rejectedWith(BoardUnavailableError);
   });
 
-  it('should not ask the same work again after "Leave it open", and say why it stands', async () => {
+  it('should keep the owner’s item open on "Leave it open", and say it to the task and its ferret once', async () => {
+    const { world, service } = four();
+    await service.beforeRefusal(id);
+    for (let press = 0; press < 2; press += 1)
+      should(await service.answered(SEEN, LEAVE_OPEN, `an${String(press)}`, false)).eql({
+        refused: 'It stays open, and this stays here. Press Accept it when you have looked',
+        kind: 'final',
+      });
+    // Said again it carries the same key, so the Board writes and sends it once.
+    should(world.notes[0]).containEql('the question stays with the owner');
+    should(new Set(world.told.map(each => each.key)).size).equal(1);
+    should(world.told[0]?.text).containEql('it stays at work');
+    // A task that has moved on takes the press, and the item is done with.
+    world.task = undefined;
+    should(await service.answered(SEEN, LEAVE_OPEN, 'an3', false)).containEql({ kind: 'gone' });
+  });
+
+  it('should say it to the owner also when the task’s history cannot be written', async () => {
+    const { world, service } = four();
+    world.noteFails = true;
+    should(await service.answered(SEEN, LEAVE_OPEN, 'an1', false)).containEql({ kind: 'final' });
+    should(world.warned).have.length(1);
+  });
+
+  // An item an older build closed on this press.
+  it('should not ask the same work again after an older "Leave it open", and say why it stands', async () => {
     const { world, service } = four();
     await service.beforeRefusal(id);
     should(await service.answered(SEEN, LEAVE_OPEN, 'an1', true)).equal('applied');
