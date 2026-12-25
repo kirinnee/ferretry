@@ -129,6 +129,7 @@ const back = async (h: string, over: Partial<Parameters<typeof putBackBeforeStar
     skips: SKIPS,
     formats: FORMATS,
     configs: [],
+    binary: 'fy',
     nowMs: LATER,
     disk: nodeCopyDisk(),
     sleep: async () => {},
@@ -274,7 +275,8 @@ describe('a put-back that cannot be done changes nothing', () => {
     expect(after).toEqual(before);
     expect(readFileSync(`${home}/state/access/devices.json`, 'utf8')).toContain('"format":9');
     expect(readFileSync(`${home}/state/mcp/evening.json`, 'utf8')).toBe('{"a":"new, longer"}');
-    expect(existsSync(`${home}/${PUT_BACK_REQUEST_PATH}`)).toBe(false);
+    // a stop keeps the request: the old build must not serve on what the new one touched without a word
+    expect(existsSync(`${home}/${PUT_BACK_REQUEST_PATH}`)).toBe(true);
     expect(LastPutBackSchema.parse(JSON.parse(readFileSync(`${home}/${LAST_PUT_BACK_PATH}`, 'utf8'))).outcome).toBe(
       'stopped',
     );
@@ -316,6 +318,50 @@ describe('a put-back that cannot be done changes nothing', () => {
       expect(outcome.sentence).toContain('worker (process 4242) has state/board/board.sqlite open');
     expect(readFileSync(`${home}/state/mcp/evening.json`, 'utf8')).toBe('{"a":"new, longer"}');
     expect(existsSync(`${home}/${PUT_BACK_JOURNAL_PATH}`)).toBe(false);
+    // the sentence says "end that program, then start again": the request is still there, so that is all it takes
+    expect(existsSync(`${home}/${PUT_BACK_REQUEST_PATH}`)).toBe(true);
+    const next = await back(home);
+    expect(next.kind).toBe('done');
+    expect(readFileSync(`${home}/state/mcp/evening.json`, 'utf8')).toBe('{"a":"old"}');
+  });
+
+  test('every stop that tells the person to start again keeps the request, so the next start does what was asked', async () => {
+    for (const reason of ['read', 'room'] as const) {
+      const { home, copy } = await afterFailedUpdate();
+      request(home, copy);
+      const real = nodeCopyDisk();
+      const failing: CopyDisk =
+        reason === 'read'
+          ? {
+              ...real,
+              walk: async root => {
+                if (!root.endsWith('/state')) return await real.walk(root);
+                throw Object.assign(new Error('gone'), { code: 'EIO' });
+              },
+            }
+          : { ...real, freeBytes: async () => 1_000 };
+      const first = await back(home, { disk: failing });
+      expect(first.kind).toBe('stopped');
+      expect(existsSync(`${home}/${PUT_BACK_REQUEST_PATH}`)).toBe(true);
+      expect(readFileSync(`${home}/state/mcp/evening.json`, 'utf8')).toBe('{"a":"new, longer"}');
+      const second = await back(home);
+      expect(second.kind).toBe('done');
+      expect(readFileSync(`${home}/state/mcp/evening.json`, 'utf8')).toBe('{"a":"old"}');
+    }
+  });
+
+  test('a stop that stays (a newer form) keeps the request too, and starting the newer build ends it without touching the data', async () => {
+    const { home, copy } = await afterFailedUpdate();
+    put(`${home}/state/access/devices.json`, '{"format":9,"devices":["phone"]}');
+    request(home, copy);
+    expect((await back(home)).kind).toBe('stopped');
+    // the old build stops again, however often it is started
+    expect((await back(home)).kind).toBe('stopped');
+    const before = treeOf(home).filter(line => !line.startsWith('backups/'));
+    const newer = await back(home, { build: NEW });
+    expect(newer.kind).toBe('declined');
+    expect(existsSync(`${home}/${PUT_BACK_REQUEST_PATH}`)).toBe(false);
+    expect(treeOf(home).filter(line => !line.startsWith('backups/'))).toEqual(before);
   });
 });
 
@@ -497,5 +543,107 @@ describe('death at every step ends whole, never half', () => {
       }
     }
     expect(deaths).toBeGreaterThan(5);
+  });
+});
+
+describe('the room is counted before the first move, and what is moved is made durable in the order the journal promises', () => {
+  test('no room for the files it would write: stopped before anything moves, with the sentence of a copy, then done once there is room', async () => {
+    const { home, copy } = await afterFailedUpdate();
+    request(home, copy);
+    const before = treeOf(home).filter(line => !/^backups\/(put-back-request|last-put-back)/u.test(line));
+    const outcome = await back(home, { disk: { ...nodeCopyDisk(), freeBytes: async () => 10_000_000 } });
+    expect(outcome.kind).toBe('stopped');
+    if (outcome.kind === 'stopped') {
+      expect(outcome.sentence).toMatch(
+        /needs \d+ MB free to put your copy of your data back and there is 10 MB\. Free \d+ MB or more, then start Ferretry again\. Nothing was changed\./u,
+      );
+    }
+    expect(treeOf(home).filter(line => !/^backups\/(put-back-request|last-put-back)/u.test(line))).toEqual(before);
+    expect(existsSync(`${home}/${PUT_BACK_JOURNAL_PATH}`)).toBe(false);
+    expect((await back(home)).kind).toBe('done');
+  });
+
+  /** A home with many files the new build changed, so the journal is written more than once. */
+  async function many(count: number): Promise<{ home: string; copy: string }> {
+    const root = await mkdtemp(`${tmpdir()}/fy-putback-`);
+    roots.push(root);
+    const h = `${root}/home`;
+    put(`${h}/home.json`, '{"format":1}');
+    for (let n = 0; n < count; n += 1) put(`${h}/state/mcp/dir${n % 3}/f${n}.json`, `old-${n}`);
+    put(`${h}/state/kernel/last-build.json`, serializeLastBuild({ format: 1, build: OLD, startedAt: 1, servedAt: 2 }));
+    const made = await copyBeforeStart({ home: h, build: NEW, skips: SKIPS, nowMs: NOW, disk: nodeCopyDisk() });
+    if (made.kind !== 'copied') throw new Error('no copy');
+    for (let n = 0; n < count; n += 1) put(`${h}/state/mcp/dir${n % 3}/f${n}.json`, `new-${n}-longer`);
+    put(`${h}/state/mcp/dir4/added.json`, 'added');
+    put(`${h}/state/kernel/last-build.json`, serializeLastBuild({ format: 1, build: NEW, startedAt: NOW }));
+    request(h, made.name);
+    return { home: h, copy: made.name };
+  }
+
+  test('every folder a rename changed is synced BEFORE each journal write and before the end, and backups/ after the journal is gone', async () => {
+    const { home } = await many(30);
+    const real = nodeCopyDisk();
+    const log: string[] = [];
+    const folderOf = (p: string): string => p.slice(0, p.lastIndexOf('/'));
+    const recording: CopyDisk = {
+      ...real,
+      rename: async (from, to) => (
+        await real.rename(from, to), void log.push(`rename ${folderOf(from)} ${folderOf(to)}`)
+      ),
+      syncFolder: async path => (await real.syncFolder(path), void log.push(`sync ${path}`)),
+      writeAtomic: async (path, text, mode) => (
+        await real.writeAtomic(path, text, mode),
+        void log.push(path.endsWith(PUT_BACK_JOURNAL_PATH) ? 'journal' : 'other')
+      ),
+      removeTree: async path => (await real.removeTree(path), void log.push(`remove ${path.slice(home.length + 1)}`)),
+    };
+    expect((await back(home, { disk: recording })).kind).toBe('done');
+    // each journal write comes after a sync of every folder a rename touched since the one before
+    let pending = new Set<string>();
+    let journals = 0;
+    for (const line of log) {
+      if (line.startsWith('rename ')) for (const folder of line.split(' ').slice(1)) pending.add(folder);
+      else if (line.startsWith('sync ')) pending.delete(line.slice(5));
+      else if (line === 'journal') {
+        journals += 1;
+        expect([...pending]).toEqual([]);
+        pending = new Set();
+      }
+    }
+    expect(journals).toBeGreaterThan(2);
+    // the end: the journal's removal is followed by a sync of backups/
+    const gone = log.lastIndexOf(`remove ${PUT_BACK_JOURNAL_PATH}`);
+    expect(gone).toBeGreaterThan(-1);
+    expect(log.slice(gone)).toContain(`sync ${home}/backups`);
+  });
+});
+
+describe('a put-back under way is finished by the build it was made for, and a newer build says which', () => {
+  test('the newer build that finds a journal names the version that can finish it and moves nothing', async () => {
+    const { home, copy } = await afterFailedUpdate();
+    request(home, copy);
+    let renames = 0;
+    const dying: CopyDisk = {
+      ...nodeCopyDisk(),
+      async rename(from, to) {
+        renames += 1;
+        if (renames === 3) throw Object.assign(new Error('killed'), { code: 'EIO' });
+        await nodeCopyDisk().rename(from, to);
+      },
+    };
+    expect((await back(home, { disk: dying })).kind).toBe('stopped');
+    expect(existsSync(`${home}/${PUT_BACK_JOURNAL_PATH}`)).toBe(true);
+    const before = treeOf(home);
+    const newer = await back(home, { build: { version: '5.1.0', buildTime: 300, forms: 'forms-c' } });
+    expect(newer.kind).toBe('stopped');
+    if (newer.kind === 'stopped') {
+      expect(newer.sentence).toContain('only Ferretry 5.0.0 can finish it');
+      expect(newer.sentence).toContain('Start Ferretry 5.0.0 again');
+      expect(newer.sentence).not.toContain('Start the newer Ferretry');
+    }
+    expect(treeOf(home)).toEqual(before);
+    // and the build it was made for finishes it
+    expect((await back(home)).kind).toBe('done');
+    expect(readFileSync(`${home}/state/mcp/evening.json`, 'utf8')).toBe('{"a":"old"}');
   });
 });

@@ -28,6 +28,7 @@ import {
   PUT_BACK_JOURNAL_PATH,
   PUT_BACK_REQUEST_PATH,
   placeCovers,
+  putBackRoomSentence,
   type PutBackJournal,
   PutBackJournalSchema,
   PutBackRequestSchema,
@@ -42,6 +43,8 @@ export interface PutBackInput {
   readonly home: string;
   /** This build. */
   readonly build: Build;
+  /** The product's client program name, as every sentence about a configuration file says it. */
+  readonly binary: string;
   /** This build's skip rules (the same list a copy is made with). */
   readonly skips: readonly CopySkip[];
   readonly formats: readonly PrivateFormat[];
@@ -67,8 +70,10 @@ const FORMAT_HEAD = /^\s*\{\s*"format"\s*:\s*(\d+)/u;
 const TEMPORARY = '.put-back-tmp';
 /** The journal is written after this many steps (and at the end of the set-asides); a step is safe to run twice. */
 const JOURNAL_EVERY = 25;
-/** What every sentence of a stop ends with: the one thing a person does, which also shows the data still serves. */
+/** What a stop for a reason that is there for good ends with: the one thing a person does, which also shows the data still serves. */
 const WAY_OUT = 'Start the newer Ferretry again to go on with your data as it is now.';
+/** What a stop for a reason that goes away by itself ends with: the request stays, so the next start does it. */
+const TRY_AGAIN = 'Start Ferretry again to try once more.';
 
 const stamp = (ms: number): string =>
   new Date(ms)
@@ -101,9 +106,20 @@ async function declined(input: PutBackInput, copy: string, sentence: string): Pr
   return { kind: 'declined', sentence };
 }
 
-async function stopped(input: PutBackInput, copy: string, sentence: string): Promise<PutBack> {
-  await writeResult(input, { copy, outcome: 'stopped', restored: 0, setAside: 0, sentence });
-  await input.disk.removeTree(`${input.home}/${PUT_BACK_REQUEST_PATH}`).catch(() => undefined);
+/**
+ * A stop KEEPS the request. Its sentence tells the person one thing to do and then start again; with the request gone the
+ * old build would serve on the data the new build touched, without a word. A request that is for another build is removed
+ * by the build that finds it (`declined`), so starting the newer one ends it.
+ */
+async function stopped(input: PutBackInput, copy: string, sentence: string, retry = false): Promise<PutBack> {
+  await writeResult(input, {
+    copy,
+    outcome: 'stopped',
+    restored: 0,
+    setAside: 0,
+    sentence,
+    ...(retry ? { retry: true as const } : {}),
+  });
   return { kind: 'stopped', sentence };
 }
 
@@ -137,6 +153,18 @@ export async function putBackBeforeStart(input: PutBackInput): Promise<PutBack> 
   const { home, disk } = input;
   const journal = PutBackJournalSchema.safeParse(await readJson(disk, `${home}/${PUT_BACK_JOURNAL_PATH}`));
   if (journal.success) {
+    // A put-back under way can only be finished by the build the copy was made from: a newer build that finds it says which.
+    const under = CopyListSchema.safeParse(
+      CopyNameSchema.safeParse(journal.data.copy).success
+        ? await readJson(disk, `${home}/${BACKUPS_FOLDER}/${journal.data.copy}/${COPY_LIST_NAME}`)
+        : undefined,
+    );
+    const maker = under.success ? under.data.from : undefined;
+    if (maker !== undefined && (maker.version !== input.build.version || maker.buildTime !== input.build.buildTime))
+      return {
+        kind: 'stopped',
+        sentence: `Ferretry did not start: putting your data back was under way and was cut short, and only Ferretry ${maker.version} can finish it. Nothing was moved now. Start Ferretry ${maker.version} again.`,
+      };
     // The journal names files to move, so it names a copy that must still be there, whole and ours.
     const named = await checkedCopy(input, journal.data.copy);
     if (typeof named === 'string')
@@ -184,7 +212,8 @@ export async function putBackBeforeStart(input: PutBackInput): Promise<PutBack> 
     return await stopped(
       input,
       name,
-      `Ferretry could not read your data to put the copy back (${codeOf(error)}), so it did not start. Nothing was changed. ${WAY_OUT}`,
+      `Ferretry could not read your data to put the copy back (${codeOf(error)}), so it did not start. Nothing was changed. ${TRY_AGAIN}`,
+      true,
     );
   }
 
@@ -197,7 +226,8 @@ export async function putBackBeforeStart(input: PutBackInput): Promise<PutBack> 
     return await stopped(
       input,
       name,
-      `${waitedFor.held.program} (process ${waitedFor.held.pid}) has ${waitedFor.held.path.slice(home.length + 1)} open, so Ferretry cannot put your data back safely and did not start. End that program and start Ferretry again. Nothing was changed.`,
+      `${waitedFor.held.program} (process ${waitedFor.held.pid}) has ${waitedFor.held.path.slice(home.length + 1)} open, so Ferretry cannot put your data back safely and did not start. End that program, then start Ferretry again: your data is put back then. Nothing was changed.`,
+      true,
     );
   if (waitedFor.waited) {
     try {
@@ -208,7 +238,8 @@ export async function putBackBeforeStart(input: PutBackInput): Promise<PutBack> 
       return await stopped(
         input,
         name,
-        `Ferretry could not read your data to put the copy back (${codeOf(error)}), so it did not start. Nothing was changed. ${WAY_OUT}`,
+        `Ferretry could not read your data to put the copy back (${codeOf(error)}), so it did not start. Nothing was changed. ${TRY_AGAIN}`,
+        true,
       );
     }
   }
@@ -223,7 +254,7 @@ export async function putBackBeforeStart(input: PutBackInput): Promise<PutBack> 
     const written = head === undefined ? undefined : FORMAT_HEAD.exec(head)?.[1];
     if (written !== undefined && Number(written) > wanted.format) unreadable.push(path);
   }
-  const config = await unreadableConfig(disk, home, folder, input.configs, 'fy');
+  const config = await unreadableConfig(disk, home, folder, input.configs, input.binary);
   if (unreadable.length > 0 || config.length > 0)
     return await stopped(
       input,
@@ -240,6 +271,15 @@ export async function putBackBeforeStart(input: PutBackInput): Promise<PutBack> 
     ...toRestore.map(path => ({ do: 'restore' as const, path })),
   ];
 
+  // Room: the files it writes. The set-asides are renames and free nothing, so the same count as a copy of them decides, before anything moves.
+  const sizes = new Map(list.files.map(file => [file.path, file.size] as const));
+  const written = toRestore.map(path => sizes.get(path) ?? 0);
+  const noRoom = putBackRoomSentence(
+    { files: written.length, bytes: written.reduce((sum, size) => sum + size, 0), biggest: Math.max(0, ...written) },
+    await disk.freeBytes(home),
+  );
+  if (noRoom !== undefined) return await stopped(input, name, `Ferretry did not start: ${noRoom}`, true);
+
   const planned: PutBackJournal = {
     format: 1,
     copy: name,
@@ -250,12 +290,14 @@ export async function putBackBeforeStart(input: PutBackInput): Promise<PutBack> 
   };
   try {
     await disk.mkdirp(`${home}/${BACKUPS_FOLDER}`, 0o700);
+    await disk.syncFolder(home);
     await writeJournal(input, planned);
   } catch (error) {
     return await stopped(
       input,
       name,
-      `Ferretry could not start putting the copy back (${codeOf(error)}), so it did not start. Nothing was changed. ${WAY_OUT}`,
+      `Ferretry could not start putting the copy back (${codeOf(error)}), so it did not start. Nothing was changed. ${TRY_AGAIN}`,
+      true,
     );
   }
   return await resume(input, planned);
@@ -271,6 +313,21 @@ async function resume(input: PutBackInput, journal: PutBackJournal): Promise<Put
   const copyFolder = `${home}/${BACKUPS_FOLDER}/${journal.copy}`;
   const asideFolder = `${home}/${BACKUPS_FOLDER}/${journal.aside}`;
   let at = journal.next;
+  // The folders whose entries changed since the last journal write. A rename is not durable until its folder is synced, and
+  // the journal says "done up to here": on a filesystem that reorders them, a journal that is ahead of its renames would make
+  // a restart skip a set-aside and rename OVER the new build's file. So every one of them is synced BEFORE each journal write.
+  const touched = new Set<string>();
+  const folderOf = (path: string): string => path.slice(0, path.lastIndexOf('/'));
+  const flush = async (): Promise<void> => {
+    const every = new Set<string>();
+    for (const start of touched)
+      for (let folder = start; folder.length >= home.length; folder = folderOf(folder)) {
+        every.add(folder);
+        if (folder === home) break;
+      }
+    for (const folder of [...every].sort((a, b) => b.length - a.length)) await disk.syncFolder(folder);
+    touched.clear();
+  };
   try {
     for (; at < journal.steps.length; at++) {
       const step = journal.steps[at] as PutBackJournal['steps'][number];
@@ -281,15 +338,22 @@ async function resume(input: PutBackInput, journal: PutBackJournal): Promise<Put
         if ((await disk.fileSize(target)) === undefined || (await disk.exists(destination))) continue;
         await disk.mkdirp(destination.slice(0, destination.lastIndexOf('/')), 0o700);
         await disk.rename(target, destination);
+        touched.add(folderOf(target));
+        touched.add(folderOf(destination));
       } else {
         const temporary = `${target}${TEMPORARY}`;
         await disk.removeTree(temporary);
         await disk.mkdirp(target.slice(0, target.lastIndexOf('/')), 0o700);
         await disk.copyFile(`${copyFolder}/${step.path}`, temporary, 0o600);
         await disk.rename(temporary, target);
+        touched.add(folderOf(target));
       }
-      if ((at + 1) % JOURNAL_EVERY === 0) await writeJournal(input, { ...journal, next: at + 1 });
+      if ((at + 1) % JOURNAL_EVERY === 0) {
+        await flush();
+        await writeJournal(input, { ...journal, next: at + 1 });
+      }
     }
+    await flush();
     await writeJournal(input, { ...journal, next: journal.steps.length });
   } catch (error) {
     return {
@@ -337,4 +401,6 @@ async function finish(
   });
   await input.disk.removeTree(`${input.home}/${PUT_BACK_REQUEST_PATH}`);
   await input.disk.removeTree(`${input.home}/${PUT_BACK_JOURNAL_PATH}`);
+  // The two removals are entries of backups/: make them durable, so a restart never finds a finished journal with no result.
+  await input.disk.syncFolder(`${input.home}/${BACKUPS_FOLDER}`);
 }

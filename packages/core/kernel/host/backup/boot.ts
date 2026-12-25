@@ -34,6 +34,8 @@ export interface BootCopyInput {
   readonly home: string;
   readonly version: string;
   readonly buildTime: number;
+  /** The product's client program name. */
+  readonly binary: string;
   readonly manifests: readonly Manifest[];
   /** Each plugin's declared worker programs (`DaemonImplementation.workers`). */
   readonly workers: readonly { readonly plugin: string; readonly name: string; readonly url: URL }[];
@@ -89,6 +91,7 @@ export async function beforeOpen(input: BootCopyInput): Promise<BootCopy> {
   const back = await putBackBeforeStart({
     home,
     build,
+    binary: input.binary,
     skips,
     formats: privateFormats(input.manifests),
     configs: input.manifests,
@@ -107,7 +110,7 @@ export async function beforeOpen(input: BootCopyInput): Promise<BootCopy> {
   const notes =
     back.kind === 'done'
       ? [
-          `put your data back from backups/${back.copy}: ${back.restored} files restored, ${back.setAside} files the newer version wrote set aside in backups (never deleted)`,
+          `put your data back from backups/${back.copy}: ${back.restored} files restored, ${back.setAside} files the newer version wrote set aside in backups/ (never deleted by Ferretry; they may hold whole chats, only you can read them, and you may delete that folder when you no longer need it)`,
         ]
       : back.kind === 'declined'
         ? [back.sentence]

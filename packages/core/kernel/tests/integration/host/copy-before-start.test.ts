@@ -29,7 +29,9 @@ async function fixture(): Promise<{ home: string; options: (buildTime: number) =
   };
 }
 
-const copies = (home: string): string[] => (existsSync(`${home}/backups`) ? readdirSync(`${home}/backups`) : []);
+/** The copies (and unfinished ones) in backups/: not the notes beside them (the last start's sentence). */
+const copies = (home: string): string[] =>
+  existsSync(`${home}/backups`) ? readdirSync(`${home}/backups`).filter(name => name !== 'last-start.json') : [];
 
 async function start(options: HostOptions): Promise<RunningHost> {
   const boot = await bootHost(options);
@@ -97,6 +99,8 @@ test('another program that has a database of the home open stops the start with 
       expect(second.sentence).toContain('Nothing was changed');
     }
     expect(copies(home)).toEqual([]);
+    // the refusal is also left where `fy daemon status` reads it when no daemon answers
+    expect(existsSync(`${home}/backups/last-start.json`)).toBe(true);
     expect(JSON.parse(readFileSync(`${home}/state/kernel/last-build.json`, 'utf8')).build.buildTime).toBe(100);
   } finally {
     holder.kill();
