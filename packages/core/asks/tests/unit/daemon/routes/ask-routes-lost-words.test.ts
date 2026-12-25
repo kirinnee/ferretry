@@ -146,7 +146,7 @@ describe('what a ferret wrote that a v2 ask has no field for is written into the
     const { item } = await add({ steps });
     expect((item?.howToResolve ?? '').length).toBeLessThanOrEqual(MAX_WHY);
     expect(item?.howToResolve).toContain('under "What to do, in full"');
-    expect(item?.context).toContain(`11. Step 11: ${'x'.repeat(300)}`);
+    expect(item?.context).toContain(`12. Step 11: ${'x'.repeat(300)}`);
   });
 
   test('more than the background can hold is refused with the count, nothing is cut', async () => {
