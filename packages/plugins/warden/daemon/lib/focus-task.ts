@@ -97,7 +97,7 @@ export function focusTaskBrief(boardTask: WardenFocusTask): string {
     ...(boardTask.jobs === undefined ? [] : [boardTask.jobs, '']),
     boardTask.subFerret === true
       ? `Carry on with ${ref}: your task moves itself (start, PR, merge, \`fy signal done\`); note why if you stop.`
-      : `Carry on with ${ref}: move it as you work (\`fy task move ${task.id} <lane>\`), and note why if you stop.`,
+      : `Carry on with ${ref}: move it as you work (\`fy task stage ${task.id} <stage>\`), and note why if you stop.`,
   );
   return lines.join('\n');
 }
