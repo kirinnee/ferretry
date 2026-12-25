@@ -1,0 +1,111 @@
+name: Fedora and ARM walk
+
+# THROWAWAY (branch test/shona-fedora-arm-1225, never a pull request, never landed). Installs the 5.0.0 build of this commit on a whole
+# virtual Fedora computer (real restarts) and on Linux on ARM, with a made-up model. No tag is pushed, nothing is published, no secret.
+on:
+  push:
+    branches: [test/shona-fedora-arm-1225]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build 5.0.0 files
+    timeout-minutes: 60
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/install-nix
+        with:
+          shell: .#releaser
+      - name: Compile and pack (snapshot, nothing is published)
+        env:
+          FY_RELEASE_TAG: v5.0.0
+        run: nix develop .#releaser -c ./scripts/release/publish.sh --snapshot
+      - name: Pack again as 5.0.0 (a tag only in this checkout, publish skipped)
+        env:
+          FY_RELEASE_TAG: v5.0.0
+          FY_RELEASE_HELD: 'false'
+          FY_RELEASE_SUPERSEDED: 'false'
+        run: |
+          set -euo pipefail
+          git -c user.name=walk -c user.email=walk@example.invalid tag v5.0.0
+          export GORELEASER_CURRENT_TAG=v5.0.0
+          nix develop .#releaser -c goreleaser release --clean --skip=publish,validate,announce
+          mkdir -p out
+          cp dist/fy_linux_*.tar.gz dist/checksums.txt dist/*.rpm scripts/release/install.sh out/
+          cp walk-throwaway/* out/
+          ls -l out
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: walk-files
+          path: out/
+          retention-days: 3
+          if-no-files-found: error
+
+  fedora:
+    name: Fedora 45 ${{ matrix.case }}
+    needs: build
+    timeout-minutes: 60
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [rpm, line]
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: walk-files
+          path: ${{ github.workspace }}/../files
+      - name: A whole virtual Fedora
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/walk/give" && cd "$HOME/walk"
+          cp "$GITHUB_WORKSPACE"/../files/{guest.sh,model.ts,install.sh,checksums.txt,fy_linux_amd64.tar.gz} give/
+          [ "${{ matrix.case }}" = rpm ] && cp "$GITHUB_WORKSPACE"/../files/fy_5.0.0_linux_amd64.rpm give/ || true
+          bash "$GITHUB_WORKSPACE/../files/certs.sh" give
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm; sleep 2; ls -l /dev/kvm
+          sudo apt-get update -qq && sudo apt-get install -y -qq qemu-system-x86 qemu-utils cloud-image-utils >/dev/null
+          U=https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/x86_64/images; I=Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2
+          curl -fsSL --retry 5 -o disk.qcow2 "$U/$I"; curl -fsSL --retry 5 -o sums "$U/Fedora-Cloud-45-1.4-x86_64-CHECKSUM"
+          grep -F "($I)" sums | awk '{print $NF"  disk.qcow2"}' | sha256sum -c -
+          qemu-img resize disk.qcow2 25G
+          ssh-keygen -q -t ed25519 -N '' -f key; K="$(cat key.pub)"
+          printf '#cloud-config\ndisable_root: false\nusers:\n  - name: anna\n    groups: wheel\n    sudo: "ALL=(ALL) NOPASSWD:ALL"\n    shell: /bin/bash\n    ssh_authorized_keys: ["%s"]\n  - name: root\n    ssh_authorized_keys: ["%s"]\n' "$K" "$K" > user-data
+          printf 'instance-id: walk\nlocal-hostname: walkbox\n' > meta-data
+          cloud-localds seed.img user-data meta-data
+          sudo qemu-system-x86_64 -enable-kvm -cpu host -smp 4 -m 10240 -display none -daemonize -serial "file:$PWD/serial.log" \
+            -drive file=disk.qcow2,if=virtio -drive file=seed.img,if=virtio,format=raw -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:2222-:22
+      - name: Walk
+        run: bash "$GITHUB_WORKSPACE/../files/drive.sh" "${{ matrix.case }}" 2222
+      - if: always()
+        run: sudo tail -c 3000 "$HOME/walk/serial.log" | tr -cd '[:print:]\n' | tail -30
+
+  arm:
+    name: Linux on ARM, the install line
+    needs: build
+    timeout-minutes: 45
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: walk-files
+          path: ${{ github.workspace }}/../files
+      - name: A new person on this computer, without git and tmux
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/walk/give" && cd "$HOME/walk"
+          cp "$GITHUB_WORKSPACE"/../files/{guest.sh,model.ts,install.sh,checksums.txt,fy_linux_arm64.tar.gz} give/
+          bash "$GITHUB_WORKSPACE/../files/certs.sh" give
+          ssh-keygen -q -t ed25519 -N '' -f key
+          sudo useradd -m -s /bin/bash anna; echo 'anna ALL=(ALL) NOPASSWD:ALL' | sudo tee /etc/sudoers.d/anna >/dev/null
+          for u in anna root; do h=$(getent passwd $u | cut -d: -f6); sudo mkdir -p $h/.ssh; sudo cp key.pub $h/.ssh/authorized_keys; sudo chown -R $u: $h/.ssh; sudo chmod 700 $h/.ssh; sudo chmod 600 $h/.ssh/authorized_keys; done
+          sudo apt-get remove -y -qq git tmux >/dev/null 2>&1 || true
+          sudo chmod 755 /home; sudo mkdir -p /run/sshd; sudo systemctl start ssh; sleep 2; systemctl is-active ssh
+      - name: Walk
+        run: bash "$GITHUB_WORKSPACE/../files/drive.sh" arm 22
