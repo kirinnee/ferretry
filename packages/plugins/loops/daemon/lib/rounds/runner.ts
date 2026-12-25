@@ -59,6 +59,7 @@ import {
   stepBackLine,
 } from '../../../contract/index.ts';
 import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
+import { busyCauseOf, busyToLead, startedToLead, type StuckRun, StepFailing } from './step-failing.ts';
 import type { RoleRecord, RoundMeta, RoundPatch, RoundRecord, RoundStore } from '../round-store.ts';
 import {
   type ChecksVerdict,
@@ -315,15 +316,33 @@ export const readReviewerGate = async (
 };
 
 export class RoundRunner {
-  constructor(private readonly deps: RunnerDeps) {}
+  /** Starts that waited for room and whose lead was told so, by request id: the lead is told once more when each starts (memory only). */
+  readonly #waitedForRoom = new Set<string>();
+
+  /** The line of a run whose step fails every time: its own file. */
+  readonly #failing: StepFailing;
+
+  constructor(private readonly deps: RunnerDeps) {
+    this.#failing = new StepFailing({
+      nowMs: deps.nowMs,
+      setReason: async (run, reason, requestId) => await deps.runs.setReason(run, reason, requestId),
+      warn: deps.warn,
+    });
+  }
+
+  /** The runs that have stood still for 45 minutes, and the tasks whose latest step worked: what the owner's items are made of. */
+  stuckRuns(): { readonly stuck: readonly StuckRun[]; readonly recovered: readonly string[] } {
+    return { stuck: this.#failing.stuckRuns(), recovered: this.#failing.recovered() };
+  }
 
   /** One pass over every active run, then the outbox. A run that fails is warned about and left for the next tick; the others still move. */
   async tick(): Promise<void> {
     for (const run of await this.deps.runs.active()) {
       try {
-        await this.step(run);
+        await this.#failing.looked(run, await this.step(run));
       } catch (error) {
         this.deps.warn('a round step failed', { task: run.task, error: String(error) });
+        await this.#failing.failed(run);
       }
     }
     await this.deliverOutbox();
@@ -455,7 +474,13 @@ export class RoundRunner {
 
   /** Why an entry is no longer worth telling, or `undefined` when it still is. */
   private async stale(entry: PendingEntry): Promise<string | typeof LEAD_NOT_KNOWN | undefined> {
-    if (this.deps.nowMs() - entry.createdAt > OUTBOX_GIVE_UP_MS) return 'it was not delivered within a day';
+    // Whether the lead is known comes BEFORE the clock: right after a start the records are loading, and an entry must not be struck out then.
+    // What is owed to a lead that has ENDED is never struck out by the clock: the lead is told when it runs again (an item says so meanwhile).
+    if (this.deps.nowMs() - entry.createdAt > OUTBOX_GIVE_UP_MS) {
+      if (entry.recipient === entry.lead && (await this.deps.ferrets.leadStanding(entry.lead)) === 'unknown')
+        return LEAD_NOT_KNOWN;
+      if (!(await this.leadHasEnded(entry))) return 'it was not delivered within a day';
+    }
     // A stored decision is told whatever the run does next. A wait or a wake is about a moment: gone with the moment.
     if (!entry.terminal) {
       if (entry.runState !== 'active' || entry.runGeneration !== entry.generation)
@@ -473,6 +498,15 @@ export class RoundRunner {
       return standing === 'gone' ? `${entry.recipient} is gone` : undefined;
     }
     return (await this.deps.ferrets.standing(entry.recipient)) !== 'live' ? `${entry.recipient} is gone` : undefined;
+  }
+
+  /** The lead of this run is there (a record) and not running: it ended, it is not gone. */
+  private async leadHasEnded(entry: PendingEntry): Promise<boolean> {
+    return (
+      entry.recipient === entry.lead &&
+      (await this.deps.ferrets.leadStanding(entry.lead)) === 'live' &&
+      (await this.deps.ferrets.standing(entry.lead)) !== 'live'
+    );
   }
 
   private async deliver(entry: PendingEntry): Promise<void> {
@@ -639,15 +673,33 @@ export class RoundRunner {
       });
       // A REFUSAL is counted apart from a wait for capacity (which said so above and counts nothing): a seat that cannot start
       // reaches the missed-round path after `MAX_LAUNCH_FAILURES` of them, instead of waiting for ever.
-      if (intent.role === 'design-reviewer') await this.deps.rounds.designs.launchFailed(run);
+      // A computer that has no room now is not a failed launch: it never counts toward a missed round (it is a wait named by its cause,
+      // and after 45 minutes the owner gets an item).
+      const busy = busyCauseOf(started.error);
+      if (intent.role === 'design-reviewer' && busy === undefined) await this.deps.rounds.designs.launchFailed(run);
+      // A busy line on the run is true only while the refusals say so.
+      if (busy === undefined) await this.#failing.notBusy(run);
+      else {
+        await this.#failing.busy(run, busy);
+        this.#waitedForRoom.add(intent.requestId);
+      }
       await this.tell(
         step,
         step.round.visit,
-        `refused:${intent.slot}:v${String(intent.visit)}`,
-        `Round ${String(step.round.n)}: the ${intent.role} could not start: ${started.error}`,
+        `refused:${intent.slot}:v${String(intent.visit)}${busy === undefined ? '' : `:busy-${busy}`}`,
+        busy === undefined
+          ? `Round ${String(step.round.n)}: the ${intent.role} could not start: ${started.error}`
+          : busyToLead(step.round.n, intent.role, busy),
       );
       return waits('start-refused');
     }
+    if (this.#waitedForRoom.delete(intent.requestId))
+      await this.tell(
+        step,
+        step.round.visit,
+        `started:${intent.slot}:v${String(intent.visit)}`,
+        startedToLead(step.round.n, intent.role),
+      );
     // The design reviewer's ONE time limit is stored with its seat: its answer, its expiry and its miss all read this.
     const deadline =
       intent.role === 'design-reviewer' ? this.deps.nowMs() + this.roleMs(run, ROUND_TIMES.reviewMs) : undefined;
