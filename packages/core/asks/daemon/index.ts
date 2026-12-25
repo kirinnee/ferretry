@@ -34,6 +34,7 @@ import { TopicsService, type TopicsServiceDeps } from './lib/topics/service.ts';
 import { ownerAnswerReadsOf, ownerTypedAnswers } from './lib/rules/owner-answers.ts';
 import { RulesService } from './lib/rules/service.ts';
 import { ruleRoutes } from './lib/routes/rule-routes.ts';
+import { questionRoutes } from './lib/routes/question-routes.ts';
 import { requestRoutes } from './lib/routes/request-routes.ts';
 import { topicRoutes } from './lib/routes/topic-routes.ts';
 import { AsksService } from './lib/service.ts';
@@ -255,6 +256,11 @@ export default implementDaemon(manifest, {
           context.subFerrets,
         ),
         ...requestRoutes(requests),
+        ...questionRoutes({
+          find: query => v2.find('asks', query),
+          readAgenda: (ref, options) => topics.readAgenda(ref, options),
+          ferretsOf: context.ferretsOf,
+        }),
         ...ruleRoutes(
           new RulesService({
             state: kernel.state,
