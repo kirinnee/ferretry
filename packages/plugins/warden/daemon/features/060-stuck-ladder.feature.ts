@@ -25,7 +25,12 @@ function register({
     investigationsHeld,
     jevHeld,
     stuckBudget: new CallBudget(nowMs),
-    guard: () => new JevTriageGuard(kernelSecretSender(kernel.secrets), stopwatch),
+    // The settings in effect set the model and the price: without the price no call is ever charged and the dollar cap never bites.
+    guard: settings =>
+      new JevTriageGuard(kernelSecretSender(kernel.secrets), stopwatch, {
+        model: settings.model,
+        usdPerMillionInputTokens: settings.usdPerMillionInputTokens,
+      }),
     redactor: maskedRedactor(kernel.redaction),
     state: new StateWardenStateStore(kernel.state, late.leadMemory),
     config: configStore,
