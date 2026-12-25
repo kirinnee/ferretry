@@ -34,6 +34,7 @@ if (mode === 'copy') {
     skips,
     formats: [],
     configs: [],
+    binary: 'fy',
     nowMs: Date.UTC(2026, 11, 24, 15, 40, 0),
     disk,
   });

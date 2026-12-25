@@ -145,6 +145,8 @@ export const LastPutBackSchema = z.strictObject({
   aside: z.string().min(1).optional(),
   /** Why it stopped, one sentence. */
   sentence: z.string().min(1).optional(),
+  /** The request stays and its reason goes away by itself: starting the same build again does it. Absent: it does not. */
+  retry: z.literal(true).optional(),
 });
 export type LastPutBack = z.infer<typeof LastPutBackSchema>;
 
@@ -189,6 +191,16 @@ export function decideSpace(input: {
     kind: 'refuse',
     sentence: `Ferretry saves a copy of your data before a new version starts, and there is not enough room for it: ${megabytes(need)} needed, ${megabytes(free)} free. Free ${megabytes(need - free)} or more, then start again. Nothing was changed.`,
   };
+}
+
+/**
+ * Room for putting a copy back: the files it writes are counted like a copy of them (the set-asides are renames and free
+ * nothing). A sentence when there is not enough, said before anything moves; `undefined` when there is, or the disk will not say.
+ */
+export function putBackRoomSentence(size: CopySize, free: number | undefined): string | undefined {
+  const need = spaceNeeded(size);
+  if (free === undefined || free >= need) return undefined;
+  return `Ferretry needs ${megabytes(need)} free to put your copy of your data back and there is ${megabytes(free)}. Free ${megabytes(need - free)} or more, then start Ferretry again. Nothing was changed.`;
 }
 
 /**
