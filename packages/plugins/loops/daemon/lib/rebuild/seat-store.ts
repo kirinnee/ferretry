@@ -196,16 +196,6 @@ export class SeatStore {
     );
   }
 
-  /** The tasks whose newest run ended after `since`, the newest first. */
-  async endedSince(since: number): Promise<readonly { readonly task: string }[]> {
-    return unwrap(
-      await this.db.page<{ readonly task: string }>(
-        `SELECT task FROM round_runs WHERE state != 'active' AND ended_at >= ? ORDER BY ended_at DESC LIMIT ?`,
-        [since, PAGE],
-      ),
-    );
-  }
-
   /**
    * The runs that ended after `since`, the newest first, and every earlier run of a task that runs or ended since: `round_runs` holds
    * only the newest run of a task, so the ones before it are read from their rounds.

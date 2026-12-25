@@ -44,8 +44,8 @@ export interface LoopRouteDeps {
   readonly detail: RoundDetailService;
   readonly loopRead: LoopReadService;
   readonly watches: WatchService;
-  /** The rebuild loop: which runs it starts, its seats and book, and a look right after an answer. */
-  readonly rebuild?: Pick<RebuildWiring, 'start' | 'answers' | 'stopWords' | 'kick'>;
+  /** The loop itself: its start, its seats and book, and a look right after an answer. */
+  readonly rebuild: Pick<RebuildWiring, 'start' | 'answers' | 'stopWords' | 'kick'>;
 }
 
 const requestId = (call: Pick<CallContext, 'request'>): string =>
@@ -90,13 +90,10 @@ const askerOf = (call: Pick<CallContext, 'actor' | 'credential' | 'governance'>)
 
 export function loopRoutes(deps: LoopRouteDeps) {
   const { service, settings, brake, rounds, roundRuns, watches } = deps;
-  /** A rebuild run is told by its own words: the stored reason of a stop is a code, and today's sentence for it would say the wrong thing. */
+  /** Why a run is over, from its book. A run of the loop before this one has none: its stored reason is told. */
   const told = async (run: RoundRunRow | undefined): Promise<string | undefined> =>
-    run?.config.loop === 'rebuild' && run.state !== 'active' ? await deps.rebuild?.stopWords(run) : undefined;
-  const answering = (): AnswerPorts => {
-    if (deps.rebuild === undefined) throw new ApiError(404, 'the rebuild loop is not on in this machine', 'not-found');
-    return deps.rebuild.answers;
-  };
+    run?.config.loop === 'rebuild' && run.state !== 'active' ? await deps.rebuild.stopWords(run) : undefined;
+  const answering: AnswerPorts = deps.rebuild.answers;
   return serveEndpoints(
     LoopsEndpoints,
     {
@@ -154,20 +151,19 @@ export function loopRoutes(deps: LoopRouteDeps) {
         await rounds.submitFindings(loopCaller(call), requestId(call), params.task, body),
       submitVerdict: async ({ call, params, body }) => {
         const answer = await rounds.submitVerdict(loopCaller(call), requestId(call), params.task, body);
-        deps.rebuild?.kick();
+        deps.rebuild.kick();
         return answer;
       },
       weigh: async ({ call, params, body }) =>
-        answerReceipt(params.task, await takeWeighing(answering(), loopCaller(call), params.task, body)),
+        answerReceipt(params.task, await takeWeighing(answering, loopCaller(call), params.task, body)),
       checkpoint: async ({ call, params, body }) =>
-        answerReceipt(params.task, await takeCheckpoint(answering(), loopCaller(call), params.task, body)),
+        answerReceipt(params.task, await takeCheckpoint(answering, loopCaller(call), params.task, body)),
       redesign: async ({ call, params, body }) =>
-        answerReceipt(params.task, await takeRedesign(answering(), loopCaller(call), params.task, body)),
+        answerReceipt(params.task, await takeRedesign(answering, loopCaller(call), params.task, body)),
       rule: async ({ call, params, body }) =>
         await roundRuns.rule(loopCaller(call), requestId(call), params.task, body),
       startRounds: async ({ call, params, body }) => {
-        const start = (await deps.rebuild?.start.wanted(params.task)) === true ? deps.rebuild?.start : undefined;
-        return await (start ?? roundRuns).start(loopCaller(call), requestId(call), params.task, body);
+        return await deps.rebuild.start.start(loopCaller(call), requestId(call), params.task, body);
       },
       stopRounds: async ({ call, params, body }) => await roundRuns.stop(loopCaller(call), params.task, body),
       roundRun: async ({ params }) => {

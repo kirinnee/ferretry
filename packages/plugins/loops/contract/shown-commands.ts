@@ -14,7 +14,6 @@ export const SHOWN_COMMANDS = {
   roundStart: (task: string) =>
     `fy round start ${task} --folder <path> --builder <builder-runtime> --reviewer <reviewer-runtime>`,
   taskStageWork: (task: string) => `fy task stage ${task} work`,
-  taskLoop: (task: string) => `fy task loop ${task} yes --why "<why>"`,
   taskDrop: (task: string) => `fy task drop ${task} --reason "<why>"`,
   taskToSpec: (task: string) => `fy task stage ${task} spec --reason "<why>"`,
   taskTemplate: () => 'fy task spec --template make',
@@ -44,7 +43,6 @@ export const SHOWN_FOR = {
   roundStart: 'holder',
   roundRule: 'lead',
   taskStageWork: 'owner',
-  taskLoop: 'holder',
   taskDrop: 'owner',
   taskToSpec: 'holder',
   taskTemplate: 'holder',

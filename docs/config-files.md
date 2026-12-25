@@ -1097,12 +1097,12 @@ with a degraded banner when a board, the reports or the sweep could not be read.
 
 ## The `build:` block of the loop settings
 
-`loops.yaml` (the machine) and `loop-projects/<id>.yaml` (one project) may carry a `build:` block beside their other keys: the numbers of the rebuild loop
+`loops.yaml` (the machine) and `loop-projects/<id>.yaml` (one project) may carry a `build:` block beside their other keys: the numbers of the loop
 ([loops-rebuild.md](loops-rebuild.md) names each key and its default). A key a project names replaces the machine's, key by key (the three `minutes` one by one); a key nobody names is the
 default. A file without the block reads exactly as before, and a key that is not in the block is refused.
 
 **What is held for the owner:** a number going DOWN applies at once (`rounds`, `thinkAfter`, `sentBack`, `minutes.builder`, `minutes.reviewer`, `minutes.other`).
-Everything else waits for a confirm: any of them going up, `makers`, `areas`, `loop`, `engine` and the command list `quickFix` (a command runs as the lead, so a
+Everything else waits for a confirm: any of them going up, `makers`, `areas` and the command list `quickFix` (a command runs as the lead, so a
 list is judged as one value and its commands are never quoted in the sentence). The two files are judged differently. The machine file is compared with the defaults a missing block means. A project's block REPLACES the machine's values, and the project's own file cannot see the machine's, so a default is no yardstick for it: in a project file every key of `build:` that is new or changed waits, except a number that goes down from the number the same file had. That holds for a FIRST project file too, so a first file with fewer rounds waits as well: nothing can tell a file written before the first start from one an agent wrote a minute ago. Confirm it as any held
 edit: `fy config confirm <file>`, or Settings › Files with a passkey. There is no settings page: a ferret or a person edits the file.
 

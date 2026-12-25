@@ -84,13 +84,18 @@ describe('what the block loosens is held, what only tightens applies', () => {
   });
 
   it.each([
-    ['the loop used', { loop: 'never' }],
-    ['which loop', { engine: 'rebuild' }],
     ['how many makers', { makers: 3 }],
     ['how many areas', { areas: 2 }],
     ['a command that tidies', { quickFix: ['fmt'] }],
   ])('%s is held', (_name, change) => {
     expect(held(project(), project(change)).length).toBeGreaterThan(0);
+  });
+
+  it('the two keys that mean nothing any more are read, and writing, changing or dropping them holds nothing', () => {
+    const old = { engine: 'rebuild', loop: 'never', rounds: 5 };
+    expect(held(project(), project({ engine: 'today', loop: 'always' }))).toEqual([]);
+    expect(held(project(old), project({ rounds: 5 }))).toEqual([]);
+    expect(heldMachine(machine(), machine({ engine: 'rebuild', loop: 'never' }))).toEqual([]);
   });
 
   it('a command list is judged as one value, and a command is never quoted', () => {
@@ -105,12 +110,8 @@ describe('what the block loosens is held, what only tightens applies', () => {
 });
 
 describe('a file that stands before anything was in effect', () => {
-  // The kernel judges a first file as `loosens(undefined, file)`: the answer here is what it will hold, so a rig that wants the new
-  // loop on from the first start writes its file and confirms the held edit, or lets the owner do it.
-  it('is held when it switches the new loop on or raises a number, and names the key', () => {
-    expect(LOOP_PROJECTS_CONFIG.loosens(undefined, project({ engine: 'rebuild', rounds: 9 }))).toEqual([
-      'build.engine was added',
-      'build.rounds was added',
-    ]);
+  // The kernel judges a first file as `loosens(undefined, file)`: the answer here is what it will hold.
+  it('is held when it raises a number, and names the key', () => {
+    expect(LOOP_PROJECTS_CONFIG.loosens(undefined, project({ rounds: 9 }))).toEqual(['build.rounds was added']);
   });
 });

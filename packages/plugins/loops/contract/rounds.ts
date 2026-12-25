@@ -8,7 +8,7 @@
  */
 import { CardIdSchema } from '@ferretry/plugin-board/contract';
 import { z } from 'zod';
-import { ShaSchema } from './round/judge.ts';
+import { ShaSchema } from './round/sha.ts';
 import { EvidenceKindSchema, FindingSchema, LensSchema, SeveritySchema } from './round/finding.ts';
 import { RulingSchema } from './round/ruling.ts';
 import { STEP_BACK_DECISIONS } from './round/step-back.ts';

@@ -11,7 +11,7 @@
 import { z } from 'zod';
 import { proofOf } from '../round/classify.ts';
 import type { Finding } from '../round/finding.ts';
-import { ShaSchema } from '../round/judge.ts';
+import { ShaSchema } from '../round/sha.ts';
 import { FindingIdSchema, MAX_FINDINGS_PER_ROUND } from '../rounds.ts';
 
 const Words = (max: number) => z.string().trim().min(1).max(max);

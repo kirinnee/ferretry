@@ -11,21 +11,14 @@ import type { RoundBoard, RoundCommands, RoundFerrets, RoundGit, RoundLimits } f
 import type { RunFamily } from '../rounds/run-family.ts';
 import type { RunStore } from '../rounds/run-store.ts';
 
-// ── the seam with today's loop ──────────────────────────────────────────────────────────────────────────────────────────
+/** What the lead is told of a pass, asked when it is told. `undefined`: the pass is one of the loop before this one. */
+export type PassWords = (
+  entry: Pick<PendingEntry, 'task' | 'generation' | 'round'>,
+  sha: string,
+  board: { readonly moved: boolean; readonly reason?: string },
+) => Promise<string | undefined>;
 
-/** What today's runner leaves to this loop: its runs, their stop, and the words of their pass (it still delivers them). */
-export interface LoopElsewhere {
-  owns(run: Pick<RoundRunRow, 'config'>): boolean;
-  stop(run: RoundRunRow, reason: string): Promise<void>;
-  /** `undefined`: the pass is not one of this loop's. */
-  passWords(
-    entry: Pick<PendingEntry, 'task' | 'generation' | 'round'>,
-    sha: string,
-    board: { readonly moved: boolean; readonly reason?: string },
-  ): Promise<string | undefined>;
-}
-
-/** What both loops stand on, built once. */
+/** What the loop stands on and shares with what surrounds it (messages, owner items), built once. */
 export interface LoopParts {
   readonly runs: RunStore;
   readonly ledger: Ledger;
@@ -238,11 +231,6 @@ const LOOP_NOW_ROLES = [
   'redesign',
 ] as const;
 export type LoopNowRole = (typeof LOOP_NOW_ROLES)[number];
-
-/** Is a loop used for this task? `undefined`: the Board does not say, as today. */
-export interface LoopChoice {
-  loopOf(task: string): Promise<'yes' | 'no' | undefined>;
-}
 
 /** The result the owner reads, with its small notes. */
 export interface LoopResults {

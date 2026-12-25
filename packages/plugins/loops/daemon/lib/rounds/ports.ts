@@ -52,11 +52,6 @@ export interface TaskFacts {
 export interface RoundBoard {
   /** The task, or `undefined` when there is none. */
   facts(task: string): Promise<TaskFacts | undefined>;
-  /**
-   * Loop or no loop, as the Board keeps it: `no` says nobody puts this task on rounds. `undefined` when nothing was decided, its file
-   * cannot be read, or the Board has no such answer: then rounds start as ever.
-   */
-  loopOf(task: string): Promise<'yes' | 'no' | undefined>;
   /** The owner's own words the task comes from, as the Board says whose they are. A Board that is off, or a task that is gone, THROWS: no role starts without them. */
   words(task: string): Promise<OwnerWords>;
   /**

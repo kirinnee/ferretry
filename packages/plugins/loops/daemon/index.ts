@@ -30,7 +30,9 @@ const LOOPS_DB_WORKER_URL = new URL('./worker/loops-db.worker.ts', import.meta.u
 export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) =>
   implementDaemon(manifest, {
     workers: { 'loops-db': LOOPS_DB_WORKER_URL },
-    build: ({ needs, uses, kernel }) => {
+    build: ({ needs, uses: optional, kernel }) => {
+      // Needed, so always there while Loops runs; the parts below ask for it the way they ask for an optional one.
+      const uses = { ...optional, board: { current: () => needs.board } };
       const opening = openDb(kernel);
       // A damaged file is told once, here; every call after it answers `damaged` through the lazy handle.
       opening.catch((error: unknown) => kernel.log.error('loops.sqlite could not be opened', { error: String(error) }));
@@ -54,7 +56,7 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
         board: () => uses.board.current(),
       });
 
-      // E10: the round runner. A plugin that is off answers its port with a throw, so a tick leaves a run where it is.
+      // The loop and what surrounds it. A plugin that is off answers its port with a throw, so a look leaves a run where it is.
       const runner = buildRounds({
         watch: watches.service,
         kernel,

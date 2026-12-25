@@ -26,7 +26,7 @@ import { History } from './history.ts';
 import { leadFolder } from './lead-folder.ts';
 import { NowSource } from './now.ts';
 import { type RepairTaker, resultsWiring } from './pass-results-wiring.ts';
-import type { LoopChoice, LoopElsewhere, LoopParts } from './ports.ts';
+import type { LoopParts, PassWords } from './ports.ts';
 import { missingRuntimes } from './runtimes-here.ts';
 import { type SeatOfFerret, SeatStore } from './seat-store.ts';
 import { RebuildStart, passWords } from './start.ts';
@@ -51,8 +51,10 @@ interface LoopAnswers {
 }
 
 export interface RebuildWiring {
-  /** What today's runner leaves to this loop. */
-  readonly elsewhere: LoopElsewhere;
+  /** Ends a run: the lead's stop, and the Board's for a task that failed. */
+  readonly stop: (run: RoundRunRow, reason: string) => Promise<void>;
+  /** What the lead is told of a pass. */
+  readonly passWords: PassWords;
   readonly start: RebuildStart;
   /** What the dampener's, the checkpointer's and the redesign check's answers are held against. */
   readonly answers: LoopAnswers;
@@ -95,8 +97,6 @@ export function buildRebuild(input: {
   };
   const settings = (project: string): RebuildSettings =>
     readRebuild(kernel.config.file(LOOP_CEILING_CONFIG), kernel.config.collection(LOOP_PROJECTS_CONFIG).get(project));
-  // With or without a loop is the Board's own answer; a Board that cannot say leaves it open.
-  const choice: LoopChoice = parts.board;
   const tries = triesAdapter(host);
   const nowMs = (): number => kernel.clock.nowMs();
   const warn = (what: string, detail: Readonly<Record<string, string | number | boolean | null | undefined>>): void =>
@@ -110,7 +110,7 @@ export function buildRebuild(input: {
     missingRuntimes(() => uses.runtimes.current()),
   );
   const history = new History(rounds, books);
-  const shared = { ...parts, rounds, books, seats, ferrets, choice, settings, nowMs, warn };
+  const shared = { ...parts, rounds, books, seats, ferrets, settings, nowMs, warn };
   const now = new NowSource({ ...shared, whyWaits: run => engine.whyWaits(run) });
   const commands = checksIn(host);
   const { results, repair, repairs } = resultsWiring({
@@ -145,11 +145,8 @@ export function buildRebuild(input: {
     },
   });
   return {
-    elsewhere: {
-      owns: run => RebuildEngine.owns(run),
-      stop: async (run, reason) => await engine.stop(run, reason),
-      passWords: passWords({ runs: parts.runs, books, board: parts.board, tries }),
-    },
+    stop: async (run, reason) => await engine.stop(run, reason),
+    passWords: passWords({ runs: parts.runs, books, board: parts.board, tries }),
     start: new RebuildStart({ ...shared, kick }),
     answers: {
       seatOf: async (task, ferret) => await seats.seatOf(task, ferret),

@@ -139,19 +139,15 @@ export function buildRounds(input: {
     ferrets,
     git,
     wake: wakeAdapter(() => uses.conversation.current(), warn),
-    passWords: rebuild.elsewhere.passWords,
+    passWords: rebuild.passWords,
     nowMs: () => kernel.clock.nowMs(),
     warn,
   });
-  const stopRun = async (run: RoundRunRow, reason: string): Promise<void> => {
-    await rebuild.elsewhere.stop(run, reason);
-    await family.look();
-  };
   const service = new RunsService({
     runs,
     rounds: input.rounds,
-    stopRun,
-    kick: () => kernel.jobs.kick(ROUNDS_JOB),
+    stopRun: rebuild.stop,
+    kick: rebuild.kick,
   });
   let itemsRunning = false;
   kernel.jobs.add({
@@ -201,13 +197,13 @@ export function buildRounds(input: {
   const placed = async (task: string, sha: string): Promise<string | undefined> => {
     const run = await runs.get(task);
     if (run?.state !== 'passed') return undefined;
-    if (rebuild.elsewhere.owns(run)) return besideWords(sha);
+    if (run.config.loop === 'rebuild') return besideWords(sha);
     const words = placementWords(await readPlacement({ runs, board, git }, task, sha, false));
     return words === '' ? undefined : words;
   };
   return {
     service,
-    stopRun,
+    stopRun: rebuild.stop,
     detail,
     runs,
     rebuild,

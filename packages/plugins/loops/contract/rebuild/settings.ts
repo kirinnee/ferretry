@@ -15,9 +15,8 @@ const Auto = <T extends z.ZodType>(schema: T) => z.union([z.literal('auto'), sch
 
 /** What a file may name. Every key optional, so a project names only what it changes. */
 export const RebuildWrittenSchema = z.strictObject({
-  /** Which loop a new run gets: the one of today, or this one. */
+  /** Two keys of before (which loop, and whether a task gets one): still READ, so a file that has them stays valid; they mean nothing. */
   engine: z.enum(['today', 'rebuild']).optional(),
-  /** Is a loop used: decided per task at its start, or one answer for the whole project. The owner's word on a task wins over all. */
   loop: z.enum(['per-task', 'always', 'never']).optional(),
   /** Failed rounds before the loop stops and asks. */
   rounds: count(REBUILD_LIMITS.rounds).optional(),
@@ -42,8 +41,6 @@ export const RebuildWrittenSchema = z.strictObject({
 export type RebuildWritten = z.infer<typeof RebuildWrittenSchema>;
 
 export interface RebuildSettings {
-  readonly engine: 'today' | 'rebuild';
-  readonly loop: 'per-task' | 'always' | 'never';
   readonly rounds: number;
   readonly makers: number | 'auto';
   readonly areas: number | 'auto';
@@ -54,8 +51,6 @@ export interface RebuildSettings {
 }
 
 export const DEFAULT_REBUILD: RebuildSettings = {
-  engine: 'today',
-  loop: 'per-task',
   rounds: 6,
   makers: 'auto',
   areas: 'auto',
@@ -75,8 +70,6 @@ export const resolveRebuild = (
   const minutes = (key: keyof RebuildSettings['minutes']): number =>
     project?.minutes?.[key] ?? machine?.minutes?.[key] ?? DEFAULT_REBUILD.minutes[key];
   return {
-    engine: pick('engine'),
-    loop: pick('loop'),
     rounds: pick('rounds'),
     makers: pick('makers'),
     areas: pick('areas'),

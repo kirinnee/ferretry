@@ -5,13 +5,11 @@
  */
 import { ApiError } from '@ferretry/kernel/contract';
 import {
-  type RebuildSettings,
   type RoundRunRow,
   type RoundStartRequest,
   RoundStartRequestSchema,
   RoundTaskSchema,
 } from '../../../contract/index.ts';
-import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
 import { type LoopCaller, callerKey } from '../caller.ts';
 import type { RoundBoard, RoundCommands, RoundLimits, TaskFacts } from '../rounds/ports.ts';
 import type { RunStore } from '../rounds/run-store.ts';
@@ -20,16 +18,14 @@ import { LoopsStoreError } from '../store.ts';
 import type { BookStore } from './book-store.ts';
 import { type ReadPlan, planOf, shownOnlyOnGitHub } from './plan.ts';
 import { commitRef } from './tries.ts';
-import type { LoopChoice, LoopElsewhere, LoopFerrets, Tries } from './ports.ts';
+import type { LoopFerrets, PassWords, Tries } from './ports.ts';
 
 export interface StartDeps {
   readonly runs: RunStore;
   readonly board: Pick<RoundBoard, 'facts'>;
-  readonly choice: LoopChoice;
   readonly ferrets: Pick<LoopFerrets, 'leadStanding' | 'missing'>;
   readonly limits: Pick<RoundLimits, 'gate'>;
   readonly commands: Pick<RoundCommands, 'reaches'>;
-  readonly settings: (project: string) => RebuildSettings;
   readonly nowMs: () => number;
   readonly kick: () => void;
 }
@@ -50,13 +46,8 @@ export class RebuildStart {
     return facts;
   }
 
-  /** Whether a new run of this task is this loop's: what the project's file, else the machine's, says. */
-  async wanted(rawTask: string): Promise<boolean> {
-    return this.deps.settings((await this.facts(rawTask)).project).engine === 'rebuild';
-  }
-
   async start(caller: LoopCaller, requestId: string, rawTask: string, body: RoundStartRequest): Promise<RoundRunRow> {
-    const { runs, choice, ferrets, limits, commands, nowMs, kick } = this.deps;
+    const { runs, ferrets, limits, commands, nowMs, kick } = this.deps;
     const facts = await this.facts(rawTask);
     const { task, project } = facts;
     const request = RoundStartRequestSchema.parse(body);
@@ -82,16 +73,6 @@ export class RebuildStart {
       );
     if (facts.stage !== 'work')
       throw refused(422, 'invalid', `${task} is in ${facts.stage ?? 'no stage'}: a loop runs in the work stage`);
-    // Asked also for a run that goes on: a no ends that one at its next look, so to answer "it runs" would be untrue.
-    const loop = await choice.loopOf(task).catch((error: unknown) => {
-      throw refused(503, 'unavailable', `the Board could not be read: ${String(error)}`);
-    });
-    if (loop === 'no')
-      throw refused(
-        422,
-        'invalid',
-        `${task} is to be built without a loop: build it, run its checks and give the result. If it shall have a loop after all: ${SHOWN_COMMANDS.taskLoop(task)} (if the owner had said no, or read or approved its plan: ask the owner first, then add --said "<the owner's exact words>")`,
-      );
     const plan = planOf(facts);
     const problems = plan.ok ? [] : [...plan.error];
     if (!commands.reaches(lead, request.folder))
@@ -146,7 +127,7 @@ export const besideWords = (sha: string): string => `Beside your branch, not on 
  * The task's note keeps all of it; the message is cut at 300 letters (`forLead`), so what the lead must DO stands first.
  */
 export const passWords =
-  (deps: PassDeps): LoopElsewhere['passWords'] =>
+  (deps: PassDeps): PassWords =>
   async (entry, sha, board) => {
     const book = await deps.books.read(entry.task);
     const ours = book.tries.some(each => each.generation === entry.generation && each.sha === sha);

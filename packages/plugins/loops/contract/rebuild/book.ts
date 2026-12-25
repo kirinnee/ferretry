@@ -5,7 +5,7 @@
  */
 import { defineState } from '@ferretry/kernel/contract';
 import { z } from 'zod';
-import { ShaSchema } from '../round/judge.ts';
+import { ShaSchema } from '../round/sha.ts';
 import { WeighRequestSchema } from './weigh.ts';
 
 const At = z.strictObject({

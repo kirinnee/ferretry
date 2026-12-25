@@ -28,6 +28,7 @@ const MANIFESTS: readonly SwitchableManifest[] = [
   { id: 'combo', title: 'Combo', core: false, needs: { ...port('speech'), ...port('base') } },
   { id: 'board', title: 'Board', core: false },
   { id: 'agenda', title: 'Agenda', core: false },
+  { id: 'quiet', title: 'Quiet', core: false, startsOff: true },
 ];
 
 type Judge = (input: ConfigAccessJudgement) => ConfigAccessVerdict;
@@ -48,6 +49,7 @@ function world(
     log: captureLog(),
     binary: 'fy',
     defs: [{ plugin: 'kernel', def: PluginsConfig }],
+    startsOff: new Set(MANIFESTS.filter(manifest => manifest.startsOff === true).map(manifest => manifest.id)),
   });
   const asked: ConfigAccessJudgement[] = [];
   const gate = {
@@ -486,3 +488,35 @@ function wrap(real: ConfigFilesWriter): ConfigFilesWriter {
     discard: id => real.discard(id),
   };
 }
+
+describe('a plugin that starts off', () => {
+  const inEffect = (w: ReturnType<typeof world>) => w.files.port('kernel').file(PluginsConfig)?.plugins;
+
+  test('its first `on` line in a hand edit waits for the owner; the same line for any other plugin turns nothing on', async () => {
+    const w = world({ running: { quiet: false, streaming: true } });
+    w.fs.seed(`${HOME}/config/plugins.yaml`, 'plugins:\n  quiet: on\n  streaming: on\n');
+    await w.files.reload();
+    expect(w.files.status().held).toMatchObject([{ path: 'plugins.yaml', sentences: ['turns quiet on'] }]);
+    expect(inEffect(w)).toBeUndefined();
+  });
+
+  test('a press writes its line and takes the loosening; the `off` line taken away again loosens nothing', async () => {
+    const w = world({ running: { quiet: false } });
+    const on = json(await w.post({ id: 'quiet', to: 'on' }));
+    expect(on).toMatchObject({ outcome: 'applied', ids: ['quiet'], restartNeeded: true });
+    expect(inEffect(w)).toEqual({ quiet: 'on' });
+    expect(json(await w.post({ id: 'quiet', to: 'off' }))).toMatchObject({ outcome: 'applied' });
+    const removed = await w.files.write('kernel', PluginsConfig, undefined, 'plugins: {}\n');
+    expect(removed.kind).toBe('applied');
+    expect(inEffect(w)).toEqual({});
+  });
+
+  test('a press that may not loosen is held, and its line is not in effect', async () => {
+    const w = world({ judge: () => ({ allowed: true, mayLoosen: false }), running: { quiet: false } });
+    expect(json(await w.post({ id: 'quiet', to: 'on' }))).toMatchObject({
+      outcome: 'pending',
+      changes: ['turns quiet on'],
+    });
+    expect(inEffect(w)?.quiet).toBeUndefined();
+  });
+});

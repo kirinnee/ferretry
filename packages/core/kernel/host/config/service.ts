@@ -243,6 +243,8 @@ export interface ConfigFilesOptions {
   readonly state?: StatePort;
   /** Where the checks the loads make are kept; absent, a fresh one. A test hands one in to see what is kept. */
   readonly checks?: ConfigCheckMemo;
+  /** The plugins that are off without a line in `plugins.yaml` (`Manifest.startsOff`), told to every judgement (`LooseningPlace`). */
+  readonly startsOff?: ReadonlySet<string>;
   /**
    * Gate's judge of a plugin's OWN loosening write (`Admission.judgeConfigWrite`, read live, with the call's actor):
    * true puts it into effect. Absent or throwing: held for the owner.
@@ -724,6 +726,7 @@ export function createConfigFiles(options: ConfigFilesOptions): ConfigFiles {
   /** Where a file is judged (`LooseningPlace`): its name, and the names of the files among `paths`. */
   const placeOf = (slot: Slot, paths: readonly string[]): LooseningPlace => ({
     ...(slot.name === undefined ? {} : { name: slot.name }),
+    startsOff: plugin => options.startsOff?.has(plugin) === true,
     names: collection =>
       paths.flatMap(path =>
         path.startsWith(`${collection}/`) && !path.slice(collection.length + 1).includes('/')

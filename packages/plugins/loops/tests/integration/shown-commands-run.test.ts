@@ -230,7 +230,7 @@ async function turnWorkOn(): Promise<void> {
   const put = await fetch(`${env.FY_URL}/v1/config/file`, {
     method: 'PUT',
     headers: { authorization: `Bearer ${admin}`, 'x-ferretry-client': 'cli', 'content-type': 'application/json' },
-    body: JSON.stringify({ path: 'plugins.yaml', text: 'work: on\n' }),
+    body: JSON.stringify({ path: 'plugins.yaml', text: 'work: on\nplugins:\n  loops: on\n' }),
   });
   if (!put.ok) throw new Error(`turning work on failed (${String(put.status)}): ${await put.text()}`);
   await stop();
@@ -433,28 +433,6 @@ describe('every command Loops shows runs against a real daemon', () => {
     expect(JSON.parse(after.out).state).not.toBe('active');
   }, 90_000);
 
-  test('task loop: a task decided to go without a loop is not put on rounds until its holder turns that round', async () => {
-    // The owner approved its plan, so the answer is the owner's from then on: the holder alone is refused, with the owner's words it is taken.
-    const no1 = ['task', 'loop', ids.round, 'no', '--why', 'one wording, easy to undo'];
-    const alone = await fy(no1, 'lead');
-    expect(alone.code, `${alone.err}${alone.out}`).toBe(1);
-    expect(`${alone.err}${alone.out}`).toContain('it is not yours to change now');
-    const say = async () => await fy([...no1, '--said', 'no loop for this one'], 'lead');
-    let no = await say();
-    // Just after a start the Board does not know the runs yet and says so: the ferret asks again, as told.
-    for (
-      const until = Date.now() + 40_000;
-      no.err.includes('ask again in a minute') && Date.now() < until;
-      no = await say()
-    )
-      await Bun.sleep(1_000);
-    expect(no.code, `${no.err}${no.out}`).toBe(0);
-    const refused = await fy(words(filled('roundStart', ids.round)).slice(1), 'lead');
-    expect(refused.code).toBe(1);
-    expect(`${refused.err}${refused.out}`).toContain(SHOWN_COMMANDS.taskLoop(ids.round));
-    await type('taskLoop', ids.round, { also: ' --said "loop it after all"' });
-  }, 90_000);
-
   test('round start: the lead puts the task at work on rounds', async () => {
     const started = await type('roundStart', ids.round);
     expect(started.out).toContain(ids.round);
@@ -503,7 +481,14 @@ describe('every command Loops shows runs against a real daemon', () => {
 
   test('task spec: a tiny task at work gets its short plan after all, by the very steps a loop without a plan names', async () => {
     // The owner's own small ask (its source names the owner): a tiny, clear triage puts it straight to work, with no plan.
-    const ask = ['--title', 'Tidy the oak list', '--ask', 'Please tidy the oak list by name.', '--ask-source', 'the owner, in chat'];
+    const ask = [
+      '--title',
+      'Tidy the oak list',
+      '--ask',
+      'Please tidy the oak list by name.',
+      '--ask-source',
+      'the owner, in chat',
+    ];
     const made = await fy(['task', 'new', '--kind', 'feature', ...ask, '--assignee', LEAD_NAME, '--json']);
     expect(made.code, `${made.err}${made.out}`).toBe(0);
     const id = /"id"\s*:\s*"(F\d+)"/u.exec(made.out)?.[1] ?? '';

@@ -2,7 +2,6 @@ import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { FerretsPort } from '@ferretry/core-ferrets/contract';
 import { BoardPort } from '@ferretry/plugin-board/contract';
 import { ConversationPort } from '@ferretry/plugin-conversation/contract';
-import { PullsPort } from '@ferretry/plugin-pulls/contract';
 import { AgendaPort } from '@ferretry/plugin-agenda/contract';
 import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
 import { PlacementPort } from '@ferretry/plugin-terminals/contract';
@@ -37,18 +36,18 @@ export default definePlugin({
   version: '5.0.0',
   api: 5,
   core: false,
+  // A loop starts many ferrets, so the owner turns it on; until then nothing speaks of it.
+  startsOff: true,
   kinds: ['command', 'view'],
 
-  needs: { ferrets: FerretsPort },
-  // E10: the round runner reads the task (Board), CI by commit (Pulls), types to ferrets (Conversation) and runs a spec's check
-  // commands inside the lead's limits (Placement), and names who MAKES each reviewer runtime (Runtimes), so two reviewers of one maker
-  // are refused at the start. Each is optional: a plugin that is off leaves a run waiting, never failing.
+  // A loop builds a task and a watch looks at one, so with tasks off there is no loop.
+  needs: { ferrets: FerretsPort, board: BoardPort },
+  // The loop types to ferrets (Conversation), runs a plan's check commands inside the lead's limits (Placement) and asks which runtimes this
+  // machine has (Runtimes). Each is optional: a plugin that is off leaves a run waiting, never failing.
   /** Also Conversation: the wake of a watch (E12, caller `loops`); Placement: the lead's limits slice for a probe; Decisions (E13): the Warden's decision API and cheap model, asked only when a watch's rules leave a doubt. */
   uses: {
-    board: BoardPort,
     asks: AsksPortV2,
     agenda: AgendaPort,
-    pulls: PullsPort,
     conversation: ConversationPort,
     placement: PlacementPort,
     runtimes: RuntimesPort,

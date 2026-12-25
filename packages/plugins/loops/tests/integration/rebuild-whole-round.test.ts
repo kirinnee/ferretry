@@ -124,7 +124,7 @@ async function whole(isTold = false) {
     spawn: bunSpawn({ PATH, HOME: home }, () => undefined, {}, { PATH, HOME: home }),
     state: new MemoryStateFolder(() => now).port([REBUILD_BOOKS]),
     roots: { root: (name: string) => rootOf(name === 'work' ? lead : wt) },
-    config: { file: () => ({ build: { engine: 'rebuild' } }), collection: () => ({ get: () => undefined }) },
+    config: { file: () => undefined, collection: () => ({ get: () => undefined }) },
     jobs: {
       add: (job: { id: string; run: () => Promise<unknown> }) => void jobs.set(job.id, job.run),
       kick: () => undefined,
@@ -225,7 +225,6 @@ async function whole(isTold = false) {
         results.push(result);
         return ok({});
       },
-      loopOf: async () => undefined,
     },
   };
   const store = new LoopsStore(db);
@@ -363,7 +362,6 @@ const play = async (
 ): Promise<void> => {
   const before = w.picture();
   const { start } = w.wiring.rebuild;
-  expect(await start.wanted('F12')).toBe(true);
   await start.start({ kind: 'ferret', ferret: 'fy-lead' } as never, 'go', 'F12', {
     folder: w.lead,
     runtimes: { builder: 'one', reviewers: ['two'] },

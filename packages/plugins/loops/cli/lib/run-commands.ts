@@ -16,7 +16,7 @@ const renderRun = (row: RoundRunRow): string =>
   `${[
     `${row.task}  ${row.state}${row.reason === null ? '' : `  (${row.reason})`}`,
     `lead     ${row.lead}`,
-    `loop     ${row.config.loop ?? 'today'}`,
+    ...(row.config.loop === undefined ? ['loop     an older kind, which is gone: only to read'] : []),
     `folder   ${row.config.folder}`,
     `builder  ${row.config.runtimes.builder}   fixer ${row.config.runtimes.fixer ?? row.config.runtimes.builder}`,
     `reviewer ${row.config.runtimes.reviewers.join(', ')}`,

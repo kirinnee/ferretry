@@ -5,7 +5,7 @@
  * restart in between neither loses a word nor says it twice. Rows of the loop before this one are delivered the same way.
  */
 import { smallNotesOf } from '../../../contract/index.ts';
-import type { LoopElsewhere } from '../rebuild/ports.ts';
+import type { PassWords } from '../rebuild/ports.ts';
 import type { RoundStore } from '../round-store.ts';
 import { stoppedWhen, tripKey } from './breaker.ts';
 import { forLead, passWords, tripWords } from './lead-words.ts';
@@ -24,7 +24,7 @@ export interface DeliveryDeps {
   readonly git: RoundGit;
   readonly wake: RoundWake;
   /** The loop's own words of its pass; `undefined` for a pass of the loop before it, which is told in the words below. */
-  readonly passWords: LoopElsewhere['passWords'];
+  readonly passWords: PassWords;
   readonly nowMs: () => number;
   readonly warn: (what: string, detail: Readonly<Record<string, string | number | boolean | null | undefined>>) => void;
 }

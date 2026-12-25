@@ -8,7 +8,7 @@ import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
 import { leadStandingOf } from '../lead-standing.ts';
 import type { Ledger } from './ledger.ts';
 
-/** The outbox kind of the line that says which helpers stopped with a run (`RoundRunner.helpersLine`). */
+/** The outbox kind of the line that says which helpers stopped with a run (`RebuildEngine.helpersLine`). */
 export const HELPERS_LINE = 'helpers';
 
 export interface EndedLead {
