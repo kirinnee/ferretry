@@ -438,3 +438,34 @@ describe('a command that only waits for something far away', () => {
     expect(last?.kind === 'sure' && last.sentence).toContain('it only waits for something elsewhere');
   });
 });
+
+describe('a gap between whole looks does not make the service forget the command', () => {
+  // jayde's second walk (a busy server, an idle ferret): the whole looks came more than two minutes apart now and then, the kept answer
+  // had run out, the command was forgotten and began again, so look 1 came every 15 minutes and look 2 never.
+  const whole = { subprocessKey: 'pid:9', pane: 'sleeping', treeCpuMs: 1000, subprocessName: 'sleep' };
+  const screenOnly = { pane: 'sleeping' };
+  it('a screen-only look after the kept answer ran out stops holding but keeps the state: the word still comes at look 2', async () => {
+    const told: string[] = [];
+    const service = new LongProcessService({
+      tell: async input => {
+        told.push(input.sentence);
+        return true;
+      },
+    });
+    const at = async (minute: number, sample: Parameters<typeof service.look>[1]) =>
+      await service.look({ id: 'a', mode: 'auto' }, sample, T0 + minute * MIN, false);
+    await at(0, whole);
+    await at(5, screenOnly);
+    await at(15, whole);
+    await at(20, screenOnly);
+    await at(45, whole);
+    expect(told.length).toBe(1);
+  });
+  it('a whole look that says no command runs still forgets it', async () => {
+    const service = new LongProcessService({ tell: async () => true });
+    await service.look({ id: 'a' }, whole, T0, false);
+    await service.look({ id: 'a' }, { subprocessAlive: false }, T0 + MIN, false);
+    const again = await service.look({ id: 'a' }, whole, T0 + 16 * MIN, false);
+    expect(again).toBe(true);
+  });
+});
