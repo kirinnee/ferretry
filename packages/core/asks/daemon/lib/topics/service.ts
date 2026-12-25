@@ -62,8 +62,13 @@ export class TopicsService {
     return agendaWrites.raiseAgenda(this.#ctx, caller, input, meta, (...args) => this.createAgenda(...args));
   }
 
-  oneOff(...args: Rest<typeof agendaWrites.oneOff>) {
-    return agendaWrites.oneOff(this.#ctx, ...args);
+  oneOff(
+    caller: string,
+    input: Parameters<typeof agendaWrites.oneOff>[2],
+    meta?: Parameters<typeof agendaWrites.oneOff>[3],
+  ) {
+    // Through this class's own `createAgenda`, as before the cut: a case that wraps it sees this raise.
+    return agendaWrites.oneOff(this.#ctx, caller, input, meta, (...args) => this.createAgenda(...args));
   }
 
   standingTopic(...args: Rest<typeof agendaWrites.standingTopic>) {
