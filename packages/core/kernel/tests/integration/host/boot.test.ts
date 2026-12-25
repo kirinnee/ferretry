@@ -681,6 +681,13 @@ describe('config/plugins.yaml `work`: the one switch for Board and Agenda (O8-14
       expect(topics).toBe('serving');
     });
 
+    // The FIRST start of this build over a home the older build made (`work: on` in effect, no `topics` line, a set that does not name topics): nothing is stranded, so
+    // no fall back runs, and the plain rule alone decides. Topics must be serving, with Board and Agenda, not off until somebody turns them on.
+    test('first start over an older home: `work: on` in effect, no topics line, a set without topics: topics serve with Board and Agenda', async () => {
+      const { topics, board, agenda } = await recovering('work: on\n', true, true);
+      expect([topics, board, agenda]).toEqual(['serving', 200, 200]);
+    });
+
     test('topics ride the work switch: with no `work: on` they are off on the recovered set, as Board and Agenda are', async () => {
       const { topics } = await recovering('plugins:\n  accounts: off\n', false, true);
       expect(topics).toBe('off');

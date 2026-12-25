@@ -23,8 +23,8 @@ describe('the Topics manifest', () => {
     for (const key of ['GET /v1/topics', 'GET /v1/topics/:id', 'GET /v1/topics/:id/previous'])
       expect(byKey.get(key)?.idempotent).toBeUndefined();
   });
-  test('is not in the simple-mode chat set: it can be turned off, so simple mode keeps only the chat', () => {
-    expect(manifest.chatSet).toBeUndefined();
+  test('is no part of the chat set: simple mode turns it off as it does Board and Agenda', () => {
+    expect('chatSet' in manifest).toBe(false);
   });
   test('needs Asks and has no verb or capability of its own yet', () => {
     expect(Object.keys(manifest.needs ?? {})).toEqual(['asks']);
