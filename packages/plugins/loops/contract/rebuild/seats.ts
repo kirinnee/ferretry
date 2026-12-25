@@ -14,7 +14,9 @@ export const REDESIGN_SEAT = 'redesign';
 const REVIEW_PREFIX = 'review:';
 
 /** The stored role word each seat is recorded under (`ROUND_ROLES`): the seat, never the word, says what the ferret does. */
-export const STORED_ROLE: Readonly<Record<'builder' | 'reviewer' | 'dampener' | 'checkpointer' | 'redesign', RoundRole>> = {
+export const STORED_ROLE: Readonly<
+  Record<'builder' | 'reviewer' | 'dampener' | 'checkpointer' | 'redesign', RoundRole>
+> = {
   builder: 'builder',
   reviewer: 'reviewer',
   dampener: 'verifier',

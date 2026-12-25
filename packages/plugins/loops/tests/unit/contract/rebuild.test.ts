@@ -169,7 +169,11 @@ describe('the judge', () => {
 describe('the one review', () => {
   const needs = (count: number, size = 10) =>
     Array.from({ length: count }, (_, index) => ({
-      finding: finding(index + 1, { file: 'src/limit.ts', line: 3, text: `fault ${String(index + 1)} ${'x'.repeat(size)}` }),
+      finding: finding(index + 1, {
+        file: 'src/limit.ts',
+        line: 3,
+        text: `fault ${String(index + 1)} ${'x'.repeat(size)}`,
+      }),
       round: 1,
       why: 'a guest sees it',
       mustHold: 'refused',

@@ -6,7 +6,8 @@
  *   judging   the dampener, the breaker and the judge read the head and say pass, another round or stop
  *   closed
  *
- * EVERY STEP IS A ROW, so a restart picks up where it was: a tick reads rows, does ONE step per run and writes the new row. Nothing
+ * EVERY STEP IS A ROW, so a restart picks up where it was: the round's `state`, its roles, its start intents and its checkpoint
+ * live in the stores, the task's run in `round_runs`. A tick reads rows, does ONE step per run and writes the new row. Nothing
  * here reads a clock or a global: `now` and every outside fact arrive through `RunnerDeps`.
  *
  * THE EPOCH FENCE. A step has ONE identity: (run generation, round, rev, approved spec digest), persisted on the rows
@@ -20,17 +21,22 @@
  * DECIDE, THEN TELL. A terminal decision (passed, tripped, stopped, missed, "another round") is ONE transaction with the round's
  * close and the outbox rows that tell it (`Ledger.decide`); the tick delivers the outbox afterwards (the Board's built move, the
  * task note, the wake), each part recorded, retried until it lands. A decision that is not stored tells nobody.
+ *
  * VISITS AND THE NEEDS LEDGER. A round has VISITS: every checkpoint of a head (a head that comes back is a new visit). A finding and
  * a verdict store the visit they were recorded on, and a verdict counts for its own visit only: an old READY never counts again,
  * so a woken reviewer must speak. The run's open needs are a LEDGER keyed by finding id (`needsLedger` in `assess.ts`): a need is
  * open from the moment it is recorded until a LATER visit's verdict addresses it, and nothing else closes it (not a head move, a
  * round boundary or a re-staffed seat). The judge reads the ledger; every fixer and every reviewer is handed its open needs in full.
  *
- * VERIFY AND QUICK FIX (E11), both before the judge: every code-reading finding gets a verifier (a fresh ferret, `verify.ts`) and an
- * unfinished one is a pending review; a quick fixer (`quick-fix.ts`) runs the spec's own tools at most once per round, and its push voids
- * the verdicts as any push does. A TRIP (`breaker.ts`) moves the task to `stalled` (or `failed`) and tells the lead; the owner is asked by the owner-items reconcile.
+ * START INTENT. What a role starts with, and the head its work starts FROM, are written together before the launch. A replay
+ * launches the saved intent and never re-reads the head.
  *
- * A RUN OF THE REBUILD LOOP (`../rebuild/`) shares the rows and the outbox and is never stepped here (`elsewhere`); its lines are delivered here.
+ * VERIFY AND QUICK FIX (E11), both between the reviewers' verdicts and the judge (`verifyStage`, `quickFixStage`): every code-reading
+ * finding gets a verifier (a fresh ferret, `verify.ts`) and an unfinished one is a pending review, so nothing is judged while it
+ * runs; a quick fixer (`quick-fix.ts`) runs the spec's own tools at most once per round, and the push it leaves moves the head, which
+ * voids the verdicts the usual way. A TRIP (`breaker.ts`) moves the task to `stalled` (or `failed` for the deadline) and tells the lead;
+ * for a stalled task the owner-items reconcile raises ONE agenda item with the choices offered (three: More rounds, New spec, Drop it; Split is stored, never offered). Both parts are outbox parts, retried until each lands.
+ *
  * WHAT IT NEVER DOES: arm auto-merge (a pass tells the LEAD, who may merge only with the owner's topic grant, Part M), merge,
  * rule on a finding, or move a task but through the Board's port. A fact it cannot read means DO NOT JUDGE this round: an
  * unreadable head is never "unchanged", an unreadable check is never "green"; it waits and says what it waits on.
@@ -103,7 +109,7 @@ export interface RunnerDeps {
   readonly commands: RoundCommands;
   readonly wake: RoundWake;
   readonly limits: RoundLimits;
-  /** The other loop: the runs it owns are its own to step and to stop. */
+  /** The rebuild loop (`../rebuild/`): it steps and stops the runs it owns; this runner only delivers their lines. */
   readonly elsewhere?: LoopElsewhere | undefined;
   readonly nowMs: () => number;
   readonly warn: (what: string, detail: Readonly<Record<string, string | number | boolean | null | undefined>>) => void;

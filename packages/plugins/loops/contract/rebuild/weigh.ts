@@ -78,10 +78,14 @@ export const weighingProblems = (input: {
       if (place.into === id || into === undefined || into.place === 'merged')
         problems.push(`${id} is merged into ${place.into}, which is neither a need nor a note of this round`);
       else if (into.place === 'note' && cannotBeLowered(finding))
-        problems.push(`${id} is proved and about a goal, security or data: it cannot disappear into the small note ${place.into}`);
+        problems.push(
+          `${id} is proved and about a goal, security or data: it cannot disappear into the small note ${place.into}`,
+        );
     }
     if (place.place === 'need' && place.proof === undefined && proofOf(finding).length === 0)
-      problems.push(`${id} has no proof: add the failing test or the exact input as its \`proof\`, or place it as a small note`);
+      problems.push(
+        `${id} has no proof: add the failing test or the exact input as its \`proof\`, or place it as a small note`,
+      );
     if (place.place === 'note' && cannotBeLowered(finding))
       problems.push(`${id} is proved and about a goal, security or data: it is a need, not a small note`);
   }
@@ -92,6 +96,7 @@ export const weighingProblems = (input: {
     else if (settled.has(each.finding)) problems.push(`${each.finding} is settled twice`);
     else settled.add(each.finding);
   }
-  for (const id of open) if (!settled.has(id)) problems.push(`${id} is an open need of an earlier round: say if it is gone`);
+  for (const id of open)
+    if (!settled.has(id)) problems.push(`${id} is an open need of an earlier round: say if it is gone`);
   return problems;
 };

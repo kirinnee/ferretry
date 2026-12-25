@@ -45,6 +45,7 @@ import { History, checkpointOf, redOf } from './history.ts';
 import { type NeedFacts, designOf, needView, openNeeds } from './needs.ts';
 import { type ReadPlan, goalsShown, planOf } from './plan.ts';
 import type {
+  LeadFolder,
   LoopChoice,
   LoopFerrets,
   LoopResults,
@@ -68,8 +69,9 @@ export interface EngineDeps {
   readonly choice: LoopChoice;
   readonly ferrets: LoopFerrets;
   readonly git: RoundGit;
+  readonly leadFolder: LeadFolder;
   /** The clean copy is made inside the try folder (`checks.ts`). */
-  readonly commands: Pick<RoundCommands, 'open'>;
+  readonly commands: RoundCommands;
   readonly limits: Pick<RoundLimits, 'gate'>;
   readonly tries: Tries;
   readonly words: SeatWords;
@@ -87,6 +89,8 @@ type Went = 'on' | 'waits';
 const BUILT_STAGES = ['built', 'proven', 'done'];
 /** Far more steps than a round has between two waits: a run that keeps going past it is left to the next look. */
 const MAX_STEPS = 60;
+/** An error that waiting does not cure is tried again this long; then the loop stops and says it, so nothing stands still unseen. */
+const TROUBLE_MS = 10 * 60_000;
 /** A seat other than the builder's gets one more ferret when the first never answers. */
 const SEAT_ATTEMPTS = 2;
 
@@ -137,6 +141,8 @@ export class RebuildEngine {
   /** The runs a step is under way for, and whether somebody asked again meanwhile. */
   private readonly driving = new Map<string, { again: boolean; readonly done: Promise<void> }>();
   private sweeping: Promise<void> | undefined;
+  /** What goes wrong for a run right now, and since when. Only a clock: after a restart it begins again. */
+  private readonly troubles = new Map<string, { readonly what: string; readonly since: number; now: boolean }>();
 
   constructor(private readonly deps: EngineDeps) {
     this.keeper = new Seats(deps);
@@ -181,7 +187,10 @@ export class RebuildEngine {
           if (run === undefined || run.state !== 'active' || !RebuildEngine.owns(run)) break;
           const under = this.driving.get(task);
           if (under !== undefined) under.again = false;
+          const trouble = this.troubles.get(task);
+          if (trouble !== undefined) trouble.now = false;
           const went = await this.step(run);
+          if (this.troubles.get(task)?.now === false) this.troubles.delete(task);
           if (went === 'waits' && this.driving.get(task)?.again !== true) break;
         }
       } catch (error) {
@@ -265,7 +274,7 @@ export class RebuildEngine {
   private async building(step: Step): Promise<Went> {
     const { run, round, settings } = step;
     const stood = await this.standing(step);
-    if (!stood.ok) return await this.waitsFor(step, 'builder', `the work folder: ${stood.error}`);
+    if (!stood.ok) return await this.trouble(step, 'the work folder', stood.error);
     if (stood.value === undefined) return 'on';
     const { folder } = stood.value;
     // Every checkpoint of the round is one turn of its builder; the turn after a red one is the same ferret, woken.
@@ -274,6 +283,7 @@ export class RebuildEngine {
     const worked = await this.turn(step, stood.value, turn, rows);
     if (worked.kind === 'waits') return await this.waitsFor(step, 'builder', worked.why);
     if (worked.kind === 'moved') return 'waits';
+    if (worked.kind === 'fails') return await this.trouble(step, 'the start of the builder', worked.why);
     if (worked.kind === 'lost') return await this.unfinished(step, `the builder ${worked.why}`);
     if (worked.kind !== 'ended') {
       await this.runsAgain(step, 'builder');
@@ -287,7 +297,7 @@ export class RebuildEngine {
     if (!(await this.holds(step))) return 'waits';
     const message = `${step.plan.title}\n\nBuilt for ${run.task} in round ${String(round.n)}.`;
     const built = await folder.squash(message);
-    if (!built.ok) return await this.waitsFor(step, 'builder', `the commit: ${built.error}`);
+    if (!built.ok) return await this.trouble(step, 'the commit of the build', built.error);
     if (built.value.kind === 'nothing-changed')
       return await this.unfinished(step, 'the builder changed nothing: ask it why, or read its last words');
     let { sha } = built.value;
@@ -327,6 +337,15 @@ export class RebuildEngine {
     const first = book.tries.find(each => each.generation === run.generation)?.base;
     const base = first === undefined ? await this.deps.git.head(run.lead, run.config.folder) : ok(first);
     if (!base.ok) return base;
+    if (first === undefined) {
+      const files = await this.deps.leadFolder.uncommitted(run.lead, run.config.folder);
+      if (files > 0)
+        await this.tell(
+          step,
+          'uncommitted',
+          `${String(files)} ${files === 1 ? 'file' : 'files'} in your folder ${files === 1 ? 'is' : 'are'} not committed, so ${files === 1 ? 'it is' : 'they are'} NOT in what this loop builds on (${base.value.slice(0, 10)}). If the build needs ${files === 1 ? 'it' : 'them'}: stop the loop, commit, start it again.`,
+        );
+    }
     const folder = await this.deps.tries.open(tryRunOf(run), base.value);
     if (!folder.ok) return folder;
     const clean = await folder.value.reset(round.n);
@@ -343,10 +362,13 @@ export class RebuildEngine {
     const seat = { slot: BUILDER_SEAT, role: 'builder', runtime: run.config.runtimes.builder, sha: attempt.base } as const;
     let row = mine.find(each => each.visit === turn);
     if (row === undefined) {
-      const facts = this.seatFacts(step, folder, attempt.base, settings.minutes.builder);
+      const facts = {
+        ...this.seatFacts(step, folder, attempt.base, settings.minutes.builder),
+        review: await this.history.review(run.task, await this.needFacts(step, round.n - 1)),
+      };
       const prompt =
         turn === 1
-          ? await this.deps.words.builder({ ...facts, review: await this.history.review(run.task, await this.needFacts(step, round.n - 1)) })
+          ? await this.deps.words.builder(facts)
           : await this.deps.words.sentBack({
               ...facts,
               red: redOf(checkpointOf(round)),
@@ -403,7 +425,7 @@ export class RebuildEngine {
   private async reviewing(step: Step): Promise<Went> {
     const { round, book } = step;
     const stood = await this.standing(step);
-    if (!stood.ok) return await this.waitsFor(step, 'reviewer', `the work folder: ${stood.error}`);
+    if (!stood.ok) return await this.trouble(step, 'the work folder', stood.error);
     const sha = round.headSha;
     if (stood.value === undefined || sha === null) return await this.unfinished(step, 'the build is not there any more');
     if (weighed(step) === undefined) {
@@ -542,7 +564,7 @@ export class RebuildEngine {
       sha,
       checks: plan.checks.map(check => ({
         name: check.command,
-        result: ran.find(command => command.name === checkName(check))?.status ?? 'missing',
+        result: ran.find(command => command.name === checkName(check))?.status ?? ('missing' as const),
       })),
       goals: goalsShown(plan, passed),
       // A round is judged only after every seat has answered, or after red checks that no review was asked for.
@@ -569,7 +591,12 @@ export class RebuildEngine {
     const { run, round, plan } = step;
     if (!(await this.holds(step))) return 'waits';
     const landed = await this.deps.tries.land(tryRunOf(run), sha);
-    if (!landed.ok) this.deps.warn('the passed commit could not be put on its branch', { task: run.task, error: landed.error });
+    if (!landed.ok) {
+      if (!this.overdue(run.task, 'the branch for the passed commit'))
+        return await this.trouble(step, 'the branch for the passed commit', landed.error);
+      // It passed all the same: the words of the pass name where the commit is kept (`start.ts`).
+      this.deps.warn('the passed commit could not be put on its branch', { task: run.task, error: landed.error });
+    }
     await this.deps.results.passed(run, sha);
     await this.deps.ledger.decide(run, epochOf(step), { state: 'passed', reason: `passed on ${sha}`, at: this.deps.nowMs() }, [
       {
@@ -595,7 +622,7 @@ export class RebuildEngine {
     const { run, round, book } = step;
     const sha = round.headSha;
     const stood = await this.standing(step);
-    if (!stood.ok) return await this.waitsFor(step, 'checkpointer', `the work folder: ${stood.error}`);
+    if (!stood.ok) return await this.trouble(step, 'the work folder', stood.error);
     if (sha === null || stood.value === undefined) return await this.unfinished(step, 'the build is not there any more');
     const { folder } = stood.value;
     const facts = await this.needFacts(step, round.n);
@@ -673,6 +700,8 @@ export class RebuildEngine {
     const lost = states.find(state => state.kind === 'lost');
     if (lost !== undefined) return await this.unfinished(step, `the ${role} is missing: ${lost.why}`);
     if (states.some(state => state.kind === 'moved')) return 'waits';
+    const failing = states.find(state => state.kind === 'fails');
+    if (failing !== undefined) return await this.trouble(step, `the start of the ${role}`, failing.why);
     const waiting = states.flatMap(state => (state.kind === 'waits' ? [state.why] : []));
     if (waiting[0] !== undefined) return await this.waitsFor(step, role, waiting[0]);
     await this.runsAgain(step, role);
@@ -731,6 +760,30 @@ export class RebuildEngine {
 
   private async waitsFor(step: Step, role: string, why: string): Promise<Went> {
     await this.tell(step, `waits:${role}`, `Round ${String(step.round.n)}: the ${role} waits: ${why}. It goes on by itself, and the wait costs it no time.`);
+    return 'waits';
+  }
+
+  /** The same thing has gone wrong for as long as it may. */
+  private overdue(task: string, what: string): boolean {
+    const held = this.troubles.get(task);
+    return held?.what === what && this.deps.nowMs() - held.since >= TROUBLE_MS;
+  }
+
+  /** Something is wrong that waiting may not cure: told once, tried again at every look, and after {@link TROUBLE_MS} the loop stops. */
+  private async trouble(step: Step, what: string, why: string): Promise<Went> {
+    const { run, round } = step;
+    if (this.overdue(run.task, what)) {
+      this.troubles.delete(run.task);
+      return await this.end(run, 'stopped', `${what}: ${why}`);
+    }
+    const held = this.troubles.get(run.task);
+    if (held?.what === what) held.now = true;
+    else this.troubles.set(run.task, { what, since: this.deps.nowMs(), now: true });
+    await this.tell(
+      step,
+      `trouble:${what}`,
+      `Round ${String(round.n)}: ${what}: ${why}. It is tried again for ${String(TROUBLE_MS / 60_000)} minutes, then the loop stops.`,
+    );
     return 'waits';
   }
 

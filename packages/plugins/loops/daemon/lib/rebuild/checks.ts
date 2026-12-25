@@ -15,8 +15,9 @@ export interface ChecksHost extends Omit<HostDeps, 'work'> {
   readonly worktrees: () => RootHandle;
 }
 
-export function checksIn(host: ChecksHost): Pick<RoundCommands, 'open'> {
+export function checksIn(host: ChecksHost): RoundCommands {
   return {
+    reaches: () => true,
     /** `folder` is the try folder. A copy a crash left behind is removed first: one build is checked at a time. */
     open: async (lead, folder, sha) => {
       const root = host.worktrees();

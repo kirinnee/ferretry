@@ -5,6 +5,9 @@ import type { LoopFerrets, LoopParts, SeatLook } from './ports.ts';
 
 const agent = (ferret: string): LaunchOrigin => ({ kind: 'agent', ferret: ferret as FerretId });
 
+/** Refusals that go by themselves: the start rules said not now, or the login has nothing left. */
+const WAITS: readonly string[] = ['refused', 'login_unavailable'];
+
 type Port = Pick<FerretsApi, 'start' | 'resume' | 'stop' | 'get' | 'children' | 'rosterComplete'>;
 
 export function loopFerrets(ferrets: Port, today: LoopParts['ferrets']): LoopFerrets {
@@ -42,7 +45,8 @@ export function loopFerrets(ferrets: Port, today: LoopParts['ferrets']): LoopFer
       );
       if (started.ok) return ok({ ferret: started.value });
       const { error } = started;
-      return err({ why: error.reason, over: error.code === 'failed' && error.over === true });
+      if (error.code === 'failed' && error.over === true) return err({ why: error.reason, kind: 'over' });
+      return err({ why: error.reason, kind: WAITS.includes(error.code) ? 'waits' : 'error' });
     },
     look,
     wake: async (ferret, words) => {

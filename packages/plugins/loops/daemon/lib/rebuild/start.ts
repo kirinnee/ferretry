@@ -17,6 +17,7 @@ import type { RunStore } from '../rounds/run-store.ts';
 import { LoopsStoreError } from '../store.ts';
 import type { BookStore } from './book-store.ts';
 import { type ReadPlan, planOf, shownOnlyOnGitHub } from './plan.ts';
+import { commitRef } from './tries.ts';
 import type { LoopChoice, LoopElsewhere, LoopFerrets, Tries } from './ports.ts';
 
 export interface StartDeps {
@@ -130,7 +131,7 @@ export const passWords =
     const plan = facts === undefined ? undefined : planOf(facts, deps.settings(facts.project));
     const take = landed.ok
       ? `It stands on the local branch ${landed.value.branch}: take it with \`git merge --ff-only ${landed.value.branch}\`, or \`git cherry-pick ${sha}\` when your branch has gone on.`
-      : `It could not be put on its own branch (${landed.error}): take it with \`git cherry-pick ${sha}\`.`;
+      : `It could not be put on its own branch (${landed.error}). The commit is kept under \`${commitRef({ task: run.task, generation: entry.generation }, sha)}\`: take it with \`git cherry-pick ${sha}\`.`;
     const moved = board.moved
       ? `${entry.task} is moved to built.`
       : `${entry.task} was NOT moved to built (${board.reason ?? 'the Board said no'}): move it yourself.`;

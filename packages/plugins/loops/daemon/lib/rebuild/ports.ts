@@ -91,8 +91,11 @@ export interface SeatLook {
 
 export interface SeatRefusal {
   readonly why: string;
-  /** This request's own ferret failed at its start and is over: only a NEW request can fill the seat. */
-  readonly over: boolean;
+  /**
+   * `waits`: no room, no login just now: it goes by itself. `error`: something is wrong that waiting does not cure. `over`: this
+   * request's own ferret failed at its start, so only a NEW request can fill the seat.
+   */
+  readonly kind: 'waits' | 'error' | 'over';
 }
 
 export interface LoopFerrets {
@@ -104,6 +107,11 @@ export interface LoopFerrets {
   /** Asks the ferret and every helper below it to stop, politely; answers how many of them still run. */
   stopAll(ferret: string, reason: string): Promise<number>;
   leadStanding(lead: string): Promise<LeadStanding>;
+}
+
+export interface LeadFolder {
+  /** Files in the lead's folder that are in no commit, so not in the build. */
+  uncommitted(lead: string, folder: string): Promise<number>;
 }
 
 // ── what each seat is told (`words.ts`) ─────────────────────────────────────────────────────────────────────────────────
@@ -151,9 +159,11 @@ export interface RoundStory {
 export interface SeatWords {
   /** `review`: the ONE review (`reviewText`), absent in a first build. */
   builder(facts: SeatFacts & { readonly review: string | undefined }): Promise<string>;
-  /** The same builder goes on: its checks are red. `last`: the round fails if they are red once more. */
+  /** The same builder goes on, or a fresh one in its place: its checks are red. `last`: the round fails if they are red once more. */
   sentBack(
     facts: SeatFacts & {
+      /** As for the builder. */
+      readonly review: string | undefined;
       readonly red: readonly RedCheck[];
       readonly leftovers: readonly string[];
       readonly last: boolean;

@@ -15,14 +15,24 @@ import {
   type Page,
   parseLoopRef,
   RoundQuerySchema,
+  type RoundRunRow,
   type RunRow,
 } from '../contract/index.ts';
 import type { Brake } from './lib/brake.ts';
+import {
+  type AnswerPorts,
+  answerReceipt,
+  takeCheckpoint,
+  takeRedesign,
+  takeWeighing,
+} from './lib/rebuild/answers.ts';
 import { loopCaller } from './lib/caller.ts';
 import type { RoundsService } from './lib/rounds-service.ts';
+import type { LoopReadService } from './lib/rebuild/loop-read-service.ts';
 import type { RoundDetailService } from './lib/rounds/detail-service.ts';
 import type { RunsService } from './lib/rounds/runs-service.ts';
 import type { LoopsService } from './lib/service.ts';
+import type { RebuildWiring } from './lib/rebuild/wiring.ts';
 import type { LoopSettings } from './lib/settings.ts';
 import { LoopsStoreError } from './lib/store.ts';
 import type { Asker } from './lib/watch/approval.ts';
@@ -38,7 +48,10 @@ export interface LoopRouteDeps {
   readonly rounds: RoundsService;
   readonly roundRuns: RunsService;
   readonly detail: RoundDetailService;
+  readonly loopRead: LoopReadService;
   readonly watches: WatchService;
+  /** The rebuild loop: which runs it starts, its seats and book, and a look right after an answer. */
+  readonly rebuild?: Pick<RebuildWiring, 'start' | 'answers' | 'stopWords' | 'kick'>;
 }
 
 const requestId = (call: Pick<CallContext, 'request'>): string =>
@@ -83,6 +96,13 @@ const askerOf = (call: Pick<CallContext, 'actor' | 'credential' | 'governance'>)
 
 export function loopRoutes(deps: LoopRouteDeps) {
   const { service, settings, brake, rounds, roundRuns, watches } = deps;
+  /** A rebuild run is told by its own words: the stored reason of a stop is a code, and today's sentence for it would say the wrong thing. */
+  const told = async (run: RoundRunRow | undefined): Promise<string | undefined> =>
+    run?.config.loop === 'rebuild' && run.state !== 'active' ? await deps.rebuild?.stopWords(run) : undefined;
+  const answering = (): AnswerPorts => {
+    if (deps.rebuild === undefined) throw new ApiError(404, 'the rebuild loop is not on in this machine', 'not-found');
+    return deps.rebuild.answers;
+  };
   return serveEndpoints(
     LoopsEndpoints,
     {
@@ -138,17 +158,37 @@ export function loopRoutes(deps: LoopRouteDeps) {
       },
       submitFindings: async ({ call, params, body }) =>
         await rounds.submitFindings(loopCaller(call), requestId(call), params.task, body),
-      submitVerdict: async ({ call, params, body }) =>
-        await rounds.submitVerdict(loopCaller(call), requestId(call), params.task, body),
+      submitVerdict: async ({ call, params, body }) => {
+        const answer = await rounds.submitVerdict(loopCaller(call), requestId(call), params.task, body);
+        deps.rebuild?.kick();
+        return answer;
+      },
       submitDesign: async ({ call, params, body }) =>
         await rounds.submitDesign(loopCaller(call), requestId(call), params.task, body),
+      weigh: async ({ call, params, body }) =>
+        answerReceipt(params.task, await takeWeighing(answering(), loopCaller(call), params.task, body)),
+      checkpoint: async ({ call, params, body }) =>
+        answerReceipt(params.task, await takeCheckpoint(answering(), loopCaller(call), params.task, body)),
+      redesign: async ({ call, params, body }) =>
+        answerReceipt(params.task, await takeRedesign(answering(), loopCaller(call), params.task, body)),
       rule: async ({ call, params, body }) =>
         await roundRuns.rule(loopCaller(call), requestId(call), params.task, body),
-      startRounds: async ({ call, params, body }) =>
-        await roundRuns.start(loopCaller(call), requestId(call), params.task, body),
+      startRounds: async ({ call, params, body }) => {
+        const start = (await deps.rebuild?.start.wanted(params.task)) === true ? deps.rebuild?.start : undefined;
+        return await (start ?? roundRuns).start(loopCaller(call), requestId(call), params.task, body);
+      },
       stopRounds: async ({ call, params, body }) => await roundRuns.stop(loopCaller(call), params.task, body),
-      roundRun: async ({ params }) => await roundRuns.show(params.task),
-      roundDetail: async ({ params }) => await deps.detail.show(params.task),
+      roundRun: async ({ params }) => {
+        const row = await roundRuns.show(params.task);
+        const words = await told(row);
+        return words === undefined ? row : { ...row, reason: words };
+      },
+      roundDetail: async ({ params }) => {
+        const detail = await deps.detail.show(params.task);
+        const words = detail.run === null ? undefined : await told(await roundRuns.show(params.task).catch(() => undefined));
+        return words === undefined || detail.run === null ? detail : { ...detail, run: { ...detail.run, reason: words } };
+      },
+      roundLoop: async ({ params }) => await deps.loopRead.show(params.task),
 
       watch: async ({ params }) => await watches.show(cardOf(params.task)),
       startWatch: async ({ call, params, body }) =>

@@ -40,7 +40,7 @@ export const judgeBuild = (facts: BuildFacts): BuildVerdict => {
 /** Two rounds in which somebody never came back say that something is broken, not that the work is wrong. */
 export const UNFINISHED_LIMIT = 2;
 
-/** What always acts at once, whatever the checks think: rounds used up, unfinished rounds, the deadline. Money is the money door's. */
+/** What always acts at once, whatever the checks think: rounds used up, unfinished rounds, the deadline. Never money. */
 export const evaluateLimits = (input: {
   readonly settings: Pick<RebuildSettings, 'rounds'>;
   readonly failed: number;

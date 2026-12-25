@@ -45,6 +45,8 @@ export type SeatState =
   | { readonly kind: 'answered'; readonly ferret: string }
   | { readonly kind: 'runs'; readonly ferret: string }
   | { readonly kind: 'waits'; readonly why: string; readonly ferret?: string }
+  /** Its start fails, and waiting does not cure that. */
+  | { readonly kind: 'fails'; readonly why: string }
   /** The round is no longer the one this was asked for: the next look reads what stands. */
   | { readonly kind: 'moved' }
   /** Nobody is left to sit here. */
@@ -127,10 +129,11 @@ export class Seats {
       title: row.title,
       prompt,
     });
-    if (!started.ok)
-      return started.error.over
-        ? { kind: 'lost', why: `it could not start: ${started.error.why}` }
-        : { kind: 'waits', why: started.error.why };
+    if (!started.ok) {
+      const { kind, why } = started.error;
+      if (kind === 'over') return { kind: 'lost', why: `it could not start: ${why}` };
+      return { kind: kind === 'waits' ? 'waits' : 'fails', why };
+    }
     const { ferret } = started.value;
     if (!(await ledger.launched(row, ferret, at.lead, nowMs()))) {
       await ferrets.stopAll(ferret, 'the loop ended while it was starting');

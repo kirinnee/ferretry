@@ -4997,6 +4997,22 @@
     },
     {
       "table": "route",
+      "key": "GET /v1/rounds/:task/loop",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "GET /v1/rounds/:task/run",
       "minimum": "operator",
       "caller": "any",
@@ -10641,6 +10657,22 @@
     },
     {
       "table": "route",
+      "key": "POST /v1/rounds/:task/checkpoint",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
       "key": "POST /v1/rounds/:task/design",
       "minimum": "operator",
       "caller": "any",
@@ -10658,6 +10690,22 @@
     {
       "table": "route",
       "key": "POST /v1/rounds/:task/findings",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/rounds/:task/redesign",
       "minimum": "operator",
       "caller": "any",
       "capability": {
@@ -10722,6 +10770,22 @@
     {
       "table": "route",
       "key": "POST /v1/rounds/:task/verdict",
+      "minimum": "operator",
+      "caller": "any",
+      "capability": {
+        "capability": "fleet",
+        "axis": "use"
+      },
+      "noStore": true,
+      "guard": "none",
+      "demand": {
+        "capability": "fleet",
+        "axis": "use"
+      }
+    },
+    {
+      "table": "route",
+      "key": "POST /v1/rounds/:task/weigh",
       "minimum": "operator",
       "caller": "any",
       "capability": {

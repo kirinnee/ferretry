@@ -8,7 +8,11 @@ import { z } from 'zod';
 import { ShaSchema } from '../round/judge.ts';
 import { WeighRequestSchema } from './weigh.ts';
 
-const At = z.strictObject({ generation: z.number().int().min(1), round: z.number().int().min(1), at: z.number().int() });
+const At = z.strictObject({
+  generation: z.number().int().min(1),
+  round: z.number().int().min(1),
+  at: z.number().int(),
+});
 const Words = (max: number) => z.string().trim().min(1).max(max);
 
 /** One build from the base. `sha` is ONE commit: the base as its parent and the whole build as its content. */

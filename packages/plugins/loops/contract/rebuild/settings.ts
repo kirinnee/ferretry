@@ -1,7 +1,7 @@
 /**
  * THE REBUILD LOOP'S SETTINGS: every number of it, once, with its default. The machine's file names what this computer uses, a
  * project's file REPLACES a value, up or down, and a key nobody names is the default here. There is NO money key: a loop has no
- * amount of its own (the limits are on the runtimes), and an amount somebody sets for a project is the money door's to hold.
+ * amount of its own, the limits are on the runtimes.
  */
 import { z } from 'zod';
 

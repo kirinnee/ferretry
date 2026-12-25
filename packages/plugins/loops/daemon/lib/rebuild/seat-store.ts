@@ -132,7 +132,7 @@ export class SeatStore {
         [task, ferret],
       ),
     );
-    return rows.map(({ slot, open, ...at }) => ({ ...at, role: loopRoleOf(slot), open: open === 1 }))[0];
+    return rows.map(({ slot, open, ...at }) => ({ ...at, role: loopRoleOf(slot) ?? slot, open: open === 1 }))[0];
   }
 
   /** Whether a line was already stored for the lead about this moment of the round. */

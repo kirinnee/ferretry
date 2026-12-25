@@ -34,7 +34,8 @@ import { RoundDetailService } from './detail-service.ts';
 import { RunStore } from './run-store.ts';
 import { RoundRunner } from './runner.ts';
 import { RunsService } from './runs-service.ts';
-import type { LoopElsewhere, LoopParts } from '../rebuild/ports.ts';
+import type { LoopParts } from '../rebuild/ports.ts';
+import type { RebuildWiring } from '../rebuild/wiring.ts';
 
 /** How often the runner looks at its runs. A step is one row; a kick (a start, a verdict) makes it look now. */
 const ROUNDS_TICK_SECONDS = 15;
@@ -64,8 +65,8 @@ export function buildRounds(input: {
   readonly conversation: () => ConversationApi | undefined;
   readonly placement: () => PlacementApi | undefined;
   readonly runtimes: () => RuntimesApi | undefined;
-  /** The rebuild loop, built over the same rows; absent, every run is this loop's. */
-  readonly elsewhere?: (parts: LoopParts) => LoopElsewhere;
+  /** Builds the rebuild loop over the same rows; the runs it owns are never stepped here. */
+  readonly rebuild: (parts: LoopParts) => RebuildWiring;
 }): RoundsWiring {
   const { kernel } = input;
   const warn = (what: string, detail: Readonly<Record<string, string | number | boolean | null | undefined>>): void =>
@@ -88,6 +89,7 @@ export function buildRounds(input: {
   const ledger = new Ledger(input.store, input.db);
   const git = gitAdapter(host);
   const ci = ciAdapter(input.pulls);
+  const rebuild = input.rebuild({ runs, ledger, board, git, commands, limits, ferrets });
   const runner = new RoundRunner({
     rounds: input.rounds,
     runs,
@@ -99,7 +101,7 @@ export function buildRounds(input: {
     commands,
     wake: wakeAdapter(input.conversation, warn),
     limits,
-    elsewhere: input.elsewhere?.({ runs, ledger, board, git, commands, limits, ferrets }),
+    elsewhere: rebuild.elsewhere,
     nowMs: () => kernel.clock.nowMs(),
     warn,
   });
@@ -137,5 +139,5 @@ export function buildRounds(input: {
       (await input.asks()?.find({ key, state: ['open', 'answered', 'dismissed', 'archived'], limit: 1 }))?.rows[0]
         ?.ref ?? null,
   });
-  return { service, runner, detail, runs, judged: judgePassedOn({ runs, rounds: input.rounds, board, ledger }) };
+  return { service, runner, detail, runs, rebuild, judged: judgePassedOn({ runs, rounds: input.rounds, board, ledger }) };
 }

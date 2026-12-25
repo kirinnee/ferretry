@@ -1,0 +1,37 @@
+# Loops: the rebuild loop
+
+A task can be built by the **rebuild loop** (`engine: rebuild`). Each round builds the whole piece again from the base, many reviews become one, and a program, not a model, says pass or fail. Today's loop ([loops-step-back.md](loops-step-back.md)) patches the last try; this one never does. A run keeps the loop it was started with. `fy round status <task>` prints `loop: rebuild` or `loop: today`.
+
+## What one round does
+
+1. **Build.** A fresh builder gets the plan, the owner's words, the design page and the ONE review of the last round. It builds every goal in the loop's own folder and does not push.
+2. **Checks.** The program takes everything in the folder as ONE commit on the base and runs the plan's checks on it. Red: the same builder is sent back with the output (`sentBack` times), then the round fails with no review.
+3. **Reviews.** All reviewers start at once: `makers` reviewers of different makers for each of `areas` focus areas. They send findings and one verdict (`fy round finding`, `fy round verdict`) and say of each old need of their areas whether it is gone.
+4. **Weighing.** If anything was found or an old need is unsettled, one dampener places every finding as a **need**, a **small note** or **merged** into another (`fy round weigh`). Four rules hold it: every finding placed once; a need stands on proof; a proved fault about a goal, security or data is never lowered; a merge points at a need or a note. A refused weighing lists every problem at once.
+5. **Quick fix.** Needs marked mechanical are made right by the named tools (format, import order), and the checks run again.
+6. **Judge.** Pass when no need is open, every check is green on exactly this commit, every goal is shown and every review came back. Otherwise the next round starts, with the ONE review (two pages at most) written by the program from the weighing.
+7. **After the 3rd failed round** (`thinkAfter`) two questions are asked, in this order. The **checkpointer** reads goals, reviews and what the run used (as information, never a limit; it reads no code): `go-on`, `cannot-be-reached` or `not-worth-it` (`fy round checkpoint`). The last two stop the run and ask the owner, with its words. On `go-on` the **redesign check** says `keep` or gives ONE new design page of 8000 characters at most (`fy round redesign --keep | --new <file>`); other goals mean a new plan, which is the owner's to approve.
+
+## Who sits where
+
+| Seat | May answer | Does |
+|---|---|---|
+| builder | none (it finishes with `fy signal done`) | builds the whole piece |
+| reviewer | `fy round finding`, `fy round verdict` | finds faults, with proof |
+| dampener | `fy round weigh` | places every finding |
+| checkpointer | `fy round checkpoint` | can the goals be reached, is it worth it |
+| redesign check | `fy round redesign` | is the approach wrong |
+
+Only the ferret in that seat of the OPEN round may answer. The first answer counts; the same words again are the same answer; other words, or a round that is over, are refused.
+
+## Settings
+
+The block `build:` in `loops.yaml` (the machine) and in `loop-projects/<id>.yaml` (a project's replaces a key). Keys: `engine` (`today`, `rebuild`; default `today`), `loop` (`per-task`, `always`, `never`), `rounds` (6), `makers` and `areas` (`auto`, or a number), `thinkAfter` (3), `sentBack` (2), `minutes` with `builder` 90, `reviewer` 45, `other` 15, `quickFix` and `checks` (lists of commands). There is no money key: the limits are on the runtimes. Waiting for room or a login uses up no minutes. The contract is `contract/rebuild/settings.ts`; [config-files.md](config-files.md) owns the files.
+
+## What a stop says
+
+The run stops at once, whatever the checks think, when the rounds are used up (`rounds`), two rounds were unfinished (a seat never came back), the deadline passed, or the owner pressed Stop. A checkpointer stop says its own words and which of the two answers it was. `fy round status` and the task page print these words, not the stored code.
+
+## What stays in the repository
+
+The program pushes nothing. Each try is saved under `refs/ferretry/loops/<task>/g<generation>/try-<n>`, and the passing commit also stands on the local branch `loop/<task>`, never moved backwards. The loop's folder is removed at the end; the refs stay. The lead's message after a pass names the commit and how to take it, and to push once, after the last plan. What the tables have no word for is kept in one small file per task, `state/loops/rebuild/<task>.json` (the book), outside the repository.
