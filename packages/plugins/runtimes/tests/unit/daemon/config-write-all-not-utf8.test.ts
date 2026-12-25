@@ -35,10 +35,14 @@ async function realWorld() {
       { plugin: 'runtimes', def: PROFILE_ITEMS as never },
       { plugin: 'runtimes', def: RUNTIME_ITEMS as never },
     ],
+    // The caller here is the owner: a write by nobody known waits (`contract/agent-hold.ts`).
+    judge: () => true,
   });
   fs.seed(OLD, LATIN1_RUNTIME);
   fs.seed(`${CONFIG}/profiles/p.yaml`, 'contents: []\n');
   await config.reload();
+  // A file that came by the disk waits (`contract/agent-hold.ts`): the owner says yes, so it is in effect as before.
+  for (const held of config.held()) await config.confirm(held.id);
   return { fs, writer: writeAllConfigWriter(config.port('runtimes'), CONFIG) };
 }
 

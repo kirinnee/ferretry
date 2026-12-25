@@ -406,11 +406,13 @@ export interface ConfigFilesWriter {
        * the owner and neither `confirmedLoosening` nor a judge confirms it (NN2).
        */
       readonly byAgent?: true;
+      /** Set by the kernel's own owner routes after Gate admitted the call as a person; a write that carries neither this nor `byAgent` is not proved a person's. */
+      readonly byPerson?: true;
     },
   ): Promise<ConfigWriteOutcome>;
   remove(
     target: ConfigTarget,
-    options?: { readonly confirmedLoosening?: boolean; readonly ifMatch?: string },
+    options?: { readonly confirmedLoosening?: boolean; readonly ifMatch?: string; readonly byPerson?: true },
   ): Promise<ConfigWriteOutcome>;
   held(): readonly HeldConfig[];
   /**

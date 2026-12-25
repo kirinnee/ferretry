@@ -169,9 +169,16 @@ export function AgendaRoundWords({
       {agenda.links.tasks.length === 0 ? null : (
         <div data-agenda-tasks="">
           <span className="fy-ask-part__label">Tasks</span>
-          {agenda.links.tasks.map(task => (
+          {/* By their titles: a task's code means nothing to the reader of an item. */}
+          {agenda.links.tasks.map((task, at) => (
             <span key={task}>
-              <RendererView daemon={daemon} fallback={`&${task}`} rendererKey="reference:&" value={{ id: task }} />{' '}
+              {at === 0 ? null : ' · '}
+              <RendererView
+                daemon={daemon}
+                fallback={`&${task}`}
+                rendererKey="reference:&"
+                value={{ id: task, as: 'title' }}
+              />
             </span>
           ))}
         </div>

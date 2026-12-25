@@ -832,7 +832,7 @@ describe('an agenda answered on its row', () => {
   ];
   const TOPIC = row(40, { type: 'topic', title: 'Phone file speed', from: 'lead' });
   /** The round each agenda is at NOW, by id: a test rewrites one after the row was drawn, as a writer can. */
-  type Round = { etag: string; action: { type: string; recommended?: string } };
+  type Round = { etag: string; action: { type: string; recommended?: string }; page?: { type: string } };
   const rounds = (): Record<string, Round> => ({
     A1: { etag: 'A1.v1', action: { type: 'got-it' } },
     A2: { etag: 'A2.v1', action: { type: 'choice', recommended: 'first' } },
@@ -868,6 +868,23 @@ describe('an agenda answered on its row', () => {
     expect(opened.asks).toEqual(['ferret-1/A2']);
     expect(calledOn(world, 'POST /v1/agendas/:id/answer')).toHaveLength(0);
     expect(root.querySelector('[data-ask="A2"]')).not.toBeNull();
+  });
+
+  it('says Open on a to-do and on a form: the tap opens the item and sends no answer; a Got it item keeps its tap', async () => {
+    const now = {
+      A1: { etag: 'A1.v1', action: { type: 'got-it' }, page: { type: 'todo' } },
+      A2: { etag: 'A2.v1', action: { type: 'got-it' }, page: { type: 'got-it' } },
+      A3: { etag: 'A3.v1', action: { type: 'form' }, page: { type: 'form' } },
+    };
+    const { root, world, opened } = await draw({ open: AGENDAS, topics: [TOPIC] }, 'inbox', world => serve(world, now));
+    expect(root.querySelector('[data-ask="A1"] [data-row-answer]')?.textContent).toBe('Open');
+    expect(root.querySelector('[data-ask="A2"] [data-row-answer]')?.textContent).toBe('Got it');
+    expect(root.querySelector('[data-ask="A3"] [data-row-answer]')?.textContent).toBe('Open');
+    await click(root, '[data-ask="A1"] [data-row-answer]');
+    await click(root, '[data-ask="A3"] [data-row-answer]');
+    expect(opened.asks).toEqual(['ferret-1/A1', 'ferret-1/A3']);
+    expect(calledOn(world, 'POST /v1/agendas/:id/answer')).toHaveLength(0);
+    expect(root.querySelector('[data-ask="A1"]')).not.toBeNull();
   });
 
   it('holds the button’s slot on every agenda on the owner’s turn, drawn or not, so the row never grows when the read lands', async () => {
