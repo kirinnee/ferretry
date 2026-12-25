@@ -8,10 +8,11 @@ const status = (
   pending: readonly { path: string; removal?: boolean }[] = [],
 ) => ({ files: [...files], issues: [...issues], pending: [...pending] });
 
-const NONE = 'No version of it is in effect, so no ferret can start on this login until then.';
-const NOT_USED = 'Until then this file is not used, so no ferret can start on this login.';
+const WAITS_KNOWN = { danger: '', words: 'A change waits for your yes. Until then the old version is used.' };
+const WAITS_NEW = { danger: 'No ferret can use this login', words: 'until you allow its file.' };
+const NO_FERRET = 'No ferret can use this login.';
 
-describe('what a login file that is not in order says on Settings › Runtimes', () => {
+describe('what a login file that is not in order says on Settings › Runtimes: one line per login, by name', () => {
   it('says nothing while every login file is in order, and ignores files that are not a login’s', () => {
     expect(
       loginFileNotices(
@@ -25,54 +26,50 @@ describe('what a login file that is not in order says on Settings › Runtimes',
     ).toEqual([]);
   });
 
-  it('a broken file of a login the page has loaded names itself, its line and the last good version used meanwhile', () => {
+  it('a broken file of a login the page has loaded names the login, its line and the last good version used meanwhile', () => {
     expect(
       loginFileNotices(
         status(
-          [{ path: 'logins/work.yaml', state: 'invalid' }],
-          [{ path: 'logins/work.yaml', line: 4, severity: 'error', message: 'a made-up problem' }],
+          [{ path: 'logins/birch.yaml', state: 'invalid' }],
+          [{ path: 'logins/birch.yaml', line: 2, severity: 'error', message: 'a made-up problem' }],
         ),
-        new Set(['work']),
+        new Set(['birch']),
       ),
-    ).toEqual([
-      'config/logins/work.yaml has a mistake in line 4. Correct it in Settings › Files. Until then the last good version is used.',
+    ).toEqual([{ id: 'birch', danger: '', words: 'Mistake in line 2. The last good version is used.' }]);
+  });
+
+  it('a broken file whose line is not known still says the file has a mistake', () => {
+    expect(loginFileNotices(status([{ path: 'logins/birch.yaml', state: 'invalid' }]), new Set(['birch']))).toEqual([
+      { id: 'birch', danger: '', words: 'The file has a mistake. The last good version is used.' },
     ]);
   });
 
-  it('a broken file whose line is not known still says the file', () => {
-    expect(loginFileNotices(status([{ path: 'logins/work.yaml', state: 'invalid' }]), new Set(['work']))).toEqual([
-      'config/logins/work.yaml has a mistake. Correct it in Settings › Files. Until then the last good version is used.',
-    ]);
-  });
-
-  it('a login whose FIRST file is broken is not in the list: it says no version is in effect and no ferret can start', () => {
+  it('a login whose FIRST file is broken is not in the list: no ferret can start, and no last good version is claimed', () => {
     const [said] = loginFileNotices(
       status(
-        [{ path: 'logins/new.yaml', state: 'invalid' }],
-        [{ path: 'logins/new.yaml', line: 2, severity: 'error', message: 'a made-up problem' }],
+        [{ path: 'logins/cedar.yaml', state: 'invalid' }],
+        [{ path: 'logins/cedar.yaml', line: 2, severity: 'error', message: 'a made-up problem' }],
       ),
-      new Set(['work']),
+      new Set(['birch']),
     );
 
-    expect(said).toBe(`config/logins/new.yaml has a mistake in line 2. Correct it in Settings › Files. ${NONE}`);
-    expect(said).not.toContain('last good version');
+    expect(said).toEqual({ id: 'cedar', danger: NO_FERRET, words: 'Mistake in line 2.' });
+    expect(`${said?.danger} ${said?.words}`).not.toContain('last good version');
   });
 
-  it('a file that waits for the owner says so, with the two ways to allow it and the version before it used meanwhile', () => {
-    expect(loginFileNotices(status([{ path: 'logins/work.yaml', state: 'pending' }]), new Set(['work']))).toEqual([
-      'config/logins/work.yaml waits for your yes. Allow it from its request in Settings › Files, or run fy config confirm. Until then the version before it is used.',
+  it('a file that waits for the owner says so, with the version before it used meanwhile', () => {
+    expect(loginFileNotices(status([{ path: 'logins/amber.yaml', state: 'pending' }]), new Set(['amber']))).toEqual([
+      { id: 'amber', ...WAITS_KNOWN },
     ]);
   });
 
   it('a NEW login file that waits is not in the list: nothing is in effect and no ferret can start', () => {
-    const [said] = loginFileNotices(status([{ path: 'logins/new.yaml', state: 'pending' }]), new Set(['work']));
-
-    expect(said).toBe(
-      `config/logins/new.yaml waits for your yes. Allow it from its request in Settings › Files, or run fy config confirm. ${NOT_USED}`,
-    );
+    expect(loginFileNotices(status([{ path: 'logins/new.yaml', state: 'pending' }]), new Set(['work']))).toEqual([
+      { id: 'new', ...WAITS_NEW },
+    ]);
   });
 
-  it('a lost record leaves every login out of the list, and every login file says no ferret can start', () => {
+  it('a lost record leaves every login out of the list, and every login says no ferret can start', () => {
     const said = loginFileNotices(
       status([
         { path: 'logins/a.yaml', state: 'pending' },
@@ -81,8 +78,10 @@ describe('what a login file that is not in order says on Settings › Runtimes',
       new Set(),
     );
 
-    expect(said).toHaveLength(2);
-    for (const sentence of said) expect(sentence).toEndWith(NOT_USED);
+    expect(said.map(notice => [notice.danger, notice.words])).toEqual([
+      [WAITS_NEW.danger, WAITS_NEW.words],
+      [WAITS_NEW.danger, WAITS_NEW.words],
+    ]);
   });
 
   it('a held REMOVAL is worded as a removal, and the login stays as it is', () => {
@@ -91,12 +90,34 @@ describe('what a login file that is not in order says on Settings › Runtimes',
         status([{ path: 'logins/work.yaml', state: 'pending' }], [], [{ path: 'logins/work.yaml', removal: true }]),
         new Set(['work']),
       ),
-    ).toEqual([
-      'Taking away config/logins/work.yaml waits for your yes. Allow it from its request in Settings › Files, or run fy config confirm. Until then the login stays as it is.',
-    ]);
+    ).toEqual([{ id: 'work', danger: '', words: 'Its removal waits for your yes. Until then it stays.' }]);
   });
 
-  it('says each file once, in file-name order, and a warning is no mistake', () => {
+  it('puts the worst first, then by name: no ferret can start, a last good version, a change that waits, a removal', () => {
+    const said = loginFileNotices(
+      status(
+        [
+          { path: 'logins/amber.yaml', state: 'pending' },
+          { path: 'logins/birch.yaml', state: 'invalid' },
+          { path: 'logins/cedar.yaml', state: 'invalid' },
+          { path: 'logins/dune.yaml', state: 'pending' },
+          { path: 'logins/elm.yaml', state: 'pending' },
+          { path: 'logins/fir.yaml', state: 'pending' },
+        ],
+        [
+          { path: 'logins/birch.yaml', line: 2, severity: 'error', message: 'a made-up problem' },
+          { path: 'logins/cedar.yaml', line: 2, severity: 'error', message: 'a made-up problem' },
+        ],
+        [{ path: 'logins/amber.yaml', removal: true }],
+      ),
+      new Set(['amber', 'birch', 'elm', 'fir']),
+    );
+
+    // cedar and dune have no version in effect; birch has a last good one; elm and fir wait; amber's removal waits.
+    expect(said.map(notice => notice.id)).toEqual(['cedar', 'dune', 'birch', 'elm', 'fir', 'amber']);
+  });
+
+  it('says each login once, and a warning is no mistake', () => {
     const said = loginFileNotices(
       status(
         [
@@ -108,8 +129,9 @@ describe('what a login file that is not in order says on Settings › Runtimes',
       new Set(['zed', 'alpha']),
     );
 
-    expect(said).toHaveLength(2);
-    expect(said[0]).toStartWith('config/logins/alpha.yaml has a mistake.');
-    expect(said[1]).toStartWith('config/logins/zed.yaml waits for your yes.');
+    expect(said).toEqual([
+      { id: 'alpha', danger: '', words: 'The file has a mistake. The last good version is used.' },
+      { id: 'zed', ...WAITS_KNOWN },
+    ]);
   });
 });
