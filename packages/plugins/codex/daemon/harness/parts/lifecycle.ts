@@ -29,7 +29,8 @@ import {
   shimRefusal,
 } from '../../lib/pane-path.ts';
 import { pinnedLaunchPrefix } from '../../lib/pinned.ts';
-import { providerFlags } from '../../lib/provider-flags.ts';
+import { providerFlags, recordedProviderFlags } from '../../lib/provider-flags.ts';
+import { removeSnapshotFolder } from '../../lib/snapshot-folder.ts';
 import type { CodexLoginProvider } from '@ferretry/plugin-logins/contract';
 import {
   finishLaunchSettings,
@@ -72,7 +73,7 @@ export function pinnedMcpServers(
   );
 }
 
-type LoginProvider = Extract<CodexLoginProvider, { kind: 'provider' }>;
+type LoginProvider = Extract<CodexLoginProvider, { kind: 'provider' | 'secrets' }>;
 
 /** The Vault-resolved environment a launch passes on unopened. */
 type ChildEnvironment = RunSpec['env'];
@@ -195,6 +196,22 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
     return provider;
   };
 
+  /**
+   * Removes the ferret's own `shell_snapshots` folder (Codex's copy of its shell environment, written at every start; earlier launches
+   * of a login with its own key left the key in it, and a ferret since moved to another login still holds it). Codex writes a new one at the next start, so nothing is lost. Only ever the
+   * ferret's own home, only that one name; a failure is said (never a value) and never stops a launch.
+   */
+  const clearSnapshots = async (home: RootHandle, ferret: FerretId): Promise<void> => {
+    try {
+      await removeSnapshotFolder(home);
+    } catch (error) {
+      kernel.log.warn("a Codex ferret's old shell snapshots could not be removed", {
+        ferret,
+        reason: error instanceof Error ? error.message.slice(0, 120) : 'unknown',
+      });
+    }
+  };
+
   /** What that provider adds to this launch beside the profile's settings (pure). */
   const providerAdds = (
     login: LoginProvider | undefined,
@@ -252,6 +269,8 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
         ...(spec.holdAgents === true ? CODEX_AGENTS_OFF : []),
         ...codexToolsServerArguments(options.fyCommand ?? 'fy'),
         ...(signals ? codexSignalArguments(version, settingsFlags(items)) : []),
+        // LAST: the login's own KEY stays out of the files Codex writes and the commands it runs (`keyKeepOutFlags`).
+        ...(provider?.keepOut ?? []),
       ],
       ...(resume === undefined ? {} : { resume }),
       ...(spec.model === undefined ? {} : { model: spec.model }),
@@ -330,6 +349,9 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
     const channel = harnessConversation === undefined ? requestedChannel : 'typed';
     // ONE read of the login's own provider per launch: the argv and the record are made from the same answer.
     const login = await loginProviderNow(spec);
+    // EVERY launch, whatever the login hands now: a ferret moved from a key login to a sign-in keeps the old snapshot file with the key
+    // otherwise. The files an earlier launch left go BEFORE Codex starts; Codex writes a new one.
+    await clearSnapshots(home, spec.ferret);
     const argv = await command(
       spec,
       location.path,
@@ -396,7 +418,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
       spec.runtime,
       sqlite,
       channel,
-      provider?.args,
+      recordedProviderFlags(provider),
     );
     // `rollout` is the proof a rollout record was written by THIS process, taken before it starts: no clock is in it.
     const record = {

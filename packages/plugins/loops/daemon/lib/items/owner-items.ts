@@ -17,6 +17,7 @@
  * the next one and never throws.
  */
 import type { AskFindQuery, AskRow, AsksApiV2, CloseInput, RaiseInput } from '@ferretry/core-asks/contract/v2';
+import { TASK_ID_BODY } from '@ferretry/plugin-board/contract';
 import { createHash } from 'node:crypto';
 import type { LeadStanding } from '../lead-standing.ts';
 import { tellAll } from './tell-all.ts';
@@ -118,7 +119,7 @@ const PAGE = 100;
 /** How many times one digest is asked about at most (it returns only when its folder does). */
 const MAX_ASKED = 20;
 const MAX_PAGES = 20;
-const HOLD_KEY = /^loops\.trip:(F[1-9][0-9]*):g([1-9][0-9]*):(0|[1-9][0-9]*)$/u;
+const HOLD_KEY = new RegExp(`^loops\\.trip:(${TASK_ID_BODY}):g([1-9][0-9]*):(0|[1-9][0-9]*)$`, 'u');
 
 const requestIdOf = (what: string, key: string): string =>
   `loops.${what}:${createHash('sha256').update(key).digest('hex').slice(0, 24)}`;

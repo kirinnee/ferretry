@@ -15,8 +15,10 @@ describe('the reaching-owner brief', () => {
 
   test('names the three kinds with what each is for, and the one rule for a question', () => {
     const text = readFileSync(join(import.meta.dir, '../..', entry?.text ?? 'missing'), 'utf8');
-    for (const kind of ['Ask', 'Input', 'Notice']) expect(text).toContain(kind);
+    for (const kind of ['Agenda item', 'Input', 'Notice']) expect(text).toContain(kind);
     for (const how of ['fy agenda add', 'fy notify']) expect(text).toContain(how);
-    expect(text).toContain('Never end a turn on a question to the owner in chat');
+    expect(text).toContain('Never end a turn on a question or a result in chat only');
+    // A result is an agenda item, never only a notice.
+    expect(text).not.toContain('Only news: a notice, never an ask');
   });
 });

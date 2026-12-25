@@ -158,7 +158,7 @@ function tooNarrow(invitation: PairingInvitation, qr: string, columns: number): 
   const notice =
     `The QR needs ${needed} columns and this window has ${columns}, so it is not drawn — a QR that ` +
     `wraps cannot be scanned. Widen the window and run \`${invitation.binaryName} pair\` again, or ` +
-    'open the link below on the phone.';
+    'open the link above on the phone.';
   return wrapText(notice, Math.max(1, columns - QR_INDENT))
     .map(line => `${INDENT}${line}`)
     .join('\n');
@@ -209,9 +209,12 @@ export function renderInvitation(invitation: PairingInvitation): string {
       .map(line => `${INDENT}${line}`)
       .join('\n');
   const offer = invitation.offer;
+  // The link stands first, alone on its line: a person who sits at this computer needs only that, and it used to stand under four
+  // other blocks. The code, the QR and who may use them follow for everybody else.
+  const link = offer.kind === 'refusal' ? [] : [text('At this computer? Open this link:'), '', offer.link, ''];
   const headline =
     offer.kind === 'qr'
-      ? "Scan this with your phone's camera — it opens Ferretry ready to pair."
+      ? "On your phone? Scan this with the phone's camera — it opens Ferretry ready to pair."
       : offer.notice.audience;
   const body =
     offer.kind === 'qr'
@@ -220,23 +223,12 @@ export function renderInvitation(invitation: PairingInvitation): string {
           // who scans before reading it has already made the decision the disclosure is for.
           ...(offer.notice === undefined ? [] : ['', text(offer.notice.audience), '', text(offer.notice.remedy)]),
           '',
-          text('Or scan this compact QR:'),
+          text('Scan this compact QR:'),
           qrBlock(invitation, offer.qr),
-          '',
-          text('Or open this link — copy the complete line below:'),
-          offer.link,
         ]
-      : offer.kind === 'local-only'
-        ? [
-            '',
-            text('Open this link in a browser on THIS machine — copy the complete line below:'),
-            offer.link,
-            '',
-            text(offer.notice.remedy),
-            '',
-          ]
-        : ['', text(offer.notice.remedy), ''];
+      : ['', text(offer.notice.remedy), ''];
   return [
+    ...link,
     text(headline),
     '',
     'PAIRING CODE',
@@ -291,23 +283,25 @@ export function renderPaired(deviceName: string, daemonName: string, daemonHost?
   return `${deviceName} is paired with ${where} — it holds its own token now.`;
 }
 
-/** The other ordinary ending: nobody scanned it. */
-export function renderExpired(binaryName: string): string {
-  return `The code expired unused. Run \`${binaryName} pair\` for a new one.`;
+/** The other ordinary ending: nobody used what the screen offered (a link with its code, or a code alone) in time. `again`: the command for a new one. */
+export function renderExpired(again: string, offered: 'link' | 'code'): string {
+  return offered === 'link'
+    ? `The link and its code expired: nobody used them in time. For new ones, run \`${again}\`.`
+    : `The code expired: nobody used it in time. For a new one, run \`${again}\`.`;
 }
 
 /**
  * The ending that must not be mistaken for either of the other two.
  *
  * The daemon stopped answering, so whether the code was claimed is genuinely unknown. Reporting the
- * benign reading — "expired unused" — would tell the operator a device is not enrolled when it may
+ * benign reading — "nobody used them" — would tell the operator a device is not enrolled when it may
  * be, so this says what it does not know and refuses to round it off.
  */
-export function renderUnconfirmed(reason: string, binaryName: string): string {
+export function renderUnconfirmed(reason: string, again: string): string {
   return [
     `The code has expired and whether anything used it is unknown: ${reason}.`,
     'Treating it as unpaired rather than reporting an ending on no evidence.',
-    `Run \`${binaryName} pair\` again once the daemon answers.`,
+    `Run \`${again}\` again once the daemon answers.`,
   ].join(' ');
 }
 

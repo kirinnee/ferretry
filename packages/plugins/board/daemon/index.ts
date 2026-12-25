@@ -20,6 +20,8 @@ import {
 import type { BoardConfig, TaskId } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { boardArchiveKeeps } from './adapters/archive-keeps.ts';
+import { ScheduledFerrets } from './adapters/scheduled-ferrets.ts';
+import { startRefusal } from './adapters/may-start.ts';
 import { BOARD_DB_WORKER_URL } from './adapters/store/lazy-db.ts';
 import { boardLaunchParts } from './launch-wiring.ts';
 import { BoardReferenceCatalog } from './adapters/reference-catalog.ts';
@@ -180,9 +182,19 @@ export default implementDaemon(manifest, {
           await world.focus.setFocus(ferret, { id: task.id } as TaskRef, task.title, { anchor: true });
         },
         tell: boardTell(
-          new ConversationMessages(() => ctx.uses.conversation.current(), ctx.needs.ferrets, world.helpers, {
-            warn: message => kernel.log.warn(message),
-          }),
+          new ConversationMessages(
+            () => ctx.uses.conversation.current(),
+            ctx.needs.ferrets,
+            world.helpers,
+            { warn: message => kernel.log.warn(message) },
+            {
+              refusal: async ferret => await startRefusal(ctx.needs.ferrets, ferret),
+              resume: async ferret => await new ScheduledFerrets(ctx.needs.ferrets).resume(ferret),
+              note: async (task, text, requestId) => {
+                await service.act(task as TaskId, { action: 'note', text }, { kind: 'daemon' }, requestId);
+              },
+            },
+          ),
         ),
         // A unit's next step goes straight to its agent as one durable send, read back from the Mailbox's own ledger (E6h item 7).
         handOver: new HandOverSender(() => ctx.uses.conversation.current(), {

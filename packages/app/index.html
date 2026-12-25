@@ -5,6 +5,9 @@
     <!-- A pairing link opened at the landing page has no taker here: its fragment is stripped and dropped
          (public/arrival.js, `data-drop`). It must stay the first script of the page; the build checks it. -->
     <script src="/arrival.js" data-drop></script>
+    <!-- A link tapped with the installed app open on this page is handed to it in launchQueue: go there
+         (public/launch-forward.js). Second on purpose: arrival.js stays the first script. -->
+    <script src="/launch-forward.js"></script>
     <meta
       name="viewport"
       content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"

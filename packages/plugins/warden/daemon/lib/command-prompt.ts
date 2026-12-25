@@ -51,16 +51,18 @@
  * (`other`), and it can only refuse. Pure but for its ports.
  */
 import {
+  type BashDialogReading,
   byRecordedHarness,
   type FormKey,
+  hasHidden,
   isRecordedHarness,
   type RecordedFamily,
   withoutKnownTip,
 } from '@ferretry/core-ferrets/contract';
 import {
   type CommandJudgement,
-  UNTRUSTED,
   type CommandProvenance,
+  answerOf,
   isPlainCommand,
   judgeCommand,
   type RefusalKind,
@@ -70,12 +72,21 @@ import {
 import type { ClearFrame } from './dialog-clear.ts';
 import type { WatchedDialog } from './dialog-watch.ts';
 import { isDriven, type ScreenState, stateAllows } from './interactive-gate.ts';
+import type { DeclineEnds } from './decline-ends.ts';
 import type { MachineMembersStore } from './machine-notices.ts';
 import { SerialQueue } from './serial-queue.ts';
 import type { GuardedKey } from './guarded-key.ts';
 import { fyRmPaths } from './fy-rm-command.ts';
 import { hasMaskMarker } from './command-overrules.ts';
 import { isRecordedBashPrompt } from './owner-prompt-frame.ts';
+import { readClaudeBashFrame } from './claude-dialog.ts';
+import { UNREAD_QUESTION_NOTE } from '../../contract/index.ts';
+
+/** The ONE row's words for a question left standing because it is not on the short list (the existing `refuse_command` row, outcome `held`). */
+const LEFT_FOR_YOU_NOTE = 'Left for you: not on the short list.';
+
+/** The ONE row's words for a dangerous question left standing because the Warden's No has reached one of its two ends. */
+const LEFT_AFTER_NOS_NOTE = 'Left for you: the Warden has said no to this ferret too often.';
 
 /** The key the unresolved episodes are kept under in the Warden's state file. */
 export const COMMAND_PROMPT_REF = 'warden:command-prompt';
@@ -85,6 +96,9 @@ const OWNERS = 'owners';
 
 /** The second member of an owner's-ferret prompt the owner was TOLD of (its state could not be read): kept told while it is held or typing, so the notice is not closed and raised again. */
 const TOLD = 'told';
+
+/** The second member of a question this reader could not read: kept so its Activity row is written once per question, not once per look. */
+const UNREAD = 'unread';
 
 /** How many times a key that did not land is tried for the SAME standing prompt before it is handed back as persistent. */
 export const MAX_KEY_TRIES = 3;
@@ -115,6 +129,30 @@ const maxTries = (driven: boolean): number => (driven ? 1 : MAX_KEY_TRIES);
 
 /** How long the pane gets to redraw after our key before it is read again. */
 const SETTLE_MS = 300;
+
+/** After a key the pane is read again every {@link SETTLE_MS} for up to this many reads (3 seconds) before the key counts as "sent, not seen yet". */
+const SETTLE_STEPS = 10;
+
+/**
+ * The second member of a question whose key WAS written but whose screen had not moved on after 3 seconds ("sent, not seen yet").
+ * EXACTLY ONCE BEATS BEING ON TIME: no second key is ever typed for this episode (a slow Claude would take both, and the second would
+ * answer the NEXT question unread), also after a daemon restart. The looks that follow only watch: gone = the ordinary Activity row,
+ * once; still standing after {@link SENT_LOOKS_BEFORE_HANDBACK} looks = left for the owner, the lead told once.
+ * [episode, 'sent', 'yes'|'no', kind, by, looks watched, looks absent]
+ */
+const SENT = 'sent';
+const SENT_LOOKS_BEFORE_HANDBACK = 2;
+const KEY_SENT_NOTE = 'Left for you: the key was sent and the question is still on screen.';
+const sentEntry = (
+  episode: string,
+  safe: boolean,
+  kind: string,
+  by: string | undefined,
+  looks: number,
+  absent = 0,
+): readonly string[] => [episode, SENT, safe ? 'yes' : 'no', kind, by ?? '', String(looks), String(absent)];
+const byOf = (text: string | undefined): 'jev' | 'owner' | undefined =>
+  text === 'jev' || text === 'owner' ? text : undefined;
 
 /** What a recorded Bash prompt says, read for one decision (pane/record words: never logged, stored or told). */
 export interface CommandPromptRead {
@@ -175,7 +213,10 @@ export interface CommandPromptPorts {
    */
   later?(input: CommandPromptInput): Promise<(RefusedJudgement & { readonly by?: 'jev' }) | undefined>;
   frame(sessionId: string): Promise<ClearFrame | undefined>;
-  /** Presses one key only if `stillOn` accepts the pane read immediately before it; `false` when nothing was pressed. */
+  /**
+   * Presses one key only if `stillOn` accepts the pane read immediately before it. `false` ONLY when nothing was typed for certain (a
+   * guard, a hold, a closed refusal); `true` when the key was typed OR MAY HAVE BEEN (a rejected write, an unconfirmed one): it is never sent again.
+   */
   key(sessionId: string, key: FormKey, stillOn: (frame: ClearFrame) => boolean, only?: GuardedKey): Promise<boolean>;
   /** Types a message to the ferret as its next turn. Never awaited, never fails the look. */
   nudge(sessionId: string, text: string): void;
@@ -185,6 +226,11 @@ export interface CommandPromptPorts {
   /** What can be proved of an interactive ferret's screen (`interactive-gate.ts`). Absent: nothing can, so it is never pressed. */
   screenState?(sessionId: string): Promise<ScreenState>;
   nowMs(): number;
+  /**
+   * The two ends of the Warden's No (3 in a row, 10 in 60 minutes), kept across restarts. Absent: no end, as before the ends existed.
+   * What is counted: a No sent by the command step, a Yes sent by it, and a person's answer to a question it left standing.
+   */
+  readonly ends?: DeclineEnds;
   /** `[episode, state, ...]` per ferret whose prompt is still unresolved. */
   readonly memory: MachineMembersStore;
   /**
@@ -197,7 +243,7 @@ export interface CommandPromptPorts {
   acted(
     sessionId: string,
     action: 'approve_command' | 'refuse_command',
-    outcome: 'done' | 'failed',
+    outcome: 'done' | 'held' | 'failed',
     detail: string,
     /** Who decided: absent is the fixed rules (`auto`). */
     by?: 'jev' | 'owner',
@@ -296,11 +342,15 @@ const squash = (text: string): string => text.replaceAll(/\s+/gu, '');
 const CURSOR_ROW = /^[❯›>»▌]\s*\d+[.)]\s/u;
 const YES_ROW = /^[❯›>»▌]\s*1[.)]\s+Yes$/u;
 
+/** The record's question as a frame row begins it: countdown folded away, cut at the first `#` or `(`, lower case. */
+const askedOf = (read: CommandPromptRead): string =>
+  withoutCountdown(read.question).split(/[#(]/u)[0]?.trim().toLowerCase() ?? '';
+
 /** Where the dialog's title and question sit among the frame's lines, or `undefined` when this is not that dialog. */
 function locate(frame: ClearFrame, read: CommandPromptRead) {
   if (frame.blocking !== 'permission') return undefined;
   const shown = lines(frame.visible);
-  const asked = withoutCountdown(read.question).split(/[#(]/u)[0]?.trim().toLowerCase() ?? '';
+  const asked = askedOf(read);
   const questionAt = shown.findLastIndex(
     line => asked !== '' && withoutCountdown(line).toLowerCase().startsWith(asked),
   );
@@ -327,8 +377,41 @@ export function showsPrompt(frame: ClearFrame, read: CommandPromptRead, approve 
   });
 }
 
+/**
+ * The card's reading of a 2.1.353 frame (a fence between the title and the question), or `undefined` for any other frame, which
+ * the older reader below still reads exactly as before.
+ */
+function claudeFenced(frame: ClearFrame, read: CommandPromptRead) {
+  if (frame.blocking !== 'permission') return undefined;
+  const seen = readClaudeBashFrame(frame.visible, askedOf(read), withoutCountdown);
+  return seen.kind === 'fenced' ? seen.reading : undefined;
+}
+
+/**
+ * {@link showsPrompt} for a 2.1.353 frame. Only a SURE reading shows anything: otherwise the frame is not known, and nothing is
+ * decided on it. The compare is the COMMAND alone, never the description or the reason. A decline reads whitespace folded; a Yes
+ * (`approve`) is bound to ONE command line, byte for byte the record's.
+ */
+function showsFencedPrompt(reading: BashDialogReading, read: CommandPromptRead, approve: boolean): boolean {
+  if (!reading.sure) return false;
+  if (read.command === undefined) return true;
+  // ONE line (a command broken over two rows by a narrow pane is two lines here), byte for byte the record's.
+  // A character nobody sees (the card's own `hasHidden`: zero width, bidi, braille blank ...) in the frame or in the record: whatever
+  // the rules say, no Yes: it may run something other than what a person would read.
+  if (approve)
+    return (
+      !reading.command.includes('\n') &&
+      reading.command === read.command &&
+      !hasHidden(reading.command) &&
+      !hasHidden(read.command)
+    );
+  return collapse(reading.command) === collapse(read.command);
+}
+
 /** {@link showsPrompt} for a Claude Bash dialog. */
 function showsClaudePrompt(frame: ClearFrame, read: CommandPromptRead, approve: boolean): boolean {
+  const fenced = claudeFenced(frame, read);
+  if (fenced !== undefined) return showsFencedPrompt(fenced, read, approve);
   const at = locate(frame, read);
   if (at === undefined) return false;
   if (approve && !hasOneHeader(at.shown, at.questionAt)) return false;
@@ -408,6 +491,24 @@ function ownerShape(frame: ClearFrame, read: CommandPromptRead): boolean {
   );
 }
 
+/**
+ * The line the rules are told sits under the command. On a SURE 2.1.353 frame the fences prove it is the agent's description, which
+ * never counts for a decision, so the rules are told none; on every other frame it is the record's, as before.
+ */
+const judgedDetail = (frame: ClearFrame, read: CommandPromptRead): string | undefined =>
+  claudeFenced(frame, read)?.sure === true ? undefined : read.detail;
+
+/**
+ * Whether Warden has to say it could not read the question: a Claude Bash question that no reader of this file knows whole, or a
+ * 2.1.353 frame that does not show the command of the record (an invisible character is drawn as its letters, a stale frame).
+ * Called only where the prompt was not shown, so a fenced frame that reaches here is one that was not matched.
+ */
+const cannotRead = (frame: ClearFrame, read: CommandPromptRead): boolean => {
+  if (frame.blocking !== 'permission' || harnessOf(read) !== 'claude') return false;
+  const seen = readClaudeBashFrame(frame.visible, askedOf(read), withoutCountdown);
+  return seen.kind === 'none' || seen.kind === 'fenced';
+};
+
 /** Whether a mask marker is in the text or on the pane: whatever was hidden may be in what a person would be allowing. */
 const marked = (frame: ClearFrame, read: CommandPromptRead): boolean =>
   hasMaskMarker(read.command ?? '') || hasMaskMarker(frame.visible);
@@ -423,11 +524,23 @@ const recordSaysYes = (read: CommandPromptRead): boolean => read.selected === 1 
 
 /** `held`: a person may have the pane (or whether one does could not be read): nothing is pressed, whatever the ferret's mode. */
 /** `unproven`: the very prompt is up, but a Yes cannot be proved safe on this frame (the approve checks fail): it is declined. */
-/** `unconfirmed`: the key was written but the pane could not be read afterwards: neither a success nor a failure, and never a success. */
-type Pressed = 'sent' | 'failed' | 'stale' | 'unproven' | 'held' | 'unconfirmed';
+/** `late`: the key was WRITTEN but the screen had not moved on (or could not be read) within 3 seconds: sent, not seen yet. Never a second key. */
+/** `failed`: the key was NOT written (the write failed); only that may be tried again. */
+type Pressed = 'sent' | 'failed' | 'stale' | 'unproven' | 'held' | 'late';
 
 export class WardenCommandPrompts {
   private readonly queue = new SerialQueue();
+  /**
+   * The question each ferret was last said to be unreadable (ONE Activity row per question, however many looks it stands for or
+   * however its drawing flickers). Forgotten after two looks in a row with no prompt, as the failed-key counts are.
+   */
+  private readonly said = new Map<string, { readonly episode: string; absent: number }>();
+  /**
+   * The question each ferret was unreadable for on its LAST look only. The pane and the record are read a moment apart, so one look
+   * that disagrees may be a race (the next question drawn before the record has it, or the other way round): the row is written on
+   * the SECOND look in a row for the same question, never on the first.
+   */
+  private readonly firstUnread = new Map<string, string>();
 
   constructor(private readonly ports: CommandPromptPorts) {}
 
@@ -463,6 +576,44 @@ export class WardenCommandPrompts {
       // A ferret that showed no prompt this look keeps its saved key attempts: a prompt list that could not be read is not "no prompt",
       // and even a readable "none" is believed only on the second look in a row (a failed stored-state read reads as none too).
       const seen = new Set(dialogs.map(watched => watched.sessionId));
+      for (const sessionId of [...this.firstUnread.keys()])
+        if (!seen.has(sessionId)) this.firstUnread.delete(sessionId);
+      for (const [sessionId, said] of [...this.said]) {
+        if (seen.has(sessionId)) said.absent = 0;
+        else if (said.absent + 1 >= ABSENT_LOOKS_TO_FORGET) this.said.delete(sessionId);
+        else said.absent += 1;
+      }
+      // A question our key was sent for that is gone now (or replaced by another) was answered: the ordinary row, once. Absent for only a
+      // look or two it may be a flicker: kept, and watched, never re-judged.
+      for (const [sessionId, entry] of Object.entries(memory)) {
+        if (entry[1] !== SENT || entry[0] === undefined || next[sessionId]?.[0] === entry[0]) continue;
+        if (unreadable.includes(sessionId)) {
+          next[sessionId] = entry;
+          continue;
+        }
+        const absent = Number(entry[6] ?? '0') + 1;
+        // Gone: no question of this ferret stands at all (a NEW question is never typed into, so a hint owed is dropped then).
+        const gone = !seen.has(sessionId) && next[sessionId] === undefined;
+        if (gone && absent < ABSENT_LOOKS_TO_FORGET)
+          next[sessionId] = sentEntry(
+            entry[0],
+            entry[2] === 'yes',
+            entry[3] ?? 'other',
+            byOf(entry[4]),
+            Number(entry[5] ?? '0'),
+            absent,
+          );
+        else {
+          this.rowFor(sessionId, entry[2] === 'yes', entry[3] ?? 'other', byOf(entry[4]));
+          // The hint a LATE No owed (the receipt says `no`): now, and only now that nothing stands.
+          if (gone && entry[2] === 'no' && !((await this.ports.offlineNow?.().catch(() => false)) === true))
+            this.ports.nudge(sessionId, refusalNudge((entry[3] ?? 'other') as RefusalKind));
+        }
+      }
+      // A question left standing that is gone now was answered by a person (or the ferret ended): the Warden's No count starts from 0.
+      for (const [sessionId, entry] of Object.entries(memory))
+        if (entry[1] === OWNERS && !unreadable.includes(sessionId) && next[sessionId]?.[0] !== entry[0])
+          await this.ports.ends?.answered(sessionId);
       for (const [sessionId, entry] of Object.entries(memory)) {
         if (seen.has(sessionId) || entry[1] !== 'failed' || entry[0] === undefined) continue;
         if (unreadable.includes(sessionId)) next[sessionId] = entry;
@@ -511,6 +662,8 @@ export class WardenCommandPrompts {
     }
     if (read.toolUseId !== undefined) requests.set(sessionId, read.toolUseId);
     const episode = await episodeOf(read, this.ports.fingerprint);
+    // Our key for this very question is already out: only watch it, never a second key.
+    if (kept?.[0] === episode && kept[1] === SENT) return this.sentStill(sessionId, episode, kept, next);
     const toldBefore = kept?.[0] === episode && kept[1] === TOLD;
     const frame = await this.ports.frame(sessionId);
     // An unreadable pane is told to the watch for an autonomous ferret (which counts how long a prompt has stood and tells the
@@ -525,9 +678,27 @@ export class WardenCommandPrompts {
     // How many looks in a row a hold that lasts has stopped the key (autonomous ferrets only).
     const heldLooks = kept?.[0] === episode && kept[1] === 'failed' ? Number(kept[3] ?? '0') : 0;
     if (!showsPrompt(frame, read)) {
-      keepAttempts();
+      // A Claude question in a layout this reader does not know, or a 2.1.353 frame that is not exactly the known shape: nothing is
+      // pressed, ONE row says so per question, and the notice path shows the ferret as waiting (as for any prompt Warden leaves alone).
+      if (cannotRead(frame, read)) {
+        const told = (kept?.[0] === episode && kept[1] === UNREAD) || this.said.get(sessionId)?.episode === episode;
+        if (!told && this.firstUnread.get(sessionId) !== episode) {
+          // The first look that cannot read it: maybe a race. Nothing is written yet.
+          this.firstUnread.set(sessionId, episode);
+          keepAttempts();
+          return { ...mine, tell: true };
+        }
+        this.firstUnread.delete(sessionId);
+        if (!told) this.ports.acted(sessionId, 'refuse_command', 'held', UNREAD_QUESTION_NOTE);
+        this.said.set(sessionId, { episode, absent: 0 });
+        next[sessionId] = [episode, UNREAD];
+      } else {
+        this.firstUnread.delete(sessionId);
+        keepAttempts();
+      }
       return { ...mine, tell: true };
     }
+    this.firstUnread.delete(sessionId);
     const owner =
       read.launch !== undefined && read.provenance === 'transcript' && read.command !== undefined
         ? await this.ports.overrule?.matching(sessionId, read).catch(() => undefined)
@@ -550,7 +721,7 @@ export class WardenCommandPrompts {
       read.provenance === 'pane' &&
       hasTranscriptSource(read) &&
       kept?.[0] !== episode &&
-      judgeCommand(read.command, read.detail, 'transcript').safe
+      judgeCommand(read.command, judgedDetail(frame, read), 'transcript').safe
     ) {
       next[sessionId] = [episode, 'waiting'];
       return mine;
@@ -566,13 +737,42 @@ export class WardenCommandPrompts {
     }
     if ((await this.ports.offlineNow?.().catch(() => false)) === true) return mine;
     const judged: PromptJudgement =
-      owner === undefined ? await this.judge(sessionId, read) : { safe: true, by: 'owner', overrule: owner };
+      owner === undefined
+        ? await this.judge(sessionId, read, judgedDetail(frame, read))
+        : { safe: true, by: 'owner', overrule: owner };
     // The owner's prompt that is not judged safe is theirs: never an Esc, never a hint. The fy rm Yes is for autonomous ferrets only.
     if (
       driven &&
       (!judged.safe || (owner === undefined && read.command !== undefined && fyRmPaths(read.command) !== undefined))
     )
       return this.theOwners(sessionId, episode, next);
+    // THE THREE ANSWERS for a ferret that works alone: Yes only on the short list, No (Esc and the hint) only on a command that is
+    // dangerous by its program, and everything else stands: no key, nothing typed to the ferret, ONE row, and the question stays the
+    // notice's (the lead is told after three looks and Kirin sees it), as a question of the owner's does.
+    const answerKind =
+      !driven && owner === undefined && !judged.safe
+        ? answerOf(read.command, judgedDetail(frame, read), read.provenance)
+        : undefined;
+    if (answerKind === 'stand') {
+      this.ports.acted(sessionId, 'refuse_command', 'held', LEFT_FOR_YOU_NOTE, judged.by === 'jev' ? 'jev' : undefined);
+      return this.theOwners(sessionId, episode, next);
+    }
+    // THE TWO ENDS OF THE NO, asked ONCE when a dangerous question is first judged (a later look of the same question is the kept
+    // episode's, so a question left standing stays standing after the 15 minutes pass, and across a restart: the episode is in the memory).
+    if (
+      answerKind === 'no' &&
+      kept?.[0] !== episode &&
+      (await this.ports.ends?.ended(sessionId, read.launch ?? 'unknown', this.ports.nowMs())) === true
+    ) {
+      this.ports.acted(
+        sessionId,
+        'refuse_command',
+        'held',
+        LEFT_AFTER_NOS_NOTE,
+        judged.by === 'jev' ? 'jev' : undefined,
+      );
+      return this.theOwners(sessionId, episode, next);
+    }
     // Offered only for a refusal the replay can actually press: the very frame shown now is one of the recorded layouts.
     const offerable = ownerShape(frame, read);
     const hidden = marked(frame, read);
@@ -593,6 +793,39 @@ export class WardenCommandPrompts {
     return driven && toldBefore && !answered.tell && answered.pressed === 0
       ? this.stillTold(sessionId, episode, next)
       : answered;
+  }
+
+  /** The ordinary Activity row and journal line of a question that was answered (written once, when the screen has moved on). */
+  private rowFor(sessionId: string, safe: boolean, kind: string, by: 'jev' | 'owner' | undefined): void {
+    this.ports.acted(
+      sessionId,
+      safe ? 'approve_command' : 'refuse_command',
+      'done',
+      safe
+        ? by === 'owner'
+          ? 'Pressed Yes once on the exact command the owner allowed.'
+          : 'Pressed Yes on a command prompt: a command allowed by the local rules.'
+        : `Declined a command prompt (${kind}) and told the ferret how to send it again.`,
+      by,
+    );
+    this.ports.record(safe ? 'fleet.warden_command_approved' : 'fleet.warden_command_refused', { sessionId, kind });
+  }
+
+  /** A question our ONE key was sent for and that is still up: only watched, never a second key; handed back after a few looks. */
+  private sentStill(
+    sessionId: string,
+    episode: string,
+    kept: readonly string[],
+    next: Record<string, readonly string[]>,
+  ): { readonly tell: boolean; readonly pressed: number } {
+    const looks = Number(kept[5] ?? '0') + 1;
+    if (looks >= SENT_LOOKS_BEFORE_HANDBACK) {
+      this.ports.acted(sessionId, 'refuse_command', 'held', KEY_SENT_NOTE, byOf(kept[4]));
+      next[sessionId] = [episode, OWNERS];
+      return { tell: true, pressed: 0 };
+    }
+    next[sessionId] = sentEntry(episode, kept[2] === 'yes', kept[3] ?? 'other', byOf(kept[4]), looks);
+    return { tell: false, pressed: 0 };
   }
 
   /** A screen the owner was told of, now held or typing: stays told for its episode. */
@@ -620,8 +853,12 @@ export class WardenCommandPrompts {
     return (await this.ports.screenState?.(sessionId).catch(() => undefined)) ?? 'unknown';
   }
 
-  private async judge(sessionId: string, read: CommandPromptRead): Promise<CommandJudgement & { readonly by?: 'jev' }> {
-    const ruled = judgeCommand(read.command, read.detail, read.provenance);
+  private async judge(
+    sessionId: string,
+    read: CommandPromptRead,
+    detail: string | undefined,
+  ): Promise<CommandJudgement & { readonly by?: 'jev' }> {
+    const ruled = judgeCommand(read.command, detail, read.provenance);
     // A command with a byte outside plain printable ASCII is never put to a later decider: it judged text it cannot see whole.
     if (ruled.safe || ruled.kind !== 'other' || read.command === undefined || !isPlainCommand(read.command))
       return ruled;
@@ -652,15 +889,28 @@ export class WardenCommandPrompts {
     };
     let judged: PromptJudgement = verdict;
     if ((await this.ports.offlineNow?.().catch(() => false)) === true) return unresolved();
+    // WRITE-AHEAD: the receipt of the key is on disk BEFORE the key, so a daemon that dies between the key and the next look presses no
+    // second one, and a receipt that cannot be written means no key at all. Anything but a key that was written takes it back.
+    const before = await this.ports.memory.read().catch(() => undefined);
+    const receipt = sentEntry(episode, judged.safe, judged.safe ? 'safe' : judged.kind, judged.by, 0);
+    if (
+      before === undefined ||
+      !(await this.ports.memory.write({ ...before, [sessionId]: receipt }).then(
+        () => true,
+        () => false,
+      ))
+    )
+      return unresolved();
     let result = await this.press(sessionId, read, judged.safe, judged.overrule);
+    if (result !== 'late') await this.ports.memory.write(before).catch(() => undefined);
     if (judged.overrule !== undefined && result === 'unproven') return unresolved();
     // A command the rules judged safe, on a frame that fails only the Yes checks (a rule or a `Bash command` line in the
     // scrollback, a tall command): left alone it would be parked on in silence every look until Claude's timer refuses it.
-    // It is declined the gentle way instead (Esc and the `untrusted` hint), which blames nobody.
+    // Under the three answers a doubt about a Yes is never a No: the question is left standing, like anything not on the short list.
     if (result === 'unproven' && driven) return this.theOwners(sessionId, episode, next);
     if (result === 'unproven') {
-      judged = UNTRUSTED;
-      result = await this.press(sessionId, read, false);
+      this.ports.acted(sessionId, 'refuse_command', 'held', LEFT_FOR_YOU_NOTE, judged.by === 'jev' ? 'jev' : undefined);
+      return this.theOwners(sessionId, episode, next);
     }
     if (result === 'held' && !driven) {
       // A hold that lasts is handed to the watch (which tells the lead) after a few looks, with nothing pressed; each look asks again.
@@ -668,54 +918,49 @@ export class WardenCommandPrompts {
       next[sessionId] = failedEntry(episode, tries, held);
       return { tell: held >= HELD_HANDBACK, pressed: 0 };
     }
-    if (result === 'stale' || result === 'unproven' || result === 'held') return unresolved();
+    if (result === 'stale' || result === 'held') return unresolved();
     const action = judged.safe ? 'approve_command' : 'refuse_command';
     const kind: RefusalKind | 'safe' = judged.safe ? 'safe' : judged.kind;
-    if (result === 'failed' || result === 'unconfirmed') {
-      // A key that did not LAND (the write failed, or the prompt is still up) or whose result could not be read is counted; a stale
-      // guard (above) is not. An unconfirmed key is never a success: no nudge, no "done", and the prompt is looked at again.
+    if (result === 'failed') {
+      // A key that was NOT written (the write failed) is counted and may be tried again; a stale guard (above) is not. A key that WAS
+      // written is never a failure and never typed twice: see `late` below.
       const tried = tries + 1;
       next[sessionId] = failedEntry(episode, tried, heldLooks);
       this.ports.acted(
         sessionId,
         action,
         'failed',
-        result === 'failed'
-          ? 'The key for a command prompt did not take; the prompt is still up.'
-          : 'The key for a command prompt was written, but the pane could not be read to confirm it.',
+        'The key for a command prompt could not be written; the prompt is still up.',
         judged.by,
       );
       this.ports.record('fleet.warden_command_prompt_failed', { sessionId, action, kind });
       return { tell: tried >= maxTries(driven), pressed: 0, attempted: true };
     }
-    delete next[sessionId];
+    // `late`: the key is out and the screen has not moved on yet. It is kept in the receipt of this question, so no second key is ever
+    // typed for it (not at the next look, not after a restart); the ordinary row is written when the question is seen gone.
+    if (result === 'late') next[sessionId] = sentEntry(episode, judged.safe, kind, judged.by, 0);
+    else delete next[sessionId];
     if (!judged.safe) {
-      const hint =
-        judged.kind === 'delete'
-          ? await this.ports.deleteHint?.(sessionId, read.command).catch(() => undefined)
-          : undefined;
-      if (!((await this.ports.offlineNow?.().catch(() => false)) === true))
-        this.ports.nudge(sessionId, hint ?? refusalNudge(judged.kind));
+      // With a LATE No NOTHING is typed: the dangerous question may still stand, and text typed into an open dialog could be taken as a
+      // Yes. The hint is owed (the receipt says `no`) and goes out only when the question is seen gone and no other one stands.
+      if (result === 'sent') {
+        const hint =
+          judged.kind === 'delete'
+            ? await this.ports.deleteHint?.(sessionId, read.command).catch(() => undefined)
+            : undefined;
+        if (!((await this.ports.offlineNow?.().catch(() => false)) === true))
+          this.ports.nudge(sessionId, hint ?? refusalNudge(judged.kind));
+      }
       if (offerable)
         await this.ports.overrule
           ?.remember(sessionId, read, hidden, generation)
           .catch(() => this.ports.record('fleet.warden_overrule_unavailable', { sessionId }));
     }
-    this.ports.acted(
-      sessionId,
-      action,
-      'done',
-      judged.safe
-        ? judged.by === 'owner'
-          ? 'Pressed Yes once on the exact command the owner allowed.'
-          : 'Pressed Yes on a command prompt: a command allowed by the local rules.'
-        : `Declined a command prompt (${judged.kind}) and told the ferret how to send it again.`,
-      judged.by,
-    );
-    this.ports.record(judged.safe ? 'fleet.warden_command_approved' : 'fleet.warden_command_refused', {
-      sessionId,
-      kind,
-    });
+    if (result === 'sent') this.rowFor(sessionId, judged.safe, kind, judged.by);
+    // What the two ends count: this No, this Yes of the Warden's, or a person's own Yes (the owner's allowance answers the question).
+    if (!judged.safe) await this.ports.ends?.declined(sessionId, read.launch ?? 'unknown', this.ports.nowMs());
+    else if (judged.by === 'owner') await this.ports.ends?.answered(sessionId);
+    else await this.ports.ends?.approved(sessionId);
     return { tell: false, pressed: 1 };
   }
 
@@ -816,9 +1061,12 @@ export class WardenCommandPrompts {
     if (!(await this.ports.key(sessionId, approve ? 'Enter' : 'Escape', guard, only)))
       return guarded ? 'stale' : 'failed';
     if (overrule !== undefined) await this.ports.overrule?.pressed(overrule).catch(() => undefined);
-    await this.ports.sleep(SETTLE_MS);
-    const after = await this.ports.frame(sessionId);
-    if (after === undefined) return 'unconfirmed';
-    return showsPrompt(after, fresh) ? 'failed' : 'sent';
+    // The key is out. Look again every 300 ms for up to 3 seconds: a busy computer redraws late, and a late screen is not a failed key.
+    for (let step = 0; step < SETTLE_STEPS; step += 1) {
+      await this.ports.sleep(SETTLE_MS);
+      const after = await this.ports.frame(sessionId);
+      if (after !== undefined && !showsPrompt(after, fresh)) return 'sent';
+    }
+    return 'late';
   }
 }
