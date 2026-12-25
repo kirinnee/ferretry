@@ -25,7 +25,14 @@ const SERVED = {
   lifecyclePart: ['autoLaunchRefusal', 'discover', 'resume', 'start', 'stop', 'update'],
   relocationPart: ['packConversation', 'unpackConversation'],
   runtimeSwitchPart: ['runtimeSwitch'],
-  transcriptPart: ['scratchFolder', 'transcript', 'transcriptBytes', 'transcriptStamp', 'transcriptTail'],
+  transcriptPart: [
+    'scratchFolder',
+    'transcript',
+    'transcriptBytes',
+    'transcriptStamp',
+    'transcriptTail',
+    'innerAgents',
+  ],
   usagePart: ['usage'],
 } as const satisfies Record<string, readonly (keyof Harness)[]>;
 
@@ -114,6 +121,7 @@ describe('the Claude harness parts', () => {
       loginOwnedEnv: true,
       transcript: true,
       transcriptBytes: true,
+      innerAgents: true,
       transcriptStamp: true,
       transcriptTail: true,
       replyDraft: true,

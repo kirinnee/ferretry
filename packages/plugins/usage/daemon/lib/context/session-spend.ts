@@ -273,7 +273,11 @@ export class SessionSpendReader {
       const known = this.#entries.get(session);
       if (known === undefined)
         this.#remember(session, {
-          spend: { status: 'pending', note: 'Not read yet: the price list could not be read; it is asked again.' },
+          spend: {
+            status: 'pending',
+            note: 'Not read yet: the price list could not be read; it is asked again.',
+            incompleteBecause: 'price-list',
+          },
           checkedAt,
           recheckMs: 0,
         });

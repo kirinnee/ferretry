@@ -1,6 +1,6 @@
 /** The same measured amount and limit in a stop, its item, the card and a refused start. */
 export { MONEY_CHANGE_USUAL } from '@ferretry/plugin-board/contract';
-import { nameList, spendNotReadWords, spendStopWords } from './ferret-words.ts';
+import { nameList } from './ferret-words.ts';
 export const specMoneySteps = [
   'Press New spec.',
   'Approve it with a higher amount.',
@@ -24,10 +24,10 @@ export function moneyLimitSentence(
         ? 'this task'
         : scope === 'project-day'
           ? 'this project'
-          : 'all loops on this machine';
+          : 'all loops on this computer';
   if (scope !== 'run') {
     const subject =
-      scope === 'task-day' ? 'This task' : scope === 'project-day' ? 'This project' : 'All loops on this machine';
+      scope === 'task-day' ? 'This task' : scope === 'project-day' ? 'This project' : 'All loops on this computer';
     return `${subject} used ${used} today. ${scope === 'machine-day' ? 'Their' : 'Its'} limit is ${limit} a day.`;
   }
   return `Used ${used}. The limit for ${owner} is ${limit}${scope === 'run' ? '' : ' a day'}.`;
@@ -36,6 +36,13 @@ export function moneyLimitSentence(
 /** What one ferret may still spend: a reserve is kept for each ferret that has started (a tenth of the limit, at most $1.11). */
 export const MONEY_RESERVE_USD = 1.11;
 export const reserveFor = (limitUsd: number): number => Math.min(MONEY_RESERVE_USD, limitUsd / 10);
+const cents = (usd: number): number => Math.round(usd * 100);
+/**
+ * Do `count` more reserves still fit under the limit? The ONE answer for the decision, the item and the card, in cents, as the amounts are
+ * shown: 3 − 2.7 is 0.2999… to a computer. A limit that would be exactly full does NOT fit ($2.70 of $3.00 with a reserve of $0.30).
+ */
+export const reservesFit = (usedUsd: number, limitUsd: number, count = 1, reserveUsd = reserveFor(limitUsd)): boolean =>
+  cents(usedUsd) + cents(reserveUsd) * count < cents(limitUsd);
 
 type Scope = 'run' | 'task-day' | 'project-day' | 'machine-day';
 const subjectOf = (scope: Exclude<Scope, 'run'>): string =>
@@ -46,9 +53,40 @@ const usedLine = (scope: Scope, usedUsd: number, limitUsd: number): string =>
     ? `Used $${usedUsd.toFixed(2)} of $${limitUsd.toFixed(2)}.`
     : `${subjectOf(scope)} used $${usedUsd.toFixed(2)} of $${limitUsd.toFixed(2)} today.`;
 
-/** What follows a "set aside" sentence: on the card of a STOPPED task, and to a lead whose start only WAITS. */
-export const MONEY_NEXT_ON_CARD = 'When they are done, press Go on here.';
-export const MONEY_NEXT_TO_LEAD = 'It goes on by itself when one of them is done.';
+/**
+ * Who reads a refusal, and so what comes next. ONE rule for every door: "by itself" is said only where something keeps the start.
+ * `lead`: the runner's saved seat, asked again at every look. `ferret`: a start or resume by hand (`fy new`), kept by nobody.
+ * `rounds`: `fy round start` or the app, kept by nobody. `card`: the card of a stopped task, where the owner presses Go on.
+ */
+export type MoneyNext = 'lead' | 'ferret' | 'rounds' | 'card';
+/** When it is worth asking again: a ferret is done, a spend is read (minutes), or the day has turned. */
+type MoneyWhen = 'done' | 'soon' | 'midnight';
+const NEXT_BY_HAND = {
+  done: 'when one of them is done',
+  soon: 'in a few minutes',
+  midnight: 'after midnight',
+} as const satisfies Record<MoneyWhen, string>;
+const NEXT_KEPT = {
+  done: 'It goes on by itself when one of them is done.',
+  soon: 'We check again by ourselves.',
+  midnight: 'This task can start new ferrets again after midnight.',
+} as const satisfies Record<MoneyWhen, string>;
+/** What follows a refusal, by who reads it; empty where the card says it with its own buttons. */
+export const moneyNextWords = (next: MoneyNext, when: MoneyWhen): string => {
+  if (next === 'card')
+    return when === 'done' ? 'When they are done, press Go on here.' : when === 'soon' ? '' : NEXT_KEPT[when];
+  if (next === 'lead') return NEXT_KEPT[when];
+  return `Nothing was started. Start ${next === 'rounds' ? 'the rounds' : 'it'} again ${NEXT_BY_HAND[when]}.`;
+};
+
+/** Too little is left, or the limit is reached, and a start by hand is over: nothing passes, so what to do is said. */
+export const moneyFinalByHandWords = (next: MoneyNext | undefined, scope: Scope): string => {
+  if (next !== 'ferret' && next !== 'rounds') return '';
+  const what = next === 'rounds' ? 'the rounds' : 'it';
+  return scope === 'run'
+    ? ` Nothing was started. Raise the limit or approve a spec with a higher amount, then start ${what} again.`
+    : ` Nothing was started. Start ${what} again after midnight, or raise the limit.`;
+};
 
 /**
  * A stop made BEFORE the limit was reached: the next ferret's reserve no longer fits, nobody is working, and no figure can change.
@@ -60,20 +98,19 @@ export function moneyNearSentence(scope: Scope, usedUsd: number, limitUsd: numbe
 
 /**
  * Below the limit, with room for one more ferret, but the rest is set aside for ferrets that have already started: those of OTHER runs
- * (own = false) or those of this task (own = true). `next` says what happens next: on the card of a stopped task, or to a waiting lead.
+ * (own = false) or those of this task (own = true). `next` says what happens next, by who reads it.
  */
 export function moneyKeptSentence(
   scope: Scope,
   usedUsd: number,
   limitUsd: number,
-  options: { readonly own?: boolean; readonly next?: 'card' | 'lead' } = {},
+  options: { readonly own?: boolean; readonly next?: MoneyNext } = {},
 ): string {
   const rest =
     options.own === true
       ? "The rest is set aside for this task's ferrets that have already started."
       : 'The rest is set aside for ferrets that have already started.';
-  const next =
-    options.next === undefined ? '' : ` ${options.next === 'card' ? MONEY_NEXT_ON_CARD : MONEY_NEXT_TO_LEAD}`;
+  const next = options.next === undefined ? '' : ` ${moneyNextWords(options.next, 'done')}`;
   return `${usedLine(scope, usedUsd, limitUsd)} ${rest}${next}`;
 }
 
@@ -97,11 +134,11 @@ export function moneyStopSentence(
   closed?: number,
 ): string {
   if (usedUsd >= limitUsd) return moneyLimitSentence(scope, usedUsd, limitUsd, setBy);
-  if (closed !== undefined && closed > 0 && passes !== true && limitUsd - usedUsd >= reserveFor(limitUsd))
+  if (closed !== undefined && closed > 0 && passes !== true && reservesFit(usedUsd, limitUsd))
     return moneyClosedKeptSentence(scope, usedUsd, limitUsd, closed);
   if (passes === true) return moneyKeptSentence(scope, usedUsd, limitUsd, { next: 'card' });
   // Not passing: either not even one reserve fits ("too little"), or one fits and this task's own ferrets fill the rest.
-  return limitUsd - usedUsd >= reserveFor(limitUsd)
+  return reservesFit(usedUsd, limitUsd)
     ? moneyKeptSentence(scope, usedUsd, limitUsd, { own: true, next: 'card' })
     : moneyNearSentence(scope, usedUsd, limitUsd);
 }
@@ -110,22 +147,30 @@ export function moneyStopSentence(
 export const moneyLeadEndedSentence = (name: string): string =>
   `${name} led this task and has ended. Send ${name} a message: that starts it again.`;
 
-/** A figure of a running ferret is OLD (not read for 75 seconds): it still counts as a floor, but what it spent now is not known. */
-export const moneyOldSpendSentence = spendNotReadWords;
-export const moneyOldSpendStopSentence = spendStopWords;
+/** The price list is why a figure is old or missing: say that, so the way on (Usage's price list) is the right one. */
+export const moneyPriceListSentence = (names: readonly string[]): string =>
+  `The price list could not be read, so we cannot say what ${nameList(names)} ${names.length > 1 ? 'have' : 'has'} spent.`;
 /**
  * A SETTLED floor: a ferret went on in a new conversation, so what it spent before is not counted and never will be. It does not pass by
  * itself and asking again changes nothing: the words say that, and the stop (or the closing of its membership) is the way on.
  */
-export const moneySettledHoldSentence = (name: string): string =>
-  `${name} went on in a new conversation, so we cannot say exactly what it spent. No new ferret may start.`;
-export const moneySettledStopSentence = (name: string): string =>
-  `Stopped: ${name} went on in a new conversation, so we cannot say exactly what it spent.`;
-/** The card, while the stopped member's last costs are not counted yet: nothing to press, and the button comes by itself. */
+export const moneySettledHoldSentence = (names: readonly string[]): string =>
+  `${nameList(names)} went on in a new conversation, so we cannot say exactly what ${names.length > 1 ? 'they' : 'it'} spent. No new ferret may start.`;
+export const moneySettledStopSentence = (names: readonly string[]): string =>
+  `Stopped: ${nameList(names)} went on in a new conversation, so we cannot say exactly what ${names.length > 1 ? 'they' : 'it'} spent.`;
+/** The task, while the stopped member's last costs are not counted yet: nothing to press, and the button comes by itself. */
 export const MONEY_SETTLED_WAIT = 'Go on is possible in about 5 minutes, when its last costs are counted.';
-/** The price list is why the figure is old: say that, so the way on (Usage's price list) is the right one. */
 export const moneyPriceListStopSentence = (names: readonly string[]): string =>
   `Stopped: the price list could not be read, so we cannot say what ${nameList(names)} ${names.length > 1 ? 'have' : 'has'} spent.`;
+
+/**
+ * A member started agents inside its own harness: what they spent is not in any transcript Ferretry reads. The way on is named: take
+ * the ferret out of the run, or press Go on.
+ */
+export const moneyInnerAgentsStopSentence = (names: readonly string[]): string =>
+  `Stopped: ${nameList(names)} started agents of its own, and we cannot see what they spent. Take ${names.length > 1 ? 'them' : 'it'} out of this run, then press Go on.`;
+export const moneyInnerAgentsSentence = (names: readonly string[]): string =>
+  `${nameList(names)} started agents of its own, and we cannot see what they spent. No new ferret may start until that is settled.`;
 
 export const MONEY_RAISE_LIMIT = 'Or ask a ferret to raise the limit: you confirm it here in the app.';
 
@@ -162,6 +207,6 @@ export function moneyScopeLabel(
         ? 'this task'
         : scope === 'project-day'
           ? 'this project'
-          : 'all loops on this machine';
+          : 'all loops on this computer';
   return `The limit for ${owner}${scope === 'run' ? '' : ' a day'}.`;
 }

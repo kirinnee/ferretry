@@ -426,7 +426,12 @@ export type SessionSpend =
       readonly outputTokens: number;
       readonly cost: ContextCost;
     }
-  | { readonly status: 'pending' | 'unreadable'; readonly note: string };
+  | {
+      readonly status: 'pending' | 'unreadable';
+      readonly note: string;
+      /** Why there is no figure at all, by the same names: `price-list` when nothing was read yet because the prices could not be. */
+      readonly incompleteBecause?: IncompleteBecause;
+    };
 
 export const CONTEXT_ESTIMATED_FIELDS: readonly string[] = [
   'turns[].items[].tokens',

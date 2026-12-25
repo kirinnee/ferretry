@@ -206,7 +206,7 @@ request in flight: each check judges what the check before it asked to be read. 
 
 **What it does not count, declared:**
 
-- **Sub-agents are not counted yet.** A sub-agent's own transcript is not read; it was 3 to 7 percent of the cost in a sample
+- **Sub-agents are not counted yet for a login’s budget.** (A loop run holds them back and notices them: `docs/loops-money.md`.) A sub-agent's own transcript is not read; it was 3 to 7 percent of the cost in a sample
   of real conversations. The budget page says so.
 - **Other machines.** Each daemon meters and enforces only its own ferrets. The same login used on three machines can
   spend up to three times its budget. The app says so on every budget ("Spent on <machine>").

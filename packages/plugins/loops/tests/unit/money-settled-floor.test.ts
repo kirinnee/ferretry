@@ -6,7 +6,7 @@ import { DEFAULT_MACHINE_LOOP_CEILING, DEFAULT_PROJECT_LOOP_SETTINGS, effectiveL
 import { elapse, moneyWorld } from '../support/money-world.ts';
 
 /**
- * D1. A ferret that went on in a NEW conversation has a settled floor: Usage reads it to its end and says so (`settled`), and the part
+ * D1. A ferret that went on in a NEW conversation has a settled floor: Usage reads it to its end and says so (`incompleteBecause`), and the part
  * before the new conversation never comes back. It is told apart from "not read yet" by Usage's own word, never by its sentence. It is
  * still UNKNOWN: starts are refused, and the run stops after the same five minutes. What differs: it does not pass by itself, its words
  * are true, the card does not offer "Read again", and Go on is possible by itself once the stopped member's last figure is closed.
@@ -102,7 +102,7 @@ test('D1: after the stop Go on becomes possible by itself when the last figure i
   // The stopped member's last costs are not counted yet: nothing to press, and the card says why instead of "Read again".
   const waiting = await w.money.snapshot('F12');
   expect(waiting.allowAvailable).toBe(false);
-  expect(waiting.refusal).toMatchObject({ kind: 'unknown', settled: true });
+  expect(waiting.refusal).toMatchObject({ kind: 'unknown', because: 'earlier-conversation' });
   expect(waiting.refusal?.passes).toBeUndefined();
   const stop = (await w.store.stops())[0];
   if (stop === undefined) throw new Error('no stop');
@@ -151,4 +151,67 @@ test('D1: /clear at $5, then $4: the floor stays $5, so the day counts at least 
   await w.add('helper', 0.6);
   await w.money.tick();
   expect((await w.store.stops())[0]?.sentence).toContain('Used $5.60');
+});
+
+test('S1: a settled floor is final only for its own run: the start of ANOTHER task passes by itself and is not promised a time', async () => {
+  const w = await named(false);
+  const mine = w.records.get('builder');
+  if (mine === undefined) throw new Error('no builder');
+  // peggie belongs to the task F30, which is not the run that asks.
+  w.records.set('elsewhere', {
+    ...mine,
+    id: 'elsewhere' as never,
+    name: 'peggie',
+    loopRun: { task: 'F30', generation: 1 },
+  });
+  await w.store.admit({
+    id: 'elsewhere',
+    task: 'F30',
+    generation: 1,
+    project: w.run.project,
+    startedAt: w.r.fakes.now,
+    endedAt: null,
+    live: true,
+  });
+  w.spends.set('elsewhere', floor(2, w.r.fakes.now, true));
+  w.spends.set('builder', { ...floor(1, w.r.fakes.now, false), status: 'read' } as SessionSpend);
+  const answer = await w.money.check(w.run, true);
+  expect(answer.kind).toBe('refuse');
+  if (answer.kind === 'allow') return;
+  expect(answer.refusal).toMatchObject({ kind: 'unknown', passes: true });
+  expect(answer.refusal).not.toHaveProperty('because');
+  expect(answer.sentence).not.toContain('new conversation');
+  expect(answer.sentence).toContain('We do not know yet what peggie has spent');
+});
+
+test('S2: what a person can settle is said before a settled floor: a model without a price is named, not the new conversation', async () => {
+  const w = await named(true);
+  const mine = w.records.get('builder');
+  if (mine === undefined) throw new Error('no builder');
+  w.records.set('second', { ...mine, id: 'second' as never, name: 'nova' });
+  await w.store.admit({
+    id: 'second',
+    task: w.run.task,
+    generation: w.run.generation,
+    project: w.run.project,
+    startedAt: w.r.fakes.now,
+    endedAt: null,
+    live: true,
+  });
+  w.spends.set('second', {
+    status: 'read',
+    readAtMs: w.r.fakes.now,
+    turns: 1,
+    calls: 1,
+    inputTokens: 1,
+    cachedInputTokens: 0,
+    outputTokens: 1,
+    cost: { usdMicros: 500_000, unpricedCalls: 1, why: 'The model invented-x has no price.' },
+  } as SessionSpend);
+  const answer = await w.money.check(w.run, true);
+  expect(answer.kind).toBe('refuse');
+  if (answer.kind === 'allow') return;
+  expect(answer.sentence).toContain('nova');
+  expect(answer.sentence).toContain('has no price');
+  expect(answer.sentence).not.toContain('new conversation');
 });

@@ -99,7 +99,7 @@ describe('C: a run whose own ferrets all left is not waited for', () => {
 });
 
 describe('F1b / F3c: a day limit', () => {
-  const tight = { ...limits, projectUsdPerDay: { ...limits.projectUsdPerDay, value: 10 } };
+  const tight = { ...limits, projectUsdPerDay: { value: 10, setBy: 'project' as const } };
   test('F1b: just under a DAY limit only THIS run stops (the stop is for this run, the others go on to their own turn)', () => {
     const result = decideMoney(input({ limits: tight, sessions: [member('a', 9.2, { task: 'F99' })] }));
     expect(result.kind).toBe('stop');

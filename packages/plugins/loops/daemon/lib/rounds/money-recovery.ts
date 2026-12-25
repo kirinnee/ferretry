@@ -122,17 +122,25 @@ export function moneyRecovery(input: {
               sentence = !facts.specApproved
                 ? 'Waiting for a new spec. When it is approved, press Go on here.'
                 : `The task is ${board.stage ?? 'not available'}. Leave it stopped.`;
+            } else if (money.allowAvailable && (stop.because === 'record-unread' || stop.because === 'inner-agents')) {
+              sentence = money.sentence; // what the stop said to do is done
             } else if (!money.allowAvailable) {
               sentence = money.sentence;
-              if (money.sentence === 'Stopping. This takes a few seconds.') recovery = 'stopping';
-              else if (money.refusal?.kind === 'unknown' && money.refusal.settled === true) {
+              if (money.stopping === true) recovery = 'stopping';
+              else if (money.refusal?.kind === 'unknown' && money.refusal.because === 'earlier-conversation') {
                 // A settled floor: nothing to read again. The stopped member's last costs close by themselves, and then Go on appears.
                 recovery = 'settled';
                 sentence = MONEY_SETTLED_WAIT;
               } else if (money.refusal?.kind === 'unknown') {
                 recovery = 'unknown';
-                sentence =
-                  'We could not read what this task spent, so it stopped. Open Usage to see why, then press Read again.';
+                // One place for the words of a stop: the item, the message to the lead and this card say the SAME stored sentence, and only
+                // the way on is added here. A ferret that left without a figure is never read again: "Read again" would be a lie.
+                if (money.refusal.because === 'inner-agents') sentence = stop.sentence;
+                else if (money.refusal.because === 'record-unread' || money.refusal.because === 'cannot-end') {
+                  // Usage has nothing to show for it: the sentence says the way on by itself.
+                  if (stop.because === 'record-unread') sentence = stop.sentence;
+                } else if (money.refusal.because !== 'left-unread')
+                  sentence = `${stop.scope === 'unknown' ? stop.sentence : 'We could not read what this task spent.'} Open Usage to see why, then press Read again.`;
               } else if (money.refusal?.kind === 'later') {
                 recovery = money.refusal.scope === undefined ? 'count' : 'day';
                 const used = money.refusal.usedUsd;

@@ -6,6 +6,9 @@ import { SKILLS_FOLDER, type HarnessFacts } from '@ferretry/core-ferrets/contrac
  */
 export const CODEX_FACTS: HarnessFacts = {
   displayName: 'Codex',
+  // Its launch switches `multi_agent` and `multi_agent_v2` off for a loop member (proven on the real 0.170.0 against a made-up model).
+  agentsInside: 'held',
+  spendLive: true,
   instructionFile: 'AGENTS.md',
   skillsDir: SKILLS_FOLDER,
   mcp: { format: 'toml', file: 'config.toml' },

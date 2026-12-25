@@ -731,3 +731,41 @@ describe('Ferretry’s message channel in a launch (the pure parts)', () => {
     should(off).not.containEql(FLAG);
   });
 });
+
+describe('a loop member’s extra --disallowed-tools flag (Claude adds repeated list flags up: measured on 2.1.353)', () => {
+  const base = {
+    binary: '/bin/claude',
+    home: '/home/x',
+    permissionMode: 'auto',
+    conversation: { kind: 'new', id: 'c1' },
+  } as const;
+  const lists = (argv: readonly string[]): string[] => argv.filter(word => word.startsWith('--disallowed'));
+
+  it('an ordinary ferret’s command line is the one it always had: the plain question flag and nothing else of the kind', () => {
+    should(lists(launchCommand({ ...base }))).eql([CLAUDE_NO_QUESTIONS_FLAG]);
+    should(lists(launchCommand({ ...base, holdAgents: false }))).eql([CLAUDE_NO_QUESTIONS_FLAG]);
+    should(launchCommand({ ...base, holdAgents: false })).eql(launchCommand({ ...base }));
+  });
+
+  it('a loop member holds back every tool that starts agents in ONE more flag, beside the question flag', () => {
+    should(lists(launchCommand({ ...base, holdAgents: true }))).eql([
+      CLAUDE_NO_QUESTIONS_FLAG,
+      '--disallowed-tools=Agent,Task,Workflow,RemoteTrigger',
+    ]);
+  });
+
+  it('the owner’s own words are never read, split or replaced: they stand as they were, brackets and all', () => {
+    const own = { ...base, flags: ['--disallowed-tools=Bash(git push *),Write', '--disallowedTools=Bash(a,b)'] };
+    should(lists(launchCommand({ ...own, holdAgents: true }))).eql([
+      '--disallowed-tools=Bash(git push *),Write',
+      '--disallowedTools=Bash(a,b)',
+      CLAUDE_NO_QUESTIONS_FLAG,
+      '--disallowed-tools=Agent,Task,Workflow,RemoteTrigger',
+    ]);
+    should(lists(launchCommand({ ...own }))).eql([
+      '--disallowed-tools=Bash(git push *),Write',
+      '--disallowedTools=Bash(a,b)',
+      CLAUDE_NO_QUESTIONS_FLAG,
+    ]);
+  });
+});

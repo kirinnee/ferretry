@@ -32,7 +32,7 @@ describe('the record', () => {
 
   test('a wait without an end is told: open-told and person rows never have told nobody', () => {
     for (const [key, row] of rows)
-      if (row.end === 'open-told' || row.end === 'person') {
+      if (row.end === 'open-told' || row.end === 'person' || row.end === 'midnight') {
         if (row.owed === undefined) expect(row.told, key).not.toBe('nobody');
       }
   });
@@ -89,11 +89,14 @@ test('a: the words of a stop row are the words the program says (the table is no
   const { moneyKeptSentence, moneyNearSentence, moneyClosedKeptSentence } = await import(
     '../../contract/money-words.ts'
   );
-  const { spendNotReadWords } = await import('../../contract/ferret-words.ts');
+  const { spendNeverReadWords, spendNotReadWords, spendStopWords } = await import('../../contract/ferret-words.ts');
   expect(moneyNearSentence('run', 2.8, 3)).toMatch(ROUND_WAITS['too-little-left'].words);
   expect(moneyClosedKeptSentence('task-day', 3.6, 5, 2)).toMatch(ROUND_WAITS['too-little-left'].words);
   expect(moneyKeptSentence('project-day', 8.1, 10, { next: 'lead' })).toMatch(ROUND_WAITS['others-reserve'].words);
   expect(`No new ferret may start until spend is known. ${spendNotReadWords(['peggie'])}`).toMatch(
-    ROUND_WAITS['spend-unknown'].words,
+    ROUND_WAITS['other-unknown'].words,
   );
+  expect(spendNeverReadWords(['peggie'])).toMatch(ROUND_WAITS['left-unread'].words);
+  // Nobody is told of the run's own unread ferret: the words of that row are those of the stop that ends it.
+  expect(spendStopWords(['peggie'])).toMatch(ROUND_WAITS['spend-unknown'].words);
 });
