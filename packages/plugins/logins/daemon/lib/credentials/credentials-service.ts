@@ -545,6 +545,8 @@ export interface FleetCredentialsServiceDeps {
   accountIds?(
     source: CredentialEmailSource,
   ): Promise<{ readonly accountUuid: string; readonly organizationUuid: string } | undefined>;
+  /** The two ids of the terminal's own Claude account (a `store: host` login has no account file of Logins' to read). Absent where nothing gives them. */
+  hostAccountIds?(): Promise<{ readonly accountUuid: string; readonly organizationUuid: string } | undefined>;
   /** The organisation type a Claude login's account file records (non-secret), when it does. Absent where nothing reads it. */
   organizationType?(source: CredentialEmailSource): Promise<string | undefined>;
   /** This machine's name, as the sign-out sentence says it. */
@@ -815,7 +817,13 @@ export class FleetCredentialsService {
   async accountIds(
     id: string,
   ): Promise<{ readonly accountUuid: string; readonly organizationUuid: string } | undefined> {
-    const source = this.deps.catalog.emailSource(await this.deps.catalog.entry(id));
+    const entry = await this.deps.catalog.entry(id);
+    const source = this.deps.catalog.emailSource(entry);
+    // The terminal's own Claude login: its account file lies outside Logins' own folder, so Runtimes (which opens it already) names the ids.
+    if (entry.credential.store === 'host')
+      return source !== undefined && isHarness(source, 'claude')
+        ? await this.deps.hostAccountIds?.().catch(() => undefined)
+        : undefined;
     return source === undefined || this.deps.accountIds === undefined
       ? undefined
       : await this.deps.accountIds(source).catch(() => undefined);

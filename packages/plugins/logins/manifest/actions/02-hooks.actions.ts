@@ -5,6 +5,7 @@ import {
   LOGIN_KINDS,
   LoginsBudget,
   LoginsHarnessPrograms,
+  LoginsHostAccount,
   LoginsQuota,
   LoginsRequestReminders,
   LoginsToolRenewals,
@@ -20,6 +21,8 @@ export default fragment({
     // The reminder asking ahead leaves to a sender: Agenda answers (`LoginsRequestReminders`); with no provider none is sent.
     offers: [
       { hook: LoginsUsedBy },
+      // The two account ids of the terminal's own sign-in, for a move onto it: Runtimes answers (it already opens that file).
+      { hook: LoginsHostAccount },
       // Where each harness's program is now: Claude Code and Codex answer with the lookup their own starts use.
       { hook: LoginsHarnessPrograms },
       { hook: LoginsBudget },

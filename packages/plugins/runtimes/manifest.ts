@@ -5,6 +5,7 @@ import {
   LoginChangesPort,
   LoginEnvImportPort,
   LoginsPort,
+  LoginsHostAccount,
   LoginsUsedBy,
   MISSING_TOOL_SLOT,
   ModelsChanged,
@@ -531,6 +532,8 @@ export default definePlugin({
   hooks: {
     takes: [
       { hook: LoginsUsedBy, key: 'runtimes' },
+      // Logins asks for the two account ids of the terminal's own sign-in, for a move onto it; this plugin already opens that file.
+      { hook: LoginsHostAccount, key: 'runtimes' },
       { hook: AutoResumeDecide },
       // A start's own compaction trigger is judged against its model's window; the launch carries the login's trigger.
       { hook: StartDecide },

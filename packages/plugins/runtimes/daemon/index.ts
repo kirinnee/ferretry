@@ -61,6 +61,7 @@ import {
   RepairOwner,
   repairRequester,
 } from './host-assembly.ts';
+import { accountIdsOfAccountDocument } from './lib/account-ids.ts';
 import { organizationTypeOfAccountDocument } from './lib/account-organization-type.ts';
 import { loginOrganizationType } from './lib/login-organization-type.ts';
 import { ownRuleParts } from './lib/own-rules.ts';
@@ -849,6 +850,10 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
               }),
             },
           ],
+          // The two ids of the terminal's own Claude account, read from the file this plugin already opens; only the two, by shape.
+          'logins.host-account:runtimes': {
+            ids: async () => accountIdsOfAccountDocument(await assembly.hostClaudeAccount?.()),
+          },
           'logins.used-by:runtimes': loginUsers(
             () => config.collection(runtimeItems),
             async change => {
