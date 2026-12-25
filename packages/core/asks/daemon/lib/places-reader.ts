@@ -69,7 +69,8 @@ export class PlacesReader implements PlacesApi {
       const all = await Promise.all(
         asked.map(async ({ id, answer }): Promise<readonly Told<T>[]> => {
           const told = await Promise.race([
-            answer.then(
+            // A plugin that answers at once, with no promise, is heard too.
+            Promise.resolve(answer).then(
               value => ({ value }),
               (error: unknown) => ({ error }),
             ),

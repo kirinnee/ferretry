@@ -26,7 +26,9 @@ const spec = (record: TriageRecord, intro = 'said'): string =>
   ].join('\n');
 
 /** The spec's wiring with a made-up plugin that adds `lines` to a plan and `sentences` after the owner's yes. */
-const rig = (lines: readonly PlacePlanLine[], sentences: readonly string[] = []) => {
+const rig = (given: readonly PlacePlanLine[], sentences: readonly string[] = []) => {
+  /** What the plugin says now; a test changes it between two versions. */
+  const plugin = { lines: given };
   const record = triage();
   const world = workWorld([
     boardTask({
@@ -44,7 +46,7 @@ const rig = (lines: readonly PlacePlanLine[], sentences: readonly string[] = [])
     places: {
       planLines: async plan => {
         asked.push(plan);
-        return lines.map(line => ({ ...line, by: 'shelves' }));
+        return plugin.lines.map(line => ({ ...line, by: 'shelves' }));
       },
       says: async one => {
         said.push(one);
@@ -72,7 +74,7 @@ const rig = (lines: readonly PlacePlanLine[], sentences: readonly string[] = [])
     },
   });
   const markdown = () => world.store.cards.get(F1)?.work?.spec?.markdown ?? '';
-  return { asked, said, told, raised, record, wiring, markdown };
+  return { plugin, asked, said, told, raised, record, wiring, markdown };
 };
 
 describe('what other plugins add to a plan, at the moment it is written', () => {
@@ -88,6 +90,15 @@ describe('what other plugins add to a plan, at the moment it is written', () => 
     await wiring.service.write(F1, { markdown: markdown() }, OWNER);
     should(asked[1]?.version).equal(2);
     should(markdown().split(ADDED_SECTION)).have.length(2);
+  });
+
+  it('should leave the plan with the version that no longer has it, and so its decision too', async () => {
+    const { plugin, wiring, record, markdown } = rig([REACHES]);
+    await wiring.service.write(F1, { markdown: spec(record) }, OWNER);
+    plugin.lines = [];
+    const answer = await wiring.service.write(F1, { markdown: markdown() }, OWNER);
+    should(markdown()).not.containEql(REACHES.text);
+    should(answer.approval.reasons.map(reason => reason.code)).not.containEql('new-decision');
   });
 
   it('should leave the stored text as it was written when no plugin adds a line', async () => {
