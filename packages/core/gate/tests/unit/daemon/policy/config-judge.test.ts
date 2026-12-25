@@ -9,8 +9,9 @@ import {
   remedyRef,
   STEP_UP_ACTS,
 } from '../../../../contract/index.ts';
+import { holder } from '../../../../contract/testing/index.ts';
 import { CLIENT_HEADER, SESSION_ID_HEADER } from '../../../../daemon/lib/api/admission.ts';
-import { judgeLooseningWrite } from '../../../../daemon/lib/policy/config-judge.ts';
+import { judgeAgentCall, judgeLooseningWrite } from '../../../../daemon/lib/policy/config-judge.ts';
 import {
   ADMIN,
   admit,
@@ -18,6 +19,7 @@ import {
   descriptor,
   FERRET,
   FERRET_TOKEN,
+  later,
   local,
   WARDEN,
   type World,
@@ -369,5 +371,76 @@ describe('W0-9 an added or changed account default takes effect only on the rout
     const w = world();
     const standing = standingOf(w, atMachine);
     expect(claimEveryCallerProof(standing, STEP_UP_ACTS.approveAccountDefault, `ad_${'a'.repeat(24)}`)).toBe(false);
+  });
+});
+
+describe('the call in progress is a person, for a def that holds something for agents (judgeAgentCall)', () => {
+  const asked = (actor: Actor, standing: CallStanding | undefined): ConfigWriteJudgement => ({
+    plugin: 'mcp',
+    path: 'mcp/tool.yaml',
+    removal: false,
+    sentences: [],
+    agentCall: true,
+    actor,
+    ...(standing === undefined ? {} : { standing }),
+  });
+
+  test('the admin token at the machine is a person: nothing is claimed, so no passkey is spent; a relayed one is governed and holds', () => {
+    const w = world();
+    expect(judgeAgentCall(asked('owner-tools', standingOf(w, atMachine)))).toBe('apply');
+    const relayed = standingOf(w, { bearer: ADMIN, arrival: carried(), headers: { [CLIENT_HEADER]: 'cli' } });
+    expect(judgeAgentCall(asked('owner-tools', relayed))).toBe('hold');
+  });
+
+  test('a signed-in device is a person', () => {
+    const w = world();
+    w.enrol('phone');
+    expect(judgeAgentCall(asked('owner-viewer', standingOf(w, { device: 'phone' })))).toBe('apply');
+  });
+
+  test('odd standings hold: no governance, no credential, a connector, an unknown token class', () => {
+    const w = world();
+    const machine = standingOf(w, atMachine);
+    const odd = (patch: Record<string, unknown>): CallStanding => ({ ...machine, ...patch }) as CallStanding;
+    expect(judgeAgentCall(asked('owner-tools', odd({ governance: undefined })))).toBe('hold');
+    expect(judgeAgentCall(asked('owner-tools', odd({ credential: undefined })))).toBe('hold');
+    expect(judgeAgentCall(asked('owner-tools', odd({ credential: { kind: 'anonymous' } })))).toBe('hold');
+    expect(
+      judgeAgentCall(
+        asked('owner-tools', odd({ credential: { kind: 'authenticated', tokenClass: 'connector', grant: 'g' } })),
+      ),
+    ).toBe('hold');
+    expect(
+      judgeAgentCall(asked('owner-tools', odd({ credential: { kind: 'authenticated', tokenClass: 'mystery' } }))),
+    ).toBe('hold');
+    expect(
+      judgeAgentCall(asked('owner-tools', odd({ credential: { kind: 'authenticated', tokenClass: 'warden' } }))),
+    ).toBe('hold');
+  });
+
+  test('through Gate: a device revoked or locked since admission holds, a standing one applies, a job holds', () => {
+    const w = world();
+    w.enrol('phone');
+    const standing = standingOf(w, { device: 'phone' });
+    const ask = (s: CallStanding | undefined): 'apply' | 'hold' =>
+      w.gate.judgeConfigWrite({ ...asked('owner-viewer', s) });
+    expect(ask(standing)).toBe('apply');
+    expect(ask(undefined)).toBe('hold');
+    w.now = later(w.now, 3 * 60 * 60 * 1000);
+    expect(ask(standing)).toBe('hold');
+    const v = world();
+    v.enrol('tablet');
+    const live = standingOf(v, { device: 'tablet' });
+    v.devices.revoke(holder('tablet'));
+    expect(v.gate.judgeConfigWrite({ ...asked('owner-viewer', live) })).toBe('hold');
+  });
+
+  test('a ferret’s own credential, the Warden, a job with no standing: all hold', () => {
+    const w = world();
+    expect(judgeAgentCall(asked('ferret', standingOf(w, atMachine)))).toBe('hold');
+    expect(judgeAgentCall(asked('warden', standingOf(w, atMachine)))).toBe('hold');
+    expect(judgeAgentCall(asked('owner-tools', undefined))).toBe('hold');
+    const ferret = standingOf(w, { bearer: FERRET_TOKEN, arrival: local(true) });
+    expect(judgeAgentCall(asked('owner-tools', ferret))).toBe('hold');
   });
 });

@@ -27,6 +27,8 @@ export interface TaskFacts {
   readonly task: string;
   /** The task's own title, for the words the owner reads. */
   readonly title?: string | undefined;
+  /** The branch the task keeps (its link: `fy task link <task> --branch <name>`), or `undefined` when it keeps none. */
+  readonly branch?: string | undefined;
   readonly project: string;
   /** The task's own stage (`work`, `built`, `superseded`...); `undefined` for a task with no work block (a legacy task). */
   readonly stage: string | undefined;
@@ -144,6 +146,15 @@ export interface RoundFerrets {
 export interface RoundGit {
   /** The commit the lead's folder's work is on now (a full lower-case sha), or why it could not be read. */
   head(lead: string, folder: string): Promise<Result<string, string>>;
+  /**
+   * Where `sha` lives, read from git now: whether a remote branch holds it and whether the main branch does. A fact git could not
+   * answer is left out (never guessed). Optional: a git that cannot say answers nothing and the lead is told nothing of it.
+   */
+  placed?(
+    lead: string,
+    folder: string,
+    sha: string,
+  ): Promise<{ readonly pushed?: boolean; readonly mainHas?: boolean }>;
 }
 
 export interface RoundCi {
