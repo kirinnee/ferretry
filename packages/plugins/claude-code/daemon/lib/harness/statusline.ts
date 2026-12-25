@@ -1,0 +1,65 @@
+/**
+ * THE STATUS LINE A FERRET'S CLAUDE IS LAUNCHED WITH: it hands the subscription's usage number to Ferretry.
+ *
+ * Claude calls its `statusLine.command` after every turn with the turn's JSON on stdin (`rate_limits` included). The command
+ * built here records that block as the login's passive reading by running `fy statusline`, and runs the person's OWN status
+ * line command with the same stdin, so what they see is what they saw before (the same output; the exit code is theirs).
+ *
+ * THE LOGIN IS BAKED IN BY THE DAEMON, from the launch it is making, in the command's own environment. It never comes from
+ * the ferret's environment or from the payload, so a ferret cannot name another login by what it sets or says. (A login's own
+ * environment cannot carry it: the kernel drops every `FY_` name from it.)
+ *
+ * THE LOAD: Claude calls the line often and every call would start a program. A small stamp file (the epoch second of the last
+ * start, in the ferret's own home, never in the person's `~/.claude`) lets at most one `fy` start through per 30 seconds; the
+ * person's own line runs every time regardless. Any fault reading or writing the stamp lets the start through: the number is
+ * a convenience, the line is never held back for it.
+ */
+
+/** The name of the stamp file, beside the other files of the ferret's home. */
+export const USAGE_STAMP_FILE = 'usage-stamp';
+
+/** The fewest seconds between two starts of `fy` for one ferret. */
+export const USAGE_MIN_SECONDS = 30;
+
+const quote = (value: string): string => `'${value.replaceAll("'", `'\\''`)}'`;
+
+export interface UsageStatusLineInput {
+  /** The `fy` executable, as the tools server is run. */
+  readonly fyCommand: string;
+  /** The login this ferret was started on: the one the daemon resolved for the launch. */
+  readonly login: string;
+  /** The absolute path of the stamp file. */
+  readonly stamp: string;
+  /** The person's own status line command, when their settings name one. */
+  readonly own?: string | undefined;
+}
+
+/** The `statusLine` setting: a shell command (Claude runs it through `sh`). */
+export function usageStatusLine(input: UsageStatusLineInput): { readonly type: 'command'; readonly command: string } {
+  const own = input.own?.trim() ?? '';
+  const chain = own === '' ? '' : ` --then ${quote(own)}`;
+  // Throttled: only the person's own line runs (its stdin and exit code pass through), or nothing when they have none.
+  const skipped = own === '' ? 'cat >/dev/null' : `exec sh -c ${quote(own)}`;
+  const command = [
+    `S=${quote(input.stamp)}`,
+    'N=$(date +%s)',
+    'L=$(cat "$S" 2>/dev/null)',
+    'case "$L" in ""|*[!0-9]*) L=0;; esac',
+    `if [ $((N-L)) -ge ${USAGE_MIN_SECONDS} ] || [ $((N-L)) -lt 0 ]; then`,
+    'echo "$N" >"$S" 2>/dev/null',
+    `FY_CREDENTIAL=${quote(input.login)} exec ${quote(input.fyCommand)} statusline${chain}`,
+    'else',
+    skipped,
+    'fi',
+  ].join('\n');
+  return { type: 'command', command };
+}
+
+/** The `statusLine.command` a settings document names, when it names one. */
+export function ownStatusLineCommand(document: unknown): string | undefined {
+  if (typeof document !== 'object' || document === null) return undefined;
+  const line = (document as { statusLine?: unknown }).statusLine;
+  if (typeof line !== 'object' || line === null) return undefined;
+  const { command } = line as { command?: unknown };
+  return typeof command === 'string' && command.trim() !== '' ? command : undefined;
+}
