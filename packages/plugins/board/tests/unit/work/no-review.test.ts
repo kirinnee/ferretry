@@ -13,7 +13,12 @@ import {
 } from '../../../daemon/lib/work/no-review-service.ts';
 import type { RoundsHere } from '../../../daemon/lib/work/no-rounds.ts';
 import type { RealChange } from '../../../daemon/lib/work/real-change.ts';
-import type { NoRoundsWhy, ReviewStanding } from '../../../daemon/lib/work/review-gate.ts';
+import {
+  type NoRoundsWhy,
+  type ReviewStanding,
+  reviewRefusal,
+  unreviewedDoneWords,
+} from '../../../daemon/lib/work/review-gate.ts';
 import { APPROVED_SPEC, workTask } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
 
@@ -129,6 +134,55 @@ describe('no review can run here: what the owner is asked', () => {
       should(world.raised).be.empty();
       should(service.owned(id)).equal(why);
     }
+  });
+
+  describe('with the real gate reading the note the service keeps (a done, then the move to built)', () => {
+    /** What the gate reads: no pass, and the reason only while the service holds its note. */
+    const gate = (
+      world: { task: Task | undefined },
+      service: NoReviewService,
+    ): { refusal: string | null; done: string | null } => {
+      const noRounds = service.owned(id);
+      const standing: ReviewStanding = noRounds === undefined ? { kind: 'none' } : { kind: 'none', noRounds };
+      return {
+        refusal: reviewRefusal(world.task as Task, 'built', standing),
+        done: unreviewedDoneWords(world.task as Task, standing),
+      };
+    };
+    const tinyRig = () => {
+      const made = rig({ work: { ...workTask({ spec: APPROVED_SPEC }).work, triage: triage({ size: 'tiny' }) } });
+      // The standing the rig hands in follows the note, as the real marks do.
+      return made;
+    };
+
+    it('should let the move to built through at the first try after a done', async () => {
+      const { world, service } = tinyRig();
+      world.standing = { kind: 'none', noRounds: 'no-git' };
+      await service.beforeRefusal(id); // the done
+      should(gate(world, service).refusal).equal(null);
+    });
+
+    it('should say the same words after a done said twice, and refuse nothing in between', async () => {
+      const { world, service } = tinyRig();
+      world.here = none('no-git');
+      await service.beforeRefusal(id);
+      const first = gate(world, service);
+      world.standing = { kind: 'none', noRounds: service.owned(id) as NoRoundsWhy };
+      await service.beforeRefusal(id);
+      const second = gate(world, service);
+      should(second).eql(first);
+      should(first.refusal).equal(null);
+      should(first.done).containEql('it needs none: finish it with');
+      should(service.owned(id)).equal('no-git');
+    });
+
+    it('should let the move through with no done before it, as before', async () => {
+      const { world, service } = tinyRig();
+      world.here = none('one-runtime');
+      await service.beforeMove(id, { stage: 'built', reason: 'checked' }, FERRET);
+      should(gate(world, service).refusal).equal(null);
+      should(service.owned(id)).equal('one-runtime');
+    });
   });
 
   it('should ask for a small task as before, with one runtime', async () => {

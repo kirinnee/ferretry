@@ -278,7 +278,7 @@ describe('a tiny, clear task where no review can run goes straight on, with no l
     for (const noRounds of ['one-runtime', 'no-git', 'empty-part'] as const) {
       should(reviewRefusal(tiny(), 'built', { kind: 'none', noRounds })).equal(null);
       should(unreviewedDoneWords(tiny(), { kind: 'none', noRounds })).equal(
-        'no review can run here and it needs none: finish it with `fy task stage F12 built --reason "<what you checked>"`',
+        'no review can run here and it needs none: finish it with `fy task stage F12 built --reason "<what you checked>"`. If the owner asked for a loop, say on your result item why none could run: "You asked for a loop. None could run: <why>."',
       );
     }
   });

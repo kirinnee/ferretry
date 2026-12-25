@@ -6,7 +6,7 @@ import type { UnreviewedAsks } from './adapters/unreviewed-asks.ts';
 import type { AlertAbout, TranscriptEvent } from './lib/board/index.ts';
 import { type OwnItem, parseResultEntry, resultWords } from './lib/work/job-result.ts';
 import { ResultService } from './lib/work/job-result-service.ts';
-import type { ReviewStanding } from './lib/work/review-gate.ts';
+import type { NoRoundsWhy, ReviewStanding } from './lib/work/review-gate.ts';
 import type { WorkPorts } from './lib/work/stage-service.ts';
 import { inWords } from './unreviewed-wiring.ts';
 
@@ -27,6 +27,8 @@ export interface ResultNeeds {
   readonly withoutLoop?: (task: Task) => Promise<boolean>;
   /** Whether the OWNER's own word on this task is "loop: yes"; absent: nobody decides that here. */
   readonly ownerAskedLoop?: (task: Task) => Promise<boolean>;
+  /** Why no review can run for a task, read now from the folder and the runtimes (never from what the gate remembered while it was at work); `undefined`: one can, or nobody can say. */
+  readonly whyNoRounds?: (task: Task) => Promise<NoRoundsWhy | undefined>;
   readonly ferrets: Pick<FerretsApi, 'get'>;
   readonly tail: (ferret: string, limit: number) => Promise<readonly TranscriptEvent[]>;
   readonly find: Pick<AsksApiV2, 'find' | 'readAgenda'>;
@@ -72,8 +74,7 @@ export function resultWiring(needs: ResultNeeds) {
     // He asked for a loop and none can run (one runtime, no git): the item says that, not only "Finished without a loop.".
     askedLoopNone: async task => {
       if (!((await needs.ownerAskedLoop?.(task)) ?? false)) return undefined;
-      const standing = await needs.standing(task);
-      return standing.kind === 'none' ? standing.noRounds : undefined;
+      return await needs.whyNoRounds?.(task);
     },
     reviewed: async task => {
       const standing = await needs.standing(task);

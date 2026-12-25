@@ -2,7 +2,7 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import type { Task, TaskId } from '../../../contract/index.ts';
 import { type ResultNeeds, resultWiring } from '../../../daemon/job-result-wiring.ts';
-import type { NoRoundsWhy, ReviewStanding } from '../../../daemon/lib/work/review-gate.ts';
+import type { NoRoundsWhy } from '../../../daemon/lib/work/review-gate.ts';
 import { workTask } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
 
@@ -35,14 +35,16 @@ const JOB: Task = workTask(
 
 const raised = async (
   asked: boolean | undefined,
-  standing: ReviewStanding,
-): Promise<readonly { why?: string; premise: string }[]> => {
+  why: NoRoundsWhy | undefined,
+): Promise<readonly { premise: string }[]> => {
   const items: { premise: string }[] = [];
   const wiring = resultWiring({
     store: { get: async () => JOB, workAt: async () => [JOB] },
     now: () => Date.parse(T(30)),
-    standing: async () => standing,
+    // The gate remembers nothing here (the task is built, a later done ended its note): the reason is asked again, from the folder and the runtimes.
+    standing: async () => ({ kind: 'none' }),
     ...(asked === undefined ? {} : { ownerAskedLoop: async () => asked }),
+    whyNoRounds: async () => why,
     ferrets: { get: async () => undefined },
     tail: async () => [],
     find: { find: async () => ({ rows: [], nextCursor: null }), readAgenda: async () => undefined },
@@ -59,25 +61,21 @@ const raised = async (
   return items;
 };
 
-const none = (noRounds?: NoRoundsWhy): ReviewStanding =>
-  noRounds === undefined ? { kind: 'none' } : { kind: 'none', noRounds };
-
 describe('the result item of a tiny job', () => {
-  it('should say why no loop could run when the owner asked for one', async () => {
-    const [item] = await raised(true, none('no-git'));
+  it('should say why no loop could run when the owner asked for one, though the gate forgot it', async () => {
+    const [item] = await raised(true, 'no-git');
     should(item?.premise).equal('You asked for a loop. None could run: the folder has no git.');
-    const [one] = await raised(true, none('one-runtime'));
+    const [one] = await raised(true, 'one-runtime');
     should(one?.premise).equal('You asked for a loop. None could run: this computer has only one runtime.');
   });
 
   it('should say only that it finished without a loop when he did not ask, when it is not known why, or when nobody decides that here', async () => {
-    for (const [asked, standing] of [
-      [false, none('no-git')],
-      [true, none()],
-      [true, { kind: 'off' } as ReviewStanding],
-      [undefined, none('no-git')],
+    for (const [asked, why] of [
+      [false, 'no-git'],
+      [true, undefined],
+      [undefined, 'no-git'],
     ] as const) {
-      const [item] = await raised(asked, standing);
+      const [item] = await raised(asked, why);
       should(item?.premise).equal('Finished without a loop.');
     }
   });

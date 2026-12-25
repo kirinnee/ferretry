@@ -160,7 +160,9 @@ export class NoReviewService {
     if (task === undefined) return undefined;
     const standing = await this.ports.standing(task);
     // A pass, a gate that does not hold this task, or a file nobody can read: no question for the owner.
-    if (standing.kind !== 'none' || reviewRefusal(task, 'built', standing) === null) return undefined;
+    // Judged WITHOUT the reason it already carries: a tiny, clear task is let through when its reason is known, and a look that then ended
+    // here would delete the note and make the gate refuse the very move it just told the ferret to make (the next try worked, never the one after a done).
+    if (standing.kind !== 'none' || reviewRefusal(task, 'built', { kind: 'none' }) === null) return undefined;
     const here = await this.ports.rounds(task);
     if (here.kind === 'possible') {
       // An item that cannot be closed now is closed by `tidy`: it is no reason to hide the ordinary next step.

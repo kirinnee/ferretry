@@ -617,6 +617,11 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       const decision = await loops.of(task.id);
       return decision !== undefined && decision !== 'unreadable' && decision.loop === 'yes' && decision.by === 'owner';
     },
+    // Asked again at the result, from the folder and the runtimes: the gate remembers a reason only while the task is at work.
+    whyNoRounds: async task => {
+      const here = await unreviewed.rounds(task);
+      return here.kind === 'none' ? here.why : undefined;
+    },
   });
   const turnEnded = async (ferret: string): Promise<void> => {
     await builtFirst

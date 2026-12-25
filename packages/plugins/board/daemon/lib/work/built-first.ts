@@ -186,7 +186,7 @@ export const builtFirstSteps = (kind: BuiltFirst, task: Task, facts: CaseFacts):
 export const builtFirstMessage = (kind: BuiltFirst, task: Task, facts: CaseFacts): string => {
   const ref = formatTaskRef(task);
   if (kind === 'work' && facts.noRounds !== undefined)
-    return `${OPENING}${ref} ${CASE.work} and nobody else looks at it: no review can run here (${noRoundsWords(facts.noRounds)}). When it is finished and committed, run \`fy task stage ${task.id} built --reason "…"\`: ${tinyAndClear(task.work.triage) ? 'it goes straight on, with no review and no item for the owner' : 'the owner then gets an item to accept it without a review'}. Raise none yourself.`;
+    return `${OPENING}${ref} ${CASE.work} and nobody else looks at it: no review can run here (${noRoundsWords(facts.noRounds)}). When it is finished and committed, run \`fy task stage ${task.id} built --reason "…"\`: ${tinyAndClear(task.work.triage) ? `it goes straight on, with no review and no question for the owner. Put the result on your ONE item as a tiny task always does; if he asked for a loop and none could run, say so there: "You asked for a loop. None could run: <why>."` : 'the owner then gets an item to accept it without a review. Raise none yourself.'}`;
   const why =
     kind === 'before'
       ? `${CASE.before} the owner said yes to, and nobody has reviewed it`
