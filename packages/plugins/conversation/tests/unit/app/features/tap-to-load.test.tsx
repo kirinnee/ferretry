@@ -415,6 +415,32 @@ describe('heavy content on tap', () => {
     }
   });
 
+  it('what is mounted from memory and says nothing for its whole time is forgotten when it goes, with no clock', async () => {
+    const mode = linkMode('normal');
+    const row = (key: string, drawn: boolean) => (
+      <TapToLoad key={key} memory="drawn-before" what="image">
+        <Part drawn={drawn} id="x" />
+      </TapToLoad>
+    );
+    const view = await mount(row('first', true));
+    try {
+      expect(view.container.querySelector('[data-body]')).not.toBeNull();
+      await interact(() => mode.set('saver'));
+      // A new mount, silent: it stands as it did (no jump in size) for as long as it is there.
+      await view.render(row('second', false));
+      expect(view.container.querySelector('[data-body]')).not.toBeNull();
+      await interact(() => new Promise(resolve => setTimeout(resolve, 1_500)));
+      expect(view.container.querySelector('[data-body]')).not.toBeNull();
+      // It went without ever saying "drawn": the next mount asks again.
+      await view.render(row('third', false));
+      expect(view.container.querySelector('[data-body]')).toBeNull();
+      expect(view.container.querySelector('[data-tap-to-load]')).not.toBeNull();
+    } finally {
+      await view.unmount();
+      mode.withdraw();
+    }
+  });
+
   it('a tap on the message is remembered for the pictures inside it too, each with its own key', async () => {
     const mode = linkMode('saver');
     const message = (key: string) => (
