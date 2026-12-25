@@ -445,3 +445,20 @@ describe('a value after a credential word is hidden, and only a plain key is hid
     });
   });
 });
+
+describe('a value behind a flag inside a JSON list is hidden, and the name of a secret there keeps its Allow', () => {
+  const V = 'kettle-sofa';
+  const def = { heldForAgents: (_before: unknown, after: unknown) => [{ words: JSON.stringify(after), plain: 'a hook' }] };
+  const hook = (args: readonly string[]) => ({ hooks: { Stop: [{ type: 'command', command: 'tool', args }] } });
+  test.each([[['--api-key', V]], [['-u', `me:${V}`]], [['Bearer', V]]])('%j: not in the words, new or old, and no Allow', args => {
+    for (const [before, after] of [[undefined, hook(args)], [hook(args), hook([...args, 'more'])]] as const) {
+      const [sentence] = heldForAgentsSentences(def, 'hooks/x.yaml', before, after);
+      expect(sentence).not.toContain(V);
+      expect(cannotBeAllowed(sentence ?? '')).toBe(true);
+    }
+  });
+  test.each([[['--api-key', '${secret:X}']], [['--wide', 'x']], [['--port', '4000']]])('%j keeps its Allow', args => {
+    const [sentence] = heldForAgentsSentences(def, 'hooks/x.yaml', undefined, hook(args));
+    expect(cannotBeAllowed(sentence ?? '')).toBe(false);
+  });
+});

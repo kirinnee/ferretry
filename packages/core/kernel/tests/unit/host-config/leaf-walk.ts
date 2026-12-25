@@ -284,6 +284,26 @@ export function walkLeaves(walk: Walk): void {
       }
     }
   }
+  // A word-like value behind a key-like FLAG in a list of texts, as two items and as one (`--api-key=value`), new and old.
+  if (walk.hidesKeyNamed === true) {
+    const texts = objects(example).filter(found => {
+      const list = at(example, found);
+      return found.length > 0 && Array.isArray(list) && list.every(item => typeof item === 'string');
+    });
+    for (const path of texts) {
+      for (const [shape, items] of [['as two items', ['--api-key', KETTLE]], ['as one item', [`--api-key=${KETTLE}`]]] as const) {
+        test(`${walk.name}: a word-like value behind a key-like flag ${shape} in ${path.join('.')} is hidden, new and old`, () => {
+          const list = at(example, path) as string[];
+          const added = put(example, path, [...list, ...items]);
+          if (!takes(added)) return;
+          expect(sentences(example, added).join(' ')).not.toContain(KETTLE);
+          const changed = put(added, path, [...list, ...items.map(item => item.replace(KETTLE, 'other-plain-word'))]);
+          if (!takes(changed)) return;
+          expect(sentences(added, changed).join(' ')).not.toContain(KETTLE);
+        });
+      }
+    }
+  }
   // A leaf taken from one item of a list and put on the NEXT one must not read as no change: before and after read differently.
   for (const path of lists(example).filter(found =>
     (at(example, found) as Json[]).every(item => typeof item === 'object' && item !== null),
