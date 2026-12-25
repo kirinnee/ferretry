@@ -12,7 +12,7 @@
  */
 import { type Book, type BuiltCheck, ROUND_TIMES, type Repair, type RoundRunRow } from '../../../contract/index.ts';
 import type { RoundCommands } from '../rounds/ports.ts';
-import { runCheckpoint } from '../rounds/checkpoint.ts';
+import { type Checkpoint, runCheckpoint } from '../rounds/checkpoint.ts';
 import type { BookStore } from './book-store.ts';
 import type { LoopFerrets, SeatStart, Tries, TryRun } from './ports.ts';
 import { type ResultFacts, type ResultRecordOut, handedIn } from './results.ts';
@@ -316,7 +316,8 @@ export class RepairAll {
         await this.trouble(run, row, 'the plan cannot be read', 'so the checks are not known');
         return;
       }
-      const ran = await runCheckpoint({
+      // `mayRun` is always true here, so the guard that makes `runCheckpoint` answer nothing never refuses a launch.
+      const ran = (await runCheckpoint({
         checks,
         lead: run.lead,
         folder: folder.value.path,
@@ -327,11 +328,7 @@ export class RepairAll {
         commandMs: ROUND_TIMES.commandMs,
         mayRun: async () => true,
         openIssues: [],
-      });
-      if (ran === undefined) {
-        await this.trouble(run, row, 'its checks did not run', 'they were refused');
-        return;
-      }
+      })) as Checkpoint;
       // A check that never started (no clean copy, Terminals not ready) says nothing about the work: red is only what ran and failed.
       const unstarted = (command: { readonly exitCode: number | null; readonly timedOut: boolean }): boolean =>
         command.exitCode === null && !command.timedOut;

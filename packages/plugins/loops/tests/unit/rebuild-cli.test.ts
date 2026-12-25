@@ -92,3 +92,12 @@ describe('fy round redesign', () => {
     expect(r.sent).toEqual([]);
   });
 });
+
+describe('a file that is too long', () => {
+  test('is refused with the size it may have and what to shorten, and nothing is sent', async () => {
+    const r = rig({ 'big.md': 'x'.repeat(512 * 1024 + 1) });
+    expect(await r.run('round redesign', ['F12'], { new: 'big.md', why: 'wrong shape' })).toBe(2);
+    expect(r.err.join('')).toContain('big.md is longer than 524288 bytes: shorten the design page');
+    expect(r.sent).toEqual([]);
+  });
+});
