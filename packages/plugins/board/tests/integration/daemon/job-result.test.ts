@@ -67,6 +67,12 @@ const world = async (kind = 'make', size = 'tiny') => {
     await base.host.settle();
   };
   const sweep = async () => await base.jobs.get('board-sweep')?.run(new AbortController().signal);
+  /** The ferret is idle and has been quiet for the half minute the Board keeps after a turn end: the clock may now tell. */
+  const quiet = async () => {
+    ferrets.setState(NOVA, 'idle');
+    await base.host.clock.advance(31_000);
+    await sweep();
+  };
   const items = () => base.everyAsk().filter(ask => ask.raiseKey?.startsWith('board.result:'));
   /** The ferret's own item about its task, with one press. */
   const raisesItself = async () => {
@@ -85,7 +91,7 @@ const world = async (kind = 'make', size = 'tiny') => {
     agendas.set(id, { agenda: { links: { tasks: [made.id] }, rounds: [{ action: { type: 'got-it' } }] } });
   };
   const read = async () => (await talk.sends(NOVA)).sends.map(sent => sent.message);
-  return { ...base, id: made.id, ferrets, says, stage, turnEnds, sweep, items, read, raisesItself };
+  return { ...base, id: made.id, ferrets, says, stage, turnEnds, sweep, quiet, items, read, raisesItself };
 };
 
 describe('a tiny job', () => {
@@ -96,6 +102,8 @@ describe('a tiny job', () => {
     await w.sweep();
     expect(w.items()).toHaveLength(0);
     await w.turnEnds();
+    expect(w.items()).toHaveLength(0);
+    await w.quiet();
     expect(w.items()).toHaveLength(1);
     const [item] = w.items();
     expect(item?.title).toBe('Done: Fix the typing mistake');
@@ -133,6 +141,7 @@ describe('a tiny job', () => {
     const w = await world();
     await w.stage('built');
     await w.turnEnds();
+    await w.quiet();
     const [item] = w.items();
     if (item === undefined) throw new Error('there is no item');
     const before = (await w.read()).length;

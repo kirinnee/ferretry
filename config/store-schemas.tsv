@@ -30,6 +30,7 @@ board:board.sqlite	sqlite	1	41	dcbc3b33036ed0ec01056e350ce843ab91948d0f4321264bc
 board:boards/*.json	json	1	0	952a604846e12c040cf871b2f08e7d14b52da38000eae29756344dc6aad0f07c	initial
 board:github.json	json	1	0	895f46aecee0238c286b551bb7262b1faebeac62f64826dc8285991928d60d8c	initial
 board:held-lines.json	json	1	0	be4fe9765c9561abfedb8edd7c80c79fb87ad02a4faa933609358004347d3113	initial
+board:loops.json	json	1	0	ace27de0e689efccf8779cd00c9ec6c6ffa1ebf06284061fa2bc0e6369caf4b6	initial
 board:reviews.json	json	1	0	e55c8550b6fb57f75930397609b7cda58da3e3f883669bc79747938fe302600c	initial
 board:sweep.json	json	1	0	1de34ad956874fcb9587c2f521e60ec564d2d0fd552d7ca146a74ceed4eb6ef8	initial
 browsers:captcha-spend.json	json	1	0	5053823045b4244f3682974418d6b22bb1d150173fee1e0dcdc9a4fead646733	initial

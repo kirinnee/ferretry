@@ -16,6 +16,7 @@ import { ACT_STEPS_HINT } from './act-form.ts';
 import { BOUND_HINT } from './bound-form.ts';
 import type { WorkKind } from './kinds.ts';
 import { depthAtLeast, type SpecDepth } from './triage.ts';
+import { FITS_HINT, FITS_SECTION } from './fits-words.ts';
 
 interface SectionDef {
   readonly name: string;
@@ -24,7 +25,7 @@ interface SectionDef {
   /** What goes in it, in words a weaker model can follow. Written into the template as a comment. */
   readonly hint: string;
   /** Required only when the caller says it applies (e.g. `Performance` when triage ranked parameters). */
-  readonly conditional?: 'performance';
+  readonly conditional?: 'performance' | 'fits';
 }
 
 /**
@@ -62,6 +63,12 @@ const SECTIONS: Readonly<Record<WorkKind, readonly SectionDef[]>> = {
   make: [
     { name: 'Goal', from: 'minimal', hint: "The owner's own words." },
     { name: 'Done when', from: 'minimal', hint: DONE_WHEN_HINT },
+    {
+      name: FITS_SECTION,
+      from: 'minimal',
+      hint: FITS_HINT,
+      conditional: 'fits',
+    },
     { name: 'Approach', from: 'standard', hint: 'The decided approach. Link the Discovery report; no research here.' },
     {
       name: 'Decisions',
@@ -118,11 +125,17 @@ const SECTIONS: Readonly<Record<WorkKind, readonly SectionDef[]>> = {
 export interface SpecOptions {
   /** Triage ranked performance parameters, so the `Performance` section is required. */
   readonly performance?: boolean;
+  /**
+   * The make plan is asked how it fits the open work (not a quick or a tiny task). The TEMPLATE shows the section when it is on; whether a
+   * plan holds it, and holds it well, is `fits.ts`'s reader (one answer with every fault and the lines to copy), never this table's.
+   */
+  readonly fits?: boolean;
 }
 
 const applies = (section: SectionDef, depth: SpecDepth, options: SpecOptions): boolean => {
   if (!depthAtLeast(depth, section.from)) return false;
-  return section.conditional === 'performance' ? options.performance === true : true;
+  if (section.conditional === 'performance') return options.performance === true;
+  return section.conditional === 'fits' ? options.fits === true : true;
 };
 
 /** The section names a spec of this kind and depth must have, in template order. */
@@ -142,7 +155,7 @@ const TITLES: Readonly<Record<WorkKind, string>> = {
  */
 export const specTemplate = (kind: WorkKind, depth: SpecDepth = 'full', options: SpecOptions = {}): string => {
   const sections = SECTIONS[kind]
-    .filter(section => applies(section, depth, options))
+    .filter(section => applies(section, depth, { fits: true, ...options }))
     .map(section => `## ${section.name}\n\n<!-- ${section.hint} -->\n`);
   return [`# ${TITLES[kind]}\n`, ...sections].join('\n');
 };
