@@ -55,13 +55,12 @@ const PLAN: AgendaAction = {
   why: 'Approve only if it is what you want.',
 };
 
-const board = async () => {
-  const w = await world();
+const board = async (topics = true) => {
+  const w = await world(undefined, topics);
   const asks = w.half.asksV2For('board');
-  const topic = await must(
-    asks.standingTopic,
-    'standing topics',
-  )({ key: 'shop', title: 'Shop', premise: 'The made-up shop.' });
+  // Board's own rule: the standing topic while topics are on, none while they are off.
+  const topic = await asks.standingTopic?.({ key: 'shop', title: 'Shop', premise: 'The made-up shop.' });
+  expect(topic !== undefined).toBe(topics);
   let n = 0;
   const ask = async (
     title: string,
@@ -75,7 +74,7 @@ const board = async () => {
       {
         agenda: {
           title,
-          topic,
+          ...(topic === undefined ? {} : { topic }),
           premise: `Why: ${title}.`,
           context,
           whereWeAre: 'The plan is written.',
@@ -106,6 +105,16 @@ describe('what a task asks, with Agenda off', () => {
     expect((await w.asks.show(id as never))?.answer).toMatchObject({ choice: 'change', text: 'Show the week too.' });
     expect(shown(root)).toEqual([]);
     expect(root.textContent).toContain('Nothing is waiting on you.');
+  });
+
+  it('is asked and answered on no topic too, with Topics off', async () => {
+    const w = await board(false);
+    const id = await w.ask('Approve the plan: delivery day', 'F12', PLAN);
+    const root = await draw(<WaitingScreen client={w.client} daemon="alpha" />);
+    expect(shown(root)).toEqual(['Approve the plan: delivery day']);
+    await press(root, 'Approve');
+    expect((await w.asks.show(id as never))?.answer).toMatchObject({ choice: 'approve' });
+    expect(shown(root)).toEqual([]);
   });
 
   it('stands beside the asks of ferrets, and a result is put away by Got it', async () => {

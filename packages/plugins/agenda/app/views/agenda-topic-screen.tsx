@@ -10,7 +10,8 @@ import { TopicPage } from '../features/agenda/topic-page.tsx';
 import { AgendaClientContext } from '../lib/agenda-client-context.tsx';
 import { useAgendaLinks } from '../lib/agenda-links.ts';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
-import { useRouter } from '../shell.ts';
+import { TOPICS_OFF_LINE, useTopicsOff } from '../hooks/use-topics-off.ts';
+import { Button, useRouter } from '../shell.ts';
 
 /** The history entry the list of pages added, so "All pages" can go BACK to it instead of adding a second. */
 const FROM_LIST = 'fyTopicFromList';
@@ -70,6 +71,7 @@ export function createAgendaTopicScreen(runtime: AgendaRuntime) {
     const links = useAgendaLinks();
     const search = useSyncExternalStore(subscribeSearch, readSearch, readSearch);
     const topic = AskIdSchema.safeParse(params.topic);
+    const topicsOff = useTopicsOff(daemon);
     const back = useCallback(() => navigate(links.agenda(daemon)), [navigate, links]);
     const goBack = useRef(back);
     goBack.current = back;
@@ -77,6 +79,15 @@ export function createAgendaTopicScreen(runtime: AgendaRuntime) {
       if (!topic.success) goBack.current();
     }, [topic.success]);
     if (!topic.success) return null;
+    if (topicsOff)
+      return (
+        <main className="fy-topic" data-topics-off="">
+          <Button onClick={back} type="button" variant="quiet">
+            Back
+          </Button>
+          <p role="status">{TOPICS_OFF_LINE}</p>
+        </main>
+      );
     const tab = new URLSearchParams(search).get('tab');
     return (
       <AgendaClientContext.Provider value={runtime.client}>

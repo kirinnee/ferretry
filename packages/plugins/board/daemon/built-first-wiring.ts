@@ -69,7 +69,7 @@ export interface BuiltFirstNeeds {
   /** The other rule about work nobody looked at: its item, its topic, its look at the rounds, and its step before a move. */
   readonly unreviewed: {
     readonly asks: Pick<UnreviewedAsks, 'raise' | 'state' | 'openUnder' | 'raisedSince'>;
-    readonly topicOf: (task: Task) => Promise<string>;
+    readonly topicOf: (task: Task) => Promise<string | undefined>;
     readonly rounds: (task: Task) => Promise<RoundsHere>;
     readonly beforeMove: (id: TaskId, request: WorkStageRequest, caller: BoardCaller) => Promise<void>;
   };

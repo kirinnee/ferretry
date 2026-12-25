@@ -46,6 +46,8 @@ const rig = (repair?: ResultRepairTaker['repair']) => {
     deaf: false,
     /** Who repairs now: a test takes it away, as when Loops is switched off. */
     repairs: repair,
+    /** None while topics are off. */
+    topic: 'topic' as string | undefined,
   };
   const needs = {
     store: { workAt: async () => [], get: async () => job },
@@ -59,7 +61,7 @@ const rig = (repair?: ResultRepairTaker['repair']) => {
       state: async () => 'none',
       raisedSince: async () => false,
     },
-    topicOf: async () => 'topic',
+    topicOf: async () => seen.topic,
     tell: async (ferret: string, text: string, key: string) => {
       if (seen.deaf) throw new Error('the mailbox is shut');
       seen.told.set(key, `${ferret}: ${text}`);
@@ -81,6 +83,16 @@ describe('the result item of a loop, as the board wires it', () => {
       ['got-it'],
     ]);
     should(seen.items[0]?.item).match({ recommended: 'got-it', about: 'Done' });
+  });
+
+  it('should raise it with the same two presses and no topic while topics are off', async () => {
+    const { seen, wiring } = rig(async () => ({ kind: 'started', ferret: 'fixer' }));
+    seen.topic = undefined;
+    await wiring.handIn(ID, PASS);
+    const item = seen.items[0]?.item as { topic?: string; presses: { id: string }[] };
+    should(seen.items).have.length(1);
+    should(item.topic).equal(undefined);
+    should(item.presses.map(press => press.id)).eql(['got-it', 'repair-all']);
   });
 
   it('should list the notes and offer "Got it" alone while nobody here repairs them', async () => {

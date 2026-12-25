@@ -52,7 +52,7 @@ export interface ResultNeeds {
   readonly repairer?: () => ResultRepairTaker | undefined;
   /** A note on the task's own page (its history): where a press that came to nothing says why. */
   readonly note: (task: TaskId, text: string, requestId: string) => Promise<void>;
-  readonly topicOf: (task: Task) => Promise<string>;
+  readonly topicOf: (task: Task) => Promise<string | undefined>;
   /** The open tasks a ferret holds, and the move to done of one whose result he has; absent: no task ends by itself here. */
   readonly tinyDone?: {
     readonly heldBy: (ferret: string) => Promise<readonly Pick<Task, 'id' | 'owner' | 'assignee'>[]>;
