@@ -68,6 +68,7 @@ interface Options {
   readonly nameOf?: FerretTasksPorts['projects']['nameOf'];
   /** Which tasks a round passed (absent: the done is never judged against the rounds). */
   readonly reviews?: FerretTasksPorts['reviews'];
+  readonly course?: FerretTasksPorts['course'];
   /** Whether Loops is on (absent: on). */
   readonly loopsOn?: FerretTasksPorts['loopsOn'];
 }
@@ -118,6 +119,7 @@ const build = (options: Options = {}) => {
         }),
     ...(options.adoption === undefined ? {} : { adoption: options.adoption }),
     ...(options.reviews === undefined ? {} : { reviews: options.reviews }),
+    ...(options.course === undefined ? {} : { course: options.course }),
     ...(options.loopsOn === undefined ? {} : { loopsOn: options.loopsOn }),
     ...(options.unreviewed === undefined ? {} : { unreviewed: options.unreviewed }),
   };
@@ -1240,6 +1242,43 @@ describe("a ferret's done on the board", () => {
     should(told[0]?.ferret).equal('lead');
     should(told[0]?.message).containEql("child's done leaves &F2 at work: nobody else has looked at &F2 yet");
     should(told[0]?.message).containEql('fy round start F2 --folder <path> --builder <builder-runtime>');
+  });
+
+  it('should say what a plugin still holds after a done, once for each reason, and never leave an unreadable one unsaid', async () => {
+    // Arrange
+    const told: { ferret: string; message: string; key: string }[] = [];
+    const answers = [
+      async () => ({ why: 'the lid is still painted: wait for it' }),
+      async () => undefined,
+      async () => {
+        throw new Error('down');
+      },
+    ];
+    const { subject, focus } = build({
+      told,
+      reviews: new MemoryReviewMarks('off'),
+      course: { hold: async () => await answers.shift()?.() },
+      cards: [
+        boardTask({
+          id: 'F2',
+          owner: 'lead',
+          assignee: 'child',
+          ask: AGENT_ASK,
+          work: { kind: 'make', stage: 'work', triage: triage({ size: 'small' }) },
+        }),
+      ],
+    });
+    focus.focused.set('child', { id: 'F2' });
+
+    // Act
+    for (const words of ['shipped it', 'again', 'and again']) await subject.signalled('child', words);
+
+    // Assert
+    should(told.map(each => each.ferret)).eql(['lead', 'lead']);
+    should(told[0]?.message).equal("child's done leaves &F2 at work: the lid is still painted: wait for it");
+    should(told[1]?.message).containEql('whether anything still holds &F2 back cannot be read right now');
+    should(told[0]?.key).match(/^held-done-F2-[0-9a-f]{16}$/u);
+    should(told[1]?.key).not.equal(told[0]?.key);
   });
 
   it('should start an ended lead for the next step, and never where the owner is asked about the task instead', async () => {

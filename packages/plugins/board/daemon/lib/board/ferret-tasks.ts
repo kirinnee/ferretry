@@ -44,6 +44,7 @@ import type { BoardDiagnostics, ProjectBoards, ProjectAdopter, FerretFocus } fro
 import type { BoardService, TaskHolders, SignalDoneOutcome } from './service.ts';
 import { clip } from './signal-done.ts';
 import { roundStartLine, standingKey, unreviewedDoneWords } from '../work/review-gate.ts';
+import { type CourseRead, courseUnreadWords } from '../work/course.ts';
 import { type ReviewMarks, reviewStandingOf } from '../work/review-marks.ts';
 
 /** The longest ask a task keeps; a longer brief is cut, and the brief field says so. */
@@ -101,6 +102,8 @@ export interface FerretTasksPorts {
   readonly loopsOn?: () => boolean;
   /** Which tasks a round passed: a done at work with no pass is told the one next step (absent: nothing is asked). */
   readonly reviews?: Pick<ReviewMarks, 'standing'>;
+  /** Whoever takes part in a task beside its own ferret: a done says what still holds it at work. Absent: nobody. */
+  readonly course?: Pick<CourseRead, 'hold'>;
   /** Asks the owner about a task no review can run for, BEFORE the gate is read; `words` when the gate's own sentence would not be true. */
   readonly unreviewed?: (task: TaskId) => Promise<{ readonly words?: string; readonly key?: string }>;
 }
@@ -657,7 +660,7 @@ export class FerretTasks {
       const asked = await this.ports.unreviewed?.(task.id);
       const standing = await reviewStandingOf(task, this.ports.reviews);
       const words = unreviewedDoneWords(task, standing);
-      if (words === null) return;
+      if (words === null) return await this.stillHeld(ferret, task);
       const to = task.owner === ferret ? ferret : task.owner;
       await this.ports.tell(
         to,
@@ -670,6 +673,21 @@ export class FerretTasks {
     } catch (error) {
       this.ports.diagnostics.warn(`could not say that ${formatTaskRef(task)} was not reviewed: ${said(error)}`);
     }
+  }
+
+  /** The same for what a source of `board.course` holds back: its own words, once per hold. A task that is not at work is held by nothing. */
+  private async stillHeld(ferret: string, task: Task): Promise<void> {
+    if (task.work.stage !== 'work' || this.ports.course === undefined || this.ports.tell === undefined) return;
+    const hold = await this.ports.course
+      .hold(task)
+      .catch(() => ({ why: courseUnreadWords(task.id), asksOwner: undefined }));
+    if (hold === undefined) return;
+    await this.ports.tell(
+      task.owner === ferret ? ferret : task.owner,
+      `${ferret}'s done leaves ${formatTaskRef(task)} at work: ${hold.why}`,
+      `held-done-${task.id}-${new Bun.CryptoHasher('sha256').update(hold.why).digest('hex').slice(0, 16)}`,
+      { task: task.id, start: hold.asksOwner !== true },
+    );
   }
 
   /** The repository's board for a session on the Unfiled board; `null` when it stays where it is. */

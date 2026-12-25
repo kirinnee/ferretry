@@ -24,7 +24,7 @@ async function stored(tasks: readonly Task[], roles: readonly RoundRole[] = []) 
     machineId: () => MACHINE,
     now: () => JOIN_AT,
     running: async () => new Set(['worker', 'round-reviewer']),
-    roundRoles: () => [{ liveRoles: async live => roles.filter(row => live.has(row.ferret)) }],
+    course: () => [{ workers: async live => roles.filter(row => live.has(row.ferret)) }],
     standing: (caller, task) => service.standing(caller, task),
   });
   return { rig, reader };
