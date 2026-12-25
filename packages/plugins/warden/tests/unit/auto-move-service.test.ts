@@ -4048,6 +4048,21 @@ describe('the fresh number a move to a marked login is judged on', () => {
     ]);
   });
 
+  it('should tell the lead ONE line at a full login, however the percentages and the ages change from look to look', async () => {
+    let t = NOW;
+    let used = 97;
+    const rig = subject({ facts: async () => aging(t, NOW - 5 * MINUTE, used) });
+    rig.recorded.agents.set('f1', 'claude-a-wrapper');
+    const percents = [97, 98, 96, 97, 98];
+    for (let look = 0; look < percents.length; look += 1) {
+      t = NOW + look * 2 * MINUTE;
+      used = percents[look] ?? 97;
+      await rig.sweep(t, config(), [limited('f1', 'rate_limited', 'claude-a-wrapper')]);
+    }
+    should(new Set(rig.recorded.leads.map(lead => lead.causeKey))).have.property('size', 1);
+    should(rig.recorded.moves).have.length(0);
+  });
+
   it('should carry on with the numbers it had when the facts cannot be read again after the ask', async () => {
     let reads = 0;
     const rig = subject({

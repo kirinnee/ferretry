@@ -138,6 +138,26 @@ const usableNow = (
 const HOLD_WORDS =
   'no login could take it just now: the numbers of the other logins could not be read, and they are asked for again later.';
 
+/**
+ * What of a cause keeps its line to the lead apart from another: the lead's own dedupe holds this key, so it must carry NO sentence and no
+ * number that changes from look to look ("only 3% is left", "just now", "1 min ago", a list of logins in another order), or every look is a new
+ * key and the lead is told again at each, a paid turn each time. For every reason of a ferret that cannot go anywhere (`MoveRejectedWhy`,
+ * `CannotMoveWhy`, every `toLead` call of this file) it is the code, and the login id or the target the reason NAMES as a field (never read out
+ * of a sentence), and whether an approval was being carried out. The kind, the ferret, the logins and the episode are in the key already
+ * (`causeKey`), so a new episode, a new code or another login is a new line, and the same cause at the next look is not.
+ */
+const leadKeyDetail = (cause: LeadCause): unknown => {
+  if (cause.kind !== 'cannot_move' && cause.kind !== 'move_rejected') return causeDetail(cause);
+  const why: { readonly code: string; readonly login?: string; readonly to?: string; readonly approved?: true } =
+    cause.why;
+  return {
+    code: why.code,
+    ...(why.login === undefined ? {} : { login: why.login }),
+    ...(why.to === undefined ? {} : { to: why.to }),
+    ...(why.approved === undefined ? {} : { approved: why.approved }),
+  };
+};
+
 /** Logins is asked for a fresh number at most once a minute for the whole Warden, and once an hour for a login whose numbers said none has room. */
 const NUMBERS_MIN_GAP_MS = 60_000;
 const NUMBERS_NONE_AGAIN_MS = 60 * 60_000;
@@ -1445,7 +1465,7 @@ export class WardenAutoMoveService {
   ): Promise<import('./lead-teller.ts').LeadOutcome | undefined> {
     return await this.ports.lead?.({
       sessionId,
-      causeKey: causeKey + ':' + JSON.stringify(causeDetail(cause)),
+      causeKey: causeKey + ':' + JSON.stringify(leadKeyDetail(cause)),
       cause,
       ...(ownerItem === undefined ? {} : { ownerItem }),
       ...(supersedesOwnerItem === undefined ? {} : { supersedesOwnerItem }),
@@ -1476,7 +1496,7 @@ export class WardenAutoMoveService {
         : `the owner has a question about ${subject.agent} already`);
     await this.toLead(
       subject.id,
-      `${subject.id}:waits:${episodeOf(subject, nowMs)}`,
+      `${subject.id}:waits:${why}:${episodeOf(subject, nowMs)}`,
       {
         kind: 'move_rejected',
         from: subject.agent,
