@@ -5,7 +5,8 @@ import {
   type VerbHandler,
   type VerbInvocation,
 } from '@ferretry/kernel/manifest';
-import { LoopsEndpoints, type RoundRunRow } from '../../contract/index.ts';
+import { LoopsEndpoints, type RoundRunRow, SHORT_PLAN_LETTERS } from '../../contract/index.ts';
+import type { ReadText } from './rebuild-commands.ts';
 
 const OK = 0;
 const USAGE = 2;
@@ -32,7 +33,11 @@ const wordsOf = (invocation: VerbInvocation, name: string): readonly string[] =>
 };
 
 /** `fy round start|stop|status` (E10): put a make task on rounds, stop them, read where they stand. */
-export function buildRunVerbs(client: PluginClient, io: TerminalIo): Record<RunVerb, VerbHandler> {
+export function buildRunVerbs(
+  client: PluginClient,
+  io: TerminalIo,
+  readText?: ReadText,
+): Record<RunVerb, VerbHandler> {
   const api = endpointsClient(LoopsEndpoints, client);
   const usage = (message: string): number => {
     io.err(`${message}\n`);
@@ -58,6 +63,18 @@ export function buildRunVerbs(client: PluginClient, io: TerminalIo): Record<RunV
       const [repoText] = wordsOf(invocation, 'repo');
       const [branch] = wordsOf(invocation, 'branch');
       const [lead] = wordsOf(invocation, 'lead');
+      // A tiny task's three lines are read from a file here, as `fy task spec --file` reads its own: never text on the command line.
+      const [planFile] = wordsOf(invocation, 'plan');
+      let plan: string | undefined;
+      if (planFile !== undefined) {
+        if (readText === undefined) return usage('this shell cannot read the plan: pass it where files can be read');
+        // A letter is at most four bytes: a file past that many times the limit is too long whatever it holds (the daemon holds the letters).
+        const most = SHORT_PLAN_LETTERS * 4;
+        plan = await readText(planFile, most + 1).catch(() => undefined);
+        if (plan === undefined) return usage(`${planFile} cannot be read: check the path of the plan`);
+        if (Buffer.byteLength(plan, 'utf8') > most)
+          return usage(`${planFile} is too long for three lines: shorten the plan`);
+      }
       const repo = repoText === undefined ? undefined : /^([^/\s]+)\/([^/\s]+)$/u.exec(repoText);
       if (repoText !== undefined && repo === null) return usage('--repo is owner/name');
       const row = await api.startRounds({
@@ -76,6 +93,7 @@ export function buildRunVerbs(client: PluginClient, io: TerminalIo): Record<RunV
             : { repo: { owner: repo[1] as string, name: repo[2] as string } }),
           ...(branch === undefined ? {} : { branch }),
           ...(lead === undefined ? {} : { lead }),
+          ...(plan === undefined ? {} : { plan }),
         },
       });
       print(row, invocation);

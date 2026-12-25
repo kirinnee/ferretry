@@ -29,6 +29,7 @@ import { type RepairTaker, resultsWiring } from './pass-results-wiring.ts';
 import type { LoopElsewhere, LoopParts } from './ports.ts';
 import { missingRuntimes } from './runtimes-here.ts';
 import { type SeatOfFerret, SeatStore } from './seat-store.ts';
+import type { ShortPlans } from './short-plan.ts';
 import { RebuildStart, passWords } from './start.ts';
 import { stopWords } from './stop-words.ts';
 import { triesAdapter } from './tries-adapter.ts';
@@ -91,6 +92,8 @@ export function buildRebuild(input: {
     readonly runtimes: { current(): RuntimesApi | undefined };
   };
   readonly parts: LoopParts;
+  /** A tiny task's three lines: kept by the start, read through the board in `parts`. */
+  readonly plans: Pick<ShortPlans, 'put'>;
 }): RebuildWiring {
   const { kernel, parts, rounds, uses } = input;
   const host = {
@@ -156,7 +159,7 @@ export function buildRebuild(input: {
       stop: async (run, reason) => await engine.stop(run, reason),
       passWords: passWords({ runs: parts.runs, books, board: parts.board, tries }),
     },
-    start: new RebuildStart({ ...shared, kick }),
+    start: new RebuildStart({ ...shared, plans: input.plans, kick }),
     answers: {
       seatOf: async (task, ferret) => await seats.seatOf(task, ferret),
       weighContext: async (task, { generation, round }) => {

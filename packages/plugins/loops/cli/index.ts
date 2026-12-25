@@ -19,7 +19,7 @@ export default implementCli(manifest, {
         ...buildLoopVerbs(client, io),
         ...buildRoundVerbs(client, io),
         ...buildRebuildVerbs(client, io, context.readText?.bind(context)),
-        ...buildRunVerbs(client, io),
+        ...buildRunVerbs(client, io, context.readText?.bind(context)),
         ...buildWatchVerbs(client, io),
       },
     };

@@ -41,6 +41,7 @@ const starting = async (setup?: Parameters<typeof rebuildRig>[0]) => {
     ferrets: r.fakes.loopFerrets,
     limits: r.fakes.limits,
     commands: { reaches: (_lead, folder) => folder.startsWith('/work/lead') },
+    plans: { put: async () => undefined },
     nowMs: () => r.fakes.now,
     kick: () => kicks.push('kick'),
   });
@@ -68,8 +69,8 @@ describe('putting a task on the rebuild loop', () => {
     expect(row.state).toBe('active');
   });
 
+  // A tiny task is told another way (`rebuild-tiny-plan.test.ts`): its lead gives three lines at the start.
   it.each([
-    ['tiny', 'then fy task spec --template tiny, fill it in, then fy task spec F12 --file <path>'],
     ['medium', 'then fy task spec --template make, fill it in, then fy task spec F12 --file <path>'],
   ] as const)('should start no %s task without a plan, and name the one step before it', async (size, step) => {
     const { start } = await starting(fakes => {

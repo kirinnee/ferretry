@@ -119,6 +119,10 @@ export default manifestFragment({
           help: "the runtime of a verifier (default: the first reviewer's); it never runs on the builder's",
         },
         { flag: '--lead <ferret>', help: "the owner names the lead; a ferret's own start is under itself" },
+        {
+          flag: '--plan <file>',
+          help: "a tiny task's three lines (what, done when, the check), from a file: the Board is not asked about them",
+        },
         { flag: '--json', help: 'print the protocol payload' },
       ],
     }),

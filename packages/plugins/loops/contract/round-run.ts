@@ -8,6 +8,7 @@
  */
 import { RuntimeNameSchema } from '@ferretry/core-ferrets/contract';
 import { z } from 'zod';
+import { SHORT_PLAN_LETTERS } from './rebuild/short-plan.ts';
 import { RoundTaskSchema } from './rounds.ts';
 
 /**
@@ -81,6 +82,8 @@ export const RoundStartRequestSchema = z
     branch: z.string().min(1).max(255).regex(NO_CONTROL).optional(),
     repo: RoundRepoSchema.optional(),
     runtimes: RoundRuntimesSchema,
+    /** A tiny task's three lines (`--plan <file>`). Never stored in the run's config: the start takes it out and keeps it in a file of its own. */
+    plan: z.string().trim().min(1).max(SHORT_PLAN_LETTERS).optional(),
   })
   .refine(request => request.repo === undefined || request.branch !== undefined, {
     path: ['branch'],

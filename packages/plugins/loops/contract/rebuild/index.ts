@@ -4,4 +4,5 @@ export * from './judge.ts';
 export * from './review-text.ts';
 export * from './seats.ts';
 export * from './settings.ts';
+export * from './short-plan.ts';
 export * from './weigh.ts';

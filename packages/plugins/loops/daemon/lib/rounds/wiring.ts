@@ -45,6 +45,7 @@ import { RoundRunner } from './runner.ts';
 import { RunsService } from './runs-service.ts';
 import type { LoopReadService } from '../rebuild/loop-read-service.ts';
 import { buildLoopRead } from '../rebuild/loop-read-wiring.ts';
+import { ShortPlans } from '../rebuild/short-plan.ts';
 import { besideWords } from '../rebuild/start.ts';
 import { todaysStandstills } from '../rebuild/todays-standstills.ts';
 import { type RebuildWiring, buildRebuild } from '../rebuild/wiring.ts';
@@ -101,7 +102,9 @@ export function buildRounds(input: {
   const runs = new RunStore(input.store, input.db, run =>
     warn('a run was written by a newer program and is left as it is', { ...run }),
   );
-  const board = boardAdapter(() => uses.board.current());
+  // Every reader of a task's facts, the runner and the part "Loop" of the task page included, reads a tiny task's short plan through this door.
+  const shortPlans = new ShortPlans(kernel.state);
+  const board = shortPlans.over(boardAdapter(() => uses.board.current()));
   const ferrets = ferretsAdapter(needs.ferrets, {
     nowMs: () => kernel.clock.nowMs(),
     isMember: async ferret => (await input.rounds.isActiveMember(ferret)) || (await rebuild.repairs(ferret)),
@@ -131,7 +134,11 @@ export function buildRounds(input: {
     warn,
   });
   // The rebuild loop over the same rows: the runs it owns are never stepped by the runner below.
-  const rebuild = buildRebuild({ ...input, parts: { runs, ledger, board, git, commands, limits, ferrets, family } });
+  const rebuild = buildRebuild({
+    ...input,
+    plans: shortPlans,
+    parts: { runs, ledger, board, git, commands, limits, ferrets, family },
+  });
   const asks = () => uses.asks.current();
   // The item's title names the task by its own title (the owner reads only the agenda); a Board that is off leaves the plain sentence.
   const titleOf = async (task: string): Promise<string | undefined> => (await board.facts(task))?.title;
