@@ -70,6 +70,34 @@ describe('MUST 5: the last costs of ferrets that left keep their reserve all day
   });
 });
 
+describe('A: the words of the stop come from ONE builder, from the numbers and the count of closed ferrets', () => {
+  test('moneyStopSentence with a count says the closed words, and without it the old ones', async () => {
+    const { moneyStopSentence } = await import('../../contract/money-words.ts');
+    expect(moneyStopSentence('task-day', 3.6, 5, undefined, undefined, 2)).toBe(
+      'This task used $3.60 of $5.00 today. The rest is set aside, because the last costs of 2 ferrets could not be read.',
+    );
+    expect(moneyStopSentence('task-day', 3.6, 5, undefined, undefined, undefined)).toContain('already started');
+    expect(moneyStopSentence('task-day', 3.6, 5, undefined, true, 2)).toContain('already started');
+  });
+
+  test('the decision the snapshot copies counts the closed ferrets of the limit (the $3.60 case = 2)', () => {
+    const result = decideMoney(input({ sessions: [partial('a', 0.8), partial('b', 0.8), member('c', 2)] }));
+    if (result.kind !== 'stop') throw new Error('expected a stop');
+    expect(result.bound?.closedHeld).toBe(2);
+    const none = decideMoney(input({ sessions: [working('a', 0.8), working('b', 0.8), member('c', 2)] }));
+    if (none.kind === 'allow') throw new Error('expected a refusal');
+    expect(none.bound?.closedHeld).toBe(0);
+  });
+});
+
+describe('C: a run whose own ferrets all left is not waited for', () => {
+  test('a closed partial member of this run alone: the stop at once, no tightWaits', () => {
+    const own = member('a', 2.5, { finalPartial: true });
+    const result = decideMoney(input({ sessions: [own] }));
+    expect(result.kind).toBe('stop');
+  });
+});
+
 describe('F1b / F3c: a day limit', () => {
   const tight = { ...limits, projectUsdPerDay: { ...limits.projectUsdPerDay, value: 10 } };
   test('F1b: just under a DAY limit only THIS run stops (the stop is for this run, the others go on to their own turn)', () => {

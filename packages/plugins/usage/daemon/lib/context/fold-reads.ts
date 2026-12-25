@@ -115,6 +115,12 @@ const LAUNCHES_CHANGED =
  * the history can be read puts it right. `EARLIER_NOT_COUNTED` is not one of them: that is settled, a floor for good.
  */
 export const HISTORY_NOT_KNOWN: ReadonlySet<string> = new Set([LAUNCHES_UNREADABLE, LAUNCHES_CHANGED]);
+/**
+ * A SETTLED floor (`incompleteBecause: 'earlier-conversation'`): read to its end, and what is missing never comes back (a ferret went
+ * on in a fresh conversation, so the earlier one is not counted). Only this reason is settled: the launch history unreadable or changed
+ * (above) and every paused or capped read can still heal.
+ */
+export const isSettledFloor = (why: string | undefined): boolean => why === EARLIER_NOT_COUNTED;
 const capacityNote =
   'Reading paused: this fold reached its bounded memory share. Figures are a floor for the validated prefix.';
 

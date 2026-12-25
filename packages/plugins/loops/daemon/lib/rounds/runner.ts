@@ -325,6 +325,13 @@ const moneyWaitReason = (money: Exclude<MoneyDecision, { readonly kind: 'allow' 
 export class RoundRunner {
   /** A start whose request id a failed launch burnt, by id: three answers of that kind make the round missed (memory only). */
   readonly #burnt = new Map<string, number>();
+  /** A refusal that cannot clear by waiting (certain), counted per request id: three looks and the round is missed. Memory only, as #burnt. */
+  readonly #certainRefusals = new Map<string, number>();
+  /**
+   * Observed time another refusal (a login or runner away, a pack limit, a timed-out money check) has stood, per request id: a look counts at
+   * most 30 s (a sleeping computer is not time Ferretry watched), and another wait of the seat (the money says no) starts it again.
+   */
+  readonly #refusedSince = new Map<string, { readonly ms: number; readonly at: number }>();
 
   constructor(private readonly deps: RunnerDeps) {}
 
@@ -630,6 +637,7 @@ export class RoundRunner {
     const { run } = step;
     const refusal = await this.mayStart(run, intent.requestId);
     if (refusal !== undefined) {
+      this.#refusedSince.delete(intent.requestId); // the seat waits for something else: the 45 minutes of a refused start begin again
       await this.tell(
         step,
         step.round.visit,
@@ -646,13 +654,11 @@ export class RoundRunner {
     if (intent.role === 'design-reviewer' && !(await this.headIs(run, intent.baseSha))) return OVERTAKEN;
     const prompt = written ?? (await this.deps.ledger.promptOf(intent));
     if (prompt === undefined) {
-      await this.tell(
-        step,
-        step.round.visit,
-        `prompt-missing:${intent.slot}:v${String(intent.visit)}`,
-        `Round ${String(step.round.n)}: the ${intent.role}'s start text is missing, so it cannot start. Stop the rounds and start them again.`,
+      // Nothing can ever wake this: the saved start has no text. The rounds END, and the lead is told why (an end tells the lead).
+      return await this.endedBy(
+        run,
+        `the ${intent.role}'s start text is missing, so it cannot start: start the rounds again`,
       );
-      return waits('prompt-missing');
     }
     const started = await this.deps.ferrets.start({
       requestId: intent.requestId,
@@ -671,10 +677,31 @@ export class RoundRunner {
         role: intent.role,
         reason: refusal,
       });
-      // A REFUSAL is counted apart from a wait for capacity (which said so above and counts nothing): a seat that cannot start
-      // reaches the missed-round path after `MAX_LAUNCH_FAILURES` of them, instead of waiting for ever.
-      if (intent.role === 'design-reviewer' && typeof started.error === 'string')
-        await this.deps.rounds.designs.launchFailed(run);
+      // A refusal that waiting never clears (no such harness, a model that cannot be served, the folder, the state home) is counted: three
+      // looks and the round is missed, for EVERY role. Any other refusal (a login or runner away for two minutes, a pack limit, a timed-out
+      // money check) is told once and tried on every look; a round that has been refused for 45 minutes is missed.
+      const certain = typeof started.error !== 'string' && 'certain' in started.error && started.error.certain === true;
+      if (certain) {
+        const refused = (this.#certainRefusals.get(intent.requestId) ?? 0) + 1;
+        this.#certainRefusals.set(intent.requestId, refused);
+        if (refused >= MAX_LAUNCH_FAILURES)
+          return await this.missed(
+            step,
+            `the ${intent.role} could not be started: ${refusal}`,
+            intent.role === 'design-reviewer',
+          );
+      } else {
+        const now = this.deps.nowMs();
+        const seen = this.#refusedSince.get(intent.requestId);
+        const ms = (seen?.ms ?? 0) + (seen === undefined ? 0 : Math.min(30_000, Math.max(0, now - seen.at)));
+        this.#refusedSince.set(intent.requestId, { ms, at: now });
+        if (ms >= ROUND_TIMES.reviewMs)
+          return await this.missed(
+            step,
+            `the ${intent.role} could not be started for 45 minutes: ${refusal}`,
+            intent.role === 'design-reviewer',
+          );
+      }
       // A start that ran never and burnt its request id answers the same for ever: three looks of it and the round is missed, never a wait.
       const burnt = typeof started.error !== 'string' && 'over' in started.error && started.error.over === true;
       if (burnt) {
@@ -693,8 +720,10 @@ export class RoundRunner {
         `refused:${intent.slot}:v${String(intent.visit)}:${refusedKind(started.error)}`,
         `Round ${String(step.round.n)}: the ${intent.role} could not start: ${refusal}`,
       );
-      return waits(burnt ? 'launch-burnt' : 'start-refused');
+      return waits(burnt ? 'launch-burnt' : certain ? 'start-refused-certain' : 'start-refused');
     }
+    this.#certainRefusals.delete(intent.requestId);
+    this.#refusedSince.delete(intent.requestId);
     // The design reviewer's ONE time limit is stored with its seat: its answer, its expiry and its miss all read this.
     const deadline =
       intent.role === 'design-reviewer' ? this.deps.nowMs() + this.roleMs(run, ROUND_TIMES.reviewMs) : undefined;
@@ -1455,11 +1484,14 @@ export class RoundRunner {
 
 /** The kind of a refused start, so that two different reasons are two lines and the same reason with other figures is one. */
 function refusedKind(
-  error: string | { readonly kind?: string; readonly scope?: string | undefined; readonly over?: true },
+  error:
+    | string
+    | { readonly kind?: string; readonly scope?: string | undefined; readonly over?: true; readonly certain?: true },
 ): string {
   // The money door's refusal says its own kind and scope; the words never decide (two different reasons can share most of a sentence).
   if (typeof error === 'string') return 'other';
   if (error.over === true) return 'over';
+  if (error.certain === true) return 'certain';
   if (error.kind === undefined) return 'other';
   return error.scope === undefined ? error.kind : `${error.kind}:${error.scope}`;
 }

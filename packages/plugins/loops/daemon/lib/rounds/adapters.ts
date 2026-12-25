@@ -102,6 +102,15 @@ const specVersionOf = (digest: string): number => {
 const roundWork = (api: BoardApi | undefined): NonNullable<BoardApi['work']> =>
   present("the Board's Work operations", api?.work);
 
+/** Ferrets' own codes of a refusal that waiting never clears. Any other code (and a code this build does not know) is NOT certain. */
+const CERTAIN_REFUSALS: ReadonlySet<string> = new Set([
+  'harness_not_installed',
+  'unservable_model',
+  'folder',
+  'state_home',
+  'state_home_unresolved',
+]);
+
 export function boardAdapter(board: () => BoardApi | undefined): RoundBoard {
   return {
     facts: async task => {
@@ -189,7 +198,9 @@ export function ferretsAdapter(ferrets: FerretsApi, nowMs: () => number): RoundF
               ? { ...started.error.money, sentence: started.error.reason }
               : 'over' in started.error && started.error.over === true
                 ? { over: true as const, sentence: started.error.reason }
-                : started.error.reason,
+                : CERTAIN_REFUSALS.has(started.error.code)
+                  ? { certain: true as const, sentence: started.error.reason }
+                  : started.error.reason,
           );
     },
     standing: async (ferret): Promise<RoleStanding> => {

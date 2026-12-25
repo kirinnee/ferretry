@@ -11,6 +11,8 @@ import {
   moneyOldSpendSentence,
   moneyOldSpendStopSentence,
   moneyPriceListStopSentence,
+  moneySettledHoldSentence,
+  moneySettledStopSentence,
 } from '../../../contract/money-words.ts';
 import { ferretWho, spendNotReadWords, spendStopWords } from '../../../contract/ferret-words.ts';
 
@@ -76,6 +78,8 @@ export type MoneyDecision =
       readonly unknownForMs: number;
       readonly bound?: MoneyBound;
       readonly unknown?: true;
+      /** The unknown is a settled floor (a ferret went on in a new conversation): asking again never changes it; it ends with the stop and the closing of its membership. */
+      readonly settled?: true;
       readonly observeUnknown?: true;
       readonly refusal: LoopMoneyRefusal;
       /** A stop made just under the limit: it stops THIS run only, whatever the scope of the limit. */
@@ -214,21 +218,26 @@ export function decideMoney(input: MoneyInput): MoneyDecision {
     const names = oldOnes.map(each => ferretWho(each.name, each.id));
     const graceOver = observed && input.unknownForMs >= MONEY_UNKNOWN_GRACE_MS;
     const stopNow = graceOver && (oldOnes.length === 0 || (input.staleLooks ?? 0) >= 2);
+    // A settled floor is still unknown for every start and for the stop, no softer: only its words differ, and it does not pass by itself.
+    const settled = blamed.find(each => each.incompleteBecause === 'earlier-conversation');
     return {
       kind: stopNow ? 'stop' : 'refuse',
       unknown: true,
+      ...(settled === undefined ? {} : { settled: true as const }),
       ...(observed ? { observeUnknown: true as const } : {}),
       // Unread spend passes by itself while it is only waited for; after five minutes it is a stop and final.
-      refusal: stopNow ? { kind: 'unknown' } : { kind: 'unknown', passes: true },
+      refusal: stopNow || settled !== undefined ? { kind: 'unknown' } : { kind: 'unknown', passes: true },
       unknownForMs: input.unknownForMs,
       sentence:
-        oldOnes.length > 0
-          ? stopNow
-            ? oldOnes.some(each => each.incompleteBecause === 'price-list')
-              ? moneyPriceListStopSentence(names)
-              : moneyOldSpendStopSentence(names)
-            : moneyOldSpendSentence(names)
-          : unreadWords(blamed, stopNow),
+        settled !== undefined
+          ? (stopNow ? moneySettledStopSentence : moneySettledHoldSentence)(ferretWho(settled.name, settled.id))
+          : oldOnes.length > 0
+            ? stopNow
+              ? oldOnes.some(each => each.incompleteBecause === 'price-list')
+                ? moneyPriceListStopSentence(names)
+                : moneyOldSpendStopSentence(names)
+              : moneyOldSpendSentence(names)
+            : unreadWords(blamed, stopNow),
     };
   }
   if (!input.start) return { kind: 'allow', unknownForMs: 0 };
@@ -255,7 +264,9 @@ export function decideMoney(input: MoneyInput): MoneyDecision {
   // ONE reserve no longer fits. Waiting would stand the loop still for good with nobody asked, so it is the ordinary stored stop, for this run
   // only (other runs under the same day limit go on; their own stop comes when it is their turn). While a member lives, or only the reserves
   // of other runs fill the limit, the start waits as before.
-  const working = sessions.some(session => sameRun(session, run) && holdsReserve(session));
+  // Only a member that can still CHANGE its figure is worked for: one that left with a partial figure never will (it keeps its reserve all day),
+  // so a run whose own ferrets were all taken out or ended does not wait 45 minutes for nobody.
+  const working = sessions.some(session => sameRun(session, run) && holdsReserve(session) && !closedPartial(session));
   // The seat that is asked for needs one reserve, and so does every member of THIS run that still holds one (an idle reviewer's terminal, a
   // member closed with a partial figure): what is used never falls, so when those fill the limit the loop is as stuck as with no room at
   // all. The reserves of OTHER runs stay out of it: they are let go of, and the start passes.

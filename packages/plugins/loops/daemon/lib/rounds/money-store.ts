@@ -40,6 +40,10 @@ export interface MoneyStop {
   readonly setBy?: LimitLevel;
   readonly usedUsd?: number;
   readonly limitUsd?: number;
+  /** The saved details could not be read: `runs` then come from the runs that still carry this key, and no time or amount is known. */
+  readonly damaged?: true;
+  /** With `damaged`: the runs table could not be read either, so nobody can say that every run is settled. */
+  readonly carriersUnread?: true;
 }
 
 type StopDetails = Pick<MoneyStop, 'runs' | 'resetsAtMs' | 'timeZone' | 'setBy' | 'usedUsd' | 'limitUsd'>;
@@ -48,7 +52,7 @@ type StopDetails = Pick<MoneyStop, 'runs' | 'resetsAtMs' | 'timeZone' | 'setBy' 
  * One stop row with its saved details. A row whose details cannot be read becomes a stop that says so, ALONE: the others stay readable, so
  * one damaged row never leaves every stop (and every item) unread.
  */
-function stopOf(row: Omit<MoneyStop, keyof StopDetails> & { readonly details: string }): MoneyStop {
+function stopOf(row: Omit<MoneyStop, keyof StopDetails> & { readonly details: string }): MoneyStop | undefined {
   const { details, ...rest } = row;
   try {
     const parsed: unknown = JSON.parse(details);
@@ -56,7 +60,7 @@ function stopOf(row: Omit<MoneyStop, keyof StopDetails> & { readonly details: st
       throw new Error('details is not a stop');
     return { ...rest, ...(parsed as StopDetails) };
   } catch {
-    return { ...rest, sentence: 'This stop could not be read.', runs: [], resetsAtMs: 0, timeZone: 'UTC' };
+    return undefined;
   }
 }
 
@@ -420,6 +424,38 @@ export class MoneyStore {
     );
   }
 
+  /**
+   * A stop row's details that cannot be read: the stop stays, marked `damaged`, and its runs are taken from the runs table, which still
+   * knows which runs carry its key. Nobody is told "all settled" for it while one does, and no time or amount is made up.
+   */
+  private async stopRead(row: Omit<MoneyStop, keyof StopDetails> & { readonly details: string }): Promise<MoneyStop> {
+    const read = stopOf(row);
+    if (read !== undefined) return read;
+    const { details: _details, ...rest } = row;
+    let runs: MoneyStop['runs'] = [];
+    let unread = false;
+    try {
+      const carrying = unwrap(
+        await this.db.read<{ readonly task: string; readonly generation: number }>(
+          'SELECT task, generation FROM round_money_runs WHERE stop_key = ?',
+          [row.key],
+        ),
+      );
+      runs = carrying.map(each => ({ task: each.task, generation: each.generation, folder: '' }));
+    } catch {
+      unread = true; // No run can be named: the stop still reads as damaged, and "settled" is never said for it (see `pending`).
+    }
+    return {
+      ...rest,
+      sentence: 'This stop could not be read.',
+      runs,
+      resetsAtMs: 0,
+      timeZone: '',
+      damaged: true,
+      ...(unread ? { carriersUnread: true as const } : {}),
+    };
+  }
+
   async stops(): Promise<readonly MoneyStop[]> {
     const out: MoneyStop[] = [];
     let after = '';
@@ -430,7 +466,7 @@ export class MoneyStore {
           [after, this.page],
         ),
       );
-      out.push(...rows.map(stopOf));
+      for (const row of rows) out.push((await this.stopRead(row)) as MoneyStop);
       const last = rows.at(-1);
       if (last === undefined || rows.length < this.page) return out;
       after = last.key;
@@ -445,7 +481,7 @@ export class MoneyStore {
         [key],
       ),
     )[0];
-    return row === undefined ? undefined : stopOf(row);
+    return row === undefined ? undefined : await this.stopRead(row);
   }
 
   async clearStop(run: MoneyRun, at: number): Promise<void> {

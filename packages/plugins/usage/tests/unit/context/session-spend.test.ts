@@ -716,22 +716,20 @@ describe('the money look is read before every page and list', () => {
   test('40 running ferrets asked for every second, 4 members of one loop, 15 minutes: no member is ever older than 75 s', async () => {
     const others = Array.from({ length: 40 }, (_, n) => `running-${String(n)}`);
     const { memberAge, otherAge, unread } = await simulate(others, [], 15);
-    console.log(
-      `highest age of a member's figure: ${String(memberAge / 1000)} s; of any of the 40 others: ${String(otherAge / 1000)} s; others never read: ${String(unread)}`,
-    );
     expect(memberAge).toBeLessThan(75_000);
-    // The others are not starved: every one is read within the quarter hour, and the age of the oldest is printed.
+    // The others are not starved: every one is read within the quarter hour (the age of the oldest is printed by the joined row in
+    // scripts/test/loop-money/old-figure.ts).
     expect(unread).toBe(0);
+    expect(otherAge).toBeLessThan(15 * 60_000);
   }, 120_000);
 
   test('100 running and 300 stopped asked for every second: the same', async () => {
     const others = Array.from({ length: 100 }, (_, n) => `running-${String(n)}`);
     const stopped = Array.from({ length: 300 }, (_, n) => `stopped-${String(n)}`);
     const { memberAge, otherAge, unread } = await simulate(others, stopped, 15);
-    console.log(
-      `highest age of a member's figure: ${String(memberAge / 1000)} s; of any of the 100 others: ${String(otherAge / 1000)} s; others never read: ${String(unread)}`,
-    );
     expect(memberAge).toBeLessThan(75_000);
+    expect(unread).toBe(0);
+    expect(otherAge).toBeLessThan(15 * 60_000);
   }, 120_000);
 
   test('a member that started since the last roster read is read as a running ferret, never left for the five minutes of a stopped one', async () => {
@@ -805,7 +803,7 @@ describe('the money look is read before every page and list', () => {
     w.slow = async () => await new Promise<void>(resolve => slots.push(resolve));
     let highest = 0;
     let whole = false;
-    for (let second = 1; second <= 15 * 60 && !whole; second += 1) {
+    for (let second = 1; second <= 300 && !whole; second += 1) {
       w.now += 1000;
       w.reader.spend(others);
       if (second === 1 || second % 15 === 0) w.reader.spend(['member'], undefined, { first: true });
@@ -819,11 +817,9 @@ describe('the money look is read before every page and list', () => {
     }
     w.slow = undefined;
     for (const release of slots) release();
-    console.log(
-      `longest age of the member's figure while it was read bite by bite: ${String(highest / 1000)} s; whole: ${String(whole)}`,
-    );
     expect(highest).toBeLessThan(75_000);
-    // Behind forty others each bite waits again: the 250 MB are not whole within the quarter hour.
+    // A figure that is only partial is unknown for the money, and the run stops after FIVE minutes: the 250 MB must be whole before 300 s
+    // (behind forty others each bite waits again, and they are not).
     expect(whole).toBe(true);
   }, 120_000);
 });

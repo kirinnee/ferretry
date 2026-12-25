@@ -1,4 +1,5 @@
 /** One money door. Admissions serialize on facts, never while stopping a ferret's lifecycle queue. */
+import { ferretWho, nameList } from '../../../contract/ferret-words.ts';
 import type { FerretId, FerretsApi, FerretSummary } from '@ferretry/core-ferrets/contract';
 import type { LoopMoneyRefusal, LoopStartInput, LoopStartAnswer } from '@ferretry/core-ferrets/contract';
 import { budgetSpan, type UsageApi } from '@ferretry/plugin-usage/contract';
@@ -101,6 +102,14 @@ export class MoneyService implements RoundMoney {
   /** Looks in a row that found a figure of the run's own task old, and when the last one was counted (a look is every 15 s: door asks in between do not count). */
   readonly #staleLooks = new Map<string, { count: number; at: number }>();
   readonly #lastClosingObservation = new Map<string, number>();
+  /** Members whose ferret record cannot be read: observed minutes so far and the last look (today's clock, a look counts at most 30 s). */
+  readonly #unreadableMembers = new Map<string, { ms: number; at: number }>();
+  /** What the last look at the records found: these open members' records cannot be read. Kept, so that settling asks no record once more. */
+  readonly #recordUnread = new Set<string>();
+  /** One warning a minute per unreadable ferret (the look is every 15 s). */
+  readonly #unreadableWarned = new Map<string, number>();
+  /** Members closed because their record cannot be read: nothing here can end such a ferret, so its person is told it may still run. */
+  readonly #unendable = new Map<string, MoneyMemberRow>();
   readonly #inFlight = new Set<string>();
   readonly #foreignTold = new Set<string>();
   readonly #settlements = new Map<string, { work: Promise<void>; warnedAt: number; startedAt: number }>();
@@ -296,8 +305,13 @@ export class MoneyService implements RoundMoney {
       }
       const read = await reads.get(member.id);
       const found = read?.record;
+      // A damaged record does not throw: Ferrets leaves it out, and its list is not whole. (A member whose launch is on its way has none yet.)
+      const leftOut = read?.record === undefined && !complete && !this.#inFlight.has(member.id);
       const readProblem: string | undefined =
-        read?.problem === true ? 'This ferret’s state could not be read.' : undefined;
+        read?.problem === true || leftOut ? 'This ferret’s state could not be read.' : undefined;
+      // What this look found, kept: settling asks no record once more.
+      if (readProblem === undefined) this.#recordUnread.delete(member.id);
+      else this.#recordUnread.add(member.id);
       if (found === undefined) {
         const absent = readProblem === undefined && roster !== undefined && !roster.some(each => each.id === member.id);
         const intended =
@@ -724,8 +738,15 @@ export class MoneyService implements RoundMoney {
     let sentence = stop?.sentence ?? `May use up to $${amountUsd.toFixed(2)}. Today’s spend still counts.`;
     let refusal: MoneySnapshot['refusal'];
     let leftUsd: number | undefined;
-    if (stop !== undefined && !(await this.stopped(run))) sentence = 'Stopping. This takes a few seconds.';
-    else if (!facts.specApproved) sentence = 'Approve the current spec before allowing more money.';
+    if (stop !== undefined && !(await this.stopped(run))) {
+      sentence = 'Stopping. This takes a few seconds.';
+      // A ferret whose record cannot be read is never ended from here: say so instead of "Stopping" for ever.
+      const stuck = [...this.#unendable.values()].filter(member => same(member, run) && !member.detached);
+      if (stuck.length > 0) {
+        const names = stuck.map(member => ferretWho(member.name, member.id));
+        sentence = `We could not end ${nameList(names)}: ${names.length > 1 ? 'their records' : 'its record'} cannot be read. ${names.length > 1 ? 'They may' : 'It may'} still run and spend. Take ${names.length > 1 ? 'them' : 'it'} out of this run to go on.`;
+      }
+    } else if (!facts.specApproved) sentence = 'Approve the current spec before allowing more money.';
     else if (stop !== undefined || (run.state !== 'active' && run.reason?.startsWith('budget-used'))) {
       const reading = await this.readMoney(await this.deps.runs.active());
       const preview = decideMoney({
@@ -743,12 +764,14 @@ export class MoneyService implements RoundMoney {
       if (preview.kind !== 'allow') {
         refusal = {
           ...preview.refusal,
+          ...(preview.settled === true ? { settled: true as const } : {}),
           ...(preview.bound === undefined
             ? {}
             : {
                 setBy: preview.bound.limit.setBy,
                 usedUsd: preview.bound.usedUsd,
                 limitUsd: preview.bound.limit.value,
+                ...(preview.bound.closedHeld > 0 ? { closed: preview.bound.closedHeld } : {}),
               }),
         };
         sentence = `${preview.sentence}${preview.bound?.limit.setBy === 'spec' ? ` ${SPEC_MONEY_RECOVERY}` : ''}`;
@@ -880,7 +903,19 @@ export class MoneyService implements RoundMoney {
             `member:${member.id}:${member.task}:${member.generation}`,
             { ferret: member.id },
             async () => {
-              await this.settleMember(member, stops);
+              const key = `${member.id}:${member.task}:${String(member.generation)}`;
+              try {
+                await this.settleMember(member, stops);
+              } catch (error) {
+                // Only a RECORD that cannot be read is waited out and closed: a failed stop or stamp (the runner is away) is tried again at
+                // the next look, because the ferret may still run and its growing figure must go on counting.
+                if (!this.#recordUnread.has(member.id)) throw error;
+                await this.unreadableMember(member, key, error);
+                return;
+              }
+              // A really damaged record does not throw: Ferrets leaves it out of the roster (get answers nothing, and the roster is not whole).
+              if (!member.closed && this.#recordUnread.has(member.id)) await this.unreadableMember(member, key);
+              else this.#unreadableMembers.delete(key);
             },
           ),
       ),
@@ -1034,6 +1069,38 @@ export class MoneyService implements RoundMoney {
       const endedAt = history?.endedAt ?? run?.endedAt ?? this.deps.nowMs();
       await this.freezeMember(member, endedAt, true);
     }
+  }
+
+  /**
+   * A member whose ferret RECORD cannot be read never closes and so counts on every day: every other task's new start would be refused for
+   * ever. After five observed minutes (and only once its own run has its stop, or has ended, so that the run is never let off) it closes as
+   * partial with the last known figure: no known figure leaves it unknown for its OWN run (never $0), and other tasks start again.
+   */
+  /** Whether this member's ferret record cannot be read: a read that throws, or no record while the roster is not whole (a damaged file). */
+
+  private async unreadableMember(member: MoneyMemberRow, key: string, error?: unknown): Promise<void> {
+    const now = this.deps.nowMs();
+    const seen = this.#unreadableMembers.get(key);
+    const ms = (seen?.ms ?? 0) + (seen === undefined ? 0 : Math.min(MAX_LOOK_MS, Math.max(0, now - seen.at)));
+    this.#unreadableMembers.set(key, { ms, at: now });
+    const lastWarned = this.#unreadableWarned.get(key) ?? 0;
+    if (now - lastWarned >= 60_000) {
+      this.#unreadableWarned.set(key, now);
+      this.deps.warn('a member whose ferret record cannot be read is waited for', {
+        ferret: member.id,
+        ...(error === undefined ? {} : { error: String(error) }),
+      });
+    }
+    if (ms < MONEY_UNKNOWN_GRACE_MS) return;
+    const history = await this.deps.store.run(member.task, member.generation);
+    if (history?.stopKey == null && history?.endedAt == null) return;
+    const known = member.finalUsdMicros ?? this.#source.latestRaw(member.id);
+    await this.deps.store.closeMembership(member, known, true);
+    this.#unreadableMembers.delete(key);
+    this.#unendable.set(key, member);
+    this.deps.warn('a member whose ferret record cannot be read was closed with its last known figure', {
+      ferret: member.id,
+    });
   }
 
   /** Each ended member gets five observed minutes of its own; no night switched off and no earlier unknown wait. */
