@@ -12,10 +12,12 @@ export class MemoryLoopDecisions implements LoopDecisions {
   }
 
   async of(task: TaskId): Promise<LoopDecision | 'unreadable' | undefined> {
+    if (this.mode === 'off') return undefined;
     return this.mode === 'unreadable' ? 'unreadable' : this.rows.get(task);
   }
 
   async withoutLoop(task: TaskId): Promise<boolean> {
+    if (this.mode === 'off') return true;
     return this.mode !== 'unreadable' && this.rows.get(task)?.loop === 'no';
   }
 

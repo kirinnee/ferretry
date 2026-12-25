@@ -687,6 +687,8 @@ export interface CliContext<M extends Manifest> {
     StatePort,
     'write' | 'pathOf' | 'stat' | 'remove' | 'list' | 'removeEmptyDirectory' | 'createPrivateDirectory'
   >;
+  /** Whether another plugin is off on the machine this command talks to, so an answer says no word about it. Not known: false. */
+  pluginOff?(plugin: string): Promise<boolean>;
   /** The time, for a verb that reports or waits. Optional until the fy shell fills it in. */
   readonly clock?: { now(): Instant; nowMs(): number };
   /** Waits, cancellable (a poll loop). */
