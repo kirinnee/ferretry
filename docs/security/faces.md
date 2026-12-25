@@ -31,7 +31,7 @@ device. **Only your own ferrets write a look, and it is off until your press.** 
    is laid out and weighed before it is painted, and refused over the limits (`FACE_LIMITS`). The limits are measured in real browsers by
    `packages/app/tests/face-proof/cost.ts`.
 5. **The end.** A face is ended when its code says nothing for 5 seconds, when it sends a flood of messages, and when the app itself stood still for more than 3
-   of the last 15 seconds. Then the Normal look comes back with one sentence.
+   of the last 15 seconds. Time in which the app was behind another one, or the computer slept, does not count. Then the Normal look comes back with one sentence.
 
 ## What it is told
 

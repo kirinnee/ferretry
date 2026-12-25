@@ -734,6 +734,50 @@ describe('a face — the walls', () => {
     should(page.frames().some(one => one.url().endsWith('/fy-face.html'))).be.false();
   });
 
+  /** The page is stopped, as a phone stops an app that goes behind another one. */
+  const stopFor = async (ms: number): Promise<void> => {
+    const line = await page.context().newCDPSession(page);
+    await line.send('Page.setWebLifecycleState', { state: 'frozen' });
+    await Bun.sleep(ms);
+    await line.send('Page.setWebLifecycleState', { state: 'active' });
+    await line.detach();
+  };
+  const HANGS = `face(world => { if (world.phone) for (;;); return '<p>calm</p>'; });`;
+  const secondsToTheEnd = async (): Promise<{ readonly seconds: number; readonly why: unknown }> => {
+    const from = Date.now();
+    await set({ phone: true });
+    const [why] = await said('ended', 45_000);
+    return { seconds: (Date.now() - from) / 1_000, why };
+  };
+
+  test('should keep a face whose app was stopped for a while, and end code that hangs after that as soon as ever', async () => {
+    await mount(HANGS);
+    await said('ready');
+    for (const away of [8_000, 20_000]) {
+      await stopFor(away);
+      await Bun.sleep(2_500);
+      should((await log()).filter(([word]) => word === 'ended')).eql([]);
+    }
+    const { seconds, why } = await secondsToTheEnd();
+    process.stderr.write(`FACE hangs after it came back: ${why} after ${seconds} s\n`);
+    should(why).equal('silent');
+    should(seconds).be.below(9);
+  });
+
+  test('should end code that hangs also while its frame is late again and again', async () => {
+    await mount(HANGS);
+    await said('ready');
+    await inside().evaluate(() => {
+      setInterval(() => {
+        for (const until = performance.now() + 1_500; performance.now() < until; );
+      }, 2_500);
+    });
+    const { seconds, why } = await secondsToTheEnd();
+    process.stderr.write(`FACE hangs in a late frame: ${why} after ${seconds} s\n`);
+    should(['silent', 'slow', 'closed']).containEql(why);
+    should(seconds).be.below(35);
+  });
+
   test('should hear arrows, Space and Enter, never a letter, and never take the focus', async () => {
     await mount(
       `const heard = []; key(k => { heard.push(k); state('n', 0)[1](n => n + 1); }); every(0.1, () => state('n', 0)[1](n => n + 1));
