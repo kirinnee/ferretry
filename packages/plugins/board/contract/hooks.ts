@@ -4,6 +4,7 @@ import { WorkLaneIdSchema } from './work-lanes.ts';
 import { CardIdSchema } from './refs.ts';
 import type { LoopNowSource } from './loop-now.ts';
 import { WorkKindSchema } from './work/kinds.ts';
+import type { RepairPressed } from './work-result.ts';
 import { BoardChangedSchema, CardActorSchema } from './wire.ts';
 
 /** Takers say yes or no to a task moving lanes (decide, 200 ms). The first no wins with its reason. Taken by none yet. */
@@ -102,3 +103,15 @@ export const WorkDispatch = defineHook('board.work-dispatch', {
  * Loops runs the loops; Board never imports Loops, so Board DECLARES this hook (`board.loop-now`) and Loops contributes the source.
  */
 export const LoopNowSources = defineHook('board.loop-now', { mode: 'contribute', item: z.custom<LoopNowSource>() });
+
+/**
+ * WHO REPAIRS THE SMALL NOTES of a loop's result. The result item has a second press, "Repair them all"; the Board does not start
+ * ferrets for a loop (and never imports Loops), so it DECLARES this hook (`board.result-repair`) and Loops contributes the taker.
+ * `repair` starts ONE ferret with every note of the pass made at `at` (ms, the time in the item's own key). A press on a pass that is
+ * not the newest comes to 'nothing', and asked again for the same pass it starts nothing new.
+ */
+export interface ResultRepairTaker {
+  repair(task: string, at: number): Promise<RepairPressed>;
+}
+
+export const ResultRepair = defineHook('board.result-repair', { mode: 'contribute', item: z.custom<ResultRepairTaker>() });

@@ -320,6 +320,10 @@ describe('a lead at work with no rounds', () => {
     const [message] = await w.read();
     expect(message).toContain('its rounds were never started');
     expect(message).toContain(`fy round start ${w.id} --folder ${FOLDER} --builder haiku-one --reviewer sonnet-two`);
+    // Told twice for nothing: the owner reads it as his, by the title of the task.
+    for (let turn = 0; turn < 2; turn += 1) await w.turn('go', [edit('src/card.ts')]);
+    expect(w.items()).toHaveLength(1);
+    expect(w.items()[0]?.context).toContain('Your yes to the plan stands, but its rounds were never started.');
     await w.host.stop();
   });
 
