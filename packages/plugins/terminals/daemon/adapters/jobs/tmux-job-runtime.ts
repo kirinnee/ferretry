@@ -10,6 +10,7 @@ import {
   jobPaneArgv,
   jobTmuxSessionName,
 } from '../../lib/jobs/policy.ts';
+import { NO_OWN_KILL, type OwnKillPath } from '../../lib/terminal/own-kill-path.ts';
 import type { AgentEnvironment, OpenEnvironment, TerminalLimiter } from '../terminal/tmux-terminal-runtime.ts';
 
 const SEPARATOR = '\t';
@@ -38,6 +39,8 @@ export class TmuxJobRuntime implements JobRuntimePort {
       await new Promise(resolve => setTimeout(resolve, ms)),
     /** Added over {@link environment} for a job an AGENT started (`limited`), and for no other. */
     private readonly agentEnvironment: AgentEnvironment = async () => ({}),
+    /** Ferretry's own `pkill` and `killall` first on the `PATH` of a limited job (an agent's); never refuses a start. */
+    private readonly ownKill: OwnKillPath = NO_OWN_KILL,
   ) {}
 
   async start(input: Parameters<JobRuntimePort['start']>[0]): Promise<RunningJob> {
@@ -51,7 +54,9 @@ export class TmuxJobRuntime implements JobRuntimePort {
         : wrapper;
     // The proxy's environment first: the marked-secrets snapshot is the last thing waited on before tmux is asked.
     const agent = input.limited ? await this.agentEnvironment() : {};
-    const environment = { ...(await this.environment()), ...agent };
+    const folder = input.limited ? await this.ownKill.ask() : undefined;
+    const base = { ...(await this.environment()), ...agent };
+    const environment = this.ownKill.into(folder, base);
     const result = await this.tmux.execute([
       'new-session',
       '-d',

@@ -486,6 +486,129 @@ describe('every refusal leaves both documents byte-identical and the pane untouc
     await h.stop();
   });
 
+  describe('the harness is asked whether the conversation can go BEFORE the pane is stopped', () => {
+    const SUBAGENT =
+      'this conversation ran a subagent whose separate transcript cannot be copied to the other Claude account';
+
+    test('a conversation the harness would refuse on the target login (a subagent, no account file, over the copy bound) is refused with the pane alive and nothing written', async () => {
+      const runner = new FakeRunner();
+      const { h, harness, id, handle, launches } = await boot({ runner });
+      const asked: Array<{ login: string | undefined; account: unknown; conversation: string }> = [];
+      harness.resumeRefusal = async (spec, conversation) => {
+        asked.push({ login: spec.login, account: spec.account, conversation });
+        return SUBAGENT;
+      };
+      const before = documents(h, id);
+
+      const answer = await move(h, id, {});
+
+      expect(answer.status).toBe(409);
+      expect(answer.json<{ code: string }>().code).toBe('conversation_unresumable');
+      expect(answer.json<{ error: string }>().error).toBe(`${SUBAGENT}. Nothing was changed.`);
+      // The question named the TARGET's login and the conversation the ferret is bound to.
+      expect(asked).toEqual([{ login: 'login-two', account: undefined, conversation: `conv-${id}` }]);
+      // Nothing was touched: the same pane lives, no start, no second launch, the documents are byte-identical.
+      expect(documents(h, id)).toEqual(before);
+      expect(await runner.alive(handle as never)).toBe(true);
+      expect(await runner.paneOf(ferretId(id))).toBe(handle as never);
+      expect(runner.starts).toBe(0);
+      expect(harness.launched).toHaveLength(launches);
+      expect(recordOf(h, id)).toMatchObject({ runtime: MAIN });
+      await h.stop();
+    });
+
+    test('a question that breaks is a refusal too, never a yes', async () => {
+      const runner = new FakeRunner();
+      const { h, harness, id, handle } = await boot({ runner });
+      harness.resumeRefusal = async () => {
+        throw new Error('the transcript could not be read');
+      };
+      const before = documents(h, id);
+
+      const answer = await move(h, id, {});
+
+      expect(answer.status).toBe(409);
+      expect(answer.json<{ code: string }>().code).toBe('conversation_unresumable');
+      expect(answer.json<{ error: string }>().error).toContain('Nothing was changed.');
+      expect(documents(h, id)).toEqual(before);
+      expect(await runner.alive(handle as never)).toBe(true);
+      expect(runner.starts).toBe(0);
+      await h.stop();
+    });
+
+    test('a conversation that may go still goes, and it is asked twice: once before anything, once right before the pane is let go', async () => {
+      const runner = new FakeRunner();
+      const { h, harness, id, handle } = await boot({ runner });
+      let asks = 0;
+      harness.resumeRefusal = async () => {
+        asks += 1;
+        return undefined;
+      };
+
+      const answer = await move(h, id, {});
+
+      expect(answer.status).toBe(200);
+      expect(asks).toBe(2);
+      expect(await runner.alive(handle as never)).toBe(false);
+      expect(runner.starts).toBe(1);
+      expect(recordOf(h, id)).toMatchObject({ runtime: TWO, login: 'login-two' });
+      await h.stop();
+    });
+
+    test('a ferret that writes between the two questions still moves; one that runs a subagent between them is refused before the pane is let go', async () => {
+      const runner = new FakeRunner();
+      const writing = await boot({ runner });
+      let asks = 0;
+      // The answer is asked anew each time: a conversation that only grew is no refusal.
+      writing.harness.resumeRefusal = async () => {
+        asks += 1;
+        return undefined;
+      };
+      expect((await move(writing.h, writing.id, {})).status).toBe(200);
+      expect(asks).toBe(2);
+      await writing.h.stop();
+
+      const subagentRunner = new FakeRunner();
+      const { h, harness, id, handle, launches } = await boot({ runner: subagentRunner });
+      let times = 0;
+      harness.resumeRefusal = async () => {
+        times += 1;
+        return times === 1 ? undefined : SUBAGENT;
+      };
+
+      const answer = await move(h, id, {});
+
+      expect(answer.status).toBe(409);
+      expect(answer.json<{ error: string }>().error).toContain('subagent');
+      expect(times).toBe(2);
+      // The second question was the last act before the stop: the pane was never let go.
+      expect(await subagentRunner.alive(handle as never)).toBe(true);
+      expect(subagentRunner.starts).toBe(0);
+      expect(harness.launched).toHaveLength(launches);
+      expect(recordOf(h, id)).toMatchObject({ runtime: MAIN });
+      await h.stop();
+    });
+
+    test('a fresh conversation is never judged, and a harness with no such question moves as before', async () => {
+      const { h, harness, id } = await boot({});
+      let asks = 0;
+      harness.resumeRefusal = async () => {
+        asks += 1;
+        return SUBAGENT;
+      };
+      // Start fresh is the person's own choice: there is no conversation to carry, so nothing is asked.
+      expect((await move(h, id, { conversation: 'fresh' })).status).toBe(200);
+      expect(asks).toBe(0);
+      await h.stop();
+
+      // A harness that has no such question at all (Codex, the others) is moved as it always was.
+      const plain = await boot({});
+      expect(plain.harness.resumeRefusal).toBeUndefined();
+      expect((await move(plain.h, plain.id, {})).status).toBe(200);
+      await plain.h.stop();
+    });
+  });
+
   test('a ferret with no recorded conversation cannot resume one (unresumable)', async () => {
     // A harness that never names its conversation (Codex before its first rollout): the record holds none.
     const harness = new FakeHarness();

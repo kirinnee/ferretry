@@ -21,7 +21,7 @@
 import type { AnyConfigDef as ConfigDef } from './claims.ts';
 import { judgeLoosening, type LooseningPlace } from '../../contract/define.ts';
 import { addedSecretReferenceSentences } from '../secrets.ts';
-import { type ConfigIssue, checkConfigText } from './check.ts';
+import { type ConfigIssue, checkConfigText, keyBesideWordRefusal } from './check.ts';
 
 /** What was put into effect for one file: the text, and its etag. */
 export interface AcceptedConfig {
@@ -177,6 +177,19 @@ export function evaluateConfig(input: EvaluateInput): EvaluatedConfig {
   if (!checked.ok) return kept('invalid', previous, checked.issues);
   const etag = input.digest(disk.text);
   if (etag !== previous?.etag) {
+    // A hand edit (or a file nothing accepted yet) that writes a key beside its word the accepted text does not hold is
+    // refused like any raw secret, and the last good version stays in effect. A file whose etag IS the accepted one is
+    // never judged here: it is what was put into effect before, with every value it has.
+    // Nothing is in effect for a file with no accepted record, so there is no last good version to say keeps running.
+    const refused = keyBesideWordRefusal(
+      path,
+      disk.text,
+      checked.written,
+      previous?.text,
+      input.binary,
+      previous !== undefined,
+    );
+    if (refused !== undefined) return kept('invalid', previous, refused.issues);
     // A file changed on disk that nobody acknowledged (a plugin's own write, a hand edit) and that adds a secret
     // reference waits for the owner: only an owner-written reference may be resolved by `kernel.secrets` (NN2).
     const sentences = [

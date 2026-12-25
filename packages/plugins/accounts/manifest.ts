@@ -433,7 +433,7 @@ export default definePlugin({
         audit: SKIP_READ,
         guard: GUARD_NONE,
       }),
-      // Off is written at once; on is held for the owner by the config judge (a loosening), so this route claims no passkey itself.
+      // Off is written at once; on is a loosening, so the handler asks a paired device for its passkey first (a grant alone admits it).
       route('PUT /v1/accounts/docker-sign-in', {
         minimum: 'operator',
         caller: 'person',
