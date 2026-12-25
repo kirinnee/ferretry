@@ -53,6 +53,28 @@ describe('who is crossed off', () => {
     expect(await left(r)).toEqual([]);
   });
 
+  test('a later one too when more than fifty before it live again, and fifty at a time', async () => {
+    const r = await rig();
+    await openRound(r);
+    const alive: string[] = [];
+    for (let index = 0; index < 52; index += 1) alive.push(await seat(r, `reviewer-${String(index)}`, 'reviewer'));
+    r.fakes.advance(1);
+    const last = await seat(r, 'builder', 'builder');
+    r.fakes.end(last);
+    r.fakes.beforeStop = async () => {
+      throw new Error('somebody works with it again');
+    };
+    await r.end();
+    await r.look();
+    expect(await left(r)).toEqual([...alive].sort());
+
+    for (const ferret of alive) r.fakes.end(ferret);
+    await r.look();
+    expect(await left(r)).toHaveLength(2);
+    await r.look();
+    expect(await left(r)).toEqual([]);
+  });
+
   test('one that cannot be read is said and holds up nobody else', async () => {
     const r = await rig();
     await openRound(r);

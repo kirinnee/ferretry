@@ -36,6 +36,24 @@ describe('a loop that stands still', () => {
     expect(r.fakes.live('builder')).toHaveLength(1);
   });
 
+  it('should not hand what the run before it waited for to the next loop of the task', async () => {
+    const r = await rebuildRig(fakes => {
+      fakes.folderError = 'no space for a worktree';
+    });
+    await r.tick();
+    await wait(r, 6);
+    await r.stop('the lead stopped it');
+    r.fakes.advance(45 * MINUTE);
+    expect(r.still.stuckRuns()).toEqual([]);
+
+    await r.start('start-2');
+    await r.tick();
+    expect(await r.run()).toMatchObject({ state: 'active', generation: 2, reason: null });
+    expect(r.still.stuckRuns()).toEqual([]);
+    await wait(r, 6);
+    expect(await reason(r)).toStartWith('Stuck since');
+  });
+
   it('should say what the computer has no room for while a ferret stands in the start line', async () => {
     const r = await rebuildRig(fakes => {
       fakes.line = 'disk space, 2 ahead of it';

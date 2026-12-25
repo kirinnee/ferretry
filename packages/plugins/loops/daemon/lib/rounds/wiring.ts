@@ -180,7 +180,12 @@ export function buildRounds(input: {
           const active = await runs.active().catch(() => undefined);
           await stuckItems.reconcile({
             // A run that ended while it stood still asks nobody any more.
-            stuck: still.stuckRuns().filter(run => active === undefined || active.some(each => each.task === run.task)),
+            stuck: still
+              .stuckRuns()
+              .filter(
+                ({ task, generation }) =>
+                  active?.some(each => each.task === task && each.generation === generation) ?? true,
+              ),
             recovered: still.recovered(),
             active: active === undefined ? undefined : new Set(active.map(run => run.task)),
           });

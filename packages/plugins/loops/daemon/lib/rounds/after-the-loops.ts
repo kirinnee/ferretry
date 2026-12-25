@@ -23,7 +23,10 @@ const isOver = async (ferrets: AfterTheLoopsDeps['ferrets'], ferret: string): Pr
   return standing === 'ended' || (standing === 'gone' && (await ferrets.leadStanding(ferret)) === 'gone');
 };
 
-/** The most ferrets one look crosses off: the first look after a long time off never holds the next one back. */
+/**
+ * The most ferrets one look crosses off: the first look after a long time off never holds the next one back. Those that live are not
+ * counted: many that somebody woke again would else keep every later one on the list for ever.
+ */
 const CROSSED_OFF_AT_ONCE = 50;
 
 export const lookAfterTheLoops = async (deps: AfterTheLoopsDeps): Promise<void> => {
@@ -31,10 +34,13 @@ export const lookAfterTheLoops = async (deps: AfterTheLoopsDeps): Promise<void> 
   const stops = deps.family.look();
   await deps.delivery.deliverAll();
   await stops;
-  for (const role of (await deps.rounds.rolesOfEndedRuns()).slice(0, CROSSED_OFF_AT_ONCE)) {
+  let crossedOff = 0;
+  for (const role of await deps.rounds.rolesOfEndedRuns()) {
+    if (crossedOff === CROSSED_OFF_AT_ONCE) break;
     try {
-      if (await isOver(deps.ferrets, role.ferret))
-        await deps.rounds.roleEnded(role.task, role.round, role.ferret, deps.nowMs());
+      if (!(await isOver(deps.ferrets, role.ferret))) continue;
+      await deps.rounds.roleEnded(role.task, role.round, role.ferret, deps.nowMs());
+      crossedOff += 1;
     } catch (error) {
       deps.warn('a ferret of a loop that ended could not be crossed off', { task: role.task, error: String(error) });
     }

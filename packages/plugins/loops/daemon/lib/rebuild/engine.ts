@@ -82,7 +82,7 @@ export interface EngineDeps {
   readonly family: LoopParts['family'];
   readonly settings: (project: string) => RebuildSettings;
   /** Says on the run that it does not move, and since when; its item for the owner is raised from there. */
-  readonly still: Pick<StepFailing, 'failed' | 'leadUnread' | 'busy' | 'worked'>;
+  readonly still: Pick<StepFailing, 'failed' | 'leadUnread' | 'busy' | 'worked' | 'forget'>;
   /** A run changed: whoever shows where it stands reads it afresh. */
   readonly changed: (task: string) => void;
   readonly nowMs: () => number;
@@ -1150,6 +1150,7 @@ export class RebuildEngine {
     await this.clear();
     this.troubles.delete(keyOf(run));
     this.putOff.delete(keyOf(run));
+    this.deps.still.forget(run);
     this.deps.changed(run.task);
     return 'on';
   }
