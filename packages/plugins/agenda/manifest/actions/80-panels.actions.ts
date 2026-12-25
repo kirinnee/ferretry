@@ -1,6 +1,6 @@
 /** The panels Agenda mounts on other surfaces: the composer's agenda line, the nav's needs-you list, the device mute. */
 import { manifestFragment, panel } from '@ferretry/kernel/manifest';
-import { TOPIC_DECISIONS_SLOT, TOPIC_LOG_SLOT } from '@ferretry/plugin-topics/contract';
+import { TOPIC_DECISIONS_SLOT, TOPIC_LOG_SLOT } from '../../contract/topic-slots.ts';
 
 export default manifestFragment({
   ui: {

@@ -1,7 +1,7 @@
 import { AsksPortV2, TopicsLive } from '@ferretry/core-asks/contract/v2';
 import { LaunchParts } from '@ferretry/core-ferrets/contract';
 import { definePlugin, panel, route, screen } from '@ferretry/kernel/manifest';
-import { ITEM_TOPIC_PAGE_SLOT, TopicPagesPort, TOPICS } from './contract/index.ts';
+import { ITEM_TOPIC_PAGE_SLOT, TOPICS } from './contract/index.ts';
 
 /**
  * Topics: the record of work that goes on for days and of facts needed again, as a plugin of its own. Step 2 of the untangling: this
@@ -26,7 +26,6 @@ export default definePlugin({
   kinds: [],
 
   needs: { asks: AsksPortV2 },
-  provides: { pages: TopicPagesPort },
 
   // While this plugin runs, Asks reads and applies a topic's stored permission; off, a stored `own` counts as `ask` (the gate).
   hooks: { takes: [{ hook: TopicsLive, key: 'topics' }, { hook: LaunchParts }] },
