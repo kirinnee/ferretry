@@ -588,7 +588,7 @@ export class MoneyService implements RoundMoney {
     const staleSeen = this.#staleLooks.get(key);
     if (!staleNow) this.#staleLooks.delete(key);
     else if (staleSeen === undefined) this.#staleLooks.set(key, { count: 1, at: now });
-    else if (now - staleSeen.at >= MONEY_LOOK_GAP_MS)
+    else if (now < staleSeen.at || now - staleSeen.at >= MONEY_LOOK_GAP_MS)
       this.#staleLooks.set(key, { count: staleSeen.count + 1, at: now });
     const ask = (liveWaitedOut: boolean) =>
       decideMoney({
@@ -611,7 +611,8 @@ export class MoneyService implements RoundMoney {
     // a restart starts the wait again, never cuts it short.
     if (decision.kind === 'refuse' && decision.tightWaits === true) {
       const held = this.#tightSince.get(key);
-      const since = held !== undefined && held.seat === seat ? held.since : now;
+      // A start that lies in the future (the clock was set back) is old: the wait begins again from now. The jump alone never ends it.
+      const since = held !== undefined && held.seat === seat && now >= held.since ? held.since : now;
       this.#tightSince.set(key, { seat, since });
       if (now - since >= MONEY_LIVE_WAIT_MS) decision = ask(true);
     } else if (settleTight && (decision.kind === 'allow' || decision.unknown !== true)) this.#tightSince.delete(key);
@@ -1057,7 +1058,7 @@ export class MoneyService implements RoundMoney {
     this.beat();
     const now = this.deps.nowMs();
     let mine = this.#current;
-    if (mine !== undefined && !mine.abandoned && now - mine.startedAt >= LOOK_GIVE_UP_MS) {
+    if (mine !== undefined && !mine.abandoned && (now < mine.startedAt || now - mine.startedAt >= LOOK_GIVE_UP_MS)) {
       // A look that is not finished after the fixed time counts as NOT finished: it is given up (a late answer of it writes no
       // figure and starts nothing) and the next one begins. One await without a limit can never take the limits from every run.
       mine.abandoned = true;
@@ -1093,7 +1094,8 @@ export class MoneyService implements RoundMoney {
       });
       const outcome = await Promise.race([look.promise.then(() => 'done' as const), late]).finally(() => cancel());
       if (outcome === 'done') return;
-      if (this.deps.nowMs() - now >= TICK_WAIT_MS) return;
+      // Also when the clock was set back: the wait is by the clock, so a time before the start counts as the wait being over.
+      if (this.deps.nowMs() < now || this.deps.nowMs() - now >= TICK_WAIT_MS) return;
     }
   }
 
@@ -1128,7 +1130,7 @@ export class MoneyService implements RoundMoney {
     if (finished && !token.abandoned) {
       // A good look is remembered, at most once a minute; a write that fails means THIS look was not good.
       const now = this.deps.nowMs();
-      if (this.#goodLookWrittenAt === undefined || now - this.#goodLookWrittenAt >= 60_000)
+      if (this.#goodLookWrittenAt === undefined || now < this.#goodLookWrittenAt || now - this.#goodLookWrittenAt >= 60_000)
         try {
           await this.deps.store.rememberGoodLook(now);
           this.#goodLookWrittenAt = now;
@@ -1498,7 +1500,7 @@ export class MoneyService implements RoundMoney {
     work: () => Promise<void>,
   ): Promise<void> {
     const pending = this.#settlements.get(key);
-    if (pending !== undefined && this.deps.nowMs() - pending.startedAt < SETTLEMENT_STUCK_MS) {
+    if (pending !== undefined && this.deps.nowMs() >= pending.startedAt && this.deps.nowMs() - pending.startedAt < SETTLEMENT_STUCK_MS) {
       if (this.deps.nowMs() - pending.warnedAt >= 60_000) {
         pending.warnedAt = this.deps.nowMs();
         this.deps.warn('a money settlement is still running; another was not started', detail);
