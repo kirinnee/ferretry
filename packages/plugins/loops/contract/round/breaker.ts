@@ -87,7 +87,7 @@ export const BREAKER_MESSAGES: Readonly<Record<BreakerReason, string>> = {
     'The same problems stayed open for several rounds in a row: the fixes changed nothing that mattered.',
   'repeat-need': 'One problem came back again and again. Is the approach wrong?',
   'round-cap': 'The round limit is used up.',
-  'missed-rounds': 'Too many rounds did not finish.',
+  'missed-rounds': 'Rounds did not finish: a build or a review never came back.',
   'budget-used': 'The budget is used up.',
   'deadline-passed': 'The deadline has passed.',
 };

@@ -33,7 +33,7 @@ export const RoundsWrittenSchema = z.strictObject({
   stopAfterRounds: count.optional(),
   /** Stop when the same open problems stay for this many rounds in a row. */
   sameFaultsRounds: count.optional(),
-  /** Stop when one problem has come back this many times. */
+  /** Stop when one problem is open in this many earlier rounds (repeats.ts counts the rounds it was open in). */
   faultReturns: count.optional(),
   /** Stop after this many rounds that did not finish. */
   missedRounds: count.optional(),
@@ -126,7 +126,7 @@ export const ROUND_KEYS: readonly RoundKey[] = [
   },
   {
     path: 'faultReturns',
-    words: 'Stop when one problem has come back this many times',
+    words: 'Stop when one problem is open in this many earlier rounds',
     loosens: 'up',
     group: 'stops',
     reader: 'loops/contract/round/breaker.ts',

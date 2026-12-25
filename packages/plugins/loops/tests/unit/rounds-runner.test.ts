@@ -229,7 +229,7 @@ describe('missed rounds, the breaker and the end', () => {
     await r.ticks(1);
     await r.ticks(1);
     expect((await r.run())?.state).toBe('tripped');
-    expect((await r.run())?.reason).toContain('Two rounds did not finish');
+    expect((await r.run())?.reason).toContain('Rounds did not finish');
     expect(r.fakes.sent.at(-1)?.message).toContain('More rounds | New spec | Drop it');
   });
 
