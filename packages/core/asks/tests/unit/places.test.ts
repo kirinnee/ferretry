@@ -67,7 +67,7 @@ describe('the general places', () => {
     expect(lines.map(line => PlacePlanLineSchema.parse(line).decision)).toEqual([undefined, true]);
     for (const reader of ['work', 'review'] as const)
       expect(PlaceBorderSchema.safeParse(await shelves.border?.(task, reader)).success).toBe(true);
-    expect(PlaceSentenceSchema.parse(await shelves.says?.({ verb: 'built', task }))).toBe(
+    expect(PlaceSentenceSchema.parse(await shelves.says?.({ verb: 'built', stage: 'built', task }))).toBe(
       'The shelf Tea was not left.',
     );
   });

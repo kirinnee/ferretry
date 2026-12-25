@@ -1,0 +1,57 @@
+import type { PlacePlanLine } from '@ferretry/core-asks/contract';
+
+/**
+ * WHAT OTHER PLUGINS ADD TO A PLAN (`planLines` of the general places), as a section of the plan's own TEXT, written in the moment the version
+ * is stored. So it needs no field of its own, and every reader has it: the owner reads it in the plan, the yes covers it, a reviewer reads it.
+ * It never changes afterwards: a plugin that is switched off or says something else later is heard at the next version.
+ *
+ * The section belongs to the plugins. When they answer for a new version, what stood under this heading in the text is replaced.
+ */
+export const ADDED_SECTION = 'Also in this plan';
+
+const NEW = ' (new)';
+/** A line under the heading that the section is made of: a row, or nothing. */
+const OWN_LINE = /^(?:- .*)?$/u;
+
+/** Where the section's heading stands, however the line ends; -1 when there is none. */
+const headingAt = (lines: readonly string[]): number =>
+  lines.findIndex(line => line.trimEnd() === `## ${ADDED_SECTION}`);
+const isOwnLine = (line: string | undefined): boolean => OWN_LINE.test((line ?? '').trimEnd());
+
+/** The text without the section: its heading and the rows right under it. Every other line stays as it was written. */
+const withoutAdded = (markdown: string): string => {
+  const lines = markdown.split('\n');
+  const from = headingAt(lines);
+  if (from < 0) return markdown;
+  let to = from + 1;
+  while (to < lines.length && isOwnLine(lines[to])) to += 1;
+  return [...lines.slice(0, from), ...lines.slice(to)].join('\n').trimEnd();
+};
+
+/** The plan with these lines at its end; with none, the text as it was handed in, to the letter. */
+export const withAdded = (markdown: string, lines: readonly PlacePlanLine[]): string =>
+  lines.length === 0
+    ? markdown
+    : [
+        withoutAdded(markdown).trimEnd(),
+        '',
+        `## ${ADDED_SECTION}`,
+        '',
+        ...lines.map(line => `- ${line.text}${line.decision === true ? NEW : ''}`),
+        '',
+      ].join('\n');
+
+/** The section's rows, in their words, each with whether it is a decision the owner has not made. */
+export const addedIn = (markdown: string): readonly PlacePlanLine[] => {
+  const lines = markdown.split('\n');
+  const from = headingAt(lines);
+  if (from < 0) return [];
+  const rows: PlacePlanLine[] = [];
+  for (const line of lines.slice(from + 1)) {
+    if (!isOwnLine(line)) break;
+    const text = line.slice(2).trim();
+    if (text === '') continue;
+    rows.push(text.endsWith(NEW) ? { text: text.slice(0, -NEW.length), decision: true } : { text });
+  }
+  return rows;
+};
