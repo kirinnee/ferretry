@@ -189,11 +189,16 @@ export const startFaceFrame = (): Drawer => {
     tell(message);
   };
 
+  let looked = Date.now();
   setInterval(() => {
     tell({ kind: 'beat' });
     messages = 0;
-    if (document.visibilityState !== 'visible') heard = Date.now();
-    if (Date.now() - heard > FACE_LIMITS.silentMs) end('silent');
+    const now = Date.now();
+    // What the frame itself slept through (a phone with the app behind another one, a closed laptop) was not the code's silence.
+    heard = Math.min(now, heard + Math.max(0, now - looked - FACE_WIRE.pingMs));
+    looked = now;
+    if (document.visibilityState !== 'visible') heard = now;
+    if (now - heard > FACE_LIMITS.silentMs) end('silent');
     code?.send({ kind: 'ping' });
   }, FACE_WIRE.pingMs);
 
