@@ -1,5 +1,5 @@
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
-import type { DbResult, WorkerDb } from '@ferretry/kernel/worker-db';
+import type { WorkerDb } from '@ferretry/kernel/worker-db';
 import { err, ok } from '@ferretry/std';
 import {
   DEFAULT_REBUILD,
@@ -20,7 +20,6 @@ import { RoundStore } from '../../daemon/lib/round-store.ts';
 import { Ledger } from '../../daemon/lib/rounds/ledger.ts';
 import { RunStore } from '../../daemon/lib/rounds/run-store.ts';
 import { LoopsStore } from '../../daemon/lib/store.ts';
-import { HEAD_0 } from './rounds-facts.ts';
 import { Fakes } from './rounds-rig.ts';
 import { world } from './world.ts';
 
@@ -137,7 +136,7 @@ export class LoopFakes extends Fakes {
   }
 
   tries: Tries = {
-    open: async (run, base) => {
+    open: async run => {
       if (this.folderError !== undefined) return err(this.folderError);
       const path = `/loops/${run.task}-g${String(run.generation)}`;
       return ok({
@@ -175,7 +174,7 @@ export class LoopFakes extends Fakes {
     return {
       ...db,
       mutate: async mutation => {
-        const done: DbResult<never> = (await db.mutate(mutation)) as never;
+        const done = await db.mutate(mutation);
         if (done.ok) this.cutNow();
         return done;
       },

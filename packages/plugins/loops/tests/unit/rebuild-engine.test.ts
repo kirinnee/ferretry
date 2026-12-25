@@ -542,6 +542,9 @@ describe('a daemon that dies', () => {
         fakes.cutAt = cutAt + 1;
       });
       await playOut(r, story);
+      // A cut at the very end leaves the clearing up to the next daemon.
+      r.restart();
+      await r.tick();
       const at = `cut after step ${String(cutAt + 1)} of ${String(steps)}`;
       expect({ at, state: (await r.run())?.state }).toEqual({ at, state: 'passed' });
       expect({ at, seats: seatsOf(r).toSorted() }).toEqual({ at, seats });
