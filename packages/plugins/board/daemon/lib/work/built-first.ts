@@ -31,6 +31,40 @@ export const builtFirstOf = (task: Pick<Task, 'work' | 'dropped'>): BuiltFirst |
   return task.work.stage === 'work' && needsRounds(task) ? 'work' : undefined;
 };
 
+/**
+ * A task that STANDS STILL: sized as work that needs a plan (make or act, not tiny), with no plan written and none on its way, and a
+ * ferret whose turn ended all the same. Neither `builtFirstOf` (it asks for changed files) nor any other check looks at it.
+ */
+export const standStillOf = (task: Pick<Task, 'work' | 'dropped'>): 'make' | 'act' | undefined => {
+  const { kind, stage, spec, triage } = task.work;
+  if (task.dropped !== null || (kind !== 'make' && kind !== 'act')) return undefined;
+  if (!BEFORE_WORK.has(stage) || spec !== undefined || triage === undefined || triage.size === 'tiny') return undefined;
+  return kind;
+};
+
+/** The line in the task's history that the one message to a ferret that stood still leaves: it counts them, so a restart forgets nothing. */
+const STILL_NOTE = 'no plan was written: its ferret was told once to write it';
+export const stillNote = (): string => STILL_NOTE;
+
+/** Whether the task's ferret was told, and when. Only the daemon's own line counts. */
+export const stillToldOf = (task: Pick<Task, 'history'>): { readonly times: number; readonly at?: string } => {
+  const lines = task.history.filter(
+    event => event.type === 'note' && event.actor.kind === 'daemon' && event.text.startsWith(STILL_NOTE),
+  );
+  const last = lines.at(-1);
+  return last === undefined ? { times: 0 } : { times: lines.length, at: last.at };
+};
+
+/** The one line to a ferret whose turn ended with the plan unwritten. Its turn is the one it opens, so no file is named. */
+export const standStillMessage = (task: Task, kind: 'make' | 'act'): string => {
+  const file = `/tmp/plan-${task.id}.md`;
+  const first =
+    task.work.stage === 'spec'
+      ? ''
+      : `\`fy task stage ${task.id} spec --reason "the plan comes before the code"\`, then `;
+  return `${formatTaskRef(task)} has no plan yet, and your turn ended without one. Write it now, in this same turn: ${first}\`fy task spec --template ${kind} > ${file}\`, fill that file in, then \`fy task spec ${task.id} --file ${file}\`. If it needs the owner's yes, the Board asks for it by itself. If you waited for something, say what.`;
+};
+
 /** The words every message of this check starts with, up to what tells the two cases apart. */
 const OPENING = 'You changed files, but ';
 const CASE: Readonly<Record<BuiltFirst, string>> = { before: 'has no plan', work: 'is at work' };
@@ -122,6 +156,8 @@ export interface CaseFacts {
   readonly noLoop?: true;
   /** The ferret stopped, so it could not be sent back: the owner is asked at once. */
   readonly stopped?: true;
+  /** The task stood still: no file was changed, the plan was asked for once and is still not there. */
+  readonly still?: true;
   /** His "Build it" on an item, when it is the yes to a small plan of exactly that. */
   readonly press?: Pick<HisPress, 'item' | 'words'>;
 }

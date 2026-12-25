@@ -333,6 +333,90 @@ describe('a ferret that has stopped cannot be sent back: the owner has it, once'
   });
 });
 
+describe('a task that stands still', () => {
+  const still = (over: Partial<Task> = {}, history: Task['history'] = [] as unknown as Task['history']) =>
+    world({ stage: 'triage', triage: triage({ size: 'small' }) }, { history, openAsks: [], ...over });
+  const NOTE = 'no plan was written: its ferret was told once to write it';
+  const line = (at: string): Task['history'] =>
+    [{ seq: 1, at, actor: { kind: 'daemon' }, type: 'note', text: NOTE }] as unknown as Task['history'];
+
+  test('a turn that changed nothing: one line to the ferret, a note first, and the same end twice is one', async () => {
+    const w = still();
+    w.now.tail = [person('show the time first')];
+    expect(await w.service.turnEnded('f1')).toBe(true);
+    expect(w.heard.notes).toEqual([NOTE]);
+    expect(w.heard.told).toHaveLength(1);
+    expect(w.heard.told[0]).toContain('has no plan yet, and your turn ended without one');
+    expect(w.heard.told[0]).toContain('fy task spec --template make');
+    expect(w.keys).toEqual(['stand-still-F1']);
+    expect(w.heard.raised).toEqual([]);
+  });
+
+  test('an act task gets the same line with its own template; a find-out or a tiny task gets none', async () => {
+    const act = world({ kind: 'act', stage: 'triage', triage: triage({ size: 'small' }) } as never);
+    act.now.tail = [person('delete the old badges')];
+    await act.service.turnEnded('f1');
+    expect(act.heard.told[0]).toContain('fy task spec --template act');
+    const findOut = world({ kind: 'find-out', stage: 'triage', triage: triage({ size: 'small' }) } as never);
+    findOut.now.tail = [person('why is it slow')];
+    const tiny = still();
+    tiny.now.task = {
+      ...(tiny.now.task as Task),
+      work: { ...(tiny.now.task as Task).work, triage: triage({ size: 'tiny' }) },
+    } as Task;
+    tiny.now.tail = [person('x')];
+    for (const w of [findOut, tiny]) {
+      await w.service.turnEnded('f1');
+      expect(w.heard).toEqual(QUIET);
+    }
+  });
+
+  test('told once and the next turn ends the same way: the owner has the one question, from the one entry', async () => {
+    const w = still({}, line('2026-12-24T09:00:00.000Z'));
+    w.now.tail = [person('and now?', '2026-12-24T10:00:00.000Z')];
+    await w.service.turnEnded('f1');
+    expect(w.heard.raised).toEqual([builtFirstEntry(ID, 'before')]);
+    expect(w.heard.told).toEqual([]);
+    // The turn the line was about, seen twice, asks nothing.
+    const same = still({}, line('2026-12-24T10:30:00.000Z'));
+    same.now.tail = [person('and now?', '2026-12-24T10:00:00.000Z')];
+    await same.service.turnEnded('f1');
+    expect(same.heard).toEqual(QUIET);
+  });
+
+  test('silent: a question of the task waits for the owner, the round question or its lines exist, the Board is off, or a helper holds it', async () => {
+    const asked = still({ openAsks: [{ ferret: 'f1', id: 'A1' }] as never });
+    const open = still();
+    open.now.item = 'open';
+    const sentBack = world({ stage: 'triage', triage: triage({ size: 'small' }) }, { history: told('before', 1) });
+    const off = still();
+    off.now.boardOn = false;
+    const helper = still();
+    helper.now.who = { ...LEAD, helper: true };
+    for (const w of [asked, open, sentBack, off, helper]) {
+      w.now.tail = [person('and now?')];
+      await w.service.turnEnded('f1');
+      expect(w.heard.told).toEqual([]);
+      expect(w.heard.raised).toEqual([]);
+    }
+  });
+
+  test('a ferret that stopped after the line: the Board’s clock asks once, after ten minutes, never for old work', async () => {
+    const recent = still({}, line('2026-12-24T11:00:00.000Z'));
+    recent.now.stoppedAt = minutesAgo(30);
+    await recent.service.tidy();
+    expect(recent.heard.raised).toEqual([builtFirstEntry(ID, 'before')]);
+    const short = still({}, line('2026-12-24T11:00:00.000Z'));
+    short.now.stoppedAt = minutesAgo(5);
+    const old = still({}, line('2026-12-22T11:00:00.000Z'));
+    old.now.stoppedAt = minutesAgo(30);
+    for (const w of [short, old]) {
+      await w.service.tidy();
+      expect(w.heard.raised).toEqual([]);
+    }
+  });
+});
+
 describe('after two messages the owner has it', () => {
   test('one item, and none while one stands or was answered', async () => {
     const w = world({ stage: 'triage' }, { history: told('before', 2) });

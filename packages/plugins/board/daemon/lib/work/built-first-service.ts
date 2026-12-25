@@ -21,6 +21,10 @@ import { BOARD_CHECK_TAIL, lastTurn, type Turn } from '../board/turn-check.ts';
 import { claimedGo, leaveIn, notHisWords } from './owner-go.ts';
 import {
   type BuiltFirst,
+  standStillMessage,
+  standStillOf,
+  stillNote,
+  stillToldOf,
   builtFirstMessage,
   builtFirstOf,
   builtFirstSteps,
@@ -124,11 +128,16 @@ export class BuiltFirstService {
     // A tiny task never gets the messages below: `builtFirstOf` leaves out what carries the quick mark.
     if (task === undefined) return false;
     // It holds an open task, so "without a task" would not be true either.
-    if (kind === undefined) return true;
+    if (kind === undefined && standStillOf(task) === undefined) return true;
     if (!(await this.ports.boardOn(ferret)) || (await this.ports.skipped(ferret))) return true;
     const last = lastTurn(await this.ports.tail(ferret, BOARD_CHECK_TAIL));
     // A turn longer than the tail began before the oldest event of it.
     const turn = { ...last, startedAt: last.startedAt ?? last.events.find(event => event.timestamp)?.timestamp };
+    // A task that needs a plan and is no case of "built first" (an act task, say): only the one line, then the owner.
+    if (kind === undefined) {
+      await this.standStill(ferret, task, who, turn.startedAt);
+      return true;
+    }
     const told = toldOf(task, kind);
     // This turn began before the last message: it is the one that message was about.
     if (told.at !== undefined && !(Date.parse(turn.startedAt ?? '') > Date.parse(told.at))) return true;
@@ -137,7 +146,11 @@ export class BuiltFirstService {
     const ours =
       openedByUs(turn, task, kind) ||
       (await this.ports.pointsAt(ferret, turn.opener, `board-${tellKey(task.id, kind)}`));
-    if (!ours && !(await this.changedFiles(ferret, who.folder, turn))) return true;
+    if (!ours && !(await this.changedFiles(ferret, who.folder, turn))) {
+      // No file was changed: the plan is what is missing, and a lead that ended its turn without one is told once.
+      await this.standStill(ferret, task, who, turn.startedAt);
+      return true;
+    }
     const facts = await this.factsOf(task, kind, who);
     if (facts === undefined) return true;
     // Where no review can run there is one thing to know at work, once; the item is `no-review-service.ts`'s, when it is built.
@@ -180,6 +193,30 @@ export class BuiltFirstService {
     return leave;
   }
 
+  /**
+   * A lead's turn ended, nothing was changed, and its task that needs a plan has none. ONE line to it, once per task (a note first, so
+   * a restart forgets nothing); its next turn that ends the same way gives the owner the one question. Never both with "built first":
+   * the owner's question or the lines of that case come first. Silent while a question of the task waits for the owner.
+   */
+  private async standStill(ferret: string, task: Task, who: TurnFerret, startedAt: string | undefined): Promise<void> {
+    const kind = standStillOf(task);
+    if (kind === undefined) return;
+    if (task.openAsks.length > 0) return;
+    if (builtFirstOf(task) !== undefined && toldOf(task, 'before').times > 0) return;
+    if ((await this.ports.items.state(builtFirstEntry(task.id, 'before'))) !== 'none') return;
+    const told = stillToldOf(task);
+    if (told.times === 0) {
+      const key = `stand-still-${task.id}`;
+      await this.ports.note(task.id, stillNote(), `board.${key}`);
+      await this.ports.tell(ferret, standStillMessage(task, kind), key, { task: task.id, start: false });
+      return;
+    }
+    // This turn began before the line was left: it is the turn the line was about, seen twice.
+    if (told.at !== undefined && !(Date.parse(startedAt ?? '') > Date.parse(told.at))) return;
+    const facts = await this.factsOf(task, 'before', who);
+    if (facts !== undefined) await this.askOwner(task, 'before', who.name, { ...facts, still: true });
+  }
+
   private async stoppedFor(ferret: string): Promise<number | undefined> {
     return await this.ports.stoppedSince(ferret).catch(() => undefined);
   }
@@ -190,25 +227,31 @@ export class BuiltFirstService {
    */
   private async askForStopped(): Promise<void> {
     for (const card of await this.ports.cases()) {
-      if (builtFirstOf(card) === undefined) continue;
+      if (builtFirstOf(card) === undefined && standStillOf(card) === undefined) continue;
       const name = card.assignee ?? card.owner;
       // Stopped for ten minutes or more, and one the Board may start again: a restart of the computer, or Kirin's own stop, asks nothing.
       const since = await this.stoppedFor(name);
       if (since === undefined || this.ports.nowMs() - since < STOPPED_FOR_MS) continue;
       // The list carries no history: the count of messages is read from the task itself.
       const task = await this.ports.get(card.id);
-      const kind = task === undefined ? undefined : builtFirstOf(task);
-      if (task === undefined || kind === undefined) continue;
-      const sent = toldOf(task, kind);
+      if (task === undefined) continue;
+      // A case of "built first" with a line, or a task that stood still and was told once (never both: the first one wins).
+      const kind = builtFirstOf(task);
+      const stood = kind === undefined && standStillOf(task) !== undefined && task.openAsks.length === 0;
+      const sent = kind === undefined ? stillToldOf(task) : toldOf(task, kind);
+      if (kind === undefined && !stood) continue;
       // Only work that was sent back lately: a line with no readable time, or one a day old or more, is not asked about by itself.
       const at = Date.parse(sent.at ?? '');
       if (sent.times === 0 || !Number.isFinite(at) || this.ports.nowMs() - at >= STOPPED_ASK_WITHIN_MS) continue;
       const who = await this.ports.ferret(name);
       if (who === undefined || who.helper) continue;
       if (!(await this.ports.boardOn(name)) || (await this.ports.skipped(name))) continue;
-      const facts = await this.factsOf(task, kind, who);
+      const facts = await this.factsOf(task, kind ?? 'before', who);
       if (facts === undefined || (kind === 'work' && facts.noRounds !== undefined)) continue;
-      await this.askOwner(task, kind, who.name, { ...facts, stopped: true });
+      await this.askOwner(task, kind ?? 'before', who.name, {
+        ...facts,
+        ...(kind === undefined ? { still: true } : { stopped: true }),
+      });
     }
   }
 

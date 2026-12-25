@@ -192,20 +192,30 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
         const plan = kind === 'before';
         const none = facts.noRounds;
         // Loops off: what is missing is a plan, and nothing here may offer a second look.
-        const off = none === 'off';
+        const still = facts.still === true;
+        // A task that stood still has no plan, with or without rounds: what is asked is the plan.
+        const off = none === 'off' || still;
         await needs.unreviewed.asks.raise(entry, {
           task,
           topic: await needs.unreviewed.topicOf(task),
-          about: off ? 'Built with no plan' : 'Built, nobody looked',
-          premise: `${name} built something ${off ? 'with no plan you said yes to' : 'that nobody reviewed'}.`,
-          context: [
-            plan
-              ? `${name} changed files in its folder, but the task has no plan${off ? ' yet' : ' you said yes to'}.`
-              : 'Your yes to the plan stands, but its rounds were never started.',
-            facts.stopped === true
-              ? `${name} has stopped, so the Board could not send it back. What was written is still there: leave it as it is, or have a plan written for your yes.`
-              : `The Board sent ${name} back twice, and nothing came of it. What was written is still there.`,
-          ]
+          about: still ? 'No plan yet' : off ? 'Built with no plan' : 'Built, nobody looked',
+          premise: still
+            ? `${name} has not written the plan of this task.`
+            : `${name} built something ${off ? 'with no plan you said yes to' : 'that nobody reviewed'}.`,
+          context: (still
+            ? [
+                `${name} sized it as work that needs a plan, and its turn ended without one.`,
+                `The Board asked ${name} once to write it. Nothing was changed.`,
+              ]
+            : [
+                plan
+                  ? `${name} changed files in its folder, but the task has no plan${off ? ' yet' : ' you said yes to'}.`
+                  : 'Your yes to the plan stands, but its rounds were never started.',
+                facts.stopped === true
+                  ? `${name} has stopped, so the Board could not send it back. What was written is still there: leave it as it is, or have a plan written for your yes.`
+                  : `The Board sent ${name} back twice, and nothing came of it. What was written is still there.`,
+              ]
+          )
             // As a list: the page runs plain lines together.
             .map(line => `- ${line}`)
             .join('\n'),
