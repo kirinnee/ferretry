@@ -59,12 +59,12 @@ const STRONG =
 const WEAK = /\b(?:no|only|must|except|known)\b/iu;
 
 /** The end of a sentence: a full stop, a question or an exclamation mark, and then a space or the end. */
-const SENTENCE_END = /[.!?](?=\s|$)/gu;
+const SENTENCE_END = /(?:[.!?](?=\s|$)|(?=\n))/gu;
 
 const sentenceCut = (text: string, limit: number): string => {
   const head = text.slice(0, limit);
   let end = -1;
-  for (const match of head.matchAll(SENTENCE_END)) end = (match.index ?? 0) + 1;
+  for (const match of head.matchAll(SENTENCE_END)) end = match[0] === '' ? (match.index ?? 0) : (match.index ?? 0) + 1;
   return end > limit / 3 ? head.slice(0, end) : clipAtWord(text, limit);
 };
 
@@ -96,12 +96,14 @@ export const plainWords = (words: string, max: number = MAX_WORDS): string => {
   const text = words.trim();
   if (text.length <= max) return text;
   const whole = withoutCode(text).trim();
+  // It fits once its code is left out: all of it stands, and the line that says code was left out says enough.
+  if (whole.length <= max) return whole;
   const room = Math.floor(max * 0.6);
   const head = sentenceCut(whole, room).trim();
   const rest = whole.slice(head.length);
   const sentences = rest
     .split(/\n+|(?<=[.!?])\s+/u)
-    .map(sentence => sentence.trim())
+    .map(sentence => sentence.trim().replace(/^[-*]\s+/u, ''))
     .filter(sentence => sentence !== '' && sentence !== CODE_LEFT_OUT);
   const pick = (pattern: RegExp, taken: readonly string[]): string[] => {
     const found = sentences.filter(sentence => pattern.test(sentence) && !taken.includes(sentence));
@@ -110,12 +112,13 @@ export const plainWords = (words: string, max: number = MAX_WORDS): string => {
   const strong = pick(STRONG, []);
   const weak = strong.length >= 4 ? [] : pick(WEAK, strong);
   const chosen = new Set([...strong, ...weak.slice(-(4 - strong.length))]);
+  // Filled from the LAST warning backwards (a ferret warns last), then put back in the order of the text.
   const kept: string[] = [];
   let used = head.length + SHORTENED.length + 4;
-  for (const sentence of sentences.filter(each => chosen.has(each))) {
+  for (const sentence of sentences.filter(each => chosen.has(each)).toReversed()) {
     const piece = around(sentence, 300);
     if (used + piece.length + 4 > max) continue;
-    kept.push(piece);
+    kept.unshift(piece);
     used += piece.length + 4;
   }
   return [head, ...(kept.length === 0 ? [] : ['', ...kept.map(piece => `- ${piece}`)]), '', SHORTENED].join('\n');

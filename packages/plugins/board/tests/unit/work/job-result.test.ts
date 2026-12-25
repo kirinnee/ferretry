@@ -161,6 +161,27 @@ describe('the words', () => {
     const open = plainWords(filler + '\n```\nnever closed\nThe real mail was never sent.', 500);
     should(open).containEql('The real mail was never sent.');
   });
+  it('should keep the LAST warning when the room is short, and show them in the order of the text', () => {
+    const lead = 'The card shows the time in the corner now. '.repeat(70);
+    const long = (word: string): string => `${word} ${'x'.repeat(100)} and it cannot be undone.`;
+    const words = `${lead}\n${long('First')}\n${long('Second')}\n${long('Third')}\nThe old rows are deleted and cannot come back.\nI did not test real mail.`;
+    const shown = plainWords(words, 700);
+    should(shown.length).be.belowOrEqual(700);
+    should(shown).containEql('I did not test real mail.');
+    should(shown).containEql('The old rows are deleted and cannot come back.');
+    should(shown.indexOf('The old rows')).be.below(shown.indexOf('I did not test real mail.'));
+  });
+  it('should cut a long list without full stops at a line, show all of a text that fits once its code is left out, and put no second mark on a list warning', () => {
+    const list = Array.from({ length: 80 }, (_, at) => `- changed part ${String(at)} of the card`).join('\n');
+    const shown = plainWords(list, 400);
+    should(shown.split('\n')[0]).match(/^- changed part \d+ of the card$/u);
+    should(shown).not.match(/- changed part \d+ of th$/mu);
+    const fits = 'Intro line.\n' + '```' + '\n' + 'const x = 1;\n'.repeat(40) + '```' + '\nBye.';
+    should(plainWords(fits, 200)).eql('Intro line.\nCode left out here.\nBye.');
+    const warned = plainWords(list + '\n- Real mail was not sent', 400);
+    should(warned).containEql('\n- Real mail was not sent');
+    should(warned).not.containEql('- - Real mail');
+  });
   it('should leave a name or a path as it is in a long text, and cut nothing in a word', () => {
     const words = 'See __init__.py and src/**/*.ts. ' + 'Plain words of the report go on. '.repeat(60);
     const shown = plainWords(words, 400);
