@@ -11159,6 +11159,50 @@ async function s105(rig: Rig, w: World): Promise<void> {
           await sleep(3000);
           const p = await rig.api(m, 'GET', `/v1/ferrets/${id}/prompt`);
           const has = /"permissionRequest":\{/u.test(p.text);
+          if (has && !sawRequest) {
+            // the first look at the standing question: the raw pane into the out folder, and the program behind the ferret's process (path + version)
+            try {
+              mkdirSync(join(rig.out, 'yes-frames'), { recursive: true });
+              for (const sock of spawnSync(
+                'find',
+                [m.home, '-maxdepth', '5', '-name', '*.sock', '-not', '-name', 'fyd*.sock'],
+                { encoding: 'utf8' },
+              )
+                .stdout.split('\n')
+                .filter(l => l !== '')) {
+                for (const line of spawnSync(
+                  'tmux',
+                  ['-S', sock, 'list-panes', '-a', '-F', '#{session_name}:#{window_index}.#{pane_index} #{pane_pid}'],
+                  { encoding: 'utf8' },
+                ).stdout.split('\n')) {
+                  const [pane, pid] = line.split(' ');
+                  if (pane === undefined || pid === undefined) continue;
+                  try {
+                    if (readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').includes(`FY_SESSION_ID=${id}`)) {
+                      writeFileSync(
+                        join(rig.out, 'yes-frames', `${key}-pane.txt`),
+                        spawnSync('tmux', ['-S', sock, 'capture-pane', '-p', '-t', pane], { encoding: 'utf8' }).stdout,
+                      );
+                    }
+                  } catch {
+                    /* not ours */
+                  }
+                }
+              }
+              const prog = spawnSync(
+                'bash',
+                [
+                  '-c',
+                  `for p in $(pgrep -f -- '--setting-sources'); do if tr '\\0' '\\n' < /proc/$p/environ 2>/dev/null | grep -q FY_SESSION_ID=${id}; then e=$(readlink /proc/$p/exe); echo "$e $($e --version 2>&1 | head -1)"; break; fi; done`,
+                ],
+                { encoding: 'utf8' },
+              ).stdout.trim();
+              if (q.n <= 2 || prog !== '')
+                row(`${key}-program`, `behind the ferret's process: ${prog === '' ? '(not found)' : prog}`);
+            } catch {
+              /* a missing frame is not a fault of the Warden */
+            }
+          }
           if (has) sawRequest = true;
           else if (sawRequest && answeredAt < 0) {
             answeredAt = Math.round((Date.now() - t0) / 1000);
