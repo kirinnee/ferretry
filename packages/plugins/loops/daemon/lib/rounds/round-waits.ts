@@ -171,13 +171,14 @@ export const ROUND_WAITS = {
     proof: 'runner',
   },
   // Silent for the first five minutes (the records are still loading after a start), then the run's own line says it (step-failing.ts); after 45 minutes the owner gets one item.
+  // Nobody is TOLD by a message (there is nobody to tell yet): the run's own line and, after 45 minutes, the owner's item say it (step-failing.ts, stuck-run-items.ts).
   'lead-unknown': {
     where: 'runner',
-    told: 'owner',
-    words: /Stuck since/iu,
-    wakes: 'the roster is complete: the line goes',
+    told: 'nobody',
+    words: /./u,
+    wakes: 'the roster is complete: the line and the item go',
     withinLooks: 1,
-    end: { afterMs: 45 * MIN, becomes: 'on' },
+    end: 'open-told',
     proof: 'runner',
   },
   'money-says-no': {
