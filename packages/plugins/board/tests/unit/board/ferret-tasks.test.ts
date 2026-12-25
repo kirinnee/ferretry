@@ -1249,8 +1249,10 @@ describe("a ferret's done on the board", () => {
     // Arrange
     const told: { ferret: string; message: string; key: string }[] = [];
     const answers = [
-      async () => ({ why: 'the lid is still painted: wait for it' }),
+      async () => ({ why: 'the lid is still painted: wait for it', key: 'run-1' }),
       async () => undefined,
+      // The same words of another run are said again: nobody has read them of this one.
+      async () => ({ why: 'the lid is still painted: wait for it', key: 'run-2' }),
       async () => {
         throw new Error('down');
       },
@@ -1272,12 +1274,13 @@ describe("a ferret's done on the board", () => {
     focus.focused.set('child', { id: 'F2' });
 
     // Act
-    for (const words of ['shipped it', 'again', 'and again']) await subject.signalled('child', words);
+    for (const words of ['shipped it', 'again', 'and again', 'and once more']) await subject.signalled('child', words);
 
     // Assert
-    should(told.map(each => each.ferret)).eql(['lead', 'lead']);
+    should(told.map(each => each.ferret)).eql(['lead', 'lead', 'lead']);
     should(told[0]?.message).equal("child's done leaves &F2 at work: the lid is still painted: wait for it");
-    should(told[1]?.message).containEql('whether anything still holds &F2 back cannot be read right now');
+    should(told[1]?.message).equal(told[0]?.message);
+    should(told[2]?.message).containEql('whether anything still holds &F2 back cannot be read right now');
     should(told[0]?.key).match(/^held-done-F2-[0-9a-f]{16}$/u);
     should(told[1]?.key).not.equal(told[0]?.key);
   });

@@ -91,7 +91,7 @@ describe('the round roles Loops gives the board', () => {
 
   test('holds only a task a loop has really taken, and names the way out', async () => {
     const runs = new Map([
-      ['F1', { state: 'active' }],
+      ['F1', { state: 'active', generation: 2 }],
       ['F2', { state: 'stopped' }],
     ]);
     const held = await course([], undefined, async task => runs.get(task)).holds?.([
@@ -104,6 +104,7 @@ describe('the round roles Loops gives the board', () => {
         'F1',
         {
           why: 'a loop works on &F1 now and moves it to built when it passes: wait for its word, or end the loop first (fy round stop F1)',
+          key: 'run-2',
         },
       ],
     ]);
