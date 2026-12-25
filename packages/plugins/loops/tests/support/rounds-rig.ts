@@ -15,6 +15,7 @@ import type {
   RoundLimits,
   RoundMakers,
   RoundWake,
+  StartRefusal,
   TaskFacts,
 } from '../../daemon/lib/rounds/ports.ts';
 import type { OwnerWords } from '../../daemon/lib/rounds/owner-words.ts';
@@ -38,9 +39,10 @@ export class Fakes {
   started: { requestId: string; runtime: string; prompt: string; lead: string; folder: string }[] = [];
   /** requestId -> ferret id: a replay of a start answers the SAME ferret, as the real one does. */
   private byRequest = new Map<string, string>();
-  standings = new Map<string, RoleStanding>();
+  /** The lead is running unless a test says it ended. */
+  standings = new Map<string, RoleStanding>([['fy-lead', 'live']]);
   stopped: string[] = [];
-  startRefusal: string | undefined;
+  startRefusal: StartRefusal | undefined;
   leads = new Set(['fy-lead']);
   /** `false`: the Ferrets records are still loading, so a lead that is not found is not known to be gone. */
   rosterComplete = true;
