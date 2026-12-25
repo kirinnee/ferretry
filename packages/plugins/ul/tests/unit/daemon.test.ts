@@ -1,0 +1,86 @@
+import { describe, expect, test } from 'bun:test';
+import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
+import { testHost } from '@ferretry/kernel/testing';
+import daemon from '../../daemon/index.ts';
+import { ulInstruction, ulParts } from '../../daemon/launch-parts.ts';
+import { as, gateStanding } from '../support/callers.ts';
+import type { ShownWord } from '../../contract/index.ts';
+
+/** A host with one item of the ferret `f-own`; `item` is its id. */
+const world = async () => {
+  const store = new StubAsksV2Store();
+  const asks: AsksApiV2 = store.view('ul');
+  const item = await store.view('f-own').raise(
+    {
+      kind: 'choice',
+      title: 'Which bed',
+      why: 'Pick one.',
+      options: [{ label: 'Left' }, { label: 'Right' }],
+      raisedBy: 'agent',
+      from: 'f-own',
+      about: { kind: 'ferret', ref: 'f-own' },
+    },
+    { requestId: 'raise-1' },
+  );
+  const host = await testHost({ plugins: [daemon], gate: gateStanding, fakes: { asks } });
+  const at = `/v1/ul/words/item/${item}`;
+  return { host, item, at };
+};
+const words = (response: { json<T>(): T }) => response.json<{ words: ShownWord[] }>().words;
+const BED = { term: 'bed', meaning: 'A strip of earth' };
+
+describe('the words of an item through the real host', () => {
+  test('the ferret that raised it explains a word, the owner reads it on any device, and takes it off', async () => {
+    const { host, at } = await world();
+    const set = await host.request('PUT', at, { ...as('ferret/f-own'), body: { set: [BED] } });
+    expect(set.status).toBe(200);
+    expect(words(await host.request('GET', at, as('device/phone')))).toEqual([
+      { ...BED, aliases: ['beds'], from: 'item' },
+    ]);
+    expect(words(await host.request('PUT', at, { body: { remove: ['BED'] } }))).toEqual([]);
+    await host.stop();
+  });
+
+  test('another ferret reads and writes nothing there: the item is not there for it', async () => {
+    const { host, at } = await world();
+    expect((await host.request('PUT', at, { ...as('ferret/f-other'), body: { set: [BED] } })).status).toBe(404);
+    expect((await host.request('GET', at, as('ferret/f-other'))).status).toBe(404);
+    expect(words(await host.request('GET', at))).toEqual([]);
+    await host.stop();
+  });
+
+  test('an item that is not there, a wrong kind and an unreadable place are said, and nothing is kept for them', async () => {
+    const { host, item } = await world();
+    const status = async (path: string, who?: string) =>
+      (
+        await host.request('PUT', `/v1/ul/words/${path}`, {
+          ...(who === undefined ? {} : as(who)),
+          body: { set: [BED] },
+        })
+      ).status;
+    expect(await status('item/A999')).toBe(404);
+    expect(await status(`topic/${item}`)).toBe(404);
+    expect(await status('shelf/A1')).toBe(400);
+    expect(await status('project/garden', 'ferret/f-own')).toBe(403);
+    expect(await status('project/garden')).toBe(200);
+    await host.stop();
+  });
+
+  test('a place that is full refuses one more word and keeps what it has', async () => {
+    const { host, at } = await world();
+    const many = Array.from({ length: 100 }, (_, n) => ({ term: `w${n}x`, meaning: 'm' }));
+    expect((await host.request('PUT', at, { body: { set: many } })).status).toBe(200);
+    expect((await host.request('PUT', at, { body: { set: [BED] } })).status).toBe(409);
+    expect(words(await host.request('GET', at))).toHaveLength(100);
+    await host.stop();
+  });
+
+  test('every ferret is told in one line how to explain a word', async () => {
+    const [part, ...more] = await ulParts('fy').parts({} as never);
+    expect(more).toEqual([]);
+    expect(part).toEqual({ kind: 'instruction', id: 'ul', text: ulInstruction('fy') });
+    expect(ulInstruction('fy')).toContain('fy ul set A12');
+    expect(ulInstruction('fy').length).toBeLessThan(400);
+  });
+});

@@ -1,5 +1,5 @@
 /**
- * r12 H1 — THE DECLARATIONS ARE EXACT. `app/hypermedia/types/*.d.ts` stand in for durian-hypermedia's source for the type
+ * r12 H1 — THE DECLARATIONS ARE EXACT. `app/hypermedia/types/*.d.ts` stand in for durian-markdown's source for the type
  * checker (the source does not compile under this workspace's flags), so they must refuse what Durian would silently
  * ignore: a misspelled cap, an unknown part key, a renderer needing a prop Durian never passes. Each `@ts-expect-error`
  * below is a probe that FAILS THE TYPECHECK if the declaration loosens (an unused directive is an error), so `tsc` is
@@ -9,15 +9,15 @@ import { describe, expect, it } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
-import { parse, type Limits, type ParseOptions } from 'durian-hypermedia';
-import type { ChartBlock, TerminalBlock } from 'durian-hypermedia';
-import type { Components, DocumentProps } from 'durian-hypermedia/react/strict';
+import { LIMITS, parse, type Limits, type ParseOptions } from 'durian-markdown';
+import type { ChartBlock, TerminalBlock } from 'durian-markdown';
+import type { Components, DocumentProps } from 'durian-markdown/react/strict';
 
 const root = dirname(
-  createRequire(join(import.meta.dir, '../../../../package.json')).resolve('durian-hypermedia/package.json'),
+  createRequire(join(import.meta.dir, '../../../../package.json')).resolve('durian-markdown/package.json'),
 );
 
-/** Every cap Durian v0.6.2 has: adding or dropping a key in `Limits` breaks this object's type. */
+/** Every cap Durian v0.12.0 has: adding or dropping a key in `Limits` breaks this object's type. */
 const CAPS = {
   maxInputBytes: true,
   maxBlocks: true,
@@ -29,7 +29,6 @@ const CAPS = {
   maxPageAnimWork: true,
   maxChartPoints: true,
   maxItems: true,
-  maxMermaidChars: true,
   maxSteps: true,
   maxEvalSteps: true,
   maxEvalValues: true,
@@ -42,6 +41,23 @@ const CAPS = {
   maxPageYamlChars: true,
   maxYamlNodes: true,
   maxPageYamlNodes: true,
+  maxChartAnnotations: true,
+  maxChartSteps: true,
+  maxChartHeatCells: true,
+  maxCalcRows: true,
+  maxCalcInputs: true,
+  maxReferences: true,
+  maxReferenceBytes: true,
+  maxSvgBytes: true,
+  maxInteractiveBytes: true,
+  glossaryTerms: true,
+  glossaryLabel: true,
+  glossaryDef: true,
+  glossaryAliases: true,
+  referencesEntries: true,
+  referencesAuthors: true,
+  referencesText: true,
+  referencesCites: true,
 } as const satisfies Record<keyof Limits, true>;
 
 describe('the Durian declarations are exact (types)', () => {
@@ -73,13 +89,14 @@ describe('the Durian declarations are exact (types)', () => {
   });
 });
 
-describe('the Durian declarations match the installed v0.6.2 (runtime)', () => {
-  it('declares exactly the caps `src/safety.ts` has', () => {
+describe('the Durian declarations match the installed v0.12.0 (runtime)', () => {
+  it('declares exactly the caps of the format, and those of the two parts we draw', () => {
     const source = readFileSync(join(root, 'src/safety.ts'), 'utf8');
-    const block = /export interface Limits \{([\s\S]*?)\n\}/.exec(source)?.[1] ?? '';
-    const real = [...block.matchAll(/^\s+(\w+):\s*number;/gm)].map(m => m[1] ?? '').sort();
-    expect(real.length).toBe(23);
-    expect(Object.keys(CAPS).sort()).toEqual(real);
+    const block = /export interface Limits[^{]*\{([\s\S]*?)\n\}/.exec(source)?.[1] ?? '';
+    const real = [...block.matchAll(/^\s+(\w+):\s*number;/gm)].map(m => m[1] ?? '');
+    expect(real.length).toBe(31);
+    const parts = Object.keys(LIMITS).filter(name => /^(?:glossary|references)[A-Z]/u.test(name));
+    expect(Object.keys(CAPS).sort()).toEqual([...real, ...parts].sort());
   });
 
   it('applies a real cap and ignores a misspelled one (why the type must refuse it)', () => {
@@ -92,29 +109,26 @@ describe('the Durian declarations match the installed v0.6.2 (runtime)', () => {
     expect(typo.problems.length).toBe(0);
   });
 
-  it('declares exactly the block types `src/types.ts` has', () => {
+  it('declares no block type `src/types.ts` does not have, and leaves out only those this app never makes', () => {
     const source = readFileSync(join(root, 'src/types.ts'), 'utf8');
     const union = /export type Block =([\s\S]*?);\n/.exec(source)?.[1] ?? '';
-    const names = [...union.matchAll(/\b(\w+)Block\b/g)].map(m => m[1] ?? '').sort();
-    expect(names).toEqual(
-      [
-        'Markdown',
-        'Toc',
-        'Terminal',
-        'FileTree',
-        'Editor',
-        'CodeWalk',
-        'Chart',
-        'Mermaid',
-        'Animation',
-        'TierList',
-        'Alignment',
-        'Tabs',
-        'Accordion',
-        'Human',
-        'Error',
-        'Host',
-      ].sort(),
+    const real = new Set([...union.matchAll(/\b(\w+)Block\b/g)].map(m => m[1] ?? ''));
+    const declarations = readFileSync(
+      join(import.meta.dir, '../../../../app/hypermedia/types/durian-markdown.d.ts'),
+      'utf8',
     );
+    const ours = /export type Block =([\s\S]*?);\n/.exec(declarations)?.[1] ?? '';
+    // `references` is a part of a folder of its own, which the union names as one type for them all.
+    const declared = [...ours.matchAll(/\b(\w+)Block\b/g)].map(m => m[1] ?? '').filter(name => name !== 'References');
+    expect(declared.length).toBeGreaterThan(10);
+    expect(declared.filter(name => !real.has(name))).toEqual([]);
+    expect([...real].filter(name => !declared.includes(name)).sort()).toEqual([
+      'Columns',
+      'Diagram',
+      'Folder',
+      'Interactive',
+      'Reference',
+      'Svg',
+    ]);
   });
 });

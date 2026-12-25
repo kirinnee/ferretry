@@ -1,5 +1,10 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { AgendaListSnapshotSchema, AgendaSnapshotSchema, formWords } from '../../../../contract/index.ts';
+import {
+  AgendaListSnapshotSchema,
+  AgendaSnapshotSchema,
+  type AgendaWords,
+  formWords,
+} from '../../../../contract/index.ts';
 import type { AskDocument } from '../../../../contract/v2/index.ts';
 import { comparedOfDocument, unchangedFields } from '../../../../daemon/lib/unchanged.ts';
 import { actorId, askRoutes } from '../../../../daemon/lib/routes/ask-routes.ts';
@@ -19,6 +24,8 @@ import { write } from '../../../support/daemon/find-rig.ts';
 import { agentIn, device, human, jsonBody, NO_CALLER, routeDispatcher, warden } from './support.ts';
 
 const FERRET = 'f-own';
+/** Raises items with links, on a board of its own: the counts of the others' boards stay theirs. */
+const GIVER = 'f-giver';
 const OTHER = 'f-other';
 const LEAD = 'f-lead';
 const SUB = 'f-sub';
@@ -375,6 +382,130 @@ describe('the brief, the focus and the ferret’s own words', () => {
       'The relay is back',
       'Nothing to do.',
     ]);
+  });
+
+  /** An item raised with links beside its text: the tabs it is stored with, and what the daemon said of it. */
+  const raisedWith = async (subject: string, more: Record<string, unknown>) => {
+    const added = await send(GIVER, agentIn(GIVER), { ...ADD, subject, ...more });
+    expect([added.status, added.body]).toEqual([200, expect.anything()]);
+    const read = jsonBody(added) as { items: { id: string; subject: string }[]; warnings?: string[] };
+    const id = read.items.find(item => item.subject === subject)?.id;
+    const { rows } = await rig
+      .service()
+      .view('asks')
+      .child(id as never, 'tabs');
+    return { tabs: rows.map(row => [row.tab, row.body]), warnings: read.warnings ?? [] };
+  };
+
+  test('a link given beside the text is kept on the item by its name, its address and its meaning, unless a shown sentence holds it', async () => {
+    const { tabs, warnings } = await raisedWith('Which seeds do we order?', {
+      whereWeAre: 'The list is in [the seed list](https://example.test/seeds/12).',
+      context: 'A long background may be folded: https://example.test/plan',
+      links: [
+        { label: 'Seeds', target: 'https://example.test/seeds/12', meaning: 'What we grow' },
+        { label: 'Seeds of last year', target: 'https://example.test/seeds/1', meaning: 'What we grew' },
+        { label: 'Plan [2]', target: 'https://example.test/plan', meaning: 'Where each\nbed goes' },
+        { target: 'https://example.test/bare' },
+        { label: 'Task', target: '&F12' },
+      ],
+    });
+    expect(tabs).toEqual([
+      ['Where we are', 'The list is in [the seed list](https://example.test/seeds/12).'],
+      [
+        'Links',
+        [
+          '- [Seeds of last year](<https://example.test/seeds/1>): What we grew',
+          '- [Plan \\[2\\]](<https://example.test/plan>): Where each bed goes',
+          '- [https://example.test/bare](<https://example.test/bare>)',
+          '- Task · &F12',
+        ].join('\n'),
+      ],
+    ]);
+    expect(warnings.filter(each => each.startsWith('links without a meaning'))).toHaveLength(1);
+  });
+
+  test('a link named only where the page draws plain words, or nothing, is listed: a recommendation, a notice’s ask, a why that says the title again', async () => {
+    const links = [{ label: 'Plan', target: 'https://example.test/pond' }];
+    const listed = [['Links', '- [Plan](<https://example.test/pond>)']];
+    const said = 'Read https://example.test/pond';
+    const picked = await raisedWith('Is the pond plan right?', { recommendation: { decision: said }, links });
+    const notice = await raisedWith('The pond is planned.', {
+      kind: 'info',
+      ask: undefined,
+      howToResolve: said,
+      links,
+    });
+    const again = await raisedWith(said, { why: said, links });
+    expect([picked.tabs, notice.tabs, again.tabs]).toEqual([listed, listed, listed]);
+  });
+
+  test('an item whose links are all in its sentences gets no tab for them', async () => {
+    const { tabs } = await raisedWith('Is the greenhouse plan right?', {
+      why: 'Read [the plan](https://example.test/greenhouse).',
+      links: [{ label: 'Plan', target: 'https://example.test/greenhouse' }],
+    });
+    expect(tabs).toEqual([]);
+  });
+
+  test('a tab of the ferret called links keeps its words, and an item with no room for a tab more is still raised with its links', async () => {
+    const link = { label: 'Shed', target: 'https://example.test/shed' };
+    const own = await raisedWith('Which shed do we paint?', {
+      tabs: [{ id: 'links', name: 'links', body: 'My own.' }],
+      links: [link],
+    });
+    expect(own.tabs).toEqual([['links', 'My own.\n\n- [Shed](<https://example.test/shed>)']]);
+    const full = await raisedWith('Which fence do we mend?', {
+      whereWeAre: 'Two fences are down.',
+      tabs: [1, 2, 3, 4, 5].map(n => ({ id: `t${n}`, name: `Fence ${n}`, body: 'b' })),
+      links: [link],
+    });
+    expect(full.tabs).toHaveLength(6);
+    expect(full.tabs[0]).toEqual(['Where we are', 'Two fences are down.\n\n- [Shed](<https://example.test/shed>)']);
+  });
+
+  test('the words an item is raised with go to whoever keeps them; the item stands when they are lost, and says so to its ferret', async () => {
+    const kept: unknown[] = [];
+    let words: AgendaWords | undefined = { keep: async (item, given) => void kept.push([item, given]) };
+    const post = routeDispatcher(
+      askRoutes(
+        rig.service(),
+        {
+          sessions: { has: async () => true },
+          subFerrets: NO_SUB_FERRETS,
+          focus: { focusOf: async () => null },
+          near: false,
+          reach: { mayTouch: async (caller, target) => caller === target, startedByWarden: async () => false },
+          words: () => words,
+        },
+        { now: () => NOW },
+      ),
+    );
+    const capitals = async (subject: string) => {
+      const answer = jsonBody(
+        await post({
+          method: 'POST',
+          path: path(GIVER),
+          headers: agentIn(GIVER) as never,
+          body: JSON.stringify({
+            ...ADD,
+            subject,
+            premise: 'The NAS is full.',
+            terms: [{ term: 'NAS', meaning: 'The disk' }],
+          }),
+        }),
+      ) as { items: { id: string; subject: string }[]; warnings?: string[] };
+      return {
+        id: answer.items.find(item => item.subject === subject)?.id,
+        told: (answer.warnings ?? []).some(line => line.startsWith('unexplained capitals')),
+      };
+    };
+    const first = await capitals('Do we buy a disk?');
+    expect([kept, first.told]).toEqual([[[first.id, [{ term: 'NAS', meaning: 'The disk' }]]], false]);
+    words = { keep: async () => await Promise.reject(new Error('damaged')) };
+    const lost = await capitals('Do we buy two disks?');
+    words = undefined;
+    const off = await capitals('Do we buy three disks?');
+    expect([typeof lost.id, lost.told, typeof off.id, off.told]).toEqual(['string', true, 'string', true]);
   });
 
   test('the situation and the facts land in the context, the full picture in a tab, and the ferret’s answer is a message', async () => {

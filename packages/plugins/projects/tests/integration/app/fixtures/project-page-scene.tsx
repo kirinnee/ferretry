@@ -32,8 +32,8 @@ const plugins = params.get('plugins') ?? 'all';
 const ID = '00000000-0000-4000-8000-000000000001';
 const PROJECT = ProjectInfoSchema.parse({
   id: ID,
-  name: 'nitroso',
-  path: '/fake/nitroso',
+  name: 'lantern',
+  path: '/fake/lantern',
   source: 'existing-folder',
   createdAt: '2026-08-01T10:00:00.000Z',
   lastActivity: new Date(Date.now() - 40_000).toISOString(),
@@ -55,7 +55,7 @@ const client = {
           id: 'f1',
           name: 'hayden',
           harness: 'claude',
-          folder: '/fake/nitroso',
+          folder: '/fake/lantern',
           state: 'working',
           stateAt: '2026-08-06T10:00:00.000Z',
         },
@@ -63,7 +63,7 @@ const client = {
           id: 'f2',
           name: 'a-ferret-with-a-rather-long-callsign-for-the-row',
           harness: 'codex',
-          folder: '/fake/nitroso',
+          folder: '/fake/lantern',
           state: 'idle',
           stateAt: '2026-08-06T10:00:00.000Z',
         },

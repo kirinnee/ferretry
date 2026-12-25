@@ -40,6 +40,17 @@ const settle = async (): Promise<void> => {
   });
 };
 
+/**
+ * Waits for the thing itself: a view is loaded on its first drawing, so how many turns that takes is the disk's, not the test's. The
+ * wait ends by a NUMBER OF TURNS (each a 0 ms timer, no clock is read): a screen that never draws fails on its own expectation after them.
+ */
+const DRAW_TURNS = 3_000;
+const drawn = async (root: ParentNode, selector: string): Promise<void> => {
+  for (let turn = 0; turn < DRAW_TURNS && root.querySelector(selector) === null; turn += 1)
+    await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+  await settle();
+};
+
 const click = async (root: ParentNode, selector: string): Promise<void> => {
   await interact(() => must(root.querySelector<HTMLElement>(selector), selector).click());
   await settle();
@@ -64,9 +75,9 @@ const refOf = (id: string): ScreenRef =>
     `the ${id} screen`,
   );
 
-const show = async (element: ReactElement): Promise<HTMLElement> => {
+const show = async (element: ReactElement, awaited: string): Promise<HTMLElement> => {
   mounted = await mount(<Suspense fallback={null}>{element}</Suspense>);
-  await settle();
+  await drawn(mounted.container, awaited);
   return mounted.container;
 };
 
@@ -91,6 +102,7 @@ describe('the new-ferret screen (the page a ferret is started from)', () => {
       <RouterProvider screens={SCREEN_REFS}>
         <Bound params={{}} />
       </RouterProvider>,
+      '#new-ferret-heading',
     );
     expect(root.querySelector('#new-ferret-heading')?.textContent).toBe('New ferret');
     expect(root.querySelector('#fy-new-ferret-runtime')).not.toBeNull();
@@ -120,6 +132,7 @@ describe("the ferret list screen (today's sessions bar and its drawer)", () => {
       >
         <Bound params={{}} />
       </RouterProvider>,
+      '[data-sbar-session]',
     );
   };
 
@@ -183,6 +196,7 @@ describe('the Actions panel in the ferret menu', () => {
       <RouterProvider>
         <Panel subject="a1" />
       </RouterProvider>,
+      '[data-ferret-actions-menu]',
     );
     return root;
   };
@@ -236,9 +250,11 @@ describe('a restart the daemon paused (Actions › Restart CLI)', () => {
       <RouterProvider>
         <Panel subject="a1" />
       </RouterProvider>,
+      '[data-ferret-actions-menu]',
     );
     await click(root, '[data-ferret-action-item="restart"]');
     await click(root, '[data-menu-confirm-yes]');
+    await drawn(root, '[data-restart-refusal], [data-restart-downgrade], [data-restart-unresumable]');
     return root;
   };
 
@@ -355,7 +371,7 @@ describe('Info, two tabs of the side panel and a row in the ferret menu', () => 
       'GET /v1/worktrees': { worktrees: [] },
     });
     const Panel = must(half.panels?.['ferret-info'], 'the Info tab') as FunctionComponent<PanelProps>;
-    const root = await show(<Panel subject="f1" />);
+    const root = await show(<Panel subject="f1" />, '[data-info-panel]');
     await settle();
     const panel = must(root.querySelector('[data-info-panel]'), 'the Info tab');
     expect(root.querySelector('.fy-info__head, [role="tablist"]'), 'no frame of its own').toBeNull();
@@ -365,7 +381,7 @@ describe('Info, two tabs of the side panel and a row in the ferret menu', () => 
     expect(panel.querySelector('[data-info-row="Ferret id"]')).not.toBeNull();
     // The Runtime tab is one more section of rows.
     const Runtime = must(half.panels?.['ferret-runtime'], 'the Runtime tab') as FunctionComponent<PanelProps>;
-    const runtime = await show(<Runtime subject="f1" />);
+    const runtime = await show(<Runtime subject="f1" />, '[data-info-panel]');
     await settle();
     expect(must(runtime.querySelector('[data-info-panel]'), 'the Runtime tab').getAttribute('data-info-tab')).toBe(
       'runtime',
@@ -388,6 +404,7 @@ describe('the ferret list row menu', () => {
       <RouterProvider screens={SCREEN_REFS}>
         <Screen params={{}} />
       </RouterProvider>,
+      '[data-sbar-session="f1"]',
     );
     const row = must(root.querySelector<HTMLElement>('[data-sbar-session="f1"]'), 'the ferret row');
     const fire = (target: EventTarget, type: string, fields: Record<string, unknown>): void => {

@@ -81,8 +81,11 @@ export async function boardSteps(daemon: RealDaemon, scratch: string): Promise<s
     'no',
     '--loop-why',
     'easy to see and to undo',
+    '--title',
+    'Another name',
   ]);
   expect(clear.code, clear.err).toBe(0);
+  expect(clear.out).toContain('The title stays "Badge colour"');
 
   // Spec: move the task to the spec stage, print the template, fill it in, write it.
   const staged = await fy('owner', ['task', 'stage', id, 'spec', '--reason', 'triaged']);
@@ -99,6 +102,37 @@ export async function boardSteps(daemon: RealDaemon, scratch: string): Promise<s
   );
   const spec = await fy('owner', ['task', 'spec', id, '--file', file]);
   expect(spec.code, spec.err).toBe(0);
+
+  // A wish whose title the Board cut from its first words: the lead names it with the triage, and the owner's item says that name.
+  const wish = await fy('owner', [
+    'task',
+    'new',
+    'I Would Like to Type',
+    '--kind',
+    'feature',
+    '--ask',
+    'I would like to type pebble count into the search box and find that note.',
+    '--ask-source',
+    'https://example.test/chat/4',
+    '--assignee',
+    'fx-lead',
+    '--json',
+  ]);
+  expect(wish.code, wish.err).toBe(0);
+  const wishId = (wish.json as { task: { id: string } }).task.id;
+  const sized = ['--kind', 'make', '--size', 'small', '--risk', 'low', '--loop', 'no', '--loop-why', 'easy to see'];
+  const named = await fy('fx-lead', ['task', 'triage', wishId, ...sized, '--title', 'Search finds counts']);
+  expect(named.code, named.err).toBe(0);
+  expect(named.out).not.toContain('The title stays');
+  expect((await fy('fx-lead', ['task', 'stage', wishId, 'spec', '--reason', 'triaged'])).code).toBe(0);
+  const planned = await fy('fx-lead', ['task', 'spec', wishId, '--file', file]);
+  expect(planned.code, planned.err).toBe(0);
+  // The wish came with no topic, so the Board put it on one of its own: the item is there, not in the ferret's list.
+  const asked = await fy('owner', ['task', 'show', wishId, '--json']);
+  const { topic } = (asked.json as { task: { work: { topic: { id: string } } } }).task.work;
+  expect((await daemon.call('GET', `/v1/agendas?topic=${topic.id}`)).text).toContain(
+    'Approve the plan: Search finds counts',
+  );
 
   // The rest of the words the text gives a lead (`## Board: the work behind the agenda`): read the board, read the task whole, rewrite its
   // stale parts and write the document back, wait on another task, block one, make a child under your own task, ask on the owner's yes, keep a
@@ -185,9 +219,9 @@ export async function loopSteps(daemon: RealDaemon, loops: boolean, scratch: str
     '--folder',
     scratch,
     '--builder',
-    'claude-llm1',
+    'claude-team1',
     '--reviewer',
-    'codex-llm1',
+    'codex-team1',
     '--lead',
     'fx-lead',
   ]);
@@ -211,5 +245,146 @@ export async function loopSteps(daemon: RealDaemon, loops: boolean, scratch: str
     expect(ran.err).not.toMatch(USAGE);
     if (!loops) expect(ran.err + ran.out).toMatch(/off|not (running|available)|turned off|does not have/iu);
   }
+  if (loops) await loopIsNamed(fy, id, scratch);
   return transcript;
+}
+
+/** A ferret's own tiny task with a loop, its plan taken with no word of the owner's: the answer names the start of the rounds, by the bare id. */
+async function loopIsNamed(fy: RealDaemon['fy'], parent: string, scratch: string): Promise<void> {
+  const made = await fy('fx-lead', [
+    'task',
+    'new',
+    'Badge corner',
+    '--kind',
+    'chore',
+    '--ask',
+    'Round the corner of the badge.',
+    '--ask-source',
+    'https://example.test/chat/5',
+    '--parent',
+    parent,
+    '--json',
+  ]);
+  expect(made.code, made.err).toBe(0);
+  const id = (made.json as { task: { id: string } }).task.id;
+  const sized = ['--kind', 'make', '--size', 'tiny', '--risk', 'low', '--loop', 'yes', '--loop-why', 'easy to miss'];
+  expect((await fy('fx-lead', ['task', 'triage', id, ...sized])).code).toBe(0);
+  expect((await fy('fx-lead', ['task', 'stage', id, 'spec', '--reason', 'triaged'])).code).toBe(0);
+  const template = await fy('fx-lead', ['task', 'spec', '--template', 'make']);
+  const file = join(scratch, 'corner.md');
+  // Nothing new is decided in it: a new decision is the owner's to say yes to, and the plan would wait for that.
+  const formed: Readonly<Record<string, string>> = { ...FORMED, '## Decisions': '- as it was [rule]' };
+  await writeFile(
+    file,
+    template.out
+      .split('\n')
+      .flatMap(line => (line.startsWith('## ') ? [line, formed[line] ?? 'said', ''] : [line]))
+      .join('\n'),
+  );
+  const taken = await fy('fx-lead', ['task', 'spec', id, '--file', file]);
+  expect(taken.code, taken.err + taken.out).toBe(0);
+  expect(taken.out).toContain(`Now start the rounds of &${id} and build nothing yourself: fy round start ${id} `);
+}
+
+/** The words of a loop, a round or a second look, as a ferret or the owner would read them. */
+const LOOP_WORDS = /\bloops?\b|\brounds?\b|another ferret|nobody else|second look|\breview/iu;
+
+/**
+ * WITH LOOPS OFF NO WORD OF IT REACHES A FERRET OR THE OWNER: the help, a triage without and with `--loop`, the plan's item, a wish of one of the
+ * four kinds that always get a plan (here money), a tiny task to its end. An item's own turns are called rounds too: those keys are taken out first.
+ */
+export async function noWordOfLoops(daemon: RealDaemon, scratch: string): Promise<void> {
+  const lead = async (...args: string[]) => await daemon.fy('fx-lead', args);
+  const clean = (what: string, ran: { readonly out: string; readonly err: string; readonly code: number }) => {
+    const said = (ran.out + ran.err)
+      .split('\n')
+      .filter(line => !line.includes('package.json') && !line.includes('devDependencies'))
+      .join('\n');
+    expect(said, what).not.toMatch(LOOP_WORDS);
+    expect(ran.code, `${what}: ${said}`).toBe(0);
+  };
+  const wish = async (title: string, ask: string): Promise<string> => {
+    const flags = ['--kind', 'feature', '--ask', ask, '--ask-source', 'the owner', '--assignee', 'fx-lead', '--json'];
+    const made = await daemon.fy('owner', ['task', 'new', title, ...flags]);
+    expect(made.code, made.err).toBe(0);
+    return (made.json as { task: { id: string } }).task.id;
+  };
+  const sized = (size: string, risk: string) => ['--kind', 'make', '--size', size, '--risk', risk];
+  /** The item that asks the owner about this task's plan, as his page reads it. */
+  const itemOf = async (id: string, title: string): Promise<string> => {
+    const shown = (await daemon.fy('owner', ['task', 'show', id, '--json'])).json as {
+      task: { work: { topic: { id: string } } };
+    };
+    const list = await daemon.call('GET', `/v1/agendas?topic=${shown.task.work.topic.id}`);
+    const rows = (JSON.parse(list.text) as { agendas: { id: string; title: string }[] }).agendas;
+    const row = rows.find(each => each.title === `Approve the plan: ${title}`);
+    expect(row, JSON.stringify(rows.map(each => each.title))).toBeDefined();
+    const read = await daemon.call('GET', `/v1/agendas/${row?.id ?? ''}`);
+    return read.text.replaceAll(/"rounds?":/gu, '"turns":');
+  };
+  const planned = async (id: string, title: string): Promise<string> => {
+    clean('to its spec', await lead('task', 'stage', id, 'spec', '--reason', 'triaged'));
+    const template = await lead('task', 'spec', '--template', 'make');
+    const said: Readonly<Record<string, string>> = {
+      '## Done when': '- G1: it is so',
+      '## Built check': '- run: bun test (proves G1)',
+      '## Fits with the open work': 'nothing fits: it stands alone',
+    };
+    const file = join(scratch, `plan-${id}.md`);
+    const lines = template.out.split('\n');
+    await writeFile(
+      file,
+      lines.flatMap(line => (line.startsWith('## ') ? [line, said[line] ?? 'said', ''] : [line])).join('\n'),
+    );
+    clean('the plan', await lead('task', 'spec', id, '--file', file));
+    const item = await itemOf(id, title);
+    expect(item).toContain('Work starts.');
+    expect(item).not.toMatch(/\bloops?\b|another ferret|Rounds stop|second look/iu);
+    return item;
+  };
+
+  for (const help of [['task'], ['task', 'triage'], ['task', 'spec']]) {
+    const ran = await lead(...help, '--help');
+    expect(ran.out + ran.err).not.toMatch(/--loop|\bloops?\b|\brounds\b/iu);
+    expect(ran.code).toBe(0);
+  }
+  expect((await lead('--help')).out).not.toMatch(/^ +(?:round|loop|watch) \w+|task loop/mu);
+
+  // A small one: no answer is asked for, and one given all the same is left out with one line.
+  const small = await wish('Kitchen clock', 'Make the kitchen clock green.');
+  clean('triage', await lead('task', 'triage', small, ...sized('small', 'low')));
+  const given = await lead(
+    'task',
+    'triage',
+    small,
+    ...sized('small', 'low'),
+    '--loop',
+    'yes',
+    '--loop-why',
+    'it hurts',
+  );
+  expect(given.code, given.err).toBe(0);
+  expect(given.err).toContain('Loops is off, so --loop and --loop-why are left out.');
+  await planned(small, 'Kitchen clock');
+  clean('the task', await daemon.fy('owner', ['task', 'show', small]));
+  const alone = await lead('task', 'loop', small, 'yes', '--why', 'it hurts');
+  expect(alone.code).not.toBe(0);
+  expect(alone.err).toContain('Loops is turned off.');
+
+  // Money: never tiny, a plan and the owner's yes, and no promise of a second ferret.
+  const paid = await wish('Small plan', 'Raise the price of the small plan from 5 to 6 dollars.');
+  const refused = await lead('task', 'triage', paid, ...sized('tiny', 'low'));
+  expect(refused.code).not.toBe(0);
+  expect(refused.err).toContain('is about money');
+  expect(refused.err).not.toMatch(/--loop|second look|another ferret/iu);
+  clean('money', await lead('task', 'triage', paid, ...sized('small', 'medium')));
+  expect(await planned(paid, 'Small plan')).toContain('This is about money, so I show you the plan first.');
+
+  // A tiny one goes straight to work, and its end asks nothing about a loop.
+  const tiny = await wish('Garden gate', 'Write garden gate with two words.');
+  const work = await lead('task', 'triage', tiny, ...sized('tiny', 'low'));
+  expect(work.out).toContain('it is at work');
+  expect(work.out).not.toContain('..');
+  expect(work.out).not.toMatch(/\bloops?\b|\brounds\b/iu);
+  clean('built', await lead('task', 'stage', tiny, 'built', '--reason', 'checked'));
 }

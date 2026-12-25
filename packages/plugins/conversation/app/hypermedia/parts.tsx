@@ -1,27 +1,27 @@
-import type { Block } from 'durian-hypermedia';
+import type { Block } from 'durian-markdown';
 import {
   AccordionPart,
   AlignmentPart,
   EditorPart,
   FileTreePart,
-  HostMermaidPart,
   type Components,
   type Slots,
   TabsPart,
   TerminalPart,
   TierListPart,
-} from 'durian-hypermedia/react/strict';
+} from 'durian-markdown/react/strict';
+import { ReferencesPart } from 'durian-markdown/react/parts';
 import { heavyOnTap } from '../features/tap-to-load/tap-to-load.tsx';
 import { HypermediaHeading } from './demoted-heading.tsx';
 import { FY_RENDER_COMPONENT_BLOCK, FY_RENDER_SLOTS } from './fy-render-host.tsx';
 import { HELD_COMPONENT_BLOCKS } from './held-fences.tsx';
 import { HumanSegment, UndrawnPart, withLlmText } from './llm-text.tsx';
-import { HypermediaMermaid } from './mermaid-slot.tsx';
+import { MERMAID_COMPONENT_BLOCK } from './mermaid-slot.tsx';
 
 /**
- * THE PARTS A MESSAGE DRAWS, and the policy each one is drawn under (r12 H4). `durian-hypermedia/react/strict` is the
+ * THE PARTS A MESSAGE DRAWS, and the policy each one is drawn under (r12 H4). `durian-markdown/react/strict` is the
  * only entry this plugin imports: its parts set no HTML string (no `dangerouslySetInnerHTML`, no `innerHTML`), so the
- * page's Trusted Types policy has nothing to refuse, and the in-page mermaid library and DOMPurify are not in its graph.
+ * page's Trusted Types policy has nothing to refuse.
  *
  *   terminal, filetree, editor, tierlist, alignment   Durian's own: text nodes only, no file read, no process.
  *   tabs, accordion                                   Durian's own containers over the SAME renderer (`Blocks`), not
@@ -36,7 +36,10 @@ import { HypermediaMermaid } from './mermaid-slot.tsx';
  *                                                     stub (`durian-shims/chart-held.ts`). Our `fy-render` chart is the chart
  *                                                     that draws.
  *   animation                                         Held as code before parsing, like chart and codewalk.
- *   mermaid                                           Durian's part with OUR renderer in its slot (`mermaid-slot.tsx`).
+ *   mermaid                                           OURS, a host block (`mermaid-slot.tsx`): Durian has no such part since 0.7.0.
+ *   references                                        Durian's own list, only where the text cites it (`contract/cited-references.ts`).
+ *   every other part Durian has                       NOT drawn: its fence is the plain code block it was before Durian made a part of
+ *                                                     the word (`contract/durian-fences.ts`), so none of them reaches this map.
  *   codewalk                                          NOT drawn: its notes are set as HTML (`src/ui/parts.tsx`), which a
  *                                                     Trusted Types page refuses. Held as code like `chart`
  *                                                     (`held-fences.tsx`): its source and notes are drawn, and its `:::llm`
@@ -46,8 +49,8 @@ import { HypermediaMermaid } from './mermaid-slot.tsx';
  * Every part but `codewalk` goes through {@link withLlmText}: an author's `:::llm` text is the collapsed "LLM-only text"
  * disclosure beside it, never poured into the part's place (decision C7).
  *
- * A TYPE THAT NAMES EVERY PART, so Durian adding one is a type error here, not a part drawn by Durian's own default (whose
- * fallback prints an author's `:::llm` text as if it were the part).
+ * A TYPE THAT NAMES EVERY PART THAT CAN REACH A DOCUMENT, so one that is let through is a type error here, not a part drawn by Durian's
+ * own default (whose fallback prints an author's `:::llm` text as if it were the part).
  */
 type PartName = Exclude<Block['type'], 'markdown' | 'toc' | 'error' | 'host'>;
 
@@ -62,16 +65,19 @@ export const HYPERMEDIA_PARTS: Required<Pick<Components, PartName>> = {
   human: HumanSegment,
   chart: UndrawnPart,
   animation: UndrawnPart,
-  mermaid: withLlmText(HostMermaidPart),
+  references: withLlmText(ReferencesPart),
   codewalk: UndrawnPart,
 };
 
-/** The host blocks a message is drawn with: `fy-render`, and the chart and code walk held as code. Module-level: Durian keys its settings on the identity of this array. */
-export const HYPERMEDIA_COMPONENT_BLOCKS = [FY_RENDER_COMPONENT_BLOCK, ...HELD_COMPONENT_BLOCKS] as const;
+/** The host blocks a message is drawn with: `fy-render`, mermaid, and the parts held as code. Module-level: Durian keys its settings on the identity of this array. */
+export const HYPERMEDIA_COMPONENT_BLOCKS = [
+  FY_RENDER_COMPONENT_BLOCK,
+  MERMAID_COMPONENT_BLOCK,
+  ...HELD_COMPONENT_BLOCKS,
+] as const;
 
-/** The slots a message is drawn with: the `fy-render` ones, plus the mermaid slot. Module-level, like every slot object (Durian keys its settings on the identity of this and `HYPERMEDIA_PARTS`). */
+/** The slots a message is drawn with: the `fy-render` ones, plus the heading. Module-level, like every slot object (Durian keys its settings on the identity of this and `HYPERMEDIA_PARTS`). */
 export const HYPERMEDIA_PART_SLOTS: Slots = {
   ...FY_RENDER_SLOTS,
   Heading: HypermediaHeading,
-  Mermaid: HypermediaMermaid,
 };

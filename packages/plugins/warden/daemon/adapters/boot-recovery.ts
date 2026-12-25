@@ -42,6 +42,11 @@ export class StateBootRecovery {
     }
   }
 
+  /** The ferrets asked about at this daemon start: the core's auto-resume brings them back (or the Warden does, in its own time). */
+  broughtBack(): ReadonlySet<string> {
+    return new Set(this.answers.keys());
+  }
+
   async close(row: BootRecoveryRow): Promise<void> {
     // Forgotten first: a removal that landed and then failed must not leave an answer with no row behind it.
     if (this.answers.get(row.ferret)?.warden === true) this.answers.delete(row.ferret);

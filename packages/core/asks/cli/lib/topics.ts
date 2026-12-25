@@ -247,6 +247,7 @@ export class TopicsController {
 
   async putAgenda(id: string, file: string | undefined, stillTrue: readonly string[] = []): Promise<void> {
     const document = await this.#document(file, `topic agenda put ${id} --file <path | ->`);
+    needsEtag(document, 'topic agenda', id);
     const written = this.#parse(AgendaReplaceSchema, withoutReplies(document), file);
     const body =
       stillTrue.length === 0 ? written : { ...written, stillTrue: [...(written.stillTrue ?? []), ...stillTrue] };
@@ -342,6 +343,7 @@ export class TopicsController {
   /** `fy agenda put <id> --file f` for a file with `type:`: the item written whole under the etag its `show --yaml` printed. */
   async putItem(id: string, file: string | undefined, stillTrue: readonly string[] = []): Promise<void> {
     const document = await this.#document(file, `agenda put ${id} --file <path | ->`);
+    needsEtag(document, 'agenda', id);
     const { etag, ...item } = (document ?? {}) as Record<string, unknown>;
     const written = this.#parse(
       ItemReplaceSchema,
@@ -458,6 +460,14 @@ export class TopicsController {
   }
 }
 
+/** A rewrite stands on the version it was read at: a file made by hand has none, so the refusal names the way that works, in one line to run. */
+function needsEtag(document: unknown, verb: 'agenda' | 'topic agenda', id: string): void {
+  if (document === null || typeof document !== 'object' || 'etag' in document) return;
+  throw new Error(
+    `nothing was written: the file has no \`etag\` (which version of ${id} you changed). Run \`fy ${verb} show ${id} --yaml > item.yaml\`, change the words in item.yaml, then run \`fy ${verb} put ${id} --file item.yaml\`.`,
+  );
+}
+
 /** A file may be the document itself or the document under its key (`topic:` / `agenda:`); anything else is wrapped for the schema to refuse. */
 function wrap(document: unknown, key: string): unknown {
   return document !== null && typeof document === 'object' && key in document ? document : { [key]: document };
@@ -483,7 +493,7 @@ function withoutReplies(document: unknown): unknown {
 
 /** What a ferret reads when its file has no `type`: the one sentence of how an item is written. */
 const ITEM_HELP =
-  'say every part every time (about, where, need, tabs: 1 to 3 sentences, or the word not-needed); the first sentence of need is always in view, keep it under 45 characters.';
+  'say every part every time (about, where, need, tabs: 1 to 3 sentences, or the word not-needed); the first sentence of need is always in view, keep it under 45 characters; a link goes into its sentence: [what it is](address).';
 
 /** His ticks as comment lines: which steps are done and which are open, in the round they belong to. */
 export function ticksComment(page: ItemPage): readonly string[] {

@@ -11,7 +11,7 @@ import { readingVerbs } from '../../../cli/reading/verbs.ts';
 
 /** Durian's own hostile fixture, shipped inside the package (`fixtures/hostile/`): a fence that never closes. */
 const HOSTILE_13 = await Bun.file(
-  new URL('../fixtures/hostile/13-unclosed-fence.dh.md', import.meta.resolve('durian-hypermedia')),
+  new URL('../fixtures/hostile/13-unclosed-fence.dh.md', import.meta.resolve('durian-markdown')),
 ).text();
 
 const FENCE = '```';
@@ -193,6 +193,40 @@ describe('fy render check: parts the app does not draw, and the parts it does', 
   test('a chart fence inside a tab is found too, on its own line', () => {
     const text = [':::tabs', '#### A', `${FENCE}chart`, 'kind: bar', FENCE, '#### B', 'x', ':::'].join('\n');
     expect(checkMessage(text).filter(each => each.message.includes('a chart fence'))).toMatchObject([{ line: 3 }]);
+  });
+});
+
+describe('fy render check: a cited list of references', () => {
+  const list = (count: number): string =>
+    [
+      'As shown [@r1].',
+      '',
+      `${'`'.repeat(3)}references`,
+      ...Array.from({ length: count }, (_, at) =>
+        [
+          `- id: r${String(at + 1)}`,
+          '  author: Smith, Jane; Lee, Kim',
+          '  title: A study of marks',
+          '  in: Journal of Studies',
+          '  year: 2020',
+          '  volume: 4',
+          '  pages: 10-20',
+          '  publisher: Example Press',
+          '  doi: 10.1234/jbs.2020.4',
+        ].join('\n'),
+      ),
+      '`'.repeat(3),
+    ].join('\n');
+
+  it('a long list the app draws is no error here', () => {
+    expect(checkMessage(list(90)).filter(({ level }) => level === 'error')).toEqual([]);
+  });
+
+  it('a list the app shows as code is not read as one, and our own fence word is in no finding', () => {
+    const said = checkMessage(
+      [list(2).replace('[@r1]', 'here'), '', `${'`'.repeat(3)}diff`, '- never closed'].join('\n'),
+    );
+    expect(JSON.stringify(said)).not.toContain('fy-as-code');
   });
 });
 

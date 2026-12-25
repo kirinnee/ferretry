@@ -21,7 +21,8 @@ import { fakeKernel, wardenConfig } from '../support/kernel.ts';
 const TICK = 30_000;
 export const STUCK = ['f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7', 'f8'] as const;
 type Host = 'api.anthropic.com' | 'api.openai.com';
-type Net = 'up' | 'refused' | 'hang';
+/** `reset`: the host answers with a reset, which proves nothing (`unclear`: neither a reply nor a refusal nor silence). */
+type Net = 'up' | 'refused' | 'hang' | 'reset';
 
 export function world(options: { readonly config?: unknown; readonly extra?: boolean } = {}) {
   const config = wardenConfig(options.config ?? { enabled: true });
@@ -34,6 +35,7 @@ export function world(options: { readonly config?: unknown; readonly extra?: boo
       requests.push(host);
       if (net[host] === 'up') return new Response('', { status: 401 });
       if (net[host] === 'refused') throw Object.assign(new Error('Unable to connect'), { code: 'ConnectionRefused' });
+      if (net[host] === 'reset') throw Object.assign(new Error('Connection reset'), { code: 'ECONNRESET' });
       return await new Promise<Response>((_resolve, reject) => {
         init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
       });

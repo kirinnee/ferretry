@@ -157,16 +157,33 @@ describe('the composer under an open ask', () => {
     expect(root.querySelector('textarea')).toBeNull();
   });
 
-  it('puts the words in one order: about, background, where we are, what I need, the options, the ferret’s other tabs', async () => {
+  it('tells the composer who gets an answer pressed on the item: its ferret, the plugin that raised it, or nobody', async () => {
+    const goTo = async (over: Parameters<typeof full>[1]): Promise<unknown> => {
+      const { box } = await open(over);
+      const said = box.props.answersGoTo;
+      release?.();
+      await mounted?.unmount();
+      mounted = null;
+      return said;
+    };
+    expect(await goTo(CHOICE)).toBe('ferret');
+    expect(await goTo({ ...CHOICE, raisedBy: 'daemon', raiser: 'board' })).toBe('plugin');
+    // Answered already: no button is left.
+    expect(await goTo({ ...CHOICE, state: 'answered' })).toBeUndefined();
+  });
+
+  it('puts the words in one order: about, background, where we are, the links, what I need, the options, the ferret’s other tabs', async () => {
     const { root } = await open(CHOICE, [
       { name: 'Where we are', body: 'All counted.' },
       { name: 'Numbers', body: 'forty two' },
+      { name: 'Links', body: '- [The seed list](<https://example.test/seeds>): What we grow' },
     ]);
     const parts = [...root.querySelectorAll<HTMLElement>('[data-ask-part], [data-ask-answer], [data-answer]')];
     expect(parts.map(part => part.dataset.askPart ?? (part.dataset.answer === undefined ? 'need' : 'option'))).toEqual([
       'about',
       'background',
       'where',
+      'links',
       'need',
       'option',
       'option',
@@ -174,6 +191,11 @@ describe('the composer under an open ask', () => {
     ]);
     expect(root.querySelector('[data-recommended]')?.textContent).toContain('Home server');
     expect(root.querySelectorAll('[data-recommended]')).toHaveLength(1);
+    // The links the text does not hold are open: name, address and meaning, with nothing to tap first.
+    const links = root.querySelector('[data-ask-part="links"]');
+    expect(links?.querySelector('a')?.getAttribute('href')).toBe('https://example.test/seeds');
+    expect(links?.textContent).toContain('The seed list: What we grow');
+    expect(links?.querySelector('[aria-expanded]')).toBeNull();
     // A further tab is one tap away, not a wall of text.
     expect(root.textContent).not.toContain('forty two');
     await click(root, { text: 'Numbers' });
@@ -754,6 +776,23 @@ describe('the words left in the message box, named before the press (read 2, blo
       },
     };
   };
+
+  it('a to-do is answered too, so its answer goes to its ferret; a round that only says Later answers nobody', async () => {
+    const item = { type: 'agenda', about: { kind: 'machine' } } as never;
+    const ticked = await open(item, undefined, { before: todo });
+    expect(ticked.box.props.answersGoTo).toBe('ferret');
+    release?.();
+    await mounted?.unmount();
+    mounted = null;
+    const later = await open(item, undefined, {
+      before: table => {
+        todo(table);
+        const { page: _page, ...round } = table.world.daemon.agendas.A1 as Record<string, unknown>;
+        table.world.daemon.agendas.A1 = { ...round, action: { type: 'later' } };
+      },
+    });
+    expect(later.box.props.answersGoTo).toBeUndefined();
+  });
 
   it('a to-do says so the moment words are typed in the real box, and not before', async () => {
     const { root, type } = await open(

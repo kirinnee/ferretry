@@ -11,7 +11,7 @@
 import { implementDaemon, perNeeder } from '@ferretry/kernel/manifest';
 import { openWorkerDb } from '@ferretry/kernel/worker-db';
 import { milliseconds } from '@ferretry/std';
-import { AgendaContext, AskDeliveries } from '../contract/index.ts';
+import { AGENDA_WORDS_KEY, AgendaContext, AgendaWordsHook, AskDeliveries } from '../contract/index.ts';
 import { agendaContext } from './adapters/agenda-context.ts';
 import manifest from '../manifest.ts';
 import {
@@ -239,6 +239,10 @@ export default implementDaemon(manifest, {
             subFerrets: context.subFerrets,
             focus: context.focus,
             reach: context.reach,
+            words: () => {
+              const given = hooks.provider(AgendaWordsHook, AGENDA_WORDS_KEY);
+              return given === 'unavailable' ? undefined : given;
+            },
             finishAgenda: (ref, result, meta) => topics.finishAgenda(ref, result, meta),
           },
           { now },
@@ -263,6 +267,7 @@ export default implementDaemon(manifest, {
           touchTopic: topic => topics.touch(topic),
           readTopic: topic => topics.readTopic(topic, { existing: false }),
           readAgenda: agenda => topics.readAgenda(agenda, { existing: false }),
+          ...(needer.id === 'board' ? { addFact: (ref, fact, meta) => topics.addFact(ref, fact, meta) } : {}),
           raiseRequest: (input, meta) => requests.raise(needer.id, input, meta),
           endRequest: (ref, reason, meta) => requests.end(needer.id, ref, reason, meta),
           requestPush: ref => requests.push(ref),

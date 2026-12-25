@@ -65,7 +65,7 @@ packages/
 Every directory is a real workspace member. The non-CLI packages begin with a minimal public
 entry and grow from there. Every package
 follows the same internal conventions (three layers, test tiers, lint gates) — the monorepo is a
-deliberate deviation from the upstream diene template's one-repo-per-package rule, because
+deliberate deviation from the upstream template's one-repo-per-package rule, because
 Ferretry is one product, not a template fleet.
 
 ## A feature is a file, not an edit to the composition root

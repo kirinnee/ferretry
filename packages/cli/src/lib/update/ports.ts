@@ -4,6 +4,22 @@ import type { CommandOutcome } from './machine.ts';
 import type { UpdateObserver } from './activity.ts';
 import type { DaemonStartHandle } from '../daemon/ports.ts';
 import type { RecordedBind } from '../daemon/restart-bind.ts';
+import type { FormsFile, LookResult } from './forms.ts';
+
+/** How the stored data is kept, as an update looks at it from outside, and where it keeps its looks while it runs. */
+export interface IFormsPort {
+  /** Whether `home` is a Ferretry home with stored data (it carries its marker). A folder that is not is never written into. */
+  tracked(home: string): Promise<boolean>;
+  /** Looks at the forms under `state/`; changes nothing on disk. A look that cannot be made says why. */
+  look(home: string): Promise<LookResult>;
+  /** What the update left: absent, or a file that cannot be read. */
+  read(home: string): Promise<FormsFile | undefined | 'damaged'>;
+  /** Writes the looks durably (a temporary name, sync, rename, sync of the folder). */
+  write(home: string, file: FormsFile): Promise<void>;
+  clear(home: string): Promise<void>;
+  /** A sentence when a program other than this one still has the data open; absent: none, or this host cannot tell. */
+  holders(home: string): Promise<string | undefined>;
+}
 
 /**
  * The facts `classifyInstallMethod` reads, gathered from this host for one daemon executable.
@@ -110,6 +126,11 @@ export interface IStandaloneReleasePort {
   pending?(directory: string): Promise<boolean>;
   /** The health check passed: the activation this attempt made is now final, and no later run may put the old set back. */
   commit?(directory: string): Promise<void>;
+  /**
+   * The new set STAYS: a swap that was cut short is finished forward from the staged files (a half-swapped set is never left),
+   * then the activation is made final. Says why not when the staged files are gone: the set is then mixed.
+   */
+  settle?(directory: string): Promise<{ readonly ok: true } | { readonly ok: false; readonly why: string }>;
   stage(version: string, directory: string, observer?: UpdateObserver): Promise<StagedRelease | StandaloneRefusal>;
   /** Owns any partial activation and repairs its own changes before throwing; a refused preflight has no undo. */
   swap(staged: StagedRelease, daemon?: StandaloneDaemonState): Promise<void>;
@@ -139,11 +160,20 @@ export interface IUpdateLifecyclePort {
     readonly returnTo?: RecordedBind;
     /** Called with the address of the daemon about to be stopped, read inside the claim, before it is stopped. */
     readonly onIncumbent?: (bind: RecordedBind | undefined) => void;
+    /** Called once the old daemon is stopped and proved gone, before the new one starts: the moment to look at the data. */
+    readonly afterStop?: () => Promise<void>;
   }): Promise<DaemonStartHandle | undefined>;
+  /**
+   * Ends the daemon of this home and proves its process gone; never starts anything. `launched` is the process a start made,
+   * for one that does not answer yet. Says why not when it would not stop.
+   */
+  stopNew(
+    launched?: DaemonStartHandle,
+  ): Promise<{ readonly stopped: true } | { readonly stopped: false; readonly why: string }>;
   /** The line to say once the daemon runs on another port than `was`, or `undefined` when it did not move. */
   movedFrom?(was: RecordedBind | undefined): Promise<string | undefined>;
-  /** `fy daemon install`, for this exact executable. */
-  installAt(path: string): Promise<void>;
+  /** `fy daemon install`, for this exact executable. `afterStop` as for `restart`. */
+  installAt(path: string, options?: { readonly afterStop?: () => Promise<void> }): Promise<void>;
   /**
    * Why the installed service definition has to be rewritten for the daemon to run as intended — a
    * launchd job with no `ProcessType` is throttled by macOS — or `undefined` when it does not.

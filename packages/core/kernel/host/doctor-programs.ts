@@ -90,12 +90,7 @@ export async function hostProgramLines(facts: ProgramFacts): Promise<readonly Do
   const { binary } = facts;
   return [
     await program(facts, 'bash', 'required', 'Generated fleet wrappers cannot run.'),
-    await program(
-      facts,
-      'git',
-      'capability',
-      'Worktrees, project inspection, and repository features are unavailable.',
-    ),
+    await program(facts, 'git', 'capability', 'Branches, worktrees and pull requests are unavailable.'),
     facts.platform === 'darwin'
       ? await program(
           facts,

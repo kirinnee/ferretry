@@ -1,0 +1,27 @@
+{
+  "name": "@ferretry/plugin-ul",
+  "version": "5.0.0",
+  "private": true,
+  "description": "UL (plugins piece of Ferretry 5): what the uncommon words in a text mean, where they stand",
+  "type": "module",
+  "ferretry": {
+    "id": "ul",
+    "manifest": "./manifest.ts"
+  },
+  "exports": {
+    "./contract": "./contract/index.ts",
+    "./manifest": "./manifest.ts",
+    "./daemon": "./daemon/index.ts",
+    "./app": "./app/index.ts",
+    "./cli": "./cli/index.ts"
+  },
+  "dependencies": {
+    "@ferretry/app": "workspace:*",
+    "@ferretry/core-asks": "workspace:*",
+    "@ferretry/core-ferrets": "workspace:*",
+    "@ferretry/core-gate": "workspace:*",
+    "@ferretry/kernel": "workspace:*",
+    "zod": "4.4.3"
+  },
+  "sideEffects": false
+}

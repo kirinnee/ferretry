@@ -1,5 +1,6 @@
 import type { WorkerMessage, ReadRequest } from './durian-wire.ts';
 import { readMessage } from './parse-message.ts';
+import { readWords } from './prose-words.ts';
 
 /**
  * THE WORKER'S ONE JOB, as a function: read one message and say what came of it. Total: it never throws (a parse that
@@ -11,7 +12,8 @@ import { readMessage } from './parse-message.ts';
  */
 export function answer(request: ReadRequest, read: typeof readMessage = readMessage): WorkerMessage {
   try {
-    const result = read(request.source, request.idPrefix, request.arriving, undefined, request.file === true);
+    const words = readWords(request.words ?? '');
+    const result = read(request.source, request.idPrefix, request.arriving, undefined, request.file === true, words);
     return result === null
       ? { kind: 'text', id: request.id }
       : { kind: 'read', id: request.id, doc: result.doc, drawable: [...result.drawable] };

@@ -71,11 +71,13 @@ export default implementCli(manifest, {
       related: new RelatedCheck(gateway, output, own),
     });
     const topics = new TopicsController(new ClientTopicsGateway(client), output, BINARY);
+    const { pluginOff } = extras;
     const work = new WorkController({
       gateway: new ClientWorkGateway(client),
       output,
       files: filesOf(extras),
       binary: BINARY,
+      ...(pluginOff === undefined ? {} : { loopsOff: async () => await pluginOff('loops') }),
     });
     const spec = new SpecController({
       gateway: new ClientSpecGateway(client),
@@ -194,6 +196,7 @@ export default implementCli(manifest, {
             loop: text(invocation, 'loop'),
             loopWhy: text(invocation, 'loopWhy'),
             loopSaid: text(invocation, 'loopSaid'),
+            title: text(invocation, 'title'),
           });
         }),
         'task loop': verb(async invocation => {

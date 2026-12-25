@@ -11,6 +11,8 @@ import type { TextFiles } from './ports.ts';
 export interface ShellExtras {
   readonly env?: Readonly<Record<string, string | undefined>>;
   readText?(path: string): Promise<string>;
+  /** Whether another plugin is off on this machine (`CliContext.pluginOff`). */
+  readonly pluginOff?: ((plugin: string) => Promise<boolean>) | undefined;
 }
 
 export function extrasOf(context: unknown, io: TerminalIo): ShellExtras {
@@ -18,6 +20,7 @@ export function extrasOf(context: unknown, io: TerminalIo): ShellExtras {
   const fromIo = io as unknown as ShellExtras;
   return {
     ...(fromContext.env === undefined ? {} : { env: fromContext.env }),
+    ...(fromContext.pluginOff === undefined ? {} : { pluginOff: fromContext.pluginOff.bind(fromContext) }),
     ...(fromContext.readText !== undefined
       ? { readText: fromContext.readText.bind(fromContext) }
       : fromIo.readText !== undefined
