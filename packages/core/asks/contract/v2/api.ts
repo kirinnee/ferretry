@@ -133,6 +133,20 @@ export interface AsksApiV2 {
    * ferret's own record, never from what the caller says about it.
    */
   ownerReach?(ferret: string): Promise<OwnerReach>;
+  /**
+   * Who a ferret is for the owner's eyes, from the facts the program holds and never from the ferret's words: its callsign (not the session
+   * id) and the task it works on (`task F12`) when it has one. Read-only, on every caller's view. A ferret nobody can read answers its id.
+   */
+  describeFerret?(ferret: string): Promise<{ readonly name: string; readonly job?: string }>;
+  /**
+   * Ferretry's own ONE item for a ferret that works by itself and has nobody above it to pass a question on (or, for a value or a code,
+   * always): the ferret's whole `question`, under a title that names it. A second question while the item is open JOINS it (`joined`;
+   * nothing of the first is lost). The owner's answer is typed into the ferret like any answer. Throws for a ferret
+   * {@link AsksApiV2.ownerReach} allows. It tells nobody: a door that must tell the lead calls `tell` itself. For QUESTIONS in words ONLY: the answer is
+   * typed into the ferret as text, so it lands in its transcript, and the item says never to type a password or code there. A value, a code or a phone
+   * approval is asked through its own input ask, never through this.
+   */
+  passToOwner?(ferret: string, question: string): Promise<{ readonly ref: AskRef; readonly joined: boolean }>;
   /** Which of these asks are open notices their ferret finished (they wait for the owner's Got it). Tidy's port; no wire shape carries it. */
   finishedAmong?(refs: readonly AskRef[]): Promise<readonly AskRef[]>;
   /**
