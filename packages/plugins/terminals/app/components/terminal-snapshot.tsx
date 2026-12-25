@@ -143,7 +143,7 @@ export const TerminalSnapshotView = ({
     const start = (): void => {
       if (timer !== null) return;
       void poll();
-      timer = setInterval(() => void poll(), POLL_MS);
+      timer = null; /* rig: poll off */
     };
     const stop = (): void => {
       if (timer === null) return;
