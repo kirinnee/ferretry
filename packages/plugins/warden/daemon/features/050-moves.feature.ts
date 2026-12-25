@@ -58,6 +58,10 @@ function register({
       (await ferrets.list({ live: true }))
         .filter(ferret => ferret.state === 'working')
         .map(ferret => ferret.runtime ?? ferret.harness),
+    // When each live ferret's state last changed: the instant a limited ferret's turn ended on its limit (the Ferrets list,
+    // the same source Packs reads). A limited ferret the list does not name has no known start, so its limit holds.
+    async () =>
+      new Map((await ferrets.list({ live: true })).map(ferret => [ferret.id as string, ferret.stateAt] as const)),
   );
   const moveLedger = new StateAutoMoveLedger(kernel.state, late.leadMemory);
   /** The ferrets the mover remembers waiting for a limit to reset: read again once Ferrets stops showing the limit. */
