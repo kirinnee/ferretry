@@ -4,7 +4,13 @@
  * missing answer as "no" (a run is stopped only on a fact, never on an absence).
  */
 import { type BoardApi, type TaskView, livePrs } from '@ferretry/plugin-board/contract';
-import { type FerretId, type FerretsApi, STOP_DECLINED, STOP_LAUNCH_MOVED } from '@ferretry/core-ferrets/contract';
+import {
+  type FerretId,
+  type FerretsApi,
+  RESUME_LEFT_TO_WARDEN,
+  STOP_DECLINED,
+  STOP_LAUNCH_MOVED,
+} from '@ferretry/core-ferrets/contract';
 import { clipLines } from '@ferretry/core-asks/contract/v2';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { PullsApi } from '@ferretry/plugin-pulls/contract';
@@ -205,14 +211,14 @@ export function ferretsAdapter(ferrets: FerretsApi, restart?: RestartWatch): Rou
         nowMs: restart.nowMs(),
         bootedAtMs,
         // Ferretry's resume writes its report at its END, so a final no for this ferret counts only then, and only a report made after
-        // this ferret's end (never an older pass's).
+        // this ferret's end (never an older pass's). A ferret left to the Warden is on its way back: that is no "no".
         resumeSaidNo: async () => {
           const report = await ferrets.lastAutoResume?.().catch(() => undefined);
           return (
             report !== undefined &&
             report !== null &&
             Date.parse(report.at) >= endedAtMs &&
-            report.skipped.some(each => each.sessionId === ferret)
+            report.skipped.some(each => each.sessionId === ferret && each.reason !== RESUME_LEFT_TO_WARDEN)
           );
         },
         stop: async () =>
