@@ -27,7 +27,7 @@ import { ownerFacingDialog } from '../login-ended-dialog.ts';
 import type { dialogLearnService } from '../dialog-learn.ts';
 import type { builtInDialogRules } from '../dialog-rules-source.ts';
 import type { LivenessSample } from '../lib/liveness.ts';
-import { ownerHoldReason } from '../lib/owner-hold.ts';
+import { ownerHoldReason, type WardenOwnerHoldKind } from '../lib/owner-hold.ts';
 import type { WardenAutoMoveService } from '../lib/auto-move-service.ts';
 import type { AutoMoveFailures } from '../lib/auto-move-failures.ts';
 import type { WardenInboxFix } from '../lib/inbox-fix.ts';
@@ -241,7 +241,11 @@ export function createWardenShared(host: WardenHost) {
   // answer it), then the ferret's own prompt. A check that cannot be made is a reason not to act: the mover reads it, and so
   // does the stuck ladder before it types Escape or stops a ferret (a screen a person holds is theirs).
   // GAP(warden): a terminal or browser the ferret handed to the owner is not on any 5.0 port, so it is not checked.
-  const ownerHeld = async (sessionId: string, stopped = false): Promise<string | undefined> => {
+  const ownerHeld = async (
+    sessionId: string,
+    stopped = false,
+    kind?: WardenOwnerHoldKind,
+  ): Promise<string | undefined> => {
     const held = host.accounts?.()?.ownerHold?.(sessionId);
     if (held === undefined)
       return "whether something of the owner's is open on it could not be checked (Accounts did not answer)";
@@ -269,11 +273,12 @@ export function createWardenShared(host: WardenHost) {
         },
       },
       sessionId,
+      kind,
     );
   };
   /** Anything of the owner's: Accounts' hold, then every surface. Whatever cannot be proved clear is held. */
-  const ladderHeld = async (id: string, stopped = false): Promise<string | undefined> => {
-    const held = await ownerHeld(id, stopped);
+  const ladderHeld = async (id: string, stopped = false, kind?: WardenOwnerHoldKind): Promise<string | undefined> => {
+    const held = await ownerHeld(id, stopped, kind);
     if (held !== undefined) return held;
     if (terminals() === undefined) return 'whether it has a terminal open could not be read (Terminals did not answer)';
     const viewers = await sideTerminalViewers(terminals(), id as FerretId);
