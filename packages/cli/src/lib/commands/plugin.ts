@@ -4,7 +4,6 @@ import { renderTable } from '../render.ts';
 import type { PluginInventory } from '../world.ts';
 import {
   planSwitch,
-  shownOnSwitch,
   SIMPLE_MODE_ON_NOTE,
   simpleModeOf,
   skeletonSentence,
@@ -144,7 +143,7 @@ function switchedText(
   return edit.kind === 'text' ? edit.text : undefined;
 }
 
-/** The plugins' titles as a sentence: "Board, Agenda and Topics". */
+/** The plugins' titles as a sentence: "Board and Agenda". */
 const titleList = (ctx: ShellContext, ids: readonly string[]): string => {
   const titles = ids.map(id => ctx.world.registry.plugins.find(entry => entry.id === id)?.facts.title ?? id);
   return titles.length < 2
@@ -287,15 +286,14 @@ async function alreadyWritten(
  */
 async function writePlugins(
   ctx: ShellContext,
-  plan: { readonly ids: readonly string[]; readonly shown: readonly string[]; readonly together: boolean },
+  plan: { readonly ids: readonly string[]; readonly shown: readonly string[] },
   to: 'on' | 'off',
 ): Promise<number> {
   const { io, identity } = ctx.world;
-  // Turning one work plugin on turns Work on, so Board, Agenda and Topics all start; only `ids` are checked afterwards.
-  const { ids, together } = plan;
+  // Turning one work plugin on turns Work on and keeps the other two off by their own lines: only `ids` start.
+  const { ids, shown } = plan;
   for (let attempt = 0; ; attempt += 1) {
     const file = await readFile(ctx, PLUGINS_FILE);
-    const shown = shownOnSwitch(plan, file.text);
     const text = switchedText(ctx, file.text, ids, to);
     // Simple mode on: the loader ignores every `plugins:` line, so a switch is written (or already is) and changes nothing yet.
     const simple = simpleModeOf(file.text) === true;
@@ -322,7 +320,7 @@ async function writePlugins(
         io.out(`Turned ${titleList(ctx, ids)} ${to} in config/${PLUGINS_FILE}, but ${SIMPLE_MODE_ON_NOTE}.\n`);
         return EXIT.ok;
       }
-      io.out(`Turned ${titleList(ctx, ids)} ${to}.${together ? ` ${titleList(ctx, shown)} come on together.` : ''}\n`);
+      io.out(`Turned ${titleList(ctx, ids)} ${to}.\n`);
       return restartOrSay(ctx, ids, to, shown, false);
     } catch (error) {
       if (!(error instanceof DaemonRefusal) || error.status !== 409) throw error;
