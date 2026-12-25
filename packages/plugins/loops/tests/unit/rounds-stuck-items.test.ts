@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
+import { checkItemWords } from '@ferretry/core-asks/contract/v2/testing';
 import { stuckRunItems } from '../../daemon/lib/items/stuck-run-items.ts';
-import type { StuckRun } from '../../daemon/lib/rounds/step-failing.ts';
+import { standstillLine, type StuckRun } from '../../daemon/lib/rounds/step-failing.ts';
 
 const stuck = (sinceMs: number, over: Partial<StuckRun> = {}): StuckRun => ({
   task: 'F1',
@@ -12,7 +13,7 @@ const stuck = (sinceMs: number, over: Partial<StuckRun> = {}): StuckRun => ({
 });
 
 const agenda = () => {
-  const rows = new Map<string, { id: string; key: string; state: 'open' | 'answered'; reason?: string }>();
+  const rows = new Map<string, { id: string; key: string; state: 'open' | 'answered'; reason?: string; raised?: unknown }>();
   let n = 0;
   return {
     rows,
@@ -35,9 +36,9 @@ const agenda = () => {
         const row = [...rows.values()].find(each => each.id === id);
         return row && { raiseKey: row.key };
       },
-      raise: async (_input: unknown, options: { raiseKey: string }) => {
+      raise: async (input: unknown, options: { raiseKey: string }) => {
         n += 1;
-        rows.set(options.raiseKey, { id: `i${String(n)}`, key: options.raiseKey, state: 'open' });
+        rows.set(options.raiseKey, { id: `i${String(n)}`, key: options.raiseKey, state: 'open', raised: input });
         return {} as never;
       },
       close: async (id: string, how: { reason: string }) => {
@@ -58,6 +59,34 @@ const make = () => {
 };
 const ACTIVE = new Set(['F1']);
 const states = (a: ReturnType<typeof agenda>) => [...a.rows.values()].map(row => row.state);
+
+describe('the owner reads every standstill item in his words', () => {
+  test('each kind and each cause, with the longest task name and the longest line', async () => {
+    const lines = [
+      standstillLine(1000, { kind: 'step' }),
+      standstillLine(1000, { kind: 'lead-record' }),
+      standstillLine(1000, { kind: 'busy', cause: 'load' }),
+      standstillLine(1000, { kind: 'busy', cause: 'memory' }),
+      standstillLine(1000, { kind: 'busy', cause: 'daemon-memory' }),
+      standstillLine(1000, { kind: 'busy', cause: 'disk' }),
+    ];
+    const runs: StuckRun[] = [
+      stuck(1000, { kind: 'step', line: lines[0] }),
+      stuck(1000, { kind: 'lead-record', line: lines[1] }),
+      stuck(1000, { kind: 'busy', cause: 'load', line: lines[2] }),
+      stuck(1000, { kind: 'busy', cause: 'memory', line: lines[3] }),
+      stuck(1000, { kind: 'busy', cause: 'daemon-memory', line: lines[4] }),
+      stuck(1000, { kind: 'busy', cause: 'disk', line: lines[5], task: 'F123456789' }),
+    ];
+    for (const run of runs) {
+      const { a, items } = make();
+      await items.reconcile({ stuck: [run], recovered: [], active: new Set([run.task]) });
+      const raised = [...a.rows.values()][0]?.raised as { title: string; why: string; context: string };
+      expect(raised).toBeDefined();
+      checkItemWords({ title: raised.title, why: raised.why, context: raised.context });
+    }
+  });
+});
 
 describe('one agenda item for a run that stands still', () => {
   test('one item, not raised twice; a restart (a new start time for the same standstill) brings no second while it is open', async () => {
