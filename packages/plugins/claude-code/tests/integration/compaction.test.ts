@@ -363,7 +363,7 @@ describe('the page after a /clear (the hook with the matcher clear)', () => {
     should(off.out).not.match(/\bfy (?:task|board)\b/u);
   });
 
-  it('costs next to nothing for a ferret with nothing open: the lines around an empty page stay under 1,700 bytes', async () => {
+  it('costs next to nothing for a ferret with nothing open: the lines around an empty page stay under 1,300 bytes (1,195 measured, about 176 words; the compaction one 800)', async () => {
     // The page an empty ferret gets is core Asks's own sentence (its own test pins it); the hook adds only the framing around it.
     const EMPTY =
       'You hold no open topics or items. A lead records work with `fy topic new --file t.yaml`; a helper tells its lead.';
@@ -377,7 +377,7 @@ describe('the page after a /clear (the hook with the matcher clear)', () => {
       const { out } = await run(CLAUDE_CLEAR_COMMAND, { FY_SESSION_ID: 'mwk9aqzd-bd4e1844', PATH: path });
       const bytes = Buffer.byteLength(out);
       should(out).containEql(EMPTY);
-      should(bytes).be.below(1_700);
+      should(bytes).be.below(1_300);
     });
   });
 
