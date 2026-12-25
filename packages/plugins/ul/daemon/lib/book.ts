@@ -61,25 +61,45 @@ function withPlurals(words: readonly ShownWord[]): ShownWord[] {
   });
 }
 
+/** What the book says when a farther place could not be read, so a damaged file is found without any text turning wrong. */
+export type WordWarn = (what: string, detail: Readonly<Record<string, unknown>>) => void;
+
 /** The words that are explained in a namespace, read and written. */
 export class WordBook {
-  constructor(private readonly store: WordStore) {}
+  constructor(
+    private readonly store: WordStore,
+    private readonly warn: WordWarn = () => {},
+  ) {}
 
   /**
    * The words that hold where a text stands: the places NEAREST FIRST (an item, then its topic, then its project). The
-   * nearest place that explains a name keeps it; every word says which place it comes from. One place that cannot be read
-   * throws, as it does alone: damaged words are never answered as none.
+   * nearest place that explains a name keeps it; every word says which place it comes from. The place asked for (the first)
+   * that cannot be read throws, as it does alone: damaged words are never answered as none. A FARTHER place that cannot be read
+   * is left out and said in the log, so one damaged file takes only its own words away.
    */
   async words(...places: readonly [WordSpace, ...WordSpace[]]): Promise<ShownWord[]> {
     const layers = await Promise.all(
-      places.map(async space => ({
-        words: (await this.store.read(space)).map(({ term, aliases, meaning }) => ({
-          term,
-          ...(aliases === undefined ? {} : { aliases }),
-          meaning,
-          from: space.kind,
-        })),
-      })),
+      places.map(async (space, index) => {
+        let read: readonly Word[];
+        try {
+          read = await this.store.read(space);
+        } catch (error) {
+          if (index === 0) throw error;
+          this.warn('the words of a farther place could not be read and are left out', {
+            place: `${space.kind}/${space.id}`,
+            error: error instanceof Error ? error.message : String(error),
+          });
+          read = [];
+        }
+        return {
+          words: read.map(({ term, aliases, meaning }) => ({
+            term,
+            ...(aliases === undefined ? {} : { aliases }),
+            meaning,
+            from: space.kind,
+          })),
+        };
+      }),
     );
     return withPlurals(mergeWordLayers(layers) as ShownWord[]);
   }
