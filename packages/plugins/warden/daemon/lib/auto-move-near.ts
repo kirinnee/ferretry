@@ -32,7 +32,7 @@ import {
 } from './auto-move.ts';
 import { type PackFleetFacts, quotaOf } from './foreign.ts';
 import { TRIGGER_WORDS } from './auto-move-words.ts';
-import { instantMs, pacificOf } from './time.ts';
+import { instantMs, pacificOf, resetKey } from './time.ts';
 import { isTerminalStatus, type WardenSessionView } from './types.ts';
 
 /** The share of its tightest window a login may have used before its idle ferrets are moved off it. */
@@ -271,10 +271,10 @@ export function nearNoRoomWords(
   if (notMarked !== undefined)
     return {
       detail: `Not moved although ${becauseOf(subject)}: automatic moves are not allowed for ${notMarked}. Allow them in Settings, Logins, "Allow automatic moves", or move it yourself: fy ferret move ${subject.id} -a <runtime>. Nothing is cut yet; it carries on where it is.${reset}`,
-      key: `near|${subject.agent}|${near?.window ?? ''}|${near?.resetsAt ?? ''}|not-marked`,
+      key: `near|${subject.agent}|${near?.window ?? ''}|${resetKey(near?.resetsAt)}|not-marked`,
     };
   return {
     detail: `Not moved although ${becauseOf(subject)}: no other login has room. Nothing is cut yet; it carries on where it is.${reset}`,
-    key: `near|${subject.agent}|${near?.window ?? ''}|${near?.resetsAt ?? ''}`,
+    key: `near|${subject.agent}|${near?.window ?? ''}|${resetKey(near?.resetsAt)}`,
   };
 }

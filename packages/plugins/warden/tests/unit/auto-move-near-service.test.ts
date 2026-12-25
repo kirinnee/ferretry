@@ -31,9 +31,18 @@ const view = (
     hasLiveMonitor: true,
   }) as WardenSessionView;
 
+/** How far the provider's stamp for the same window has moved at this read (ms): a row sets it, the rig reads it. */
+const wobble = { ms: 0 };
+
 const used = (percent: number | undefined) => ({
   usage: {
-    fiveHour: percent === undefined ? {} : { usedPercent: percent, resetsAt: '2026-11-01T15:00:00.000Z' },
+    fiveHour:
+      percent === undefined
+        ? {}
+        : {
+            usedPercent: percent,
+            resetsAt: new Date(Date.parse('2026-11-01T15:00:00.000Z') + wobble.ms).toISOString(),
+          },
     weekly: {},
   },
 });
@@ -313,6 +322,29 @@ describe('moving a ferret before its login is cut off', () => {
     const first = await r.sweep([view('s1')]);
     expect(first.actions.map(action => action.detail)).toEqual([expect.stringContaining('no other login has room')]);
   });
+
+  for (const [form, parts] of [
+    ['no room', { others: { b: 20, c: 20 }, targetAge: 3600, refresh: 'nothing' as const }],
+    ['not marked', { markedOnly: ['a'], others: { b: 20, c: 20 }, targetAge: 3600, refresh: 'nothing' as const }],
+  ] as const)
+    it(`should tell the lead ONE line and ask Logins once in the hour while the reset time moves by under a second (${form})`, async () => {
+      const r = rig(parts);
+      const wobbles = [0, 800, -700, 300, -900, 400];
+      try {
+        for (const [look, shift] of wobbles.entries()) {
+          wobble.ms = shift;
+          await r.sweep([view('s1')], config(), NOW + look * 60_000);
+        }
+        expect(new Set(r.leads.map(lead => lead.causeKey)).size).toBe(1);
+        expect(r.refreshed.length).toBeLessThanOrEqual(1);
+        // A really new window is a new line.
+        wobble.ms = 2 * 60 * 60_000;
+        await r.sweep([view('s1')], config(), NOW + 7 * 60_000);
+        expect(new Set(r.leads.map(lead => lead.causeKey)).size).toBe(2);
+      } finally {
+        wobble.ms = 0;
+      }
+    });
 
   it('should name the targets that are not marked when the source is marked and they have room', async () => {
     const r = rig({ markedOnly: ['a'], others: { b: 10, c: 10 }, targetAge: 3600 });
