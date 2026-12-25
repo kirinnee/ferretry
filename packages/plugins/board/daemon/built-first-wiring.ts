@@ -21,6 +21,7 @@ import { type BoardCaller, effectiveAssignee, type TranscriptEvent } from './lib
 import { KeyedSerial } from './lib/projects/serial.ts';
 import { BuiltFirstService, parseBuiltFirstEntry, type TurnFerret } from './lib/work/built-first-service.ts';
 import { type ItemApplied, LEAVE_OPEN, REVIEW_IT } from './lib/work/no-review-service.ts';
+import { leaveNote } from './lib/work/owner-go.ts';
 import type { RoundsHere } from './lib/work/no-rounds.ts';
 import { finished } from './lib/work/no-rounds.ts';
 import { NO_ROUNDS_REASON, type ReviewStanding, roundStartLine } from './lib/work/review-gate.ts';
@@ -94,6 +95,16 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
   };
 
   const ledger = new ConversationLedger(needs.conversation);
+
+  /** Once the task has begun on his word. The move stands whatever fails here. */
+  const begun = async (task: Task, leave: string): Promise<void> => {
+    const key = `board.leave-${task.id}-${String(task.history.at(-1)?.seq ?? 0)}`;
+    await needs
+      .note(task.id, leaveNote(leave), key)
+      .catch((error: unknown) =>
+        needs.warn(`his words are not in the history of ${formatTaskRef(task)}: ${String(error)}`),
+      );
+  };
 
   const service = new BuiltFirstService({
     ferret: ferretOf,
@@ -173,10 +184,21 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
     turnEnded: async (ferret: string): Promise<boolean> =>
       await serial.run(ferret, async () => await service.turnEnded(ferret)),
     tidy: async (): Promise<void> => await service.tidy(),
-    /** Before a stage move is written: what the review gate asks first, then whether a move to work stands on the owner's own word. */
-    beforeMove: async (id: TaskId, request: WorkStageRequest, caller: BoardCaller): Promise<boolean> => {
+    /**
+     * Before a stage move is written: what the review gate asks first, then whether a move to work stands on the owner's own word.
+     * Then it answers what is left to do once the move is written: his sentence goes into the task's history.
+     */
+    beforeMove: async (
+      id: TaskId,
+      request: WorkStageRequest,
+      caller: BoardCaller,
+    ): Promise<((task: Task) => Promise<void>) | undefined> => {
       await needs.unreviewed.beforeMove(id, request, caller);
-      return caller.kind === 'ferret' && (await service.onHisWord(caller.ferret, id, request.stage, request.reason));
+      const leave =
+        caller.kind === 'ferret'
+          ? await service.onHisWord(caller.ferret, id, request.stage, request.reason)
+          : undefined;
+      return leave === undefined ? undefined : async task => await begun(task, leave);
     },
     /** An answer to one of these items; `undefined` when the entry is another's. */
     apply: async (entry: string, answer: ApplyingAnswer, committed: boolean): Promise<ItemApplied | undefined> => {
