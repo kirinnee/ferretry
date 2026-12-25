@@ -468,11 +468,14 @@ describe('a ferret that cannot be moved: the lead hears why', () => {
 
     // Act
     await r.run([limited()]);
-    await r.run([limited()], config(), NOW + MINUTE);
+    // The first sweep only starts the wait (default 10 minutes): nobody is told yet.
+    should(r.told).have.length(0);
+    await r.run([limited()], config(), NOW + 11 * MINUTE);
+    await r.run([limited()], config(), NOW + 12 * MINUTE);
 
     // Assert
     should(r.told).have.length(1);
-    should(why(r.told[0])).eql({ code: 'jobs', jobs: 'pid 4242 (bun)' });
+    should(why(r.told[0])).eql({ code: 'jobs', jobs: 'pid 4242 (bun)', waitedMinutes: 10 });
     should(r.told[0]?.cause).containEql({ to: 'claude-b-wrapper' });
   });
 
@@ -482,10 +485,12 @@ describe('a ferret that cannot be moved: the lead hears why', () => {
     const approved = rig({ approved: true, jobs: [job] });
 
     // Act
-    const sweep = await scheduled.run([limited()]);
+    const waiting = await scheduled.run([limited()]);
+    const sweep = await scheduled.run([limited()], config(), NOW + 10 * MINUTE);
     await approved.service.approve(approvedProposal, config(), NOW, 'A1');
 
-    // Assert
+    // Assert: a scheduled move first waits, and says so; an approved one never waits.
+    should(waiting.actions[0]?.detail).containEql('waits up to 10 minutes');
     should(sweep.actions[0]?.detail).containEql("The Warden does not stop a ferret's background jobs yet");
     should(sweep.actions[0]?.detail).containEql('The Warden will check again.');
     should(sweep.actions[0]?.detail).not.containEql('Approve it again');
@@ -533,6 +538,7 @@ describe('a ferret that cannot be moved: the lead hears why', () => {
 
     // Act
     await r.run([limited()], config({ forceStopBackground: true }));
+    await r.run([limited()], config({ forceStopBackground: true }), NOW + 10 * MINUTE);
 
     // Assert
     should(why(r.told[0])).eql({ code: 'survivors', jobs: 'pid 4242 (bun)' });
