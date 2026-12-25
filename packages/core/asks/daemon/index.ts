@@ -18,6 +18,7 @@ import {
   type AskId,
   AskAnsweredV2,
   AskArchivedV2,
+  AskRefusedError,
   AsksChangedV2,
   AsksDbFile,
   TopicActivity,
@@ -63,6 +64,11 @@ export default implementDaemon(manifest, {
     // Lineage and task context are Ferrets' and Board's (`agenda.context`), read at each call; an answer that cannot be had
     // is the safe side of its question (see `agendaContext`).
     const context = agendaContext(key => hooks.provider(AgendaContext, key));
+    const describeFerret = async (ferret: string): Promise<{ readonly name: string; readonly job?: string }> => {
+      const name = await context.subFerrets.addressOf(ferret).catch(() => ferret);
+      const task = (await context.focus.focusOf(ferret).catch(() => null))?.id;
+      return { name, ...(task === undefined ? {} : { job: `task ${task}` }) };
+    };
 
     // The machine's one agenda in asks.sqlite, on a worker thread of its own. A damaged file is told once
     // here and answered to every call as a typed failure; it is never read as empty.
@@ -225,6 +231,14 @@ export default implementDaemon(manifest, {
           ...v2.view(needer.id),
           // May this ferret reach the owner itself? One rule for every door (sub-ferret/index.ts), read-only on every caller's view.
           ownerReach: ferret => ownerReachOf(context.subFerrets, ferret),
+          // Who a ferret is for the owner's eyes, from Ferrets' and Board's own facts (a failed read is its id, never a guess).
+          // Ferretry's own item for a ferret that works by itself: only for one the rule refuses, never read from the caller.
+          passToOwner: async (ferret, question) => {
+            const reach = await ownerReachOf(context.subFerrets, ferret);
+            if (reach.allowed) throw new AskRefusedError(`"${ferret}" may reach the owner itself`, 'invalid');
+            return await v2.passToOwner(ferret, question, await describeFerret(ferret));
+          },
+          describeFerret: ferret => describeFerret(ferret),
           oneOff: input => topics.oneOff(needer.id, input),
           standingTopic: input => topics.standingTopic(needer.id, input),
           raiseAgenda: (agenda, meta) => topics.raiseAgenda(needer.id, agenda, meta),

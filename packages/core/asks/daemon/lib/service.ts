@@ -139,6 +139,7 @@ import {
 } from './agenda-answers.ts';
 import type { AgendaFormField } from '../../contract/snapshot/agenda.ts';
 import { deliveryText, type StepsNote } from './delivery-text.ts';
+import { PASS_SAFETY_LINE, passedFerret, passKey, passRequestId, passTitle, passWords } from './pass-to-owner.ts';
 
 /** What the service needs from the daemon: a clock, the wake-ups it publishes, and who may `tell`. */
 export interface AsksServiceDeps {
@@ -388,6 +389,35 @@ export class AsksService {
     // One at a time per ferret and per card (the card first, always), so two ferrets on one card cannot both pass the check.
     const byFerret = async (): Promise<AskRef> => await this.#raises.run(`ferret:${by}`, run);
     return near.card === undefined ? await byFerret() : await this.#raises.run(`card:${near.card}`, byFerret);
+  }
+
+  /**
+   * Ferretry's own ONE item for a ferret that works by itself ({@link AsksApiV2.passToOwner}): a standing task raised by Ferretry
+   * (the owner reads Ferretry as the asker; the ferret is named in it) under the key `autonomous:<ferret>`. The owner's answer is typed
+   * into the ferret named in the key ({@link passedFerret}). A question while it is open joins its words; once it is answered or dismissed
+   * a question makes a NEW item, and an answered text is never written again. The caller says `name` (its address) and may say the `job`
+   * it serves; whether the ferret may reach the owner is the caller's to have checked. For QUESTIONS in words only: the answer is typed
+   * into the ferret as text, so the item says to type no password or code, and a value, a code or a phone approval never comes this way.
+   */
+  async passToOwner(
+    ferret: string,
+    question: string,
+    label: { readonly name: string; readonly job?: string },
+  ): Promise<{ readonly ref: AskRef; readonly joined: boolean }> {
+    const known = await this.#deps.store.keyed('asks', passKey(ferret));
+    const open = known !== undefined && known.state === 'open';
+    const ref = await this.raise(
+      'asks',
+      {
+        kind: 'task',
+        title: passTitle(label.name, label.job),
+        why: passWords(open ? known.why : undefined, question),
+        howToResolve: PASS_SAFETY_LINE,
+        raisedBy: 'daemon',
+      } as RaiseInput,
+      { requestId: passRequestId(ferret, question), raiseKey: passKey(ferret), mode: 'standing' },
+    );
+    return { ref, joined: open };
   }
 
   notify(caller: string, input: NoticeInput, meta: RaiseMeta): Promise<AskRef> {
@@ -1200,13 +1230,16 @@ export class AsksService {
     fields?: readonly AgendaFormField[],
     steps?: StepsNote,
   ): NonNullable<Decision['outbox']>[number][] {
-    if (row.raised_by !== 'agent' || row.from_ferret === null) return [];
+    // A ferret's own ask is typed back into it. So is Ferretry's ONE item for a ferret that works by itself, and ONLY that item
+    // (the key `autonomous:<ferret>`): no other program item ever types into a ferret.
+    const ferret = row.raised_by === 'agent' ? row.from_ferret : passedFerret(row.raised_by, row.raise_key);
+    if (ferret === null) return [];
     return [
       {
         effectId: `deliver:${answerId}`,
         kind: 'deliver',
         payload: JSON.stringify({
-          ferret: row.from_ferret,
+          ferret,
           text: deliveryText(`^${idText(row.id)}`, row.title, answer, by, fields, steps),
         }),
       },

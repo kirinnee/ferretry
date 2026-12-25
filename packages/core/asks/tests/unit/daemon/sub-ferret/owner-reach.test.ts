@@ -192,3 +192,47 @@ describe('the stub port a plugin’s test holds', () => {
     expect(await view.ownerReach('bo')).toMatchObject({ allowed: false });
   });
 });
+
+describe('the stub’s passToOwner', () => {
+  test('refuses a ferret that may reach the owner, joins a second question of one that may not', async () => {
+    const store = new StubAsksV2Store();
+    const view = new StubAsksV2(store, 'terminals');
+    await expect(view.passToOwner('ada', 'Q?')).rejects.toThrow('may reach the owner itself');
+    store.ownerReaches.set('bo', { allowed: false, sentence: 'x', interactiveAbove: false });
+    expect((await view.passToOwner('bo', 'one')).joined).toBe(false);
+    expect((await view.passToOwner('bo', 'two')).joined).toBe(true);
+    expect(store.passed.get('bo')).toEqual(['one', 'two']);
+  });
+});
+
+describe('the stub’s describeFerret', () => {
+  test('answers the id until a test names the ferret’s callsign and task', async () => {
+    const store = new StubAsksV2Store();
+    const view = new StubAsksV2(store, 'vault');
+    expect(await view.describeFerret('tess')).toEqual({ name: 'tess' });
+    store.described.set('tess', { name: 'tess-callsign', job: 'task F12' });
+    expect(await view.describeFerret('tess')).toEqual({ name: 'tess-callsign', job: 'task F12' });
+  });
+});
+
+describe('the callsign and the task of a ferret, from the facts the program holds', () => {
+  test('addressOf and focusOf give them; a read that fails gives the id and no task', async () => {
+    const ctx = agendaContext(
+      key =>
+        (key === 'ferrets'
+          ? {
+              has: async () => true,
+              leadOf: async () => undefined,
+              addressOf: async (id: string) => (id === 'tess' ? 'tess-callsign' : Promise.reject(new Error('down'))),
+              get: async () => undefined,
+              all: async () => [],
+            }
+          : {
+              focusOf: async (id: string) => (id === 'tess' ? { id: 'F12' } : Promise.reject(new Error('down'))),
+            }) as never,
+    );
+    expect(await ctx.subFerrets.addressOf('tess')).toBe('tess-callsign');
+    expect(await ctx.focus.focusOf('tess')).toEqual({ id: 'F12' });
+    expect(await ctx.focus.focusOf('bo').catch(() => null)).toBeNull();
+  });
+});
