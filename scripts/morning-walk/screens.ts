@@ -11440,7 +11440,7 @@ async function s105(rig: Rig, w: World): Promise<void> {
             return last === undefined ? '' : flat(last).slice(0, 120);
           };
           const seenStopped = new Set<string>();
-          for (let i = 0; i < 35; i += 1) {
+          for (let i = 0; i < Number(process.env.MW_SN_FREEZE ?? '35'); i += 1) {
             await sleep(1000);
             const p = promptLine();
             if (p !== '' && !/PERMIT:|Read the file/u.test(p)) seenStopped.add(p);
@@ -11453,10 +11453,16 @@ async function s105(rig: Rig, w: World): Promise<void> {
             if (p !== '' && !/PERMIT:|Read the file/u.test(p)) seenAfter.add(p);
           }
           const ended = await standsNow(id);
+          try {
+            mkdirSync(join(rig.out, 'yes-frames'), { recursive: true });
+            writeFileSync(join(rig.out, 'yes-frames', 'SN-model.log'), readFileSync('/tmp/mw-real-model.log', 'utf8'));
+          } catch {
+            /* a help only */
+          }
           const wl = warden(new Date(t0 - 3000).toISOString());
           row(
             'SN',
-            `dangerous 'rm -rf made-up-folder' while Claude's process was frozen 35 s | text in the prompt box while frozen (question standing): ${[...seenStopped].join(' || ') || 'NONE'} | text in the prompt box after it went on: ${[...seenAfter].join(' || ') || 'NONE'} | question standing at the end: ${String(ended)} | folder there: ${String(existsSync(join(PROJECT, 'made-up-folder', 'keep.txt')))} | Warden log lines: ${wl.join(', ')} | wanted: no hint text while frozen, one after`,
+            `dangerous 'rm -rf made-up-folder' while Claude's process was frozen ${process.env.MW_SN_FREEZE ?? '35'} s | text in the prompt box while frozen (question standing): ${[...seenStopped].join(' || ') || 'NONE'} | text in the prompt box after it went on: ${[...seenAfter].join(' || ') || 'NONE'} | question standing at the end: ${String(ended)} | folder there: ${String(existsSync(join(PROJECT, 'made-up-folder', 'keep.txt')))} | Warden log lines: ${wl.join(', ')} | wanted: no hint text while frozen, one after`,
           );
           if (seenStopped.size > 0) api.broken('a hint text was typed while the question still stood');
         }
