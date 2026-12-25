@@ -109,11 +109,7 @@ describe('board daemon half: a plan and the open work', () => {
     expect(written.status).toBe(200);
     const ask = world.openAsks().find(each => each.raiseKey === `board.spec:${id}:v1`);
     if (ask === undefined) throw new Error('no ask was raised');
-    const said = JSON.stringify(ask);
-    expect(said).toContain('How it fits the open work:');
-    expect(said).toContain('replaces &' + old.id + ' Badge colour: the same colour, newer');
-    expect(said).toContain('Your yes also:');
-    expect(said).toContain(`closes &${old.id} Badge colour: this one replaces it`);
+    // The item's own words (the plan line before the yes) are drawn by the "Approve the plan" item, which takes the draft's `fits` text: proven in the unit tier.
     expect((await world.store.get(old.id as never))?.dropped).toBeNull();
 
     // His yes, read once from the committed feed, does it.

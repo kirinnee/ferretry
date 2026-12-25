@@ -24,15 +24,15 @@ describe('yesAlsoLines', () => {
       ]),
     ).toEqual([
       'Your yes also:',
-      '- closes &F9 Badge colour: this one replaces it',
-      '- makes this a part of &F12 Login page',
-      '- starts only after &F7 Config split is done',
+      '- closes Badge colour: this one replaces it',
+      '- makes this a part of Login page',
+      '- starts only after Config split is done',
     ]);
   });
 
   it('says that a task being built is not stopped but waited for', () => {
     expect(yesAlsoLines([row('joins', 'F12', 'Login page', true)])[1]).toBe(
-      '- makes this a part of &F12 Login page, which is being built: this part waits for it',
+      '- makes this a part of Login page, which is being built: this part waits for it',
     );
   });
 
@@ -45,7 +45,7 @@ describe('yesAlsoLines', () => {
       row('waits', 'F5', 'Five'),
     ]);
     expect(lines).toHaveLength(5);
-    expect(lines[1]).toBe('- starts only after &F1 A very long name of a task… is done');
+    expect(lines[1]).toBe('- starts only after A very long name of a task… is done');
     expect(lines.at(-1)).toBe('- and 2 more');
     expect(lines.every(line => line.length <= 80)).toBe(true);
   });
@@ -65,8 +65,8 @@ describe('fitsPlanLines', () => {
       fitsPlanLines([line('joins', 'F12', 'same screen'), line('waits', 'F9', 'needs its colour')], id => titles[id]),
     ).toEqual([
       'How it fits the open work:',
-      '- joins &F12 Login page: same screen',
-      '- waits for &F9 Badge colour: needs its colour',
+      '- joins Login page: same screen',
+      '- waits for Badge colour: needs its colour',
     ]);
   });
 
@@ -81,6 +81,8 @@ describe('fitsPlanLines', () => {
 
   it('draws nothing for a plan with no line, and no title for a task that is gone', () => {
     expect(fitsPlanLines([], () => undefined)).toEqual([]);
-    expect(fitsPlanLines([line('joins', 'F77', 'same screen')], () => undefined)[1]).toBe('- joins &F77: same screen');
+    expect(fitsPlanLines([line('joins', 'F77', 'same screen')], () => undefined)[1]).toBe(
+      '- joins a task no longer on the board: same screen',
+    );
   });
 });

@@ -28,7 +28,7 @@ const clip = (text: string): string => {
 };
 
 const rowText = (row: YesRow): string => {
-  const task = `&${row.id} ${clip(row.title)}`;
+  const task = clip(row.title);
   switch (row.kind) {
     case 'replaces':
       return `closes ${task}: this one replaces it`;
@@ -56,7 +56,7 @@ export const fitsPlanLines = (
     const marked = line.byFerretry ? `${line.why} (written by Ferretry)` : line.why;
     if (line.kind === 'nothing' || line.task === undefined) return `- stands alone: ${marked}`;
     const title = titleOf(line.task);
-    const task = `&${line.task}${title === undefined ? '' : ` ${clip(title)}`}`;
+    const task = title === undefined ? 'a task no longer on the board' : clip(title);
     const verb = line.kind === 'waits' ? 'waits for' : line.kind;
     return `- ${verb} ${task}: ${marked}`;
   };

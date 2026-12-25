@@ -93,8 +93,8 @@ export interface SpecApprovalDraft {
   readonly version: number;
   readonly intent: string;
   readonly reasons: readonly string[];
-  /** "Your yes also:" and its rows, when the plan joins, replaces or waits for a task; empty or absent otherwise. */
-  readonly fits?: readonly string[];
+  /** The plan's fit line(s) and "Your yes also:" rows as ONE text (lines joined by newlines, no ids); absent when the plan has none. */
+  readonly fits?: string;
 }
 
 /** The once-per-topic word: its words are the topic's alone and name no task, so every task that needs it raises the same agenda. */
@@ -669,6 +669,12 @@ export class SpecService {
     return fitsAsked(task) ? readFits(markdown).lines : [];
   }
 
+  /** The `fits` field of the approval draft, or nothing when the plan has no line. */
+  private async fitsText(task: Task, markdown: string): Promise<{ readonly fits?: string }> {
+    const lines = await this.yesAlso(task, markdown);
+    return lines.length === 0 ? {} : { fits: lines.join('\n') };
+  }
+
   /**
    * What the approval item says of the plan's fit BEFORE the yes: the plan's own line(s) ("How it fits the open work:", also
    * "stands alone" and what was looked at), then "Your yes also:" with a row for each task it joins, replaces or waits for.
@@ -887,7 +893,7 @@ export class SpecService {
           version: spec.version,
           intent: specIntent(spec.markdown ?? ''),
           reasons: decided.reasons.map(reason => reason.text),
-          fits: await this.yesAlso(task, spec.markdown ?? ''),
+          ...(await this.fitsText(task, spec.markdown ?? '')),
         });
     } catch (error) {
       await this.noteFailure(

@@ -221,15 +221,17 @@ describe('the owner’s yes and the other tasks of the plan', () => {
       { markdown: plan(record, ['- replaces &F9: older try', '- joins &F12: same screen']) },
       LEAD,
     );
-    should(world.raised.approvals[0]?.fits).deepEqual([
-      'How it fits the open work:',
-      '- replaces &F9 Badge colour: older try',
-      '- joins &F12 Login page: same screen',
-      '',
-      'Your yes also:',
-      '- closes &F9 Badge colour: this one replaces it',
-      '- makes this a part of &F12 Login page',
-    ]);
+    should(world.raised.approvals[0]?.fits).equal(
+      [
+        'How it fits the open work:',
+        '- replaces Badge colour: older try',
+        '- joins Login page: same screen',
+        '',
+        'Your yes also:',
+        '- closes Badge colour: this one replaces it',
+        '- makes this a part of Login page',
+      ].join('\n'),
+    );
   });
 
   it('closes the replaced task and joins the other with the yes, and the lead is told what was done', async () => {
