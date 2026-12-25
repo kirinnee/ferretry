@@ -1,0 +1,99 @@
+import { expect, test } from 'bun:test';
+import {
+  DEFAULT_GATE_CONFIG,
+  FULL_DEVICE_GRANTS,
+  LIMITED_DEVICE_GRANTS,
+  LIMITED_DEVICE_WORDS,
+} from '../../../contract/index.ts';
+import { ADMIN, admit, carried, declaredRoute, declaredRoutes, FERRET_TOKEN, local, world } from './support.ts';
+
+/**
+ * A device paired with `fy pair --limited` reads and chats and nothing else (owner, 2026-12-24). The doors that ANSWER or decide on
+ * the agenda say so with `grantOnly`: the grant must be held (the device's own and the machine's), never a passkey, and the handler is
+ * given no grants. Every row runs the REAL `GateAdmission` over the route as the shipped manifests declare it.
+ */
+
+/** The answer doors: the only routes that say `grantOnly`. One test pins this list, so a new one is a deliberate act. */
+const ANSWER_DOORS = [
+  'POST /v1/agendas/:id/answer',
+  'POST /v1/ferrets/:ferretId/agenda',
+  'POST /v1/machine/agenda',
+  'POST /v1/topics',
+  'PUT /v1/topics/:id',
+] as const;
+
+test('exactly the five answer doors say grantOnly, and no other route does', async () => {
+  const said = [...(await declaredRoutes()).entries()]
+    .filter(([, route]) => route.capability?.grantOnly === true)
+    .map(([key]) => key)
+    .sort();
+  expect(said).toEqual([...ANSWER_DOORS].sort());
+  for (const key of ANSWER_DOORS)
+    expect((await declaredRoute(key)).capability).toMatchObject({
+      capability: 'fleet',
+      axis: 'configure',
+      grantOnly: true,
+    });
+});
+
+for (const key of ANSWER_DOORS) {
+  test(`${key}: a --limited device is refused in the words it can read, every other caller is let in with no grants handed on`, async () => {
+    const route = await declaredRoute(key);
+    const w = world();
+    w.enrol('full', FULL_DEVICE_GRANTS);
+    w.enrol('limited', LIMITED_DEVICE_GRANTS);
+
+    const limited = admit(w, route, { device: 'limited' });
+    expect(limited.outcome).toBe('403 grant_device_not_granted');
+    if (limited.decision.outcome !== 'refused') throw new Error('the limited device was admitted');
+    expect(String(limited.decision.response.body)).toContain(LIMITED_DEVICE_WORDS);
+
+    for (const [who, options] of [
+      ['a full device', { device: 'full' }],
+      ['the host', { bearer: ADMIN, arrival: local() }],
+      ['the admin token from outside', { bearer: ADMIN, arrival: carried('relay') }],
+      ['a ferret', { bearer: FERRET_TOKEN, arrival: local(true) }],
+    ] as const) {
+      // The machine's own agenda is a person's door (caller: 'person'), as it was: a ferret never reached it.
+      if (who === 'a ferret' && route.caller === 'person') continue;
+      const answered = admit(w, route, options);
+      expect(`${who}: ${answered.outcome}`).toBe(`${who}: admitted`);
+      // The handler is given no grants: the call looks as it did before the door asked for the grant.
+      if (answered.decision.outcome === 'admitted') expect(answered.decision.standing.governance).toBeUndefined();
+    }
+  });
+
+  test(`${key}: with "ask again for each act" on, a full device is asked no passkey and none is claimed`, async () => {
+    const route = await declaredRoute(key);
+    const w = world({
+      policy: { ...DEFAULT_GATE_CONFIG, security: { ...DEFAULT_GATE_CONFIG.security, stepUpOnActions: true } },
+    });
+    w.enrol('full', FULL_DEVICE_GRANTS);
+    const answered = admit(w, route, { device: 'full' });
+    expect(answered.outcome).toBe('admitted');
+    if (answered.decision.outcome === 'admitted')
+      expect(answered.decision.standing.claimFreshStepUp?.() ?? false).toBe(false);
+  });
+}
+
+test('with fleet.configure turned off for the whole machine nobody is let in by a device, and the refusal says the operator did it, not that the device is limited', async () => {
+  const route = await declaredRoute('POST /v1/agendas/:id/answer');
+  const w = world({
+    policy: {
+      ...DEFAULT_GATE_CONFIG,
+      grants: { ...DEFAULT_GATE_CONFIG.grants, fleet: { use: true, configure: false } },
+    },
+  });
+  w.enrol('full', FULL_DEVICE_GRANTS);
+  const refused = admit(w, route, { device: 'full' });
+  expect(refused.outcome).toBe('403 grant_not_granted');
+  if (refused.decision.outcome !== 'refused') throw new Error('the full device was admitted');
+  expect(String(refused.decision.response.body)).not.toContain(LIMITED_DEVICE_WORDS);
+});
+
+test('a --limited device still reads the agenda and still chats: those doors name no answer', async () => {
+  const w = world();
+  w.enrol('limited', LIMITED_DEVICE_GRANTS);
+  for (const key of ['GET /v1/topics', 'GET /v1/ferrets/:ferretId/agenda', 'POST /v1/ferrets/:ferretId/send'] as const)
+    expect([key, admit(w, await declaredRoute(key), { device: 'limited' }).outcome]).toEqual([key, 'admitted']);
+});

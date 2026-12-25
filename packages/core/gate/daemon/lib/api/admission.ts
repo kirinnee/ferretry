@@ -727,7 +727,8 @@ export class GateAdmission implements Admission {
         this.deps.stepUps.spend(subject);
         spentStepUp = true;
       }
-      governance = this.#guard.governance(presentation);
+      // A `grantOnly` door hands its handler no grants: the call looks as it did before the door asked for the grant.
+      if (demand.grantOnly !== true) governance = this.#guard.governance(presentation);
     } else if (descriptor.consultsGrants === true || authentication.tokenClass === 'connector') {
       governance = this.#guard.governance(presentation);
     }

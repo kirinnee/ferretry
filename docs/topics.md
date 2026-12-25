@@ -240,6 +240,8 @@ and stores a `page` key beside it. The shape, the ticks rules and the going-back
 
 ## Routes and verbs
 
+`POST /v1/topics` and `PUT /v1/topics/:id` (with the answer doors of the agenda) are refused to a `fy pair --limited` device: a topic's `own` can let later plans run without a yes, so a device that only reads and chats may not write one ([grants.md](grants.md)).
+
 `POST|GET /v1/topics`, `GET|PUT /v1/topics/:id`, `GET /v1/topics/:id/previous`, `POST|GET /v1/agendas`, `GET|PUT /v1/agendas/:id`, `PUT /v1/agendas/:id/ticks`, `GET /v1/agendas/:id/previous`, `POST /v1/agendas/:id/answer`; Requests: `GET /v1/requests`, `POST /v1/agendas/:id/promote`, `POST /v1/requests/:id/end`.
 `fy topic new|show|put|ls` and `fy topic agenda new|show|put|ls|answer` (a file, YAML or JSON; `show --yaml` prints the file `put` takes back).
 Inside a ferret (`FY_SESSION_ID` set) `fy topic ls` prints `Yours:` — each of its own open topics with the items open on it, `id  [action]  title` — then the newest 20 topics that are not its own as `id  title` and `N more that are not yours`; with none of its own it says so and how to make one (a lead makes it; a helper tells its lead). At the owner's terminal it prints every open topic, one `id  title` a line. The CLI reads every page of the list and the open items with the routes above; no route, schema or stored shape changed.

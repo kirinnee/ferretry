@@ -557,6 +557,10 @@ is off their list: a `fy agenda put` with the answer in `where` (a `-k info` ite
 
 A human's edit never changes whose turn it is.
 
+## A device that only reads and chats
+
+A device paired with `fy pair --limited` reads the whole agenda and chats, and answers nothing: the answer doors are refused with "This device can read and chat. Answer on another one, or at the computer." and the page draws that line where the buttons would be, also for Later and Dismiss (see [grants.md](grants.md)). Its queued answers stop with that reason and are not retried.
+
 ## Chatting about items
 
 The owner can mention open items in a chat message: type `^A5`, or attach "re:" chips (several are fine).
