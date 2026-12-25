@@ -82,7 +82,7 @@ export async function lastSnapshot(
 /**
  * The turn watch recorded a turn change (U4): a `working` turn makes the ferret `working`, a `your-turn` or a
  * `needs-input` makes it `idle`, and `ferret.changed {change: 'state'}` follows the durable write (what
- * Conversation's `turn.ended` reads). Only a ferret that is already `working` or `idle` moves: a start's
+ * Conversation's `turn.ended` reads). A turn that moves inside `idle` is announced the same way, with no write. Only a ferret that is already `working` or `idle` moves: a start's
  * `starting` is the start's to settle, and a stop has the last word. On the ferret's own lane, so it never races a
  * start, stop or resume; its handle stays as it was.
  */
@@ -95,7 +95,13 @@ export async function turnObserved(
     const record = registry.get(ferret);
     if (record === undefined || (record.state !== 'working' && record.state !== 'idle')) return;
     const state: FerretState = turn === 'working' ? 'working' : 'idle';
-    if (record.state === state) return;
+    if (record.state === state) {
+      // A turn that moved INSIDE idle (`your-turn` ↔ `needs-input`) moves nothing the registry keeps, but whoever reads a
+      // stored prompt only after a change (Conversation's prompt watch) must still hear of it. Told, not written: the record,
+      // its `stateAt` and ferret.json stay as they were.
+      if (state === 'idle') ports.changed({ ferret, state, previous: state, change: 'state' });
+      return;
+    }
     await write({ ...record, state, stateAt: ports.now() }, record.state, 'state');
   });
 }
