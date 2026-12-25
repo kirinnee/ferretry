@@ -123,7 +123,9 @@ export interface WorldOptions {
   /** Who works by itself, asked of the program itself (`byItselfOf` over a real Asks): wins over `byItself`. */
   readonly byItselfFrom?: (sessionId: string) => Promise<{ readonly name?: string; readonly job?: string } | undefined>;
   /** What the recording agenda forwards to when the owner is really needed (the production adapter's `reachOwner` over a real Asks). */
-  reachOwner?: (sessionId: string, card: InputCard, id: AgendaId) => Promise<void>;
+  reachOwner?: (sessionId: string, card: InputCard, id: AgendaId, standsMs?: number) => Promise<void>;
+  /** What the recording agenda forwards to when a card of a ferret by itself runs out unanswered (the production adapter's `expired`). */
+  expired?: (sessionId: string, card: InputCard, id: AgendaId) => Promise<void>;
   /** Ferrets' callsigns, for the lead named on a helper's card. */
   readonly names?: Readonly<Record<string, string>>;
   /** The owner hand-over the recording agenda forwards to (the production adapter over a fake Asks). */
@@ -334,10 +336,11 @@ export function world(options: WorldOptions = {}) {
       note: async (_session, _id, _card, line) => void notes.push(line),
       expired: async (session, expiredCard, id) => {
         expiredCards.push({ session, id, ask: expiredCard.ask });
+        await options.expired?.(session, expiredCard, id);
       },
-      reachOwner: async (session, reachedCard, id) => {
+      reachOwner: async (session, reachedCard, id, standsMs) => {
         reached.push({ session, id, ask: reachedCard.ask, prompt: reachedCard.prompt, askedBy: reachedCard.askedBy });
-        await options.reachOwner?.(session, reachedCard, id);
+        await options.reachOwner?.(session, reachedCard, id, standsMs);
       },
       handOver: async (session, key, line) => {
         handOvers.push({ key, line });

@@ -7,7 +7,7 @@ import type { ObserveResult, PushNumberRead } from '@ferretry/core-vault/contrac
 import type { Place } from '../../../../contract/routes/index.ts';
 import { PhoneApprovalRaiseSchema } from '../../../../contract/routes/index.ts';
 import type { PhoneApprovalAuditEvent } from '../../../../daemon/lib/phone-approval/ports.ts';
-import { PhoneApprovalService } from '../../../../daemon/lib/phone-approval/service.ts';
+import { type PhoneApprovalDependencies, PhoneApprovalService } from '../../../../daemon/lib/phone-approval/service.ts';
 import { CountingSealed, daemonOver, MemoryLoginIndex } from '../support.ts';
 
 export const FERRET = 'lizzette';
@@ -96,6 +96,8 @@ export interface WorldOptions {
   readonly reach?: 'own' | { readonly lead?: string } | 'unreadable';
   /** The callsign the ferret has. */
   readonly callsign?: string;
+  /** The real reach (the rule read through a real Asks, its lead told through it): replaces `reach` when given. */
+  readonly reachFrom?: PhoneApprovalDependencies['reach'];
 }
 
 /** Every approval world: build it, drive `time`, change `page`/`terminal`, and read what the fakes recorded. */
@@ -176,24 +178,26 @@ export async function phoneWorld(options: WorldOptions = {}) {
         audit.push(entry);
       },
     },
-    ...(options.reach === undefined
-      ? {}
-      : {
-          reach: {
-            byItself: async () =>
-              options.reach === 'own'
-                ? undefined
-                : options.reach === 'unreadable'
-                  ? { unreadable: true as const }
-                  : options.reach,
-            tell: async (lead: string, text: string, sendId: string) => {
-              leadTold.push({ lead, text, sendId });
+    ...(options.reachFrom !== undefined
+      ? { reach: options.reachFrom }
+      : options.reach === undefined
+        ? {}
+        : {
+            reach: {
+              byItself: async () =>
+                options.reach === 'own'
+                  ? undefined
+                  : options.reach === 'unreadable'
+                    ? { unreadable: true as const }
+                    : options.reach,
+              tell: async (lead: string, text: string, sendId: string) => {
+                leadTold.push({ lead, text, sendId });
+              },
+              passToOwner: async (ferret: string, question: string) => {
+                passedOn.push({ ferret, question });
+              },
             },
-            passToOwner: async (ferret: string, question: string) => {
-              passedOn.push({ ferret, question });
-            },
-          },
-        }),
+          }),
     ...(options.callsign === undefined ? {} : { nameOf: async () => options.callsign }),
     clock: time.clock,
     timers: time.timers,
