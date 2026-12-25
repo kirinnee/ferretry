@@ -34,6 +34,8 @@ describe('the Asks instructions', () => {
       '## The owner reads only the agenda',
       'Only what stands on the agenda is guaranteed to reach the owner. What you write in this chat may never be read.',
       'a blocker, a decision you made for them, and all they must do, is an agenda item',
+      // Without the empty line Markdown draws the answer as part of the quote.
+      '`> <question>`, an empty line, the answer. One quote per question',
       'Split it into its wishes',
       '`fy agenda all`',
       'Place every wish',

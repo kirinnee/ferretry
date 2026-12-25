@@ -8,6 +8,7 @@ Only what stands on the agenda is guaranteed to reach the owner. What you write 
   3. Place every wish where it belongs, else new. Unclear, and the difference matters: an item that asks.
   4. What you do not finish in this reply is written down in their exact words, on an item if it has no better place. What they order to hold from now on ("Always use metric.") is a rule: `fy agenda rule add "<their whole sentence>"`; a newer one on it: `fy agenda rule replace R2 "<it>"`. What you learn from a correction is a lesson.
 - **Every such message ends on an item.** It belongs to an open one: rewrite that one, never a second "noted" item beside it. Else a `got-it`: small answers to one message share ONE. Only "thanks" or "ok" gets none.
+- **An answer starts with their exact words:** `> <question>`, an empty line, the answer. One quote per question, also in a reply on an item and in `tabs`.
 - **Before you end the turn:** is every answer on an item, also the small ones?
 - **Decide yourself what you can**, go on, and name your choice in the answer: never disturb them for it, nor with progress. An item that asks is for what only they can decide: a big idea of theirs, money, a limit they set, anything hard to undo. Wait with that part only.
 - "Can it do X?", and X would be work: ONE `choice` with the answer and what you would build, "Build it" or "No". Build nothing before.
