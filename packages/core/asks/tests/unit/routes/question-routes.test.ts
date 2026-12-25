@@ -10,9 +10,16 @@ afterEach(async () => {
 });
 
 /** Board's questions about F12 (the plan) and F13 (a result), and the ferrets of a task. */
-const world = async (ferretsOf?: (task: string) => Promise<readonly string[]>) => {
+const world = async (
+  ferretsOf?: (task: string) => Promise<readonly string[]>,
+  tasksOf?: (ferret: string) => Promise<readonly string[]>,
+) => {
   const half = await asksHalf({
-    'agenda.context:board': { focusOf: async () => null, ...(ferretsOf === undefined ? {} : { ferretsOf }) },
+    'agenda.context:board': {
+      focusOf: async () => null,
+      ...(ferretsOf === undefined ? {} : { ferretsOf }),
+      ...(tasksOf === undefined ? {} : { tasksOf }),
+    },
   } as never);
   halves.push(half);
   const asks = half.asksV2For('board');
@@ -165,6 +172,41 @@ describe('GET /v1/questions', () => {
     };
     expect(await count(ownerStanding(), {})).toBe(1);
     expect(await count(ferretStanding('f1' as never), { ferret: 'f1' })).toBe(0);
+  });
+
+  it('finds a ferret\u2019s own question by its tasks, even when more than a hundred others wait on the owner before it', async () => {
+    const w = await world(
+      async task => (task === 'F900' ? ['f1'] : ['f2']),
+      async ferret => (ferret === 'f1' ? ['F900'] : []),
+    );
+    // The ferret\u2019s own is the OLDEST: the machine\u2019s first hundred (newest first) hold none of it.
+    await w.ask('the plan of the ferret', 'F900');
+    for (let at = 0; at < 130; at += 1) await w.ask(`other ${String(at)}`, `F${String(1000 + at)}`);
+    const mine = (await w.list({ ferret: 'f1' }, ferretStanding('f1' as never))).json<FerretQuestions>();
+    expect(mine.questions.map(each => each.title)).toEqual(['the plan of the ferret']);
+    expect(mine.more).toBe(false);
+    // The owner still reads the machine's page of a hundred, and is told there is more.
+    const all = (await w.list()).json<OpenQuestions>();
+    expect(all.questions).toHaveLength(100);
+    expect(all.more).toBe(true);
+  });
+
+  it('a ferret with no open task is told of none, and a machine that does not know its tasks gives the machine\u2019s page', async () => {
+    const none = await world(
+      async () => ['f1'],
+      async () => [],
+    );
+    await none.ask('a plan', 'F12');
+    expect(
+      (await none.list({ ferret: 'f1' }, ferretStanding('f1' as never))).json<FerretQuestions>().questions,
+    ).toEqual([]);
+    const unknown = await world(async () => ['f1']);
+    await unknown.ask('a plan', 'F12');
+    expect(
+      (await unknown.list({ ferret: 'f1' }, ferretStanding('f1' as never)))
+        .json<FerretQuestions>()
+        .questions.map(each => each.title),
+    ).toEqual(['a plan']);
   });
 
   it('reads more questions than it takes at once, and still gives them all, newest first', async () => {

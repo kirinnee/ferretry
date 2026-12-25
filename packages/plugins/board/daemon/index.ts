@@ -17,7 +17,7 @@ import {
   TaskProgressToolInputSchema,
   type TaskView,
 } from '../contract/index.ts';
-import type { BoardConfig, TaskId } from '../contract/index.ts';
+import { type BoardConfig, type TaskId, workLaneCategory } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { boardArchiveKeeps } from './adapters/archive-keeps.ts';
 import { projectRepository } from './adapters/project-repository.ts';
@@ -364,6 +364,10 @@ export default implementDaemon(manifest, {
         'agenda.context:board': boardAgendaContext({
           focusOf: async ferret => await world.focus.focusOf(ferret),
           task: async id => await world.store.get(id as TaskId),
+          tasksOf: async ferret =>
+            (await service.sweepBoard(undefined, { ferret })).views
+              .filter(view => view.dropped === null && workLaneCategory(view.laneId) !== 'closed')
+              .map(view => view.id),
         }),
         // What still runs on a topic, asked of Board when Asks decides whether to archive it (`topic.activity`).
         'topic.activity:board': world.topicHooks.activity,

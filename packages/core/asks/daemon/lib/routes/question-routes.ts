@@ -20,6 +20,9 @@ import { actorId } from './ask-routes.ts';
 /** How many rows of the list are read at the same time: a hundred at once keeps every other read on the machine waiting. */
 const AT_ONCE = 6;
 
+/** A ferret's own questions are looked up by its tasks; a ferret with more open tasks than this says there are more. */
+const OWN_TASKS_AT_MOST = 40;
+
 export interface QuestionReads {
   /** `raiser`: whose raise keys a `key` in the query names. */
   find(query: AskFindQuery, raiser?: string): Promise<Page<AskRow>>;
@@ -27,6 +30,8 @@ export interface QuestionReads {
   readAgenda(ref: AskRef, options: { readonly existing: boolean }): Promise<AgendaRead | undefined>;
   /** The ferrets of a task: who holds it and who works on it. */
   ferretsOf(task: string): Promise<readonly string[]>;
+  /** The open tasks of a ferret; `undefined` while nothing knows (no plugin has tasks), and then the machine's page is all there is. */
+  tasksOf?(ferret: string): Promise<readonly string[] | undefined>;
 }
 
 /**
@@ -69,6 +74,34 @@ export function questionRoutes(reads: QuestionReads) {
     const read = await reads.readAgenda(row.id, { existing: false });
     return read?.state === 'open' ? { at: row.at, read, ...oneOff } : undefined;
   };
+  /** The rows to read: the machine's hundred that wait on the owner, or, for a ferret that has tasks, what waits on the owner about each of them. */
+  const pageOf = async (caller: string, ferret: string | undefined): Promise<Page<AskRow>> => {
+    const own =
+      isOwner(caller) || ferret === undefined ? undefined : await reads.tasksOf?.(ferret).catch(() => undefined);
+    if (own === undefined) return await reads.find({ type: ['agenda'], in: 'me', limit: OPEN_QUESTIONS_LIMIT });
+    const seen = new Set<string>();
+    const rows: AskRow[] = [];
+    let more = false;
+    for (const task of own.slice(0, OWN_TASKS_AT_MOST)) {
+      const found = await reads.find({ type: ['agenda'], in: `task:${task}`, limit: OPEN_QUESTIONS_LIMIT });
+      more ||= found.next !== null;
+      for (const row of found.rows) {
+        if (row.waiting !== 'owner' || seen.has(row.id)) continue;
+        seen.add(row.id);
+        rows.push(row);
+      }
+    }
+    more ||= own.length > OWN_TASKS_AT_MOST || rows.length > OPEN_QUESTIONS_LIMIT;
+    const taken = rows.slice(0, OPEN_QUESTIONS_LIMIT);
+    return {
+      v: 1,
+      entity: 'ask',
+      rows: taken,
+      next: more ? 'more' : null,
+      version: 0,
+      indexedAt: new Date(0).toISOString(),
+    };
+  };
   return {
     'GET /v1/questions': (async call => {
       const ferret = queryValue(call.request, 'ferret');
@@ -77,7 +110,9 @@ export function questionRoutes(reads: QuestionReads) {
       if (!isOwner(caller) && (ferret === undefined || ferret !== caller))
         throw new NoEffectError(404, 'not found', 'not-found');
       const task = queryValue(call.request, 'task');
-      const page = await reads.find({ type: ['agenda'], in: 'me', limit: OPEN_QUESTIONS_LIMIT });
+      // A ferret's own questions are looked up by ITS tasks, never cut out of the machine's first hundred: on a machine with more open items
+      // than that, its own could stand behind them and the page would say nothing of it.
+      const page = await pageOf(caller, ferret);
       // One that was answered between the list and its read waits no more.
       const open = (await inBatches(page.rows, AT_ONCE, row => questionOf(row, !isOwner(caller)))).filter(
         each => each !== undefined,

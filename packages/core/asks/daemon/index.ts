@@ -308,6 +308,7 @@ export default implementDaemon(manifest, {
           show: ref => v2.show(ref),
           readAgenda: (ref, options) => topics.readAgenda(ref, options),
           ferretsOf: context.ferretsOf,
+          tasksOf: context.tasksOf,
         }),
         ...ruleRoutes(rules),
       },

@@ -7,6 +7,8 @@ export interface BoardAgendaContextSources {
   /** The task a ferret works on (`config.focusTask`); `null` for none. */
   readonly focusOf: (ferret: string) => Promise<TaskRef | null>;
   readonly task: (id: string) => Promise<Pick<Task, 'owner' | 'assignee'> | undefined>;
+  /** The ids of the open tasks a ferret holds or works on. */
+  readonly tasksOf: (ferret: string) => Promise<readonly string[]>;
 }
 
 /** Board's half of `agenda.context:board`: the agenda's focus task (docs/agenda.md), and whose chats a question about a task shows in. */
@@ -17,5 +19,6 @@ export function boardAgendaContext(sources: BoardAgendaContextSources): AgendaBo
       const task = await sources.task(id);
       return task === undefined ? [] : [task.owner, ...(task.assignee === null ? [] : [task.assignee])];
     },
+    tasksOf: async ferret => await sources.tasksOf(ferret),
   };
 }
