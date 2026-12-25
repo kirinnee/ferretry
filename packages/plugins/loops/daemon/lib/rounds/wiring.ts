@@ -13,7 +13,7 @@ import type { PlacementApi } from '@ferretry/plugin-terminals/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import type { WorkerDb } from '@ferretry/kernel/worker-db';
 import { milliseconds, seconds } from '@ferretry/std';
-import { LOOP_CEILING_CONFIG, LOOP_PROJECTS_CONFIG } from '../../../contract/index.ts';
+import { LOOP_CEILING_CONFIG, LOOP_PROJECTS_CONFIG, type RoundRunRow } from '../../../contract/index.ts';
 import type { Reconciler } from '../reconcile.ts';
 import type { RoundStore } from '../round-store.ts';
 import type { LoopsStore } from '../store.ts';
@@ -155,8 +155,13 @@ export function buildRounds(input: {
       kernel.jobs.kick(LOOP_NOW_JOB);
     },
   });
+  // A run of the rebuild loop is told by that loop's own source: named by both, the card would change its words at every look.
+  const notElsewhere = (rows: readonly RoundRunRow[]): readonly RoundRunRow[] => rows.filter(row => !rebuild.elsewhere.owns(row));
   const loopNow = new LoopNow({
-    runs,
+    runs: {
+      active: async () => notElsewhere(await runs.active()),
+      endedSince: async since => notElsewhere(await runs.endedSince(since)),
+    },
     rounds: input.rounds,
     ferrets,
     limits,
