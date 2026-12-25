@@ -142,8 +142,10 @@ describe('the board read', () => {
   });
 
   it('keeps only the projects’ ids and names, and forgets them when the device may no longer read them', async () => {
-    const listed = {
-      projects: [{ id: PROJECT, name: 'atlas', path: '/srv/atlas', repoOrder: ['o/r'] }],
+    const removed = '00000000-0000-4000-8000-00000000dead';
+    const atlas = { id: PROJECT, name: 'atlas', path: '/srv/atlas', repoOrder: ['o/r'] };
+    let listed = {
+      projects: [atlas, { id: removed, name: 'shed', path: '/srv/shed', repoOrder: [] }],
       current: null,
     };
     const store = memoryHeldStore();
@@ -168,10 +170,17 @@ describe('the board read', () => {
     const port = clientBoardPort(client as never);
     expect(await port.peekProjectNames(laptop)).toEqual([]);
     expect(await port.projects(laptop)).toEqual(listed.projects as never);
-    expect(await port.peekProjectNames(laptop)).toEqual([{ id: PROJECT, name: 'atlas' }] as never);
+    expect(await port.peekProjectNames(laptop)).toEqual([
+      { id: PROJECT, name: 'atlas' },
+      { id: removed, name: 'shed' },
+    ] as never);
     expect(written).toHaveLength(1);
     expect(written[0]).not.toContain('/srv');
     expect(written[0]).not.toContain('o/r');
+    // A project the machine no longer lists: its name leaves the device with that answer.
+    listed = { projects: [atlas], current: null };
+    await port.projects(laptop);
+    expect(await port.peekProjectNames(laptop)).toEqual([{ id: PROJECT, name: 'atlas' }] as never);
     refused = true;
     await expect(port.projects(laptop)).rejects.toThrow('not granted');
     expect(await port.peekProjectNames(laptop)).toEqual([]);
