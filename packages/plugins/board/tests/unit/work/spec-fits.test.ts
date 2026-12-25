@@ -63,8 +63,18 @@ describe('a make plan and the open work', () => {
     const said = await refusalOf(world.spec.write(F1, { markdown: plan(record) }, LEAD));
     should(said).containEql(`"## ${FITS_SECTION}"`);
     should(said).containEql('lines to copy:');
-    should(said).containEql('waits for &F2');
+    // One shared word is no reason to wait: only "nothing fits" is offered.
+    should(said).containEql('nothing fits');
+    should(said).not.containEql('waits for &F2');
     should(world.store.cards.get(F1)?.work?.spec).equal(undefined);
+  });
+
+  it('offers "nothing fits" first and "waits for" second only for a task that is really alike', async () => {
+    const record = triage();
+    const subject = atSpec(record);
+    const world = workWorld([subject, other('F2', {}, { title: subject.title, summary: subject.summary })]);
+    const said = await refusalOf(world.spec.write(F1, { markdown: plan(record) }, LEAD));
+    should(said.indexOf('nothing fits')).be.below(said.indexOf('waits for &F2'));
   });
 
   it('is stored when it says nothing fits, and the owner is asked as before', async () => {
@@ -269,5 +279,50 @@ describe('the owner’s yes and the other tasks of the plan', () => {
     should(task.work?.stage).equal('spec');
     should(task.dependsOn.map(dependency => dependency.task.id)).deepEqual(['F12']);
     should(task.parent?.id).equal('F12');
+  });
+});
+
+describe('a change of mind never leaves a task waiting for ever', () => {
+  const OWNER: BoardCaller = { kind: 'owner' };
+
+  it('takes out the wait of the last version when the new one replaces that task, and the yes then frees it', async () => {
+    const record = triage();
+    const world = workWorld([atSpec(record), other('F9')]);
+    await world.spec.write(F1, { markdown: plan(record, ['- waits for &F9: it needs its colour']) }, LEAD);
+    should(stored(world, F1).dependsOn.map(dependency => dependency.task.id)).deepEqual(['F9']);
+    await world.spec.write(F1, { markdown: plan(record, ['- replaces &F9: the older try is wrong']) }, LEAD);
+    should(stored(world, F1).dependsOn).have.length(0);
+    await world.spec.approve(F1, {}, OWNER, 'answer-7');
+    should(stored(world, 'F9' as TaskId).dropped).not.equal(null);
+    const task = stored(world, F1);
+    should(task.dependsOn.filter(dependency => dependency.freedAt === undefined)).have.length(0);
+    should(task.work?.stage).equal('work');
+  });
+
+  it('takes out the wait when the new version stands alone, and keeps one it still says', async () => {
+    const record = triage();
+    const world = workWorld([atSpec(record), other('F2'), other('F3')]);
+    await world.spec.write(F1, { markdown: plan(record, ['- waits for &F2: first', '- waits for &F3: second']) }, LEAD);
+    should(stored(world, F1).dependsOn).have.length(2);
+    await world.spec.write(F1, { markdown: plan(record, ['- waits for &F3: second']) }, LEAD);
+    should(stored(world, F1).dependsOn.map(dependency => dependency.task.id)).deepEqual(['F3']);
+    await world.spec.write(
+      F1,
+      { markdown: plan(record, ['- nothing fits: the other tasks are about something else']) },
+      LEAD,
+    );
+    should(stored(world, F1).dependsOn).have.length(0);
+  });
+
+  it('closes a replaced task even when the new one already waited for it before the plan was written', async () => {
+    const record = triage();
+    const world = workWorld([
+      atSpec(record, { dependsOn: [{ task: { id: 'F9' as TaskId }, until: 'shipped' }] }),
+      other('F9'),
+    ]);
+    await world.spec.write(F1, { markdown: plan(record, ['- replaces &F9: the older try is wrong']) }, LEAD);
+    await world.spec.approve(F1, {}, OWNER, 'answer-8');
+    should(stored(world, 'F9' as TaskId).dropped).not.equal(null);
+    should(stored(world, F1).dependsOn.filter(dependency => dependency.freedAt === undefined)).have.length(0);
   });
 });

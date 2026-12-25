@@ -280,7 +280,12 @@ export class SpecService {
         spec: workSpecOf({ version, markdown, boundCrossed: work.spec?.boundCrossed }),
       };
       // `waits for` lines are real waits from this write on: a plan that needs no yes is approved just below and must find them.
-      const waiting = this.withFitsWaits(held, fitted.lines, context);
+      const waiting = this.withFitsWaits(
+        held,
+        fitted.lines,
+        context,
+        this.fitsLinesOf(held, work.spec?.markdown ?? ''),
+      );
       const decided = await this.decide({ ...waiting, work: next }, markdown);
       const free = decided.approver === 'none';
       const wrote = withEvent(
@@ -504,7 +509,11 @@ export class SpecService {
         .join('; ');
       const written = withEvent(
         withEvent(
-          { ...this.withFitsWaits(held, fitted?.lines ?? [], context), work: next, laneId: lane },
+          {
+            ...this.withFitsWaits(held, fitted?.lines ?? [], context, this.fitsLinesOf(held, old.markdown ?? '')),
+            work: next,
+            laneId: lane,
+          },
           {
             type: 'superseded',
             fromVersion: old.version,
@@ -719,7 +728,8 @@ export class SpecService {
             `the spec lacks ${missing.map(name => `"${name}"`).join(', ')}: write each as a \`## Section\` with words under it`,
           ];
     const form = lacks.length === 0 && rounds !== undefined ? [rounds] : [];
-    if (lacks.length + more.length + form.length > 0) throw new BoardError('invalid', [...lacks, ...more, ...form].join('\n'));
+    if (lacks.length + more.length + form.length > 0)
+      throw new BoardError('invalid', [...lacks, ...more, ...form].join('\n'));
   }
 
   /**
@@ -801,7 +811,29 @@ export class SpecService {
   }
 
   /** The `waits for` lines of a plan as waits of the task: the Board's own dependency (`fy task depend`, `shipped`), once for each task. */
-  private withFitsWaits(task: Task, lines: readonly FitsLine[], context: Context): Task {
+  private withFitsWaits(
+    task: Task,
+    lines: readonly FitsLine[],
+    context: Context,
+    previous: readonly FitsLine[] = [],
+  ): Task {
+    // A new version first takes out the waits the LAST version's lines made (only those) that it no longer says: a plan that now replaces the
+    // task, or stands alone, must not keep waiting for it, and a closed task would hold it back for ever.
+    const kept = new Set(lines.filter(line => line.kind === 'waits').map(line => line.task));
+    const cleared = previous
+      .filter(line => line.kind === 'waits' && line.task !== undefined && !kept.has(line.task))
+      .reduce((current, line) => {
+        const target = { id: line.task as TaskId };
+        const held = current.dependsOn.find(
+          dependency => dependency.task.id === target.id && dependency.freedAt === undefined,
+        );
+        if (held === undefined) return current;
+        return withEvent(
+          { ...current, dependsOn: current.dependsOn.filter(dependency => dependency !== held) },
+          { type: 'undepended', task: target, reason: 'the new version of the plan no longer waits for it' },
+          context,
+        );
+      }, task);
     return lines.reduce((current, line) => {
       if (line.kind !== 'waits' || line.task === undefined) return current;
       const target = { id: line.task as TaskId };
@@ -812,16 +844,9 @@ export class SpecService {
         { type: 'depended', task: target, until: 'shipped' },
         context,
       );
-    }, task);
+    }, cleared);
   }
 
-  /**
-   * A make task that rounds will build has its plan put in the form the rounds read (`readyForRounds`) before it is stored or asked of the
-   * owner, and is refused when the rounds still could not read it, ALL faults at once, with the lines to copy (the rounds refuse the same
-   * text with the same words). Left alone: a quick task, another kind, a spec
-   * whose one built check is "merged green" (the merge of its pull requests finishes that task, no rounds), and any case where rounds are
-   * not in use.
-   */
   /**
    * The plan in the form the rounds read, or the refusal of that form as TEXT (not thrown), so the write can say it in one answer with the
    * faults of the fit section: a refusal comes back with the plan as it was.
@@ -835,6 +860,13 @@ export class SpecService {
     }
   }
 
+  /**
+   * A make task that rounds will build has its plan put in the form the rounds read (`readyForRounds`) before it is stored or asked of the
+   * owner, and is refused when the rounds still could not read it, ALL faults at once, with the lines to copy (the rounds refuse the same
+   * text with the same words). Left alone: a quick task, another kind, a spec
+   * whose one built check is "merged green" (the merge of its pull requests finishes that task, no rounds), and any case where rounds are
+   * not in use.
+   */
   private async shapedForRounds(
     held: Task,
     work: WorkBlock,

@@ -20,6 +20,7 @@ import {
   withEmptyProjectLine,
 } from '../../../contract/work/fits.ts';
 import {
+  ALIKE_AT,
   OPEN_WORK_LIMITS,
   type OpenWorkList,
   type OpenWorkTask,
@@ -98,7 +99,7 @@ export class FitsGate {
     const read = readFits(stored);
     const faults = [...read.faults, ...(await this.namedFaults(subject, read.lines, open, ownerSaysYes))];
     if (faults.length === 0) return { markdown: stored, lines: read.lines, faults };
-    const nearest = this.nearest(subject, open);
+    const nearest = await this.nearest(subject, open);
     return {
       markdown: stored,
       lines: read.lines,
@@ -106,13 +107,19 @@ export class FitsGate {
     };
   }
 
-  private nearest(subject: Task, open: readonly Task[]): string | undefined {
+  /**
+   * The task a plan could honestly wait for, offered as a line to copy: only one that is ALIKE (a task with one shared word is no reason
+   * to wait) and whose wait closes no loop (a copied line the Board then refuses would only send the ferret round again).
+   */
+  private async nearest(subject: Task, open: readonly Task[]): Promise<string | undefined> {
     const scores = alikeScores(
       { title: subject.title, summary: subject.summary, ask: subject.ask.text, files: subject.files },
       open.map(openWorkTaskOf),
     );
     const best = [...scores].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
-    return best === undefined || best[1] <= 0 ? undefined : best[0];
+    if (best === undefined || best[1] < ALIKE_AT) return undefined;
+    const cycle = await this.cycleRule();
+    return cycle?.(subject.id, { id: best[0] as TaskId }) == null ? best[0] : undefined;
   }
 
   private async namedFaults(

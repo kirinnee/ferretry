@@ -92,7 +92,8 @@ export const readFits = (markdown: string): FitsRead => {
   const lines: FitsLine[] = [];
   const faults: string[] = [];
   for (const raw of body.split(/\r?\n/u)) {
-    const text = raw.trim();
+    // A line copied with its backticks (`joins &F12: why`) is read as written.
+    const text = raw.trim().replace(/^`([^`]+)`$/u, '$1');
     if (text === '') continue;
     const found = LINE.exec(text);
     if (found?.[1] === undefined) {

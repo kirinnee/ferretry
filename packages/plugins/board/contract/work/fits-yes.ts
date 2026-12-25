@@ -53,7 +53,8 @@ export const fitsPlanLines = (
 ): readonly string[] => {
   if (lines.length === 0) return [];
   const one = (line: FitsLine): string => {
-    const marked = line.byFerretry ? `${line.why} (written by Ferretry)` : line.why;
+    const why = line.why.length > 160 ? `${line.why.slice(0, 159).trimEnd()}…` : line.why;
+    const marked = line.byFerretry ? `${why} (written by Ferretry)` : why;
     if (line.kind === 'nothing' || line.task === undefined) return `- stands alone: ${marked}`;
     const title = titleOf(line.task);
     const task = title === undefined ? 'a task no longer on the board' : clip(title);

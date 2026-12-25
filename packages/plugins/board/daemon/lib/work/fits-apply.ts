@@ -142,6 +142,20 @@ export class FitsApply {
     const them = formatTaskRef(old);
     const done: string[] = [];
     const left: string[] = [];
+    // The new task's own wait on the old one goes first: a closed task would hold it back for ever (and the redirect below would ask it to
+    // wait for itself).
+    if (subject.dependsOn.some(dependency => dependency.task.id === old.id && dependency.freedAt === undefined)) {
+      try {
+        await this.act(
+          subject.id,
+          { action: 'undepend', task: { id: old.id }, reason: `${me} replaces ${them}: it needs no wait for it` },
+          caller,
+          `${key}:own-undepend:${old.id}`,
+        );
+      } catch (error) {
+        return { done, left: [sayRefusal(`${me} still waits for ${them}, so it was not closed`, error)] };
+      }
+    }
     try {
       await this.act(
         old.id,
@@ -155,6 +169,7 @@ export class FitsApply {
     }
     // What waited on the old task waits on the new one, so nothing stands behind a task that will never be built.
     for (const waiter of await this.waitersOf(old.id, subject.projectId)) {
+      if (waiter.id === subject.id) continue;
       const entry = waiter.dependsOn.find(
         dependency => dependency.task.id === old.id && dependency.freedAt === undefined,
       );

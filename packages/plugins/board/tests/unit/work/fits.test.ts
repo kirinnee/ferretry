@@ -14,6 +14,7 @@ import {
   specTemplate,
   withEmptyProjectLine,
 } from '../../../contract/index.ts';
+import { fitsPlanLines } from '../../../contract/work/fits-yes.ts';
 
 const spec = (...lines: string[]): string =>
   `# Make spec\n\n## Goal\n\nShip it.\n\n## ${FITS_SECTION}\n\n${lines.join('\n')}\n`;
@@ -119,5 +120,15 @@ describe('the template', () => {
     // The validator's table asks only when told; the fit gate judges the section, with its own sentence and its lines to copy.
     expect(requiredSections('make', 'full')).not.toContain(FITS_SECTION);
     expect(requiredSections('make', 'full', { fits: true })).toContain(FITS_SECTION);
+  });
+});
+
+describe('a line copied with its backticks', () => {
+  it('is read as written, and a long reason is cut on the owner’s item', () => {
+    expect(readFits('## Fits with the open work\n\n`joins &F12: same screen`\n').faults).toEqual([]);
+    const long = 'a very long reason '.repeat(30);
+    const lines = fitsPlanLines([{ kind: 'joins', task: 'F12', why: long, byFerretry: false }], () => 'Login page');
+    expect(lines[1]?.length).toBeLessThan(200);
+    expect(lines[1]?.endsWith('…')).toBe(true);
   });
 });

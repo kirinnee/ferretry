@@ -84,7 +84,7 @@ const sharesPlace = (a: string, b: string): boolean => a === b || a.startsWith(`
 const FILE_BONUS = 4;
 const FILE_BONUS_CAP = 8;
 /** A task is "alike" at this score: two shared words of average weight, or one shared place. */
-const ALIKE_AT = 3;
+export const ALIKE_AT = 3;
 
 /** The words of a task that stand for what it is about. */
 const aboutOf = (task: Pick<OpenWorkTask, 'title' | 'summary' | 'ask'>): ReadonlySet<string> =>
