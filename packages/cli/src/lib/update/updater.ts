@@ -1,3 +1,4 @@
+import { decideSpace, spaceNeeded } from '@ferretry/kernel/contract';
 import { instantFromEpochMs } from '@ferretry/std';
 import {
   serializeUpdateReport,
@@ -38,6 +39,7 @@ import type {
 } from './ports.ts';
 import { isYes, lastLine, lastLines, type NixProfileSwitch } from './profile-switch.ts';
 import { stepObserver } from './step-observer.ts';
+import { copyOfThisUpdate, type IWayBackPort, type WayBackCopy } from './way-back.ts';
 
 /** Flags `fy update` accepts. */
 export interface DaemonUpdateOptions {
@@ -83,7 +85,22 @@ export interface DaemonUpdaterDeps {
   readonly pollMs?: number;
   /** What a long update shows while it works. Absent, it shows nothing. */
   readonly progress?: IProgress;
+  /** The copy a new daemon makes before it starts, and the way back to it. Absent: an update counts no room and puts no data back. */
+  readonly wayBack?: IWayBackPort;
 }
+
+/**
+ * The longest a start may work on the home — copying it, or putting a copy back — on top of the health deadline. The
+ * clock of that deadline restarts at every sign of life (the copy grows, the put-back moves a step), so this only bounds a
+ * start that keeps making progress for ever, and the daemon refuses a copy it has no room for before it writes a byte.
+ *
+ * Measured (scripts/test/copy-time/measure.ts: the real copy, judged whole with a quick_check of every database, half the
+ * bytes in one SQLite file and half in 8 KB json files; a 32-core Intel server with a 968 GB network disk, 24 Dec 2026): 10 MB
+ * in 615 files took 11 s, 100 MB in 6 108 files 40 s, 1 GB in 61 040 files 370 s. It is the file count that costs (about 6 ms a
+ * file for the sync of each), not the bytes. A disk three times slower copies the 1 GB home in about 18 minutes, so the cap is
+ * 30; a home of that many small files is far larger than a real one, whose bytes are mostly a few big databases.
+ */
+const WORK_ON_HOME_CAP_MS = 30 * 60 * 1000;
 
 /** What the first restart of an update learned, for its way back. */
 interface RestartRecord {
@@ -114,6 +131,8 @@ interface UpdateIntent {
   readonly artifact?: { readonly version: string; readonly nix?: LockedNixTarget };
   /** When the command began, for the time the finished update reports. */
   readonly startedAt: number;
+  /** How many stores the running daemon refused before the update; absent when it does not say. */
+  readonly refusedBefore?: number | undefined;
 }
 
 /** How one method's upgrade went, and how to undo it. */
@@ -209,7 +228,7 @@ export class DaemonUpdater {
               `Previous binaries restored, but the daemon did not restart: ${errorText(error)}; recovery is pending. ${this.#recoveryWayOut(version, recorded)}`,
             );
           }
-          if (!(await this.#serves(version, lifecycle)))
+          if ((await this.#serves(version, lifecycle, undefined, undefined, recorded)) === undefined)
             throw new Error(
               `Previous binaries restored, but the daemon did not report ${version}; recovery is pending. ${this.#recoveryWayOut(version, recorded)}`,
             );
@@ -270,7 +289,16 @@ export class DaemonUpdater {
           `The ${this.deps.product}@4 package stays on v4. To move to ${target.split('.').slice(0, 2).join('.')} after preparing the home, ${there}`,
         );
       }
-      let intent: UpdateIntent = { daemon, method, plan, current, target, running: health !== undefined, startedAt };
+      let intent: UpdateIntent = {
+        daemon,
+        method,
+        plan,
+        current,
+        target,
+        running: health !== undefined,
+        startedAt,
+        refusedBefore: health?.refusedStores,
+      };
       // Refuse a known newer major immediately. The @4 cask may still have a v4 patch to offer.
       if (options.to !== undefined || method.kind !== 'homebrew' || !method.cask.endsWith('@4'))
         this.#guardTarget(intent, options);
@@ -449,11 +477,24 @@ export class DaemonUpdater {
         ].join('\n'),
       );
     }
+    if (intent.running) await this.#guardRoom();
     if (intent.running) await this.#passMidTurn(options);
     await this.#confirm(intent, options);
     const applied = await this.#upgradeStepped(intent, options);
     if (applied.kind === 'failed') return { outcome: 'failed', message: applied.message };
     return await this.#prove(intent, applied, options);
+  }
+
+  /**
+   * Room for the copy the new daemon makes before it starts, counted BEFORE anything is swapped with the same function and
+   * the same sentence the daemon uses. The new build's stored forms are not known here, so a copy is always counted as
+   * needed; the daemon, which does know, may still start without one when its forms are the same.
+   */
+  async #guardRoom(): Promise<void> {
+    const measured = await this.deps.wayBack?.measure(this.deps.home);
+    if (measured === undefined) return;
+    const decided = decideSpace({ need: spaceNeeded(measured.size), free: measured.free, sameForms: false });
+    if (decided.kind === 'refuse') throw new DaemonUpdateRefusedError(decided.sentence);
   }
 
   #cannotPin(method: InstallMethod): boolean {
@@ -732,7 +773,7 @@ export class DaemonUpdater {
       }
       const next =
         applied.daemonPath === intent.daemon.path
-          ? `start it with ${this.deps.clientName} daemon start`
+          ? `start it with ${this.deps.clientName} daemon restart`
           : `run ${this.deps.clientName} daemon install from a new shell to point the service at ${applied.daemonPath}`;
       return await this.#commit(applied, `${name} updated to ${installed}${newer}; it was not running — ${next}`);
     }
@@ -740,12 +781,23 @@ export class DaemonUpdater {
     // so it survives a start that fails) and the process it launched. A failed update restarts a second time, and then
     // nothing answers any more.
     const restarted: RestartRecord = { incumbent: undefined, launched: undefined };
+    const copiesBefore = new Set((await this.#copies()).map(copy => copy.name));
     const failure = await this.#restartInto(intent, applied.daemonPath, installed, options, restarted);
-    if (failure !== undefined) return await this.#rollBack(intent, applied, failure, options, restarted.incumbent);
+    if (failure !== undefined)
+      return await this.#rollBack(intent, applied, failure, options, {
+        incumbent: restarted.incumbent,
+        copiesBefore,
+        installed,
+      });
     const moved = await this.deps.lifecycle.movedFrom?.(restarted.incumbent);
     if (moved !== undefined) this.deps.out.warn(moved);
     const took = formatElapsed(this.deps.clock.now() - intent.startedAt);
-    return await this.#commit(applied, `${name} updated ${intent.current} → ${installed}${newer} in ${took}`);
+    const copy = copyOfThisUpdate(copiesBefore, await this.#copies(), intent.current, installed);
+    const where =
+      copy === undefined
+        ? ''
+        : `; a copy of your data from before it lies in ${this.#folderOf(copy)} (only you can read it; delete that folder to remove it)`;
+    return await this.#commit(applied, `${name} updated ${intent.current} → ${installed}${newer} in ${took}${where}`);
   }
 
   /** A healthy set is kept even if its final record fails. Retry once, including a publish whose directory sync failed. */
@@ -794,35 +846,67 @@ export class DaemonUpdater {
       if (error instanceof DaemonUpdateRefusedError) throw error;
       return `the new ${this.deps.daemonName} did not start: ${errorText(error)}`;
     }
-    return (await this.#serves(installed, this.deps.lifecycle, restarted.launched))
-      ? undefined
-      : `the new ${this.deps.daemonName} did not report ${installed} within ${String(Math.round(this.healthTimeoutMs / 1_000))}s`;
+    const health = await this.#serves(installed, this.deps.lifecycle, restarted.launched);
+    if (health === undefined)
+      return `the new ${this.deps.daemonName} did not report ${installed} within ${String(Math.round(this.healthTimeoutMs / 1_000))}s`;
+    // Healthy is the right version AND no more stores refused than before: a build that serves while it cannot read what
+    // the old one read is not an update, whatever it says about its version.
+    if (intent.refusedBefore !== undefined && (health.refusedStores ?? 0) > intent.refusedBefore)
+      return `the new ${this.deps.daemonName} reports ${installed} but refuses ${String(health.refusedStores)} stores of your data (${String(intent.refusedBefore)} before the update)`;
+    return undefined;
   }
 
   /**
-   * Poll `/healthz` until it reports `version`, or the health deadline passes. With `launched` (the process a restart
-   * started) only that process counts, wherever else something answers; `at` asks at exactly the saved address.
+   * Poll `/healthz` until it reports `version`, or the health deadline passes: the answer, or `undefined`. With `launched`
+   * (the process a restart started) only that process counts, wherever else something answers; `at` asks at exactly the
+   * saved address.
+   *
+   * The deadline is for a daemon that is starting, not for one that is copying the home or putting a copy back: while the
+   * home is being worked on (`workInProgress` changes) the clock restarts at every sign of life, and the whole wait is
+   * bounded by {@link WORK_ON_HOME_CAP_MS}. A stalled copy therefore costs one health deadline, not the cap.
    */
   async #serves(
     version: string,
     lifecycle = this.deps.lifecycle,
     launched?: DaemonStartHandle,
     at?: RecordedBind,
-  ): Promise<boolean> {
-    const deadline = this.deps.clock.now() + this.healthTimeoutMs;
-    if ((await lifecycle.probe(launched, at))?.version === version) return true;
+    home = this.deps.home,
+  ): Promise<Awaited<ReturnType<IUpdateLifecyclePort['probe']>>> {
+    const started = this.deps.clock.now();
+    let deadline = started + this.healthTimeoutMs;
+    const first = await lifecycle.probe(launched, at);
+    if (first?.version === version) return first;
     this.progress.start(`Waiting for ${this.deps.daemonName} to report ${version}`);
+    let lastSign = started;
+    let lastWork: number | undefined;
     while (true) {
-      if ((await lifecycle.probe(launched, at))?.version === version) {
+      const seen = await lifecycle.probe(launched, at);
+      if (seen?.version === version) {
         this.progress.succeed();
-        return true;
+        return seen;
       }
-      if (this.deps.clock.now() >= deadline) {
+      const now = this.deps.clock.now();
+      const work = await this.deps.wayBack?.workInProgress(home);
+      if (work !== undefined && work !== lastWork) {
+        lastWork = work;
+        lastSign = now;
+      }
+      deadline = Math.max(deadline, Math.min(lastSign + this.healthTimeoutMs, started + this.healthTimeoutMs + WORK_ON_HOME_CAP_MS));
+      if (now >= deadline) {
         this.progress.fail();
-        return false;
+        return undefined;
       }
       await this.deps.clock.sleep(this.pollMs);
     }
+  }
+
+  /** Every whole copy in this home's `backups/`; none when no way back is wired. */
+  async #copies(): Promise<readonly WayBackCopy[]> {
+    return (await this.deps.wayBack?.copies(this.deps.home)) ?? [];
+  }
+
+  #folderOf(copy: WayBackCopy): string {
+    return `${this.deps.home}/backups/${copy.name}`;
   }
 
   async #rollBack(
@@ -830,18 +914,38 @@ export class DaemonUpdater {
     applied: Extract<Applied, { kind: 'applied' }>,
     why: string,
     options: DaemonUpdateOptions,
-    incumbent?: RecordedBind,
+    restart?: {
+      readonly incumbent: RecordedBind | undefined;
+      readonly copiesBefore: ReadonlySet<string>;
+      readonly installed: string;
+    },
   ): Promise<Omit<UpdateReport, 'from' | 'target' | 'finishedAt'>> {
+    const incumbent = restart?.incumbent;
     this.progress.start(`Rolling back to ${intent.current}`);
     let launched: DaemonStartHandle | undefined;
+    // The copy THIS update's new daemon made before it opened the home, when it got that far. Only that copy is ever put back.
+    const copy =
+      restart === undefined
+        ? undefined
+        : copyOfThisUpdate(restart.copiesBefore, await this.#copies(), intent.current, restart.installed);
+    const client = this.deps.clientName;
+    const copyWords =
+      copy === undefined
+        ? ''
+        : ` Nothing is lost: the copy of your data from before the update is in ${this.#folderOf(copy)} (only you can read it).`;
+    const wayOut =
+      copy === undefined || restart === undefined
+        ? ''
+        : ` Install ${restart.installed} again with \`${client} update --to ${restart.installed}\`.`;
     const cannot = await applied.undo();
     if (cannot !== undefined) {
-      return { outcome: 'failed', message: `${why}; ${cannot} — see ${this.deps.clientName} daemon logs` };
+      return { outcome: 'failed', message: `${why}; ${cannot} — see ${client} daemon logs${copyWords === '' ? '' : `.${copyWords}`}` };
     }
     if (!intent.running) {
       if (intent.method.kind === 'standalone') await this.deps.standalone.completeRecovery?.(intent.method.directory);
       return { outcome: 'rolled-back', message: `${why}; ${intent.current} is back in place` };
     }
+    let requested: number | undefined;
     try {
       if (applied.daemonPath === intent.daemon.path) {
         this.#guardRestart(intent, applied.daemonPath, options);
@@ -849,23 +953,67 @@ export class DaemonUpdater {
         // It is asked at the SAVED address and must be the very process that was serving: with no home named and its run
         // record gone, the general lookup falls back to 7457, where ANOTHER daemon of the old version may answer.
         const standing = await this.deps.lifecycle.probe(undefined, incumbent);
-        if (standing?.version !== intent.current || (incumbent !== undefined && standing.pid !== incumbent.pid))
+        if (standing?.version !== intent.current || (incumbent !== undefined && standing.pid !== incumbent.pid)) {
+          // The request the OLD daemon reads at its start: put this copy back, under the lock, before opening anything.
+          if (copy !== undefined && copy.list.from !== undefined && this.deps.wayBack !== undefined) {
+            requested = this.deps.clock.now();
+            await this.deps.wayBack.request(this.deps.home, {
+              format: 1,
+              copy: copy.name,
+              for: copy.list.from,
+              at: requested,
+            });
+          }
           launched = await this.deps.lifecycle.restart(incumbent === undefined ? undefined : { returnTo: incumbent });
+        }
       }
     } catch (error: unknown) {
       return {
         outcome: 'failed',
-        message: `${why}; rolled back, but ${intent.current} did not start: ${errorText(error)}`,
+        message: `${why}; rolled back, but ${intent.current} did not start: ${errorText(error)}${copyWords === '' ? '' : `.${copyWords}${wayOut}`}`,
       };
     }
     // The old build may write no run record (v4): it is asked at the SAVED address and judged by the process launched.
-    if (!(await this.#serves(intent.current, this.deps.lifecycle, launched, incumbent))) {
+    const health = await this.#serves(intent.current, this.deps.lifecycle, launched, incumbent);
+    // What the old daemon did with the request: consumed (and a result of this copy) or left standing.
+    let stood = false;
+    let result: Awaited<ReturnType<IWayBackPort['lastPutBack']>>;
+    if (requested !== undefined && this.deps.wayBack !== undefined) {
+      stood = await this.deps.wayBack.withdraw(this.deps.home);
+      const last = await this.deps.wayBack.lastPutBack(this.deps.home);
+      result = last?.copy === copy?.name && last !== undefined && last.at >= requested ? last : undefined;
+    }
+    if (health === undefined) {
+      const said = result?.outcome === 'stopped' && result.sentence !== undefined ? ` ${result.sentence}` : '';
       return {
         outcome: 'failed',
-        message: `${why}; rolled back, but ${intent.current} is not serving — see ${this.deps.clientName} daemon logs`,
+        message: `${why}; rolled back, but ${intent.current} is not serving — see ${client} daemon logs${said === '' && copyWords === '' ? '' : `.${said}${copyWords}${wayOut}`}`,
       };
     }
     if (intent.method.kind === 'standalone') await this.deps.standalone.completeRecovery?.(intent.method.directory);
+    // The same measure the new build was judged by: no more refused stores than before the update.
+    const refusing =
+      intent.refusedBefore !== undefined && (health.refusedStores ?? 0) > intent.refusedBefore
+        ? health.refusedStores
+        : undefined;
+    if (copy !== undefined) {
+      if (requested === undefined || stood || result?.outcome !== 'done' || refusing !== undefined)
+        return {
+          outcome: 'failed',
+          message: `${why}; rolled back to ${intent.current}, which is serving, but your data could not be put back${refusing === undefined ? '' : ` (it refuses ${String(refusing)} stores)`}.${copyWords}${wayOut}`,
+        };
+      const kept =
+        result.aside === undefined ? '' : `; what the new version wrote since is kept in ${this.deps.home}/backups/${result.aside}`;
+      return {
+        outcome: 'rolled-back',
+        message: `${why}; rolled back to ${intent.current}, which is serving, and your data from before the update is back (${String(result.restored)} files${kept}).${copyWords}`,
+      };
+    }
+    if (refusing !== undefined)
+      return {
+        outcome: 'failed',
+        message: `${why}; rolled back to ${intent.current}, which is serving, but it refuses ${String(refusing)} stores of your data that the new version changed, and no copy of it was made.`,
+      };
     return { outcome: 'rolled-back', message: `${why}; rolled back to ${intent.current}, which is serving` };
   }
 
