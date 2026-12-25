@@ -173,15 +173,16 @@ describe('with no face chosen', () => {
     expect(seen.mounts).toBe(0);
   });
 
-  test('a panel that says the same rows at every draw does not make the stage draw for ever (React kept "Loading …" waiting at 100 % of a core)', async () => {
+  test('a look on and nothing changing: the stage is drawn a few times in 10 s, even when a face.feed panel says the same rows at every draw (the circle: React kept "Loading …" waiting at 100 % of a core)', async () => {
     loopFeed = true;
     lookStore.choose(FACE);
     await open();
     await pass(300);
     const before = seen.renders;
-    await pass(200);
-    expect(seen.renders - before).toBeLessThan(10);
-  });
+    await pass(10_000);
+    // THE GUARD that stays: a look on and nothing changing is a few draws in 10 s, never hundreds (the old feed said the same rows at every draw: no end).
+    expect(seen.renders - before).toBeLessThanOrEqual(20);
+  }, 30_000);
 
   test('the feed panel (and with it the hook of the first minute, which asks every 5 s) is not mounted', async () => {
     feedNow = undefined;
