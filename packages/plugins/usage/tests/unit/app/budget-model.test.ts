@@ -115,6 +115,18 @@ describe('budgetZoneWords: the hour the day ends, in the reader’s own zone', (
     expect(words).not.toContain('The day ends');
     expect(words).toContain('Days reset at midnight, weeks on Monday');
   });
+
+  it('should leave the sentence out too when the reader’s own zone is not one the browser knows', () => {
+    const words = budgetZoneWords(
+      budget({ timeZone: 'UTC', timeZoneSet: false }),
+      'Nowhere/Land',
+      undefined,
+      false,
+      WINTER,
+    );
+    expect(words).not.toContain('The day ends');
+    expect(words).toContain('Days reset at midnight, weeks on Monday, in UTC');
+  });
 });
 
 describe('budgetScopeNote', () => {
