@@ -121,7 +121,15 @@ export const plainWords = (words: string, max: number = MAX_WORDS): string => {
     kept.unshift(piece);
     used += piece.length + 4;
   }
-  return [head, ...(kept.length === 0 ? [] : ['', ...kept.map(piece => `- ${piece}`)]), '', SHORTENED].join('\n');
+  // A block of code left out beyond the head is said once, so the hole is never silent.
+  const codeSaid = rest.includes(CODE_LEFT_OUT) ? ['', CODE_LEFT_OUT] : [];
+  return [
+    head,
+    ...codeSaid,
+    ...(kept.length === 0 ? [] : ['', ...kept.map(piece => `- ${piece}`)]),
+    '',
+    SHORTENED,
+  ].join('\n');
 };
 
 /** What the owner reads under the title. */
