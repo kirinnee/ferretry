@@ -52,6 +52,7 @@ export {
   RendezvousDurableObject,
   type RendezvousNamespace,
   relayFetch,
+  WINDOW_SETTLE_MS,
   workersRuntime,
 } from './worker.ts';
 export {
