@@ -26,8 +26,13 @@
  * NO CIRCLE: the EPISODE is the last thing somebody ELSE told it (its lead, Kirin, a program), not the turn. After our push nothing
  * new happens until such an input arrives. A ferret whose turn ended AFTER our push has reacted: the episode is over, there is no
  * step 2 (a plain-word answer ends it).
- * NO STORM at an update: only turns that ended after the Warden's first look count, and the ferrets a restart brought back (those
- * after {@link IDLE_ALONE_RESTART_MS}); at most {@link IDLE_ALONE_PER_MINUTE} pushes a minute.
+ * NO STORM at an update: only turns that ended after the Warden's first look count; at most {@link IDLE_ALONE_PER_MINUTE} pushes a minute, and {@link IDLE_ALONE_PER_HOUR} in all.
+ * NO STORM at a COMPUTER RESTART (money: a paid turn each): the Warden's own memory says when it revived a ferret
+ * (`state.revive.sessions[id].revivedAt`, kept across a daemon restart). A ferret whose last order from anybody else is OLDER than that
+ * rested unreported BEFORE it was brought back: the "started again" turn is not a new silence, so it is not pushed, not taken up and not
+ * a row. A new order after the revive, or a last turn that ended in an error, counts as always.
+ * The hour cap does not depend on any of that: the service's own list of push instants (kept in the state document, so a restart does not
+ * empty it) holds the hour to {@link IDLE_ALONE_PER_HOUR} even when every ferret answers "done" and its memory goes away.
  *
  * Pure: the fleet, the reads and the memory arrive through the arguments.
  */
@@ -39,12 +44,12 @@ import { isTerminalStatus, type WardenSessionView } from './types.ts';
 
 /** How long the turn must have been over before the ferret is a candidate. */
 export const IDLE_ALONE_MS = 5 * 60_000;
-/** The same, for a ferret a restart brought back: it gets longer, so an update never pushes the whole fleet at once. */
-export const IDLE_ALONE_RESTART_MS = 15 * 60_000;
 /** How long after the push the case goes up, when the push woke nothing. */
 export const IDLE_ALONE_WAY_UP_MS = 10 * 60_000;
 /** The most pushes a minute. */
 export const IDLE_ALONE_PER_MINUTE = 3;
+/** The most pushes an hour, in all (counted from the memory): whatever else goes wrong, a storm costs at most this many paid turns. */
+export const IDLE_ALONE_PER_HOUR = 20;
 /** A program is "running" for this long after the last sign of one: unknown is never "idle". */
 const PROGRAM_SEEN_MS = 10 * 60_000;
 /** A send of ours is recognised in the ledger by its time, when the ledger names no sender we can tell. */
@@ -133,17 +138,8 @@ export function idleAloneCandidates(
     if (inWardenLineage(child, byId)) continue;
     const ended = latestInstantMs(state.turnStateAt);
     if (ended === undefined) continue;
-    const startedMs = latestInstantMs(state.startedAt);
-    // A turn that ended after the Warden's first look counts; so does one a restart brought back, but only fifteen minutes after
-    // the restart (its turn is older than its start then, so the wait is measured from the start).
-    const brought =
-      startedMs !== undefined && startedMs >= options.watchSinceMs - 2 * 60_000 && ended < options.watchSinceMs;
-    if (
-      ended >= options.watchSinceMs
-        ? nowMs - ended < IDLE_ALONE_MS
-        : !brought || nowMs - startedMs < IDLE_ALONE_RESTART_MS
-    )
-      continue;
+    // Only a turn that ended after the Warden's first look counts (the resting fleet's turns are older), and five minutes after it.
+    if (ended < options.watchSinceMs || nowMs - ended < IDLE_ALONE_MS) continue;
     if (parents.has(config.id)) continue;
     if (programSeen(child, nowMs)) continue;
     const lead = config.parent === undefined ? undefined : byId.get(config.parent);
@@ -228,6 +224,10 @@ export interface IdleAlonePlanInput {
   readonly mayPush: boolean;
   readonly cli: string;
   readonly nowMs: number;
+  /** When the Warden revived each ferret it brought back (its own memory, `state.revive.sessions[id].revivedAt`). */
+  readonly revivedAt: Readonly<Record<string, string>>;
+  /** The instants of the pushes of the last hour that the service remembers (they survive a ferret that answered "done"). */
+  readonly recentPushes: readonly number[];
 }
 
 /** One ferret that is stuck NOW with no lead left to tell: a row of the one "Stuck work" item (its keeper adds the rows, this only names them). */
@@ -241,6 +241,10 @@ export interface IdleAlonePlan {
   readonly acts: readonly IdleAloneAct[];
   readonly memory: IdleAloneMemory;
   readonly rows: readonly IdleAloneRow[];
+  /** A push waited because {@link IDLE_ALONE_PER_HOUR} pushes were already made in the last hour. */
+  readonly heldForHour: boolean;
+  /** The instants of the pushes this look decided on (the service keeps them for the hour). */
+  readonly pushedAtMs: readonly number[];
 }
 
 /** How a person is told the ferret: its callsign as a reference they can click, else its title; never an id or a path. */
@@ -289,6 +293,15 @@ export function planIdleAlone(input: IdleAlonePlanInput): IdleAlonePlan {
   let pushesThisMinute = Object.values(memory).filter(
     told => told.pushedAt !== undefined && nowMs - Date.parse(told.pushedAt) < 60_000,
   ).length;
+  // The hour's pushes: the service's own list (it outlives a ferret that answered "done"); the memory of the live ferrets is the floor
+  // when that list is missing or damaged.
+  const listed = input.recentPushes.filter(at => nowMs - at < 60 * 60_000).length;
+  const remembered = Object.values(memory).filter(
+    told => told.pushedAt !== undefined && nowMs - Date.parse(told.pushedAt) < 60 * 60_000,
+  ).length;
+  let pushesThisHour = Math.max(listed, remembered);
+  const pushedAtMs: number[] = [];
+  let heldForHour = false;
   const candidates = new Map(input.candidates.map(candidate => [candidate.child.config.id, candidate]));
   // A command that ran after our push is NO new episode (a ferret that waits looks first, then says "still waiting"): only an input of
   // somebody else is, so the same silence is never pushed twice.
@@ -299,6 +312,10 @@ export function planIdleAlone(input: IdleAlonePlanInput): IdleAlonePlan {
     const previous = memory[id];
     const pushedMs = previous?.pushedAt === undefined ? undefined : Date.parse(previous.pushedAt);
     const given = lastInputOf(reads.inbox, pushedMs);
+    // BROUGHT BACK by the Warden: its last order is older than the revive = it rested unreported before. Nothing is said for it (an
+    // error of the service, or a new order after the revive, counts as always).
+    const revivedMs = latestInstantMs(input.revivedAt[id]);
+    if (revivedMs !== undefined && (given?.atMs ?? 0) < revivedMs && !reads.endedInError) continue;
     const episode = idleAloneEpisode(child, given);
     // A new input is a new episode: what was remembered of the old one is let go.
     const told = previous?.episode === episode ? previous : undefined;
@@ -311,9 +328,15 @@ export function planIdleAlone(input: IdleAlonePlanInput): IdleAlonePlan {
     if (!reads.endedInError && (answered || unknownGiver)) continue;
     if (told === undefined) {
       if (!input.mayPush || pushesThisMinute >= IDLE_ALONE_PER_MINUTE) continue;
+      if (pushesThisHour >= IDLE_ALONE_PER_HOUR) {
+        heldForHour = true;
+        continue;
+      }
       const leadWord = lead === undefined ? undefined : (lead.config.teammate ?? lead.config.id);
       acts.push({ kind: 'push', ferret: id, episode, message: idleAlonePush(input.cli, reads.endedInError, leadWord) });
       pushesThisMinute += 1;
+      pushesThisHour += 1;
+      pushedAtMs.push(nowMs);
       memory[id] = { episode };
       continue;
     }
@@ -353,7 +376,7 @@ export function planIdleAlone(input: IdleAlonePlanInput): IdleAlonePlan {
       canDo: wayUpChoices(input.cli, child),
     });
   }
-  return { acts, memory, rows };
+  return { acts, memory, rows, heldForHour, pushedAtMs };
 }
 
 /**

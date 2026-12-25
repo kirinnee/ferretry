@@ -13,6 +13,7 @@ import {
   planIdleAlone,
 } from './idle-alone.ts';
 import { OfflineRefusedError } from './offline-guard.ts';
+import { isoFromMs } from './time.ts';
 import type { ExchangeSend } from './report-overdue.ts';
 import type { WardenSessionView } from './types.ts';
 
@@ -37,7 +38,16 @@ export interface WardenIdleAlonePort {
   }) => Promise<void>;
 }
 
-export interface IdleAloneRunInput<S extends { readonly idleAlone?: IdleAloneMemory }> {
+/** What the run reads and writes of the Warden's state document. */
+export interface IdleAloneState {
+  readonly idleAlone?: IdleAloneMemory;
+  /** The instants of the pushes of the last hour (ISO), kept beside the memory so that a restart does not empty the hour's cap. */
+  readonly idleAlonePushes?: readonly string[];
+  /** The Warden's own memory of the ferrets it revived. */
+  readonly revive?: { readonly sessions: Readonly<Record<string, { readonly revivedAt: string }>> };
+}
+
+export interface IdleAloneRunInput<S extends IdleAloneState> {
   readonly idleAlone: WardenIdleAlonePort | undefined;
   readonly sends: ((ferret: string) => Promise<readonly ExchangeSend[]>) | undefined;
   readonly nudge: (ferret: string, message: string) => Promise<unknown>;
@@ -59,6 +69,10 @@ export interface IdleAloneRunInput<S extends { readonly idleAlone?: IdleAloneMem
   readonly stretch: number;
   /** The last sweep held this rule back for load: said once when it starts, and once when it goes on. */
   readonly heldForLoad?: boolean;
+  /** The last sweep held a push back for the hour's cap: said once when it starts, and once when it goes on. */
+  readonly heldForHour?: boolean;
+  /** The rows of the last look: kept while the rule is held back, so an item does not leave "Stuck work" and come back as new. */
+  readonly lastRows?: readonly IdleAloneRow[];
 }
 
 export interface IdleAloneRunResult<S> {
@@ -66,13 +80,15 @@ export interface IdleAloneRunResult<S> {
   readonly rows: readonly IdleAloneRow[];
   /** This sweep held the rule back for load (the next sweep passes it back as `heldForLoad`). */
   readonly heldForLoad: boolean;
+  /** This sweep held a push back for the hour's cap (the next sweep passes it back as `heldForHour`). */
+  readonly heldForHour: boolean;
 }
 
 const OVERLOADED = 2;
 
 /** One candidate's reads, or `undefined` when any of them could not be made. */
 async function readOne(
-  input: IdleAloneRunInput<{ readonly idleAlone?: IdleAloneMemory }>,
+  input: IdleAloneRunInput<IdleAloneState>,
   port: WardenIdleAlonePort,
   sends: (ferret: string) => Promise<readonly ExchangeSend[]>,
   child: WardenSessionView,
@@ -105,21 +121,21 @@ async function readOne(
   }
 }
 
-export async function runIdleAlone<S extends { readonly idleAlone?: IdleAloneMemory }>(
+export async function runIdleAlone<S extends IdleAloneState>(
   input: IdleAloneRunInput<S>,
 ): Promise<IdleAloneRunResult<S>> {
   const port = input.idleAlone;
   const sends = input.sends;
-  const nothing = { state: input.state, rows: [] as readonly IdleAloneRow[], heldForLoad: false };
+  const nothing = { state: input.state, rows: [] as readonly IdleAloneRow[], heldForLoad: false, heldForHour: false };
   if (port === undefined || sends === undefined || !input.enabled) return nothing;
   // Held for load: ONE line when it starts, so nobody searches for hours why nothing is pushed, and one when it goes on.
   if (input.stretch >= OVERLOADED) {
     if (input.heldForLoad !== true)
       input.journal('fleet.warden_idle_alone_held', { reason: 'load', stretch: input.stretch });
-    return { ...nothing, heldForLoad: true };
+    return { ...nothing, rows: input.lastRows ?? [], heldForLoad: true };
   }
   if (input.heldForLoad === true) input.journal('fleet.warden_idle_alone_resumed', { reason: 'load' });
-  if (await input.down()) return nothing;
+  if (await input.down()) return { ...nothing, rows: input.lastRows ?? [] };
   const nowMs = Date.parse(input.at);
   const memory = input.state.idleAlone ?? {};
   const candidates = idleAloneCandidates(input.fleet, nowMs, { watchSinceMs: input.watchSinceMs });
@@ -137,17 +153,34 @@ export async function runIdleAlone<S extends { readonly idleAlone?: IdleAloneMem
     mayPush: input.mayNudge,
     cli: input.cli,
     nowMs,
+    revivedAt: Object.fromEntries(
+      Object.entries(input.state.revive?.sessions ?? {}).map(([id, record]) => [id, record.revivedAt]),
+    ),
+    recentPushes: (input.state.idleAlonePushes ?? []).map(at => Date.parse(at)).filter(Number.isFinite),
   });
+  // The hour's cap: ONE line when it starts to hold a push back, and one when it lets go.
+  if (plan.heldForHour && input.heldForHour !== true) input.journal('fleet.warden_idle_alone_held', { reason: 'hour' });
+  if (!plan.heldForHour && input.heldForHour === true)
+    input.journal('fleet.warden_idle_alone_resumed', { reason: 'hour' });
   const kept: Record<string, IdleAloneTold> = { ...plan.memory };
   for (const act of plan.acts) await carryOut(input, port, act, kept);
-  const { idleAlone: _before, ...rest } = input.state;
-  const state = (Object.keys(kept).length === 0 ? rest : { ...rest, idleAlone: kept }) as S;
-  return { state, rows: plan.rows, heldForLoad: false };
+  const { idleAlone: _before, idleAlonePushes: _pushes, ...rest } = input.state;
+  // The service's own list of push instants: the last hour only, so it stays small.
+  const hourOf = [
+    ...(input.state.idleAlonePushes ?? []).filter(at => nowMs - Date.parse(at) < 60 * 60_000),
+    ...plan.pushedAtMs.map(isoFromMs),
+  ];
+  const state = {
+    ...rest,
+    ...(Object.keys(kept).length === 0 ? {} : { idleAlone: kept }),
+    ...(hourOf.length === 0 ? {} : { idleAlonePushes: hourOf }),
+  } as S;
+  return { state, rows: plan.rows, heldForLoad: false, heldForHour: plan.heldForHour };
 }
 
 /** Do one act and record what happened: a refusal because the link went is forgotten, any other failure is tried no more this episode. */
 async function carryOut(
-  input: IdleAloneRunInput<{ readonly idleAlone?: IdleAloneMemory }>,
+  input: IdleAloneRunInput<IdleAloneState>,
   port: WardenIdleAlonePort,
   act: IdleAloneAct,
   kept: Record<string, IdleAloneTold>,
