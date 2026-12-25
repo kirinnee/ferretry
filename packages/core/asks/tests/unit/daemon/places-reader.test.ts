@@ -122,6 +122,12 @@ describe('the reader of the general places', () => {
     expect(warned).toHaveLength(4);
   });
 
+  test('a plugin that answers at once, with no promise, is heard and breaks nothing', async () => {
+    const { places, warned } = reader({ quick: { says: (() => 'At once.') as never } });
+    expect(await places.says({ verb: 'done', stage: 'done', task: F12 })).toEqual(['At once.']);
+    expect(warned).toEqual([]);
+  });
+
   test('border texts past the total are left out whole, the last ones first', async () => {
     const big = 'x'.repeat(PLACE_LIMITS.borderBytes);
     const border = async () => big;

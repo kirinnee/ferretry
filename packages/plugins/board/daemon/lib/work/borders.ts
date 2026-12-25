@@ -1,13 +1,39 @@
 import type { PlacesApi } from '@ferretry/core-asks/contract';
-import type { LaunchPart, LaunchPartSource } from '@ferretry/core-ferrets/contract';
+import type { LaunchPart, LaunchPartSource, StartDecideInput } from '@ferretry/core-ferrets/contract';
 import type { Task, TaskId, TaskRef } from '../../../contract/index.ts';
 
 /** The id of the part, as a launch record names it. */
 export const BORDER_PART = 'board-task-borders';
 
+/** Starts remembered at once; the oldest goes first. */
+const MAX_STARTING = 200;
+
+/**
+ * The task a ferret is being started on. It becomes the ferret's own task only AFTER its first launch (`ferret.started`, or the Board's own
+ * start), and the launch must already know it: `start.decide` names both, before the launch.
+ */
+export class StartingTasks {
+  readonly #tasks = new Map<string, TaskId>();
+
+  /** Notes the task a start names; a start that names none changes nothing. */
+  note(input: Pick<StartDecideInput, 'ferret' | 'card'>): void {
+    if (input.card === undefined) return;
+    this.#tasks.delete(input.ferret);
+    this.#tasks.set(input.ferret, input.card as TaskId);
+    const [oldest] = this.#tasks.keys();
+    if (this.#tasks.size > MAX_STARTING && oldest !== undefined) this.#tasks.delete(oldest);
+  }
+
+  of(ferret: string): TaskId | undefined {
+    return this.#tasks.get(ferret);
+  }
+}
+
 export interface BorderPorts {
   /** The task the ferret works on; `null` for none. */
   readonly focusOf: (ferret: string) => Promise<TaskRef | null>;
+  /** The task it is being started on, while it has none yet. */
+  readonly startingOn: (ferret: string) => TaskId | undefined;
   readonly get: (id: TaskId) => Promise<Pick<Task, 'id' | 'projectId'> | undefined>;
   readonly places: Pick<PlacesApi, 'border'>;
 }
@@ -19,8 +45,8 @@ export interface BorderPorts {
  */
 export const borderLaunchSource = (ports: BorderPorts): LaunchPartSource => ({
   parts: async (spec): Promise<readonly LaunchPart[]> => {
-    const focus = await ports.focusOf(spec.ferret);
-    const task = focus === null ? undefined : await ports.get(focus.id);
+    const id = (await ports.focusOf(spec.ferret))?.id ?? ports.startingOn(spec.ferret);
+    const task = id === undefined ? undefined : await ports.get(id);
     if (task === undefined) return [];
     const text = await ports.places.border({ kind: 'task', id: task.id, project: task.projectId }, 'work');
     return text === undefined ? [] : [{ kind: 'instruction', id: BORDER_PART, text }];

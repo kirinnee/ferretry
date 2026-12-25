@@ -368,7 +368,7 @@ export class SpecService {
   private async added(task: Task, version: number, markdown: string): Promise<string> {
     const lines = (await this.effects.planLines?.(task, version, markdown)) ?? [];
     const text = withAdded(markdown, lines);
-    return specBytes(text) <= MAX_WORK_SPEC_BYTES ? text : markdown;
+    return specBytes(text) <= MAX_WORK_SPEC_BYTES ? text : withAdded(markdown, []);
   }
 
   /** The answer with the next step in it, for a ferret whose plan was just taken: "at work" alone was read as "build it yourself". */
