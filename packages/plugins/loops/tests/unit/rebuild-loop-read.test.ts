@@ -140,6 +140,7 @@ describe('the loop read of one task', () => {
       ],
       checkpoints: [{ generation: 2, round: 1, at: 3, by: 'f-c', answer: { answer: 'go-on', why: 'close' } }],
       redesigns: [{ generation: 2, round: 1, at: 4, by: 'f-x', answer: { answer: 'keep', why: 'sound' } }],
+      repairs: [],
     };
     const answer = read({ book, rounds: [{ meta: meta(1), roles: [] }] });
     expect(answer.rounds[0]?.decided).toEqual([
