@@ -40,22 +40,31 @@ describe('reader: who still runs', () => {
   });
 
   it('R8 no builder starts in the folder while ferrets of the round before still work in it', async () => {
-    const r = await rebuildRig(risky as never);
+    // Who of round 1 still worked at the moment the builder of round 2 was started; undefined: it never was.
+    let beside: string[] | undefined;
+    const r = await rebuildRig(fakes => {
+      risky(fakes as never);
+      const plain = fakes.loopFerrets.start;
+      fakes.loopFerrets = {
+        ...fakes.loopFerrets,
+        start: async request => {
+          const [, , , round, slot] = request.requestId.split(':');
+          if (round === '2' && slot === 'builder')
+            beside ??= fakes.live().filter(each => each.round === 1).map(each => each.slot);
+          return await plain(request);
+        },
+      };
+    });
     await r.tick();
     await act(r, {});
-    await r.tick();
-    // One review seat ends without a word, twice; the other five go on reading and testing.
-    for (let time = 0; time < 2; time += 1) {
-      for (const seat of r.fakes.live('review:1:1')) seat.state = 'ended';
+    // One review seat ends without a word every time; the other five go on reading and testing.
+    for (let look = 0; look < 12 && beside === undefined; look += 1) {
       await r.tick();
+      for (const seat of r.fakes.live('review:1:1')) seat.state = 'ended';
+      r.fakes.advance(15_000);
     }
 
-    const builder = r.fakes.live('builder').find(each => each.round === 2);
-    const before = r.fakes.live('review:').filter(each => each.round === 1);
-    expect({ builder: builder !== undefined, before: builder === undefined ? [] : before.map(each => each.slot) }).toEqual({
-      builder: builder !== undefined,
-      before: [],
-    });
+    expect(beside).toEqual([]);
   });
 });
 
