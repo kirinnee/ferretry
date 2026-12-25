@@ -310,7 +310,7 @@ describe('a move with a kept job, on a real tmux', () => {
       factsOfRecorded,
     );
     const ctx = {
-      storage: { append: async () => undefined, updateConfig: async () => undefined },
+      storage: { append: async () => undefined, updateConfig: async () => undefined, readState: async () => undefined },
       clock: { now: () => '2026-11-16T00:00:00.000Z' },
       reports: { write: async () => '/state/move-inflight.md', append: async () => undefined },
       preflight,
@@ -403,7 +403,7 @@ describe('a move with a kept job, on a real tmux', () => {
     let attachmentGoneAtKill: boolean | undefined;
     let logAtKill = '';
     const ctx = {
-      storage: { append: async () => undefined, updateConfig: async () => undefined },
+      storage: { append: async () => undefined, updateConfig: async () => undefined, readState: async () => undefined },
       clock: { now: () => '2026-11-16T00:00:00.000Z' },
       reports: { write: async () => '/state/move-inflight.md', append: async () => undefined },
       preflight,
