@@ -419,7 +419,10 @@ export class WardenLivenessMonitor {
     const blind: string[] = [];
     for (const target of targets) {
       // A ferret that waits on its owner is looked at every Nth look (one value, WARDEN_IDLE_LOOK_SECONDS); the others every look.
-      if (everyNth > 1 && waitingOnOwner(target.turnState, false) && this.looks % everyNth !== 0) continue;
+      // A ferret never looked at is looked at in the very first round, resting or not: every reader of a track (the fresh look of a
+      // pick-up, a nudge, a stop) needs one, and a resting ferret would otherwise have none until its second look.
+      if (everyNth > 1 && waitingOnOwner(target.turnState, false) && this.looks % everyNth !== 0 && this.tracks.has(target.id))
+        continue;
       if (!this.firstLookAt.has(target.id)) this.firstLookAt.set(target.id, nowMs);
       const watch = interrupted?.get(target.id);
       // A ferret that waits on its owner is quiet by nature and judged on nothing it reads: only the others are looked at whole when quiet.
