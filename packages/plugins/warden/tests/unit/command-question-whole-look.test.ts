@@ -195,6 +195,21 @@ describe('a Claude command question of a ferret that works alone, through the wh
     should(run.pressed).eql(['Enter']);
   });
 
+  it('(a, 2.1.337) the real screen of Ferretry’s own download of Claude 2.1.337, a safe command: Yes, once', async () => {
+    const run = look(fixture('claude-2.1.337-bash-git-status.txt'), readOf(SHORT));
+    await run.once();
+    await run.once();
+    should(run.pressed).eql(['Enter']);
+  });
+
+  it('(c, 2.1.337) the real screen of 2.1.337, rm -rf on a folder: Esc, with the hint, once', async () => {
+    const run = look(fixture('claude-2.1.337-bash-rm.txt'), readOf('rm -rf made-up-folder'));
+    await run.once();
+    await run.once();
+    should(run.pressed).eql(['Escape']);
+    should(run.nudges).have.length(1);
+  });
+
   it('(b) the real 2.1.281 frame, a safe command: Yes, once', async () => {
     const run = look(frame281(), readOf(SHORT));
     await run.once();
