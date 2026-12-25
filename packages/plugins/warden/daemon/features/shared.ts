@@ -28,6 +28,7 @@ import { ownerFacingDialog } from '../login-ended-dialog.ts';
 import type { dialogLearnService } from '../dialog-learn.ts';
 import type { builtInDialogRules } from '../dialog-rules-source.ts';
 import type { LivenessSample } from '../lib/liveness.ts';
+import type { LoadWait } from '../lib/load-wait.ts';
 import { ownerHoldReason } from '../lib/owner-hold.ts';
 import type { WardenAutoMoveService } from '../lib/auto-move-service.ts';
 import type { AutoMoveFailures } from '../lib/auto-move-failures.ts';
@@ -151,6 +152,8 @@ export interface WardenBindings {
   stopLadder: StopLadderService;
   strayLogins: WardenStrayLogins;
   syncMachineReading: () => Promise<void>;
+  /** Whether a busy computer holds the optional work now, and since when (`load-wait.ts`). */
+  loadWait: () => LoadWait | undefined;
   /** The one question of every act, asked right before it acts: is the internet definitely down? (`190-offline.feature.ts`) */
   outage: OutageGate;
   /**
