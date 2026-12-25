@@ -1,10 +1,11 @@
 /**
- * The settings pages that share the person's own save (`ConfigPort.writeAsOwner`), one row each, from a phone that is asked
- * for no unlock (what a pairing code for a phone gives): a switch that LOOSENS asks for the passkey before anything is written, Cancel (no passkey, nothing sent again) leaves the
- * file as it was with nothing waiting, the same press with the passkey is in effect at once, and a TIGHTENING asks nothing.
+ * The settings pages that share the person's own save (`ConfigPort.writeAsOwner`), from a phone that is asked for no unlock
+ * (what a pairing code for a phone gives): a switch that LOOSENS asks for the passkey before anything is written; Cancel (no
+ * passkey, nothing sent again) leaves the file as it was with nothing waiting; the same press with the passkey is in effect at
+ * once; a TIGHTENING asks nothing.
  *
- * Real: the page's own daemon half and its handler, the kernel's config writer with its judge, Gate's PRODUCTION admission
- * and Access's step-up service with real passkey ceremonies. Stand-ins: the other plugins, the disk (memory) and the connector's listener.
+ * Real: the page's own daemon half and its handler, the kernel's config writer with its judge, Gate's PRODUCTION admission and
+ * Access's step-up service with real passkey ceremonies. Stand-ins: the other plugins, the disk (memory), the connector's listener.
  * The budget and the agent controls have the same rows in their own files (`budget-field-save`, `agent-control-field-save`).
  */
 import { afterEach, describe, expect, test } from 'bun:test';
@@ -92,8 +93,11 @@ function halfOf(id: string): DaemonImplementation<any> {
   const found = daemonImplementations.find(implementation => implementation.manifest.id === id);
   const build = found?.build;
   if (found === undefined || build === undefined) throw new Error(`the generated registry has no ${id} half`);
+  // The connector's tools act through routes of plugins that are not loaded here; its switch needs none of them.
+  const { delegate: _delegate, ...permissions } = found.manifest.permissions ?? {};
   return {
     ...found,
+    manifest: { ...found.manifest, permissions },
     build: (ctx: Parameters<typeof build>[0]) => {
       const built = build(ctx) as { readonly routes?: Readonly<Record<string, (call: CallContext) => unknown>> };
       const routes = Object.entries(built.routes ?? {}).map(([key, handler]) => [
@@ -105,6 +109,10 @@ function halfOf(id: string): DaemonImplementation<any> {
     },
   } as DaemonImplementation<any>;
 }
+
+/** A settings file as the writer leaves it: its schema line first. */
+const written = (page: Page, lines: string): string =>
+  `# yaml-language-server: $schema=.schema/${page.file.replace('.yaml', '.json')}\n\n${lines}`;
 
 async function machine(page: Page, seed: string) {
   const access = fixture({ nowMs: NOW_MS, settings: {}, unlockOn: () => false });
@@ -144,7 +152,7 @@ async function machine(page: Page, seed: string) {
     judge: config.configWriteJudge(() => gate),
   });
   const path = `/home/fy/config/${page.file}`;
-  await fs.writeAtomic(path, seed, 0o600);
+  await fs.writeAtomic(path, written(page, seed), 0o600);
   await files.reload();
 
   const host = await testHost({
@@ -190,7 +198,7 @@ for (const page of PAGES)
 
       expect([asked.status, asked.json<{ code?: string }>().code]).toEqual([403, 'grant_step_up_required']);
       expect(asked.json<{ demand: unknown }>().demand).toMatchObject({ axis: 'configure', act: 'loosen-config' });
-      expect(await m.now()).toEqual({ on: false, text: page.off, waiting: 0 });
+      expect(await m.now()).toEqual({ on: false, text: written(page, page.off), waiting: 0 });
     });
 
     test('the same press with the passkey is in effect at once, and nothing waits', async () => {
@@ -201,7 +209,7 @@ for (const page of PAGES)
       const saved = await m.press(true);
 
       expect([saved.status, saved.status === 200 ? '' : saved.body]).toEqual([200, '']);
-      expect(await m.now()).toEqual({ on: true, text: page.on, waiting: 0 });
+      expect(await m.now()).toEqual({ on: true, text: written(page, page.on), waiting: 0 });
     });
 
     test('one passkey is one change: switched off again, the next ON asks anew', async () => {
@@ -213,7 +221,7 @@ for (const page of PAGES)
       const again = await m.press(true);
 
       expect(again.status).toBe(403);
-      expect(await m.now()).toEqual({ on: false, text: page.off, waiting: 0 });
+      expect(await m.now()).toEqual({ on: false, text: written(page, page.off), waiting: 0 });
     });
 
     test('a tightening asks nothing', async () => {
@@ -222,6 +230,6 @@ for (const page of PAGES)
       const saved = await m.press(false);
 
       expect([saved.status, saved.status === 200 ? '' : saved.body]).toEqual([200, '']);
-      expect(await m.now()).toEqual({ on: false, text: page.off, waiting: 0 });
+      expect(await m.now()).toEqual({ on: false, text: written(page, page.off), waiting: 0 });
     });
   });
