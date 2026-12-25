@@ -5,7 +5,7 @@ import should from 'should';
 import { CLAUDE_DIALOG_RULES, CODEX_DIALOG_RULES, DIALOG_NUDGES } from '../support/dialog-rules.ts';
 import type { FerretHarness, FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { DialogRule } from '../../contract/dialog-rules.ts';
-import { ferretClearPane } from '../../daemon/dialog-clear.ts';
+import { ferretClearPane, hintSendId } from '../../daemon/dialog-clear.ts';
 import { type FormKey, RecordedHarnessSchema } from '@ferretry/core-ferrets/contract';
 import { DialogRuleSchema, DialogRulesFileSchema, isGrantLabel } from '../../contract/dialog-rules.ts';
 import {
@@ -1517,7 +1517,7 @@ it('r1-7 says the automatic hint ONCE when the pane is busy: queueing is the ver
   );
   pane.nudge('f1', 'try again', 'k');
   await new Promise(resolve => setImmediate(resolve));
-  expect(trace).toEqual(['say:try again:warden-hint-f1-k']);
+  expect(trace).toEqual([`say:try again:${hintSendId('f1', 'k')}`]);
 });
 
 it('the pane adapter binds captures and conditional keys to the current live launch', async () => {

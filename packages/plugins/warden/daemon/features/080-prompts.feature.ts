@@ -7,6 +7,7 @@ import { agendaDialogNotices, dialogWait } from '../dialogs.ts';
 import { watchableDialogs } from '../login-ended-dialog.ts';
 import { ferretCommandPrompt } from '../command-prompt.ts';
 import { dialogRuleSource, ferretClearPane, type SayHint } from '../dialog-clear.ts';
+import { hintSay } from '../hint-say.ts';
 import { ferretScreenState } from '../screen-state.ts';
 import { dialogRulesView } from '../dialog-learn.ts';
 import { builtInDialogRules } from '../dialog-rules-source.ts';
@@ -88,8 +89,7 @@ function register({
   };
   // The hint after a decline goes through Conversation's verified send as the Warden (never as the owner or a ferret): its ledger drops a
   // repeat of one `sendId`, a busy ferret's hint is ONE queued message, and a dead ferret's is refused and forgotten.
-  const sayHint: SayHint = async (sessionId, text, sendId) =>
-    await conversation.send(sessionId as FerretId, { kind: 'warden' }, { message: text, label: 'action', sendId });
+  const sayHint: SayHint = hintSay(conversation, fleetNow);
   const pane = ferretClearPane(ferrets, mayNudge, sayHint);
   const mechanical = new MechanicalPrompts({
     offlineNow,
@@ -116,6 +116,7 @@ function register({
       screenState: screenStateOf,
       nudgeOf: ruleId => builtInRules.nudgeOf(ruleId),
       ...ferretClearPane(ferrets, mayNudge, sayHint),
+      nowMs,
       sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
       memory: new StateMachineMembers(kernel.state, ref),
       record: (type, data) => kernel.log.info(type, data),
