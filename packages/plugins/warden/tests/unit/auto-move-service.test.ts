@@ -195,6 +195,8 @@ function subject(
     readonly noSay?: boolean;
     /** What the one message came to: typed now, or kept by Mailbox for a person's text and taken back. Left out: typed. */
     readonly sayFate?: 'sent' | 'withdrawn';
+    /** Mailbox refuses the message (text standing in the box): the call throws with this reason. */
+    readonly sayRefused?: string;
     /** What the end of the transcript shows after the reset. Left out: nothing since before it. */
     readonly movedSince?: () => 'moved' | 'quiet' | 'unread';
     /** What the lead's outbox answers each telling with (default: it is recorded, `pending`). */
@@ -298,6 +300,7 @@ function subject(
           movedSince: async () => options.movedSince?.() ?? 'quiet',
           say: async (sessionId: string, message: string, sendId: string) => {
             recorded.said.push({ sessionId, message, sendId });
+            if (options.sayRefused !== undefined) throw new Error(options.sayRefused);
             return options.sayFate ?? 'sent';
           },
         }),
@@ -1802,6 +1805,30 @@ describe('WardenAutoMoveService: nowhere to go, so wait and resume at the reset'
       should(ledger().sessions.s1?.resumed).equal(new Date(RESET).toISOString());
       should(recorded.journal).containEql('fleet.warden_go_on_not_sent');
       should(recorded.journal).not.containEql('fleet.warden_auto_resumed');
+    });
+
+    it('should say "Not sent", alert nobody and not try again when Mailbox refuses the message (text standing in the box)', async () => {
+      // Arrange
+      const { recorded, ledger, sweep } = subject({
+        facts: async () => spent,
+        sayRefused: 'the message was refused: a draft stands in the composer',
+      });
+      await sweep(NOW, config(), [driven(RESET)]);
+
+      // Act
+      const first = await sweep(RESET + MINUTE, config(), [driven(RESET)]);
+      await sweep(RESET + 5 * MINUTE, config(), [driven(RESET)]);
+
+      // Assert
+      should(recorded.said).have.length(1);
+      should(first.actions.map(action => [action.action, action.outcome])).deepEqual([['resume', 'held']]);
+      should(first.actions[0]?.detail).match(
+        /^Not sent: the claude-a-wrapper limit reset at .*the message was refused/,
+      );
+      should(first.actions[0]?.detail).not.match(/did not start/);
+      // The lead is not told that a start was refused: it was no start, and the screen is the owner's.
+      should(recorded.leads.filter(request => JSON.stringify(request).includes('resume_refused'))).deepEqual([]);
+      should(ledger().sessions.s1?.resumed).equal(new Date(RESET).toISOString());
     });
 
     it('should send nothing, and count the reset as used, when the transcript shows work after the reset (Claude went on, or the owner wrote)', async () => {

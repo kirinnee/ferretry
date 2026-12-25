@@ -460,6 +460,13 @@ export class WardenAutoMoveService {
       } catch (error) {
         // The internet was down at the call: nothing was asked of Ferrets, so this reset is NOT marked used and is tried again.
         if (error instanceof OfflineRefusedError) return none;
+        // A ferret the owner drives: Mailbox refused the message (text standing in the box, a dialog). Nothing was typed and nobody is
+        // alerted: it is the owner's own screen. The reset counts as used, and Activity says "Not sent", never that a start failed.
+        if (driven) {
+          this.ports.journal.record('fleet.warden_go_on_not_sent', { sessionId: subject.id, agent: subject.agent });
+          const detail = `Not sent: the ${subject.agent} limit reset at ${dayTimeOf(resetAt)}, but the message was refused: ${failureMessage(error)}. Nothing was typed, and this reset is not tried again.`;
+          return { memory: next, action: { ...base, outcome: 'held', detail }, resumed: false };
+        }
         // Counted either way: a resume Ferrets refused is not asked again every sweep, and the flag stays for Jev.
         const detail = `Tried to resume it because the ${subject.agent} limit reset at ${dayTimeOf(resetAt)}, and it did not start: ${failureMessage(error)}.`;
         await this.toLead(

@@ -6,6 +6,7 @@
  *
  * Pure.
  */
+import type { TranscriptEvent } from '@ferretry/plugin-conversation/contract';
 import { instantMs } from './time.ts';
 
 /** What the end of the transcript says: `moved` after the reset, `quiet` since before it, `unread` when it cannot be told (nothing is sent). */
@@ -16,12 +17,12 @@ const WORK = new Set(['message', 'tool-call', 'tool-result']);
 
 /** The newest events of a transcript, oldest first, read against the reset instant (milliseconds). An event with no time reads as unread. */
 export function movedAfterReset(
-  events: readonly { readonly kind: string; readonly at?: string }[],
+  events: readonly Pick<TranscriptEvent, 'kind' | 'timestamp'>[],
   resetMs: number,
 ): MovedAfterReset {
   const newest = events.findLast(event => WORK.has(event.kind));
   if (newest === undefined) return 'unread';
-  const at = instantMs(newest.at);
+  const at = instantMs(newest.timestamp);
   if (at === undefined) return 'unread';
   return at > resetMs ? 'moved' : 'quiet';
 }

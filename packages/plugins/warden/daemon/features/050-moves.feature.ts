@@ -8,8 +8,7 @@ import { WardenFleetFacts } from '../adapters/fleet-facts.ts';
 import { maskedRedactor } from '../lib/masked-redactor.ts';
 import { AUTO_MOVE_FAILED_REF, AutoMoveFailures, type FailedFacts } from '../lib/auto-move-failures.ts';
 import { WARDEN_SWEEP_ORIGIN } from '../lib/remedy.ts';
-import { sayNowOrTakeBack } from '../request-coach.ts';
-import { movedAfterReset } from '../lib/moved-after-reset.ts';
+import { movedSinceReset, sayNowOrTakeBack } from '../request-coach.ts';
 import { EMPTY_AUTO_MOVE_MEMORY, parseAutoMoveMemory, waitingFerrets } from '../lib/auto-move.ts';
 import { WardenAutoMoveService } from '../lib/auto-move-service.ts';
 import { gated } from '../lib/offline-guard.ts';
@@ -211,8 +210,7 @@ function register({
     },
     // One queued message, with Mailbox's receipt: the way a driven ferret is gone on for (never a start of its pane).
     movedSince: async (sessionId, resetMs) => {
-      const tail = await conversation.transcriptEvents(sessionId as FerretId, { limit: 60 }).catch(() => undefined);
-      return tail?.ok === true ? movedAfterReset(tail.value.events, resetMs) : 'unread';
+      return await movedSinceReset(conversation, sessionId, resetMs);
     },
     say: async (sessionId, message, sendId) =>
       await sayNowOrTakeBack(
