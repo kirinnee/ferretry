@@ -50,7 +50,7 @@ const rig = (task: Partial<Task> = {}) => {
     closed: [] as string[],
     moves: [] as { request: WorkStageRequest; requestId: string }[],
     notes: [] as string[],
-    told: [] as { text: string; key: string }[],
+    told: [] as { text: string; key: string; start: boolean }[],
     warned: [] as string[],
   };
   const service = new NoReviewService({
@@ -89,8 +89,8 @@ const rig = (task: Partial<Task> = {}) => {
         world.task = { ...world.task, work: { ...world.task.work, stage: request.stage } } as Task;
     },
     note: async (_id, text) => void world.notes.push(text),
-    tell: async (_task, text, key) => {
-      if (!world.told.some(each => each.key === key)) world.told.push({ text, key });
+    tell: async (_task, text, key, start) => {
+      if (!world.told.some(each => each.key === key)) world.told.push({ text, key, start });
     },
     warn: message => void world.warned.push(message),
   });
@@ -265,6 +265,7 @@ describe('no review can run here: the item on the board’s clock', () => {
     await service.tidy();
     should(world.closed).deepEqual([FIRST]);
     should(world.told).have.length(1);
+    should(world.told[0]).have.property('start', true);
     should(world.told[0]?.text).containEql('fy round start F1');
   });
 
@@ -309,6 +310,8 @@ describe('no review can run here: what the owner’s press does', () => {
       },
     ]);
     should(world.told.map(each => each.text)).deepEqual(['The owner accepted &F1 without a review: it is built.']);
+    // Nothing is left to do, so a lead that ended is not started for it.
+    should(world.told[0]).have.property('start', false);
   });
 
   it('should move nothing on "Leave it open", and say on the task and to its lead why it stands', async () => {
@@ -319,6 +322,7 @@ describe('no review can run here: what the owner’s press does', () => {
     should(world.moves).be.empty();
     should(world.notes[0]).containEql('the owner leaves it open');
     should(world.told[0]?.text).containEql('it stays at work');
+    should(world.told[0]).have.property('start', false);
   });
 
   it('should give a task he let begin without a plan its plan after all on "Have it reviewed", only from the recorded answer', async () => {
@@ -331,6 +335,7 @@ describe('no review can run here: what the owner’s press does', () => {
     should(world.told.map(each => each.key)).deepEqual(['no-review-an1']);
     should(world.told[0]?.text).startWith('The owner wants somebody else to look at &F1.');
     should(world.told[0]?.text).containEql('fy task spec F1');
+    should(world.told[0]).have.property('start', true);
   });
 
   it('should refuse a press on a task that is gone, moved on, or has a newer plan', async () => {
@@ -356,6 +361,7 @@ describe('no review can run here: what the owner’s press does', () => {
     await service.answered(CASE, ACCEPT, 'an2', false);
     should(world.told).have.length(2);
     should(world.told[0]?.text).containEql('Say built again (`fy task stage F1 built`)');
+    should(world.told.map(each => each.start)).deepEqual([true, true]);
 
     world.committed = { kind: 'later', why: 'git took too long' };
     should(await service.answered(CASE, ACCEPT, 'an1', false))
@@ -381,6 +387,7 @@ describe('no review can run here: what the owner’s press does', () => {
     world.moveFails = new BoardError('blocked-by', 'it waits on &F7');
     should(await service.answered(CASE, ACCEPT, 'an1', true)).deepEqual({ refused: 'it waits on &F7', kind: 'final' });
     should(world.told[0]?.text).containEql('the owner is asked once more');
+    should(world.told[0]).have.property('start', true);
     world.told.length = 0;
     world.moveFails = new Error('the disk is full');
     should((await refusalOf(service.answered(CASE, ACCEPT, 'an1', true))).message).equal('the disk is full');
@@ -391,6 +398,7 @@ describe('no review can run here: what the owner’s press does', () => {
     const { world, service } = rig();
     await service.wrote(id, 'which button?', 'an1');
     should(world.told[0]?.text).containEql('which button?');
+    should(world.told[0]).have.property('start', true);
   });
 });
 

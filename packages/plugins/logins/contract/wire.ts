@@ -1408,8 +1408,9 @@ export const EnvironmentLoginTemplateSchema = z.discriminatedUnion('kind', [
     opencode: OpencodeHalfSchema.optional(),
   }),
   /**
-   * A login whose file is not a clean, checked version in effect (it is invalid, a loosening edit of it is held, or a
-   * variable holds something that looks like a raw secret): its NAME and its variable NAMES only, never a value.
+   * A login a variable of whose version IN EFFECT holds something that looks like a raw secret (a broken file keeps its last
+   * good version, and an edit that waits for the owner keeps the tighter one: both go on giving that version): its NAME and
+   * its variable NAMES only, never a value.
    */
   z.strictObject({
     kind: z.literal('withheld'),

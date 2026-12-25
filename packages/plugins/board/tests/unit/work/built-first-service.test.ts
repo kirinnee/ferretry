@@ -67,6 +67,7 @@ const world = (work: Partial<WorkBlock> = { stage: 'triage' }, over: Partial<Tas
   const heard = { notes: [] as string[], told: [] as string[], raised: [] as string[], closed: [] as string[] };
   const warned: string[] = [];
   const keys: string[] = [];
+  const starts: boolean[] = [];
   const ports: BuiltFirstPorts = {
     ferret: async () => now.who,
     boardOn: async () => now.boardOn,
@@ -93,13 +94,15 @@ const world = (work: Partial<WorkBlock> = { stage: 'triage' }, over: Partial<Tas
       return now.his;
     },
     note: async (_id, text) => void heard.notes.push(text),
-    tell: async (_ferret, text, key) => {
+    tell: async (_ferret, text, key, about) => {
+      expect(about.task).toBe(ID);
       heard.told.push(text);
+      starts.push(about.start);
       keys.push(key);
     },
     warn: message => void warned.push(message),
   };
-  return { now, heard, warned, keys, service: new BuiltFirstService(ports) };
+  return { now, heard, warned, keys, starts, service: new BuiltFirstService(ports) };
 };
 const QUIET = { notes: [], told: [], raised: [], closed: [] };
 
@@ -308,6 +311,8 @@ describe('the owner’s answer', () => {
     expect(await w.service.answered(asked, LEAVE_OPEN, 'a1', true)).toBe('applied');
     expect(w.heard.notes).toEqual(['the owner leaves it as it is: nobody else has looked at it']);
     expect(w.heard.told).toEqual(['The owner leaves &F1 as it is. Raise no item about it.']);
+    // A word, no work: a lead that ended is not started for it.
+    expect(w.starts).toEqual([false]);
   });
 
   test('“Have it reviewed”: the lead gets the steps, unless the task moved on or nobody can say what is missing', async () => {
@@ -315,6 +320,7 @@ describe('the owner’s answer', () => {
     expect(await w.service.answered(asked, REVIEW_IT, 'a1', true)).toBe('applied');
     expect(w.heard.told[0]).toStartWith('The owner wants somebody else to look at &F1.');
     expect(w.heard.told[0]).toContain('fy task spec F1');
+    expect(w.starts).toEqual([true]);
 
     const moved = world(PLANNED);
     const unread = world();
@@ -330,6 +336,7 @@ describe('the owner’s answer', () => {
       const w = world({ stage: 'triage' }, { assignee });
       await w.service.wrote(ID, 'show it first', 'a1');
       expect(w.heard.told).toEqual(['The owner wrote about &F1, which nobody else has looked at: show it first']);
+      expect(w.starts).toEqual([true]);
     }
     const gone = world();
     gone.now.task = undefined;

@@ -18,7 +18,7 @@ import { GitChangeRead } from './adapters/change-read.ts';
 import { ConversationLedger } from './adapters/owner-said.ts';
 import { AsksSpecAsks } from './adapters/spec-asks.ts';
 import type { UnreviewedAsks } from './adapters/unreviewed-asks.ts';
-import { type BoardCaller, effectiveAssignee, type TranscriptEvent } from './lib/board/index.ts';
+import { type AlertAbout, type BoardCaller, effectiveAssignee, type TranscriptEvent } from './lib/board/index.ts';
 import { KeyedSerial } from './lib/projects/serial.ts';
 import { BuiltFirstService, parseBuiltFirstEntry, type TurnFerret } from './lib/work/built-first-service.ts';
 import { type ItemApplied, LEAVE_OPEN, REVIEW_IT } from './lib/work/no-review-service.ts';
@@ -58,7 +58,7 @@ export interface BuiltFirstNeeds {
     readonly beforeMove: (id: TaskId, request: WorkStageRequest, caller: BoardCaller) => Promise<void>;
   };
   readonly note: (id: TaskId, text: string, requestId: string) => Promise<void>;
-  readonly tell: (ferret: string, text: string, key: string) => Promise<void>;
+  readonly tell: (ferret: string, text: string, key: string, about: AlertAbout) => Promise<void>;
   readonly warn: (message: string) => void;
 }
 
