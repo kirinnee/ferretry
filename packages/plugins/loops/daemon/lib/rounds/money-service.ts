@@ -1102,6 +1102,7 @@ export class MoneyService implements RoundMoney {
       }
       this.#blind.warnOnce(what, what, { ...detail, error: String(error) });
     };
+    console.log('DBGT enter', this.#blind.episodeKey ?? '-', this.#scanned);
     const active = await this.deps.runs.active();
     // Only what the last good read shows: a run that ended long ago must not stand in an item, nor be its "first" run.
     this.#known.clear();
@@ -1122,6 +1123,7 @@ export class MoneyService implements RoundMoney {
       } catch (error) {
         failed('the last good look could not be read; no earlier blind stop is looked for', error);
       }
+    console.log('DBGT settle', this.#blind.episodeKey ?? '-', active.length);
     await this.settleBlind(active, failed);
     let held: Awaited<ReturnType<MoneyStore['heldRuns']>> = [];
     try {
