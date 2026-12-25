@@ -1,0 +1,28 @@
+import { execSync } from "node:child_process"; import { spawn } from "node:child_process";
+// PR 4804 walk (rows 1-8 by command). Made-up sign-ins only; the company is company.ts in this network space.
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { join } from 'node:path';
+import { HOME, USER_HOME, PROJ, U, call, fy, prepWorld, run, say, sleep, startDaemon, stopDaemon, envFor } from "./lib.ts";
+const TREE = process.env.UT_TREE_KEY as string;
+const out = (s: string): void => console.log(s);
+const FYV = (args: string[], input?: string): { code: number; text: string } => { const r = fy(TREE, args, input); return { code: r.code, text: (r.out + r.err).replace(/\s+/g, ' ').trim() }; };
+const step = (label: string, args: string[], max = 600, input?: string): string => { const r = FYV(args, input); out(`  ${label}: rc=${r.code} ${r.text.slice(0, max)}`); return r.text; };
+prepWorld();
+let up = await startDaemon('j1', TREE); out(`daemon ready=${up.ready}`); if (!up.ready) process.exit(2);
+mkdirSync(join(HOME, 'config'), { recursive: true }); writeFileSync(join(HOME, 'config', 'connections.yaml'), 'relay:\n  - source: discovery\n    enabled: false\ntunnel:\n  enabled: false\nwebrtc:\n  enabled: false\n');
+await stopDaemon('SIGTERM'); await sleep(1500); up = await startDaemon('j1b', TREE); out(`restarted ready=${up.ready}; relay lines: ` + readFileSync(join(HOME, 'logs', 'fyd.log'), 'utf8').split('\n').filter(l => /relay/i.test(l)).slice(-3).join(' || ').slice(0, 300));
+step('config --help', ['config', '--help'], 1500);
+step('config confirm --help', ['config', 'confirm', '--help'], 900);
+step('config status (before)', ['config', 'status'], 500);
+step('secret set', ['secret', 'set', 'JEV_API_KEY'], 200, 'sk-example-not-a-key\n');
+out('  GET warden settings: ' + JSON.stringify(await call('GET', '/v1/warden/settings')).slice(0, 700));
+out('  GET warden status: ' + JSON.stringify(await call('GET', '/v1/warden/status')).slice(0, 500));
+const WY = `jev:\n  key: \${secret:JEV_API_KEY}\ndecisionApi:\n  enabled: true\nlayers:\n  jev: true\n  llm: true\ncaps:\n  jevUsdPerDay: 0.5\n  investigationUsdPerDay: 2\n`;
+writeFileSync(join(HOME, 'config', 'warden.yaml'), WY); await sleep(5000);
+out('  file on disk now: ' + readFileSync(join(HOME, 'config', 'warden.yaml'), 'utf8').replace(/\n/g, ' ⏎ '));
+step('config status (after the write)', ['config', 'status'], 900);
+step('config check', ['config', 'check'], 900);
+step('config confirm (list)', ['config', 'confirm'], 2500);
+out('  GET warden settings (held?): ' + JSON.stringify(await call('GET', '/v1/warden/settings')).slice(0, 900));
+out('W80A DONE');
