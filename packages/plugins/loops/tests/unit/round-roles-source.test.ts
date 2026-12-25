@@ -30,6 +30,19 @@ describe('the round roles Loops gives the board', () => {
     await expect(source.liveRoles(new Set(['f0']))).rejects.toThrow('full');
   });
 
+  test('says one runtime is all there is only when it was read, and nothing when nobody gave it the runtimes', async () => {
+    const rounds = { unendedRoles: async () => [] as never };
+    const asked = async (names: readonly string[]) => await roundRolesSource(rounds, async () => names).oneRuntime?.();
+    expect(await asked([])).toBe(true);
+    expect(await asked(['claude-a'])).toBe(true);
+    expect(await asked(['claude-a', 'codex-b'])).toBe(false);
+    expect(roundRolesSource(rounds).oneRuntime).toBeUndefined();
+    const down = roundRolesSource(rounds, async () => {
+      throw new Error('Runtimes is off');
+    });
+    await expect(down.oneRuntime?.() as Promise<boolean>).rejects.toThrow('Runtimes is off');
+  });
+
   test('lets a store failure through for the board to read as unknown capacity', async () => {
     const source = roundRolesSource({
       unendedRoles: async () => {

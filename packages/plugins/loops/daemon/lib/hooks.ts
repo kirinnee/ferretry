@@ -14,9 +14,11 @@ export function buildHooks(input: {
   readonly runner: { stopRun(run: RoundRunRow, reason: string): Promise<void> };
   /** The ids of the tasks whose watch is active. */
   readonly activeWatches: () => Promise<readonly string[]>;
+  /** The names of the machine's runtimes; it throws when they cannot be read. */
+  readonly runtimes?: () => Promise<readonly string[]>;
 }) {
   return {
-    'board.round-roles': () => [{ id: 'loops', item: roundRolesSource(input.rounds) }],
+    'board.round-roles': () => [{ id: 'loops', item: roundRolesSource(input.rounds, input.runtimes) }],
     'board.work-dispatch': () => [
       {
         id: 'loops',
