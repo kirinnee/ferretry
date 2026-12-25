@@ -70,7 +70,7 @@ test('a stop that was decided but could not be written is written when the datab
   w.store.stop = stop;
   await w.money.tick();
   const stops = await w.store.stops();
-  console.log('DBG2', items.length, JSON.stringify(stops.map(x => x.key)), JSON.stringify((await w.store.run('F12', 1))?.stopKey));
+  console.log('DBG2', JSON.stringify(said), items.length, JSON.stringify(stops.map(x => x.key)), JSON.stringify((await w.store.run('F12', 1))?.stopKey));
   expect(stops).toHaveLength(1);
   // One item for one thing: the written stop has the key of the item raised from memory.
   expect(items).toHaveLength(1);
@@ -95,7 +95,7 @@ test('blind for six minutes: every stamped member stops, ONE item; the lead and 
   fix();
   await w.money.tick();
   const stops = await w.store.stops();
-  console.log('DBG2', items.length, JSON.stringify(stops.map(x => x.key)), JSON.stringify((await w.store.run('F12', 1))?.stopKey));
+  console.log('DBG2', JSON.stringify(said), items.length, JSON.stringify(stops.map(x => x.key)), JSON.stringify((await w.store.run('F12', 1))?.stopKey));
   expect(stops).toHaveLength(1);
   expect(stops[0]?.scope).toBe('unknown');
   expect(stops[0]?.key).toBe(items[0]?.key);
@@ -152,7 +152,7 @@ test('a restart while blind: the memory is gone, the members are stopped, and th
   w.r.fakes.advance(120_000);
   await again.tick();
   const stops = await w.store.stops();
-  console.log('DBG2', items.length, JSON.stringify(stops.map(x => x.key)), JSON.stringify((await w.store.run('F12', 1))?.stopKey));
+  console.log('DBG2', JSON.stringify(said), items.length, JSON.stringify(stops.map(x => x.key)), JSON.stringify((await w.store.run('F12', 1))?.stopKey));
   expect(stops).toHaveLength(1);
   expect(stops[0]?.scope).toBe('unknown');
   expect((await w.store.run(w.run.task, w.run.generation))?.stopKey).toBe(stops[0]?.key);
@@ -252,7 +252,7 @@ test('12b: Usage cannot be read and the looks come every 15 s: the run stops wit
     await w.money.tick();
   }
   const stops = await w.store.stops();
-  console.log('DBG2', items.length, JSON.stringify(stops.map(x => x.key)), JSON.stringify((await w.store.run('F12', 1))?.stopKey));
+  console.log('DBG2', JSON.stringify(said), items.length, JSON.stringify(stops.map(x => x.key)), JSON.stringify((await w.store.run('F12', 1))?.stopKey));
   expect(stops).toHaveLength(1);
   expect(stops[0]?.scope).toBe('unknown');
 });
@@ -268,7 +268,7 @@ async function blindTime(w: World, reason = 'database or disk is full'): Promise
 
 test('dominik 1: blind, back, Go on, blind again: a second item, a second stop, a second Go on', async () => {
   const w = await moneyWorld();
-  const { items } = listen(w);
+  const { items, said } = listen(w);
   const facts = await w.deps.facts('F12');
   w.deps.facts = async () => ({ ...facts!, specVersion: 1, specDigest: '1:invented', specApproved: true });
   await w.add('builder', 0.5);
@@ -287,7 +287,7 @@ test('dominik 1: blind, back, Go on, blind again: a second item, a second stop, 
   expect(items.map(item => item.key)).toHaveLength(2);
   expect(items[1]?.key).not.toBe(items[0]?.key);
   const stops = await w.store.stops();
-  console.log('DBG2', items.length, JSON.stringify(stops.map(x => x.key)), JSON.stringify((await w.store.run('F12', 1))?.stopKey));
+  console.log('DBG2', JSON.stringify(said), items.length, JSON.stringify(stops.map(x => x.key)), JSON.stringify((await w.store.run('F12', 1))?.stopKey));
   expect(stops).toHaveLength(2);
   expect((await w.store.run('F12', 1))?.stopKey).toBe(stops[1]?.key);
 });
