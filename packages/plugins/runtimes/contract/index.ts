@@ -14,6 +14,7 @@ import {
 } from '@ferretry/kernel/contract';
 import { z } from 'zod';
 import { FerretsPort, HarnessKeySchema, RUNTIME_CHANNELS } from '@ferretry/core-ferrets/contract';
+import { profileFileAgentHeld, runtimeFileAgentHeld } from './agent-hold.ts';
 import { RuntimeLabelSchema } from './label.ts';
 import { configDef } from './config-def.ts';
 import {
@@ -213,6 +214,7 @@ export const RUNTIME_ITEMS = configDef(
     schema: RuntimeFileSchema,
     axis: 'configure',
     loosens: runtimeFileLoosens,
+    heldForAgents: runtimeFileAgentHeld,
     originKey: true,
   }),
 );
@@ -225,6 +227,7 @@ export const PROFILE_ITEMS = configDef(
     schema: ProfileFileSchema,
     axis: 'configure',
     loosens: neverLoosens,
+    heldForAgents: profileFileAgentHeld,
     originKey: true,
   }),
 );
