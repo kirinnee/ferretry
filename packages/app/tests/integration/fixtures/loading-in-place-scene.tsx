@@ -5,10 +5,11 @@
  * DEEPER box (the loader's parent is not the panel's root: a list pane inside a column, as the Processes and Files tabs draw it).
  *
  *   ?theme=<family>-<mode>   the theme the page is drawn in
- *   ?case=side|free|deep|page|long    which box (`long`: the PAGE loader, with the sentence of a long wait after 600 ms)
+ *   ?case=side|free|deep|page|long    which box (`long`: the PAGE loader; `window.fyLongWait()` brings the sentence of a long wait)
  *   ?done=1                  the read has answered: the content stands where the loader was (for the "nothing jumps" check)
  *   ?slow=1                  a fake slow answer: the loader stays up for the picture (no timer ends it)
  */
+import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { LongWait } from '../../../src/shell/long-wait.tsx';
 import { Loading } from '../../../src/ui/loading.tsx';
@@ -90,14 +91,18 @@ const PageBox = () => (
   </main>
 );
 
-/** A page whose own code does not come: the page loader, and the sentence with its button once the wait is long. */
-const LongPage = () => (
-  <main data-box="" style={{ display: 'flex', flexDirection: 'column', height: '70vh', overflowY: 'auto' }}>
-    <Loading className="fy-loading--fill" kind="page" label="Loading Conversation…">
-      <LongWait afterMs={600} label="Loading Conversation…" />
-    </Loading>
-  </main>
-);
+/** A page whose own code does not come: the page loader, and the sentence with its button when the test says the wait is long (no clock). */
+const LongPage = () => {
+  const [long, setLong] = useState(false);
+  Object.assign(window, { fyLongWait: () => setLong(true) });
+  return (
+    <main data-box="" style={{ display: 'flex', flexDirection: 'column', height: '70vh', overflowY: 'auto' }}>
+      <Loading className="fy-loading--fill" kind="page" label="Loading Conversation…">
+        {long ? <LongWait afterMs={0} label="Loading Conversation…" /> : null}
+      </Loading>
+    </main>
+  );
+};
 
 const root = document.getElementById('root');
 if (root !== null)

@@ -153,6 +153,7 @@ it('a first read is a loader in the middle of its part, at 390 and 1280', async 
       const alone = await still();
       expect(alone).not.toContain(null);
       expect(await page.locator('[data-long-wait]').count()).toBe(0);
+      await page.evaluate(() => (window as unknown as { fyLongWait: () => void }).fyLongWait());
       await page.waitForSelector('[data-long-wait] button');
       expect(await still()).toEqual(alone);
     });
