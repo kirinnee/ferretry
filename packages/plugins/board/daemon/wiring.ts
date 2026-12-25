@@ -187,6 +187,8 @@ export interface BoardWorld {
   readonly ferretArchived: (payload: unknown) => Promise<number>;
   readonly lines: (ferret: string) => Promise<readonly SitrepLine[]>;
   readonly heldBy: (ferret: string) => Promise<readonly TaskView[]>;
+  /** When the sweep last reminded each open task's ferret (`BoardApi.remindedAt`). */
+  readonly remindedAt: () => Promise<Readonly<Record<string, string>>>;
   /** Every open orphaned task, from one snapshot (`BoardApi.orphanedCards`). */
   readonly orphanedCards: () => Promise<OrphanedTasks>;
   /** The task a ferret works on, when it is on this machine (`BoardApi.focusOf`). Not-found is `undefined`. */
@@ -768,6 +770,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       return note === undefined ? tasks : [...tasks, note];
     },
     heldBy,
+    remindedAt: async () => (await sweepMemory.read()).nudged,
     orphanedCards: async () => {
       const { views } = await service.orphanedCards();
       return { cards: views };

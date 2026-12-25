@@ -35,6 +35,7 @@ const board = (stuck: () => readonly TaskView[], cardOf: (id: string) => TaskVie
       if (property === 'card') return async (id: string) => cardOf(id);
       if (property === 'orphanedCards') return async () => ({ cards: [] });
       if (property === 'cardWaits') return async () => [];
+      if (property === 'remindedAt') return async () => ({});
       return async () => undefined;
     },
   });

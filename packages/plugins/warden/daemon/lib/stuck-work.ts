@@ -111,6 +111,11 @@ export interface StuckPlanInput {
   readonly tasks: readonly TaskView[];
   /** Remembered tasks the board no longer calls stale whose card has NOT moved (`stuck-unmoved.ts`): kept, and said nothing new about. */
   readonly held: readonly TaskView[];
+  /**
+   * Tasks the board's sweep reminded whose card has not moved since (`stuck-unmoved.ts`), though the board no longer calls them
+   * stale: a ferret that answers its reminder at once wakes within seconds. They go through the steps like a stale task.
+   */
+  readonly woken: readonly TaskView[];
   /** Every open agenda item that rests on its ferret and is not snoozed. */
   readonly items: readonly RestingItem[];
   /** Every session this daemon holds, live and finished. */
@@ -151,10 +156,10 @@ const withoutListed = ({ listed: _listed, ...kept }: StuckSeen): StuckSeen => ke
 /** The ferret a task is for: its assignee, else its owner (Board's rule). */
 const taskFerret = (view: Pick<TaskView, 'owner' | 'assignee'>): string => view.assignee ?? view.owner;
 
-const stuckTasks = (tasks: readonly TaskView[], held: boolean): readonly Stuck[] =>
+const stuckTasks = (tasks: readonly TaskView[], held: boolean, woken = false): readonly Stuck[] =>
   tasks.flatMap(view => {
     const periodMs = workLaneStaleAfterMs(view.lane);
-    if ((!held && view.activity !== 'stale') || periodMs === null) return [];
+    if ((!held && !woken && view.activity !== 'stale') || periodMs === null) return [];
     return [
       {
         key: `task:${view.id}`,
@@ -294,6 +299,7 @@ export function planStuckWork(input: StuckPlanInput): StuckPlan {
   for (const thing of [
     ...stuckTasks(input.tasks, false),
     ...stuckTasks(input.held, true),
+    ...stuckTasks(input.woken, false, true),
     ...stuckItems(input.items),
   ]) {
     const remembered = input.memory?.things[thing.key];

@@ -44,6 +44,7 @@ const plan = (over: Partial<StuckPlanInput> & { readonly minutes: number }) =>
   planStuckWork({
     tasks: [],
     held: [],
+    woken: [],
     items: [],
     fleet: [withParent('lead'), lead],
     memory: undefined,
@@ -385,6 +386,19 @@ describe('stuck work: a card whose ferret only woke for a reminder is not forgot
     should(moved.tell).be.empty();
     should(moved.list).be.empty();
     should(moved.memory.things['task:F1']).eql({ since: at(3 * PERIOD) });
+  });
+
+  it('should take a task the board reminded as a new thing, and tell its lead after two periods like a stale one', () => {
+    // Arrange
+    const first = plan({ minutes: 60, woken: [quiet()], memory: memoryOf({}) });
+
+    // Act
+    const due = plan({ minutes: 60 + 2 * PERIOD, woken: [quiet()], memory: first.memory });
+
+    // Assert
+    should(first.memory.things['task:F1']).eql({ since: at(60) });
+    should(first.tell).be.empty();
+    should(due.tell.map(tell => tell.sessionId)).eql(['lead']);
   });
 
   it('should say a held row has not moved "since at least" the first sight, never the slid-forward last touch', () => {

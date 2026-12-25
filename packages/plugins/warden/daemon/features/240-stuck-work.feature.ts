@@ -38,6 +38,10 @@ export default {
         } while (cursor !== undefined);
         return tasks;
       },
+      reminded: async () => {
+        const board = host.board();
+        return board === undefined ? {} : await board.remindedAt();
+      },
       unmoved: async remembered => {
         const board = host.board();
         if (board === undefined) return [];
