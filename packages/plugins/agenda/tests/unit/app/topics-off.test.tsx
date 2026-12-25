@@ -74,7 +74,7 @@ const draw = async (says: Says, view: ReactNode, others: readonly string[] = [])
 
 const TOPIC = row(40, { type: 'topic', title: 'Release', from: 'lead' });
 
-const places = async (says: Says, place: Place, page?: unknown) => {
+const places = async (says: Says, place: Place, page?: unknown, others: readonly string[] = []) => {
   const world = placesWorld({
     open: [row(1, { type: 'agenda', waiting: 'owner', title: 'Ship it' })],
     topics: [TOPIC],
@@ -104,6 +104,7 @@ const places = async (says: Says, place: Place, page?: unknown) => {
       place={place}
       runtime={tableOf(world).runtime}
     />,
+    others,
   );
   return { root, world };
 };
@@ -159,6 +160,49 @@ describe('the places while topics are off', () => {
       );
       expect(topicReads(world)).toBeGreaterThan(0);
     });
+});
+
+describe('the search box while Tasks are off', () => {
+  const searched = async (says: Says, others: readonly string[]) => {
+    const { root, world } = await places(says, 'inbox', undefined, others);
+    world.daemon.routes = {
+      ...world.daemon.routes,
+      'GET /v1/search': () => ({ hits: [], total: 0, indexed: { cards: 0, asks: 0 } }),
+    };
+    const box = root.querySelector('[data-place-search] input') as HTMLInputElement;
+    await typeInto(box, 'ship');
+    await new Promise(resolve => setTimeout(resolve, 600));
+    await spin();
+    const asked = world.daemon.asked.filter(each => each.route === 'GET /v1/search').at(-1)?.query;
+    return {
+      root,
+      box,
+      asked,
+      kinds: [...root.querySelectorAll('[data-search-filter^="kind:"]')].map(each => each.textContent),
+    };
+  };
+
+  it('names no task, has no filter for them and asks for none', async () => {
+    const { root, box, asked, kinds } = await searched('on', ['board']);
+    expect(box.placeholder).toBe('Search agendas and topics');
+    expect(kinds).toEqual([]);
+    expect(root.querySelector('[data-search-filters]')?.textContent?.toLowerCase()).not.toContain('task');
+    expect(asked?.kind).toBe('ask');
+  });
+
+  it('speaks of agendas alone with Topics off too', async () => {
+    const { box, asked } = await searched('off', ['board']);
+    expect(box.placeholder).toBe('Search agendas');
+    expect(asked?.kind).toBe('ask');
+  });
+
+  it('is as it was with both on: every kind, and no kind asked for', async () => {
+    const { box, asked, kinds } = await searched('on', []);
+    expect(box.placeholder).toBe('Search agendas, topics and tasks');
+    expect(kinds).toEqual(['All', 'Agendas and topics', 'Tasks']);
+    expect(asked).toBeDefined();
+    expect(asked?.kind).toBeUndefined();
+  });
 });
 
 describe('an old link to a topic', () => {
