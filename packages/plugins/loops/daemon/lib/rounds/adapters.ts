@@ -9,6 +9,7 @@ import { clipLines } from '@ferretry/core-asks/contract/v2';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { PullsApi } from '@ferretry/plugin-pulls/contract';
 import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
+import type { RuntimeHere } from './round-roles-source.ts';
 import type { PlacementApi } from '@ferretry/plugin-terminals/contract';
 import type { ChildHandle, Clock, RootHandle, SpawnPort } from '@ferretry/kernel/contract';
 import { createHash } from 'node:crypto';
@@ -21,6 +22,7 @@ import {
 } from '../../../contract/index.ts';
 import type { Reconciler } from '../reconcile.ts';
 import { leadStandingOf } from '../lead-standing.ts';
+import { ownerWordsOf } from './owner-words.ts';
 import type {
   CommandResult,
   CommandSnapshot,
@@ -99,6 +101,12 @@ export function boardAdapter(board: () => BoardApi | undefined): RoundBoard {
     facts: async task => {
       const view = await present('the Board', board()).card(task as never);
       return view === undefined ? undefined : factsOf(view);
+    },
+    words: async task => {
+      const api = present('the Board', board());
+      const view = await api.card(task as never);
+      if (view === undefined) throw new Error(`${task} is gone from the board`);
+      return await ownerWordsOf(view, async id => await api.card(id));
     },
     // The outcome is the BOARD's to apply, through its own stage rules (waits, deadline, spec version). A Board that is off, or one
     // without the round operations, THROWS: the outbox row stays owed and is tried again, never read as "refused".
@@ -179,6 +187,10 @@ export const makersAdapter = (runtimes: () => RuntimesApi | undefined): RoundMak
     return view === undefined ? undefined : (view.models?.catalog.id ?? view.harness);
   },
 });
+
+/** Every runtime on this machine and whether it can launch now; it throws while Runtimes is off or cannot say. */
+export const runtimesHere = async (runtimes: () => RuntimesApi | undefined): Promise<readonly RuntimeHere[]> =>
+  (await present('Runtimes', runtimes()).list()).map(each => ({ name: each.id, usable: each.launch.available }));
 
 // ── waking a ferret ─────────────────────────────────────────────────────────────────────────────────────────────────────
 

@@ -9,6 +9,7 @@ import {
 } from '@ferretry/kernel/contract';
 import { type DaemonContext, type DaemonHalf, implementDaemon, perNeeder } from '@ferretry/kernel/manifest';
 import { createStartGate } from './lib/ferrets/start-gate.ts';
+import { TypedTexts } from './lib/ferrets/typed-texts.ts';
 import { lazyReservations } from './lib/ferrets/reservations.ts';
 import { archivedAccess, revivingService } from './lib/registry/archived-access.ts';
 import { afterLineageReconcile, retryLineage } from './lib/registry/lineage-retry.ts';
@@ -213,6 +214,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     loaded: async () => await ready(),
     harnessOf,
     processIdentityOf: async ferret => await late.processIdentity?.(ferret),
+    startReport: message => log.info(message),
   });
   // Sync answers fail closed until records load. A roster missing any record or details file is not whole.
   // `hydrated` answers immediately: never clear a ferret's state on the strength of an incomplete roster.
@@ -639,6 +641,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   // What a feature builds that this composition's ports reach lazily: the turn watch's wake-up, the managed worktrees and
   // the moves. Assigned when the features register, read only when a call is made.
   const late: LateBindings = {};
+  const typedTexts = new TypedTexts(() => kernel.clock.nowMs());
   late.tailLook = tails.look;
   late.processIdentity = async ferret => await (await service.harness(ferret))?.processIdentity?.();
   const lateOf = <T>(held: T | undefined, feature: string): T => {
@@ -791,7 +794,10 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
           }
         : await found.login(login, harness);
     },
-    launchParts: () => hooks.contributions(LaunchParts).map(contribution => contribution.item),
+    launchParts: () => [
+      ...hooks.contributions(LaunchParts).map(contribution => contribution.item),
+      ...(late.ownKill === undefined ? [] : [late.ownKill]),
+    ],
     daemonPath: () => kernel.hostFacts.launchGuard().searchPath,
     launchFailed: (step, errorClass) => log.warn('a launch failed', { step, error: errorClass }),
     // The kind that HOLDS the login answers (`LoginKind.holds`): no kind trial, no caught throw. Each failure is a
@@ -897,7 +903,8 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     // The folder the ferret will really work in, judged by the kernel's identity fence (a work folder or a link swapped
     // in after the route's check lands here).
     stateHomeHolding: async path => await kernel.paths.stateHomeHolding(path),
-    delivered: ferret => {
+    delivered: (ferret, text) => {
+      if (text !== undefined) typedTexts.remember(ferret, text);
       late.wakeTurnWatch?.(ferret);
       tails.refresh(ferret);
     },
@@ -907,6 +914,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       followStatus(payload.ferret, payload.state, 'lifecycle');
       if (payload.state === 'stopped') {
         transcripts.forget(payload.ferret);
+        typedTexts.forget(payload.ferret);
         removeEnvironment(payload.ferret);
       }
       hooks.observe(FerretChanged, payload);
@@ -1289,6 +1297,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     transcripts,
     followStatus,
     removeEnvironment,
+    typedTexts,
     parkedFile,
     sessionFilesystemOf,
     sessionGit,
@@ -1319,6 +1328,8 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   launch.seal();
 
   return {
+    // Ferretry's own pkill and killall come first for every ferret (the `own-kill` feature fills it in).
+    doctor: { 'own-kill': async () => await late.ownKillDoctor?.() },
     provides: {
       ferrets: perNeeder(needer => ({
         ...ferretsPort(service, needer.id, startGate),

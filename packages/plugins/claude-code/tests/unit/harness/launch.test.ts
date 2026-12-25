@@ -217,6 +217,33 @@ describe('homeText', () => {
       should(overlayOf({})).not.have.property('autoCompactWindow');
     });
 
+    it('writes a model part as the home’s own `model`, over the settings items, and never into the overlay a project cannot beat', () => {
+      const settings = new Map([['mine', { settings: { model: 'opus[1m]', cleanupPeriodDays: 9 } }]]) as never;
+      const text = homeText({ ...base, settings, parts: [{ kind: 'model', model: 'claude-opus-5-6[1m]' }] });
+      should(JSON.parse(text.settings)).match({ model: 'claude-opus-5-6[1m]', cleanupPeriodDays: 9 });
+      should(JSON.parse(text.overlay)).not.have.property('model');
+      // With no part (a resume, another company's key) the person's own settings stand as they are.
+      should(JSON.parse(homeText({ ...base, settings, parts: [] }).settings).model).equal('opus[1m]');
+    });
+
+    it('leaves the model part out where the settings themselves turn a cloud on, and only there', () => {
+      const modelWith = (value: string, tokenLogin = false) =>
+        JSON.parse(
+          homeText({
+            ...base,
+            settings: new Map([
+              ['mine', { settings: { model: 'mine', env: { CLAUDE_CODE_USE_BEDROCK: value } } }],
+            ]) as never,
+            parts: [{ kind: 'model', model: 'claude-opus-5-6' }],
+            tokenLogin,
+          }).settings,
+        ).model;
+      should(modelWith('1')).equal('mine');
+      for (const off of ['', '0', 'false']) should(modelWith(off)).equal('claude-opus-5-6');
+      // A token launch turns the cloud off itself, so the runtime's default counts there.
+      should(modelWith('1', true)).equal('claude-opus-5-6');
+    });
+
     it('carries fast mode and the compaction trigger together in the one overlay, and into no other file; env parts are not in it', () => {
       const text = homeText({
         ...base,

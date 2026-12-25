@@ -9,6 +9,7 @@ import { FetchedPanel, FetchedView, inListOrder, useWalledPanels } from '../load
 import { FrameViewSchema } from '../plugin-kit/frame-view.ts';
 import { useOptionalShell, useRuntimeVersion, useShell, WithoutShell } from './context.tsx';
 import { useDaemonChooser } from './daemon-chooser.tsx';
+import { LongWait } from './long-wait.tsx';
 import { identityOf, WithPluginIdentity } from './plugin-identity.tsx';
 import { WithViewPlace } from './view-place.tsx';
 
@@ -39,9 +40,22 @@ export function ShellLine({
  * tab) is the whole area the person is looking at, so it draws the page animation — once, because only one is on
  * screen. Anything smaller (a panel in a slot, a renderer) draws NOTHING of its own and tells the shell's one top bar
  * instead: ten panels waiting on the same daemon are one bar, never ten stacked lines.
+ * `code`: a page waiting for its own code has no answer that could fail, so it says when the wait is long ({@link LongWait}).
  */
-function Waiting({ page, label }: { readonly page: boolean; readonly label: string }) {
-  return <Loading className="fy-loading--fill" kind={page ? 'page' : 'bar'} label={label} />;
+function Waiting({
+  page,
+  label,
+  code = false,
+}: {
+  readonly page: boolean;
+  readonly label: string;
+  readonly code?: boolean;
+}) {
+  return (
+    <Loading className="fy-loading--fill" kind={page ? 'page' : 'bar'} label={label}>
+      {page && code ? <LongWait label={label} /> : null}
+    </Loading>
+  );
 }
 
 /**
@@ -85,7 +99,7 @@ export class ViewBoundary extends Component<
       <Suspense
         fallback={
           fallback === undefined ? (
-            <Waiting page={this.props.page === true} label={`Loading ${this.props.title}…`} />
+            <Waiting code page={this.props.page === true} label={`Loading ${this.props.title}…`} />
           ) : (
             fallback
           )

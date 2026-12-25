@@ -75,6 +75,28 @@ describe('ConfigPort.remove with refuseIfHeld', () => {
     expect(h.files.held()).toHaveLength(1);
   });
 
+  test('takesBack: the very version the caller made is removed without a question, and only that one', async () => {
+    const h = judged(false);
+    const port = h.files.port('logins');
+    const back = async (ifMatch?: string) =>
+      await port.remove(loginsDef, 'work', {
+        refuseIfHeld: true,
+        takesBack: true,
+        ...(ifMatch === undefined ? {} : { ifMatch }),
+      });
+    await h.files.write('logins', loginsDef, 'work', 'budget: 5\n');
+    // No version named: judged like every removal.
+    expect(await back()).toMatchObject({ kind: 'refused', reason: 'would_hold' });
+    // An edit waits: the version on the disk is not the one in effect.
+    await h.files.write('logins', loginsDef, 'work', 'budget: 9\n');
+    expect(h.files.held()).toHaveLength(1);
+    expect(await back(await port.etag(loginsDef, 'work'))).toMatchObject({ kind: 'refused', reason: 'would_hold' });
+    await h.files.write('logins', loginsDef, 'work', 'budget: 5\n');
+    const asked = h.asked.length;
+    expect(await back(await port.etag(loginsDef, 'work'))).toEqual({ kind: 'written', etag: 'absent', loosened: [] });
+    expect([h.asked.length - asked, h.files.held(), port.collection(loginsDef).has('work')]).toEqual([0, [], false]);
+  });
+
   test('a stale ifMatch is still a conflict, before any judgement', async () => {
     const h = judged(false);
     await h.files.write('logins', loginsDef, 'work', 'budget: 5\n');
