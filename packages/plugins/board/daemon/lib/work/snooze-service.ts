@@ -3,7 +3,7 @@
  * answers the task to write or throws the refusal.
  *
  * A snooze delays work, so it may not be a quiet way around the owner: a ferret needs the owner's own words for a task the owner asked
- * for, and may never put one to sleep for longer than two weeks. Built work does not sleep: it is proved and released all the same.
+ * for and for a sleep longer than two weeks, and those words are looked up in what the owner really wrote ({@link requireOwnerSaid}). Built work does not sleep: it is proved and released all the same.
  */
 import {
   formatTaskRef,
@@ -16,7 +16,7 @@ import {
   type WorkSnooze,
   workLaneOfTask,
 } from '../../../contract/index.ts';
-import { BoardError } from '../board/errors.ts';
+import { BoardError, BoardUnavailableError } from '../board/errors.ts';
 import { taskAskedBy } from '../board/origin.ts';
 
 type SnoozeRequest = Extract<TaskActionRequest, { action: 'snooze' }>;
@@ -35,12 +35,51 @@ const requireFerretMay = (task: Task, request: SnoozeRequest, now: number): void
   if ((task.askedBy ?? taskAskedBy(task)) === 'person' && request.asked === undefined)
     throw new BoardError(
       'forbidden',
-      `the owner asked for ${ref}: say with --asked which words of the owner put it off and where they said them, or use \`fy task depend\` for work it needs, or ask the owner`,
+      `the owner asked for ${ref}: quote with --asked the owner's own words that put it off, or use \`fy task depend\` for work it needs, or ask the owner`,
     );
   // The first end wakes it, so the nearest time is the longest it can sleep.
   const nearest = Math.min(...request.ends.flatMap(timeOf));
-  if (Number.isFinite(nearest) && nearest - now > MAX_FERRET_SNOOZE_MS)
-    throw new BoardError('forbidden', `${ref} would sleep longer than 14 days: ask the owner`);
+  if (request.asked === undefined && Number.isFinite(nearest) && nearest - now > MAX_FERRET_SNOOZE_MS)
+    throw new BoardError(
+      'forbidden',
+      `${ref} would sleep longer than 14 days: quote with --asked the owner's own words that say so, or ask the owner`,
+    );
+};
+
+/** Reads whether `quote` stands in a message the owner wrote to `ferret` about the task. Rejects when that cannot be read. */
+export type OwnerSaid = (ferret: string, task: Task, quote: string) => Promise<boolean>;
+
+/**
+ * The words a ferret names as the owner's must stand in a message the owner wrote to it, or to its lead, about this task. One word is
+ * found anywhere, so it takes two. What cannot be read is a refusal, never a yes.
+ */
+export const requireOwnerSaid = async (
+  task: Task,
+  quote: string,
+  ferrets: readonly (string | undefined)[],
+  said: OwnerSaid | undefined,
+): Promise<void> => {
+  const ref = formatTaskRef(task);
+  if (quote.split(/\s+/u).filter(word => /[\p{L}\p{N}]/u.test(word)).length < 2)
+    throw new BoardError('invalid', `--asked takes at least two words of the owner's, exactly as they wrote them`);
+  const asked = [...new Set(ferrets.filter(ferret => ferret !== undefined))];
+  let unread = said === undefined;
+  for (const ferret of asked) {
+    try {
+      if ((await said?.(ferret, task, quote)) === true) return;
+    } catch {
+      unread = true;
+    }
+  }
+  if (unread)
+    throw new BoardUnavailableError(
+      'the owner’s messages',
+      `could not read the owner's messages, so ${ref} stays awake: try again, or ask the owner`,
+    );
+  throw new BoardError(
+    'forbidden',
+    `"${quote}" stands in no message the owner wrote to you or your lead about ${ref}: quote their words exactly, or ask them`,
+  );
 };
 
 /** The snooze to store on the task. It replaces the one it has. */

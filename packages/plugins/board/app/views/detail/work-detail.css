@@ -1,4 +1,9 @@
 /* THE WORK SECTIONS of a task's detail: labelled facts, tagged lines and the one yes. Theme tokens only. */
+/* What a sleeping task waits for, one per line. */
+.fy-work-ends {
+  padding-left: 1.25em;
+  list-style: disc;
+}
 .fy-work-facts {
   display: grid;
   margin: 0;

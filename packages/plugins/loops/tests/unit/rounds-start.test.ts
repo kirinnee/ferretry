@@ -62,6 +62,7 @@ describe('putting a task on rounds', () => {
   test.each([
     ['a task that is not a make task', { kind: 'act' }, 'rounds are for make tasks'],
     ['a task not in work', { stage: 'spec' }, 'rounds run in the work stage'],
+    ['a snoozed task', { asleep: 'Waits until the next release' }, 'Waits until the next release): wake it first'],
     ['a spec with no approval', { specApproved: false }, 'check commands are run only for an approved spec'],
     ['a task with no triage', { size: undefined }, 'triage it before rounds'],
     ['a spec that cannot be read', { specMarkdown: '# nothing' }, 'Done when'],

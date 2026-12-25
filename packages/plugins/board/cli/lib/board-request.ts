@@ -286,9 +286,11 @@ const mergedEnd = (url: string) => {
 };
 
 const releaseEnd = (version: string) =>
-  version.toLowerCase() === 'next' ? { kind: 'release' as const } : { kind: 'release' as const, version };
+  version.toLowerCase() === 'next'
+    ? { kind: 'release' as const }
+    : { kind: 'release' as const, version: version.replace(/^v/iu, '') };
 
-export const buildSnoozeAction = (options: SnoozeOptions, nowMs: number): TaskActionRequest => {
+export const buildSnoozeAction = (options: SnoozeOptions, nowMs: () => number): TaskActionRequest => {
   const [until, merged, done, release] = [
     present(options.until),
     present(options.untilMerged),
@@ -296,7 +298,7 @@ export const buildSnoozeAction = (options: SnoozeOptions, nowMs: number): TaskAc
     present(options.untilRelease),
   ];
   const ends = [
-    ...(until === undefined ? [] : [{ kind: 'time' as const, at: parseSnoozeTime(until, nowMs) }]),
+    ...(until === undefined ? [] : [{ kind: 'time' as const, at: parseSnoozeTime(until, nowMs()) }]),
     ...(merged === undefined ? [] : [mergedEnd(merged)]),
     ...(done === undefined ? [] : [{ kind: 'done' as const, task: requireTaskRef(done, '--until-done').id }]),
     ...(release === undefined ? [] : [releaseEnd(release)]),

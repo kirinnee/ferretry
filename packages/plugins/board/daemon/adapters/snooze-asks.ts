@@ -1,0 +1,126 @@
+/**
+ * THE ONE QUESTION A SNOOZE MAY PUT TO THE OWNER: nothing a task waits for can come any more, and no live ferret holds it. It is one
+ * agenda per snooze (its raise key names the task and the moment the snooze was set), so a restart or a second look never asks twice.
+ *
+ * The owner's answer is applied as every answer the Board takes (`spec-wiring.ts`): the hook before it is recorded only checks, and the
+ * recorded answer writes once, stamped with the answer's id.
+ */
+import { createHash } from 'node:crypto';
+import { type ApplyingAnswer, type AsksApiV2, AskIdSchema, clipAtWord, isOwner } from '@ferretry/core-asks/contract/v2';
+import {
+  type AskRef,
+  type BoardProjectId,
+  CardIdSchema,
+  formatTaskRef,
+  snoozeWhy,
+  type Task,
+  type TaskActionRequest,
+  type TaskId,
+  type WorkSnooze,
+} from '../../contract/index.ts';
+import { BoardError, BoardUnavailableError } from '../lib/board/errors.ts';
+import { boardKeyOf } from './asks.ts';
+
+const WAKE = 'wake';
+const DROP = 'drop';
+const LEAVE = 'leave';
+const CHOICES: readonly string[] = [WAKE, DROP, LEAVE];
+
+const entryOf = (task: TaskId, since: string): string => `snooze:${task}:${since}`;
+const ENTRY = /^snooze:([^:]+):(.+)$/u;
+
+const requestIdOf = (verb: string, key: string): string =>
+  `board.${verb}.${createHash('sha256').update(key).digest('hex').slice(0, 40)}`;
+
+export interface SnoozeAsksPorts {
+  readonly asks: Pick<AsksApiV2, 'raiseAgenda' | 'find' | 'close'>;
+  /** The project's standing approvals topic: where a question goes whose task came from no topic. */
+  readonly standing: (project: BoardProjectId) => Promise<AskRef | undefined>;
+  readonly get: (id: TaskId) => Promise<Task | undefined>;
+  /** Acts on a task as the owner, once per request id. */
+  readonly act: (id: TaskId, request: TaskActionRequest, requestId: string) => Promise<unknown>;
+}
+
+type Applied = 'applied' | { readonly refused: string; readonly kind: 'gone' | 'transient' | 'final' };
+
+export class SnoozeAsks {
+  constructor(private readonly ports: SnoozeAsksPorts) {}
+
+  /** Asks what becomes of the task. `false`: there is nowhere to ask, so nobody was told. */
+  async raise(task: Task, snooze: WorkSnooze, reasons: readonly string[]): Promise<boolean> {
+    const topic = task.work.topic ?? (await this.ports.standing(task.projectId));
+    if (topic === undefined || this.ports.asks.raiseAgenda === undefined) return false;
+    const ref = formatTaskRef(task);
+    const name = clipAtWord(task.title, 60);
+    const key = boardKeyOf(entryOf(task.id, snooze.since));
+    await this.ports.asks.raiseAgenda(
+      {
+        agenda: {
+          title: `What becomes of ${clipAtWord(task.title, 33)}`,
+          topic: AskIdSchema.parse(topic.id),
+          premise: `“${name}” sleeps, and what it waits for can no longer happen.`,
+          context: [`Task: ${ref}`, `What happened: ${reasons.join('; ')}.`, `${snoozeWhy(snooze)}.`].join('\n'),
+          whereWeAre: `Nobody works on ${ref}, and it does not wake by itself.`,
+          rounds: [
+            {
+              action: {
+                type: 'choice',
+                options: [
+                  { id: WAKE, label: 'Wake it', detail: 'It counts as work to do again, from now.' },
+                  { id: DROP, label: 'Drop it', detail: 'It is not needed any more.' },
+                  { id: LEAVE, label: 'Leave it asleep', detail: 'It stays where it is until you say otherwise.' },
+                ],
+                recommended: WAKE,
+                why: 'It was only put off, and the reason to wait is gone.',
+              },
+              after: `Wake it lets the task go on, Drop it ends it, Leave it asleep changes nothing. For another time, say it to any ferret: “snooze ${ref} until Monday”.`,
+            },
+          ],
+          links: { tasks: [task.id], artifacts: [] },
+        },
+        urgency: 1,
+      },
+      { requestId: requestIdOf('snooze', key), raiseKey: key },
+    );
+    return true;
+  }
+
+  /** The question is over: the task woke, was put off again or ended without the owner's answer. */
+  async settle(task: TaskId, since: string): Promise<void> {
+    const open = await this.ports.asks.find({ key: boardKeyOf(entryOf(task, since)), state: ['open'] });
+    for (const ask of open.rows)
+      await this.ports.asks.close(ask.id, { reason: 'superseded' }, { requestId: requestIdOf('snooze-close', ask.id) });
+  }
+
+  /** The owner's answer; `undefined` when the entry is not a snooze's. */
+  async apply(entry: string, answer: ApplyingAnswer, committed: boolean): Promise<Applied | undefined> {
+    const named = ENTRY.exec(entry);
+    const id = CardIdSchema.safeParse(named?.[1]);
+    if (named === null || !id.success) return undefined;
+    if (answer.answer.effect !== 'choose') return 'applied';
+    if (!isOwner(answer.by)) return { refused: 'only the owner says what becomes of this task', kind: 'final' };
+    const { choice } = answer.answer;
+    if (choice === undefined || !CHOICES.includes(choice))
+      return { refused: 'that is not one of the answers this question offers', kind: 'final' };
+    if (!committed) {
+      const now = (await this.ports.get(id.data))?.work.snooze?.since;
+      return now === named[2]
+        ? 'applied'
+        : { refused: 'the task does not sleep on that wait any more, so nothing was changed', kind: 'gone' };
+    }
+    if (choice === LEAVE) return 'applied';
+    const reason = 'the owner’s answer: what it waited for can no longer happen';
+    try {
+      await this.ports.act(
+        id.data,
+        choice === WAKE ? { action: 'wake', reason } : { action: 'drop', reason },
+        `board.snooze-${choice}.${answer.answerId}`,
+      );
+      return 'applied';
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (error instanceof BoardUnavailableError) return { refused: message, kind: 'transient' };
+      return { refused: message, kind: error instanceof BoardError && error.code === 'invalid' ? 'gone' : 'final' };
+    }
+  }
+}

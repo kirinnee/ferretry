@@ -43,6 +43,8 @@ export interface TaskFacts {
   readonly deadlineMs: number | undefined;
   /** The PRs that speak for the spec that stands (`livePrs`), never every link ever made. */
   readonly prs: readonly TaskPr[];
+  /** What a snoozed task waits for, in the Board's words ("Waits until Mon 28 Dec, 9:00 AM"); absent while it is awake. */
+  readonly asleep?: string | undefined;
   /** The ferret holding the task (its assignee, else its owner): a lead may start rounds only on a task it holds. */
   readonly holder: string | undefined;
 }

@@ -13,10 +13,12 @@ import {
   WorkBlockSchema,
   workLaneOfTask,
 } from '../../../contract/index.ts';
+import { buildSnoozeAction } from '../../../cli/lib/board-request.ts';
 import { parseSnoozeTime } from '../../../cli/lib/snooze-time.ts';
 import { BoardIndex } from '../../../daemon/lib/board/graph.ts';
 import { applyAction } from '../../../daemon/lib/board/task-actions.ts';
 import { judgeSnooze, type SnoozeFacts } from '../../../daemon/lib/work/snooze.ts';
+import { requireOwnerSaid } from '../../../daemon/lib/work/snooze-service.ts';
 import { AGENT_ASK, boardTask, ferretActor, MACHINE, NOW } from '../../support/board.ts';
 
 const OWNER: TaskActor = { kind: 'owner' };
@@ -79,7 +81,7 @@ describe('what wakes it', () => {
     const at = (version: string, publishedAt: string) => ({ releases: () => [{ version, publishedAt }] });
     expect(judge([NEXT], at('5.0.1', '2026-10-30T09:59:00.000Z')).kind).toBe('asleep');
     expect(judge([NEXT], at('5.0.2', '2026-10-30T10:01:00.000Z')).kind).toBe('woke');
-    const named: SnoozeEnd = { kind: 'release', version: 'v5.1.0' };
+    const named: SnoozeEnd = { kind: 'release', version: '5.1.0' };
     expect(judge([named], at('5.0.9', LATER)).kind).toBe('asleep');
     expect(judge([named], at('5.1.0', '2026-10-01T00:00:00.000Z')).kind).toBe('woke');
     expect(judge([named], at('5.2.0', LATER)).kind).toBe('woke');
@@ -134,10 +136,8 @@ describe('who may put it to sleep', () => {
 
   test('a ferret needs the owner’s words for a task the owner asked for; the owner needs none', () => {
     expect(() => act(owners, snooze([TIME]), nova)).toThrow('the owner asked for &F1');
-    const asked = act(owners, snooze([TIME], { asked: 'chat, 4:06 PM: "it can wait"' }), nova).work.snooze;
-    expect(asked && snoozeWhy(asked)).toBe(
-      'Snoozed by nova: waits for the new logo (you said, as nova wrote it down: chat, 4:06 PM: "it can wait")',
-    );
+    const asked = act(owners, snooze([TIME], { asked: 'it can wait' }), nova).work.snooze;
+    expect(asked && snoozeWhy(asked)).toBe('Snoozed by nova: waits for the new logo (you said: "it can wait")');
     const own = act(owners, snooze([TIME], { why: 'Monday' })).work.snooze;
     expect(own && snoozeWhy(own)).toBe('You asked: Monday');
     expect(act(mine, snooze([TIME]), nova).work.snooze?.by).toEqual({ kind: 'ferret', ferret: 'nova', name: 'nova' });
@@ -152,8 +152,31 @@ describe('who may put it to sleep', () => {
   test('longer than 14 days is the owner’s to say; an end that comes sooner makes it short', () => {
     const far: SnoozeEnd = { kind: 'time', at: '2026-11-20T10:00:00.000Z' };
     expect(() => act(mine, snooze([far]), nova)).toThrow('longer than 14 days');
+    expect(act(mine, snooze([far], { asked: 'after the summer' }), nova).work.snooze?.ends).toEqual([far]);
     expect(act(mine, snooze([far, TIME]), nova).work.snooze?.ends).toHaveLength(2);
     expect(act(mine, snooze([far])).work.snooze?.ends).toEqual([far]);
+  });
+
+  test('the words must be the owner’s: found with the ferret or its lead, never guessed, never one word', async () => {
+    const task = boardTask();
+    const looked: string[] = [];
+    const toLead = async (ferret: string, _task: unknown, quote: string) => {
+      looked.push(ferret);
+      return ferret === 'lead' && quote === 'it can wait';
+    };
+    await requireOwnerSaid(task, 'it can wait', ['nova', 'lead'], toLead);
+    expect(looked).toEqual(['nova', 'lead']);
+    const refusal = async (quote: string, said?: typeof toLead) =>
+      await requireOwnerSaid(task, quote, ['nova', undefined], said).then(
+        () => 'let through',
+        (error: unknown) => (error as Error).message,
+      );
+    expect(await refusal('it can wait', toLead)).toContain('stands in no message the owner wrote');
+    expect(await refusal('ok', async () => true)).toContain('at least two words');
+    expect(await refusal('it can wait')).toContain('could not read the owner');
+    expect(await refusal('it can wait', async () => await Promise.reject(new Error('off')))).toContain(
+      'could not read',
+    );
   });
 
   test('a time that has passed, itself and a task that does not exist are refused', () => {
@@ -161,6 +184,16 @@ describe('who may put it to sleep', () => {
     expect(() => act(mine, snooze([{ kind: 'done', task: 'F1' }]))).toThrow('cannot wait for itself');
     expect(() => act(mine, snooze([DONE]))).toThrow('no task &F9');
     expect(act(mine, snooze([DONE]), OWNER, [boardTask({ id: 'F9' })]).work.snooze?.ends).toEqual([DONE]);
+  });
+
+  test('a version that could never be reached is refused, and a typed "v" is dropped', () => {
+    const ends = (typed: string) => {
+      const built = buildSnoozeAction({ untilRelease: typed, why: 'x' }, () => 0);
+      return built.action === 'snooze' ? built.ends : [];
+    };
+    expect(ends('v5.1.0')).toEqual([{ kind: 'release', version: '5.1.0' }]);
+    expect(ends('next')).toEqual([{ kind: 'release' }]);
+    expect(() => ends('soon')).toThrow('a version like 5.1.0');
   });
 
   test('a block cannot pretend to be a snooze', () => {
