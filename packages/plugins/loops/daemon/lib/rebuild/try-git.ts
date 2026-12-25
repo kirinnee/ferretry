@@ -5,7 +5,7 @@
  */
 import { err, milliseconds, ok, type Result } from '@ferretry/std';
 import type { Clock, SpawnPort } from '@ferretry/kernel/contract';
-import { CHECKS_EXCLUDE, commitRef, identityEnv, parseCommit, refRoot, sameCommit, type CommitFacts } from './tries.ts';
+import { CHECKS_EXCLUDE, commitRef, identityEnv, parseCommit, refRoot, sameCommit, type CommitFacts, type RunName } from './tries.ts';
 
 const SAFE = [
   '-c',
@@ -160,7 +160,7 @@ export const writeCommit = async (git: TryGit, host: GitHost, facts: CommitFacts
 export const keepCommit = async (
   git: TryGit,
   host: GitHost,
-  run: { readonly task: string; readonly generation: number },
+  run: RunName,
   facts: CommitFacts,
 ): Promise<Result<string, string>> => {
   const kept = await git.must(['for-each-ref', '--format=%(objectname)', `${refRoot(run)}/commit`]);

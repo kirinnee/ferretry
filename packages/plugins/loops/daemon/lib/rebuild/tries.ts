@@ -14,30 +14,43 @@ const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
 
 export const isSha = (text: string): boolean => SHA.test(text);
 
+/**
+ * Whose folder and refs these are: a run of a task (its generation), or a REPAIR of one pass (`repair` = the time of that pass, ms).
+ * A repair is no generation: its folder and refs have names no run's `open`, `close` or look at ended runs can ever name, so a repair
+ * is never taken for the folder of a run, and no run for a repair's.
+ */
+export interface RunName {
+  readonly task: string;
+  readonly generation: number;
+  readonly repair?: number;
+}
+
 /** A task id goes into a ref and a folder name, so only plain names pass (no `..`, no `.lock`, no slash). */
-export const checkRun = (run: { readonly task: string; readonly generation: number }): Result<void, string> =>
+export const checkRun = (run: RunName): Result<void, string> =>
   !TASK.test(run.task) || run.task.includes('..') || run.task.endsWith('.') || run.task.endsWith('.lock')
     ? err(`the task name “${run.task.slice(0, 40)}” cannot name a folder or a ref`)
     : !Number.isSafeInteger(run.generation) || run.generation < 1
       ? err('the run generation must be a whole number from 1')
-      : ok(undefined);
+      : run.repair !== undefined && (!Number.isSafeInteger(run.repair) || run.repair < 0)
+        ? err('the time of a repaired pass must be a whole number')
+        : ok(undefined);
 
-export const folderName = (run: { readonly task: string; readonly generation: number }): string =>
-  `${run.task}-g${String(run.generation)}`;
-export const refRoot = (run: { readonly task: string; readonly generation: number }): string =>
-  `refs/ferretry/loops/${run.task}/g${String(run.generation)}`;
+export const folderName = (run: RunName): string =>
+  run.repair === undefined ? `${run.task}-g${String(run.generation)}` : `${run.task}-repair-${String(run.repair)}`;
+export const refRoot = (run: RunName): string =>
+  `refs/ferretry/loops/${run.task}/${run.repair === undefined ? `g${String(run.generation)}` : `repair-${String(run.repair)}`}`;
 /** The ref of try `n`; `variant` 1 is the plain name, more are used when the name already keeps other files. */
 export const tryRef = (
-  run: { readonly task: string; readonly generation: number },
+  run: RunName,
   n: number,
   variant: number,
 ): string => `${refRoot(run)}/try-${String(n)}${variant > 1 ? `-${String(variant)}` : ''}`;
 /** The commit a run was begun on, kept so a close that meets only the folder still knows the parent of what it saves. */
-export const baseRef = (run: { readonly task: string; readonly generation: number }): string => `${refRoot(run)}/base`;
+export const baseRef = (run: RunName): string => `${refRoot(run)}/base`;
 /** What stood in the folder when the run ended; numbered like a try when the name already keeps other files. */
-export const endRef = (run: { readonly task: string; readonly generation: number }, variant: number): string =>
+export const endRef = (run: RunName, variant: number): string =>
   `${refRoot(run)}/try-end${variant > 1 ? `-${String(variant)}` : ''}`;
-export const commitRef = (run: { readonly task: string; readonly generation: number }, sha: string): string =>
+export const commitRef = (run: RunName, sha: string): string =>
   `${refRoot(run)}/commit/${sha}`;
 export const branchOf = (task: string): string => `loop/${task}`;
 

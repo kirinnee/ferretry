@@ -12,6 +12,7 @@ import {
   EMPTY_BOOK,
   REBUILD_BOOKS,
   type RedesignRequest,
+  type Repair,
   type Try,
   type WeighRequest,
 } from '../../../contract/index.ts';
@@ -39,6 +40,10 @@ const isAt =
   (at: RoundAt) =>
   (row: RoundAt): boolean =>
     row.generation === at.generation && row.round === at.round;
+const isRepairOf =
+  (which: Pick<Repair, 'generation' | 'at'>) =>
+  (row: Pick<Repair, 'generation' | 'at'>): boolean =>
+    row.generation === which.generation && row.at === which.at;
 /** Room is made by the oldest row of an earlier run, never by one of the run that goes on. */
 const added = <Row extends RoundAt>(rows: readonly Row[], row: Row): Row[] => {
   const old = rows.length < BOOK_ROWS ? -1 : rows.findIndex(each => each.generation < row.generation);
@@ -106,6 +111,45 @@ export class BookStore implements AnswerSink {
         tries: added(book.tries, { sha: null, sentBack: 0, ...facts, base, generation, round, at: now }),
       };
     });
+  }
+
+  /**
+   * A repair is written BEFORE its ferret is started. The first row for (generation, at) counts: asked again it answers the row that
+   * stands, so a second press, or a press after a restart, finds what the first one began. Room is made by the oldest finished repair.
+   */
+  async beginRepair(task: string, row: Repair): Promise<Repair> {
+    let held = row;
+    await this.change(task, book => {
+      const same = book.repairs.find(isRepairOf(row));
+      if (same !== undefined) {
+        held = same;
+        return book;
+      }
+      const old = book.repairs.length < BOOK_ROWS ? -1 : book.repairs.findIndex(each => each.state === 'done');
+      if (old < 0 && book.repairs.length >= BOOK_ROWS) throw new Error(`${task} has too many repairs under way`);
+      return { ...book, repairs: [...book.repairs.filter((_, index) => index !== old), row] };
+    });
+    return held;
+  }
+
+  /** Changes the named facts of one repair; a repair that is `done` never changes again. `undefined`: there is no such repair. */
+  async changeRepair(
+    task: string,
+    which: Pick<Repair, 'generation' | 'at'>,
+    facts: Partial<Pick<Repair, 'ferret' | 'startedAt' | 'state' | 'made'>>,
+  ): Promise<Repair | undefined> {
+    let result: Repair | undefined;
+    await this.change(task, book => {
+      const held = book.repairs.find(isRepairOf(which));
+      // One that is done is never reported again.
+      result = held?.state === 'done' ? undefined : held;
+      if (held === undefined || held.state === 'done') return book;
+      const next = { ...held, ...facts };
+      if (isDeepStrictEqual(next, held)) return book;
+      result = next;
+      return { ...book, repairs: book.repairs.map(each => (each === held ? next : each)) };
+    });
+    return result;
   }
 
   private async change(task: string, next: (book: Book) => Book): Promise<void> {
