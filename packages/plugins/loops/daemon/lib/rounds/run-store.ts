@@ -3,7 +3,7 @@
  * run; a finished one is read, never edited back to `active` (a lead who wants more rounds starts the task again, which replaces
  * the finished row). A run ENDS only through the ledger's decision (`Ledger.decide`), together with the round's close and what it tells. The words of a round itself are the round store's (`round-store.ts`).
  */
-import type { WorkerDb } from '@ferretry/kernel/worker-db';
+import { SELF_CALLER, type WorkerDb } from '@ferretry/kernel/worker-db';
 import { runMoneyLimits, type MoneyRunLimits } from '../../../contract/effective.ts';
 import {
   type RoundRunConfig,
@@ -45,6 +45,27 @@ export class RunStore {
   async get(task: string): Promise<RoundRunRow | undefined> {
     const rows = unwrap(await this.db.read<Stored>(`SELECT ${COLUMNS} FROM round_runs WHERE task = ? LIMIT 1`, [task]));
     return rows[0] === undefined ? undefined : rowOf(rows[0]);
+  }
+
+  /**
+   * The line of a run that does not move (`Not moving since ...`), set or cleared with `null`. Only a reason that is empty or already such a
+   * line is ever replaced: the reason another wait wrote is not touched, and a run that ended keeps what ended it.
+   */
+  async setReason(
+    run: { readonly task: string; readonly generation: number },
+    reason: string | null,
+    requestId: string,
+  ): Promise<void> {
+    await this.store.write(
+      { caller: SELF_CALLER, requestId, payload: { task: run.task, reason } },
+      [
+        {
+          sql: `UPDATE round_runs SET reason = ? WHERE task = ? AND generation = ? AND state = 'active' AND (reason IS NULL OR reason LIKE 'Not moving since%')`,
+          params: [reason, run.task, run.generation],
+        },
+      ],
+      { entity: 'round', id: run.task },
+    );
   }
 
   async active(): Promise<readonly RoundRunRow[]> {

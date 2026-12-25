@@ -142,15 +142,15 @@ export const ROUND_WAITS = {
     end: 'open-told',
     proof: 'runner',
   },
+  // Silent for the first five minutes (the records are still loading after a start), then the run's own line says it (step-failing.ts).
   'lead-unknown': {
     where: 'runner',
-    told: 'nobody',
-    words: /./u,
-    wakes: 'the roster is complete',
+    told: 'owner',
+    words: /Not moving since/iu,
+    wakes: 'the roster is complete: the line goes',
     withinLooks: 1,
     end: 'open-told',
     proof: 'runner',
-    owed: 'B8',
   },
   'money-says-no': {
     where: 'runner',
@@ -386,6 +386,16 @@ export const ROUND_WAITS = {
     told: 'lead',
     words: /./u,
     wakes: 'Asks is back: the item is raised within 1 look',
+    withinLooks: 1,
+    end: 'open-told',
+    proof: 'runner',
+  },
+  // A step of the run that throws at every look: after five minutes of the same failure the run's reason carries one line (step-failing.ts).
+  'step-failing': {
+    where: 'stop',
+    told: 'owner',
+    words: /Not moving since/iu,
+    wakes: 'a step of the run works: the line goes',
     withinLooks: 1,
     end: 'open-told',
     proof: 'runner',

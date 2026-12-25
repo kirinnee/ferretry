@@ -13,14 +13,14 @@ const toLead = (r: Rig): string[] => r.fakes.sent.filter(each => each.ferret ===
 const rows = Object.entries(ROUND_WAITS) as [string, WaitRow][];
 
 describe('the record', () => {
-  test('nobody is told only for a wait that ends within 90 minutes, or one that is owed (and one is)', () => {
+  test('nobody is told only for a wait that ends within 90 minutes, or one that is owed (none is)', () => {
     for (const [key, row] of rows) {
       if (row.told !== 'nobody' || row.owed !== undefined) continue;
       expect(typeof row.end === 'object' ? row.end.afterMs : Number.POSITIVE_INFINITY, key).toBeLessThanOrEqual(
         ROUND_TIMES.buildMs,
       );
     }
-    expect(rows.filter(([, row]) => row.owed !== undefined).map(([key]) => key)).toEqual(['lead-unknown']);
+    expect(rows.filter(([, row]) => row.owed !== undefined).map(([key]) => key)).toEqual([]);
   });
 
   test('every row says what wakes it, and a row that names a wake within looks has a positive count unless nothing wakes it', () => {

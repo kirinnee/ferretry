@@ -58,6 +58,7 @@ import {
   stepBackLine,
 } from '../../../contract/index.ts';
 import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
+import { StepFailing } from './step-failing.ts';
 import type { RoleRecord, RoundMeta, RoundPatch, RoundRecord, RoundStore } from '../round-store.ts';
 import {
   type ChecksVerdict,
@@ -327,7 +328,16 @@ export class RoundRunner {
   /** A start whose request id a failed launch burnt, by id: three answers of that kind make the round missed (memory only). */
   readonly #burnt = new Map<string, number>();
 
-  constructor(private readonly deps: RunnerDeps) {}
+  /** The line of a run whose step fails every time (B8): its own file. */
+  readonly #failing: StepFailing;
+
+  constructor(private readonly deps: RunnerDeps) {
+    this.#failing = new StepFailing({
+      nowMs: deps.nowMs,
+      setReason: async (run, reason, requestId) => await deps.runs.setReason(run, reason, requestId),
+      warn: deps.warn,
+    });
+  }
 
   /** One pass over every active run, then the outbox. A run that fails is warned about and left for the next tick; the others still move. */
   async tick(): Promise<void> {
@@ -338,9 +348,10 @@ export class RoundRunner {
     }
     for (const run of await this.deps.runs.active()) {
       try {
-        await this.step(run);
+        await this.#failing.looked(run, await this.step(run));
       } catch (error) {
         this.deps.warn('a round step failed', { task: run.task, error: String(error) });
+        await this.#failing.failed(run, 'a step of the run', error);
       }
     }
     await this.deliverOutbox();
