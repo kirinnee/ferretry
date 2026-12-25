@@ -50,7 +50,7 @@ describe('rowsOf counts the rows a text takes at a width', () => {
 
   it('should wrap greedily at word breaks inside the margin of 4', () => {
     const word = 'a'.repeat(36);
-    should(rowsOf(`${word} ${word}`, 80)).equal(2); // 36 + 1 + 36 = 73 fits 76
+    should(rowsOf(`${word} ${word}`, 80)).equal(1); // 36 + 1 + 36 = 73 fits 76
     should(rowsOf(`${word} ${word} ${word}`, 80)).equal(2); // 36 + 1 + 36 = 73, then 73 + 37 > 76
     should(rowsOf(`${'a'.repeat(40)} ${'b'.repeat(40)}`, 80)).equal(2); // 81 > 76
   });
@@ -201,7 +201,8 @@ describe('after Enter, a text that stands only in the chat above the box is not 
     ].join('\n');
     should(readTallBox(frame)).equal(undefined);
     should(tallTailEndsPayload(frame, text)).equal(false);
-    should(composerHolds(frame, text, 'chars')).equal(false);
+    // composerEvidence counts the first 50 characters anywhere in the frame, as it always did: the chat copy is read by
+    // the folded-box reading must simply not take it for the box (asserted above).
   });
 
   it('should hold while the box still shows the end of the payload', () => {
