@@ -29,6 +29,7 @@ import { OUTBOX_TRIES, REVIVE_WINDOW_MS } from './lib/store/outbox-tries.ts';
 import { asksArchivable } from './lib/retention/index.ts';
 import { withTopics } from './lib/retention/topics-archivable.ts';
 import { RequestsService } from './lib/requests/service.ts';
+import { decisionOf } from './lib/topics/decision.ts';
 import { TopicFieldsService } from './lib/topics/fields.ts';
 import { TopicsService, type TopicsServiceDeps } from './lib/topics/service.ts';
 import { ownerAnswerReadsOf, ownerTypedAnswers } from './lib/rules/owner-answers.ts';
@@ -312,6 +313,11 @@ export default implementDaemon(manifest, {
           touchTopic: topic => topics.touch(topic),
           readTopic: topic => topics.readTopic(topic, { existing: false }),
           readAgenda: agenda => topics.readAgenda(agenda, { existing: false }),
+          decisionOf: ref =>
+            decisionOf(
+              { readAgenda: id => topics.readAgenda(id, { existing: false }), ferretsOf: context.ferretsOf },
+              ref,
+            ),
           ...(needer.id === 'board' ? { addFact: (ref, fact, meta) => topics.addFact(ref, fact, meta) } : {}),
           raiseRequest: (input, meta) => requests.raise(needer.id, input, meta),
           endRequest: (ref, reason, meta) => requests.end(needer.id, ref, reason, meta),
