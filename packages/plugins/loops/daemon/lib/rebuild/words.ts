@@ -80,7 +80,7 @@ const goalsBlock = (facts: SeatFacts): string =>
 const ownerBlock = (words: string | undefined): string =>
   words === undefined || words.trim() === ''
     ? ''
-    : section("THE OWNER'S OWN WORDS about this task (what was asked, in his sentences):", quote(words));
+    : section("THE OWNER'S OWN WORDS about this task (what was asked, in their own sentences):", quote(words));
 const planBlock = (facts: SeatFacts): string =>
   facts.plan.markdown === undefined ? '' : section('THE PLAN:', quote(facts.plan.markdown, 20_000));
 
@@ -184,7 +184,12 @@ export const createSeatWords = (owner: OwnerWordsPort): SeatWords => ({
   sentBack: async facts =>
     join([
       start(facts, 'builder (sent back)', await owner.ownerWords(facts.task)),
-      'You built this round and the program ran the checks on your build: they are RED, which means the round is not finished. Go on in the same folder.',
+      'The build of this round stands in your folder, and the program ran its checks on it: they are RED, so the round is not finished. You may be the ferret that wrote it or one that takes it over: either way it is yours now. Go on in the same folder.',
+      planBlock(facts),
+      facts.review === undefined
+        ? ''
+        : section('THE ONE REVIEW this build was made by (its items must hold):', quote(facts.review, 20_000)),
+      checkNames(facts),
       redBlock(facts.red),
       facts.leftovers.length === 0
         ? ''
@@ -248,7 +253,7 @@ export const createSeatWords = (owner: OwnerWordsPort): SeatWords => ({
       start(facts, 'checkpointer', await owner.ownerWords(facts.task)),
       `${String(facts.rounds.length)} rounds have been built. Answer ONE question about the GOALS, not about the code (you read none): can they still be reached, and is it still worth it?`,
       stories(facts.task, 'WHAT EACH ROUND CAME TO:', facts.rounds, false),
-      'Answer with one of: `go-on` (the goals can be reached and are worth it), `cannot-be-reached` (as asked they cannot be met), `not-worth-it` (going on costs more than the goals give). The last two stop the loop and ask the owner, and he reads your words: write them plainly, in one or two sentences, no jargon.',
+      'Answer with one of: `go-on` (the goals can be reached and are worth it), `cannot-be-reached` (as asked they cannot be met), `not-worth-it` (going on costs more than the goals give). The last two stop the loop and ask the owner, and the owner reads your words: write them plainly, in one or two sentences, no jargon.',
       `Send it with \`fy round checkpoint ${facts.task} --answer go-on|cannot-be-reached|not-worth-it --why "<your reasons>"\`. The first answer is final. Then \`fy signal done "<answer>"\`. Do not edit code and do not push.`,
     ]),
 

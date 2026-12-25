@@ -1,16 +1,20 @@
 import { describe, expect, test } from 'bun:test';
 import { world } from '../support/world.ts';
 
+const ROUTES = {
+  weigh: { good: { sha: 'a'.repeat(40), places: [], earlier: [], keep: [] }, bad: { sha: 'short' } },
+  checkpoint: { good: { answer: 'go-on', why: 'fine' }, bad: { answer: 'maybe', why: 'x' } },
+  redesign: { good: { answer: 'keep', why: 'fine' }, bad: { answer: 'new', why: 'no page' } },
+} as const;
+
 describe('the rebuild loop’s answer routes, over the daemon half as it is wired', () => {
-  test('say the loop is not on while no engine is wired, and refuse a bad body before that', async () => {
+  test('refuse a wrong body with 400 and a caller that holds no seat with 403, on every route', async () => {
     const w = await world();
-    const bodies = { weigh: {}, checkpoint: { answer: 'go-on', why: 'fine' }, redesign: { answer: 'keep', why: 'fine' } };
-    expect((await w.host.request('POST', '/v1/rounds/F12/weigh', { body: bodies.weigh })).status).toBe(400);
-    for (const route of ['checkpoint', 'redesign'] as const) {
-      const answer = await w.host.request('POST', `/v1/rounds/F12/${route}`, { body: bodies[route] });
-      expect(answer.status).toBe(404);
+    for (const [route, body] of Object.entries(ROUTES)) {
+      const url = `/v1/rounds/F12/${route}`;
+      expect((await w.host.request('POST', url, { body: body.bad })).status, `${route} wrong body`).toBe(400);
+      expect((await w.host.request('POST', url, { body: body.good })).status, `${route} no seat`).toBe(403);
     }
-    expect((await w.host.request('POST', '/v1/rounds/F12/checkpoint', { body: { answer: 'maybe', why: 'x' } })).status).toBe(400);
     await w.host.stop();
   });
 });
