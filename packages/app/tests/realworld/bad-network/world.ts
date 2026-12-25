@@ -145,6 +145,12 @@ export const startWorld = async (options: {
       }
       await plantFerrets(home);
       if (harness !== undefined) await plantTalk(home);
+      if (process.env.FY_PAGES_OFF !== undefined && process.env.FY_PAGES_OFF !== '') {
+        const file = join(home, 'config', 'plugins.yaml');
+        const had = await Bun.file(file).text().catch(() => 'work: on\nplugins:\n');
+        const extra = process.env.FY_PAGES_OFF.split(',').map(id => '  ' + id + ': off\n').join('');
+        await writeFile(file, (had.includes('plugins:') ? had : had + 'plugins:\n') + extra);
+      }
       // Speech already installed elsewhere: its model files are COPIED (the source is only read) into this home.
       if (options.voiceModels !== undefined)
         await cp(options.voiceModels, join(home, 'state', 'voice', 'models'), {
