@@ -1558,15 +1558,22 @@ describe('no login has room: everybody in the chain hears it once', () => {
     expect(r.told).toEqual([]);
   });
 
-  test('a line a lead cannot take is tried three times at most, then given up', async () => {
+  test('a line a lead cannot take is tried once a minute while the point is open, and sent once it can', async () => {
     const r = rig();
     await r.service.report(chainStop());
     r.fail.tell = true;
-    for (const minute of [1, 2, 3, 4, 5, 6]) await look(r, minute);
-    expect(r.journal.filter(type => type === 'fleet.warden_stop_chain_unsent')).toHaveLength(6);
+    await look(r, 1);
+    await look(r, 1.5);
+    await look(r, 2);
+    // one try per minute, not one per look
+    expect(r.journal.filter(type => type === 'fleet.warden_stop_chain_unsent')).toHaveLength(2);
     r.fail.tell = false;
-    await look(r, 7);
+    await look(r, 2.5);
     expect(r.told).toEqual([]);
+    await look(r, 3.5);
+    expect(r.told.map(each => each.lead).sort()).toEqual(['boss', 'top']);
+    await look(r, 5);
+    expect(r.told).toHaveLength(2);
   });
 
   test('a stop the owner already has an item for climbs but raises no second item', async () => {

@@ -107,6 +107,9 @@ export type StopCaller = { readonly kind: 'owner' } | { readonly kind: 'ferret';
  */
 export class StopQuestionKept extends Error {}
 
+/** A chain line a lead could not take is tried again after this long, for as long as the point is open. */
+const CHAIN_RETRY_MS = 60_000;
+
 export class StopLadderService {
   private chain: Promise<unknown> = Promise.resolve();
   /** At how many looks in a row the ferrets of a live point were read running: one look is a blink, two are going on again. */
@@ -117,7 +120,8 @@ export class StopLadderService {
 
   /** The chain lines this process sent or gave up (lead + chain key): the mailbox's receipt for the send id answers after a restart. */
   private readonly chainDone = new Set<string>();
-  private readonly chainFailed = new Map<string, number>();
+  /** When a line a lead could not take was last tried: it is tried again once a minute for as long as the point is open. */
+  private readonly chainTried = new Map<string, number>();
 
   constructor(private readonly ports: StopLadderPorts) {}
 
@@ -337,8 +341,8 @@ export class StopLadderService {
 
   /**
    * The chain: every live autonomous lead above the one that is asked first hears ONE passive line for each episode (`tellLeads`), the
-   * same line for all the ferrets of it. A closed point tells nobody. A send that fails is tried at the next looks, three times at most,
-   * and never counts while the internet is down. The mailbox's receipt for the send id keeps it once after a restart.
+   * same line for all the ferrets of it. A closed point tells nobody. A send that fails (a draft in the lead's box, a held surface) is tried again once a minute for as long as the point is open,
+   * and nothing is tried while the internet is down. The mailbox's receipt for the send id keeps it once after a restart.
    */
   private async tellChain(
     memory: StopsMemory,
@@ -357,8 +361,10 @@ export class StopLadderService {
       if (line === undefined) continue;
       const askedName = chainAsked(line)?.name;
       for (const lead of chainRecipients(line)) {
-        if (this.chainDone.has(JSON.stringify([lead.id, key]))) continue;
         const id = JSON.stringify([lead.id, key]);
+        if (this.chainDone.has(id)) continue;
+        const tried = this.chainTried.get(id);
+        if (tried !== undefined && this.ports.nowMs() - tried < CHAIN_RETRY_MS) continue;
         const group = groups.get(id) ?? {
           lead: lead.id,
           key,
@@ -377,9 +383,7 @@ export class StopLadderService {
         await tell(group.lead, text, chainSendId(group.lead, group.key));
         this.chainDone.add(id);
       } catch (error) {
-        const failed = (this.chainFailed.get(id) ?? 0) + 1;
-        this.chainFailed.set(id, failed);
-        if (failed >= 3) this.chainDone.add(id);
+        this.chainTried.set(id, this.ports.nowMs());
         this.ports.journal.record('fleet.warden_stop_chain_unsent', {
           lead: group.lead,
           message: error instanceof Error ? error.message : String(error),
