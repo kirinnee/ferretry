@@ -123,7 +123,8 @@ for harness in claude codex; do
         failures=$((failures + 1))
         continue
       }
-      # Expected: board, notify and asks for a lead on either harness; the rm rule for any Claude ferret; jobs for all.
+      # Expected: board and the agenda text for a lead on either harness; the rm rule for any Claude ferret; jobs for all.
+      # The words of a notice are for a lead with the Agenda OFF, and it is on here: nobody has them.
       expect_board=no
       expect_rm=no
       [ "${who}" = lead ] && expect_board=yes
@@ -132,7 +133,7 @@ for harness in claude codex; do
       for section in board notify asks rm jobs; do
         case "${section}" in
         board) marker="${board_marker}" expected="${expect_board}" ;;
-        notify) marker="${notify_marker}" expected="${expect_board}" ;;
+        notify) marker="${notify_marker}" expected=no ;;
         asks) marker="${asks_marker}" expected="${expect_board}" ;;
         rm) marker="${rm_marker}" expected="${expect_rm}" ;;
         jobs) marker="${jobs_marker}" expected=yes ;;
