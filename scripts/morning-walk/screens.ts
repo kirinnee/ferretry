@@ -12767,24 +12767,27 @@ async function s109(rig: Rig, w: World): Promise<void> {
       }
       await sleep(30_000);
       const looks = mode === 'only' ? 1 : 2;
+      const metaCount = (): number =>
+        spawnSync('find', [join(m.home, 'state', 'warden', 'reports'), '-name', '*.meta.json'], { encoding: 'utf8' })
+          .stdout.split('\n')
+          .filter(l => l !== '').length;
       for (let k = 1; k <= looks; k += 1) {
-        const inv = await rig.api(m, 'POST', '/v1/warden/investigate', {
-          ferret: id,
-          note: `walk look ${String(k)}`,
-        });
+        // a second look is refused while the first is still being looked at: ask again every 20 s until it is taken (up to 12 min)
+        let inv = await rig.api(m, 'POST', '/v1/warden/investigate', { ferret: id, note: `walk look ${String(k)}` });
         api.seen(`look ${String(k)} asked: HTTP ${String(inv.status)} ${flat(inv.text).slice(0, 220)}`);
-        // the look starts when the Warden's next sweep finds a free slot: wait until its provenance is written (up to 7 min), then 20 s more
-        for (let i = 0; i < 28; i += 1) {
-          await sleep(15_000);
-          const n = spawnSync('find', [m.home, '-iname', '*provenance*'], { encoding: 'utf8' })
-            .stdout.split('\n')
-            .filter(l => l !== '').length;
-          if (n >= k) break;
+        for (let tries = 0; tries < 36 && /already investigating/iu.test(inv.text); tries += 1) {
+          await sleep(20_000);
+          inv = await rig.api(m, 'POST', '/v1/warden/investigate', { ferret: id, note: `walk look ${String(k)}` });
         }
+        api.seen(`look ${String(k)} taken: HTTP ${String(inv.status)} ${flat(inv.text).slice(0, 160)}`);
+        // the sidecar of a look (reports/*.meta.json) is written when its investigator is chosen
+        for (let i = 0; i < 28 && metaCount() < k; i += 1) await sleep(15_000);
         await sleep(20_000);
       }
       // what the looks recorded: the provenance sidecars and the journal lines of the Warden
-      const found = spawnSync('find', [m.home, '-iname', '*provenance*'], { encoding: 'utf8' })
+      const found = spawnSync('find', [join(m.home, 'state', 'warden', 'reports'), '-name', '*.meta.json'], {
+        encoding: 'utf8',
+      })
         .stdout.split('\n')
         .filter(l => l !== '');
       api.seen(`provenance files: ${String(found.length)}`);
