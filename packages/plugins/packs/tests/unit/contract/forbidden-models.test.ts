@@ -348,11 +348,30 @@ describe('a condition Auto cannot meet by itself ties a model to the owner’s y
       ['model-b'],
     ],
     [
-      'a bare use right after the words is a new permission, not a lead',
+      'a bare use right after the words, no comma: both are held',
       'model-b only with my yes use model-a instead.',
+      [],
+      ['model-a', 'model-b'],
+    ],
+    [
+      'the default first, then a bare use: both are held',
+      'model-a is the default, only with my yes use model-b.',
+      [],
+      ['model-a', 'model-b'],
+    ],
+    [
+      'a comma after the words makes the use a new permission',
+      'model-b only with my yes, use model-a instead.',
       ['model-a'],
       ['model-b'],
     ],
+    [
+      'a full stop after the words makes the use a new permission',
+      'model-b only with my yes. Use model-a instead.',
+      ['model-a'],
+      ['model-b'],
+    ],
+    ['"Before X, ask me" with no verb', 'Before model-b, ask me. Use model-a.', ['model-a'], ['model-b']],
     ['ahead with a bare use stays a lead', 'Everyday model-a, ask me before use model-b.', ['model-a'], ['model-b']],
     [
       'the turned order: "Before you use X, ask me"',
