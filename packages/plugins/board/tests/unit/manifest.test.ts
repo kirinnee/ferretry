@@ -100,6 +100,7 @@ describe('board manifest', () => {
     ]);
     expect(manifest.hooks.offers.map(offer => offer.hook.name)).toEqual([
       'task.moving',
+      'board.course',
       'board.round-roles',
       'board.work-dispatch',
       'board.loop-now',
