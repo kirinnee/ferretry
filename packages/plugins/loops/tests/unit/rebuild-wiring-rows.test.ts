@@ -54,13 +54,13 @@ describe('the answers of a loop, as the wiring takes them', () => {
     const { wiring, rounds } = await wired();
     await rounds.openRound('open-1', { task: 'F12', n: 1, startedAt: 1, headSha: SHA });
 
-    expect(await wiring.rebuild.answers.weighContext('F12', { role: 'dampener', generation: 1, round: 1, open: true })).toEqual({
+    expect(await wiring.rebuild.answers.weighContext('F12', { generation: 1, round: 1 })).toEqual({
       head: SHA,
       findings: [],
       unsettled: [],
     });
     await expect(
-      wiring.rebuild.answers.weighContext('F12', { role: 'dampener', generation: 1, round: 4, open: true }),
+      wiring.rebuild.answers.weighContext('F12', { generation: 1, round: 4 }),
     ).rejects.toThrow('round 4 of F12 is not there');
   });
 
