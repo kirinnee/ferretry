@@ -650,6 +650,22 @@ describe('a ferret that cannot be moved: the lead hears why', () => {
     should(r.notices[0]).equal(sentence);
   });
 
+  it('should not call it for good when the harness could not even check: the old words and the command stay', async () => {
+    const r = rig({
+      move: async () => {
+        throw new MovePreflightRefusal({
+          code: 'unresumable',
+          reason: 'Ferretry could not check whether this conversation can be resumed. Nothing was changed.',
+        });
+      },
+    });
+
+    await r.run([limited(NOW + HOUR)], config({}, true));
+
+    should(why(r.told[0])).not.have.property('never');
+    should(why(r.told[0])).containEql({ code: 'move_refused' });
+  });
+
   it('should keep an ordinary refusal as it was: no never, a retry later', async () => {
     const r = rig({
       move: async () => {
