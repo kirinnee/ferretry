@@ -148,6 +148,8 @@ interface Recorded {
   readonly resumed: string[];
   /** The turn each resume handed the ferret. */
   readonly resumeNotes: string[];
+  /** The one message each go-on for a driven ferret typed, by ferret. */
+  readonly said: { readonly sessionId: string; readonly message: string; readonly sendId: string }[];
   readonly stoppedFor: string[];
   readonly notices: { sessionId: string; title: string; subject: string; key?: string }[];
   readonly events: { sessionId: string; type: string; data: Readonly<Record<string, unknown>> }[];
@@ -189,6 +191,14 @@ function subject(
     /** What the mover is told when the facts cannot be read, for a provider outage a test can end. */
     readonly failed?: (sessionId: string, detail: string) => void;
     readonly resume?: () => Promise<void> | void;
+    /** The wiring has no way to send one message to a driven ferret. */
+    readonly noSay?: boolean;
+    /** What the one message came to: typed now, or kept by Mailbox for a person's text and taken back. Left out: typed. */
+    readonly sayFate?: 'sent' | 'withdrawn';
+    /** Mailbox refuses the message (text standing in the box): the call throws with this reason. */
+    readonly sayRefused?: string;
+    /** What the end of the transcript shows after the reset. Left out: nothing since before it. */
+    readonly movedSince?: () => 'moved' | 'quiet' | 'unread';
     /** What the lead's outbox answers each telling with (default: it is recorded, `pending`). */
     readonly leadOutcome?: (request: LeadRequest) => LeadOutcome;
     /** Called before the owner notice is recorded: a throw is a refused notice (Asks said no). */
@@ -219,6 +229,7 @@ function subject(
     proposed: [],
     resumed: [],
     resumeNotes: [],
+    said: [],
     stoppedFor: [],
     notices: [],
     events: [],
@@ -283,6 +294,16 @@ function subject(
       recorded.resumed.push(sessionId);
       recorded.resumeNotes.push(message);
     },
+    ...(options.noSay === true
+      ? {}
+      : {
+          movedSince: async () => options.movedSince?.() ?? 'quiet',
+          say: async (sessionId: string, message: string, sendId: string) => {
+            recorded.said.push({ sessionId, message, sendId });
+            if (options.sayRefused !== undefined) throw new Error(options.sayRefused);
+            return options.sayFate ?? 'sent';
+          },
+        }),
     agentOf: async sessionId => {
       agentReads += 1;
       if (options.agentOfThrowsFrom !== undefined && agentReads >= options.agentOfThrowsFrom)
@@ -352,7 +373,10 @@ describe('what the one list of waiting ferrets may promise and show', () => {
     const allowed: WardenConfig = { ...config(), mayActAlone: { ...config().mayActAlone, resume: true } };
     const refused: WardenConfig = { ...config(), mayActAlone: { ...config().mayActAlone, resume: false } };
     should(await subject().service.resumesItself('s1', 'auto', allowed)).equal(true);
-    should(await subject().service.resumesItself('s1', 'interactive', allowed)).equal(false);
+    // A ferret the owner drives is gone on for by ONE message once the table lets it run (`go-on-at-reset`), under the same two conditions.
+    should(await subject().service.resumesItself('s1', 'interactive', allowed)).equal(true);
+    should(await subject().service.resumesItself('s1', 'interactive', refused)).equal(false);
+    should(await subject({ hold: 'a question' }).service.resumesItself('s1', 'interactive', allowed)).equal(false);
     should(await subject().service.resumesItself('s1', 'auto', refused)).equal(false);
     should(await subject({ hold: 'a question' }).service.resumesItself('s1', 'auto', allowed)).equal(false);
   });
@@ -1682,34 +1706,232 @@ describe('WardenAutoMoveService: nowhere to go, so wait and resume at the reset'
     should(recorded.resumed).deepEqual(['s1', 's1']);
   });
 
-  it('should never hand a turn to an interactive ferret at the reset: no resume, no ledger entry, and a notice that does not promise one', async () => {
-    // Arrange: a person's own terminal, no headroom elsewhere, defaults (resume allowed), limit already reset.
-    const view = (resetAt: number): WardenSessionView =>
+  describe('a ferret the owner drives, at the reset of its limit', () => {
+    /** A person's own terminal, still reading rate_limited, with a limit that resets at `resetAt`. */
+    const driven = (resetAt: number, id = 's1', agent = 'claude-a-wrapper'): WardenSessionView =>
       ({
-        config: { id: 's1', mode: 'interactive', agent: 'claude-a-wrapper', harness: 'claude', model: 'exact-model' },
+        config: { id, mode: 'interactive', agent, harness: 'claude', model: 'exact-model' },
         state: { status: 'rate_limited', quota: { resetAt } },
         hasLiveMonitor: true,
       }) as WardenSessionView;
-    const { recorded, ledger, sweep } = subject({ facts: async () => spent });
+    const RESET = NOW + 60 * MINUTE;
 
-    // Act
-    const before = await sweep(NOW, config(), [view(NOW + 60 * MINUTE)]);
-    const waitingAfterBefore = ledger().sessions.s1;
-    const after = await sweep(NOW + 2 * 60 * MINUTE, config(), [view(NOW + 60 * MINUTE)]);
+    it('should say nothing and type nothing before the reset or inside the minute Claude needs to go on by itself', async () => {
+      // Arrange
+      const { recorded, ledger, sweep } = subject({ facts: async () => spent });
 
-    // Assert
-    should(recorded.resumed).deepEqual([]);
-    should([...before.resumed, ...after.resumed]).deepEqual([]);
-    should(waitingAfterBefore?.waiting).be.undefined();
-    should(ledger().sessions.s1?.waiting).be.undefined();
-    should(ledger().sessions.s1?.resumed).be.undefined();
-    should(after.actions.map(action => action.action)).not.containEql('resume');
-    should(recorded.notices).have.length(1);
-    should(recorded.notices[0]?.subject).not.containEql('resumes on its own');
-    should(recorded.notices[0]?.subject).not.containEql('being resumed now');
-    should(recorded.notices[0]?.subject).match(
-      /It stays where it is; you can resume it yourself after Sun, Nov 1, 5:00\sAM PST\.$/,
-    );
+      // Act
+      await sweep(NOW, config(), [driven(RESET)]);
+      const atReset = await sweep(RESET, config(), [driven(RESET)]);
+      const inside = await sweep(RESET + 30_000, config(), [driven(RESET)]);
+
+      // Assert
+      should(recorded.said).deepEqual([]);
+      should(recorded.resumed).deepEqual([]);
+      should([...atReset.resumed, ...inside.resumed]).deepEqual([]);
+      should(ledger().sessions.s1?.resumed).be.undefined();
+    });
+
+    it('should send exactly ONE message, never a start, when the limit still stops it a minute after the reset', async () => {
+      // Arrange
+      const { recorded, ledger, sweep } = subject({ facts: async () => spent });
+
+      // Act
+      await sweep(NOW, config(), [driven(RESET)]);
+      const after = await sweep(RESET + MINUTE, config(), [driven(RESET)]);
+
+      // Assert
+      should(recorded.said).have.length(1);
+      should(recorded.said[0]?.sessionId).equal('s1');
+      should(recorded.said[0]?.message).match(/^Ferretry's Warden: the usage limit on claude-a-wrapper has reset \(/);
+      should(recorded.said[0]?.message).endWith('Continue from where you stopped.');
+      should(recorded.resumed).deepEqual([]);
+      should([...after.resumed]).deepEqual(['s1']);
+      should(after.actions.map(action => [action.action, action.outcome])).deepEqual([['resume', 'done']]);
+      should(after.actions[0]?.detail).match(/^Went on for it: the claude-a-wrapper limit reset at /);
+      should(ledger().sessions.s1?.resumed).equal(new Date(RESET).toISOString());
+    });
+
+    it('should go on only once for one reset, also while it still reads limited and after a restart of the Warden', async () => {
+      // Arrange
+      const first = subject({ facts: async () => spent });
+      await first.sweep(NOW, config(), [driven(RESET)]);
+      await first.sweep(RESET + MINUTE, config(), [driven(RESET)]);
+      // A second Warden that reads the first one's ledger.
+      const second = subject({ facts: async () => spent, ledger: first.recorded.ledger });
+
+      // Act
+      await first.sweep(RESET + 2 * MINUTE, config(), [driven(RESET)]);
+      await second.sweep(RESET + 3 * MINUTE, config(), [driven(RESET)]);
+
+      // Assert
+      should(first.recorded.said).have.length(1);
+      should(second.recorded.said).deepEqual([]);
+    });
+
+    it('should give the message one id for one reset, so a repeat after a lost ledger write is the same message and not another', async () => {
+      // Arrange: the ledger write of the first go-on is lost (the daemon stopped between the send and the write).
+      let stale: unknown;
+      const { recorded, sweep } = subject({ facts: async () => spent, readLedger: () => stale ?? recorded.ledger });
+      await sweep(NOW, config(), [driven(RESET)]);
+      stale = structuredClone(recorded.ledger);
+
+      // Act
+      await sweep(RESET + MINUTE, config(), [driven(RESET)]);
+      await sweep(RESET + 2 * MINUTE, config(), [driven(RESET)]);
+
+      // Assert: asked twice, under the one id of that ferret and that reset, which Mailbox answers as the one message
+      should(recorded.said.map(entry => entry.sendId)).deepEqual([
+        `s1:go-on:${new Date(RESET).toISOString()}`,
+        `s1:go-on:${new Date(RESET).toISOString()}`,
+      ]);
+    });
+
+    it('should type nothing, count the reset as used and say "Not sent" when Mailbox could only keep the message', async () => {
+      // Arrange: a person has text in the box, so the message was queued and then taken back.
+      const { recorded, ledger, sweep } = subject({ facts: async () => spent, sayFate: 'withdrawn' });
+      await sweep(NOW, config(), [driven(RESET)]);
+
+      // Act
+      const first = await sweep(RESET + MINUTE, config(), [driven(RESET)]);
+      const later = await sweep(RESET + 5 * MINUTE, config(), [driven(RESET)]);
+
+      // Assert
+      should(recorded.said).have.length(1);
+      should(first.actions.map(action => [action.action, action.outcome])).deepEqual([['resume', 'held']]);
+      should(first.actions[0]?.detail).match(/^Not sent: the claude-a-wrapper limit reset at /);
+      should(first.actions[0]?.detail).not.match(/Went on for it/);
+      should([...first.resumed, ...later.resumed]).deepEqual([]);
+      should(ledger().sessions.s1?.resumed).equal(new Date(RESET).toISOString());
+      should(recorded.journal).containEql('fleet.warden_go_on_not_sent');
+      should(recorded.journal).not.containEql('fleet.warden_auto_resumed');
+    });
+
+    it('should say "Not sent", alert nobody and not try again when Mailbox refuses the message (text standing in the box)', async () => {
+      // Arrange
+      const { recorded, ledger, sweep } = subject({
+        facts: async () => spent,
+        sayRefused: 'the message was refused: a draft stands in the composer',
+      });
+      await sweep(NOW, config(), [driven(RESET)]);
+
+      // Act
+      const first = await sweep(RESET + MINUTE, config(), [driven(RESET)]);
+      await sweep(RESET + 5 * MINUTE, config(), [driven(RESET)]);
+
+      // Assert
+      should(recorded.said).have.length(1);
+      should(first.actions.map(action => [action.action, action.outcome])).deepEqual([['resume', 'held']]);
+      should(first.actions[0]?.detail).match(
+        /^Not sent: the claude-a-wrapper limit reset at .*the message was refused/,
+      );
+      should(first.actions[0]?.detail).not.match(/did not start/);
+      // The lead is not told that a start was refused: it was no start, and the screen is the owner's.
+      should(recorded.leads.filter(request => JSON.stringify(request).includes('resume_refused'))).deepEqual([]);
+      should(ledger().sessions.s1?.resumed).equal(new Date(RESET).toISOString());
+    });
+
+    it('should send nothing, and count the reset as used, when the transcript shows work after the reset (Claude went on, or the owner wrote)', async () => {
+      // Arrange: Claude went on and finished between two looks, or while the daemon was down over the reset: the mark still stands.
+      const { recorded, ledger, sweep } = subject({ facts: async () => spent, movedSince: () => 'moved' });
+      await sweep(NOW, config(), [driven(RESET)]);
+
+      // Act
+      const first = await sweep(RESET + MINUTE, config(), [driven(RESET)]);
+      await sweep(RESET + 5 * MINUTE, config(), [driven(RESET)]);
+
+      // Assert
+      should(recorded.said).deepEqual([]);
+      should(recorded.resumed).deepEqual([]);
+      should(first.actions).deepEqual([]);
+      should(ledger().sessions.s1?.resumed).equal(new Date(RESET).toISOString());
+    });
+
+    it('should send nothing while the end of the transcript cannot be read, and go on at a later look when it can', async () => {
+      // Arrange
+      let seen: 'quiet' | 'unread' = 'unread';
+      const { recorded, sweep } = subject({ facts: async () => spent, movedSince: () => seen });
+      await sweep(NOW, config(), [driven(RESET)]);
+
+      // Act
+      await sweep(RESET + MINUTE, config(), [driven(RESET)]);
+      const unread = recorded.said.length;
+      seen = 'quiet';
+      await sweep(RESET + 2 * MINUTE, config(), [driven(RESET)]);
+
+      // Assert
+      should(unread).equal(0);
+      should(recorded.said).have.length(1);
+    });
+
+    it('should send nothing when the owner does not let the Warden resume alone', async () => {
+      // Arrange
+      const noResume: WardenConfig = {
+        ...config(),
+        mayActAlone: { ...DEFAULT_WARDEN_CONFIG.mayActAlone, resume: false },
+      };
+      const { recorded, sweep } = subject({ facts: async () => spent });
+
+      // Act
+      await sweep(NOW, noResume, [driven(RESET)]);
+      await sweep(RESET + 5 * MINUTE, noResume, [driven(RESET)]);
+
+      // Assert
+      should(recorded.said).deepEqual([]);
+      should(recorded.resumed).deepEqual([]);
+    });
+
+    it('should send nothing while something holds the ferret (a question, a person typing)', async () => {
+      // Arrange
+      const { recorded, sweep } = subject({ facts: async () => spent, hold: 'a question is open' });
+
+      // Act
+      await sweep(RESET + 5 * MINUTE, config(), [driven(RESET)]);
+
+      // Assert
+      should(recorded.said).deepEqual([]);
+      should(recorded.resumed).deepEqual([]);
+    });
+
+    it('should send nothing, and start nothing, where the wiring cannot say one message', async () => {
+      // Arrange
+      const { recorded, sweep } = subject({ facts: async () => spent, noSay: true });
+
+      // Act
+      await sweep(RESET + 5 * MINUTE, config(), [driven(RESET)]);
+
+      // Assert
+      should(recorded.said).deepEqual([]);
+      should(recorded.resumed).deepEqual([]);
+    });
+
+    it('should go on for one ferret of a login in a look, and for the next one in the next look', async () => {
+      // Arrange
+      const { recorded, sweep } = subject({ facts: async () => spent });
+      const two = [driven(RESET, 's1'), driven(RESET, 's2')];
+      recorded.agents.set('s2', 'claude-a-wrapper');
+
+      // Act
+      await sweep(RESET + MINUTE, config(), two);
+      await sweep(RESET + 2 * MINUTE, config(), two);
+
+      // Assert
+      should(recorded.said.map(entry => entry.sessionId)).deepEqual(['s1', 's2']);
+    });
+
+    it('should tell the owner what it will do, not that it resumes the ferret', async () => {
+      // Arrange
+      const { recorded, sweep } = subject({ facts: async () => spent });
+
+      // Act
+      await sweep(NOW, config(), [driven(RESET)]);
+
+      // Assert
+      should(recorded.notices).have.length(1);
+      should(recorded.notices[0]?.subject).match(
+        /It stays where it is; sent one message if still stopped a minute after .*[AP]M PST\.$/,
+      );
+    });
   });
 
   it('should leave it alone when the owner does not let the Warden resume alone, and say so', async () => {

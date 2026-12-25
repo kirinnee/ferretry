@@ -57,6 +57,8 @@ export interface NudgeReceipt {
   readonly delivered: boolean;
   readonly state?: NudgeDelivery;
   readonly sendId?: string;
+  /** Why Mailbox did not type the message now (a person is typing, a dialog, a busy pane...): it holds it as an untyped send. Absent: it was typed. */
+  readonly waitReason?: string;
 }
 
 /** What an interrupt did. */
