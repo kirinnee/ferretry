@@ -117,6 +117,8 @@ export function scalars(data: Readonly<Record<string, unknown>>): Record<string,
 }
 
 export interface WardenBindings {
+  /** The core's boot hand-over answers (the idle-alone rule reads which ferrets were brought back at this start). */
+  bootRecovery: StateBootRecovery;
   mcpOutdated: () => Promise<readonly { ferret: string; servers: string[] }[]>;
   takeSample: (target: { readonly id: string }) => Promise<LivenessSample>;
   liveness: WardenLivenessMonitor;
@@ -196,6 +198,7 @@ export function createWardenShared(host: WardenHost) {
   });
   const configStore = new ConfigWardenConfigStore(kernel.config);
   const bootRecovery = new StateBootRecovery(kernel.state, kernel.clock);
+  late.bootRecovery = bootRecovery;
   let bootId: string | undefined;
   void Promise.resolve(ferrets.bootId?.())
     .then(id => {

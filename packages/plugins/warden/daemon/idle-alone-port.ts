@@ -31,11 +31,20 @@ export function logEndsInError(log: string): boolean {
   return false;
 }
 
+/** The ferrets the core was handed at this start (StateBootRecovery, bound late by the shared context): none while it is not bound. */
+function broughtBackOf(late: Readonly<Record<string, unknown>>): ReadonlySet<string> {
+  const recovery = late['bootRecovery'] as { readonly broughtBack?: () => ReadonlySet<string> } | undefined;
+  return recovery?.broughtBack?.() ?? new Set();
+}
+
 export function conversationIdleAlone(
   conversation: Pick<ConversationApi, 'queue' | 'transcriptLog'>,
   agenda: { readonly feed: (ferret: string) => Promise<{ readonly items: readonly unknown[] } | undefined> },
+  ferrets: { readonly bootId?: () => Promise<string | undefined> },
+  late: Readonly<Record<string, unknown>>,
 ): WardenIdleAlonePort {
   return {
+    restart: async () => ({ bootId: await ferrets.bootId?.(), broughtBack: broughtBackOf(late) }),
     // The queue also lists what was DELIVERED: only a message still waiting (queued, or being typed) is "on its way".
     queued: async ferret =>
       (await conversation.queue(ferret as FerretId)).messages.filter(
