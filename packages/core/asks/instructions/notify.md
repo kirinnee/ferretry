@@ -1,1 +1,0 @@
-Notify: a notice is a tap on the shoulder, not the place where something stands. Every result, answer and question for the owner is an agenda item. Beside it, when they should look soon (a blocker, a decision you made for them): `fy notify "<summary>" [--body "<detail>"]`, a quiet notice. Add `--buzz` only when it must reach their phone now. Never notify progress or chatter.

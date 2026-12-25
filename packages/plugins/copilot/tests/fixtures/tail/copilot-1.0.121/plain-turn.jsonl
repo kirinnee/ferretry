@@ -1,7 +1,0 @@
-{"id":"e1","type":"session.start","timestamp":"2026-12-20T09:00:00.000Z","data":{"sessionId":"3f2b8c1e-9a4d-4e6f-8b7a-0c1d2e3f4a5b","context":{"cwd":"/demo"}}}
-{"id":"e2","type":"user.message","timestamp":"2026-12-20T09:00:01.000Z","data":{"content":"Say hello to the demo."}}
-{"id":"e3","type":"assistant.message_delta","timestamp":"2026-12-20T09:00:02.000Z","data":{"deltaContent":"Hel"}}
-{"id":"e4","type":"assistant.message_delta","timestamp":"2026-12-20T09:00:03.000Z","data":{"deltaContent":"lo"}}
-{"id":"e5","type":"assistant.message","timestamp":"2026-12-20T09:00:04.000Z","data":{"content":"Hello from the demo."}}
-{"id":"e6","type":"session.usage_record","timestamp":"2026-12-20T09:00:04.000Z","data":{"usage":{"model":"demo-model","inputTokens":1500,"outputTokens":12,"cacheReadTokens":1000,"cacheWriteTokens":100}}}
-{"id":"e7","type":"session.title_changed","timestamp":"2026-12-20T09:00:05.000Z","data":{"title":"Invented title"}}

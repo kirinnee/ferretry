@@ -1,7 +1,0 @@
-{
-  "entry": ["tail/index.ts"],
-  "project": ["**/*.{ts,tsx}", "!tests/**"],
-  "allowed": {
-    "entry:tail/index.ts": "the Tail host is merged and composes this half from the generated tail registry (written by scripts/gen from tail/index.ts), which knip does not read, so no file it can see imports the half. It is a ready seam its consumer reaches through generated code, not a pending-port gap: the plugin itself is fully ported."
-  }
-}

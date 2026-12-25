@@ -1,2 +1,0 @@
-kind	path	limit	expires	reason
-composition	daemon/index.ts	-	-	the daemon assembles the MCP Registry list from the kernel's fetch, clock and state, and the person's switch

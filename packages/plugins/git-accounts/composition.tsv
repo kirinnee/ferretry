@@ -1,3 +1,0 @@
-kind	path	limit	expires	reason
-oversize	daemon/index.ts	411	2026-12-31	the git-accounts daemon wiring; every route and subscription a feature adds is registered here (churn, not size; +11 lines for the unit tier's two socket seams, 2026-12-22); move wiring into per-feature registration files when next touched
-oversize	manifest.ts	200	2026-12-31	renewed 2026-12-16: a hot file (8 of the last 80 merges, so a changed manifest.ts is judged) that the merge grants (point 21) extend with three verbs, one state, one privacy entry and one subscription; the verbs and routes already live beside it, split the rest by feature when the track settles

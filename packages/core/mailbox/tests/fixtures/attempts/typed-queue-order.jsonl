@@ -1,4 +1,0 @@
-{"type":"queue-operation","operation":"enqueue","timestamp":"2026-12-01T10:00:01.000Z","content":"First invented input."}
-{"type":"queue-operation","operation":"enqueue","timestamp":"2026-12-01T10:00:02.000Z","content":"Second invented input."}
-{"type":"attachment","uuid":"invented-queued-first","timestamp":"2026-12-01T10:00:03.000Z","attachment":{"type":"queued_command","commandMode":"prompt","origin":{"kind":"human"},"prompt":"First invented input.","timestamp":"2026-12-01T10:00:01.000Z"}}
-{"type":"user","uuid":"invented-user-second","timestamp":"2026-12-01T10:00:04.000Z","origin":{"kind":"human"},"message":{"role":"user","content":[{"type":"text","text":"Second invented input."}]}}

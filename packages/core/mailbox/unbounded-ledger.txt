@@ -1,7 +1,0 @@
-# packages/core/mailbox: the unbounded reads and unmarked write routes this package may keep, exact both ways.
-# Format, rules and classes: scripts/validate/no-unbounded.ts. A line here names only a file of this package.
-
-2 packages/core/mailbox/manifest.ts::unmarked-write  # interrupt and send retry press keys into the pane on every call; their clients (conversation app, fy interrupt) send no request id
-1 packages/core/mailbox/daemon/adapters/attempt-store.ts::whole-read  # the ledger is read once at open, a piece at a time through the state port, and rewritten to the live sends past a bound (keepFinished, 2000 finished sends), so it never grows with history
-1 packages/core/mailbox/daemon/adapters/attempt-stores.ts::whole-read  # checked open reads an intact oversized journal once to recover its live sends and compact it; the current writer stays below the bounded reader limit
-1 packages/core/mailbox/daemon/adapters/attempt-stores.ts::walk  # one boot-only list of this Mailbox's per-ferret attempt files; the state port has no paged list, and cleanup asks only eight positive purge facts per loop turn

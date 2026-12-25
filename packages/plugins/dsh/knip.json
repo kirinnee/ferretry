@@ -1,4 +1,0 @@
-{
-  "entry": ["tests/**/*.test.ts", "tests/sit/bin/dsh.ts"],
-  "project": ["**/*.ts"]
-}

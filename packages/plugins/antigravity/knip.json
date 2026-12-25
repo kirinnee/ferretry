@@ -1,7 +1,0 @@
-{
-  "entry": ["tests/**/*.test.{ts,tsx}", "tail/index.ts"],
-  "project": ["**/*.{ts,tsx}"],
-  "allowed": {
-    "entry:tail/index.ts": "the Antigravity translator for the ferret tail (FT-18) is library code with a port, and the Tail host that composes it from the generated tail registry lands in FT-7b, so until then no file imports it. It is a ready seam waiting on its consumer, not a pending-port gap: the plugin itself is fully ported."
-  }
-}

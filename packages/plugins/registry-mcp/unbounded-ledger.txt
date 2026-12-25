@@ -1,4 +1,0 @@
-# packages/plugins/registry-mcp: the unbounded reads and unmarked write routes this package may keep, exact both ways.
-# Format, rules and classes: scripts/validate/no-unbounded.ts. A line here names only a file of this package.
-
-1 packages/plugins/registry-mcp/daemon/adapters/state.ts::walk  # the cache folder: at most 150 parts and a few left by a stopped save, listed only to remove the ones no head names

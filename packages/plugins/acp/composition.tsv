@@ -1,3 +1,0 @@
-kind	path	limit	expires	reason
-composition	daemon/harness.ts	-	-	the registry harness factory wires private homes, program lookup, ACP transcripts and launch parts
-composition	daemon/index.ts	-	-	the ACP runner daemon assembles its child, transcript and permission adapters

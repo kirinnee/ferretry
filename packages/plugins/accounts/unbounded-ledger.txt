@@ -1,7 +1,0 @@
-# packages/plugins/accounts: the unbounded reads and unmarked write routes this package may keep, exact both ways.
-# Format, rules and classes: scripts/validate/no-unbounded.ts. A line here names only a file of this package.
-
-4 packages/plugins/accounts/manifest.ts::json-state  # today: no maxBytes declared yet (the 5th and 6th are one-line upgrade markers, a few bytes each) (CORE-1b gives every json document a cap)
-5 packages/plugins/accounts/manifest.ts::unmarked-write  # one-shot stages (2FA seed, paste rule, profile targets, CSV import) mint a new stage on every call; account-run executes a fresh registry command on every call; their clients send no request id
-1 packages/plugins/accounts/daemon/adapters/agent-processes.ts::walk  # today: whole folder or collection read (the boot sweep lists this plugin's own run folder, a bounded folder)
-2 packages/plugins/accounts/daemon/adapters/agent-processes.ts::whole-read  # today: whole file read (/proc/<pid>/cmdline and status, a few hundred bytes)

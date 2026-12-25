@@ -1,2 +1,0 @@
-docs/agenda.md
-- **`cards`** is a structured field on an `info` item (1 to 12 rows, each `{ task: { id }, line }`, strict; refused

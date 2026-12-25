@@ -1,7 +1,0 @@
-{
-  "targetMinutes": 10,
-  "segments": {
-    "quick": { "slots": 3, "minutes": 7, "warnMinutes": 6.5 },
-    "int": { "slots": 6, "minutes": 7, "warnMinutes": 6.5 }
-  }
-}

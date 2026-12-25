@@ -1,8 +1,0 @@
-/* This plugin's app-half stylesheets, in today's PWA order (styles/index.css). Nothing in the app half imports them: the shell loads
-   every plugin's list through the generated `packages/app/src/generated/plugin-styles.css`. */
-@import './shell/composer-quota.css';
-@import './features/settings/settings-layout.css';
-@import './features/commands/commands.css';
-@import './features/context/context.css';
-@import './features/time/time.css';
-@import './features/system/system.css';
