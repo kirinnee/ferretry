@@ -2,8 +2,10 @@ import { milliseconds } from '@ferretry/std';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { livenessTargets, modelEvidence, transcriptDigest } from '../fleet.ts';
 import { type LivenessSample, wholeLookDue } from '../lib/liveness.ts';
+import { leadOf } from '../lib/lead.ts';
 import { waitingOnOwner } from '../lib/sus.ts';
 import { WardenLivenessMonitor } from '../lib/liveness-monitor.ts';
+import { LongProcessService } from '../lib/long-process.ts';
 import {
   type WardenContext,
   type WardenBindings,
@@ -90,6 +92,23 @@ function register({
       ...(model === undefined ? {} : { model }),
     };
   };
+  // A long command two looks agree is a loop or dead is told to its lead, once (`long-process.ts`). A ferret the owner drives, or one with
+  // no live lead, is not typed into: the old quiet flag stays the only voice there. Nothing here ends a program.
+  const longProcess = new LongProcessService({
+    tell: async ({ sessionId, driven, sentence, sendId }) => {
+      if (driven) return true;
+      const fleet = await fleetNow();
+      const lead = leadOf(sessionId, new Map(fleet.map(session => [session.config.id, session])));
+      if (lead === undefined) return true;
+      const sent = await conversation.send(
+        lead as FerretId,
+        { kind: 'warden', delivery: 'live-lead' },
+        { message: `${sessionId}: ${sentence}`, sendId, label: 'action' },
+      );
+      return sent.ok && sent.value.fate === 'delivered';
+    },
+    warn: (what, detail) => kernel.log.warn(what, detail),
+  });
   const takeSample = async (
     target: { readonly id: string; readonly turnState?: string },
     options?: { readonly whole?: boolean },
@@ -115,6 +134,7 @@ function register({
   };
   const liveness = new WardenLivenessMonitor(
     {
+      longProcess: async (target, sample, now, declared) => await longProcess.look(target, sample, now, declared),
       targets: async () => {
         const targets = await Promise.all(
           livenessTargets(await fleetNow()).map(async target => ({ ...target, launch: await launchKey(target.id) })),
