@@ -252,7 +252,7 @@ describe('a builder anything else stopped', () => {
     expect(r.fakes.seated.filter(each => each.round === 1)).toHaveLength(1);
   });
 
-  it('should wake the lead with what comes next when the OWNER stopped it, and only note it when anything else did', async () => {
+  it('should say that the loop goes on, and wake the lead with the way to end it only when the OWNER stopped it', async () => {
     const said = async (byOwner: boolean) => {
       const r = await rebuildRig();
       await r.tick();
@@ -265,11 +265,11 @@ describe('a builder anything else stopped', () => {
     expect(more).toEqual([]);
     expect(stopped).toMatchObject({ wake: true });
     expect(stopped?.type === 'text' ? stopped.text : '').toMatch(
-      /^Round 1 was not finished: .*stays in its folder\. Round 2 begins by itself with a new builder\. If the owner meant the whole loop, end it: `fy round stop F12`\.$/u,
+      /^Round 1 was not finished: .*is kept under `refs\/ferretry\/loops\/F12\/g1`\. Round 2 begins by itself with a new builder\. If the owner meant the whole loop, end it: `fy round stop F12`\.$/u,
     );
     const [other] = await said(false);
     expect(other).toMatchObject({ wake: false });
-    expect(other?.type === 'text' ? other.text : '').not.toContain('begins by itself');
+    expect(other?.type === 'text' ? other.text : '').toMatch(/ Round 2 begins by itself with a new builder\.$/u);
   });
 
   it('should promise no next round when the owner stops the second builder: two unfinished rounds end the loop', async () => {

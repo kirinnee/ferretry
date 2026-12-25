@@ -62,6 +62,7 @@ import type {
 import type { SeatRow, SeatStore } from './seat-store.ts';
 import { checkpointStop, limitStop } from './stop-words.ts';
 import { type Seat, type SeatPlace, type SeatState, Seats } from './seats.ts';
+import { refRoot } from './tries.ts';
 import { LOGIN_BACK_WORDS } from './words.ts';
 
 export interface EngineDeps {
@@ -484,8 +485,8 @@ export class RebuildEngine {
     const unfinished = async (why: string): Promise<Went> =>
       await this.unfinished(
         step,
-        `the builder did not finish: ${why}. Nothing of it was committed and no review was spent on it; what it wrote stays in its folder`,
-        stop.byOwner === true ? await this.goesOn(step) : undefined,
+        `the builder did not finish: ${why}. Nothing of it was committed and no review was spent on it; what it wrote is kept under \`${refRoot(tryRunOf(step.run))}\``,
+        stop.byOwner,
       );
     if (stop.by === 'unread') {
       if (this.deps.nowMs() - stop.atMs < UNREAD_MS)
@@ -1149,24 +1150,34 @@ export class RebuildEngine {
 
   // ── ends ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-  /**
-   * The owner stopped one builder, and the loop goes on: the lead hears so at that moment, with the way to end the whole loop. `undefined` when
-   * this was the last round the run may have: the stop that follows says so itself.
-   */
-  private async goesOn({ run, round, settings, facts }: Step): Promise<string | undefined> {
+  /** Whether another round follows an unfinished one: not when this was the last the run may have, and the stop that follows says so itself. */
+  private async goesOn({ run, settings, facts }: Step): Promise<boolean> {
     const { failed, unfinished } = await this.history.played(run);
-    const nowMs = this.deps.nowMs();
-    if (evaluateLimits({ settings, failed, unfinished: unfinished + 1, deadlineMs: facts.deadlineMs, nowMs }) !== null)
-      return undefined;
-    return `Round ${String(round.n + 1)} begins by itself with a new builder. If the owner meant the whole loop, end it: \`${SHOWN_COMMANDS.roundStop(run.task)}\``;
+    const limit = evaluateLimits({
+      settings,
+      failed,
+      unfinished: unfinished + 1,
+      deadlineMs: facts.deadlineMs,
+      nowMs: this.deps.nowMs(),
+    });
+    return limit === null;
   }
 
   /**
-   * Somebody never came back: the round ends without a judgement. It counts against no round limit, and two of them stop the loop. With
-   * `goesOn` the lead is woken for it: a person did something and has to know what comes of it.
+   * Somebody never came back: the round ends without a judgement. It counts against no round limit, and two of them stop the loop. The lead
+   * hears that the loop goes on by itself, so nobody starts a second builder. When the OWNER stopped the builder the lead is woken for it,
+   * with the way to end the whole loop: a person who presses Stop thinks that it has stopped. (The Warden asks the lead about its own stops.)
    */
-  private async unfinished(step: Step, why: string, goesOn?: string): Promise<Went> {
+  private async unfinished(step: Step, why: string, byOwner = false): Promise<Went> {
     const { run, round } = step;
+    const goesOn = await this.goesOn(step);
+    const text = [
+      `Round ${String(round.n)} was not finished: ${why}.`,
+      ...(goesOn ? [`Round ${String(round.n + 1)} begins by itself with a new builder.`] : []),
+      ...(goesOn && byOwner
+        ? [`If the owner meant the whole loop, end it: \`${SHOWN_COMMANDS.roundStop(run.task)}\`.`]
+        : []),
+    ].join(' ');
     return await this.write(step, 'unfinished', { state: 'closed', missed: true, endedAt: this.deps.nowMs() }, [
       {
         round: round.n,
@@ -1174,12 +1185,7 @@ export class RebuildEngine {
         kind: 'missed',
         terminal: true,
         recipient: run.lead,
-        message: {
-          type: 'text',
-          text: `Round ${String(round.n)} was not finished: ${why}.${goesOn === undefined ? '' : ` ${goesOn}.`}`,
-          note: true,
-          wake: goesOn !== undefined,
-        },
+        message: { type: 'text', text, note: true, wake: goesOn && byOwner },
       },
     ]);
   }
