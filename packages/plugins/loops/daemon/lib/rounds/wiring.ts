@@ -45,7 +45,7 @@ import { moneyRecovery } from './money-recovery.ts';
 import { moneyJob } from './money-job.ts';
 import { bounded, oneAtATime } from '../bounded.ts';
 import { settingsItem } from '../items/settings-item.ts';
-import { settingsProblemOf } from './settings-problem.ts';
+import { settingsFileBroken, settingsProblemOf } from './settings-problem.ts';
 
 /** How often the runner looks at its runs. A step is one row; a kick (a start, a verdict) makes it look now. */
 const ROUNDS_TICK_SECONDS = 15;
@@ -117,7 +117,11 @@ export function buildRounds(input: {
     recoveryPending: key => recovery.pending(key),
     continuation: key => continuation(key),
   });
-  const settingsItemOnce = settingsItem({ asks: input.asks, warn });
+  const settingsItemOnce = settingsItem({
+    asks: input.asks,
+    warn,
+    broken: file => settingsFileBroken(kernel.config, file),
+  });
   let runner: RoundRunner;
   const moneyStore = new MoneyStore(input.store, input.db);
   const money = new MoneyService({

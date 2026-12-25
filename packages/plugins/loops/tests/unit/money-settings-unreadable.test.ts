@@ -71,3 +71,27 @@ test('the owner’s tighter amount stored for the run is kept while the file can
   expect(stops).toHaveLength(1);
   expect(stops[0]?.sentence).toContain('$1');
 });
+
+test('the page: while the file cannot be read the card promises no amount and offers no Go on; the usual $3 is never shown', async () => {
+  const w = await moneyWorld();
+  await w.add('builder', 1.2);
+  await w.store.rememberRun(w.run, 'digest', 1, {
+    ...w.deps.limits(),
+    runUsd: { value: 1, setBy: 'project' },
+  } as never);
+  w.settings.file = FILE;
+  await looks(w, 30_000);
+  const snapshot = await w.money.snapshot(w.run.task);
+  expect(snapshot.allowAvailable).toBe(false);
+  expect(snapshot.leftUsd).toBeUndefined();
+  expect(snapshot.sentence).toContain('cannot be read (loops.yaml)');
+  expect(snapshot.sentence).not.toContain('$3.00');
+});
+
+test('with no stored amounts, the usual $3 is not written down as the amounts the run was allowed under while the file cannot be read', async () => {
+  const w = await moneyWorld();
+  await w.add('builder', 0.5);
+  w.settings.file = FILE;
+  await looks(w, 30_000);
+  expect((await w.store.run(w.run.task, w.run.generation))?.allowedLimits ?? null).toBeNull();
+});

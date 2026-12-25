@@ -7,10 +7,17 @@ const PREFIX = 'loops.settings:';
 export function settingsItem(input: {
   readonly asks: () => Pick<AsksApiV2, 'find' | 'raise' | 'close' | 'show'> | undefined;
   readonly warn?: (what: string, detail: Readonly<Record<string, string>>) => void;
+  /** Whether THIS file still cannot be read (its own state, not the list of the look: a project whose run stopped is no longer in that list). */
+  readonly broken?: (file: string) => boolean;
 }): (files: readonly string[]) => Promise<void> {
+  // After a look that found nothing raised and nothing open, the next ones with no file ask nothing; the FIRST look after a daemon start
+  // does ask, or an item opened before the restart would never close.
+  let quiet = false;
   return async files => {
+    if (files.length === 0 && quiet) return;
     const asks = input.asks();
     if (asks === undefined) return;
+    quiet = false;
     for (const file of files)
       try {
         const key = `${PREFIX}${file}`;
@@ -34,10 +41,11 @@ export function settingsItem(input: {
       try {
         const full = await asks.show(item.id);
         const file = full?.raiseKey?.slice(PREFIX.length);
-        if (file !== undefined && !files.includes(file))
+        if (file !== undefined && !files.includes(file) && input.broken?.(file) !== true)
           await asks.close(item.id, { reason: 'approved' }, { requestId: `settings-closed:${item.id}` });
       } catch (error) {
         input.warn?.('the settings item could not be closed', { item: item.id, error: String(error) });
       }
+    quiet = files.length === 0 && (await asks.find({ keyPrefix: PREFIX, state: ['open'], limit: 1 })).rows.length === 0;
   };
 }

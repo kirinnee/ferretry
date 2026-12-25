@@ -188,9 +188,17 @@ export class SessionSpendReader {
 
   #enqueue(session: string, first = false): boolean {
     // Asked for FIRST while it already waits: it moves up, never is lost or queued twice.
-    if (first && (this.#queue.has(session) || this.#queue.size < SPEND_LIMITS.queued)) this.#first.add(session);
+    if (first && this.#queue.has(session)) this.#first.add(session);
     if (this.#queue.has(session)) return true;
-    if (this.#queue.size >= SPEND_LIMITS.queued) return false;
+    if (this.#queue.size >= SPEND_LIMITS.queued) {
+      // A full queue of lists turns a loop's member away like any other, and its figure then goes old: asked for FIRST it pushes out the
+      // LAST one that is not (that one is asked for again by the next call that wants it).
+      let last: string | undefined;
+      if (first) for (const waiting of this.#queue) if (!this.#first.has(waiting)) last = waiting;
+      if (last === undefined) return false;
+      this.#queue.delete(last);
+    }
+    if (first) this.#first.add(session);
     this.#queue.add(session);
     return true;
   }
@@ -338,7 +346,13 @@ export class SessionSpendReader {
           !HISTORY_NOT_KNOWN.has(fold.launchesWhy ?? '')),
     });
     // A bite that stopped short continues behind everything else asked for.
-    if (!whole && read.limited && !read.stalled && progressed) this.#enqueue(session);
+    // A member the money look asks for stays FIRST until its reading is finished: behind the others each bite of a long conversation would
+    // wait again and the figure would be old (and the loop stopped) before the last bite.
+    if (!whole && read.limited && !read.stalled && progressed)
+      this.#enqueue(
+        session,
+        this.deps.nowMs() - (this.#moneyLook.get(session) ?? Number.NEGATIVE_INFINITY) <= MONEY_LOOK_MS,
+      );
   }
 
   #remember(session: string, entry: Entry): void {

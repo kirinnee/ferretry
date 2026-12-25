@@ -125,6 +125,14 @@ export const moneySettingsStopSentence = (file: string): string =>
 export const SETTINGS_ITEM_TITLE = 'Loops wait: the settings for their limits cannot be read';
 export const settingsItemContext = (file: string): string =>
   `${file} cannot be read and no earlier good version is kept, so the limits of the loops are not known. No new loop, seat or helper starts, and a run that is going on stops after five minutes. Repair the file (the app shows the line in Settings › Files); the item closes by itself when it reads well again.`;
+/**
+ * A member started agents inside its own harness: what they spent is not in any transcript Ferretry reads. The way on is named: take
+ * the ferret out of the run, or press Go on.
+ */
+export const moneyInnerAgentsStopSentence = (names: readonly string[]): string =>
+  `Stopped: ${nameList(names)} started agents of its own, and we cannot see what they spent. Take ${names.length > 1 ? 'them' : 'it'} out of the run, or press Go on.`;
+export const moneyInnerAgentsSentence = (names: readonly string[]): string =>
+  `${nameList(names)} started agents of its own, and we cannot see what they spent. No new ferret may start until that is settled.`;
 
 export const MONEY_RAISE_LIMIT = 'Or ask a ferret to raise the limit: you confirm it here in the app.';
 

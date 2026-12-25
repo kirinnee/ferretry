@@ -51,3 +51,35 @@ test('two files are two items; fixing one closes only that one', async () => {
   await reconcile(['loop-projects/x.yaml']);
   expect(f.closed).toHaveLength(1);
 });
+
+test('a project file that is still broken keeps its item open although no run asks for it any more; repaired, it closes', async () => {
+  const f = fakeAsks();
+  let broken = true;
+  const reconcile = settingsItem({
+    asks: () => f.asks as never,
+    broken: file => file === 'loop-projects/x.yaml' && broken,
+  });
+  await reconcile(['loop-projects/x.yaml']);
+  for (let look = 0; look < 10; look += 1) await reconcile([]);
+  expect(f.closed).toHaveLength(0);
+  broken = false;
+  await reconcile([]);
+  expect(f.closed).toHaveLength(1);
+});
+
+test('nothing is asked of the asks while nothing is raised and nothing was, except once after a daemon start', async () => {
+  const f = fakeAsks();
+  let calls = 0;
+  const counted = { ...f.asks, find: async (q: never) => (calls++, f.asks.find(q)) };
+  const reconcile = settingsItem({ asks: () => counted as never });
+  await reconcile([]);
+  const first = calls;
+  expect(first).toBeGreaterThan(0);
+  for (let look = 0; look < 20; look += 1) await reconcile([]);
+  expect(calls).toBe(first);
+  // An item that stood open before the restart is closed by that first look.
+  const old = fakeAsks();
+  await settingsItem({ asks: () => old.asks as never })(['loops.yaml']);
+  await settingsItem({ asks: () => old.asks as never })([]);
+  expect(old.closed).toHaveLength(1);
+});

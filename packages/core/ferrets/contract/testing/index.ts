@@ -35,6 +35,7 @@ import {
   type HarnessLaunchSettings,
   type HarnessStop,
   type HarnessTailRecord,
+  type HarnessInnerAgents,
   type HarnessTranscriptBytes,
   HarnessTranscriptReplaced,
   type HarnessTranscriptStamp,
@@ -559,6 +560,8 @@ export function runnerConformance(name: string, make: () => RunnerSubject | Prom
 
 /** What the fake harnesses say about themselves: shaped like a real harness's, naming no real harness's file. */
 export const FAKE_HARNESS_FACTS: HarnessFacts = {
+  agentsInside: 'held',
+  spendLive: true,
   displayName: 'Fake harness',
   instructionFile: 'INSTRUCTIONS.md',
   skillsDir: 'skills',
@@ -665,6 +668,11 @@ export class FakeHarness implements Harness {
     if (answer instanceof Error) throw answer;
     return answer ?? { kind: 'unknown' };
   };
+  /** The inner agents this fake shows for a ferret (a test sets one); a ferret with none shows none. */
+  readonly inner = new Map<FerretId, HarnessInnerAgents>();
+  async innerAgents(ferret: FerretId, _sinceMs?: number): Promise<HarnessInnerAgents | undefined> {
+    return this.inner.get(ferret);
+  }
   async transcriptStamp(ferret: FerretId): Promise<HarnessTranscriptStamp | undefined> {
     this.stamped.push(ferret);
     return this.transcripts.get(ferret)?.stamp;

@@ -9,6 +9,8 @@ import {
   moneyLimitSentence,
   moneyNearSentence,
   moneyOldSpendSentence,
+  moneyInnerAgentsSentence,
+  moneyInnerAgentsStopSentence,
   moneyOldSpendStopSentence,
   moneyPriceListStopSentence,
   moneySettingsStopSentence,
@@ -217,6 +219,7 @@ export function decideMoney(input: MoneyInput): MoneyDecision {
     const oldOnes = blamed[0]?.stale === true ? blamed.filter(each => each.stale === true) : [];
     const names = oldOnes.map(each => ferretWho(each.name, each.id));
     const settingsFile = blamed.find(each => each.id === SETTINGS_UNAVAILABLE)?.unknown;
+    const innerOnes = blamed.filter(each => each.incompleteBecause === 'inner-agents');
     const graceOver = observed && input.unknownForMs >= MONEY_UNKNOWN_GRACE_MS;
     const stopNow = graceOver && (oldOnes.length === 0 || (input.staleLooks ?? 0) >= 2);
     return {
@@ -231,13 +234,17 @@ export function decideMoney(input: MoneyInput): MoneyDecision {
           ? stopNow
             ? moneySettingsStopSentence(settingsFile)
             : moneySettingsWaitSentence(settingsFile)
-          : oldOnes.length > 0
+          : innerOnes.length > 0
             ? stopNow
-              ? oldOnes.some(each => each.incompleteBecause === 'price-list')
-                ? moneyPriceListStopSentence(names)
-                : moneyOldSpendStopSentence(names)
-              : moneyOldSpendSentence(names)
-            : unreadWords(blamed, stopNow),
+              ? moneyInnerAgentsStopSentence(innerOnes.map(each => ferretWho(each.name, each.id)))
+              : moneyInnerAgentsSentence(innerOnes.map(each => ferretWho(each.name, each.id)))
+            : oldOnes.length > 0
+              ? stopNow
+                ? oldOnes.some(each => each.incompleteBecause === 'price-list')
+                  ? moneyPriceListStopSentence(names)
+                  : moneyOldSpendStopSentence(names)
+                : moneyOldSpendSentence(names)
+              : unreadWords(blamed, stopNow),
     };
   }
   if (!input.start) return { kind: 'allow', unknownForMs: 0 };

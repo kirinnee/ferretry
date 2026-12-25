@@ -22,6 +22,7 @@ import type { TaskFacts } from './ports.ts';
 import { ApiError } from '@ferretry/kernel/contract';
 import type { MoneyConsent, MoneySnapshot } from '../../../contract/money.ts';
 import { moneyHoldSentence, SPEC_MONEY_RECOVERY } from './money-words.ts';
+import { moneySettingsWaitSentence } from '../../../contract/money-words.ts';
 
 export interface RoundMoney {
   check(run: RoundRunRow, start: boolean, intent?: string): Promise<MoneyDecision>;
@@ -146,7 +147,7 @@ export class MoneyService implements RoundMoney {
           const real = target.ferrets;
           let wrapped = ferrets.get(real);
           if (wrapped === undefined) {
-            wrapped = guarded(real, ['get', 'list', 'rosterComplete', 'neverLaunched', 'handle'], bound);
+            wrapped = guarded(real, ['get', 'list', 'rosterComplete', 'neverLaunched', 'handle', 'reading'], bound);
             ferrets.set(real, wrapped);
           }
           return wrapped;
@@ -164,6 +165,12 @@ export class MoneyService implements RoundMoney {
       nowMs: () => deps.nowMs(),
       usage: deps.usage,
       rememberFinal: (member, micros) => deps.store.final(member, micros),
+      // Bounded like every other read of the look: one agent file that hangs reads as unread for THAT member, never as a look that never ends.
+      innerAgents: async (ferret, sinceMs) =>
+        await bound(
+          'innerAgents',
+          async () => await (await deps.ferrets.reading?.(ferret as FerretId))?.innerAgents?.(sinceMs),
+        ),
     });
   }
 
@@ -450,7 +457,13 @@ export class MoneyService implements RoundMoney {
       // without the approved spec would turn an approved $25 into the usual $3. A good read of the same spec refreshes them below.
       const allowed = JSON.parse(saved.allowedLimits) as MoneyRunLimits;
       limits = { ...limits, runUsd: allowed.runUsd, loopUsdPerDay: allowed.loopUsdPerDay };
-    } else if (saved !== undefined && !changed && facts !== undefined && run.state === 'active') {
+    } else if (
+      saved !== undefined &&
+      !changed &&
+      facts !== undefined &&
+      run.state === 'active' &&
+      settingsFile === undefined
+    ) {
       if (saved.allowedLimits === null)
         await this.deps.store.rememberRun(run, facts.specDigest, facts.specVersion, limits);
       // Every good read of the SAME approved spec refreshes the two stored amounts, so a confirmed raise and a cut both survive a Board fault.
@@ -761,6 +774,8 @@ export class MoneyService implements RoundMoney {
     const settingUsd = amount(this.deps.limits({ ...facts, ownerMoneyApproved: false }));
     const saved = await this.deps.store.run(task, run.generation);
     const stop = (await this.deps.store.stops()).find(each => each.key === saved?.stopKey);
+    // The limits are unknown while their settings cannot be read: no amount is promised, and Go on is not offered.
+    const settingsFile = this.deps.settingsProblem?.(run.project);
     let allowAvailable = false;
     let sentence = stop?.sentence ?? `May use up to $${amountUsd.toFixed(2)}. Today’s spend still counts.`;
     let refusal: MoneySnapshot['refusal'];
@@ -773,6 +788,9 @@ export class MoneyService implements RoundMoney {
         const names = stuck.map(member => ferretWho(member.name, member.id));
         sentence = `We could not end ${nameList(names)}: ${names.length > 1 ? 'their records' : 'its record'} cannot be read. ${names.length > 1 ? 'They may' : 'It may'} still run and spend. Take ${names.length > 1 ? 'them' : 'it'} out of this run to go on.`;
       }
+    } else if (settingsFile !== undefined) {
+      sentence = moneySettingsWaitSentence(settingsFile);
+      refusal = { kind: 'unknown' };
     } else if (!facts.specApproved) sentence = 'Approve the current spec before allowing more money.';
     else if (stop !== undefined || (run.state !== 'active' && run.reason?.startsWith('budget-used'))) {
       const reading = await this.readMoney(await this.deps.runs.active());
