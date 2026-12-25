@@ -1,5 +1,6 @@
 import type { ShownWord, Word, WordSpace, WordsChange } from '../../contract/index.ts';
 import { MAX_SPACE_WORDS, WordSchema } from '../../contract/index.ts';
+import { mergeWordLayers } from './context-words/index.ts';
 
 /** Where the words of a namespace are kept. A read that fails throws: damaged words are never answered as none. */
 export interface WordStore {
@@ -38,9 +39,18 @@ const DRAWN_NAMES = 12;
 
 /** The words of a namespace as a page draws them, each saying where it comes from. */
 export function shownWords(words: readonly Word[], from: ShownWord['from']): ShownWord[] {
-  return words.map(({ term, aliases = [], meaning }) => {
+  return withPlurals(words.map(({ term, aliases, meaning }) => ({ term, ...(aliases === undefined ? {} : { aliases }), meaning, from })));
+}
+
+/**
+ * The words with their plurals made, as a page draws them. A plural that is already another word's name (or one of its
+ * names) is not made: a page that matches whole words would otherwise find two meanings for one name.
+ */
+function withPlurals(words: readonly ShownWord[]): ShownWord[] {
+  const taken = new Set(words.flatMap(word => [word.term, ...(word.aliases ?? [])].map(keyOf)));
+  return words.map(({ term, aliases = [], meaning, from }) => {
     const seen = new Set([keyOf(term)]);
-    const plurals = [term, ...aliases].map(pluralOf).filter(name => name !== undefined);
+    const plurals = [term, ...aliases].map(pluralOf).filter(name => name !== undefined && !taken.has(keyOf(name)));
     // The name as it was written stands before a plural made here.
     const others = [...aliases, ...plurals]
       .filter(name => !seen.has(keyOf(name)) && seen.add(keyOf(name)) !== undefined)
@@ -53,8 +63,23 @@ export function shownWords(words: readonly Word[], from: ShownWord['from']): Sho
 export class WordBook {
   constructor(private readonly store: WordStore) {}
 
-  async words(space: WordSpace): Promise<ShownWord[]> {
-    return shownWords(await this.store.read(space), space.kind);
+  /**
+   * The words that hold where a text stands: the places NEAREST FIRST (an item, then its topic, then its project). The
+   * nearest place that explains a name keeps it; every word says which place it comes from. One place that cannot be read
+   * throws, as it does alone: damaged words are never answered as none.
+   */
+  async words(...places: readonly [WordSpace, ...WordSpace[]]): Promise<ShownWord[]> {
+    const layers = await Promise.all(
+      places.map(async space => ({
+        words: (await this.store.read(space)).map(({ term, aliases, meaning }) => ({
+          term,
+          ...(aliases === undefined ? {} : { aliases }),
+          meaning,
+          from: space.kind,
+        })),
+      })),
+    );
+    return withPlurals(mergeWordLayers(layers) as ShownWord[]);
   }
 
   /** The words an item is raised with. One this plugin would refuse (a name too long to draw) is left out, never the others with it. */
