@@ -51,7 +51,7 @@ function world(proofs: readonly ConversationFollowProof[] = [YES]) {
   const service = new FerretsService(base.registry, base.tokens, { ...base.ports, leases });
   const asked: { reported: string; bound: string }[] = [];
   /** What Ferrets said it had typed, as each question to the harness carried it. */
-  const askedTyped: (readonly string[] | undefined)[] = [];
+  const askedTyped: (readonly { text: string; atMs: number }[] | undefined)[] = [];
   const homes: string[] = [];
   /** `home` is the conversation the harness's own home names now: a launch on OLD wrote it. */
   const control = {
@@ -64,7 +64,7 @@ function world(proofs: readonly ConversationFollowProof[] = [YES]) {
     pid: 1001 as number | undefined,
     moveFails: false,
     moves: 0,
-    typedNow: [] as readonly string[],
+    typedNow: [] as readonly { text: string; atMs: number }[],
   };
   let answered = 0;
   base.harness.followedConversation = async ({ reported, bound, typed }) => {
@@ -203,13 +203,13 @@ describe('a ferret whose harness went on in another conversation by itself', () 
   test('hands the harness what Ferretry typed into the pane lately with every question, nothing when it typed nothing', async () => {
     const w = world([MISSING, YES]);
     await w.runningOn();
-    w.control.typedNow = ['hello after the clear', 'and one more'];
+    w.control.typedNow = [
+      { text: 'hello after the clear', atMs: 1_000 },
+      { text: 'and one more', atMs: 2_000 },
+    ];
     expect(await w.follower.follow(w.id, NEW)).toBe('followed');
     // The file was not there yet, so the harness was asked twice: both questions carry the texts.
-    expect(w.askedTyped).toEqual([
-      ['hello after the clear', 'and one more'],
-      ['hello after the clear', 'and one more'],
-    ]);
+    expect(w.askedTyped).toEqual([w.control.typedNow, w.control.typedNow]);
     const quiet = world();
     await quiet.runningOn();
     expect(await quiet.follower.follow(quiet.id, NEW)).toBe('followed');

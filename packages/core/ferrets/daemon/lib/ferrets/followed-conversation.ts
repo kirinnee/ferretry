@@ -63,7 +63,7 @@ export interface FollowedConversationDeps {
   /** The injected clock: a wait of this many milliseconds. */
   readonly sleep: (ms: number) => Promise<void>;
   /** What Ferretry typed into the ferret's pane lately (`TypedTexts.recent`), handed to the harness as the proof of whose file a new one is. */
-  readonly typed?: (ferret: FerretId) => readonly string[];
+  readonly typed?: (ferret: FerretId) => readonly { readonly text: string; readonly atMs: number }[];
   readonly warn?: (sentence: string) => void;
 }
 

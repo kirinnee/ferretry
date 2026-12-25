@@ -23,12 +23,12 @@ export class TypedTexts {
     this.#byFerret.set(ferret, kept.slice(-TYPED_TEXTS_KEPT));
   }
 
-  /** The texts typed within the time to live, oldest first. */
-  recent(ferret: FerretId): readonly string[] {
+  /** The texts typed within the time to live, oldest first, each with the time it was typed. */
+  recent(ferret: FerretId): readonly { readonly text: string; readonly atMs: number }[] {
     const now = this.nowMs();
     return (this.#byFerret.get(ferret) ?? [])
       .filter(entry => now - entry.at <= TYPED_TEXT_TTL_MS)
-      .map(entry => entry.text);
+      .map(entry => ({ text: entry.text, atMs: entry.at }));
   }
 
   forget(ferret: FerretId): void {

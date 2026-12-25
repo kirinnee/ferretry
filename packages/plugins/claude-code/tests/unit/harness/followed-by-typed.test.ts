@@ -11,7 +11,9 @@ const user = (content: unknown, ms = 0, extra: Record<string, unknown> = {}) => 
   message: { role: 'user', content },
   ...extra,
 });
-const typed = (text: string) => [text];
+/** Typed after every held time the cases below use (the held conversation's last write is at most T0 + 3 s). */
+const TYPED_AT = T0 + 10_000;
+const typed = (text: string, atMs = TYPED_AT) => [{ text, atMs }];
 
 describe('a new file is the ferret’s own when it holds a message Ferretry typed and the held conversation stopped before it began', () => {
   test('the exact text, as a string or as text blocks, proves it; surrounding spaces do not matter', () => {
@@ -78,5 +80,45 @@ describe('a new file is the ferret’s own when it holds a message Ferretry type
     expect(
       judgeFollowedByTyped({ records: [user('hello there')], typed: typed('hello there'), heldModifiedMs: Number.NaN }),
     ).toMatchObject({ proved: false });
+  });
+
+  test('a text typed BEFORE the held conversation was last written proves nothing: the held conversation took it', () => {
+    const held = T0 - 5_000;
+    // The inner `claude -p "fix the login page"` the ferret started itself: same words, but typed before the held file's last write.
+    expect(
+      judgeFollowedByTyped({
+        records: [user('fix the login page')],
+        typed: typed('fix the login page', held - 1),
+        heldModifiedMs: held,
+      }),
+    ).toMatchObject({ proved: false });
+    expect(
+      judgeFollowedByTyped({
+        records: [user('fix the login page')],
+        typed: typed('fix the login page', held),
+        heldModifiedMs: held,
+      }),
+    ).toMatchObject({ proved: false });
+    expect(
+      judgeFollowedByTyped({
+        records: [user('fix the login page')],
+        typed: typed('fix the login page', held + 1),
+        heldModifiedMs: held,
+      }),
+    ).toEqual({ proved: true });
+  });
+
+  test('of several texts only one typed after the last write counts: "continue" typed before and by hand elsewhere is no proof', () => {
+    const held = T0 - 5_000;
+    const lately = [
+      { text: 'continue', atMs: held - 60_000 },
+      { text: 'a later message', atMs: held + 20_000 },
+    ];
+    expect(judgeFollowedByTyped({ records: [user('continue')], typed: lately, heldModifiedMs: held })).toMatchObject({
+      proved: false,
+    });
+    expect(judgeFollowedByTyped({ records: [user('a later message')], typed: lately, heldModifiedMs: held })).toEqual({
+      proved: true,
+    });
   });
 });
