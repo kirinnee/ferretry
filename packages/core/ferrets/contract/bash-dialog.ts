@@ -106,7 +106,7 @@ export function readBashDialog(above: readonly string[]): BashDialogReading {
   const read = shapeA(seg) ?? shapeB(seg);
   // A character nobody sees (`hasHidden`), in the command or in what the model wrote about it, makes the dialog look different
   // from what runs: not sure. Looked for in the RAW rows: trimming one takes some of them off its end.
-  // CUT_AT characters or more is near the limit of what a card can carry, so it is not read (Claude itself draws the whole
+  // More than COMMAND_SHOWN_LIMIT characters is more than a card can carry, so it is not read (Claude itself draws the whole
   // command: real 2.1.353, up to 1500 characters), nor is a command whose last row ends in a cut mark.
   return read === undefined ||
     above.slice(rule).some(line => hasHidden(line.replaceAll('\r', ''))) ||
@@ -242,10 +242,13 @@ export type CodexCommandReading =
   | { readonly sure: true; readonly command: string; readonly reason?: string }
   | { readonly sure: false; readonly raw: readonly string[] };
 
-/** From this length on a command is never offered with Allow: a card carries at most 500 characters. */
-const CUT_AT = 400;
+/**
+ * The longest command a card (and Warden) carries: ONE limit for both. A command of exactly this many characters is whole; one
+ * of more is not, and neither is a last row ending in the cut mark. (A request `what` is cut at this length, with the mark.)
+ */
+export const COMMAND_SHOWN_LIMIT = 500;
 const RULE_AT_EDGE = /^[─━]/u;
-export const mayBeCut = (command: string): boolean => command.length >= CUT_AT || command.endsWith('…');
+export const mayBeCut = (command: string): boolean => command.length > COMMAND_SHOWN_LIMIT || command.endsWith('…');
 /**
  * Characters nobody sees, or that turn the text around them: control (C0, C1), format (bidi, zero width, byte order mark), line and
  * paragraph separators, every other character a font may leave out, the spaces that are no space to a shell, and the braille blank
@@ -256,6 +259,12 @@ const HIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]
 const HARMLESS = /\t|\n|\uFE0E|\uFE0F/gu;
 /** Whether a text can look different on a card from what it is: such a command is never offered with Allow. */
 export const hasHidden = (text: string): boolean => HIDDEN.test(text.replace(HARMLESS, ''));
+/**
+ * Claude draws "↑ N more lines" under the choices when its box is taller than the pane: part of the dialog is out of sight, so
+ * the rows above the question are not the whole of it. The ONE test of that row (a pane reader and Warden both ask it).
+ */
+const MORE_LINES_ROW = /^↑\s*\d+\s+more\s+lines?$/iu;
+export const isMoreLinesRow = (row: string): boolean => MORE_LINES_ROW.test(row.replace(/^\s*[│|]\s?/u, '').trim());
 const CODEX_TYPED = /^\$\s/u;
 const CODEX_REASON = /^Reason:\s*/u;
 

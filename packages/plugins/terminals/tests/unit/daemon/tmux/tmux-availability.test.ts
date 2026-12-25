@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  TMUX_ABSENT_FIX,
   TMUX_ABSENT_IMPACT,
   tmuxAvailabilityDoctor,
 } from '../../../../daemon/adapters/tmux/tmux-availability-check.ts';
@@ -24,14 +25,17 @@ describe('tmuxAvailabilityDoctor', () => {
     expect(asked).toEqual(['tmux']);
   });
 
-  test('fails, never warns, with today’s sentence when tmux cannot be found', async () => {
+  test('fails, never warns, with today’s sentence and the command when tmux cannot be found', async () => {
     const finding = await tmuxAvailabilityDoctor(async () => undefined)();
 
     expect(finding).toEqual({
       state: 'fail',
       detail: 'not found on PATH',
-      fix: 'Sessions cannot start or be managed.',
+      fix: TMUX_ABSENT_FIX,
     });
+    expect(TMUX_ABSENT_FIX).toStartWith('Sessions cannot start or be managed. ');
+    for (const command of ['brew install tmux', 'sudo apt install tmux', 'sudo dnf install tmux'])
+      expect(TMUX_ABSENT_FIX).toContain(`\`${command}\``);
   });
 });
 
@@ -74,7 +78,7 @@ describe('terminals tmux doctor row, through the half', () => {
     expect(await half.host.doctor('terminals', 'tmux')).toEqual({
       state: 'fail',
       detail: 'not found on PATH',
-      fix: TMUX_ABSENT_IMPACT,
+      fix: TMUX_ABSENT_FIX,
     });
   });
 });
