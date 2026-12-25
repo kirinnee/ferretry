@@ -65,11 +65,11 @@ export function statusMark(ferret: MarkedFerret): StatusMarkInfo {
     };
   }
   // A DECLARED park is healthy and names its condition. A ferret still `starting` declared nothing: its wait is the start
-  // line's (`waiting for memory: 2 ahead of you`), and it says so in those words.
+  // line's (`waits for memory, 2 ahead of it, starts by itself`), and it says so in those words.
   const wait = ferret.waiting;
   if (wait !== undefined) {
     if (state === 'starting' && wait.condition)
-      return { shape: 'diamond', klass: 'waiting', tone: 'warn', label: `waiting — ${wait.condition}`, live: false };
+      return { shape: 'diamond', klass: 'waiting', tone: 'warn', label: wait.condition, live: false };
     return {
       shape: 'diamond',
       klass: 'waiting',

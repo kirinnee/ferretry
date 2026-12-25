@@ -48,10 +48,10 @@ describe('statusMark', () => {
   it('says a ferret in the start line is waiting for the machine, in the line\'s own words, never "parked"', () => {
     const info = statusMark({
       state: 'starting',
-      waiting: { since: WAIT_SINCE, condition: 'waiting for memory: 2 ahead of you' },
+      waiting: { since: WAIT_SINCE, condition: 'waits for memory, 2 ahead of it, starts by itself' },
     });
     expect(info).toMatchObject({ shape: 'diamond', klass: 'waiting', tone: 'warn', live: false });
-    expect(info.label).toBe('waiting — waiting for memory: 2 ahead of you');
+    expect(info.label).toBe('waits for memory, 2 ahead of it, starts by itself');
     // a plain starting ferret is still live work
     expect(statusMark({ state: 'starting' })).toMatchObject({ klass: 'active', live: true });
   });

@@ -66,12 +66,12 @@ test('a checked launch identity matches only the same harness, runtime and login
 
 describe('the words a waiting ferret shows', () => {
   test.each([
-    ['memory', 0, 'waiting for memory: you are next'],
-    ['memory', 2, 'waiting for memory: 2 ahead of you'],
-    ['disk', 1, 'waiting for disk space: 1 ahead of you'],
-    ['load', 3, 'waiting for the machine to be less busy: 3 ahead of you'],
-    ['daemon', 0, 'waiting for Ferretry to free its memory: you are next'],
-    ['delay', 4, 'waiting for the machine to catch up: 4 ahead of you'],
+    ['memory', 0, 'waits for memory, it is next, starts by itself'],
+    ['memory', 2, 'waits for memory, 2 ahead of it, starts by itself'],
+    ['disk', 1, 'waits for disk space, 1 ahead of it, starts by itself'],
+    ['load', 3, 'waits for the machine to be less busy, 3 ahead of it, starts by itself'],
+    ['daemon', 0, 'waits for Ferretry to free its memory, it is next, starts by itself'],
+    ['delay', 4, 'waits for the machine to catch up, 4 ahead of it, starts by itself'],
   ] as const)('%s with %i ahead says %s', (waitingFor, ahead, words) => {
     expect(lineWords(waitingFor, ahead)).toBe(words);
   });
@@ -212,7 +212,7 @@ describe('the line itself', () => {
     await line.hold(ferretId('b'), queued('2026-12-22T10:01:00.000Z'));
     expect(line.next()).toBe(ferretId('a'));
     expect(line.ahead(ferretId('b'))).toBe(1);
-    expect(shown.get(ferretId('b'))?.condition).toBe('waiting for memory: 1 ahead of you');
+    expect(shown.get(ferretId('b'))?.condition).toBe('waits for memory, 1 ahead of it, starts by itself');
     expect(files.size).toBe(2);
     expect(line.summary()).toMatchObject({ count: 2, waitingFor: 'memory', since: '2026-12-22T10:00:00.000Z' });
   });
@@ -224,7 +224,7 @@ describe('the line itself', () => {
     const left = line.leave(ferretId('a'));
     expect(left).toMatchObject({ waitingFor: 'memory', since: '2026-12-22T10:00:00.000Z' });
     expect(shown.get(ferretId('a'))).toBeUndefined();
-    expect(shown.get(ferretId('b'))?.condition).toBe('waiting for memory: you are next');
+    expect(shown.get(ferretId('b'))?.condition).toBe('waits for memory, it is next, starts by itself');
     expect(files.has('a')).toBe(true);
     await line.finish(ferretId('a'));
     expect(files.has('a')).toBe(false);
@@ -339,7 +339,7 @@ describe('the line itself', () => {
     expect(took).toEqual([ferretId('early'), ferretId('late')]);
     expect(unreadable).toEqual([]);
     expect(line.next()).toBe(ferretId('early'));
-    expect(shown.get(ferretId('late'))?.condition).toBe('waiting for memory: 1 ahead of you');
+    expect(shown.get(ferretId('late'))?.condition).toBe('waits for memory, 1 ahead of it, starts by itself');
     // a second rebuild never doubles anyone
     await line.rebuild([ferretId('early'), ferretId('late')]);
     expect(line.size()).toBe(2);

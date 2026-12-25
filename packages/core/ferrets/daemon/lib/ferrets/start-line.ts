@@ -1,12 +1,13 @@
 import type { MachineHold } from '@ferretry/kernel/contract';
 import type { FerretId, FerretRecord, FerretWaiting, LaunchOrigin, StartRequest } from '../../../contract/index.ts';
 import type { QueuedStart, QueueWaitingFor } from '../../../contract/state/start-queue.state.ts';
+import { lineSentence } from '../../../contract/start-line-words.ts';
 import type { StartAdmission } from './start-admission.ts';
 
 /** The most starts that may wait on one machine; one more is refused as it is today (nobody waits without a bound). */
 export const START_LINE_MAX = 200;
 
-/** What each wait is for, in a person's words (`waiting for memory: 2 ahead of you`). */
+/** What each wait is for, in a person's words (`waits for memory, 2 ahead of it, starts by itself`). */
 const WAITING_FOR_WORDS: Readonly<Record<QueueWaitingFor, string>> = {
   memory: 'memory',
   disk: 'disk space',
@@ -35,10 +36,12 @@ export const startNoteWords = (waitingFor: QueueWaitingFor): string => START_WAI
 /** What a start waits for, in a person's words (the one place the words live). */
 export const waitingForWords = (waitingFor: QueueWaitingFor): string => WAITING_FOR_WORDS[waitingFor];
 
-/** The words a queued ferret shows everywhere: what it waits for and where it stands. Pure. */
+/**
+ * The words a queued ferret shows everywhere: what it waits for, where it stands and that it starts by itself. They speak
+ * ABOUT the ferret (its lead reads them), and the one source of their shape is `contract/start-line-words.ts`. Pure.
+ */
 export function lineWords(waitingFor: QueueWaitingFor, ahead: number): string {
-  const place = ahead <= 0 ? 'you are next' : `${String(ahead)} ahead of you`;
-  return `waiting for ${WAITING_FOR_WORDS[waitingFor]}: ${place}`;
+  return lineSentence(WAITING_FOR_WORDS[waitingFor], ahead);
 }
 
 /** What the machine's own hold says a start waits for (the hold's reason, no new measuring); `undefined`: it is not holding. */
