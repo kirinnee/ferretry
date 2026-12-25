@@ -46,7 +46,10 @@ const looks = async (w: World, ms: number, each: () => Promise<unknown> = async 
   }
 };
 
-const HOLD = 'We do not know yet what peggie has spent. We check again by ourselves.';
+const HOLD =
+  'No new ferret may start until spend is known. We do not know yet what peggie has spent. We check again by ourselves.';
+const NO_PRICES =
+  'No new ferret may start until spend is known. The price list could not be read, so we cannot say what peggie has spent. We check again by ourselves.';
 
 test('the price list cannot be read: the figure counts, new starts wait and heal, the run stops at five minutes, in true words, once', async () => {
   const w = await frozen(0.8, 'price-list');
@@ -56,7 +59,12 @@ test('the price list cannot be read: the figure counts, new starts wait and heal
   // Past 75 seconds the figure is old: starts wait, and it says it passes by itself.
   await looks(w, 30_000);
   const waiting = await w.money.check(w.run, true);
-  expect(waiting).toMatchObject({ kind: 'refuse', sentence: HOLD, refusal: { kind: 'unknown', passes: true } });
+  expect(waiting).toMatchObject({
+    kind: 'refuse',
+    because: 'price-list',
+    sentence: NO_PRICES,
+    refusal: { kind: 'unknown', passes: true },
+  });
   // Today's clock: five minutes from when it turned old, two looks in a row, then the stop. Never before.
   await looks(w, 4 * 60_000);
   expect(await w.store.stops()).toHaveLength(0);

@@ -369,3 +369,12 @@ test('A: a day stop held by ferrets that LEFT says so on the card itself, never 
   expect(root.textContent).not.toContain('When they are done');
   expect(root.textContent).not.toContain('already started');
 });
+
+test('a damaged stop knows no folder, so the card does not say "Work kept" with nothing behind it', async () => {
+  const known = await draw(fakeClient({ [READ]: () => snapshot() }).client);
+  expect(known.textContent).toContain('Work kept: pine-ridge');
+  await mounted?.unmount();
+  const damaged = await draw(fakeClient({ [READ]: () => snapshot([row({ folder: '' })]) }).client);
+  shown(damaged);
+  expect(damaged.textContent).not.toContain('Work kept');
+});

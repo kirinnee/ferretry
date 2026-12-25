@@ -5,6 +5,7 @@ import type { TaskFacts } from '../../daemon/lib/rounds/ports.ts';
 import { MoneyService } from '../../daemon/lib/rounds/money-service.ts';
 import { MoneyStore, type MoneyStop } from '../../daemon/lib/rounds/money-store.ts';
 import { LoopsStore } from '../../daemon/lib/store.ts';
+import type { RoundRunConfig } from '../../contract/index.ts';
 import { rig } from './rounds-rig.ts';
 
 const priced = (usd: number, at: number): SessionSpend => ({
@@ -38,10 +39,12 @@ export async function elapse(
 
 /**
  * `sessionSpend`: the answer of Usage, when a test brings the REAL reader (scripts/test/loop-money/old-figure.ts); left out, the
- * invented Usage below answers from `spends`.
+ * invented Usage below answers from `spends`. `config`: the run's own settings, when a test needs others than the usual ones.
  */
-export async function moneyWorld(options?: { readonly sessionSpend?: UsageApi['sessionSpend'] }) {
-  const r = await rig();
+export async function moneyWorld(
+  options: { readonly sessionSpend?: UsageApi['sessionSpend']; readonly config?: RoundRunConfig } = {},
+) {
+  const r = await rig(options.config);
   const run = await r.run();
   if (run === undefined) throw new Error('no test run');
   const records = new Map<string, FerretSummary>();

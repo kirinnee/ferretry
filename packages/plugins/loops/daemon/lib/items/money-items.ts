@@ -44,32 +44,42 @@ export function moneyItems(input: {
           const day = stop.scope.endsWith('-day');
           const unknown = stop.scope === 'unknown';
           const count = new Set(stop.runs.map(run => run.task)).size;
-          const suffix = unknown
-            ? ' stopped: its spend could not be read'
-            : stop.usedUsd !== undefined && stop.limitUsd !== undefined && stop.usedUsd < stop.limitUsd
-              ? ' stopped: too little money left'
-              : day
-                ? ' stopped: day limit reached'
-                : ' reached its money limit';
+          const settings = stop.because === 'settings';
+          const suffix = settings
+            ? ' stopped: the settings of the limits cannot be read'
+            : unknown
+              ? ' stopped: its spend could not be read'
+              : stop.usedUsd !== undefined && stop.limitUsd !== undefined && stop.usedUsd < stop.limitUsd
+                ? ' stopped: too little money left'
+                : day
+                  ? ' stopped: day limit reached'
+                  : ' reached its money limit';
           const title =
             count > 1
-              ? `${count} tasks ${unknown ? 'stopped: spend could not be read' : day ? 'stopped: day limit reached' : 'reached a money limit'}`
+              ? `${count} tasks ${settings ? 'stopped: the settings of the limits cannot be read' : unknown ? 'stopped: spend could not be read' : day ? 'stopped: day limit reached' : 'reached a money limit'}`
               : `${clipAtWord(stop.runs[0]?.title ?? 'A task', NOTICE_TITLE_LENGTH - suffix.length)}${suffix}`;
           const context = [
             stop.sentence,
             ...stop.runs.map(run => `Task ${run.task}: work is kept in \`${run.folder}\`.`),
             ...(stop.setBy === 'spec'
               ? [SPEC_MONEY_RECOVERY]
-              : unknown
-                ? [
-                    'Open Usage and check the transcript and the model’s price in the price list, then allow the run again from the app on a paired device.',
-                  ]
-                : day
-                  ? [
-                      moneyDayRecovery(stop.resetsAtMs, input.displayZone() ?? stop.timeZone),
-                      'It stays stopped until you choose.',
-                    ]
-                  : ['Allow more money from the app on a paired device, or approve a new spec with a higher amount.']),
+              : stop.because === 'settings'
+                ? [] // The sentence above names the file and the way on; Usage has nothing to show for it.
+                : stop.because === 'record-unread' || stop.because === 'inner-agents'
+                  ? [] // The sentence above names the ferret and the way on; Usage has nothing to show for it.
+                  : unknown
+                    ? [
+                        'Open Usage and check the transcript and the model’s price in the price list, then allow the run again from the app on a paired device.',
+                        'If it cannot be read at all, take that ferret out of the run there: then the task can go on at once.',
+                      ]
+                    : day
+                      ? [
+                          moneyDayRecovery(stop.resetsAtMs, input.displayZone() ?? stop.timeZone),
+                          'It stays stopped until you choose.',
+                        ]
+                      : [
+                          'Allow more money from the app on a paired device, or approve a new spec with a higher amount.',
+                        ]),
             'Or choose New spec or Drop it on the task. More rounds keeps the money already used today.',
           ].join('\n');
           await asks.raise(

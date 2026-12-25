@@ -1,5 +1,11 @@
 import { expect, test } from 'bun:test';
-import { moneyStopSentence } from '../../contract/money-words.ts';
+import { moneyStopSentence, reservesFit } from '../../contract/money-words.ts';
+
+test('one more reserve fits or not: one answer in cents, and exactly full does not fit', () => {
+  expect([2.69, 2.7, 2.71].map(used => reservesFit(used, 3))).toEqual([true, false, false]);
+  expect([2.39, 2.4].map(used => reservesFit(used, 3, 2))).toEqual([true, false]);
+  expect(reservesFit(0.1 + 0.2, 0.33), 'floating point says 0.30000000000000004').toBe(false);
+});
 
 test('d3: "too little is left" only when not even one reserve fits; money kept for other ferrets says that instead', () => {
   expect(moneyStopSentence('run', 2.8, 3)).toBe(

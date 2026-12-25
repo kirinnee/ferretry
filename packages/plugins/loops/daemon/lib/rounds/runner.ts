@@ -98,7 +98,7 @@ import { type DesignDecision, isAnswered, MAX_LAUNCH_FAILURES } from './design-s
 import type { RunStore } from './run-store.ts';
 import type { RoundMoney } from './money-service.ts';
 import type { MoneyDecision } from './money.ts';
-import { DID, OVERTAKEN, type StepOutcome, type WaitReason, waits } from './round-waits.ts';
+import { DID, OVERTAKEN, ROUND_WAITS, type StepOutcome, type WaitReason, waits } from './round-waits.ts';
 
 export interface RunnerDeps {
   readonly money: RoundMoney;
@@ -314,9 +314,13 @@ export const readReviewerGate = async (
   return waiting ? { kind: 'wait', why: 'waiting for the reviewers to send their verdicts' } : { kind: 'ready' };
 };
 
-/** Which wait a refused money question is: unread spend, this run's own idle members, other runs' reserves, or a plain no. */
+/** Which wait a refused money question is. What is left at the end (a stop that is made or saved, a changed spec) is a plain no: that stop itself is told. */
 const moneyWaitReason = (money: Exclude<MoneyDecision, { readonly kind: 'allow' }>): WaitReason => {
-  if (money.unknown === true) return 'spend-unknown';
+  if (money.observeUnknown === true) return 'spend-unknown';
+  if (money.because === 'left-unread') return 'left-unread';
+  if (money.unknown === true) return 'other-unknown';
+  if (money.refusal.kind === 'unknown') return 'task-unread';
+  if (money.refusal.kind === 'later' && money.refusal.scope === undefined) return 'runs-of-day';
   if (money.tightWaits === true) return 'own-idle';
   if (money.refusal.passes === true) return 'others-reserve';
   return 'money-says-no';
@@ -382,7 +386,8 @@ export class RoundRunner {
     const round = await rounds.latestRound(run.task);
     // Another generation's rows are never read: a restart opens the NEXT round number and starts from the folder as it is.
     if (round === undefined || round.generation !== run.generation) {
-      if ((await this.deps.money.check(run, false)).kind !== 'allow') return waits('money-says-no');
+      const money = await this.deps.money.check(run, false);
+      if (money.kind !== 'allow') return waits(moneyWaitReason(money));
       return await this.open(run, (round?.n ?? 0) + 1, digest);
     }
     // The round was opened under another version of the spec: its checkpoint and verdicts are void.
@@ -391,7 +396,8 @@ export class RoundRunner {
         run,
         'the approved spec changed after this round opened, so its checkpoint and verdicts are void: start the rounds again on the new spec',
       );
-    if ((await this.deps.money.check(run, false)).kind !== 'allow') return waits('money-says-no');
+    const money = await this.deps.money.check(run, false);
+    if (money.kind !== 'allow') return waits(moneyWaitReason(money));
     const step: Step = { run, round, facts, spec, digest };
     switch (round.state) {
       case 'building':
@@ -608,21 +614,17 @@ export class RoundRunner {
   private async mayStart(
     run: RoundRunRow,
     intent: string,
-  ): Promise<
-    | { readonly why: 'money' | 'gate' | 'machine' | 'project'; readonly sentence: string; readonly reason: WaitReason }
-    | undefined
-  > {
+  ): Promise<{ readonly sentence: string; readonly reason: WaitReason } | undefined> {
     const money = await this.deps.money.check(run, true, intent);
-    if (money.kind !== 'allow') return { why: 'money', sentence: money.sentence, reason: moneyWaitReason(money) };
+    if (money.kind !== 'allow') return { sentence: money.sentence, reason: moneyWaitReason(money) };
     const gate = await this.deps.limits.gate(run.project);
-    if (!gate.open) return { why: 'gate', sentence: gate.reason, reason: 'gate-shut' };
+    if (!gate.open) return { sentence: gate.reason, reason: 'gate-shut' };
     const ceiling = this.deps.limits.ceiling(run.project);
     const live = await this.liveRoles();
     if (live.length >= ceiling.machine)
-      return { why: 'machine', sentence: 'this computer is at its limit of live loop ferrets', reason: 'machine-full' };
+      return { sentence: 'this computer is at its limit of live loop ferrets', reason: 'machine-full' };
     if (live.filter(role => role.project === run.project).length >= ceiling.project)
       return {
-        why: 'project',
         sentence: 'this project is at its limit of live loop ferrets',
         reason: 'project-full',
       };
@@ -638,13 +640,15 @@ export class RoundRunner {
     const refusal = await this.mayStart(run, intent.requestId);
     if (refusal !== undefined) {
       this.#refusedSince.delete(intent.requestId); // the seat waits for something else: the 45 minutes of a refused start begin again
-      await this.tell(
-        step,
-        step.round.visit,
-        // The REASON is part of the key: told once per reason (spend unknown, then halted = two lines), never once per amount.
-        `capacity:${intent.slot}:v${String(intent.visit)}:${refusal.why}`,
-        `Round ${String(step.round.n)}: the ${intent.role} waits to start: ${refusal.sentence}.`,
-      );
+      // The record says who is told: a reason that is over in minutes, or that ends in a stop with its own item, is not told to the lead.
+      if (ROUND_WAITS[refusal.reason].told === 'lead')
+        await this.tell(
+          step,
+          step.round.visit,
+          // The REASON is part of the key: told once per reason (spend unknown, then only reserves, then halted = three lines), never once per amount.
+          `capacity:${intent.slot}:v${String(intent.visit)}:${refusal.reason}`,
+          `Round ${String(step.round.n)}: the ${intent.role} waits to start: ${refusal.sentence.replace(/\.$/u, '')}.`,
+        );
       return waits(refusal.reason);
     }
     // After the gate answered, never before: a stop that landed while it was pending launches nothing.
