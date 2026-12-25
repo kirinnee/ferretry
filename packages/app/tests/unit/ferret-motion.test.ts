@@ -27,7 +27,7 @@ describe('the landing ferrets live inside their own svg', () => {
       const keyframes = [...style.matchAll(/@keyframes \w+\{([\s\S]*?)\}\}/g)].map(match => match[1] ?? '');
       for (const body of keyframes)
         for (const [, property] of body.matchAll(/[{;]\s*([a-z-]+):/g))
-          expect(['transform', 'opacity']).toContain(property);
+          expect(['transform', 'opacity']).toContain(property ?? '');
       expect(style).toContain('@media (prefers-reduced-motion:reduce){*{animation:none!important}}');
     }
   });
