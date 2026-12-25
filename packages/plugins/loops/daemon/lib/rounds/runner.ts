@@ -315,9 +315,8 @@ export const readReviewerGate = async (
 const CERTAIN_REFUSAL_MS = 2 * 60_000;
 
 export class RoundRunner {
-  /** Observed time of an unbroken refusal, by request id (memory only: a restart begins the count again): a sure one and any other. */
+  /** Observed time of an unbroken SURE refusal, by request id (memory only: a restart begins the count again). */
   readonly #certainSince = new Map<string, { readonly ms: number; readonly at: number }>();
-  readonly #refusedSince = new Map<string, { readonly ms: number; readonly at: number }>();
   /** Answers of a request id that a failed launch used up, by id: three of them make the round missed. */
   readonly #burnt = new Map<string, number>();
 
@@ -646,26 +645,22 @@ export class RoundRunner {
       // A REFUSAL is counted apart from a wait for capacity (which said so above and counts nothing): a seat that cannot start
       // reaches the missed-round path after `MAX_LAUNCH_FAILURES` of them, instead of waiting for ever.
       if (intent.role === 'design-reviewer') await this.deps.rounds.designs.launchFailed(run);
-      // A refusal that no wait clears is not asked again for ever. Observed time, never a count of looks (a look is at most 30 s): a sure
-      // refusal is missed after two minutes of it, any other after the 45 minutes a role may take; a used-up request id after three answers.
+      // Only an answer that can never change is given up: a SURE refusal after two minutes of observed time (never a count of looks: a look
+      // is at most 30 s), a request id that a failed launch used up after three answers. Any other refusal (a login's limit, a computer that
+      // is busy, a login being signed in) WAITS without end: it may last for hours, and the rounds go on when it is lifted.
       const now = this.deps.nowMs();
-      const clock = certain ? this.#certainSince : this.#refusedSince;
-      const seen = clock.get(intent.requestId);
+      const seen = this.#certainSince.get(intent.requestId);
       const ms = (seen?.ms ?? 0) + (seen === undefined ? 0 : Math.min(30_000, Math.max(0, now - seen.at)));
-      clock.set(intent.requestId, { ms, at: now });
+      if (certain) this.#certainSince.set(intent.requestId, { ms, at: now });
       const count = burnt ? (this.#burnt.get(intent.requestId) ?? 0) + 1 : 0;
       if (burnt) this.#burnt.set(intent.requestId, count);
-      const give =
-        (certain && ms >= CERTAIN_REFUSAL_MS) ||
-        (!certain && !burnt && ms >= ROUND_TIMES.reviewMs) ||
-        (burnt && count >= MAX_LAUNCH_FAILURES);
-      if (give) {
+      if ((certain && ms >= CERTAIN_REFUSAL_MS) || (burnt && count >= MAX_LAUNCH_FAILURES)) {
         this.forgetRefusals(intent.requestId);
         return await this.missed(
           step,
           burnt
             ? `the ${intent.role} could not be started: its request id was used by a launch that failed`
-            : `the ${intent.role} could not be started${certain ? '' : ' for 45 minutes'}: ${refusal}`,
+            : `the ${intent.role} could not be started: ${refusal}`,
           intent.role === 'design-reviewer',
         );
       }
@@ -695,7 +690,6 @@ export class RoundRunner {
 
   private forgetRefusals(requestId: string): void {
     this.#certainSince.delete(requestId);
-    this.#refusedSince.delete(requestId);
     this.#burnt.delete(requestId);
   }
 

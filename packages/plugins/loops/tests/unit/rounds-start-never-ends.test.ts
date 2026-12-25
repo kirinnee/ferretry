@@ -1,15 +1,16 @@
 /**
  * A role that can never start is not asked for again for ever (paulene: 1,439 tries in 6 hours, one message to the lead). A refusal no wait
- * clears is missed after two minutes of observed time, any other after the 45 minutes a role may take, a request id that a failed launch
- * used up after three answers. Time here is the fake clock, advanced a look (15 s) at a time.
+ * clears is missed after two minutes of observed time, a request id that a failed launch used up after three answers. Any OTHER refusal
+ * (a login's limit, a busy computer) waits without end and the role starts when it is lifted. Time here is the fake clock, advanced a
+ * look (15 s) at a time.
  */
 import { describe, expect, test } from 'bun:test';
 import { rig } from '../support/rounds-rig.ts';
 
 const LOOK = 15_000;
-const looks = async (r: Awaited<ReturnType<typeof rig>>, ms: number) => {
-  for (let spent = 0; spent < ms; spent += LOOK) {
-    r.fakes.advance(LOOK);
+const looks = async (r: Awaited<ReturnType<typeof rig>>, ms: number, step = LOOK) => {
+  for (let spent = 0; spent < ms; spent += step) {
+    r.fakes.advance(step);
     await r.ticks(1);
   }
 };
@@ -33,15 +34,19 @@ describe('a refused start does not go on for ever', () => {
     expect(await firstMissed(r)).toBe(true);
   });
 
-  test('another refusal (a login away): still waiting after 40 minutes, missed after 45', async () => {
+  test('another refusal (a login’s limit): still active after 24 hours, no round missed, and the role starts when it is lifted', async () => {
     const r = await rig(undefined, f => {
-      f.startRefusal = 'the login is away';
+      f.startRefusal = 'the login has reached its limit';
     });
     await r.ticks(2);
-    await looks(r, 40 * 60_000);
+    await looks(r, 24 * 60 * 60_000, 10 * 60_000);
     expect(await firstMissed(r)).toBe(false);
-    await looks(r, 6 * 60_000);
-    expect(await firstMissed(r)).toBe(true);
+    expect((await r.run())?.state).toBe('active');
+    expect(r.fakes.started).toHaveLength(0);
+    r.fakes.startRefusal = undefined;
+    await r.ticks(1);
+    expect(r.fakes.started).toHaveLength(1);
+    expect(await firstMissed(r)).toBe(false);
   });
 
   test('a request id a failed launch used up: missed on the third answer, not waited for', async () => {
