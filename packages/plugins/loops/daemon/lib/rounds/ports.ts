@@ -179,6 +179,6 @@ export interface RoundLimits {
   gate(project: string): Promise<{ readonly open: true } | { readonly open: false; readonly reason: string }>;
   /** How many round ferrets may be alive at once on the machine (`concurrentRuns`), and in this project. */
   ceiling(project: string): { readonly machine: number; readonly project: number };
-  /** The wall clock one role may have (the project's `run.minutes`). */
+  /** The wall clock the project bounds a role with: its `run.minutes` when its file NAMES one, else infinite (a role keeps only its own clock: `ROUND_TIMES`). */
   roleMs(project: string): number;
 }

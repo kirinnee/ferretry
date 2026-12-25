@@ -117,7 +117,8 @@ export type RoundStopRequest = z.infer<typeof RoundStopRequestSchema>;
 
 /**
  * How long each step may take before the round counts as MISSED (a role never came back). These are the runner's own and the
- * project's `run.minutes` (loop limits) bounds a role too: the tighter of the two applies.
+ * project's `run.minutes` (loop limits) bounds a role too WHEN ITS FILE NAMES ONE: then the tighter of the two applies; a file that does not
+ * name it bounds nothing, so a builder has its 90 minutes and a reviewer 45.
  */
 export const ROUND_TIMES = {
   /** A builder or fixer that has not ended its work by then. */
