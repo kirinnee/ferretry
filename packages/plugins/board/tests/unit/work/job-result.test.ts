@@ -247,6 +247,16 @@ describe('the one result item', () => {
     await service.tidy();
     should(world.raised).have.length(1);
   });
+  it("should not call the job late while the reminder's turn runs (built long before the turn ended)", async () => {
+    const { world, service } = rig();
+    service.moved(ID);
+    world.now += 4 * 60_000 + 50_000;
+    await service.turnEnded('nova');
+    world.working = true;
+    world.now += 31_000 + 2_000;
+    await service.tidy();
+    should(world.raised).eql([]);
+  });
   it('should start the quiet again when a new turn ends', async () => {
     const { world, service } = rig();
     service.moved(ID);

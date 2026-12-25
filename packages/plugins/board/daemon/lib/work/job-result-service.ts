@@ -95,9 +95,11 @@ export class ResultService {
         return;
       }
       const ferret = effectiveAssignee(task);
-      const late = this.ports.now() - Date.parse(finish.at) >= LONG_ENOUGH_MS;
-      // The quiet since its last turn ended holds even for a job finished long ago: the reminder is still on its way.
       const endedAt = this.ended.get(ferret);
+      // The five minutes count from the later of the finish and the ferret's last turn end: a ferret that is writing its own item in the turn the
+      // reminder opened is working, however long ago the job was finished.
+      const late = this.ports.now() - Math.max(Date.parse(finish.at), endedAt ?? 0) >= LONG_ENOUGH_MS;
+      // The quiet since its last turn ended holds even for a job finished long ago: the reminder is still on its way.
       if (endedAt !== undefined && this.ports.now() - endedAt < GRACE_MS) return;
       if (!late && (await this.ports.working(ferret))) return;
       await this.tellOnce(task, finish, ferret);
