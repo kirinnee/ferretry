@@ -21,6 +21,12 @@ import { programName } from '../../manifest/reach.ts';
 import { embeddedWorkerUrl } from './embedded-worker.ts';
 import { ABANDONED, readCapped } from './process-capture.ts';
 import { tieHelper, watchTiedChild } from './tied-watch.ts';
+import {
+  type AppleToolsFacts,
+  programNotFoundError,
+  realAppleToolsFacts,
+  wouldRunAppleGitStub,
+} from './apple-git-stub.ts';
 
 /** What a child gets when its caller names no deadline or byte cap (CORE-1); a long-lived `start` has neither. */
 export interface SpawnLimits {
@@ -276,7 +282,17 @@ export function bunSpawn(
     helper: tieHelper,
     watch: watchTiedChild,
   },
+  /** What a Mac's developer tools look like (files only); the real look, unless a test injects facts. */
+  appleTools: AppleToolsFacts = realAppleToolsFacts,
 ): SpawnPort {
+  /**
+   * macOS without the Command Line Tools: `/usr/bin/git` is Apple's stub, and RUNNING it opens an install window. Refuse such a
+   * start as a program that is not there, so the daemon never opens that window from the background (the installer no longer
+   * installs git first). Asked at every start, so git works right after the tools are installed.
+   */
+  const refuseAppleGitStub = (program: string): void => {
+    if (wouldRunAppleGitStub(program, baseEnv.PATH, appleTools)) throw programNotFoundError(program);
+  };
   // Fixed when the kernel builds the adapter. Loader/runtime options must not run code before --plugin-child dispatch.
   const daemonEnv: Record<string, string> = {};
   for (const name of DAEMON_CHILD_ENVIRONMENT_NAMES) {
@@ -303,6 +319,7 @@ export function bunSpawn(
     args: readonly string[],
     options?: SpawnOptions & { readonly discardOutput?: true },
   ): { readonly handle: ChildHandle; readonly signalCode: () => string | null } => {
+    refuseAppleGitStub(program);
     const cwd = options?.cwd;
     // A pin is installed for exactly the one spawn statement, no await inside the bracket, and the child is given
     // `.`: it inherits the held directory and resolves `.` against it, never a name re-resolved after the fact.
@@ -371,7 +388,10 @@ export function bunSpawn(
     return { handle, signalCode: () => signalName(child.signalCode) };
   };
   const start = (program: string, args: readonly string[], options?: SpawnOptions): ChildHandle => {
-    if (detachedAsked(options)) return startDetached(program, args, options, env);
+    if (detachedAsked(options)) {
+      refuseAppleGitStub(program);
+      return startDetached(program, args, options, env);
+    }
     if (!tiedAsked(options)) return spawnChild(program, args, options).handle;
     // The helper is resolved BEFORE anything runs; the child itself is started exactly as an untied one is, and its
     // watcher right after it. A child that cannot be watched is ended: tied or not at all.

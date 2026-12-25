@@ -161,7 +161,7 @@ describe('the stamped page', () => {
   it('says what is needed before the lines: the programs above the tabs, Nix with flakes above the Nix line', () => {
     for (const html of [testBuild, page]) {
       const text = html.replace(/\s+/gu, ' ');
-      const needs = text.indexOf('Needs git, tmux, curl, and Claude Code or Codex.');
+      const needs = text.indexOf('Needs tmux, curl, and Claude Code or Codex.');
       expect(needs).toBeGreaterThan(-1);
       expect(needs).toBeLessThan(text.indexOf('role="tablist"'));
       const nix = text.indexOf('Needs Nix on this machine, with its <code>nix-command</code> and <code>flakes</code>');
