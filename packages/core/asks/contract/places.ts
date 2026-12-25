@@ -1,4 +1,4 @@
-import { defineHook } from '@ferretry/kernel/contract';
+import { defineHook, definePort } from '@ferretry/kernel/contract';
 import { z } from 'zod';
 
 /**
@@ -10,7 +10,7 @@ import { z } from 'zod';
  * 1. `tags`: a short word with a tap target, on the thing's row and on its page.
  * 2. `segment`: a part of its own on the thing's page; `planLines`: its lines in a task's plan. A line may be a DECISION, so that the owner's yes covers it.
  * 3. `border`: a part of the text a ferret starts with when it works on the thing, or reviews it.
- * 4. `says`: a sentence after the answer of a verb (`triage`, `spec`, `built`, `done`).
+ * 4. `says`: a sentence after the answer of a verb (`triage`, `spec`, `built`, `done`), and after the owner's yes (`approved`).
  *
  * THE RULES, for all four:
  * - The plugin keeps its own facts in its own file, by the id of the thing. Nothing of it is stored in a task, a topic or an item.
@@ -119,15 +119,23 @@ export const PlaceBorderSchema = z
     `a border text is at most ${String(PLACE_LIMITS.borderBytes)} bytes`,
   );
 
-/** The verbs whose answer takes a sentence: `fy task triage`, `fy task spec`, `fy task stage … built` and `… done`. */
-export const PlaceVerbSchema = z.enum(['triage', 'spec', 'built', 'done']);
+/**
+ * The verbs whose answer takes a sentence: `fy task triage`, `fy task spec`, `fy task stage … built` and `… done`; and `approved`, the owner's yes to
+ * a plan, whoever gave it and wherever. That sentence stands at the end of the line the Board sends the task's own ferret.
+ */
+export const PlaceVerbSchema = z.enum(['triage', 'spec', 'approved', 'built', 'done']);
 export type PlaceVerb = z.infer<typeof PlaceVerbSchema>;
 
 /** A verb that has just SUCCEEDED: the write landed, so a sentence can neither stop nor change it. */
 export interface PlaceSaid {
   readonly verb: PlaceVerb;
   readonly task: PlaceThing;
-  /** The ferret that called it; absent when the owner did. */
+  /**
+   * Where the task stands after the write (`spec`, `work`, `built` …). At `spec`: the plan waits for the owner's yes, or (at `approved`) the task
+   * still waits for another one.
+   */
+  readonly stage: string;
+  /** The ferret that reads the sentence: the one that called the verb, at `approved` the task's own; absent when the owner reads it. */
   readonly ferret?: string;
 }
 
@@ -138,7 +146,10 @@ export interface PlaceSource {
   /** The tag of each thing that has one, by {@link placeKey}: ONE call for a whole page of rows. */
   tags?(things: readonly PlaceThing[]): Promise<ReadonlyMap<string, PlaceTag>>;
   segment?(thing: PlaceThing): Promise<PlaceSegment | undefined>;
-  /** Asked once, while the version is written. What it answers then is what the owner reads and says yes to. */
+  /**
+   * Asked once, while the version is written, and stored in the plan's own text. What it answers then is what the owner reads and says yes to;
+   * another answer is heard at the next version.
+   */
   planLines?(plan: PlacePlan): Promise<readonly PlacePlanLine[]>;
   border?(thing: PlaceThing, reader: PlaceBorderFor): Promise<string | undefined>;
   says?(said: PlaceSaid): Promise<string | undefined>;
@@ -149,3 +160,43 @@ export const placeKey = (thing: Pick<PlaceThing, 'kind' | 'id'>): string => `${t
 
 /** Every plugin that adds something to a task, a topic, an item or a plan, in the order of their contributions. */
 export const Places = defineHook('places', { mode: 'contribute', item: z.custom<PlaceSource>() });
+
+/** A part as a page, a plan or a verb shows it: with the plugin it comes from (`by`, the id of its contribution). */
+export type ShownTag = PlaceTag & { readonly by: string };
+export type ShownSegment = PlaceSegment & { readonly by: string };
+export type ShownPlanLine = PlacePlanLine & { readonly by: string };
+
+/** What Board, Agenda and Topics read the places through. No call throws, and none waits longer than `PLACE_LIMITS.waitMs`. */
+export interface PlacesApi {
+  /** The tags of each thing that has any, by {@link placeKey}; things past `PLACE_LIMITS.things` are not asked for. */
+  tags(things: readonly PlaceThing[]): Promise<ReadonlyMap<string, readonly ShownTag[]>>;
+  segments(thing: PlaceThing): Promise<readonly ShownSegment[]>;
+  planLines(plan: PlacePlan): Promise<readonly ShownPlanLine[]>;
+  /** Every plugin's border text as one, within `PLACE_LIMITS.bordersBytes`; `undefined` when there is none. */
+  border(thing: PlaceThing, reader: PlaceBorderFor): Promise<string | undefined>;
+  says(said: PlaceSaid): Promise<readonly string[]>;
+}
+export const PlacesPort = definePort<PlacesApi>('asks.places');
+
+/**
+ * What the pages read, from two routes of their own: no answer of Board, Agenda or Topics gets a field, so a page opened before an update reads
+ * them as ever. Read loosely (a newer daemon may say more).
+ *
+ * - `GET /v1/places/tags?on=task:F12&on=topic:A3`: the tags of a page of rows; a thing with none is absent.
+ * - `GET /v1/places/:kind/:id`: one thing's tags and segments.
+ */
+export const PlaceTagsAnswerSchema = z.object({
+  tags: z.record(z.string(), z.array(z.object({ ...PlaceTagSchema.shape, by: z.string() }))),
+});
+export type PlaceTagsAnswer = z.infer<typeof PlaceTagsAnswerSchema>;
+export const PlacesOfAnswerSchema = z.object({
+  tags: z.array(z.object({ ...PlaceTagSchema.shape, by: z.string() })),
+  segments: z.array(
+    z.object({
+      title: PlaceSegmentSchema.shape.title,
+      lines: z.array(z.object(PlaceLineSchema.shape)),
+      by: z.string(),
+    }),
+  ),
+});
+export type PlacesOfAnswer = z.infer<typeof PlacesOfAnswerSchema>;

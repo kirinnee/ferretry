@@ -9,6 +9,7 @@
  * after Asks recorded it), each as one task write (or one topic word) stamped with the answer id: a replay finds what the first
  * write answered before it looks at the task again, so an answer is applied once whoever delivers it and however often.
  */
+import type { PlacesApi } from '@ferretry/core-asks/contract';
 import {
   type ApplyingAnswer,
   type AsksApiV2,
@@ -67,6 +68,8 @@ export interface SpecWiringPorts {
   /** A project's name, for the title of its standing approvals topic (its id when none is known). */
   readonly projectName?: (project: BoardProjectId) => Promise<string>;
   readonly effects?: SpecEffects;
+  /** What other plugins add to a plan and to the line after the owner's yes; absent: nobody adds. */
+  readonly places?: Pick<PlacesApi, 'planLines' | 'says'>;
 }
 
 const OWNER = { kind: 'owner' } as const;
@@ -155,8 +158,19 @@ export function specWiring(wiring: SpecWiringPorts) {
     // Read now, not when the plan was written. A decision that cannot be read is no "no loop": the line is then as without one.
     const decision = await wiring.ports.loops?.of(event.task.id).catch(() => undefined);
     const noLoop = decision !== undefined && decision !== 'unreadable' && decision.loop === 'no';
-    const line = leadLine(event, boardStarts, wiring.rounds?.inUse() === true, noLoop);
+    const own = leadLine(event, boardStarts, wiring.rounds?.inUse() === true, noLoop);
     const lead = event.task.owner;
+    const { id, projectId, work } = event.task;
+    const said =
+      event.verb === 'approve'
+        ? await wiring.places?.says({
+            verb: 'approved',
+            stage: work.stage,
+            task: { kind: 'task', id, project: projectId },
+            ferret: lead,
+          })
+        : undefined;
+    const line = [own, ...(said ?? [])].join(' ');
     const { tell } = wiring;
     if (tell === undefined || !FerretIdSchema.safeParse(lead).success) {
       await wiring.note?.(
@@ -189,7 +203,18 @@ export function specWiring(wiring: SpecWiringPorts) {
     wiring.host,
     new AsksSpecTopics(wiring.asks, wiring.projectName),
     new AsksSpecAsks(wiring.asks),
-    { ...wiring.effects, told, nextStep, ...(wiring.rounds === undefined ? {} : { rounds: wiring.rounds }) },
+    {
+      ...wiring.effects,
+      told,
+      nextStep,
+      planLines: async (task, version, markdown) =>
+        (await wiring.places?.planLines({
+          task: { kind: 'task', id: task.id, project: task.projectId },
+          version,
+          markdown,
+        })) ?? [],
+      ...(wiring.rounds === undefined ? {} : { rounds: wiring.rounds }),
+    },
   );
 
   const refused = (refusal: string, kind: 'gone' | 'transient' | 'final'): SpecApplied => ({ refused: refusal, kind });
