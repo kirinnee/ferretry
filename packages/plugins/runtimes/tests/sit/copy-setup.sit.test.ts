@@ -173,6 +173,18 @@ describe('copying a setup to an empty computer (SIT)', () => {
     const [name] = (await Array.fromAsync(new Bun.Glob('*.yaml').scan(file))).filter(one => !one.includes('schema'));
     const at = path.join(file, name as string);
     await writeFile(at, (await readFile(at, 'utf8')).replace('/charts', '/charts-2'));
+    // A server changed by hand waits for the owner; the owner at the machine confirms it, so it is the version in effect.
+    const relative = `mcp/${name as string}`;
+    let waiting: { etag: string; state: string } | undefined;
+    for (let tries = 0; waiting?.state !== 'pending' && tries < 40; tries += 1) {
+      await Bun.sleep(250);
+      waiting = (await ok(from, 'GET', `/v1/config/file?path=${encodeURIComponent(relative)}`)) as {
+        etag: string;
+        state: string;
+      };
+    }
+    expect(waiting?.state).toBe('pending');
+    await ok(from, 'POST', '/v1/config/confirm', { path: relative, etag: waiting?.etag });
     const reviewed = async () => {
       const exported = await ok(from, 'GET', '/v1/runtimes/export');
       const bundle: CloneBundle = CloneBundleSchema.parse({ ...exported, machine: 'old-computer' });
