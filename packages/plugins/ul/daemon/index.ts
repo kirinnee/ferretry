@@ -8,7 +8,7 @@ import { ulRoutes } from './routes.ts';
 /** UL's daemon half: keeps the words, serves them, takes the ones an item is raised with, and tells every new ferret how to explain one. */
 export default implementDaemon(manifest, {
   build({ kernel, needs }) {
-    const book = new WordBook(new WordFiles(kernel.state));
+    const book = new WordBook(new WordFiles(kernel.state), (what, detail) => kernel.log.warn(`ul: ${what}`, detail));
     return {
       routes: ulRoutes(book, needs.asks),
       hooks: {

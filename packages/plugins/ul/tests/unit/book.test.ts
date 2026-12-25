@@ -115,6 +115,23 @@ describe('the words that hold where a text stands', () => {
       },
       update: async () => [],
     });
-    await expect(broken.words(ITEM, TOPIC)).rejects.toThrow('damaged');
+    await expect(broken.words(TOPIC, ITEM)).rejects.toThrow('damaged');
+  });
+
+  test('a FARTHER place that cannot be read is left out and said in the log; the place asked for still gives its words', async () => {
+    const said: { what: string; detail: Readonly<Record<string, unknown>> }[] = [];
+    const book = new WordBook(
+      {
+        read: async space => {
+          if (space.kind === 'topic') throw new Error('damaged');
+          return [{ term: 'bed', meaning: 'm' }];
+        },
+        update: async () => [],
+      },
+      (what, detail) => said.push({ what, detail }),
+    );
+    expect((await book.words(ITEM, TOPIC, PROJECT)).map(word => [word.term, word.from])).toEqual([['bed', 'item']]);
+    expect(said).toHaveLength(1);
+    expect(said[0]?.detail).toEqual({ place: 'topic/A3', error: 'damaged' });
   });
 });
