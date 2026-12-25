@@ -255,6 +255,44 @@ describe('a face in the app', () => {
       should(face.log).eql([['ended', 'slow']]);
     });
 
+    /** An app of a phone that goes behind another one: its clock stops at once, so nothing looks while it is away. */
+    const leave = async (away: number, tellFirst: boolean): Promise<void> => {
+      const own = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+      const real = Date.now;
+      let state = 'hidden';
+      Date.now = () => real() + gone;
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+      const say = (): void => run(() => void document.dispatchEvent(new Event('visibilitychange')));
+      try {
+        say();
+        gone += away;
+        Date.now = () => real() + gone;
+        state = 'visible';
+        if (tellFirst) say();
+        await wait(600);
+        if (!tellFirst) say();
+      } finally {
+        Date.now = real;
+        if (own === undefined) Reflect.deleteProperty(document, 'visibilityState');
+        else Object.defineProperty(document, 'visibilityState', own);
+      }
+    };
+
+    for (const [what, tellFirst] of [
+      ['the browser says so first', true],
+      ['its clock runs first', false],
+    ] as const)
+      test(`should not blame the face for the time the app was behind another one, when ${what}`, async () => {
+        const face = await start();
+        for (const away of [4_000, 20_000, 90_000, 90_000]) {
+          await leave(away, tellFirst);
+          await stand(face, 1, 0, 1_000);
+        }
+        should(face.log).eql([]);
+        await stand(face, 2, 2_000, 2_000);
+        should(face.log).eql([['ended', 'slow']]);
+      });
+
     test('should forgive one pause now and then, and a computer that slept once', async () => {
       const face = await start();
       await stand(face, 3, 1_200, 16_000);

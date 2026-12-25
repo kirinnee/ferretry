@@ -159,7 +159,6 @@ const layAgain = async (): Promise<void> =>
     await drawn();
   });
 const shot = async (name: string): Promise<void> => {
-  if (process.env.FY_FACE_NO_PICTURES === '1') return;
   step += 1;
   await page.screenshot({ path: `${shots}/${String(step).padStart(2, '0')}-${name}.jpg`, quality: 78, type: 'jpeg' });
   if (page === phone.page && webkitAt === '') await layAgain();
@@ -1190,73 +1189,55 @@ for (const [name, width, height, touch] of [
     }));
   });
 
-/** A PROBE, in turns: the chat open over a look with no picture and with four, and the same pictures with the look off; each pause, the load and the notice's own words beside it. */
-test('probe turns', bounded(async () => {
-  await size(390, 844, true);
-  const calm = async (): Promise<string> => (await Bun.file('/proc/loadavg').text()).split(' ').slice(0, 3).join(' ');
-  const record = async (): Promise<void> => await page.evaluate(() => {
-    const own = window as unknown as { pauses?: [number, number][] };
-    if (own.pauses !== undefined) return;
-    const pauses: [number, number][] = [];
-    own.pauses = pauses;
-    let look = Date.now();
-    setInterval(() => { const now = Date.now(); const behind = now - look - 500; look = now; if (behind > 60) pauses.push([now, behind]); }, 500);
-  });
-  const told = async (what: string, from: number, pictures: [number, number][], before: string): Promise<boolean> => {
-    const pauses = await page.evaluate(low => (window as unknown as { pauses: [number, number][] }).pauses.filter(one => one[0] >= low).map(one => [one[0] - low, one[1]]), from) as [number, number][];
-    // The most that stood within any 15 seconds, counted as the rule counts: only what is over 250 ms.
-    const over = pauses.filter(one => one[1] > 250);
-    const most = Math.max(0, ...over.map(one => over.filter(other => other[0] <= one[0] && one[0] - other[0] < 15_000).reduce((all, other) => all + other[1], 0)));
-    const words = (await page.locator('body').innerText()).match(/[^\n]*(made the app slow|stopped answering|This is the Normal look)[^\n]*/u)?.[0]?.slice(0, 160) ?? '';
-    say(`probe turns ${what}`, { load: [before, await calm()], mostIn15s: most, pauses, pictures, words });
-    return words === '';
-  };
-  const four = async (from: number): Promise<[number, number][]> => {
-    const taken: [number, number][] = [];
-    for (let n = 0; n < 4; n += 1) {
-      const began = Date.now();
-      await page.screenshot({ quality: 78, type: 'jpeg' });
-      taken.push([began - from, Date.now() - began]);
-      await page.waitForTimeout(1_000);
+describe('back from another app at 390', () => {
+  // A phone stops an app that goes behind another one at once and tells it so just before. Here the page is told the same, and then its clock
+  // stands still: in Chrome the page is frozen, in WebKit (which has no such switch) its thread is held.
+  test('the look is still there after 5, 8 and 20 seconds, and a tap opens the chat', bounded(async () => {
+    await size(390, 844, true);
+    await use('garden');
+    await useItNoted();
+    await cameUp();
+    await isOn('garden');
+    const gone: unknown[] = [];
+    for (const ms of [5_000, 8_000, 20_000]) {
+      await page.waitForTimeout(3_000);
+      await page.evaluate(away => {
+        const until = Date.now() + away;
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (Date.now() < until ? 'hidden' : 'visible') });
+        document.dispatchEvent(new Event('visibilitychange'));
+        setTimeout(() => document.dispatchEvent(new Event('visibilitychange')), away);
+      }, ms);
+      if (webkitAt === '') {
+        const line = await context.newCDPSession(page);
+        await line.send('Page.setWebLifecycleState', { state: 'frozen' });
+        await Bun.sleep(ms);
+        await line.send('Page.setWebLifecycleState', { state: 'active' });
+        await line.detach();
+      } else
+        await page.evaluate(away => {
+          for (const until = Date.now() + away; Date.now() < until; );
+        }, ms);
+      await page.waitForTimeout(3_000);
+      const words = await page.evaluate(() => {
+        Reflect.deleteProperty(document, 'visibilityState');
+        return document.body.innerText.match(/[^\n]*(made the app slow|made the page slow|stopped answering)[^\n]*/gu) ?? [];
+      });
+      const there = (await page.locator('.fy-face__stage[data-shown]').count()) > 0;
+      if (!there || words.length > 0) gone.push({ ms, there, words });
+      if (!there) {
+        await page.goto(chatUrl(world));
+        await use('garden');
+        await useItNoted();
+        await cameUp();
+      }
     }
-    return taken;
-  };
-  const lookOff = async (turn: number): Promise<void> => {
-    await page.goto(new URL('/look', page.url()).href);
-    await page.waitForTimeout(2_000);
-    await page.goto(chatUrl(world));
-    await page.locator('[data-live-editor]').first().waitFor({ timeout: 60_000 });
-    await page.waitForTimeout(6_000);
-    await record();
-    const before = await calm();
-    const from = Date.now();
-    const taken = await four(from);
-    await page.waitForTimeout(8_000);
-    await told(`look OFF, four pictures, ${turn}`, from, taken, before);
-  };
-  await use('garden');
-  await lookOff(1);
-  await use('garden');
-  await useItNoted();
-  await cameUp();
-  await isOn('garden');
-  await page.waitForTimeout(4_000);
-  for (let turn = 1; turn <= 8; turn += 1) {
-    const pictures = turn % 2 === 0;
-    await record();
-    const at = await (await face())?.evaluate(() => { const box = document.querySelector('[data-open="1"]')?.getBoundingClientRect(); return box === undefined ? null : { x: box.x + box.width / 2, y: box.y + box.height / 2 }; });
-    const before = await calm();
-    const from = Date.now();
+    say('back from another app', { gone });
+    expect(gone).toEqual([]);
+    const at = await (await face())?.evaluate(() => {
+      const box = document.querySelector('[data-open="1"]')?.getBoundingClientRect();
+      return box === undefined ? null : { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    });
     await page.touchscreen.tap(at?.x ?? 0, at?.y ?? 0);
-    const drawn = await page.locator('.fy-face__chat [data-live-editor]').first().waitFor({ timeout: 30_000 }).then(() => Date.now() - from, () => -1);
-    const taken = pictures ? await four(from) : [];
-    await page.waitForTimeout(pictures ? 11_000 : 15_000);
-    if (await told(`look on, chat open, ${pictures ? 'FOUR PICTURES' : 'no picture'}, ${turn}, drawn after ${drawn}`, from, taken, before)) await page.locator('.fy-face__chat').getByRole('button', { name: 'Back' }).first().click({ timeout: 20_000 });
-    else {
-      await page.getByRole('button', { name: 'Try again' }).first().click({ timeout: 20_000 });
-      await cameUp();
-    }
-    await page.waitForTimeout(16_000);
-  }
-  await lookOff(2);
-}, 9.5));
+    await page.locator('.fy-face__chat[data-place="whole"]').waitFor({ timeout: 5_000 });
+  }, 6));
+});
