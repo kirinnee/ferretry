@@ -301,11 +301,11 @@ export function growingPassiveUsage(
 }
 
 /**
- * A REAL read (Check now, the scheduled free read) beats the stored passive number, also a lower one: Kirin sometimes has a limit
+ * A REAL read (Check now, the scheduled free read) beats the stored passive number, also a lower one: The owner sometimes has a limit
  * reset by hand before its time, so the same reset with a LOWER percent is the truth and the stored high number would stand for
  * up to a week (and `growingPassiveUsage` would drop every status-line number below it). This answers the passive record to
- * store in its place (each window alone, the real read's window where it is the same reset with a lower percent, the stored
- * window otherwise, the time of the real read), or `undefined` when nothing of it lowers the stored one.
+ * store in its place (when one window is lowered, every window the real read carries as it read it, the stored window only where the
+ * real read has none, the time of the real read), or `undefined` when nothing of it lowers the stored one.
  */
 export function rebasedPassiveUsage(
   stored: PassiveUsageRecord | undefined,
@@ -331,11 +331,15 @@ export function rebasedPassiveUsage(
   const short = lowered(stored.fiveHour, real.fiveHour);
   const long = lowered(stored.weekly, real.weekly);
   if (short === undefined && long === undefined) return undefined;
+  // Once ONE window is lowered every window the real read CARRIES is taken as it read it (the record gets the real read's time,
+  // so a stored figure must not ride on it as if it were fresh); a stored window stays only where the real read has none.
+  const fiveHour = real.fiveHour ?? stored.fiveHour;
+  const weekly = real.weekly ?? stored.weekly;
   return {
     ...stored,
     at: real.at,
-    ...(short === undefined ? {} : { fiveHour: short }),
-    ...(long === undefined ? {} : { weekly: long }),
+    ...(fiveHour === undefined ? {} : { fiveHour }),
+    ...(weekly === undefined ? {} : { weekly }),
   };
 }
 

@@ -174,7 +174,7 @@ describe('growingPassiveUsage (inside one window usage only grows)', () => {
       weekly: { usedPercent: 10, resetAt: 100 * HOUR },
     };
 
-    it('replaces the window the real read found LOWER with the same reset, and keeps the other', () => {
+    it('replaces the window the real read found LOWER with the same reset, and takes the other window the real read carries as read', () => {
       const rebased = rebasedPassiveUsage(stored, {
         at: 2_000,
         fiveHour: { usedPercent: 3, resetAt: 5 * HOUR + 20_000 },
@@ -183,6 +183,26 @@ describe('growingPassiveUsage (inside one window usage only grows)', () => {
 
       should(rebased?.at).equal(2_000);
       should(rebased?.fiveHour).eql({ usedPercent: 3, resetAt: 5 * HOUR + 20_000 });
+      should(rebased?.weekly).eql({ usedPercent: 12, resetAt: 100 * HOUR });
+    });
+
+    it('shows 40 where 40 is true: one window lowered, the other HIGHER in the real read (stored 5h 96 / week 20, real 5h 3 / week 40)', () => {
+      const old = { ...stored, weekly: { usedPercent: 20, resetAt: 100 * HOUR } };
+
+      const rebased = rebasedPassiveUsage(old, {
+        at: 2_000,
+        fiveHour: { usedPercent: 3, resetAt: 5 * HOUR },
+        weekly: { usedPercent: 40, resetAt: 100 * HOUR },
+      });
+
+      should(rebased?.fiveHour?.usedPercent).equal(3);
+      should(rebased?.weekly?.usedPercent).equal(40);
+    });
+
+    it('keeps the stored window only where the real read carries none', () => {
+      const rebased = rebasedPassiveUsage(stored, { at: 2_000, fiveHour: { usedPercent: 3, resetAt: 5 * HOUR } });
+
+      should(rebased?.fiveHour?.usedPercent).equal(3);
       should(rebased?.weekly).eql({ usedPercent: 10, resetAt: 100 * HOUR });
     });
 
