@@ -140,24 +140,25 @@ describe('the one item about a task of the four, with Loops on and no loop on it
     await broken.host.stop();
   });
 
-  test('Leave it open keeps it at work and says why on the task; a new commit asks again, once', async () => {
+  test('Leave it open keeps the task at work and the item open; a new commit asks in its place, once', async () => {
     const w = await world();
     await w.build();
-    await w.press('leave-open', 'click-1');
+    await expect(w.press('leave-open', 'click-1')).rejects.toThrow('It stays open, and this stays here.');
     const left = await w.task();
     expect(left?.work?.stage).toBe('work');
     expect(JSON.stringify(left?.history)).toContain('the owner leaves it open');
 
     const same = await w.build();
     expect(same.status).toBe(409);
-    expect(same.body).toContain('the owner has answered that already');
-    expect(w.items()).toHaveLength(1);
+    expect(same.body).toContain('raise none');
+    expect(w.items().map(item => item.state)).toEqual(['open']);
 
     w.head.sha = 'b'.repeat(40);
     await new Promise(resolve => setTimeout(resolve, 0));
     await w.build();
     await w.build();
     expect(w.items()).toHaveLength(2);
+    expect(w.items().filter(item => item.state === 'open')).toHaveLength(1);
     await w.host.stop();
   });
 
