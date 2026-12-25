@@ -12769,7 +12769,7 @@ async function s109(rig: Rig, w: World): Promise<void> {
       const looks = mode === 'only' ? 1 : 2;
       for (let k = 1; k <= looks; k += 1) {
         const inv = await rig.api(m, 'POST', '/v1/warden/investigate', {
-          sessionId: id,
+          ferret: id,
           note: `walk look ${String(k)}`,
         });
         api.seen(`look ${String(k)} asked: HTTP ${String(inv.status)} ${flat(inv.text).slice(0, 220)}`);
