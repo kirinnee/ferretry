@@ -129,6 +129,29 @@ describe('wordsOfItem: every part of an item reaches the owner', () => {
     expect(words).not.toContain('yyyy');
   });
 
+  test('a long section is named, and its FIELD (the question and the choices) is still said', () => {
+    expect(
+      lines(
+        wordsOfItem({
+          sections: [
+            {
+              id: 's1',
+              title: 'Costs',
+              body: 'c'.repeat(700),
+              field: { type: 'one', label: 'Which budget?', options: [{ label: '500' }, { label: '900' }] },
+            },
+          ],
+        }),
+      ),
+    ).toEqual([
+      `Section "Costs": 700 characters, too long to copy here; more in the ferret's section Costs`,
+      '  Field:',
+      '    Type: one',
+      '    Label: Which budget?',
+      '    Choices: 500 / 900',
+    ]);
+  });
+
   test('a tab exactly as long as the limit is copied whole', () => {
     expect(wordsOfItem({ tabs: [{ id: 'a', title: 'Edge', body: 'e'.repeat(LONG) }] })).toContain('e'.repeat(LONG));
   });

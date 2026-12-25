@@ -266,6 +266,8 @@ describe('only the one item types into a ferret', () => {
 describe('what the ferret wrote is quoted', () => {
   test('every line of its words starts with "> ", so nothing it writes reads as Ferretry\'s own word; a blank line stays a bare ">"', () => {
     expect(passQuoted(' one\ntwo\n\nthree ')).toBe('> one\n> two\n>\n> three');
+    // a lone carriage return and a CRLF end a line too: neither steps out of the quote
+    expect(passQuoted('one\rtwo\r\nthree')).toBe('> one\n> two\n> three');
     expect(passWords(undefined, 'Pick one.\nSay yes.', 'tess')).toBe('tess asks:\n> Pick one.\n> Say yes.');
   });
 

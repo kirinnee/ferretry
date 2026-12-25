@@ -57,7 +57,7 @@ export const passHeader = (name: string): string => `${name} asks:`;
 export const passQuoted = (question: string): string =>
   question
     .trim()
-    .split('\n')
+    .split(/\r\n?|\n/u)
     .map(line => `> ${line}`.trimEnd())
     .join('\n');
 

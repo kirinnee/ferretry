@@ -47,7 +47,7 @@ export const SKIP_ITEM = {
 /** Not words, for a topic. */
 export const SKIP_TOPIC = {
   autonomy: 'a setting, never words',
-  pinned: 'pins of ids',
+  pinned: 'pins of notes, kept on the topic and not part of what is asked',
 } as const satisfies Skip;
 
 /** Not words, for a whole agenda. */
@@ -143,16 +143,19 @@ const entryLines = (key: string, entry: Bag, index: number): readonly string[] =
   if (pointer !== undefined) return [pointer];
   const named = namingOf(entry);
   const body = entry.body;
-  if ((key === 'tabs' || key === 'sections') && typeof body === 'string' && body.length > LONG) {
+  const longBody = (key === 'tabs' || key === 'sections') && typeof body === 'string' && body.length > LONG;
+  const inner = Object.entries(entry).flatMap(([innerKey, innerValue]) =>
+    innerKey === named?.key || (longBody && innerKey === 'body') ? [] : linesOf(innerKey, innerValue),
+  );
+  if (longBody) {
+    // The long body is named, not copied; the rest of the entry (a section's FIELD, with its question and choices) is still said.
     const label = named?.name ?? String(index + 1);
     const noun = key === 'tabs' ? 'tab' : 'section';
     return [
       `${entryName(key)} "${label}": ${String(body.length)} characters, too long to copy here; more in the ferret's ${noun} ${label}`,
+      ...indent(inner),
     ];
   }
-  const inner = Object.entries(entry).flatMap(([innerKey, innerValue]) =>
-    innerKey === named?.key ? [] : linesOf(innerKey, innerValue),
-  );
   const head = `${entryName(key)} ${String(index + 1)}${named === undefined ? '' : `: ${named.name}`}`;
   return [head, ...indent(inner)];
 };
