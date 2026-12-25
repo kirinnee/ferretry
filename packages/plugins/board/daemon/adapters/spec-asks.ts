@@ -47,6 +47,7 @@ export class AsksSpecAsks implements SpecAsks {
 
   async approval(draft: SpecApprovalDraft): Promise<void> {
     const make = draft.task.work?.kind === 'make';
+    const rounds = make && draft.noLoop !== true;
     const name = planName(draft);
     const { premise, whereWeAre, context, tabs } = planItemWords({
       name,
@@ -72,7 +73,11 @@ export class AsksSpecAsks implements SpecAsks {
                 {
                   id: SPEC_APPROVE,
                   label: 'Approve',
-                  detail: make ? 'Work starts. When it is built, another ferret checks it.' : 'Work starts.',
+                  detail: rounds
+                    ? 'Work starts. When it is built, another ferret checks it.'
+                    : make
+                      ? 'Work starts. No other ferret checks it: the plan says no loop.'
+                      : 'Work starts.',
                 },
                 { id: SPEC_CHANGE, label: 'Change', detail: 'Say what should be different.' },
                 { id: SPEC_NOT_NOW, label: 'Not now', detail: 'Nothing happens until you ask for it again.' },
@@ -82,7 +87,7 @@ export class AsksSpecAsks implements SpecAsks {
             },
             after: [
               'If you press Change, its ferret writes a new plan and asks you again. If its ferret does not go on by itself, write it a line.',
-              ...(make ? [ROUNDS_STOPS] : []),
+              ...(rounds ? [ROUNDS_STOPS] : []),
             ].join(' '),
           },
         ],
