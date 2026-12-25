@@ -23,6 +23,7 @@ import {
   OWNER_WORDS_KEY,
   OwnerWordsReads,
   TopicActivity,
+  TopicsLive,
 } from '../contract/v2/index.ts';
 import { OutboxDrainer } from './lib/drainer.ts';
 import { OUTBOX_TRIES, REVIVE_WINDOW_MS } from './lib/store/outbox-tries.ts';
@@ -234,6 +235,8 @@ export default implementDaemon(manifest, {
       ),
     );
 
+    /** Asked at each call: the Topics plugin is live while it takes `topics.live`. */
+    const topicsLive = (): boolean => hooks.provider(TopicsLive, 'topics') !== 'unavailable';
     // The topic object's five routes are the Topics plugin's to mount (its manifest declares them); the handlers are built here, over the one
     // service, and given to that plugin's view alone. The agenda's routes stay Asks'.
     const objectRoutes = splitObjectRoutes(
@@ -317,9 +320,11 @@ export default implementDaemon(manifest, {
           raiseRequest: (input, meta) => requests.raise(needer.id, input, meta),
           endRequest: (ref, reason, meta) => requests.end(needer.id, ref, reason, meta),
           requestPush: ref => requests.push(ref),
-          topicFields: topic => fields.topicFields(topic),
-          setTopicAutonomy: (topic, autonomy, proof, meta) =>
-            fields.setTopicAutonomy(needer.id, topic, autonomy, proof, meta),
+          // The permission gate: with the Topics plugin off, no topic has a stored permission to read (it counts as `ask`) and none is applied.
+          topicFields: async topic => (topicsLive() ? await fields.topicFields(topic) : undefined),
+          setTopicAutonomy: async (topic, autonomy, proof, meta) => {
+            if (topicsLive()) await fields.setTopicAutonomy(needer.id, topic, autonomy, proof, meta);
+          },
         })),
       },
     };

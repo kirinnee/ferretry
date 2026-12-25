@@ -11,6 +11,7 @@ import {
   AsksPortV2,
   OwnerWordsReads,
   TopicActivity,
+  TopicsLive,
 } from './contract/v2/index.ts';
 import generated, { ui } from './manifest/generated/actions.ts';
 
@@ -52,7 +53,13 @@ export default definePlugin({
   },
   hooks: {
     // `topic.activity`: what still runs on a topic, provided by Board (open tasks; Loops joins with its watches); read when a topic is pruned.
-    offers: [{ hook: AskDeliveries }, { hook: OwnerWordsReads }, { hook: AgendaContext }, { hook: TopicActivity }],
+    offers: [
+      { hook: AskDeliveries },
+      { hook: OwnerWordsReads },
+      { hook: AgendaContext },
+      { hook: TopicActivity },
+      { hook: TopicsLive },
+    ],
     takes: [{ hook: SyncObjects }],
   },
   actions: {
