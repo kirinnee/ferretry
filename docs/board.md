@@ -1289,6 +1289,17 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   ferret made in another worktree and never merged or linked; parts that committed into the lead's own folder without a link leave its part "not empty"; once left open, a task whose reason goes
   away is not said again until its ferret tries.
 
+- **A lead looks at its helper's work (`daemon/lib/work/lead-look-service.ts`; who may, `above.ts`).** On a machine with one runtime a task UNDER another one, in a folder with git, goes to its lead, not to the owner: the lead gets one message with
+  what git says was changed, looks, and says `fy task stage <id> built --reason "…"`. The history keeps "looked at by its lead, not reviewed", never a review, and no review mark is written. A tiny, clear task is asked of nobody: it goes straight on.
+  The owner reads it once, in the item about the top task: "2 tasks under it were looked at by their lead only, not reviewed."
+  **Who may:** the owner ferret of the task above, or of one further up. Never a ferret that only took such a task (`fy task claim`), and never one that ever held the task itself, or linked a commit or a pull request to it before it was handed to anybody. A part that stood in Ready was not started, so its lead may.
+  **It is the owner's all the same** when the triage names a risk (a tag, or high), when any line of the plan speaks of sign-in, money, stored data, going live or what runs on the computer (the words of `never-small.ts`), when there is no
+  plan with a yes, no triage, no git or a change git cannot show (nobody sees what changed or takes it back), when its own part of a split plan is empty, when he was asked about the task before, and when the lead passes it on (`--reason "for the owner: <what it touches>"`). The item carries the title of the TOP task and says why it comes to him.
+  **What was built is the lead's to see:** the program does not judge the change, it names its size, what is in no commit and what is linked and not found. The word is for the newest commit the lead was asked about: newer work is refused once and shown first. No change at all is the owner's. That no review can run and who is above are read at the question and again at the lead's word; what a ferret writes decides neither.
+  **A lead that ended, was stopped or is gone** does not hold the question: on the Board's clock it goes to the next one above, and with nobody left to the owner ("Nobody above it can answer: Nova has ended."). While
+  the records of the ferrets cannot be read, or the message to the lead is not taken, nobody is asked and nobody is passed over: its ferret says it again. Declared gaps: a lead that runs and forgets is not reminded; a lead that built the part itself while it stood in Ready, linked nothing and then handed it over is not seen; a top task that ends without a "Built, not reviewed" item (a merge built it, or it is no make task) does
+  not carry the count; of files in no commit and of commits that are not linked to the task the lead reads only how many; what a ferret did outside the folder is seen by nobody.
+
 ### The spec and its yes
 
 Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-service.ts`). Each calls part A's rules

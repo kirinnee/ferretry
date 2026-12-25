@@ -102,6 +102,16 @@ export class ConversationMessages implements FerretMessenger {
     }
   }
 
+  /**
+   * Words somebody WAITS for (a lead is asked to look at its helper's work), so the asker reads whether they were taken: `undefined` when
+   * they were, else why not. To THIS ferret, a helper too: it is the one that is asked. Starts nobody and never rejects.
+   */
+  async ask(ferret: string, message: string, key: string): Promise<string | undefined> {
+    if (this.conversation() === undefined) return 'Conversation is off';
+    const to = FerretIdSchema.safeParse(ferret);
+    return to.success ? await this.deliver(to.data, message, key) : `${ferret} is no ferret`;
+  }
+
   /** The words to a ferret as the Board, as ONE send named by its key; `undefined` when taken, else why not. */
   private async deliver(ferret: FerretId, message: string, key: string): Promise<string | undefined> {
     try {

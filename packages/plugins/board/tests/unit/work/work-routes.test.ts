@@ -112,8 +112,16 @@ describe('workSubsystem', () => {
         supersede: to('spec.supersede'),
         openWork: to('spec.openWork'),
       },
+      async (id, _request, caller) => {
+        if (id !== ('F2' as never)) return undefined;
+        made.push(`looked:${id},${caller.kind}`);
+        return answer as never;
+      },
     );
     const caller = { kind: 'owner' } as never;
+    // A lead's word on its helper's work is written there and not as an ordinary move.
+    await wired.move('F2' as never, {} as never, caller, 'r0');
+    should(made.splice(0)).deepEqual(['looked:F2,owner']);
 
     await wired.triage('F1' as never, {} as never, caller, 'r1');
     await wired.move('F1' as never, {} as never, caller, 'r2');

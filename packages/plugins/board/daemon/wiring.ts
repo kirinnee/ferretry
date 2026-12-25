@@ -97,7 +97,7 @@ import { specWiring } from './spec-wiring.ts';
 import { startWiring } from './start-wiring.ts';
 import { reviewStandingOf } from './lib/work/review-marks.ts';
 import { builtFirstWiring } from './built-first-wiring.ts';
-import { changeOf, unreviewedWiring } from './unreviewed-wiring.ts';
+import { looksOf, unreviewedWiring } from './unreviewed-wiring.ts';
 import { githubWatchJob, type GithubWatch } from './lib/github/index.ts';
 import {
   BoardSwitchService,
@@ -155,6 +155,7 @@ export interface BoardWorld {
   readonly store: import('./lib/board/index.ts').BoardStore;
   /** Triage and stage moves of a Work task. */
   readonly work: WorkService;
+  readonly looked: ReturnType<typeof unreviewedWiring>['looked'];
   /** A Work task's spec, its yes and a change of mind (E3'). */
   readonly spec: ReturnType<typeof specWiring>['service'];
   /** What the owner decided while a task's ferret was stopped. */
@@ -440,15 +441,13 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   // Work nobody else has looked at and no review can run for: the owner's one item about it.
   const unreviewed = unreviewedWiring({
     ports: workPorts,
-    change: changeOf(kernel, ferrets),
+    ...{ asks, projectName, note, host: service, ...looksOf(kernel, ferrets) },
     roundRoles: needs.roundRoles,
     standing: async task => await reviewStandingOf(task, reviews),
-    asks,
-    projectName,
     otherwiseRefused: async task => await work.otherwiseRefused(task),
     move: async (id, request, caller, requestId) => await work.move(id, request, caller, requestId),
-    note,
     send: tellFerret,
+    ask: async (ferret, message, key) => await messages.ask(ferret, message, `board-${key}`),
     warn: diagnostics.warn,
   });
   // E14: what a watch window's end does to a task (the loops plugin tells it through the board port).
@@ -756,6 +755,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     store,
     work,
     spec: specs.service,
+    looked: unreviewed.looked,
     leadLines,
     outcomes,
     find,

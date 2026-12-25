@@ -11,6 +11,7 @@ import {
   parseNoReviewEntry,
   REVIEW_IT,
 } from '../../../daemon/lib/work/no-review-service.ts';
+import type { Asked } from '../../../daemon/lib/work/lead-look-service.ts';
 import type { RoundsHere } from '../../../daemon/lib/work/no-rounds.ts';
 import type { RealChange } from '../../../daemon/lib/work/real-change.ts';
 import {
@@ -49,6 +50,8 @@ const rig = (task: Partial<Task> = {}) => {
     looks: 0,
     otherwise: undefined as Error | undefined,
     raiseFails: false,
+    goesTo: { kind: 'owner' } as Asked,
+    asked: [] as { entry: string; his: boolean }[],
     moveFails: undefined as Error | undefined,
     openFails: false,
     items: new Map<string, ItemState>(),
@@ -75,6 +78,7 @@ const rig = (task: Partial<Task> = {}) => {
         world.items.set(entry, 'open');
       },
       state: async entry => world.items.get(entry) ?? 'none',
+      ever: async prefix => [...world.items.keys()].some(entry => entry.startsWith(prefix)),
       openUnder: async prefix => {
         if (world.openFails) throw new Error('asks is down');
         return [...world.items]
@@ -87,6 +91,10 @@ const rig = (task: Partial<Task> = {}) => {
             },
           }));
       },
+    },
+    ask: async (_task, _why, _change, entry, his) => {
+      world.asked.push({ entry, his });
+      return world.goesTo;
     },
     moveAsOwner: async (_id, request, requestId) => {
       if (world.moveFails !== undefined) throw world.moveFails;
@@ -292,7 +300,7 @@ describe('no review can run here: what the owner is asked', () => {
     should(parseNoReviewEntry(`${FIRST}:2`)).deepEqual(CASE);
     // Asked so often without an answer, it says that it could not be asked, never that the owner has it.
     for (let time = 2; time <= 20; time += 1) world.items.set(`${FIRST}:${String(time)}`, 'again');
-    should((await refusalOf(service.beforeRefusal(id))).message).containEql('could not be raised');
+    should((await refusalOf(service.beforeRefusal(id))).message).containEql('nobody could be asked about it yet');
     should(service.owned(id)).be.undefined();
   });
 
@@ -474,6 +482,53 @@ describe('no review can run here: what the owner’s press does', () => {
     await service.wrote(id, 'which button?', 'an1');
     should(world.told[0]?.text).containEql('which button?');
     should(world.told[0]).have.property('start', true);
+  });
+});
+
+describe('a task its lead is asked to look at', () => {
+  it('should refuse its ferret with the lead’s name, raise nothing and close an older question', async () => {
+    const { world, service } = rig();
+    await service.beforeRefusal(id);
+    world.here = none('one-runtime', committed(SHA, LATER));
+    world.goesTo = { kind: 'lead', words: 'its lead Nova is asked to look at it' };
+    should((await refusalOf(service.beforeRefusal(id))).message).equal('its lead Nova is asked to look at it');
+    should(world.raised).have.length(1);
+    should(world.closed).deepEqual([FIRST]);
+    should(service.owned(id)).be.undefined();
+    // The owner was asked about this task before, and that is passed on.
+    should(world.asked.map(each => each.his)).deepEqual([false, true]);
+  });
+  it('should ask nobody while it cannot be read who is to look', async () => {
+    const { world, service } = rig();
+    world.goesTo = { kind: 'wait', why: 'git took too long' };
+    const refused = await refusalOf(service.beforeRefusal(id));
+    should(refused).be.instanceof(BoardUnavailableError);
+    should(refused.message).containEql('nobody could be asked about it yet');
+    should(world.raised).be.empty();
+  });
+  it('should be left to a lead only while no review can run, nothing else is in the way and the owner was never asked', async () => {
+    const { world, service } = rig();
+    const task = world.task as Task;
+    should(await service.unasked(task)).match({ why: 'one-runtime', change: { kind: 'read' } });
+    world.standing = { kind: 'passed', specVersion: 1 };
+    should(await service.unasked(task)).be.undefined();
+    world.standing = { kind: 'none' };
+    world.here = { kind: 'possible' };
+    should(await service.unasked(task)).be.undefined();
+    world.here = none('one-runtime');
+    world.otherwise = new BoardError('blocked-by', 'it waits');
+    should(await service.unasked(task)).be.undefined();
+    world.otherwise = undefined;
+    world.items.set(FIRST, 'answered');
+    should(await service.unasked(task)).be.undefined();
+  });
+  it('should leave a tiny, clear task to its own ferret: no lead is asked and no look is written', async () => {
+    const { world, service } = rig({
+      work: { ...workTask({ spec: APPROVED_SPEC }).work, triage: triage({ size: 'tiny' }) },
+    });
+    should(await service.beforeRefusal(id)).be.true();
+    should(world.asked).be.empty();
+    should(await service.unasked(world.task as Task)).be.undefined();
   });
 });
 

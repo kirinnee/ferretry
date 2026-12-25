@@ -105,6 +105,14 @@ const TAKES_NOTHING_IN =
 /** What looks like a file in a text: a path, or a name with an ending. Bounded, so one very long word costs no time. */
 const FILES = /[\w@.-]{0,200}(?:\/[\w@.-]+)+|\b[\w-]+\.[a-z][a-z0-9]{0,5}\b/giu;
 
+// The files are looked at on their own: a sentence that names a test is no test, and says what it says.
+const speaks = (line: string): boolean =>
+  lineNeverSmall(line) || pathNeverSmall(`${line.replace(FILES, ' ')} `) || IN_PROSE.test(line);
+const namesNeverSmall = (text: string): boolean => [...text.matchAll(FILES)].some(([file]) => pathNeverSmall(file));
+/** The same question of a whole text, every line of it: where nobody asks the owner any more, the plan's small print counts too. */
+export const textNeverSmall = (text: string): boolean =>
+  text.split('\n').some(line => speaks(line) || speaksOfMoney(line)) || namesNeverSmall(text);
+
 /**
  * Whether the plan, or what he pressed, speaks of sign-in, money, stored data or going live, whatever risk its ferret wrote down. The one
  * list of words is `never-small.ts`. A sentence is held against its words for paths too: prose says "price" where a line of code
@@ -118,14 +126,7 @@ const touchesNeverSmall = (task: Pick<Task, 'work'>, press: Pick<HisPress, 'opti
   const said = [press.option, ...['Goal', 'Done when', 'Decisions'].map(name => specSection(plan, name) ?? '')]
     .join('\n')
     .split('\n');
-  // The files are looked at on their own: a sentence that names a test is no test, and says what it says.
-  const speaks = (line: string): boolean =>
-    lineNeverSmall(line) || pathNeverSmall(`${line.replace(FILES, ' ')} `) || IN_PROSE.test(line);
-  return (
-    said.some(speaks) ||
-    plan.split('\n').some(speaksOfMoney) ||
-    [...plan.matchAll(FILES)].some(([file]) => pathNeverSmall(file))
-  );
+  return said.some(speaks) || plan.split('\n').some(speaksOfMoney) || namesNeverSmall(plan);
 };
 
 /** Whether one new decision speaks of something he has to be asked about, or says nothing he could be told. */

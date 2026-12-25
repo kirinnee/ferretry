@@ -331,7 +331,7 @@ export default implementDaemon(manifest, {
     return {
       routes: {
         ...boardRoutes(acting),
-        ...workRoutes(workSubsystem(world.work, world.spec)),
+        ...workRoutes(workSubsystem(world.work, world.spec, world.looked)),
         ...findRoutes({
           page: query => world.find.page(query),
           delta: query => world.find.delta(query),
