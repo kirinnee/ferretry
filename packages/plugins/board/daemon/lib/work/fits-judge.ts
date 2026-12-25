@@ -127,7 +127,7 @@ const verbOf = (line: FitsLine): string =>
  * LOOK AGAIN AT THE YES: between the writing and the yes the task a line names may have changed. What no longer fits is NOT done and
  * is told; the rest of the yes holds. `waits for` never needs this look: a wait on a finished task is simply already free.
  */
-export interface FitsStill {
+interface FitsStill {
   readonly line: FitsLine;
   /** `undefined` when the line still fits and is done; else the one sentence that says why it was left out. */
   readonly leftOut?: string;

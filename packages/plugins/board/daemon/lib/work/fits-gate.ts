@@ -1,11 +1,10 @@
 /**
  * THE FITS GATE: reads the project's open tasks and judges a plan's `## Fits with the open work` against them.
  *
- * Three jobs, all over the board's own store and nothing else:
+ * Two jobs, both over the board's own store and nothing else:
  *  - {@link FitsGate.list}: the open-work list a ferret is handed (`fy task open-work`, and the answer of `fy task triage`);
  *  - {@link FitsGate.check}: refuse a make plan whose section is missing, ill formed or names a task it may not (ALL faults at
- *    once, with lines to copy); on an EMPTY project the Board writes `nothing fits` itself, marked as written by Ferretry;
- *  - {@link FitsGate.lookAgain}: at the owner's yes, read what each named task is NOW.
+ *    once, with lines to copy); on an EMPTY project the Board writes `nothing fits` itself, marked as written by Ferretry.
  *
  * It owns no rule: the form is `contract/work/fits.ts`, the ranking `contract/work/open-work.ts`, the judgement `fits-judge.ts`.
  * Who a plan is exempt for is ONE function ({@link fitsAsked}): a quick task and a tiny one are never asked and never slowed.
@@ -30,7 +29,7 @@ import {
 import { BoardIndex } from '../board/graph.ts';
 import type { BoardStore } from '../board/ports.ts';
 import { type CycleCheck, cycleCheck } from './blocks-service.ts';
-import { type FitsStill, isFinished, judgeFits, lookAgain, stateWords } from './fits-judge.ts';
+import { isFinished, judgeFits, stateWords } from './fits-judge.ts';
 
 /** Every part under each of these tasks, at any depth (to four levels): what a `replaces` would close over, by root id. */
 export const partsUnder = async (
@@ -188,22 +187,5 @@ export class FitsGate {
         read.find(task => task.id === id),
       );
     return byId;
-  }
-
-  /** At the owner's yes: each line of a stored plan read again against the tasks as they stand now. */
-  async lookAgain(subject: Task, lines: readonly FitsLine[]): Promise<readonly FitsStill[]> {
-    const ids = fitsTasks(lines);
-    const read = ids.length === 0 ? [] : await this.store.many(ids as TaskId[]);
-    const closing = [
-      ...new Set(lines.flatMap(line => (line.kind === 'replaces' && line.task !== undefined ? [line.task] : []))),
-    ];
-    const parts =
-      closing.length === 0 ? new Map<string, readonly Task[]>() : await partsUnder(this.store, closing as TaskId[]);
-    return lookAgain(
-      lines,
-      subject,
-      new Map(ids.map(id => [id, read.find(task => task.id === id)] as const)),
-      id => parts.get(id) ?? [],
-    );
   }
 }
