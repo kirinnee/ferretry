@@ -23,7 +23,7 @@ let daemon: RealDaemon;
 let scratch: string;
 
 beforeAll(async () => {
-  daemon = await bootRealDaemon([{ id: 'sm-lead', mode: 'auto' }]);
+  daemon = await bootRealDaemon([{ id: 'sm-lead', mode: 'auto' }], {}, { workOn: true });
   scratch = await mkdtemp(join(tmpdir(), 'fy-small-questions-'));
 });
 afterAll(async () => {

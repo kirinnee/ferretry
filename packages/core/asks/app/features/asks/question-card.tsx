@@ -24,7 +24,8 @@ export interface QuestionCardProps {
   readonly pinned?: boolean;
 }
 
-const FOOT = 'sticky bottom-0 z-10 flex min-w-0 flex-col gap-2 border-t border-border bg-surface py-2';
+/** `-bottom-4`: as deep as the view's own lower padding (`ferret-asks-panel.tsx`), so no line of the text scrolls by under the buttons. */
+const FOOT = 'sticky -bottom-4 z-10 flex min-w-0 flex-col gap-2 border-t border-border bg-surface py-2';
 const LINE = 'm-0 min-w-0 break-words text-cell leading-base text-muted';
 
 /** The most lines of context that stand open: a short one holds what counts for the answer (it is about money, the commit). */
@@ -91,7 +92,7 @@ export function QuestionCard({ question, answer, onTask = false, pinned = false 
       disabled={busy !== null}
       maxLength={2048}
       onChange={event => setWords(event.target.value)}
-      placeholder="Words to go with your answer (you may leave this empty)"
+      placeholder="Words with your answer (optional)"
       rows={pinned ? 1 : 2}
       value={words}
     />
