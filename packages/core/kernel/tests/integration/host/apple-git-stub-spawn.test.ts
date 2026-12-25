@@ -1,5 +1,16 @@
 import { describe, expect, test } from 'bun:test';
-import { type AppleToolsFacts, APPLE_GIT_STUB, type PathKind } from '../../../host/adapters/apple-git-stub.ts';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  type AppleToolsFacts,
+  APPLE_GIT_STUB,
+  DEVELOPER_TOOL_FILES,
+  type PathKind,
+  programNotFoundError,
+  realAppleToolsFacts,
+  wouldRunAppleGitStub,
+} from '../../../host/adapters/apple-git-stub.ts';
 import { bunSpawn } from '../../../host/adapters/process.ts';
 
 /** A Mac written longhand: the paths that exist on it, and every path the guard asked about. */
@@ -50,5 +61,45 @@ describe('bunSpawn on a Mac without developer tools, over real children', () => 
     // PATH here holds no git, so nothing resolves to the stub: the real "not found" of Bun, not our guard, answers.
     await expect(live.run('git', ['--version'])).rejects.toMatchObject({ code: 'ENOENT' });
     expect(facts.looked).toEqual(['/nonexistent-v4g/git']);
+  });
+});
+
+/** The real look at paths, and every way the guard answers: the integration tier's one proof that the whole file runs. */
+describe('the Apple git stub guard over the real look', () => {
+  test('a path is a file, a folder, something else, or nothing', () => {
+    const folder = mkdtempSync(join(tmpdir(), 'apple-git-stub-'));
+    try {
+      writeFileSync(join(folder, 'a-file'), '');
+      expect(realAppleToolsFacts.kind(join(folder, 'a-file'))).toBe('file');
+      expect(realAppleToolsFacts.kind(folder)).toBe('directory');
+      expect(realAppleToolsFacts.kind('/dev/null')).toBe('other');
+      expect(realAppleToolsFacts.kind(join(folder, 'nothing-here'))).toBeUndefined();
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
+  test('the guard answers for each kind of start, on this machine and on a Mac written longhand', () => {
+    expect(wouldRunAppleGitStub('git', '/usr/bin', realAppleToolsFacts)).toBe(
+      realAppleToolsFacts.platform === 'darwin' &&
+        DEVELOPER_TOOL_FILES.every(file => realAppleToolsFacts.kind(file) === undefined)
+        ? realAppleToolsFacts.kind(APPLE_GIT_STUB) === 'file'
+        : false,
+    );
+    const mac = machine({ [APPLE_GIT_STUB]: 'file' });
+    expect(wouldRunAppleGitStub('git', '/usr/bin:/bin', mac)).toBe(true);
+    expect(wouldRunAppleGitStub(APPLE_GIT_STUB, undefined, mac)).toBe(true);
+    expect(wouldRunAppleGitStub('git', undefined, mac)).toBe(false);
+    expect(wouldRunAppleGitStub('git', 'relative/bin:', mac)).toBe(false);
+    expect(wouldRunAppleGitStub('gh', '/usr/bin', mac)).toBe(false);
+    expect(
+      wouldRunAppleGitStub(
+        'git',
+        '/usr/bin/',
+        machine({ [APPLE_GIT_STUB]: 'file', '/Applications/Xcode.app': 'directory' }),
+      ),
+    ).toBe(false);
+    expect(wouldRunAppleGitStub('git', '/usr/bin', { platform: 'linux', kind: () => 'file' })).toBe(false);
+    expect(programNotFoundError('git')).toMatchObject({ code: 'ENOENT', errno: -2, path: 'git' });
   });
 });
