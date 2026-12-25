@@ -64,6 +64,7 @@ export default definePlugin({
     { word: 'state', means: 'starting, working, idle, stopped' },
   ],
   needs: { gate: GatePort, vault: VaultPort, asks: AsksPortV2 },
+  doctor: ['own-kill'],
   provides: { ferrets: FerretsPort, workFolders: WorkFoldersPort, agentControl: AgentControlPort },
   /** The Tail host's program (`fyd tails`): the kernel starts and supervises it; it asks the daemon to mask (`redaction.mask`) and nothing else. */
   tail: { entry: 'tail/hosted.ts', hosts: 'tails', hostMethods: ['redaction.mask'] },
@@ -159,7 +160,7 @@ export default definePlugin({
   // `git`: the file browser's status, listing and diff, and the managed worktrees (today's Git runner).
   // `imports` (read-only): the repository worktree list of a REGISTERED project reads the folders that project's own record names.
   permissions: {
-    roots: ['worktrees', 'scratch', 'work', 'harness-history', 'sessions', 'imports'],
+    roots: ['worktrees', 'scratch', 'work', 'harness-history', 'sessions', 'imports', 'agent-homes'],
     spawn: ['git', 'ps', 'sysctl'],
     readOnlySpawn: WORKTREE_GIT_READS,
     // `fy history claim` names the runtime it is claiming for in the refusal another claimant reads (FY_RUNTIME).

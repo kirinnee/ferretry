@@ -5,8 +5,12 @@
  * needs whom), and turns a plugin on or off through `POST /v1/plugins/switch`. The machine picks its plugins when it starts,
  * so a switch changes nothing until a restart: the page says so with a banner naming what starts and stops, offers
  * "Restart now" (`POST /v1/daemon/restart`, the Updates plugin's), and then watches the machine come back until it runs the
- * new set. It is never silent: restarting, applied, refused and waiting for the owner are each said in words.
- * A passkey, when the machine asks for one, is raised by the shell around the call.
+ * new set. It is never silent: restarting, applied, refused and waiting for a yes are each said in words.
+ * A passkey, when the machine asks for one, is raised by the shell around the call: the press is then in effect at once.
+ *
+ * Only a press made while something ELSE already waits in `plugins.yaml` is held. The page then shows ALL that waits, who made
+ * it, and a Confirm. It also FOLLOWS THE FILE (`./lib/file.ts`): what is allowed or refused elsewhere, and what waits for a
+ * restart after a reload, is read from the machine, not remembered.
  */
 import {
   Button,
@@ -18,9 +22,14 @@ import {
   useViewPlace,
 } from '@ferretry/app';
 import { ActionRow, Loading } from '@ferretry/app/ui';
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { terminalLine } from '../../contract/terminal-line.ts';
+import { confirmHeld } from '../config-files/api.ts';
+import { ConfirmButton, type ConfirmState, IDLE } from '../config-files/confirm-button.tsx';
+import { useConfigChanges } from '../config-files/use-config-changes.ts';
 import type { KernelClient } from '../lib/client.ts';
 import { reasonOf } from '../lib/client.ts';
+import { PLUGINS_FILE, readPluginsFile } from './lib/file.ts';
 import { type CompiledPlugin, neededByWords, type PluginRow, buildRows, runningOf } from './lib/rows.ts';
 import { sessionFor } from './lib/session.ts';
 import {
@@ -36,6 +45,7 @@ import {
   type NeedsConfirm,
   restartRefusal,
   restartWords,
+  switchRefusal,
   type SwitchState,
   targetOf,
   wayWords,
@@ -60,6 +70,10 @@ export interface PluginsViewProps {
   readonly restartProblem?: string;
   /** The restart has taken a long time. */
   readonly slow?: boolean;
+  /** Where the Confirm of what waits stands. */
+  readonly confirming?: ConfirmState;
+  /** The person says yes to all that waits in the file. */
+  readonly onConfirmHeld: () => void;
   readonly onSwitch: (id: string, to: Direction) => void;
   readonly onConfirm: () => void;
   readonly onCancel: () => void;
@@ -75,6 +89,8 @@ export function PluginsSettingsView({
   problem,
   restartProblem,
   slow = false,
+  confirming = IDLE,
+  onConfirmHeld,
   onSwitch,
   onConfirm,
   onCancel,
@@ -160,24 +176,29 @@ export function PluginsSettingsView({
           />
         </div>
       )}
-      {state.held.map(held => (
-        <div
-          key={held.plugin}
-          role="status"
-          data-plugins-held={held.plugin}
-          className="flex flex-col gap-1 kt-panel p-panel"
-        >
-          <p className="m-0 text-ui font-semibold text-fg">{`${titleOf(held.plugin)}: ${HELD_HEAD}.`}</p>
+      {state.held === undefined ? null : (
+        <div role="status" data-plugins-held="" className="flex min-w-0 flex-col gap-2 kt-panel p-panel">
+          <p className="m-0 text-ui font-semibold text-fg">{HELD_HEAD}</p>
           <p className="m-0 text-cell leading-base text-fg">{HELD_REST}</p>
           <ul className="m-0 flex list-disc flex-col gap-0.5 pl-5">
-            {held.changes.map(change => (
-              <li key={change} className="text-cell leading-base text-fg">
-                {change}
+            {state.held.changes.map(change => (
+              <li key={change} className="break-words text-cell leading-base text-fg">
+                {terminalLine(change)}
               </li>
             ))}
           </ul>
+          {state.held.madeBy === undefined ? null : (
+            <p className="m-0 break-words text-meta leading-base text-muted" data-plugins-held-author="">
+              {state.held.madeBy}
+            </p>
+          )}
+          {state.held.etag === undefined ? null : (
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <ConfirmButton state={confirming} name={PLUGINS_FILE} onConfirm={onConfirmHeld} />
+            </div>
+          )}
         </div>
-      ))}
+      )}
       {problem === undefined ? null : (
         <p role="alert" className="m-0 px-1 text-cell font-semibold text-err">
           {problem}
@@ -279,6 +300,7 @@ export function PluginsSettings({
   const [problem, setProblem] = useState<string | undefined>(undefined);
   const [restartProblem, setRestartProblem] = useState<string | undefined>(undefined);
   const [slow, setSlow] = useState(false);
+  const [confirming, setConfirming] = useState<ConfirmState>(IDLE);
 
   const read = useCallback(async (): Promise<ReadonlyMap<string, boolean> | undefined> => {
     const next = runningOf(await client.call('GET /v1/plugins'));
@@ -289,9 +311,24 @@ export function PluginsSettings({
     return next;
   }, [client, session]);
 
+  // Which reading of the file is the newest: one that a later press or a later reading overtook says nothing.
+  const newest = useRef(0);
+  const follow = useCallback(async (): Promise<void> => {
+    newest.current += 1;
+    const mine = newest.current;
+    const now = await read();
+    if (now === undefined) return;
+    // A device that may not read the file still has the page, with what its own presses answered.
+    const file = await readPluginsFile(client).catch(() => undefined);
+    if (file === undefined || mine !== newest.current) return;
+    session.dispatch({ kind: 'file', ...file, running: now });
+  }, [client, read, session]);
+
   useEffect(() => {
-    read().catch((cause: unknown) => setReadProblem(reasonOf(cause)));
-  }, [read]);
+    follow().catch((cause: unknown) => setReadProblem(reasonOf(cause)));
+  }, [follow]);
+  const followQuietly = useCallback((): void => void follow().catch(() => undefined), [follow]);
+  useConfigChanges(client, followQuietly, PLUGINS_FILE);
 
   // A restart is on: ask what the machine runs until it is the new set. Down and coming back, the asks fail or wait.
   const restarting = state.phase === 'restarting';
@@ -322,21 +359,36 @@ export function PluginsSettings({
       setBusy(id);
       setProblem(undefined);
       setConfirm(undefined);
+      setConfirming(IDLE);
+      newest.current += 1;
       try {
         const answer: PluginSwitchAnswer = PluginSwitchAnswerSchema.parse(
           await client.call('POST /v1/plugins/switch', { body }),
         );
+        newest.current += 1;
         session.dispatch({ kind: 'answered', plugin: id, answer });
+        followQuietly();
       } catch (cause) {
         const needs = needsConfirmOf(id, to, cause);
-        if (needs === undefined) setProblem(reasonOf(cause));
+        if (needs === undefined)
+          setProblem(switchRefusal(id, to, compiled.find(entry => entry.id === id)?.title ?? id, cause));
         else setConfirm(needs);
       } finally {
         setBusy(undefined);
       }
     },
-    [client, session],
+    [client, compiled, followQuietly, session],
   );
+
+  /** A yes to exactly what the panel shows (its etag). What then differs from what runs is read from the file. */
+  const confirmWaiting = useCallback(async (): Promise<void> => {
+    const etag = session.get().held?.etag;
+    if (etag === undefined) return;
+    setConfirming({ status: 'busy' });
+    const sentence = await confirmHeld(client, { path: PLUGINS_FILE, etag });
+    setConfirming(sentence === null ? IDLE : { status: 'failed', sentence });
+    followQuietly();
+  }, [client, followQuietly, session]);
 
   const restart = useCallback(async (): Promise<void> => {
     setRestartProblem(undefined);
@@ -369,6 +421,8 @@ export function PluginsSettings({
       rows={rows}
       state={state}
       slow={slow}
+      confirming={confirming}
+      onConfirmHeld={() => void confirmWaiting()}
       {...(busy === undefined ? {} : { busy })}
       {...(confirm === undefined ? {} : { confirm })}
       {...(problem === undefined ? {} : { problem })}

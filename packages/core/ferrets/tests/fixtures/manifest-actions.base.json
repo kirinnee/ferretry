@@ -1596,6 +1596,24 @@
         "capability": "fleet"
       },
       "guard": {
+        "none": "one fixed sentence of the start line: no pane, vault or credential text, no id or path"
+      },
+      "key": "GET /v1/ferrets/:ferretId/start-wait",
+      "method": "GET",
+      "minimum": "operator",
+      "noStore": true,
+      "path": "/v1/ferrets/:ferretId/start-wait"
+    },
+    {
+      "audit": {
+        "skip": "a ferret read records nothing"
+      },
+      "caller": "any",
+      "capability": {
+        "axis": "use",
+        "capability": "fleet"
+      },
+      "guard": {
         "none": "a turn count and a context percentage; no text"
       },
       "key": "GET /v1/ferrets/:ferretId/live",

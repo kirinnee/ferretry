@@ -175,19 +175,62 @@ const sourceOf = (words: string): DecisionSource => {
 };
 
 /**
- * The marks of the `Decisions` rows: a list item is a row (its own lines decide its mark), a paragraph line is a row too, and a
- * row with no recognisable mark is `new` (not traceable to anyone).
+ * The `Decisions` rows, each in its words and with its mark: a list item is a row (its own lines decide its mark), a paragraph line is
+ * a row too, and a row with no recognisable mark is `new` (not traceable to anyone).
  */
-const decisionsOf = (markdown: string): readonly DecisionSource[] => {
+const decisionRows = (markdown: string): readonly { readonly words: string; readonly source: DecisionSource }[] => {
   const read = specSectionGroups(markdown, 'Decisions');
   if (read === undefined) return [];
   return [
     ...read.groups
       .filter(group => !saysNoDecision(group.text))
-      .map(group => (group.lines.some(line => NEW_MARK.test(line)) ? 'new' : sourceOf(group.text))),
-    ...read.prose.filter(line => !saysNoDecision(line)).map(sourceOf),
+      .map(group => ({
+        words: group.lines.join(' '),
+        source: group.lines.some(line => NEW_MARK.test(line)) ? ('new' as const) : sourceOf(group.text),
+      })),
+    ...read.prose.filter(line => !saysNoDecision(line)).map(line => ({ words: line, source: sourceOf(line) })),
   ];
 };
+
+/** The marks of the `Decisions` rows. */
+const decisionsOf = (markdown: string): readonly DecisionSource[] => decisionRows(markdown).map(row => row.source);
+
+const EVERY_NEW_MARK = new RegExp(NEW_MARK.source, 'giu');
+/** One line of words with no stop at its end. Read from the end once, so a very long run of stops costs no time. */
+const unended = (text: string): string => {
+  const line = text.replace(/\s+/gu, ' ').trim();
+  let end = line.length;
+  while (end > 0 && ' .,;'.includes(line[end - 1] ?? '')) end -= 1;
+  return line.slice(0, end);
+};
+
+/** A row in its own words, without a `(new)` or a `new` at its end. */
+const plainRow = (words: string): string =>
+  unended(unended(words.replace(EVERY_NEW_MARK, ' ').replace(/`|\*\*/gu, '')).replace(/ ?[:—–] ?new$/iu, ''));
+
+/** Every row that counts as `new`, marked or not, in its own words without the mark: what a person is told was decided. */
+export const newDecisionsIn = (markdown: string): readonly string[] =>
+  decisionRows(markdown)
+    .filter(row => row.source === 'new')
+    .map(row => plainRow(row.words));
+
+/** A known mark a ferret wrote at the FRONT of a row: `owner: …`, `**rule:** …`, `(new) …`. A dash goes with it only before a space: `--force` is a word. */
+const FRONT_MARK =
+  /^[\s*_`]*(?:[[(]\s*(owner|lead|rule|new)\s*[)\]]|(owner|lead|rule|new)[\s*_`]*:)[*_`]*\s*(?:[:—–-]+\s+)?/iu;
+
+/**
+ * The rows to SHOW the owner as decisions not made yet, in the plan's own words: {@link newDecisionsIn} without the rows that say
+ * `owner:` or `rule:` at their front (a `lead:` row stays: the ferret decided it). For words on a screen ALONE. Who is asked is still read
+ * with the strict mark at the END, where such a row counts as new, so a mark at the front never saves a yes.
+ */
+export const undecidedIn = (markdown: string): readonly string[] =>
+  decisionRows(markdown).flatMap(row => {
+    if (row.source !== 'new') return [];
+    const front = FRONT_MARK.exec(row.words);
+    const mark = (front?.[1] ?? front?.[2])?.toLowerCase();
+    const saysNew = NEW_MARK.test(row.words) || MARK.exec(row.words)?.[1]?.toLowerCase() === 'new';
+    return (mark === 'owner' || mark === 'rule') && !saysNew ? [] : [plainRow(row.words.replace(FRONT_MARK, ''))];
+  });
 
 /** One labelled line: `Time: 20 minutes`, `money : none`. The label is case-insensitive; spaces around the colon and the line are fine. */
 const LABELLED_LINE = /^[ \t]*(time|money)[ \t]*:[ \t]*(.*?)[ \t]*$/iu;
@@ -279,7 +322,31 @@ export interface ApprovalFacts {
   readonly crossedBound: boolean;
   /** The task is the mitigation an emergency's triage made (E2's recorded `origin`). */
   readonly mitigation: boolean;
+  /** A make task that is {@link tinyAndClear} and whose loop decision says yes (the service reads the decision file). */
+  readonly tinyWithLoop?: boolean;
 }
+
+/** The triage facts the tiny test reads (a stored triage record has more). */
+export interface TinyFacts {
+  readonly size: string;
+  readonly risk: { readonly level: string; readonly tags: readonly unknown[] };
+  readonly emergency: boolean;
+  readonly discovery: unknown;
+  readonly assumptions: readonly { readonly blocking: boolean }[];
+}
+
+/**
+ * Tiny, low risk, no risk tag, no emergency, no discovery and no blocking assumption: the one test both the quick path (no loop) and
+ * the tiny-with-loop path (a three-line plan, no yes) stand on. An unreadable fact never counts as tiny.
+ */
+export const tinyAndClear = (triage: TinyFacts | undefined): boolean =>
+  triage !== undefined &&
+  triage.size === 'tiny' &&
+  triage.risk.level === 'low' &&
+  triage.risk.tags.length === 0 &&
+  !triage.emergency &&
+  triage.discovery === null &&
+  !triage.assumptions.some(assumption => assumption.blocking);
 
 /** The approval input for a spec: the task's facts plus everything the text says. Nothing here comes from the caller's claim. */
 export const approvalInputOf = (facts: ApprovalFacts, markdown: string): ApprovalInput => ({
@@ -293,4 +360,5 @@ export const approvalInputOf = (facts: ApprovalFacts, markdown: string): Approva
   riskTags: [...facts.riskTags],
   boundStated: facts.kind === 'find-out' && boundStatedIn(markdown),
   mitigation: facts.mitigation,
+  ...(facts.tinyWithLoop === true ? { tinyWithLoop: true } : {}),
 });

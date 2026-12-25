@@ -61,7 +61,10 @@ describe('readPackCall over what `fy new` really prints', () => {
     const starting = ferretSummary({ state: 'starting' });
     const queued = ferretSummary({
       state: 'starting',
-      waiting: { condition: 'waiting for a slot', since: '2026-10-20T00:00:01.000Z' },
+      waiting: {
+        condition: 'waits for a free slot, 1 ahead of it, starts by itself',
+        since: '2026-10-20T00:00:01.000Z',
+      },
     });
     for (const answer of [{ ferret: starting }, { ferret: queued }])
       for (const stderrFirst of [false, true])
@@ -99,18 +102,37 @@ describe('readPackCall over what `fy new` really prints', () => {
     const starting = ferretSummary({ state: 'starting' });
     const queued = ferretSummary({
       state: 'starting',
-      waiting: { condition: 'waiting for a slot', since: '2026-10-20T00:00:01.000Z' },
+      waiting: {
+        condition: 'waits for a free slot, 1 ahead of it, starts by itself',
+        since: '2026-10-20T00:00:01.000Z',
+      },
     });
     expect(await last({ ferret: starting })).toMatchObject({ state: 'done', value: { id: 'mvq1k2-7f3a' } });
     expect(await last({ ferret: queued })).toMatchObject({ state: 'done', value: { id: 'mvq1k2-7f3a' } });
-    // The queued line itself, when it is the one line left, names the ferret and its name.
-    const queuedLine = textOf(await printedNew({ ferret: queued }, ['do it']))
-      .split('\n')
-      .find(line => line.startsWith('queued '));
-    expect(readPackCall(tool(`${NEW} | grep queued`, queuedLine ?? ''), 'fy')?.progress).toEqual({
+    // The sentence of a start in line names the ferret but never its id: alone it is unread, never a guessed id;
+    // with the lines under it (the whole note) it names both.
+    const printedLines = textOf(await printedNew({ ferret: queued }, ['do it'])).split('\n');
+    // (the headline above it also carries the line's words: the sentence is the one that opens with the name)
+    const sentence = printedLines.find(line => line.startsWith('nadia waits for '));
+    expect(readPackCall(tool(`${NEW} | grep itself`, sentence ?? ''), 'fy')?.progress).toEqual({ state: 'unread' });
+    expect(readPackCall(tool(NEW, printedLines.join('\n')), 'fy')?.progress).toMatchObject({
+      state: 'done',
+      value: { outcome: 'started', id: 'mvq1k2-7f3a', name: 'nadia' },
+    });
+    // the id's own line, alone, and the sentence with that line (what `| tail -2` leaves) name both
+    expect(
+      readPackCall(tool(`${NEW} | tail -3`, [sentence, ...printedLines.slice(-2)].join('\n')), 'fy')?.progress,
+    ).toEqual({
       state: 'done',
       value: { outcome: 'started', id: 'mvq1k2-7f3a', name: 'nadia', attempts: [] },
     });
+    // A chat written before the words about the helper holds the old line, which names both: still read.
+    expect(
+      readPackCall(
+        tool(`${NEW} | grep queued`, 'queued nadia (mvq1k2-7f3a): waiting for memory: 2 ahead of you.'),
+        'fy',
+      )?.progress,
+    ).toEqual({ state: 'done', value: { outcome: 'started', id: 'mvq1k2-7f3a', name: 'nadia', attempts: [] } });
     // The last line of a start that is running names nobody: it stays unread, never a guessed id.
     expect(await last({ ferret: ferretSummary({ model: 'claude-opus-5-5', effort: 'high' }) })).toEqual({
       state: 'unread',

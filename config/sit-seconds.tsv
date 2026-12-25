@@ -73,3 +73,7 @@
 7.2	packages/cli/tests/sit/terminal-question.sit.test.ts
 # first-runtime-file-by-hand (4800): 12.6 s = the whole file alone on a test server, three times (14.3, 12.0 and 11.5 s, Dec 24, load 66-79): one real daemon, its 3 cases, one restart. The first GitHub round replaces it.
 12.6	packages/plugins/runtimes/tests/sit/first-runtime-file-by-hand.sit.test.ts
+# driven-ferret-safe-command (4891): 18.4 s = the two rows (auto control 8.8 s, driven 9.6 s) of one run alone on a test server
+18.4	packages/plugins/runtimes/tests/sit/driven-ferret-safe-command.sit.test.ts
+# import-is-the-owners (4984): 10.0 s = the whole file alone on a test server, three times (9.9, 10.7 and 9.3 s, Dec 25, load about 40): one real daemon, its 3 cases, one restart. The first GitHub round replaces it.
+10.0	packages/plugins/runtimes/tests/sit/import-is-the-owners.sit.test.ts

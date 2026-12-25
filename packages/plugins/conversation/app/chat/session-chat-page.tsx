@@ -91,6 +91,7 @@ import { hideWaiting } from './waiting-fold.ts';
 import { McpAppMountScope } from '../render/mcp-app-mount.tsx';
 import { useMcpAppScope } from './mcp-app-scope.ts';
 import { AboutAskChip } from './about-ask-chip.tsx';
+import { EndedUnderAsk } from './ended-under-ask.tsx';
 import { plainUnderAsk } from './plain-under-ask.ts';
 import { LazyNoticeHost } from '../lazy-notice-host.tsx';
 
@@ -147,6 +148,8 @@ export interface SessionChatPageProps {
   readonly refreshError?: string | null;
   /** The ferret's FIRST read is still on its way: an unread ferret is being opened, and nothing says it could not be read. */
   readonly opening?: boolean;
+  /** The ferret started moments ago and has written nothing yet. */
+  readonly starting?: boolean;
   /**
    * The daemon can prove no transcript is this ferret's own. Shown as its own notice with its remedies in place of the
    * one-line issue, because waiting never fixes it and re-sending makes it worse.
@@ -237,6 +240,7 @@ export function SessionChatPage({
   canControl = true,
   refreshError = null,
   opening = false,
+  starting = false,
   transcriptUnbound = false,
   readingPosition,
   history,
@@ -419,6 +423,8 @@ export function SessionChatPage({
   // waiting on never takes it away (the item is a card of that very question as often as not).
   const showComposer = session.movedTo === undefined && (askId !== undefined || !awaitingAnswer);
   const composerShut = TERMINAL_STATUSES.has(session.state.status) || !canControl || isUnread(session);
+  // Under an item nothing else says that its ferret has ended: a line says it in place of the "Reply to" chip, and so does the box.
+  const shutUnderAsk = askId !== undefined && ended && canControl;
   const onUsable = ask?.onUsable;
   const usable = showComposer && !composerShut;
   // While the first read is on its way nobody knows yet: "no" would make the item page draw a second box for a moment.
@@ -512,9 +518,13 @@ export function SessionChatPage({
           the notice carries the read's own sentence behind its ⓘ. A read failure alone is its own one line. */}
       {transcriptUnbound ? (
         <TranscriptUnboundNotice issue={refreshError} onCheckAgain={() => onRefresh?.()} />
-      ) : refreshError === null ? null : (
+      ) : refreshError !== null ? (
         <CompactIssue sentence={refreshError} />
-      )}
+      ) : starting ? (
+        <p className="m-0 px-3 py-1 text-meta text-muted" data-session-starting="" role="status">
+          Starting. The first answer will stand here.
+        </p>
+      ) : null}
     </>
   );
 
@@ -632,7 +642,15 @@ export function SessionChatPage({
                   This ferret could not be read, so nothing can be sent to it until it can.
                 </p>
               ) : null}
-              {askId === undefined ? null : (
+              {shutUnderAsk ? (
+                <EndedUnderAsk
+                  daemon={daemonId}
+                  ferret={ferretId}
+                  finished={session.state.status === 'completed'}
+                  name={agentName}
+                  {...(onNavigate === undefined ? {} : { onNavigate })}
+                />
+              ) : askId === undefined ? null : (
                 <AboutAskChip about={aboutAsk} onChange={setAboutAsk} topic={ask?.topic ?? `^${askId}`} />
               )}
               {composerSlot(
@@ -665,6 +683,7 @@ export function SessionChatPage({
                   {...(ask?.onRestored === undefined ? {} : { onRestored: ask.onRestored })}
                   // Said in the shut box itself, so nothing moves when the first read answers.
                   {...(undecided ? { placeholder: 'Opening this ferret…' } : {})}
+                  {...(shutUnderAsk ? { placeholder: `Closed until ${agentName} runs again` } : {})}
                   {...(askId === undefined ? {} : { onSending, onSendFailed })}
                   {...(ask?.onDraft === undefined ? {} : { onDraftChange: ask.onDraft })}
                   onSent={onSent}

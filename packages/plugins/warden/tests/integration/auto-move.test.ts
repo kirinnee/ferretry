@@ -20,6 +20,7 @@ import { err, ok, type Result } from '@ferretry/std';
 import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
 import type { LoginFactsApi } from '../../contract/others.ts';
 import { createWardenSubsystem } from '../../daemon/subsystem.ts';
+import type { StopLadderService } from '../../daemon/lib/stop-ladder-service.ts';
 import { fakeKernel, wardenConfig } from '../support/kernel.ts';
 import { credential, runtime, tool } from '../support/pack.ts';
 
@@ -179,6 +180,8 @@ function world(
     restart: () => {
       subsystem = mount();
     },
+    /** The stops ladder the composed Warden built (its own look, ack and list). */
+    stops: () => (subsystem as unknown as { readonly stops: Pick<StopLadderService, 'tick' | 'ack' | 'list'> }).stops,
     sweep: async () => {
       await subsystem.run(false);
       await new Promise(resolve => setTimeout(resolve, 10));
@@ -317,7 +320,7 @@ describe('Warden reads the current launch through the composed Ferrets port', ()
     const failed = (await daemonNotices(w.asks)).filter(item => item.key === 'warden:auto-move-failed');
     const details = JSON.stringify(await Promise.all(failed.map(item => w.asks.show(item.id as AskRef))));
     should(details).containEql('Switch it now');
-    should(details).containEql('fy move f1 -a claude-c-wrapper');
+    should(details).containEql('fy ferret move f1 -a claude-c-wrapper');
     should(details).not.containEql('when its login resets');
   });
 });
@@ -844,8 +847,8 @@ describe('composed move effort eligibility and typed preflight recovery', () => 
     await w.sweep();
     const notices = (await daemonNotices(w.asks)).filter(item => item.key === 'warden:auto-move-failed');
     const details = JSON.stringify(await Promise.all(notices.map(item => w.asks.show(item.id as AskRef))));
-    should(details).containEql('fy move f1 -a claude-c-wrapper');
-    should(details).not.containEql('fy move f1 -a claude-b-wrapper');
+    should(details).containEql('fy ferret move f1 -a claude-c-wrapper');
+    should(details).not.containEql('fy ferret move f1 -a claude-b-wrapper');
   });
 
   for (const code of ['keep_changed', 'unusable']) {
@@ -898,4 +901,86 @@ describe('composed move effort eligibility and typed preflight recovery', () => 
       should(await w.proposals()).have.length(1);
     });
   }
+});
+
+describe('a ferret at its limit that no login can take: the stops ladder, on the composed Warden', () => {
+  const STEP = 10 * 60_000;
+  const RESET = Date.parse('2026-11-07T12:00:00.000Z') + 5 * 60 * 60_000;
+
+  /** f1 (limited, no other login) under boss, under top: both ready autonomous leads. */
+  async function limitWorld() {
+    const w = world({
+      lead: true,
+      runtimes: [runtime('claude-a')],
+      retryAt: RESET,
+      config: { enabled: true, autoMove: { enabled: true, when: ['rate_limited'] } },
+    });
+    w.ferrets.add({ id: ferretId('top'), mode: 'auto', state: 'working' });
+    const boss = await w.ferrets.get(ferretId('boss'));
+    if (boss === undefined) throw new Error('missing boss');
+    w.ferrets.add({ ...boss, parent: ferretId('top') });
+    const items = async () => (await daemonNotices(w.asks)).map(item => String(item.key));
+    const look = async (ms: number) => {
+      await w.clock.advance(ms);
+      await w.stops().tick();
+    };
+    return { w, items, look };
+  }
+
+  it('should ask the lead, then the next above, raise ONE item only when nobody took it, and nothing before', async () => {
+    const { w, items, look } = await limitWorld();
+
+    await w.sweep();
+    // Kirin hears nothing of his own: no quiet-list notice, no approval, while the ladder has the stop.
+    should(await items()).eql([]);
+    should(await w.proposals()).eql([]);
+    await look(61_000);
+    should(await w.typedTo('boss')).have.length(1);
+    should((await w.typedTo('boss'))[0])
+      .containEql('stands still')
+      .and.containEql('fy warden ack');
+    should(await w.typedTo('top')).have.length(0);
+    should(await items()).eql([]);
+
+    await look(STEP);
+    should(await w.typedTo('top')).have.length(1);
+    should(await items()).eql([]);
+
+    await look(STEP * 2);
+    const waiting = await items();
+    should(waiting).have.length(1);
+    should(waiting[0]).containEql('stops');
+    should((await w.stops().list()).map(stop => stop.state)).eql(['needs-owner']);
+  });
+
+  it('should raise nothing when the lead takes it over', async () => {
+    const { w, items, look } = await limitWorld();
+    await w.sweep();
+    await look(61_000);
+    const taken = await w
+      .stops()
+      .ack({ numbers: [1], outcome: 'handled', words: 'I wait for the reset' }, { kind: 'ferret', id: 'boss' });
+    should(taken.taken).eql([1]);
+
+    await look(STEP * 4);
+
+    should(await items()).eql([]);
+    should(await w.typedTo('top')).have.length(0);
+    should((await w.stops().list()).map(stop => stop.state)).eql(['acked']);
+  });
+
+  it('should settle the stop when the limit is over, so a working ferret never climbs to the owner', async () => {
+    const { w, items, look } = await limitWorld();
+    await w.sweep();
+    await look(61_000);
+
+    // The limit reset: Ferrets no longer shows it.
+    w.ferrets.setPaneLimits([]);
+    await w.sweep();
+    await look(STEP * 4);
+
+    should(await items()).eql([]);
+    should((await w.stops().list()).map(stop => stop.state)).eql(['settled']);
+    should(await w.typedTo('top')).have.length(0);
+  });
 });

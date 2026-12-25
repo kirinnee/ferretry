@@ -147,6 +147,12 @@ export type LaunchPart =
    */
   | { readonly kind: 'compact'; readonly at: number }
   /**
+   * The runtime's default model: what this harness is to start on when nothing closer names one. The Claude harness writes it
+   * as the `model` of the ferret home's own settings, so the ferret's own pick, a project's settings and the model a resumed
+   * conversation is on all still win.
+   */
+  | { readonly kind: 'model'; readonly model: string }
+  /**
    * What a plugin adds, in its own words, to what a ferret is told around a compaction (Board's task lines, while Board is
    * on). The harness composes its compaction texts from it (`compactionExtrasOf`); absent, the texts name core's verbs only.
    */

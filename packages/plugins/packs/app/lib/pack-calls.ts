@@ -291,8 +291,10 @@ const fromOutcome = (outcome: PackNewOutcome): PackStartOutcome => {
 
 /** `  model <model>[ (effort <effort>[, fast])]`: the line `fy new` prints under the headline (display.ts `detailLines`). */
 const MODEL_LINE = /^ {2}model (\S+)(?: \((.*)\))?$/u;
-/** `queued <name> (<id>): <condition>.`, the note a start in line prints. */
-const QUEUED = /^queued (.+?) \(([A-Za-z0-9][A-Za-z0-9_-]*)\): /u;
+/** `queued <name> (<id>): <condition>.`, the note a start in line printed before the words about the helper: chats written earlier still hold it, so it is still read. */
+const QUEUED_OLD = /^queued (.+?) \(([A-Za-z0-9][A-Za-z0-9_-]*)\): /u;
+/** `<name> waits for <what>, <n> ahead of it. It starts by itself…`, the sentence a start in line prints first (it names the ferret, never its id). */
+const QUEUED = /^(\S+) waits for .+\. It starts by itself/u;
 /** `note: <id> is still starting — watch it with …`, the note a start that outran its request prints. */
 const STILL_STARTING = /^note: ([A-Za-z0-9][A-Za-z0-9_-]*) is still starting /u;
 /** A line of the queued note that names the id for sure: `<client> wait <id>   returns its result once it has run`, or `… stop <id>   cancels it; nothing has started`. */
@@ -321,12 +323,13 @@ const readStartLines = (output: string): PackStartOutcome | undefined => {
       attempts: [],
     };
   }
+  // A start in line names the ferret in its sentence and the id in the hint lines under it: the name is kept only when both are there.
+  const name = lines.map(line => QUEUED.exec(line)?.[1]).find(found => found !== undefined);
   for (const line of lines) {
-    const queued = QUEUED.exec(line);
-    if (queued !== null)
-      return { outcome: 'started', id: queued[2] as string, name: queued[1] as string, attempts: [] };
+    const old = QUEUED_OLD.exec(line);
+    if (old !== null) return { outcome: 'started', id: old[2] as string, name: old[1] as string, attempts: [] };
     const id = (STILL_STARTING.exec(line) ?? QUEUED_HINT.exec(line))?.[1];
-    if (id !== undefined) return { outcome: 'started', id, attempts: [] };
+    if (id !== undefined) return { outcome: 'started', id, ...(name === undefined ? {} : { name }), attempts: [] };
   }
   return undefined;
 };

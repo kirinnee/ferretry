@@ -64,8 +64,14 @@ packages/core/gate/tests/unit/daemon/sync-fleet-use.test.ts
 packages/core/gate/tests/unit/daemon/usage-insights-caller.test.ts
 packages/core/gate/tests/unit/daemon/warden-routes-caller.test.ts
 packages/core/gate/tests/unit/daemon/watch-routes-admission.test.ts
+packages/core/kernel/tests/unit/host-config/agent-held-programs.test.ts
 packages/core/kernel/tests/unit/contract/hosted-app-accepted.test.ts
+packages/core/kernel/tests/unit/host-config/agent-held-settings.test.ts
 packages/core/kernel/tests/unit/host-config/agent-reach-table.test.ts
+packages/core/kernel/tests/unit/host-config/every-leaf-held.test.ts
+packages/core/kernel/tests/unit/host-config/program-hold-after-update.test.ts
+packages/core/kernel/tests/unit/host-config/settings-hold-after-update.test.ts
+packages/core/kernel/tests/unit/host-config/settings-hold-own-writers.test.ts
 packages/core/kernel/tests/unit/host/launch-guard.test.ts
 packages/core/kernel/tests/unit/public-web/permission.test.ts
 packages/core/kernel/tests/unit/testing/test-daemon-usage.test.ts
@@ -73,6 +79,8 @@ packages/core/vault/tests/unit/daemon/saved-logins-reach.test.ts
 packages/core/vault/tests/unit/daemon/secrets/read-scope.test.ts
 packages/core/vault/tests/unit/daemon/secrets/scopes.test.ts
 packages/plugins/accounts/tests/unit/git-view/git-view.test.ts
+packages/plugins/board/tests/unit/app/plan-item-drawn.test.tsx
+packages/plugins/board/tests/unit/one-task-name.test.ts
 packages/plugins/claude-code/tests/unit/harness/compaction.test.ts
 packages/plugins/claude-code/tests/unit/project-settings.test.ts
 packages/plugins/codex/tests/unit/harness-home.test.ts

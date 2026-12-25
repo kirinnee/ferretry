@@ -320,7 +320,8 @@ export interface FerretsPorts {
   stateHomeHolding?(path: string): Promise<string | undefined>;
   changed(payload: FerretChangedPayload): void;
   /** Ferrets typed into this ferret's pane (a delivery or a queued line landed): the turn watch looks again soon. */
-  delivered?(ferret: FerretId): void;
+  /** A message was typed (`text`) or handed over (no text) to the ferret's pane. */
+  delivered?(ferret: FerretId, text?: string): void;
   /** A stop of this ferret is being attempted (`ferret.stopping`), before anything in it can fail. */
   stopping?(ferret: FerretId): void;
   /**
@@ -753,6 +754,10 @@ export type { ResumeTarget, ServiceResumeOptions } from './resume-options.ts';
 import type { ResumeTarget, ServiceResumeOptions } from './resume-options.ts';
 
 /** Why a resume that found the ferret no longer in the state its caller expected was refused (W2-a). */
+/** The sentence when the harness's own question about a resume could not be answered: never read as a yes. */
+const RESUME_UNJUDGED =
+  'Ferretry could not check whether this conversation can be resumed on that login, so it was not moved. Nothing was changed.';
+
 const NO_LONGER_OWED = 'it is no longer owed this resume: it was stopped, resumed or ended by something else first';
 
 /**
@@ -1906,6 +1911,70 @@ export class FerretsService
     }
   }
 
+  /**
+   * Whether the ferret's harness would REFUSE the resume a move onto `target` makes, asked read-only and BEFORE any live pane is
+   * stopped (a launch that refuses AFTER the stop leaves a working ferret stopped). The login is the one `target`'s runtime
+   * resolves to, the very resolution the launch uses. `undefined`: it would go, or there is nothing to ask (no conversation,
+   * a harness without the question, a resume the service refuses by itself). A question that throws is a refusal, never a yes.
+   */
+  async resumeRefusal(ferret: FerretId, target: ResumeTarget | undefined): Promise<string | undefined> {
+    const found = this.registry.get(ferret);
+    if (found === undefined || !hasLocalFolder(found)) return undefined;
+    const record = target === undefined ? found : this.retarget(found, target);
+    if (typeof record === 'string') return undefined;
+    if (this.ports.harness(record.harness)?.resumeRefusal === undefined || record.harnessConversation === undefined)
+      return undefined;
+    // No try/catch here on purpose: `resolveRuntime` answers "not ok" for anything it cannot resolve and does not throw. Should
+    // something throw all the same, the move ends with an error BEFORE the stop: nothing was changed, and the question is never
+    // answered with a yes. `resumeRefusalOn` keeps its own catch (the harness's question may break) and the UNJUDGED sentence.
+    const resolved = await this.resolveRuntime(
+      record.runtime,
+      { harness: record.harness, relaunch: true },
+      record.login,
+      launchMode(effectiveMode(record, this.registry.detailsOf(record.id))),
+    );
+    if (!resolved.ok) return undefined;
+    return await this.resumeRefusalOn(resolved.value === undefined ? record : withLogin(record, resolved.value.login));
+  }
+
+  /**
+   * The account the ferret's login signs in as, or `undefined` (no login, no way to read it, or a read that breaks: the harness then
+   * judges the conversation without it). The ONE place a login's account is read, for the question before a move AND the launch.
+   */
+  private async loginAccountOf(record: FerretRecord): Promise<LoginAccount | undefined> {
+    return record.login === undefined
+      ? undefined
+      : await this.ports.loginAccount?.(record.login, record.harness).catch(() => undefined);
+  }
+
+  /** The harness's own refusal of resuming `record`'s conversation on its login, or `undefined`; a question that breaks is a refusal. */
+  private async resumeRefusalOn(record: FerretRecord): Promise<string | undefined> {
+    const harness = this.ports.harness(record.harness);
+    const conversation = record.harnessConversation;
+    if (harness?.resumeRefusal === undefined || conversation === undefined || !hasLocalFolder(record)) return undefined;
+    try {
+      const home = await this.home(record, harness);
+      if (!home.ok) return undefined;
+      const account = await this.loginAccountOf(record);
+      const spec: LaunchSpec = {
+        ferret: record.id,
+        name: record.name,
+        role: record.role,
+        harness: record.harness,
+        ...(record.runtime === undefined ? {} : { runtime: record.runtime }),
+        ...(record.login === undefined ? {} : { login: record.login }),
+        ...(account === undefined ? {} : { account }),
+        folder: record.folder as FencedPath,
+        home: home.value,
+        instructions: [],
+        parts: [],
+      };
+      return await harness.resumeRefusal(spec, conversation);
+    } catch {
+      return RESUME_UNJUDGED;
+    }
+  }
+
   private async resumeHeld(
     ferret: FerretId,
     message: string | undefined,
@@ -1977,6 +2046,10 @@ export class FerretsService
         if (replacing) {
           const ready = await this.launchable(retargeted);
           if (!ready.ok) return ready;
+          // ASKED ANEW, right before the live pane is let go: a conversation that changed since a move first asked (a subagent
+          // started in between) is refused HERE, with the ferret still alive where it is and nothing written.
+          const refused = await this.resumeRefusalOn(retargeted);
+          if (refused !== undefined) return failed('refused', refused);
           if (this.ports.harness(retargeted.harness)?.stagesRelaunch === true) {
             const staged = await this.prepareLaunch(
               retargeted,
@@ -2681,10 +2754,7 @@ export class FerretsService
     const credential = await launchCredentials(record, this.ports);
     if (!credential.ok) return failed('login_unavailable', credential.error);
     // Only a resume can meet a conversation another account owns; a start has none, so nothing is read for it.
-    const account =
-      conversation === undefined || record.login === undefined
-        ? undefined
-        : await this.ports.loginAccount?.(record.login, record.harness).catch(() => undefined);
+    const account = conversation === undefined ? undefined : await this.loginAccountOf(record);
     const issued = issueToken(record.id, this.ports.now());
     if (!staged) {
       this.tokens.add(issued.entry);
