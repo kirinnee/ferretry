@@ -35,15 +35,18 @@ Nothing is stored twice: every place reads what the daemon already holds.
 
 | Place    | Shows                                                                        | Reads                                                           |
 | -------- | ---------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| Requests | Open agendas that stop work, most urgent first, then the one waiting longest | the page's one open read                                        |
+| Requests | What the machine marks as a Request, most urgent first, then longest waiting | the page's one open read                                        |
 | Inbox    | Every other open agenda, under Needs an answer, Updates, Later and Done      | the same open read; Done reads the closed list when chosen      |
 | Topics   | The topics you follow, the agendas open on each, a dot when the page changed | the topic list, then one read per topic (at most 50, 4 at once) |
 | Log      | Closed agendas, archived topics and the security log, newest first           | the closed list, the archived topics, `GET /v1/audit`           |
 
 - **Requests.** A row opens the ONE Requests modal the shell owns (`openRequest`); the app draws no second modal and the row has
   no button of its own. A Request the modal does not take (anything but a secure entry) opens its own page. A row is a Request
-  when it is open, on your turn, and either a secure entry or interrupt-now (urgency 3). The fields that will say so outright
-  (expiry, default, place) are not stored yet: `lib/places.ts` is the one file that changes when they are.
+  when it is open, on your turn, and carries `request`: the machine marks a row it raised itself as an approval, a code or password, a
+  sign-in (a login that ended is always one), a command to allow or a held setting. The one table is
+  `packages/core/asks/contract/v2/request-rows.ts` (kind, or raiser and raise key); a ferret's words, a `request` block it wrote or its
+  urgency never make one. `own` is the Request, `twin` the small agenda or topic made beside it, shown only when the Request itself is
+  gone. A list asks for `requests=only` or `requests=none`. Nothing is stored for it.
   **Declared gap:** the modal lists only the kinds registered with it (today the vault input), and no agenda Request kind exists
   yet, so a non-input Request opens its page, not the modal. A journey step "approve in the modal" therefore cannot be met for
   an agenda Request until the modal lists them. When E24's `place` field lands, `isRequest` becomes `place === 'request'`.

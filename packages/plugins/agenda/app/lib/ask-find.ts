@@ -35,6 +35,8 @@ export interface AskQuery {
   readonly state?: readonly AskStateName[];
   readonly type?: readonly string[];
   readonly in?: string;
+  /** `only` the owner's Requests, or `none` of them; absent: both. */
+  readonly requests?: 'only' | 'none';
   readonly sort?: '-at' | 'at' | '-urgency';
   readonly limit?: number;
   readonly cursor?: string;
@@ -60,6 +62,7 @@ const queryStringOf = (query: AskQuery): Readonly<Record<string, string>> => {
   if (query.cursor !== undefined) out.cursor = query.cursor;
   if (query.in !== undefined) out.in = query.in;
   if (query.limit !== undefined) out.limit = String(query.limit);
+  if (query.requests !== undefined) out.requests = query.requests;
   if (query.sort !== undefined) out.sort = query.sort;
   if (query.state !== undefined) out.state = query.state.join(',');
   if (query.type !== undefined) out.type = query.type.join(',');
