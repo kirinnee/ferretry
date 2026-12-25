@@ -1,7 +1,13 @@
 import { defineState } from '@ferretry/kernel/contract';
 import { z } from 'zod';
 import { InstantSchema } from '@ferretry/std';
-import { FerretTitleSchema, FerretTitleSourceSchema, FerretWaitingSchema, FerretWorkingSchema } from '../ids.ts';
+import {
+  FerretTitleSchema,
+  FerretTitleSourceSchema,
+  FerretWaitingSchema,
+  FerretWorkingSchema,
+  ModelCheckNoteSchema,
+} from '../ids.ts';
 import { StartOptionsSchema } from '../port.ts';
 import { AgentPinsDocumentSchema, FerretPinsDocumentSchema } from '../pins.ts';
 import { LAUNCH_SWITCH_VARIABLES } from '../instructions-report.ts';
@@ -115,10 +121,12 @@ export const AgentPinsFile = defineState({
 export const FerretDetailsSchema = z.strictObject({
   /** Why the latest launch went on without a requested option; kept for retries and recovery. */
   notice: z.string().min(1).max(4096).optional(),
-  options: StartOptionsSchema.omit({ title: true, initialAttachments: true }).optional(),
+  options: StartOptionsSchema.omit({ title: true, initialAttachments: true, bypass: true, modelCheck: true }).optional(),
   title: FerretTitleSchema.optional(),
   /** Who chose `title` (`FerretTitleSourceSchema`); present exactly when `title` is. */
   titleSource: FerretTitleSourceSchema.optional(),
+  /** Present when the start went past the model advice with `--bypass "<reason>"`: what was asked, what was recommended, why, when. */
+  modelCheck: ModelCheckNoteSchema.optional(),
 });
 export type FerretDetails = z.infer<typeof FerretDetailsSchema>;
 
@@ -126,7 +134,9 @@ export const FerretDetailsFile = defineState({
   name: 'details',
   path: '*/details.json',
   store: 'json',
-  format: 1,
+  // 2: `modelCheck` (what a start that went past the model advice kept). An old file lacks it and reads the same: an identity step.
+  format: 2,
+  upgrade: { from: 1, run: (old: unknown): unknown => old },
   schema: FerretDetailsSchema,
   mode: 0o600,
   onDamaged: { narrower: 'a damaged details.json reads as no start options and no title' },

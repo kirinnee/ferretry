@@ -88,7 +88,8 @@ const NEVER_RAN =
  */
 function startDigest(request: StartRequest, origin: LaunchOrigin): string {
   const { options, ...rest } = request;
-  const { allowScratch: _override, ...kept } = options ?? {};
+  // `bypass` too: the same id sent again with a reason is the same start (the first, refused, left nothing behind).
+  const { allowScratch: _override, bypass: _reason, modelCheck: _kept, ...kept } = options ?? {};
   return requestDigest({ request: { ...rest, ...(options === undefined ? {} : { options: kept }) }, origin });
 }
 

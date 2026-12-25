@@ -5,7 +5,7 @@
  * ONE routing prompt drives every decision: the ferret reads it in its system prompt and in `recommend`.
  * Starting a helper is Ferrets' (`fy new`); Packs shapes a start only through its `start.decide` taker.
  */
-import type { StartChoice, StartChooseInput, StartPreview } from '@ferretry/core-ferrets/contract';
+import type { StartCheckInput, StartChoice, StartChooseInput, StartPreview, StartVerdict } from '@ferretry/core-ferrets/contract';
 import type {
   PackConfig,
   PackFleetModel,
@@ -19,7 +19,7 @@ import type {
 import { modelVocabulary, promptBans } from '../../contract/index.ts';
 import type { ModelCatalogView } from './catalog.ts';
 import { buildInventory } from './cleanup/inventory.ts';
-import { autoSentence, chooseModel, unreadSentence } from './choose.ts';
+import { autoSentence, checkModel, chooseModel, unreadSentence } from './choose.ts';
 import { automaticOrder, availableModels, type PackFleetFacts } from './recommend.ts';
 import { defaultPrompt, effectiveRouting, fleetModels, routingLine } from './routing.ts';
 
@@ -127,6 +127,17 @@ export class PackService {
     const { settings, routing, available, models } = await this.snapshot();
     if (!settings.config.enabled) return { ready: false, sentence: AUTO_OFF };
     return autoSentence(available, input, promptBans(routing.text, modelVocabulary(models)));
+  }
+
+  /**
+   * `start.choose`, `check`: the advice check of a ferret's start, from the same reading `--auto` and the preview use. Pack mode off, a
+   * rule that names no model, or a prompt that could not be read whole (the check never blocks on a text it cannot read) = no check.
+   */
+  async check(input: StartCheckInput): Promise<StartVerdict> {
+    const { settings, available, routing, models } = await this.snapshot();
+    if (!settings.config.enabled) return { ok: true };
+    if (unreadSentence(promptBans(routing.text, modelVocabulary(models)), { by: input.by }) !== undefined) return { ok: true };
+    return checkModel(available, input, this.ports.bin);
   }
 
   /**

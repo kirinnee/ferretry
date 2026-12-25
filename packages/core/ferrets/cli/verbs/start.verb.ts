@@ -85,6 +85,7 @@ const start = (role: 'start' | 'new', { api, environment, env, readText, readByt
           : cwd !== undefined || !insideFerret
             ? false
             : undefined;
+    const bypass = text(invocation, 'bypass');
     const title = text(invocation, 'name');
     const label = text(invocation, 'label');
     const purpose = text(invocation, 'purpose');
@@ -118,6 +119,7 @@ const start = (role: 'start' | 'new', { api, environment, env, readText, readByt
       ...(compactAt === undefined ? {} : { compactAt }),
       ...(harnessFlags.length === 0 ? {} : { harnessFlags }),
       ...(auto ? { auto: true } : {}),
+      ...(bypass === undefined ? {} : { bypass }),
       ...(allowScratch === undefined ? {} : { allowScratch }),
       ...Object.fromEntries(Object.entries(numbers).filter(([, value]) => value !== undefined)),
       ...(agent === undefined ? {} : { agent }),
