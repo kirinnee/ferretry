@@ -59,6 +59,7 @@ function rig(
       enabled?: boolean;
       mayNudge?: boolean;
       stretch?: number;
+      heldForLoad?: boolean;
       overdue?: ReadonlySet<string>;
       port?: WardenIdleAlonePort | undefined;
       sends?: boolean;
@@ -86,6 +87,7 @@ function rig(
       at: AT,
       down: async () => over.down === true,
       stretch: options.stretch ?? 1,
+      ...(options.heldForLoad === undefined ? {} : { heldForLoad: options.heldForLoad }),
     });
   return { run, typed, journal };
 }
@@ -147,6 +149,39 @@ describe('where an answer would show: both ledgers', () => {
         id === 'child' ? [send('giver', NOW - 40 * MINUTE)] : id === 'lead' ? [send('child', NOW - 20 * MINUTE)] : [],
     });
     expect(toLead.typed).toEqual([]);
+  });
+});
+
+describe('held for load: said once, and one push when the load falls', () => {
+  it('says it ONCE when it is held, says it goes on ONCE, and pushes ONE time, never two', async () => {
+    const r = rig();
+    const held = await r.run({ stretch: 3 });
+    expect(r.typed).toEqual([]);
+    expect(held.heldForLoad).toBe(true);
+    expect(r.journal).toEqual(['fleet.warden_idle_alone_held']);
+    // Still loaded the next sweep: nothing new is said.
+    const still = await r.run({ stretch: 2, heldForLoad: held.heldForLoad });
+    expect(still.heldForLoad).toBe(true);
+    expect(r.journal).toEqual(['fleet.warden_idle_alone_held']);
+    // The load falls: one line, one push.
+    const back = await r.run({ stretch: 1, heldForLoad: still.heldForLoad });
+    expect(back.heldForLoad).toBe(false);
+    expect(r.typed).toHaveLength(1);
+    expect(r.journal).toEqual([
+      'fleet.warden_idle_alone_held',
+      'fleet.warden_idle_alone_resumed',
+      'fleet.warden_idle_alone_told',
+    ]);
+    // The sweeps after it push nothing more.
+    await r.run({ stretch: 1, heldForLoad: back.heldForLoad, state: back.state });
+    expect(r.typed).toHaveLength(1);
+  });
+
+  it('a rule that is off says nothing about load', async () => {
+    const r = rig();
+    const done = await r.run({ stretch: 3, enabled: false });
+    expect(done.heldForLoad).toBe(false);
+    expect(r.journal).toEqual([]);
   });
 });
 
