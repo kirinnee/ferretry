@@ -25,11 +25,17 @@ export class KernelLoopDecisions implements LoopDecisions {
   }
 
   async of(task: TaskId): Promise<LoopDecision | 'unreadable' | undefined> {
+    // Loops off: an answer from before stays in the file and says nothing, on no item and in no line.
+    return this.loopsOn() ? await this.kept(task) : undefined;
+  }
+
+  async kept(task: TaskId): Promise<LoopDecision | 'unreadable' | undefined> {
     const read = await this.snapshot();
     return read === 'unreadable' ? 'unreadable' : read(task);
   }
 
   async withoutLoop(task: TaskId): Promise<boolean> {
+    if (!this.loopsOn()) return true;
     const decision = await this.of(task);
     return decision !== 'unreadable' && decision?.loop === 'no';
   }

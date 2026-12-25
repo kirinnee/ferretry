@@ -233,6 +233,30 @@ describe('AsksSpecAsks', () => {
     checkNoticeWords({ title: agenda.title, why: agenda.premise, context: agenda.context });
   });
 
+  it('should say no word of a loop, of rounds or of another ferret on any item while Loops is off', async () => {
+    const make = { id: 'F1', title: 'Badge colour', work: { kind: 'make' as const } } as never;
+    for (const byMerge of [{}, { byMerge: true as const }]) {
+      const { raised, adapter } = view();
+      const draft = { task: make, topic: TOPIC, version: 1, markdown: PLAN, reasons: [], ...byMerge };
+      await adapter.approval({ ...draft, loopsOff: true });
+      await adapter.autonomy({ topic: TOPIC, loopsOff: true });
+      const said = JSON.stringify(raised.map(each => each.input.agenda));
+      should(said).not.match(/\bloops?\b|another ferret|other ferret|Rounds|may run rounds|what rounds cost/u);
+      should(said).containEql(
+        byMerge.byMerge === true
+          ? 'Work starts. It is done when it is merged and the tests are green.'
+          : '"detail":"Work starts."',
+      );
+      should(said).containEql('may be built without asking you.');
+
+      const on = view();
+      await on.adapter.approval(draft);
+      should(JSON.stringify(on.raised.map(each => each.input.agenda))).containEql(
+        byMerge.byMerge === true ? 'No other ferret checks it. It is done when' : 'another ferret checks it.',
+      );
+    }
+  });
+
   it('should raise nothing on a build with no topics', async () => {
     const adapter = new AsksSpecAsks({ find: async () => ({ rows: [] }), close: async () => undefined } as never);
 
