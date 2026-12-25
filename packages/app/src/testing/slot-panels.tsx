@@ -32,6 +32,8 @@ export function WithSlotPanels({
       deviceSync: (): undefined => undefined,
       subscribe: () => () => undefined,
       version: () => 0,
+      // No plugin registers a surface here, so a row that names a setting finds none that is known (`useSettingsHere`).
+      surfaces: [],
       titleOf: (plugin: string) => plugin,
       blockedLine: (_daemon: string, plugin: string) => blocked[plugin],
       reach: () => ({}),
