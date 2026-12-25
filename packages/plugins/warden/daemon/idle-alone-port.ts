@@ -6,6 +6,12 @@ import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { WardenIdleAlonePort } from './lib/idle-alone-run.ts';
 
+/**
+ * Whether the sweep is given this port at all. OFF (25 Dec, a way out: brent): with no port the rule reads nothing and pushes nothing;
+ * the rule, its rows and the "Stuck work" rows stay in place. Turning it on is this one word.
+ */
+export const IDLE_ALONE_WIRED: boolean = false;
+
 /** How many of the newest transcript events are read: the last event matters, the few before it are bookkeeping. */
 const IDLE_ALONE_TAIL_EVENTS = 8;
 

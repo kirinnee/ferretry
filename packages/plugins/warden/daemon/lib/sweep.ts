@@ -633,7 +633,7 @@ export interface WardenSweepPorts {
   /** Ferrets stuck on an unsent message of ours. Absent: none is looked for. */
   readonly stuckInput?: WardenStuckInputPort;
   /** A ferret that works alone and stopped without saying done (`idle-alone.ts`). Absent: none is looked for. */
-  readonly idleAlone?: WardenIdleAlonePort;
+  readonly idleAlone?: WardenIdleAlonePort | undefined;
   /** The existing fix for the screen behind a stuck queue, tried once per episode (`inbox-fix.ts`). Absent: none. */
   readonly inboxFix?: WardenInboxFix;
   /** Ferrets whose messages wait in Ferretry's queue far past due. Absent: none is looked for. */
