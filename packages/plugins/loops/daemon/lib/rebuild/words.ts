@@ -14,20 +14,23 @@ const ITEM_BYTES = 6_000;
 /** A list of quoted items may take this much; the rest are named and read with `fy round show`. */
 const LIST_BYTES = 60_000;
 
-/** The first `max` bytes of `text`, cut at a whole character, with what was left out counted. */
-const clip = (text: string, max: number): string => {
+/** Where the whole of a task's plan, goals and the owner's own words can be read, said where a text was cut. */
+export const wholeOf = (task: string): string => `fy task show ${task} --yaml`;
+
+/** The first `max` bytes of `text`, cut at a whole character, with what was left out counted and, when given, where the rest is. */
+const clip = (text: string, max: number, rest?: string): string => {
   if (bytes(text) <= max) return text;
   let cut = '';
   for (const char of text) {
     if (bytes(cut) + bytes(char) > max) break;
     cut += char;
   }
-  return `${cut}\n[cut: ${String(bytes(text) - bytes(cut))} more bytes]`;
+  return `${cut}\n[cut: ${String(bytes(text) - bytes(cut))} more bytes${rest === undefined ? '' : `; the whole is in \`${rest}\``}]`;
 };
 
 /** Every line of a text, whatever ends it, behind `> `: nothing in it can start a line of the seat's own words. */
-const quote = (text: string, max: number = ITEM_BYTES): string =>
-  clip(text.trim(), max)
+const quote = (text: string, max: number = ITEM_BYTES, rest?: string): string =>
+  clip(text.trim(), max, rest)
     .split(/\r\n|[\r\n\u2028\u2029\u0085]/u)
     .map(line => `> ${line}`)
     .join('\n');
@@ -75,21 +78,21 @@ const needs = (task: string, title: string, list: readonly OpenNeed[]): string =
 const goalsBlock = (facts: SeatFacts): string =>
   section(
     `THE GOALS of "${facts.plan.title}" (every one must be shown to hold):`,
-    quote(facts.plan.goals.map(goal => `${goal.id}: ${goal.text}`).join('\n') || '(none given)'),
+    quote(facts.plan.goals.map(goal => `${goal.id}: ${goal.text}`).join('\n') || '(none given)', ITEM_BYTES, wholeOf(facts.task)),
   );
-const ownerBlock = (words: string | undefined): string =>
+const ownerBlock = (task: string, words: string | undefined): string =>
   words === undefined || words.trim() === ''
     ? ''
-    : section("THE OWNER'S OWN WORDS about this task (what was asked, in their own sentences):", quote(words));
+    : section("THE OWNER'S OWN WORDS about this task (what was asked, in their own sentences):", quote(words, ITEM_BYTES, wholeOf(task)));
 const planBlock = (facts: SeatFacts): string =>
-  facts.plan.markdown === undefined ? '' : section('THE PLAN:', quote(facts.plan.markdown, 20_000));
+  facts.plan.markdown === undefined ? '' : section('THE PLAN:', quote(facts.plan.markdown, 20_000, wholeOf(facts.task)));
 
 const opening = (facts: SeatFacts, role: string): string =>
   `You are the ${role} of round ${String(facts.round)} (at most ${String(facts.of)} failed rounds are allowed) of task ${facts.task}. Ferretry runs this build loop and your lead started you; you finish with \`fy signal done "<what you did>"\`. Your folder holds the project at commit ${facts.base}. ${LEGEND}`;
 
 /** What every seat starts from: who it is, the goals, the owner's words. */
 const start = (facts: SeatFacts, role: string, owner: string | undefined): string =>
-  join([opening(facts, role), goalsBlock(facts), ownerBlock(owner)]);
+  join([opening(facts, role), goalsBlock(facts), ownerBlock(facts.task, owner)]);
 
 const checkNames = (facts: SeatFacts): string =>
   facts.plan.checks.length === 0
@@ -237,7 +240,7 @@ export const createSeatWords = (owner: OwnerWordsPort): SeatWords => ({
             'EARLIER NEEDS no reviewer spoke about: say in `earlier` whether each is gone from this build and how you saw it:',
             facts.unsettled,
           ),
-      'Each finding gets ONE place: `need` (it becomes a test in the next build: say why it matters and what must hold), `note` (a small note for the owner: one line), or `merged` into another finding of this round that is a need or a note.',
+      'Each finding gets ONE place: `need` (it becomes a test in the next build: say why it matters and what must hold), `note` (a small note the owner reads: ONE line in plain words for a person, saying what they would see or what is untidy, with no file name, path, command, code name or id in it: the details stay in the finding), or `merged` into another finding of this round that is a need or a note.',
       `THE FOUR RULES: 1. every finding is placed once, and every earlier need above is settled. 2. A need stands on proof: the reviewer's, or your own \`proof\` ({"kind": "test" or "input", "detail": ...}) for one that was only read in the code; with none it is a note. 3. A finding that is proved and about a goal, security or data is never a note and never lost inside one. 4. \`merged\` points only at a need or a note. List the needs in the order they matter: the first is read first. \`mechanical: true\` only when ${
         facts.quickFix.length === 0 ? 'a formatter or an import sorter' : `one of these tools (${facts.quickFix.join('; ')})`
       } makes it right.`,
