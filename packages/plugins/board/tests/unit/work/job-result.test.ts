@@ -196,12 +196,14 @@ describe('the words', () => {
   });
   it('should keep a list of points apart from the lines above it, and call those lines by a word that is true for a plain "only" too', () => {
     const list = Array.from({ length: 80 }, (_, at) => `- changed part ${String(at)} of the card`).join('\n');
-    const shown = plainWords(`${list}\n- Real mail was not sent\nThere is only a rename left.`, 700);
+    const shown = plainWords(`${list}\nThere is only a rename left.\n- Real mail was not sent`, 700);
     const lines = shown.split('\n');
     should(lines[0]).equal('Read first, from further down:');
     // An empty line and "From the start:" stand between the lines above and the list, so markdown cannot make ONE list of both.
     should(shown).containEql('\n\nFrom the start:\n\n- changed part 0 of the card');
     should(shown).containEql('There is only a rename left.');
+    // The line that really warns stands on top of the plain "only" one, though it comes first in the text only by chance.
+    should(shown.indexOf('Real mail was not sent')).be.below(shown.indexOf('There is only a rename left.'));
     should(shown.length).be.belowOrEqual(700);
   });
   it('should show the part around the warning word of a long warning sentence, not its first characters', () => {

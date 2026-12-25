@@ -117,19 +117,28 @@ export const plainWords = (words: string, max: number = MAX_WORDS): string => {
   const weak = strong.length >= 4 ? [] : pick(WEAK, strong);
   const chosen = new Set([...strong, ...weak.slice(-(4 - strong.length))]);
   // Filled from the LAST warning backwards (a ferret warns last), then put back in the order of the text.
-  const kept: string[] = [];
+  const kept: { readonly piece: string; readonly strong: boolean }[] = [];
   let used = head.length + SHORTENED.length + WARNS.length + START.length + 10;
   for (const sentence of sentences.filter(each => chosen.has(each)).toReversed()) {
     const piece = around(sentence, 300);
     if (used + piece.length + 4 > max) continue;
-    kept.unshift(piece);
+    kept.unshift({ piece, strong: strong.includes(sentence) });
     used += piece.length + 4;
   }
   // A block of code left out beyond the head is said once, so the hole is never silent.
   const codeSaid = rest.includes(CODE_LEFT_OUT) ? ['', CODE_LEFT_OUT] : [];
   // The warnings stand FIRST: on a phone the owner reaches the buttons before the end of a long text, and must know there is a warning.
   return [
-    ...(kept.length === 0 ? [] : [WARNS, ...kept.map(piece => `- ${piece}`), '', START, '']),
+    // The strong ones ("cannot come back") stand on top of the weak ones ("only a rename"), each in the order of the text.
+    ...(kept.length === 0
+      ? []
+      : [
+          WARNS,
+          ...[...kept.filter(each => each.strong), ...kept.filter(each => !each.strong)].map(each => `- ${each.piece}`),
+          '',
+          START,
+          '',
+        ]),
     head,
     ...codeSaid,
     '',
