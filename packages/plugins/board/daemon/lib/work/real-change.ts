@@ -5,6 +5,10 @@ export interface ChangedFile {
   readonly path: string;
   readonly from?: string;
   readonly lines: number;
+  /** How many of the lines were taken away; not said when none were. */
+  readonly removed?: number;
+  /** What git shows no lines of: a binary file, or another repository that lies in this one (a submodule). */
+  readonly unread?: 'binary' | 'repository';
 }
 
 export type RealChange =
@@ -17,6 +21,8 @@ export type RealChange =
       readonly uncommitted: readonly string[];
       /** Commits made here since the task began that are not among the ones linked to the task (only when some are linked). */
       readonly others: readonly string[];
+      /** The changed lines of a small change and the functions they stand in, tests and pictures left out; none for a bigger one. */
+      readonly said?: readonly string[];
     }
   /** It could not be read this time (git timed out): ask again, nothing moves. */
   | { readonly kind: 'later'; readonly why: string }

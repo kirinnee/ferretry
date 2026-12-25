@@ -25,7 +25,7 @@ import { type StageChange, stagedWork, type WorkRefusal } from './stage-rules.ts
 
 /** Why a quick start moved the task, as its history says it. */
 const QUICK_START_REASON = 'started without triage';
-const QUICK_FINISH_REASON = 'its helper signalled done';
+const QUICK_FINISH_REASON = 'its ferret signalled done';
 
 /** What a quick path writes: the block, the move it made and the lane it now shows in. */
 export interface QuickChange extends StageChange {
