@@ -124,6 +124,14 @@ describe('loopLine: the one line the plan item and the task show', () => {
       'Loop: yes. A mistake here hurts. A lot.',
     );
   });
+
+  it('should show the owner’s own words, and who brought them when that is known', () => {
+    should(loopLine(ownerSaid('yes', 'loop it,\n  please'), 'Ada')).equal(
+      'Loop: yes. You said: "loop it, please" (told by Ada).',
+    );
+    should(loopLine(ownerSaid('no'))).equal('Loop: no. You said: "no loop for this".');
+    should(loopLine(ownerSaid('no', 'word '.repeat(90))).length).be.below(200);
+  });
 });
 
 describe('a no-loop standing holds nothing back and says nothing', () => {
@@ -507,6 +515,72 @@ describe('once the plan is before the owner, a ferret turns the loop answer roun
       await own.turn(undefined, OWNER);
       should(own.answer()).equal(other[loop]);
     }
+  });
+
+  it('should ask about the plan anew when the owner’s words turn the answer while its item is open: the new line, one open item', async () => {
+    for (const loop of ['no', 'yes'] as const) {
+      const { world, turn } = await written(loop);
+      should(await world.spec.approvalState(F12, OWNER)).containEql({ agenda: 'A1' });
+      await turn('turn it round');
+
+      should(world.raised.approvals).have.length(2);
+      const [, anew] = world.raised.approvals;
+      should(anew?.after).equal('A1');
+      should(anew?.version).equal(1);
+      should(anew?.loop).match(
+        new RegExp(`^Loop: ${other[loop]}\\. You said: "turn it round" \\(told by .+\\)\\.$`, 'u'),
+      );
+      should(anew?.noLoop).equal(other[loop] === 'no' ? true : undefined);
+      // The first is closed, so exactly one is open, and it is the new one.
+      const state = await world.spec.approvalState(F12, OWNER);
+      should(state).containEql({ agenda: 'A2', state: 'waiting-owner' });
+      should(state.reasons.map(reason => reason.code).includes('no-loop')).equal(other[loop] === 'no');
+      // Turned back again: the third takes the place of the second.
+      await world.work.triage(F12, { loop: { answer: loop, why: 'as at first', said: 'no, as before' } }, LEAD);
+      should(world.raised.approvals.map(draft => draft.after)).eql([undefined, 'A1', 'A2']);
+      should(await world.spec.approvalState(F12, OWNER)).containEql({ agenda: 'A3' });
+    }
+  });
+
+  it('should leave the item as it is when the owner’s words say what it says already, or when no item is open', async () => {
+    const { world, answer } = await written('yes');
+    await world.work.triage(F12, { loop: { answer: 'yes', why: 'said so', said: 'yes, loop it' } }, LEAD);
+    should(world.raised.approvals).have.length(1);
+    await world.spec.approve(F12, { version: 1 }, OWNER);
+    await world.work.triage(F12, { loop: { answer: 'no', why: 'said so', said: 'no loop' } }, LEAD);
+    should(world.raised.approvals).have.length(1);
+    should(answer()).equal('no');
+  });
+
+  it('should change nothing while the owner is just answering the item, and say so', async () => {
+    const loops = new MemoryLoopDecisions('on');
+    loops.rows.set('F12', ferretSaid('no'));
+    const topic = { ferret: 'lead', id: 'A7' };
+    const world = workWorld([fresh({ stage: 'spec', triage: small, topic }, { askedBy: 'person' })], {
+      loops,
+      answeringNow: true,
+    });
+    await world.spec.write(F12, { markdown: plan }, LEAD);
+    const refused = await refusalOf(
+      world.work.triage(F12, { loop: { answer: 'yes', why: 'said so', said: 'loop it' } }, LEAD),
+    );
+    should(refused.message).containEql('the owner is just answering the plan of &F12');
+    should(loops.rows.get('F12')?.loop).equal('no');
+    should(world.raised.approvals).have.length(1);
+    should(world.loopNotes).eql([]);
+  });
+
+  it('should ask with the answer that stands when the new one cannot be written', async () => {
+    const { loops, world, turn } = await written('no');
+    loops.decide = async () => {
+      throw new Error('the disk is full');
+    };
+    await turn('loop it').then(
+      () => should.fail('written', 'refused'),
+      (error: unknown) => should(String(error)).containEql('the disk is full'),
+    );
+    should(world.raised.approvals.map(draft => draft.loop)).eql(['Loop: no. easy to see.', 'Loop: no. easy to see.']);
+    should(await world.spec.approvalState(F12, OWNER)).containEql({ agenda: 'A2' });
   });
 
   it('should be free before a plan, and refused after the owner’s "Change" unless the ferret brings those words', async () => {

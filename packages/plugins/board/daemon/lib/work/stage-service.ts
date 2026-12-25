@@ -156,6 +156,8 @@ export class WorkService {
       request: WorkStageRequest,
       caller: BoardCaller,
     ) => Promise<((task: Task) => Promise<void>) | undefined>,
+    /** Runs the write of a loop answer that turns round, so that the owner's open plan item never goes on saying the old one. Absent: the write alone. */
+    private readonly turnLoop?: (id: TaskId, caller: BoardCaller, write: () => Promise<void>) => Promise<void>,
   ) {}
 
   /**
@@ -359,7 +361,10 @@ export class WorkService {
     const change = this.loopChanged(task, prior, answer, caller);
     if (!change.ok) throw new BoardError('forbidden', change.words);
     if (change.changed) {
-      await loops.decide(id, change.decision);
+      const write = async (): Promise<void> => await loops.decide(id, change.decision);
+      // No answer yet reads as a yes, on the item too: only another answer changes what the item says.
+      if (this.turnLoop === undefined || change.decision.loop === (prior?.loop ?? 'yes')) await write();
+      else await this.turnLoop(id, caller, write);
       await this.noteLoop(id, task, change.decision, caller);
     }
     return await this.responseOf(task, [], { made: [], ...this.stillOnRounds(task, change.decision) });

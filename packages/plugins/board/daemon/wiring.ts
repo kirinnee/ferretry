@@ -431,6 +431,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     async (task, holder, sentence) =>
       await messages.send(holder, sentence, `board-start-refused-${task.id}`, { task: task.id, start: false }),
     async (id, request, caller) => await builtFirst.beforeMove(id, request, caller),
+    async (id, caller, write) => await specs.service.turnLoop(id, caller, write),
   );
   // What the board says to a ferret about its own task (his untriaged ask stays in New): Conversation when it is on, held with a warning when off.
   const tellFerret = async (ferret: string, message: string, key: string, about?: AlertAbout): Promise<void> => {
