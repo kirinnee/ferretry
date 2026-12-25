@@ -3,14 +3,14 @@
  * read by the same reader, and the owner's item is the same kind of item, as for work no review can run for (`unreviewed-wiring.ts`).
  */
 import { type ApplyingAnswer, isOwner } from '@ferretry/core-asks/contract/v2';
-import { formatTaskRef, type Task, type TaskId, type TaskRef, type WorkStageRequest } from '../contract/index.ts';
+import type { Task, TaskId, TaskRef, WorkStageRequest } from '../contract/index.ts';
 import { type AlertAbout, type BoardCaller, mutatingWork, type TranscriptEvent } from './lib/board/index.ts';
 import { plural, type RealChange } from './lib/work/real-change.ts';
 import type { WorkHost, WorkPorts } from './lib/work/stage-service.ts';
 import { type TinyApplied, type TinyItem, TinyService } from './lib/work/tiny-service.ts';
 import { type PlanWords, sizeWords } from './lib/work/tiny-change.ts';
 import type { UnreviewedAsks } from './adapters/unreviewed-asks.ts';
-import { changeWords } from './unreviewed-wiring.ts';
+import { changeNote, changeWords, inWords } from './unreviewed-wiring.ts';
 
 const GOT_IT = 'got-it';
 const REVIEW = 'review';
@@ -53,15 +53,14 @@ const sizeSentence = (change: TinyItem['change']): string => {
 
 /** The item: what changed, that nobody else looked, and the presses. */
 export const itemOf = ({ task, change, review }: TinyItem) => {
-  const ref = formatTaskRef(task);
   // No file of it was seen: then nothing speaks for a Got it but the ferret, there is nothing to review, and it is the one press.
   const seen = change !== undefined && change.files.length > 0;
   return {
     task,
     about: 'Small change done',
     premise: `${sizeSentence(change)}. ${seen ? '' : 'Only its ferret’s word stands for this. '}Nobody else looked at it.`,
-    context: [`Task: ${ref}`, change === undefined ? '' : changeWords(change)].filter(line => line !== '').join('\n'),
-    whereWeAre: `${ref} is built.`,
+    context: change === undefined ? '' : changeWords(change),
+    whereWeAre: `${inWords(task)} is built.`,
     presses: [
       { id: GOT_IT, label: 'Got it', detail: 'The task is done.' },
       ...(review && seen
@@ -94,11 +93,14 @@ export function tinyWiring(needs: TinyNeeds) {
     },
     focusOf: needs.focusOf,
     item: {
-      raise: async (newest, item) =>
+      raise: async (newest, item) => {
+        const names = item.change === undefined ? undefined : changeNote(item.change);
+        if (names !== undefined) await needs.note(item.task.id, names, `board.names.${entryOf(item.task.id, newest)}`);
         await needs.asks.raise(entryOf(item.task.id, newest), {
           ...itemOf(item),
           topic: await needs.topicOf(item.task),
-        }),
+        });
+      },
       state: async (id, newest) => await needs.asks.state(entryOf(id, newest)),
       open: async id =>
         (await needs.asks.openUnder(id === undefined ? TINY : `${TINY}${id}:`)).flatMap(item => {

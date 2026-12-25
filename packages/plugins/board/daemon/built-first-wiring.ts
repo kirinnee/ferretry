@@ -32,6 +32,7 @@ import { type HisPress, hisPressFor, smallAndSafe } from './lib/work/his-press.t
 import { specEntry } from './lib/work/spec-service.ts';
 import type { WorkHost, WorkPorts, WorkService } from './lib/work/stage-service.ts';
 import { tinyWiring } from './tiny-wiring.ts';
+import { inWords } from './unreviewed-wiring.ts';
 
 /** How much of a task's history is read to count in. */
 const HISTORY = 200;
@@ -194,7 +195,6 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
     },
     items: {
       raise: async (entry, task, kind, name, facts) => {
-        const ref = formatTaskRef(task);
         const plan = kind === 'before';
         const none = facts.noRounds;
         await needs.unreviewed.asks.raise(entry, {
@@ -203,16 +203,15 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
           about: 'Built, nobody looked',
           premise: `${name} built something that nobody reviewed.`,
           context: [
-            `Task: ${ref}`,
             plan
-              ? `${name} changed files in its folder, but ${ref} has no plan you said yes to.`
-              : `Your yes to the plan of ${ref} stands, but its rounds were never started.`,
+              ? `${name} changed files in its folder, but the task has no plan you said yes to.`
+              : 'Your yes to the plan stands, but its rounds were never started.',
             `The Board sent ${name} back twice, and nothing came of it. What was written is still there.`,
           ]
             // As a list: the page runs plain lines together.
             .map(line => `- ${line}`)
             .join('\n'),
-          whereWeAre: `${ref} stands where it was, and nobody else is looking at it.`,
+          whereWeAre: `${inWords(task)} stands where it was, and nobody else is looking at it.`,
           presses: [
             {
               id: REVIEW_IT,

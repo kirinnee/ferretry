@@ -382,13 +382,13 @@ owner answered in words is judged like the first change. A task the owner himsel
   may be the owner's), never a reset, and a revert that clashes is aborted and said. From there the review gate below holds it.
 - **Not committed:** not finished, no built and no done, one line. The folder may be the owner's own, so the words are "commit the ones YOU changed, by name, and leave the others", and
   `--reason "not mine"` is the way out. Uncommitted files are only named, never judged.
-- **More lies beside a small commit** (not committed, or commits not linked while others are): the ferret is asked ONCE whose it is (a line in the task's history remembers it). With no answer the item names it.
+- **More lies beside a small commit** (not committed, or commits not linked while others are): the ferret is asked ONCE whose it is (a line in the task's history remembers it). With no answer the item says how many files, and the task's history names them.
 - **Nothing of it is here** (a `make` task with no change in its folder, or an `act` whose ferret was seen working): it is asked to link the commits, which are then judged. A linked commit made in another
   folder (a worktree) stands for its whole branch since the task began, because a ferret links the last one. `--reason "nothing changed"` is the way out, and the owner's item says that this is only the
   ferret's word, recommends nothing and offers no review.
 - **`fy signal done` takes the same way**, so no `make` task the owner asked for comes to done on the bare word: it needs the item or a passed round. A done while the task waits on another one is not taken,
   and one by a ferret that does not hold the task is noted and finishes nothing.
-- **Tiny and committed:** it stands at Built with ONE item from the Board, "Small change done": the lines, the files, the commit, "Nobody else looked at it." **Got it** finishes it. **Have it
+- **Tiny and committed:** it stands at Built with ONE item from the Board, "Small change done": how many lines in how many files (the names of the files and commits are written into the task's history), "Nobody else looked at it." **Got it** finishes it. **Have it
   reviewed** sends it back to its spec as above; the press says so before it is pressed. Where no review can run (rounds off, one runtime), or nothing is committed, there is only Got it. The ferret's own done waits for the owner.
 - **More work after the item:** an item belongs to the newest commit it was raised about, and the newest beside it that is not linked. A Got it for less than what stands there is refused with the reason, its ferret is told to say built again, and the
   new item takes the old one's place. Past the limits the item closes itself and the task goes back to its spec.

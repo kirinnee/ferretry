@@ -10,7 +10,7 @@ import type { RiskTag } from '../../../contract/index.ts';
 
 /**
  * WHAT HAPPENS TO A TINY JOB, the one switch: `note` (the owner gets one item that says what changed and that nobody else looked), or
- * `review` (it gets a plan and is reviewed like the others). The owner has not decided yet; his no changes this one word.
+ * `review` (it gets a plan and is reviewed like the others). The owner chose the note, with its "Have it reviewed" press, on 24 December 2026.
  */
 export type TinyJob = 'note' | 'review';
 export const TINY_JOB = 'note' as TinyJob;

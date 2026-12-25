@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import { AgendaCreateSchema, type AgendaCreate } from '@ferretry/core-asks/contract/v2';
-import { noticeWordFaults } from '@ferretry/core-asks/contract/v2/testing';
+import { agendaTexts, checkItemWords, noticeWordFaults } from '@ferretry/core-asks/contract/v2/testing';
 import should from 'should';
 import { UnreviewedAsks } from '../../../daemon/adapters/unreviewed-asks.ts';
 import { itemOf } from '../../../daemon/tiny-wiring.ts';
@@ -18,6 +18,7 @@ const raised = async (item: Parameters<typeof itemOf>[0]) => {
   await asks.raise('tiny:F1:aaaaaaaaaa', { ...itemOf(item), topic: 'A7' });
   const [agenda] = seen.map(each => each.agenda);
   if (agenda === undefined) throw new Error('nothing was raised');
+  checkItemWords(agendaTexts(agenda));
   return agenda;
 };
 const task = boardTask({

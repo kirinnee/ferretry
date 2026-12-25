@@ -136,7 +136,10 @@ describe('a tiny task judged by its real change', () => {
     const [item] = w.items();
     expect(item?.title).toBe('Small change done: Badge colour');
     expect(item?.why).toBe('8 lines in 1 file. Nobody else looked at it.');
-    expect(item?.context).toContain(`src/badge.ts\`), commit \`${sha}\``);
+    expect(item?.context).toContain('8 lines in 1 file. The names are on the task.');
+    expect(JSON.stringify((await w.task())?.history)).toContain(
+      `what the owner is asked about: files: src/badge.ts; commits: ${sha}`,
+    );
     expect((await w.say('done')).body).toContain('a Got it there finishes it');
     await w.press('got-it');
     expect((await w.task())?.work?.stage).toBe('done');
@@ -230,7 +233,8 @@ describe('a tiny task judged by its real change', () => {
     expect((await w.say('built')).status).toBe(200);
     const [item] = w.items();
     expect(item?.why).toBe('2 lines in 1 file. Nobody else looked at it.');
-    expect(item?.context).toContain('perhaps by somebody else: `src/notes.ts`');
+    expect(item?.context).toContain('perhaps by somebody else: 1 file.');
+    expect(JSON.stringify((await w.task())?.history)).toContain('not committed: src/notes.ts');
     await w.host.stop();
   });
 
