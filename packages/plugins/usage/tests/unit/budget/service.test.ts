@@ -818,6 +818,42 @@ describe('BudgetService, the limit notice closes by itself', () => {
     should(world.open).have.length(1);
   });
 
+  it('should not let the key of an earlier build hide a second, different limit hit after the update', async () => {
+    const world = freshWorld();
+    const ledger = new Ledger();
+    ledger.spend('2026-10-30T09:00:00Z', 61);
+    // An earlier build told this period at the $60 limit: no limit in its key.
+    world.told = ['liftoff|daily|2026-10-30T00:00:00.000Z'];
+    const service = serviceOver(world, ledger);
+    await service.tick();
+    // The update does not say it again, and writes the new key beside the old one.
+    should(world.notices).have.length(0);
+    should(world.told).eql(['liftoff|daily|2026-10-30T00:00:00.000Z', 'liftoff|daily|2026-10-30T00:00:00.000Z|6000']);
+    // The owner raises the limit and it is hit again the same day: a NEW notice, though the old key is still in the record.
+    world.config = budgetOf(100);
+    await service.tick();
+    ledger.spend('2026-10-30T10:00:00Z', 45);
+    await service.tick();
+    should(world.notices).have.length(1);
+    should(world.notices[0]).match({ hardUsd: 100 });
+    should(world.told).containEql('liftoff|daily|2026-10-30T00:00:00.000Z|10000');
+    // And a restart in between changes nothing: the same limit is not said twice.
+    await serviceOver(world, ledger).tick();
+    should(world.notices).have.length(1);
+  });
+
+  it('should close nothing when usage.yaml is not in effect (no file, or a broken one with no last good version)', async () => {
+    const { world, service } = await hit();
+    world.config = { known: false, logins: [] };
+    await service.tick();
+    should(world.closed).eql([]);
+    should(world.open).have.length(1);
+    // The file is read again: now no budget is a real answer.
+    world.config = { logins: [] };
+    await service.tick();
+    should(world.open).eql([]);
+  });
+
   it('should treat a limit notice of an earlier build as told once, and as holding while the login is past its limit', async () => {
     const world = freshWorld();
     const ledger = new Ledger();
