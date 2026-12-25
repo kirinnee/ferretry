@@ -9,7 +9,7 @@ import { bootRealDaemon, type RealDaemon } from './real-daemon.ts';
  * (`loops-off-keeps-a-running-loop-real-daemon.test.ts`, `loops-on-again-keeps-a-running-loop-real-daemon.test.ts`).
  */
 
-export const LEAD = 'fx-lead';
+const LEAD = 'fx-lead';
 /** Loops said yes to, as the owner says it. */
 export const LOOPS_ON = 'work: on\nplugins:\n  loops: on\n';
 /** A home from before the switch: Work on, no word of Loops. */

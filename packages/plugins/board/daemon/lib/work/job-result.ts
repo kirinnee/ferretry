@@ -161,7 +161,7 @@ const premiseOf = (record: ResultRecord): string => {
 export const resultWords = (record: ResultRecord): { readonly premise: string; readonly context: string } => {
   const words = plainWords(record.words);
   // A text with lines goes after an empty line, or its first mark (a heading, a list) would not be one.
-  const from = `${record.by} says:${words.includes('\n') ? '\n\n' : ' '}`;
+  const from = `${record.by} says:${record.words.includes('\n') ? '\n\n' : ' '}`;
   const said = words === '' ? '' : record.byLoop ? words : `${from}${words}`;
   // Only the count: the names of the checks are commands and files, and they stay on the task.
   const count = record.checks.length;
