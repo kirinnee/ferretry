@@ -94,6 +94,7 @@ import {
   headMovedLine,
   reviewerPrompt,
 } from './prompts.ts';
+import { withOwnerWords } from './owner-words.ts';
 import { type DesignDecision, isAnswered, MAX_LAUNCH_FAILURES } from './design-store.ts';
 import type { RunStore } from './run-store.ts';
 
@@ -670,14 +671,10 @@ export class RoundRunner {
     const made = await make();
     if (made === undefined) return;
     const intent = {
-      slot: seat.slot,
-      visit: seat.visit,
-      role: seat.role,
-      requestId: made.requestId,
-      runtime: made.runtime,
+      ...seat,
+      ...made,
       title: `${seat.role} · ${run.task} round ${String(round.n)}`,
-      prompt: made.prompt,
-      baseSha: made.baseSha,
+      prompt: withOwnerWords(made.prompt, seat, run.task, await this.deps.board.words(run.task)),
     };
     if (!(await this.deps.ledger.intend(epochOf(step), intent, this.deps.nowMs()))) return;
     const { prompt, ...seated } = intent;
@@ -796,6 +793,8 @@ export class RoundRunner {
     const moved = await this.checkpoint(step, head, visit + 1);
     if (moved === undefined) return;
     const { open } = await this.ledgerOf(run, step.facts);
+    const words = await this.deps.board.words(run.task);
+    const text = withOwnerWords(headMovedLine(run.task, head, open), { role: 'reviewer' }, run.task, words);
     const wakes: OutboxEntry[] = [];
     for (const role of await this.deps.rounds.roles(run.task, round.n))
       if (role.role === 'reviewer' && (await this.deps.ferrets.standing(role.ferret)) === 'live')
@@ -805,7 +804,7 @@ export class RoundRunner {
           kind: `moved:${role.ferret}`,
           terminal: false,
           recipient: role.ferret,
-          message: { type: 'text', text: headMovedLine(run.task, head, open), note: false, wake: true },
+          message: { type: 'text', text, note: false, wake: true },
         });
     const landed = await this.write(
       step,
