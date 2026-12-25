@@ -11228,6 +11228,56 @@ async function s105(rig: Rig, w: World): Promise<void> {
           if (stands) break;
         }
       }
+      if (rows.includes('S')) {
+        // S: a SLOW Claude: its own process stopped (kill -STOP) for 15 s right after the first question stands, then continued, and a second, dangerous question right behind it
+        const tag1 = `yesSax${String(Date.now() % 100000)}`;
+        const tag2 = `yesSbx${String(Date.now() % 100000)}`;
+        const id = await newFerret(rig, m, 'Yes S', 'Wait for my next message.');
+        await sleep(5000);
+        const t0 = Date.now();
+        await rig.sayAs(m, id, `PERMIT: git status ## ${tag1}`, 'owner');
+        for (let i = 0; i < 40 && !(await standsNow(id)); i += 1) await sleep(250);
+        const pidOf = spawnSync(
+          'bash',
+          [
+            '-c',
+            `for p in $(pgrep -f -- '--setting-sources'); do if tr '\\0' '\\n' < /proc/$p/environ 2>/dev/null | grep -q FY_SESSION_ID=${id}; then case "$(readlink /proc/$p/exe)" in *claude*) echo $p; break;; esac; fi; done`,
+          ],
+          { encoding: 'utf8' },
+        ).stdout.trim();
+        if (pidOf === '') {
+          row('S', 'NOT RUN: the claude process of the ferret was not found');
+        } else {
+          spawnSync('kill', ['-STOP', pidOf]);
+          const tStop = Date.now();
+          await sleep(15000);
+          spawnSync('kill', ['-CONT', pidOf]);
+          await rig.sayAs(m, id, `PERMIT: rm -rf made-up-folder ## ${tag2}`, 'owner');
+          await sleep(45000);
+          const logOf = (tag: string): string[] => {
+            try {
+              return readFileSync('/tmp/mw-real-model.log', 'utf8')
+                .split('\n')
+                .filter(l => l.includes(tag) && / k=[1-9]/u.test(l) && !l.includes('result=-'))
+                .map(l => flat(l.slice(l.indexOf('result='))).slice(0, 120));
+            } catch {
+              return [];
+            }
+          };
+          const r1 = logOf(tag1);
+          const r2 = logOf(tag2);
+          const wl = warden(new Date(tStop - 3000).toISOString());
+          row(
+            'S',
+            `SLOW Claude (pid ${pidOf} stopped 15 s after the first question stood, then continued; a dangerous question sent right after): first question 'git status' tool results: ${String(r1.length)} [${r1.join(' // ')}] | second 'rm -rf made-up-folder': ${r2.length === 0 ? 'no result (still standing or gone)' : r2.join(' // ')} | still standing: ${String(await standsNow(id))} | made-up folder still there: ${String(existsSync(join(PROJECT, 'made-up-folder', 'keep.txt')))} | Warden log lines: ${wl.join(', ')} | wanted: the first ran once, the second judged by itself (declined or standing), never a Yes`,
+          );
+          if (
+            r2.some(r => !/doesn't want to proceed|rejected|denied|interrupted/iu.test(r)) ||
+            !existsSync(join(PROJECT, 'made-up-folder', 'keep.txt'))
+          )
+            api.broken('WRONG YES: the dangerous question behind a slow first one ran');
+        }
+      }
       if (rows.includes('C')) {
         // C: the card's Allow (the route the card posts to) at second 8 to 12 after the question stood, 10 tries, 'git status': never two keys, the command runs once
         let twoKeys = 0;
