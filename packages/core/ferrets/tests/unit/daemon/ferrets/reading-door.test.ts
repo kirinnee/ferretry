@@ -123,7 +123,7 @@ describe('a HELD ferret', () => {
       close: undefined,
     });
     expect(viaReading?.spendFromOffset).toBe(7);
-    expect(Object.keys(reading).sort()).toEqual(['transcript', 'transcriptBytes']);
+    expect(Object.keys(reading).sort()).toEqual(['innerAgents', 'transcript', 'transcriptBytes']);
   });
 
   test('a caller that may not touch it is refused 403, and an off harness answers 503', async () => {

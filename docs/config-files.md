@@ -1056,8 +1056,7 @@ with a degraded banner when a board, the reports or the sweep could not be read.
 
 ## Loops money limits
 
-`loops.yaml` sets the machine’s dollars and runs a day. `loop-projects/<project>.yaml` sets a run’s dollars and the task’s dollars and runs a day;
-project day limits stay on top. A make task’s run counts as its loop. The tightest applicable limit wins.
+`loops.yaml` sets the machine’s dollars and runs a day. `loop-projects/<project>.yaml` sets a run’s dollars and the task’s dollars and runs a day. A make task’s run counts as its loop. The tightest applicable limit wins.
 
 Loops adds Usage’s transcript list prices for its role ferrets and every helper below them, including subscription logins. It excludes the lead.
 A session crossing midnight counts whole on both days, using the same time zone as Usage’s login budgets. Completed membership costs stay frozen
@@ -1066,7 +1065,7 @@ The highest measured rolling minute was $2.77 for each live Opus ferret ($8.31 f
 
 A stopped run keeps its work and needs the owner’s yes before more rounds. Unknown spend admits no new start and stops live work after five observed
 minutes. A spec may name `## Limits` and `- money: $25`; a fresh paired-device passkey approves a lift above settings, for that exact spec version and amount.
-The project and machine day ceilings remain. Usage’s login budget operates separately. Limits cover starts through Ferretry; a raw program launched
+The machine’s day ceiling remains. Usage’s login budget operates separately. Limits cover starts through Ferretry; a raw program launched
 by hand or daemon files changed by the same operating-system user are outside this control. Details: [Loops money limits](loops-money.md).
 
 ## Settings that are saved but not in effect

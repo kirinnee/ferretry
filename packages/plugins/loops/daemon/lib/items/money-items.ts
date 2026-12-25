@@ -12,6 +12,11 @@ export function moneyItems(input: {
   readonly continuation?: (key: string) => Promise<boolean>;
   /** One item that cannot be raised or settled is said, and the others go on: a damaged first item never keeps the later ones silent. */
   readonly warn?: (what: string, detail: Readonly<Record<string, string>>) => void;
+  /**
+   * The stop keys (without the `loops.money:` prefix) that exist only in MEMORY: a stop that is decided but could not be written yet (the database is away). Its item
+   * is open and the stop is not in `stops`, so without this the closing loop would close it at once. Read at each reconcile.
+   */
+  readonly inMemory?: () => ReadonlySet<string>;
 }): { reconcile(stops: readonly MoneyStop[]): Promise<void> } {
   return {
     reconcile: async stops => {
@@ -24,6 +29,23 @@ export function moneyItems(input: {
             (await asks.find({ key, state: ['open', 'answered', 'dismissed', 'archived'], limit: 1 })).rows.length > 0
           )
             continue;
+          if (stop.damaged === true) {
+            // Its time, amount and folders are unknown and none is made up: only the way out is said.
+            const task = stop.runs[0]?.task;
+            await asks.raise(
+              {
+                kind: 'reply',
+                title: clipAtWord(`${task ?? 'A task'} stopped`, NOTICE_TITLE_LENGTH),
+                why: 'This stop could not be read.',
+                context: 'This stop could not be read. Your work is kept. Choose Go on, New spec or Drop it.',
+                urgency: 2,
+                ...(task === undefined ? {} : { about: { kind: 'task' as const, ref: task } }),
+                raisedBy: 'daemon',
+              },
+              { requestId: `money-item:${stop.key}`, raiseKey: key },
+            );
+            continue;
+          }
           const day = stop.scope.endsWith('-day');
           const unknown = stop.scope === 'unknown';
           const count = new Set(stop.runs.map(run => run.task)).size;
@@ -43,16 +65,21 @@ export function moneyItems(input: {
             ...stop.runs.map(run => `Task ${run.task}: work is kept in \`${run.folder}\`.`),
             ...(stop.setBy === 'spec'
               ? [SPEC_MONEY_RECOVERY]
-              : unknown
-                ? [
-                    'Open Usage and check the transcript and the model’s price in the price list, then allow the run again from the app on a paired device.',
-                  ]
-                : day
+              : stop.because === 'record-unread' || stop.because === 'inner-agents'
+                ? [] // The sentence above names the ferret and the way on; Usage has nothing to show for it.
+                : unknown
                   ? [
-                      moneyDayRecovery(stop.resetsAtMs, input.displayZone() ?? stop.timeZone),
-                      'It stays stopped until you choose.',
+                      'Open Usage and check the transcript and the model’s price in the price list, then allow the run again from the app on a paired device.',
+                      'If it cannot be read at all, take that ferret out of the run there: then the task can go on at once.',
                     ]
-                  : ['Allow more money from the app on a paired device, or approve a new spec with a higher amount.']),
+                  : day
+                    ? [
+                        moneyDayRecovery(stop.resetsAtMs, input.displayZone() ?? stop.timeZone),
+                        'It stays stopped until you choose.',
+                      ]
+                    : [
+                        'Allow more money from the app on a paired device, or approve a new spec with a higher amount.',
+                      ]),
             'Or choose New spec or Drop it on the task. More rounds keeps the money already used today.',
           ].join('\n');
           await asks.raise(
@@ -72,9 +99,12 @@ export function moneyItems(input: {
         }
       const wanted = new Set(stops.map(stop => `loops.money:${stop.key}`));
       const open = await asks.find({ keyPrefix: 'loops.money:', state: ['open'], limit: 100 });
+      const memory = input.inMemory?.() ?? new Set<string>();
       for (const item of open.rows)
         try {
           const full = await asks.show(item.id);
+          // An item of a stop that only memory holds is not "settled": it stays open until the record is written.
+          if (full?.raiseKey !== undefined && memory.has(full.raiseKey.slice('loops.money:'.length))) continue;
           if (
             full?.raiseKey !== undefined &&
             !(await (input.continuation?.(full.raiseKey.slice('loops.money:'.length)) ?? true))

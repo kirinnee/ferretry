@@ -58,7 +58,7 @@ describe('just under a limit', () => {
   });
 
   test('a day limit: the same stop, for this run only, saying "This project … today"', () => {
-    const tight = { ...limits, projectUsdPerDay: { ...limits.projectUsdPerDay, value: 10 } };
+    const tight = { ...limits, projectUsdPerDay: { value: 10, setBy: 'project' as const } };
     const result = decideMoney(input({ limits: tight, sessions: [ended(9.2, { ...other, id: 'invented-other' })] }));
     expect(result.kind).toBe('stop');
     if (result.kind !== 'stop') throw new Error('expected a stop');
@@ -70,7 +70,7 @@ describe('just under a limit', () => {
   });
 
   test('only the reserves of other runs fill a day limit: the start waits, and the door says it passes', () => {
-    const tight = { ...limits, projectUsdPerDay: { ...limits.projectUsdPerDay, value: 10 } };
+    const tight = { ...limits, projectUsdPerDay: { value: 10, setBy: 'project' as const } };
     const others = ['a', 'b', 'c'].map(id => working(2.5, { ...other, id: `invented-${id}` }));
     for (const settleTight of [true, false]) {
       const result = decideMoney(input({ limits: tight, sessions: others, settleTight }));
@@ -113,7 +113,7 @@ describe('a living member just under the limit: waited for at most one role time
 });
 
 test('e4: a limit that is final is named before one that only other runs’ reserves fill (which passes)', () => {
-  const tight = { ...limits, projectUsdPerDay: { ...limits.projectUsdPerDay, value: 10 } };
+  const tight = { ...limits, projectUsdPerDay: { value: 10, setBy: 'project' as const } };
   // The project day is full by the reserves of three other live ferrets; this run's own limit has only $0.20 left.
   const others = ['a', 'b', 'c'].map(id => working(1.5, { ...other, id: `invented-${id}` }));
   const result = decideMoney(input({ limits: tight, settleTight: false, sessions: [...others, ended(2.8)] }));
@@ -140,7 +140,7 @@ describe('g1: this run’s own members that hold a reserve fill the limit too', 
   });
 
   test('the reserves of ANOTHER run never start the wait and never make a stop: the start passes', () => {
-    const tight = { ...limits, projectUsdPerDay: { ...limits.projectUsdPerDay, value: 10 } };
+    const tight = { ...limits, projectUsdPerDay: { value: 10, setBy: 'project' as const } };
     const others = ['a', 'b', 'c'].map(id => working(2.5, { ...other, id: `invented-${id}` }));
     const result = decideMoney(input({ limits: tight, sessions: others, liveWaitedOut: true }));
     expect(result.kind).toBe('refuse');
@@ -149,12 +149,11 @@ describe('g1: this run’s own members that hold a reserve fill the limit too', 
     expect(result.refusal).toMatchObject({ passes: true });
   });
 
-  test('$2.50 with a member the owner took out while its spend was read only in part: stop after the role time', () => {
+  test('$2.50 with a member that left with a partial figure: nobody works for the run, so the stop is made at once (no 45 minutes for nobody)', () => {
     const sessions = [ended(2.5, { finalPartial: true })];
     const first = decideMoney(input({ sessions }));
     if (first.kind === 'allow') throw new Error('expected a refusal');
-    expect(first.kind).toBe('refuse');
-    expect(first.tightWaits).toBe(true);
-    expect(decideMoney(input({ sessions, liveWaitedOut: true })).kind).toBe('stop');
+    expect(first.kind).toBe('stop');
+    expect(first.tightWaits).toBeUndefined();
   });
 });

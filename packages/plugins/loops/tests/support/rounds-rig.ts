@@ -46,6 +46,7 @@ export class Fakes {
   startRefusal:
     | string
     | { readonly over: true; readonly sentence: string }
+    | { readonly certain: true; readonly sentence: string }
     | {
         readonly kind: 'unknown' | 'later' | 'needs-yes';
         readonly scope?: 'run' | 'task-day' | 'project-day' | 'machine-day';

@@ -55,6 +55,7 @@ export function claudeRun({ spec, env, binary, inputs, tokenLogin, conversation 
     conversation,
     readable: spec.readable,
     pin: projectPinOf(spec.parts),
+    holdAgents: spec.holdAgents === true,
   });
   // What the pane runs as it execs on: `env`, the seed shell, then Claude (a first turn is typed only into that chain).
   const execChain = [API_KEY_SEED_SHELL, binary].map(path => path.slice(path.lastIndexOf('/') + 1));

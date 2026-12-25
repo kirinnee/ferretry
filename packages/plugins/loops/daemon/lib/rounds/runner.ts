@@ -98,7 +98,7 @@ import { type DesignDecision, isAnswered, MAX_LAUNCH_FAILURES } from './design-s
 import type { RunStore } from './run-store.ts';
 import type { RoundMoney } from './money-service.ts';
 import type { MoneyDecision } from './money.ts';
-import { DID, OVERTAKEN, type StepOutcome, type WaitReason, waits } from './round-waits.ts';
+import { DID, OVERTAKEN, ROUND_WAITS, type StepOutcome, type WaitReason, waits } from './round-waits.ts';
 
 export interface RunnerDeps {
   readonly money: RoundMoney;
@@ -314,9 +314,13 @@ export const readReviewerGate = async (
   return waiting ? { kind: 'wait', why: 'waiting for the reviewers to send their verdicts' } : { kind: 'ready' };
 };
 
-/** Which wait a refused money question is: unread spend, this run's own idle members, other runs' reserves, or a plain no. */
+/** Which wait a refused money question is. What is left at the end (a stop that is made or saved, a changed spec) is a plain no: that stop itself is told. */
 const moneyWaitReason = (money: Exclude<MoneyDecision, { readonly kind: 'allow' }>): WaitReason => {
-  if (money.unknown === true) return 'spend-unknown';
+  if (money.observeUnknown === true) return 'spend-unknown';
+  if (money.because === 'left-unread') return 'left-unread';
+  if (money.unknown === true) return 'other-unknown';
+  if (money.refusal.kind === 'unknown') return 'task-unread';
+  if (money.refusal.kind === 'later' && money.refusal.scope === undefined) return 'runs-of-day';
   if (money.tightWaits === true) return 'own-idle';
   if (money.refusal.passes === true) return 'others-reserve';
   return 'money-says-no';
@@ -325,6 +329,13 @@ const moneyWaitReason = (money: Exclude<MoneyDecision, { readonly kind: 'allow' 
 export class RoundRunner {
   /** A start whose request id a failed launch burnt, by id: three answers of that kind make the round missed (memory only). */
   readonly #burnt = new Map<string, number>();
+  /** A refusal that cannot clear by waiting (certain), counted per request id: three looks and the round is missed. Memory only, as #burnt. */
+  readonly #certainRefusals = new Map<string, number>();
+  /**
+   * Observed time another refusal (a login or runner away, a pack limit, a timed-out money check) has stood, per request id: a look counts at
+   * most 30 s (a sleeping computer is not time Ferretry watched), and another wait of the seat (the money says no) starts it again.
+   */
+  readonly #refusedSince = new Map<string, { readonly ms: number; readonly at: number }>();
 
   constructor(private readonly deps: RunnerDeps) {}
 
@@ -375,7 +386,8 @@ export class RoundRunner {
     const round = await rounds.latestRound(run.task);
     // Another generation's rows are never read: a restart opens the NEXT round number and starts from the folder as it is.
     if (round === undefined || round.generation !== run.generation) {
-      if ((await this.deps.money.check(run, false)).kind !== 'allow') return waits('money-says-no');
+      const money = await this.deps.money.check(run, false);
+      if (money.kind !== 'allow') return waits(moneyWaitReason(money));
       return await this.open(run, (round?.n ?? 0) + 1, digest);
     }
     // The round was opened under another version of the spec: its checkpoint and verdicts are void.
@@ -384,7 +396,8 @@ export class RoundRunner {
         run,
         'the approved spec changed after this round opened, so its checkpoint and verdicts are void: start the rounds again on the new spec',
       );
-    if ((await this.deps.money.check(run, false)).kind !== 'allow') return waits('money-says-no');
+    const money = await this.deps.money.check(run, false);
+    if (money.kind !== 'allow') return waits(moneyWaitReason(money));
     const step: Step = { run, round, facts, spec, digest };
     switch (round.state) {
       case 'building':
@@ -601,22 +614,18 @@ export class RoundRunner {
   private async mayStart(
     run: RoundRunRow,
     intent: string,
-  ): Promise<
-    | { readonly why: 'money' | 'gate' | 'machine' | 'project'; readonly sentence: string; readonly reason: WaitReason }
-    | undefined
-  > {
+  ): Promise<{ readonly sentence: string; readonly reason: WaitReason } | undefined> {
     const money = await this.deps.money.check(run, true, intent);
-    if (money.kind !== 'allow') return { why: 'money', sentence: money.sentence, reason: moneyWaitReason(money) };
+    if (money.kind !== 'allow') return { sentence: money.sentence, reason: moneyWaitReason(money) };
     const gate = await this.deps.limits.gate(run.project);
-    if (!gate.open) return { why: 'gate', sentence: gate.reason, reason: 'gate-shut' };
+    if (!gate.open) return { sentence: gate.reason, reason: 'gate-shut' };
     const ceiling = this.deps.limits.ceiling(run.project);
     const live = await this.liveRoles();
     if (live.length >= ceiling.machine)
-      return { why: 'machine', sentence: 'the machine is at its limit of live loop ferrets', reason: 'machine-full' };
+      return { sentence: 'this computer is at its limit of live loop ferrets', reason: 'machine-full' };
     if (live.filter(role => role.project === run.project).length >= ceiling.project)
       return {
-        why: 'project',
-        sentence: `project ${run.project} is at its limit of live loop ferrets`,
+        sentence: 'this project is at its limit of live loop ferrets',
         reason: 'project-full',
       };
     return undefined;
@@ -630,13 +639,16 @@ export class RoundRunner {
     const { run } = step;
     const refusal = await this.mayStart(run, intent.requestId);
     if (refusal !== undefined) {
-      await this.tell(
-        step,
-        step.round.visit,
-        // The REASON is part of the key: told once per reason (spend unknown, then halted = two lines), never once per amount.
-        `capacity:${intent.slot}:v${String(intent.visit)}:${refusal.why}`,
-        `Round ${String(step.round.n)}: the ${intent.role} waits to start: ${refusal.sentence}.`,
-      );
+      this.#refusedSince.delete(intent.requestId); // the seat waits for something else: the 45 minutes of a refused start begin again
+      // The record says who is told: a reason that is over in minutes, or that ends in a stop with its own item, is not told to the lead.
+      if (ROUND_WAITS[refusal.reason].told === 'lead')
+        await this.tell(
+          step,
+          step.round.visit,
+          // The REASON is part of the key: told once per reason (spend unknown, then only reserves, then halted = three lines), never once per amount.
+          `capacity:${intent.slot}:v${String(intent.visit)}:${refusal.reason}`,
+          `Round ${String(step.round.n)}: the ${intent.role} waits to start: ${refusal.sentence.replace(/\.$/u, '')}.`,
+        );
       return waits(refusal.reason);
     }
     // After the gate answered, never before: a stop that landed while it was pending launches nothing.
@@ -646,13 +658,11 @@ export class RoundRunner {
     if (intent.role === 'design-reviewer' && !(await this.headIs(run, intent.baseSha))) return OVERTAKEN;
     const prompt = written ?? (await this.deps.ledger.promptOf(intent));
     if (prompt === undefined) {
-      await this.tell(
-        step,
-        step.round.visit,
-        `prompt-missing:${intent.slot}:v${String(intent.visit)}`,
-        `Round ${String(step.round.n)}: the ${intent.role}'s start text is missing, so it cannot start. Stop the rounds and start them again.`,
+      // Nothing can ever wake this: the saved start has no text. The rounds END, and the lead is told why (an end tells the lead).
+      return await this.endedBy(
+        run,
+        `the ${intent.role}'s start text is missing, so it cannot start: start the rounds again`,
       );
-      return waits('prompt-missing');
     }
     const started = await this.deps.ferrets.start({
       requestId: intent.requestId,
@@ -671,10 +681,31 @@ export class RoundRunner {
         role: intent.role,
         reason: refusal,
       });
-      // A REFUSAL is counted apart from a wait for capacity (which said so above and counts nothing): a seat that cannot start
-      // reaches the missed-round path after `MAX_LAUNCH_FAILURES` of them, instead of waiting for ever.
-      if (intent.role === 'design-reviewer' && typeof started.error === 'string')
-        await this.deps.rounds.designs.launchFailed(run);
+      // A refusal that waiting never clears (no such harness, a model that cannot be served, the folder, the state home) is counted: three
+      // looks and the round is missed, for EVERY role. Any other refusal (a login or runner away for two minutes, a pack limit, a timed-out
+      // money check) is told once and tried on every look; a round that has been refused for 45 minutes is missed.
+      const certain = typeof started.error !== 'string' && 'certain' in started.error && started.error.certain === true;
+      if (certain) {
+        const refused = (this.#certainRefusals.get(intent.requestId) ?? 0) + 1;
+        this.#certainRefusals.set(intent.requestId, refused);
+        if (refused >= MAX_LAUNCH_FAILURES)
+          return await this.missed(
+            step,
+            `the ${intent.role} could not be started: ${refusal}`,
+            intent.role === 'design-reviewer',
+          );
+      } else {
+        const now = this.deps.nowMs();
+        const seen = this.#refusedSince.get(intent.requestId);
+        const ms = (seen?.ms ?? 0) + (seen === undefined ? 0 : Math.min(30_000, Math.max(0, now - seen.at)));
+        this.#refusedSince.set(intent.requestId, { ms, at: now });
+        if (ms >= ROUND_TIMES.reviewMs)
+          return await this.missed(
+            step,
+            `the ${intent.role} could not be started for 45 minutes: ${refusal}`,
+            intent.role === 'design-reviewer',
+          );
+      }
       // A start that ran never and burnt its request id answers the same for ever: three looks of it and the round is missed, never a wait.
       const burnt = typeof started.error !== 'string' && 'over' in started.error && started.error.over === true;
       if (burnt) {
@@ -693,8 +724,10 @@ export class RoundRunner {
         `refused:${intent.slot}:v${String(intent.visit)}:${refusedKind(started.error)}`,
         `Round ${String(step.round.n)}: the ${intent.role} could not start: ${refusal}`,
       );
-      return waits(burnt ? 'launch-burnt' : 'start-refused');
+      return waits(burnt ? 'launch-burnt' : certain ? 'start-refused-certain' : 'start-refused');
     }
+    this.#certainRefusals.delete(intent.requestId);
+    this.#refusedSince.delete(intent.requestId);
     // The design reviewer's ONE time limit is stored with its seat: its answer, its expiry and its miss all read this.
     const deadline =
       intent.role === 'design-reviewer' ? this.deps.nowMs() + this.roleMs(run, ROUND_TIMES.reviewMs) : undefined;
@@ -1455,11 +1488,14 @@ export class RoundRunner {
 
 /** The kind of a refused start, so that two different reasons are two lines and the same reason with other figures is one. */
 function refusedKind(
-  error: string | { readonly kind?: string; readonly scope?: string | undefined; readonly over?: true },
+  error:
+    | string
+    | { readonly kind?: string; readonly scope?: string | undefined; readonly over?: true; readonly certain?: true },
 ): string {
   // The money door's refusal says its own kind and scope; the words never decide (two different reasons can share most of a sentence).
   if (typeof error === 'string') return 'other';
   if (error.over === true) return 'over';
+  if (error.certain === true) return 'certain';
   if (error.kind === undefined) return 'other';
   return error.scope === undefined ? error.kind : `${error.kind}:${error.scope}`;
 }
