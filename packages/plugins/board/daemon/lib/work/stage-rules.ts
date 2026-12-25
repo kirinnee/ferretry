@@ -277,6 +277,7 @@ export const stagedWork = (
   }
   const context = phaseContextOf(work.triage, {
     ...specFactsOf(work),
+    unplanned: work.spec?.approved === undefined,
     resumeTo: work.resumeTo ?? null,
     assumptions: discovery.assumptions,
     discoveryOutcome: discovery.outcome,
@@ -284,6 +285,9 @@ export const stagedWork = (
   const moved = moveTo(from, request.stage, context);
   if (!moved.ok) return refuse(`${moved.error.reason} (${moved.error.code})`);
   const to = moved.value;
+  const planned = from === 'work' && to === 'spec';
+  if (planned && (reason ?? '').trim() === '')
+    return refuse(`say why &${task.id} needs a plan after all: fy task stage &${task.id} spec --reason "…"`);
   const unreviewed = review === undefined ? null : reviewRefusal(task, to, review);
   if (unreviewed !== null) return refuse(unreviewed, 'blocked-by');
   // The yes is the gate out of spec: a task reaches plans or work only with an approved spec (`fy task approve`, or the rule that says it needs none).
@@ -329,11 +333,16 @@ export const stagedWork = (
       return refuse(`a ${kindWord(work.kind)} is done after it is built (and proven, when the spec says so)`);
   }
   // A live proof is only ever on a built task, and a move always leaves the stage it stood at: the proof ends with it.
-  const { proof: _ends, resumeTo: _returned, milestones: _old, ownerHold: held, ...rest } = work;
+  const { proof: _ends, resumeTo: _returned, milestones: _old, ownerHold: held, ...kept } = work;
+  // A done its helper signalled was about the change without a plan.
+  const { doneSignalledAt: _signalled, ...unsignalled } = kept;
+  const rest = planned ? unsignalled : kept;
   const parkedFrom = to === 'parked' || to === 'stalled' ? (isPhase(from) ? from : work.resumeTo) : undefined;
   const next: WorkBlock = {
     ...rest,
     stage: to,
+    // Back to its plan it is no quick task any more: it takes a spec, the yes and its rounds like every other.
+    ...(planned ? { triage: withoutQuick(work.triage) } : {}),
     discovery,
     ...(Object.keys(milestones).length === 0 ? {} : { milestones }),
     ...(parkedFrom === undefined ? {} : { resumeTo: parkedFrom }),

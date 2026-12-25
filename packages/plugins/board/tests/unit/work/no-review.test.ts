@@ -339,9 +339,9 @@ describe('no review can run here: what the owner’s press does', () => {
       should(refused).have.property('refused').which.containEql('you have not been shown all of the work');
     }
     should(world.moves).be.empty();
-    // One line for each state of the work, however often he presses.
+    // One line for each newest commit, however often he presses.
     await service.answered(CASE, ACCEPT, 'an2', false);
-    should(world.told).have.length(3);
+    should(world.told).have.length(2);
     should(world.told[0]?.text).containEql('Say built again (`fy task stage F1 built`)');
 
     world.committed = { kind: 'later', why: 'git took too long' };

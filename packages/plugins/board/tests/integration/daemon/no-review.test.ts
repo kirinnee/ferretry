@@ -148,7 +148,11 @@ describe('a task no review can run for', () => {
     const w = await world();
     await w.build();
     w.head.sha = 'b'.repeat(40);
-    await expect(w.press('accept', 'click-1')).rejects.toThrow('have not been shown all of the work');
+    const refused = await w.press('accept', 'click-1').then(
+      () => 'taken',
+      (error: unknown) => String(error),
+    );
+    expect(refused).toContain('have not been shown all of the work');
     expect((await w.task())?.work?.stage).toBe('work');
     expect(w.items().map(item => item.state)).toEqual(['open']);
     await w.build();
