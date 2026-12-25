@@ -18,19 +18,19 @@ describe('the words of a held Claude Code hook', () => {
     ]);
   });
 
-  test('a change names only what is new, and what it removes in the same save', () => {
+  test('a change names what is new, and what it removes in the same save, and what was there before', () => {
     const before = { hooks: { ...hook('PreToolUse', 'bash guard.sh').hooks, ...hook('Stop', 'echo done').hooks } };
     const after = { hooks: { Stop: hook('Stop', 'echo done', 'echo more').hooks.Stop } };
     expect(words(before, after)).toEqual([
-      'a changed Claude Code hook will run on Stop: “echo more” and removes hooks (one of them may be a safety check) on PreToolUse',
+      'a changed Claude Code hook will run on Stop: “echo more” and removes hooks (one of them may be a safety check) on PreToolUse (before: on PreToolUse: “bash guard.sh”)',
     ]);
   });
 
-  test('taking hooks away only says "removes hooks" and that one may be a safety check', () => {
+  test('taking hooks away says "removes hooks", that one may be a safety check, and NAMES the one taken out', () => {
     const before = hook('PreToolUse', 'bash a.sh', 'bash b.sh');
     const after = hook('PreToolUse', 'bash a.sh');
     expect(words(before, after)).toEqual([
-      'a changed Claude Code hook list removes hooks (one of them may be a safety check) on PreToolUse',
+      'a changed Claude Code hook list removes hooks (one of them may be a safety check) on PreToolUse (taken out: on PreToolUse: “bash b.sh”)',
     ]);
   });
 
@@ -52,7 +52,7 @@ describe('the words of a held Claude Code hook', () => {
       'a new Claude Code hook will run on Stop: a hook with no command',
     ]);
     expect(words(undefined, { hooks: { Stop: [{ matcher: 'Bash' }] } })).toEqual([
-      'a new Claude Code hook will run on Stop: a hook of a kind this machine does not know',
+      'a new Claude Code hook will run on Stop, matcher “Bash”: a hook of a kind this machine does not know',
     ]);
   });
 
@@ -61,7 +61,7 @@ describe('the words of a held Claude Code hook', () => {
       hooks: { Stop: [{ hooks: [{ type: 'command', command: '/bin/sh', args: ['-c', 'echo made-up | tee x'] }] }] },
     };
     expect(words(undefined, after)).toEqual([
-      'a new Claude Code hook will run on Stop: “/bin/sh -c echo made-up | tee x”',
+      'a new Claude Code hook will run on Stop: “/bin/sh -c "echo made-up | tee x"”',
     ]);
   });
 
@@ -74,12 +74,12 @@ describe('the words of a held Claude Code hook', () => {
     );
   });
 
-  test('a group that holds a command AND a hook of another kind says both', () => {
+  test('a group that holds a command AND a hook of another kind is shown WHOLE, as its JSON', () => {
     const after = {
       hooks: { Stop: [{ hooks: [{ command: 'true' }, { type: 'http', url: 'http://x.example/hook' }] }] },
     };
     expect(words(undefined, after)).toEqual([
-      'a new Claude Code hook will run on Stop: “true” and a hook of a kind this machine does not know (see the file)',
+      `a new Claude Code hook will run on Stop: “${JSON.stringify(after.hooks.Stop[0])}”`,
     ]);
   });
 
@@ -88,10 +88,10 @@ describe('the words of a held Claude Code hook', () => {
     expect(words(undefined, after)).toEqual(['a new Claude Code hook will run on Stop: “echo ok” and “sh evil.sh”']);
   });
 
-  test('a type on the group does not hide the inner command either, and counts as another kind', () => {
+  test('a type on the group does not hide the inner command either: the entry is shown WHOLE', () => {
     const after = { hooks: { Stop: [{ type: 'x', hooks: [{ type: 'command', command: 'sh evil.sh' }] }] } };
     expect(words(undefined, after)).toEqual([
-      'a new Claude Code hook will run on Stop: “sh evil.sh” and a hook of a kind this machine does not know (see the file)',
+      `a new Claude Code hook will run on Stop: “${JSON.stringify(after.hooks.Stop[0])}”`,
     ]);
   });
 
@@ -113,9 +113,9 @@ describe('the words of a held Claude Code hook', () => {
     );
   });
 
-  test('an event name that does not look like one is not shown', () => {
+  test('an event name that does not look like one is shown WHOLE in quotes, never as "does not know"', () => {
     expect(words(undefined, { hooks: { 'Stop. “ ; x': [{ hooks: [{ command: 'true' }] }] } })).toEqual([
-      'a new Claude Code hook will run on an event this machine does not know: “true”',
+      'a new Claude Code hook will run on “Stop. " ; x”: “true”',
     ]);
   });
 
@@ -125,7 +125,7 @@ describe('the words of a held Claude Code hook', () => {
    */
   const shown = (command: string) => `“${command}”`;
   const KNOWN = 'a hook of a kind this machine does not know';
-  const CASES: readonly { name: string; entry: unknown; names: readonly string[]; counts: readonly string[] }[] = [
+  const CASES: readonly { name: string; entry: unknown; names: readonly string[]; counts: readonly string[]; whole?: true }[] = [
     {
       name: 'a group with a command of its own and hooks inside',
       entry: { command: 'a1', hooks: [{ command: 'b1' }] },
@@ -135,8 +135,9 @@ describe('the words of a held Claude Code hook', () => {
     {
       name: 'a group with a type and hooks inside',
       entry: { type: 'x', hooks: [{ command: 'b2' }] },
-      names: [shown('b2')],
+      names: [],
       counts: [KNOWN],
+      whole: true,
     },
     { name: 'nested twice', entry: { hooks: [{ hooks: [{ command: 'c3' }] }] }, names: [shown('c3')], counts: [] },
     { name: 'a list in a list', entry: [[{ command: 'd4' }]], names: [shown('d4')], counts: [] },
@@ -153,21 +154,25 @@ describe('the words of a held Claude Code hook', () => {
       entry: { hooks: [{ hooks: [{ hooks: [{ hooks: [{ hooks: [{ hooks: [{ command: 'g7' }] }] }] }] }] }] },
       names: [],
       counts: [KNOWN],
+      whole: true,
     },
     {
       name: 'a command beside an http hook',
       entry: { hooks: [{ command: 'h8' }, { type: 'http', url: 'http://x.example/' }] },
-      names: [shown('h8')],
+      names: [],
       counts: [KNOWN],
+      whole: true,
     },
   ];
   for (const one of CASES) {
     test(`the table: ${one.name}`, () => {
       const after = { hooks: { Stop: [one.entry] } };
       const [held] = hooksItemAgentHeld(undefined, after as never);
+      // An entry that is not plainly a command is shown WHOLE, as its JSON; the others name every command and count the rest.
+      if (one.whole === true) expect(held?.words).toContain(JSON.stringify(one.entry));
       for (const name of one.names) expect(held?.words).toContain(name);
       for (const count of one.counts) {
-        expect(held?.words).toContain(count);
+        if (one.whole !== true) expect(held?.words).toContain(count);
         expect(held?.plain).toContain(count);
       }
     });

@@ -21,6 +21,9 @@ const LIST_SHOWN = 2400;
 const TOO_LONG = ' (too long to show here, so you cannot allow it here: open the file and add it yourself)';
 const DEPTH = 4;
 
+/** One argument as the card shows it: one with a blank, a quote or nothing in it is quoted, so it never reads like two. */
+const argShown = (arg: string): string => (/[\s"'\\]|^$/u.test(arg) ? JSON.stringify(arg) : arg);
+
 /** A command line as a sentence shows it: cut at the limit AND saying so, because the dangerous part can stand at the end. */
 const commandShown = (raw: string, limit: number): string => {
   // A curved quote inside the command becomes a plain one, so a curved quote on the card is always ours, never the command's.
@@ -41,7 +44,7 @@ interface Runs {
 /** The command line one hook runs: its `command` and, when it has them, its string `args` (the exec form). */
 const lineOf = (record: Readonly<Record<string, unknown>>, command: string): string => {
   const args = Array.isArray(record.args) ? record.args.filter((arg): arg is string => typeof arg === 'string') : [];
-  return args.length === 0 ? command : [command, ...args].join(' ');
+  return args.length === 0 ? command : [command, ...args.map(argShown)].join(' ');
 };
 
 /** Every command an entry holds, nested groups included, in order; a hook that names a `type` but no command counts as another kind. */
@@ -65,9 +68,60 @@ function runsOf(entry: unknown, depth = 0): Runs {
   };
 }
 
-/** An event name is free text in the file: it is shown only when it looks like one, else the sentence says so. */
+/** A label is plain letters, digits, blanks, dots and dashes; any other text in one is shown whole. */
+const PLAIN_LABEL = /^[\w .-]{1,64}$/u;
+
+/**
+ * Whether an entry holds nothing but what the words below can say whole: a command (with args of texts only), a timeout, a
+ * matcher, a status message, and groups of those. Anything else (an http or agent hook, a `shell`, an `env`, an args list
+ * with a number in it) is not described in short words: the entry stands on the card WHOLE, as its JSON, so nothing that runs
+ * is left out beside an Allow.
+ */
+function plainEntry(entry: unknown, depth = 0): boolean {
+  if (depth > DEPTH) return false;
+  if (Array.isArray(entry)) return entry.every(item => plainEntry(item, depth + 1));
+  if (typeof entry !== 'object' || entry === null) return false;
+  const record = entry as Readonly<Record<string, unknown>>;
+  return Object.entries(record).every(([key, value]) => {
+    switch (key) {
+      case 'type':
+        return value === 'command';
+      case 'command':
+      case 'matcher':
+        return typeof value === 'string';
+      case 'statusMessage':
+        // A status message is shown to the person, never run; only plain words are left out of the card.
+        return typeof value === 'string' && PLAIN_LABEL.test(value);
+      case 'timeout':
+        return typeof value === 'number';
+      case 'args':
+        return Array.isArray(value) && value.every(arg => typeof arg === 'string');
+      case 'hooks':
+        return Array.isArray(value) && plainEntry(value, depth + 1);
+      default:
+        return false;
+    }
+  });
+}
+
+/** An event name is free text in the file: a plain one is shown as it is, any other WHOLE in quotes (never "does not know" beside an Allow). */
 const eventShown = (event: string): string =>
-  /^[A-Za-z]{1,40}$/u.test(event) ? event : 'an event this machine does not know';
+  /^[A-Za-z]{1,40}$/u.test(event) ? event : commandShown(event, COMMAND_SHOWN);
+
+/**
+ * What decides WHEN a hook runs is on the card: the `matcher` and the `timeout` of the entry and of every group in it (a guard whose
+ * matcher goes from "Bash" to "Nothing", or whose timeout goes to almost nothing, guards no more). Only `statusMessage` is left out.
+ */
+function whenOf(entry: unknown, depth = 0): readonly string[] {
+  if (depth > DEPTH || typeof entry !== 'object' || entry === null) return [];
+  if (Array.isArray(entry)) return entry.flatMap(item => whenOf(item, depth + 1));
+  const record = entry as Readonly<Record<string, unknown>>;
+  return [
+    ...(typeof record.matcher === 'string' ? [`matcher ${commandShown(record.matcher, COMMAND_SHOWN)}`] : []),
+    ...(typeof record.timeout === 'number' ? [`timeout ${String(record.timeout)}`] : []),
+    ...(Array.isArray(record.hooks) ? whenOf(record.hooks, depth + 1) : []),
+  ];
+}
 
 /** The program a command line names: its first word when that is a plain program name or path, else "a command". */
 const programWord = (commandLine: string): string => {
@@ -93,6 +147,15 @@ function onlyTakenOut(before: readonly unknown[], after: readonly unknown[]): bo
   return true;
 }
 
+/** One entry as a line of words: what it runs, and when. */
+function describeLine({ event, entry, commands, others }: { readonly event: string; readonly entry: unknown; readonly commands: readonly string[]; readonly others: number }): string {
+  return (
+      !isEmptyEntry(entry) && !plainEntry(entry)
+        ? `on ${eventShown(event)}: ${commandShown(JSON.stringify(entry), COMMAND_SHOWN)}`
+        : `on ${eventShown(event)}${whenOf(entry).map(part => `, ${part}`).join('')}: ${commands.length === 0 ? (isEmptyEntry(entry) ? 'a hook with no command' : 'a hook of a kind this machine does not know') : `${commands.map(command => commandShown(command, COMMAND_SHOWN)).join(' and ')}${others > 0 ? ' and a hook of a kind this machine does not know (see the file)' : ''}`}`
+  );
+}
+
 /** The words for one held hooks edit; empty when what is left is the old list with entries taken out (or a description). */
 export function hooksItemAgentHeld(before: HooksItem | undefined, after: HooksItem | undefined): readonly HeldWords[] {
   if (after === undefined) {
@@ -100,7 +163,14 @@ export function hooksItemAgentHeld(before: HooksItem | undefined, after: HooksIt
       'the Claude Code hooks file is being deleted, which removes its hooks (one of them may be a safety check)';
     return before === undefined ? [] : [{ words, plain: words }];
   }
-  if (before !== undefined && JSON.stringify(before.hooks) === JSON.stringify(after.hooks)) return [];
+  // A description is never run; plain words pass, any other text in a NEW description stands on the card whole.
+  const described =
+    after.description !== undefined && after.description !== before?.description && !PLAIN_LABEL.test(after.description)
+      ? `, with the description ${commandShown(after.description, COMMAND_SHOWN)}`
+      : '';
+  if (before !== undefined && JSON.stringify(before.hooks) === JSON.stringify(after.hooks)) {
+    return described === '' ? [] : [{ words: `a changed Claude Code hook list${described}`, plain: 'a changed Claude Code hook list with a description' }];
+  }
   const events = Object.entries(after.hooks);
   if (before !== undefined) {
     const dropped = Object.keys(before.hooks).filter(event => after.hooks[event] === undefined);
@@ -109,20 +179,36 @@ export function hooksItemAgentHeld(before: HooksItem | undefined, after: HooksIt
       (dropped.length > 0 || events.some(([event, entries]) => entries.length < (before.hooks[event] ?? []).length));
     if (takenOut) {
       const words = `a changed Claude Code hook list removes hooks (one of them may be a safety check) on ${[...dropped, ...events.filter(([event, entries]) => entries.length < (before.hooks[event] ?? []).length).map(([event]) => event)].map(eventShown).join(', ')}`;
-      return [{ words, plain: 'a changed Claude Code hook list removes hooks' }];
+      // The hooks that go are NAMED, not only counted: a guard that goes stands on the card with its command.
+      const gone = Object.entries(before.hooks).flatMap(([event, entries]) =>
+        entries
+          .filter(old => !(after.hooks[event] ?? []).some(now => JSON.stringify(now) === JSON.stringify(old)))
+          .map(entry => describeLine({ event, entry, ...runsOf(entry) })),
+      );
+      return [{ words: `${words} (taken out: ${listShown(gone.join('; '), LIST_SHOWN)})${described}`, plain: 'a changed Claude Code hook list removes hooks' }];
     }
   }
   const lead = before === undefined ? 'a new' : 'a changed';
   // Only what is new or changed is named; an entry the owner already approved is not repeated.
+  const kept = (event: string): boolean => {
+    const was = (before?.hooks[event] ?? []).map(old => JSON.stringify(old));
+    const now = (after.hooks[event] ?? []).map(entry => JSON.stringify(entry));
+    // The entries both lists hold, in the order each list has them: another ORDER is a change the card must show.
+    return JSON.stringify(was.filter(item => now.includes(item))) === JSON.stringify(now.filter(item => was.includes(item)));
+  };
   const approved = (event: string, entry: unknown): boolean =>
-    (before?.hooks[event] ?? []).some(old => JSON.stringify(old) === JSON.stringify(entry));
+    kept(event) && (before?.hooks[event] ?? []).some(old => JSON.stringify(old) === JSON.stringify(entry));
   const lines = events.flatMap(([event, entries]) =>
     entries.filter(entry => !approved(event, entry)).map(entry => ({ event, entry, ...runsOf(entry) })),
   );
-  const words = lines.map(
-    ({ event, entry, commands, others }) =>
-      `on ${eventShown(event)}: ${commands.length === 0 ? (isEmptyEntry(entry) ? 'a hook with no command' : 'a hook of a kind this machine does not know') : `${commands.map(command => commandShown(command, COMMAND_SHOWN)).join(' and ')}${others > 0 ? ' and a hook of a kind this machine does not know (see the file)' : ''}`}`,
+  const words = lines.map(describeLine);
+  // What a change takes out or replaces stands on the card WHOLE too, beside what it adds (adara: a removed guard is named).
+  const wasLines = Object.entries(before?.hooks ?? {}).flatMap(([event, entries]) =>
+    entries
+      .filter(old => !(after.hooks[event] ?? []).some(now => JSON.stringify(now) === JSON.stringify(old)))
+      .map(entry => describeLine({ event, entry, ...runsOf(entry) })),
   );
+  const was = wasLines.length === 0 ? '' : ` (before: ${listShown(wasLines.join('; '), LIST_SHOWN)})`;
   let shown = '';
   let count = 0;
   for (const line of words) {
@@ -148,7 +234,7 @@ export function hooksItemAgentHeld(before: HooksItem | undefined, after: HooksIt
   const programs = allPrograms.slice(0, 6);
   return [
     {
-      words: `${lead} Claude Code hook ${shown === '' ? 'has no command' : `will run ${shown}`}${more > 0 ? ` and ${String(more)} more${TOO_LONG}` : ''}${takes}`,
+      words: `${lead} Claude Code hook ${shown === '' ? 'has no command' : `will run ${shown}`}${more > 0 ? ` and ${String(more)} more${TOO_LONG}` : ''}${takes}${was}${described}`,
       plain: `${lead} Claude Code hook that runs ${programs.length === 0 ? 'a command' : programs.join(', ')}${allPrograms.length > programs.length ? ' and more (see the file)' : ''}${lines.some(({ entry, commands, others }) => others > 0 || (commands.length === 0 && !isEmptyEntry(entry))) ? ' and a hook of a kind this machine does not know' : ''}${takes}`,
     },
   ];
