@@ -61,7 +61,7 @@ export default {
       if (machine?.shedOptional === true) return 'the machine is overloaded';
       if (act === 'restart' && (machine === undefined || machine.holdStarts))
         return 'the machine holds starts or its reading is unavailable';
-      return await liveGate(
+      const __r = await liveGate(
         {
           ferret: async ferret => {
             const found = await ferrets.get(ferret as FerretId);
@@ -90,6 +90,8 @@ export default {
         act,
         episode,
       );
+      if (act === 'nudge') console.error('PKDBG GATE', id, nowMs(), JSON.stringify(__r));
+      return __r;
     };
     const stuckLadder = new WardenStuckLadder({
       remedies: {

@@ -149,6 +149,7 @@ function register({
           endedAt: reading.endedAt!,
           confirm: authority.confirm,
         });
+        console.error('PKDBG LADDER', reading.id, nowMs(), 'receipt=' + JSON.stringify(pass.receipt), 'act=' + JSON.stringify(pass.act));
         if (pass.receipt === undefined || pass.act?.outcome === 'failed') throw new Error('ladder refused pick-up');
       } else {
         if (!(await authority.confirm())) throw new Error('pick-up admission refused');
