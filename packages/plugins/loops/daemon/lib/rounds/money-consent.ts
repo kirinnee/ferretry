@@ -24,7 +24,7 @@ export function requireMoneyConsent(
         summary:
           ferret === undefined
             ? `Allow another run with up to $${consent.amountUsd.toFixed(2)}.`
-            : `Take ${ferret} out of this run and end its money limit.`,
+            : 'Take this ferret out of this run and end its money limit.',
       },
     });
 }

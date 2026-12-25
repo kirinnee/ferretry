@@ -259,6 +259,6 @@ test('W-2: the recovery says whether the lead has ended, so the card can say who
   w.records.set(w.run.lead, { ...(record as object), state: 'stopped' } as never);
   expect((await w.recovery.read(w.stop.key)).runs[0]?.lead).toMatchObject({ ended: true });
   expect(moneyLeadEndedSentence('Invented lead')).toBe(
-    'The lead Invented lead has ended. Write to it: your message starts it again.',
+    'Invented lead led this task and has ended. Send Invented lead a message: that starts it again.',
   );
 });

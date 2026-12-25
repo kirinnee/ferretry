@@ -187,7 +187,9 @@ export function ferretsAdapter(ferrets: FerretsApi, nowMs: () => number): RoundF
         : err(
             'money' in started.error && started.error.money !== undefined
               ? { ...started.error.money, sentence: started.error.reason }
-              : started.error.reason,
+              : 'over' in started.error && started.error.over === true
+                ? { over: true as const, sentence: started.error.reason }
+                : started.error.reason,
           );
     },
     standing: async (ferret): Promise<RoleStanding> => {
