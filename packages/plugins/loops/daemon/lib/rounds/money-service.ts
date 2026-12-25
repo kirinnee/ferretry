@@ -24,6 +24,8 @@ import { ApiError } from '@ferretry/kernel/contract';
 import type { MoneyConsent, MoneySnapshot } from '../../../contract/money.ts';
 import type { MoneyNext } from '../../../contract/money-words.ts';
 import { moneyHoldSentence, SPEC_MONEY_RECOVERY } from './money-words.ts';
+import { LoopsStoreError } from '../store.ts';
+import { BLIND_STOP_SENTENCE, BlindWatch, blindKey, type BlindItem, type KnownRun } from './money-blind.ts';
 import { moneySettingsCardSentence } from '../../../contract/money-words.ts';
 
 export interface RoundMoney {
@@ -55,6 +57,8 @@ export interface MoneyServiceDeps {
   readonly stopRun: (run: RoundRunRow, sentence: string) => Promise<void>;
   readonly tell: (stops: readonly MoneyStop[]) => Promise<void>;
   readonly warn: (what: string, detail: Readonly<Record<string, string>>) => void;
+  /** Raises an item from memory when Loops cannot save (money-blind.ts); absent in a daemon without Asks. */
+  readonly raise?: (item: BlindItem) => Promise<void>;
 }
 
 /** Time between two looks counts at most this long: a sleeping computer is not time Ferretry watched (docs/loops-money.md). */
@@ -103,6 +107,15 @@ const MONEY_LIVE_WAIT_MS = ROUND_TIMES.reviewMs;
 /** How long a call to another plugin (Usage, Ferrets, the Board) may take inside a look: no answer reads as "unread" for that run only. */
 const READ_BOUND_MS = 5_000;
 
+/** One run whose own check or save fails for this long, while the other runs are fine, gets its own stop. */
+const FAILING_RUN_MS = 5 * 60_000;
+
+/** One call of tick() waits for its look at most this long (less than the job's 15 s beat); the look goes on by itself. */
+const TICK_WAIT_MS = 10_000;
+
+/** A look that is not finished after this long is given up and the next begins: longer than the longest honest look, one number. */
+const LOOK_GIVE_UP_MS = 60_000;
+
 /** How long one step may hold the money lane while it does not answer. */
 const LANE_HOLD_MS = 15_000;
 /** How long one settlement may hang before a new one of the same key is let in. */
@@ -110,8 +123,23 @@ const SETTLEMENT_STUCK_MS = 5 * 60_000;
 
 export class MoneyService implements RoundMoney {
   #tail: Promise<unknown> = Promise.resolve();
-  #tick: Promise<void> | undefined;
+  /** Per run: the beat total (see `beat`) when its spend was last unknown. */
   readonly #lastUnknownObservation = new Map<string, number>();
+  #beatTotal = 0;
+  /** The first look after the start asks Ferrets what an earlier blind watch stopped; later looks never do (ordinary work is not a blind stop). */
+  #scanned = false;
+  /** The last good look: in memory (the database cannot be asked while blind) and as last written (at most once a minute). */
+  #goodLookAt: number | undefined;
+  #goodLookWrittenAt: number | undefined;
+  /** What the first look after the start found stored: read BEFORE this start writes its own. */
+  #storedGoodLook: number | undefined;
+  /** The last thing a look could not do: the item says what the database said (a full disk, a file of another version), not "restart". */
+  #lastFailure: unknown;
+  /** Runs whose own check or save fails look after look: the beat total at their first failure. One bad run never blinds the others. */
+  readonly #runFailing = new Map<string, number>();
+  readonly #runFailStopped = new Set<string>();
+  #lastBeatAt: number | undefined;
+  #current: { readonly startedAt: number; abandoned: boolean; promise: Promise<void> } | undefined;
   /** Looks in a row that found a figure of the run's own task old, and when the last one was counted (a look is every 15 s: door asks in between do not count). */
   readonly #staleLooks = new Map<string, { count: number; at: number }>();
   readonly #lastClosingObservation = new Map<string, number>();
@@ -131,6 +159,8 @@ export class MoneyService implements RoundMoney {
   readonly #source;
   #seeded = false;
   #repairBatch: readonly Promise<void>[] = [];
+  readonly #known = new Map<string, KnownRun>();
+  readonly #blind: BlindWatch;
 
   private readonly deps: MoneyServiceDeps;
 
@@ -166,6 +196,18 @@ export class MoneyService implements RoundMoney {
       },
     });
     const deps = this.deps;
+    this.#blind = new BlindWatch({
+      nowMs: () => deps.nowMs(),
+      ferrets: deps.ferrets,
+      after: (ms, fire) => deps.after(ms, fire),
+      stopRun: async (run, sentence) => await deps.stopRun(run, sentence),
+      // Read at the time of the call: what a host or a test sets on the deps later is still seen.
+      raise: async item => {
+        if (given.raise === undefined) throw new Error('no way to raise an item is wired');
+        await given.raise(item);
+      },
+      warn: (what, detail) => deps.warn(what, detail),
+    });
     this.#source = moneySource({
       nowMs: () => deps.nowMs(),
       usage: deps.usage,
@@ -454,6 +496,9 @@ export class MoneyService implements RoundMoney {
     settleTight = false,
     seat?: string,
   ): Promise<MoneyDecision> {
+    // A run whose decided stop waits for the database is not decided again: one key, one item, one pending, however long it takes.
+    const waiting = this.#blind.pendingFor(run);
+    if (waiting !== undefined) return refused(waiting.stop.sentence, { kind: 'unknown' });
     const saved = await this.deps.store.run(run.task, run.generation);
     if (saved?.stopKey !== null && saved?.stopKey !== undefined) {
       const stop = (await this.deps.store.stops()).find(each => each.key === saved.stopKey);
@@ -479,19 +524,30 @@ export class MoneyService implements RoundMoney {
       run.state === 'active' &&
       settingsFile === undefined
     ) {
-      if (saved.allowedLimits === null)
-        await this.deps.store.rememberRun(run, facts.specDigest, facts.specVersion, limits);
-      // Every good read of the SAME approved spec refreshes the two stored amounts, so a confirmed raise and a cut both survive a Board fault.
-      else if (facts.specApproved && saved.allowedLimits !== JSON.stringify(runMoneyLimits(limits)))
-        await this.deps.store.setAllowedLimits(run, limits);
+      // A refresh that cannot be written never ends the check: the amounts already saved judge this look (money-blind.ts).
+      try {
+        if (saved.allowedLimits === null)
+          await this.deps.store.rememberRun(run, facts.specDigest, facts.specVersion, limits);
+        // Every good read of the SAME approved spec refreshes the two stored amounts, so a confirmed raise and a cut both survive a Board fault.
+        else if (facts.specApproved && saved.allowedLimits !== JSON.stringify(runMoneyLimits(limits)))
+          await this.deps.store.setAllowedLimits(run, limits);
+      } catch (error) {
+        this.#blind.warnOnce('refresh', 'the saved limits of a run could not be refreshed; the saved ones judge', {
+          task: run.task,
+          error: String(error),
+        });
+      }
     }
     const now = this.deps.nowMs();
     const reading =
       provided ?? (await this.readMoney([run], excluding === undefined ? undefined : { id: excluding, run }));
     const { zone, day, sessions } = reading;
     const key = `${run.task}:${String(run.generation)}`;
+    const beats = this.beat();
     const last = this.#lastUnknownObservation.get(key);
-    const elapsed = (saved?.unknownMs ?? 0) + (last === undefined ? 0 : Math.min(MAX_LOOK_MS, Math.max(0, now - last)));
+    // Unknown spend adds up the SAME beats as blindness (30 seconds at most each), not the time between two looks: a look that takes a
+    // minute because nothing answers must not make five minutes into ten.
+    const elapsed = (saved?.unknownMs ?? 0) + (last === undefined ? 0 : Math.max(0, beats - last));
     const unknown =
       zone === undefined || facts === undefined
         ? [
@@ -560,10 +616,18 @@ export class MoneyService implements RoundMoney {
       if (now - since >= MONEY_LIVE_WAIT_MS) decision = ask(true);
     } else if (settleTight && (decision.kind === 'allow' || decision.unknown !== true)) this.#tightSince.delete(key);
     const missing = decision.kind !== 'allow' && decision.observeUnknown === true;
-    if (missing) this.#lastUnknownObservation.set(key, now);
+    if (missing) this.#lastUnknownObservation.set(key, beats);
     else this.#lastUnknownObservation.delete(key);
     if (saved !== undefined && (missing ? elapsed : 0) !== saved.unknownMs)
-      await this.deps.store.unknown(run, missing ? elapsed : 0);
+      // A figure that cannot be written never stops the decision that follows (a run that was unknown a look ago and is at $3.10 now).
+      try {
+        await this.deps.store.unknown(run, missing ? elapsed : 0);
+      } catch (error) {
+        this.#blind.warnOnce('unknown-time', 'how long a run was unknown could not be saved; the check goes on', {
+          task: run.task,
+          error: String(error),
+        });
+      }
     if (decision.kind === 'stop' && persistStop) {
       const scope = decision.bound?.scope ?? 'unknown';
       const subject =
@@ -590,39 +654,58 @@ export class MoneyService implements RoundMoney {
         );
       const affected: RoundRunRow[] = [];
       for (const each of candidates) {
-        const saved = await this.deps.store.run(each.task, each.generation);
-        if (saved !== undefined && saved.stopKey === null) affected.push(each);
+        let saved: Awaited<ReturnType<MoneyStore['run']>>;
+        try {
+          saved = await this.deps.store.run(each.task, each.generation);
+        } catch {
+          // Unreadable: it is still a run that must stop. The write below says whether it can be recorded.
+          affected.push(each);
+          continue;
+        }
+        if (saved === undefined) {
+          // Never saved (the save failed): it is decided on, so it is stopped; the record is written when the database is back.
+          affected.push(each);
+          continue;
+        }
+        if (saved.stopKey === null) affected.push(each);
       }
       // Refused starts/questions create no stop history or Inbox item without an active run to stop.
       if (affected.length === 0) return decision;
-      await this.deps.store.stop(
-        {
-          key: stopKey,
-          scope,
-          subject,
-          dayStart: day?.startMs ?? 0,
-          sentence: decision.sentence,
-          at: now,
-          runs: affected.map(each => ({
-            task: each.task,
-            generation: each.generation,
-            folder: each.config.folder,
-            ...(each.task === run.task && facts?.title !== undefined ? { title: facts.title } : {}),
-          })),
-          resetsAtMs: day?.endMs ?? now,
-          timeZone: zone ?? this.deps.hostTimeZone(),
-          ...(decision.because === undefined ? {} : { because: decision.because }),
-          ...(decision.ferrets === undefined ? {} : { ferrets: decision.ferrets }),
-          ...(decision.bound === undefined
-            ? {}
-            : {
-                setBy: decision.bound.limit.setBy,
-                usedUsd: decision.bound.usedUsd,
-                limitUsd: decision.bound.limit.value,
-              }),
-        },
-        affected,
-      );
+      const stopRecord: MoneyStop = {
+        key: stopKey,
+        scope,
+        subject,
+        dayStart: day?.startMs ?? 0,
+        sentence: decision.sentence,
+        at: now,
+        runs: affected.map(each => ({
+          task: each.task,
+          generation: each.generation,
+          folder: each.config.folder,
+          ...(each.task === run.task && facts?.title !== undefined ? { title: facts.title } : {}),
+        })),
+        resetsAtMs: day?.endMs ?? now,
+        timeZone: zone ?? this.deps.hostTimeZone(),
+        ...(decision.because === undefined ? {} : { because: decision.because }),
+        ...(decision.ferrets === undefined ? {} : { ferrets: decision.ferrets }),
+        ...(decision.bound === undefined
+          ? {}
+          : {
+              setBy: decision.bound.limit.setBy,
+              usedUsd: decision.bound.usedUsd,
+              limitUsd: decision.bound.limit.value,
+            }),
+      };
+      try {
+        for (const each of affected)
+          if ((await this.deps.store.run(each.task, each.generation)) === undefined)
+            await this.deps.store.rememberRun(each);
+        await this.deps.store.stop(stopRecord, affected);
+      } catch (error) {
+        // DECIDED but not written: it is REMEMBERED here, and carried out after the look's runs (members, run and the item raised from
+        // memory under the key the record will have), in every look, until the database takes it (settleBlind). Nothing waits in the lane.
+        this.#blind.remember({ stop: stopRecord, affected }, error);
+      }
     }
     return decision;
   }
@@ -633,6 +716,9 @@ export class MoneyService implements RoundMoney {
     let admitted = false;
     try {
       return await this.one(async () => {
+        // Blind (money-blind.ts): nothing can be decided, so nothing starts. The auto-resume pass asks again every 15 seconds.
+        if (this.#blind.isBlind)
+          return { allow: false, sentence: BLIND_STOP_SENTENCE, refusal: { kind: 'unknown', passes: true } };
         await this.seed();
         if (input.signal.aborted) return { allow: false, sentence: 'The money check timed out; nothing was started.' };
         if (input.run.home !== undefined && this.deps.home !== undefined && input.run.home !== this.deps.home) {
@@ -795,7 +881,12 @@ export class MoneyService implements RoundMoney {
   async snapshot(task: string): Promise<MoneySnapshot> {
     const run = await this.deps.runs.get(task);
     if (run === undefined) throw new ApiError(404, 'This task has no run.', 'not-found');
-    const facts = await this.deps.facts(task);
+    const facts = await bounded(
+      this.deps.after,
+      READ_BOUND_MS,
+      'the task’s facts',
+      async () => await this.deps.facts(task),
+    );
     if (facts === undefined) throw new ApiError(409, 'The current spec could not be read.', 'version-conflict');
     const version = facts.specVersion ?? Number(/^([1-9][0-9]*):/u.exec(facts.specDigest ?? '')?.[1]);
     if (!Number.isSafeInteger(version) || version < 1)
@@ -904,7 +995,12 @@ export class MoneyService implements RoundMoney {
       const saved = await this.deps.store.run(task, run.generation);
       if (saved?.stopKey === null || saved?.stopKey === undefined)
         throw new ApiError(409, 'This run has no money hold to allow.', 'conflict');
-      const facts = await this.deps.facts(task);
+      const facts = await bounded(
+        this.deps.after,
+        READ_BOUND_MS,
+        'the task’s facts',
+        async () => await this.deps.facts(task),
+      );
       if (facts === undefined) throw new ApiError(503, 'The task could not be read.', 'unavailable');
       if (!facts.specApproved)
         throw new ApiError(409, 'Approve the current spec before allowing more money.', 'version-conflict');
@@ -939,17 +1035,112 @@ export class MoneyService implements RoundMoney {
       );
     });
     const found = await this.deps.ferrets.get(ferret as FerretId);
-    if (found?.loopRunUnreadable || (found?.loopRun?.task === task && found.loopRun.generation === consent.generation))
-      await this.deps.ferrets.setLoopRun?.(found.id, undefined);
+    if (
+      found?.loopRunUnreadable ||
+      (found?.loopRun?.task === task && found.loopRun.generation === consent.generation)
+    ) {
+      const id = found.id;
+      await bounded(
+        this.deps.after,
+        READ_BOUND_MS,
+        'the run stamp',
+        async () => await this.deps.ferrets.setLoopRun?.(id, undefined),
+      );
+    }
   }
 
   /** Queue order: snapshot/decide in the money queue, release it, THEN enter any Ferrets lifecycle queue. */
   async tick(): Promise<void> {
-    if (this.#tick !== undefined) return await this.#tick;
-    this.#tick = this.tickOnce().finally(() => {
-      this.#tick = undefined;
-    });
-    return await this.#tick;
+    // The job's own beat: it counts whether or not a look is running, so a look that hangs cannot stop the count.
+    const blind = this.#blind.beat();
+    this.beat();
+    const now = this.deps.nowMs();
+    let mine = this.#current;
+    if (mine !== undefined && !mine.abandoned && now - mine.startedAt >= LOOK_GIVE_UP_MS) {
+      // A look that is not finished after the fixed time counts as NOT finished: it is given up (a late answer of it writes no
+      // figure and starts nothing) and the next one begins. One await without a limit can never take the limits from every run.
+      mine.abandoned = true;
+      this.deps.warn('a money look did not finish in time; it was given up and a new one began', {});
+    }
+    if (mine === undefined || mine.abandoned) {
+      const token: { readonly startedAt: number; abandoned: boolean; promise: Promise<void> } = {
+        startedAt: now,
+        abandoned: false,
+        promise: Promise.resolve(),
+      };
+      token.promise = this.look(token).finally(() => {
+        if (this.#current === token) this.#current = undefined;
+      });
+      this.#current = token;
+      mine = token;
+    }
+    if (blind)
+      await bounded(this.deps.after, LANE_HOLD_MS, 'the blind stop', () =>
+        this.#blind.actBlind(
+          this.#known,
+          this.#lastFailure ?? new Error('Loops could not finish a look for five minutes'),
+          this.#goodLookAt,
+        ),
+      ).catch(() => undefined);
+    const look = mine;
+    // The job must beat every 15 s even when this look hangs (a kernel job never runs twice at once): this call answers after less than
+    // 15 s and the look goes on by itself. The give-up after 60 s is decided at the next beat, above.
+    for (;;) {
+      let cancel = () => {};
+      const late = new Promise<'late'>(resolve => {
+        cancel = this.deps.after(TICK_WAIT_MS, () => resolve('late'));
+      });
+      const outcome = await Promise.race([look.promise.then(() => 'done' as const), late]).finally(() => cancel());
+      if (outcome === 'done') return;
+      if (this.deps.nowMs() - now >= TICK_WAIT_MS) return;
+    }
+  }
+
+  /** The stop keys that exist only in memory: the item for one stays open (items.reconcile leaves them alone). */
+  memoryKeys(): ReadonlySet<string> {
+    return this.#blind.memoryKeys();
+  }
+
+  /** The beat the money count runs on: the time since the last one, at most 30 seconds (a sleeping computer is not time watched). */
+  private beat(): number {
+    const now = this.deps.nowMs();
+    const gap = this.#lastBeatAt === undefined ? 0 : Math.min(MAX_LOOK_MS, Math.max(0, now - this.#lastBeatAt));
+    this.#lastBeatAt = now;
+    this.#beatTotal += gap;
+    return this.#beatTotal;
+  }
+
+  /**
+   * One look, and the fact whether it FINISHED. A look that did not finish twice in a row over five observed minutes makes the watcher
+   * blind: every stamped member stops through Ferrets alone and one item is raised from memory (money-blind.ts).
+   */
+  private async look(token: { abandoned: boolean }): Promise<void> {
+    let finished: boolean;
+    try {
+      finished = await this.tickOnce(token);
+    } catch (error) {
+      // A look that cannot even read the active runs: what the database said is what the item will say.
+      if (error instanceof LoopsStoreError) this.#lastFailure = error;
+      throw error;
+    }
+    // A look that was given up counts for nothing, whatever it finds out late.
+    if (finished && !token.abandoned) {
+      // A good look is remembered, at most once a minute; a write that fails means THIS look was not good.
+      const now = this.deps.nowMs();
+      if (this.#goodLookWrittenAt === undefined || now - this.#goodLookWrittenAt >= 60_000)
+        try {
+          await this.deps.store.rememberGoodLook(now);
+          this.#goodLookWrittenAt = now;
+          // The moment that names an episode is the one that was STORED: after a restart the same moment is read back, so the key is the same.
+          this.#goodLookAt = now;
+        } catch (error) {
+          finished = false;
+          if (error instanceof LoopsStoreError) this.#lastFailure = error;
+        }
+      if (finished) {
+        this.#blind.finished();
+      }
+    }
   }
 
   /** The host already bounds beforeListen to five seconds. Its wait never becomes the tick's in-flight promise. */
@@ -958,7 +1149,17 @@ export class MoneyService implements RoundMoney {
     await Promise.allSettled(this.#repairBatch);
   }
 
-  private async tickOnce(): Promise<void> {
+  /** True when the look finished: nothing it needs from the database failed. A failing step is said and the look goes on. */
+  private async tickOnce(token: { readonly abandoned: boolean }): Promise<boolean> {
+    let finished = true;
+    const failed = (what: string, error: unknown, detail: Readonly<Record<string, string>> = {}): void => {
+      // Only the loops DATABASE failing makes the watcher blind: another plugin's failure is said, never a stop of every loop.
+      if (error instanceof LoopsStoreError) {
+        finished = false;
+        this.#lastFailure = error;
+      }
+      this.#blind.warnOnce(what, what, { ...detail, error: String(error) });
+    };
     const active = await this.deps.runs.active();
     // Before the early return: with no run going the item must still close once the file reads well again.
     await this.boundedSettlement('settings-item', {}, async () => {
@@ -969,31 +1170,116 @@ export class MoneyService implements RoundMoney {
         this.deps.warn('the settings item could not be updated', { error: String(error) });
       }
     });
-    if (active.length > 0) await this.one(async () => await this.seed());
-    const held = await this.deps.store.heldRuns();
-    if (active.length === 0 && held.length === 0 && !(await this.deps.store.hasUnclosedMembers())) return;
+    // Only what the last good read shows: a run that ended long ago must not stand in an item, nor be its "first" run.
+    this.#known.clear();
+    for (const run of active)
+      this.#known.set(`${run.task}:${String(run.generation)}`, {
+        task: run.task,
+        generation: run.generation,
+        project: run.project,
+        folder: run.config.folder,
+      });
+    if (active.length > 0)
+      await this.one(async () => await this.seed()).catch((error: unknown) =>
+        failed('the money seed could not be written; the look goes on', error),
+      );
+    if (!this.#scanned)
+      try {
+        this.#storedGoodLook = await this.deps.store.lastGoodLook();
+      } catch (error) {
+        failed('the last good look could not be read; no earlier blind stop is looked for', error);
+      }
+    await this.settleBlind(active, failed);
+    let held: Awaited<ReturnType<MoneyStore['heldRuns']>> = [];
+    try {
+      held = await this.deps.store.heldRuns();
+    } catch (error) {
+      failed('held money runs could not be read; the look goes on', error);
+    }
+    let unclosed = false;
+    try {
+      unclosed = await this.deps.store.hasUnclosedMembers();
+    } catch (error) {
+      failed('open members could not be read; the look goes on', error);
+      unclosed = true;
+    }
+    if (active.length === 0 && held.length === 0 && !unclosed) return finished;
     try {
       this.#repairBatch = await this.upgrade(active);
     } catch (error) {
       this.deps.warn('membership could not be refreshed; existing stops are still enforced', { error: String(error) });
     }
-    const reading = await this.one(async () => await this.readMoney(active));
+    let reading: MoneyReading | undefined;
+    try {
+      reading = await this.one(async () => await this.readMoney(active));
+    } catch (error) {
+      failed('what the runs spent could not be read; each run is still checked', error);
+    }
     const allFacts = await this.factsOfAll(active.map(run => run.task));
+    const broken = new Map<RoundRunRow, unknown>();
     for (const run of active) {
+      // A look that was given up writes nothing more: the next look has begun and is the one that counts.
+      if (token.abandoned) return false;
+      const facts = allFacts.get(run.task);
+      // A failed save never skips the check, and one run's failure never ends the look for the others. One run that fails is NOT the
+      // watcher blind: only every run failing is (below). A run that fails for five minutes while others are fine gets its own stop.
+      let broke: unknown;
       try {
-        const facts = allFacts.get(run.task);
-        // 'none': asked and not answered. checkLocked does not ask the silent Board a second time in the same look.
         await this.deps.store.rememberRun(run, facts?.specDigest, facts?.specVersion);
+      } catch (error) {
+        broke = error;
+        this.#blind.warnOnce(
+          'what the task spent could not be saved; its limits are still checked',
+          'what the task spent could not be saved; its limits are still checked',
+          { task: run.task, error: String(error) },
+        );
+      }
+      try {
+        // 'none': asked and not answered. checkLocked does not ask the silent Board a second time in the same look.
         await this.one(
           async () => await this.checkLocked(run, false, 'lead', facts ?? 'none', undefined, true, reading),
         );
-      } catch {
-        this.deps.warn('the task’s money could not be checked; no new member may start', { task: run.task });
+      } catch (error) {
+        broke = error;
+        this.#blind.warnOnce(
+          'the task’s money could not be checked; no new member may start',
+          'the task’s money could not be checked; no new member may start',
+          { task: run.task, error: String(error) },
+        );
       }
+      const runKey = `${run.task}:${String(run.generation)}`;
+      if (broke === undefined) {
+        this.#runFailing.delete(runKey);
+        this.#runFailStopped.delete(runKey);
+      } else broken.set(run, broke);
     }
-    const stops = await this.deps.store.stops();
+    if (
+      active.length > 0 &&
+      broken.size === active.length &&
+      [...broken.values()].every(each => each instanceof LoopsStoreError)
+    ) {
+      // EVERY active run failed (also when there is only one): nothing can be judged, which is the blind watch's case. The run's own
+      // stop below is not made then, so the item and the stop never both speak.
+      finished = false;
+      this.#lastFailure = [...broken.values()].at(-1);
+    } else for (const [run, error] of broken) await this.stopFailingRun(run, error);
+    // The decided stops that could not be written are carried out here, outside the lane, in every look until the database takes them.
+    await this.#blind.carryOutAll().catch(() => undefined);
+    // A look that was given up settles and tells nothing: the next one has begun.
+    if (token.abandoned) return false;
+    let stops: Awaited<ReturnType<MoneyStore['stops']>> = [];
+    try {
+      stops = await this.deps.store.stops();
+    } catch (error) {
+      failed('the saved money stops could not be read; the look goes on', error);
+    }
     // Never call stop while holding #tail: a helper's start may already be awaiting our admission on that same queue.
-    const members = await this.deps.store.members(reading.day?.startMs ?? null, [...active, ...held]);
+    let members: Awaited<ReturnType<MoneyStore['members']>> = [];
+    try {
+      members = await this.deps.store.members(reading?.day?.startMs ?? null, [...active, ...held]);
+    } catch (error) {
+      failed('the members of the runs could not be read; the look goes on', error);
+    }
     await Promise.all([
       ...active.map(
         async run =>
@@ -1034,6 +1320,139 @@ export class MoneyService implements RoundMoney {
         this.deps.warn('the money item could not be updated; saved stops are still enforced', { error: String(error) });
       }
     });
+    return finished;
+  }
+
+  /**
+   * The database is readable again: write what was decided while it was not. A stop that was decided but could not be written is
+   * written now; a run whose members were stopped by a blind watch gets the ordinary `unknown` stop, so nothing goes on by itself and
+   * nothing is stuck. After a restart the memory is gone: the fact is taken from Ferrets (a stamped member that a plugin stopped, whose
+   * row here is still open), never from memory alone.
+   */
+  private async settleBlind(
+    active: readonly RoundRunRow[],
+    failed: (what: string, error: unknown, detail?: Readonly<Record<string, string>>) => void,
+  ): Promise<void> {
+    for (const pending of this.#blind.pending)
+      try {
+        for (const run of pending.affected)
+          if ((await this.deps.store.run(run.task, run.generation)) === undefined)
+            await this.deps.store.rememberRun(run);
+        await this.deps.store.stop(pending.stop, pending.affected);
+        this.#blind.written(pending.stop.key);
+      } catch (error) {
+        failed('a decided money stop could not be written yet; it stays carried out', error, { key: pending.stop.key });
+      }
+    try {
+      const { runs, since } = await this.blindRuns(active);
+      this.#scanned = true;
+      if (runs.length === 0) {
+        if (this.#blind.episodeKey !== undefined && this.#blind.pending.length === 0) this.#blind.closeEpisode();
+        return;
+      }
+      const first = runs.map(run => `${run.task}:${String(run.generation)}`).sort()[0];
+      const now = this.deps.nowMs();
+      const record: MoneyStop = {
+        key: this.#blind.episodeKey ?? blindKey(first ?? 'machine', since),
+        scope: 'unknown',
+        subject: 'blind',
+        dayStart: 0,
+        sentence: BLIND_STOP_SENTENCE,
+        at: now,
+        runs: runs.map(run => ({ task: run.task, generation: run.generation, folder: run.config.folder })),
+        resetsAtMs: now,
+        timeZone: this.deps.hostTimeZone(),
+      };
+      try {
+        await this.deps.store.stop(record, runs);
+      } catch (error) {
+        // Found after a restart but not writable yet (the disk is still full): it is REMEMBERED, so every look tries again and the
+        // item stays open, instead of waiting for the next restart to look again.
+        this.#blind.remember({ stop: record, affected: runs }, error);
+        throw error;
+      }
+      this.#blind.closeEpisode();
+    } catch (error) {
+      failed('the stop of a run that was stopped blind could not be written yet', error);
+    }
+  }
+
+  /** One run whose own check or save fails for five minutes while the others are fine: its own 'unknown' stop, never the whole machine's. */
+  private async stopFailingRun(run: RoundRunRow, error: unknown): Promise<void> {
+    const runKey = `${run.task}:${String(run.generation)}`;
+    const beats = this.beat();
+    const first = this.#runFailing.get(runKey) ?? beats;
+    this.#runFailing.set(runKey, first);
+    if (beats - first < FAILING_RUN_MS || this.#runFailStopped.has(runKey)) return;
+    this.#runFailStopped.add(runKey);
+    const now = this.deps.nowMs();
+    const stop: MoneyStop = {
+      key: `unknown:run:${runKey}:${String(now)}`,
+      scope: 'unknown',
+      subject: runKey,
+      dayStart: 0,
+      sentence: 'Loops could not check what this run spent, so it was stopped. Nothing goes on by itself.',
+      at: now,
+      runs: [{ task: run.task, generation: run.generation, folder: run.config.folder }],
+      resetsAtMs: now,
+      timeZone: this.deps.hostTimeZone(),
+    };
+    try {
+      if ((await this.deps.store.run(run.task, run.generation)) === undefined) await this.deps.store.rememberRun(run);
+      await this.deps.store.stop(stop, [run]);
+    } catch (reason) {
+      this.#blind.remember({ stop, affected: [run] }, reason ?? error);
+    }
+  }
+
+  /** The active runs without a stop whose stamped members were stopped while Loops could not save, and the moment the first stood stopped. */
+  private async blindRuns(active: readonly RoundRunRow[]): Promise<{ runs: readonly RoundRunRow[]; since: number }> {
+    const remembered = this.#blind.episodeKey !== undefined;
+    // Without the memory of an episode ONLY the first look after the start asks: the runner stops a reviewer the ordinary way all day,
+    // and a run is never stopped as "could not save" because a restart came soon after.
+    if (!remembered && (this.#scanned || this.#storedGoodLook === undefined))
+      return { runs: [], since: Number.POSITIVE_INFINITY };
+    const goodLook = this.#storedGoodLook;
+    const keys = new Set<string>();
+    let since = Number.POSITIVE_INFINITY;
+    const roster = await this.deps.ferrets.list();
+    for (const each of roster) {
+      const stamp = each.loopRun;
+      if (stamp === undefined || each.state !== 'stopped') continue;
+      if (!remembered) {
+        // ALL the stamped members of that run must stand stopped, within a minute of each other: one reviewer stopped by the runner while
+        // the builder lives is ordinary work, not a blind stop.
+        const mates = roster.filter(
+          other => other.loopRun?.task === stamp.task && other.loopRun.generation === stamp.generation,
+        );
+        const times = mates.map(other => Date.parse(other.stateAt));
+        if (mates.some(other => other.state !== 'stopped') || Math.max(...times) - Math.min(...times) > 60_000)
+          continue;
+        // Blind can never come earlier than five minutes after the last good look (stored once a minute: four): a stop that came sooner is
+        // the runner's ordinary work, whatever happened after it. No stored time: the run goes on (the ordinary five minutes decide).
+        if (goodLook === undefined || Date.parse(each.stateAt) - goodLook < 4 * 60_000) continue;
+        // After a restart: a stop by a plugin, a minute old, of a member whose row here never learned it ended.
+        if (this.deps.nowMs() - Date.parse(each.stateAt) < 60_000) continue;
+        const read = await this.deps.ferrets.causes?.(each.id as FerretId);
+        const last = read?.kind === 'read' ? read.causes.at(-1) : undefined;
+        if (last === undefined || last.act !== 'stop' || last.actor.kind !== 'plugin') continue;
+        const row = await this.deps.store.member(each.id, stamp);
+        if (row === undefined || row.closed || row.endedAt !== null) continue;
+      }
+      keys.add(`${stamp.task}:${String(stamp.generation)}`);
+      since = goodLook ?? since;
+    }
+    const out: RoundRunRow[] = [];
+    for (const run of active) {
+      if (!keys.has(`${run.task}:${String(run.generation)}`)) continue;
+      let saved = await this.deps.store.run(run.task, run.generation);
+      if (saved === undefined) {
+        await this.deps.store.rememberRun(run);
+        saved = await this.deps.store.run(run.task, run.generation);
+      }
+      if (saved !== undefined && saved.stopKey === null) out.push(run);
+    }
+    return { runs: out, since };
   }
 
   /** The task's facts, or `undefined` when the Board fails or does not answer within the bound: money then judges by what it stored. */

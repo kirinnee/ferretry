@@ -128,7 +128,7 @@ logins:model-lists/*.json	json	1	0	bdcfff0c63f527f713a016c086811cae909914555dc8c
 logins:models.json	json	1	0	b77490e5cefd8d643ece9feb459c7019c057b7138b6eb64f27b72bf5a91e813d	initial
 logins:notices.json	json	1	0	c16a8e484be11a1c194bb2e371bead643008efe66fccf6f57ab75e49de722d2b	initial
 logins:passive-assignments.json	json	1	0	feed8d6d7749e96cb51aa3142bfc01a6b9f19dec26ea1c815df2721109e0fc6b	initial
-loops:loops.sqlite	sqlite	1	65	62b35289334fb67873347216fc2f184f82acd160769e46e0c762ee6ccdcc76e4	tail
+loops:loops.sqlite	sqlite	1	66	443019a621ab06572d9075f12d9f0b5885c91843221ea5aaca6d07c1b26a3b0c	tail
 mailbox:*/attempts.jsonl	jsonl	1	0	c72e7c0bed94ae1a902881e2c464644662f33a8b372b9a6504b11165abb74df5	initial
 mcp:catalog.json	json	1	0	0b14c946696f1fb66cccab72c316e82bcfd9222188f95b7b9527c9478442bdb0	initial
 mcp:evening.json	json	1	0	15d8febfbb0d14228ddd0f657b2eafc8cd80748dc9090230cfdbeaf54f5d5982	initial
