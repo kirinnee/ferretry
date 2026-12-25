@@ -149,10 +149,10 @@ describe('no outward call is made outside the gate', () => {
     'lib/command-prompt.ts': 'a refusal hint to the owner command, not a gated act (declared gap)',
     'lib/command-decide.ts': 'ports.ask is the decision API call, not an act on a ferret',
     'lib/inbox-fix.ts': 'its move goes through the auto-move service, which reads the refusal',
-    'features/065-fix-ladder.feature.ts':
-      'wires the ladder to the gated remedies; the ladder itself reads the refusal (lib/stuck-ladder.ts)',
     'features/090-done-check.feature.ts':
       'wires the done check to the gated remedies; the done check itself reads the refusal',
+    'features/065-fix-ladder.feature.ts':
+      'wires the ladder to the gated remedies; the ladder itself reads the refusal (lib/stuck-ladder.ts)',
     'features/190-offline.feature.ts':
       'its one send goes through the ladder, which reads the refusal (lib/fix-ladder-nudge.ts); a pick-up that threw keeps its id and is tried again',
     'lib/revive-service.ts':

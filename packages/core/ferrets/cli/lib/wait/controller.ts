@@ -72,6 +72,13 @@ export interface WaitOutput {
 const POLL_LADDER_MS: readonly number[] = [1_000, 2_000, 3_000, 5_000];
 /** How long one poll's lease lasts: three of the slowest polls, so one slow look never lets it lapse. */
 const LEASE_SECONDS = 20;
+/** How many refusals in a row (a 4xx or 5xx of the over-check route) are said once on stderr: the wait itself goes on. */
+const WAITED_REFUSALS_SAID = 10;
+/** The HTTP status an error of the daemon's API carries, when it carries one. */
+const statusOf = (error: unknown): number | undefined =>
+  typeof error === 'object' && error !== null && 'status' in error && typeof error.status === 'number'
+    ? error.status
+    : undefined;
 const pollDelayMs = (rung: number): number => POLL_LADDER_MS[Math.min(rung, POLL_LADDER_MS.length - 1)] as number;
 
 /** Whether the ferret moved between two asks in a way that makes its end nearer. */
@@ -199,6 +206,9 @@ export class WaitController {
     passed: () => boolean,
   ): Promise<void> {
     let rung = 0;
+    // Refusals of the over-check in a row, and whether they were said (once).
+    let refusals = 0;
+    let refusalSaid = false;
     let notices: WaitNotices = { missingMarker: false, declaredWait: false, idle: false };
     let last: FerretSummary | undefined;
     // When the wait first saw the gap between a done's stop and its finishedAt (`doneBeingWritten`); `undefined` outside it.
@@ -316,8 +326,21 @@ export class WaitController {
         return;
       }
       const word = await this.ports.waited(reference, LEASE_SECONDS, deadline?.signal).then(
-        answer => answer.over,
-        () => null,
+        answer => {
+          refusals = 0;
+          return answer.over;
+        },
+        (error: unknown) => {
+          const status = statusOf(error);
+          refusals = status !== undefined && status >= 400 ? refusals + 1 : 0;
+          if (refusals === WAITED_REFUSALS_SAID && !refusalSaid) {
+            refusalSaid = true;
+            this.out.error(
+              `${this.binaryName} wait: the daemon refuses the check whether the ferret stopped without done (status ${String(status)}, ${String(WAITED_REFUSALS_SAID)} times in a row); the wait goes on without it`,
+            );
+          }
+          return null;
+        },
       );
       if (word !== null) {
         await this.finish(

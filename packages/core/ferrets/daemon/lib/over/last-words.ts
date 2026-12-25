@@ -1,4 +1,10 @@
-import { OVER_LAST_WORDS_CUT, OVER_LAST_WORDS_MAX, type TranscriptEntry } from '../../../contract/index.ts';
+import {
+  OVER_LAST_WORDS_CUT,
+  OVER_LAST_WORDS_MAX,
+  type TranscriptEntry,
+  type WaitedAnswer,
+  WaitedAnswerSchema,
+} from '../../../contract/index.ts';
 
 /**
  * The newest text the AGENT itself said, from its transcript entries (oldest first): the last `assistant` entry that holds any
@@ -17,12 +23,27 @@ export function newestAgentText(entries: readonly TranscriptEntry[]): string | u
 }
 
 /**
- * At most {@link OVER_LAST_WORDS_MAX} characters, counted from the END of the text: a longer one starts with
- * {@link OVER_LAST_WORDS_CUT} and keeps its last words. Counted in code points, so no pair of a surrogate is cut in half.
+ * At most {@link OVER_LAST_WORDS_MAX} UTF-16 units (what the answer's schema counts), from the END of the text: a longer one
+ * starts with {@link OVER_LAST_WORDS_CUT} and keeps its last words. The cut never falls inside a surrogate pair: a pair that
+ * would be split is left out whole.
  */
 export function endBounded(text: string): string {
-  const points = Array.from(text);
-  if (points.length <= OVER_LAST_WORDS_MAX) return text;
-  const room = OVER_LAST_WORDS_MAX - OVER_LAST_WORDS_CUT.length;
-  return `${OVER_LAST_WORDS_CUT}${points.slice(-room).join('')}`;
+  if (text.length <= OVER_LAST_WORDS_MAX) return text;
+  let from = text.length - (OVER_LAST_WORDS_MAX - OVER_LAST_WORDS_CUT.length);
+  const unit = text.charCodeAt(from);
+  if (unit >= 0xdc00 && unit <= 0xdfff) from += 1;
+  return `${OVER_LAST_WORDS_CUT}${text.slice(from)}`;
+}
+
+/**
+ * What the route answers: the word as the schema allows it. Last words that do not fit are left out, never the word "over": an
+ * answer the schema refused would be a 500 that a wait cannot tell from a daemon that is down.
+ */
+export function fitted(answer: WaitedAnswer): WaitedAnswer {
+  const parsed = WaitedAnswerSchema.safeParse(answer);
+  if (parsed.success) return parsed.data;
+  return WaitedAnswerSchema.parse({
+    asked: answer.asked,
+    over: answer.over === null ? null : { since: answer.over.since },
+  });
 }

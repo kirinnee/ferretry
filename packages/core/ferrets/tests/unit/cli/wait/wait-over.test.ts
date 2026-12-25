@@ -102,4 +102,30 @@ describe('a helper whose turn ended without done', () => {
     expect(w.code()).toBe(4);
     expect(w.leases).toHaveLength(2);
   });
+
+  const refused = (status: number): Error => Object.assign(new Error('refused'), { status });
+  const said = (err: readonly string[]): string[] => err.filter(line => line.includes('refuses the check'));
+
+  test('V-over a route refused ten times in a row (4xx or 5xx) is said once on stderr, and the wait goes on', async () => {
+    const w = world([at({ state: 'idle' })], [...Array.from({ length: 25 }, () => refused(403)), OVER]);
+    await w.controller.wait('lead', {});
+    expect(w.code()).toBe(4);
+    expect(w.leases).toHaveLength(26);
+    expect(said(w.err)).toHaveLength(1);
+    expect(said(w.err)[0]).toContain('status 403');
+  });
+
+  test('V-over fewer than ten refusals in a row, a good answer between them, or an error with no status say nothing', async () => {
+    const nine = Array.from({ length: 9 }, () => refused(500));
+    const w = world([at({ state: 'idle' })], [...nine, NOT_OVER, ...nine, OVER]);
+    await w.controller.wait('lead', {});
+    expect(said(w.err)).toHaveLength(0);
+    const plain = world(
+      [at({ state: 'idle' })],
+      [...Array.from({ length: 12 }, () => new Error('socket hang up')), OVER],
+    );
+    await plain.controller.wait('lead', {});
+    expect(said(plain.err)).toHaveLength(0);
+    expect(plain.code()).toBe(4);
+  });
 });

@@ -8,14 +8,13 @@ import {
   QuestionOpen,
   OverAskedFiles,
   WAITED_ROUTE,
-  WaitedAnswerSchema,
   WaitedRequestSchema,
   type FerretsApi,
 } from '../../contract/index.ts';
 import { KeyedSerialExecutor } from '../adapters/storage/keyed-serial-executor.ts';
 import { harnessFrom } from '../lib/harnesses.ts';
 import { liveHelpers } from '../lib/over/helpers.ts';
-import { endBounded, newestAgentText } from '../lib/over/last-words.ts';
+import { endBounded, fitted, newestAgentText } from '../lib/over/last-words.ts';
 import { readScreen } from '../lib/over/screen.ts';
 import { OverService } from '../lib/over/service.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
@@ -74,8 +73,8 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       }),
     pending: async ferret => {
       const found = hooks.provider(FerretWake, FERRET_WAKE_KEY);
-      if (found === 'unavailable') return 'unknown';
-      return await found.pendingFor(asId(ferret)).catch(() => 'unknown' as const);
+      if (found === 'unavailable') return { pending: 'unknown' as const };
+      return await found.pendingFor(asId(ferret)).catch(() => ({ pending: 'unknown' as const }));
     },
     helpers: ferret =>
       liveHelpers(
@@ -166,7 +165,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
           throw new ApiError(400, 'forSeconds is a whole number of seconds, 5 to 120', 'invalid_request');
         const answer = await over.waited(id, asked.data.forSeconds);
         if (answer === undefined) throw new ApiError(404, `no ferret ${id}`, 'not-found');
-        return jsonResponse(WaitedAnswerSchema.parse(answer));
+        return jsonResponse(fitted(answer));
       },
     },
   };

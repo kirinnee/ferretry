@@ -4,8 +4,8 @@ import { FLEET_USE, fragment } from '../kit.ts';
 
 export default fragment({
   routes: [
-    // The same right as reading the ferret's summary (`GET /v1/ferrets/:ferretId`): a person any ferret, a ferret itself and
-    // its helpers. The lease it renews lives in memory only; there is no call that ends it.
+    // A person any ferret, a ferret itself and its helpers (stricter than a summary read), and it answers chat text, hence the
+    // `secrets` guard. The lease it renews lives in memory only; there is no call that ends it.
     route('POST /v1/ferrets/:ferretId/waited', {
       minimum: 'operator',
       caller: 'any',

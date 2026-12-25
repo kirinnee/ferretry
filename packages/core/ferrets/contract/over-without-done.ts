@@ -17,7 +17,12 @@ export const OVER_LAST_WORDS_MAX = 2_000;
 /** What a text cut to {@link OVER_LAST_WORDS_MAX} characters starts with, so the reader knows the start is missing. */
 export const OVER_LAST_WORDS_CUT = '[earlier words cut] ';
 
-/** The route a `fy wait` renews its lease on and reads the word from; the same right as reading that ferret's summary. */
+/**
+ * The route a `fy wait` renews its lease on and reads the word from. It answers the ferret's own words (a chat text), so it
+ * carries the `secrets` guard like the message routes, and a ferret caller must be the ferret itself or one of its lead's own
+ * (`mayTouch`; stricter than reading a summary): a ferret that waits for one that is not its helper is refused each poll and
+ * waits as it always did.
+ */
 export const WAITED_ROUTE = 'POST /v1/ferrets/:ferretId/waited';
 
 /** The shortest and the longest lease one call may ask for, in seconds. */
@@ -77,15 +82,6 @@ export const overQuestionText = (binary: string): string =>
  */
 export const overQuestionKey = (ferret: string, launch: number, askedAt: string): string =>
   `over:${ferret}:${launch}:${askedAt}`;
-
-/**
- * How many ends of turns (`turn-done` reports of the same launch) after the QUESTION WAS DELIVERED keep the judge's own claim
- * held: the first is the end of the turn that answered (the judge reads it), the second is a later turn, which frees one new
- * question. Until the question is delivered no end counts (one on its way is the old turn's late report).
- */
-export const TURN_ENDS_HOLDING_A_CLAIM = 2;
-/** The Warden's claim is spent after ONE end of a turn: its question got its answer, and the judge may then ask its own. */
-export const WARDEN_CLAIM_ENDS = 1;
 
 /**
  * Whether anything runs in the background after a turn: only a positive `none` lets the judge ask. `some` and `unknown` (a

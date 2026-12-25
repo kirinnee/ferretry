@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { askUnlessClaimed, type TurnClaim } from '../../daemon/lib/over-guard.ts';
+import { askUnlessClaimed, TurnQuestionHeld, type TurnClaim } from '../../daemon/lib/over-guard.ts';
 
 /** "Are you done?" and the over-without-done question: never both for one turn. */
 
@@ -16,18 +16,18 @@ describe('the Warden’s question and the turn’s one claim', () => {
     should(asked).have.length(1);
   });
 
-  it('should stay quiet when the judge asked first, or when the claim could not be made or read', async () => {
+  it('should stay quiet, saying the question is not its own, when the judge asked first or the claim could not be made or read', async () => {
     for (const claim of ['held', 'unknown'] as const) {
       const { asked, ask } = asking();
-      should(await askUnlessClaimed(async (): Promise<TurnClaim> => claim, ask)).eql({ delivered: false });
+      await should(askUnlessClaimed(async (): Promise<TurnClaim> => claim, ask)).rejectedWith(TurnQuestionHeld);
       should(asked).have.length(0);
     }
     const { asked, ask } = asking();
-    should(
-      await askUnlessClaimed(async () => {
+    await should(
+      askUnlessClaimed(async () => {
         throw new Error('down');
       }, ask),
-    ).eql({ delivered: false });
+    ).rejectedWith(TurnQuestionHeld);
     should(asked).have.length(0);
   });
 

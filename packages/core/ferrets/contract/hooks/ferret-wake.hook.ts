@@ -20,15 +20,25 @@ export type WakeReceipt =
     }
   | { readonly kind: 'refused'; readonly reason: string };
 
+/**
+ * What the deliverer knows of the messages typed into a ferret, for the over-without-done judge. `pending`: whether a message is
+ * queued, being typed, held or accepted and not yet delivered — `none` is a positive "no", `some` a yes, `unknown` when the queue
+ * or the ledger could not be read in full (then no instant is named). The instants are when a message was TYPED (the attempt, never
+ * the later proof): `lastHandedAt` is the newest of ANY message but the judge's own question, `lastWorkAt` the same without
+ * messages from Ferretry itself (the Warden, the monitor). A message whose sender is not named counts as work. Absent: none was typed.
+ */
+export interface PendingFacts {
+  readonly pending: 'none' | 'some' | 'unknown';
+  readonly lastHandedAt?: Instant;
+  readonly lastWorkAt?: Instant;
+}
+
 /** The Mailbox's side of a wake: hand it a message and it owns delivery, retry and the receipt. */
 export interface WakeDelivery {
   /** Hand the wake to whoever delivers messages; `key` is the park's (`wakeSendId`), so a repeat is the same message. */
   wake(ferret: FerretId, request: { readonly key: string; readonly text: string }): Promise<WakeReceipt>;
-  /**
-   * Whether a message to the ferret is queued, being typed, held or accepted and not yet delivered: `none` is a positive "no",
-   * `some` a yes, `unknown` when the ledger could not be read in full. Only `none` lets the over-without-done judge ask.
-   */
-  pendingFor(ferret: FerretId): Promise<'none' | 'some' | 'unknown'>;
+  /** What is queued for the ferret and when the last messages were typed into it ({@link PendingFacts}); only `none` lets the judge ask. */
+  pendingFor(ferret: FerretId): Promise<PendingFacts>;
 }
 
 /**

@@ -474,46 +474,57 @@ failed, stalled or stopped. A plain `fy start` refused here answers `409 limit_r
 - **A helper whose turn ended without done.** An idle helper is between turns, not finished, so a wait goes on. But a helper
   that forgot `fy signal done` would hold its lead until the deadline, so the wait itself tells the daemon that somebody
   waits (`POST /v1/ferrets/:ferretId/waited` with `{"forSeconds": 20}` on every poll: a lease that lives in memory and just
-  runs out when the terminal is gone; the same right as reading the ferret's summary). Only while that lease holds, and only for
-  a helper (it has a parent, mode `auto`, on this machine), does the daemon ask ONE question, once per launch and turn,
-  through `ferrets.wake` (Mailbox delivers it): "Your turn is over and nothing of yours is running. Finished: `fy signal done
-"<result>"`. Waiting for something: `fy signal waiting`. Otherwise go on." It asks only when every fact reads, fresh and
-  positively, as "nothing of its own goes on": its registry state has been `idle` for 5 s without a break, no declared wait or
-  long work, no question, permission, dialog or unsent draft on its screen, no message queued or being typed (Mailbox's answer),
-  no live helper of its own at any depth (one that cannot be read counts as live), and nothing running in the background.
-  **A fact that cannot be read means no question and the wait goes on as before.** The turn that answers it ending without
-  `signal done` is **over**: the first end of a turn (`turn-done` report of the same launch) after Mailbox's receipt said
-  _delivered_, with every fact above true again. An end between the claim and the delivery is the old turn's late report and counts
-  for nothing. The wait then ends with **exit 4**: `<name>’s turn ended without done. Its last words: …` and the two commands to go
-  on (`fy send`, `fy stop`). The helper is **not stopped**. The last words are the newest text the AGENT said, read from its
-  transcript through its harness (never from the screen, whose last lines are an input box and a grey suggestion), masked like every
-  other read and cut to 2,000 characters **from the start**, saying so; with no readable transcript they are left out and the wait
-  names `fy transcript <id> --tail`. `fy signal waiting` makes the wait go on; a later turn takes the word away **when it begins**
-  (it works again, or a message is handed to it), and the next end of a turn allows one new question. A question Mailbox
-  **refuses** was never put: nothing is asked again, the helper is never "over" for it, and the wait goes on as before. The Warden's "Are you done?" and this
-  question are never both for the same turn: each claims the turn's one question first (`FerretsApi.claimTurnQuestion`, written
-  down before it is answered), and the one that comes second stays quiet. The Warden's claim is spent after ONE end of a turn;
-  the judge's own holds for two, counted from the delivery of its question.
-  **How often.** At most ONE question for each turn somebody else began (a lead's message, the helper's own first turn); the answer to
-  a question never leads to a second one; a stopped ferret is never asked and never started by it. It is asked only when the END of
-  the present turn was REPORTED (`turn-done` of this launch, with no turn begun after it): a turn a person interrupted has no
-  such report and is not over by itself, and neither is a helper after a daemon restart or in a launch without hooks.
-  **Timing.** A turn BEGAN when the registry went to `working` (its own `stateAt`) or a begin was reported, never at the moment a
-  poll looked: the registry says `idle` seconds after the end report, and a poll in between stamps no begin. The instant a question
-  was DELIVERED is Mailbox's own (the receipt's `at`), never the poll's that learned of it; a receipt without it names the hand-over
-  of the first wake of that question. If the answer's end falls into a restart of the daemon, the wait goes on as it did, since no end
-  was seen. The route answers chat text, so it carries the `secrets` guard like the other chat reads.
+  runs out when the terminal is gone). The route answers chat text, so it carries the `secrets` guard like the message reads; a
+  ferret may call it for itself or for a helper of its own, and a ferret that waits for one that is not its helper is refused on
+  each poll and waits as it always did. Only while that lease holds, and only for a helper (it has a parent, mode `auto`, on this
+  machine), does the daemon ask ONE question for each piece of new work, through `ferrets.wake` (Mailbox delivers it): "Your turn
+  is over and nothing of yours is running. Finished: `fy signal done "<result>"`. Waiting for something: `fy signal waiting`.
+  Otherwise go on." It asks only when every fact reads, fresh and positively, as "nothing of its own goes on": its registry
+  state has been `idle` for 5 s without a break, no declared wait or long work, no question, permission, dialog, usage limit or
+  unsent draft on its screen, no message queued or being typed (Mailbox's answer), no live helper of its own at any depth (one
+  that cannot be read counts as live), and nothing running in the background. **A fact that cannot be read means no question
+  and the wait goes on as before.** The expensive reads (the pane, the helpers, the harness) are made last, and only when the
+  cheap ones already allow a question or a word; "something runs" and "cannot tell" are kept for 30 s unless a turn ended or
+  began meanwhile.
+  **Is the present turn over?** Only when a turn end was REPORTED (`turn-done` of this launch) and it is later than the newest
+  message typed into the ferret (the judge's own question aside; Mailbox says when it was TYPED, never when it was later
+  proved), than the newest sign that a turn began (a begin the harness reported itself, exact; or the registry's `working`
+  stamp, which lags the real begin by up to 2 s and counts as a later turn only when it is stamped more than 3 s after the end),
+  and the registry says idle. A turn a person interrupted sends no report and is not over by itself, and neither is a helper
+  after a daemon restart or in a launch without hooks.
+  **One question for each piece of new work.** The stored claim (`over-asked.json`) is spent when a message that is work (not
+  Ferretry's own: the Warden's question and the monitor's wake are not) was typed after it; when Mailbox refused it and the
+  ferret's present idle began after the refusal (one try for each idle, never a storm); or when the answer's end said
+  something ran in the background and a later end came. Nothing else spends it: no count of turn ends, so a Stop hook that
+  blocks once changes nothing, and the answer to a question never leads to a second one. A stopped ferret is never asked and
+  never started by it. The Warden's claim and this one are never both for the same idle: each claims first
+  (`FerretsApi.claimTurnQuestion`, written down before it is answered), the one that comes second stays quiet (the Warden's own earlier
+  claim is always its to take again, so a question that did not go out is tried at the next tick, and a done check told "not
+  yours this idle" writes nothing and looks again), and a claim of the other asker is spent as soon as the ferret's present idle BEGAN (the registry's `stateAt`, which survives a restart) after
+  that question was handed over.
+  **Over.** The turn that answers it ending without `signal done` is **over**: the LAST turn end after Mailbox's receipt said
+  _delivered_ (an end between the claim and the delivery is the old turn's late report and counts for nothing), with every fact
+  above true again. The wait then ends with **exit 4**: `<name>’s turn ended without done. Its last words: …` and the two
+  commands to go on (`fy send`, `fy stop`). The helper is **not stopped**. The last words are the newest text the AGENT said,
+  read from its transcript through its harness (never from the screen, whose last lines are an input box and a grey
+  suggestion), masked like every other read and cut to 2,000 UTF-16 units **from the start**, saying so, never inside a
+  character; words that cannot be read, masked or fitted are left out and the wait names `fy transcript <id> --tail`. `fy signal
+waiting` makes the wait go on; a message typed after that end takes the word away at once, and its turn's end allows one new
+  question. A question Mailbox **refuses** was never put: it is not "over". If the wait's route is refused ten times in a row
+  (a 4xx or 5xx) `fy wait` says so once on stderr and goes on without it.
   **Who can cause it.** Anyone who may read that ferret can, by polling `waited`, make this one question happen (the poll renews
   the lease): a person with `fleet.use`, the ferret itself and its lead. The question is the same fixed words every time, once
-  per turn, only when every fact above reads clean, and nothing in the poll body but the seconds is used. The judge is `daemon/lib/over/judge.ts`; the rounds read the same word through
-  `FerretsApi.waited`.
+  for each piece of new work, only when every fact above reads clean, and nothing in the poll body but the seconds is used. The
+  judge is `daemon/lib/over/judge.ts`; the rounds read the same word through `FerretsApi.waited`.
   **What it cannot see (declared limits).** No `turn-done` report means no "over": a launch without the hooks (a Codex launch in
   the daemon's first seconds, a person's own hook settings) and a daemon that restarted after the turn ended wait as before
-  until the next end of a turn. What Claude reports about work inside itself (`background_tasks`, `session_crons`) belongs to ONE
-  end of a turn and is kept in memory only: a report without the two lists, or an older one than the last sign of a new turn, is
-  unknown and nobody is asked. What runs in the background is a fact of the harness (`Harness.backgroundWork`, one optional
-  method; absent = unknown): a harness that cannot say is unknown, and for such a helper **the wait goes on until it is done**. Somebody merely watching the screen is no reason not to ask (Mailbox has
-  its own gates before it types).
+  until the next end of a turn; if the answer's end falls into a restart, the wait goes on as it did. A turn that began by itself
+  within 3 s of an end and was interrupted by a person can be asked once. What Claude reports about work inside itself
+  (`background_tasks`, `session_crons`) belongs to ONE end of a turn and is kept in memory only: a report without the two lists,
+  or an older one than the last sign of a new turn, is unknown and nobody is asked. What runs in the background is a fact of the
+  harness (`Harness.backgroundWork`, one optional method; absent = unknown): a harness that cannot say is unknown, and for such
+  a helper **the wait goes on until it is done**. Somebody merely watching the screen is no reason not to ask (Mailbox has its
+  own gates before it types).
 - A **daemon restart** does not end a wait that has already read its ferret: it keeps looking for up to 3 minutes from the
   first failed look (never past `--timeout`) and goes on, with its journal cursor kept, so a `fy signal help` raised around
   the restart still ends it with exit 3. Away longer than that, or back on another build, it exits **69**: the last state

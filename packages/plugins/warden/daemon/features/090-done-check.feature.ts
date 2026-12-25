@@ -55,13 +55,16 @@ function register({
     ...doneLast(doneReads),
     ask: async (ferret, message) => {
       // Only a question Mailbox says was DELIVERED starts the ten minutes: without a receipt nothing is typed.
-      const nudge = remedies.nudgeReceipt;
-      if (nudge === undefined) throw new Error('delivery of the question cannot be confirmed');
+      if (remedies.nudgeReceipt === undefined) throw new Error('delivery of the question cannot be confirmed');
       const claim = ferrets.claimTurnQuestion;
-      // Never both with the over-without-done judge for the same turn: whoever claimed first asks, the other stays quiet.
+      // Never both with the over-without-done judge for the same idle: whoever claimed first asks, the other stays quiet.
       return await askUnlessClaimed(
         claim === undefined ? undefined : async () => await claim.call(ferrets, ferret as FerretId, 'warden'),
-        async () => await nudge.call(remedies, ferret, message),
+        async () => {
+          const receipt = await remedies.nudgeReceipt?.(ferret, message);
+          if (receipt === undefined) throw new Error('delivery of the question cannot be confirmed');
+          return receipt;
+        },
       );
     },
     stopIf: async (ferret, handle, reason, confirm) => await stopIf(ferret, handle, reason, confirm),

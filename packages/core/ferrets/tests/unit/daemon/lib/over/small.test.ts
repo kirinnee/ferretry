@@ -1,8 +1,13 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { freshReport } from '../../../../../daemon/lib/over/background.ts';
-import { endBounded, newestAgentText } from '../../../../../daemon/lib/over/last-words.ts';
-import { OVER_LAST_WORDS_CUT, OVER_LAST_WORDS_MAX, type TranscriptEntry } from '../../../../../contract/index.ts';
+import { endBounded, fitted, newestAgentText } from '../../../../../daemon/lib/over/last-words.ts';
+import {
+  OVER_LAST_WORDS_CUT,
+  OVER_LAST_WORDS_MAX,
+  type TranscriptEntry,
+  WaitedAnswerSchema,
+} from '../../../../../contract/index.ts';
 import { liveHelpers, type HelperReads } from '../../../../../daemon/lib/over/helpers.ts';
 import { TurnLedger } from '../../../../../daemon/lib/over/ledger.ts';
 import { readScreen, type PaneSeen, type ScreenReads } from '../../../../../daemon/lib/over/screen.ts';
@@ -56,10 +61,34 @@ describe('the last words of an agent', () => {
     should(cut.endsWith('END')).equal(true);
   });
 
-  it('should never cut a character in half', () => {
-    const cut = endBounded(`${'😀'.repeat(OVER_LAST_WORDS_MAX)}`);
-    should(Array.from(cut).length).equal(OVER_LAST_WORDS_MAX);
+  it('should count UTF-16 units, as the answer’s schema does, and never cut inside a pair', () => {
+    const cut = endBounded('😀'.repeat(OVER_LAST_WORDS_MAX));
+    should(cut.length).be.belowOrEqual(OVER_LAST_WORDS_MAX);
     should(cut.includes('\ufffd')).equal(false);
+    should(
+      WaitedAnswerSchema.safeParse({ asked: true, over: { since: '2026-12-24T23:00:00.000Z', lastWords: cut } })
+        .success,
+    ).equal(true);
+    // The cut falls on the second half of a pair: that pair is left out whole.
+    const pair = `${'x'.repeat(100)}😀${'y'.repeat(1979)}`;
+    const bounded = endBounded(pair);
+    should(bounded).equal(`${OVER_LAST_WORDS_CUT}${'y'.repeat(1979)}`);
+    // And when the cut falls between two whole characters nothing is dropped.
+    should(endBounded(`${'x'.repeat(100)}${'y'.repeat(1980)}`)).equal(`${OVER_LAST_WORDS_CUT}${'y'.repeat(1980)}`);
+  });
+});
+
+describe('what the route answers', () => {
+  const since = '2026-12-24T23:00:00.000Z' as never;
+  it('should keep an answer the schema allows, and leave out last words that do not fit, never the word "over"', () => {
+    const fits = { asked: true, over: { since, lastWords: 'done' } };
+    should(fitted(fits)).eql(fits);
+    should(fitted({ asked: true, over: { since, lastWords: 'x'.repeat(OVER_LAST_WORDS_MAX + 1) } })).eql({
+      asked: true,
+      over: { since },
+    });
+    should(fitted({ asked: false, over: { since, lastWords: '' } })).eql({ asked: false, over: { since } });
+    should(fitted({ asked: false, over: null })).eql({ asked: false, over: null });
   });
 });
 
@@ -68,18 +97,22 @@ describe('the turns the daemon has seen of a ferret', () => {
     const ledger = new TurnLedger();
     ledger.ended('a', 1, 10, 'none');
     ledger.ended('a', 1, 20);
-    should(ledger.endsOf('a', 1)).eql([{ atMs: 10 }, { atMs: 20 }]);
+    should(ledger.endsOf('a', 1)).eql([
+      { atMs: 10, some: false },
+      { atMs: 20, some: false },
+    ]);
     should(ledger.endsOf('a', 2)).eql([]);
     should(ledger.endsOf('b', 1)).eql([]);
     ledger.ended('a', 2, 30);
     should(ledger.endsOf('a', 1)).eql([]);
-    should(ledger.endsOf('a', 2)).eql([{ atMs: 30 }]);
+    should(ledger.endsOf('a', 2)).eql([{ atMs: 30, some: false }]);
   });
 
   it('should remember only the last few ends', () => {
     const ledger = new TurnLedger();
-    for (let at = 1; at <= 6; at += 1) ledger.ended('a', 1, at);
-    should(ledger.endsOf('a', 1).map(end => end.atMs)).eql([3, 4, 5, 6]);
+    for (let at = 1; at <= 10; at += 1) ledger.ended('a', 1, at, at === 9 ? 'some' : 'none');
+    should(ledger.endsOf('a', 1).map(end => end.atMs)).eql([3, 4, 5, 6, 7, 8, 9, 10]);
+    should(ledger.endsOf('a', 1).map(end => end.some)).eql([false, false, false, false, false, false, true, false]);
   });
 
   it('should hand back the last end’s word with the latest sign of a later turn', () => {
@@ -94,6 +127,32 @@ describe('the turns the daemon has seen of a ferret', () => {
     ledger.ended('b', 1, 8);
     should(ledger.lastWord('b', 1)).eql({ endedAtMs: 8, beganAtMs: 7 });
     should(ledger.lastWord('c', 1)).equal(undefined);
+  });
+
+  it('should count the registry’s working as a later turn only when it was stamped more than 3 s after the end', () => {
+    const ledger = new TurnLedger();
+    ledger.ended('a', 1, 10_000, 'none');
+    // A short answer turn: the registry stamps its `working` a moment after the end that closed it.
+    ledger.working('a', 1, 10_200);
+    should(ledger.lastWord('a', 1)).eql({ endedAtMs: 10_000, background: 'none' });
+    ledger.working('a', 1, 13_000);
+    should(ledger.lastWord('a', 1)).eql({ endedAtMs: 10_000, background: 'none' });
+    ledger.working('a', 1, 13_001);
+    should(ledger.lastWord('a', 1)).eql({ endedAtMs: 10_000, background: 'none', beganAtMs: 13_001 });
+    // A begin the harness reported itself is exact, and the later of the two stands.
+    ledger.began('a', 1, 10_100);
+    should(ledger.lastWord('a', 1)?.beganAtMs).equal(13_001);
+    ledger.began('a', 1, 14_000);
+    should(ledger.lastWord('a', 1)?.beganAtMs).equal(14_000);
+    const exact = new TurnLedger();
+    exact.ended('b', 1, 10_000);
+    exact.began('b', 1, 10_100);
+    should(exact.lastWord('b', 1)).eql({ endedAtMs: 10_000, beganAtMs: 10_100 });
+    // A working stamp that came before the end is the turn that ended.
+    const before = new TurnLedger();
+    before.working('c', 1, 5_000);
+    before.ended('c', 1, 10_000);
+    should(before.lastWord('c', 1)).eql({ endedAtMs: 10_000 });
   });
 
   it('should hold a lease until it runs out and never shorten a longer one', () => {
@@ -149,6 +208,12 @@ describe('what the pane shows, for one question', () => {
     should(await readScreen(reads({ prompt: async () => ({ dialog: { kind: 'x' } }) }))).equal('busy');
     should(await readScreen(reads({ prompt: async () => ({ prompt: 'Pick one' }) }))).equal('busy');
     should(await readScreen(reads({ questionOpen: async () => true }))).equal('busy');
+  });
+
+  it('should be busy while the login is read as spent on a usage limit', async () => {
+    should(
+      await readScreen(reads({ prompt: async () => ({ limit: { notice: 'limit reached', spend: false } }) })),
+    ).equal('busy');
   });
 
   it('should be unknown when the pane or its record cannot be read, or a read throws', async () => {

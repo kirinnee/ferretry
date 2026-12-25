@@ -1079,7 +1079,7 @@
           "help": "leave the session running after its result is collected (a settled wait stops it otherwise)"
         }
       ],
-      "summary": "block until a ferret settles; exits 0 finished, 1 ended, 3 asked for a person (signal help), 69 daemon lost, 124 timeout; an idle ferret keeps it waiting",
+      "summary": "block until a ferret settles; exits 0 finished, 1 ended, 3 asked for a person (signal help), 4 a helper’s turn is over and it never said done, 69 daemon lost, 124 timeout; an idle ferret keeps it waiting",
       "verb": "wait <id>"
     },
     {
@@ -2042,6 +2042,23 @@
       "minimum": "operator",
       "noStore": true,
       "path": "/v1/ferrets/:ferretId/signal"
+    },
+    {
+      "audit": {
+        "skip": "a wait polls this every few seconds; the question it may cause is a message in the Mailbox ledger"
+      },
+      "caller": "any",
+      "capability": {
+        "axis": "use",
+        "capability": "fleet"
+      },
+      "guard": "secrets",
+      "key": "POST /v1/ferrets/:ferretId/waited",
+      "method": "POST",
+      "minimum": "operator",
+      "naturallyIdempotent": "a repeat renews the same lease and reads the same word; a question is claimed once per turn",
+      "noStore": true,
+      "path": "/v1/ferrets/:ferretId/waited"
     },
     {
       "audit": {

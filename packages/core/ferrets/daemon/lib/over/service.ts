@@ -10,9 +10,17 @@ import {
   type WaitedAnswer,
   type BackgroundFact,
   type BackgroundReport,
+  type PendingFacts,
 } from '../../../contract/index.ts';
 import { freshReport } from './background.ts';
-import { claimHolds, decideOver, type AskedFact, type OverFacts, type ScreenFact, type Tri } from './judge.ts';
+import {
+  type AskedFact,
+  claimSpentByIdle,
+  decideOver,
+  type OverFacts,
+  type OverStep,
+  type ScreenFact,
+} from './judge.ts';
 import { TurnLedger } from './ledger.ts';
 
 /** What the judge reads of a ferret's record. */
@@ -45,10 +53,13 @@ export interface OverPorts {
   declared(ferret: string): boolean;
   /** What its pane shows: an open question, a dialog, a draft, nobody at a ready prompt, or it could not be read. */
   screen(ferret: string): Promise<ScreenFact>;
-  /** Whether a message to it is queued, being typed or not yet delivered (Mailbox's `pendingFor`); unavailable = unknown. */
-  pending(ferret: string): Promise<Tri>;
+  /**
+   * Whether a message to it is queued, being typed or not yet delivered, and when the newest messages were typed into it
+   * (Mailbox's `pendingFor`); unavailable = `{ pending: 'unknown' }`.
+   */
+  pending(ferret: string): Promise<PendingFacts>;
   /** Live helpers of its own, any depth; one that cannot be read counts as live (`unknown`). */
-  helpers(ferret: string): Tri;
+  helpers(ferret: string): 'none' | 'some' | 'unknown';
   /** The stored claim of this ferret (`over-asked.json`); `undefined` when there is none or it cannot be read. */
   readAsked(ferret: string): Promise<OverAsked | undefined>;
   /** Writes it; `false` when it could not be written (then nothing is asked). */
@@ -73,6 +84,9 @@ export interface OverPorts {
 const iso = (ms: number): Instant => instantFromEpochMs(ms);
 const msOf = (instant: string): number => Date.parse(instant);
 
+/** How long an answer "something runs in the background" (or "cannot tell") is kept before the harness is asked again. */
+const BACKGROUND_KEEP_MS = 30_000;
+
 /**
  * THE OVER-WITHOUT-DONE SERVICE: the poll of a wait renews its lease and gets the word (`waited`), the Warden claims a turn's
  * one question (`claimTurnQuestion`), and the hook reports feed the ledger (`turnEnded`, `turnBegan`). All the deciding is
@@ -80,6 +94,8 @@ const msOf = (instant: string): number => Date.parse(instant);
  */
 export class OverService {
   readonly #ledger = new TurnLedger();
+  /** The last background answer of each ferret, and the end and begin it was read after. */
+  readonly #backgrounds = new Map<string, { key: string; fact: BackgroundFact; atMs: number }>();
 
   constructor(private readonly ports: OverPorts) {}
 
@@ -89,7 +105,7 @@ export class OverService {
     if (record !== undefined) this.#ledger.ended(ferret, record.launchCount ?? 0, this.ports.nowMs(), background);
   }
 
-  /** A sign that a turn began (a prompt was submitted): the last background word is old from here. */
+  /** The harness reported that a turn began (a prompt was submitted): the last background word is old from here. */
   turnBegan(ferret: string): void {
     const record = this.ports.record(ferret);
     if (record !== undefined) this.#ledger.began(ferret, record.launchCount ?? 0, this.ports.nowMs());
@@ -116,13 +132,19 @@ export class OverService {
   async #claim(
     ferret: string,
     by: TurnQuestionAsker,
+    decided = false,
   ): Promise<{ readonly claim: TurnQuestionClaim; readonly at?: Instant } | undefined> {
     const record = this.ports.record(ferret);
     if (record === undefined) return undefined;
     const launch = record.launchCount ?? 0;
-    const held = await this.#stored(ferret, launch);
-    if (claimHolds(held === undefined ? undefined : factOf(held), this.#ledger.endsOf(ferret, launch)))
-      return { claim: 'held' };
+    // The judge decided its own ask already (its claim was spent or none); the Warden's claim is held until the ferret's
+    // present idle began after the claim before it was handed over.
+    if (!decided) {
+      const held = await this.#stored(ferret, launch);
+      // The Warden's own earlier claim is its to take again (its question may not have gone out); the judge's is held until spent.
+      const own = by === 'warden' && held?.by === 'warden';
+      if (held !== undefined && !own && !claimSpentByIdle(factOf(held), idleSince(record))) return { claim: 'held' };
+    }
     const at = iso(this.ports.nowMs());
     return (await this.ports.writeAsked(ferret, { by, launch, at })) ? { claim: 'taken', at } : { claim: 'unknown' };
   }
@@ -134,22 +156,88 @@ export class OverService {
     const launch = record.launchCount ?? 0;
     // A turn BEGAN when the registry WENT to working (its `stateAt`), never at this look: the registry says idle only 2 to 10 s
     // after the end of a turn, and a look in between must not stamp a begin after that end.
-    if (record.state === 'working') this.#ledger.began(ferret, launch, msOf(record.stateAt));
+    if (record.state === 'working') this.#ledger.working(ferret, launch, msOf(record.stateAt));
     const stored = await this.#stored(ferret, launch);
     const asked = stored === undefined ? undefined : factOf(stored);
-    const step = decideOver(await this.#facts(ferret, record, launch, nowMs, asked));
+    const step = await this.#step(ferret, record, launch, nowMs, asked);
     if (step.do === 'over') {
       const lastWords = await this.ports.lastWords(ferret);
       return { asked: true, over: { since: iso(step.sinceMs), ...(lastWords === undefined ? {} : { lastWords }) } };
     }
     if (step.do === 'resend' && stored !== undefined) return { asked: await this.#send(ferret, stored), over: null };
     if (step.do === 'ask') {
-      const claimed = await this.#claim(ferret, 'over');
+      const claimed = await this.#claim(ferret, 'over', true);
       if (claimed?.claim === 'taken' && claimed.at !== undefined)
         return { asked: await this.#send(ferret, { by: 'over', launch, at: claimed.at }, true), over: null };
       return { asked: false, over: null };
     }
     return { asked: step.asked, over: null };
+  }
+
+  /**
+   * The judge's step, reading the dear facts LAST: the cheap ones first, then Mailbox's, and the pane, the helpers and the
+   * harness only when the rule, taking those three as clear, would ask or say over.
+   */
+  async #step(
+    ferret: string,
+    record: OverRecord,
+    launch: number,
+    nowMs: number,
+    asked: AskedFact | undefined,
+  ): Promise<OverStep> {
+    const idleSinceMs = idleSince(record);
+    const helper =
+      record.parent !== undefined && record.mode === 'auto' && record.machine === undefined && live(record);
+    const declared = this.ports.declared(ferret);
+    const leased = this.#ledger.leased(ferret, nowMs);
+    const base = {
+      nowMs,
+      leased,
+      helper,
+      idleSinceMs,
+      declared,
+      ends: this.#ledger.endsOf(ferret, launch),
+      beganAtMs: this.#ledger.lastWord(ferret, launch)?.beganAtMs,
+      asked,
+    };
+    const unread = {
+      ...base,
+      screen: 'unknown',
+      pending: 'unknown',
+      lastHandedAtMs: undefined,
+      lastWorkAtMs: undefined,
+      helpers: 'unknown',
+      background: 'unknown',
+    } as const satisfies OverFacts;
+    if (!(leased && helper && idleSinceMs !== undefined && nowMs - idleSinceMs >= OVER_SETTLE_MS && !declared))
+      return decideOver(unread);
+    const mail = await this.ports.pending(ferret);
+    const mailbox = {
+      pending: mail.pending,
+      lastHandedAtMs: mail.lastHandedAt === undefined ? undefined : msOf(mail.lastHandedAt),
+      lastWorkAtMs: mail.lastWorkAt === undefined ? undefined : msOf(mail.lastWorkAt),
+    };
+    const hoped = decideOver({ ...base, ...mailbox, screen: 'clear', helpers: 'none', background: 'none' });
+    if (hoped.do !== 'ask' && hoped.do !== 'over') return hoped;
+    return decideOver({
+      ...base,
+      ...mailbox,
+      screen: await this.ports.screen(ferret),
+      helpers: this.ports.helpers(ferret),
+      background: await this.#background(ferret, launch, nowMs),
+    });
+  }
+
+  /** What the harness says runs in the background; "something" and "cannot tell" are kept for 30 s unless an end or a begin came. */
+  async #background(ferret: string, launch: number, nowMs: number): Promise<BackgroundFact> {
+    const word = this.#ledger.lastWord(ferret, launch);
+    const key = `${String(launch)}:${String(word?.endedAtMs)}:${String(word?.beganAtMs)}`;
+    const kept = this.#backgrounds.get(ferret);
+    if (kept !== undefined && kept.key === key && kept.fact !== 'none' && nowMs - kept.atMs < BACKGROUND_KEEP_MS)
+      return kept.fact;
+    const fact = await this.ports.background(ferret, freshReport(word));
+    this.#backgrounds.set(ferret, { key, fact, atMs: nowMs });
+    return fact;
   }
 
   /**
@@ -169,49 +257,19 @@ export class OverService {
       await this.ports.writeAsked(ferret, { ...claim, refusedAt: iso(this.ports.nowMs()) });
     return outcome.state === 'delivered' || outcome.state === 'not-yet';
   }
-
-  async #facts(
-    ferret: string,
-    record: OverRecord,
-    launch: number,
-    nowMs: number,
-    asked: AskedFact | undefined,
-  ): Promise<OverFacts> {
-    const idleMs = record.state === 'idle' ? nowMs - msOf(record.stateAt) : undefined;
-    const helper =
-      record.parent !== undefined && record.mode === 'auto' && record.machine === undefined && live(record);
-    const declared = this.ports.declared(ferret);
-    const leased = this.#ledger.leased(ferret, nowMs);
-    const base = {
-      nowMs,
-      leased,
-      helper,
-      idleMs,
-      declared,
-      ends: this.#ledger.endsOf(ferret, launch),
-      beganAtMs: this.#ledger.lastWord(ferret, launch)?.beganAtMs,
-      asked,
-    };
-    // What costs a read of the pane or the ledgers is read only when every cheap fact already allows a question or an over.
-    if (!(leased && helper && idleMs !== undefined && idleMs >= OVER_SETTLE_MS && !declared))
-      return { ...base, screen: 'unknown', pending: 'unknown', helpers: 'unknown', background: 'unknown' };
-    return {
-      ...base,
-      screen: await this.ports.screen(ferret),
-      pending: await this.ports.pending(ferret),
-      helpers: this.ports.helpers(ferret),
-      background: await this.ports.background(ferret, freshReport(this.#ledger.lastWord(ferret, launch))),
-    };
-  }
 }
 
 const maxInstant = (a: Instant, b: Instant): Instant => (Date.parse(a) < Date.parse(b) ? b : a);
 
 const live = (record: OverRecord): boolean => record.state === 'working' || record.state === 'idle';
 
+/** When the registry's `idle` began; `undefined` when the ferret is not idle. */
+const idleSince = (record: OverRecord): number | undefined =>
+  record.state === 'idle' ? msOf(record.stateAt) : undefined;
+
 const factOf = (stored: OverAsked): AskedFact => ({
   by: stored.by,
   atMs: msOf(stored.at),
   ...(stored.deliveredAt === undefined ? {} : { deliveredAtMs: msOf(stored.deliveredAt) }),
-  ...(stored.refusedAt === undefined ? {} : { refused: true as const }),
+  ...(stored.refusedAt === undefined ? {} : { refusedAtMs: msOf(stored.refusedAt) }),
 });

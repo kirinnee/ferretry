@@ -8,6 +8,14 @@ import { wakeDelivery } from '../../../daemon/lib/wake.ts';
 /** Whether anything is still to be typed to a ferret: the answer the over-without-done judge asks Mailbox for. */
 
 const FERRET = 'session-1' as FerretId;
+/** A ledger row as the answer reads it: delivered at 23:00:02 unless a field says otherwise. */
+const row = (change: Record<string, unknown> = {}) => ({
+  sendId: 'send-1',
+  fate: 'delivered',
+  acceptedAt: '2026-12-24T22:59:00.000Z',
+  attemptAt: '2026-12-24T23:00:02.000Z',
+  ...change,
+});
 const parts =
   (queued: readonly unknown[], sends: readonly unknown[] | Error): (() => MailboxParts) =>
   () =>
@@ -23,26 +31,78 @@ const parts =
 
 describe('is anything still to be typed to this ferret', () => {
   it('should say none when the queue is empty and every send is settled', async () => {
-    should(await pendingFor(parts([], [{ fate: 'delivered' }, { fate: 'timed_out' }]), FERRET)).equal('none');
-    should(await pendingFor(parts([], []), FERRET)).equal('none');
+    should(await pendingFor(parts([], [row({ fate: 'cancelled' }), row({ fate: 'withdrawn' })]), FERRET)).eql({
+      pending: 'none',
+    });
+    should(await pendingFor(parts([], []), FERRET)).eql({ pending: 'none' });
   });
 
   it('should say some for a queued message, an accepted or queued send, a held one, or one typed and not sent', async () => {
-    should(await pendingFor(parts([{ id: 'q1' }], []), FERRET)).equal('some');
-    should(await pendingFor(parts([], [{ fate: 'accepted' }]), FERRET)).equal('some');
-    should(await pendingFor(parts([], [{ fate: 'queued' }]), FERRET)).equal('some');
-    should(await pendingFor(parts([], [{ fate: 'delivered', held: true }]), FERRET)).equal('some');
-    should(await pendingFor(parts([], [{ fate: 'delivered', typedNotSent: true }]), FERRET)).equal('some');
+    should((await pendingFor(parts([{ id: 'q1' }], []), FERRET)).pending).equal('some');
+    should((await pendingFor(parts([], [row({ fate: 'accepted' })]), FERRET)).pending).equal('some');
+    should((await pendingFor(parts([], [row({ fate: 'queued' })]), FERRET)).pending).equal('some');
+    should((await pendingFor(parts([], [row({ fate: 'delivered', held: true })]), FERRET)).pending).equal('some');
+    should((await pendingFor(parts([], [row({ fate: 'delivered', typedNotSent: true })]), FERRET)).pending).equal(
+      'some',
+    );
   });
 
-  it('should say unknown when the queue or the ledger cannot be read, or the id is not one', async () => {
-    should(await pendingFor(parts([], new Error('ledger down')), FERRET)).equal('unknown');
-    should(await pendingFor(parts([], []), '' as FerretId)).equal('unknown');
+  it('should say unknown, and name no instant, when the queue or the ledger cannot be read, or the id is not one', async () => {
+    should(await pendingFor(parts([], new Error('ledger down')), FERRET)).eql({ pending: 'unknown' });
+    should(await pendingFor(parts([], []), '' as FerretId)).eql({ pending: 'unknown' });
+  });
+
+  it('should name when the newest message was TYPED (its attempt), not when it was proved, and never the judge’s own question', async () => {
+    const sends = [
+      row({ sendId: 's1', attemptAt: '2026-12-24T23:00:01.000Z', fateAt: '2026-12-24T23:00:09.000Z' }),
+      row({ sendId: 's2', attemptAt: '2026-12-24T23:00:03.000Z', fateAt: '2026-12-24T23:00:04.000Z' }),
+      row({ sendId: 'over:session-1:1:x', attemptAt: '2026-12-24T23:00:20.000Z' }),
+    ];
+    should(await pendingFor(parts([], sends), FERRET)).eql({
+      pending: 'none',
+      lastHandedAt: '2026-12-24T23:00:03.000Z',
+      lastWorkAt: '2026-12-24T23:00:03.000Z',
+    });
+  });
+
+  it('should leave Ferretry’s own messages (the Warden, the monitor) out of the new work, and count one whose sender is not named', async () => {
+    const sends = [
+      row({ sendId: 'lead', attemptAt: '2026-12-24T23:00:01.000Z', by: { kind: 'ferret', name: 'lead' } }),
+      row({ sendId: 'warden', attemptAt: '2026-12-24T23:00:05.000Z', by: { kind: 'ferretry', feature: 'Warden' } }),
+      row({ sendId: 'wake:s:1', attemptAt: '2026-12-24T23:00:07.000Z' }),
+      row({ sendId: 'monitor', attemptAt: '2026-12-24T23:00:08.000Z', by: { kind: 'ferretry', feature: 'Monitor' } }),
+    ];
+    should(await pendingFor(parts([], sends), FERRET)).eql({
+      pending: 'none',
+      lastHandedAt: '2026-12-24T23:00:08.000Z',
+      lastWorkAt: '2026-12-24T23:00:01.000Z',
+    });
+    // The agenda is Ferretry too, but it is not named as one that is no work: it counts.
+    should(
+      (
+        await pendingFor(
+          parts([], [row({ attemptAt: '2026-12-24T23:00:02.000Z', by: { kind: 'ferretry', feature: 'Agenda' } })]),
+          FERRET,
+        )
+      ).lastWorkAt,
+    ).equal('2026-12-24T23:00:02.000Z');
+    // A row that was never typed (cancelled) names nothing; one with no attempt falls back to its proof, then its acceptance.
+    should(
+      await pendingFor(parts([], [row({ fate: 'cancelled', attemptAt: '2026-12-24T23:00:02.000Z' })]), FERRET),
+    ).eql({ pending: 'none' });
+    should(
+      (await pendingFor(parts([], [row({ attemptAt: undefined, fateAt: '2026-12-24T23:00:06.000Z' })]), FERRET))
+        .lastHandedAt,
+    ).equal('2026-12-24T23:00:06.000Z');
+    should(
+      (await pendingFor(parts([], [row({ attemptAt: undefined, fateAt: undefined })]), FERRET)).lastHandedAt,
+    ).equal('2026-12-24T22:59:00.000Z');
+    should((await pendingFor(parts([], [row({ attemptAt: 'not a time' })]), FERRET)).lastHandedAt).equal(undefined);
   });
 
   it('should be what the wake delivery offers beside `wake`', async () => {
     const delivery = wakeDelivery(parts([{ id: 'q1' }], []));
-    should(await delivery.pendingFor?.(FERRET)).equal('some');
+    should((await delivery.pendingFor?.(FERRET))?.pending).equal('some');
   });
 
   it('should count a send as still to type by its fate and flags alone', () => {

@@ -18,6 +18,8 @@ interface PromptSeen {
   readonly permissionRequest?: unknown;
   readonly dialog?: unknown;
   readonly prompt?: string | undefined;
+  /** Present while the ferret's login is read as spent on a usage limit: it is not at an ordinary idle prompt. */
+  readonly limit?: unknown;
 }
 
 export interface ScreenReads {
@@ -30,7 +32,7 @@ export interface ScreenReads {
 
 /**
  * WHAT THE PANE SHOWS, FOR ONE QUESTION: `clear` only when a fresh read found it alive at a ready prompt, not working, with
- * nothing typed or being typed, no dialog, permission prompt or open question. Anything in the way is `busy`; a read that
+ * nothing typed or being typed, no dialog, permission prompt, usage limit or open question. Anything in the way is `busy`; a read that
  * cannot be made, or throws, is `unknown`. Somebody merely watching the screen is no reason not to ask (Mailbox has its own
  * gates before it types).
  */
@@ -51,7 +53,12 @@ export async function readScreen(reads: ScreenReads): Promise<ScreenFact> {
       return 'busy';
     const prompt = await reads.prompt();
     if (prompt === undefined || prompt.unreadable === true) return 'unknown';
-    if (prompt.permissionRequest !== undefined || prompt.dialog !== undefined || prompt.prompt !== undefined)
+    if (
+      prompt.permissionRequest !== undefined ||
+      prompt.dialog !== undefined ||
+      prompt.prompt !== undefined ||
+      prompt.limit !== undefined
+    )
       return 'busy';
     return (await reads.questionOpen()) ? 'busy' : 'clear';
   } catch {

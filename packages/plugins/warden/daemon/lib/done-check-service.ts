@@ -13,6 +13,7 @@
  */
 
 import { OfflineRefusedError } from './offline-guard.ts';
+import { TurnQuestionHeld } from './over-guard.ts';
 import {
   DONE_ASK_MESSAGE,
   DONE_MAX_ASKS_PER_LOOK,
@@ -274,8 +275,9 @@ export class WardenDoneCheck {
     try {
       delivered = (await this.ports.ask(id, DONE_ASK_MESSAGE)).delivered;
     } catch (error) {
-      // Refused at the call because the internet went: nothing was asked, so the write-ahead is taken back and the question is asked online.
-      if (error instanceof OfflineRefusedError) {
+      // Refused at the call because the internet went, or not the Warden's this idle: nothing was asked, so the write-ahead is
+      // taken back and the question is asked online, or at the next idle the judge does not hold.
+      if (error instanceof OfflineRefusedError || error instanceof TurnQuestionHeld) {
         await this.patch(id, undefined);
         return;
       }
