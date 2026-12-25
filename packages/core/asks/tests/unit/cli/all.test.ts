@@ -559,6 +559,45 @@ describe('what the daemon really gives, and what is left out', () => {
     expect(page).toContain('Your topics could not be read in time');
   });
 
+  /** The same world, with the rules the daemon gives for the ferret set to `inForce`. */
+  const withRules = (client: AllClient, inForce: readonly Record<string, unknown>[]): AllClient => ({
+    call: async (route, request) =>
+      route === 'GET /v1/ferrets/:ferretId/agenda-rules' ? { inForce } : await client.call(route, request),
+  });
+  const AT = '2026-12-24T20:00:00.000Z';
+
+  test('rules the ferret only noted stand under their own heading, which says they are not the owner’s', async () => {
+    const { client } = world(SIX);
+    const page = await agendaAll(
+      withRules(client, [{ id: 'R1', words: 'tidy the shelf', at: AT, source: 'ferret-note', writtenBy: 'ferret' }]),
+      options(),
+    );
+    expect(page).toContain('Your own notes, NOT confirmed by the owner (you wrote them down; they allow nothing):');
+    expect(page).toContain('"tidy the shelf"');
+    expect(page).not.toContain("Rules you wrote down from the owner's words");
+  });
+
+  test('the owner’s rules come under their heading before the ferret’s own notes, each newest first, the owner’s own setting marked', async () => {
+    const { client } = world(SIX);
+    const page = await agendaAll(
+      withRules(client, [
+        { id: 'R1', words: 'answer in plain words', at: AT, source: 'owner-message', writtenBy: 'ferret' },
+        { id: 'R2', words: 'no plastic cups', at: AT, source: 'owner-message', writtenBy: 'owner' },
+        { id: 'R3', words: 'tidy the shelf', at: AT, source: 'ferret-note', writtenBy: 'ferret' },
+        { id: 'R4', words: 'water the plants', at: AT, source: 'ferret-note', writtenBy: 'ferret' },
+      ]),
+      options(),
+    );
+    const at = (text: string): number => page.indexOf(text);
+    expect(at("Rules you wrote down from the owner's words")).toBeGreaterThan(-1);
+    expect(at("Rules you wrote down from the owner's words")).toBeLessThan(at('Your own notes, NOT confirmed'));
+    // newest first inside each heading
+    expect(at('  R2  ')).toBeLessThan(at('  R1  '));
+    expect(at('  R4  ')).toBeLessThan(at('  R3  '));
+    expect(page).toContain('(set by the owner)  "no plastic cups"');
+    expect(page).not.toContain('(set by the owner)  "answer in plain words"');
+  });
+
   /** The same world, with the answer to the topic read changed by `change`. */
   const changed = (
     topics: Fake['topics'],
