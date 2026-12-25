@@ -52,3 +52,28 @@ test('Go on holds after a stop of three hours and a restart: one release, one ne
   expect(next?.generation).toBe(2);
   expect(next?.state).toBe('active');
 });
+
+test('after Go on the RUNNER over the same database starts the next generation’s seat once, and tells the lead once, also across a second restart', async () => {
+  const { w, stop } = await stoppedRun();
+  w.r.fakes.advance(3 * 60 * 60_000);
+  const restarted = new MoneyService(w.deps);
+  await restarted.boot();
+  await restarted.allow('F12', await restarted.snapshot('F12'));
+  const input = { task: 'F12', project: w.run.project, lead: w.run.lead, config: w.run.config, at: w.r.fakes.now };
+  expect(await w.r.runs.start('owner', 'go-on-1', input)).toBe(true);
+  expect((await w.r.runs.get('F12'))?.generation).toBe(2);
+
+  // The runner of the restarted daemon (a new one over the same rounds and runs) starts the seat of the new generation.
+  const afterRestart = w.r.build();
+  await w.r.ticks(3, afterRestart);
+  const seats = w.r.fakes.started.filter(each => each.lead === w.run.lead);
+  expect(seats.length, 'one seat started for the new generation').toBe(1);
+  const told = w.r.fakes.sent.length;
+
+  // Another restart, and the owner pressing again: the same request starts nothing more and tells nobody twice.
+  await w.r.runs.start('owner', 'go-on-1', input).catch(() => undefined);
+  await w.r.ticks(3, w.r.build());
+  expect(w.r.fakes.started.filter(each => each.lead === w.run.lead)).toHaveLength(1);
+  expect(w.r.fakes.sent.length).toBe(told);
+  expect(stop.key).toBeString();
+});

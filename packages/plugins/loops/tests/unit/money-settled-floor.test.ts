@@ -120,7 +120,10 @@ test('D1: after the stop Go on becomes possible by itself when the last figure i
       }),
     },
   });
-  expect((await recovery.read(stop.key)).runs[0]).toMatchObject({ recovery: 'settled', sentence: MONEY_SETTLED_WAIT });
+  expect((await recovery.read(stop.key)).runs[0]).toMatchObject({
+    recovery: 'settled',
+    sentence: `${stop.sentence} ${MONEY_SETTLED_WAIT}`,
+  });
   // Five more watched minutes: the last figure closes as the lower bound it is, and Go on is offered with no press of Read again.
   await elapse(w, 5 * 60_000 + 30_000, step);
   await step();

@@ -130,7 +130,8 @@ export function moneyRecovery(input: {
               else if (money.refusal?.kind === 'unknown' && money.refusal.because === 'earlier-conversation') {
                 // A settled floor: nothing to read again. The stopped member's last costs close by themselves, and then Go on appears.
                 recovery = 'settled';
-                sentence = MONEY_SETTLED_WAIT;
+                // The stop's own words first (whose figure, why), then when Go on comes.
+                sentence = `${stop.sentence} ${MONEY_SETTLED_WAIT}`;
               } else if (money.refusal?.kind === 'unknown') {
                 recovery = 'unknown';
                 // One place for the words of a stop: the item, the message to the lead and this card say the SAME stored sentence, and only

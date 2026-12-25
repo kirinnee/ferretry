@@ -150,7 +150,7 @@ export function moneySource(input: {
           // BEFORE a final figure is remembered: a ferret that ends a minute after its agents began must not be stored as whole.
           const inner = await innerAgentsOf(member);
           // Usage's name for a reason counts only while the spend IS unknown: beside a figure that is still current it hides nothing.
-          const named = cost.unknown !== undefined && cost.because !== undefined;
+          const named = cost.unknown !== undefined && (cost.because === 'price' || cost.because === 'price-list');
           // A read from before a stop may miss its final request. Usage's freshness stamp must confirm it.
           if (
             inner === undefined &&
