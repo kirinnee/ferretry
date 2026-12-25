@@ -1,7 +1,8 @@
 /**
  * THE SLOTS OF THE TOPIC PAGE (`/topic/:topic`). A topic HOLDS items, tasks and watches, and each of them is another plugin's: the page
  * offers a slot for each and mounts whatever panel an installed plugin contributes, knowing nothing of what is drawn there. The slot's
- * `subject` is the topic's ask id. Agenda, Board and Loops write the names out or read them here; nothing here imports any of them.
+ * `subject` is the topic's ask id. Agenda, Board and Loops write the names out, and nothing here names any of them in an import: that both
+ * sides say the same is held over the whole house (`scripts/gen/tests/plugins-that-pair.test.ts`).
  *
  * The four older names keep the `agenda.` they were given while this page was the Agenda's: a panel is found by its name, and the plugins
  * that fill them need no change for the page to move.
@@ -38,7 +39,9 @@ export interface TopicSlotProps {
 }
 
 /** What the page hands the Decisions panel: the items it has read already, so no panel reads the topic a second time. */
-export interface TopicDecisionsSlotProps extends TopicSlotProps {
+export interface TopicDecisionsSlotProps {
+  /** The topic's ask id (`A12`): the same text as the slot's `subject`. */
+  readonly topic: string;
   /** The topic's lead ferret, whose page an old ask opens on. */
   readonly lead?: string | undefined;
   /** Every open item of the topic that could be read, and the closed ones its read listed. */
@@ -52,7 +55,9 @@ export interface TopicDecisionsSlotProps extends TopicSlotProps {
 }
 
 /** What the page hands the Log panel. */
-export interface TopicLogSlotProps extends TopicSlotProps {
+export interface TopicLogSlotProps {
+  /** The topic's ask id (`A12`): the same text as the slot's `subject`. */
+  readonly topic: string;
   /** The items of the topic's own read (the first page of the ended ones among them). */
   readonly agendas: readonly AgendaSummaryRead[];
   /** Where the ended items go on from; none when the read listed them all. */
@@ -84,8 +89,7 @@ export function isTopicLogSlotProps(props: unknown): props is TopicLogSlotProps 
 
 /**
  * One page of a topic inside an item (its `from-topic` tab): the Agenda's item page offers the slot and hands the page it read, and this
- * plugin draws it exactly as the topic's own page does. The name is the Agenda's (it offers it); it is written here because Agenda reads
- * this contract and not the other way round.
+ * plugin draws it exactly as the topic's own page does. The name is the Agenda's (it offers it) and is written out here too.
  */
 export const ITEM_TOPIC_PAGE_SLOT = 'agenda.item-topic-page' as const;
 

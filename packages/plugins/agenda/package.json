@@ -26,15 +26,12 @@
     "@ferretry/plugin-connections": "workspace:*",
     "@ferretry/plugin-conversation": "workspace:*",
     "@ferretry/plugin-logins": "workspace:*",
-    "@ferretry/plugin-topics": "workspace:*",
     "react": "^19.0.0",
     "lucide-react": "^0.468.0",
     "@ferretry/app": "workspace:*"
   },
   "sideEffects": false,
   "devDependencies": {
-    "@ferretry/plugin-board": "workspace:*",
-    "@ferretry/plugin-loops": "workspace:*",
     "@happy-dom/global-registrator": "^20.11.1",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",

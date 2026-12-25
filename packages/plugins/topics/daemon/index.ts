@@ -15,7 +15,6 @@ export default implementDaemon(manifest, {
   build: ({ needs }) => {
     const handlers = needs.asks.topicRoutes;
     return {
-      provides: { pages: { drawn: true as const } },
       hooks: {
         'topics.live:topics': { live: true as const },
         'launch.parts': () => [{ id: 'topics-compaction', item: topicsCompactionPart }],

@@ -9,14 +9,14 @@
  */
 import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
-import { courseSource } from '../../../../loops/daemon/lib/course-source.ts';
-import { workDispatchTaker } from '../../../../loops/daemon/lib/rounds/work-dispatch-taker.ts';
-import { SHOWN_COMMANDS } from '../../../../loops/contract/shown-commands.ts';
-import { facts, HEAD_A } from '../../../../loops/tests/support/rounds-facts.ts';
-import { NEED, type Rig, review, rig as roundsRig, toReviewing } from '../../../../loops/tests/support/rounds-rig.ts';
-import { roundStartCommand } from '../../../daemon/lib/work/rounds-by-hand.ts';
-import { NOW, PROJECT } from '../../support/board.ts';
-import { child, disposeRigs, roster, stored, top, world } from '../../support/work-dispatch-world.ts';
+import { courseSource } from '../../daemon/lib/course-source.ts';
+import { workDispatchTaker } from '../../daemon/lib/rounds/work-dispatch-taker.ts';
+import { SHOWN_COMMANDS } from '../../contract/shown-commands.ts';
+import { facts, HEAD_A } from '../support/rounds-facts.ts';
+import { NEED, type Rig, review, rig as roundsRig, toReviewing } from '../support/rounds-rig.ts';
+import { roundStartCommand } from '../../../board/daemon/lib/work/rounds-by-hand.ts';
+import { NOW, PROJECT } from '../../../board/tests/support/board.ts';
+import { child, disposeRigs, roster, stored, top, world } from '../../../board/tests/support/work-dispatch-world.ts';
 
 afterEach(disposeRigs);
 

@@ -83,7 +83,7 @@ export const AGENDA_DECISION_ACTION_SLOT = 'agenda.decision-action' as const;
  */
 export const AGENDA_ITEM_WORK_SLOT = 'agenda.item-work' as const;
 
-/** Every slot Agenda's pages offer but the one Topics names (`ITEM_TOPIC_PAGE_SLOT`, a page of a topic inside an item), in one list a test can pair against the panels other plugins contribute. */
+/** Every slot Agenda's pages offer but the page of a topic inside an item (`ITEM_TOPIC_PAGE_SLOT`, `topic-slots.ts`), in one list a test can pair against the panels other plugins contribute. */
 export const AGENDA_SLOTS = [
   AGENDA_CONVERSATION_SLOT,
   AGENDA_BANNER_SLOT,

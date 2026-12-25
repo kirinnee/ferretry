@@ -115,11 +115,16 @@ export function endsOnQuestion(message: string): boolean {
   return line.split(/\s+/u).filter(word => /[\p{L}\p{N}]/u.test(word)).length >= MIN_QUESTION_WORDS;
 }
 
-/** The word typed into the ferret: what happened, what to do, and which kind a thing is. Never says anything about the owner being told. */
-export function coachMessage(): string {
+/** The word typed into the ferret: what happened, what to do, and which kind a thing is. Never says anything about the owner being told. With the agenda off there are no items: a notice. */
+export function coachMessage(agendaOn = true): string {
+  if (!agendaOn)
+    return (
+      "Ferretry's Warden: your last turn ended on a question to the owner, and nothing tells them that it waits. " +
+      'Send it as a notice now: `fy notify "<the question, your pick>"`, then carry on. No reply is needed.'
+    );
   return (
     "Ferretry's Warden: your last turn ended on a question to the owner, and you have no ask open. " +
-    'The owner reads their agenda, not your chat. Put it on an item now with `fy agenda add`: one line, the choice, your pick, then carry on. ' +
-    'A result or an answer is a `got-it` item too; a notice (`fy notify`) is only a tap beside an item. No reply is needed.'
+    'Only what stands on the agenda is guaranteed to reach the owner, your chat may never be read. Put it on an item now with `fy agenda add`: one line, the choice, your pick, then carry on. ' +
+    'A result or an answer is a `got-it` item too. No reply is needed.'
   );
 }
