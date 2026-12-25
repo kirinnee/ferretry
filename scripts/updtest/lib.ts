@@ -144,6 +144,9 @@ export interface Started {
 /** Starts `fyd` of a tree on the shared home, detached (it outlives this script), and waits for "ready" or an exit. */
 export async function startDaemon(tag: string, tree: TreeKey): Promise<Started> {
   mkdirSync(LOGS, { recursive: true });
+  // relay off in the FILE as well as in the environment: no rendezvous, no tunnel, no WebRTC; written once before the first start
+  mkdirSync(join(HOME, 'config'), { recursive: true });
+  if (!existsSync(join(HOME, 'config/connections.yaml'))) writeFileSync(join(HOME, 'config/connections.yaml'), `direct:\n  host: 127.0.0.1\n  port: ${PORT}\nrelay:\n  - source: discovery\n    enabled: false\ntunnel:\n  enabled: false\nwebrtc:\n  enabled: false\n`);
   const log = join(LOGS, `${tag}-${Date.now()}.daemon.log`);
   const fd = openSync(log, 'w');
   const started = Date.now();
@@ -160,6 +163,7 @@ export async function startDaemon(tag: string, tree: TreeKey): Promise<Started> 
   say(`started ${tree} fyd as pid ${child.pid}; log ${log}`);
   for (;;) {
     const text = existsSync(log) ? readFileSync(log, 'utf8') : '';
+    if (/\bfyd \S+ ready \(/u.test(text)) { const dialled = /dialling the relay/iu.test(text); const off = /discovery relay entry is switched off/iu.test(text); say(`relay check: switched-off line ${off ? 'SEEN' : 'NOT seen'}; dialling-the-relay line ${dialled ? 'SEEN (stopping)' : 'not seen'}`); if (dialled) { process.kill(child.pid, 'SIGTERM'); throw new Error('the daemon dialled the relay: stopped'); } }
     if (/\bfyd \S+ ready \(/u.test(text)) return { pid: child.pid, ready: true, exited: false, log, ms: Date.now() - started };
     if (!alive(child.pid) || child.exitCode !== null) return { pid: child.pid, ready: false, exited: true, log, ms: Date.now() - started };
     if (Date.now() - started > 180_000) return { pid: child.pid, ready: false, exited: false, log, ms: Date.now() - started };
