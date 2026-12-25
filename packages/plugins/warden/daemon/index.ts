@@ -126,6 +126,11 @@ export default implementDaemon(manifest, {
       ]),
       provides: {
         decisions,
+        openStops: {
+          report: async stop => await subsystem.stops.report(stop),
+          settle: async (key, why) => await subsystem.stops.settle(key, why),
+          read: async keys => await subsystem.stops.read(keys),
+        },
         warden: {
           flags: async () => (await subsystem.status()).anomalies.map(toWireFlag),
           config: async () => (await subsystem.config()).config,
