@@ -304,6 +304,7 @@ export const applyPrUpdate = (task: Task, update: PrUpdate, context: TaskContext
       ? heldInNew(
           next,
           chainOf(next, id => context.index.get({ id })),
+          context.loops,
         )
       : undefined;
     if (held !== undefined) {
