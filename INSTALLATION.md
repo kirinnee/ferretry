@@ -22,7 +22,7 @@ Homebrew (macOS):
 
 ```bash
 brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry
-brew install --cask ferretry@5
+brew install --cask kirinnee/ferretry/ferretry@5
 fy setup
 ```
 
@@ -104,8 +104,10 @@ The cask lives in this repo (no separate tap repository) and installs `fy`, `fyd
 
 ```bash
 brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry
-brew install --cask ferretry@5
+brew install --cask kirinnee/ferretry/ferretry@5
 ```
+
+Use the full name, as above: Homebrew refuses the short name from a tap you have not trusted.
 
 `ferretry@5` is the 5.x cask. The plain `ferretry` and `ferretry@4` casks give version 4 while 5.x is held.
 
@@ -174,7 +176,7 @@ fetches a binary itself.
 
 | Install route      | How `cloudflared` arrives                                                                                                                                          |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Homebrew cask      | The cask depends on the `cloudflared` formula, so `brew install --cask ferretry@5` installs it.                                                                    |
+| Homebrew cask      | The cask depends on the `cloudflared` formula, so `brew install --cask kirinnee/ferretry/ferretry@5` installs it.                                                  |
 | Nix                | The `fyd` package names the store's own `cloudflared` through `FY_CLOUDFLARED`; nothing to install.                                                                |
 | deb / rpm          | Recommended, not required: neither distribution ships it by default. Add [Cloudflare's package repository](https://pkg.cloudflare.com/) and install `cloudflared`. |
 | One-line installer | Install `cloudflared` yourself (your package manager, or Cloudflare's releases) so it is on the daemon's `PATH`, or point `FY_CLOUDFLARED` at it.                  |
@@ -215,13 +217,13 @@ A rollback puts back the programs only. Homebrew keeps no previous version, so n
 If a Homebrew update does not land the latest version, refresh the tap and upgrade by hand:
 
 ```bash
-brew update && brew upgrade --cask ferretry@5 && fy daemon restart
+brew update && brew upgrade --cask kirinnee/ferretry/ferretry@5 && fy daemon restart
 ```
 
 If the tap is wedged, remove it and install again:
 
 ```bash
-brew untap kirinnee/ferretry && brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry && brew reinstall --cask ferretry@5
+brew untap kirinnee/ferretry && brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry && brew reinstall --cask kirinnee/ferretry/ferretry@5
 ```
 
 `fy daemon status` says how the daemon was installed and when an update is available, and the app
@@ -365,7 +367,7 @@ nix profile install github:kirinnee/ferretry/rebuild/preview#v5
 - Do not use plain `github:kirinnee/ferretry` yet: it still links to the version 4 app, which cannot talk to a 5.0 daemon.
 - `#v5` keeps existing: if a tree has no preview app, `#v5` is the production build, so the name `#v5` keeps working.
 - **fy daemon update cannot update an install that follows a branch: it compares release numbers and does not see new commits, and it refuses a branch as a source.**
-- How this machine updates, and how it moves to the main branch later: _the command is not written here yet; it follows from the test run, see [docs/updating.md](docs/updating.md#the-real-50-by-nix)._
+- How this machine updates: one line that makes a copy first, see [docs/updating.md](docs/updating.md#going-back-to-an-older-build). How it moves to the main branch later is not decided yet.
 
 ## Daemon credential
 
@@ -386,7 +388,7 @@ fyd --version
 
 A few commands take you from a fresh install to a phone watching an agent work. Install `claude`
 (Claude Code) or `codex` first, and `tmux`, which runs each session — 3.2 or newer works, 3.7 or newer is best.
-The one-line installer installs `tmux` and `git` for you if they are missing (it asks first). The tmux your
+The one-line installer installs `tmux` and `git` for you if they are missing (it asks first); the Homebrew cask brings `tmux`, and the deb and rpm bring both. The tmux your
 distribution ships is fine: Ubuntu 22.04 (3.2a), Debian 12 (3.3a) and Ubuntu 24.04 (3.4) all work. What they lack is
 a fix: tmux 3.6 and older can crash their whole server, ending every session at once, when one session ends from
 outside Ferretry (Ferretry's own stops are made safe, and a pane that finishes is kept, so this is rare);

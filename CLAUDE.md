@@ -252,6 +252,10 @@ file is refused**, and every write edits only the changed keys so comments survi
 `fleet/config.yaml` is ignored, never read, converted or refused. The contract is
 [docs/config-files.md](docs/config-files.md).
 
+What a person sees and hears on their own device (the look, the voice) can be **asked for by a ferret, never set by one**:
+`fy setting set voice.speed slower` sends nothing, the app reads the checked words off the transcript and draws a box with a button, and
+the write is the person's press. The contract is [docs/chat-settings.md](docs/chat-settings.md).
+
 **Simple mode** (`simple: on` in `config/plugins.yaml`; `fy daemon simple on|off`; Settings › General) turns off every plugin,
 built-in ones too, and keeps only the core and a fixed chat set (`chatSet: true` in the manifest; closed by the
 `chat-set-closed` check): just a chat. Turning it off is a loosening, held for the owner. The exact lists, where the

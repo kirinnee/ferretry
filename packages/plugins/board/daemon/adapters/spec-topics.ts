@@ -2,15 +2,13 @@ import { type AsksApiV2, AskIdSchema, clipText } from '@ferretry/core-asks/contr
 import type { BoardProjectId } from '../../contract/index.ts';
 import type { AskRef } from '../../contract/index.ts';
 import type { SpecTopics, TopicFields } from '../lib/work/spec-service.ts';
+import { STANDING_TOPIC_FERRET } from '../lib/work/topic-word-rule.ts';
 
 /**
  * A topic's owner-written fields (his word on how it runs, and the suggestions he pinned), read from Asks, which owns the topic.
  * A read that fails, a topic that is gone or a build with no topics answers `undefined`: no word, no pins, which is the
  * direction that asks the owner (`autonomy` defaults to `ask`).
  */
-/** The ferret name a standing topic of the board carries in a task's `work.topic` (the board is its raiser). */
-const STANDING_TOPIC_FERRET = 'board';
-
 /** The longest project name the topic's words carry: its title (`Approvals · …`) stays within what Asks allows for one line. */
 const MAX_DISPLAY_NAME = 80;
 

@@ -91,7 +91,7 @@ export const workWorld = (
     autonomy: AutonomyDraft[];
     withdrawn: string[];
     /** Every close with the words it was closed with (`approved`, `changes-asked`, `superseded`…), in order. */
-    closed: { entry: string; reason: string }[];
+    closed: { entry: string; reason: string; note?: string }[];
   } = {
     approvals: [],
     autonomy: [],
@@ -99,6 +99,8 @@ export const workWorld = (
     closed: [],
   };
   let lost = false;
+  /** Every topic whose word was ever raised, in any state: closing or answering the agenda never takes it out. */
+  const everRaised = new Set<string>();
   const asks: SpecAsks = {
     // Asks answers a raise of the same key with the same ask: a repeat is no second question.
     approval: async draft => {
@@ -107,8 +109,10 @@ export const workWorld = (
     },
     autonomy: async draft => {
       if (options.autonomyFails !== undefined) throw new Error(options.autonomyFails);
+      everRaised.add(`autonomy:${draft.topic.id}`);
       if (!raised.autonomy.some(each => each.topic.id === draft.topic.id)) raised.autonomy.push(draft);
     },
+    raised: async entry => everRaised.has(entry),
     open: async entry => {
       if (options.openFails !== undefined) throw new Error(options.openFails);
       const found = /^spec:([A-Za-z0-9]+):v([1-9][0-9]*)$/u.exec(entry);
@@ -117,13 +121,13 @@ export const workWorld = (
         ? undefined
         : `A${String(raised.approvals.indexOf(draft) + 1)}`;
     },
-    withdraw: async (entry, reason) => {
+    withdraw: async (entry, reason, note) => {
       if (options.firstWithdrawalLost === true && !lost) {
         lost = true;
         throw new Error('the process ended before the follow-up');
       }
       raised.withdrawn.push(entry);
-      raised.closed.push({ entry, reason });
+      raised.closed.push({ entry, reason, ...(note === undefined ? {} : { note }) });
     },
   };
   const standingMade: string[] = [];
@@ -152,7 +156,7 @@ export const workWorld = (
     options.pause === undefined ? {} : { pause: options.pause },
   );
   // As the daemon wires it: work starting on a topic asks the topic's word once, whichever way the task got there.
-  const work = new WorkService(workPorts, board, (task, caller) => spec.topicWord(task, caller), options.startRefused);
+  const work = new WorkService(workPorts, board, options.startRefused);
   return { store, ports, board, work, prove, rounds, spec, raised, reviews, roundRuns };
 };
 
