@@ -158,12 +158,30 @@ export default implementDaemon(manifest, {
               sendId: send.sendId,
               acceptedAt: send.acceptedAt,
               message: send.message,
+              ...(send.turn === undefined ? {} : { turn: send.turn }),
+              // The ledger says `human` for anything sent without a sending ferret, Board's and Lessons' notices included:
+              // a named author that is not the owner and a Ferretry feature are none of them the owner's.
+              owner:
+                send.senderKind === 'human' &&
+                send.from === undefined &&
+                (send.by === undefined || (send.by.kind === 'owner' && send.by.feature === undefined)),
               agenda:
                 send.by?.feature === 'Agenda' ||
                 send.sendId.startsWith(AGENDA_NUDGE_ID_PREFIX) ||
                 send.sendId.startsWith(AGENDA_REST_NUDGE_ID_PREFIX),
             }));
         },
+        turnDocuments: async ferret =>
+          ((await (await ferrets.turns?.(ferret as FerretId))?.list().catch(() => undefined)) ?? []).map(document => ({
+            turn: document.turn,
+            text: document.text,
+            author:
+              document.by === undefined
+                ? 'unrecorded'
+                : document.by.kind === 'owner' && document.by.feature === undefined
+                  ? 'owner'
+                  : 'other',
+          })),
         enabled: () => config().agendaNudge,
         subject: async ferret => {
           const summary = await ferrets.get(ferret as FerretId);

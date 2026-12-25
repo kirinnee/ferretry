@@ -1,3 +1,4 @@
+import { nixUpdateWithCopy } from '@ferretry/std';
 import { daemonTitle } from '../daemons/daemon-list.ts';
 import {
   compareVersions,
@@ -88,13 +89,40 @@ export interface MachineStop {
  * it answers "already up to date" (`updater.ts` `#refreshDefinition`). A real machine installs as the nix profile entry `v5`
  * (`nix profile install …#v5`), which a refreshed upgrade moves to the newest build; then the daemon restarts. The name is `v5`,
  * not `preview`: `#preview` is only the TEST build, and `upgrade preview` on a machine with no such entry finds nothing, restarts the
- * old daemon and brings this page back (a dead end). A test machine uses `preview`: the hint below says so.
+ * old daemon and brings this page back (a dead end). The hint below says what to do when the entry has another name.
+ *
+ * THE LINE IS ALWAYS THE ONE WITH A COPY: `nixUpdateWithCopy` (`@ferretry/std`, `install-lines.ts`, the one spelling) is a short call of
+ * the update script at one fixed commit; the script stops the daemon, copies the Ferretry folder and only then upgrades, so a newer
+ * build that changes stored files can be undone. No page shows a bare `nix profile upgrade` for this entry, and a test holds that
+ * over the sources.
  */
-const UPDATE_SAME_VERSION_COMMAND = 'nix profile upgrade --refresh v5 && fy daemon restart';
+const REAL_ENTRY = 'v5';
 
-/** Small, in front of the reference line, and only beside the nix command: the entry's name can differ, and a test build's is preview. */
+/** In front of the line: what it does first, in one plain sentence. */
+const COPY_FIRST = 'This keeps a copy of your data first.';
+
+/**
+ * What the page says and shows for the nix update of the entry `entry`: the sentence before the line and the one line (which the page
+ * gives one copy button that copies ALL of it). `nixUpdateWithCopy` throws on a name it cannot put into a pasted line; the page then shows
+ * the steps in words with no ready line, never a broken page.
+ */
+export function nixUpdatePart(name: string, entry: string): { readonly next: string; readonly command?: string } {
+  try {
+    return { next: `${COPY_FIRST} ${nixRunOn(name)}`, command: nixUpdateWithCopy(entry) };
+  } catch {
+    return {
+      next: `Installed with nix profile on Linux? Run these on ${name}, one after the other: stop the daemon with fy daemon stop, copy the folder ~/.ferretry to a new name next to it, update the Ferretry entry in nix profile list with nix profile upgrade --refresh and its name, then start the daemon again with fy daemon restart.`,
+    };
+  }
+}
+
+/**
+ * Small, in front of the reference line, and only beside the nix command: the entry's name can differ; the line copies `~/.ferretry` unless
+ * `FY_HOME` is set in THAT terminal (a service can have it while the terminal has not), so a person with data elsewhere exports it first (a plain assignment is not passed on to `fy`); and
+ * a machine that was not set up with Nix has no such entry, so it copies the folder and updates the way it was installed.
+ */
 const ENTRY_NAME_HINT =
-  'Is the entry called something else in nix profile list? Use that name (the test build: preview). Set up with the preview installer? Run the installer again.';
+  'Is the entry called something else in nix profile list? Use that name in place of v5. Your data is in another folder? Run export FY_HOME=<that folder> in that terminal first. Installed another way? Stop the daemon (fy daemon stop), copy the folder ~/.ferretry, then update it the way you installed it (with the installer: run it again) and run fy daemon restart.';
 
 /**
  * The line that introduces the command: it names the machine, because the command must run THERE, not on this device. The words make
@@ -103,6 +131,9 @@ const ENTRY_NAME_HINT =
  * long it takes is not measured. So the page says: press Reload if it is still here.
  */
 const runOn = (name: string): string => `Run this in a terminal on ${name}:`;
+
+/** The same, in front of the Nix line: a Mac's `cp` may stop at the home's socket file and nobody tried it, so only Linux is promised. */
+const nixRunOn = (name: string): string => `Installed with nix profile on Linux? ${runOn(name)}`;
 
 const the = (machine: string | undefined): string => machine ?? 'that machine';
 
@@ -213,9 +244,11 @@ export function describeStop(facts: StopFacts): MachineStop {
         kind: 'needs-update',
         headline: `Update ${name} to keep using it`,
         why: `This app is newer than ${name}. Update it, then press Reload if this page is still here.`,
-        next: runOn(name),
         // On one version number `fy update` says "already up to date": the build stamp is what showed it is older.
-        command: facts.sameVersion === undefined ? UPDATE_DAEMON_COMMAND : UPDATE_SAME_VERSION_COMMAND,
+        // Bare `fy update` (versions differ) makes no copy: it stays until the updater with the copy inside has landed, before 5.0.1.
+        ...(facts.sameVersion === undefined
+          ? { next: runOn(name), command: UPDATE_DAEMON_COMMAND }
+          : nixUpdatePart(name, REAL_ENTRY)),
         primary: { action: 'reload', label: 'Reload' },
         reference:
           facts.sameVersion === undefined
@@ -236,8 +269,7 @@ export function describeStop(facts: StopFacts): MachineStop {
           kind: 'needs-reload',
           headline: `This app and ${name} are different builds`,
           why: `Both say version ${facts.sameVersion}, so the app cannot tell which is older. Reload once. If this page comes back, update ${name}.`,
-          next: runOn(name),
-          command: UPDATE_SAME_VERSION_COMMAND,
+          ...nixUpdatePart(name, REAL_ENTRY),
           primary: { action: 'reload', label: 'Reload' },
           reference: `${ENTRY_NAME_HINT} ${buildReference(facts.detail)}`,
         };

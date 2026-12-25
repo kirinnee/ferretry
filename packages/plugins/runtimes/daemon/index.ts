@@ -414,7 +414,7 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
       // The names a start may type, read from the files alone (no login is asked before a start is judged): every runtime file with
       // its label, and the runtimes the last read derived, which have a stored name and no label.
       const namesOnFile = async () => [
-        ...[...config.collection(runtimeItems)].map(([id, file]) => ({ id, label: file.label })),
+        ...[...config.collection(runtimeItems)].map(([id, file]) => ({ id, label: file.label, login: file.login })),
         ...[...derived().runtimes.keys()].map(id => ({ id })),
       ];
       // What a runtime's profile stack names, and the one act that edits a profile's layers: read live, written through
@@ -870,6 +870,7 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
               runtimeStartAnswer({
                 resolve: async (id, harness) => await api.resolve(id, harness),
                 default: async () => await api.default(),
+                waiting: name => config.fileState(runtimeItems, name).state === 'held',
                 logins: ctx.needs.logins,
                 // The hold's own words, the end in the zone the owner's device last reported (Usage's; absent with Usage off).
                 heldPhrase: login =>
@@ -888,6 +889,8 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
             ),
             // The name the owner gave a runtime starts it too, when no runtime has that stored name.
             namesOnFile,
+            // Asked only once a label matches: the name of a login's own runtime is no label for another login.
+            async () => (await ctx.needs.logins.list()).logins.map(login => login.id),
           ),
           // A start's own compaction trigger is judged against its model's window, and the facts launch.parts uses are read
           // here; with no facts to read, a Claude start of a runtime is refused.
