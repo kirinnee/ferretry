@@ -49,6 +49,23 @@ describe('the tail of a Claude Code 2.1.353 turn that ended on its subscription 
     );
   });
 
+  it.each([
+    ['has no resetsAt at all', (jsonl: string) => jsonl.replaceAll('"resetsAt"', '"resetsAtNot"')],
+    ['has a resetsAt of 0', (jsonl: string) => jsonl.replace(/"resetsAt":\d+/u, '"resetsAt":0')],
+    ['has a resetsAt that is text', (jsonl: string) => jsonl.replace(/"resetsAt":\d+/u, '"resetsAt":"soon"')],
+  ])('should say the sentence alone, with no until-ms line, when the record %s', (_name, change) => {
+    // Arrange: the same real record, with its one time taken out or made unusable
+    const unusable = change(fiveHour);
+    should(unusable).not.equal(fiveHour);
+
+    // Act
+    const [, error] = END(unusable);
+
+    // Assert
+    should(error).containDeep({ kind: 'error', code: 'usage_limit_reached' });
+    should((error as { notice?: string }).notice).equal('The login hit its 5-hour usage limit');
+  });
+
   it('should read a window it has never heard of as the whole login’s', () => {
     // Arrange
     const unknown = fiveHour
