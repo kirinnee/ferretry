@@ -58,7 +58,8 @@ import { isUntriaged, quickStart, quickStartRefusal } from './quick-path.ts';
 import { chainOf, holdSentence, isHisAsk, tinyAskPromotion, waitsSentence } from './triage-first.ts';
 import { admitted } from './stage-admission.ts';
 import { claimedGo, startedOnHisWord } from './owner-go.ts';
-import { type LoopDecisions, LOOP_ASKED_WORDS, loopChange } from './loop-decisions.ts';
+import { builtByMerge } from './github-moves.ts';
+import { type LoopDecisions, LOOP_ASKED_WORDS, loopChange, OWNER_WANTS_LOOP } from './loop-decisions.ts';
 import type { LoopAnswer, LoopDecision } from '../../../contract/loops-file.ts';
 import { type ReviewMarks, reviewStandingOf } from './review-marks.ts';
 import type { RoundRuns } from './round-runs.ts';
@@ -157,7 +158,11 @@ export class WorkService {
       caller: BoardCaller,
     ) => Promise<((task: Task) => Promise<void>) | undefined>,
     /** Runs the write of a loop answer that turns round, so that the owner's open plan item never goes on saying the old one. Absent: the write alone. */
-    private readonly turnLoop?: (id: TaskId, caller: BoardCaller, write: () => Promise<void>) => Promise<void>,
+    private readonly turnLoop?: (
+      id: TaskId,
+      caller: BoardCaller,
+      write: () => Promise<void>,
+    ) => Promise<{ readonly notAsked?: 'write-again' | 'needs-check' }>,
   ) {}
 
   /**
@@ -362,10 +367,21 @@ export class WorkService {
     if (!change.ok) throw new BoardError('forbidden', change.words);
     if (change.changed) {
       const write = async (): Promise<void> => await loops.decide(id, change.decision);
-      // No answer yet reads as a yes, on the item too: only another answer changes what the item says.
-      if (this.turnLoop === undefined || change.decision.loop === (prior?.loop ?? 'yes')) await write();
-      else await this.turnLoop(id, caller, write);
+      // No answer yet reads as a yes, on the item too: only another answer changes what the item says. Or the owner's own yes to a
+      // loop, for a plan no loop can read.
+      const wantsLoop = change.decision.by === 'owner' && change.decision.loop === 'yes' && builtByMerge(task);
+      const turned =
+        this.turnLoop === undefined || (change.decision.loop === (prior?.loop ?? 'yes') && !wantsLoop)
+          ? await write()
+          : await this.turnLoop(id, caller, write);
       await this.noteLoop(id, task, change.decision, caller);
+      const written = `the loop answer of ${formatTaskRef(task)} is written, but its plan is not before the owner now`;
+      if (turned?.notAsked === 'needs-check') throw new BoardError('blocked-by', `${written}: ${OWNER_WANTS_LOOP}`);
+      if (turned?.notAsked === 'write-again')
+        throw new BoardError(
+          'blocked-by',
+          `${written}: write it again with \`fy task spec\`, then it goes on, or the owner is asked if a yes is needed`,
+        );
     }
     return await this.responseOf(task, [], { made: [], ...this.stillOnRounds(task, change.decision) });
   }

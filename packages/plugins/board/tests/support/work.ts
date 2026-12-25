@@ -72,6 +72,8 @@ export const workWorld = (
     readonly loops?: MemoryLoopDecisions;
     /** The owner is answering the open plan item just now, so it cannot be taken back. */
     readonly answeringNow?: true;
+    /** Asking about the same version of a plan again fails with this message. */
+    readonly askedAnewFails?: string;
     /** Loops is switched off, so no rounds can run; absent: it is live. */
     readonly loopsOff?: true;
   } = {},
@@ -131,6 +133,7 @@ export const workWorld = (
   const asks: SpecAsks = {
     // Asks answers a raise of the same key with the same ask: a repeat is no second question.
     approval: async draft => {
+      if (options.askedAnewFails !== undefined && draft.after !== undefined) throw new Error(options.askedAnewFails);
       if (
         !raised.approvals.some(
           each => each.task.id === draft.task.id && each.version === draft.version && each.after === draft.after,

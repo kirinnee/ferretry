@@ -81,6 +81,16 @@ export const loopChange = (
   return { ok: true, decision, changed: prior?.loop !== answer.answer || prior.by !== decision.by };
 };
 
+/** What is true of a plan whose Built check is "merged green": no round can read it (it names no check), whatever the loop answer is. */
+export const DONE_BY_MERGE = 'No other ferret checks it. It is done when it is merged and the tests are green.';
+/** Behind "Loop: yes …" of such a plan: why there is none. */
+export const LOOP_BUT_MERGE = 'But no loop runs for this plan: only its tests check it.';
+/** And what to press for one, when a FERRET chose the loop: an owner who said "use a loop" is never asked to say it again. */
+export const CHANGE_FOR_LOOP = 'If you want a loop, press Change and say so.';
+/** What the ferret is told instead when the OWNER said it: the plan has to name a check, and that is the ferret's to write. */
+export const OWNER_WANTS_LOOP =
+  'the owner wants a loop, and a loop cannot read a plan whose Built check is only "merged green": name a check there that can be run, `- run: <command> (proves G1)`, and write the plan with `fy task spec`';
+
 /** The owner's words on that line: the whole of them stands in the task's history. */
 const SAID_LENGTH = 160;
 

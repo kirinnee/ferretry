@@ -1042,7 +1042,14 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
     const fits = '## Fits with the open work\n\n- nothing fits: another place, with words of its own\n';
     const plan = roundsSpec().replace(FORM['Built check'] as string, 'merged green');
     await set.wiring.service.write(task, { markdown: `${plan}\n${fits}` }, OWNER);
-    await set.reply(await set.agendaOf('board.spec:F377:v1'), 'approve');
+    // Beside Approve stands what is true: nobody checks it but its merge, and no stop of rounds is named.
+    const agenda = await set.agendaOf('board.spec:F377:v1');
+    const item = JSON.stringify((await topics.readAgenda(agenda as never, { existing: false }))?.agenda);
+    expect(item).toContain(
+      'Work starts. No other ferret checks it. It is done when it is merged and the tests are green.',
+    );
+    expect(item).not.toMatch(/another ferret checks|Rounds stop after/u);
+    await set.reply(agenda, 'approve');
     await set.drain();
     const [told] = await toldAbout(task);
     expect(told?.text).toBe(

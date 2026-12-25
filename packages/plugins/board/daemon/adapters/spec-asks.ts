@@ -17,6 +17,7 @@ import {
   type SpecClose,
 } from '../lib/work/spec-service.ts';
 import { deriveTaskTitle, NEW_WORK_TITLE } from '../lib/board/task-title.ts';
+import { DONE_BY_MERGE } from '../lib/work/loop-decisions.ts';
 import { planItemWords } from '../lib/work/plan-item.ts';
 import { boardKeyOf } from './asks.ts';
 
@@ -57,7 +58,9 @@ export class AsksSpecAsks implements SpecAsks {
 
   async approval(draft: SpecApprovalDraft): Promise<void> {
     const make = draft.task.work?.kind === 'make';
-    const rounds = make && draft.noLoop !== true;
+    const rounds = make && draft.noLoop !== true && draft.byMerge !== true;
+    // Never a promise of a check that nobody makes.
+    const alone = draft.noLoop === true ? 'No other ferret checks it: the plan says no loop.' : DONE_BY_MERGE;
     const name = planName(draft);
     const { premise, whereWeAre, context, tabs } = planItemWords({
       name,
@@ -87,7 +90,7 @@ export class AsksSpecAsks implements SpecAsks {
                   detail: rounds
                     ? 'Work starts. When it is built, another ferret checks it.'
                     : make
-                      ? 'Work starts. No other ferret checks it: the plan says no loop.'
+                      ? `Work starts. ${alone}`
                       : 'Work starts.',
                 },
                 { id: SPEC_CHANGE, label: 'Change', detail: 'Say what should be different.' },
