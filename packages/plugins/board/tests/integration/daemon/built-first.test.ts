@@ -1,12 +1,12 @@
 import { describe, expect, test } from 'bun:test';
-import { AskAnsweredV2 } from '@ferretry/core-asks/contract/v2';
+import { AskAnsweredV2, type AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { StubAsksV2Store, withAgendas } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { queuedMessageInstruction } from '@ferretry/plugin-conversation/contract';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import type { Instant } from '@ferretry/std';
-import { RoundRoles } from '../../../contract/index.ts';
+import { requiredSections, RoundRoles, triageDepth } from '../../../contract/index.ts';
 import { APPROVED_SPEC } from '../../support/work.ts';
 import { triage } from '../../unit/work/fixtures.ts';
 import { as, boot, makeTask } from './harness.ts';
@@ -26,7 +26,10 @@ const edit = (path: string): Event =>
 const shell = (command: string): Event =>
   ({ kind: 'tool-call', role: 'assistant', call: { id: 'c2', name: 'Bash', input: { command } } }) as Event;
 
-const world = async (work: Record<string, unknown> = { stage: 'triage' }) => {
+const world = async (
+  work: Record<string, unknown> = { stage: 'triage' },
+  through: (view: AsksApiV2) => AsksApiV2 = view => view,
+) => {
   const machine = { oneRuntime: false, started: false as boolean, changed: [] as string[] };
   const rounds = implementDaemon(
     definePlugin({
@@ -63,7 +66,7 @@ const world = async (work: Record<string, unknown> = { stage: 'triage' }) => {
   const talk = fakeConversation({ now: () => time.now() });
   const base = await boot({
     store: new StubAsksV2Store(),
-    through: withAgendas,
+    through: view => through(withAgendas(view)),
     uses: { conversation: talk },
     realFerrets: { plugins: [rounds] as never, fakes: { ferrets } },
     spawn: (_program, args) => {
@@ -117,6 +120,62 @@ const world = async (work: Record<string, unknown> = { stage: 'triage' }) => {
       result: undefined,
     }));
   return { ...base, id: made.id, machine, talk, turn, again, read, items, press, put, ferrets };
+};
+
+/** The plan of a small task, sent as its ferret sends it; `decision` is its one line under Decisions. */
+const writePlan = async (w: Awaited<ReturnType<typeof world>>, decision = '- as it was [rule]') => {
+  const record = triage();
+  const markdown = requiredSections(record.kind, triageDepth(record))
+    .map(name => `## ${name}\n\n${name === 'Decisions' ? decision : 'said'}\n`)
+    .join('\n');
+  return await w.host.request('PUT', `/v1/board/tasks/${w.id}/spec`, {
+    body: { markdown: `# Spec\n\n${markdown}` },
+    headers: as('ferret:f1'),
+  });
+};
+
+/** One answered item of the lead's, as Asks reads it: it names no task and lies on a small topic of its own. */
+const pressed = (choice = 'build-it') => {
+  const clock = { at: '' };
+  const agenda = () => ({
+    id: 'A900',
+    etag: 'A900.v3',
+    topic: 'A899',
+    agenda: {
+      context: '',
+      links: { tasks: [], artifacts: [] },
+      rounds: [
+        {
+          action: {
+            type: 'choice',
+            options: [
+              { id: 'build-it', label: 'Build it', detail: 'The time stands first on small cards. Large cards stay.' },
+              { id: 'no', label: 'No', detail: 'The cards stay as they are.' },
+            ],
+          },
+          reply: { at: clock.at, by: 'device:phone', answer: { effect: 'choose', choice, version: 1 } },
+        },
+      ],
+    },
+  });
+  const through = (view: AsksApiV2): AsksApiV2 =>
+    new Proxy(view, {
+      get: (target, name) => {
+        if (name === 'find')
+          return async (query: { in?: string }) =>
+            query.in === 'ferret:f1' && clock.at !== ''
+              ? { rows: [{ id: 'A900', raiser: 'f1', at: clock.at }], next: null }
+              : await target.find(query as never);
+        if (name === 'readAgenda') return async (id: string) => (id === 'A900' ? agenda() : undefined);
+        if (name === 'child') return async () => ({ rows: [], next: null });
+        const value = Reflect.get(target, name) as unknown;
+        return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+      },
+    });
+  const press = (w: { host: { clock: { now(): string } } }): void => {
+    clock.at = w.host.clock.now();
+  };
+  return { through, press };
 };
 
 const WISH = 'On the small cards, show the time first.';
@@ -367,6 +426,20 @@ describe('the owner’s own "just do it, no plan"', () => {
     await w.host.stop();
   });
 
+  test('a written plan that still waited for his yes asks nothing more once he let it begin', async () => {
+    const w = await world({ stage: 'spec', triage: triage() });
+    const sent = await writePlan(w);
+    expect(`${String(sent.status)} ${sent.body}`).toStartWith('200');
+    const asked = () => w.everyAsk().find(ask => ask.raiseKey === `board.spec:${w.id}:v1`)?.state;
+    expect(asked()).toBe('open');
+    await w.talk.send(LEAD, { kind: 'owner' }, { message: HIS });
+    expect((await begin(w, 'not his words, no plan')).status).toBe(409);
+    expect(asked()).toBe('open');
+    expect((await begin(w)).status).toBe(200);
+    expect(asked()).not.toBe('open');
+    await w.host.stop();
+  });
+
   test('Accept without a review builds it as his act', async () => {
     const w = await world({ stage: 'triage', triage: triage() });
     await w.talk.send(LEAD, { kind: 'owner' }, { message: HIS });
@@ -416,6 +489,88 @@ describe('the owner’s own "just do it, no plan"', () => {
     const refused = await begin(w, 'show the time first');
     expect(refused.status).toBe(409);
     expect(refused.body).toContain('has no approved spec');
+    await w.host.stop();
+  });
+});
+
+describe('"Build it" is the yes to a small plan', () => {
+  const plans = (w: Awaited<ReturnType<typeof world>>) =>
+    w.everyAsk().filter(ask => ask.raiseKey?.startsWith('board.spec:'));
+  const at = async (choice?: string, work: Record<string, unknown> = {}) => {
+    const his = pressed(choice);
+    const w = await world({ stage: 'spec', triage: triage(), topic: undefined, ...work }, his.through);
+    await w.host.clock.advance(1_000);
+    his.press(w);
+    await w.host.clock.advance(1_000);
+    return w;
+  };
+
+  test('the first of the ten wishes: one press, the plan is approved as it is written, and no second item comes', async () => {
+    const w = await at();
+    const sent = await writePlan(w);
+    expect(`${String(sent.status)} ${sent.body}`).toStartWith('200');
+    const answer = JSON.parse(sent.body) as { approval: { state: string; reasons: { code: string; text: string }[] } };
+    expect(answer.approval.state).toBe('approved');
+    expect(answer.approval.reasons.map(reason => reason.code)).toEqual(['his-press']);
+    const task = await w.store.get(w.id as never);
+    expect(task?.work.stage).toBe('work');
+    expect(task?.work.spec?.approved?.via).toBe('owner');
+    expect(task?.history.some(event => event.type === 'note' && event.text.includes('"Build it" on ^A900'))).toBe(true);
+    expect(plans(w)).toEqual([]);
+    await w.host.stop();
+  });
+
+  test('sent back for its plan, the lead reads that his yes is there already and how to mark what it added', async () => {
+    const w = await at(undefined, { stage: 'triage' });
+    await w.turn(WISH, [edit('src/card.ts')]);
+    const [message] = await w.read();
+    expect(message).toContain('He said "Build it" on ^A900');
+    expect(message).toContain('(new) for what you added');
+    expect(message).toContain('If the answer says approved, go on at once');
+    await w.host.stop();
+  });
+
+  test.each([
+    ['he pressed No', 'no', {}, '- as it was [rule]'],
+    ['the plan decides something new', undefined, {}, '- dots instead of dashes [new]'],
+    ['it is bigger', undefined, { triage: triage({ size: 'medium' }) }, '- as it was [rule]'],
+    ['the task has a topic of its own', undefined, { topic: TOPIC }, '- as it was [rule]'],
+  ])('he is asked as ever when %s', async (_what, choice, work, decision) => {
+    const w = await at(choice, work);
+    const sent = await writePlan(w, decision);
+    expect(`${String(sent.status)} ${sent.body}`).toStartWith('200');
+    expect((await w.store.get(w.id as never))?.work.stage).toBe('spec');
+    expect((JSON.parse(sent.body) as { approval: { state: string } }).approval.state).toBe('waiting-owner');
+    await w.host.stop();
+  });
+
+  test('a message of his after the press may change what he wants, and a chat that cannot be read is no yes: he is asked', async () => {
+    const w = await at();
+    await w.talk.send(LEAD, { kind: 'owner' }, { message: 'on second thought, the date too' });
+    await writePlan(w);
+    expect((await w.store.get(w.id as never))?.work.stage).toBe('spec');
+    await w.host.stop();
+
+    const dark = await at();
+    dark.talk.sends = async () => await Promise.reject(new Error('the ledger is locked'));
+    await writePlan(dark);
+    expect((await dark.store.get(dark.id as never))?.work.stage).toBe('spec');
+    await dark.host.stop();
+  });
+
+  test('two plans written together: neither takes the press, both ask', async () => {
+    const w = await at();
+    const second = await makeTask(w.host);
+    await w.store.write(second.id as never, async current => ({
+      task: {
+        ...(current as object),
+        createdAt: (await w.store.get(w.id as never))?.createdAt,
+        work: { kind: 'make', stage: 'spec', triage: triage() },
+      } as never,
+      result: undefined,
+    }));
+    await Promise.all([writePlan(w), writePlan({ ...w, id: second.id })]);
+    for (const id of [w.id, second.id]) expect((await w.store.get(id as never))?.work.stage).toBe('spec');
     await w.host.stop();
   });
 });
