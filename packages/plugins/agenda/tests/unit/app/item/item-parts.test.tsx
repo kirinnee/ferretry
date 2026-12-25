@@ -301,7 +301,7 @@ describe('parts left out', () => {
 });
 
 describe('the card of a task\u2019s result', () => {
-  const long = `Nova says: ${'A long report of the work. '.repeat(30)}The old rows are deleted and cannot come back.`;
+  const long = `nova says: ${'A long report of the work. '.repeat(30)}The old rows are deleted and cannot come back.`;
   const resultRound = (tasks: string[]) => {
     const read = roundOf({}, { type: 'got-it' });
     (read as { page?: unknown }).page = undefined;
@@ -316,7 +316,7 @@ describe('the card of a task\u2019s result', () => {
     expect(part?.getAttribute('aria-label')).toBe('What Nova says');
     expect(part?.textContent).toContain('cannot come back');
     expect(part?.querySelector('[aria-expanded]')).toBeNull();
-    expect(part?.textContent).not.toContain('Nova says:');
+    expect(part?.textContent).not.toContain('nova says:');
   });
 
   it('keeps the long background of any other item shut under its own name', async () => {

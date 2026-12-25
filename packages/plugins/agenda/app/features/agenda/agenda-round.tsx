@@ -5,12 +5,13 @@
  * round is answered in the page by {@link AgendaRoundForm} (`ask-form.tsx`), not by buttons.
  */
 
-import { linksText } from '@ferretry/core-asks/contract/v2';
+import { ferretSaysOf, linksText } from '@ferretry/core-asks/contract/v2';
+import { displayCallsign } from '@ferretry/core-ferrets/contract';
 import { useCallback, useEffect, useState } from 'react';
 import { type AgendaRound, type AgendaRoundReply, readAgendaRound } from '../../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { itemPageOf, partShown } from '../../lib/item-page.ts';
-import { ferretSaysOf, isLong } from '../../lib/ask-view.ts';
+import { isLong } from '../../lib/ask-view.ts';
 import { RendererView } from '../../shell.ts';
 import type { FormReply } from '../../lib/form-values.ts';
 import { AskForm } from './ask-form.tsx';
@@ -158,7 +159,7 @@ export function AgendaRoundWords({
         <div data-agenda-context="">
           <AskSection
             docKey={`agenda:${id}:context`}
-            label={says === undefined ? 'Background' : `What ${says.name} says`}
+            label={says === undefined ? 'Background' : `What ${displayCallsign(says.name)} says`}
             onAsk={onAsk}
             part="background"
             shut={says === undefined && isLong(agenda.context)}

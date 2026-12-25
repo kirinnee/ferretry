@@ -174,6 +174,20 @@ describe('what a task asks, with Agenda off', () => {
     expect(root.textContent).toContain('Commit abc1234.');
   });
 
+  it('never folds what a ferret said of its task\u2019s result, whatever its length: the warning is read before the press', async () => {
+    const w = await board();
+    await w.ask(
+      'The change lies in the folder',
+      'F12',
+      PLAN,
+      {},
+      'nova says:\n\n- One.\n- Two.\n- Three.\n- Four.\n- Five.\n- Six.\n- Seven.\n\nThe old rows are deleted and cannot come back.',
+    );
+    const root = await draw(<TaskQuestionsPanel client={w.client} daemon="alpha" task="F12" />);
+    expect(root.querySelector('details')).toBeNull();
+    expect(root.textContent).toContain('cannot come back');
+  });
+
   it('stands on the page of its task alone, and draws nothing where the task asks nothing', async () => {
     const w = await board();
     await w.ask('About twelve', 'F12', PLAN);
