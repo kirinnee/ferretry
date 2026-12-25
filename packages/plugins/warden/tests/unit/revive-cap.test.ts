@@ -4,6 +4,8 @@ import { DEFAULT_WARDEN_CONFIG, type WardenConfig } from '../../daemon/lib/proto
 import {
   EMPTY_REVIVE_STATE,
   planRevives,
+  restartsAfter,
+  revivesAfter,
   type ReviveEvent,
   type ReviveState,
   type ReviveSubject,
@@ -238,6 +240,99 @@ describe('revive at most three times per rolling hour', () => {
     // Assert
     should(r.resumed).deepEqual([]);
     should(r.notices).deepEqual([]);
+  });
+});
+
+describe('starts after a computer restart have their own cap of six an hour', () => {
+  const after = (id: string, diedAt: string): ReviveSubject => ({
+    id,
+    mode: 'auto',
+    cause: { kind: 'reboot' },
+    diedAt,
+  });
+  const crash = (id: string, diedAt: string): ReviveSubject => ({
+    id,
+    mode: 'auto',
+    cause: { kind: 'terminal_gone' },
+    diedAt,
+  });
+  const history = (crashes: readonly number[], restarts: readonly number[]): ReviveState => ({
+    ...EMPTY_REVIVE_STATE,
+    sessions: {
+      a: {
+        revivedAt: iso(T0 - Math.min(...crashes, ...restarts, 59) * MINUTE),
+        attempts: crashes.length + restarts.length,
+        crashRevives: 0,
+        recent: crashes.map(minutes => iso(T0 - minutes * MINUTE)),
+        ...(restarts.length === 0 ? {} : { restarts: restarts.map(minutes => iso(T0 - minutes * MINUTE)) }),
+      },
+    },
+  });
+  const planned = (subject: ReviveSubject, state: ReviveState) =>
+    planRevives([subject], [{ id: subject.id, status: 'failed' }], state, T0, config().revive);
+
+  it('should start a ferret again after six restarts in the hour have come back five times, and leave the seventh down', () => {
+    // Arrange
+    const five = history([], [55, 45, 35, 25, 15]);
+    const six = history([], [55, 45, 35, 25, 15, 5]);
+
+    // Act
+    const sixth = planned(after('a', iso(T0 - 30_000)), five);
+    const seventh = planned(after('a', iso(T0 - 30_000)), six);
+
+    // Assert
+    should(sixth.refused).deepEqual([]);
+    should(seventh.refused.map(entry => entry.why)).deepEqual(['hourly_cap']);
+  });
+
+  it('should count three crashes and three restarts apart', () => {
+    // Arrange: three crash revives and three restart starts inside the hour
+    const mixed = history([50, 25, 5], [40, 20, 10]);
+
+    // Act
+    const restart = planned(after('a', iso(T0 - 30_000)), mixed);
+    const crashed = planned(crash('a', iso(T0 - 30_000)), mixed);
+
+    // Assert: the restart still has three to go; the crash is at its cap of three
+    should(restart.refused).deepEqual([]);
+    should(crashed.refused.map(entry => entry.why)).deepEqual(['hourly_cap']);
+  });
+
+  it('should bring a real crash back after restarts that each came 30 s after the last start', () => {
+    // Arrange: four restart starts 10 minutes apart, each ferret dead 30 s after its last start, built the way the service builds the lists
+    let record: ReviveState['sessions'][string] | undefined;
+    for (let step = 0; step < 4; step += 1) {
+      const nowMs = T0 - (4 - step) * 10 * MINUTE;
+      const diedAt = record === undefined ? iso(nowMs - 30_000) : iso(Date.parse(record.revivedAt) + 30_000);
+      const restart = after('a', diedAt);
+      record = {
+        revivedAt: iso(nowMs),
+        attempts: step + 1,
+        crashRevives: 0,
+        recent: revivesAfter(record, restart, nowMs, iso(nowMs)),
+        restarts: restartsAfter(record, restart, nowMs, iso(nowMs)),
+      };
+    }
+
+    // Act
+    const crashed = planned(crash('a', iso(T0 - 30_000)), {
+      ...EMPTY_REVIVE_STATE,
+      sessions: { a: record as NonNullable<typeof record> },
+    });
+
+    // Assert: no crash on the crash list, so the one real crash is back
+    should(crashed.refused).deepEqual([]);
+    should(crashed.waves.flat().map(entry => entry.id)).deepEqual(['a']);
+  });
+
+  it('should not let six restarts block a crash revive, and count only the restarts inside the hour', () => {
+    // Act
+    const crashed = planned(crash('a', iso(T0 - 30_000)), history([], [55, 45, 35, 25, 15, 5]));
+    const rolled = planned(after('a', iso(T0 - 30_000)), history([], [61, 45, 35, 25, 15, 5]));
+
+    // Assert
+    should(crashed.refused).deepEqual([]);
+    should(rolled.refused).deepEqual([]);
   });
 });
 
