@@ -98,6 +98,26 @@ describe('GET /v1/questions', () => {
     expect((await w.titles()).toSorted()).toEqual(['a prompt on the phone', 'a sign-in to approve']);
   });
 
+  it('leaves out a held change, which has its own box and takes no answer here, and only the kernel’s', async () => {
+    const w = await world();
+    for (const raiser of ['kernel', 'board']) {
+      const asks = w.half.asksV2For(raiser);
+      const topic = (await asks.standingTopic?.({ key: raiser, title: raiser, premise: 'Made up.' })) as AskId;
+      const agenda = {
+        title: `a change from ${raiser}`,
+        topic,
+        premise: 'Why it waits.',
+        context: '',
+        whereWeAre: 'It waits.',
+        rounds: [{ action: { type: 'got-it' as const }, after: 'It is put away.' }],
+        links: { tasks: [], artifacts: [] },
+      };
+      const meta = { requestId: `h-${raiser}`, raiseKey: 'config-held:0a1b2c' };
+      expect(await asks.raiseAgenda?.({ agenda, urgency: 1 }, meta)).toBeString();
+    }
+    expect(await w.titles()).toEqual(['a change from board']);
+  });
+
   it('a machine that cannot say whose a task is still answers', async () => {
     const w = await world(async () => {
       throw new Error('tasks are not there');
