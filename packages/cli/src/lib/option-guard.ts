@@ -51,7 +51,6 @@ const SELF_VALIDATING: ReadonlyMap<string, ReadonlySet<string>> = new Map([
       'agenda doc new',
       'agenda doc show <id>',
       'agenda doc put <id>',
-      'agenda doc ls',
       'agenda doc answer <id>',
       'topic autonomy <id> <value>',
       'topic pin <id> <text>',

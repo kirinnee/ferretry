@@ -5,7 +5,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { ensureDom, type Mounted, ShellContext } from '@ferretry/app/testing';
+import { ensureDom, installManualClock, interact, type Mounted, ShellContext } from '@ferretry/app/testing';
 import type { ScreenProps } from '@ferretry/kernel/manifest';
 import type { ReactNode } from 'react';
 import { AskPage } from '../../../app/features/agenda/ask-page.tsx';
@@ -39,13 +39,13 @@ afterEach(async () => {
 
 type Says = 'on' | 'off' | 'never heard of it';
 
-/** A shell whose machine has the plugin on, off, or not in its list at all (an older Ferretry). */
-const shell = (says: Says) => {
-  const topics = { id: 'topics' };
+/** A shell whose machine has the plugin on, off, or not in its list at all (an older Ferretry); `others` are switched off beside it. */
+const shell = (says: Says, others: readonly string[] = []) => {
+  const surfaces = ['topics', 'board', 'loops'].map(id => ({ id }));
   return {
     runtime: {
-      surfaces: [topics],
-      listedSurfaces: () => (says === 'off' ? [] : [topics]),
+      surfaces,
+      listedSurfaces: () => surfaces.filter(({ id }) => !others.includes(id) && !(says === 'off' && id === 'topics')),
       standing: () =>
         says === 'on' ? { state: 'allowed' } : { state: 'blocked', reason: says === 'off' ? 'off' : 'missing' },
       appHook: (): unknown => undefined,
@@ -63,15 +63,18 @@ const shell = (says: Says) => {
   } as never;
 };
 
-const draw = async (says: Says, view: ReactNode): Promise<HTMLElement> => {
-  mounted = await mountShell(<ShellContext.Provider value={shell(says)}>{view}</ShellContext.Provider>, AGENDA_SCREENS);
+const draw = async (says: Says, view: ReactNode, others: readonly string[] = []): Promise<HTMLElement> => {
+  mounted = await mountShell(
+    <ShellContext.Provider value={shell(says, others)}>{view}</ShellContext.Provider>,
+    AGENDA_SCREENS,
+  );
   await spin();
   return mounted.container as HTMLElement;
 };
 
 const TOPIC = row(40, { type: 'topic', title: 'Release', from: 'lead' });
 
-const places = async (says: Says, place: Place, page?: unknown) => {
+const places = async (says: Says, place: Place, page?: unknown, others: readonly string[] = []) => {
   const world = placesWorld({
     open: [row(1, { type: 'agenda', waiting: 'owner', title: 'Ship it' })],
     topics: [TOPIC],
@@ -101,6 +104,7 @@ const places = async (says: Says, place: Place, page?: unknown) => {
       place={place}
       runtime={tableOf(world).runtime}
     />,
+    others,
   );
   return { root, world };
 };
@@ -158,6 +162,55 @@ describe('the places while topics are off', () => {
     });
 });
 
+describe('the search box while Tasks are off', () => {
+  const searched = async (says: Says, others: readonly string[]) => {
+    const { root, world } = await places(says, 'inbox', undefined, others);
+    world.daemon.routes = {
+      ...world.daemon.routes,
+      'GET /v1/search': () => ({ hits: [], total: 0, indexed: { cards: 0, asks: 0 } }),
+    };
+    const box = root.querySelector('[data-place-search] input') as HTMLInputElement;
+    // The box waits until the typing pauses: that pause is a turn of the hand clock, never a real wait.
+    const clock = installManualClock();
+    try {
+      await typeInto(box, 'ship');
+      await interact(() => clock.advance(1_000));
+    } finally {
+      clock.restore();
+    }
+    await spin();
+    const asked = world.daemon.asked.filter(each => each.route === 'GET /v1/search').at(-1)?.query;
+    return {
+      root,
+      box,
+      asked,
+      kinds: [...root.querySelectorAll('[data-search-filter^="kind:"]')].map(each => each.textContent),
+    };
+  };
+
+  it('names no task, has no filter for them and asks for none', async () => {
+    const { root, box, asked, kinds } = await searched('on', ['board']);
+    expect(box.placeholder).toBe('Search agendas and topics');
+    expect(kinds).toEqual([]);
+    expect(root.querySelector('[data-search-filters]')?.textContent?.toLowerCase()).not.toContain('task');
+    expect(asked?.kind).toBe('ask');
+  });
+
+  it('speaks of agendas alone with Topics off too', async () => {
+    const { box, asked } = await searched('off', ['board']);
+    expect(box.placeholder).toBe('Search agendas');
+    expect(asked?.kind).toBe('ask');
+  });
+
+  it('is as it was with both on: every kind, and no kind asked for', async () => {
+    const { box, asked, kinds } = await searched('on', []);
+    expect(box.placeholder).toBe('Search agendas, topics and tasks');
+    expect(kinds).toEqual(['All', 'Agendas and topics', 'Tasks']);
+    expect(asked).toBeDefined();
+    expect(asked?.kind).toBeUndefined();
+  });
+});
+
 describe('an old link to a topic', () => {
   const screen = async (says: Says) => {
     goTo('/d/x/topic/A1');
@@ -186,6 +239,46 @@ describe('an old link to a topic', () => {
     const root = await draw('off', <AskPage ask="A40" onBack={() => undefined} runtime={tableOf(world).runtime} />);
     expect(root.querySelector('[data-topics-off]')?.textContent).toBe(TOPICS_OFF_LINE);
     expect(root.textContent).not.toContain('The words of the topic');
+  });
+});
+
+describe('a topic page while Tasks or Loops are off', () => {
+  const page = async (others: readonly string[], tab: string) => {
+    goTo(`/d/x/topic/A1?tab=${tab}`);
+    const Screen = createAgendaTopicScreen(topicWorld().runtime);
+    return draw('on', <Screen {...({ params: { topic: 'A1' } } as unknown as ScreenProps)} />, others);
+  };
+  const shown = (root: ParentNode) =>
+    [...root.querySelectorAll('[role="tab"][data-tab]')]
+      .map(each => each.getAttribute('data-tab'))
+      .filter(each => each !== 'pages');
+  const open = (root: ParentNode) => root.querySelector('[role="tab"][aria-selected="true"]')?.getAttribute('data-tab');
+
+  for (const [plugin, tab, word] of [
+    ['board', 'tasks', 'Tasks'],
+    ['loops', 'watches', 'Watches'],
+  ] as const)
+    it(`has no ${word} tab with ${plugin} off, and an old link to it opens Now`, async () => {
+      const root = await page([plugin], tab);
+      expect(shown(root)).toEqual(['now', 'tasks', 'decisions', 'watches', 'log'].filter(each => each !== tab));
+      expect(open(root)).toBe('now');
+      expect(root.querySelector('[role="tabpanel"]')?.id).toBe('fy-topic-panel-now');
+      expect(root.querySelector('[data-empty]')).toBeNull();
+      expect(root.querySelector('[role="tablist"]')?.textContent).not.toContain(word);
+    });
+
+  it('has neither with both off, and each link still opens its own tab with both on', async () => {
+    const none = await page(['board', 'loops'], 'log');
+    expect(shown(none)).toEqual(['now', 'decisions', 'log']);
+    expect(open(none)).toBe('log');
+    await mounted?.unmount();
+    for (const tab of ['tasks', 'watches']) {
+      const root = await page([], tab);
+      expect(shown(root)).toEqual(['now', 'tasks', 'decisions', 'watches', 'log']);
+      expect(open(root)).toBe(tab);
+      await mounted?.unmount();
+    }
+    mounted = null;
   });
 });
 
@@ -232,8 +325,9 @@ describe('a page of a topic inside an item', () => {
     const { root, world } = await item('off');
     expect(root.querySelector('[data-item-topics-off]')?.textContent).toBe(TOPICS_OFF_PAGE_LINE);
     expect(TOPICS_OFF_PAGE_LINE).toBe(
-      'This page belongs to Topics, and Topics are off on this computer. Turn them on to see it again.',
+      'A page of this item belongs to Topics, and Topics are off on this computer. Turn them on to see it again.',
     );
+    expect(root.querySelectorAll('[data-item-topics-off]')).toHaveLength(1);
     expect(root.textContent).not.toContain('any more');
     expect(world.asked.filter(each => each.route === 'GET /v1/topics/:id')).toEqual([]);
   });
@@ -243,4 +337,61 @@ describe('a page of a topic inside an item', () => {
     expect(root.querySelector('[data-item-topics-off]')).toBeNull();
     expect(root.textContent).toContain('Building.');
   });
+
+  const NOTES = { id: 'notes', title: 'Notes', body: 'Bring gloves.' };
+  const GARDEN = { id: 'garden', fromTopic: 'status' };
+
+  /** The whole page of the item, or its card in Sort quickly, with nothing pressed yet. */
+  const whole = async (says: Says, tabs: readonly unknown[], where: 'page' | 'deck') => {
+    const world = placesWorld({});
+    world.daemon.asks.A9 = full(9, { type: 'agenda', title: 'Garden chores' });
+    world.daemon.agendas.A9 = { ...read, page: { type: 'got-it', need: 'Look at the garden.', leftOut: [], tabs } };
+    const deck = {
+      facts: () => undefined,
+      onSending: () => true,
+      onSent: () => undefined,
+      onRefused: () => undefined,
+      onUnknown: () => undefined,
+    };
+    return await draw(
+      says,
+      <AskPage
+        ask="A9"
+        onBack={() => undefined}
+        runtime={tableOf(world).runtime}
+        {...(where === 'deck' ? { deck } : {})}
+      />,
+    );
+  };
+  const lines = (root: HTMLElement) => [...root.querySelectorAll('[data-item-topics-off]')];
+
+  for (const where of ['page', 'deck'] as const) {
+    it(`says it once above the answer before any tab is opened, and on every tab (${where})`, async () => {
+      const root = await whole('off', [NOTES, GARDEN], where);
+      const answer = [...root.querySelectorAll('button')].find(each => each.textContent === 'Got it');
+      if (answer === undefined) throw new Error('the item offers no answer');
+      const line = lines(root)[0];
+      expect(line?.textContent).toBe(TOPICS_OFF_PAGE_LINE);
+      expect((line as Element).compareDocumentPosition(answer) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+      for (const tab of ['notes', 'garden', ':now']) {
+        await click(root, `[data-item-tab="${tab}"]`);
+        expect(root.querySelector(`[data-item-tab="${tab}"]`)?.getAttribute('aria-selected')).toBe('true');
+        expect(lines(root)).toHaveLength(1);
+      }
+    });
+
+    it(`says nothing with topics on, on a machine that never heard of them, or for an item without such a tab (${where})`, async () => {
+      for (const [says, tabs] of [
+        ['on', [NOTES, GARDEN]],
+        ['never heard of it', [NOTES, GARDEN]],
+        ['off', [NOTES]],
+      ] as const) {
+        const root = await whole(says, tabs, where);
+        expect(root.querySelector('[data-item-tab="notes"]')).not.toBeNull();
+        expect(lines(root)).toEqual([]);
+        await mounted?.unmount();
+        mounted = null;
+      }
+    });
+  }
 });
