@@ -505,6 +505,7 @@ export const ReviveStateSchema = z.object({
       z.object({
         busy: z.number().int().min(0).optional(),
         gap: z.number().int().min(0).optional(),
+        off: z.number().int().min(0).optional(),
         gapOver: z.literal(true).optional(),
       }),
     )

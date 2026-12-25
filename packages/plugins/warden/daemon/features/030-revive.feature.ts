@@ -81,6 +81,7 @@ function register({
     startsHeld: () => kernel.loop?.machineHold?.().holdStarts === true || late.outage.offlineKnown(),
     startsHeldWhy: () => (late.outage.offlineKnown() ? 'the internet is down' : 'machine load holds starts'),
     // Only the CPU holds (memory, disk, the daemon and the internet are fine): one crashed ferret may start now and then.
+    startsOffline: () => late.outage.offlineKnown(),
     startsCpuOnly: () => kernel.loop?.machineHold?.().cpuOnly === true && !late.outage.offlineKnown(),
     // Spend cap first: a login past its budget starts nothing new, said before anything is started.
     spendHeld: async login => spendHeldReason(await late.facts.facts(), login),

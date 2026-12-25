@@ -47,11 +47,18 @@ interface Load {
   held: boolean;
   /** Only the CPU holds (memory, disk and the daemon itself are fine). */
   cpuOnly: boolean;
+  /** The internet is down (a hold of its own, with the daemon up). */
+  offline: boolean;
 }
 
 /** One Warden over a fleet whose ferrets turn `running` once they are resumed; the load is the test's to move. */
-function world(ids: readonly string[], options: { withLead?: boolean; parentOf?: string } = {}) {
-  const load: Load = { held: true, cpuOnly: false };
+function world(
+  ids: readonly string[],
+  options: { withLead?: boolean; parentOf?: string; waveSize?: number; refuseFirst?: boolean } = {},
+) {
+  const attempts: string[] = [];
+  const sleeps: number[] = [];
+  const load: Load = { held: true, cpuOnly: false, offline: false };
   const resumed: string[] = [];
   const told: LeadRequest[] = [];
   const actions: WardenAction[] = [];
@@ -61,16 +68,22 @@ function world(ids: readonly string[], options: { withLead?: boolean; parentOf?:
     new WardenReviveService({
       events: { read: async () => [gone()], emit: async () => {} },
       resume: async id => {
+        attempts.push(id);
+        if (options.refuseFirst === true && attempts.length === 1)
+          return { ok: false, reason: 'it could not be started' };
         resumed.push(id);
         return { ok: true };
       },
       tmuxReady: async () => true,
       autoResume: async () => true,
-      sleep: async () => {},
+      sleep: async ms => {
+        sleeps.push(ms);
+      },
       notifyOwner: async () => {},
       journal: { record: () => {} },
-      startsHeld: () => load.held,
-      startsCpuOnly: () => load.held && load.cpuOnly,
+      startsHeld: () => load.held || load.offline,
+      startsOffline: () => load.offline,
+      startsCpuOnly: () => load.held && load.cpuOnly && !load.offline,
       startsHeldWhy: () => 'machine load holds starts',
       ...(options.withLead === false
         ? {}
@@ -92,7 +105,13 @@ function world(ids: readonly string[], options: { withLead?: boolean; parentOf?:
     const result = await service.run(
       {
         fleet: fleet().filter(entry => only === undefined || only.includes(entry.config.id)),
-        config: { ...DEFAULT_WARDEN_CONFIG },
+        config: {
+          ...DEFAULT_WARDEN_CONFIG,
+          revive: {
+            ...DEFAULT_WARDEN_CONFIG.revive,
+            ...(options.waveSize === undefined ? {} : { waveSize: options.waveSize }),
+          },
+        },
         revive,
         nowMs: at(ms),
       },
@@ -108,6 +127,8 @@ function world(ids: readonly string[], options: { withLead?: boolean; parentOf?:
   return {
     load,
     resumed,
+    attempts,
+    sleeps,
     told,
     actions,
     stopped,
@@ -310,6 +331,33 @@ describe('only the CPU holding lets one ferret start now and then', () => {
     should(w.resumed).have.length(20);
   });
 
+  it('should not wait a wave gap for ferrets that are skipped: nine crashed ones, one starts, the sleep is never called', async () => {
+    // Arrange: waves of three, so there are three waves and only the first has a ferret that may start.
+    const ids = Array.from({ length: 9 }, (_, index) => `g${String(index)}`);
+    const w = world(ids, { waveSize: 3 });
+    w.load.cpuOnly = true;
+
+    // Act
+    await w.look(0);
+
+    // Assert
+    should(w.resumed).have.length(1);
+    should(w.sleeps).eql([]);
+  });
+
+  it('should spend no slot on a start that did not happen: the next ferret goes in the same look', async () => {
+    // Arrange: the first resume is refused.
+    const w = world(['a', 'b'], { refuseFirst: true });
+    w.load.cpuOnly = true;
+
+    // Act
+    await w.look(0);
+
+    // Assert
+    should(w.attempts).eql(['a', 'b']);
+    should(w.resumed).eql(['b']);
+  });
+
   it('should start nothing when memory, the disk or the internet holds, whatever time passes', async () => {
     // Arrange: held, but not by the CPU alone.
     const w = world(['a']);
@@ -335,6 +383,31 @@ describe('only the CPU holding lets one ferret start now and then', () => {
 
     // Assert
     should(w.resumed).eql([]);
+  });
+});
+
+describe('the internet is down while the daemon is up', () => {
+  it('should be away time (never busy time): three hours offline, then one start when it is back, and the words name the internet', async () => {
+    // Arrange
+    const w = world(['a'], { parentOf: 'lead' });
+    w.load.held = false;
+    w.load.offline = true;
+
+    // Act
+    for (let minute = 0; minute <= 180; minute += 4) await w.look(minute * MINUTE);
+    should(w.resumed).eql([]);
+    w.load.offline = false;
+    await w.look(184 * MINUTE);
+    await w.look(188 * MINUTE);
+
+    // Assert
+    should(w.resumed).eql(['a']);
+    should(w.told.filter(request => why(request) === 'internet_down')).have.length(1);
+    should(w.told.filter(request => why(request) === 'machine_busy')).have.length(0);
+    should(w.told.filter(request => why(request) === 'held_too_long')).have.length(0);
+    const rows = w.actions.filter(row => row.detail.includes('waits because'));
+    should(rows).have.length(1);
+    should(rows[0]?.detail).match(/waits because the internet is down; goes on by itself\.$/u);
   });
 });
 
