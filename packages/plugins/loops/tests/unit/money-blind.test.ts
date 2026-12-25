@@ -280,6 +280,7 @@ test('dominik 1: blind, back, Go on, blind again: a second item, a second stop, 
   await w.money.tick();
   await w.add('builder', 0.5);
   await blindTime(w);
+  console.log('DBG', JSON.stringify(items.map(item => item.key + '@' + item.title.slice(0, 12))));
   expect(items.map(item => item.key)).toHaveLength(2);
   expect(items[1]?.key).not.toBe(items[0]?.key);
   const stops = await w.store.stops();
