@@ -165,7 +165,8 @@ function subverbRefusal(world: CliWorld, resolved: Subverb): number {
 }
 
 /**
- * The plugin whose absence took these verbs out of a list: the one every one of them speaks of, else the owner of the first. A verb
+ * The plugin whose absence took these verbs out of a list: the one every one of them stands or falls with (the plugin it speaks of, else its
+ * owner: Asks lends the Agenda most of its verbs, and only the Agenda can be off), else the owner of the first. A verb
  * of Work that only speaks of Loops stays with Work's group while Work is on, so a whole group that is gone is gone with its owner.
  */
 function goneWith(
@@ -173,9 +174,8 @@ function goneWith(
 ): string | undefined {
   const [first] = verbs;
   if (first === undefined) return undefined;
-  return first.withPlugin !== undefined && verbs.every(verb => verb.withPlugin === first.withPlugin)
-    ? first.withPlugin
-    : first.owner;
+  const stands = first.withPlugin ?? first.owner;
+  return verbs.every(verb => (verb.withPlugin ?? verb.owner) === stands) ? stands : first.owner;
 }
 
 /** The plugin the words in a help request name a verb of, when they do (the list left it out because that plugin is off). */
