@@ -16,6 +16,7 @@ import {
   needsOwnerWords,
   pluginName,
   STOP_OWNER_CARD_LOOKS,
+  STOP_STEP_MS,
   stopQuestion,
   StopSchema,
   type NeedsOwnerWhy,
@@ -67,6 +68,8 @@ export interface StopLadderPorts {
   ownerList(stops: readonly OwnerListedStop[]): Promise<void>;
   /** Whether the raise key of a plugin's own card is open: `undefined` when it cannot be read. */
   cardOpen(key: string): Promise<boolean | undefined>;
+  /** Whether the internet is known to be down now (a failed send then is nobody's fault). Absent: not. */
+  offline?(): boolean;
   /** Where the owner's ONE item stands (raised, and still open?). THROWS when it cannot be read. */
   ownerItem?(): Promise<{ readonly raised: boolean; readonly open: boolean }>;
   /** The plain item under a plugin's own card key, when the card did not appear. */
@@ -100,6 +103,11 @@ export class StopQuestionKept extends Error {}
 
 export class StopLadderService {
   private chain: Promise<unknown> = Promise.resolve();
+  /** At how many looks in a row the ferrets of a live point were read running: one look is a blink, two are going on again. */
+  private readonly runningLooks = new Map<string, number>();
+
+  /** When a parent first could not be asked (held, or no confirmed delivery): after one step it is written into the stop that he was asked. */
+  private readonly unaskable = new Map<string, number>();
 
   constructor(private readonly ports: StopLadderPorts) {}
 
@@ -121,7 +129,8 @@ export class StopLadderService {
   async report(input: StopInput): Promise<{ readonly id: number }> {
     if ((await this.ports.wardenOn?.()) === false) throw new Error('the Warden is off, so it keeps no open point');
     // Masked BEFORE the schema cuts and joins the lines: a secret on the cut, or one of several lines, would no longer look like itself.
-    const stop = StopSchema.parse(await this.maskedInput(input));
+    // ... and once more after it: the schema drops hidden characters, which can make a secret whole again.
+    const stop = StopSchema.parse(await this.maskedInput(StopSchema.parse(await this.maskedInput(input))));
     return await this.exclusive(async () => {
       const memory = await this.load();
       const opened = reportStop(memory, stop, this.ports.nowMs());
@@ -246,15 +255,30 @@ export class StopLadderService {
 
   private async look(): Promise<void> {
     let memory = await this.load();
-    if (!Object.values(memory.points).some(point => isLive(point) || this.eventsDue(point))) return;
+    // A closed point still on the owner's item (`listed`) keeps the look going: the item is closed by the look that finds nothing left.
+    if (!Object.values(memory.points).some(point => isLive(point) || this.eventsDue(point) || point.listed === true))
+      return;
     const nowMs = this.ports.nowMs();
     const fleet = await this.fleetMap();
     // An unreadable fleet changes nothing but the hard end, which needs no fleet.
+    const live = Object.values(memory.points).filter(isLive);
+    for (const key of [...this.runningLooks.keys()])
+      if (!live.some(point => point.stop.key === key)) this.runningLooks.delete(key);
+    if (fleet !== undefined)
+      for (const point of live)
+        if (ferretsNow(point, fleet) === 'running')
+          this.runningLooks.set(point.stop.key, (this.runningLooks.get(point.stop.key) ?? 0) + 1);
+        else this.runningLooks.delete(point.stop.key);
     const plan = planLadder(memory, {
       nowMs,
       lineOf: point => (fleet === undefined ? undefined : parentLine(point, fleet)),
       ferretsNow: point => (fleet === undefined ? 'mixed' : ferretsNow(point, fleet)),
+      runningSteady: point => (this.runningLooks.get(point.stop.key) ?? 0) >= 2,
     });
+    // A failed send counts only while a question to that parent is still wanted (a point that closed another way leaves no memory of it).
+    const wantedParents = new Set(plan.questions.map(question => question.parent.id));
+    for (const [id, since] of this.unaskable)
+      if (!wantedParents.has(id) || nowMs - since > 2 * STOP_STEP_MS) this.unaskable.delete(id);
     if (plan.memory !== memory) memory = await this.put(plan.memory, nowMs);
     else memory = plan.memory;
     for (const question of plan.questions) {
@@ -264,6 +288,7 @@ export class StopLadderService {
         const message = await this.ports.mask(stopQuestion(items as readonly StopQuestionItem[], question.parent.name));
         await this.ports.ask(question.parent.id, message, sendIdOf(question.parent.id, question.numbers, memory));
         memory = await this.put(markAsked(memory, question, this.ports.nowMs()), nowMs);
+        this.unaskable.delete(question.parent.id);
       } catch (error) {
         this.ports.journal.record('fleet.warden_stop_question_unsent', {
           parent: question.parent.id,
@@ -276,6 +301,21 @@ export class StopLadderService {
           // A person-driven ferret that cannot be written to (held, offline, refused) is gone past at once: the owner's item must not wait a step for it.
           memory = markPassedOver(memory, question);
           await this.ports.memory.write(memory).catch(() => undefined);
+        } else if (this.ports.offline?.() === true) {
+          // No internet is nobody's fault: the time does not count.
+          this.unaskable.delete(question.parent.id);
+        } else {
+          const since = this.unaskable.get(question.parent.id) ?? this.ports.nowMs();
+          this.unaskable.set(question.parent.id, since);
+          // One who could not be asked for a whole step (held, or no confirmed delivery) is written into THESE stops as asked at that
+          // time: his step is over, the next one up is asked, his late answer still counts. Finished work keeps trying.
+          if (this.ports.nowMs() - since >= STOP_STEP_MS) {
+            const numbers = question.numbers.filter(
+              number => Object.values(memory.points).find(point => point.number === number)?.stop.finished !== true,
+            );
+            this.unaskable.delete(question.parent.id);
+            if (numbers.length > 0) memory = await this.put(markAsked(memory, { ...question, numbers }, since), nowMs);
+          }
         }
       }
     }
@@ -384,14 +424,6 @@ export class StopLadderService {
     return next;
   }
 
-  /** Whether any point (live or not) was opened for the keys that start like this: the Warden's old message for it then stays quiet. */
-  async hasPoint(prefix: string): Promise<boolean> {
-    // A point settled as "it did not happen" (the act failed) is no stop: the old message must still go.
-    return Object.entries((await this.load()).points).some(
-      ([key, point]) => key.startsWith(prefix) && !(point.state === 'settled' && point.settled === 'it did not happen'),
-    );
-  }
-
   /**
    * Whether a stop of these keys is still LIVE (open or waiting for the owner): then the Warden's old message for it stays quiet. A point
    * kept from an earlier stop of the same ferret (closed, kept 30 days) says nothing about this one.
@@ -427,6 +459,12 @@ export class StopLadderService {
     const lines = waiting.filter(point => point.stop.ownerCard === undefined).map(ownerLine);
     try {
       await this.ports.ownerList(lines);
+      // The item now says what waits: a closed point is no longer on it.
+      for (const point of Object.values(next.points))
+        if (point.listed === true && point.state !== 'needs-owner') {
+          const { listed: _listed, ...rest } = point;
+          next = { ...next, points: { ...next.points, [point.stop.key]: rest } };
+        }
       for (const point of waiting) {
         if (point.stop.ownerCard === undefined && point.listed !== true)
           next = {

@@ -122,4 +122,9 @@ describe('codex hooks items: an agent add or change is HELD, never applied (owne
   test('the sentence never names a command', () => {
     expect(hooksItemHeld(hooks, changed).join(' ')).not.toContain('echo');
   });
+
+  test('a removal is held with its own true sentence, never "changed hooks"', () => {
+    expect(hooksItemHeld(changed, undefined)).toEqual(['agents no longer run a removed Codex hooks component']);
+    expect(hooksItemHeld(undefined, undefined)).toEqual([]);
+  });
 });
