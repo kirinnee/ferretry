@@ -54,6 +54,8 @@ export interface SnoozeKeeperPorts {
   readonly say: (ferret: string, line: string, sendId: string) => Promise<boolean>;
   /** Asks the owner what becomes of a task whose wait can never end and that no live ferret holds, once per snooze; `false`: nowhere to ask. */
   readonly ask: (task: Task, snooze: WorkSnooze, reasons: readonly string[]) => Promise<boolean>;
+  /** The questions still open, by task: read once after a start, so one that ended while the daemon was off is closed too. */
+  readonly questions: () => Promise<ReadonlyMap<TaskId, string>>;
   /** That question is over: the task does not sleep on that snooze any more. */
   readonly settle: (task: TaskId, since: string) => Promise<void>;
   readonly diagnostics: BoardDiagnostics;
@@ -67,8 +69,8 @@ export interface SnoozeReport {
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 export class SnoozeKeeper {
-  /** The snoozes somebody was told can never end, as the last tick saw them: one that is gone from the board closes its question. */
-  private told = new Map<TaskId, string>();
+  /** The snoozes somebody was told can never end: one that is gone from the board closes its question. Unread until the first tick. */
+  private told: Map<TaskId, string> | undefined;
 
   constructor(private readonly ports: SnoozeKeeperPorts) {}
 
@@ -102,7 +104,10 @@ export class SnoozeKeeper {
     const told = new Map(
       tasks.flatMap(({ id, work: { snooze } }) => (snooze?.toldAt === undefined ? [] : [[id, snooze.since] as const])),
     );
-    for (const [id, since] of this.told) {
+    const known = this.told ?? (await this.openQuestions());
+    // Not readable now: read again at the next tick, and nothing else waits for it.
+    if (known === undefined) return;
+    for (const [id, since] of known) {
       if (told.get(id) === since) continue;
       try {
         await this.ports.settle(id, since);
@@ -113,6 +118,15 @@ export class SnoozeKeeper {
       }
     }
     this.told = told;
+  }
+
+  private async openQuestions(): Promise<ReadonlyMap<TaskId, string> | undefined> {
+    try {
+      return await this.ports.questions();
+    } catch (error) {
+      this.ports.diagnostics.warn(`could not read the open questions about snoozed tasks: ${messageOf(error)}`);
+      return undefined;
+    }
   }
 
   private async wake(task: Task, snooze: WorkSnooze, reason: string): Promise<void> {
@@ -150,6 +164,8 @@ export class SnoozeKeeper {
       ...current,
       work: { ...current.work, snooze: { ...snooze, toldAt: this.ports.now() } },
     }));
+    // Noted now, not at the next tick: the task may wake before that.
+    this.told?.set(task.id, snooze.since);
     return true;
   }
 

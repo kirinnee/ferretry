@@ -549,6 +549,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     alive: async ferret => presenceOf(await roster(), ferret) === 'alive',
     say: async (ferret, line, sendId) => (await watch.alerts.send(ferret, line, undefined, sendId)) === 'sent',
     ask: async (task, snooze, reasons) => await snoozeAsks.raise(task, snooze, reasons),
+    questions: async () => await snoozeAsks.open(),
     settle: async (task, since) => await snoozeAsks.settle(task, since),
     diagnostics,
   });
