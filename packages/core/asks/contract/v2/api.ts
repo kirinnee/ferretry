@@ -199,12 +199,9 @@ export interface AsksApiV2 {
     { autonomy: 'own' | 'ask' | undefined; pinned: readonly { id: string; text: string }[]; title: string } | undefined
   >;
   /** Applies the owner's matching board.autonomy answer once by answerId; a caller cannot assert a grant. */
-  setTopicAutonomy?(
-    topic: AskRef,
-    autonomy: 'own' | 'ask',
-    proof: { answerId: string },
-    meta: RequestMeta,
-  ): Promise<void>;
+  setTopicAutonomy?:
+    | ((topic: AskRef, autonomy: 'own' | 'ask', proof: { answerId: string }, meta: RequestMeta) => Promise<void>)
+    | undefined;
   /** The owner's (or a lead's, over its sub-ferret's ask) answer, applied once by `requestId`; the raiser's `apply` runs first. */
   answer(ref: AskRef, answer: AnswerInput, meta: RequestMeta): Promise<void>;
   /** Closes without an answer (`dismissed` is the owner's own clear, or a lead's over its sub-ferret). Owner or raiser only. A closed ask closes again as a no-op. */

@@ -60,7 +60,9 @@ test('with it off, no topic has a permission to read and none is applied: an own
   const { host, transport, topic, answerId } = await ownerSaysOwn([asks]);
   try {
     expect(await transport.topicFields?.(topic)).toBeUndefined();
-    await transport.setTopicAutonomy?.(topic, 'own', { answerId }, { requestId: 'gate-apply' });
+    // Absent, not a quiet no-op and not a throw: Board then refuses the owner's press and the question stays open.
+    expect(transport.setTopicAutonomy).toBeUndefined();
+    expect(answerId).toBeDefined();
     expect(await transport.topicFields?.(topic)).toBeUndefined();
   } finally {
     await host.stop();
