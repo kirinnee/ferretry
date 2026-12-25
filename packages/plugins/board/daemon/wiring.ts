@@ -6,6 +6,7 @@ import {
   type SitrepLine,
 } from '@ferretry/core-ferrets/contract';
 import { ferretLife, type FerretLife } from './ferret-tasks-wiring.ts';
+import { LoopNowBoard } from './lib/work/loop-now.ts';
 import { type ProjectId, resolvedHome } from '@ferretry/plugin-projects/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { Archivable, ConfigFileDef, HookDecision, KernelPorts, StateFileDef } from '@ferretry/kernel/contract';
@@ -23,6 +24,7 @@ import {
   BoardQuerySchema,
   type SweepFile,
   type AnswersFile,
+  workLaneOfTask,
 } from '../contract/index.ts';
 import { milliseconds } from '@ferretry/std';
 import type { z } from 'zod';
@@ -135,6 +137,12 @@ export interface BoardWiringNeeds {
 
 /** Everything the plugin assembles, so `index.ts` stays a table of what is provided. */
 export interface BoardWorld {
+  /** Where each task's loop is, as Loops told it; the lane Doing and the card line follow it. */
+  readonly loopNow: LoopNowBoard;
+  /** Writes a task's row again so its lane follows its loop. */
+  readonly relane: (task: string) => Promise<void>;
+  /** The tasks whose stored lane disagrees with their loop now. */
+  readonly mismatched: (running: ReadonlySet<string>) => Promise<readonly string[]>;
   /** The board's topics: a topic's tree and to-do list, a split's move and the ranked decisions (Work wiring E7b). */
   readonly topics: TopicsService;
   readonly topicHooks: BoardTopics;
@@ -254,6 +262,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const switches = new BoardSwitchService(new BoardSwitchFiles(files), clock, archived);
 
   const projectBoards = new ProjectBoardService(registry, ferretProjects);
+  // Where each task's loop is (told by Loops, held in memory): a task whose loop runs stands in Doing, and its card says where it is.
+  const loopNow = new LoopNowBoard();
   const store = new SqliteTaskStore({
     db: cardsDb,
     serial,
@@ -261,6 +271,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     machineId,
     now: clock.now,
     attached: topicAttached(asks),
+    running: id => loopNow.running(id),
   });
   const adoption = new ProjectAdoption({
     ferrets: facts,
@@ -310,7 +321,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   // the stack keeper writes through the service, so the service reaches it late (the merge gate asks it before it answers).
   let stackKeeper: StackKeeper | undefined;
   const askLinks = new TaskAskLinks(new AsksTaskAskReader(asks), diagnostics);
-  const activity = new LivenessActivityDeriver({ sessions: liveness, clock });
+  const activity = new LivenessActivityDeriver({ sessions: liveness, clock, loop: loopNow });
   const names = new FerretsNames(ferrets);
   const service = new BoardService({
     store,
@@ -682,7 +693,20 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     nowMs: () => kernel.clock.nowMs(),
   });
 
+  /** Writes a task's row again so its lane follows its loop (and tells the fleet). */
+  const relane = async (task: string): Promise<void> => await service.relane(task as TaskId);
+  /** The Work tasks whose stored lane disagrees with their loop now: after a restart, or a build that did not know loops. */
+  const mismatched = async (running: ReadonlySet<string>): Promise<readonly string[]> =>
+    (await store.workAt(['work']))
+      .filter(
+        task =>
+          workLaneOfTask({ work: task.work, assignee: task.assignee, running: running.has(task.id) }) !== task.laneId,
+      )
+      .map(task => task.id);
   return {
+    loopNow,
+    relane,
+    mismatched,
     topics: assembleTopics({
       asks,
       db: cardsDb,

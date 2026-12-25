@@ -35,6 +35,8 @@ export interface WorkViewInputs {
   /** A block waits on a task that is gone or ended without finishing (danglingBy). */
   readonly dangling: boolean;
   readonly openAsks: TaskView['openAsks'];
+  /** Its loop runs now (told by Loops): the lane is Doing though no ferret is assigned. */
+  readonly running?: boolean;
 }
 
 export const workViewFacts = (
@@ -43,7 +45,7 @@ export const workViewFacts = (
 ): Pick<TaskView, 'lane' | 'badges' | 'effectiveTopic'> => {
   const dropped = task.dropped !== null;
   return {
-    lane: workLaneOfTask(task),
+    lane: workLaneOfTask(inputs.running === true ? { work: task.work, assignee: task.assignee, running: true } : task),
     badges: [
       ...workBadges({
         stage: task.work.stage,

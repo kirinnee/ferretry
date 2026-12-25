@@ -1223,6 +1223,17 @@ export class BoardService {
     await this.recorded.settled(task);
   }
 
+  /**
+   * The task's row is written again unchanged so its lane follows its loop (the lane is derived when a row is written, and Doing while a loop runs
+   * is a fact the store reads at that moment); the fleet hears `board.changed`. A task that is gone is left alone.
+   */
+  async relane(id: TaskId): Promise<void> {
+    const held = await this.ports.store.write(id, async current => ({ task: current ?? null, result: current }), undefined, {
+      archived: 'maintain',
+    });
+    if (held !== undefined) await this.afterWrite({ kind: 'daemon' }, held, [held.projectId]);
+  }
+
   /** A daemon write named by its cause `key`: the same event twice is ONE write (the second answers `ifReplayed`). */
   private async daemonWrite<T>(
     id: TaskId,

@@ -320,6 +320,16 @@ export interface TaskActivityFacts {
   readonly lastTouchedAt: string | null;
   readonly touchedBy: string | null;
   readonly activity: TaskActivity;
+  /** The task's loop runs now (told by Loops): it stands in Doing and counts as a holder. Absent: nothing was told. */
+  readonly running?: boolean;
+  /** The line of the card that says where its loop is, in words with no ids. Absent: nothing was told. */
+  readonly loopNow?: string;
+}
+
+/** What the Board holds of where each task's loop is (`LoopNowBoard`), as the activity deriver and the views read it. */
+export interface LoopNowReader {
+  running(task: string): boolean;
+  line(task: string): string | undefined;
 }
 
 /**

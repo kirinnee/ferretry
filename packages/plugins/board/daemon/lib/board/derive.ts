@@ -103,7 +103,9 @@ export const deriveView = (task: Task, inputs: DerivationInputs): TaskView => {
     askedBy: task.askedBy ?? taskAskedBy(task),
     visibility: taskVisibility(task),
     humanParent: humanParentOf(task, inputs.index, ancestor => taskOrigin(ancestor, origins)),
+    ...(activity.loopNow === undefined ? {} : { loopNow: activity.loopNow }),
     ...workViewFacts(task, {
+      running: activity.running === true,
       index: inputs.index,
       blockedBy: blocked,
       dangling: danglingBy(task, inputs.index).length > 0,

@@ -169,6 +169,8 @@ export interface SqliteTaskStoreOptions {
   readonly now: () => string;
   /** A write changed what makes a card run on a topic: that topic's ask id, before and after (`topic-wake.ts`); called AFTER the write committed. */
   readonly attached?: (topicAskId: string) => Promise<void>;
+  /** Whether a task's loop runs now (told by Loops, held in memory): it stands in Doing while it does, with no ferret assigned. */
+  readonly running?: (id: TaskId) => boolean;
 }
 
 interface Loaded {
@@ -659,7 +661,7 @@ export class SqliteTaskStore implements BoardStore {
 
   /** The statements that store a card's row: an insert for a new one, else the update guarded on the version it was read at. */
   private cardStatements(task: Task, loaded: Loaded | undefined) {
-    const row = cardRow(task, this.local, loaded?.closedAt ?? null);
+    const row = cardRow(task, this.local, loaded?.closedAt ?? null, this.options.running?.(task.id) === true);
     requireRowBudget(task, row);
     return [
       loaded === undefined
