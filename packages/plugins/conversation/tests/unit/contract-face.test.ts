@@ -116,6 +116,12 @@ describe('a face file', () => {
     }
   });
 
+  test('has a title of one line, in one direction, that is not a word of the app', () => {
+    const titled = (title: string) => readFaceFile(FACE.replace('Garden', title));
+    expect(titled(' My\n\u202egarden\u0007 ')).toMatchObject({ ok: true, title: 'My garden' });
+    expect(titled('Normal\u202e  look').ok).toBe(false);
+  });
+
   test('with another kind of script, markup outside the script, no title or no script is refused', () => {
     expect(readFaceFile(`${FACE_FIRST_LINE}\n<title>A</title>\n<script src="x.js"></script>`).ok).toBe(false);
     expect(readFaceFile(`${FACE}<div>hi</div>`).ok).toBe(false);
