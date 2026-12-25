@@ -110,8 +110,17 @@ export function buildRounds(input: {
   const ledger = new Ledger(input.store, input.db);
   const git = gitAdapter(host);
   const ci = ciAdapter(() => uses.pulls.current());
+  const family = new RunFamily({
+    ended: new EndedRuns(input.db),
+    active: async () => await runs.active(),
+    family: familyAdapter(needs.ferrets),
+    nowMs: () => kernel.clock.nowMs(),
+    after: (ms, fire) => kernel.clock.after(milliseconds(ms), fire),
+    info: (what, detail) => kernel.log.info(`loops: ${what}`, detail),
+    warn,
+  });
   // The rebuild loop over the same rows: the runs it owns are never stepped by the runner below.
-  const rebuild = buildRebuild({ ...input, parts: { runs, ledger, board, git, commands, limits, ferrets } });
+  const rebuild = buildRebuild({ ...input, parts: { runs, ledger, board, git, commands, limits, ferrets, family } });
   const runner = new RoundRunner({
     rounds: input.rounds,
     runs,
@@ -124,15 +133,7 @@ export function buildRounds(input: {
     wake: wakeAdapter(() => uses.conversation.current(), warn),
     limits,
     elsewhere: rebuild.elsewhere,
-    family: new RunFamily({
-      ended: new EndedRuns(input.db),
-      active: async () => await runs.active(),
-      family: familyAdapter(needs.ferrets),
-      nowMs: () => kernel.clock.nowMs(),
-      after: (ms, fire) => kernel.clock.after(milliseconds(ms), fire),
-      info: (what, detail) => kernel.log.info(`loops: ${what}`, detail),
-      warn,
-    }),
+    family,
     nowMs: () => kernel.clock.nowMs(),
     warn,
   });
