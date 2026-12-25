@@ -18,10 +18,14 @@ export const PHONE_APPROVAL_BAD_RAISE =
 export class PhoneApprovalHook implements PhoneApprovalProvider {
   constructor(private readonly service: PhoneApprovalService) {}
 
-  async raise(ferret: FerretId, ask: PhoneApprovalAsk): Promise<Result<PhoneApprovalAgentView, string>> {
+  async raise(
+    ferret: FerretId,
+    ask: PhoneApprovalAsk,
+    askedBy?: FerretId,
+  ): Promise<Result<PhoneApprovalAgentView, string>> {
     const raise = PhoneApprovalRaiseSchema.safeParse(ask);
     if (!raise.success) return err(PHONE_APPROVAL_BAD_RAISE);
-    return await this.answered(async () => await this.service.raise(ferret, ferret, raise.data));
+    return await this.answered(async () => await this.service.raise(ferret, ferret, raise.data, askedBy));
   }
 
   async agentView(ferret: FerretId, id: string, waitMs: number): Promise<Result<PhoneApprovalAgentView, string>> {

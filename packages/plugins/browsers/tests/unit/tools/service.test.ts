@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fixedClock } from '@ferretry/kernel/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
+import { COULD_NOT_PASS_ON, type OwnerReachView } from '@ferretry/core-vault/contract';
 import should from 'should';
 import { pageTarget } from '../../../daemon/pages/acts.ts';
 import type { BrowserActGuard } from '../../../daemon/pages/service.ts';
@@ -242,6 +243,10 @@ async function harness(
     readonly journal?: readonly RecordedSurfaceEvent[];
     /** The clock the tools sleep on (a wait's slices). */
     readonly clock?: DrivenClock;
+    /** What the one rule says of the ferret: the owner's own (the default), a ferret by itself, or no answer at all. */
+    readonly reach?: OwnerReachView | 'unreadable' | 'throws' | 'no-port';
+    /** Ferretry's own item for a ferret with nobody above: it works (the default) or fails. */
+    readonly pass?: 'fails';
   } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), 'ferretry-browser-tools-'));
@@ -254,6 +259,8 @@ async function harness(
   /** Every surface event this run published, as the journal keeps them. */
   const events: RecordedSurfaceEvent[] = [];
   const journal = { reads: 0, unreadable: 0 };
+  const reachAsked: string[] = [];
+  const passedOn: { ferret: string; question: string }[] = [];
   const control = new SurfaceControl(
     {
       publish: async (_sessionId, type, data) => {
@@ -280,6 +287,21 @@ async function harness(
         : agentControlPolicy(options.control),
     files: rootFiles(workRoots(work, join(work, '.fy')), nodeStagedFiles(join(root, 'upload'), clock)),
     binaryName: 'fy',
+    ...(options.reach === 'no-port'
+      ? {}
+      : {
+          ownerReach: async (ferret: string) => {
+            reachAsked.push(ferret);
+            if (options.reach === 'throws') throw new Error('directory down');
+            return options.reach === 'unreadable' || options.reach === 'no-port'
+              ? undefined
+              : (options.reach ?? { allowed: true as const });
+          },
+        }),
+    passToOwner: async (ferret: string, question: string) => {
+      if (options.pass === 'fails') throw new Error('the agenda is paused');
+      passedOn.push({ ferret, question });
+    },
     ...(options.recovery === undefined ? {} : { recovery: options.recovery }),
     ...(options.typedIdentities === undefined ? {} : { typedIdentities: options.typedIdentities }),
     ...(options.recovery === undefined ? {} : { recovery: options.recovery }),
@@ -299,7 +321,7 @@ async function harness(
           },
         }),
   });
-  return { root, work, browser, kernel, tools, control, events, journal, clock };
+  return { root, work, browser, kernel, tools, control, events, journal, clock, reachAsked, passedOn };
 }
 
 /** What a call failed with, whatever it is. */
@@ -1607,4 +1629,100 @@ describe('the browser tools — a page read is masked by the sliced door (CORE-4
       should(asked.sliced).eql([words]);
       should(asked.sync.some(text => text.includes(SECRET))).be.false();
     });
+});
+
+describe('a ferret that works by itself does not hand a page to the owner', () => {
+  const byItself: OwnerReachView = {
+    allowed: false,
+    sentence:
+      'You work by yourself, so you do not ask the owner. Tell your lead, with the whole question: fy send lead-1 "…"',
+    lead: 'lead-1',
+    interactiveAbove: true,
+  };
+
+  it("refuses browser.ask_owner with the rule's sentence, the lead's command and the page name, and announces nothing", async () => {
+    const w = await harness({ reach: byItself });
+    await w.tools.call(agent, { tool: 'browser.open', name: 'app' });
+    const before = w.events.length;
+    const refused = await refusal(
+      w.tools.call(agent, { tool: 'browser.ask_owner', name: 'app', message: 'solve the check' }),
+    );
+    should(refused.code).equal('forbidden');
+    should(refused.message).containEql('fy send lead-1');
+    should(refused.message).containEql('%browser:app');
+    should(refused.message).containEql('solve the check');
+    should(w.events.length).equal(before);
+    should(w.events.some(event => event.type === 'surface.asked')).equal(false);
+    should(w.reachAsked).deepEqual(['s1']);
+  });
+
+  it("passes the ask on as Ferretry's own item when no live ferret is above, and says so instead of naming a lead; with a lead, or when the pass fails, nothing is passed", async () => {
+    const alone: OwnerReachView = {
+      allowed: false,
+      sentence: 'You work by yourself, and no ferret above you can pass it on.',
+      interactiveAbove: false,
+    };
+    const w = await harness({ reach: alone });
+    await w.tools.call(agent, { tool: 'browser.open', name: 'app' });
+    const refused = await refusal(
+      w.tools.call(agent, { tool: 'browser.ask_owner', name: 'app', message: 'solve the check' }),
+    );
+    should(refused.message).equal(alone.sentence);
+    should(w.passedOn).have.length(1);
+    should(w.passedOn[0]?.ferret).equal('s1');
+    should(w.passedOn[0]?.question).containEql('%browser:app');
+    should(w.passedOn[0]?.question).containEql('solve the check');
+    should(w.events.some(event => event.type === 'surface.asked')).equal(false);
+    const lead = await harness({ reach: byItself });
+    await lead.tools.call(agent, { tool: 'browser.open', name: 'app' });
+    await refusal(lead.tools.call(agent, { tool: 'browser.ask_owner', name: 'app' }));
+    should(lead.passedOn).eql([]);
+    const failing = await harness({ reach: alone, pass: 'fails' });
+    await failing.tools.call(agent, { tool: 'browser.open', name: 'app' });
+    const said = await refusal(failing.tools.call(agent, { tool: 'browser.ask_owner', name: 'app' }));
+    should(said.message).equal(COULD_NOT_PASS_ON);
+  });
+
+  it("refuses the page tool's hand-over (what browser_ask_owner calls) too", async () => {
+    const w = await harness({ reach: byItself });
+    await w.tools.call(agent, { tool: 'browser.open', name: 'app' });
+    const surface = { surface: 'browser' as const, id: 'p1', name: 'app' };
+    const refused = await refusal(w.tools.askOwner(agent, surface, undefined));
+    should(refused.code).equal('forbidden');
+    should(w.events.some(event => event.type === 'surface.asked')).equal(false);
+  });
+
+  it('refuses askOwner on browser.open before any page is opened', async () => {
+    const w = await harness({ reach: byItself });
+    const refused = await refusal(w.tools.call(agent, { tool: 'browser.open', name: 'app', askOwner: 'sign in' }));
+    should(refused.code).equal('forbidden');
+    should(refused.message).containEql('fy send lead-1');
+    should(w.events).deepEqual([]);
+    should((await w.tools.call(agent, { tool: 'browser.list' })).surfaces ?? []).deepEqual([]);
+  });
+
+  it('refuses with no lead above too, and when the rule cannot be read or the machine offers none', async () => {
+    const alone: OwnerReachView = {
+      allowed: false,
+      sentence: 'You work by yourself, and no ferret above you can pass it on.',
+      interactiveAbove: false,
+    };
+    for (const reach of [alone, 'unreadable', 'throws', 'no-port'] as const) {
+      const w = await harness({ reach });
+      await w.tools.call(agent, { tool: 'browser.open', name: 'app' });
+      const refused = await refusal(w.tools.call(agent, { tool: 'browser.ask_owner', name: 'app' }));
+      should(refused.code).equal('forbidden');
+      should(w.events.some(event => event.type === 'surface.asked')).equal(false);
+    }
+  });
+
+  it("lets an open without an ask through, and the owner's own interactive ferret hand a page over", async () => {
+    const quiet = await harness({ reach: byItself });
+    await quiet.tools.call(agent, { tool: 'browser.open', name: 'app' });
+    should(quiet.reachAsked).deepEqual([]);
+    const own = await harness({ reach: { allowed: true } });
+    await own.tools.call(agent, { tool: 'browser.open', name: 'app', askOwner: true });
+    await own.tools.call(agent, { tool: 'browser.ask_owner', name: 'app', message: 'look' });
+    should(own.events.filter(event => event.type === 'surface.asked')).have.length(2);
+  });
 });

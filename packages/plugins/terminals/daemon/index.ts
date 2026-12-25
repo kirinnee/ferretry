@@ -21,6 +21,7 @@ import {
   type InputTargetAdapter,
   type InputTargetFacts,
   type InputTargetField,
+  helperOf,
   PHONE_APPROVAL_UNAVAILABLE,
   PhoneApprovalAskSchema,
   type TypeOptions,
@@ -251,6 +252,7 @@ export function renderToolResult(result: AgentToolResult): string {
 const TerminalPushApprovalInputSchema = PhoneApprovalAskSchema.omit({ target: true }).extend({
   push: z.literal(true),
   name: z.string().min(1).max(80),
+  helper: z.string().min(1).max(128).optional(),
 });
 
 /** `terminal_request_input`'s card of one value: today's single-value terminal card. */
@@ -265,6 +267,7 @@ const TerminalValueInputSchema = z.strictObject({
   chain: z.string().optional(),
   secretHint: z.string().optional(),
   push: z.literal(false).optional(),
+  helper: z.string().min(1).max(128).optional(),
 });
 
 /** `terminal_request_input`: a push approval, or a card of one value. */
@@ -318,10 +321,15 @@ function parseToolCall(tool: string, input: unknown): TerminalToolCall | string 
     case 'terminal_request_input':
       return parsed(TerminalRequestInputSchema, (value: z.infer<typeof TerminalRequestInputSchema>) => {
         if (value.push === true) {
-          const { name, push: _approval, ...ask } = value;
-          return { tool: 'terminal.request_push', name, ask } as unknown as TerminalToolCall;
+          const { name, helper, push: _approval, ...ask } = value;
+          return {
+            tool: 'terminal.request_push',
+            name,
+            ask,
+            ...(helper === undefined ? {} : { helper }),
+          } as unknown as TerminalToolCall;
         }
-        const { name, label, push: _push, ...rest } = value;
+        const { name, label, helper, push: _push, ...rest } = value;
         const raise = {
           ...rest,
           ...(label === undefined
@@ -331,7 +339,12 @@ function parseToolCall(tool: string, input: unknown): TerminalToolCall | string 
                 fields: [{ id: INPUT_SINGLE_FIELD_ID, label, sensitivity: rest.sensitivity }],
               }),
         };
-        return { tool: 'terminal.request_input', name, raise } as unknown as TerminalToolCall;
+        return {
+          tool: 'terminal.request_input',
+          name,
+          raise,
+          ...(helper === undefined ? {} : { helper }),
+        } as unknown as TerminalToolCall;
       });
     default:
       return `${tool} is not a terminal tool`;
@@ -593,14 +606,25 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     read: async fn => await kernel.redaction.read(fn),
     clock: { now: nowMs },
     sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
-    raiseInput: async (ferret, raise) => {
-      const vault = ctx.needs.vault;
-      return await vault.raiseInput(ferret as FerretId, raise);
+    // The one rule, through the Vault (Terminals holds no Asks view). No answer reads as refused.
+    ownerReach: async ferret => await ctx.needs.vault.ownerReach?.(ferret as FerretId),
+    passToOwner: async (ferret, question) => {
+      const pass = ctx.needs.vault.passToOwner;
+      if (pass === undefined) throw new Error('the Vault cannot pass a question on');
+      await pass(ferret as FerretId, question);
     },
+    raiseInput: async (ferret, raise, askedBy) => {
+      const vault = ctx.needs.vault;
+      return await vault.raiseInput(ferret as FerretId, raise, askedBy as FerretId | undefined);
+    },
+    // A lead may ask for the place of a helper it leads that still runs: the lineage Ferrets keeps (`mayTouch`), read per call.
+    helperOf: async (lead, reference) => await helperOf(ferrets, lead, reference),
     // Absent when the Vault offers none (it hands the raise to the plugins it names): the tool then says so.
-    raisePhoneApproval: async (ferret, ask) => {
+    raisePhoneApproval: async (ferret, ask, askedBy) => {
       const raise = ctx.needs.vault.raisePhoneApproval;
-      return raise === undefined ? err(PHONE_APPROVAL_UNAVAILABLE) : await raise(ferret as FerretId, ask);
+      return raise === undefined
+        ? err(PHONE_APPROVAL_UNAVAILABLE)
+        : await raise(ferret as FerretId, ask, askedBy as FerretId | undefined);
     },
   });
 

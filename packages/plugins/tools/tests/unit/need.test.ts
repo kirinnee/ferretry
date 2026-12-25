@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import type { ApplyingAnswer } from '@ferretry/core-asks/contract/v2';
+import type { ApplyingAnswer, OwnerReach } from '@ferretry/core-asks/contract/v2';
+import { COULD_NOT_PASS_ON } from '@ferretry/core-vault/contract';
 import { CHANGED_SINCE, type ProjectToolsFile, type ToolRequestApproval } from '../../contract/index.ts';
 import { AsksNeeds } from '../../daemon/adapters/asks-needs.ts';
 import { installApproval } from '../../daemon/lib/need-install.ts';
@@ -21,7 +22,15 @@ describe('the raise key', () => {
 });
 
 /** A service on the real `ToolsService` fakes: the folder of a ferret, and an agenda that records what it was asked. */
-function needWorld(over: { folder?: string | undefined; raised?: NeedRaised } = {}) {
+function needWorld(
+  over: {
+    folder?: string | undefined;
+    raised?: NeedRaised;
+    reach?: OwnerReach | 'unreadable' | 'throws';
+    pass?: 'fails';
+  } = {},
+) {
+  const passed: { ferret: string; question: string }[] = [];
   const w = world();
   const raised: NeedRequest[] = [];
   const need = new ToolNeedService({
@@ -30,6 +39,14 @@ function needWorld(over: { folder?: string | undefined; raised?: NeedRaised } = 
     packages: w.packages,
     installs: w.installs,
     workFolder: async () => ('folder' in over ? over.folder : '/work/ferretry/src'),
+    ownerReach: async () => {
+      if (over.reach === 'throws') throw new Error('directory down');
+      return over.reach === 'unreadable' ? undefined : (over.reach ?? { allowed: true as const });
+    },
+    passToOwner: async (ferret, question) => {
+      if (over.pass === 'fails') throw new Error('the agenda is paused');
+      passed.push({ ferret, question });
+    },
     offer: async () => ({ refused: 'no update is asked for here' }),
     asks: {
       raise: async request => {
@@ -38,7 +55,7 @@ function needWorld(over: { folder?: string | undefined; raised?: NeedRaised } = 
       },
     },
   });
-  return { ...w, need, raised };
+  return { ...w, need, raised, passed };
 }
 
 describe('a ferret needs a tool', () => {
@@ -274,5 +291,86 @@ describe('rounds of one tool and project', () => {
     expect(await needs.raise(request)).toEqual({ ask: 'new-ask', repeat: false });
     expect(raisedKeys).toEqual([needKey(ID_A, 'jq', 26)]);
     expect(await needs.raise(request)).toEqual({ ask: 'new-ask', repeat: true });
+  });
+});
+
+describe('a ferret that works by itself does not ask the owner for a tool', () => {
+  const byItself: OwnerReach = {
+    allowed: false,
+    sentence:
+      'You work by yourself, so you do not ask the owner. Tell your lead, with the whole question: fy send lead-1 "…"',
+    lead: 'lead-1',
+    interactiveAbove: true,
+  };
+
+  test("is refused with the lead's command and the words to say, and raises nothing", async () => {
+    const w = needWorld({ reach: byItself });
+    await w.service.add(addRequest({ project: 'liftoff-infra' }));
+    const answer = await w.need.need('f1', { tool: 'aws', why: 'list buckets' });
+    expect(answer).toHaveProperty('refused');
+    const said = (answer as { refused: string }).refused;
+    expect(said).toContain('fy send lead-1');
+    expect(said).toContain('allow the tool aws: list buckets');
+    expect(w.raised).toEqual([]);
+  });
+
+  test('an update wish is refused the same way, naming the update', async () => {
+    const w = needWorld({ reach: byItself });
+    await w.service.add(addRequest({ project: 'liftoff-infra' }));
+    const answer = await w.need.need('f1', { tool: 'aws', why: 'newer', update: true });
+    expect((answer as { refused: string }).refused).toContain('to be updated');
+    expect(w.raised).toEqual([]);
+  });
+
+  test('with no lead above it is refused too, and when the rule cannot be read', async () => {
+    const alone: OwnerReach = {
+      allowed: false,
+      sentence: 'You work by yourself, and no ferret above you can pass it on.',
+      interactiveAbove: false,
+    };
+    for (const reach of [alone, 'unreadable', 'throws'] as const) {
+      const w = needWorld({ reach });
+      await w.service.add(addRequest({ project: 'liftoff-infra' }));
+      const answer = await w.need.need('f1', { tool: 'aws', why: 'list buckets' });
+      expect(answer).toHaveProperty('refused');
+      expect(w.raised).toEqual([]);
+    }
+  });
+
+  test('a tool that is installed already answers installed, whoever asks: nothing is refused and nobody is asked', async () => {
+    const w = needWorld({ reach: byItself });
+    await w.service.add(addRequest());
+    const answer = await w.need.need('f1', { tool: 'aws', why: 'list buckets' });
+    expect(answer).toMatchObject({ installed: true, tool: 'aws' });
+    expect(w.raised).toEqual([]);
+  });
+
+  test("with no lead above, the ask is passed on as Ferretry's own item and the ferret reads that; with a lead nothing is passed", async () => {
+    const alone: OwnerReach = {
+      allowed: false,
+      sentence: 'You work by yourself, and no ferret above you can pass it on.',
+      interactiveAbove: false,
+    };
+    const w = needWorld({ reach: alone });
+    await w.service.add(addRequest({ project: 'liftoff-infra' }));
+    const answer = await w.need.need('f1', { tool: 'aws', why: 'list buckets' });
+    expect(answer).toEqual({ refused: alone.sentence });
+    expect(w.passed).toHaveLength(1);
+    expect(w.passed[0]?.ferret).toBe('f1');
+    expect(w.passed[0]?.question).toContain('allow the tool aws: list buckets');
+    expect(w.raised).toEqual([]);
+    const lead = needWorld({ reach: byItself });
+    await lead.service.add(addRequest({ project: 'liftoff-infra' }));
+    await lead.need.need('f1', { tool: 'aws', why: 'x' });
+    expect(lead.passed).toEqual([]);
+    const failing = needWorld({ reach: alone, pass: 'fails' });
+    await failing.service.add(addRequest({ project: 'liftoff-infra' }));
+    expect(await failing.need.need('f1', { tool: 'aws', why: 'x' })).toEqual({ refused: COULD_NOT_PASS_ON });
+  });
+
+  test("the owner's own interactive ferret asks as today", async () => {
+    const w = needWorld({ reach: { allowed: true } });
+    await w.service.add(addRequest({ project: 'liftoff-infra' }));
+    expect(await w.need.need('f1', { tool: 'aws', why: 'list buckets' })).toEqual({ ask: 'A3', repeat: false });
   });
 });

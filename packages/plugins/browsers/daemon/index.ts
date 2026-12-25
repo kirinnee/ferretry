@@ -1,3 +1,4 @@
+import { helperOf, NOT_YOUR_HELPER } from '@ferretry/core-vault/contract';
 import { RemoteLaunches } from './worker/remote-launches.ts';
 import type { ConfigFileDef, FerretId } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
@@ -606,6 +607,13 @@ export function buildBrowsers(
       scriptedOn: scriptHost => vault.scriptedOn?.(scriptHost),
     },
     pageActs: { acted: (sessionId, script) => vault.pageActed?.(sessionId as FerretId, script) },
+    // The one rule, through the Vault (Browsers holds no Asks view). No answer reads as refused.
+    ownerReach: async ferret => await vault.ownerReach?.(ferret as FerretId),
+    passToOwner: async (ferret, question) => {
+      const pass = vault.passToOwner;
+      if (pass === undefined) throw new Error('the Vault cannot pass a question on');
+      await pass(ferret as FerretId, question);
+    },
     captcha: solving,
     sealed: gate,
     // A takeover ends a secure paste still waiting for that page (the Vault refuses it now, P2-5).
@@ -635,6 +643,13 @@ export function buildBrowsers(
     vault,
     // Approve on your phone: the raise is the Vault's, answered by Accounts (docs/input-requests.md).
     approvals: new VaultPageApprovals(() => vault),
+    // A lead may ask for the place of a helper it leads that still runs: the lineage Ferrets keeps, read per call.
+    helperOf: async (lead, reference) => {
+      const ferrets = ctx.uses.ferrets.current();
+      return ferrets === undefined
+        ? { ok: false, sentence: NOT_YOUR_HELPER }
+        : await helperOf(ferrets, lead, reference);
+    },
     acts: { acted: (ferret, script) => vault.pageActed?.(ferret, script) },
   });
 

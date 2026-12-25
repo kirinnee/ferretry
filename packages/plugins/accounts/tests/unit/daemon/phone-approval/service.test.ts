@@ -704,3 +704,88 @@ describe('the ferret hears "Not me" in its own terminal', () => {
     should(w.told).eql([]);
   });
 });
+
+describe('a ferret that works by itself sends the owner no push, and its lead is told once', () => {
+  it('should send no push, keep the card, and tell the nearest live lead once, without a number', async () => {
+    const w = await phoneWorld({ reach: { lead: 'lead-1' }, callsign: 'Willow' });
+    const view = await w.raiseBrowser();
+    should(w.pushes).eql([]);
+    should(w.cards).have.length(1);
+    should(w.cards[0]?.card.context).containEql('Asked by Willow.');
+    should(w.leadTold).have.length(1);
+    should(w.leadTold[0]?.lead).equal('lead-1');
+    should(w.leadTold[0]?.sendId).equal(`phone-lead-${view.id}`);
+    should(w.leadTold[0]?.text).containEql('Willow');
+    should(w.leadTold[0]?.text).containEql(view.id);
+    should(w.leadTold[0]?.text).containEql('you need do nothing');
+    should(JSON.stringify(w.leadTold)).not.containEql('77');
+  });
+
+  it('should say how long the approval stands, and that the lead hears again only if it runs out', async () => {
+    const w = await phoneWorld({ reach: { lead: 'lead-1' }, callsign: 'Willow' });
+    await w.raiseBrowser(FERRET, { waitSeconds: 120 });
+    should(w.leadTold[0]?.text).containEql('stands for 2 minutes');
+    should(w.leadTold[0]?.text).containEql('told once');
+  });
+
+  it("should tell the lead ONCE when the approval runs out unanswered, never a number, and say nothing when the owner's own ferret's runs out", async () => {
+    const w = await phoneWorld({ reach: { lead: 'lead-1' }, callsign: 'Willow' });
+    const view = await w.raiseBrowser(FERRET, { waitSeconds: 30 });
+    await w.time.advance(31_000);
+    await w.time.advance(5_000);
+    should(w.leadTold).have.length(2);
+    should(w.leadTold[1]?.lead).equal('lead-1');
+    should(w.leadTold[1]?.sendId).equal(`phone-lead-${view.id}-expired`);
+    should(w.leadTold[1]?.text).containEql('did not approve it in time');
+    should(JSON.stringify(w.leadTold)).not.containEql('77');
+    should(w.passedOn).eql([]);
+    const own = await phoneWorld({ reach: 'own' });
+    await own.raiseBrowser(FERRET, { waitSeconds: 30 });
+    await own.time.advance(36_000);
+    should(own.leadTold).eql([]);
+    should(own.passedOn).eql([]);
+  });
+
+  it("should say it in Ferretry's own words when it runs out and nobody live is above, and when it is answered tell nobody", async () => {
+    const w = await phoneWorld({ reach: {}, callsign: 'Willow' });
+    await w.raiseBrowser(FERRET, { waitSeconds: 30 });
+    await w.time.advance(36_000);
+    should(w.leadTold).eql([]);
+    should(w.passedOn).have.length(1);
+    should(w.passedOn[0]?.question).containEql('Willow could not sign in');
+    should(w.passedOn[0]?.question).containEql('at your phone');
+    should(JSON.stringify(w.passedOn)).not.containEql('77');
+  });
+
+  it('should raise nothing and say nothing when a ferret nobody could read runs out, and send no push', async () => {
+    const w = await phoneWorld({ reach: 'unreadable', callsign: 'Willow' });
+    await w.raiseBrowser(FERRET, { waitSeconds: 30 });
+    await w.time.advance(36_000);
+    should(w.pushes).eql([]);
+    should(w.leadTold).eql([]);
+    should(w.passedOn).eql([]);
+  });
+
+  it('should send no push and tell nobody when no live ferret is above, or when the rule cannot be read', async () => {
+    for (const reach of [{}, 'unreadable'] as const) {
+      const w = await phoneWorld({ reach });
+      await w.raiseBrowser();
+      should(w.pushes).eql([]);
+      should(w.cards).have.length(1);
+      should(w.leadTold).eql([]);
+    }
+  });
+
+  it("should push as today for the owner's own ferret, and tell no lead", async () => {
+    const w = await phoneWorld({ reach: 'own' });
+    await w.raiseBrowser();
+    should(w.pushes).have.length(1);
+    should(w.leadTold).eql([]);
+  });
+
+  it('should push as today when the machine has no rule at all', async () => {
+    const w = await phoneWorld();
+    await w.raiseBrowser();
+    should(w.pushes).have.length(1);
+  });
+});

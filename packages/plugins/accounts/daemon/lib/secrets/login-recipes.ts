@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { clipAtWord } from '@ferretry/core-asks/contract/v2';
 import {
+  addsHosts,
   type AccountId,
   type AccountSummary,
   type LoginRecipeProposal,
@@ -9,6 +10,7 @@ import {
   type RecipeStep,
   placeKeys,
   placeWords,
+  recipeBinding,
   type SignInId,
   type SignInSummary,
 } from '../../../contract/routes/index.ts';
@@ -108,6 +110,17 @@ export interface LoginRecipePorts {
   readonly newId?: () => string;
 }
 
+/** A proposal the program does not file: the sentence is the ferret's to read (its lead's command, or why nothing is filed). */
+export class RecipeRefusedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'RecipeRefusedError';
+  }
+}
+
+/** What filing a proposal would do: the owner's own switch applies it at once with no card, or a card asks the owner. */
+export type RecipeOutcome = 'applies' | 'asks';
+
 export class RecipeValueError extends Error {
   constructor(message: string) {
     super(message);
@@ -187,10 +200,18 @@ export class LoginRecipeService {
     why: string,
     hosts?: readonly string[],
     steps?: readonly RecipeStep[],
+    /**
+     * Asked once the sign-in is known and BEFORE anything is filed: it throws to refuse. `applies` is the owner's own switch
+     * (`autoApplyRecipe`) taking the recipe at once with no card; `asks` is a card on the owner's list.
+     */
+    beforeFiling?: (outcome: RecipeOutcome) => Promise<void>,
   ): Promise<LoginRecipeProposed & { readonly signIn: SignInId }> {
     const { signIn, account } = await this.resolve(target);
     await this.assertNoValue(recipe);
     await this.assertNoValue(why);
+    // The same test `proposeOn` makes, so a switch the owner turned on keeps working for every ferret.
+    const applies = signIn.autoApplyRecipe === true && steps === undefined && !addsHosts(recipeBinding(signIn), hosts);
+    await beforeFiling?.(applies ? 'applies' : 'asks');
     // A consent screen's lines are page text and often echo the account ("Signed in as ..."): each is checked like the recipe.
     for (const step of steps ?? []) for (const line of step.asks ?? []) await this.assertNoValue(line);
     const proposal: LoginRecipeProposal = {

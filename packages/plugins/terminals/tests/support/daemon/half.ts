@@ -176,6 +176,8 @@ export function fakeVault(
       raised.push({ ferret, raise });
       return ok('0'.repeat(32) as InputRequestId);
     },
+    // The owner's own ferret: Asks' one rule lets it hand a terminal over (a vault without the rule refuses, by design).
+    ownerReach: async () => ({ allowed: true as const }),
     cancelInput: async () => undefined,
     inputState: async () => undefined,
     raisePhoneApproval: async (ferret, ask) => {

@@ -433,6 +433,7 @@ describe('a ferret asks for the newer version', () => {
       packages: w.packages,
       installs: w.installs,
       workFolder: async () => '/work/ferretry',
+      ownerReach: async () => ({ allowed: true }),
       asks: {
         raise: async request => {
           raised.push(request);

@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'bun:test';
+import { COULD_NOT_PASS_ON } from '@ferretry/core-vault/contract';
+import type { OwnerReachView } from '@ferretry/core-vault/contract';
 import type { Op } from '@ferretry/kernel/contract';
 import { err, ok } from '@ferretry/std';
 import { SurfaceControl } from '../../../daemon/lib/agent-tools/control.ts';
@@ -32,12 +34,24 @@ function world(
     raiseInput?: TerminalToolPorts['raiseInput'] | 'none';
     raisePhoneApproval?: TerminalToolPorts['raisePhoneApproval'] | 'none';
     screens?: string[];
+    /** What the one rule says of the ferret: the owner's own (the default), a ferret by itself, or no answer at all. */
+    reach?: OwnerReachView | 'unreadable' | 'throws' | 'no-port';
+    /** Ferretry's own item for a ferret with nobody above: it works (the default) or fails. */
+    pass?: 'fails';
     foreground?: () => Promise<string>;
+    /** Which ferret a lead means by `helper`; absent: the machine offers none. */
+    helperOf?: TerminalToolPorts['helperOf'];
+    /** The terminals each session has (the helper's own), by session; absent: the same rows for every session. */
+    rowsBySession?: Record<string, Row[]>;
   } = {},
 ) {
   const rows: Row[] = options.rows ?? [];
   const published: { type: string; data: unknown }[] = [];
   const written: string[] = [];
+  const asked: string[] = [];
+  const listed: string[] = [];
+  const passedOn: { ferret: string; question: string }[] = [];
+  const raisedFor: { ferret: string; askedBy: string | undefined }[] = [];
   const screens = [...(options.screens ?? ['$ '])];
   let now = 1_000_000;
   let historyReads = 0;
@@ -56,7 +70,10 @@ function world(
   );
   const ports: TerminalToolPorts = {
     terminals: {
-      list: async () => ({ terminals: rows, slots: 0 }) as never,
+      list: async (session: string) => {
+        listed.push(session);
+        return { terminals: options.rowsBySession?.[session] ?? rows, slots: 0 } as never;
+      },
       create: async (_session, input, openedBy) => {
         const row: Row = {
           id: `t-${rows.length + 1}`,
@@ -87,7 +104,35 @@ function world(
     sleep: async ms => {
       now += ms;
     },
-    ...(options.raiseInput === 'none' ? {} : { raiseInput: options.raiseInput ?? (async () => ok('r-1' as never)) }),
+    ...(options.reach === 'no-port'
+      ? {}
+      : {
+          ownerReach: async (ferret: string) => {
+            asked.push(ferret);
+            if (options.reach === 'throws') throw new Error('directory down');
+            return options.reach === 'unreadable' || options.reach === 'no-port'
+              ? undefined
+              : (options.reach ?? { allowed: true as const });
+          },
+        }),
+    passToOwner: async (ferret: string, question: string) => {
+      if (options.pass === 'fails') throw new Error('the agenda is paused');
+      passedOn.push({ ferret, question });
+    },
+    ...(options.helperOf === undefined ? {} : { helperOf: options.helperOf }),
+    ...(options.raiseInput === 'none'
+      ? {}
+      : {
+          raiseInput: async (
+            ferret: string,
+            raise: Parameters<NonNullable<TerminalToolPorts['raiseInput']>>[1],
+            askedBy?: string,
+          ) => {
+            raisedFor.push({ ferret, askedBy });
+            const inner = options.raiseInput as TerminalToolPorts['raiseInput'] | undefined;
+            return await (inner ?? (async () => ok('r-1' as never)))(ferret, raise, askedBy);
+          },
+        }),
     ...(options.raisePhoneApproval === 'none'
       ? {}
       : {
@@ -102,6 +147,10 @@ function world(
     rows,
     published,
     written,
+    asked,
+    listed,
+    passedOn,
+    raisedFor,
     historyReads: () => historyReads,
     advance: (ms: number) => (now += ms),
   };
@@ -501,5 +550,204 @@ describe('what a person has done to a terminal, remembered across a restart', ()
     expect(w.published).toHaveLength(2);
     w.advance(60_000);
     expect((await w.control.view(SESSION, 'terminal')).driving).toEqual([]);
+  });
+});
+
+describe('a ferret that works by itself does not hand a terminal to the owner', () => {
+  const byItself: OwnerReachView = {
+    allowed: false,
+    sentence:
+      'You work by yourself, so you do not ask the owner. Tell your lead, with the whole question: fy send lead-1 "…"',
+    lead: 'lead-1',
+    interactiveAbove: true,
+  };
+  const raised: string[] = [];
+  const watched = (reach: OwnerReachView) => {
+    raised.length = 0;
+    return world({
+      rows: [mine],
+      reach,
+      raiseInput: async () => {
+        raised.push('input');
+        return ok('r-1' as never);
+      },
+    });
+  };
+
+  it("refuses terminal_ask_owner with the rule's sentence, the lead's command and the exact words, and raises nothing", async () => {
+    const w = watched(byItself);
+    const refused = await refusalOf(
+      w.service.call(agent, { tool: 'terminal.ask_owner', name: 'dev', message: 'sign in' }),
+    );
+    expect(refused.code).toBe('forbidden');
+    expect(refused.message).toContain('fy send lead-1');
+    expect(refused.message).toContain('%terminal:dev');
+    expect(refused.message).toContain('sign in');
+    expect(w.published).toEqual([]);
+    expect(raised).toEqual([]);
+    expect(w.asked).toEqual([SESSION]);
+  });
+
+  it('refuses it with no lead above too, and says nobody above can pass it on', async () => {
+    const alone: OwnerReachView = {
+      allowed: false,
+      sentence: 'You work by yourself, so you do not ask the owner, and no ferret above you can pass it on.',
+      interactiveAbove: false,
+    };
+    const w = watched(alone);
+    const refused = await refusalOf(w.service.call(agent, { tool: 'terminal.ask_owner', name: 'dev' }));
+    expect(refused.code).toBe('forbidden');
+    expect(refused.message).toContain('no ferret above you can pass it on');
+    expect(w.published).toEqual([]);
+  });
+
+  it("passes a ferret's ask on as Ferretry's own item when no live ferret is above it, and says so instead of naming a lead", async () => {
+    const alone: OwnerReachView = {
+      allowed: false,
+      sentence: 'You work by yourself, so you do not ask the owner, and no ferret above you can pass it on.',
+      interactiveAbove: false,
+    };
+    const w = world({ rows: [mine], reach: alone });
+    const refused = await refusalOf(
+      w.service.call(agent, { tool: 'terminal.ask_owner', name: 'dev', message: 'sign in' }),
+    );
+    expect(refused.message).toBe(alone.sentence);
+    expect(refused.message).not.toContain('What your lead needs to hear');
+    expect(w.passedOn).toHaveLength(1);
+    expect(w.passedOn[0]?.ferret).toBe(SESSION);
+    expect(w.passedOn[0]?.question).toContain('%terminal:dev');
+    expect(w.passedOn[0]?.question).toContain('sign in');
+    expect(w.published).toEqual([]);
+  });
+
+  it("passes nothing on with a live lead above, for an unreadable rule, or for the owner's own ferret; and a pass that fails says the sentence only", async () => {
+    const withLead = world({ rows: [mine], reach: byItself });
+    await refusalOf(withLead.service.call(agent, { tool: 'terminal.ask_owner', name: 'dev' }));
+    expect(withLead.passedOn).toEqual([]);
+    const unreadable = world({ rows: [mine], reach: 'unreadable' });
+    await refusalOf(unreadable.service.call(agent, { tool: 'terminal.ask_owner', name: 'dev' }));
+    expect(unreadable.passedOn).toEqual([]);
+    const alone: OwnerReachView = {
+      allowed: false,
+      sentence: 'No ferret above you can pass it on.',
+      interactiveAbove: false,
+    };
+    const failing = world({ rows: [mine], reach: alone, pass: 'fails' });
+    const refused = await refusalOf(failing.service.call(agent, { tool: 'terminal.ask_owner', name: 'dev' }));
+    expect(refused.message).toBe(COULD_NOT_PASS_ON);
+    const own = world({ rows: [mine], reach: { allowed: true } });
+    await own.service.call(agent, { tool: 'terminal.ask_owner', name: 'dev' });
+    expect(own.passedOn).toEqual([]);
+  });
+
+  it('refuses askOwner on terminal_open before the terminal is even opened', async () => {
+    const w = world({ reach: byItself });
+    const refused = await refusalOf(w.service.call(agent, { tool: 'terminal.open', name: 'dev', askOwner: 'sign in' }));
+    expect(refused.code).toBe('forbidden');
+    expect(refused.message).toContain('fy send lead-1');
+    expect(w.rows).toEqual([]);
+    expect(w.published).toEqual([]);
+  });
+
+  it('lets the same open through when it asks nothing of the owner', async () => {
+    const w = world({ reach: byItself });
+    const opened = await w.service.call(agent, { tool: 'terminal.open', name: 'dev' });
+    expect(opened.summary).toContain('Opened %terminal:dev');
+    expect(w.asked).toEqual([]);
+  });
+
+  it('refuses when the rule cannot be read, and when the machine offers no rule at all', async () => {
+    for (const reach of ['unreadable', 'throws', 'no-port'] as const) {
+      const w = world({ rows: [mine], reach });
+      const refused = await refusalOf(w.service.call(agent, { tool: 'terminal.ask_owner', name: 'dev' }));
+      expect(refused.code).toBe('forbidden');
+      expect(refused.message).toContain('cannot be read');
+      expect(w.published).toEqual([]);
+    }
+  });
+
+  it("lets the owner's own interactive ferret hand the terminal over, as today", async () => {
+    const w = world({ rows: [mine], reach: { allowed: true } });
+    const done = await w.service.call(agent, { tool: 'terminal.ask_owner', name: 'dev', message: 'look' });
+    expect(done.summary).toContain('Asked the owner to take over %terminal:dev');
+    expect(w.published.map(event => event.type)).toContain('surface.asked');
+  });
+
+  it("does not ask the rule for a value or a phone approval: those are the owner's item through the Vault", async () => {
+    const w = watched(byItself);
+    await w.service.call(agent, { tool: 'terminal.request_input', name: 'dev', raise: {} as never });
+    expect(raised).toEqual(['input']);
+    expect(w.asked).toEqual([]);
+  });
+});
+
+describe("a lead asks for its helper's terminal", () => {
+  const helperTerminal: Row = {
+    id: 't-9',
+    name: 'dev',
+    title: 'dev',
+    openedBy: { by: 'agent', sessionId: 'helper-1' },
+  };
+  const leads = async (_lead: string, reference: string) =>
+    reference === 'Willow'
+      ? ({ ok: true, helper: 'helper-1' } as const)
+      : ({ ok: false, sentence: 'not yours' } as const);
+  const ask = (helper: string) =>
+    ({ tool: 'terminal.request_input', name: 'dev', raise: {} as never, helper }) as TerminalToolCall;
+
+  it("looks the terminal up in the HELPER's session, raises the value request for the helper naming the lead, and never says a value", async () => {
+    const w = world({ helperOf: leads, rowsBySession: { 'helper-1': [helperTerminal], [SESSION]: [] } });
+    const answer = await w.service.call(agent, ask('Willow'));
+    expect(w.listed).toEqual(['helper-1']);
+    expect(w.raisedFor).toEqual([{ ferret: 'helper-1', askedBy: SESSION }]);
+    expect(answer.summary).toContain('of your helper');
+    expect(answer.summary).toContain('neither you nor the helper reads it');
+  });
+
+  it("never opens the helper's terminal to the lead: the lead's own session does not have it", async () => {
+    const w = world({ helperOf: leads, rowsBySession: { 'helper-1': [], [SESSION]: [helperTerminal] } });
+    const refused = await refusalOf(w.service.call(agent, ask('Willow')));
+    expect(refused.code).toBe('not_found');
+    expect(w.raisedFor).toEqual([]);
+  });
+
+  it("refuses a terminal the helper did not open or was not handed (the same check as for one's own)", async () => {
+    const theirsToo: Row = { id: 't-8', name: 'dev', title: 'dev', openedBy: { by: 'local' } };
+    const w = world({ helperOf: leads, rowsBySession: { 'helper-1': [theirsToo] } });
+    const refused = await refusalOf(w.service.call(agent, ask('Willow')));
+    expect(refused.code).toBe('forbidden');
+    expect(w.raisedFor).toEqual([]);
+  });
+
+  it("refuses a stranger, the lead's own lead and a gone helper with the one sentence, and looks nothing up", async () => {
+    const w = world({ helperOf: leads, rowsBySession: { 'helper-1': [helperTerminal] } });
+    const refused = await refusalOf(w.service.call(agent, ask('someone-else')));
+    expect([refused.code, refused.message]).toEqual(['forbidden', 'not yours']);
+    expect(w.listed).toEqual([]);
+    expect(w.raisedFor).toEqual([]);
+  });
+
+  it('refuses when the machine offers no helper rule, and for a person', async () => {
+    const none = world({ rowsBySession: { 'helper-1': [helperTerminal] } });
+    expect((await refusalOf(none.service.call(agent, ask('Willow')))).code).toBe('unavailable');
+    const w = world({ helperOf: leads, rowsBySession: { 'helper-1': [helperTerminal] } });
+    const refused = await refusalOf(w.service.call(person, ask('Willow')));
+    expect(refused.code).toBe('bad_request');
+    expect(w.raisedFor).toEqual([]);
+  });
+
+  it('a request with no helper is bound to the caller exactly as before', async () => {
+    const w = world({ helperOf: leads, rows: [mine] });
+    await w.service.call(agent, { tool: 'terminal.request_input', name: 'dev', raise: {} as never });
+    expect(w.raisedFor).toEqual([{ ferret: SESSION, askedBy: undefined }]);
+    expect(w.listed).toEqual([SESSION]);
+  });
+
+  it("does not let a lead hand a helper's terminal to the owner or send keys to it: no other power over it", async () => {
+    const w = world({ helperOf: leads, rowsBySession: { 'helper-1': [helperTerminal], [SESSION]: [] } });
+    const refused = await refusalOf(
+      w.service.call(agent, { tool: 'terminal.send', name: 'dev', text: 'x', helper: 'Willow' } as never),
+    );
+    expect(refused.code).toBe('not_found');
   });
 });

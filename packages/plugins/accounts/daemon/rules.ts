@@ -24,6 +24,7 @@ import {
 } from './adapters/pending-reads.ts';
 import { machineName } from './adapters/host.ts';
 import { PhoneApprovalAuditAdapter } from './adapters/phone-approval/audit.ts';
+import { phoneReachOf } from './adapters/phone-approval/reach.ts';
 import { AsksPhoneApprovalNotifier } from './adapters/phone-approval/notifier.ts';
 import { AccessPhoneApprovalPush } from './adapters/phone-approval/push.ts';
 import { VaultPhoneLooks } from './adapters/phone-approval/vault-reach.ts';
@@ -129,6 +130,12 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
   const isoClock = { now: () => kernel.clock.now() as string };
   const redact = async (text: string): Promise<string> => await maskedText(kernel.redaction, text);
   const audit: AuditSink = gateAuditSink(ctx.needs.gate);
+  /** Ferretry's own item for a ferret with nobody above it: a QUESTION in words (the doors say it), never a value. */
+  const passOn = async (ferret: string, question: string): Promise<void> => {
+    const pass = ctx.needs.asks.passToOwner;
+    if (pass === undefined) throw new Error('this view cannot pass a question on');
+    await pass(ferret, question);
+  };
   const id = (): string => randomUUID().replaceAll('-', '');
   const security = accountSecurity(ctx.uses.access);
   const terminalRules = () => TERMINAL_RULES_OFFERED;
@@ -257,6 +264,17 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     observer: looks,
     asks: new PhoneApprovalAsksAdapter(ctx.needs.asks),
     push: new AccessPhoneApprovalPush(ctx.uses.access),
+    nameOf: ferretNameOf(ctx.uses.ferrets),
+    // A ferret that works by itself sends no push and its lead is told once (Asks' one rule through this plugin's own view).
+    reach: {
+      byItself: async ferret => {
+        return phoneReachOf(await ctx.needs.asks.ownerReach?.(ferret).catch(() => undefined));
+      },
+      tell: async (lead, text, sendId) => {
+        await ctx.needs.asks.tell?.(lead, text, sendId).catch(() => undefined);
+      },
+      passToOwner: async (ferret, question) => await passOn(ferret, question),
+    },
     // "Not me" reaches the ferret's terminal through Asks' `tell`, which the view handed to Accounts carries.
     notifier: new AsksPhoneApprovalNotifier(ctx.needs.asks),
     audit: new PhoneApprovalAuditAdapter(audit),
@@ -435,10 +453,21 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     accountSaves,
     secureCopyHook,
     secureCopyTools: tools,
-    proposalTools: proposalTools({ recipes, redact, links: core.links }),
+    proposalTools: proposalTools({
+      recipes,
+      redact,
+      links: core.links,
+      ownerReach: async ferret => await ctx.needs.asks.ownerReach?.(ferret),
+      passToOwner: async (ferret, question) => await passOn(ferret, question),
+    }),
     signInTools: {
       sign_in: signInToolHandler(signIn, redact),
-      change_password: changePasswordToolHandler(passwordChanges, redact),
+      change_password: changePasswordToolHandler(
+        passwordChanges,
+        redact,
+        async ferret => await ctx.needs.asks.ownerReach?.(ferret),
+        async (ferret, question) => await passOn(ferret, question),
+      ),
     },
     sessionEnded: ferret => {
       signInCap.drop(ferret);

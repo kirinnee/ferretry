@@ -92,6 +92,10 @@ export interface WorldOptions {
   readonly saved?: boolean;
   /** Whether the Vault's `tainted` says the ferret steered the surface. */
   readonly steered?: () => boolean;
+  /** Asks' one rule for the ferret: the owner's own (`'own'`, the default of a world with no rule at all), or one that works by itself (its live lead, if any). */
+  readonly reach?: 'own' | { readonly lead?: string } | 'unreadable';
+  /** The callsign the ferret has. */
+  readonly callsign?: string;
 }
 
 /** Every approval world: build it, drive `time`, change `page`/`terminal`, and read what the fakes recorded. */
@@ -125,6 +129,8 @@ export async function phoneWorld(options: WorldOptions = {}) {
   const audit: AuditNote[] = [];
   const asked: { ferret: string; kind: string; since: number }[] = [];
   const told: { ferret: string; approvalId: string; message: string }[] = [];
+  const leadTold: { lead: string; text: string; sendId: string }[] = [];
+  const passedOn: { ferret: string; question: string }[] = [];
   let next = 0;
   const service = new PhoneApprovalService({
     pages: {
@@ -170,6 +176,25 @@ export async function phoneWorld(options: WorldOptions = {}) {
         audit.push(entry);
       },
     },
+    ...(options.reach === undefined
+      ? {}
+      : {
+          reach: {
+            byItself: async () =>
+              options.reach === 'own'
+                ? undefined
+                : options.reach === 'unreadable'
+                  ? { unreadable: true as const }
+                  : options.reach,
+            tell: async (lead: string, text: string, sendId: string) => {
+              leadTold.push({ lead, text, sendId });
+            },
+            passToOwner: async (ferret: string, question: string) => {
+              passedOn.push({ ferret, question });
+            },
+          },
+        }),
+    ...(options.callsign === undefined ? {} : { nameOf: async () => options.callsign }),
     clock: time.clock,
     timers: time.timers,
     ids: () => `pa_${(++next).toString(16).padStart(24, '0')}`,
@@ -202,6 +227,8 @@ export async function phoneWorld(options: WorldOptions = {}) {
     audit,
     asked,
     told,
+    leadTold,
+    passedOn,
     /** A browser raise on the page named `login`, as the Vault hands it. */
     raiseBrowser: async (ferret = FERRET, extra: Record<string, unknown> = {}) =>
       await service.raise(

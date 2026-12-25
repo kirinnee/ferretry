@@ -118,6 +118,10 @@ export interface WorldOptions {
   /** Who is asking, for the order of a sign-in card (the production adapter over a fake provider). */
   readonly choicePort?: InputChoicePort;
   readonly clear?: boolean;
+  /** The ferret works by itself (Asks' one rule): who it is, from what the program holds. Absent: the owner's own ferret. */
+  readonly byItself?: { readonly name?: string; readonly job?: string };
+  /** Ferrets' callsigns, for the lead named on a helper's card. */
+  readonly names?: Readonly<Record<string, string>>;
   /** The owner hand-over the recording agenda forwards to (the production adapter over a fake Asks). */
   handOver?: (sessionId: string, key: string, line: string) => Promise<void>;
   /** A real notifier the recording one forwards every tell to (the production adapter over a fake Asks that dedups by send id). */
@@ -196,6 +200,9 @@ export function world(options: WorldOptions = {}) {
   const cards: InputCard[] = [];
   const closed: string[] = [];
   const notes: string[] = [];
+  /** Every time the agenda was told the owner is really needed for a card (the port then decides who works by itself). */
+  const reached: { session: string; id: string; ask: string; prompt: string; askedBy?: string | undefined }[] = [];
+  const expiredCards: { session: string; id: string; ask: string }[] = [];
   const events: InputEvent[] = [];
   const audits: InputAuditEntry[] = [];
   const stores: InputStoreAuditEntry[] = [];
@@ -321,11 +328,19 @@ export function world(options: WorldOptions = {}) {
       close: async (_session, closedId, note) => void closed.push(`${closedId}: ${note}`),
       promptOf: async () => 'GitHub login for the deploy console',
       note: async (_session, _id, _card, line) => void notes.push(line),
+      expired: async (session, expiredCard, id) => {
+        expiredCards.push({ session, id, ask: expiredCard.ask });
+      },
+      reachOwner: async (session, reachedCard, id) => {
+        reached.push({ session, id, ask: reachedCard.ask, prompt: reachedCard.prompt, askedBy: reachedCard.askedBy });
+      },
       handOver: async (session, key, line) => {
         handOvers.push({ key, line });
         await options.handOver?.(session, key, line);
       },
     },
+    ...(options.byItself === undefined ? {} : { byItself: async () => options.byItself }),
+    ...(options.names === undefined ? {} : { nameOf: async (id: string) => options.names?.[id] }),
     notifier: {
       tell: async (_session, _agenda, message, followUp) => {
         told.push(message);
@@ -460,6 +475,8 @@ export function world(options: WorldOptions = {}) {
     cards,
     closed,
     notes,
+    reached,
+    expiredCards,
     events,
     audits,
     stores,

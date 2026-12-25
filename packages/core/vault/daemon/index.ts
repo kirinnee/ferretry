@@ -479,13 +479,28 @@ export default implementDaemon(manifest, {
       ): Promise<AuthorizedOutcome> => await authorizer.send(name, hostAllowlist, request, placement),
       childEnvironment,
       stillAdmitted,
-      raiseInput: async (ferret, raise) => {
+      raiseInput: async (ferret, raise, askedBy) => {
         try {
-          return ok(await inputs.service.raiseForFerret(ferret, raise));
+          return ok(await inputs.service.raiseForFerret(ferret, raise, askedBy));
         } catch (error) {
           if (error instanceof InputRequestError) return err(error.message);
           throw error;
         }
+      },
+      // Asks' one rule, handed on to the plugins that hold no Asks view (Terminals, Browsers). A view with no rule, or a read that
+      // fails, answers "not allowed": never an allowance.
+      ownerReach: async ferret =>
+        (await ctx.needs.asks.ownerReach?.(ferret).catch(() => undefined)) ?? {
+          allowed: false,
+          sentence:
+            "You can't ask the owner just now: who you are cannot be read. Tell your lead instead, or try again shortly.",
+          interactiveAbove: false,
+          unreadable: true as const,
+        },
+      passToOwner: async (ferret, question) => {
+        const pass = ctx.needs.asks.passToOwner;
+        if (pass === undefined) throw new Error('this view cannot pass a question on');
+        await pass(ferret, question);
       },
       cancelInput: async (ferret, id) => await inputs.service.cancelForFerret(ferret, id),
       inputState: async id => await inputs.service.requestState(id),
@@ -521,7 +536,8 @@ export default implementDaemon(manifest, {
       observeTerminal: async (ferret, key) => await inputs.phoneReach.observeTerminal(ferret, key),
       terminalLook: async (ferret, key) => await inputs.phoneReach.terminalLook(ferret, key),
       tainted: (ferret, kind, since) => inputs.phoneReach.tainted(ferret, kind, since),
-      raisePhoneApproval: async (ferret, ask) => await inputs.phoneReach.raisePhoneApproval(ferret, ask),
+      raisePhoneApproval: async (ferret, ask, askedBy) =>
+        await inputs.phoneReach.raisePhoneApproval(ferret, ask, askedBy),
       // A secure copy (docs/secure-copy.md): the command it captures runs with NO shell and an environment that holds
       // nothing but what the kernel host allows every child (no admin token, none of the daemon's secrets); what it
       // printed goes once to the service that seals it. The masking registry is the one the input bridge uses.
