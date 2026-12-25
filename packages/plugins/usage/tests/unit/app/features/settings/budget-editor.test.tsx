@@ -299,8 +299,9 @@ describe('BudgetEditor · the fields', () => {
       '200',
       '300',
     ]);
-    expect(editor.querySelector('[data-budget-zone]')?.textContent).toBe(
-      'Days reset at midnight, weeks on Monday, in America/New_York (written in usage.yaml).',
+    // The hour the day ends comes first, in the browser's own zone (the real clock: its value depends on summer time, so only its shape is pinned here).
+    expect(editor.querySelector('[data-budget-zone]')?.textContent).toMatch(
+      /^The day ends at (?:midnight|\d{1,2}:\d{2} [AP]M)\. Days reset at midnight, weeks on Monday, in America\/New_York \(written in usage\.yaml\)\.$/u,
     );
     expect(editor.querySelector('[data-budget-problem]')).toBeNull();
     // Nothing to save until a field changes: the Save bar is there from the start, with Save off.

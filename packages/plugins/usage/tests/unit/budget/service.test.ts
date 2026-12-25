@@ -37,6 +37,8 @@ interface World {
   failing: Set<string>;
   notices: BudgetNotice[];
   told: string[];
+  /** The refs of items this service closed (a closed item is not raised again under its key). */
+  closedRefs: Set<string>;
   /** A publish that throws, as the provisioner does when it refuses an unrelated runtime. */
   publishFails?: boolean;
   /** The ferrets' turns cannot be read (no reader is bound, or every read fails). */
@@ -48,6 +50,11 @@ interface World {
   /** Sessions the Warden moves to another login instead of their being stopped. Absent: no mover is wired. */
   movable?: Set<string>;
   relocated?: string[];
+  /** The owner's OPEN limit notices on Asks (what `notify` raised and nobody closed or answered), and the ones this service closed. */
+  open: { ref: string; id: string }[];
+  closed: string[];
+  /** Raised so far (an id each), kept so a closed item is never raised under the same id again. */
+  raised: number;
 }
 
 function serviceOver(
@@ -105,6 +112,21 @@ function serviceOver(
         throw new Error('asks refused the raise');
       }
       world.notices.push(notice);
+      // Asks keeps one item per raise key: the same key again raises nothing.
+      const ref = budgetNoticeRef(notice);
+      if (!world.open.some(row => row.ref === ref) && !world.closedRefs.has(ref)) {
+        world.raised += 1;
+        world.open.push({ ref, id: `A${String(world.raised)}` });
+      }
+    },
+    notices: {
+      open: async () => [...world.open],
+      close: async id => {
+        const row = world.open.find(entry => entry.id === id);
+        world.closed.push(id);
+        if (row !== undefined) world.closedRefs.add(row.ref);
+        world.open = world.open.filter(entry => entry.id !== id);
+      },
     },
     told: {
       read: async () => {
@@ -140,6 +162,10 @@ const freshWorld = (): World => ({
   failing: new Set(),
   notices: [],
   told: [],
+  closedRefs: new Set(),
+  open: [],
+  closed: [],
+  raised: 0,
 });
 
 const RESTORED: Pause = {
@@ -255,7 +281,7 @@ describe('BudgetService', () => {
       resetsAtMs: Date.parse('2026-10-31T00:00:00Z'),
     });
     should(world.notices[0]?.stopped.map(session => session.name)).eql(['hadi', 'marin']);
-    should(world.told).eql(['liftoff|daily|2026-10-30T00:00:00.000Z']);
+    should(world.told).eql(['liftoff|daily|2026-10-30T00:00:00.000Z|6000']);
     should(service.view('liftoff')?.level).equal('over_hard');
 
     // A ferret that started anyway is stopped too, and the owner is not told again.
@@ -281,7 +307,7 @@ describe('BudgetService', () => {
     await service.tick();
     should(world.notices).have.length(1);
     should(world.notices[0]?.stopped.map(session => session.name)).eql(['hadi', 'marin']);
-    should(world.told).eql(['liftoff|daily|2026-10-30T00:00:00.000Z']);
+    should(world.told).eql(['liftoff|daily|2026-10-30T00:00:00.000Z|6000']);
 
     // And once it went, it is not said again.
     await service.tick();
@@ -623,5 +649,190 @@ describe('budgetNoticeText', () => {
       'raise the limit: `fy login budget liftoff --daily-hard <amount>` (a raise waits for your confirmation)',
     ])
       should(text.body).containEql(fact);
+  });
+});
+
+// ── the limit notice closes by itself (docs/budgets.md) ──────────────────────────────────────────────────────────────────────────
+const budgetOf = (hard: number, trigger = hard * 0.8) => ({
+  logins: [{ id: 'liftoff', budget: { daily: { trigger, hard } }, agents: ['liftoff'] }],
+});
+
+/** A login past its $60 daily hard limit, the notice raised and open. */
+async function hit(): Promise<{ world: World; ledger: Ledger; service: BudgetService }> {
+  const world = freshWorld();
+  const ledger = new Ledger();
+  ledger.spend('2026-10-30T09:00:00Z', 61);
+  const service = serviceOver(world, ledger);
+  await service.tick();
+  should(world.open).have.length(1);
+  return { world, ledger, service };
+}
+
+describe('BudgetService, the limit notice closes by itself', () => {
+  it('should close the item, and tell nobody, once the raised limit is in effect', async () => {
+    const { world, service } = await hit();
+    const first = world.open[0];
+    world.config = budgetOf(100);
+    await service.tick();
+    should(world.closed).eql([first?.id]);
+    should(world.open).eql([]);
+    // Nobody was told: no second notice, no ferret stopped or written to again.
+    should(world.notices).have.length(1);
+    should(world.stopped).eql(['s1', 's2']);
+  });
+
+  it('should leave the item open while a raise is only held (the limit in effect is still the old one)', async () => {
+    const { world, service } = await hit();
+    await service.tick();
+    await service.tick();
+    should(world.closed).eql([]);
+    should(world.open).have.length(1);
+  });
+
+  it('should close it when the period resets, and when the limit is removed or the login has no budget any more', async () => {
+    const reset = await hit();
+    reset.world.now = Date.parse('2026-10-31T00:30:00Z');
+    await reset.service.tick();
+    should(reset.world.open).eql([]);
+
+    const removed = await hit();
+    removed.world.config = { logins: [] };
+    await removed.service.tick();
+    should(removed.world.open).eql([]);
+
+    const weeklyOnly = await hit();
+    weeklyOnly.world.config = {
+      logins: [{ id: 'liftoff', budget: { weekly: { trigger: 400, hard: 500 } }, agents: ['liftoff'] }],
+    };
+    await weeklyOnly.service.tick();
+    should(weeklyOnly.world.open).eql([]);
+  });
+
+  it('should close it at the next complete measure after a restart, and not before', async () => {
+    const { world, ledger } = await hit();
+    world.config = budgetOf(100);
+    // The daemon restarts: a new service. The ferrets cannot be read yet: nothing is known, nothing is closed.
+    world.unreadable = true;
+    const restarted = serviceOver(world, ledger);
+    await restarted.tick();
+    await restarted.tick();
+    should(world.closed).eql([]);
+    should(world.open).have.length(1);
+    world.unreadable = false;
+    await restarted.tick();
+    should(world.open).eql([]);
+  });
+
+  it('should leave it open when the configuration cannot be read, and for a restored pause that is not measured yet', async () => {
+    const { world, ledger, service } = await hit();
+    world.config = undefined as never;
+    await service.tick();
+    should(world.closed).eql([]);
+    world.config = budgetOf(100);
+    world.unreadable = true;
+    const restarted = serviceOver(world, ledger, {
+      liftoff: {
+        period: 'daily',
+        level: 'over_hard',
+        limitUsd: 100,
+        resetsAtMs: Date.parse('2026-10-31T00:00:00Z'),
+        timeZone: 'UTC',
+      },
+    });
+    await restarted.tick();
+    should(world.closed).eql([]);
+    should(world.open).have.length(1);
+  });
+
+  it('should close it though the NEW trigger is passed too: the hard limit no longer holds it', async () => {
+    const { world, service } = await hit();
+    world.config = budgetOf(100, 50);
+    await service.tick();
+    should(world.open).eql([]);
+    should(service.holds().liftoff).match({ level: 'over_trigger', limitUsd: 50 });
+  });
+
+  it('should never touch an item the owner answered or dismissed (only open ones are listed)', async () => {
+    const { world, service } = await hit();
+    // The owner dismissed it: Asks no longer lists it as open.
+    world.open = [];
+    world.config = budgetOf(100);
+    await service.tick();
+    should(world.closed).eql([]);
+  });
+
+  it('should raise a NEW item for a second hit of a higher limit the same day, and close the first', async () => {
+    const { world, ledger, service } = await hit();
+    const first = world.open[0];
+    world.config = budgetOf(100);
+    await service.tick();
+    ledger.spend('2026-10-30T10:00:00Z', 45);
+    await service.tick();
+    should(world.notices).have.length(2);
+    should(world.notices[1]).match({ hardUsd: 100 });
+    should(world.open).have.length(1);
+    should(world.open[0]?.id).not.equal(first?.id);
+    should(world.open[0]?.ref).not.equal(first?.ref);
+    should(world.closed).eql([first?.id]);
+    should(world.told).eql([
+      'liftoff|daily|2026-10-30T00:00:00.000Z|6000',
+      'liftoff|daily|2026-10-30T00:00:00.000Z|10000',
+    ]);
+  });
+
+  it('should not raise a second item for the same limit again after a restart', async () => {
+    const { world, ledger } = await hit();
+    await serviceOver(world, ledger).tick();
+    await serviceOver(world, ledger).tick();
+    should(world.notices).have.length(1);
+    should(world.open).have.length(1);
+  });
+
+  it('should keep a weekly item while the weekly limit holds, though the daily one was raised', async () => {
+    const world = freshWorld();
+    world.config = {
+      logins: [
+        {
+          id: 'liftoff',
+          budget: { daily: { trigger: 500, hard: 600 }, weekly: { trigger: 40, hard: 60 } },
+          agents: ['liftoff'],
+        },
+      ],
+    };
+    const ledger = new Ledger();
+    ledger.spend('2026-10-30T09:00:00Z', 61);
+    const service = serviceOver(world, ledger);
+    await service.tick();
+    should(world.open.map(row => row.ref.split(':')[2])).eql(['weekly']);
+    world.config = {
+      logins: [
+        {
+          id: 'liftoff',
+          budget: { daily: { trigger: 700, hard: 800 }, weekly: { trigger: 40, hard: 60 } },
+          agents: ['liftoff'],
+        },
+      ],
+    };
+    await service.tick();
+    should(world.closed).eql([]);
+    should(world.open).have.length(1);
+  });
+
+  it('should treat a limit notice of an earlier build as told once, and as holding while the login is past its limit', async () => {
+    const world = freshWorld();
+    const ledger = new Ledger();
+    ledger.spend('2026-10-30T09:00:00Z', 61);
+    // An earlier build told this period (no limit in its key) and its item is open.
+    world.told = ['liftoff|daily|2026-10-30T00:00:00.000Z'];
+    world.open = [{ ref: 'budget:liftoff:daily:2026-10-31T00:00:00.000Z', id: 'old-1' }];
+    const service = serviceOver(world, ledger);
+    await service.tick();
+    should(world.notices).have.length(0);
+    should(world.open.map(row => row.id)).eql(['old-1']);
+    should(world.told).eql(['liftoff|daily|2026-10-30T00:00:00.000Z', 'liftoff|daily|2026-10-30T00:00:00.000Z|6000']);
+    // The limit is raised and in effect: the old item no longer holds and goes, though nothing says its amount.
+    world.config = budgetOf(100);
+    await service.tick();
+    should(world.closed).eql(['old-1']);
   });
 });
