@@ -98,6 +98,7 @@ const shim = (name: string): string => fileURLToPath(new URL(`./hypermedia/duria
 const HELD_ENGINES = shim('held-engines.ts');
 const PAGE_MARKDOWN = shim('page-markdown.ts');
 const TEXT_WIDTH = shim('text-width.ts');
+const UNDRAWN_PARTS = shim('undrawn-parts.ts');
 
 /** The files of the parser, and the drawing engines they import: every one of those parts is held as code before the parser reads it. */
 const PARSER_FILES = ['core/dh-lib.ts', 'document.ts', 'core/doccheck.ts', 'core/narration.ts'];
@@ -109,10 +110,18 @@ const ENGINES = [
 /** Every import of Durian's that is resolved to a stand-in: its importers, what they import (under `src/`), and the stand-in. */
 const REDIRECTS: readonly (readonly [importers: readonly string[], targets: readonly string[], standIn: string])[] = [
   [PARSER_FILES, ENGINES, HELD_ENGINES],
+  // The page of an interactive part (it parses author HTML in a frame of its own) belongs to a reference nobody resolves here.
+  [['refs.ts'], ['core/interactive'], HELD_ENGINES],
   // The alignment grid's chip widths import the scene compiler for ONE function (+81 KB gzip of every first load without this).
   [['core/chipw.ts'], ['core/scene'], TEXT_WIDTH],
   // The renderer runs on the page and the reader in the worker: this one import put markdown-it on the page as well.
   [['react/markdown.tsx'], ['markdown', 'parts/gallery/open-image'], PAGE_MARKDOWN],
+  // The strict entry names every part, and the package says some of them have effects: a bundler keeps them, with the 3D engine.
+  [
+    ['react/strict.tsx'],
+    ['react/codewalk', 'react/chart', 'react/animation', 'react/diagram', 'react/reference'],
+    UNDRAWN_PARTS,
+  ],
 ];
 
 /**

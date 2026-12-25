@@ -12,6 +12,7 @@ import { dirname, join, relative } from 'node:path';
 import * as heldEngines from '../../../app/hypermedia/durian-shims/held-engines.ts';
 import * as pageMarkdown from '../../../app/hypermedia/durian-shims/page-markdown.ts';
 import * as textWidth from '../../../app/hypermedia/durian-shims/text-width.ts';
+import * as undrawnParts from '../../../app/hypermedia/durian-shims/undrawn-parts.ts';
 import { drawnStyles, partList, redirectedImport } from '../../../app/vite-durian.ts';
 
 const root = dirname(
@@ -102,7 +103,7 @@ describe('the parser the worker holds', () => {
 });
 
 describe('the renderer the page holds', () => {
-  const { files, used } = graph(['react/document.tsx', 'react/alignment.tsx', 'parts/generated/react.tsx']);
+  const { files, used } = graph(['react/strict.tsx', 'parts/generated/react.tsx']);
 
   it('holds no Markdown reader, no engine and no part that is not drawn', () => {
     expect(files).toContain('react/markdown.tsx');
@@ -113,6 +114,8 @@ describe('the renderer the page holds', () => {
   it('finds in the stand-ins every name it imports', () => {
     expect([...(used.get(shim('page-markdown.ts')) ?? [])].filter(name => !(name in pageMarkdown))).toEqual([]);
     expect([...(used.get(shim('text-width.ts')) ?? [])].filter(name => !(name in textWidth))).toEqual([]);
+    expect([...(used.get(shim('undrawn-parts.ts')) ?? [])].filter(name => !(name in undrawnParts))).toEqual([]);
+    expect(used.has(shim('undrawn-parts.ts'))).toBe(true);
     expect(used.has(shim('page-markdown.ts'))).toBe(true);
     expect(used.has(shim('text-width.ts'))).toBe(true);
   });
@@ -136,6 +139,7 @@ describe('redirectedImport', () => {
     expect(heldEngines.setStageRoles()).toBeUndefined();
     expect(pageMarkdown.inlineText()).toBe('');
     expect(pageMarkdown.default()).toBeNull();
+    expect(undrawnParts.AnimationPart()).toBeNull();
   });
 });
 

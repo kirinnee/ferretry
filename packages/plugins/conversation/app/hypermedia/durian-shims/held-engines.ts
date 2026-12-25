@@ -48,6 +48,10 @@ export const stagePartCheck = held;
 export const isStagePart = (): boolean => false;
 /** Durian calls this for every message, to hand a page's front matter roles to its stages: there are neither. */
 export const setStageRoles = (): void => undefined;
+// core/interactive
+export const parseInteractive = held;
+export const checkInteractive = held;
+export const ixHeight = held;
 // engine/page, engine/bridge
 export const engineView = held;
 export const engineLlm = held;

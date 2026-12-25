@@ -426,7 +426,8 @@ describe('a cited list of references, under the real policy', () => {
         entries: document.querySelectorAll('.dh-doc .refs-item').length,
         diff: document.querySelector('.dh-doc .code-block pre')?.textContent,
       }));
-      expect(drawn.marks).toHaveLength(2);
+      // [@smith2020, p. 12] is one mark; the pair in one bracket is two.
+      expect(drawn.marks).toHaveLength(3);
       expect(drawn.entries).toBe(2);
       expect(drawn.diff).toBe('- old line\n+ new line');
       await visit.page.locator('.dh-doc .cite-mark').first().tap();

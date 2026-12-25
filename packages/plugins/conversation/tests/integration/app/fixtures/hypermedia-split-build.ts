@@ -15,7 +15,7 @@
  * Usage: `bun hypermedia-split-build.ts --out <absolute-dir> --entry <absolute-scene> [--first <absolute-module>]`.
  */
 import { mkdir } from 'node:fs/promises';
-import { isAbsolute, relative, resolve } from 'node:path';
+import { isAbsolute, relative } from 'node:path';
 import { durianBun } from '../../../../app/vite-durian.ts';
 
 const argument = (name: string): string => {

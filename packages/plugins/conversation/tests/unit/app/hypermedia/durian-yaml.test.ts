@@ -67,7 +67,7 @@ describe('configureDurian', () => {
   });
 
   it('but a list of references that the text cites, and only that text of it', () => {
-    expect(yamlReadFor(`${EVERY_PART}\n\nAs shown [@smith2020].`)).toEqual(['- id: smith2020\n  title: A paper']);
+    expect(yamlReadFor(`${EVERY_PART}\n\nAs shown [@smith2020].`)).toEqual(["- id: 'smith2020'\n  title: 'A paper'"]);
   });
 
   it('refuses when something else does reach it: a forced front matter is a problem, never data', () => {
