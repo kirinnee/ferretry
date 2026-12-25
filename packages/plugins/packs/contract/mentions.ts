@@ -248,7 +248,10 @@ const NEGATION =
  * "only when I ask"). A model it is said of is never taken by Auto; a person who names the model starts it as before.
  */
 const NEEDS_YES =
-  /(?<![\p{L}\p{N}-])(?:(?<ahead>(?:ask|check\s+with)\s+me(?:\s+first)?\s+before)|only\s+(?:with|after)\s+my\s+(?:yes|ok|okay|approval|permission|say[- ]so|go[- ]ahead)|with\s+my\s+(?:approval|permission)|(?:(?:never|not)\s+)?without\s+(?:asking\s+me|my\s+(?:yes|ok|okay|approval|permission))|(?:needs?|requires?)\s+my\s+(?:approval|permission|ok|okay|yes)|only\s+on\s+my\s+request|only\s+if\s+i\s+(?:say\s+so|ask(?:\s+for\s+it)?|tell\s+you)|only\s+when\s+i\s+(?:ask|say\s+so|tell\s+you)(?:\s+for\s+it)?|(?:ask|check\s+with)\s+me\s+first)(?![\p{L}\p{N}-])/giu;
+  /(?<![\p{L}\p{N}-])(?:(?<ahead>(?:ask|check\s+with)\s+me(?:\s+first)?\s+before)|only\s+(?:with|after)\s+my\s+(?:yes|ok|okay|approval|permission|say[- ]so|go[- ]ahead)|with\s+my\s+(?:yes|ok|okay|approval|permission)|ask\s+first|(?:(?:never|not)\s+)?without\s+(?:asking\s+me|my\s+(?:yes|ok|okay|approval|permission))|(?:needs?|requires?)\s+my\s+(?:approval|permission|ok|okay|yes)|only\s+on\s+my\s+request|only\s+if\s+i\s+(?:say\s+so|ask(?:\s+for\s+it)?|tell\s+you)|only\s+when\s+i\s+(?:ask|say\s+so|tell\s+you)(?:\s+for\s+it)?|(?:ask|check\s+with)\s+me\s+first)(?![\p{L}\p{N}-])/giu;
+/** The doubt rule's two halves: "only", and a word that points at the owner (my, me, I, asked, request). */
+const ONLY_WORD = /(?<![\p{L}\p{N}-])only(?![\p{L}\p{N}-])/iu;
+const OWNER_WORD = /(?<![\p{L}\p{N}-])(?:my|me|i|asked|request)(?![\p{L}\p{N}-])/iu;
 /** What may stand between the words of a condition and the name it is about, when it leads straight to it ("before", "for", ":"). */
 const LEAD =
   /^\s*:?\s*(?:(?:before|for|on|with|using|use|you|we|i|start|starting|take|taking|pick|picking|run|running|try|trying|switch\s+to|go\s+to|move\s+to|want\s+to|need\s+to|plan\s+to|wish\s+to|decide\s+to|to|if|ever|the|any|an?)\s+)*/iu;
@@ -628,7 +631,14 @@ function readBans(
       const gap = text.slice(begin, first.start);
       if (leadLength(gap) === gap.length) tieAhead(named);
     }
-    for (const condition of clauseText.matchAll(NEEDS_YES)) {
+    const conditions = [...clauseText.matchAll(NEEDS_YES)];
+    // In doubt a name is ruled out: no words above matched, yet the clause says "only" together with my, me, I, asked or
+    // request ("Only use X with my say", "X only when asked"): every name of the clause is held for the owner's yes.
+    if (conditions.length === 0 && ONLY_WORD.test(clauseText) && OWNER_WORD.test(clauseText)) {
+      here2 ??= elementsOf(clauseStart, clauseEnd);
+      for (const element of here2) tieElement(element);
+    }
+    for (const condition of conditions) {
       const from = clauseStart + (condition.index ?? 0);
       const to = from + condition[0].length;
       here2 ??= elementsOf(clauseStart, clauseEnd);
