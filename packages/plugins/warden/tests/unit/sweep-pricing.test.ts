@@ -1,7 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import type { WardenInvestigationRecord } from '../../daemon/lib/triage.ts';
-import { at, enabled, harness } from './sweep-harness.ts';
+import { at, enabled, harness, NOW } from './sweep-harness.ts';
 
 /**
  * What one sweep spends on the investigations it keeps for a day: one keyed price per UNPRICED record. v4 re-read and
@@ -63,5 +63,84 @@ describe('the sweep over a day of finished investigations', () => {
     // Assert
     should(asked).have.length(COUNT * 2);
     should((subject.state().investigations ?? []).some(record => record.costUsd !== undefined)).be.false();
+  });
+
+  describe('a price taken too early is final: it is taken from ten minutes after the look ended', () => {
+    const ended = (): WardenInvestigationRecord => ({
+      id: 'long',
+      scope: 'fleet',
+      origin: 'sweep',
+      startedAt: at(-120),
+      reportPath: '/long.md',
+    });
+    const MIN = 60_000;
+
+    it('should not take the price seen at the end, and take the higher one ten minutes later', async () => {
+      // Arrange: Usage first holds a row from a pass made while the look ran (half its price), later the whole one
+      let nowMs = NOW;
+      let price = 0.2;
+      const asked: number[] = [];
+      const subject = harness({
+        config: enabled(),
+        now: () => nowMs,
+        state: { investigations: [ended()] },
+        cost: async () => {
+          asked.push(nowMs);
+          return price;
+        },
+      });
+
+      // Act
+      await subject.service.run({ force: false });
+      nowMs += 9 * MIN + 59_000;
+      await subject.service.run({ force: false });
+      const early = subject.state().investigations?.[0];
+      price = 0.6;
+      nowMs += 1_000;
+      await subject.service.run({ force: false });
+
+      // Assert: nothing asked or taken before the ten minutes; then the whole price, which replaces the estimate
+      should(asked).have.length(1);
+      should(early).not.have.property('costUsd');
+      should(subject.state().investigations?.[0]).match({ costUsd: 0.6 });
+      should(subject.state().costAverage).deepEqual({ count: 1, totalUsd: 0.6, maxUsd: 0.6 });
+    });
+
+    it('should hold the same after a daemon restart in between: the end of the look is kept in the stored state', async () => {
+      // Arrange
+      let nowMs = NOW;
+      const first = harness({
+        config: enabled(),
+        now: () => nowMs,
+        state: { investigations: [ended()] },
+        cost: async () => 0.2,
+      });
+      await first.service.run({ force: false });
+      const stored = JSON.parse(JSON.stringify(first.state()));
+      nowMs += 5 * MIN;
+      const asked: number[] = [];
+      let price = 0.2;
+      const second = harness({
+        config: enabled(),
+        now: () => nowMs,
+        state: stored,
+        cost: async () => {
+          asked.push(nowMs);
+          return price;
+        },
+      });
+
+      // Act
+      await second.service.run({ force: false });
+      const early = second.state().investigations?.[0];
+      price = 0.6;
+      nowMs += 5 * MIN;
+      await second.service.run({ force: false });
+
+      // Assert
+      should(asked).deepEqual([nowMs]);
+      should(early).not.have.property('costUsd');
+      should(second.state().investigations?.[0]).match({ costUsd: 0.6 });
+    });
   });
 });
