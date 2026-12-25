@@ -213,12 +213,8 @@ export async function rig(config: RoundRunConfig = CONFIG, setup?: (fakes: Fakes
   const loops = new LoopsStore(w.db);
   const rounds = new RoundStore(loops, w.db);
   const runs = new RunStore(loops, w.db);
-<<<<<<< 5f5c6cea75bae4646e4687c0b50d18e0dbdae097
-  const build = (elsewhere?: LoopElsewhere) =>
-=======
   const warn = (what: string, detail: object) => fakes.warnings.push(`${what} ${JSON.stringify(detail)}`);
-  const build = () =>
->>>>>>> f8622e60b1fdb8b4d01cfbd426f77bbdeffd2282
+  const build = (elsewhere?: LoopElsewhere) =>
     new RoundRunner({
       elsewhere,
       rounds,
