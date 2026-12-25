@@ -425,3 +425,71 @@ describe('why a runtime cannot start a ferret', () => {
     });
   });
 });
+
+describe('a limit with no time and a login that may have room again (the same rule as Packs)', () => {
+  // The limit began at 11:59:00; NOW is 12:00:00. Claude names no reset time, so a ferret sitting at the limit after the
+  // reset must not keep the login "exhausted" for ever: it gives way on a reading taken AFTER it began that shows room.
+  const SINCE = Date.parse('2026-10-30T11:59:00.000Z');
+  const open = { notice: 'You hit your limit', spend: false, since: SINCE };
+  const after = '2026-10-30T11:59:40.000Z';
+  const before = '2026-10-30T11:58:30.000Z';
+  const reading = (at: string, fiveHour: number, weekly: number, resets: { five?: string; week?: string } = {}) =>
+    credential({
+      usage: {
+        at,
+        fiveHour: { usedPercent: fiveHour, resetsAt: resets.five ?? '2026-10-30T18:00:00.000Z' },
+        weekly: { usedPercent: weekly, resetsAt: resets.week ?? '2026-11-02T00:00:00.000Z' },
+      },
+    });
+  const held = (c: FleetCredentialView, limit: Parameters<typeof quotaOf>[2] = open, now: string | undefined = NOW) =>
+    quotaOf(c, now, limit).state === 'exhausted';
+
+  it('should hold on an older reading, and on a newer one at 100 %, 99 % or 91 %', () => {
+    should(held(reading(before, 10, 20))).be.true();
+    should(held(reading(after, 100, 30))).be.true();
+    should(held(reading(after, 99, 20))).be.true();
+    should(held(reading(after, 91, 20))).be.true();
+  });
+
+  it('should offer the login again on a newer reading with room, at 90 % used or less in EVERY window', () => {
+    should(quotaOf(reading(after, 10, 20), NOW, open).state).equal('plenty');
+    should(quotaOf(reading(after, 90, 90), NOW, open).state).equal('low');
+    should(held(reading(after, 10, 99))).be.true();
+  });
+
+  it('should offer the login when its windows RESET since the limit began, and not for a reset before it or ahead', () => {
+    const reset = reading(before, 100, 100, { five: '2026-10-30T11:59:10.000Z', week: '2026-10-30T11:59:20.000Z' });
+    should(held(reset)).be.false();
+    const early = reading(before, 100, 100, { five: '2026-10-30T11:50:00.000Z', week: '2026-10-30T11:50:00.000Z' });
+    should(held(early)).be.true();
+    should(held(reading(before, 100, 100))).be.true();
+  });
+
+  it('should hold after a restart (the older reading does not win), with no reading, with no clock and with no share', () => {
+    const restarted = { ...open, since: Date.parse('2026-10-30T11:59:50.000Z') };
+    should(held(reading(after, 10, 20), restarted)).be.true();
+    should(held(credential())).be.true();
+    should(held(reading(after, 10, 20), open, undefined)).be.true();
+    const noShare = credential({
+      usage: { at: after, fiveHour: { usedPercent: 10 }, weekly: { resetsAt: '2026-11-02T00:00:00.000Z' } },
+    });
+    should(held(noShare)).be.true();
+  });
+
+  it('should hold a limit of unknown start, a spend limit and one with a time, whatever a newer reading says', () => {
+    should(held(reading(after, 10, 20), { notice: 'n', spend: false })).be.true();
+    should(held(reading(after, 10, 20), { ...open, spend: true })).be.true();
+    should(held(reading(after, 10, 20), { ...open, retryAt: Date.parse(NOW) + 3_600_000 })).be.true();
+  });
+
+  it('should read the reading the provider took when the login has no stamp of its own', () => {
+    const provider = credential({
+      usage: {
+        fiveHour: { usedPercent: 10 },
+        weekly: { usedPercent: 20 },
+        provider: { at: after, windows: [{ label: 'month', usedPercent: 5 }] },
+      } as never,
+    });
+    should(held(provider)).be.false();
+  });
+});
