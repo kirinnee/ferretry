@@ -1,4 +1,5 @@
 import { KERNEL_REFUSALS, PluginsChanged, parseRouteKey } from '@ferretry/kernel/contract';
+import { saysPlacesTaken } from '../session/session-error.ts';
 import type { EventDef, TestInstanceKind } from '@ferretry/kernel/contract';
 import {
   allowedCallHeaders,
@@ -961,6 +962,14 @@ export class DaemonClient {
   #told(inventory: Inventory, read: number, unanswered: boolean): void {
     this.#endOpening();
     if (this.#stopped) return;
+    // The relay has no place for this page, and the machine runs: the remembered list goes on like one that was read, so
+    // the rows stay. Calls are sent and meet the same refusal; sockets wait for the live list.
+    if (this.#provisional && inventory.kind === 'unreadable' && saysPlacesTaken(inventory.cause)) {
+      this.#provisional = false;
+      this.#socketsAfterRead = this.#readCount;
+      this.#settle();
+      this.#ready = this.#pending();
+    }
     if (unanswered && this.#inventory?.kind === 'read' && !this.#provisional) {
       this.#planReread(inventory);
       return;

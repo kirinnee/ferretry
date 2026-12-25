@@ -5,6 +5,7 @@ import {
   FERRETRY_FOUR_NEEDS,
   UPDATE_DAEMON_COMMAND,
 } from '../client/sentences.ts';
+import { saysPlacesTaken } from '../session/session-error.ts';
 import type { ShellRuntime } from './runtime.ts';
 
 /**
@@ -159,6 +160,15 @@ export function describeStop(facts: StopFacts): MachineStop {
         reference: 'Reference: no session could be opened for this pairing.',
       };
     case 'unreadable':
+      // The relay answered that every place is taken: the machine runs, and "check that it is reachable" would be untrue.
+      if (saysPlacesTaken(facts.detail))
+        return {
+          kind: 'unreadable',
+          headline: `Too many pages of ${name} are open`,
+          why: 'Close Ferretry in another tab or on another device. This page then goes on by itself.',
+          primary: { action: 'reload', label: 'Reload' },
+          reference: `Reference: ${facts.detail}.`,
+        };
       return {
         kind: 'unreadable',
         headline: `Can't read what ${name} offers right now`,

@@ -21,7 +21,7 @@ import {
   type RelayTunnelAnswer,
   type SessionDeviceClaim,
 } from './session-client.ts';
-import { isFenceRefusal, RELAY_PLACES_TAKEN } from './session-error.ts';
+import { isFenceRefusal, NO_PLACE, RELAY_PLACES_TAKEN } from './session-error.ts';
 import { type ExtraPlace, Places } from './places.ts';
 import { sharingIdenticalReads } from './shared-reads.ts';
 import {
@@ -143,16 +143,19 @@ const SYNC_PATH = '/v1/sync';
 const deviceRefusal = (reason: unknown): boolean =>
   reason instanceof RelaySessionError && reason.code === RELAY_CLOSE_CODES.authRejected;
 
+/** The relay refused a session: whatever its reason, the machine is there. */
+const busy = (reason: unknown): boolean =>
+  reason instanceof RelaySessionError && reason.code === RELAY_CLOSE_CODES.rendezvousBusy;
+
 /**
  * The relay has no place left for a session of this machine. Its other `4429`s (too many dials in a minute, too many
  * sessions not proved yet) pass by themselves: no page has to close for them.
  */
-const placesTaken = (code: number | undefined, reason: string): boolean =>
-  code === RELAY_CLOSE_CODES.rendezvousBusy && reason.includes(RELAY_PLACES_TAKEN);
-const noPlace = (reason: unknown): boolean =>
-  reason instanceof RelaySessionError && placesTaken(reason.code, reason.message);
+const noPlace = (reason: unknown): boolean => busy(reason) && (reason as Error).message.includes(RELAY_PLACES_TAKEN);
 
-const NO_PLACE = 'the relay has no place left for this page';
+/** How long the requests of a page wait before their one second dial: a page that reloads finds the places of its old self held. */
+const PLACE_AGAIN_MS = 500;
+const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
 export interface SessionTransportOptions {
   readonly crypto: RelayCrypto;
@@ -173,6 +176,8 @@ export interface SessionTransportOptions {
    * closed here.
    */
   readonly borrow?: () => OpenedSession | undefined;
+  /** Waits; a test's own clock. */
+  readonly wait?: (ms: number) => Promise<void>;
   /** The event stream route (the kernel's); frames are `{ name, payload }` JSON text, one event per frame. */
   readonly eventsPath?: string;
 }
@@ -388,14 +393,26 @@ export class SessionTransport implements DaemonTransport {
     }
   }
 
-  /** {@link #openKeyed}, and once more for every extra stream of this page that gave its place up for it. */
+  /**
+   * {@link #openKeyed}, and once more for every extra stream of this page that gave its place up for it. The requests get
+   * one more dial after {@link PLACE_AGAIN_MS} before the page counts as one without a place; one that is known to be gets none.
+   */
   async #openPlaced(lane: RequestLane, act: boolean): Promise<OpenedSession> {
+    let again = lane === 'request' && !this.#places.without(lane);
     for (;;) {
       try {
         return await this.#openKeyed(act);
       } catch (reason) {
         if (!noPlace(reason)) throw reason;
-        if (!(lane === 'request' ? this.#places.refused(lane) : this.#places.give())) throw reason;
+        if (this.#places.give()) continue;
+        if (again) {
+          again = false;
+          await (this.#options.wait ?? sleep)(PLACE_AGAIN_MS);
+          if (!this.#sessions.has(lane)) throw reason;
+          continue;
+        }
+        if (lane === 'request') this.#places.refused(lane);
+        throw reason;
       }
     }
   }
@@ -414,7 +431,7 @@ export class SessionTransport implements DaemonTransport {
       },
       reason => {
         if (needed && !isCarrierGone(reason)) this.#places.settled(lane);
-        else if (needed && !noPlace(reason)) this.#places.dropped(lane);
+        else if (needed && !busy(reason)) this.#places.dropped(lane);
         if (this.#sessions.get(lane) === ready) this.#sessions.delete(lane);
       },
     );
@@ -617,7 +634,8 @@ export class SessionTransport implements DaemonTransport {
       if (code === RELAY_CLOSE_CODES.rendezvousBusy) turn?.refused();
       else turn?.done();
       if (needed) {
-        if (placesTaken(code, reason)) places.want(url.pathname);
+        // Any refusal by the relay says that the machine is there: it takes "no place" neither back nor says it anew.
+        if (code === RELAY_CLOSE_CODES.rendezvousBusy) places.want(url.pathname);
         else if (code !== undefined && isCarrierDrop(code)) places.dropped(url.pathname);
         else places.settled(url.pathname);
       }

@@ -9,7 +9,7 @@ import {
   readyFrame,
   relayCrypto,
   ScriptedDaemon,
-  settle,
+  settle as turns,
   testDevice,
   testSessionId,
 } from '../../support/relay.ts';
@@ -21,18 +21,29 @@ import {
 
 const device = await testDevice('fy_dev_places');
 const open: SessionTransport[] = [];
+/** Whether a relay of this test still has a session on its way: real sealing takes longer on a busy computer. */
+const opening: (() => boolean)[] = [];
+const settle = async (times?: number): Promise<void> => {
+  await turns(times);
+  for (let more = 0; more < 100 && opening.some(on => on()); more += 1) await turns();
+};
 afterEach(() => {
+  opening.length = 0;
   for (const transport of open.splice(0)) transport.close();
 });
 
-async function relay(limit: number, says = 'session limit reached') {
+async function relay(limit: number, first = 'session limit reached') {
   const identity = await newDaemonIdentity();
   /** Who holds a place, as `<page>:<path>`. */
   const held = new Map<number, string>();
+  opening.push(() => [...held.values()].some(entry => entry.endsWith(':opening')));
   const refused: string[] = [];
   /** Streams the machine itself refuses, each with its status: it is locked, or knows no such stream. */
   const denied = new Map<string, number>();
   let dialled = 0;
+  let says = first;
+  /** What happens while a page waits for its second dial. */
+  let meanwhile = async (_ms: number): Promise<void> => {};
   const page = (name: string) => {
     const dial = (events: CarrierSocketEvents) => {
       dialled += 1;
@@ -95,6 +106,7 @@ async function relay(limit: number, says = 'session limit reached') {
       daemonId: identity.daemonId,
       device: device.claim,
       dial,
+      wait: ms => meanwhile(ms),
     });
     open.push(transport);
     const closes: string[] = [];
@@ -116,6 +128,12 @@ async function relay(limit: number, says = 'session limit reached') {
     page,
     refused,
     denied,
+    say(reason: string): void {
+      says = reason;
+    },
+    whileItWaits(run: (ms: number) => Promise<void>): void {
+      meanwhile = run;
+    },
     dialled: () => dialled,
     holds: (name: string) =>
       [...held.values()]
@@ -266,6 +284,67 @@ describe('pages of one machine over a relay with eight places', () => {
     await settle();
     expect((await computer.press()).body).toBe('ok');
     expect(told).toEqual([true, false]);
+  });
+
+  test('a page that reloads while its old self still holds its places is in at the second dial, without a word', async () => {
+    const { page, whileItWaits, refused } = await relay(3);
+    const before = page('before');
+    chat(before);
+    await settle();
+    const after = page('after');
+    let told = 0;
+    after.transport.onCrowded(() => (told += 1));
+    const waits: number[] = [];
+    whileItWaits(async ms => {
+      waits.push(ms);
+      before.transport.close();
+      await turns();
+    });
+    expect((await after.read()).body).toBe('ok');
+    expect(waits).toEqual([500]);
+    expect(refused.filter(name => name === 'after')).toHaveLength(1);
+    expect(told).toBe(0);
+  });
+
+  test('a page known to have no place dials once for a press, and one closed while it waits not at all', async () => {
+    const { page, dialled, whileItWaits } = await relay(3);
+    chat(page('full'));
+    await settle();
+    const two = page('two');
+    await two.press().catch(() => {});
+    expect(two.transport.crowded()).toBe(true);
+    const known = dialled();
+    await two.press().catch(() => {});
+    expect(dialled()).toBe(known + 1);
+    const three = page('three');
+    whileItWaits(async () => three.transport.close());
+    await three.press().catch(() => {});
+    await settle();
+    expect(dialled()).toBe(known + 2);
+  });
+
+  test('"too many pages" stands while the relay only counts dials, and goes when a page closes', async () => {
+    const { page, holds, say } = await relay(3);
+    const phone = page('phone');
+    chat(phone);
+    await settle();
+    expect(holds('phone')).toEqual(NEEDED);
+    const computer = page('computer');
+    chat(computer);
+    await settle();
+    expect(computer.transport.crowded()).toBe(true);
+    say('too many connections');
+    computer.stream('/v1/sync');
+    await computer.press().catch(() => {});
+    await settle();
+    expect(computer.transport.crowded()).toBe(true);
+    phone.transport.close();
+    await settle();
+    computer.stream('/v1/sync');
+    computer.stream('/v1/bus');
+    await computer.press();
+    await settle();
+    expect(computer.transport.crowded()).toBe(false);
   });
 
   test('a relay that counted too many dials is not a page too many, and takes no extra away', async () => {
