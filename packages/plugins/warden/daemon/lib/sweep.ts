@@ -787,6 +787,7 @@ export class WardenSweepService {
   /** When this daemon began to look: a turn that ended before it is the resting fleet's, never an episode (`idle-alone.ts`). */
   private readonly watchSinceMs: number;
   private idleRows: readonly IdleAloneRow[] = [];
+  private idleHeldForLoad = false;
 
   /** The ferrets stuck NOW with no lead to tell, as rows of the one "Stuck work" item (empty until a sweep has looked). */
   idleAloneRows(): readonly IdleAloneRow[] {
@@ -1403,8 +1404,10 @@ export class WardenSweepService {
       at,
       down: this.down,
       stretch: loadFactor(this.ports.fleet.hostLoad?.()),
+      heldForLoad: this.idleHeldForLoad,
     });
     this.idleRows = idled.rows;
+    this.idleHeldForLoad = idled.heldForLoad;
     const overdueTold = await this.escalateOverdue({
       ...overdue,
       fleet,

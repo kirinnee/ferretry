@@ -57,11 +57,15 @@ export interface IdleAloneRunInput<S extends { readonly idleAlone?: IdleAloneMem
   readonly down: () => Promise<boolean>;
   /** How loaded the computer is (1 = usual): from 2 up nothing is pushed. */
   readonly stretch: number;
+  /** The last sweep held this rule back for load: said once when it starts, and once when it goes on. */
+  readonly heldForLoad?: boolean;
 }
 
 export interface IdleAloneRunResult<S> {
   readonly state: S;
   readonly rows: readonly IdleAloneRow[];
+  /** This sweep held the rule back for load (the next sweep passes it back as `heldForLoad`). */
+  readonly heldForLoad: boolean;
 }
 
 const OVERLOADED = 2;
@@ -106,9 +110,16 @@ export async function runIdleAlone<S extends { readonly idleAlone?: IdleAloneMem
 ): Promise<IdleAloneRunResult<S>> {
   const port = input.idleAlone;
   const sends = input.sends;
-  const nothing = { state: input.state, rows: [] as readonly IdleAloneRow[] };
+  const nothing = { state: input.state, rows: [] as readonly IdleAloneRow[], heldForLoad: false };
   if (port === undefined || sends === undefined || !input.enabled) return nothing;
-  if (input.stretch >= OVERLOADED || (await input.down())) return nothing;
+  // Held for load: ONE line when it starts, so nobody searches for hours why nothing is pushed, and one when it goes on.
+  if (input.stretch >= OVERLOADED) {
+    if (input.heldForLoad !== true)
+      input.journal('fleet.warden_idle_alone_held', { reason: 'load', stretch: input.stretch });
+    return { ...nothing, heldForLoad: true };
+  }
+  if (input.heldForLoad === true) input.journal('fleet.warden_idle_alone_resumed', { reason: 'load' });
+  if (await input.down()) return nothing;
   const nowMs = Date.parse(input.at);
   const memory = input.state.idleAlone ?? {};
   const candidates = idleAloneCandidates(input.fleet, nowMs, { watchSinceMs: input.watchSinceMs });
@@ -131,7 +142,7 @@ export async function runIdleAlone<S extends { readonly idleAlone?: IdleAloneMem
   for (const act of plan.acts) await carryOut(input, port, act, kept);
   const { idleAlone: _before, ...rest } = input.state;
   const state = (Object.keys(kept).length === 0 ? rest : { ...rest, idleAlone: kept }) as S;
-  return { state, rows: plan.rows };
+  return { state, rows: plan.rows, heldForLoad: false };
 }
 
 /** Do one act and record what happened: a refusal because the link went is forgotten, any other failure is tried no more this episode. */
