@@ -99,7 +99,7 @@ export const CHECKS: readonly Check[] = [
   },
   {
     id: 'go-on-after-signin',
-    driven: 'later',
+    driven: 'runs',
     said: `Goes on after a sign-in, once, only if the turn was cut (${OWNER_WORDS})`,
     date: SAID,
     reader: { kind: 'auto-move' },

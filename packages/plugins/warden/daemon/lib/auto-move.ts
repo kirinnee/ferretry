@@ -85,6 +85,8 @@ export interface AutoMoveSubject {
    * (`go-on-at-reset`). Read from the same session record as the limit; absent when none of it is true.
    */
   readonly turnRunning?: true;
+  /** `login_ended` only: a turn was running when its login ended, so the sign-in found it cut (`go-on-after-signin`). */
+  readonly cut?: true;
 }
 
 /** A Warden, or anything a Warden started, is never moved: it is supervision, not work. */
@@ -143,7 +145,14 @@ export function loginEndedSubjects(
     const own = facts.runtimes.find(runtime => runtimeNamed(runtime, subject.agent));
     const ended = own === undefined ? undefined : credentialOf(own, facts)?.ended;
     if (own === undefined || ended === undefined) return [];
-    return [{ ...subject, loginId: own.credential.id, signIn: ended.signIn }];
+    return [
+      {
+        ...subject,
+        loginId: own.credential.id,
+        signIn: ended.signIn,
+        ...(view.state.turnState === 'working' ? { cut: true as const } : {}),
+      },
+    ];
   });
 }
 
@@ -549,6 +558,8 @@ export interface LoginEndRecord {
   /** `intent` and `done`: the wrapper it was (to be) moved to. */
   readonly to?: string;
   readonly at: string;
+  /** A turn was running when the login ended (the sign-in then finds it cut). Absent: not known, so a driven ferret is not typed to. */
+  readonly cut?: true;
 }
 
 export interface AutoMoveMemory {
@@ -647,6 +658,7 @@ const LoginEndRecordSchema = z.object({
   phase: z.enum(['intent', 'done', 'parked']),
   to: z.string().min(1).optional(),
   at: Instant,
+  cut: z.literal(true).optional(),
 });
 
 const AutoMoveMemorySchema = z.object({

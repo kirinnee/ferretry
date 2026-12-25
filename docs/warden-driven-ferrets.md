@@ -14,13 +14,13 @@ decision of 16 Dec ("only a fixed list of screens").
 date. Every place that used to read `mode === 'interactive'` asks `drivenMayRun(id, mode)`. A `later` row is a yes that is not
 built yet, so it runs for nobody driven: the table never says yes where the code says no.
 
-| Check                                                                                                                                                  | A driven ferret  |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------- |
-| Move off a login at its limit or signed out; known dialogs with one safe answer; a safe command question; start a dead ferret again                    | runs             |
-| Ferretry's own message typed and not sent; messages stuck in Ferretry's queue                                                                          | runs (this page) |
-| Going on at a limit's reset (below)                                                                                                                    | runs             |
-| Going on after a sign-in; "Trust this folder?"; "Press Enter to continue"; dead monitors, waits, wreckage; no sign of life; circles and a cut internet | later            |
-| Idle, "are you done?", coaching, an overdue report, an unanswered question as "nobody looks", leftover browsers                                        | never            |
+| Check                                                                                                                               | A driven ferret  |
+| ----------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
+| Move off a login at its limit or signed out; known dialogs with one safe answer; a safe command question; start a dead ferret again | runs             |
+| Ferretry's own message typed and not sent; messages stuck in Ferretry's queue                                                       | runs (this page) |
+| Going on at a limit's reset; going on after a sign-in (below)                                                                       | runs             |
+| "Trust this folder?"; "Press Enter to continue"; dead monitors, waits, wreckage; no sign of life; circles and a cut internet        | later            |
+| Idle, "are you done?", coaching, an overdue report, an unanswered question as "nobody looks", leftover browsers                     | never            |
 
 ## What every key in a driven ferret must pass
 
@@ -61,6 +61,14 @@ A driven ferret whose login hit its limit and that has nowhere to move is told t
 - the marker for that limit is written **before** the message, so a daemon that dies in between never types it twice.
 
 Its Activity line is the resume action, with the reason.
+
+## Going on after a sign-in
+
+A driven ferret left on a login that ended (nowhere to move it) is told to go on **once**, when that login is signed in again, only
+when a **turn was running when the login ended** (recorded as `cut` on the parked end; an older record, or one where it is not
+known, types nothing and is forgotten), and under every other condition above: nobody wrote since, nothing of the owner's open,
+the screen reads idle, and the end is closed in the ledger **before** the message. It is a guess, not a measured fact, that a
+ferret cut by its login still reads as mid-turn at the sweep that finds it.
 
 ## Declared gaps
 

@@ -102,6 +102,10 @@ export class NoMoveTargetError extends Error {}
 /** How long after a limit's reset a ferret the owner drives is looked at again: Claude may go on by itself in that time. */
 const GO_ON_LOOK_MS = 60_000;
 
+/** Why a driven ferret is told to go on after a sign-in, in the words of its Activity line. */
+const DRIVEN_SIGN_IN_REASON =
+  'A login ended in the middle of its turn, nobody wrote since, the login is signed in again, and nobody had its screen.';
+
 /** Why a driven ferret is told to go on, in the words of its Activity line. */
 const DRIVEN_GO_ON_REASON =
   'The limit cut its turn, nobody wrote since, a minute after the reset it still had not gone on by itself, and nobody had its screen.';
@@ -264,12 +268,19 @@ export class WardenAutoMoveService {
         if (
           view === undefined ||
           (await this.ports.agentOf(end.ferret)) !== end.agent ||
-          view.config.mode === 'interactive'
+          !drivenMayRun('go-on-after-signin', view.config.mode)
         ) {
           next = withoutEnd(next, key);
           continue;
         }
         if (!config.mayActAlone.resume || (await this.holdNow(end.ferret)) !== undefined) continue;
+        // A ferret the owner drives is gone on only when a turn was running when its login ended, nobody wrote since, and nobody has its screen.
+        const driven = view.config.mode !== 'auto';
+        if (driven && end.cut !== true) {
+          next = withoutEnd(next, key);
+          continue;
+        }
+        if (driven && !(await this.drivenMayGoOn(end.ferret, 'go-on-after-signin', key))) continue;
         const base = {
           at: isoFromMs(nowMs),
           sessionId: end.ferret,
@@ -277,8 +288,11 @@ export class WardenAutoMoveService {
           by: 'warden' as const,
           actor: 'auto' as const,
           fromAgent: end.agent,
+          ...(driven ? { reason: DRIVEN_SIGN_IN_REASON } : {}),
         };
         next = withoutEnd(next, key);
+        // ONE key per sign-in: the end is closed in the ledger BEFORE the message, so a daemon that dies in between never types it again.
+        if (driven) await this.ports.ledger.write(next);
         try {
           await this.ports.resume(
             end.ferret,
