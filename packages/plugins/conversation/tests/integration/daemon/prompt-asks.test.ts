@@ -2,6 +2,11 @@ import { describe, expect, test } from 'bun:test';
 import { type AskId, type AskRow, harnessPromptIdOfKey, harnessPromptKindOfKey } from '@ferretry/core-asks/contract/v2';
 import type { PromptWaitRecord } from '../../../contract/index.ts';
 import {
+  GROUP_BUZZ_AGAIN_MS,
+  HELPER_HOLD_MS,
+  HOLD_MS,
+  LOOK_AGAIN_MS,
+  STAND_CAP_MS,
   PromptAsks,
   type PromptAsksPort,
   type PromptRecords,
@@ -10,8 +15,14 @@ import {
 import { promptEntry, type PromptRead } from '../../../daemon/prompts/lib/prompt-wait.ts';
 
 const permission = { id: '0123456789abcdef', tool: 'Bash', what: 'ls', question: 'Do you want to proceed?' };
-const parked = (id = permission.id): PromptRead => ({
+/** The daemon's clock when a harness starts (see `harness`): a question recorded an hour earlier has long been held. */
+const CLOCK_START = Date.UTC(2026, 11, 24, 17, 0, 0);
+const LONG_AGO = new Date(CLOCK_START - 3_600_000).toISOString();
+/** A later stand than {@link LONG_AGO}, still long past: the turn watch stored it for a question that came after another. */
+const LATER = new Date(CLOCK_START - 1_800_000).toISOString();
+const parked = (id = permission.id, since = LONG_AGO): PromptRead => ({
   turnState: 'needs-input',
+  turnStateAt: since,
   permissionRequest: { ...permission, id },
 });
 const working: PromptRead = { turnState: 'working' };
@@ -28,7 +39,9 @@ function board(options: { failRaise?: () => boolean; failClose?: () => boolean }
   let next = 0;
   // The entry is the key without its prefix and without the prompt id it ends in (`:<prompt id>`, read by the chat).
   const entryOf = (key: string | undefined): string =>
-    /^conversation\.prompt:(?<entry>p:[a-z]+:[0-9a-f]{40})/u.exec(key ?? '')?.groups?.['entry'] ?? '';
+    /^conversation\.prompt:(?<entry>p:[a-z]+:[0-9a-f]{40})/u.exec(key ?? '')?.groups?.['entry'] ?? key ?? '';
+  /** The tasks that were newly opened, by entry (a standing raise that only changes the wording opens none). */
+  const opened: string[] = [];
   const port: PromptAsksPort = {
     raise: async (input, meta) => {
       if (options.failRaise?.() === true) throw new Error('asks is down');
@@ -46,9 +59,14 @@ function board(options: { failRaise?: () => boolean; failClose?: () => boolean }
       };
       raises.push(draft);
       const known = tasks.get(draft.entry);
-      if (known !== undefined) return known.id;
+      if (known !== undefined && meta.mode === 'standing' && known.open) {
+        known.draft = draft;
+        return known.id;
+      }
+      if (known !== undefined && !(meta.mode === 'standing' && !known.open)) return known.id;
       const id = `A${++next}` as AskId;
       tasks.set(draft.entry, { id, open: true, draft });
+      opened.push(draft.entry);
       return id;
     },
     close: async (ref, input) => {
@@ -71,7 +89,7 @@ function board(options: { failRaise?: () => boolean; failClose?: () => boolean }
       return { v: 1, entity: 'ask', rows, next: null, version: 0, indexedAt: '2026-12-09T00:00:00.000Z' };
     },
   };
-  return { port, raises, closes, opens, open: () => [...tasks.values()].filter(task => task.open) };
+  return { port, raises, closes, opens, opened, open: () => [...tasks.values()].filter(task => task.open) };
 }
 
 /** What a raise carried, as these tests read it. */
@@ -107,11 +125,15 @@ function records(): PromptRecords & { readonly files: Map<string, PromptWaitReco
 
 const idle = (...ids: string[]): PromptRoster[] => ids.map(id => ({ id, state: 'idle' }));
 
-function harness(options: Parameters<typeof board>[0] = {}, store = records()) {
+function harness(options: Parameters<typeof board>[0] = {}, store = records(), leadAnswers = false) {
   const asks = board(options);
   const said: string[] = [];
   const reads: string[] = [];
   const state: { read: (ferret: string) => PromptRead | undefined | Error } = { read: () => parked() };
+  /** The daemon's clock, in ms: a test moves it. */
+  const clock = { ms: CLOCK_START };
+  /** The ferrets that have a structured question open (it has its own card). */
+  const questions = new Set<string>();
   const make = () =>
     new PromptAsks(
       asks.port,
@@ -123,8 +145,11 @@ function harness(options: Parameters<typeof board>[0] = {}, store = records()) {
       },
       store,
       message => said.push(message),
+      () => clock.ms,
+      async ferret => questions.has(ferret),
+      () => leadAnswers,
     );
-  return { asks, said, reads, state, store, make, prompts: make() };
+  return { asks, said, reads, state, store, make, clock, questions, prompts: make() };
 }
 
 describe('a ferret parked on a prompt', () => {
@@ -139,7 +164,7 @@ describe('a ferret parked on a prompt', () => {
     expect(asks.raises[0]).toMatchObject({
       kind: 'task',
       subject: 'A ferret is waiting for permission',
-      why: 'Answer it in its terminal. Then this closes by itself.',
+      why: 'It cannot go on until it gets an answer.',
       context: 'Permission: Bash ls. Do you want to proceed?',
       ferret: 'f1',
       urgency: 2,
@@ -160,15 +185,19 @@ describe('a ferret parked on a prompt', () => {
   test('says the ferret’s NAME in the card’s subject and never its id, and one short sentence of what to do', async () => {
     const { prompts, asks, state } = harness();
     const id = 'mxkpfrbl-1dcb94eb';
-    state.read = () => ({ turnState: 'needs-input', dialog: { id: 'abc', title: 'Hooks need review' } });
+    state.read = () => ({
+      turnState: 'needs-input',
+      turnStateAt: LONG_AGO,
+      dialog: { id: 'abc', title: 'Hooks need review' },
+    });
 
     await prompts.sweep([{ id, name: 'zelda', state: 'idle' }]);
 
     expect(asks.raises).toHaveLength(1);
     expect(asks.raises[0]).toMatchObject({
       subject: 'Zelda is waiting for your choice',
-      why: 'Answer it in its terminal. Then this closes by itself.',
-      howToResolve: 'Nothing to answer here; it closes by itself when the wait ends.',
+      why: 'It cannot go on until it gets an answer.',
+      howToResolve: 'Open its chat and answer there. Then this closes by itself.',
       context: 'Dialog: Hooks need review',
       ferret: id,
     });
@@ -181,9 +210,10 @@ describe('a ferret parked on a prompt', () => {
   test("the raise key ends in the prompt's own id, the identity the card reports, and Asks reads it back", async () => {
     const { prompts, asks, state } = harness();
     const dialog = { id: '0123456789abcdef', title: 'Hooks need review' };
-    state.read = () => ({ turnState: 'needs-input', dialog });
+    state.read = () => ({ turnState: 'needs-input', turnStateAt: LONG_AGO, dialog });
     await prompts.sweep(idle('f1'));
-    state.read = () => parked();
+    // The permission prompt that follows the dialog comes after the turn moved on: a later stored instant.
+    state.read = () => parked(permission.id, LATER);
     await prompts.sweep(idle('f1'));
 
     const [first, second] = asks.raises;
@@ -259,7 +289,8 @@ describe('a ferret parked on a prompt', () => {
     const { prompts, asks, state } = harness();
 
     await prompts.sweep(idle('f1'));
-    state.read = () => parked('aaaaaaaaaaaaaaaa');
+    // Another question after the turn moved on: the turn watch stored a later instant for it.
+    state.read = () => parked('aaaaaaaaaaaaaaaa', LATER);
     await prompts.sweep(idle('f1'));
 
     expect(asks.open()).toHaveLength(1);
@@ -295,9 +326,9 @@ describe('a ferret parked on a prompt', () => {
     const { prompts, asks, state } = harness();
     const prefix = 'y'.repeat(300);
 
-    state.read = () => ({ turnState: 'needs-input', prompt: `${prefix} first` });
+    state.read = () => ({ turnState: 'needs-input', turnStateAt: LONG_AGO, prompt: `${prefix} first` });
     await prompts.sweep(idle('f1'));
-    state.read = () => ({ turnState: 'needs-input', prompt: `${prefix} second` });
+    state.read = () => ({ turnState: 'needs-input', turnStateAt: LATER, prompt: `${prefix} second` });
     await prompts.sweep(idle('f1'));
 
     expect(new Set(asks.raises.map(draft => draft.entry)).size).toBe(2);
@@ -776,7 +807,7 @@ describe('a raise that succeeded but whose id was never saved', () => {
     prompts.changed('f1');
     await prompts.sweep(idle('f1'));
 
-    state.read = () => parked('aaaaaaaaaaaaaaaa');
+    state.read = () => parked('aaaaaaaaaaaaaaaa', LATER);
     await prompts.sweep(idle('f1'));
     expect(asks.open()).toHaveLength(1);
     expect(asks.open()[0]?.draft.entry).toBe(promptEntry('f1', { kind: 'permission', prompt: 'aaaaaaaaaaaaaaaa' }, 2));
@@ -814,5 +845,561 @@ describe('the ferrets that still owe a card', () => {
     expect(said.join('\n')).toContain('state folder unreadable');
     broken = false;
     expect(await prompts.owed()).toEqual(['f1']);
+  });
+});
+
+describe('a ferret parked whose announcement was lost', () => {
+  const calm: PromptRead = { turnState: 'your-turn' };
+
+  test('is found by the look at every idle ferret once a minute, and by no look in between', async () => {
+    const made = harness();
+    made.state.read = () => calm;
+    await made.prompts.sweep(idle('f1', 'f2'));
+    expect(made.reads).toEqual(['f1', 'f2']);
+
+    // The question comes with no announcement at all.
+    made.state.read = ferret => (ferret === 'f2' ? parked() : calm);
+    made.clock.ms += LOOK_AGAIN_MS - 2_000;
+    await made.prompts.sweep(idle('f1', 'f2'));
+    expect(made.reads).toEqual(['f1', 'f2']);
+    expect(made.asks.open()).toHaveLength(0);
+
+    made.clock.ms += 2_000;
+    await made.prompts.sweep(idle('f1', 'f2'));
+    expect(made.reads).toEqual(['f1', 'f2', 'f1', 'f2']);
+    expect(made.asks.open()).toHaveLength(1);
+    expect(made.asks.raises[0]?.ferret).toBe('f2');
+  });
+
+  test('costs one read of each idle ferret a minute and nothing between: twenty idle ferrets, five minutes', async () => {
+    const made = harness();
+    made.state.read = () => calm;
+    const ids = Array.from({ length: 20 }, (_, index) => `f${index}`);
+
+    // A sweep every 2 s, as the question watch ticks.
+    for (let tick = 0; tick < 150; tick += 1) {
+      await made.prompts.sweep(idle(...ids));
+      made.clock.ms += 2_000;
+    }
+
+    // The first sweep and one more each minute that passed: 1 + 4 looks of 20 ferrets in 300 s.
+    expect(made.reads).toHaveLength(20 * 5);
+  });
+
+  test('looks again at once when the clock was set back, not when the old time comes round', async () => {
+    const made = harness();
+    made.state.read = () => calm;
+    await made.prompts.sweep(idle('f1'));
+    expect(made.reads).toEqual(['f1']);
+
+    // An hour back: the next sweep is earlier than the last look. The question came with no announcement.
+    made.clock.ms -= 3_600_000;
+    made.state.read = () => parked(permission.id, new Date(made.clock.ms - 3_600_000).toISOString());
+    await made.prompts.sweep(idle('f1'));
+
+    expect(made.reads).toEqual(['f1', 'f1']);
+    expect(made.asks.open()).toHaveLength(1);
+  });
+
+  test('looks only at a ferret that is idle: a working or stopped one is no look', async () => {
+    const made = harness();
+    made.state.read = () => parked();
+    await made.prompts.sweep([
+      { id: 'w', state: 'working' },
+      { id: 's', state: 'stopped' },
+    ]);
+    made.clock.ms += LOOK_AGAIN_MS;
+    await made.prompts.sweep([{ id: 'w', state: 'working' }]);
+
+    expect(made.reads).toEqual([]);
+  });
+});
+
+describe('a question is held for its first minute', () => {
+  const asked = (afterMs: number, id = permission.id) => parked(id, new Date(CLOCK_START + afterMs).toISOString());
+
+  test('a clock set back past the instant a wait began starts its minute again from now, never an hour from then', async () => {
+    const made = harness();
+    made.state.read = () => asked(0);
+    made.prompts.changed('f1');
+    made.clock.ms = CLOCK_START + 30_000;
+    await made.prompts.sweep(idle('f1'));
+    expect(made.asks.raises).toEqual([]);
+
+    // An hour back: the wait is held again from this instant.
+    const back = CLOCK_START - 3_600_000;
+    made.clock.ms = back;
+    await made.prompts.sweep(idle('f1'));
+    made.clock.ms = back + 59_000;
+    await made.prompts.sweep(idle('f1'));
+    expect(made.asks.raises).toEqual([]);
+    made.clock.ms = back + HOLD_MS;
+    await made.prompts.sweep(idle('f1'));
+    expect(made.asks.raises).toHaveLength(1);
+  });
+
+  test('raises nothing before the minute is over, then one task, however often it is looked at', async () => {
+    const made = harness();
+    made.clock.ms = CLOCK_START + 1_000;
+    made.state.read = () => asked(0);
+    made.prompts.changed('f1');
+
+    for (let second = 1; second < HOLD_MS / 1_000; second += 2) {
+      made.clock.ms = CLOCK_START + second * 1_000;
+      await made.prompts.sweep(idle('f1'));
+      expect(made.asks.raises).toEqual([]);
+    }
+    // Held, but not forgotten: it is recorded as a wait, so every tick looks again.
+    expect(made.store.files.get('f1')).toMatchObject({ waiting: true });
+    expect(made.reads.length).toBeGreaterThanOrEqual(HOLD_MS / 2_000);
+
+    made.clock.ms = CLOCK_START + HOLD_MS;
+    await made.prompts.sweep(idle('f1'));
+    await made.prompts.sweep(idle('f1'));
+
+    expect(made.asks.raises).toHaveLength(1);
+    expect(made.asks.open()).toHaveLength(1);
+  });
+
+  test('makes no task at all when the question is answered inside the minute (the Warden answered it)', async () => {
+    const made = harness();
+    made.state.read = () => asked(0);
+    made.prompts.changed('f1');
+    made.clock.ms = CLOCK_START + 10_000;
+    await made.prompts.sweep(idle('f1'));
+
+    made.state.read = () => working;
+    made.clock.ms = CLOCK_START + 20_000;
+    await made.prompts.sweep(idle('f1'));
+    made.clock.ms = CLOCK_START + 5 * HOLD_MS;
+    await made.prompts.sweep(idle('f1'));
+
+    expect(made.asks.raises).toEqual([]);
+    expect(made.asks.closes).toEqual([]);
+    expect(made.store.files.get('f1')).toMatchObject({ waiting: false });
+  });
+
+  test('counts the minute from when the question came, not from a daemon restart', async () => {
+    const made = harness();
+    made.state.read = () => asked(0);
+    made.prompts.changed('f1');
+    made.clock.ms = CLOCK_START + 50_000;
+    await made.prompts.sweep(idle('f1'));
+    expect(made.asks.raises).toEqual([]);
+
+    // The daemon restarts at 50 s: the same question, the same records on disk, a new watch.
+    const restarted = made.make();
+    made.clock.ms = CLOCK_START + 52_000;
+    await restarted.sweep(idle('f1'));
+    expect(made.asks.raises).toEqual([]);
+    made.clock.ms = CLOCK_START + HOLD_MS + 1_000;
+    await restarted.sweep(idle('f1'));
+
+    expect(made.asks.raises).toHaveLength(1);
+  });
+
+  test('gives a second question straight after the first its own minute', async () => {
+    const made = harness();
+    made.state.read = () => asked(0, 'aaaaaaaaaaaaaaaa');
+    made.prompts.changed('f1');
+    made.clock.ms = CLOCK_START + 5_000;
+    await made.prompts.sweep(idle('f1'));
+
+    // Another question while the first is still held and was never seen to end: the turn did not change, so its stored
+    // instant is the first question's; the second stands from the moment it was first looked at.
+    made.state.read = () => asked(0, 'bbbbbbbbbbbbbbbb');
+    made.clock.ms = CLOCK_START + 40_000;
+    await made.prompts.sweep(idle('f1'));
+    made.clock.ms = CLOCK_START + HOLD_MS + 10_000;
+    await made.prompts.sweep(idle('f1'));
+    expect(made.asks.raises).toEqual([]);
+
+    made.clock.ms = CLOCK_START + 40_000 + HOLD_MS;
+    await made.prompts.sweep(idle('f1'));
+    expect(made.asks.raises).toHaveLength(1);
+  });
+});
+
+describe('a pane whose reading flips while the ferret stands in one needs-input', () => {
+  const asked = (id: string) => parked(id, new Date(CLOCK_START).toISOString());
+
+  test('is told at three minutes, whichever question stands, and keeps one task however often the reading flips after', async () => {
+    const made = harness();
+    made.prompts.changed('f1');
+    // Another id every 40 s for five minutes (an unread screen, a read one, another id after a resize), the stand unchanged.
+    for (let step = 0; step <= 7; step += 1) {
+      made.clock.ms = CLOCK_START + step * 40_000;
+      made.state.read = () => asked(step % 2 === 0 ? `aaaaaaaaaaaaaaa${step}` : `bbbbbbbbbbbbbbb${step}`);
+      await made.prompts.sweep(idle('f1'));
+      if (made.clock.ms - CLOCK_START < STAND_CAP_MS) expect(made.asks.raises).toEqual([]);
+    }
+    expect(made.asks.raises).toHaveLength(1);
+    expect(made.asks.open()).toHaveLength(1);
+    expect(made.asks.closes).toEqual([]);
+    expect(made.asks.raises[0]?.subject).toContain('is waiting for permission');
+  });
+
+  test('keeps its one task across a restart when the same stand shows another id, and replaces it when the stand moved on', async () => {
+    const made = harness();
+    made.state.read = () => asked('aaaaaaaaaaaaaaaa');
+    made.prompts.changed('f1');
+    made.clock.ms = CLOCK_START + STAND_CAP_MS;
+    await made.prompts.sweep(idle('f1'));
+    expect(made.asks.raises).toHaveLength(1);
+
+    const restarted = made.make();
+    made.state.read = () => asked('aaaaaaaaaaaaaaaa');
+    await restarted.sweep(idle('f1'));
+    made.state.read = () => asked('bbbbbbbbbbbbbbbb');
+    await restarted.sweep(idle('f1'));
+    expect(made.asks.open()).toHaveLength(1);
+    expect(made.asks.closes).toEqual([]);
+
+    made.state.read = () => parked('cccccccccccccccc', new Date(CLOCK_START + 10_000).toISOString());
+    await restarted.sweep(idle('f1'));
+    expect(made.asks.closes).toHaveLength(1);
+    expect(made.asks.open()).toHaveLength(1);
+  });
+});
+
+describe('the one fact "a lead can answer this kind of question" is false today', () => {
+  test('a helper whose lead is live and not waiting is told after the first minute, like any ferret', async () => {
+    const made = harness();
+    made.state.read = ferret =>
+      ferret === 'h1' ? parked(permission.id, new Date(CLOCK_START).toISOString()) : working;
+    made.prompts.changed('h1');
+    const crew: PromptRoster[] = [
+      { id: 'lead', state: 'working' },
+      { id: 'h1', state: 'idle', parent: 'lead' },
+    ];
+    made.clock.ms = CLOCK_START + 59_000;
+    await made.prompts.sweep(crew);
+    expect(made.asks.raises).toEqual([]);
+    made.clock.ms = CLOCK_START + 61_000;
+    await made.prompts.sweep(crew);
+    expect(made.asks.raises).toHaveLength(1);
+  });
+});
+
+describe('a helper whose lead can answer is held for five minutes (dormant: behind the one fact)', () => {
+  const asked = (id = permission.id) => parked(id, new Date(CLOCK_START).toISOString());
+  /** The lead and one helper; each state is the test's to move. */
+  const crew = (lead: PromptRoster['state'] | 'gone' = 'working'): PromptRoster[] => [
+    ...(lead === 'gone' ? [] : [{ id: 'lead', state: lead }]),
+    { id: 'h1', state: 'idle', parent: 'lead' },
+  ];
+  const setup = () => {
+    const made = harness({}, undefined, true);
+    made.state.read = ferret => (ferret === 'h1' ? asked() : working);
+    made.prompts.changed('h1');
+    return made;
+  };
+  const at = (made: ReturnType<typeof setup>, ms: number) => {
+    made.clock.ms = CLOCK_START + ms;
+  };
+
+  test('is told only after five minutes while its lead is live and not itself waiting, then once', async () => {
+    const made = setup();
+    for (const second of [10, 61, 120, 299]) {
+      at(made, second * 1_000);
+      await made.prompts.sweep(crew());
+      expect(made.asks.raises).toEqual([]);
+    }
+    at(made, HELPER_HOLD_MS);
+    await made.prompts.sweep(crew());
+    await made.prompts.sweep(crew());
+    expect(made.asks.raises).toHaveLength(1);
+  });
+
+  test('is held only a minute when its lead is stopped, or cannot be read (not in the roster)', async () => {
+    const stopped = setup();
+    at(stopped, HOLD_MS);
+    await stopped.prompts.sweep(crew('stopped'));
+    expect(stopped.asks.raises).toHaveLength(1);
+
+    const gone = setup();
+    at(gone, HOLD_MS - 1_000);
+    await gone.prompts.sweep(crew('gone'));
+    expect(gone.asks.raises).toEqual([]);
+    at(gone, HOLD_MS);
+    await gone.prompts.sweep(crew('gone'));
+    expect(gone.asks.raises).toHaveLength(1);
+  });
+
+  test('is held only a minute when its lead is itself parked on the owner', async () => {
+    const made = setup();
+    made.state.read = ferret =>
+      ferret === 'h1' || ferret === 'lead' ? asked(ferret === 'h1' ? permission.id : 'aaaaaaaaaaaaaaaa') : working;
+    made.prompts.changed('lead');
+    at(made, 5_000);
+    await made.prompts.sweep([
+      { id: 'lead', state: 'idle' },
+      { id: 'h1', state: 'idle', parent: 'lead' },
+    ]);
+    at(made, HOLD_MS + 5_000);
+    await made.prompts.sweep([
+      { id: 'lead', state: 'idle' },
+      { id: 'h1', state: 'idle', parent: 'lead' },
+    ]);
+    // Both wait on the owner: the lead's own task and the helper's, each after its minute.
+    expect(made.asks.raises).toHaveLength(2);
+  });
+
+  test('is told at once when its lead ends meanwhile, if its question has stood for a minute', async () => {
+    const made = setup();
+    at(made, 10_000);
+    await made.prompts.sweep(crew());
+    at(made, 120_000);
+    await made.prompts.sweep(crew());
+    expect(made.asks.raises).toEqual([]);
+    await made.prompts.sweep(crew('stopped'));
+    expect(made.asks.raises).toHaveLength(1);
+  });
+
+  test('is told after five minutes when the lead starts waiting meanwhile only if a minute has passed (and at once then)', async () => {
+    const made = setup();
+    made.state.read = ferret => (ferret === 'h1' ? asked() : ferret === 'lead' ? asked('aaaaaaaaaaaaaaaa') : working);
+    at(made, 10_000);
+    await made.prompts.sweep(crew());
+    expect(made.asks.raises).toEqual([]);
+    made.prompts.changed('lead');
+    at(made, 100_000);
+    await made.prompts.sweep([
+      { id: 'lead', state: 'idle' },
+      { id: 'h1', state: 'idle', parent: 'lead' },
+    ]);
+    // The lead's own question is told after its minute too; the helper no longer waits five minutes behind a lead that waits itself.
+    expect(made.asks.raises.map(draft => draft.ferret).sort()).toEqual(['h1', 'lead']);
+  });
+
+  test('counts the three minutes for a flipping screen from the end of the hold (five plus three)', async () => {
+    const made = setup();
+    for (const [second, id] of [
+      [30, 'aaaaaaaaaaaaaaaa'],
+      [200, 'bbbbbbbbbbbbbbbb'],
+      [479, 'cccccccccccccccc'],
+    ] as const) {
+      made.state.read = ferret => (ferret === 'h1' ? asked(id) : working);
+      at(made, second * 1_000);
+      await made.prompts.sweep(crew());
+      expect(made.asks.raises).toEqual([]);
+    }
+    made.state.read = ferret => (ferret === 'h1' ? asked('dddddddddddddddd') : working);
+    at(made, 480_000);
+    await made.prompts.sweep(crew());
+    expect(made.asks.raises).toHaveLength(1);
+  });
+});
+
+describe('several helpers of one lead that wait for the owner', () => {
+  const asked = (id: string) => parked(id, new Date(CLOCK_START).toISOString());
+  const helper = (id: string, lead = 'lead'): PromptRoster => ({ id, name: id, state: 'idle', parent: lead });
+  const leadOf = (id = 'lead'): PromptRoster => ({ id, name: id === 'lead' ? 'atlas' : id, state: 'working' });
+  /** The ferrets that stand on a question now: each reads as its own permission prompt. */
+  const setup = (waiting: readonly string[]) => {
+    const made = harness();
+    const standing = new Set(waiting);
+    made.state.read = ferret => (standing.has(ferret) ? asked(`${ferret.padEnd(16, '0')}`.slice(0, 16)) : working);
+    made.clock.ms = CLOCK_START + HELPER_HOLD_MS;
+    return { made, standing };
+  };
+  const sweepAll = async (made: ReturnType<typeof harness>, roster: PromptRoster[]) => {
+    for (const ferret of roster) made.prompts.changed(ferret.id);
+    await made.prompts.sweep(roster);
+  };
+
+  test('one helper alone keeps its own task', async () => {
+    const { made } = setup(['maple']);
+    await sweepAll(made, [leadOf(), helper('maple')]);
+    expect(made.asks.open()).toHaveLength(1);
+    expect(made.asks.open()[0]?.draft.subject).toBe('Maple is waiting for permission');
+  });
+
+  test('a helper already told alone gives its own task up when a second one joins: one open task for the lead, the first closed', async () => {
+    const { made, standing } = setup(['maple']);
+    const crew = [leadOf(), helper('maple'), helper('birch')];
+    await sweepAll(made, crew);
+    expect(made.asks.open().map(task => task.draft.subject)).toEqual(['Maple is waiting for permission']);
+
+    standing.add('birch');
+    await sweepAll(made, crew);
+    expect(made.asks.open().map(task => task.draft.subject)).toEqual(['Atlas has 2 helpers waiting for you']);
+    expect(made.asks.closes).toHaveLength(1);
+  });
+
+  test('two are ONE task for the lead: the lead and the number in the title, every helper with its question in the context, one buzz', async () => {
+    const { made } = setup(['maple', 'birch']);
+    await sweepAll(made, [leadOf(), helper('maple'), helper('birch')]);
+    await sweepAll(made, [leadOf(), helper('maple'), helper('birch')]);
+    expect(made.asks.open()).toHaveLength(1);
+    const task = made.asks.open()[0]?.draft;
+    expect(task?.key).toBe('conversation.prompt:g:lead');
+    expect(task?.subject).toBe('Atlas has 2 helpers waiting for you');
+    expect(task?.context?.split('\n')).toEqual([
+      expect.stringContaining('- :birch — Permission: Bash ls. Do you want to proceed?'),
+      expect.stringContaining('- :maple — Permission: Bash ls. Do you want to proceed?'),
+    ]);
+    expect(made.asks.opened).toEqual(['conversation.prompt:g:lead']);
+  });
+
+  test('a later helper changes the wording in place, silently', async () => {
+    const { made, standing } = setup(['maple', 'birch']);
+    await sweepAll(made, [leadOf(), helper('maple'), helper('birch')]);
+    standing.add('oak');
+    made.clock.ms += 60_000;
+    await sweepAll(made, [leadOf(), helper('maple'), helper('birch'), helper('oak')]);
+    expect(made.asks.open()).toHaveLength(1);
+    expect(made.asks.open()[0]?.draft.subject).toBe('Atlas has 3 helpers waiting for you');
+    expect(made.asks.opened).toHaveLength(1);
+    expect(made.asks.closes).toEqual([]);
+  });
+
+  test('a later helper buzzes again only when ten minutes have passed since the last buzz', async () => {
+    const { made, standing } = setup(['maple', 'birch']);
+    await sweepAll(made, [leadOf(), helper('maple'), helper('birch')]);
+    standing.add('oak');
+    made.clock.ms += GROUP_BUZZ_AGAIN_MS;
+    await sweepAll(made, [leadOf(), helper('maple'), helper('birch'), helper('oak')]);
+    expect(made.asks.opened).toHaveLength(2);
+    expect(made.asks.open()).toHaveLength(1);
+    expect(made.asks.open()[0]?.draft.subject).toBe('Atlas has 3 helpers waiting for you');
+  });
+
+  test('a helper whose question ended leaves the list at once; one left keeps its own task; none left closes it', async () => {
+    const { made, standing } = setup(['maple', 'birch', 'oak']);
+    const crew = [leadOf(), helper('maple'), helper('birch'), helper('oak')];
+    await sweepAll(made, crew);
+    standing.delete('oak');
+    await sweepAll(made, crew);
+    expect(made.asks.open()).toHaveLength(1);
+    expect(made.asks.open()[0]?.draft.subject).toBe('Atlas has 2 helpers waiting for you');
+    expect(made.asks.opened).toHaveLength(1);
+
+    standing.delete('birch');
+    await sweepAll(made, crew);
+    expect(made.asks.open()).toHaveLength(1);
+    expect(made.asks.open()[0]?.draft.subject).toBe('Maple is waiting for permission');
+
+    standing.delete('maple');
+    await sweepAll(made, crew);
+    expect(made.asks.open()).toHaveLength(0);
+  });
+
+  test('each lead has its own task', async () => {
+    const { made } = setup(['a1', 'a2', 'b1', 'b2']);
+    await sweepAll(made, [
+      leadOf('lead'),
+      leadOf('other'),
+      helper('a1'),
+      helper('a2'),
+      helper('b1', 'other'),
+      helper('b2', 'other'),
+    ]);
+    expect(
+      made.asks
+        .open()
+        .map(task => task.draft.key)
+        .sort(),
+    ).toEqual(['conversation.prompt:g:lead', 'conversation.prompt:g:other']);
+  });
+
+  test('a restart finds the open task of the lead and keeps it: no second buzz', async () => {
+    const { made } = setup(['maple', 'birch']);
+    const crew = [leadOf(), helper('maple'), helper('birch')];
+    await sweepAll(made, crew);
+    const restarted = made.make();
+    for (const ferret of crew) restarted.changed(ferret.id);
+    await restarted.sweep(crew);
+    expect(made.asks.open()).toHaveLength(1);
+    expect(made.asks.opened).toHaveLength(1);
+  });
+
+  test('a restart that finds one helper left closes the group task it forgot', async () => {
+    const { made, standing } = setup(['maple', 'birch']);
+    const crew = [leadOf(), helper('maple'), helper('birch')];
+    await sweepAll(made, crew);
+    standing.delete('birch');
+    const restarted = made.make();
+    for (const ferret of crew) restarted.changed(ferret.id);
+    await restarted.sweep(crew);
+    expect(made.asks.open()).toHaveLength(1);
+    expect(made.asks.open()[0]?.draft.subject).toBe('Maple is waiting for permission');
+  });
+
+  test('a failing Asks is said once and asked again by the next sweep', async () => {
+    let failing = true;
+    const made = harness({ failRaise: () => failing });
+    made.state.read = ferret =>
+      ferret === 'maple' || ferret === 'birch' ? asked(`${ferret.padEnd(16, '0')}`.slice(0, 16)) : working;
+    made.clock.ms = CLOCK_START + HELPER_HOLD_MS;
+    const crew = [leadOf(), helper('maple'), helper('birch')];
+    await sweepAll(made, crew);
+    await sweepAll(made, crew);
+    expect(made.said.filter(line => line.includes('helpers of lead'))).toHaveLength(1);
+    failing = false;
+    await sweepAll(made, crew);
+    expect(made.asks.open()).toHaveLength(1);
+  });
+});
+
+describe('a ferret parked on a screen nobody could read', () => {
+  const unread: PromptRead = { turnState: 'needs-input', turnStateAt: LONG_AGO };
+
+  test('is told like any other wait, in words that claim nothing, and the answer is in its terminal', async () => {
+    const made = harness();
+    made.state.read = () => unread;
+    made.prompts.changed('f1');
+
+    await made.prompts.sweep(idle('f1'));
+    await made.prompts.sweep(idle('f1'));
+
+    expect(made.asks.raises).toHaveLength(1);
+    expect(made.asks.raises[0]).toMatchObject({
+      subject: 'A ferret is waiting for your answer',
+      context: 'Ferretry could not read this question.',
+      howToResolve: 'Open its terminal and answer there. Then this closes by itself.',
+    });
+  });
+
+  test('has no card of its own when its turn waits on a question of the structured kind (that question has the card)', async () => {
+    const made = harness();
+    made.questions.add('f1');
+    made.state.read = () => unread;
+    made.prompts.changed('f1');
+
+    await made.prompts.sweep(idle('f1'));
+
+    expect(made.asks.raises).toEqual([]);
+  });
+
+  test('is closed when the turn moves on', async () => {
+    const made = harness();
+    made.state.read = () => unread;
+    made.prompts.changed('f1');
+    await made.prompts.sweep(idle('f1'));
+    made.state.read = () => working;
+    await made.prompts.sweep(idle('f1'));
+
+    expect(made.asks.open()).toHaveLength(0);
+  });
+});
+
+describe('the way to answer, by the kind of wait', () => {
+  test('a permission question and a dialog are answered in the chat, the pane own words only in the terminal', async () => {
+    const made = harness();
+    made.state.read = () => parked();
+    made.prompts.changed('f1');
+    await made.prompts.sweep(idle('f1'));
+    expect(made.asks.raises[0]?.howToResolve).toBe('Open its chat and answer there. Then this closes by itself.');
+
+    const words = harness();
+    words.state.read = () => ({
+      turnState: 'needs-input',
+      turnStateAt: LONG_AGO,
+      prompt: 'Press enter to continue',
+    });
+    words.prompts.changed('f1');
+    await words.prompts.sweep(idle('f1'));
+    expect(words.asks.raises[0]?.howToResolve).toBe('Open its terminal and answer there. Then this closes by itself.');
   });
 });
