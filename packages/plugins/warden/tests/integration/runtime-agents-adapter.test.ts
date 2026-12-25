@@ -10,6 +10,7 @@ const runtime = (name: string, extra: { off?: boolean } = {}): Catalog[number] =
     id: `${name}-id`,
     name,
     wrapper: name,
+    credential: { id: `${name}-sign-in`, store: 'host' },
     ...(extra.off === true ? { disabled: { reason: 'off' } } : {}),
   }) as unknown as Catalog[number];
 

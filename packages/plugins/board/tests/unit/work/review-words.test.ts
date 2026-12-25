@@ -43,6 +43,20 @@ describe('what the pages say of a built task nobody else looked at', () => {
     should(words.has('F5' as TaskId)).be.false();
   });
 
+  it('should say nothing of a task decided no loop, also when the merge builds its plan', async () => {
+    const byMerge = workSpecOf({
+      version: 1,
+      markdown: '## Goal\n\nit is said\n\n## Built check\n\nmerged green\n',
+      approved: { via: 'owner', at: NOW, by: 'owner' },
+    });
+    const tasks = [task('F1', {}), task('F2', { spec: byMerge })];
+    const noLoop = { standing: async () => ({ kind: 'no-loop' }) as const };
+
+    should([...(await reviewWordsOf(tasks, noLoop)).keys()]).eql([]);
+    // Without that decision both wear the word.
+    should([...(await reviewWordsOf(tasks, new MemoryReviewMarks('on'))).keys()]).eql(['F1', 'F2']);
+  });
+
   it("should leave a helper task out: its parent task's review judges it", async () => {
     const marks = new MemoryReviewMarks('on');
     const words = await reviewWordsOf(
