@@ -70,6 +70,16 @@ export interface LoginFactsApi {
 }
 export const LoginsPort = definePort<LoginFactsApi>('logins');
 
+/**
+ * Logins' reviewed changes, as far as the one-press save reads them: stage one change, apply exactly what was staged. The
+ * port is Logins' own (`logins.changes`); this states only these two members.
+ */
+export interface LoginChangesStandIn {
+  stage(change: object): Promise<{ readonly id: string }>;
+  apply(id: string): Promise<{ readonly outcome: string; readonly sentences?: readonly string[] }>;
+}
+export const LoginChangesPort = definePort<LoginChangesStandIn>('logins.changes');
+
 /** Accounts' one yes or no: is anything of the owner's open on this ferret? Never what, never a value. */
 export interface OwnerHoldApi {
   ownerHold?(ferret: string): boolean;

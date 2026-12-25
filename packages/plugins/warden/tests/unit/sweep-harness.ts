@@ -322,6 +322,8 @@ export function harness(
     readonly raiseWrite?: WardenAgendaWrite;
     /** The Jev guard's answer to each question set, in order; the last one repeats. */
     readonly guard?: readonly (JevScript | Error)[];
+    /** The REAL guard factory of a feature's wiring in place of the scripted one (a test about what a real call is charged). */
+    readonly guardPort?: WardenSweepPorts['guard'];
     readonly evidence?: (
       sessionId: string,
     ) => Promise<{ readonly recentTurns: readonly string[]; readonly paneTail?: string }>;
@@ -409,23 +411,25 @@ export function harness(
   const ports: WardenSweepPorts = {
     ...(options.investigationsHeld === undefined ? {} : { investigationsHeld: options.investigationsHeld }),
     ...(options.jevHeld === undefined ? {} : { jevHeld: options.jevHeld }),
-    guard: settings => {
-      guardSettings.push(settings);
-      return {
-        decide: async () => {
-          throw new Error('the sweep asks the decision tree, never one choice');
-        },
-        judge: async set => {
-          guarded.push(set.snapshot);
-          judged.push(set);
-          const script = options.guard ?? [JEV_SKIP];
-          const next = script[Math.min(guardCall, script.length - 1)] as JevScript | Error;
-          guardCall += 1;
-          if (next instanceof Error) throw next;
-          return scriptedJudgement(next, set);
-        },
-      };
-    },
+    guard:
+      options.guardPort ??
+      (settings => {
+        guardSettings.push(settings);
+        return {
+          decide: async () => {
+            throw new Error('the sweep asks the decision tree, never one choice');
+          },
+          judge: async set => {
+            guarded.push(set.snapshot);
+            judged.push(set);
+            const script = options.guard ?? [JEV_SKIP];
+            const next = script[Math.min(guardCall, script.length - 1)] as JevScript | Error;
+            guardCall += 1;
+            if (next instanceof Error) throw next;
+            return scriptedJudgement(next, set);
+          },
+        };
+      }),
     evidence: {
       evidence: async sessionId =>
         await (options.evidence?.(sessionId) ?? Promise.resolve({ recentTurns: ['turn one'], paneTail: 'screen' })),
