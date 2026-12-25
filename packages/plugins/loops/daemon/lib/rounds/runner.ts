@@ -584,10 +584,9 @@ export class RoundRunner {
         current = { ...entry, built };
       }
       const move = JSON.parse(built) as { moved: boolean; reason?: string };
-      // The small notes are counted from the ledger at the moment of telling: the stored message never carries them (an older build refuses a row with a key it does not know).
+      // Read at the moment of telling, never stored (an older build refuses a row with a key it does not know): the small notes from the ledger, where the work lives from git.
       const small = async () => smallNotesOf((await readRoundLedger(this.deps.rounds, entry, undefined)).rounds).length;
       const told = await this.deps.elsewhere?.passWords(entry, message.sha, move);
-      // Where the work lives is read from git at the moment of telling, and never stored: a stored row carries no key an older build does not know.
       const placed = async () => await readPlacement(this.deps, entry.task, message.sha);
       text = told ?? this.passText(entry, move, message, await small(), await placed());
     }
@@ -1503,6 +1502,7 @@ export class RoundRunner {
     trip?: BreakerTrip,
   ): Promise<StepOutcome> {
     const before = await this.deps.rounds.latestRoundMeta(run.task);
+    const wake = reason === this.deps.elsewhere?.gone; // nobody asked for the end of an old loop: its lead is woken
     const at = (before: RoundMeta | undefined): Pick<OutboxEntry, 'round' | 'visit' | 'terminal' | 'recipient'> => ({
       round: before?.n ?? 0,
       visit: before?.visit ?? 0,
@@ -1515,7 +1515,7 @@ export class RoundRunner {
             {
               ...at(before),
               kind: `end:${state}`,
-              message: { type: 'text', text: `Rounds ended (${state}): ${reason}.`, note: true, wake: false },
+              message: { type: 'text', text: `Rounds ended (${state}): ${reason}.`, note: true, wake },
             },
           ]
         : [tripLine(at(before), trip)];
