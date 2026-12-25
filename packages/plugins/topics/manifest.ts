@@ -33,6 +33,8 @@ export default definePlugin({
     // An item and its topic together: only where both run. How a task and a topic meet is the Board's (`tasks-topics.md`).
     { id: 'agenda-topics', text: 'instructions/agenda-topics.md', when: { role: 'lead', withPlugin: 'agenda' } },
     { id: 'topics', text: 'instructions/topics.md', when: { role: 'lead' } },
+    // WHEN unfinished work is written down. With the agenda on, its own texts say so.
+    { id: 'topics-chat', text: 'instructions/topics-chat.md', when: { role: 'lead', withoutPlugin: 'agenda' } },
   ],
 
   actions: {
