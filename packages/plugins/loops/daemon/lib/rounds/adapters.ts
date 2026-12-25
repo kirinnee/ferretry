@@ -58,6 +58,7 @@ const REVIEW_TAGS = ['security', 'data'] as const;
 export const factsOf = (view: TaskView): TaskFacts => {
   const work = view.work;
   const triage = work?.triage;
+  const clearTiny = tinyAndClear(triage);
   const deadline = work?.deadline === undefined ? undefined : Date.parse(work.deadline);
   return {
     task: view.id,
@@ -69,7 +70,9 @@ export const factsOf = (view: TaskView): TaskFacts => {
     size: triage?.size,
     risk: triage?.risk.level,
     reviewTags: REVIEW_TAGS.filter(tag => triage?.risk.tags.includes(tag) === true),
-    judgedTiny: tinyAndClear(triage) && view.history.some(event => event.type === 'triaged'),
+    quick: triage?.quick === true,
+    clearTiny,
+    triaged: clearTiny && view.history.some(event => event.type === 'triaged'),
     performance:
       triage?.performance === undefined
         ? undefined

@@ -29,6 +29,13 @@ export const SHORT_PLANS = defineState({
   schema: ShortPlanSchema,
 });
 
+/** The lines of the text that still hold a place of the form (`<...>`) nobody filled in: each as it stands, once. */
+export const unfilledLines = (text: string): readonly string[] => {
+  const places = [...tinyPlanForm().matchAll(/<[^<>\n]+>/gu)].map(found => found[0]);
+  const lines = text.split('\n').map(line => line.trim());
+  return [...new Set(lines.filter(line => places.some(place => line.includes(place))))];
+};
+
 /** What a tiny task's lead writes into a file: the wish, what says it is done, and the one command that checks it. */
 export const tinyPlanForm = (): string =>
   [

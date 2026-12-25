@@ -11,6 +11,7 @@ import {
   RoundTaskSchema,
   readMakeSpec,
   tinyPlanForm,
+  unfilledLines,
 } from '../../../contract/index.ts';
 import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
 import { type LoopCaller, callerKey } from '../caller.ts';
@@ -20,7 +21,7 @@ import { clip } from '../rounds/lead-words.ts';
 import { LoopsStoreError } from '../store.ts';
 import type { BookStore } from './book-store.ts';
 import { type ReadPlan, planOf, shownOnlyOnGitHub } from './plan.ts';
-import { type ShortPlans, TINY_MOVES, boardHasPlan, isTiny, withShortPlan } from './short-plan.ts';
+import { type ShortPlans, boardHasPlan, isLoopNotMoving, isTiny, withShortPlan } from './short-plan.ts';
 import { commitRef } from './tries.ts';
 import type { LoopFerrets, PassWords, Tries } from './ports.ts';
 
@@ -31,14 +32,20 @@ export interface StartDeps {
   readonly limits: Pick<RoundLimits, 'gate'>;
   readonly commands: Pick<RoundCommands, 'reaches'>;
   /** Where a tiny task's three lines are kept. */
-  readonly plans: Pick<ShortPlans, 'put'>;
+  readonly plans: Pick<ShortPlans, 'put' | 'read'>;
   readonly nowMs: () => number;
   readonly kick: () => void;
 }
 
+const LINES_NOT_TAKEN = 'the loop goes on with its first lines; the new ones were not taken';
+
+/** What a task nobody judged tiny is told: the way back to a plan the Board takes (it allows it from the work stage for a task with no plan). */
+const notJudgedWords = (task: string): string =>
+  `${task} was never judged tiny (nobody triaged it), so it takes its plan from the Board and --plan is not for it: ${SHOWN_COMMANDS.taskToSpec(task)}, then write the plan as for any task`;
+
 /** What a tiny task with no plan is told: the three lines to copy into a file, and the same command with that file. */
 const noPlanWords = (task: string): string =>
-  `${task} is a tiny task and has no plan yet. Copy these three lines into a file, fill them in, then start again with the same command and the file added (${SHOWN_COMMANDS.roundStart(task)} --plan <file>):\n${tinyPlanForm()}`;
+  `${task} is a tiny task and has no plan yet. Copy these three lines into a file, fill them in, then start again with the same command and the file added (${SHOWN_COMMANDS.roundStart(task)} --plan <file>):\n${tinyPlanForm()}\nAdd the line "- check: <name on GitHub>" under Built check if a ferret shall merge it; otherwise the owner merges.`;
 
 const refused = (status: 400 | 403 | 404 | 409 | 422 | 503, code: string, words: string): ApiError =>
   new ApiError(status, words, code);
@@ -98,16 +105,28 @@ export class RebuildStart {
       throw refused(422, 'invalid', `${task} is in ${seen.stage ?? 'no stage'}: a loop runs in the work stage`);
     // A tiny task's three lines count from here on; they are written only once everything else is settled, and never over a run that is going.
     const given = request.plan;
-    const tiny = isTiny(seen);
+    // `clear`: the Board's own test, asked at every look. `judged` adds that somebody triaged it, which is asked ONLY here, where lines are
+    // first taken: a kept file proves it was true then, and the history a view holds is a window that may have lost the event since.
+    const clear = isTiny(seen);
+    const kept = clear && !boardHasPlan(seen) && seen.specMarkdown !== undefined;
+    const judged = clear && (kept || seen.triaged);
     if (given !== undefined) {
-      if (!tiny)
+      if (!clear)
         throw refused(
           422,
           'invalid',
-          `${task} is not judged a tiny task (nobody triaged it as tiny, low risk, no review tag), so it takes its plan from the Board: triage it first, or write a plan the usual way, and leave --plan out`,
+          `${task} is not a tiny task (tiny, low risk, no risk tag), so it takes its plan from the Board: leave --plan out`,
         );
       if (boardHasPlan(seen))
         throw refused(422, 'invalid', `${task} has a plan on the Board, and that one wins: leave --plan out`);
+      if (!judged) throw refused(422, 'invalid', notJudgedWords(task));
+      const open = unfilledLines(given);
+      if (open.length > 0)
+        throw refused(
+          422,
+          'invalid',
+          `the three lines of ${task} are not filled in: ${open.join(' | ')}. Replace each place in angle brackets with your own words`,
+        );
       const read = readMakeSpec(given);
       if (!read.ok)
         throw refused(
@@ -119,10 +138,8 @@ export class RebuildStart {
     const running = given !== undefined && (await runs.get(task))?.state === 'active';
     const facts = given === undefined || running ? seen : withShortPlan(seen, given);
     const plan = planOf(facts);
-    const problems = plan.ok ? [] : tiny && facts.specMarkdown === undefined ? [noPlanWords(task)] : [...plan.error];
-    // Marked tiny but never judged: the way to a loop is a judgement, or a plan.
-    if (!plan.ok && !tiny && seen.size === 'tiny')
-      problems.push('nobody has judged it tiny: triage it (size tiny, risk low), or write a plan the usual way');
+    const noPlan = clear && facts.specMarkdown === undefined;
+    const problems = plan.ok ? [] : noPlan ? [judged ? noPlanWords(task) : notJudgedWords(task)] : [...plan.error];
     if (!commands.reaches(lead, request.folder))
       problems.push(`${request.folder} is not ${lead}'s work folder or inside it`);
     const { builder, reviewers, verifier } = request.runtimes;
@@ -147,7 +164,9 @@ export class RebuildStart {
     if (!started && row.state === 'active' && row.lead !== lead)
       throw refused(409, 'conflict', `${task} is already on a loop under ${row.lead}`);
     kick();
-    return row;
+    // A second start with other lines is no change: the answer says so, and is not stored.
+    const first = running ? await plans.read(task) : undefined;
+    return first !== undefined && first.text !== given ? { ...row, reason: LINES_NOT_TAKEN } : row;
   }
 }
 
@@ -206,8 +225,8 @@ export const passWords =
       plan?.ok === true && plan.value.checks.length === 0 ? ' No check was run on it, a reviewer only read it.' : '';
     const moved = board.moved
       ? 'The task is built.'
-      : board.reason === TINY_MOVES
-        ? `The loop does not move the task: ${TINY_MOVES}.`
+      : isLoopNotMoving(board.reason)
+        ? `The loop does not move the task: ${board.reason ?? ''}.`
         : `NOT built (${clip(board.reason ?? 'the Board said no', 50)}): move it yourself.`;
     return `The loop passed (round ${String(entry.round)}). Take its ONE commit: ${take}.${unchecked} ${moved} Nothing is pushed: push ONCE, after the last plan.${plan?.ok === true ? afterThePush(plan.value) : ''}${where}`;
   };

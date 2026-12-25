@@ -30,12 +30,16 @@ export interface TaskFacts {
   readonly size: 'tiny' | 'small' | 'medium' | 'large' | undefined;
   readonly risk: 'low' | 'medium' | 'high' | undefined;
   readonly reviewTags: readonly ReviewTag[];
+  /** The Board's own test of a tiny task (`tinyAndClear`): tiny, low risk, no risk tag, no emergency, no discovery, no blocking assumption. Cheap and stable: asked at every look. */
+  readonly clearTiny: boolean;
   /**
-   * Somebody judged it tiny: the Board's own test (`tinyAndClear`) holds AND its history holds a `triaged` event. Size and risk alone
-   * are not enough: the Board writes size tiny and risk low also on a task nobody judged, when a ferret simply starts or claims it.
-   * The history in a view is a window of the newest events: when `triaged` has left it the answer is no, the safe side.
+   * Somebody JUDGED it (its history holds a `triaged` event) and it is clearly tiny. Size and risk alone are not enough: the Board writes
+   * size tiny and risk low also on a task nobody judged, when a ferret simply starts or claims it. A view holds only the newest events, so
+   * this is asked ONLY where three lines are first taken (the start), never at a look: a kept plan file proves it was true then.
    */
-  readonly judgedTiny: boolean;
+  readonly triaged: boolean;
+  /** The Board's own mark `quick` (no spec step): such a task finishes by itself when its ferret is done. */
+  readonly quick: boolean;
   /** The triage's ranked performance parameters as they were written, or `undefined` when it ranked none. */
   readonly performance: { readonly params: readonly string[]; readonly mode: 'absolute' | 'felt' } | undefined;
   readonly specMarkdown: string | undefined;

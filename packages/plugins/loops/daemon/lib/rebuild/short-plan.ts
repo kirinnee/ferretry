@@ -10,17 +10,24 @@ import type { RoundBoard, TaskFacts } from '../rounds/ports.ts';
 
 /** Starts the digest of a short plan: it names no version of the Board's, so nothing may read a version from it. */
 const SHORT_DIGEST = 'short:';
-/** Why a pass of a tiny task is not moved by the loop: `passWords` says it without "move it yourself". */
+/**
+ * Why a pass of a tiny task is not moved by the loop: `passWords` says it without "move it yourself". True of a task with the Board's
+ * mark `quick` alone; one the owner let begin with "just do it" is moved by its ferret.
+ */
 export const TINY_MOVES = 'a tiny task moves by itself when you finish it';
+export const OWNER_GO_MOVES = 'it was let begin with "just do it", so its ferret moves it with fy task stage';
+
+/** The reasons after which the lead is told the loop does not move the task, instead of "move it yourself". */
+export const isLoopNotMoving = (reason: string | undefined): boolean =>
+  reason === TINY_MOVES || reason === OWNER_GO_MOVES;
 
 const isShortDigest = (digest: string | undefined): boolean => digest?.startsWith(SHORT_DIGEST) === true;
 
 /**
- * Judged tiny by somebody (`TaskFacts.judgedTiny`): the only task that may be built by three lines nobody was asked about. A task
- * the Board merely marked tiny when a ferret started or claimed it does not count, and neither does one whose `triaged` event has
- * left the window of history it is read from: that is the safe side, and the lead gets the ordinary refusal.
+ * Tiny by the Board's own test, the one thing a look asks (`TaskFacts.clearTiny`). Whether somebody judged it (`triaged`) is asked only
+ * where three lines are first taken: the history a view holds is a window of the newest events, so a running loop must never depend on it.
  */
-export const isTiny = (facts: Pick<TaskFacts, 'judgedTiny'>): boolean => facts.judgedTiny;
+export const isTiny = (facts: Pick<TaskFacts, 'clearTiny'>): boolean => facts.clearTiny;
 
 /** The plan stands on the Board itself (a short plan put in by this door does not count). */
 export const boardHasPlan = (facts: Pick<TaskFacts, 'specMarkdown' | 'specDigest'>): boolean =>
@@ -61,8 +68,11 @@ export class ShortPlans {
         return plan === undefined ? facts : withShortPlan(facts, plan.text);
       },
       // The Board knows no version of a short plan, so asking it would throw and leave the pass owed for ever.
-      built: async (task, sha, spec) =>
-        isShortDigest(spec) ? { moved: false, reason: TINY_MOVES } : await board.built(task, sha, spec),
+      built: async (task, sha, spec) => {
+        if (!isShortDigest(spec)) return await board.built(task, sha, spec);
+        const facts = await board.facts(task);
+        return { moved: false, reason: facts?.quick === true ? TINY_MOVES : OWNER_GO_MOVES };
+      },
     };
   }
 }

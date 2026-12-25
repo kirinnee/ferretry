@@ -94,7 +94,7 @@ mkdir -p "${proof_home}/work"
 # 4. What each section is, from its own file: its first line is the marker, `when` is read off the manifest.
 board_marker="$(head -n1 packages/plugins/board/instructions/board.md)"
 notify_marker="$(head -n1 packages/plugins/agenda/instructions/notify.md)"
-asks_marker="$(head -n1 packages/core/asks/instructions/asks.md)"
+asks_marker="$(head -n1 packages/core/asks/instructions/agenda.md)"
 rm_marker="$(head -n1 packages/plugins/claude-code/instructions/rm.md)"
 jobs_marker=""
 [ -f packages/plugins/terminals/instructions/jobs.md ] && jobs_marker="$(head -n1 packages/plugins/terminals/instructions/jobs.md)"
