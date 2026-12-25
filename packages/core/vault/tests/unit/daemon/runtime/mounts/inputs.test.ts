@@ -303,6 +303,74 @@ describe('the input routes: a deliver that needs more than the route’s own per
   });
 });
 
+describe('the input routes: a card of many secrets, and the ways its press fails', () => {
+  const allow: CallerGovernance['decide'] = () => ({ allowed: true, refusal: 'granted' });
+  const VALUE = 'made-up-value-0001';
+  const press = {
+    deliveryId: typed.deliveryId,
+    observedDigest: DIGEST,
+    fields: [{ field: 'a', padded: padInputValue(VALUE) }],
+    submit: false,
+  };
+  const setOf = (over: Record<string, unknown> = {}) =>
+    serviceOf({ targetOf: () => ({ kind: 'secrets', key: 'set' }), ...over });
+
+  it('should refuse a refused unlock before the service is asked, spend nothing, and say no value', async () => {
+    const spent = { fresh: 0 };
+    const { service, seen } = setOf();
+    const standing = governedDevice(
+      demand =>
+        demand.capability === 'secrets' && demand.axis === 'configure'
+          ? { allowed: false, refusal: 'step-up-required' }
+          : { allowed: true, refusal: 'granted' },
+      spent,
+    );
+
+    const response = await inputRequestRoutes(service)[DELIVER](callOf(standing, press));
+
+    should(response.status).equal(403);
+    should(json(response).code).equal('grant_step_up_required');
+    should(response.body).not.containEql(VALUE);
+    should(seen.deliver).eql([]);
+    should(spent.fresh).equal(0);
+  });
+
+  it('should answer an expired card in words with no value, once, and not hand the value on', async () => {
+    const spent = { fresh: 0 };
+    const { service } = setOf({
+      deliver: async () => {
+        throw new InputRequestError('gone', 'the request is already expired');
+      },
+    });
+
+    const response = await inputRequestRoutes(service)[DELIVER](callOf(governedDevice(allow, spent), press));
+
+    should(response.status).be.aboveOrEqual(400);
+    should(json(response).code).equal('gone');
+    should(response.body).not.containEql(VALUE);
+    should(response.body).not.containEql(padInputValue(VALUE));
+  });
+
+  it('should spend one proof for the whole press of many rows, however many rows it wrote', async () => {
+    const spent = { fresh: 0 };
+    const { service, seen } = setOf();
+
+    await inputRequestRoutes(service)[DELIVER](
+      callOf(governedDevice(allow, spent), {
+        ...press,
+        fields: [
+          { field: 'a', padded: padInputValue(VALUE) },
+          { field: 'b', padded: padInputValue(VALUE) },
+          { field: 'c', padded: padInputValue(VALUE) },
+        ],
+      }),
+    );
+
+    should(seen.deliver?.length).equal(1);
+    should(spent.fresh).equal(1);
+  });
+});
+
 describe('the input routes: looking at a card’s target again', () => {
   const allow: CallerGovernance['decide'] = () => ({ allowed: true, refusal: 'granted' });
 

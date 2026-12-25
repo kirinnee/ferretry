@@ -164,6 +164,35 @@ describe('the card of many secrets', () => {
     expect(root.querySelector('[data-input-row="b"] input[type="password"]')).not.toBeNull();
   });
 
+  it('should keep the same press id after a lost answer, and take a new one after the daemon refused', async () => {
+    const lost = Object.assign(new Error('the carrier closed'), { status: 0, code: 'carrier_closed', carrier: true });
+    const refused = Object.assign(new Error('refused'), { status: 403, code: 'forbidden' });
+    const failures = [lost, refused];
+    const ids: string[] = [];
+    const rig = recordingClient(async (route, init) => {
+      if (!route.endsWith('/deliver')) return {};
+      ids.push((init as { body?: { deliveryId?: string } } | undefined)?.body?.deliveryId ?? '');
+      throw failures[ids.length - 1] ?? refused;
+    });
+    const mounted = await mount(
+      <InputCard client={rig.client} embedded now={NOW} onDone={() => undefined} request={setRequest()} />,
+    );
+    await settle();
+    const root = mounted.container;
+
+    for (let press = 0; press < 3; press += 1) {
+      await typeInto(q(root, '[data-input-field="a"]'), ALPHA);
+      await click(q(root, '[data-input-send]'));
+      await settle();
+      // Whatever the way it failed, the box is empty and the value is nowhere in the page.
+      expect(q<HTMLInputElement>(root, '[data-input-field="a"]').value).toBe('');
+      expect(root.innerHTML).not.toContain(ALPHA);
+    }
+
+    expect(ids[0]).toBe(ids[1]);
+    expect(ids[2]).not.toBe(ids[1]);
+  });
+
   it('should keep the card open and ask the host to read it again when the daemon says some rows are not saved', async () => {
     const { mounted, refreshed, done } = await card(setRequest(), () => ({
       id: REQUEST_ID,

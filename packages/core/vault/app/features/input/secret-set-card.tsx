@@ -26,6 +26,13 @@ export const SET_PROMISE = 'Goes straight to the Vault. The ferret is not shown 
 /** A help, not a protection: a plain answer goes to the ferret whatever it is called. */
 const ASKS_FOR_A_SECRET = /pass(word|phrase)|secret|token|api.?key/iu;
 const SECRET_HELP = 'This is a plain answer and the ferret reads it. A password belongs in a secret row.';
+/** A failure the daemon ANSWERED (a status of 400 or more and a machine code) is final; a dropped connection is not an answer. */
+function daemonAnswered(cause: unknown): boolean {
+  if (typeof cause !== 'object' || cause === null) return false;
+  const { status, code, carrier } = cause as Record<string, unknown>;
+  return carrier !== true && typeof status === 'number' && status >= 400 && typeof code === 'string';
+}
+
 export const READS_TAG = 'The ferret reads this answer.';
 const ANY_SITE_NOTE = 'It may be used with any site. Limit it in Settings › Secrets.';
 const MACHINE_NOTE = 'Every ferret on this computer can use it.';
@@ -144,7 +151,7 @@ export function SecretSetCard({ request, client, agentName, onDone, onRefresh, o
     } catch (cause) {
       const text = inputFailure(cause, 'secret').text;
       // A refusal the daemon gave is final for that press: the next press is a new one. A lost answer keeps its id.
-      if (!/network|fetch|timeout|abort/iu.test(text)) pending.current = null;
+      if (daemonAnswered(cause)) pending.current = null;
       setFailure(text);
       onHold?.(false);
       onRefresh?.();

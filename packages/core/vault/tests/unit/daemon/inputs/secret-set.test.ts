@@ -117,24 +117,28 @@ describe('a card of many secrets', () => {
       OWNER,
     );
     should(w.writes.length).equal(1);
+    // A store that REMEMBERS what the first press wrote.
+    EXISTING.add('DEMO_ALPHA');
 
     const again = await w.pending();
-    const second = await w.service.deliver(
-      SESSION,
-      again.id,
-      w.send(again, {
-        submit: false,
-        // 'a' is sent again on purpose: it is already written and must not be written a second time.
-        fields: [
-          { field: 'a', padded: padded(VALUES.a) },
-          { field: 'd', padded: padded(VALUES.d) },
-          { field: 'region', padded: padded('US') },
-          { field: 'note', padded: padded('use the small plan') },
-        ],
-        replace: ['d'],
-      }),
-      OWNER,
-    );
+    const second = await w.service
+      .deliver(
+        SESSION,
+        again.id,
+        w.send(again, {
+          submit: false,
+          // 'a' is sent again on purpose: it is already written and must not be written a second time.
+          fields: [
+            { field: 'a', padded: padded(VALUES.a) },
+            { field: 'd', padded: padded(VALUES.d) },
+            { field: 'region', padded: padded('US') },
+            { field: 'note', padded: padded('use the small plan') },
+          ],
+          replace: ['d'],
+        }),
+        OWNER,
+      )
+      .finally(() => EXISTING.delete('DEMO_ALPHA'));
 
     should(second.state).equal('delivered');
     const byId = new Map((second.results ?? []).map(each => [each.id, each.status]));
