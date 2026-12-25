@@ -89,14 +89,26 @@ const feedPanel = ({ feed }: PanelProps & { readonly feed?: unknown }) => {
   });
   return null;
 };
-const chatPanel = ({ ferret }: PanelProps & { readonly ferret?: unknown }) => (
-  <div data-testid="real-chat" data-ferret={String(ferret)}>
-    <textarea data-testid="box" />
-    <button type="button" data-testid="allow" onClick={() => pressed.push(String(ferret))}>
-      Allow
-    </button>
-  </div>
-);
+/** Makes the open chat WRITE: its own tree changes while the feed says the same rows (a ferret answering word by word). */
+let chatWrite: (() => void) | undefined;
+function ChatPanel({ ferret }: PanelProps & { readonly ferret?: unknown }) {
+  const [written, setWritten] = useState(0);
+  useEffect(() => {
+    chatWrite = () => setWritten(count => count + 1);
+    return () => {
+      chatWrite = undefined;
+    };
+  }, []);
+  return (
+    <div data-testid="real-chat" data-ferret={String(ferret)} data-written={written}>
+      <textarea data-testid="box" />
+      <button type="button" data-testid="allow" onClick={() => pressed.push(String(ferret))}>
+        Allow
+      </button>
+    </div>
+  );
+}
+const chatPanel = ChatPanel;
 const pressed: string[] = [];
 
 const manifest = manifestOf('facetest', {
@@ -182,6 +194,23 @@ describe('with no face chosen', () => {
     await pass(10_000);
     process.stderr.write(`LOOP draws in 10 s: ${seen.renders - before}\n`);
     // THE GUARD that stays: a look on and nothing changing is a few draws in 10 s, never hundreds (the old feed said the same rows at every draw: no end).
+    expect(seen.renders - before).toBeLessThanOrEqual(20);
+  }, 30_000);
+
+  test('an open chat that WRITES for 10 s (the feed saying the same rows) does not make the stage draw again and again', async () => {
+    lookStore.choose(FACE);
+    await open();
+    await interact(calm);
+    await pass(300);
+    await interact(() => frame().onParts?.(parts(2)));
+    await pass(300);
+    const before = seen.renders;
+    for (let beat = 0; beat < 100; beat += 1) {
+      await interact(() => chatWrite?.());
+      await pass(100);
+    }
+    process.stderr.write(`LOOP draws in 10 s while the chat writes: ${seen.renders - before}\n`);
+    expect(chatWrite).toBeDefined();
     expect(seen.renders - before).toBeLessThanOrEqual(20);
   }, 30_000);
 
