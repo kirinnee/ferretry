@@ -6,7 +6,15 @@
 import { type ApplyingAnswer, AskIdSchema, type AsksApiV2, clipAtWord, isOwner } from '@ferretry/core-asks/contract/v2';
 import { type FerretsApi, FerretIdSchema } from '@ferretry/core-ferrets/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
-import type { BoardProjectId, RoundRolesSource, Task, TaskId, WorkStageRequest } from '../contract/index.ts';
+import {
+  type BoardProjectId,
+  formatTaskRef,
+  MAX_TASK_NOTE_LENGTH,
+  type RoundRolesSource,
+  type Task,
+  type TaskId,
+  type WorkStageRequest,
+} from '../contract/index.ts';
 import { GitChangeRead } from './adapters/change-read.ts';
 import { AsksSpecTopics } from './adapters/spec-topics.ts';
 import { UnreviewedAsks } from './adapters/unreviewed-asks.ts';
@@ -99,7 +107,7 @@ const changeWords = (change: RealChange): string => {
   ].join('\n');
 };
 
-/** The names behind {@link changeWords}, for the task's history; `undefined` when there are none. */
+/** The names behind {@link changeWords}, for the task's history, cut to what a note holds; `undefined` when there are none. */
 const changeNote = (change: RealChange): string | undefined => {
   if (change.kind !== 'read') return undefined;
   const parts = [
@@ -109,7 +117,9 @@ const changeNote = (change: RealChange): string | undefined => {
     ['other commits', change.others.map(shortSha)],
   ] as const;
   const said = parts.flatMap(([what, names]) => (names.length === 0 ? [] : [`${what}: ${named(names)}`]));
-  return said.length === 0 ? undefined : `what the owner is asked about: ${said.join('; ')}`;
+  return said.length === 0
+    ? undefined
+    : `what the owner is asked about: ${said.join('; ')}`.slice(0, MAX_TASK_NOTE_LENGTH);
 };
 
 export interface UnreviewedNeeds {
@@ -157,7 +167,13 @@ export function unreviewedWiring(needs: UnreviewedNeeds) {
       const linked =
         lost.length === 0 ? '' : `Linked to it, but not found in its folder: ${plural(lost.length, 'commit')}.`;
       const names = changeNote(change);
-      if (names !== undefined) await needs.note(task.id, names, `board.names.${entry}`);
+      // The names are an extra: a note that cannot be written never keeps the question from the owner.
+      if (names !== undefined)
+        await needs
+          .note(task.id, names, `board.names.${entry}`)
+          .catch((error: unknown) =>
+            needs.warn(`the names of what changed are not in the history of ${formatTaskRef(task)}: ${String(error)}`),
+          );
       await asks.raise(entry, {
         task,
         topic: await topicOf(task),
