@@ -37,6 +37,7 @@ main() {
   stopped=no
   off=no
   said="Nothing was changed."
+  meanwhile="Ferretry was started meanwhile (any fy command in another terminal does that). Close it, then run this line again"
   scratch="$(mktemp -d)"
   trap finish EXIT
   # Ctrl-C or a closed terminal at any point: still through `finish`, and never called done.
@@ -149,12 +150,26 @@ stop_ferretry() {
   touch "${scratch}/stopped"
 }
 
+# A daemon of this folder that lives, also one that is only starting: it says so in `run/` once it is up, seconds after it began
+# to change other files. Known by its program and its folder, so one of another FY_HOME is not meant. Looked at, never ended.
+is_starting() {
+  while IFS= read -r link; do
+    theirs="" their_user=""
+    while IFS= read -r -d '' pair; do
+      case "${pair}" in FY_HOME=*) theirs="${pair#FY_HOME=}" ;; HOME=*) their_user="${pair#HOME=}" ;; esac
+    done 2>/dev/null <"${link%/exe}/environ" || true
+    [ "$(readlink -m "${theirs:-${their_user}/.ferretry}")" != "${home}" ] || return 0
+  done < <(find /proc/[0-9]*/exe \( -lname '*/fyd' -o -lname '*/.fyd-wrapped' \) 2>/dev/null || true)
+  return 1
+}
+
 # `run/` changes at every start and stop of the daemon: this sees one that came and went, and one that does not answer yet.
+# By the change time, not the write time: a daemon that takes its lock only sets the rights of that file.
 # One that starts this very moment writes there a little later, so the look waits for it.
 still_stopped() {
   sleep 3
-  if is_running || [ -n "$(find "${home}/run" -newer "${scratch}/stopped" 2>/dev/null)" ]; then
-    fail "Ferretry was started meanwhile (any fy command in another terminal does that). Close it, then run this line again"
+  if is_running || is_starting || [ -n "$(find "${home}/run" -newercm "${scratch}/stopped" 2>/dev/null)" ]; then
+    fail "${meanwhile}"
   fi
 }
 
@@ -298,8 +313,13 @@ back() {
   mv -T "${home}" "${aside}"
   said="Your newer data is at ${aside}, the older data at ${second}: rename one of them to ${home}, then run fy daemon restart"
   mv -T "${second}" "${home}"
-  said="You are back. What you did since the copy is kept in ${aside}. Some ferrets may be stopped: fy ps shows them, fy resume <name> wakes one"
   sync -f "${home}" || true
+  # One that began before the renames may show only now, and it can be the newer version on the older data. The folders stay as
+  # they are, it runs in one of them. The copy was not touched, so the next run starts from clean older data.
+  said="The older version and the older data are in place, but another Ferretry was already using them. The copy ${copy} is untouched, and what you did since it is kept in ${aside}"
+  sleep 3
+  if is_running || is_starting; then fail "${meanwhile}"; fi
+  said="You are back. What you did since the copy is kept in ${aside}. Some ferrets may be stopped: fy ps shows them, fy resume <name> wakes one"
 }
 
 main "$@"

@@ -6,6 +6,7 @@
 import { afterEach, describe as describeAnywhere, expect, test as testAnywhere } from 'bun:test';
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   linkSync,
   mkdirSync,
@@ -29,7 +30,7 @@ const test = testAnywhere.skipIf(process.platform !== 'linux');
 const SCRIPT = join(import.meta.dir, '..', 'nix-update.sh');
 const BASH = Bun.which('bash') ?? '/bin/bash';
 const REAL_TOOLS =
-  'awk basename cat cmp cut date df dirname du find flock grep ln mkdir mktemp mountpoint mv readlink rm sed sort tail touch tty uname'.split(
+  'awk basename cat chmod cmp cut date df dirname du find flock grep ln mkdir mktemp mountpoint mv readlink rm sed sort tail touch tty uname'.split(
     ' ',
   );
 
@@ -133,6 +134,19 @@ const machine = (made: Machine = {}) => {
       *pane_tty*) echo '${made.paneTty ?? '/dev/pts/none'}' ;;
       *kill-server) rm -f '${root}/ferrets' ;;
     esac`,
+  );
+  // A daemon in its first seconds: its program runs, and nothing is in `run/` yet. The first word names another folder it serves.
+  // It is a shell under the daemon's name that waits at an empty pipe, and ends by itself once this case's folder is gone.
+  const daemon = join(root, 'fyd');
+  const pipe = join(root, 'pipe');
+  copyFileSync(BASH, daemon);
+  chmodSync(daemon, 0o755);
+  Bun.spawnSync(['mkfifo', pipe]);
+  stub(
+    'start-a-daemon',
+    `[ -z "\${1:-}" ] || export FY_HOME="$1"
+    '${daemon}' -c 'exec 3<>"$0"; while [ -e "$0" ]; do read -r -t 0.1 _ <&3; done' '${pipe}' </dev/null >/dev/null 2>&1 &
+    until [ "$(readlink "/proc/$!/exe")" = '${daemon}' ]; do :; done`,
   );
   if (made.freeKb !== undefined) stub('df', `printf 'h\\nd 1 1 ${String(made.freeKb)} 1%% /\\n'`);
 
@@ -310,6 +324,30 @@ describe('update', () => {
     expect(ran.code).toBe(1);
     expect(ran.err).toContain('Ferretry was started meanwhile');
     expect(it.program()).toBe('old');
+  });
+
+  test('a daemon that is only starting while the data is copied, with nothing in run/ yet: no update, no good copy', () => {
+    const it = machine({ before: { 'tar -C': 'start-a-daemon' } });
+    const ran = it.run(['update']);
+    expect(ran.code).toBe(1);
+    expect(ran.err).toContain('Ferretry was started meanwhile');
+    expect(it.program()).toBe('old');
+    expect(it.beside().filter(name => /-before-.*\d$/u.test(name))).toEqual([]);
+  });
+
+  test('a daemon that took its lock and is gone again: seen by the change time of the lock file', () => {
+    const it = machine({ before: { 'fy daemon status': 'chmod 600 "$HOME/.ferretry/run/daemon.lock"' } });
+    writeFileSync(join(it.home, 'run/daemon.lock'), '');
+    const ran = it.run(['update']);
+    expect(ran.code).toBe(1);
+    expect(ran.err).toContain('Ferretry was started meanwhile');
+    expect(it.program()).toBe('old');
+  });
+
+  test('a daemon of another folder that starts meanwhile does not stand in the way', () => {
+    const it = machine({ before: { 'tar -C': 'start-a-daemon /somewhere/else' } });
+    expect(it.run(['update']).code).toBe(0);
+    expect(it.program()).toBe('new');
   });
 
   test('Ferretry was off before: it is not started', () => {
@@ -533,6 +571,29 @@ describe('back', () => {
     expect(ran.err).toContain(started);
     expect(it.data()).toBe('new data');
     expect(it.beside().some(name => name.includes('-newer-'))).toBe(false);
+  });
+
+  test('a daemon that is only starting before the folders are renamed: nothing is renamed', () => {
+    const it = updated({ before: { 'nix profile rollback': 'start-a-daemon' } });
+    const ran = it.run(['back'], '\n');
+    expect(ran.code).toBe(1);
+    expect(ran.err).toContain(started);
+    expect(it.data()).toBe('new data');
+    expect(it.beside().some(name => name.includes('-newer-'))).toBe(false);
+  });
+
+  test('a daemon that shows only after the renames: nobody is told they are back, and no folder is moved again', () => {
+    const it = updated();
+    it.wrapMove('start-a-daemon');
+    const ran = it.run(['back'], '\n');
+    expect(ran.code).toBe(1);
+    expect(ran.err).toContain(started);
+    expect(ran.err).toMatch(/NOT done\. The older version and the older data are in place, .* is untouched/u);
+    expect(ran.out + ran.err).not.toContain('You are back');
+    expect(it.data()).toBe('old data');
+    expect(it.data(it.beside().find(name => name.includes('-newer-')))).toBe('new data');
+    expect(it.data(it.beside().find(name => /-before-.*\d$/u.test(name)))).toBe('old data');
+    expect(touched(it.calls()).at(-1)).toBe('fy daemon restart');
   });
 
   test('a new home that appears between the two renames is never moved into, and nobody is told they are back', () => {
