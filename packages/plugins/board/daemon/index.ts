@@ -116,9 +116,9 @@ export default implementDaemon(manifest, {
       defs,
       // Any board write wakes the planner: a freed block or a new task may let something start.
       onChanged: () => kickPlanner(),
-      // Rounds are in use while Loops contributes its live round ferrets through `board.round-roles` (the same question as the gate of a skipped review asks): only then is a make spec refused for what the rounds cannot read.
+      // A plan is written for its task, not for a loop: what a loop has to read in it, the loop's own start says.
       rounds: {
-        inUse: () => ctx.hooks.contributions(RoundRoles).length > 0,
+        inUse: () => false,
         repositoryOf: projectRepository(() => ctx.uses.projects.current(), kernel),
       },
     });

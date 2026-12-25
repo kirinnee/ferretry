@@ -133,33 +133,27 @@ describe('what keeps the plan and the yes as they were', () => {
     return { answer, world };
   };
 
-  it('should ask the owner when the decision is "no", turned round by him, missing or unreadable, and with no decision store at all', async () => {
+  it('should take the plan at once whatever an older build kept about a loop, readable or not', async () => {
     for (const loops of [
       decidedAs('on', said('no')),
-      decidedAs('on', said('no', 'owner')),
       decidedAs('on'),
       decidedAs('unreadable'),
       decidedAs('off'),
       undefined,
     ]) {
       const { answer, world } = await asked(tiny(), loops);
-      should(answer.approval.state).equal('waiting-owner');
-      should(answer.approval.reasons.map(reason => reason.code)).deepEqual(['owner-idea']);
-      should(world.raised.approvals).have.length(1);
-      should((world.store.cards.get(F1) as Task).work?.stage).equal('spec');
+      should(answer.approval).containEql({ state: 'approved', approver: 'none' });
+      should(answer.approval.reasons).eql([
+        { code: 'tiny-with-loop', text: 'it is tiny, low risk and clear: its short plan is taken at once' },
+      ]);
+      should(world.raised.approvals).have.length(0);
     }
   });
 
-  it('should take the plan at once when a stored "loop: yes" stands and Loops is switched off later: the gate is off then, nothing stands still', async () => {
-    const { answer, world } = await asked(tiny(), decidedAs('off', said('yes')));
-    should(answer.approval).containEql({ state: 'approved', approver: 'none' });
-
-    const off = workWorld([atSpec(tiny())], { loops: decidedAs('off', said('yes')), roundsInUse: false });
-    const { approval } = await off.spec.write(F1, { markdown: THREE_LINES }, LEAD);
-    should(approval.reasons).eql([
-      { code: 'tiny-with-loop', text: 'it is tiny, low risk and clear: its short plan is taken at once' },
-    ]);
-    should((world.store.cards.get(F1) as Task).work?.stage).equal('work');
+  it('should ask the owner about what is never tiny, also when the triage calls it tiny', async () => {
+    const { answer, world } = await asked(tiny(), undefined, { title: 'Delete the old accounts' });
+    should(answer.approval.state).equal('waiting-owner');
+    should(world.raised.approvals).have.length(1);
   });
 
   it('should ask the owner when the task is not tiny, even with "loop: yes" (plan, yes, loop as ever)', async () => {
@@ -187,30 +181,5 @@ describe('what keeps the plan and the yes as they were', () => {
       const answer = await world.spec.write(F1, { markdown: THREE_LINES }, LEAD).catch(() => undefined);
       should(answer?.approval.reasons.map(reason => reason.code) ?? []).not.containEql('tiny-with-loop');
     }
-  });
-});
-
-describe('the owner turns the loop answer to yes while the plan of a tiny task waits for him', () => {
-  it('should take the item back and tell the one who turned the answer; its plan written again is taken at once, with no new item', async () => {
-    const loops = decidedAs('on', said('no'));
-    const world = workWorld([atSpec(tiny())], { loops, roundsInUse: true });
-    await world.spec.write(F1, { markdown: THREE_LINES }, LEAD);
-    // "loop: no": the owner is asked, as ever.
-    should(world.raised.approvals).have.length(1);
-
-    const turned = await world.spec.turnLoop(F1, LEAD, async () => {
-      loops.rows.set(F1, said('yes', 'owner'));
-    });
-
-    // The old item is taken back and, with the rule "tiny + loop yes", nothing asks him again: the one who turned the answer is told.
-    should(turned.notAsked).equal('write-again');
-    should(world.raised.approvals).have.length(1);
-    should((world.store.cards.get(F1) as Task).work?.stage).equal('spec');
-
-    // Its plan written again is taken at once, and no new item is raised.
-    const again = await world.spec.write(F1, { markdown: THREE_LINES }, LEAD);
-    should(again.approval).containEql({ state: 'approved', approver: 'none' });
-    should(world.raised.approvals).have.length(1);
-    should((world.store.cards.get(F1) as Task).work?.stage).equal('work');
   });
 });
