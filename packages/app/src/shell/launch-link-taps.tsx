@@ -13,8 +13,10 @@ import type { ShellRuntime } from './runtime.ts';
  * a pairing screen already open restarts for it (its arrival count moves) unless an exchange is running there.
  *
  * - A path the app's route table does not know opens nothing, and its fragment is never taken.
- * - THE SAME LINK AGAIN (a person taps twice when nothing seems to happen, and Chrome may hand over the link the app was
- *   just opened with) while the page it names is already on screen is dropped: its code is the one just taken, or spent.
+ * - Chrome's OWN repeat of the link that started the app (`repeat`) is dropped: the page already has it (and a link with no
+ *   fragment would only add a second, equal history entry). A person's tap is never dropped, the same address included: a
+ *   second try after a failure must open. A second tap before Connect only redraws the same question, during an exchange it
+ *   waits (Access's pair page), after a refusal it opens.
  * - Leaving a page with unsaved changes asks first (`leave`); on Stay the link is dropped and its code never taken.
  */
 export function openLaunchLink(
@@ -24,11 +26,10 @@ export function openLaunchLink(
     readonly routes: Pick<RouteTable, 'parse'>;
     readonly navigate: (to: string) => void;
     readonly leave: (proceed: () => void) => void;
-    readonly here: () => string;
   },
 ): void {
   if (input.routes.parse(open.pathname).kind === 'not-found') return;
-  if (input.here() === open.pathname && input.runtime.address.recentlyTaken(open.pathname, open.hash)) return;
+  if (open.repeat === true) return;
   input.leave(() => {
     const staying = input.runtime.address.arrive(open.pathname, open.hash);
     input.navigate(`${open.pathname}${open.search}${staying}`);
@@ -41,10 +42,7 @@ export function LaunchLinks({ inbox }: { readonly inbox: LaunchInbox }) {
   const { navigate } = useRouter();
   const leave = useAskBeforeLeaving();
   useEffect(
-    () =>
-      inbox.subscribe(open =>
-        openLaunchLink(open, { runtime, routes, navigate, leave, here: () => window.location.pathname }),
-      ),
+    () => inbox.subscribe(open => openLaunchLink(open, { runtime, routes, navigate, leave })),
     [inbox, runtime, routes, navigate, leave],
   );
   return null;

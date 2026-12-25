@@ -28,6 +28,11 @@ export interface LaunchOpen {
   readonly search: string;
   /** The fragment as it arrived (`#` included), or `''`. */
   readonly hash: string;
+  /**
+   * The browser's OWN repeat: the link that STARTED this document, queued once more by Chrome in the first moments of its
+   * life (it names the address the page was opened with). Never a person's tap: a tap after that always opens.
+   */
+  readonly repeat?: true;
 }
 
 /** The addresses that name no place of their own: where an icon tap lands (the landing page and the app's front door). */
@@ -68,18 +73,24 @@ interface LaunchQueueLike {
 export class LaunchInbox {
   readonly #origin: string;
   readonly #clock: HoldClock;
+  /** The address (path and query) this document was opened with, and when the inbox was made. */
+  readonly #openedAs: string | undefined;
+  readonly #madeAt: number;
   #pending: { readonly open: LaunchOpen; readonly at: number } | null = null;
   #route: ((open: LaunchOpen) => void) | null = null;
 
-  constructor(origin: string, clock: HoldClock = REAL_CLOCK) {
+  constructor(origin: string, clock: HoldClock = REAL_CLOCK, openedAs?: string) {
     this.#origin = origin;
     this.#clock = clock;
+    this.#openedAs = openedAs;
+    this.#madeAt = clock.now();
   }
 
   /** One launch from the browser: routed at once when the app is up, else held — an unusable one is ignored. */
   readonly receive = (params: { readonly targetURL?: unknown } | null | undefined): void => {
-    const open = launchOpenOf(params?.targetURL, this.#origin);
-    if (open === null) return;
+    const found = launchOpenOf(params?.targetURL, this.#origin);
+    if (found === null) return;
+    const open = this.#isOwnRepeat(found) ? { ...found, repeat: true as const } : found;
     if (this.#route !== null) {
       this.#route(open);
       return;
@@ -91,6 +102,15 @@ export class LaunchInbox {
       if (this.#pending === held) this.#pending = null;
     });
   };
+
+  /** A launch in the first moments of the document that names the address it was opened with: Chrome's own repeat. */
+  #isOwnRepeat({ pathname, search }: LaunchOpen): boolean {
+    return (
+      this.#openedAs !== undefined &&
+      `${pathname}${search}` === this.#openedAs &&
+      this.#clock.now() - this.#madeAt < OWN_REPEAT_MS
+    );
+  }
 
   /**
    * Routes every launch through `route` — the one held before anything subscribed first — until the answer is called.
@@ -107,6 +127,25 @@ export class LaunchInbox {
   };
 }
 
+/** How long after the inbox is made a launch that names the opening address is taken to be the browser's own repeat. */
+const OWN_REPEAT_MS = 3_000;
+
+/** How long after boot a launch of a reloaded document is taken to be the browser's replay of the old one. */
+const REPLAY_GRACE_MS = 1_000;
+
+/** Whether this document was loaded by a reload (the navigation timing entry says so). */
+const isReload = (browser: object): boolean => {
+  try {
+    const performance: unknown = Reflect.get(browser, 'performance');
+    const entries: unknown = (performance as { getEntriesByType?: (type: string) => unknown })?.getEntriesByType?.(
+      'navigation',
+    );
+    return Array.isArray(entries) && (entries[0] as { type?: unknown } | undefined)?.type === 'reload';
+  } catch {
+    return false;
+  }
+};
+
 const isLaunchQueue = (queue: unknown): queue is LaunchQueueLike =>
   typeof queue === 'object' && queue !== null && typeof Reflect.get(queue, 'setConsumer') === 'function';
 
@@ -115,14 +154,22 @@ const isLaunchQueue = (queue: unknown): queue is LaunchQueueLike =>
  * browser without it (Firefox, Safari) gets an inbox that is never fed: nothing changes there.
  */
 export function browserLaunchLinks(
-  page: { readonly location: { readonly origin: string } },
+  page: { readonly location: { readonly origin: string; readonly pathname?: string; readonly search?: string } },
   browser: object,
   clock: HoldClock = REAL_CLOCK,
 ): LaunchInbox {
-  const inbox = new LaunchInbox(page.location.origin, clock);
+  const { origin, pathname, search } = page.location;
+  const inbox = new LaunchInbox(origin, clock, pathname === undefined ? undefined : `${pathname}${search ?? ''}`);
   try {
     const queue: unknown = Reflect.get(browser, 'launchQueue');
-    if (isLaunchQueue(queue)) queue.setConsumer(inbox.receive);
+    if (!isLaunchQueue(queue)) return inbox;
+    // Chrome up to 150 hands the LAST launch over again after a reload (our own "newer app" reload included): a launch
+    // delivered in the first moments of a document that was RELOADED is that replay, never a tap, and is ignored.
+    const replayUntil = isReload(browser) ? clock.now() + REPLAY_GRACE_MS : 0;
+    queue.setConsumer(params => {
+      if (clock.now() < replayUntil) return;
+      inbox.receive(params);
+    });
   } catch {
     // A queue that refuses a consumer only costs the launch: the app still boots.
   }

@@ -625,6 +625,7 @@ describe('the /pair page offers the first passkey on its success screen', () => 
     );
     await interact(() => button('Connect').click());
     await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+    return shell;
   };
 
   it('P-H1 should stay on "Connected" with the button and the minutes left while the first window is open, and not navigate', async () => {
@@ -640,6 +641,28 @@ describe('the /pair page offers the first passkey on its success screen', () => 
     expect(page.textContent).toContain('Add a passkey now');
     expect(loads).toEqual([]);
     // One clear way on, and it moves on.
+    await interact(() => button('Not now').click());
+    expect(loads).toEqual([`/d/${DAEMON}`]);
+  });
+
+  it('a DIFFERENT link that waited behind the finished exchange opens when the person goes on, instead of vanishing with the reload', async () => {
+    const { client } = machine({ passkeys: [], registration: 'first-window', registrationClosesAt: CLOSES });
+    const { Page } = setup(paired, [], environmentFor(client));
+    const shell = await pairNow(Page, []);
+    const other = `/pair#v1;url=${encodeURIComponent('https://other.example.test')};code=${FAKE_CODE};fp=${DAEMON}`;
+    await interact(() => shell.arrive(other)); // tapped on the "Connected" screen: it waits, the screen stays
+    expect(must(view, 'the page').container.textContent).toContain('Connected');
+    expect(must(view, 'the page').container.textContent).not.toContain('other.example.test');
+    await interact(() => button('Not now').click());
+    expect(loads).toEqual([]); // no new document: the waiting link opened first
+    expect(must(view, 'the page').container.textContent).toContain('other.example.test');
+  });
+
+  it('the SAME link tapped again after the success is not opened again: going on loads the machine as usual', async () => {
+    const { client } = machine({ passkeys: [], registration: 'first-window', registrationClosesAt: CLOSES });
+    const { Page } = setup(paired, [], environmentFor(client));
+    const shell = await pairNow(Page, []);
+    await interact(() => shell.arrive(`/pair${FRAGMENT}`));
     await interact(() => button('Not now').click());
     expect(loads).toEqual([`/d/${DAEMON}`]);
   });

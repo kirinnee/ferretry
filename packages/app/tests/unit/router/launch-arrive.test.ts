@@ -100,20 +100,6 @@ describe('arrive: a link handed over by the browser', () => {
     expect(taker.arrival('path:access.pair')).toBe(0);
   });
 
-  test('the same link again is told from a new one (recentlyTaken), for two minutes, in memory only', () => {
-    const time = clock();
-    const taker = new AddressTaker(declared, recordingBrowser(), time);
-    expect(taker.recentlyTaken('/pair', CODE)).toBe(false);
-    taker.arrive('/pair', CODE);
-    expect(taker.recentlyTaken('/pair', CODE)).toBe(true);
-    expect(taker.recentlyTaken('/pair', '#v1;code=another')).toBe(false);
-    // Taking it does not make it new again: the code was just spent.
-    taker.take('path:access.pair');
-    expect(taker.recentlyTaken('/pair', CODE)).toBe(true);
-    time.advance(HELD_FOR_MS);
-    expect(taker.recentlyTaken('/pair', CODE)).toBe(false);
-  });
-
   test('a held link nobody takes is dropped after two minutes', () => {
     const time = clock();
     const taker = new AddressTaker(declared, recordingBrowser(), time);

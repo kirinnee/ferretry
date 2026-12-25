@@ -151,6 +151,48 @@ describe('browserLaunchLinks', () => {
     expect(routed.map(open => open.pathname)).toEqual(['/share']);
   });
 
+  test('a launch delivered at once in a RELOADED document is the browser’s replay and is ignored; a later tap is not', () => {
+    const time = clock();
+    let consumer: ((params: { targetURL?: unknown }) => void) | undefined;
+    const inbox = browserLaunchLinks(
+      { location: { origin: ORIGIN } },
+      {
+        performance: { getEntriesByType: () => [{ type: 'reload' }] },
+        launchQueue: {
+          setConsumer: (next: (params: { targetURL?: unknown }) => void) => {
+            consumer = next;
+          },
+        },
+      },
+      time,
+    );
+    consumer?.({ targetURL: `${ORIGIN}/pair${CODE}` }); // the replay
+    time.advance(2_000);
+    consumer?.({ targetURL: `${ORIGIN}/share${CODE}` }); // a real tap
+    const routed: LaunchOpen[] = [];
+    inbox.subscribe(open => void routed.push(open));
+    expect(routed.map(open => open.pathname)).toEqual(['/share']);
+  });
+
+  test('a launch at the start of a NON-reload document (the link that started the app) is kept', () => {
+    let consumer: ((params: { targetURL?: unknown }) => void) | undefined;
+    const inbox = browserLaunchLinks(
+      { location: { origin: ORIGIN } },
+      {
+        performance: { getEntriesByType: () => [{ type: 'navigate' }] },
+        launchQueue: {
+          setConsumer: (next: (params: { targetURL?: unknown }) => void) => {
+            consumer = next;
+          },
+        },
+      },
+    );
+    consumer?.({ targetURL: `${ORIGIN}/pair${CODE}` });
+    const routed: LaunchOpen[] = [];
+    inbox.subscribe(open => void routed.push(open));
+    expect(routed).toHaveLength(1);
+  });
+
   test('a browser without launchQueue (Firefox, Safari) or one that refuses a consumer still boots, with nothing to open', () => {
     for (const browser of [
       {},
