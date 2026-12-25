@@ -68,6 +68,8 @@ interface Options {
   readonly nameOf?: FerretTasksPorts['projects']['nameOf'];
   /** Which tasks a round passed (absent: the done is never judged against the rounds). */
   readonly reviews?: FerretTasksPorts['reviews'];
+  /** Whether Loops is on (absent: on). */
+  readonly loopsOn?: FerretTasksPorts['loopsOn'];
 }
 
 const build = (options: Options = {}) => {
@@ -116,6 +118,7 @@ const build = (options: Options = {}) => {
         }),
     ...(options.adoption === undefined ? {} : { adoption: options.adoption }),
     ...(options.reviews === undefined ? {} : { reviews: options.reviews }),
+    ...(options.loopsOn === undefined ? {} : { loopsOn: options.loopsOn }),
     ...(options.unreviewed === undefined ? {} : { unreviewed: options.unreviewed }),
   };
   return { subject: new FerretTasks(tasksPorts), ports, focus, warnings, work };
@@ -1399,6 +1402,26 @@ describe("a ferret's done on the board", () => {
     should(afterFirst).equal('triage');
     should(atWork).equal('work');
     should(stored(ports, 'F2').work.stage).equal('done');
+  });
+
+  it('should name rounds as the way on only while Loops is on', async () => {
+    const said = async (loopsOn: boolean): Promise<string> => {
+      const told: { ferret: string; message: string; key: string }[] = [];
+      const ask = { text: 'fix the footer link', source: 'owner' };
+      const { subject, focus } = build({
+        told,
+        loopsOn: () => loopsOn,
+        cards: [boardTask({ id: 'F2', owner: 'lead', assignee: 'child', ask })],
+      });
+      focus.focused.set('child', { id: 'F2' });
+      await subject.signalled('child', 'shipped it');
+      return told[0]?.message ?? '';
+    };
+
+    should(await said(true)).containEql('otherwise its plan, a yes, and its rounds build it');
+    const off = await said(false);
+    should(off).containEql('otherwise its plan, a yes, and then build it, run its checks and finish it the same way');
+    should(off).not.match(/loop|round/iu);
   });
 
   it('should tell the lead to wait for the merge, never to close a task whose PR is still open', async () => {
