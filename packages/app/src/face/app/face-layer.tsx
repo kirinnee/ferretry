@@ -336,15 +336,7 @@ function FaceStage({
   // The look is the screen only once its FIRST picture stands (`onReady`): until then the normal look stays, pressable as ever, and not an
   // empty page for a second on a slow line. The frame is told it may be shown meanwhile (it draws only then). The wait goes up when it comes.
   const [ready, setReady] = useState(false);
-  // A ref too, so that a press right after the first picture is not lost to a draw that has not happened yet. Until then a look that is not yet
-  // drawn may not move the app under the finger (open, close, go): nobody sees it, and no wait would go up.
-  const readyNow = useRef(false);
-  // The look is drawn as the screen FIRST (flushSync: the layout effect puts the wait up in that turn), and only THEN may a go() or open() that
-  // comes right behind 'drawn' be taken: it is then face -> app, with its own wait, never app -> app.
-  const onReady = useCallback(() => {
-    flushSync(() => setReady(true));
-    readyNow.current = true;
-  }, []);
+  const onReady = useCallback(() => setReady(true), []);
   const [shown, setShown] = useState<ChatShown>(undefined);
   // The look goes ONLY (1) while a window of the app asks on this device (approval, sign-in, passkey, a held change), or (2) while the chat
   // open in the look has an open ask: then only the FACE goes and OUR chat stays over the whole window, with our name line and Back, so the
@@ -537,7 +529,7 @@ function FaceStage({
   const onProblem = useCallback(() => {
     if (!problemOff.current) setProblem(true);
   }, []);
-  const barOn = problem && visible && ready && shown === undefined;
+  const barOn = problem && visible && shown === undefined;
   const barBefore = useRef(false);
   useLayoutEffect(() => {
     if (barBefore.current !== barOn) quiet('stage');
@@ -601,7 +593,7 @@ function FaceStage({
   }, []);
   const onOpen = useCallback(
     (id: number) => {
-      if (!readyNow.current || busyNow()) return;
+      if (busyNow()) return;
       const key = maker.keyOf(id);
       if (key !== undefined) {
         setDismissed(undefined);
@@ -611,7 +603,7 @@ function FaceStage({
     [maker, busyNow],
   );
   const onClose = useCallback(() => {
-    if (!readyNow.current || busyNow()) return;
+    if (busyNow()) return;
     setOpenKey(undefined);
   }, [busyNow]);
   const goTo = useCallback(
@@ -627,7 +619,7 @@ function FaceStage({
   );
   const onGo = useCallback(
     (place: FacePlace) => {
-      if (!readyNow.current || busyNow()) return;
+      if (busyNow()) return;
       goTo(place);
     },
     [goTo, busyNow],
@@ -637,7 +629,7 @@ function FaceStage({
     [],
   );
   const onEscape = useCallback(() => {
-    if (readyNow.current && !busyNow()) setOpenKey(undefined);
+    if (!busyNow()) setOpenKey(undefined);
   }, [busyNow]);
   const onEnded = useCallback((why: FaceEnd, problem?: FaceProblem) => {
     lookStore.markEnded();
@@ -690,7 +682,7 @@ function FaceStage({
       <CornerMenu
         title={file.title}
         away={away}
-        compact={away || onSettings || modal}
+        compact={away || modal}
         needsYou={needsYou}
         asked={asked}
         narrow={view.phone}
