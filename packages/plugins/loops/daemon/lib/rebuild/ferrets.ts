@@ -108,6 +108,16 @@ export function loopFerrets(ferrets: Port, today: LoopParts['ferrets'], missing:
       if (started.ok) return ok({ ferret: started.value });
       const { error } = started;
       if (error.code === 'failed' && error.over === true) return err({ why: error.reason, kind: 'over' });
+      // The FIRST answer of a launch that failed carries no `over` (only a later ask of the same id hears it); the reservation says it at once:
+      // recorded stopped, start_failed, no terminal held. A loop never names a machine (Ferrets refuses a plugin that does), so it is this one.
+      if (error.code === 'failed') {
+        try {
+          if ((await ferrets.reservationOf(request.requestId))?.state === 'failed')
+            return err({ why: error.reason, kind: 'over' });
+        } catch {
+          // A reservation that cannot be read leaves the answer as it was: a failure, tried again at the next look.
+        }
+      }
       // A runtime that was taken away is refused in the same way as one that is used up, and only the second comes back.
       const waits = WAITS.includes(error.code) && (await missing([request.runtime])).length === 0;
       return err({ why: error.reason, kind: waits ? 'waits' : 'error' });

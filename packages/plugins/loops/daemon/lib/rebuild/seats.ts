@@ -6,7 +6,9 @@
  */
 import type { LoopRole } from '../../../contract/index.ts';
 import { STORED_ROLE } from '../../../contract/index.ts';
+import { MAX_LAUNCH_FAILURES } from '../rounds/design-store.ts';
 import type { Epoch, Ledger } from '../rounds/ledger.ts';
+import { idOfNextLaunch, launchNumber } from '../rounds/start-again.ts';
 import type { LoopFerrets, SeatStop } from './ports.ts';
 import type { SeatRow, SeatStore } from './seat-store.ts';
 
@@ -14,10 +16,12 @@ import type { SeatRow, SeatStore } from './seat-store.ts';
 const WAIT_NOTED_MS = 60_000;
 
 export interface SeatDeps {
-  readonly ledger: Pick<Ledger, 'intend' | 'launched' | 'promptOf'>;
+  readonly ledger: Pick<Ledger, 'intend' | 'launched' | 'promptOf' | 'startAgain'>;
   readonly seats: SeatStore;
   readonly ferrets: LoopFerrets;
   readonly nowMs: () => number;
+  /** A log line for the people who run the machine; the lead and the owner hear nothing through it. */
+  readonly warn: (what: string, detail: Readonly<Record<string, string | number | boolean | null | undefined>>) => void;
 }
 
 export interface Seat {
@@ -138,7 +142,7 @@ export class Seats {
     });
     if (!started.ok) {
       const { kind, why } = started.error;
-      if (kind === 'over') return { kind: 'lost', why: `it could not start: ${why}` };
+      if (kind === 'over') return await this.again(at, row, why);
       return { kind: kind === 'waits' ? 'waits' : 'fails', why };
     }
     const { ferret } = started.value;
@@ -148,6 +152,27 @@ export class Seats {
     }
     const { waitsFor } = await ferrets.look(ferret);
     return waitsFor === undefined ? { kind: 'runs', ferret } : { kind: 'waits', why: inLine(waitsFor), ferret };
+  }
+
+  /**
+   * A launch whose program showed no box in time is over: nothing of it lives and its request id is used up. The SAME seat goes on under a new
+   * id (`start-again.ts`), written in one guarded step that holds only while this run and round are still the ones, and is launched at the
+   * NEXT look: one launch per look, the owner's stop read before each. The lead hears nothing before the last of three; then the round is
+   * missed with the last launch's own sentence.
+   */
+  private async again(at: SeatPlace, row: SeatRow, why: string): Promise<SeatState> {
+    const next = idOfNextLaunch(row.requestId);
+    if (next === undefined)
+      return { kind: 'lost', why: `could not be started, tried ${String(MAX_LAUNCH_FAILURES)} times: ${why}` };
+    if (!(await this.deps.ledger.startAgain(row, next))) return { kind: 'moved' };
+    this.deps.warn('a seat is started again after a launch that never ran', {
+      task: at.epoch.task,
+      round: at.epoch.n,
+      slot: row.slot,
+      launch: launchNumber(next),
+      why,
+    });
+    return { kind: 'moved' };
   }
 
   /** Where a started ferret stands; one past its time is asked to stop, with its helpers, and counts as ended. */

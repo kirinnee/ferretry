@@ -62,6 +62,11 @@ export class LoopFakes extends Fakes {
   folderReads = 0;
   /** When a ferret was last started or brought back, when somebody else did it. */
   lastStarts = new Map<string, number>();
+  /** The next starts this many times fail like a launch that never ran (nothing of it lives): the answer is `over`. */
+  neverRan = 0;
+  neverRanWhy = 'the program showed no box in time';
+  /** Runs after each such failure, before the answer: a stop, a restart. */
+  afterNeverRan: (() => Promise<void>) | undefined;
   /** Ferrets cannot say what it holds for a request id. */
   reservedError = false;
   /** Every request id a start was asked with, in order. */
@@ -133,9 +138,15 @@ export class LoopFakes extends Fakes {
     start: async request => {
       if (this.refusal !== undefined) return err(this.refusal);
       this.asked.push(request.requestId);
+      if (this.neverRan > 0) {
+        this.neverRan -= 1;
+        await this.afterNeverRan?.();
+        return err({ kind: 'over' as const, why: this.neverRanWhy });
+      }
       const known = this.seated.find(each => each.ferret === `fy-${request.requestId}`);
       if (known !== undefined) return ok({ ferret: known.ferret });
-      const [, , , round, ...slot] = request.requestId.split(':');
+      // `:againN` says which launch of the seat it is; the seat is the same.
+      const [, , , round, ...slot] = request.requestId.replace(/:again\d+$/u, '').split(':');
       this.seated.push({
         ferret: `fy-${request.requestId}`,
         slot: slot.slice(0, -1).join(':'),
