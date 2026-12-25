@@ -287,6 +287,21 @@ describe('launch parts (Q18: a ferret enters a shell only when its runtime names
       );
     });
 
+    test('Runtimes not answering never refuses a start: the shell of the runtime’s own name is still entered, or one sentence says a shell may have been meant', async () => {
+      const h = withWeb({ runtimeShellFails: true });
+      await h.service.add({ name: 'web', item: ShellItemSchema.parse(webItem) });
+      // the old rule by name still holds
+      expect((await h.service.launchParts('web')).map(part => part.kind)).toEqual(['shell']);
+      // a runtime that no shell is called after: a shell may have been meant, so one sentence says so
+      const other = await h.service.launchParts('night-owl');
+      expect(other).toHaveLength(1);
+      expect(other[0]).toMatchObject({ kind: 'instruction' });
+      expect(h.warned.map(each => each.message)).toContain('shells: which shell a runtime names could not be read');
+      // with no shell on the machine at all, none was meant: nothing is said
+      const none = withWeb({ runtimeShellFails: true });
+      expect(await none.service.launchParts('night-owl')).toEqual([]);
+    });
+
     test('a shell the file names that does not exist (removed, or never added) is said in words, never silently without it', async () => {
       const h = withWeb({ runtimeShells: { web: 'gone' } });
       await h.service.add({ name: 'web', item: ShellItemSchema.parse(webItem) });

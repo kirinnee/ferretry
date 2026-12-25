@@ -378,6 +378,8 @@ test('a runtime file that names a shell is read like any other: the shell field 
   });
   const read = await f.api.get(RuntimeIdSchema.parse('custom'));
   expect(String(read?.id)).toBe('custom');
+  // the summary others read (Shells does) carries the shell the file names
+  expect(read?.shell).toBe('web');
   expect(JSON.stringify(read)).not.toContain('not supported by Ferretry yet');
   expect(await f.api.resolve(RuntimeIdSchema.parse('custom'))).toMatchObject({ ok: true });
 });

@@ -456,6 +456,7 @@ export class GenericRuntimes {
       profile: file.profile,
       ...(file.channel === undefined ? {} : { channel: file.channel }),
       ...(file.label === undefined ? {} : { label: file.label }),
+      ...(file.shell === undefined ? {} : { shell: file.shell }),
       launch,
     };
     const view: RuntimeView = {
