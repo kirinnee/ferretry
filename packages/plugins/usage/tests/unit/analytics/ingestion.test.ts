@@ -68,7 +68,13 @@ class MemoryStore implements AnalyticsIndexStore {
     return new Map(
       [...this.saved.values()].map(row => [
         row.raw.id,
-        { signature: row.signature, hasUsage: row.usageRefusal === null },
+        {
+          signature: row.signature,
+          hasUsage: row.usageRefusal === null,
+          tokens: row.raw.tokens,
+          finishedAt: row.finishedAt,
+          dollars: row.raw.equivalentApiCostUsdMicros,
+        },
       ]),
     );
   }
@@ -765,6 +771,7 @@ describe('AnalyticsIngestionService.read', () => {
       transcriptSources: 2,
       indexedTranscriptSources: 1,
       pendingTranscriptSources: 1,
+      notCountedAgain: 0,
       sourceErrors: 0,
       refreshing: false,
       lastTokenRefreshAt: test.store.status().lastIngestedAt!,
@@ -1460,6 +1467,37 @@ describe('AnalyticsIngestionService documents of a stopped session', () => {
     should(test.reads).deepEqual(['s1', 's1', 's1']);
   });
 
+  it("should keep a PROVEN row's dollars when a price edit takes its model off the list, and price it again when the model returns", async () => {
+    // A model that leaves the price list must not turn what was priced into "no price": the dollars were true when counted.
+    let nowMs = Date.parse('2026-08-02T00:00:00.000Z');
+    const test = harness(
+      [candidate({ id: 's1' })],
+      async () => readEvidence([usageEvent('claude-opus-5', 1_000, 500)]),
+      {
+        clock: { now: () => new Date(nowMs).toISOString() },
+      },
+    );
+    await test.service.ingest();
+    const proven = test.store.saved.get('s1')!;
+    should(proven.raw.equivalentApiCostUsdMicros).be.a.Number();
+    const [rate] = RATES as [AnalyticsPricingRate];
+    test.setPricing([]);
+
+    const lost = await test.service.ingest();
+
+    should(lost.keptProven).equal(1);
+    should(test.store.saved.get('s1')?.raw).deepEqual(proven.raw);
+    should(test.service.read().rows[0]?.keepsOldPrice).equal(true);
+
+    test.setPricing([rate]);
+    nowMs += REFUSAL_RETRY_MS;
+    const back = await test.service.ingest();
+
+    should(back.keptProven).equal(0);
+    should(test.service.read().rows[0]?.keepsOldPrice).be.undefined();
+    should(test.store.saved.get('s1')?.raw.equivalentApiCostUsdMicros).equal(proven.raw.equivalentApiCostUsdMicros);
+  });
+
   it('should count a kept proven row again, at the edited price, when its transcript comes back', async () => {
     // Arrange: as above, the transcript gone for one pass.
     let nowMs = Date.parse('2026-08-02T00:00:00.000Z');
@@ -1492,8 +1530,83 @@ describe('AnalyticsIngestionService documents of a stopped session', () => {
     should(test.service.read().rows[0]?.keepsOldPrice).be.undefined();
   });
 
+  it('should forget that a row keeps its old price once the price goes back and the row is no longer stale', async () => {
+    // Arrange: a proven row, a price edit, and a transcript that cannot be read: the row keeps its old figures and says so.
+    let nowMs = Date.parse('2026-08-02T00:00:00.000Z');
+    let evidence: TurnEvidence = readEvidence([usageEvent('claude-opus-5', 1_000, 500)]);
+    const test = harness([candidate({ id: 's1' })], async () => evidence, {
+      clock: { now: () => new Date(nowMs).toISOString() },
+    });
+    await test.service.ingest();
+    const [rate] = RATES as [AnalyticsPricingRate];
+    test.setPricing([
+      { ...rate, pricingKey: 'operator:claude-opus-5:edited', rates: { ...rate.rates, input: 1_000_000 } },
+    ]);
+    evidence = undefined;
+    await test.service.ingest();
+    should(test.service.read().rows[0]?.keepsOldPrice).equal(true);
+
+    // Act: the price goes back, so the stored row's signature is the current one again and nothing is read.
+    test.setPricing(RATES);
+    nowMs += REFUSAL_RETRY_MS;
+    await test.service.ingest();
+
+    // Assert: nothing is kept any more.
+    should(test.service.read().rows[0]?.keepsOldPrice).be.undefined();
+  });
+
+  it('should read a floor made at a record that was not whole again after a wait, and stop once a read ends whole', async () => {
+    // Arrange: a fold that says "read it again" (the last line may arrive a moment later).
+    let pausing = true;
+    let reads = 0;
+    let nowMs = Date.parse('2026-08-02T00:00:00.000Z');
+    const test = harness(
+      [candidate({ id: 's1' })],
+      async () => readEvidence([usageEvent('claude-opus-5', 1_000, 500)]),
+      {
+        clock: { now: () => new Date(nowMs).toISOString() },
+        folds: {
+          foldFor: async (_id, aliasGroups) => {
+            reads += 1;
+            const fold = foldAnalyticsTurns(readEvidence([usageEvent('claude-opus-5', 1_000, 500)]), aliasGroups);
+            return pausing && fold.usage.kind === 'usage'
+              ? { ...fold, usage: { ...fold.usage, again: true as const } }
+              : fold;
+          },
+        },
+      },
+    );
+    const quarterHour = 15 * 60_000;
+
+    // Act and assert, read by read: the floor is stored and read once; a second before the wait ends reads nothing; the next one
+    // after it reads again (still paused); the next after another wait reads a whole one; and then nothing is read any more.
+    should((await test.service.ingest()).ingested).equal(1);
+    should(test.store.saved.get('s1')?.raw.tokens).equal(1_500);
+    should(reads).equal(1);
+    nowMs += quarterHour - 1_000;
+    await test.service.ingest();
+    should(reads).equal(1);
+    nowMs += 2_000;
+    await test.service.ingest();
+    should(reads).equal(2);
+    pausing = false;
+    nowMs += quarterHour + 1_000;
+    await test.service.ingest();
+    should(reads).equal(3);
+    nowMs += quarterHour + 1_000;
+    await test.service.ingest();
+    should(reads).equal(3);
+    nowMs += quarterHour + 1_000;
+    await test.service.ingest();
+    should(reads).equal(3);
+    should(test.store.saved.get('s1')?.raw.tokens).equal(1_500);
+  });
+
   for (const catalog of ['unchanged', 'changed', 'missing'] as const) {
-    it(`should refresh carried token evidence while preserving a known historical price and snapshot with a ${catalog} catalog`, async () => {
+    // A carried row's old dollars were the price of its day (an edit must not rewrite last month). With the dollars and the tokens of ONE
+    // reading (Context's fold prices every request at today's catalog in the same read), a re-fold that succeeds replaces both: keeping the
+    // old receipt beside new tokens was a mixed row ($0.04 right, $1.00 shown, the mark lost). A re-fold that is REFUSED still keeps the old row.
+    it(`should replace a carried row's tokens AND dollars together when the re-fold succeeds, with a ${catalog} catalog`, async () => {
       const test = harness([candidate({ id: 'historical', harness: 'claude-code' })], async () =>
         readEvidence([{ ...usageEvent('claude-opus-5', 1_000, 500), cacheReadTokens: 400 }]),
       );
@@ -1521,9 +1634,11 @@ describe('AnalyticsIngestionService documents of a stopped session', () => {
       should(result.ingested).equal(1);
       should(refreshed.raw.inputTokens).equal(1000);
       should(refreshed.raw.tokens).equal(1900);
-      should(refreshed.raw.equivalentApiCostUsdMicros).equal(original.raw.equivalentApiCostUsdMicros);
-      should(refreshed.raw.pricingModel).equal(original.raw.pricingModel);
-      should(refreshed.pricing).deepEqual(original.pricing);
+      // 1,000 input at 15 (or 30) + 400 cache reads at 1.5 + 500 output at 75 USD per million: the price of THIS reading.
+      should(refreshed.raw.equivalentApiCostUsdMicros).equal(
+        { unchanged: 53_100, changed: 68_100, missing: null }[catalog],
+      );
+      should(refreshed.pricing).not.deepEqual(original.pricing);
       should(refreshed.signature.startsWith(CARRIED_SIGNATURE_PREFIX)).be.false();
       should(test.store.fullReads).equal(0);
     });
@@ -1540,5 +1655,46 @@ describe('AnalyticsIngestionService documents of a stopped session', () => {
     test.setPricing(RATES);
     await test.service.ingest();
     should(test.store.saved.get('unpriced')?.raw.equivalentApiCostUsdMicros).equal(52_500);
+  });
+});
+
+describe('a proven row is never replaced by a smaller read of the same session', () => {
+  it('should keep the row whole when its transcript was cut and a price edit sent it to be read again', async () => {
+    let events = [usageEvent('claude-opus-5', 1_000, 500), usageEvent('claude-opus-5', 1_000, 500)];
+    const test = harness([candidate({ id: 'cut', harness: 'claude-code' })], async () => readEvidence(events));
+    await test.service.ingest();
+    const before = test.store.saved.get('cut')!;
+    should(before.raw.tokens).equal(3_000);
+    events = [events[0]!];
+    test.setPricing(RATES.map(rate => ({ ...rate, rates: { ...rate.rates, input: 30_000_000 } })));
+    await test.service.ingest();
+    should(test.store.saved.get('cut')).deepEqual(before);
+    // Not read again on the next pass: the wait of a kept row is the refusals' wait.
+    const reads = test.store.fullReads;
+    await test.service.ingest();
+    should(test.store.saved.get('cut')).deepEqual(before);
+    should(test.store.fullReads).equal(reads);
+  });
+
+  it('should say "at least" when the row is kept because the re-read was refused and the session ended LATER than the row says', async () => {
+    const nowMs = Date.parse('2026-08-02T00:00:00.000Z');
+    let evidence: TurnEvidence | undefined = readEvidence([usageEvent('claude-opus-5', 1_000, 500)]);
+    const test = harness([candidate({ id: 's1' })], async () => evidence!, {
+      clock: { now: () => new Date(nowMs).toISOString() },
+    });
+    await test.service.ingest();
+    const proven = test.store.saved.get('s1')!;
+    should(test.service.read().rows[0]?.atLeast).be.undefined();
+    // The session ran on (its end time moved) and a price edit sent it to be read again; the transcript is gone by then.
+    test.setCandidates([candidate({ id: 's1', finishedAt: '2026-08-01T05:00:00.000Z' })]);
+    const [rate] = RATES as [AnalyticsPricingRate];
+    test.setPricing([{ ...rate, pricingKey: 'operator:claude-opus-5:edited', rates: { ...rate.rates, input: 1 } }]);
+    evidence = undefined;
+    await test.service.ingest();
+    should(test.store.saved.get('s1')?.raw).deepEqual(proven.raw);
+    const read = test.service.read().rows[0];
+    should(read?.keepsOldPrice).equal(true);
+    // What was spent after the stored end time is not in the row: it says so.
+    should(read?.atLeast).equal(true);
   });
 });

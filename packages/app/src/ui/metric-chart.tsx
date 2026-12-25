@@ -6,8 +6,8 @@
  * What it keeps honest:
  *
  * - A KNOWN ZERO IS DRAWN AS ZERO — a hairline on the baseline — never as a gap.
- * - A POINT THAT IS A LOWER BOUND (unpriced sessions, a day only partly listed) carries a hatched warning
- *   cap, so its height reads as "at least".
+ * - A POINT THAT IS A LOWER BOUND (unpriced sessions, a day only partly listed) carries a dotted lower-bound
+ *   mark (never slanted lines), so its height reads as "at least".
  * - NO LABEL IS CLIPPED. The plot is inset by half a label at the top and the y axis is as wide as its
  *   widest tick, so the top tick and a four-digit amount both stay inside the figure.
  * - THE TEXT USES TEXT TOKENS. Axis labels are `muted`, never a series colour.
@@ -46,6 +46,8 @@ export interface MetricChartSeries {
   readonly key: string;
   readonly label: string;
   readonly tone: MetricChartTone;
+  /** Drawn striped, in the legend and on the bars: a part that is not final (ferrets still running), told apart by its pattern and its label, not by colour. */
+  readonly striped?: boolean;
 }
 
 export interface MetricChartPoint {
@@ -63,7 +65,7 @@ export interface MetricChartPoint {
   readonly values: readonly number[];
   /** One reading per series, for a value that reads as more than its number ("unknown", "≥ $5.00"). */
   readonly texts?: readonly string[];
-  /** The value is a lower bound: drawn with a hatched cap. */
+  /** The value is a lower bound: drawn with a dotted lower-bound mark. */
   readonly flagged?: boolean;
   /** A known zero — nothing happened — drawn as a hairline. */
   readonly empty?: boolean;
@@ -79,7 +81,7 @@ export interface MetricChartProps {
   readonly format: (value: number) => string;
   /** A y-axis tick; defaults to `format`. */
   readonly formatAxis?: (value: number) => string;
-  /** What the hatch means; shown only when a point is flagged. */
+  /** What the dotted mark means; shown only when a point is flagged. */
   readonly flagNote?: string;
   /** The readout when every value is zero. */
   readonly emptyText?: string;
@@ -100,7 +102,10 @@ export interface MetricChartProps {
   readonly rotateLabels?: boolean;
 }
 
-const HATCH = 'repeating-linear-gradient(135deg, var(--warn) 0 2px, transparent 2px 4px)';
+/** The mark of a lower bound: dots, so it is never taken for the diagonal stripes of a part still running. */
+const FLAG_DOTS = 'radial-gradient(circle, var(--warn) 1.1px, transparent 1.5px) 0 0 / 4px 4px';
+/** The diagonal stripes of a part still running: the page's own colour over the series colour, so the series colour shows between them. */
+const STRIPES = 'repeating-linear-gradient(135deg, var(--bg) 0 2px, transparent 2px 5px)';
 
 /**
  * Which x labels to print: every `every`-th point counted back from the last, so the newest point is
@@ -179,13 +184,18 @@ export function AnalyticsMetricChart({
           {series.length > 1 &&
             series.map(entry => (
               <span key={entry.key} className="inline-flex items-center gap-xs" data-chart-legend={entry.key}>
-                <span aria-hidden="true" className={`inline-block size-2 rounded-xs ${TONE_CLASS[entry.tone]}`} />
+                <span
+                  aria-hidden="true"
+                  className={`inline-block size-2 rounded-xs ${TONE_CLASS[entry.tone]}`}
+                  data-chart-striped={entry.striped === true ? '' : undefined}
+                  style={entry.striped === true ? { backgroundImage: STRIPES } : undefined}
+                />
                 {entry.label}
               </span>
             ))}
           {flagged && flagNote !== undefined && (
             <span className="inline-flex items-center gap-xs" data-chart-flag-note="">
-              <span aria-hidden="true" className="inline-block h-2 w-3" style={{ background: HATCH }} />
+              <span aria-hidden="true" className="inline-block h-2 w-3" style={{ background: FLAG_DOTS }} />
               {flagNote}
             </span>
           )}
@@ -239,7 +249,9 @@ export function AnalyticsMetricChart({
                   onPointerEnter={() => setHovered(point.key)}
                   onPointerLeave={() => setHovered(null)}
                 >
-                  {point.flagged === true && <span className="mb-px block h-1 w-full" style={{ background: HATCH }} />}
+                  {point.flagged === true && (
+                    <span className="mb-px block h-1 w-full" style={{ background: FLAG_DOTS }} />
+                  )}
                   {pointSum > 0 ? (
                     <span
                       className={`flex w-full flex-col-reverse overflow-hidden rounded-t-xs ${!dimOthers || focus?.key === point.key ? '' : 'opacity-75'}`}
@@ -249,7 +261,11 @@ export function AnalyticsMetricChart({
                         <span
                           key={entry.key}
                           className={`block w-full shrink-0 ${TONE_CLASS[entry.tone]}`}
-                          style={{ height: `${(100 * (point.values[index] ?? 0)) / pointSum}%` }}
+                          data-chart-striped={entry.striped === true ? '' : undefined}
+                          style={{
+                            height: `${(100 * (point.values[index] ?? 0)) / pointSum}%`,
+                            ...(entry.striped === true ? { backgroundImage: STRIPES } : {}),
+                          }}
                         />
                       ))}
                     </span>

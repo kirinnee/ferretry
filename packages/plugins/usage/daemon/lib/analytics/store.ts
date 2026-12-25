@@ -47,9 +47,54 @@ export const ANALYTICS_UPGRADABLE_FROM_VERSION = 4;
  */
 export const CARRIED_SIGNATURE_PREFIX = 'carried-from-4:';
 
-/** Whether a stored signature marks a row carried over from schema 4 and not yet folded again. */
-export function isCarriedSignature(signature: string): boolean {
-  return signature.startsWith(CARRIED_SIGNATURE_PREFIX);
+/**
+ * THE COUNTING RULES a row was built under. A row's signature starts with {@link CURRENT_RULES_PREFIX}; a row without it was
+ * counted the OLD way (the per-request turn reader of builds before 2026-12-23: every line of a Claude request added, no
+ * cache-write split, a transcript cut at 8 MiB). It is read again, newest first, and until it is it is shown as "not counted
+ * again yet", never as a right number. Nothing is stored beside the signature: a stamp in a value that already exists is not a
+ * shape change, so no table, column or schema version moves and no row is dropped.
+ *
+ * WHOEVER CORRECTS THE COUNTING RAISES THIS NUMBER. A proven row of the current rules is never replaced by a read that finds fewer
+ * tokens (a ferret's spend never falls); only a new version lets a row counted too high shrink. Without it a row counted wrongly
+ * under this version stands for ever.
+ */
+const INDEX_ROWS_RULES_VERSION = 2;
+
+/** What a signature built under the current rules starts with. */
+const CURRENT_RULES_PREFIX = `r${String(INDEX_ROWS_RULES_VERSION)}:`;
+
+/**
+ * The second stamp: a row built under the current rules whose figures are a FLOOR (a read to its end with a cache write that has no
+ * split by lifetime, a record that could not be read, an earlier conversation not counted). Its tokens and its known dollars are
+ * stored as they are and the row says "at least". It is the same free-text signature, so no shape moves.
+ */
+const FLOOR_RULES_PREFIX = `r${String(INDEX_ROWS_RULES_VERSION)}f:`;
+
+/** Whether a stored signature was built under the current counting rules (a bare hash and a carried one were not). */
+export function isCurrentRulesSignature(signature: string): boolean {
+  return signature.startsWith(CURRENT_RULES_PREFIX) || signature.startsWith(FLOOR_RULES_PREFIX);
+}
+
+/** Whether a stored row's figures are a floor ("at least"). */
+export function isFloorSignature(signature: string): boolean {
+  return signature.startsWith(FLOOR_RULES_PREFIX);
+}
+
+/** The signature of a row whose figures are a floor: the pass's own signature with the second stamp. */
+export function floorSignature(signature: string): string {
+  return signature.startsWith(CURRENT_RULES_PREFIX)
+    ? `${FLOOR_RULES_PREFIX}${signature.slice(CURRENT_RULES_PREFIX.length)}`
+    : signature;
+}
+
+/** Whether two signatures name the same pass: a floor row stands for the same inputs as its unstamped signature. */
+export function sameSignature(a: string | undefined, b: string): boolean {
+  if (a === undefined) return false;
+  const plain = (signature: string): string =>
+    signature.startsWith(FLOOR_RULES_PREFIX)
+      ? `${CURRENT_RULES_PREFIX}${signature.slice(FLOOR_RULES_PREFIX.length)}`
+      : signature;
+  return plain(a) === plain(b);
 }
 
 /**
@@ -139,6 +184,11 @@ export interface AnalyticsIngestedMarker {
   readonly signature: string;
   /** `true` when the stored row carries a proven token total, so its transcript need not be read again. */
   readonly hasUsage: boolean;
+  /** The stored row's token total and end time: a read that finds FEWER tokens at the same end time does not replace a proven row. */
+  readonly tokens?: number | null;
+  readonly finishedAt?: string;
+  /** The stored row's dollars (micros): a read that finds the model off the price list does not take them away. */
+  readonly dollars?: number | null;
 }
 
 /** Opening an existing analytics index: keep it, or throw it away and rebuild. */
@@ -253,7 +303,7 @@ export interface AnalyticsSignedEvidence {
  * statement about what this daemon could read, not proof about what the session spent.
  */
 export function analyticsIngestSignature(evidence: AnalyticsSignedEvidence, pricingFingerprint: string): string {
-  return fingerprint([
+  return `${CURRENT_RULES_PREFIX}${fingerprint([
     ANALYTICS_INDEX_SCHEMA_VERSION,
     pricingFingerprint,
     evidence.id,
@@ -273,5 +323,5 @@ export function analyticsIngestSignature(evidence: AnalyticsSignedEvidence, pric
     evidence.contextEndPercent,
     // Only a NAMED purpose is signed, so a row stored before the field existed keeps its signature.
     ...(evidence.purpose == null ? [] : [evidence.purpose]),
-  ]);
+  ])}`;
 }

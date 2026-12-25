@@ -24,7 +24,7 @@ import {
   withDeadline,
 } from '../../lib/machine-deadline.ts';
 import type { DaemonConnection, DaemonId } from '../../shell.ts';
-import type { AnalyticsRequest } from './analytics-custom-query.tsx';
+import type { AnalyticsAsk, AnalyticsRequest } from './analytics-custom-query.tsx';
 import { analyticsErrorMessage } from './analytics-response-view.tsx';
 
 /** A paired machine, with the name the app shows for it. */
@@ -106,6 +106,11 @@ export interface FleetAnswer {
   readonly failed: readonly MachineFailure[];
   /** The machine a session row of the response came from, by session id. */
   readonly daemonOf: (sessionId: string) => DaemonId | undefined;
+  /**
+   * When the running ferrets were asked for: the machines that answered without them (an older daemon, asked the old way), and how
+   * many machines were asked. Absent when they were not asked for.
+   */
+  readonly running?: { readonly without: readonly string[]; readonly machines: number };
 }
 
 /** What decides whether two answers merge: their kind, aggregation, metric and grouping. */
@@ -149,10 +154,11 @@ export const askEveryMachine = async (
   request: AnalyticsRequest,
   query: string | undefined,
   deadline: MachineDeadline = {},
+  ask?: AnalyticsAsk,
 ): Promise<FleetAnswer> => {
   const outcomes = await readEveryMachine(
     machines,
-    async connection => await request(connection, query),
+    async connection => await request(connection, query, ask),
     () => {},
     deadline,
   );
@@ -179,5 +185,19 @@ export const askEveryMachine = async (
     if (failed.length === 0) throw new Error('there is no machine to ask');
     throw new AnalyticsFleetError(failed);
   }
-  return { response: merged, failed, daemonOf: sessionId => origin.get(sessionId) };
+  return {
+    response: merged,
+    failed,
+    daemonOf: sessionId => origin.get(sessionId),
+    ...(ask?.running === true
+      ? {
+          running: {
+            without: answered
+              .filter(outcome => outcome.value.running === undefined)
+              .map(outcome => outcome.machine.name),
+            machines: machines.length,
+          },
+        }
+      : {}),
+  };
 };

@@ -27,6 +27,7 @@ import { useUsage } from '../hooks/use-usage.ts';
 import { type LiveSpend, spendText, useLiveSpend } from '../lib/live-cost.ts';
 import type { DaemonUsageStore } from '../lib/usage-store.ts';
 import { browserClock, daemonInsightsPath, type UsageClient, useDaemonConnection } from '../shell.ts';
+import { listenFor, PacedLoop, readFailed, readOk } from '../features/live/paced-loop.ts';
 import { quotaMoneyText, quotaResetsIn } from './quota-readout.tsx';
 
 /** This ferret's own analytics: the `ferret.side` panel Usage's manifest places beside the chat. */
@@ -51,25 +52,41 @@ function useLive(client: UsageClient, subject: string | undefined): Live {
   const [live, setLive] = useState<Live>({ kind: 'loading' });
   useEffect(() => {
     if (subject === undefined) return;
-    let current = true;
-    const read = (): void => {
-      client.call('GET /v1/ferrets/:ferretId/live', { params: { ferretId: subject } }).then(
-        answer => {
-          if (!current) return;
-          const parsed = FerretLiveReadSchema.safeParse(answer);
-          setLive(parsed.success ? { kind: 'read', read: parsed.data } : { kind: 'unavailable' });
-        },
-        () => {
-          if (current) setLive({ kind: 'unavailable' });
-        },
-      );
-    };
     setLive({ kind: 'loading' });
-    read();
-    const timer = setInterval(read, LIVE_POLL_MS);
+    let lastText: string | undefined;
+    // One loop reads for this card, as the cost beside it does: the daemon's event asks for the next read, the timer is the fallback.
+    // One small answer, as the cost beside it: not costly (a slow wire must not space it out 50 times).
+    const loop = new PacedLoop({
+      // An event read that found nothing new may have come before the daemon re-read the file: one more read, a gap later.
+      confirmUnchanged: true,
+      // Events only make the card FASTER: its timer keeps today's 10 s.
+      fallbackMs: () => LIVE_POLL_MS,
+      read: async signal => {
+        let changed = true;
+        try {
+          const answer = await client.call('GET /v1/ferrets/:ferretId/live', {
+            params: { ferretId: subject },
+            signal,
+          });
+          if (signal.aborted) return readOk(false, false);
+          const parsed = FerretLiveReadSchema.safeParse(answer);
+          const next: Live = parsed.success ? { kind: 'read', read: parsed.data } : { kind: 'unavailable' };
+          const text = JSON.stringify(next);
+          changed = text !== lastText;
+          lastText = text;
+          setLive(previous => (JSON.stringify(previous) === JSON.stringify(next) ? previous : next));
+        } catch {
+          if (!signal.aborted) setLive({ kind: 'unavailable' });
+          return readFailed;
+        }
+        return readOk(changed, false);
+      },
+    });
+    loop.start();
+    const stop = listenFor(client, loop);
     return () => {
-      current = false;
-      clearInterval(timer);
+      stop();
+      loop.stop();
     };
   }, [client, subject]);
   return live;

@@ -13,6 +13,8 @@ export const fetchCommandInsights = async (
   CommandInsightsSchema.parse(
     await client.call('GET /v1/usage/insights/commands', {
       query: { from: period.from, to: period.to, tz: period.timeZone },
+      // Read on the page's own rhythm: a passkey prompt waits for something the person does.
+      quiet: true,
       ...(signal === undefined ? {} : { signal }),
     }),
   );

@@ -301,6 +301,34 @@ describe('session spend, answered from memory', () => {
     expect(w.log.filter(line => line.startsWith('read:'))[0]).toBe('read:a:4194304');
   });
 
+  test('a ferret an event says moved is read again after 2.5 s, not after its own re-check time, and only once per 2.5 s', async () => {
+    const w = new World();
+    w.sizes.set('a', 4 * MiB);
+    w.reader.spend(['a']);
+    await w.settle();
+    w.sizes.set('a', 8 * MiB);
+    w.log.length = 0;
+
+    // Said moved: still not read at once (nothing is read at the event), and not before 2.5 s have passed since the last read.
+    w.reader.stale('a');
+    w.reader.spend(['a']);
+    expect(w.reader.busy).toBe(false);
+    w.now += SPEND_LIMITS.movedRecheckMs;
+    w.reader.spend(['a']);
+    expect(w.reader.busy).toBe(true);
+    await w.settle();
+    expect(w.spendOf('a')).toMatchObject({ status: 'read', calls: 2 });
+
+    // Said moved again at once: the read before just ended, so it waits 2.5 s again (never a read per event).
+    w.sizes.set('a', 12 * MiB);
+    w.reader.stale('a');
+    w.reader.spend(['a']);
+    expect(w.reader.busy).toBe(false);
+    // A ferret nobody has read is not made stale (nothing to shorten).
+    w.reader.stale('never-read');
+    expect(w.reader.busy).toBe(false);
+  });
+
   test('looks at a stopped ferret less often than a running one', async () => {
     const w = new World();
     w.states.set('done', 'stopped');
@@ -595,5 +623,101 @@ describe('session spend, peeked without a read', () => {
     const again = w.reader.peek(['a'], new Map([['a', 'launch-2']])).get('a');
     expect(again).toMatchObject({ status: 'pending', note: expect.stringContaining('launched again') });
     expect(w.reader.busy).toBe(false);
+  });
+});
+
+describe('session spend, read to its end for the Insights index', () => {
+  const foldAt = (offset: number, size: number): FerretFold => ({ ...emptyFold(), offset, size });
+  const readerOver = (read: () => unknown, otherwise = false) =>
+    new SessionSpendReader({
+      reads: { read: async () => read(), pricedOtherwise: async () => otherwise, forget: () => undefined } as never,
+      list: async () => [],
+      rates: async () => CATALOG,
+      nowMs: () => T0,
+      yieldToLoop: async () => undefined,
+    });
+
+  test('a whole transcript gives its figure and the one model its requests ran on', async () => {
+    const oneModel: FerretFold = {
+      ...foldAt(10, 10),
+      windows: { 'work|2026-12-20T00:00|claude-sonnet-5-5': { calls: 2, micros: 5, unpricedCalls: 0 } },
+      totals: { ...emptyFold().totals, calls: 2 },
+    };
+    const reader = readerOver(() => ({ status: 'read', fold: oneModel, limited: false, stalled: false }));
+    const whole = await reader.readWhole('s', CATALOG);
+    expect(whole.spend).toMatchObject({ status: 'read' });
+    expect(whole.model).toBe('claude-sonnet-5-5');
+    expect(whole.toEnd).toBeUndefined();
+    expect(reader.reachedEndOf('s')).toBe(true);
+  });
+
+  test('a floor read to the end of the transcript says so, and is not read again', async () => {
+    const reader = readerOver(() => ({ status: 'partial', fold: foldAt(10, 10), limited: false, stalled: false }));
+    const floor = await reader.readWhole('s', CATALOG);
+    expect(floor.spend).toMatchObject({ status: 'partial' });
+    expect(floor.toEnd).toBe(true);
+    expect(floor.again).toBeUndefined();
+  });
+
+  test('peekWhole hands over from memory what readWhole stated (model, read to its end, paused), and nothing for a ferret not read', async () => {
+    const oneModel: FerretFold = {
+      ...foldAt(10, 10),
+      windows: { 'work|2026-12-20T00:00|claude-sonnet-5-5': { calls: 2, micros: 5, unpricedCalls: 0 } },
+      totals: { ...emptyFold().totals, calls: 2 },
+    };
+    const floor = readerOver(() => ({ status: 'partial', fold: oneModel, limited: false, stalled: false }));
+    await floor.readWhole('s', CATALOG);
+    const peeked = floor.peekWhole(['s', 'cold']);
+    expect(peeked.get('s')).toMatchObject({ model: 'claude-sonnet-5-5', toEnd: true });
+    expect(peeked.get('s')?.again).toBeUndefined();
+    expect(peeked.get('cold')).toMatchObject({ spend: { status: 'pending' }, model: undefined });
+    expect(peeked.get('cold')?.toEnd).toBeUndefined();
+    expect(floor.busy).toBe(false);
+
+    const paused = readerOver(() => ({
+      status: 'partial',
+      fold: { ...oneModel, offset: 5 },
+      limited: false,
+      stalled: true,
+    }));
+    await paused.readWhole('s', CATALOG);
+    expect(paused.peekWhole(['s']).get('s')).toMatchObject({ toEnd: true, again: true });
+  });
+
+  test('a pause at a record that is not whole is a floor to be read again', async () => {
+    const reader = readerOver(() => ({ status: 'partial', fold: foldAt(5, 10), limited: false, stalled: true }));
+    const paused = await reader.readWhole('s', CATALOG);
+    expect(paused).toMatchObject({ toEnd: true, again: true });
+    expect(paused.spend).toMatchObject({ status: 'partial' });
+  });
+
+  test('a read that makes no progress ends with what it has, and one that never ends gives up after a fixed number of bites', async () => {
+    const stuck = readerOver(() => ({ status: 'partial', fold: foldAt(5, 10), limited: true, stalled: false }));
+    const noProgress = await stuck.readWhole('s', CATALOG);
+    expect(noProgress.spend).toMatchObject({ status: 'partial' });
+    expect(noProgress.toEnd).toBeUndefined();
+    let offset = 0;
+    let bites = 0;
+    const slow = readerOver(() => {
+      bites += 1;
+      offset += 1;
+      return { status: 'partial', fold: foldAt(offset, 10_000), limited: true, stalled: false };
+    });
+    const endless = await slow.readWhole('s', CATALOG);
+    expect(endless.spend).toMatchObject({ status: 'partial' });
+    expect(bites).toBe(128);
+  });
+
+  test('a transcript that is changed while it is read, or a price list that changes under it, gives no figure', async () => {
+    const changed = readerOver(() => Promise.reject(new Error('rewritten')));
+    expect((await changed.readWhole('s', CATALOG)).spend).toMatchObject({ status: 'unreadable' });
+    const otherList = readerOver(
+      () => ({ status: 'read', fold: foldAt(10, 10), limited: false, stalled: false }),
+      true,
+    );
+    expect((await otherList.readWhole('s', CATALOG)).spend).toMatchObject({
+      status: 'unreadable',
+      note: 'The price list changed while it was read.',
+    });
   });
 });

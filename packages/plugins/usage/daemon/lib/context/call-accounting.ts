@@ -1,4 +1,5 @@
 import { normalizeAnalyticsModelIdentity } from '../../../contract/index.ts';
+import { mostMendableWhy } from './call-cost.ts';
 import {
   type CallContribution,
   type FerretFold,
@@ -125,7 +126,7 @@ function apply(figures: Figures, call: CallContribution, sign: 1 | -1): void {
     if (count === 0) delete figures.priceReasons[key];
     else figures.priceReasons[key] = count;
   }
-  figures.costWhy = Object.keys(figures.priceReasons)[0]?.slice('reason:'.length);
+  figures.costWhy = mostMendableWhy(Object.keys(figures.priceReasons).map(key => key.slice('reason:'.length)));
 }
 
 /** The cell a call is kept in: its 15-minute bucket, the login it ran on and its model (comparable identity, or a fixed word for none). */

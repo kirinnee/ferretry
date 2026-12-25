@@ -151,16 +151,22 @@ export const AnalyticsMeasureSchema = z
   });
 export type AnalyticsMeasure = z.infer<typeof AnalyticsMeasureSchema>;
 
+/**
+ * Percentages OF ENDED SESSIONS: a ferret still running has not completed, failed or stalled yet, so it is in no rate's divisor.
+ * `null` when the group holds no ended session (only running ferrets), because no rate is known, and 0 would say the opposite.
+ */
 export const AnalyticsRatesSchema = z.object({
-  stall: NonNegativeFiniteSchema.max(100),
-  failure: NonNegativeFiniteSchema.max(100),
-  completion: NonNegativeFiniteSchema.max(100),
+  stall: NonNegativeFiniteSchema.max(100).nullable(),
+  failure: NonNegativeFiniteSchema.max(100).nullable(),
+  completion: NonNegativeFiniteSchema.max(100).nullable(),
 });
 export type AnalyticsRates = z.infer<typeof AnalyticsRatesSchema>;
 
 export const AnalyticsAggregateResultSchema = z.object({
   labels: z.record(z.string(), z.string().nullable()),
   sessions: NonNegativeIntegerSchema,
+  /** Of `sessions`, how many are ferrets still running. Present only when there are some (the question asked for them). */
+  runningSessions: NonNegativeIntegerSchema.optional(),
   rates: AnalyticsRatesSchema,
   tokens: AnalyticsMeasureSchema,
   inputTokens: AnalyticsMeasureSchema,
@@ -255,7 +261,20 @@ export const AnalyticsRawSessionSchema = z.object({
    */
   costGap: z.string().nullable().optional(),
   /**
-   * `true` when this row keeps the figures (and the price) it was stored with because its conversation can no longer be read: a
+   * `true` when this row's figures were counted by the OLD rules (before 2026-12-23: for a Claude session about 1.8 times too
+   * many tokens and dollars, no cache-write split, no price) and the session is not counted again yet. Absent when the row is
+   * counted by the rules of this build, and from a daemon older than the field. Such a figure is never to be added up as right.
+   */
+  countedOldWay: z.boolean().optional(),
+  /**
+   * `true` when this row's figures are a FLOOR ("at least"): the session was read to its end but part of it could not be counted exactly
+   * (a cache write with no split by lifetime, a record that could not be read, an earlier conversation not counted, a tool that reports
+   * no prompts). Its tokens and the dollars that ARE known stand; the true figure is higher. Absent on an exact row and from a daemon
+   * older than the field.
+   */
+  atLeast: z.boolean().optional(),
+  /**
+   * `true` when this row keeps the figures (and the price) it was stored with because its conversation cannot be read (it is gone, or only partly readable): a
    * price edit or a new rule sent it to be read again, the read was refused, and a stored number is never dropped because its
    * source is gone. Absent otherwise, and from a daemon older than the field. A different reason from `countedOldWay`.
    */
@@ -290,6 +309,12 @@ export const AnalyticsIndexStatusSchema = z.object({
    * one lineage (a ferret's), where they could only say something about sessions outside it.
    */
   pendingTranscriptSources: NonNegativeIntegerSchema.optional(),
+  /**
+   * Sessions whose stored row was counted by the OLD rules (before 2026-12-23) and is not counted again yet: the figure shown
+   * for each is its old one, marked as such, until the next read replaces it (or, when its transcript is gone, for good). Whole
+   * fleet, so absent in a lineage-narrowed answer. Zero when every row is counted by the rules of this build.
+   */
+  notCountedAgain: NonNegativeIntegerSchema.optional(),
   sourceErrors: NonNegativeIntegerSchema.optional(),
   refreshing: z.boolean().optional(),
   lastTokenRefreshAt: InstantSchema.optional(),
@@ -334,8 +359,19 @@ const AnalyticsResponseBaseShape = {
     indexed: NonNegativeIntegerSchema,
     matched: NonNegativeIntegerSchema,
     /**
+     * How many of the `matched` sessions (the asked period and filters, not the whole index) hold figures counted by the OLD
+     * rules and not counted again yet. Every total in the answer includes them at their old value; a reader says so next to the
+     * total. Zero when none; absent from a daemon older than the field ("not reported", never zero).
+     */
+    countedOldWay: NonNegativeIntegerSchema.optional(),
+    /**
+     * How many of the `matched` sessions hold figures that are a floor ("at least"). A reader shows "~at least" beside the total when it
+     * is above zero. Zero when none; absent from a daemon older than the field ("not reported", never zero).
+     */
+    atLeast: NonNegativeIntegerSchema.optional(),
+    /**
      * How many of the `matched` sessions (the asked period and filters) keep their stored figures and price because their
-     * conversation can no longer be read: `keepsOldPrice` rows. Zero when none; absent from a daemon older than the field.
+     * conversation cannot be read (gone, or only partly readable): `keepsOldPrice` rows. Zero when none; absent from a daemon older than the field.
      */
     keepsOldPrice: NonNegativeIntegerSchema.optional(),
     /**

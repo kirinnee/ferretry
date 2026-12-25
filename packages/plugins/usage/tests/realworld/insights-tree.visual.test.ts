@@ -30,13 +30,13 @@ describe('Insights, Top sessions with packs', () => {
           ).toBe(0);
           if (data === 'before') {
             expect(lines).toBe(12);
-            expect(text).not.toContain('its own cost is not counted here');
+            expect(text).not.toContain('its own session is not counted here');
           } else {
             // six lines: Fix the flaky test (+3), Docs sweep (+1), Release train (+2), old-lead (+2), two single sessions
             expect(lines).toBe(6);
             expect(await page.locator('[data-top-session="rel-lead"]').textContent()).toContain('Release train');
             expect(await page.locator('[data-top-session="rel-lead"]').textContent()).toContain(
-              'its own cost is not counted here',
+              'its own session is not counted here',
             );
             expect(await page.locator('[data-top-session="old-lead"]').textContent()).toContain('old-lead');
             expect(text).not.toContain('Build the cask');

@@ -238,7 +238,7 @@ A **ferret** that asks reads only its own pack below itself: its `tree` is the h
 The index holds ended sessions only, and a running ferret's totals are never frozen as final. A question that adds
 `&running=true` (`GET /v1/usage/insights`; absent means off, any other value is 400, so an old reader, a saved query and the
 port see exactly the numbers they always did) gets the index's rows **plus one row per running ferret**, made when the question
-is asked from the figures Context already keeps in memory for it (`SessionSpendReader.peek`). They are never written to the
+is asked from the figures Context already keeps in memory for it (`SessionSpendReader.peekWhole`: what `peek` holds plus what a read to its end states, so a running row is built as an ended one is). They are never written to the
 index and never cached. The same query language filters and groups them; the `state` label tells `running` from `ended`.
 
 - **Running or ended, never both, never neither.** The registry's own state decides, per ferret. Running with a stale index row
@@ -247,21 +247,23 @@ index and never cached. The same query language filters and groups them; the `st
   `state: ended`, its figures **unknown** (what the cache read while it ran can lack the end of its transcript and must not
   stand as the final total) until the index has it. A stop starts a pass owed within about 30 seconds (`ferrets.changed`), so
   that is how long it stays unknown, not the 15 minute backstop. Not in the registry's list (archived): the index row.
-- **A running row carries what the cache can state.** Tokens (total, cache read, cache write, uncached input, output), turns and
-  the cost, priced at the list price in force at each call's time (the way Context prices it), and `cost_now_usd` is stated as the same number,
-  which is wrong only if a price changed during the run; reasoning and the 5-minute and
-  1-hour cache-write split are null. Wall time is the time so far; active time and time to first output are null. A call with no
-  price makes the cost null with the gap `unknown_pricing_model`, as for an ended session.
+- **A running row follows the rule of an ended one.** Both are made from the same fold (`foldFromSpend`) and derived the same
+  way, so the same ferret shows the same figures once the index has it. **Between its end and the index having it** (about 30 seconds or more; a stop starts a pass owed within about 30 seconds) its row has no figures and the page says "just ended"; the total falls by that ferret's amount and comes back. Tokens (total, cache read, cache write,
+  uncached input, output), turns and the cost, priced at the list price in force at each call's time (the way Context prices it);
+  `cost_now_usd` is the same tokens at today's list, as for an ended session (unknown when the ferret's one model is not known); reasoning and the 5-minute and
+  1-hour cache-write split are null. Wall time is the time so far; active time and time to first output are null. **A floor says
+  "at least":** some calls with no price keep the known dollars (`atLeast: true`), a second conversation not counted keeps what is
+  counted (`atLeast: true`), and a read that went to its end with no usage record in it is unknown (gap `no_usage_evidence`), never
+  0 tokens. No call with a price at all: cost null with the gap `unknown_pricing_model`. A tool's usage report states no turn count
+  (turns unknown). Only a read that really stopped short, and one that is ambiguous, is a row with every figure unknown (counted in
+  `partlyRead`); a ferret not read at all has no row (`notCounted`).
 - **Not read yet is said, never 0.** The answer carries `running`: `running` (ferrets running now, within the caller's reach),
   `counted` (read to the end: figures are in the rows), `partlyRead` (a row with its figures unknown: a floor is not a total)
   and `notCounted` (no row: not read yet, or unreadable), plus `ending` (ended, not indexed yet). A reader says "2 running
   ferrets not counted yet" from `notCounted`. `scope.indexed` is then the rows the query ran over.
-- **A running row and the index count a Claude session differently until the index is corrected.** A running row has one usage
-  per request, the way Context counts. The index still adds every usage LINE of a finished Claude session (Claude writes one per
-  content block and repeats the request's usage on each), and carries no 5-minute/1-hour cache-write split, so a finished Claude
-  session that wrote cache shows about 1.8 times the tokens, no price and prompts counted as usage records. The same ferret
-  therefore changes figures when it ends. That is a declared gap with its own fix, ahead of any page that asks for
-  `running=true`.
+- **A running row and a finished row count a Claude session the same way.** Both are built from Context's fold, one usage per request,
+  with the cache-write split priced. Builds before 2026-12-23 added every usage LINE of a finished Claude session (see below); their rows
+  are read again and say so until they are.
 - **A poll reads no transcript.** The figures are those of the last read by Context, Packs or the cost route; asking Insights
   queues nothing. A running ferret nothing has read yet is `notCounted`.
 - **Same reach.** A ferret caller sees its own lineage only, in the rows and in every count of `running`.
@@ -275,7 +277,7 @@ index and never cached. The same query language filters and groups them; the `st
 `known` (sessions that stated the figure) and `total` (sessions in the group), and its `value` is
 stated **only when every session stated one** (`known === total`). A partial sum would read as a
 smaller total. `count` gives the session count (`sessions`) and no measure values. Each group also
-carries `rates` (stall, failure, completion, as percentages of its sessions). Groups are sorted label by
+carries `rates` (stall, failure, completion, as percentages of its ENDED sessions: a running ferret is in no divisor, and a group of only running ferrets has `null` rates, never 0) and, when some of its sessions are running, `runningSessions`. Groups are sorted label by
 label, nulls last.
 
 A query with no aggregation is **raw**: up to 100 session rows, newest first, or ranked by the metric
@@ -418,7 +420,7 @@ commutative, associative):
   row that has sessions is an older daemon's defaulted `activeDurationMs`. It merges as unknown for
   those sessions (`{ value: null, known: 0, total: sessions }`), so the fleet figure turns unknown
   instead of silently describing only the machines that sent it;
-- rates are weighted by sessions; `scope` counts add; `scope.window` spans the earliest `from` to the
+- rates are weighted by ended sessions (`sessions` minus `runningSessions`), a side with none has no rate, `runningSessions` add; `scope` counts add; `scope.window` spans the earliest `from` to the
   latest `to`; the index account adds, `schemaVersion` is the **oldest** in the fleet, and `refreshing`
   is true if any machine is (a machine that omits `pendingTranscriptSources`, `sourceErrors` or `refreshing` leaves the merged
   figure absent: an unknown part is never a low sum);
@@ -478,6 +480,43 @@ page's `commands` figure added up over a period; the contract's comments own wha
 - **Dollars keep the price they were read at.** An edit to the rate catalog re-prices the overview's rows at the next ingestion
   pass but re-reads only sessions that had an unpriced request, so for the others a share of the input is of what the Context page
   showed when it was read.
+
+## Rows counted the old way
+
+A finished ferret's row is built from **Context's fold**: the same reader, and so the same number, as the budget, the Context page and the live cost.
+Its input is the uncached input only, its cache reads and writes are stated apart, its dollars are priced request by request (with the
+cache lifetime of every write) and its **turns are the prompts**, never the model requests.
+
+Builds before 2026-12-23 counted a session from a per-request reader that added every line of a Claude request (about 1.8 times too
+many tokens and dollars), gave the cache writes no split (so no price) and stopped at 8 MiB (Claude) or 16 MiB (Codex). Their rows are
+**not dropped, emptied or converted**. A row's signature starts with `r2:` when it was built by the rules above; a row without that
+stamp (a bare hash, or `carried-from-4:`) is **counted the old way** and is read again, archived ferrets included and through the
+read-only door (an archived ferret stays archived), newest first, a bounded number a pass.
+
+- `index.notCountedAgain`: how many stored rows are still counted the old way (whole fleet, so absent in an answer narrowed to a ferret's lineage).
+- `results[].countedOldWay: true` (raw rows): this row's figures are the old ones. Absent on a row counted by the current rules.
+- `scope.countedOldWay`: how many of the **matched** sessions (the asked period and filters, not the whole index) are such rows. Every
+  total in the answer includes them at their old value, so a reader says so next to the total and never presents it as right. Zero
+  when none; absent from a daemon that does not report it. Summed across machines when every machine reports it.
+- A ferret that ended while the recount runs is counted **before** the old rows: rows never stored come first, the newest ended first.
+- A read to its end whose figures are a floor (a second conversation, a half-written last line, a cache write with no split by lifetime,
+  a tool that reports no prompts) still makes a row: its tokens and the dollars that ARE known are stored as they are ("at least $45", not
+  nothing; a row with no price at all stays unknown), and its prompt count is left to the ferret's own send counter. The row is stamped
+  `r2f:` instead of `r2:` (the same free-text signature: no column, no table, no version moves; a build before it reads `r2f:` as a
+  signature it does not know and reads the session again).
+- `results[].atLeast: true` (raw rows): this row's figures are a floor. Absent on an exact row.
+- `scope.atLeast`: how many of the **matched** sessions are such rows. A reader shows "~at least" beside every total of the answer when it
+  is above zero. Zero when none; absent from a daemon older than the field. Summed across machines when every machine reports it.
+- **Open:** other readers of a finished row (the Board's `spentToday`, the quota spend and the pack medians) take a floor row's dollars as
+  exact; they are better than nothing but do not say "at least" yet.
+- **Open:** archived ferrets are not priced again after a price edit (the old price stays, as before this change). The words "keep their
+  old price" should cover them too once the page says it.
+- A re-read that is **refused** (the transcript is gone, or cannot be read to its end) never replaces the old row: it stays as it was,
+  marked, never deleted and never 0. Only a read that succeeds replaces it.
+- Nothing is stored beside the signature, so no table, column or schema version moved. **Going back one build** is safe for the file
+  and for every row whose transcript still exists: the older build does not know `r2:`, reads the row again and writes it its own way. A row
+  whose transcript is gone is replaced by the older build's refusal, as that build does after any price edit: take a copy of
+  `analytics.sqlite` before going back.
 
 ## Declared gaps
 

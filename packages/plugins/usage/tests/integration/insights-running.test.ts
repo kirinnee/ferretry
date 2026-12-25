@@ -5,7 +5,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
-import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
+import { FakeFerrets, ferretId, T0 as FERRETS_T0 } from '@ferretry/core-ferrets/contract/testing';
 import { FakeGate, ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import { fixedClock, testHost } from '@ferretry/kernel/testing';
@@ -13,7 +13,7 @@ import type { ContextEventPage } from '@ferretry/plugin-conversation/contract';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import type { ModelPriceCatalog } from '@ferretry/plugin-logins/contract';
 import { fakeLogins, sampleLogin } from '@ferretry/plugin-logins/contract/testing';
-import { ok } from '@ferretry/std';
+import { err, ok } from '@ferretry/std';
 import { type AnalyticsResponse, LiveCostSchema } from '../../contract/index.ts';
 import { sessionMoney } from '../../app/features/analytics/session-live-money.ts';
 import usage from '../../daemon/index.ts';
@@ -152,6 +152,33 @@ describe('GET /v1/usage/insights?running=true over the real index', () => {
     await w.h.stop();
   });
 
+  test('gives an app of the build before no null rate and no running count: only an answer to running=true carries them', async () => {
+    // Arrange: a group of ONLY running ferrets (the day they started) and ended ones the same day in another group
+    const w = await boot(5, 2);
+    await w.h.runJob('usage-ingest');
+    await costRead(w);
+
+    // Act
+    const plain = await insights(w, 'count by (state)', false);
+    const asked = await insights(w, 'count by (state)');
+
+    // Assert: without the parameter every rate is a number, no group names a running count and no field of running appears anywhere
+    if (plain.kind !== 'aggregate') throw new Error('expected aggregate');
+    expect(plain.results.map(row => row.labels.state)).toEqual(['ended']);
+    for (const row of plain.results) {
+      expect(Object.keys(row)).not.toContain('runningSessions');
+      for (const rate of Object.values(row.rates)) expect(typeof rate).toBe('number');
+    }
+    expect(JSON.stringify(plain)).not.toContain('runningSessions');
+    expect(JSON.stringify(plain)).not.toContain('"running"');
+    // With it: the group of running ferrets has no rate (null, never 0) and says how many of its sessions run
+    if (asked.kind !== 'aggregate') throw new Error('expected aggregate');
+    const running = asked.results.find(row => row.labels.state === 'running');
+    expect(running?.rates).toEqual({ stall: null, failure: null, completion: null });
+    expect(running?.runningSessions).toBe(5);
+    await w.h.stop();
+  });
+
   test('splits running from ended by the state label', async () => {
     const w = await boot(4, 2);
     await w.h.runJob('usage-ingest');
@@ -255,6 +282,41 @@ describe('the lineage rule on the real route', () => {
     expect(asLead.scope).toMatchObject({ indexed: 2, matched: 2 });
     expect(idsOf(asOwner)).toEqual(['helper', 'lead', 'stranger', 'stranger-ended']);
     expect(asOwner.running).toEqual({ running: 3, counted: 3, partlyRead: 0, notCounted: 0, ending: 0 });
+    await h.stop();
+  });
+});
+
+describe('a running ferret whose tool reports its use', () => {
+  test('has unknown turns through the real route, never the one turn a report is folded into', async () => {
+    // Arrange: Conversation has no transcript bytes for it ('unsupported', as for OpenCode), so its figures come from the tool's report.
+    const ferrets = new FakeFerrets();
+    ferrets.add({ id: ferretId('tool-1'), state: 'working', login: 'work' });
+    ferrets.setTurnUsage(ferretId('tool-1'), [
+      { turn: 1, at: FERRETS_T0, model: 'claude-sonnet-4-5', inputTokens: 1_000, outputTokens: 500 },
+      { turn: 2, at: FERRETS_T0, model: 'claude-sonnet-4-5', inputTokens: 2_000, outputTokens: 700 },
+    ]);
+    const h = await testHost({
+      plugins: [usage],
+      fakes: {
+        ferrets,
+        conversation: {
+          ...fakeConversation(),
+          events: async () => err({ code: 'unsupported', message: 'the harness keeps no transcript bytes' }),
+        },
+        logins: fakeLogins([sampleLogin('work')]),
+        vault: new FakeVault(),
+      },
+    });
+    const w = { h, ferrets, reads: { transcripts: 0 } } as unknown as World;
+
+    // Act
+    await costRead(w);
+    const row = (await insights(w, 'tokens')) as Extract<AnalyticsResponse, { kind: 'raw' }>;
+
+    // Assert
+    expect(row.results).toHaveLength(1);
+    expect(row.results[0]).toMatchObject({ id: 'tool-1', state: 'running', turns: null });
+    expect(row.results[0]?.tokens).toBeGreaterThan(0);
     await h.stop();
   });
 });

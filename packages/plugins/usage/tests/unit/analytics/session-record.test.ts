@@ -213,4 +213,20 @@ describe('active time against wall time', () => {
     should(unbounded.raw.durationMs).be.null();
     should(unbounded.raw.activeDurationMs).equal(90_000);
   });
+
+  it('should keep the model a priced fold names when the fold already priced the requests itself', () => {
+    // Arrange: the fold's own dollars stand, so no second price from the summed tokens is made, yet the model it ran on is kept.
+    const priced: FinishedAnalyticsSession = {
+      ...finished,
+      usage: { ...finished.usage!, costUsdMicros: 1_234 },
+    };
+
+    // Act
+    const actual = deriveAnalyticsSessionRecord(priced, catalog);
+
+    // Assert
+    should(actual.pricing).be.null();
+    should(actual.raw.pricingModel).equal('transcript-model');
+    should(actual.raw.equivalentApiCostUsdMicros).equal(1_234);
+  });
 });

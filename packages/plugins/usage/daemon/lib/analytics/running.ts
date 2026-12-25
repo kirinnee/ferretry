@@ -1,8 +1,10 @@
-import type { AnalyticsRawSession, AnalyticsRunning, SessionSpend } from '../../../contract/index.ts';
+import type { AnalyticsRawSession, AnalyticsRunning } from '../../../contract/index.ts';
+import { costGapOf, currentRateCost } from './cost-evidence.ts';
 import { gateAnalyticsIngest } from './ingest.ts';
 import type { AnalyticsIngestCandidate } from './ingestion.ts';
-import type { AnalyticsPricingRate } from './pricing.ts';
+import { type AnalyticsPricingRate, analyticsCatalogAliasGroups } from './pricing.ts';
 import { deriveAnalyticsSessionRecord } from './session-record.ts';
+import { foldFromSpend, type WholeSpend } from './spend-fold.ts';
 
 /**
  * RUNNING FERRETS IN AN INSIGHTS ANSWER.
@@ -24,8 +26,15 @@ import { deriveAnalyticsSessionRecord } from './session-record.ts';
  *
  * A running ferret whose transcript is not read yet (or cannot be) has NO row, because a row of unknown figures would turn
  * every total in its group unknown; it is counted in `notCounted` instead, so the answer says "N running ferrets not counted
- * yet" and never states a spend that leaves them out as if it did not. One read only partly has a row with its figures
- * unknown (a floor is not a total), counted in `partlyRead`.
+ * yet" and never states a spend that leaves them out as if it did not. A read that stopped short, and a read to its end that
+ * states nothing (no usage record, an ambiguous count) have a row with their figures unknown, counted in `partlyRead`.
+ *
+ * ONE RULE FOR A RUNNING ROW AND AN ENDED ONE: the row is made from what the fold says (`foldFromSpend`, the very function the
+ * index uses for a finished ferret) and derived the same way. So a request without a price, or a second conversation, keeps the known
+ * dollars and says "at least" while the ferret runs, exactly as it does once it has ended; no usage record is unknown, never 0; a
+ * tool's report states no turn count. Once the index has an ended ferret (about 30 seconds or more after its end; until then its row has NO figures and the page says
+ * "just ended") its row shows the same figures as it did while it ran. A tool's report states no turn count while it runs: the index
+ * takes it from the ferret's own documents, which a poll does not read.
  */
 
 /** One ferret of the registry's list, as this join needs it. `candidate.status` is `running` while it runs. */
@@ -40,8 +49,8 @@ export interface JoinRunningInput {
   readonly rows: readonly AnalyticsRawSession[];
   /** The registry's ferrets the caller may read. A ferret outside the caller's reach is not here, so it is in no count. */
   readonly ferrets: readonly LiveFerret[];
-  /** What each ferret has spent as last read (`SessionSpendReader.peek`); a ferret absent from it is read as not read yet. */
-  readonly spend: ReadonlyMap<string, SessionSpend>;
+  /** What each ferret has spent as last read (`SessionSpendReader.peekWhole`); a ferret absent from it is read as not read yet. */
+  readonly spend: ReadonlyMap<string, WholeSpend>;
   /** The instant the answer is made at: a running ferret's wall time so far ends here. */
   readonly now: string;
   /** The price list, for the model a row names (alias groups); empty when it could not be read. */
@@ -70,40 +79,56 @@ const UNKNOWN_FIGURES = {
 
 /** Why a row has no cost, in the index's own vocabulary (see `costGapOf`). */
 const GAP_NOT_READ = 'transcript_incomplete';
-const GAP_UNPRICED = 'unknown_pricing_model';
 
-type Read = Extract<SessionSpend, { status: 'read' | 'partial' }>;
-
-/** The figures a whole read states, as the columns of an index row. A split the fold cannot make is null, not a guess. */
-function figuresOf(read: Read): Partial<AnalyticsRawSession> {
-  const write = read.cacheWriteInputTokens;
-  const priced = read.cost.unpricedCalls === 0;
+/**
+ * The row of a running ferret: the SAME derivation as an ended session's (the fold's usage and activity, `deriveAnalyticsSessionRecord`),
+ * then what a read of an ended row adds (why there is no cost, what the tokens would cost today, "at least" for a floor).
+ */
+function runningRowOf(
+  entry: LiveFerret,
+  at: { readonly createdAt: string; readonly finishedAt: string },
+  whole: WholeSpend,
+  catalog: readonly AnalyticsPricingRate[],
+): AnalyticsRawSession {
+  const { candidate } = entry;
+  const { usage, activity } = foldFromSpend(whole, analyticsCatalogAliasGroups(catalog));
+  const derived = deriveAnalyticsSessionRecord(
+    {
+      ...candidate,
+      createdAt: at.createdAt,
+      finishedAt: at.finishedAt,
+      status: 'running',
+      stalled: false,
+      failed: false,
+      completed: false,
+      usage: usage.kind === 'usage' ? usage.usage : null,
+      activity,
+    },
+    catalog,
+  );
+  // A read that stopped short says so, not "no usage record": the old word stays for it.
+  const stoppedShort = whole.spend.status === 'partial' && whole.toEnd !== true;
+  const gap = costGapOf({
+    raw: derived.raw,
+    finishedAt: at.finishedAt,
+    usageRefusal: usage.kind === 'refused' ? usage.reason : null,
+    pricing: derived.pricing,
+    signature: '',
+    ingestedAt: at.finishedAt,
+  });
   return {
-    // `inputTokens` here is the gross billed input (cache reads and writes included), one figure per REQUEST. The index counts a
-    // finished Claude session once per usage LINE, so until the index is corrected (P6) the same session's total changes when it ends.
-    tokens: read.inputTokens + read.outputTokens,
-    inputTokens: write === undefined ? null : read.inputTokens - read.cachedInputTokens - write,
-    outputTokens: read.outputTokens,
-    cachedInputTokens: read.cachedInputTokens,
-    cacheWriteInputTokens: write ?? null,
-    cacheWrite5mInputTokens: null,
-    cacheWrite1hInputTokens: null,
-    reasoningTokens: null,
-    // The fold priced each call at the list price in force at that call's time, so the cost and "the same tokens at today's rates"
-    // differ only if a price changed during the run; this row states them as one number.
-    equivalentApiCostUsdMicros: priced ? read.cost.usdMicros : null,
-    equivalentApiCostCurrentUsdMicros: priced ? read.cost.usdMicros : null,
-    ...(priced ? { costGap: null } : { costGap: GAP_UNPRICED }),
-    turns: read.turns,
+    ...derived.raw,
+    costGap: stoppedShort ? GAP_NOT_READ : gap,
+    ...(usage.kind === 'usage' && usage.floor === true ? { atLeast: true } : {}),
+    equivalentApiCostCurrentUsdMicros: currentRateCost(derived.raw, catalog, at.finishedAt),
+    state: 'running',
   };
 }
 
-/** The row one ferret stands for: the SAME derivation an ended session gets, then the figures the cache can state. */
-function rowOf(
+/** The row of a ferret that has just ended and is not in the index yet: the SAME derivation an ended session gets, its figures UNKNOWN. */
+function endingRowOf(
   entry: LiveFerret,
   at: { readonly createdAt: string; readonly finishedAt: string; readonly status: string },
-  figures: Partial<AnalyticsRawSession>,
-  state: 'running' | 'ended',
   catalog: readonly AnalyticsPricingRate[],
 ): AnalyticsRawSession {
   const { candidate } = entry;
@@ -121,7 +146,7 @@ function rowOf(
     },
     catalog,
   );
-  return { ...derived.raw, ...UNKNOWN_FIGURES, costGap: GAP_NOT_READ, ...figures, state };
+  return { ...derived.raw, ...UNKNOWN_FIGURES, costGap: GAP_NOT_READ, state: 'ended' };
 }
 
 /** The rows of the answer and what the running ferrets added to them. Pure. */
@@ -145,19 +170,17 @@ export function joinRunning(input: JoinRunningInput): JoinedRunning {
         finishedAt: input.now,
         status: 'completed',
       });
-      const stated = spend !== undefined && (spend.status === 'read' || spend.status === 'partial') ? spend : undefined;
-      if (gate.kind === 'refused' || stated === undefined) {
+      const status = spend?.spend.status;
+      if (gate.kind === 'refused' || spend === undefined || (status !== 'read' && status !== 'partial')) {
         counts.notCounted += 1;
         continue;
       }
-      const at = { createdAt: gate.createdAt, finishedAt: input.now, status: 'running' };
-      if (stated.status === 'partial') {
-        counts.partlyRead += 1;
-        rows.push(rowOf(entry, at, {}, 'running', input.catalog));
-        continue;
-      }
-      counts.counted += 1;
-      rows.push(rowOf(entry, at, figuresOf(stated), 'running', input.catalog));
+      const at = { createdAt: gate.createdAt, finishedAt: input.now };
+      const row = runningRowOf(entry, at, spend, input.catalog);
+      // A row whose figures are not known (a read that stopped short, no usage record, an ambiguous count) is not "counted".
+      if (row.tokens === null) counts.partlyRead += 1;
+      else counts.counted += 1;
+      rows.push(row);
       continue;
     }
     if (indexed.has(id)) continue;
@@ -166,11 +189,9 @@ export function joinRunning(input: JoinRunningInput): JoinedRunning {
     if (gate.kind === 'refused') continue;
     counts.ending += 1;
     rows.push(
-      rowOf(
+      endingRowOf(
         entry,
         { createdAt: gate.createdAt, finishedAt: gate.finishedAt, status: gate.status },
-        {},
-        'ended',
         input.catalog,
       ),
     );

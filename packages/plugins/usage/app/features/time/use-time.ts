@@ -3,7 +3,17 @@ import { isGrantRefusal } from '@ferretry/kernel/manifest';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { TimeAnalysis, TimeCalls, TimePack, TimePackCalls } from '../../../contract/index.ts';
 import { callRefusal, type UsageClient } from '../../shell.ts';
-import { fetchCalls, fetchPack, fetchPackCalls, fetchTime, type TimeWindowQuery } from './time-api.ts';
+import { feedConnected, listenFor, PacedLoop, readFailed, readOk, restingWait } from '../live/paced-loop.ts';
+import { sameAnswer } from '../live/same-answer.ts';
+import {
+  fetchCalls,
+  fetchPack,
+  fetchPackCalls,
+  fetchTime,
+  packWasUnchanged,
+  type TimeWindowQuery,
+} from './time-api.ts';
+import { isPartialCalls, isPartialPack, isPartialPackCalls, isPartialTime } from './partial-answer.ts';
 
 type Read<T> =
   | { readonly kind: 'loading'; readonly previous: T | undefined }
@@ -35,13 +45,23 @@ const WINDOW_SETTLE_MS = 350;
 /**
  * One answer that is read when `key` changes, when it is shown and on `reload`, and again while it is shown. While a read is
  * under way the last answer stays on screen, and one that fails once keeps the page it had. `load` must be stable per `key`.
+ *
+ * The reads are paced by one `PacedLoop` (live/paced-loop.ts): the daemon's "something moved" event asks for the next one (at most
+ * one per 2.5 s, one at a time) brings the next one forward. Events only make a page FASTER: while a ferret on it runs the timer
+ * keeps today's rhythm (5 s), feed or no feed; a minute is only for a page where nothing runs and the feed is connected. `events`
+ * is the client to listen through; a read with no events (the command tree over a pack) is timer-only.
+ * `unchanged` says when a read brought nothing new (its own 304, or the same answer): two in a row slow an event page to 5 s.
  */
 function useLiveRead<T>(
   key: string,
   load: (signal: AbortSignal, press: boolean) => Promise<T>,
   isLive: (answer: T) => boolean,
+  /** The answer is only part of the picture: read again after 5 s. Required, so no page can forget it. */
+  isPartial: (answer: T) => boolean,
   shown: boolean,
   pollMs: number | undefined = undefined,
+  events: UsageClient | undefined = undefined,
+  held: ((answer: T) => boolean) | undefined = undefined,
 ) {
   const [read, setRead] = useState<Read<T>>({ kind: 'loading', previous: undefined });
   const latest = useRef<{ readonly key: string; readonly analysis: T; readonly readAt: number } | undefined>(undefined);
@@ -54,49 +74,67 @@ function useLiveRead<T>(
   useEffect(() => {
     if (!visible || key === '') return;
     readRound.current = round;
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
     setRead({ kind: 'loading', previous: latest.current?.key === key ? latest.current.analysis : undefined });
-    const run = (): void => {
-      let next = pollMs ?? LIVE_POLL_MS;
-      const press = round !== pressedRound.current;
-      pressedRound.current = round;
-      load(controller.signal, press)
-        .then(
-          analysis => {
-            if (controller.signal.aborted) return;
-            latest.current = { key, analysis, readAt: Date.now() };
-            next = pollMs ?? (isLive(analysis) ? LIVE_POLL_MS : IDLE_POLL_MS);
-            setRead({ kind: 'ready', analysis });
-          },
-          (error: unknown) => {
-            if (controller.signal.aborted) return;
-            const refusal = timeRefusal(error);
-            // A right TAKEN AWAY (the grant) means what was read may not stay on screen: the sentence replaces it. A failure of any
-            // other kind, an unlock that ran out included, keeps the page and says since when.
-            if (isGrantRefusal(error)) {
-              latest.current = undefined;
-              setRead({ kind: 'refused', ...refusal });
-              return;
-            }
-            const page = latest.current?.key === key ? latest.current : undefined;
-            // A busy daemon is asked again; the page it had stays up meanwhile, unmarked: it is a moment, not a fault.
-            if (refusal.busy && page !== undefined) return;
-            // One failed read keeps the last good page and says since when it is old. The error page is for one never read.
-            if (page !== undefined) setRead({ kind: 'ready', analysis: page.analysis, since: page.readAt });
-            else setRead({ kind: 'refused', ...refusal });
-          },
-        )
-        .finally(() => {
-          if (!controller.signal.aborted) timer = setTimeout(run, next);
-        });
-    };
-    run();
+    let live = true;
+    const loop = new PacedLoop({
+      costly: held === undefined,
+      // An event read that found nothing new may have come before the daemon re-read the file: one more read, a gap later.
+      confirmUnchanged: true,
+      fallbackMs: () =>
+        // Events only make a page FASTER: while a ferret on it runs the timer keeps today's rhythm, feed or no feed (a long command
+        // writes no line, so no event); the slow minute is for a page where nothing runs.
+        pollMs ??
+        restingWait({
+          running: live,
+          connected: events !== undefined && feedConnected(events),
+          runningMs: LIVE_POLL_MS,
+          idleMs: IDLE_POLL_MS,
+        }),
+      read: async signal => {
+        const press = round !== pressedRound.current;
+        pressedRound.current = round;
+        try {
+          const analysis = await load(signal, press);
+          if (signal.aborted) return readOk(false, false);
+          const before = latest.current?.key === key ? latest.current.analysis : undefined;
+          const changed = held === undefined ? before === undefined || !sameAnswer(before, analysis) : !held(analysis);
+          latest.current = { key, analysis, readAt: Date.now() };
+          live = isLive(analysis);
+          // The same answer is not drawn again: nothing redraws, focus and scroll stay. A ferret still running is drawn each read:
+          // the growing end of its last bar is the page's own clock, not a change the daemon says.
+          if (changed || before === undefined || live) setRead({ kind: 'ready', analysis });
+          else
+            setRead(current =>
+              current.kind === 'ready' && current.since === undefined ? current : { kind: 'ready', analysis },
+            );
+          return readOk(changed, isPartial(analysis));
+        } catch (error: unknown) {
+          if (signal.aborted) return readOk(false, false);
+          const refusal = timeRefusal(error);
+          // A right TAKEN AWAY (the grant) means what was read may not stay on screen: the sentence replaces it. A failure of any
+          // other kind, an unlock that ran out included, keeps the page and says since when.
+          if (isGrantRefusal(error)) {
+            latest.current = undefined;
+            setRead({ kind: 'refused', ...refusal });
+            return readFailed;
+          }
+          const page = latest.current?.key === key ? latest.current : undefined;
+          // A busy daemon is asked again; the page it had stays up meanwhile, unmarked: it is a moment, not a fault.
+          if (refusal.busy && page !== undefined) return readFailed;
+          // One failed read keeps the last good page and says since when it is old. The error page is for one never read.
+          if (page !== undefined) setRead({ kind: 'ready', analysis: page.analysis, since: page.readAt });
+          else setRead({ kind: 'refused', ...refusal });
+          return readFailed;
+        }
+      },
+    });
+    loop.start();
+    const stop = events === undefined ? undefined : listenFor(events, loop);
     return () => {
-      controller.abort();
-      clearTimeout(timer);
+      stop?.();
+      loop.stop();
     };
-  }, [key, load, round, visible, pollMs, isLive]);
+  }, [key, load, round, visible, pollMs, isLive, isPartial, events, held]);
   const reload = useCallback(() => setRound(previous => previous + 1), []);
   return { read, reload };
 }
@@ -114,13 +152,20 @@ export function usePackCallsAnalysis(client: UsageClient, ferret: string, shown:
     async (signal: AbortSignal) => await fetchPackCalls(client, ferret, signal),
     [client, ferret],
   );
-  return useLiveRead(`pack-calls:${ferret}`, load, packCallsLive, shown, pollMs ?? PACK_CALLS_POLL_MS);
+  return useLiveRead(
+    `pack-calls:${ferret}`,
+    load,
+    packCallsLive,
+    isPartialPackCalls,
+    shown,
+    pollMs ?? PACK_CALLS_POLL_MS,
+  );
 }
 
 /** The calls of one ferret, read only while the Calls view is shown. A ferret still running is read again as Time is. */
 export function useCallsAnalysis(client: UsageClient, ferret: string, shown: boolean, pollMs?: number) {
   const load = useCallback(async (signal: AbortSignal) => await fetchCalls(client, ferret, signal), [client, ferret]);
-  return useLiveRead(ferret, load, callsLive, shown, pollMs);
+  return useLiveRead(ferret, load, callsLive, isPartialCalls, shown, pollMs, client);
 }
 
 /** The whole timeline of one ferret. */
@@ -136,7 +181,7 @@ export function useTimeAnalysis(
     async (signal: AbortSignal) => await fetchTime(client, ferret, undefined, signal, breakdown),
     [client, ferret, breakdown],
   );
-  return useLiveRead(ferret, load, timeLive, shown, pollMs);
+  return useLiveRead(ferret, load, timeLive, isPartialTime, shown, pollMs, client);
 }
 
 /** The pack under one ferret, read only while it is asked for (`shown`). */
@@ -152,7 +197,7 @@ export function usePackAnalysis(
     async (signal: AbortSignal, press: boolean) => await fetchPack(client, ferret, signal, press, breakdown),
     [client, ferret, breakdown],
   );
-  return useLiveRead(ferret, load, packLive, shown, pollMs);
+  return useLiveRead(ferret, load, packLive, isPartialPack, shown, pollMs, client, packWasUnchanged);
 }
 
 /**

@@ -31,7 +31,8 @@ import {
 import { INSIGHTS_COLUMN_CLASS } from '../../shell/insights-frame.tsx';
 import { Segmented } from '../../shell/segmented.tsx';
 import { fetchAnalytics } from './analytics-api.ts';
-import type { AnalyticsRequest } from './analytics-custom-query.tsx';
+import { withRunningFallback } from './analytics-running-ask.ts';
+import type { AnalyticsAsk, AnalyticsRequest } from './analytics-custom-query.tsx';
 import { type AnalyticsMachine, askEveryMachine } from './analytics-fanout.ts';
 import { fetchCommandInsights } from '../commands/command-insights-api.ts';
 import type { CommandRequest } from '../commands/command-insights-section.tsx';
@@ -96,7 +97,12 @@ export function GlobalAnalyticsPage({
   // daemon groups and filters `day`/`week` on the same calendar the page draws.
   const { choice: zoneChoice, zone, setChoice: chooseZone } = useInsightsTimeZone();
   const requestAnalytics = useMemo<AnalyticsRequest>(
-    () => injected ?? ((_daemon, query) => fetchAnalytics(client, query, zone)),
+    // The query page is a person's own Run: it may ask for an unlock. The overview reads on its own rhythm, quietly.
+    () => withRunningFallback(injected ?? ((_daemon, query, ask) => fetchAnalytics(client, query, zone, ask, false))),
+    [client, injected, zone],
+  );
+  const overviewRequest = useMemo<AnalyticsRequest>(
+    () => withRunningFallback(injected ?? ((_daemon, query, ask) => fetchAnalytics(client, query, zone, ask))),
     [client, injected, zone],
   );
   const requestCommands = useMemo<CommandRequest>(
@@ -120,7 +126,8 @@ export function GlobalAnalyticsPage({
   // The reader's run asks every machine and merges, keeping who did not answer WITH its result; value
   // suggestions ask the same way and report nothing, so they never move the run's banner.
   const requestRun = useMemo(
-    () => (query: string | undefined) => askEveryMachine(machines, requestAnalytics, query),
+    () => (query: string | undefined, ask?: AnalyticsAsk) =>
+      askEveryMachine(machines, requestAnalytics, query, {}, ask),
     [machines, requestAnalytics],
   );
   const requestValues = useMemo<AnalyticsRequest>(
@@ -184,11 +191,12 @@ export function GlobalAnalyticsPage({
             <AnalyticsOverviewPage
               key={machineKey}
               machines={machines}
-              requestAnalytics={requestAnalytics}
+              requestAnalytics={overviewRequest}
               requestCommands={requestCommands}
               requestCost={requestCost}
               now={now ?? browserClock.now}
               timeZone={zone}
+              events={client}
             />
           </div>
         </main>

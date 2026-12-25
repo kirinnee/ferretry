@@ -3,6 +3,7 @@ import { useDocumentVisible } from '@ferretry/app/ui';
 import { isGrantRefusal } from '@ferretry/kernel/manifest';
 import type { ContextAnalysis, ContextScope } from '../../../contract/index.ts';
 import { callRefusal, type UsageClient } from '../../shell.ts';
+import { listenFor, PacedLoop, readFailed, readOk } from '../live/paced-loop.ts';
 import { fetchContext } from './context-api.ts';
 
 export type ContextRead =
@@ -52,56 +53,60 @@ export function useContextAnalysis(client: UsageClient, ferret: string, scope: C
   const visible = useDocumentVisible() && shown;
   useEffect(() => {
     if (!visible || ferret === '') return;
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
     // The last answer stays up while the SAME question is read again; another ferret or scope shows no stale numbers.
     const key = `${ferret}:${scope}`;
     setRead({ kind: 'loading', previous: latest.current?.key === key ? latest.current.analysis : undefined });
-    const load = (): void => {
-      const fresh = round.fresh && freshRound.current !== round.n;
-      if (fresh) freshRound.current = round.n;
-      const press = round.n !== pressedRound.current;
-      pressedRound.current = round.n;
-      fetchContext(client, ferret, scope, { fresh, press }, controller.signal)
-        .then(
-          ({ value: analysis, unchanged }) => {
-            if (controller.signal.aborted) return;
-            const readAt = Date.now();
-            latest.current = { key, analysis, unchanged, readAt };
-            setRead({ kind: 'ready', analysis, unchanged, readAt });
-          },
-          (error: unknown) => {
-            if (controller.signal.aborted) return;
-            const refusal = refusalSentence(error);
-            const page = latest.current?.key === key ? latest.current : undefined;
-            // A right TAKEN AWAY (the grant) means these numbers may not stay on screen. Anything else keeps them, an unlock that ran out
-            // included (a locked device keeps what it held, read-only): the page says since when.
-            if (isGrantRefusal(error)) latest.current = undefined;
-            else if (page !== undefined) {
-              // A busy daemon is asked again and the page stays up, unmarked: a moment, not a fault. Any other failure keeps the page
-              // and says since when it is old.
-              const { unchanged, readAt } = page;
-              setRead({
-                kind: 'ready',
-                analysis: page.analysis,
-                unchanged,
-                readAt,
-                ...(refusal.busy ? {} : { since: readAt }),
-              });
-              return;
-            }
-            setRead({ kind: 'refused', ...refusal });
-          },
-        )
-        .finally(() => {
-          // One request at a time. Normal polls resume the daemon's saved fold, including after a budget cut.
-          if (!controller.signal.aborted) timer = setTimeout(load, 5_000);
-        });
-    };
-    load();
+    // One loop reads for this page: the daemon's "something moved" event asks for the next read (one at a time, at most one per
+    // 2.5 s, 5 s once two in a row found nothing new) brings the next read forward; the timer keeps today's 5 s, feed or no feed.
+    const loop = new PacedLoop({
+      // An event read that found nothing new may have come before the daemon re-read the file: one more read (a 304), a gap later.
+      confirmUnchanged: true,
+      // Events only make the page FASTER: the timer keeps today's 5 s (a held read that finds nothing new is a 304, 3 to 23 ms).
+      fallbackMs: () => 5_000,
+      read: async signal => {
+        const fresh = round.fresh && freshRound.current !== round.n;
+        if (fresh) freshRound.current = round.n;
+        const press = round.n !== pressedRound.current;
+        pressedRound.current = round.n;
+        try {
+          const { value: analysis, unchanged } = await fetchContext(client, ferret, scope, { fresh, press }, signal);
+          if (signal.aborted) return readOk(false, false);
+          const readAt = Date.now();
+          latest.current = { key, analysis, unchanged, readAt };
+          // An unchanged answer is the SAME object: its sections are not drawn again, so an open one, the scroll and the focus stay.
+          setRead({ kind: 'ready', analysis, unchanged, readAt });
+          // A PARTIAL answer (the daemon cut its work short) is read on after 5 s, like a failure.
+          return readOk(!unchanged, analysis.partial !== null);
+        } catch (error: unknown) {
+          if (signal.aborted) return readOk(false, false);
+          const refusal = refusalSentence(error);
+          const page = latest.current?.key === key ? latest.current : undefined;
+          // A right taken away (the grant) means these numbers may not stay on screen. Anything else keeps them, an unlock that ran out
+          // included (a locked device keeps what it held, read-only): the page says since when.
+          if (isGrantRefusal(error)) latest.current = undefined;
+          else if (page !== undefined) {
+            // A busy daemon is asked again and the page stays up, unmarked: a moment, not a fault. Any other failure keeps the page
+            // and says since when it is old.
+            const { unchanged, readAt } = page;
+            setRead({
+              kind: 'ready',
+              analysis: page.analysis,
+              unchanged,
+              readAt,
+              ...(refusal.busy ? {} : { since: readAt }),
+            });
+            return readFailed;
+          }
+          setRead({ kind: 'refused', ...refusal });
+          return readFailed;
+        }
+      },
+    });
+    loop.start();
+    const stop = listenFor(client, loop);
     return () => {
-      controller.abort();
-      clearTimeout(timer);
+      stop();
+      loop.stop();
     };
   }, [client, ferret, scope, round, visible]);
   const reload = useCallback((fresh: boolean) => setRound(previous => ({ n: previous.n + 1, fresh })), []);

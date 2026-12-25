@@ -388,6 +388,92 @@ describe('readAnalyticsWindow', () => {
     ]);
   });
 
+  describe('with the running ferrets asked for', () => {
+    const RUNNING = { running: 2, counted: 2, partlyRead: 0, notCounted: 0, ending: 0 };
+    // A busy day: the page holds 100 rows, newest first, so a ferret that started early the same day is not among them.
+    const busy =
+      (live: (query: string) => AnalyticsResponse | Promise<AnalyticsResponse>) =>
+      async (query: string): Promise<AnalyticsResponse> => {
+        if (query === '{state="running"}') return await live(query);
+        if (query === '{day="2026-10-*"}') return rawResponse([], query, true, RUNNING);
+        if (query === '{day="2026-10-15"}')
+          return rawResponse(
+            Array.from({ length: 100 }, (_, n) => rawRow({ id: `late-${String(n)}`, day: '2026-10-15' })),
+            query,
+            true,
+            RUNNING,
+          );
+        if (query === 'sum by (day) {day="2026-10-15"}') return dayAggregate('2026-10-15', 140, 137);
+        return rawResponse([], query, false, RUNNING);
+      };
+    const early = rawRow({
+      id: 'early-lead',
+      day: '2026-10-15',
+      state: 'running',
+      status: 'running',
+      completed: false,
+    });
+
+    it('asks once more for {state="running"} and joins what it lists by id, so an early running ferret of a busy day is not lost', async () => {
+      const queries: string[] = [];
+      const read = await readAnalyticsWindow(
+        busy(query => {
+          queries.push(query);
+          return rawResponse(
+            [early, rawRow({ id: 'late-0', day: '2026-10-15', state: 'running', status: 'running' })],
+            query,
+            false,
+            RUNNING,
+          );
+        }),
+        days,
+      );
+      expect(queries).toEqual(['{state="running"}']);
+      expect(read.rows.map(row => row.id)).toContain('early-lead');
+      // joined by id: a ferret both pages list is in the window once
+      expect(read.rows.filter(row => row.id === 'late-0')).toHaveLength(1);
+    });
+
+    it('still reads the window when the running answer was cut off, or could not be read', async () => {
+      const cut = await readAnalyticsWindow(
+        busy(query => rawResponse([early], query, true, RUNNING)),
+        days,
+      );
+      expect(cut.rows.map(row => row.id)).toContain('early-lead');
+      const failed = await readAnalyticsWindow(
+        busy(() => {
+          throw new Error('no answer');
+        }),
+        days,
+      );
+      expect(failed.rows).toHaveLength(100);
+    });
+
+    it('asks nothing more when the daemon did not answer with running counts, or none is running', async () => {
+      const queries: string[] = [];
+      await readAnalyticsWindow(async query => {
+        queries.push(query);
+        return rawResponse([rawRow({ id: 'a', day: '2026-10-15' })], query);
+      }, days);
+      expect(queries).toEqual(['{day="2026-10-*"}']);
+      const none: string[] = [];
+      await readAnalyticsWindow(async query => {
+        none.push(query);
+        return rawResponse([], query, false, { running: 0, counted: 0, partlyRead: 0, notCounted: 0, ending: 0 });
+      }, days);
+      expect(none).toEqual(['{day="2026-10-*"}']);
+    });
+
+    it("joins the running ferrets onto one machine's window", async () => {
+      const window = await readMachineWindow(
+        busy(query => rawResponse([early], query, false, RUNNING)),
+        days,
+        HERE,
+      );
+      expect(window.rows.some(row => row.id === 'early-lead')).toBe(true);
+    });
+  });
+
   it('refuses an answer that is not session rows', async () => {
     await expect(readAnalyticsWindow(async () => dayAggregate('x', 1, 1), days)).rejects.toThrow(
       'expected session rows',

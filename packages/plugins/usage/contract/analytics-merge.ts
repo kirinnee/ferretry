@@ -26,7 +26,7 @@ export class AnalyticsMergeError extends Error {
  * Every measure field of an aggregate row, DERIVED from the schema rather than listed: a measure the
  * protocol grows is merged the day it lands, instead of being silently dropped from a fleet view.
  */
-const NOT_MEASURES = new Set(['labels', 'sessions', 'rates', 'costGaps']);
+const NOT_MEASURES = new Set(['labels', 'sessions', 'runningSessions', 'rates', 'costGaps']);
 const MEASURE_KEYS = Object.keys(AnalyticsAggregateResultSchema.shape).filter(
   key => !NOT_MEASURES.has(key),
 ) as AnalyticsMeasureKey[];
@@ -110,9 +110,16 @@ function mergeRow(
   aggregation: AnalyticsAggregation,
 ): AnalyticsAggregateResult {
   const sessions = left.sessions + right.sessions;
-  // Rates are percentages OF SESSIONS, so they weigh by sessions; every row has at least one.
-  const rate = (key: keyof AnalyticsAggregateResult['rates']) =>
-    (left.rates[key] * left.sessions + right.rates[key] * right.sessions) / sessions;
+  // Rates are percentages OF ENDED SESSIONS (a running ferret is in no divisor), so they weigh by those; a side with none has no rate.
+  const leftEnded = left.sessions - (left.runningSessions ?? 0);
+  const rightEnded = right.sessions - (right.runningSessions ?? 0);
+  const rate = (key: keyof AnalyticsAggregateResult['rates']): number | null => {
+    const a = left.rates[key];
+    const b = right.rates[key];
+    if (a === null || b === null) return a ?? b;
+    return (a * leftEnded + b * rightEnded) / (leftEnded + rightEnded);
+  };
+  const running = (left.runningSessions ?? 0) + (right.runningSessions ?? 0);
   const measures = Object.fromEntries(
     MEASURE_KEYS.map(key => [
       key,
@@ -123,6 +130,7 @@ function mergeRow(
   return {
     labels: left.labels,
     sessions,
+    ...(running === 0 ? {} : { runningSessions: running }),
     rates: { stall: rate('stall'), failure: rate('failure'), completion: rate('completion') },
     ...measures,
     ...(costGaps === undefined ? {} : { costGaps }),
@@ -184,6 +192,9 @@ function mergeIndex(left: AnalyticsIndexStatus, right: AnalyticsIndexStatus): An
     ...(left.pendingTranscriptSources === undefined || right.pendingTranscriptSources === undefined
       ? {}
       : { pendingTranscriptSources: left.pendingTranscriptSources + right.pendingTranscriptSources }),
+    ...(left.notCountedAgain === undefined || right.notCountedAgain === undefined
+      ? {}
+      : { notCountedAgain: left.notCountedAgain + right.notCountedAgain }),
     ...(left.sourceErrors === undefined || right.sourceErrors === undefined
       ? {}
       : { sourceErrors: left.sourceErrors + right.sourceErrors }),
@@ -208,9 +219,9 @@ function mergeScope(left: AnalyticsResponse['scope'], right: AnalyticsResponse['
     allSessions: true,
     indexed: left.indexed + right.indexed,
     matched: left.matched + right.matched,
-    ...(left.keepsOldPrice === undefined || right.keepsOldPrice === undefined
-      ? {}
-      : { keepsOldPrice: left.keepsOldPrice + right.keepsOldPrice }),
+    ...merged('countedOldWay', left.countedOldWay, right.countedOldWay),
+    ...merged('atLeast', left.atLeast, right.atLeast),
+    ...merged('keepsOldPrice', left.keepsOldPrice, right.keepsOldPrice),
     ...(window === undefined ? {} : { window }),
   };
 }
@@ -300,4 +311,19 @@ export function mergeAnalyticsResponses(responses: readonly AnalyticsResponse[])
   const [first, ...rest] = responses.map(response => normalizeAnalyticsResponse(response));
   if (first === undefined) throw new AnalyticsMergeError('there is no answer to merge');
   return rest.reduce(mergePair, first);
+}
+
+/**
+ * A count two machines may or may not report, summed. A machine that does not report it (an older build) is UNKNOWN, but a count above zero
+ * that the other one DOES report stays: only "zero and unknown" is unknown. Otherwise the merged answer would lose its "at least" and the
+ * page would show an exact total.
+ */
+function merged<K extends string>(
+  key: K,
+  left: number | undefined,
+  right: number | undefined,
+): { readonly [P in K]?: number } {
+  if (left !== undefined && right !== undefined) return { [key]: left + right } as { [P in K]: number };
+  const known = left ?? right;
+  return known !== undefined && known > 0 ? ({ [key]: known } as { [P in K]: number }) : {};
 }

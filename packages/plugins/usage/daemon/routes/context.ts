@@ -13,14 +13,16 @@ import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import { milliseconds } from '@ferretry/std';
 import { type AnalyticsPricingRate, type SessionSpend, ContextScopeSchema, ferretReach } from '../../contract/index.ts';
 import { CONTEXT_LIMITS, ContextAnalyzer } from '../lib/context/analyzer.ts';
+import { type LiveWiring, wireLive } from '../lib/live/wiring.ts';
 import { type FoldStore, FoldReads, type FoldReadsDeps, generationKey } from '../lib/context/fold-reads.ts';
 import { UNKNOWN_LOGIN } from '../lib/context/fold-state.ts';
 import type { MeterRead } from '../lib/budget/meter.ts';
+import type { WholeSpend } from '../lib/analytics/spend-fold.ts';
 import { SessionSpendReader } from '../lib/context/session-spend.ts';
 import type { TurnUsage } from '@ferretry/core-ferrets/contract';
 import { priceCall } from '../lib/context/call-cost.ts';
 import { modelResolver, usagePageOf } from '../lib/context/usage-page.ts';
-import { MemoryFoldCache } from '../lib/context/fold-cache.ts';
+import { INDEX_FOLD_LIMITS, MemoryFoldCache } from '../lib/context/fold-cache.ts';
 import type { PackFigures } from '../lib/context/median-pack.ts';
 import { costHandler, generationsOf } from './cost.ts';
 
@@ -63,7 +65,7 @@ export function contextHandler(
  * and a bounded in-memory fold cache. One line of `daemon/index.ts` calls this and spreads `routes`.
  */
 export function buildContext(deps: {
-  readonly kernel: Pick<KernelPorts, 'clock'>;
+  readonly kernel: Pick<KernelPorts, 'clock' | 'events' | 'jobs'>;
   readonly ferrets: Pick<
     FerretsApi,
     | 'get'
@@ -85,6 +87,8 @@ export function buildContext(deps: {
   readonly handler: RouteHandler;
   /** `GET /v1/usage/cost`: the rolling cost of live sessions, from the same cached folds. */
   readonly cost: RouteHandler;
+  /** Who is looking: the routes follow it, the ingest pass tells it (`lib/live/wiring.ts`). */
+  readonly live: LiveWiring;
   /** Context's one reader of folds: Time takes its cost from the same fold, so both pages show the same number. */
   readonly reads: FoldReads;
   /**
@@ -95,8 +99,13 @@ export function buildContext(deps: {
   readonly sessionSpend: (sessions: readonly string[]) => Promise<ReadonlyMap<string, SessionSpend>>;
   /** What the background reader holds for each of these ferrets, for the budget meter (memory only; it queues what is missing). */
   readonly spendCells: (sessions: readonly string[]) => Promise<ReadonlyMap<string, MeterRead>>;
-  /** The same figures as last read, asking for NO read: what a poll that must never cause a transcript read uses. */
-  readonly peekSpend: (sessions: readonly string[]) => Promise<ReadonlyMap<string, SessionSpend>>;
+  /** What a finished ferret spent, read to its end by the same fold as every other number (the Insights index asks this). */
+  readonly readWhole: (session: string, catalog: readonly AnalyticsPricingRate[]) => Promise<WholeSpend>;
+  /**
+   * The same figures as last read, asking for NO read, with what a finished read also states (the model, read to its end, a tool's
+   * report): what a poll that must never cause a transcript read uses, and what makes a running row by the rule of an ended one.
+   */
+  readonly peekWhole: (sessions: readonly string[]) => Promise<ReadonlyMap<string, WholeSpend>>;
 } {
   const { kernel, ferrets, conversation } = deps;
   const nowMs = (): number => kernel.clock.nowMs();
@@ -105,6 +114,7 @@ export function buildContext(deps: {
   // A tool's usage report costs a process of its own (OpenCode starts one per read), and every reader asks: the budget every 10 s, the
   // pages, the index. ONE place keeps a ferret's report for 60 s for all of them, two asks at the same moment share one read, and it is
   // dropped when the ferret's state changes (it ended, it went to work) so that the last word of a ferret is always read.
+  const toolReports = new Set<string>();
   const reports = new Map<
     string,
     { readonly at: number; readonly state: string; readonly turns: Promise<readonly TurnUsage[] | undefined> }
@@ -158,6 +168,7 @@ export function buildContext(deps: {
     const selected = (await ferrets.ingestEvidence?.(ferret as FerretId).catch(() => undefined))?.selectedModel;
     const running = selected ?? (await ferrets.displayModel?.(ferret as FerretId).catch(() => undefined));
     const fallback = running === undefined || running === null || running === 'default' ? undefined : running;
+    toolReports.add(ferret);
     return usagePageOf(turns, options, modelResolver(priced, fallback));
   };
   // Who each call ran on: the SIGN-IN the ferret started on, then each change (Ferrets' `loginTimeline`: login ids, never the
@@ -202,19 +213,45 @@ export function buildContext(deps: {
   // What a cached figure must have been read under: the generation of the ferret's launch evidence now.
   const generationOf = async (ferret: string): Promise<string | undefined> =>
     generationKey(await logins(ferret as FerretId));
+  // Both readers are told which ferrets are a tool's report: a running row (read from `spend`) and an ended one (from `indexSpend`)
+  // then state the same turns, and a report's one made-up turn is never shown for a ferret that is still running.
   const spend = new SessionSpendReader({
     reads,
     list: async () => await ferrets.list(),
     rates: deps.rates,
     nowMs,
     yieldToLoop,
+    toolReport: ferret => toolReports.has(ferret),
   });
+  const indexSpend = new SessionSpendReader({
+    reads: readerOver(new MemoryFoldCache(INDEX_FOLD_LIMITS)),
+    list: async () => await ferrets.list(),
+    rates: deps.rates,
+    nowMs,
+    yieldToLoop,
+    toolReport: ferret => toolReports.has(ferret),
+  });
+  let indexTail: Promise<unknown> = Promise.resolve();
   return {
     handler: contextHandler(analyzer, ferrets),
     cost: costHandler(ferrets, spend, nowMs, generationOf),
+    live: wireLive({
+      kernel: deps.kernel,
+      nowMs,
+      ferrets,
+      mark: ferret => reads.mark(ferret),
+      moved: ferret => spend.stale(ferret),
+    }),
     reads,
     readsOver: readerOver,
     sessionSpend: async sessions => spend.spend(sessions, await generationsOf(sessions, generationOf)),
+    // The Insights index reads finished ferrets through a reader, a cache and a queue of its OWN, one ferret at a time: a recount of
+    // thousands never shares a cache entry or a queue with the budget's reads of the running ones.
+    readWhole: async (session, catalog) => {
+      const run = indexTail.then(async () => await indexSpend.readWhole(session, catalog));
+      indexTail = run.catch(() => undefined);
+      return await run;
+    },
     spendCells: async sessions => {
       const read = spend.spend(sessions, await generationsOf(sessions, generationOf));
       return new Map(
@@ -230,6 +267,6 @@ export function buildContext(deps: {
         }),
       );
     },
-    peekSpend: async sessions => spend.peek(sessions, await generationsOf(sessions, generationOf)),
+    peekWhole: async sessions => spend.peekWhole(sessions, await generationsOf(sessions, generationOf)),
   };
 }

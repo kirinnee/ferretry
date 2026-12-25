@@ -190,7 +190,7 @@ describe('usage#0 Insights overview: sections that fold, and a page that keeps i
     const line = q(page, '[data-top-session="lead-9"]');
     expect(line?.textContent).toContain('Release train');
     expect(line?.textContent).not.toContain('A helper name');
-    expect(line?.textContent).toContain('its own cost is not counted here');
+    expect(line?.textContent).toContain('its own session is not counted here');
     await page.view.unmount();
   });
 

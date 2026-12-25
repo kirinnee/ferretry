@@ -10,7 +10,7 @@ import {
 } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import type { LoginId } from '@ferretry/plugin-logins/contract';
-import { type Instant, instantFromEpochMs, milliseconds } from '@ferretry/std';
+import { instantFromEpochMs, milliseconds } from '@ferretry/std';
 import { platform } from 'node:os';
 import manifest from '../manifest.ts';
 import {
@@ -51,12 +51,12 @@ import { effectiveAnalyticsPricing, modelCatalogPricingRates } from './lib/analy
 import { AnalyticsIngestionService, type AnalyticsIngestCandidate } from './lib/analytics/ingestion.ts';
 import type { AnalyticsPricingRate } from './lib/analytics/pricing.ts';
 import { AnalyticsPricingService } from './lib/analytics/pricing-service.ts';
-import { foldAnalyticsTurns } from './lib/analytics/turn-fold.ts';
+import { foldFromSpend, type WholeSpend } from './lib/analytics/spend-fold.ts';
 import { BudgetService, type BudgetNotice } from './lib/budget/service.ts';
 import { SpendMeter, type SpendMeterPorts } from './lib/budget/meter.ts';
 import { budgetAlternative, budgetedLogins } from './lib/budget/state.ts';
 import { budgetNoticeText } from './lib/budget/notice.ts';
-import { serialExecutor, type TurnUsageSource } from './lib/ports.ts';
+import { serialExecutor } from './lib/ports.ts';
 import { PerformanceProfiler } from './lib/performance/profiler.ts';
 import { PerformanceRecorder } from './lib/performance/recorder.ts';
 import { feedLoopToProbe, feedWorkToProbe } from './lib/performance/loop-feed.ts';
@@ -123,14 +123,6 @@ export default implementDaemon(manifest, {
   build({ kernel, needs, uses }) {
     const nowMs = (): number => kernel.clock.nowMs();
 
-    // ── what a ferret's harness says it spent ────────────────────────────────────────────────────────────────────────
-    // Ferrets owns which harness a ferret runs and reads that harness's usage (token counts only, never transcript text).
-    // `undefined` is PARTIAL (an unknown ferret, a harness that is off, a reader that threw): an unreadable ferret is
-    // never counted as a free one.
-    const turnUsage: TurnUsageSource = {
-      turns: async (ferret, since) => await needs.ferrets.turnUsage(ferret as FerretId, since as Instant | undefined),
-    };
-
     // ── pricing: the owner's rate catalog, plus list prices once Logins publishes them whole ──────────────────────────────
     const pricingConfiguration = new StatePricingConfiguration(kernel.state);
     const catalogRates = async (): Promise<readonly AnalyticsPricingRate[]> =>
@@ -176,6 +168,9 @@ export default implementDaemon(manifest, {
       status: ferret.state === 'stopped' ? endedStatus(ferret.cause, outcomes.get(ferret.id)) : 'running',
     });
     let ingestSoon: (() => void) | undefined;
+    // Built below, with Context's reader: a read that happens before it is built is a reader that cannot answer.
+    let readWholeSpend: (ferret: string, catalog: readonly AnalyticsPricingRate[]) => Promise<WholeSpend | undefined> =
+      async () => undefined;
     const ingestion = new AnalyticsIngestionService({
       candidates: {
         listCandidates: async () => (await needs.ferrets.list()).map(candidateFrom),
@@ -197,8 +192,9 @@ export default implementDaemon(manifest, {
         },
       },
       folds: {
-        foldFor: async (ferret, aliasGroups) =>
-          foldAnalyticsTurns(await turnUsage.turns(ferret).catch(() => undefined), aliasGroups),
+        // The row is built from Context's fold, the one reader every other number comes from (see foldFromSpend).
+        foldFor: async (ferret, aliasGroups, catalog) =>
+          foldFromSpend(await readWholeSpend(ferret, catalog), aliasGroups),
       },
       store: opened.store,
       pricing: effectiveRates,
@@ -525,7 +521,7 @@ export default implementDaemon(manifest, {
       id: 'usage-ingest',
       schedule: { every: INGEST_BACKSTOP },
       run: async () => {
-        await ingestion.ingest();
+        context.live.afterIngest(await ingestion.ingest()); // a session newly in the index moves what Insights adds up
         kernel.events.publish(InsightsChanged, {});
         // What a session's commands cost is read once it is in the index: the sessions this pass wrote are due now.
         kernel.jobs.kick(COMMAND_COSTS_JOB);
@@ -541,6 +537,7 @@ export default implementDaemon(manifest, {
       packs: indexedPacks(opened.store),
     });
     readSpendCells = context.spendCells;
+    readWholeSpend = async (ferret, catalog) => await context.readWhole(ferret, catalog).catch(() => undefined);
 
     // A Context or Time page being read: the commands' filler gives way while one is, and for a moment after.
     let pagesReading = 0;
@@ -585,12 +582,12 @@ export default implementDaemon(manifest, {
 
     return {
       routes: {
-        'GET /v1/ferrets/:ferretId/context': watchingPages(context.handler),
-        'GET /v1/ferrets/:ferretId/time': watchingPages(time.time),
-        'GET /v1/ferrets/:ferretId/time/pack': watchingPages(time.pack),
-        'GET /v1/ferrets/:ferretId/time/calls': watchingPages(time.calls),
-        'GET /v1/ferrets/:ferretId/time/pack/calls': watchingPages(time.packCalls),
-        'GET /v1/usage/cost': context.cost,
+        'GET /v1/ferrets/:ferretId/context': watchingPages(context.live.follow(context.handler)),
+        'GET /v1/ferrets/:ferretId/time': watchingPages(context.live.follow(time.time)),
+        'GET /v1/ferrets/:ferretId/time/pack': watchingPages(context.live.follow(time.pack)),
+        'GET /v1/ferrets/:ferretId/time/calls': watchingPages(context.live.follow(time.calls)),
+        'GET /v1/ferrets/:ferretId/time/pack/calls': watchingPages(context.live.follow(time.packCalls)),
+        'GET /v1/usage/cost': context.live.followCost(context.cost),
         'GET /v1/usage/system': systemHandler({
           nowMs,
           loop: kernel.loop,
@@ -622,7 +619,7 @@ export default implementDaemon(manifest, {
         // The owner and a person read the whole fleet; a FERRET reads its own lineage only (itself and its helpers, the
         // same `mayTouch` rule Ferrets applies to every other per-ferret read). The caller is the standing Gate admitted,
         // never a header or a query value.
-        'GET /v1/usage/insights': async call => {
+        'GET /v1/usage/insights': context.live.followAll(async call => {
           const caller = ferretOf(call);
           const lineage =
             caller === undefined
@@ -634,7 +631,7 @@ export default implementDaemon(manifest, {
             ? await insightsLive(
                 {
                   ferrets: async () => await needs.ferrets.list(),
-                  peek: context.peekSpend,
+                  peek: context.peekWhole,
                   catalog: effectiveRates,
                   candidateFrom,
                 },
@@ -669,7 +666,7 @@ export default implementDaemon(manifest, {
                     needs.ferrets.mayTouch(ancestor as FerretId, ferret as FerretId),
                 },
           );
-        },
+        }),
         'PATCH /v1/usage/budget': async call => await budgetSaveRoute(call.request),
         // The same sessions, days and reach as the overview above, and what each kind of command cost over them.
         'GET /v1/usage/insights/commands': async call => {

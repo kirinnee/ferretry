@@ -1,5 +1,6 @@
 import type { FerretId, FerretSummary } from '@ferretry/core-ferrets/contract';
 import type { AnalyticsPricingRate, SessionSpend } from '../../../contract/index.ts';
+import type { WholeSpend } from '../analytics/spend-fold.ts';
 import { costOfFolds } from './figures.ts';
 import { type Budget, type FoldReads, HISTORY_NOT_KNOWN } from './fold-reads.ts';
 import type { FerretFold } from './fold-state.ts';
@@ -20,10 +21,14 @@ export const SPEND_LIMITS = {
   passMs: 3_000,
   /** How long before a ferret that is running is looked at again for growth, in ms. */
   recheckRunningMs: 10_000,
+  /** A ferret the figures watch says moved is read again after this long at the soonest (the daemon says so at most every 2.5 s), in ms. */
+  movedRecheckMs: 2_500,
   /** How long before a stopped ferret is looked at again, in ms (it may have been resumed). */
   recheckStoppedMs: 5 * 60_000,
   /** How long a ferret whose transcript could not be read is left alone, in ms. */
   retryMs: 60_000,
+  /** Bites {@link SessionSpendReader.readWhole} takes at one ferret before it says the transcript is not read to its end. */
+  wholeRounds: 128,
 } as const;
 
 export interface SessionSpendDeps {
@@ -32,6 +37,8 @@ export interface SessionSpendDeps {
   readonly rates: () => Promise<readonly AnalyticsPricingRate[]>;
   readonly nowMs: () => number;
   readonly yieldToLoop: () => Promise<void>;
+  /** Whether a ferret's figures come from its tool's usage report (which counts no prompts). */
+  readonly toolReport?: (session: string) => boolean;
 }
 
 /** What one session spent, by 15-minute bucket and model (see `FerretFold.windows`), as last read. */
@@ -46,11 +53,17 @@ interface Entry {
   readonly generation?: string;
   readonly offset?: number;
   readonly windows?: SessionWindows;
+  /** The one model every request ran on, when the cells still on record account for every request (`undefined` otherwise). */
+  readonly model?: string;
   readonly spend: SessionSpend;
   readonly checkedAt: number;
   readonly recheckMs: number;
   /** Read to the END of what there is to read (whatever else makes the figures a floor): a finished ferret is then not read again. */
   readonly toEnd?: boolean;
+  /** The fold is a tool's usage report (its prompts are not counted: the fold opens one turn for the whole report). */
+  readonly toolReport?: boolean;
+  /** The read paused at a record that is not whole (a last line still being written, or too large): what came before is counted. */
+  readonly paused?: boolean;
 }
 
 /**
@@ -59,16 +72,28 @@ interface Entry {
  * missing or may have grown; the background reader reads it through the SAME {@link FoldReads} and the SAME arithmetic
  * ({@link costOfFolds}) as the Context view, so both show one number.
  */
+/** The one model the cost cells name, when the cells hold every call of the fold; else `{}`. */
+function modelOn(fold: Pick<FerretFold, 'windows' | 'totals'>): { readonly model?: string } {
+  const models = new Set<string>();
+  let calls = 0;
+  for (const [key, cell] of Object.entries(fold.windows)) {
+    models.add(key.split('|').slice(2).join('|'));
+    calls += cell.calls;
+  }
+  const [only] = models;
+  return models.size === 1 && only !== undefined && only !== '' && calls === fold.totals.calls ? { model: only } : {};
+}
+
 export class SessionSpendReader {
   readonly #entries = new Map<string, Entry>();
   readonly #queue = new Set<string>();
   #draining = false;
-  #reading: { readonly session: string; invalidated: boolean } | undefined;
+  readonly #reading = new Set<{ readonly session: string; invalidated: boolean }>();
 
   constructor(private readonly deps: SessionSpendDeps) {
     deps.reads.onInvalidated?.(session => {
       this.#entries.delete(session);
-      if (this.#reading?.session === session) this.#reading.invalidated = true;
+      for (const reading of this.#reading) if (reading.session === session) reading.invalidated = true;
     });
   }
 
@@ -88,7 +113,7 @@ export class SessionSpendReader {
       const changed = entry?.generation !== undefined && generation !== undefined && entry.generation !== generation;
       if (changed) {
         this.#entries.delete(session);
-        if (this.#reading?.session === session) this.#reading.invalidated = true;
+        for (const reading of this.#reading) if (reading.session === session) reading.invalidated = true;
         entry = undefined;
       }
       if (entry === undefined) {
@@ -137,9 +162,99 @@ export class SessionSpendReader {
     return out;
   }
 
+  /**
+   * {@link SessionSpendReader.peek}, with what {@link SessionSpendReader.readWhole} also tells of a finished read: the one model, whether the
+   * read went to the END of what there is (a floor, not an unfinished read), a pause at a record that is not whole, and a tool's usage
+   * report. Memory only, like `peek`: a running ferret and an ended one are then made into a row by the SAME rule.
+   */
+  peekWhole(sessions: readonly string[], generations?: ReadonlyMap<string, string>): ReadonlyMap<string, WholeSpend> {
+    const out = new Map<string, WholeSpend>();
+    for (const [session, spend] of this.peek(sessions, generations)) {
+      const entry = this.#entries.get(session);
+      // Only the entry's own figures carry its extras; a placeholder ('not read yet') carries none.
+      if (entry === undefined || entry.spend !== spend) {
+        out.set(session, { spend, model: undefined });
+        continue;
+      }
+      out.set(session, {
+        spend,
+        model: entry.model,
+        ...(entry.toEnd === true || entry.paused === true ? { toEnd: true } : {}),
+        ...(entry.paused === true ? { again: true } : {}),
+        ...(entry.toolReport === true ? { toolReport: true } : {}),
+      });
+    }
+    return out;
+  }
+
   /** The cost cells of a session as last read (memory only, nothing is queued); `undefined` when it has not been read. */
   windowsOf(session: string): SessionWindows | undefined {
     return this.#entries.get(session)?.windows;
+  }
+
+  /**
+   * What a session spent, read to its END now and not by the background reader's queue: the Insights index asks this of a finished
+   * ferret, once, and wants a figure or a refusal, never a 'not read yet'. It takes the same bites with the same fold as the
+   * background reader and so counts the same number; a transcript that cannot be read to its end in {@link SPEND_LIMITS}.wholeRounds
+   * bites is `partial`, which the index refuses to store as a total. `catalog` is the price list the row is signed with, so its
+   * dollars are made with that very list: a fold held in memory that was priced with another one is read again from its start.
+   */
+  async readWhole(session: string, catalog: readonly AnalyticsPricingRate[]): Promise<WholeSpend> {
+    const otherwise = async (): Promise<boolean> => await this.deps.reads.pricedOtherwise(session as FerretId, catalog);
+    if (await otherwise()) this.deps.reads.forget(session);
+    const read = await this.#toItsEnd(session, catalog);
+    // Another reader was in the middle of this ferret with another list: no figure this time, never one signed with the wrong list.
+    return (await otherwise())
+      ? { spend: { status: 'unreadable', note: 'The price list changed while it was read.' }, model: undefined }
+      : read;
+  }
+
+  async #toItsEnd(session: string, catalog: readonly AnalyticsPricingRate[]): Promise<WholeSpend> {
+    let last = -1;
+    for (let round = 0; round < SPEND_LIMITS.wholeRounds; round += 1) {
+      await this.#one(session, catalog, false, false);
+      const entry = this.#entries.get(session);
+      if (entry === undefined)
+        return {
+          spend: { status: 'unreadable', note: 'Its transcript was changed while it was read.' },
+          model: undefined,
+        };
+      if (entry.spend.status !== 'partial')
+        return { spend: entry.spend, model: entry.model, ...(entry.toolReport === true ? { toolReport: true } : {}) };
+      // Read to its end, though a floor: no more bites make it exact.
+      if (entry.toEnd === true)
+        return {
+          spend: entry.spend,
+          model: entry.model,
+          toEnd: true,
+          ...(entry.toolReport === true ? { toolReport: true } : {}),
+        };
+      // A pause at a record that is not whole (the last line may arrive a moment later): what was read is a floor, and it is read again.
+      if (entry.paused === true)
+        return {
+          spend: entry.spend,
+          model: entry.model,
+          toEnd: true,
+          again: true,
+          ...(entry.toolReport === true ? { toolReport: true } : {}),
+        };
+      const at = entry.offset ?? 0;
+      if (at <= last) return { spend: entry.spend, model: entry.model };
+      last = at;
+    }
+    const entry = this.#entries.get(session);
+    return { spend: entry?.spend ?? { status: 'unreadable', note: 'Not read to its end.' }, model: undefined };
+  }
+
+  /**
+   * A page was told this ferret MOVED (its transcript grew, or its state changed): the figure held for it is older than the news, so
+   * the next ask reads it again once 2.5 s have passed since the last read (one read per ferret per 2.5 s at most, however
+   * many pages ask), not after the running ferret's own re-check time. Nothing is read here.
+   */
+  stale(session: string): void {
+    const entry = this.#entries.get(session);
+    if (entry !== undefined)
+      this.#entries.set(session, { ...entry, recheckMs: Math.min(entry.recheckMs, SPEND_LIMITS.movedRecheckMs) });
   }
 
   /** When the read the cells of a session come from BEGAN (epoch ms); `undefined` when it has not been read. */
@@ -209,7 +324,12 @@ export class SessionSpendReader {
     }
   }
 
-  async #one(session: string, catalog: readonly AnalyticsPricingRate[] | undefined, running: boolean): Promise<void> {
+  async #one(
+    session: string,
+    catalog: readonly AnalyticsPricingRate[] | undefined,
+    running: boolean,
+    again = true,
+  ): Promise<void> {
     const checkedAt = this.deps.nowMs();
     let recheckMs = running ? SPEND_LIMITS.recheckRunningMs : SPEND_LIMITS.recheckStoppedMs;
     if (catalog === undefined) {
@@ -223,9 +343,9 @@ export class SessionSpendReader {
     }
     const budget: Budget = { bytes: SPEND_LIMITS.passBytes, deadline: checkedAt + SPEND_LIMITS.passMs };
     const reading = { session, invalidated: false };
-    this.#reading = reading;
+    this.#reading.add(reading);
     const read = await this.deps.reads.read(session as FerretId, catalog, false, budget).catch(() => undefined);
-    this.#reading = undefined;
+    this.#reading.delete(reading);
     if (read === undefined) {
       this.#entries.delete(session);
       return;
@@ -248,6 +368,7 @@ export class SessionSpendReader {
     this.#remember(session, {
       ...(read.generation === undefined ? {} : { generation: read.generation }),
       offset: fold.offset,
+      ...modelOn(fold),
       windows: {
         windows: fold.windows,
         ...(fold.windowsEvictedThrough === undefined ? {} : { evictedThrough: fold.windowsEvictedThrough }),
@@ -273,6 +394,8 @@ export class SessionSpendReader {
       },
       checkedAt,
       recheckMs,
+      ...(this.deps.toolReport?.(session) === true ? { toolReport: true } : {}),
+      ...(read.stalled === true && fold.offset > 0 ? { paused: true } : {}),
       // READ TO ITS END, though a floor, but never while the launch history was not known: that read must be made again.
       toEnd:
         whole ||
@@ -283,7 +406,7 @@ export class SessionSpendReader {
           !HISTORY_NOT_KNOWN.has(fold.launchesWhy ?? '')),
     });
     // A bite that stopped short continues behind everything else asked for.
-    if (!whole && read.limited && !read.stalled && progressed) this.#enqueue(session);
+    if (again && !whole && read.limited && !read.stalled && progressed) this.#enqueue(session);
   }
 
   #remember(session: string, entry: Entry): void {
