@@ -62,6 +62,8 @@ const SHARED_DRAFT_TYPING_REPORT_MS = 1_000;
 const SHARED_DRAFT_PRESENCE_GAP_MS = 350;
 /** The longest wait between reconnect attempts. */
 const SHARED_DRAFT_RECONNECT_MAX_MS = 30_000;
+/** The close code of a stream the page has no place for (the relay's own; the app answers with it before it dials, too). */
+const DRAFT_STREAM_NO_PLACE_CLOSE = 4429;
 
 /** Another of the owner's devices with this composer open. */
 export interface SharedDraftPeer {
@@ -560,6 +562,8 @@ export function useSharedDraft({
             if (link.current === opened) link.current = null;
             // A frame no record could carry: the next stream starts from the whole draft, in parts.
             lost(code === DRAFT_STREAM_RESYNC_CLOSE ? applyResync(state.current) : applyDisconnect(state.current));
+            // No place for this stream now: the app says so without a dial, so asking again soon costs nothing.
+            if (code === DRAFT_STREAM_NO_PLACE_CLOSE) attempt = 0;
             retry();
           },
         });

@@ -34,6 +34,7 @@ import {
   HEARTBEAT_REQUEST,
   HEARTBEAT_RESPONSE,
   RELAY_CLOSE_CODES,
+  RELAY_PLACES_TAKEN,
 } from '@ferretry/app';
 import { RELAY_SESSION_CONCLUDED_CLOSE_CODE } from '@ferretry/kernel/wire';
 import type { RelayCarrierSocket } from '../adapters/browser-relay-dial.ts';
@@ -548,14 +549,22 @@ class WalkingSocket implements ScopedSocket {
   }
 
   /**
+   * The link said it is full (`4429`): too many sessions are awaiting a credential, a slot frees within seconds. Not when
+   * every place of the machine is taken: that lasts until a page closes, and the page says so at the first refusal.
+   */
+  #linkFull(code: number, reason: string): boolean {
+    return code === RELAY_CLOSE_CODES.rendezvousBusy && !reason.includes(RELAY_PLACES_TAKEN);
+  }
+
+  /** Whether `leg`, whose link was full, is dialled again. Not for an extra stream: its page asks again when it is its turn. */
+  #retryBusy(leg: WalkLeg): boolean {
+    return this.events.extra !== true && this.walk.retryBusy(leg);
+  }
+
+  /**
    * A stream the rendezvous refused for its session ceiling is answered as it is, never walked onward (today's stream
    * walk rethrows `rendezvousBusy`): another carrier would hide the refusal behind whatever it said instead.
    */
-  /** The link said it is full (`4429`): too many sessions are awaiting a credential, a slot frees within seconds. */
-  #linkFull(code: number): boolean {
-    return code === RELAY_CLOSE_CODES.rendezvousBusy;
-  }
-
   #streamRefused(code: number): boolean {
     return this.events.stream === true && code === RELAY_CLOSE_CODES.rendezvousBusy;
   }
@@ -714,7 +723,7 @@ class WalkingSocket implements ScopedSocket {
     let retrying = false;
     for (const { leg, failure } of race.busy) {
       if (this.#ended) return;
-      if (!carried && !retrying && this.walk.retryBusy(leg)) {
+      if (!carried && !retrying && this.#retryBusy(leg)) {
         retrying = true;
         continue;
       }
@@ -762,7 +771,7 @@ class WalkingSocket implements ScopedSocket {
             opened,
             ...(acceptanceDeadline === undefined ? {} : { acceptanceDeadline }),
           };
-          if (race !== undefined && this.#linkFull(code)) {
+          if (race !== undefined && this.#linkFull(code, reason)) {
             // A full link in a race is that leg losing, but only while another leg can still win: it is settled with the race.
             race.busy.push({ leg, failure });
           } else {
@@ -899,10 +908,10 @@ class WalkingSocket implements ScopedSocket {
         // dialled again (`#settleBusy`), so its retries are the same as a walk with no race.
         if (
           race === undefined &&
-          this.#linkFull(code) &&
+          this.#linkFull(code, reason) &&
           stage === 'dialling' &&
           !this.#ended &&
-          this.walk.retryBusy(leg)
+          this.#retryBusy(leg)
         ) {
           stage = 'over';
           cancelDeadline();
@@ -967,7 +976,7 @@ class WalkingSocket implements ScopedSocket {
       return events => new WalkingSocket(this.deps, this.walk, events).adapted;
     }
     // The link was full when this session opened: the same leg is dialled again, after a jittered wait, not passed over.
-    if (this.#linkFull(settled.code) && this.#leg !== undefined && this.walk.retryBusy(this.#leg))
+    if (this.#linkFull(settled.code, settled.reason) && this.#leg !== undefined && this.#retryBusy(this.#leg))
       return events => new WalkingSocket(this.deps, this.walk, events).adapted;
     this.#legFailed(settled, this.#leg);
     if (this.#streamRefused(settled.code)) return undefined;

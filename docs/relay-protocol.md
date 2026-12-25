@@ -3533,6 +3533,15 @@ it on, and switching a tunnel off over itself would end the connection carrying 
 no winner, and a passkey it needs is asked for exactly as for any press. A daemon older than the switch
 answers `404`, and its tunnel was never opt-in, so nothing is offered.
 
+**Unlocking is carrier control only while the lock is what keeps the carrier away.** A locked machine refuses the
+WebRTC offer and `GET /v1/tunnel` (`401 unlock_required`), so under WebRTC only and Tunnel only an unlock would wait
+for the carrier that waits for the unlock. After such a refusal what an unlock needs, and nothing else,
+rides the introducers: `GET /v1/plugins`, `GET /v1/security`, `GET` and `POST /v1/passkeys`, `POST /v1/passkeys/options`,
+`POST /v1/passkeys/failure`, `POST /v1/unlock/options` and `POST /v1/unlock`. The machine already answers each of
+them before an unlock, so nothing new is opened on it. Once it confirms the unlock, or answers an introducer
+request, they ride the chosen carrier like everything else. Auto, Relay only and the default carry an unlock
+themselves and are unchanged.
+
 **A device keeps the tunnel it was told, and asks the daemon when that is not enough.** The tunnel is
 learned the way every carrier is — from the daemon's published set, at pairing and on each
 `GET /v1/carriers` refresh — and kept with the pairing in the device's own storage, so a reload or an

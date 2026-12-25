@@ -59,3 +59,14 @@ const FENCE_REASONS: ReadonlySet<string> = new Set([
 export function isFenceRefusal(failure: RelaySessionError): boolean {
   return failure.code === 1000 && FENCE_REASONS.has(failure.message);
 }
+
+/**
+ * What the relay says beside its `4429` when every place of the machine is taken; the other reasons for that code pass
+ * within a minute. The Worker's own test holds it to these words.
+ */
+export const RELAY_PLACES_TAKEN = 'session limit reached';
+/** The app's own words when it does not dial, because the relay said so a moment ago. */
+export const NO_PLACE = 'the relay has no place left for this page';
+/** Whether a failure's sentence is that every place is taken: the machine runs, and only a page that closes helps. */
+export const saysPlacesTaken = (failure: unknown): boolean =>
+  failure instanceof Error && (failure.message.includes(NO_PLACE) || failure.message.includes(RELAY_PLACES_TAKEN));
