@@ -38,6 +38,7 @@ import {
 } from './lib/work/spec-service.ts';
 import { asksMergedGreen } from './lib/work/github-moves.ts';
 import type { LeadLines } from './lib/work/lead-lines.ts';
+import { finishCommand, finishedByHand } from './lib/work/finish-line.ts';
 import { roundsByHand, startsItsRounds } from './lib/work/rounds-by-hand.ts';
 import type { WorkHost, WorkPorts } from './lib/work/stage-service.ts';
 import type { TellLead } from './tell-lead.ts';
@@ -115,17 +116,20 @@ const leadLine = (told: SpecTold, boardStarts: boolean, rounds: boolean, noLoop:
       const step = asksMergedGreen(told.task.work.spec?.markdown)
         ? 'build it yourself, open its pull request and see it merged green: the merge moves it to built, and it needs no rounds.'
         : noLoop
-          ? 'build it yourself, run its checks and report.'
+          ? `build it yourself, run its checks, then finish it with ${finishCommand(told.task)} and report.`
           : roundsByHand(told.task);
       return `${
         blocked ? `${approved}: it still waits for ${waiting}. When it is free, ${step}` : `${approved}: now ${step}`
       }${also}`;
     }
+    const finish = finishedByHand(told.task, !rounds || noLoop)
+      ? ` When it is built and checked, finish it with ${finishCommand(told.task)}.`
+      : '';
     return `${
       blocked
         ? `The owner approved ${plan}: it still waits for ${waiting}; go on when it is free.`
         : `The owner approved ${plan}: go on with it.`
-    }${also}`;
+    }${finish}${also}`;
   }
   if (told.verb === 'park') return `The owner parked ${ref} for now: do not go on with it until the owner asks for it.`;
   const words = (told.words ?? '').trim();

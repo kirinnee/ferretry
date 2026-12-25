@@ -12,7 +12,7 @@
  * start, continue or lead intent are each a row, so a helper launched but not yet assigned, a carrier a hand-over is on its way to and a
  * unit that is being started all show up here, the moment their intent is committed, and nowhere else.
  */
-import type { RoundRole, Task, TaskId } from '../../../contract/index.ts';
+import type { TaskWorker, Task, TaskId } from '../../../contract/index.ts';
 import { isOpen } from './intent.ts';
 import { isWorkTask, type WorkTask } from './to-scheduler.ts';
 
@@ -50,7 +50,7 @@ export const busyFerretsOf = (holdings: readonly Holding[]): ReadonlySet<string>
 
 export function occupancyOf(
   tasks: readonly Task[],
-  rounds: readonly RoundRole[],
+  rounds: readonly TaskWorker[],
   live: ReadonlySet<string>,
 ): readonly Holding[] {
   const rows = new Map<string, Holding>();
