@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import type { AgendaRaise, AskId } from '../../../contract/v2/index.ts';
+import { type AgendaRaise, type AskId, TopicsLive } from '../../../contract/v2/index.ts';
 import { asksHalf } from '../../support/daemon/asks-half.ts';
 
 const halves: { close(): Promise<void> }[] = [];
@@ -18,9 +18,12 @@ const PICK: Action = {
   why: 'It is what was asked.',
 };
 
-/** A plugin that raises items on its own topic, over the real Asks half. */
+/** A plugin that raises items on its own topic (the Topics plugin is live), over the real Asks half. */
 const world = async (ferretsOf: (task: string) => Promise<readonly string[]> = async () => ['f1', 'f3']) => {
-  const half = await asksHalf({ 'agenda.context:board': { focusOf: async () => null, ferretsOf } } as never);
+  const half = await asksHalf({
+    'agenda.context:board': { focusOf: async () => null, ferretsOf },
+    [`${TopicsLive.name}:topics`]: { live: true },
+  } as never);
   halves.push(half);
   const asks = half.asksV2For('board');
   const topic = (await asks.standingTopic?.({ key: 'shop', title: 'Shop', premise: 'The made-up shop.' })) as AskId;
@@ -66,6 +69,7 @@ describe('decisionOf: whether work waits for the owner to decide', () => {
     const w = await world();
     expect(await w.asks.decisionOf?.(await w.raise('result', { type: 'got-it' }))).toBeUndefined();
     expect(await w.asks.decisionOf?.(await w.raise('machine', PICK, []))).toBeUndefined();
+    expect(w.topic).toBeDefined();
     expect(await w.asks.decisionOf?.(w.topic)).toBeUndefined();
     const plan = await w.raise('plan', PICK);
     await w.asks.close(plan, { reason: 'withdrawn' }, { requestId: 'close-1' });
