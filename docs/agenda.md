@@ -559,7 +559,7 @@ A human's edit never changes whose turn it is.
 
 ## A device that only reads and chats
 
-A device paired with `fy pair --limited` reads the whole agenda and chats, and answers nothing: the answer doors are refused with "This device can read and chat. Answer on another one, or at the computer." and the page draws that line where the buttons would be, also for Later and Dismiss (see [grants.md](grants.md)). Its queued answers stop with that reason and are not retried.
+A device paired with `fy pair --limited` reads the whole agenda and chats, and answers nothing: the answer doors are refused with "This device can read and chat. Answer on another one, or at the computer." (see [grants.md](grants.md)), also for Later and Dismiss. Its queued answers stop with that reason and are not retried. The page does not hide the buttons yet; it shows the refusal when one is pressed.
 
 ## Chatting about items
 
