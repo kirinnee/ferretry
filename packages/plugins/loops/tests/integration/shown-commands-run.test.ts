@@ -379,6 +379,15 @@ describe('every command Loops shows runs against a real daemon', () => {
     expect(JSON.parse(after.out).state).not.toBe('active');
   }, 90_000);
 
+  test('task loop: a task decided to go without a loop is not put on rounds until its holder turns that round', async () => {
+    const no = await fy(['task', 'loop', ids.round, 'no', '--why', 'one wording, easy to undo'], 'lead');
+    expect(no.code, `${no.err}${no.out}`).toBe(0);
+    const refused = await fy(words(filled('roundStart', ids.round)).slice(1), 'lead');
+    expect(refused.code).toBe(1);
+    expect(`${refused.err}${refused.out}`).toContain(SHOWN_COMMANDS.taskLoop(ids.round));
+    await type('taskLoop', ids.round);
+  }, 90_000);
+
   test('round start: the lead puts the task at work on rounds', async () => {
     const started = await type('roundStart', ids.round);
     expect(started.out).toContain(ids.round);
