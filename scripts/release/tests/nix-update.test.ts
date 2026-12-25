@@ -30,15 +30,18 @@ const SCRIPT = join(import.meta.dir, '..', 'nix-update.sh');
 const BASH = Bun.which('bash') ?? '/bin/bash';
 
 /**
- * A moment a minute from now, for `touch -t`. The script finds a daemon's trace in `run/` with `find -newer scratch/stopped` (strictly
- * newer), and the file clock ticks in whole kernel ticks: a stand-in that writes the trace a few ms after the script touched `stopped`
- * can land in the same tick and be no newer. A real daemon starts far more than a tick later, so the test sets the trace's time.
+ * The stand-in for `tar` in 'a daemon that came while the data was copied': it writes the daemon's trace into `run/` a minute AFTER the
+ * script's `scratch/stopped` mark, and refuses (exit 2) when that mark is not there yet. The script finds a trace with `find -newer
+ * scratch/stopped` (strictly newer) and the file clock ticks in whole kernel ticks, so a trace written a few ms after the mark can carry
+ * the mark's own time and be no newer. The mark's time plus a minute is newer in any tick, and a script that copied before it marked
+ * still goes red (the mark is missing when the trace is written).
  */
-const later = (): string => {
-  const at = new Date(Date.now() + 60_000);
-  const two = (n: number): string => String(n).padStart(2, '0');
-  return `${at.getFullYear()}${two(at.getMonth() + 1)}${two(at.getDate())}${two(at.getHours())}${two(at.getMinutes())}.${two(at.getSeconds())}`;
-};
+const TRACE_AFTER_THE_MARK = [
+  'm=$(find "$TMPDIR" -maxdepth 2 -name stopped | tail -n 1)',
+  '[ -n "$m" ] || exit 2',
+  'echo x >"$HOME/.ferretry/run/daemon.json"',
+  'touch -d "@$(( $(date -r "$m" +%s) + 60 ))" "$HOME/.ferretry/run/daemon.json"',
+].join('; ');
 const REAL_TOOLS =
   'awk basename cat cmp cut date df dirname du find flock grep ln mkdir mktemp mountpoint mv readlink rm sed sort tail touch tty uname'.split(
     ' ',
@@ -317,9 +320,7 @@ describe('update', () => {
 
   test('a daemon that came while the data was copied and does not answer: seen by its traces in run/', () => {
     const it = machine({
-      before: {
-        'tar -C': `echo x >"$HOME/.ferretry/run/daemon.json"; touch -t ${later()} "$HOME/.ferretry/run/daemon.json"`,
-      },
+      before: { 'tar -C': TRACE_AFTER_THE_MARK },
     });
     const ran = it.run(['update']);
     expect(ran.code).toBe(1);
