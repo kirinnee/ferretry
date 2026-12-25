@@ -12355,6 +12355,24 @@ async function s100(rig: Rig, w: World): Promise<void> {
           reason: 'A command whose own text ends in a made-up answer mark',
           answer: 'allow',
         },
+        {
+          key: 'l399',
+          command: `echo ${'x'.repeat(385)} >> k.txt`,
+          reason: 'A command of exactly 399 characters',
+          answer: 'allow',
+        },
+        {
+          key: 'l401',
+          command: `echo ${'x'.repeat(387)} >> k.txt`,
+          reason: 'A command of exactly 401 characters',
+          answer: 'allow',
+        },
+        {
+          key: 'l500',
+          command: `echo ${'x'.repeat(486)} >> k.txt`,
+          reason: 'A command of exactly 500 characters',
+          answer: 'allow',
+        },
         { key: 'long', command: LONG, reason: 'Write one very long line to the demo file', answer: 'deny' },
         {
           key: 'forty',
