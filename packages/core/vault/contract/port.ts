@@ -1,5 +1,6 @@
 import { defineEvent, definePort, type FerretId, type TargetRef } from '@ferretry/kernel/contract';
 import type { Result } from '@ferretry/std';
+import type { OwnerReachView } from './owner-reach.ts';
 import { z } from 'zod';
 import type { EveryTerminalOutcome } from './every-terminal.ts';
 import type { InputRaise, InputRequestId, InputRequestState } from './inputs.ts';
@@ -206,6 +207,12 @@ export interface VaultApi {
   everyTerminalEnvironment?(): Promise<EveryTerminalOutcome>;
   /** Input requests: a ferret raises one, the owner answers on its card. */
   raiseInput(ferret: FerretId, raise: InputRaise): Promise<Result<InputRequestId, string>>;
+  /**
+   * May this ferret reach the owner ITSELF? Asks' one rule (`AsksApiV2.ownerReach`), handed on to the plugins that hold no Asks view (Terminals,
+   * Browsers) so their "hand it to the owner" doors can ask it. Read-only, per call, never cached. Absent: the door refuses (a read that
+   * cannot be made is never an allowance).
+   */
+  ownerReach?(ferret: FerretId): Promise<OwnerReachView>;
   cancelInput(ferret: FerretId, id: InputRequestId): Promise<void>;
   inputState(id: InputRequestId): Promise<InputRequestState | undefined>;
   /**

@@ -175,6 +175,7 @@ export default implementDaemon(manifest, {
       workFolder,
       nameOf: async ferret => (await needs.ferrets.get(ferret as FerretId))?.name,
       asks: new AsksNeeds(needs.asks, approvals),
+      ownerReach: async ferret => await needs.asks.ownerReach?.(ferret),
       offer: async (project, tool) => await updates.offer(project, tool),
     });
     const waiting = new AsksOpenNeeds(needs.asks, manifest.id);

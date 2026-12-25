@@ -1,3 +1,5 @@
+import type { OwnerReach } from '@ferretry/core-asks/contract/v2';
+import { ownerReachRefusal } from '@ferretry/core-vault/contract';
 import {
   expiryWords,
   installLines,
@@ -23,6 +25,11 @@ export interface ToolNeedServiceDeps {
   /** A ferret's name, for the words of the ask; `undefined` when it has none. */
   readonly nameOf?: (ferret: string) => Promise<string | undefined>;
   readonly asks: NeedAsks;
+  /**
+   * May this ferret reach the owner ITSELF (Asks' one rule)? A tool wish is a ferret's own ask: a ferret that works by itself is refused
+   * with its lead's command and the words to say. Required, so no wiring can leave the door open; `undefined` (no answer) refuses too.
+   */
+  readonly ownerReach: (ferret: string) => Promise<OwnerReach | undefined>;
   /** The newer version this project could move to, or why there is none. */
   readonly offer: (project: string, tool: string) => Promise<ToolApproval | { readonly refused: string }>;
 }
@@ -47,6 +54,10 @@ export class ToolNeedService {
   async need(ferret: string | undefined, request: ToolNeedRequest): Promise<ToolNeedAnswer> {
     if (ferret === undefined)
       return { refused: 'only a ferret asks for a tool this way; to install one yourself use `fy tool add`' };
+    const refusal = ownerReachRefusal(await this.deps.ownerReach(ferret).catch(() => undefined), {
+      lead: `I need the owner to allow the tool ${request.tool}${request.update === true ? ' to be updated' : ''}: ${request.why}`,
+    });
+    if (refusal !== undefined) return { refused: refusal };
     const folder = await this.deps.workFolder(ferret);
     const project = folder === undefined ? undefined : await this.deps.projectOf(folder);
     if (project === undefined)

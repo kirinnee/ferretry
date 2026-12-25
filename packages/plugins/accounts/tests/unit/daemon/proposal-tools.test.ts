@@ -1,4 +1,5 @@
 import { describe, it } from 'bun:test';
+import type { OwnerReachView } from '@ferretry/core-vault/contract';
 import type { ToolHandler } from '@ferretry/kernel/manifest';
 import should from 'should';
 import { LoginEntryError } from '../../../daemon/lib/accounts.ts';
@@ -21,12 +22,15 @@ interface Options {
   readonly linkFiled?: 'pending' | 'known';
   readonly noLinks?: boolean;
   readonly redact?: (text: string) => Promise<string>;
+  /** What the one rule says of the ferret (default: the owner's own, allowed). */
+  readonly reach?: OwnerReachView | undefined;
 }
 
 function world(options: Options = {}) {
   const seen = {
     recipes: [] as unknown[][],
     links: [] as unknown[],
+    reach: [] as string[],
   };
   const deps: ProposalToolDeps = {
     recipes: {
@@ -54,6 +58,10 @@ function world(options: Options = {}) {
           },
         }),
     redact: options.redact ?? (async text => text),
+    ownerReach: async (ferret: string) => {
+      seen.reach.push(ferret);
+      return options.reach ?? { allowed: true as const };
+    },
   };
   const tools = proposalTools(deps);
   const run = async (tool: ToolHandler, input: unknown, caller: never = FERRET) => await tool(caller, input as never);
@@ -245,5 +253,65 @@ describe('a failure no step owns', () => {
     const said = await run(tools.account_propose, input);
     should(said.isError).equal(true);
     should(said.text).not.containEql(SENTINEL);
+  });
+});
+
+describe('a ferret that works by itself does not propose a recipe to the owner', () => {
+  const byItself: OwnerReachView = {
+    allowed: false,
+    sentence:
+      'You work by yourself, so you do not ask the owner. Tell your lead, with the whole question: fy send lead-1 "…"',
+    lead: 'lead-1',
+    interactiveAbove: true,
+  };
+
+  it("is refused with the lead's command and the words to say, and files nothing", async () => {
+    const w = world({ reach: byItself });
+    const answer = await w.run(w.tools.account_propose, PROPOSE);
+    should(answer.isError).equal(true);
+    should(answer.text).containEql('fy send lead-1');
+    should(answer.text).containEql(SIGN_IN);
+    should(answer.text).containEql('the button moved');
+    should(w.seen.recipes).eql([]);
+    should(w.seen.links).eql([]);
+  });
+
+  it('is refused with no lead above and when the rule cannot be read', async () => {
+    for (const reach of [
+      {
+        allowed: false,
+        sentence: 'You work by yourself, and no ferret above you can pass it on.',
+        interactiveAbove: false,
+      } as OwnerReachView,
+      undefined,
+    ]) {
+      const w = world({
+        reach: reach ?? ({ allowed: false, sentence: 'cannot be read', interactiveAbove: false } as OwnerReachView),
+      });
+      const answer = await w.run(w.tools.account_propose, PROPOSE);
+      should(answer.isError).equal(true);
+      should(w.seen.recipes).eql([]);
+    }
+  });
+
+  it('refuses a recipe together with an identity, filing neither', async () => {
+    const w = world({ reach: byItself });
+    const answer = await w.run(w.tools.account_propose, { ...PROPOSE, identity: 'work' });
+    should(answer.isError).equal(true);
+    should(w.seen.recipes).eql([]);
+    should(w.seen.links).eql([]);
+  });
+
+  it("lets the owner's own ferret propose, and lets an identity-only proposal through (it raises no card)", async () => {
+    const own = world({ reach: { allowed: true } });
+    should((await own.run(own.tools.account_propose, PROPOSE)).isError).not.equal(true);
+    const quiet = world({ reach: byItself });
+    const filed = await quiet.run(quiet.tools.account_propose, {
+      signIn: SIGN_IN,
+      identity: 'work',
+      why: 'it lives there',
+    });
+    should(filed.isError).not.equal(true);
+    should(quiet.seen.reach).eql([]);
   });
 });

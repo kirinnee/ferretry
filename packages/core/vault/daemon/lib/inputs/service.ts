@@ -174,6 +174,10 @@ export type PageMovedBy = 'site' | 'ferret';
 
 interface Held {
   request: InputRequest;
+  /** The card's own words as raised (never a value), for the one item and the lead's message when the ferret works by itself. */
+  ask?: string;
+  /** Whether the card blocks its ferret (how urgent the owner's item is). */
+  blocking?: boolean;
   /**
    * What the FERRET reads while a grant fills its card on its own (secrev-1282b F1): the request as it stood when the
    * attempt began. A fill passes through states a card no grant was about never shows (`delivering`, a longer lock)
@@ -506,13 +510,16 @@ export class InputRequestService {
     const { requestId, now, seen, shown, expiresAt, fields, sensitivity, shot, step, matchKey, title, upgraded, copy } =
       raised;
     let ruleId = raised.ruleId;
+    // Raised for the owner (not quiet): a ferret that works by itself is then told to its lead, and Ferretry's own item stands.
+    const quietAtRaise = this.quiet.has(requestId);
+    const askLine = copy === undefined ? askOf(shown, fields) : pasteAskOf(copy, shown);
     try {
       this.raising.set(requestId, { sessionId, subject: sensitivity === 'code' ? 'one-time-code' : 'other' });
       const card = await this.deps.agenda
         .raise(sessionId, {
           requestId,
           title,
-          ask: copy === undefined ? askOf(shown, fields) : pasteAskOf(copy, shown),
+          ask: askLine,
           prompt: raise.prompt,
           blocking: raise.blocking ?? sensitivity === 'secret',
           expiresAt,
@@ -561,6 +568,8 @@ export class InputRequestService {
       }
       const held: Held = {
         request,
+        ask: askLine,
+        blocking: raise.blocking ?? sensitivity === 'secret',
         names: [target.key, ...(seen.names ?? [])],
         checkFailures: 0,
         rebinds: 0,
@@ -586,6 +595,7 @@ export class InputRequestService {
         ruleId = undefined;
         await this.underRule(held, reserved, seen.facts, raise.submit, seen.profileProgram);
       } else if (copy === undefined) await this.underGrant(held, seen.facts, raise.submit);
+      if (!quietAtRaise) await this.reachOwner(held);
       return this.view(held);
     } finally {
       // A rule reserved for a card that was never raised or held is given back: nothing was typed under it.
@@ -1001,6 +1011,30 @@ export class InputRequestService {
   }
 
   /**
+   * THE OWNER IS REALLY NEEDED for this card (nothing filled it): a ferret that works by itself is made Ferretry's own item and its lead is
+   * told (the port decides who works by itself). Only after a rule or grant has had its turn, so a sign-in the owner already allowed is
+   * filled with no item and no message. Total: the card is raised either way, so the value still goes straight to its place.
+   */
+  private async reachOwner(held: Held): Promise<void> {
+    const { request } = held;
+    if (request.state !== 'pending' || held.ask === undefined) return;
+    await this.deps.agenda
+      .reachOwner?.(
+        request.sessionId,
+        {
+          requestId: request.id,
+          title: held.title ?? 'Input request',
+          ask: held.ask,
+          prompt: request.prompt,
+          blocking: held.blocking ?? false,
+          expiresAt: request.expiresAt,
+        },
+        request.agendaItemId as AgendaId,
+      )
+      .catch(() => undefined);
+  }
+
+  /**
    * A card raised quiet is the owner's to answer after all: it buzzes again. With a `line` (the same words whatever went
    * wrong: the ferret can read its own agenda), the daemon's edit to the card makes the buzz settle at once. Without one
    * (a standing rule's miss), the card is left exactly as raised and the buzz is asked to look again.
@@ -1008,6 +1042,8 @@ export class InputRequestService {
   private async unquiet(held: Held, line: string | undefined): Promise<void> {
     const { request } = held;
     if (!this.quiet.delete(request.id) || request.state !== 'pending') return;
+    // The rule or grant did not fill it: the owner is needed after all, so a ferret that works by itself is passed on now.
+    await this.reachOwner(held);
     if (line === undefined) {
       await this.deps.rebuzz?.(request.sessionId).catch(() => undefined);
       return;

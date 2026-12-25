@@ -487,6 +487,15 @@ export default implementDaemon(manifest, {
           throw error;
         }
       },
+      // Asks' one rule, handed on to the plugins that hold no Asks view (Terminals, Browsers). A view with no rule, or a read that
+      // fails, answers "not allowed": never an allowance.
+      ownerReach: async ferret =>
+        (await ctx.needs.asks.ownerReach?.(ferret).catch(() => undefined)) ?? {
+          allowed: false,
+          sentence:
+            "You can't ask the owner just now: who you are cannot be read. Tell your lead instead, or try again shortly.",
+          interactiveAbove: false,
+        },
       cancelInput: async (ferret, id) => await inputs.service.cancelForFerret(ferret, id),
       inputState: async id => await inputs.service.requestState(id),
       // What a ferret did to a page and where page scripts ran, told by Browsers (lead DECISIONS-2 #5, I98–I100):

@@ -6,6 +6,7 @@ import { type IdentityLinkFiled, IdentityLinkError } from './identity-links.ts';
 import { RecipeValueError } from './secrets/login-recipes.ts';
 import { SecureCopyError } from './secure-copy/errors.ts';
 import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract/v2';
+import { type OwnerReachView, ownerReachRefusal } from '@ferretry/core-vault/contract';
 
 /**
  * THE AGENT'S ASKING TOOL: `account_propose` (a recipe for a sign-in and/or the browser identity it lives in). It only ASKS: it
@@ -36,6 +37,11 @@ export interface ProposalToolDeps {
       readonly why: string;
     }): Promise<IdentityLinkFiled>;
   };
+  /**
+   * Asks' one rule: may this ferret reach the owner ITSELF? A recipe proposal is a ferret's own ask (it raises a card), so a ferret that
+   * works by itself is refused with its lead's command. Required, so no wiring leaves the door open; no answer refuses.
+   */
+  readonly ownerReach: (ferret: string) => Promise<OwnerReachView | undefined>;
   /** The vault redactor, over every sentence on its way out. */
   readonly redact: (text: string) => Promise<string>;
 }
@@ -111,6 +117,13 @@ export function proposalTools(deps: ProposalToolDeps): {
       return await say(`${issue.path.length === 0 ? '' : `${issue.path.join('.')}: `}${issue.message}`, true);
     }
     const call = parsed.data;
+    // Only a RECIPE raises a card; a "lives in" proposal alone is filed with no card, so it is not a door.
+    if (call.recipe !== undefined) {
+      const refusal = ownerReachRefusal(await deps.ownerReach(ferret).catch(() => undefined), {
+        lead: `I propose a new sign-in recipe for ${call.signIn} and need the owner to approve it. Why: ${call.why}`,
+      });
+      if (refusal !== undefined) return await say(refusal, true);
+    }
     let filed: LoginRecipeProposed | undefined;
     let words = '';
     if (call.recipe !== undefined) {

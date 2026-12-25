@@ -255,6 +255,12 @@ export interface InputAgendaPort {
    * the owner must take the page). `key` makes it once per act. Total: never rejects.
    */
   handOver?(sessionId: string, key: string, line: string): Promise<void>;
+  /**
+   * A ferret that works by itself needs the owner for this card (a value, a code, a phone approval). The card is raised as always, so the
+   * value goes from the owner to its place and nothing hangs; this makes it Ferretry's OWN item (one per ferret, naming the ferret and the job
+   * it serves) and tells the nearest live lead, once, in one message. A ferret the owner drives is left alone. Never given a value. Total.
+   */
+  reachOwner?(sessionId: string, card: InputCard, id: AgendaId): Promise<void>;
 }
 
 /** Tells the raising agent its request ended, in plain words with no value. Total: never rejects. */

@@ -435,10 +435,19 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     accountSaves,
     secureCopyHook,
     secureCopyTools: tools,
-    proposalTools: proposalTools({ recipes, redact, links: core.links }),
+    proposalTools: proposalTools({
+      recipes,
+      redact,
+      links: core.links,
+      ownerReach: async ferret => await ctx.needs.asks.ownerReach?.(ferret),
+    }),
     signInTools: {
       sign_in: signInToolHandler(signIn, redact),
-      change_password: changePasswordToolHandler(passwordChanges, redact),
+      change_password: changePasswordToolHandler(
+        passwordChanges,
+        redact,
+        async ferret => await ctx.needs.asks.ownerReach?.(ferret),
+      ),
     },
     sessionEnded: ferret => {
       signInCap.drop(ferret);

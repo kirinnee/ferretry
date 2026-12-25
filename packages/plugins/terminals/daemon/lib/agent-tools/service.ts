@@ -4,7 +4,7 @@ import type {
   PhoneApprovalAgentView,
   PhoneApprovalAsk,
 } from '@ferretry/core-vault/contract';
-import { PHONE_APPROVAL_UNAVAILABLE } from '@ferretry/core-vault/contract';
+import { type OwnerReachView, ownerReachRefusal, PHONE_APPROVAL_UNAVAILABLE } from '@ferretry/core-vault/contract';
 import type { Ack, Content, HoldRefusal, Op, RedactionScope, ResultOf } from '@ferretry/kernel/contract';
 import type { Result } from '@ferretry/std';
 import {
@@ -143,6 +143,11 @@ export interface TerminalToolPorts {
   readonly read: <T>(fn: (scope: RedactionScope) => T) => Promise<T>;
   readonly clock: AgentToolClock;
   readonly sleep: (milliseconds: number) => Promise<void>;
+  /**
+   * May this ferret reach the owner ITSELF (Asks' one rule, through the Vault)? Asked per call by the doors that hand a terminal to the
+   * owner. Absent, or a read that fails: refused, never allowed.
+   */
+  readonly ownerReach?: (ferret: string) => Promise<OwnerReachView | undefined>;
   /** Raises an input card through the Vault (I68: the only way a ferret gets a password typed). Not an act. */
   readonly raiseInput?: (ferret: string, raise: InputRaise) => Promise<Result<InputRequestId, string>>;
   /** Raises a phone approval through the Vault to Accounts, which owns the approval, its gates and its card. Not an act. */
@@ -223,6 +228,8 @@ export class TerminalToolService {
     const { sessionId } = caller;
     if (call.tool === 'terminal.list') return await this.listTerminals(caller);
     if (call.tool === 'terminal.open') {
+      // A ferret that works by itself never hands a terminal to the owner: refused BEFORE anything is opened.
+      if (call.askOwner !== undefined) await this.refuseUnlessOwnerReach(caller, call.name, call.askOwner);
       const opened = await this.ports.terminals.create(
         sessionId,
         { name: call.name, ...(call.folder === undefined ? {} : { folder: call.folder }) },
@@ -313,6 +320,7 @@ export class TerminalToolService {
       case 'terminal.ask_owner':
         if (caller.kind !== 'agent')
           throw new AgentToolError('bad_request', 'Only an agent hands a surface to its owner; you already have it.');
+        await this.refuseUnlessOwnerReach(caller, surface.name ?? surface.id, call.message ?? true);
         await this.announce(caller, surface, call.message ?? true, true);
         return {
           summary: `Asked the owner to take over ${reference}${call.message === undefined ? '' : ' and told them what to do'}. Wait for them: read the surface to see when they are done.`,
@@ -522,6 +530,24 @@ export class TerminalToolService {
     await this.ports.control
       .drove(caller.sessionId, surface, caller.name === undefined ? {} : { name: caller.name })
       .catch(() => undefined);
+  }
+
+  /**
+   * The door where the FERRET hands a terminal to the owner: a ferret that works by itself (mode auto, a lead or none, or one whose mode
+   * cannot be read) is refused with the rule's sentence and the words its lead needs. Raises nothing, announces nothing. A person is never
+   * asked; the owner's own ferret goes on.
+   */
+  private async refuseUnlessOwnerReach(
+    caller: AgentToolCaller,
+    terminal: string,
+    askOwner: true | string,
+  ): Promise<void> {
+    if (caller.kind !== 'agent') return;
+    const reach = await this.ports.ownerReach?.(caller.sessionId).catch(() => undefined);
+    const refusal = ownerReachRefusal(reach, {
+      lead: `I need the owner to take over ${surfaceReference('terminal', terminal)}${typeof askOwner === 'string' ? `: ${askOwner}` : '.'}`,
+    });
+    if (refusal !== undefined) throw new AgentToolError('forbidden', refusal);
   }
 
   /**

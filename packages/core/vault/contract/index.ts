@@ -71,5 +71,6 @@ export * from './store.ts';
 export * from './code-box.ts';
 export * from './targets.ts';
 
+export * from './owner-reach.ts';
 export * from './owner-reveal.ts';
 export * from './app-hooks.ts';

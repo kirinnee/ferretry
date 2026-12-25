@@ -5,6 +5,7 @@ import should from 'should';
 import { meetsRules, parsePasswordRules } from '../../../../daemon/lib/generator.ts';
 import type { PasswordChanges } from '../../../../daemon/lib/change-password/service.ts';
 import { changePasswordToolHandler, changePasswordWords } from '../../../../daemon/lib/change-password/tool.ts';
+import type { OwnerReachView } from '@ferretry/core-vault/contract';
 import { account, everything, GITHUB, listing, OLD, settle, world } from './world.ts';
 
 describe('a ferret asks', () => {
@@ -364,7 +365,7 @@ describe('nothing secret leaves', () => {
     const w = world({
       verify: async () => ({ status: 'stopped', step: 'password', why: 'not proven', typed: true, picture: 'UElD' }),
     });
-    const tool = changePasswordToolHandler(w.service, async text => text);
+    const tool = changePasswordToolHandler(w.service, async text => text, ALLOWED);
     const call = { credential: { tokenClass: 'ferret', ferret: 'ferret-1' } } as never;
     const waiting = await tool(call, { account: 'GitHub work' });
     await w.service.answer(w.service.cards()[0]?.id as never, 'yes');
@@ -378,13 +379,69 @@ describe('nothing secret leaves', () => {
   });
 });
 
+const ALLOWED = async (): Promise<OwnerReachView> => ({ allowed: true });
+
+describe('the tool, for a ferret that works by itself', () => {
+  const FERRET = { credential: { tokenClass: 'ferret', ferret: 'ferret-1' } } as never;
+  const byItself: OwnerReachView = {
+    allowed: false,
+    sentence:
+      'You work by yourself, so you do not ask the owner. Tell your lead, with the whole question: fy send lead-1 "…"',
+    lead: 'lead-1',
+    interactiveAbove: true,
+  };
+
+  it("should refuse with the lead's command and the words to say, and raise nothing", async () => {
+    const w = world();
+    const answer = await changePasswordToolHandler(
+      w.service,
+      async text => text,
+      async () => byItself,
+    )(FERRET, { account: 'GitHub work', site: 'github.com' });
+    should(answer.isError).be.true();
+    should(answer.text).containEql('fy send lead-1');
+    should(answer.text).containEql('GitHub work');
+    should(answer.text).containEql('github.com');
+    should(w.raised).eql([]);
+    should(w.service.cards()).eql([]);
+  });
+
+  it('should refuse with no lead above, and when the rule cannot be read or throws', async () => {
+    const alone: OwnerReachView = {
+      allowed: false,
+      sentence: 'You work by yourself, and no ferret above you can pass it on.',
+      interactiveAbove: false,
+    };
+    for (const reach of [
+      async () => alone,
+      async () => undefined,
+      async (): Promise<OwnerReachView> => {
+        throw new Error('down');
+      },
+    ]) {
+      const w = world();
+      const answer = await changePasswordToolHandler(
+        w.service,
+        async text => text,
+        reach,
+      )(FERRET, { account: 'GitHub work' });
+      should(answer.isError).be.true();
+      should(w.raised).eql([]);
+    }
+  });
+});
+
 describe('the tool', () => {
   const FERRET = { credential: { tokenClass: 'ferret', ferret: 'ferret-1' } } as never;
   const PERSON = { credential: { tokenClass: 'admin' } } as never;
 
   it('should only raise the request, and say so in words and data', async () => {
     const w = world();
-    const answer = await changePasswordToolHandler(w.service, async text => text)(FERRET, { account: 'GitHub work' });
+    const answer = await changePasswordToolHandler(
+      w.service,
+      async text => text,
+      ALLOWED,
+    )(FERRET, { account: 'GitHub work' });
     should(answer.isError).be.false();
     should(answer.text).match(/Waiting on the owner/u);
     should(answer.data).eql({ status: 'waiting', request: 'A1' });
@@ -394,7 +451,7 @@ describe('the tool', () => {
 
   it('should refuse a person and a call that names a password', async () => {
     const w = world();
-    const tool = changePasswordToolHandler(w.service, async text => text);
+    const tool = changePasswordToolHandler(w.service, async text => text, ALLOWED);
     should((await tool(PERSON, { account: 'GitHub work' })).isError).be.true();
     should((await tool(FERRET, { account: 'GitHub work', password: 'hunter2-hunter2' })).isError).be.true();
     should((await tool(FERRET, {})).isError).be.true();
@@ -403,7 +460,11 @@ describe('the tool', () => {
 
   it('should send its words through the redactor and mark a stop as an error', async () => {
     const w = world({ switchOf: 'never' });
-    const answer = await changePasswordToolHandler(w.service, async text => text.replace('Never', '[masked]'))(FERRET, {
+    const answer = await changePasswordToolHandler(
+      w.service,
+      async text => text.replace('Never', '[masked]'),
+      ALLOWED,
+    )(FERRET, {
       account: 'GitHub work',
     });
     should(answer.isError).be.true();

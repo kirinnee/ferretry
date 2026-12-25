@@ -1,4 +1,5 @@
 import type { PageLifetime } from '../pages/lifetime.ts';
+import { type OwnerReachView, ownerReachRefusal } from '@ferretry/core-vault/contract';
 import type { KernelPorts, Op, Picture, TargetRef } from '@ferretry/kernel/contract';
 import { agentControlRefusal, ApiError } from '@ferretry/kernel/contract';
 import { heldOrMasked, PageHeld } from '../holds/index.ts';
@@ -186,6 +187,11 @@ export interface BrowserToolPorts {
   readonly kernel: Pick<KernelPorts, 'act' | 'redaction' | 'clock'>;
   readonly policy: AgentControlPolicy;
   readonly files: BrowserFiles;
+  /**
+   * May this ferret reach the owner ITSELF (Asks' one rule, through the Vault)? Asked per call by the doors that hand a page to the owner.
+   * Absent, or a read that fails: refused, never allowed.
+   */
+  readonly ownerReach?: (ferret: string) => Promise<OwnerReachView | undefined>;
   /** The command-line client's name, for a refusal that tells the owner the command to type. */
   readonly binaryName: string;
   /** When a credential was live and which origins are the app's: the evidence an agent's content act is held to. */
@@ -728,8 +734,32 @@ export class BrowserTools {
     });
   }
 
-  /** Hands a ferret's page to the owner ("Your turn here"); rejects when the owner could not be told. */
+  /**
+   * The door where the FERRET hands a page to the owner (`browser_ask_owner`, `askOwner` on open): a ferret that works by itself (mode auto,
+   * a lead or none, or one whose mode cannot be read) is refused with the rule's sentence and the words its lead needs, before anything is
+   * opened or announced. A person is never asked; the owner's own ferret goes on.
+   */
+  private async refuseUnlessOwnerReach(caller: ToolCaller, page: string, askOwner: true | string): Promise<void> {
+    if (caller.kind !== 'agent') return;
+    const reach = await this.ports.ownerReach?.(caller.sessionId).catch(() => undefined);
+    const refusal = ownerReachRefusal(reach, {
+      lead: `I need the owner to take over ${surfaceReference(page)}${typeof askOwner === 'string' ? `: ${askOwner}` : '.'}`,
+    });
+    if (refusal !== undefined) throw new BrowserToolError('forbidden', refusal);
+  }
+
+  /** Hands a ferret's page to the owner ("Your turn here"); rejects when the owner could not be told or a ferret by itself asked. */
   async askOwner(caller: ToolCaller, surface: ResolvedSurface, message: string | undefined): Promise<void> {
+    try {
+      await this.refuseUnlessOwnerReach(caller, surface.name ?? surface.id, message ?? true);
+    } catch (error) {
+      throw translate(error) ?? error;
+    }
+    await this.handOver(caller, surface, message);
+  }
+
+  /** The program's own hand-over of a page (a login that needs the owner's passkey): not a ferret's ask, so no rule is asked. */
+  private async handOver(caller: ToolCaller, surface: ResolvedSurface, message: string | undefined): Promise<void> {
     try {
       await this.announce(caller, surface, message ?? true, true);
     } catch (error) {
@@ -777,6 +807,8 @@ export class BrowserTools {
       case 'browser.tabs':
         return await this.tabs(caller, call);
       case 'browser.open': {
+        // A ferret that works by itself never hands a page to the owner: refused BEFORE anything is opened.
+        if (call.askOwner !== undefined) await this.refuseUnlessOwnerReach(caller, call.name, call.askOwner);
         const opener: SurfaceOpener | undefined =
           caller.kind === 'agent' ? { by: 'agent', sessionId } : caller.openedBy;
         let page: Awaited<ReturnType<BrowserToolPorts['browser']['openPage']>> | undefined;
@@ -843,6 +875,7 @@ export class BrowserTools {
       case 'browser.ask_owner':
         if (caller.kind !== 'agent')
           throw new BrowserToolError('bad_request', 'Only an agent hands a surface to its owner; you already have it.');
+        await this.refuseUnlessOwnerReach(caller, surface.name ?? surface.id, call.message ?? true);
         await this.announce(caller, surface, call.message ?? true, true);
         return {
           summary: `Asked the owner to take over ${reference}${call.message === undefined ? '' : ' and told them what to do'}. Wait for them: read the surface to see when they are done.`,
@@ -1128,7 +1161,7 @@ export class BrowserTools {
           revalidate,
         ),
       handOver: async () => {
-        await this.askOwner(
+        await this.handOver(
           caller,
           surface,
           'Complete the passkey or identity verification on this page, then hand it back.',

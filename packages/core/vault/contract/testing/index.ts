@@ -23,6 +23,7 @@ import {
 } from '@ferretry/kernel/contract';
 import { err, ok, type Result } from '@ferretry/std';
 import type { InputRaise, InputRequestId, InputRequestState } from '../inputs.ts';
+import type { OwnerReachView } from '../owner-reach.ts';
 import type { ActedPage, ChildEnvironment, PageActNote, PutNewOutcome, VaultApi } from '../port.ts';
 import {
   PHONE_APPROVAL_UNAVAILABLE,
@@ -711,6 +712,11 @@ export class FakeVault implements VaultApi {
     env: Readonly<Record<string, string>>,
   ): Promise<Result<ChildEnvironment, { readonly unknown: readonly SecretName[] }>> {
     return await this.childEnvironment('runtime-check' as FerretId, env);
+  }
+  /** What the fake says a ferret may do: nothing set = the owner's own ferret (allowed). */
+  readonly ownerReaches = new Map<string, OwnerReachView>();
+  async ownerReach(ferret: FerretId): Promise<OwnerReachView> {
+    return this.ownerReaches.get(ferret) ?? { allowed: true };
   }
   async raiseInput(_ferret: FerretId, _raise: InputRaise): Promise<Result<InputRequestId, string>> {
     this.#nextInput += 1;

@@ -606,6 +606,8 @@ export function buildBrowsers(
       scriptedOn: scriptHost => vault.scriptedOn?.(scriptHost),
     },
     pageActs: { acted: (sessionId, script) => vault.pageActed?.(sessionId as FerretId, script) },
+    // The one rule, through the Vault (Browsers holds no Asks view). No answer reads as refused.
+    ownerReach: async ferret => await vault.ownerReach?.(ferret as FerretId),
     captcha: solving,
     sealed: gate,
     // A takeover ends a secure paste still waiting for that page (the Vault refuses it now, P2-5).

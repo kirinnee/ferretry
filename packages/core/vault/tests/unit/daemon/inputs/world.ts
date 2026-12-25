@@ -196,6 +196,8 @@ export function world(options: WorldOptions = {}) {
   const cards: InputCard[] = [];
   const closed: string[] = [];
   const notes: string[] = [];
+  /** Every time the agenda was told the owner is really needed for a card (the port then decides who works by itself). */
+  const reached: { session: string; id: string; ask: string; prompt: string }[] = [];
   const events: InputEvent[] = [];
   const audits: InputAuditEntry[] = [];
   const stores: InputStoreAuditEntry[] = [];
@@ -321,6 +323,9 @@ export function world(options: WorldOptions = {}) {
       close: async (_session, closedId, note) => void closed.push(`${closedId}: ${note}`),
       promptOf: async () => 'GitHub login for the deploy console',
       note: async (_session, _id, _card, line) => void notes.push(line),
+      reachOwner: async (session, reachedCard, id) => {
+        reached.push({ session, id, ask: reachedCard.ask, prompt: reachedCard.prompt });
+      },
       handOver: async (session, key, line) => {
         handOvers.push({ key, line });
         await options.handOver?.(session, key, line);
@@ -460,6 +465,7 @@ export function world(options: WorldOptions = {}) {
     cards,
     closed,
     notes,
+    reached,
     events,
     audits,
     stores,
