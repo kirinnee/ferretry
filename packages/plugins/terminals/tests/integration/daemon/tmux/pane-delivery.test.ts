@@ -1375,3 +1375,68 @@ describe('tmux pane delivery — an early look decides nothing it cannot prove',
     should(server.enteredAt).have.length(1);
   });
 });
+
+describe('tmux pane delivery — an open slash menu runs its LIT row, not the words typed', () => {
+  const MENU = [
+    '  ❯ /clear                      Clear conversation history',
+    '    /compact                    Free up context by summarizing the conversation so far',
+  ];
+  const withMenu = (lit: string, blurb = 'Free up context by summarizing the conversation so far') => {
+    const server = new FakeTmuxServer();
+    server.attributes = false;
+    server.menuBelow = [`  ❯ ${lit}                    ${blurb}`, '    /other                      Another command'];
+    return server;
+  };
+
+  it('should NOT press Enter for a half-typed command: "/cl" with /clear lit would run /clear', async () => {
+    const server = new FakeTmuxServer();
+    server.attributes = false;
+    server.menuBelow = MENU;
+    const { subject } = delivery(server);
+
+    const failure = await subject.deliver(SESSION, '/cl').catch((error: unknown) => error);
+
+    should(failure).be.instanceOf(ComposerUnconfirmedError);
+    should(String(failure)).match(/lit row is \/clear, not the command written; Enter was not pressed/u);
+    should(enters(server)).equal(0);
+    should(server.submitted).deepEqual([]);
+  });
+
+  it.each([
+    ['/comp', '/compact'],
+    ['/', '/compact'],
+    ['/clear', '/compact'],
+  ] as const)('should NOT press Enter for %s with %s lit', async (typed, lit) => {
+    const server = withMenu(lit);
+    const { subject } = delivery(server);
+
+    const failure = await subject.deliver(SESSION, typed).catch((error: unknown) => error);
+
+    should(failure).be.instanceOf(ComposerUnconfirmedError);
+    should(enters(server)).equal(0);
+  });
+
+  it.each([
+    ['/compact', '/compact'],
+    ['/compact keep the notes', '/compact'],
+  ] as const)('should press Enter once for %j with %s lit: the lit row IS the command written', async (typed, lit) => {
+    const server = withMenu(lit);
+    const { subject } = delivery(server);
+
+    await subject.deliver(SESSION, typed);
+
+    should(enters(server)).equal(1);
+    should(server.submitted).deepEqual([typed]);
+  });
+
+  it('should press Enter for an ordinary message that no menu is open under', async () => {
+    const server = new FakeTmuxServer();
+    server.attributes = false;
+    server.menuBelow = ['  ⏵⏵ bypass permissions on (shift+tab to cycle)'];
+    const { subject } = delivery(server);
+
+    await subject.deliver(SESSION, '/tmp/x is broken');
+
+    should(server.submitted).deepEqual(['/tmp/x is broken']);
+  });
+});

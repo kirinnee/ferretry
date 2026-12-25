@@ -8,11 +8,13 @@ import {
   composerInput,
   composerRows,
   heldAt,
+  litSlashMenuRow,
   paneHoldOf,
   readComposer,
   readHarnessQueue,
   readPendingInputs,
   showsPayload,
+  slashMenuOtherCommand,
 } from '../../../../daemon/lib/tmux/composer-screen.ts';
 import { countlessPasteOf } from '../../../../daemon/lib/tmux/composer.ts';
 import {
@@ -875,5 +877,47 @@ describe('typed messages through the Claude composer (rows beside the slash-menu
   it('keeps an indented prompt-shaped row INSIDE the draft a continuation, as before', () => {
     const frame = frameOf(['❯ [message]', '  ❯ quoted line', '  and the end']);
     should(composerRows(frame)).deepEqual({ first: 5, last: 7 });
+  });
+});
+
+/** Enter RUNS THE LIT ROW of an open slash menu: it may press only when that row's name is exactly the command written. */
+describe('an open slash menu: Enter only for the command that was written', () => {
+  const RULE = '─'.repeat(80);
+  const frameWith = (typed: string, lit: string | undefined): string =>
+    [
+      '● Noted.',
+      '',
+      RULE,
+      `❯ ${typed}`,
+      RULE,
+      ...(lit === undefined
+        ? ['  ⏵⏵ bypass permissions on (shift+tab to cycle)']
+        : [`  ❯ ${lit}                    A command`, '    /other                      Another']),
+    ].join('\n');
+
+  it.each([
+    ['/cl', '/clear', '/clear'],
+    ['/comp', '/compact', '/compact'],
+    ['/', '/add-dir', '/add-dir'],
+    ['/clear', '/compact', '/compact'],
+  ] as const)('leaves %j unsent while %s is lit: it names the lit row', (typed, lit, named) => {
+    should(litSlashMenuRow(frameWith(typed, lit))).equal(lit);
+    should(slashMenuOtherCommand(frameWith(typed, lit), typed)).equal(named);
+  });
+
+  it.each([
+    ['/compact', '/compact'],
+    ['/compact keep the notes', '/compact'],
+    ['/model opus', '/model'],
+  ] as const)('lets %j go when %s is lit: it is the command written', (typed, lit) => {
+    should(slashMenuOtherCommand(frameWith(typed, lit), typed)).be.undefined();
+  });
+
+  it('has nothing to say when no menu is open, for text that is no command, or for another kind of menu', () => {
+    should(litSlashMenuRow(frameWith('/tmp/x is broken', undefined))).be.undefined();
+    should(slashMenuOtherCommand(frameWith('/tmp/x is broken', undefined), '/tmp/x is broken')).be.undefined();
+    should(slashMenuOtherCommand(frameWith('hello', '/clear'), 'hello')).be.undefined();
+    should(slashMenuOtherCommand(frameWith('@off', '@offers.md'), '@off')).be.undefined();
+    should(slashMenuOtherCommand('no composer at all', '/cl')).be.undefined();
   });
 });
