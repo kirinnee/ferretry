@@ -28,7 +28,13 @@ beforeAll(async () => {
 });
 afterAll(async () => await rig.dispose());
 
-type Seen = { subject: string; why: string; howToResolve: string; context?: string | null };
+type Seen = {
+  id: string;
+  subject: string;
+  why: string;
+  howToResolve: string;
+  context?: string | null;
+};
 
 let raised = 0;
 /** Adds an item with a subject of its own and reads it back as the owner's list shows it. */
@@ -80,7 +86,41 @@ describe('what a ferret wrote that a v2 ask has no field for is written into the
       detail: 'The relay carries a browser to a daemon.',
     });
     expect(item?.why).toBe(
-      'The relay may be down.\n\nIf nobody answers: - the relay stays down\n- phones cannot connect\n\nBy when: before the 14:00 deploy\n\nIn detail:\n\nThe relay carries a browser to a daemon.',
+      'The relay may be down.\n\nIf nobody answers:\n- the relay stays down\n- phones cannot connect\n\nBy when: before the 14:00 deploy\n\nIn detail:\n\nThe relay carries a browser to a daemon.',
+    );
+  });
+
+  test('by when it is needed (in Pacific time), that it stops the ferret and what it will block stand under why', async () => {
+    const { item } = await add({
+      neededBy: '2026-12-26T01:00:00.000Z',
+      blockingNow: true,
+      willBlock: 'the 6 PM round',
+    });
+    expect(item?.why).toBe(
+      'The relay may be down.\n\nNeeded by: Fri 25 Dec, 5:00 PM Pacific\n\nThis stops the ferret until you answer.\n\nThis will block: the 6 PM round',
+    );
+  });
+
+  test('one question with its own pick hands the pick on as the recommendation and does not say it twice', async () => {
+    const { item } = await add({
+      questions: [{ question: 'Restart it?', recommended: 'Yes', why: 'it clears the link' }],
+    });
+    expect(item?.howToResolve).toBe('Look at the relay page.\n\nQuestions:\n1. Restart it? — it clears the link');
+    const read = await call({
+      method: 'GET',
+      path: `/v1/ferrets/${FERRET}/agenda/${item?.id}/document`,
+      headers: agentIn(FERRET) as never,
+    });
+    expect((jsonBody(read) as { document: { recommendation?: string } }).document.recommendation).toBe(
+      'Yes — it clears the link',
+    );
+  });
+
+  test('what has no place yet (--offer-close, --stage) is refused in words and nothing is raised', async () => {
+    const { response } = await add({ offerClose: true, stage: 'plan' });
+    expect(response.status).toBe(400);
+    expect((jsonBody(response) as { error: string }).error).toBe(
+      '--offer-close is not shown yet: write into --resolve that marking it done closes the task; --stage is not shown yet: say what you need from the owner in --resolve',
     );
   });
 
