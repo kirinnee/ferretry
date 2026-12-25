@@ -449,10 +449,11 @@ describe('what the Board shows', () => {
     expect((await r.now.all())[0]).toMatchObject({
       task: 'F12',
       loop: 'rebuild',
-      now: { kind: 'working', round: 1, of: 6, role: 'builder', ferrets: [builder?.ferret], waitsFor: 'waiting for memory: you are next' },
+      now: { kind: 'working', round: 1, of: 6, role: 'builder', ferrets: [], waitsFor: 'memory: you are next' },
     });
     if (builder !== undefined) builder.waitsFor = undefined;
     r.fakes.line = undefined;
+    expect((await r.now.all())[0]?.now).toEqual({ kind: 'working', round: 1, of: 6, role: 'builder', ferrets: [builder?.ferret ?? ''] });
     const roles: string[] = [];
     for (let look = 0; look < 12 && (await r.run())?.state === 'active'; look += 1) {
       await act(r, { review: seat => (seat.round === 1 ? { findings: [PROVED] } : { closes: ['fnd-1'] }) });
@@ -467,6 +468,20 @@ describe('what the Board shows', () => {
     off();
     r.fakes.advance(25 * 60 * 60_000);
     expect(await r.now.all()).toEqual([]);
+  });
+
+  it('should say why a seat has no ferret yet, and drop it when one sits there', async () => {
+    const r = await rebuildRig(fakes => {
+      fakes.refusal = { kind: 'waits', why: 'the login has nothing left' };
+    });
+    await r.tick();
+    expect((await r.now.all())[0]?.now).toMatchObject({ role: 'builder', ferrets: [], waitsFor: 'its start (the login has nothing left)' });
+
+    r.fakes.refusal = undefined;
+    await r.tick();
+    const { now } = (await r.now.all())[0] ?? {};
+    expect(now).toMatchObject({ role: 'builder', ferrets: [r.fakes.seated[0]?.ferret] });
+    expect(now).not.toHaveProperty('waitsFor');
   });
 
   it.each([

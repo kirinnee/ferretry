@@ -220,7 +220,8 @@ export async function rebuildRig(setup?: (fakes: LoopFakes) => void, config: Rou
   const nowMs = () => fakes.now;
   const warn = (what: string, detail: object) => void fakes.warnings.push(`${what} ${JSON.stringify(detail)}`);
   const settings = () => fakes.settings;
-  const now = new NowSource({ runs, rounds, seats, books, ferrets: fakes.loopFerrets, settings, nowMs, warn });
+  const whyWaits = (task: string): string | undefined => engine.whyWaits(task);
+  const now = new NowSource({ runs, rounds, seats, books, ferrets: fakes.loopFerrets, settings, whyWaits, nowMs, warn });
   const build = () =>
     new RebuildEngine({
       rounds,
@@ -262,7 +263,7 @@ export async function rebuildRig(setup?: (fakes: LoopFakes) => void, config: Rou
       nowMs,
       warn,
     });
-  let engine = build();
+  let engine: RebuildEngine = build();
   const start = async (id = 'start-1', at = config) =>
     await runs.start('fy-lead', id, { task: 'F12', project: 'unfiled', lead: 'fy-lead', config: at, at: fakes.now });
   await start();

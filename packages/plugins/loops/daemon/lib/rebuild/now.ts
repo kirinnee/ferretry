@@ -26,6 +26,8 @@ export interface NowDeps {
   readonly books: Pick<BookStore, 'read'>;
   readonly ferrets: Pick<LoopFerrets, 'look'>;
   readonly settings: (project: string) => Pick<RebuildSettings, 'rounds'>;
+  /** Why the open seat of a task has no ferret yet (a start that was put off), as the engine last heard it. */
+  readonly whyWaits: (task: string) => string | undefined;
   readonly nowMs: () => number;
   readonly warn: (what: string, detail: Readonly<Record<string, string>>) => void;
 }
@@ -133,7 +135,11 @@ export class NowSource implements LoopNowSource {
       }
     })();
     const here = live(role);
-    const waitsFor = here.find(seat => seat.look?.waitsFor !== undefined)?.look?.waitsFor;
+    // One in the start line does not work yet: it is told as a wait, not as a worker. The card says "Waits for <these words>".
+    const works = here.filter(seat => seat.look?.waitsFor === undefined);
+    const inLine = here.find(seat => seat.look?.waitsFor !== undefined)?.look?.waitsFor?.replace(/^waiting for /u, '');
+    const putOff = seated.some(seat => seat.role === role && seat.ferret === null) ? this.deps.whyWaits(run.task) : undefined;
+    const waitsFor = inLine ?? (putOff === undefined ? undefined : `its start (${putOff})`);
     // This run's own count: a restart counts from 1 again, and a round somebody never came back from costs none.
     const { failed } = await this.history.played(run);
     const count = round.state === 'closed' && !round.missed ? failed : failed + 1;
@@ -142,7 +148,7 @@ export class NowSource implements LoopNowSource {
       round: count,
       of: Math.max(count, this.deps.settings(run.project).rounds),
       role,
-      ferrets: here.flatMap(seat => (seat.ferret === null ? [] : [seat.ferret])),
+      ferrets: works.flatMap(seat => (seat.ferret === null ? [] : [seat.ferret])),
       ...(waitsFor === undefined ? {} : { waitsFor: waitsFor.slice(0, MAX_WAITS) }),
     };
   }

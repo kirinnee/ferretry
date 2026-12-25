@@ -168,6 +168,8 @@ export class RebuildEngine {
   private readonly troubles = new Map<string, Map<string, number>>();
   /** The tasks whose last step met a trouble. */
   private readonly troubled = new Set<string>();
+  /** Why a start is put off, as last heard; whoever shows where a loop is asks for it. */
+  private readonly putOff = new Map<string, string>();
   /** The finished runs somebody still works for: asked again at every look, however long ago they ended. */
   private readonly later = new Map<string, { readonly task: string; readonly generation: number }>();
 
@@ -835,7 +837,16 @@ export class RebuildEngine {
     );
   }
 
+  /** What a task's open seat waits for; nothing after a restart, until the next look. */
+  whyWaits(task: string): string | undefined {
+    return this.putOff.get(task);
+  }
+
   private async waitsFor(step: Step, role: string, why: string): Promise<Went> {
+    const { task } = step.run;
+    const isNew = this.putOff.get(task) !== why;
+    this.putOff.set(task, why);
+    if (isNew) this.deps.changed(task);
     await this.tell(step, `waits:${role}`, `Round ${String(step.round.n)}: the ${role} waits: ${why}. It goes on by itself, and the wait costs it no time.`);
     return 'waits';
   }
@@ -843,6 +854,7 @@ export class RebuildEngine {
   /** The clock of this one thing begins now, unless it runs already. */
   private raise(task: string, what: string): void {
     this.troubled.add(task);
+    this.putOff.delete(task);
     const clocks = this.troubles.get(task) ?? new Map<string, number>();
     if (!clocks.has(what)) clocks.set(what, this.deps.nowMs());
     this.troubles.set(task, clocks);
@@ -875,6 +887,7 @@ export class RebuildEngine {
   /** Said only after a wait was said: the lead hears that it goes on. */
   private async runsAgain(step: Step, role: string): Promise<void> {
     const { run, round } = step;
+    if (this.putOff.delete(run.task)) this.deps.changed(run.task);
     if (await this.deps.seats.told(run, round, `waits:${role}`))
       await this.tell(step, `runs:${role}`, `Round ${String(round.n)}: the ${role} runs now.`);
   }
