@@ -1,6 +1,5 @@
 import {
   INPUT_DEFAULT_EXPIRY_SECONDS,
-  INPUT_MAX_SECRET_ROWS,
   type InputRaise,
   type InputTarget,
   type InputTargetFacts,
@@ -44,10 +43,10 @@ import {
  * here; the request, its card, its journal, its sweep and its finish are still the service's own (`SetHost`).
  */
 
-export const SET_TITLE = 'Needs secrets';
-export const SET_ASK = 'Type each secret below, or leave a row empty. Each goes straight to the Vault.';
+const SET_TITLE = 'Needs secrets';
+const SET_ASK = 'Type each secret below, or leave a row empty. Each goes straight to the Vault.';
 /** The words that stand under one row of a typed secret card: they are TRUE (docs/secrets.md: a ferret may use a stored secret). */
-export const ONE_VALUE_SENTENCE = 'One row takes one value: paste one value here, not a whole file.';
+const ONE_VALUE_SENTENCE = 'One row takes one value: paste one value here, not a whole file.';
 const CHANGED_SENTENCE =
   'This name changed since the card was drawn, so nothing was saved for it. Look at the card again and press Save.';
 const NOT_TICKED_SENTENCE =
@@ -94,10 +93,10 @@ export interface SetHost {
 type SecretRowOf = Extract<SecretRow, { readonly kind: 'secret' }>;
 type SetFacts = Extract<InputTargetFacts, { readonly kind: 'secrets' }>;
 
-export const isSecretRow = (row: SecretRow): row is SecretRowOf => row.kind === 'secret';
+const isSecretRow = (row: SecretRow): row is SecretRowOf => row.kind === 'secret';
 
 /** The card's fields as the owner's list reads them: each row's id, a label and its sensitivity. A plain row is red, always. */
-export function fieldsOfRows(rows: readonly SecretRow[]): InputRequestField[] {
+function fieldsOfRows(rows: readonly SecretRow[]): InputRequestField[] {
   return rows.map(row =>
     isSecretRow(row)
       ? { id: row.id, label: row.name, sensitivity: 'secret' as const }
@@ -115,7 +114,7 @@ export function fieldsOfRows(rows: readonly SecretRow[]): InputRequestField[] {
  * would hide a wider one the owner has. The store answers as it does for a secure paste (`SecretStoreTarget.observe`), so the
  * place a row names is resolved from who asked, never from the ferret's words. One that cannot be looked at refuses the card.
  */
-export async function observeSet(
+async function observeSet(
   port: InputTargetPort,
   sessionId: string,
   rows: readonly SecretRow[],
@@ -270,7 +269,7 @@ const SETTLED: ReadonlySet<SecretRowResult['status']> = new Set(['saved', 'repla
 const WRITTEN: ReadonlySet<SecretRowResult['status']> = new Set(['saved', 'replaced']);
 
 /** The target a restart gives a card of rows it can no longer rebuild: the rows are gone with the daemon's memory, so it only ends. */
-export const RESTORED_SET_TARGET: Extract<InputTarget, { readonly kind: 'secrets' }> = {
+const RESTORED_SET_TARGET: Extract<InputTarget, { readonly kind: 'secrets' }> = {
   kind: 'secrets',
   key: 'set',
   rows: [{ id: 's1', kind: 'secret', name: 'restored', why: 'restored after a restart' }],
@@ -482,8 +481,6 @@ export async function redactedTarget(
   );
   return { ...target, rows };
 }
-
-export const SET_ROW_LIMIT = INPUT_MAX_SECRET_ROWS;
 
 /**
  * A card of rows after a restart: its rows lived only in the daemon's memory and its request record, so it cannot be drawn again.

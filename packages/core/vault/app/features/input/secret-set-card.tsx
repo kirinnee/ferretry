@@ -24,7 +24,6 @@ import type { VaultClient } from '../../shell.tsx';
 export const SET_PROMISE = 'Goes straight to the Vault. The ferret is not shown it, but can use it in commands.';
 /** The tag every ordinary row carries. */
 export const READS_TAG = 'The ferret reads this answer.';
-export const ONE_VALUE_NOTE = 'One row takes one value. Paste one value here, not a whole file.';
 const ANY_SITE_NOTE = 'It may be used with any site. Limit it in Settings › Secrets.';
 const MACHINE_NOTE = 'Every ferret on this computer can use it.';
 const PROJECT_NOTE = 'Ferrets of this project can use it.';
@@ -47,7 +46,7 @@ export interface SecretSetCardProps {
 const isSecret = (row: SecretRow): row is SecretRowOf => row.kind === 'secret';
 
 /** Where a row's secret applies, in the owner's words. */
-export const scopeNote = (fact: Pick<Fact, 'scope'> | undefined): string =>
+const scopeNote = (fact: Pick<Fact, 'scope'> | undefined): string =>
   fact?.scope === 'project' ? PROJECT_NOTE : fact?.scope === 'ferret' ? FERRET_NOTE : MACHINE_NOTE;
 
 export function SecretSetCard({ request, client, agentName, onDone, onRefresh, onHold, embedded }: SecretSetCardProps) {
