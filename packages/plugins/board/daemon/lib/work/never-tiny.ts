@@ -29,7 +29,7 @@ export const fourAtTheEnd = (task: Wish & Pick<Task, 'work'>): { readonly what: 
   const wish = neverTiny(task);
   if (wish !== undefined || triage === undefined) return wish;
   if (triage.risk.level === 'low' || spec?.approved === undefined) return undefined;
-  const own = specSection(spec.markdown, 'Risk') ?? '';
+  const own = specSection(spec.markdown ?? '', 'Risk') ?? '';
   return neverTinyIn(own) ?? (WHO_GETS_IN.test(own) ? { what: 'the sign-in' } : undefined);
 };
 

@@ -43,9 +43,11 @@ export interface SeatPlace {
   readonly lead: string;
   readonly folder: string;
   /** Why nothing new may start now (a halt, a settings file that does not check). */
-  readonly shut: () => Promise<string | undefined>;
+  readonly shut: (leaveOut?: string) => Promise<string | undefined>;
   /** Asked right before every start: is this still the round to start for? */
   readonly holds: () => Promise<boolean>;
+  /** Notes a start as under way for this project (the count of living ferrets adds it) and answers how to take the note away again. */
+  readonly note: () => () => void;
 }
 
 export type SeatState =
@@ -123,13 +125,44 @@ export class Seats {
     return { ...saved, task, round, generation, ferret: null, savedAt, startedAt: null };
   }
 
+  /**
+   * Only the COUNTING goes one after another (the cap of living loop ferrets is asked and the start is noted as under way, then the line is left):
+   * a start that never answers costs one place, it never holds the starts of every loop.
+   */
+  private counting: Promise<unknown> = Promise.resolve();
+
   /** Starts a saved ferret. A ferret nothing could record (the run ended meanwhile) is stopped again: nobody else knows it. */
   async launch(at: SeatPlace, row: SeatRow): Promise<SeatState> {
-    const { ledger, ferrets, nowMs } = this.deps;
-    const prompt = await ledger.promptOf(row);
+    const prompt = await this.deps.ledger.promptOf(row);
+    const counted = this.counting.then(
+      async () => await this.counted(at, prompt),
+      async () => await this.counted(at, prompt),
+    );
+    this.counting = counted.then(
+      () => undefined,
+      () => undefined,
+    );
+    const passed = await counted;
+    if (passed.kind === 'refused') return passed.state;
+    try {
+      return await this.start(at, row, passed.prompt, passed.done);
+    } finally {
+      passed.done();
+    }
+  }
+
+  private async counted(
+    at: SeatPlace,
+    prompt: string | undefined,
+  ): Promise<{ kind: 'refused'; state: SeatState } | { kind: 'passed'; prompt: string; done: () => void }> {
     const shut = await at.shut();
-    if (shut !== undefined) return { kind: 'waits', why: shut };
-    if (prompt === undefined || !(await at.holds())) return { kind: 'moved' };
+    if (shut !== undefined) return { kind: 'refused', state: { kind: 'waits', why: shut } };
+    if (prompt === undefined || !(await at.holds())) return { kind: 'refused', state: { kind: 'moved' } };
+    return { kind: 'passed', prompt, done: at.note() };
+  }
+
+  private async start(at: SeatPlace, row: SeatRow, prompt: string, noteDone: () => void): Promise<SeatState> {
+    const { ledger, ferrets, nowMs } = this.deps;
     const started = await ferrets.start({
       requestId: row.requestId,
       lead: at.lead,
@@ -145,9 +178,12 @@ export class Seats {
     }
     const { ferret } = started.value;
     if (!(await ledger.launched(row, ferret, at.lead, nowMs()))) {
+      noteDone();
       await ferrets.stopAll(ferret, 'the loop ended while it was starting');
       return { kind: 'moved' };
     }
+    // Recorded now: the count reads it from its row, and the note is taken away so it is not counted twice.
+    noteDone();
     const { waitsFor } = await ferrets.look(ferret);
     return waitsFor === undefined ? { kind: 'runs', ferret } : { kind: 'waits', why: inLine(waitsFor), ferret };
   }
