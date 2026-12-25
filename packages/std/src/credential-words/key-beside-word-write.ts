@@ -2,8 +2,15 @@
  * The write rule of a NEW write for a key beside its word (see `key-beside-word.ts` for the rule itself): the findings of a
  * document, by place and digest, in the shape of {@link findFlagSecrets}' so the same new-only comparison applies.
  */
-import { keyBesideWordRanges, KEY_MIN_LENGTH, USER_PROGRAMS_NOT_PASSWORD } from './key-beside-word.ts';
-import { flagDigest, type FlagFinding, walkDocument } from './write-rule.ts';
+import { keyBesideWordRanges, KEY_MIN_LENGTH, mapEntryRanges, USER_PROGRAMS_NOT_PASSWORD } from './key-beside-word.ts';
+import {
+  findFlagSecrets,
+  findRawSecrets,
+  flagDigest,
+  type FlagFinding,
+  rawTextSecretLine,
+  walkDocument,
+} from './write-rule.ts';
 
 /** A key found beside its word: where, the digest of name and value (in memory only), and the NAME it sits beside. */
 export interface KeyFinding extends FlagFinding {
@@ -43,6 +50,43 @@ export function findKeysBesideWords(document: unknown, min: number = KEY_MIN_LEN
       parent.slice(0, 3).some(item => typeof item === 'string' && USER_PROGRAMS_NOT_PASSWORD.has(item));
     for (const [from, to] of keyBesideWordRanges(value, denied ? undefined : previous, min))
       add(here, nameBefore(value, from), value.slice(from, to));
+    // The value of a map entry (`headers: {Authorization: "Bearer …"}`): the entry's own name is the word beside it.
+    const entry = parent !== null && typeof parent === 'object' && !Array.isArray(parent) ? path.at(-1) : undefined;
+    if (typeof entry === 'string')
+      for (const [from, to] of mapEntryRanges(entry, value, min)) add(here, entry, value.slice(from, to));
   });
   return [...found.values()];
+}
+
+/** A text one of whose lines a write would be refused for: the line (1-based, when one can be named) and the NAME beside it. */
+export interface RefusedTextLine {
+  readonly line?: number;
+  readonly name?: string;
+}
+
+/**
+ * Whether a person's own text (their rules, a CLAUDE.md) would be refused whole when it is written into a config file as a
+ * `text`: any of the three write rules (a secret in a flag, a raw secret, a key beside its word) finding something in it, or
+ * a line of its raw text that looks like a secret. Answers the FIRST such line and the NAME beside it, never the value, so an
+ * import can leave the text out with one sentence and bring the rest. `undefined` when the text would be written.
+ */
+export function refusedTextLine(text: string): RefusedTextLine | undefined {
+  const lines = text.split('\n');
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = (lines[index] ?? '').replace(/\r$/u, '');
+    const [first] = keyBesideWordRanges(line);
+    if (first !== undefined) return { line: index + 1, name: nameBefore(line, first[0]) };
+    if (
+      findFlagSecrets({ text: line }).length > 0 ||
+      findRawSecrets({ text: line }).length > 0 ||
+      rawTextSecretLine(line) !== undefined
+    )
+      return { line: index + 1 };
+  }
+  const whole = { text };
+  const wholeLine = rawTextSecretLine(text);
+  if (wholeLine !== undefined) return { line: wholeLine };
+  if (findFlagSecrets(whole).length > 0 || findRawSecrets(whole).length > 0 || findKeysBesideWords(whole).length > 0)
+    return {};
+  return undefined;
 }

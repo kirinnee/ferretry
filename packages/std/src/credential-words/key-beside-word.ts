@@ -34,7 +34,7 @@ import { namesCredential } from './credential-name.ts';
  */
 export const KEY_MIN_LENGTH = 12;
 
-/** The longest value read: a longer run is still a run, judged on its first characters only. */
+/** The longest value read: a longer run is read no further and is no key (a key is never this long). */
 const MAX_VALUE = 4096;
 
 /** A range of a text, end exclusive. */
@@ -54,26 +54,68 @@ const PLACEHOLDER_END = /(?:here|goes_here|placeholder|example)$/iu;
 /** A run of one character, a run of digits and separators, and a name of hump words (`getAccessToken`). */
 const ONE_CHARACTER = /^(.)\1*$/u;
 const DIGITS_ONLY = /^[\d.,_/=~+-]+$/u;
-const HUMP_WORDS = /^(?:[a-z]+(?:[A-Z][a-z]+)+|[A-Z][a-z]+(?:[A-Z][a-z]+)+)$/u;
+// Words in hump case, with a short number between them (`Sha256Digest`, `getV2Token`): a name or a word, no key.
+const HUMP_WORDS = /^(?:[a-z]+|[A-Z][a-z]+)(?:\d{0,4}[A-Z][a-z]+)+$/u;
+
+/** A value that ends like a file, or starts like a key FILE's name (`id_ed25519`): a place a key is kept in, no key. */
+const FILE_NAME = /(?:\.(?:pem|key|pub|json|crt|cer|p12|pfx|ppk|asc|gpg)$|^id_)/iu;
 
 /**
  * Whether `value` (no quotes around it) is a key as {@link keyBesideWordRanges} judges it. `min` is the shortest length;
  * only the corpus counts pass anything but {@link KEY_MIN_LENGTH}.
  */
-export function isKeyValue(value: string, min: number = KEY_MIN_LENGTH): boolean {
+export function isKeyValue(value: string, min: number = KEY_MIN_LENGTH, strict = false): boolean {
   if (value.length < min || value.length > MAX_VALUE) return false;
   if (!KEY_LETTERS.test(value)) return false;
   if (value.startsWith('$') || PLACE.test(value)) return false;
-  if (ONE_CHARACTER.test(value) || DIGITS_ONLY.test(value) || HUMP_WORDS.test(value)) return false;
+  if (ONE_CHARACTER.test(value) || DIGITS_ONLY.test(value) || HUMP_WORDS.test(value) || FILE_NAME.test(value))
+    return false;
   if (PLACEHOLDER_START.test(value) && !/\d/u.test(value)) return false;
   if (PLACEHOLDER_END.test(value) && !/\d/u.test(value)) return false;
   const digit = /\d/u.test(value);
   const mixed = /[a-z]/u.test(value) && /[A-Z]/u.test(value);
-  return digit || mixed;
+  // Beside a name that is only weakly a credential's (`OPENAI_KEY`), the value must LOOK like a key: both cases AND a digit,
+  // no dashed words (`v2-node-modules-20`).
+  return strict ? digit && mixed && !value.includes('-') : digit || mixed;
 }
 
 /** The credential names that are not named by their tail: the header that carries the scheme and the key. */
 const AUTHORIZATION = /^(?:proxy-)?authorization$/iu;
+
+/** The words in front of `key` that make `…_key` a credential's name on its own (the glued, lower-case tail is read). */
+const KEY_CREDENTIAL_WORDS = [
+  'api',
+  'secret',
+  'private',
+  'access',
+  'auth',
+  'signing',
+  'client',
+  'encryption',
+  'service',
+];
+
+/** A name that says what the key is FOR and that it is no credential (`public_key`, `cache-key`, `hotkey`, `idempotency-key`). */
+const HARMLESS_KEY = /public|cache|sort|partition|primary|foreign|hotkey|hostkey|i18n|idempotency|websocket/u;
+
+/** How strongly a name says its value is a credential: `strong`, `weak` (ends in `key` alone) or none. */
+export type NameStrength = 'strong' | 'weak';
+
+/**
+ * THIS rule's own name test. Narrower than {@link namesCredential} (which the flag rule and the mask keep, unchanged): a name
+ * that ends in `key` is a credential's name only after a credential word (`api`, `secret`, `signing` …); alone or after any
+ * other word it is `weak`: its value counts only when the value looks like a key, and not at all for a harmless word.
+ * `token`, `secret`, `password` and `credentials` names are `strong`.
+ */
+export function nameStrength(name: string): NameStrength | undefined {
+  if (AUTHORIZATION.test(name)) return 'strong';
+  if (!namesCredential(name)) return undefined;
+  const flat = name.replaceAll(/[-_. ]/gu, '').toLowerCase();
+  if (!/keys?$/u.test(flat)) return 'strong';
+  const stem = flat.replace(/s$/u, '');
+  if (KEY_CREDENTIAL_WORDS.some(word => stem.endsWith(`${word}key`))) return 'strong';
+  return HARMLESS_KEY.test(flat) ? undefined : 'weak';
+}
 
 /**
  * A name, its separator (`:` or `=`), an optional opening quote and an optional scheme word with its own optional quote.
@@ -146,17 +188,18 @@ export function keyBesideWordRanges(
   min: number = KEY_MIN_LENGTH,
 ): readonly ValueRange[] {
   const ranges: ValueRange[] = [];
-  const add = (from: number, to: number): void => {
-    if (to > from && isKeyValue(text.slice(from, to), min)) ranges.push([from, to]);
+  const add = (from: number, to: number, strict = false): void => {
+    if (to > from && isKeyValue(text.slice(from, to), min, strict)) ranges.push([from, to]);
   };
   PAIR.lastIndex = 0;
   for (let match = PAIR.exec(text); match !== null; match = PAIR.exec(text)) {
     const name = match[1] ?? '';
     const from = match.index + match[0].length;
-    if (!(namesCredential(name) || AUTHORIZATION.test(name))) continue;
+    const strength = nameStrength(name);
+    if (strength === undefined) continue;
     const query = ['?', '&'].includes(text.charAt(match.index - 1));
     const to = valueEnd(text, from, query);
-    add(from, to);
+    add(from, to, strength === 'weak');
     // The next name may start inside this value's run (`a=b=c`): continue after the pattern, never inside the value.
     PAIR.lastIndex = Math.max(PAIR.lastIndex, Math.min(to, text.length));
   }
@@ -172,4 +215,16 @@ export function keyBesideWordRanges(
     if (colon > 0 && !/[\s"'$`]/u.test(text.slice(0, colon))) add(colon + 1, valueEnd(text, colon + 1, false));
   }
   return ranges.toSorted((a, b) => a[0] - b[0]);
+}
+
+/**
+ * The key in a value that is the VALUE of a map entry named `name` (`headers: {Authorization: "Bearer …"}`, `env: {OPENAI_KEY: …}`):
+ * the same rule as a pair in a text, with the name given by the entry. A scheme word (`Bearer`, `Basic`, `Token`) in front stays
+ * readable; the rest of the value must be the key whole.
+ */
+export function mapEntryRanges(name: string, value: string, min: number = KEY_MIN_LENGTH): readonly ValueRange[] {
+  const strength = nameStrength(name);
+  if (strength === undefined || value.length > MAX_VALUE + 16) return [];
+  const from = /^(?:Bearer|Basic|Token)[ \t]+/iu.exec(value)?.[0].length ?? 0;
+  return isKeyValue(value.slice(from), min, strength === 'weak') ? [[from, value.length]] : [];
 }

@@ -33,7 +33,7 @@
  * executor's. A content digest is a caller-supplied function, because hashing is not this layer's.
  */
 import { secretReference, secretReferencesIn } from '@ferretry/core-vault/contract';
-import { looksSecret } from '@ferretry/std/credential-words';
+import { looksSecret, refusedTextLine } from '@ferretry/std/credential-words';
 import { GITHUB_TOKEN_NAMES, maskedVariableName, nameLooksLikeKey } from '@ferretry/plugin-logins/contract';
 import {
   importItemId,
@@ -707,10 +707,17 @@ export function harvest(
   // Instructions.
   const instructionsProblem = unreadableReason(scan.instructions, instructionsName);
   if (instructionsProblem !== undefined) problems.push(instructionsProblem);
-  const instructions =
+  const instructionsText =
     !skipped('instructions') && scan.instructions.kind === 'text' && scan.instructions.text.trim() !== ''
-      ? { text: scan.instructions.text, source: scan.instructions.source }
+      ? scan.instructions.text
       : undefined;
+  // The text is written into one config file, and a line the write rules refuse would refuse the whole text, and with it the
+  // whole setup. So it is judged here, once: a text with such a line is left out with one sentence, the rest is imported.
+  const refusedLine = instructionsText === undefined ? undefined : refusedTextLine(instructionsText);
+  const instructions =
+    instructionsText === undefined || refusedLine !== undefined
+      ? undefined
+      : { text: instructionsText, source: scan.instructions.source };
 
   // Settings, with the parts that become their own components taken out.
   const parsed = parsedDocument(scan.settings, format, settingsFile, problems);
@@ -835,6 +842,7 @@ export function harvest(
     ...(settings === undefined ? {} : { settings }),
     ...(hooks === undefined ? {} : { hooks }),
     leftBehind: [
+      ...(refusedLine === undefined ? [] : [instructionsRefused(instructionsName, refusedLine)]),
       ...(hooks === undefined || hooks.count === 0
         ? []
         : [{ what: countedThing('Hooks', hooks.count), why: HOOKS_STAY }]),
@@ -871,6 +879,18 @@ export interface Candidate {
   /** The same candidate without those skills, for comparing with what an earlier import recorded. */
   readonly without?: (omit: ReadonlySet<string>) => Candidate;
 }
+
+/**
+ * Why a person's instructions were left out whole: one line looks like a key beside its name. Says the file, the line and the
+ * name (never the value), and that the ferrets run WITHOUT these rules until the line is taken out.
+ */
+const instructionsRefused = (
+  file: string,
+  refused: { readonly line?: number; readonly name?: string },
+): LeftBehind => ({
+  what: refused.line === undefined ? file : `${file}, line ${String(refused.line)}`,
+  why: `${refused.name === undefined ? 'A line looks like a key or a secret' : `A line looks like a key beside the name “${refused.name}”`}, so the whole file was left out. Your ferrets run WITHOUT these rules until the line is taken out (or the key is stored with \`fy secret set NAME\` and written as \${secret:NAME}); then import again.`,
+});
 
 export const referenceOf = (kind: ComponentKind, name: string): LayerReferenceText => `${kind}/${name}`;
 

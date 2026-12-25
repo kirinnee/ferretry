@@ -1260,3 +1260,44 @@ describe('the digest an instructions candidate is recorded under', () => {
     should(only?.digestText).equal('{"harness":"claude"}\nclaude words');
   });
 });
+
+describe('instructions with one line a write rule refuses', () => {
+  const KEY = ['Zk3pQ9', 'vLm2Xa', '7TrB4w'].join('');
+  const rules = (...lines: string[]): string => lines.join('\n');
+
+  it('should leave the whole text out with one sentence and import everything else', () => {
+    // Arrange — Claude's rules hold one such line; Codex's are ordinary.
+    const bad = rules('# Rules', 'be kind', `OPENAI_KEY=${KEY}`, 'be brief');
+    const plan = planImport(
+      [
+        claude({ instructions: text('/h/.claude/CLAUDE.md', bad) }),
+        codex({ instructions: text('/h/.codex/AGENTS.md', 'codex words') }),
+      ],
+      { kits: IMPORT_KITS, digest, starters: TEST_STARTERS },
+    );
+
+    // Assert — nothing of Claude's text is carried, Codex's still is, and the sentence names file, line and name only.
+    should(plan.components.filter(item => item.kind === 'instructions').map(item => item.name)).deepEqual([
+      'codex-instructions',
+    ]);
+    should(plan.imported).deepEqual(['claude', 'codex']);
+    const note = plan.notes.find(item => item.text.includes('CLAUDE.md, line 3'));
+    should(note?.harness).equal('claude');
+    should(note?.text)
+      .containEql('OPENAI_KEY')
+      .and.containEql('WITHOUT these rules')
+      .and.containEql('fy secret set NAME');
+    should(JSON.stringify(plan)).not.containEql(KEY);
+  });
+
+  it('should import a text whose lines are only ordinary words, hotkeys and cache keys', () => {
+    const fine = rules('# Rules', 'cache-key: node-modules-v2', 'hotkey: Ctrl+Shift+K', 'token: Sha256Digest');
+    const plan = planImport([claude({ instructions: text('/h/.claude/CLAUDE.md', fine) }), codex()], {
+      kits: IMPORT_KITS,
+      digest,
+      starters: TEST_STARTERS,
+    });
+    should(plan.components.filter(item => item.kind === 'instructions')).have.length(1);
+    should(plan.notes.some(item => item.text.includes('WITHOUT these rules'))).equal(false);
+  });
+});

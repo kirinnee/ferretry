@@ -178,7 +178,15 @@ export function evaluateConfig(input: EvaluateInput): EvaluatedConfig {
     // A hand edit (or a file nothing accepted yet) that writes a key beside its word the accepted text does not hold is
     // refused like any raw secret, and the last good version stays in effect. A file whose etag IS the accepted one is
     // never judged here: it is what was put into effect before, with every value it has.
-    const refused = keyBesideWordRefusal(path, disk.text, checked.written, previous?.text, input.binary, true);
+    // Nothing is in effect for a file with no accepted record, so there is no last good version to say keeps running.
+    const refused = keyBesideWordRefusal(
+      path,
+      disk.text,
+      checked.written,
+      previous?.text,
+      input.binary,
+      previous !== undefined,
+    );
     if (refused !== undefined) return kept('invalid', previous, refused.issues);
     // A file changed on disk that nobody acknowledged (a plugin's own write, a hand edit) and that adds a secret
     // reference waits for the owner: only an owner-written reference may be resolved by `kernel.secrets` (NN2).

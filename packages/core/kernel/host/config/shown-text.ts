@@ -27,6 +27,7 @@ import {
   hiddenValue,
   HIDDEN_VALUE_TEXT,
   looksSecretShown,
+  mapEntryRanges,
   rawTextHoldsSecret,
   rawTextMayHold,
   shownWord,
@@ -132,7 +133,10 @@ function shownItem(value: string, before: string | undefined): string {
  */
 function shownCutter(value: string, key: string | undefined): string {
   if (key !== undefined && looksSecretShown(key, value)) return HIDDEN_VALUE_TEXT;
-  return shownItem(value, undefined);
+  // The value of a map entry the word names (`Authorization: Bearer …`): the key goes, the scheme word stays.
+  const [entry] = key === undefined ? [] : mapEntryRanges(key, value);
+  const cut = entry === undefined ? value : `${value.slice(0, entry[0])}${HIDDEN_VALUE_TEXT}${value.slice(entry[1])}`;
+  return shownItem(cut, undefined);
 }
 
 /**
