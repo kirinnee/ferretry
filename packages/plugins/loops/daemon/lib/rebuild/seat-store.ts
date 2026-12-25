@@ -121,6 +121,17 @@ export class SeatStore {
     );
   }
 
+  /** Everybody who ever sat in this run. */
+  async ferretsOf(task: string, generation: number): Promise<readonly string[]> {
+    const rows = unwrap(
+      await this.db.page<{ readonly ferret: string }>(
+        'SELECT DISTINCT ferret FROM round_roles WHERE task = ? AND generation = ? ORDER BY ferret LIMIT ?',
+        [task, generation, PAGE],
+      ),
+    );
+    return rows.map(row => row.ferret);
+  }
+
   /** The newest seat a ferret holds for a task, and whether its round is the one that is open now. */
   async seatOf(task: string, ferret: string): Promise<SeatOfFerret | undefined> {
     const rows = unwrap(

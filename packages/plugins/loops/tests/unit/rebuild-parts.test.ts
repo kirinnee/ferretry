@@ -312,6 +312,7 @@ describe('the engine’s ferrets', () => {
 
     expect(await loop.stopAll('a', 'over')).toBe(1);
     expect(calls).toEqual(['stop a', 'stop b', 'stop c']);
+    expect(await loop.living('a')).toBe(1);
   });
 
   it('should go on with the helpers when a ferret’s terminal cannot be killed, and count it as running', async () => {
@@ -364,6 +365,7 @@ describe('the place of the checks', () => {
     const root = {
       resolve: (name: string) => (name.includes('..') ? err('outside') : ok(name === '' ? '/wt' : `/wt/${name}`)),
       lstat: async (path: string) => (held.includes(path) ? {} : undefined),
+      list: async () => ['.gitignore', '.fy-round-check-old'],
       remove: async (path: string) => void held.splice(held.indexOf(path), 1),
       writeText: async (path: string) => void held.push(path),
       ...over,
@@ -374,7 +376,7 @@ describe('the place of the checks', () => {
       placement: () => undefined,
       spawn: {
         run: async (_git: string, args: readonly string[], { cwd }: { cwd: string }) => {
-          git.push(`${cwd}: ${args.slice(0, 2).join(' ')} ${args[3]?.replace(/-[0-9a-f]{8}$/u, '') ?? ''}`.trim());
+          git.push(`${cwd}: ${args.slice(0, 2).join(' ')} ${args.at(-2) === '--force' ? args.at(-1) : (args[3]?.replace(/-[0-9a-f]{8}$/u, '') ?? '')}`.trim());
           return { exitCode: 0, signal: null, stdout: '', stderr: '' };
         },
       } as never,
@@ -391,7 +393,7 @@ describe('the place of the checks', () => {
     expect(checks.reaches('fy-lead', '/anywhere')).toBe(true);
     expect(held).toEqual(['/wt/loops/F12-g1/.fy-checks/.gitignore']);
     expect(git).toEqual([
-      '/wt/loops/F12-g1: worktree prune',
+      '/wt/loops/F12-g1: worktree remove /wt/loops/F12-g1/.fy-checks/.fy-round-check-old',
       `/wt/loops/F12-g1/.fy-checks: worktree add /wt/loops/F12-g1/.fy-checks/.fy-round-check-${HEAD_A.slice(0, 12)}`,
     ]);
   });

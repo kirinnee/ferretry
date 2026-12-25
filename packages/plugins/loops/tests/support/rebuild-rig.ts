@@ -130,6 +130,7 @@ export class LoopFakes extends Fakes {
       }
       return this.after(0);
     },
+    living: async ferret => (this.seated.find(each => each.ferret === ferret)?.state === 'live' ? 1 : 0),
     leadStanding: async lead => await this.ferrets.leadStanding(lead),
     missing: async names => names.filter(name => this.noRuntime.has(name)),
   };

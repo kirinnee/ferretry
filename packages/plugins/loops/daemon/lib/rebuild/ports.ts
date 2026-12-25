@@ -114,8 +114,10 @@ export interface LoopFerrets {
   look(ferret: string): Promise<SeatLook>;
   /** Wakes an ended ferret in its own conversation with these words. One that runs is left alone (`ok`). */
   wake(ferret: string, words: string): Promise<Result<void, string>>;
-  /** Asks the ferret and every helper below it to stop, politely; answers how many of them still run. */
+  /** Asks the ferret and every helper below it to stop, politely; answers how many of them still run. One that cannot be stopped is counted, never thrown. */
   stopAll(ferret: string, reason: string): Promise<number>;
+  /** How many run of this ferret and everybody below it. */
+  living(ferret: string): Promise<number>;
   leadStanding(lead: string): Promise<LeadStanding>;
   /** Those of these runtime names nothing on this computer has. */
   missing(runtimes: readonly string[]): Promise<readonly string[]>;

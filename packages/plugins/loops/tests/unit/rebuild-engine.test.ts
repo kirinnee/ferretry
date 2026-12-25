@@ -636,6 +636,26 @@ describe('what an ended loop leaves', () => {
     expect((await passed.told()).filter(text => text.includes(KEPT))).toEqual([]);
   });
 
+  it('should leave the folder to a ferret somebody woke after the end, and take it when that one is done', async () => {
+    const r = await rebuildRig(fakes => {
+      fakes.closeError = 'not yet';
+    });
+    await r.tick();
+    await r.stop('enough');
+    const [builder] = r.fakes.seated;
+    if (builder === undefined) throw new Error('nobody was started');
+    builder.state = 'live';
+    r.fakes.closeError = undefined;
+    await r.tick();
+    expect(r.fakes.closedFolders).toEqual([]);
+    expect(builder.state).toBe('live');
+
+    builder.state = 'ended';
+    await r.tick();
+
+    expect(r.fakes.closedFolders).toEqual(['F12-g1']);
+  });
+
   it('should say that the folder stays when its files cannot be saved, and take it away when they can', async () => {
     const r = await rebuildRig(fakes => {
       fakes.closeError = 'a lock is held';

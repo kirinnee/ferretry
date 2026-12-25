@@ -145,6 +145,8 @@ export class RebuildEngine {
   private sweeping: Promise<void> | undefined;
   /** The finished runs whose folder is gone; after a restart each is asked for once more, which changes nothing. */
   private readonly emptied = new Set<string>();
+  /** The finished runs whose folder could not be saved: said once, tried at every look. */
+  private readonly stays = new Set<string>();
   private lookedBack = false;
   /** What goes wrong for a run right now, and since when. Only a clock: after a restart it begins again. */
   private readonly troubles = new Map<string, { readonly what: string; readonly since: number; now: boolean }>();
@@ -360,7 +362,7 @@ export class RebuildEngine {
     }
     if (!(await this.holds(step))) return ok(undefined);
     // A reviewer of the round before may still test in this folder: nothing is put back, and nobody builds, under its feet.
-    if ((await this.stopLeft(run.task)).size > 0) return err('a ferret of the round before still works in it and cannot be stopped');
+    if (!(await this.stopLeft(run.task))) return err('a ferret of the round before still works in it and cannot be stopped');
     // Every try of a run starts from the same commit: the one the lead's folder was on when the run began.
     const first = book.tries.find(each => each.generation === run.generation)?.base;
     const base = first === undefined ? await this.deps.git.head(run.lead, run.config.folder) : ok(first);
@@ -931,30 +933,30 @@ export class RebuildEngine {
 
   /**
    * Every ferret of a finished round, and the helpers it started, is asked to stop and then forgotten. The rows say who is left, so a
-   * restart finds them. The lead is no seat and is never touched. Answers the tasks somebody still runs for.
+   * restart finds them. The lead is no seat and is never touched. Answers whether everybody did.
    */
-  private async stopLeft(only?: string): Promise<ReadonlySet<string>> {
+  private async stopLeft(only?: string): Promise<boolean> {
     const { seats, ferrets, nowMs } = this.deps;
-    const still = new Set<string>();
+    let all = true;
     for (const seat of await seats.leftOver()) {
       if (only !== undefined && seat.task !== only) continue;
       // One that does not answer never holds up the others.
       const left = await ferrets.stopAll(seat.ferret, 'its round of the loop is over').catch(() => 1);
-      if (left > 0) still.add(seat.task);
+      if (left > 0) all = false;
       else await seats.ended(seat, nowMs());
     }
-    return still;
+    return all;
   }
 
   /** Whoever is left of a finished round is stopped; when nobody of a finished run is left its folder goes too. */
   private async sweep(): Promise<void> {
     const { seats, runs, nowMs } = this.deps;
-    const still = await this.stopLeft();
+    await this.stopLeft();
     // The first look of a daemon goes back to the beginning: it may have been off for days since the end it did not finish clearing.
     const since = this.lookedBack ? nowMs() - FOLDER_LOOK_MS : 0;
     for (const { task, generation } of await seats.endedSince(since)) {
       const key = `${task}:${String(generation)}`;
-      if (still.has(task) || this.driving.has(task) || this.emptied.has(key)) continue;
+      if (this.driving.has(task) || this.emptied.has(key)) continue;
       const run = await runs.get(task);
       const ours = run?.generation === generation && run.state !== 'active' && RebuildEngine.owns(run);
       if (!ours || (await this.givesBack(run))) this.emptied.add(key);
@@ -962,13 +964,17 @@ export class RebuildEngine {
     this.lookedBack = true;
   }
 
-  /** The folder of a finished run is saved and removed, and the lead hears where a build that did not pass is kept. */
+  /** The folder of a finished run is saved and removed, and the lead hears where a build that did not pass is kept. `false`: ask again. */
   private async givesBack(run: RoundRunRow): Promise<boolean> {
-    const { tries, seats, nowMs, warn } = this.deps;
+    const { tries, seats, ferrets, nowMs, warn } = this.deps;
+    // One that could not be stopped, or that somebody woke again after the end, still works in it.
+    for (const ferret of await seats.ferretsOf(run.task, run.generation)) if ((await ferrets.living(ferret)) > 0) return false;
     const closed = await tries.close(tryRunOf(run));
     const isNews = run.state !== 'passed' && nowMs() - (run.endedAt ?? 0) <= FOLDER_LOOK_MS;
     if (!closed.ok) {
-      warn('the folder of a finished loop still stands', { task: run.task, error: closed.error });
+      const key = `${run.task}:${String(run.generation)}`;
+      if (!this.stays.has(key)) warn('the folder of a finished loop still stands', { task: run.task, error: closed.error });
+      this.stays.add(key);
       if (isNews)
         await seats.tellAfter(run, 'stays', `What was built last could not be saved (${closed.error}), so the loop’s folder stays where it is.`, nowMs());
     } else if (isNews && closed.value.kept !== undefined)

@@ -28,6 +28,7 @@ export function loopFerrets(ferrets: Port, today: LoopParts['ferrets'], missing:
     ferret,
     ...ferrets.children(ferret as FerretId).flatMap(child => tree(child)),
   ];
+  const lives = async (ferret: string): Promise<boolean> => (await look(ferret)).standing === 'live';
   return {
     start: async request => {
       const started = await ferrets.start(
@@ -60,9 +61,9 @@ export function loopFerrets(ferrets: Port, today: LoopParts['ferrets'], missing:
       let left = 0;
       for (const each of tree(ferret)) {
         try {
-          if ((await look(each)).standing !== 'live') continue;
+          if (!(await lives(each))) continue;
           await ferrets.stop(each as FerretId, 'polite', reason);
-          if ((await look(each)).standing === 'live') left += 1;
+          if (await lives(each)) left += 1;
         } catch {
           // A terminal that cannot be killed makes the stop throw: that one still runs, and the others are stopped all the same.
           left += 1;
@@ -70,6 +71,7 @@ export function loopFerrets(ferrets: Port, today: LoopParts['ferrets'], missing:
       }
       return left;
     },
+    living: async ferret => (await Promise.all(tree(ferret).map(lives))).filter(Boolean).length,
     leadStanding: async lead => await today.leadStanding(lead),
     missing,
   };
