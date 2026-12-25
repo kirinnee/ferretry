@@ -211,6 +211,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   const tails = wireTails({
     kernel,
     registry,
+    loaded: async () => await ready(),
     harnessOf,
     processIdentityOf: async ferret => await late.processIdentity?.(ferret),
   });

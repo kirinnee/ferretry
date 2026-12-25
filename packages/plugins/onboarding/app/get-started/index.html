@@ -334,6 +334,11 @@
         background: var(--paper-shade);
         color: var(--ink);
       }
+      /* The one long line of a note (the Nix update line) wraps: a nowrap line of this length is cut off at the page edge, which hides overflow. */
+      .note code.line {
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
       .command {
         position: relative;
         border: 1px solid var(--ink);

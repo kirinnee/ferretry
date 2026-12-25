@@ -23,9 +23,11 @@ function limitOf(
 ): FerretPrompt['limit'] {
   if (state.status !== 'rate_limited') return undefined;
   const dialog = state.harnessDialog;
+  // At its limit with no notice is a limit of ONE model (`limitedQuota`): the login is not spent, whatever a dialog says.
+  const oneModel = state.quota?.atLimit === true && state.quota.limitNotice === undefined;
   const words =
     state.quota?.limitNotice ??
-    (dialog?.kind === 'usage-limit' ? dialog.body?.split('\n')[0]?.trim() || dialog.title : undefined);
+    (dialog?.kind === 'usage-limit' && !oneModel ? dialog.body?.split('\n')[0]?.trim() || dialog.title : undefined);
   if (words === undefined || words === '') return undefined;
   const retryAt = state.quota?.retryAt;
   return {

@@ -115,8 +115,10 @@ export default implementDaemon(manifest, {
       asks: v2,
       lineage: { isLeadOf: async (lead, ferret) => await isAncestorOf(context.subFerrets, lead, ferret) },
       clock: { now },
+      // As above: a Request that ends (settled at its own button, or by itself) is counted out of the number a device draws, and
+      // found as ended, at once.
       publish: {
-        changed: payload => kernel.events.publish(AsksChangedV2, payload),
+        changed: payload => v2.changed(payload),
         answered: payload => kernel.events.publish(AskAnsweredV2, payload as never),
       },
     });
@@ -125,7 +127,7 @@ export default implementDaemon(manifest, {
       topics,
       asks: v2,
       clock: { now },
-      publish: { changed: payload => kernel.events.publish(AsksChangedV2, payload) },
+      publish: { changed: payload => v2.changed(payload) },
     });
     const drainer = new OutboxDrainer({
       store,

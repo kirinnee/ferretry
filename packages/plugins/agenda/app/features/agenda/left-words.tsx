@@ -4,30 +4,81 @@
  * Each block has its own Copy (Copied; a browser that refuses leaves the words selectable and the page says so) and Remove.
  */
 
-import { useState } from 'react';
-import { forgetKept, peekKept } from '../../hooks/use-kept.ts';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { forgetKept, peekKept, putKept } from '../../hooks/use-kept.ts';
 import { type LeftWords, wordsOfKept } from '../../lib/form-values.ts';
 import { itemDraftKey } from '../../lib/item-page.ts';
 import { Button } from '../../shell.ts';
 import './left-words.css';
 
+/**
+ * UNDO OF A REMOVE: the last thing taken away can be brought back until this page is closed. It lives only in the memory of the page (a
+ * closure that writes the words back); nothing about it is stored, so a reload or a closed page makes the Remove final, as it was.
+ */
+export function useUndo(): {
+  readonly hold: (restore: () => void) => void;
+  /** The way back is gone (the round was answered, the page's words are another's now). */
+  readonly clear: () => void;
+  readonly line: ReactNode;
+} {
+  const [restore, setRestore] = useState<(() => void) | null>(null);
+  const place = useRef<HTMLParagraphElement>(null);
+  // At 390 the line may be below the screen after the press: it is brought into view once, never again while he types.
+  useEffect(() => {
+    if (restore !== null) place.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [restore]);
+  return {
+    hold: next => setRestore(() => next),
+    clear: () => setRestore(null),
+    line:
+      restore === null ? null : (
+        <p className="fy-left__undo" data-left-undo="" ref={place} role="status">
+          Removed.{' '}
+          <Button
+            data-left-undo-button=""
+            onClick={() => {
+              restore();
+              setRestore(null);
+            }}
+            size="sm"
+            type="button"
+            variant="quiet"
+          >
+            Undo
+          </Button>
+        </p>
+      ),
+  };
+}
+
 export function LeftBlock({
   words,
   heading = 'You had typed for the old question:',
+  earlier = false,
   onRemove,
 }: {
   readonly words: LeftWords;
   readonly heading?: string;
+  /** The question's title is the same, only its words changed: one line says so, and no second line repeats the title. */
+  readonly earlier?: boolean;
   /** None: the block is one of several in a group that has ONE Remove of its own. */
   readonly onRemove?: () => void;
 }) {
   const [copy, setCopy] = useState<'idle' | 'copied' | 'refused'>('idle');
   return (
     <div className="fy-left" data-left-words="">
-      <p className="fy-left__line">{heading}</p>
-      <p className="fy-left__line" data-left-question="">
-        {words.question}
-      </p>
+      {earlier ? (
+        <p className="fy-left__line" data-left-question="">
+          {`Typed for an earlier wording of “${words.question}”:`}
+        </p>
+      ) : (
+        <>
+          <p className="fy-left__line">{heading}</p>
+          <p className="fy-left__line" data-left-question="">
+            {words.question}
+          </p>
+        </>
+      )}
       <p className="fy-left__text" data-left-answer="">
         {words.answer}
       </p>
@@ -102,6 +153,7 @@ export function EarlierWords({
   readonly rounds: number;
 }) {
   const [, setRemoved] = useState(0);
+  const undo = useUndo();
   const keys = Array.from({ length: Math.max(0, rounds - 1) }, (_, at) => [
     `${daemon}/${id}/form/${at + 1}`,
     itemDraftKey(daemon, id, at + 1),
@@ -110,7 +162,7 @@ export function EarlierWords({
     const words = wordsOfEntry(peekKept(owner, key));
     return words.length === 0 ? [] : [{ key, words }];
   });
-  if (found.length === 0) return null;
+  if (found.length === 0 && undo.line === null) return null;
   return (
     <div className="fy-left__earlier" data-earlier-words="">
       {found.map(({ key, words }) => (
@@ -130,7 +182,12 @@ export function EarlierWords({
           <Button
             data-left-remove=""
             onClick={() => {
+              const before = peekKept(owner, key);
               forgetKept(owner, key);
+              undo.hold(() => {
+                putKept(owner, key, before);
+                setRemoved(count => count + 1);
+              });
               setRemoved(count => count + 1);
             }}
             size="sm"
@@ -141,6 +198,7 @@ export function EarlierWords({
           </Button>
         </section>
       ))}
+      {undo.line}
     </div>
   );
 }

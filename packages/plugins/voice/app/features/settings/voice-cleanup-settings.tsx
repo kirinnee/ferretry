@@ -112,6 +112,7 @@ function PromptEditor({
   error,
   note,
   onSave,
+  onUndo,
 }: {
   readonly style: EditableCleanupStyle;
   readonly saved: string;
@@ -123,6 +124,8 @@ function PromptEditor({
   /** A held (not yet in effect) save of this prompt. */
   readonly note: string | null;
   onSave(patch: VoiceCleanupPatch): Promise<VoiceCleanupSave>;
+  /** The draft was put back: the refusal of the save it belonged to goes with it. */
+  readonly onUndo: () => void;
 }) {
   const draft = prompt.value;
   const fallback = DEFAULT_VOICE_CLEANUP_PROMPTS[style];
@@ -142,7 +145,10 @@ function PromptEditor({
           saveLabel="Save prompt"
           discardLabel="Undo edits"
           onSave={() => onSave({ prompts: { [style]: draft } })}
-          onDiscard={() => prompt.reload()}
+          onDiscard={() => {
+            prompt.reload();
+            onUndo();
+          }}
         >
           <button
             type="button"
@@ -233,6 +239,9 @@ function VoiceCleanupView({ state }: { readonly state: MachineVoiceCleanup }) {
       setBusy(false);
       return result;
     };
+  // Discarding what a refused save was about also drops the refusal: a clean bar must not keep a red sentence nobody can clear.
+  const clearOutcome = (place: SavePlace): void =>
+    setOutcomes(known => Object.fromEntries(Object.entries(known).filter(([each]) => each !== place)));
   const commit = commitFrom('context');
   const style = cleanup.style;
   // The prompt drafts live HERE, one per editable style, so applying a different style (or turning clean-up off) never throws
@@ -292,7 +301,10 @@ function VoiceCleanupView({ state }: { readonly state: MachineVoiceCleanup }) {
             onSave={() => {
               if (pending !== null) applyStyle(pending);
             }}
-            onDiscard={() => setStaged(null)}
+            onDiscard={() => {
+              setStaged(null);
+              clearOutcome('style');
+            }}
           />
         }
       >
@@ -330,6 +342,7 @@ function VoiceCleanupView({ state }: { readonly state: MachineVoiceCleanup }) {
           error={failed('prompt')}
           note={held('prompt')}
           onSave={commitFrom('prompt')}
+          onUndo={() => clearOutcome('prompt')}
         />
       )}
       <SettingGroup label="Conversation context" saves="now">

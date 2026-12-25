@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { TalkWaveform } from '../../../app/components/talk-waveform.tsx';
 import { displayLevel, unitRms } from '../../../app/lib/voice-mode/mic-level.ts';
 import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-store.ts';
@@ -11,12 +12,15 @@ import { pageClock } from '../../support/app/page-clock.ts';
  */
 
 let mounted: Mounted | null = null;
-const realGetContext = HTMLCanvasElement.prototype.getContext;
+let putContextBack: () => void = () => {};
+beforeEach(() => {
+  putContextBack = rememberOwn(HTMLCanvasElement.prototype, 'getContext');
+});
 const realMatchMedia = globalThis.matchMedia;
 afterEach(async () => {
   await mounted?.unmount();
   mounted = null;
-  HTMLCanvasElement.prototype.getContext = realGetContext;
+  putContextBack();
   globalThis.matchMedia = realMatchMedia;
 });
 
