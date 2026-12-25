@@ -208,6 +208,14 @@ export const StopSchema = z
      * second one. Today only money has one, so a stop with an `ownerCard` is "about money" for the words of its question.
      */
     ownerCard: exactLine(200).optional(),
+    /**
+     * No login has room for this ferret: every live autonomous lead above the one that is asked first hears ONE passive line, "for your
+     * information, no answer needed". The value names the EPISODE (the login and its reset or sign-in): stops of one episode share it, so
+     * ten ferrets of one login are one line for each lead, and it is never sent again for the same lead and episode.
+     */
+    tellLeads: exactLine(200).optional(),
+    /** The owner already has an item of their own for this (Logins' "needs signing in again"): the ladder climbs but raises no second item. */
+    ownerHasItem: z.boolean().optional(),
   })
   .transform(stop => ({
     ...stop,

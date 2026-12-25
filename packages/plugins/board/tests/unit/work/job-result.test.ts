@@ -134,7 +134,16 @@ describe('the words', () => {
     should(shown).containEql('Warning: real mail was never sent.');
     should(shown).containEql('The old rows are deleted and cannot come back.');
     should(shown).containEql('Shortened. Its full words are longer.');
-    should(shown.split('\n')[0]?.endsWith('.')).be.true();
+    // The warnings stand FIRST under one line that says where they come from; then the head, cut at a sentence.
+    should(shown.startsWith('Read first, from further down:\n- ')).be.true();
+    should(shown.indexOf('Warning: real mail')).be.below(shown.indexOf('Step 0'));
+    should(shown.split('Warning: real mail was never sent.')).have.length(2);
+    should(
+      shown
+        .split('\n')
+        .find(line => line.startsWith('Step 0'))
+        ?.endsWith('.'),
+    ).be.true();
     should(shown).not.containEql('const x');
   });
   it('should show a long paragraph with its warning last once, not its beginning twice, and keep couldn\u2019t and cannot', () => {
@@ -170,6 +179,9 @@ describe('the words', () => {
     should(shown).containEql('I did not test real mail.');
     should(shown).containEql('The old rows are deleted and cannot come back.');
     should(shown.indexOf('The old rows')).be.below(shown.indexOf('I did not test real mail.'));
+    // Warnings first: they stand before the beginning of the text, and "Shortened." stays last.
+    should(shown.indexOf('I did not test real mail.')).be.below(shown.indexOf('The card shows the time'));
+    should(shown.endsWith('Shortened. Its full words are longer.')).be.true();
   });
   it('should cut a long list without full stops at a line, show all of a text that fits once its code is left out, and put no second mark on a list warning', () => {
     const list = Array.from({ length: 80 }, (_, at) => `- changed part ${String(at)} of the card`).join('\n');
@@ -182,15 +194,27 @@ describe('the words', () => {
     should(warned).containEql('\n- Real mail was not sent');
     should(warned).not.containEql('- - Real mail');
   });
+  it('should keep a list of points apart from the lines above it, and call those lines by a word that is true for a plain "only" too', () => {
+    const list = Array.from({ length: 80 }, (_, at) => `- changed part ${String(at)} of the card`).join('\n');
+    const shown = plainWords(`${list}\nThere is only a rename left.\n- Real mail was not sent`, 700);
+    const lines = shown.split('\n');
+    should(lines[0]).equal('Read first, from further down:');
+    // An empty line and "From the start:" stand between the lines above and the list, so markdown cannot make ONE list of both.
+    should(shown).containEql('\n\nFrom the start:\n\n- changed part 0 of the card');
+    should(shown).containEql('There is only a rename left.');
+    // The line that really warns stands on top of the plain "only" one, though it comes first in the text only by chance.
+    should(shown.indexOf('Real mail was not sent')).be.below(shown.indexOf('There is only a rename left.'));
+    should(shown.length).be.belowOrEqual(700);
+  });
   it('should show the part around the warning word of a long warning sentence, not its first characters', () => {
     const lead = 'A plain sentence of the report. '.repeat(60);
     const warning = `${'Word '.repeat(60)}but the old rows cannot come back ${'after '.repeat(60)}end.`;
-    const shown = plainWords(`${lead}\n${warning}`, 900);
+    const shown = plainWords(`${lead}\n${warning}`, 1000);
     should(shown).containEql('cannot come back');
     should(shown).containEql('… ');
-    should(shown.length).be.belowOrEqual(900);
+    should(shown.length).be.belowOrEqual(1000);
     // A long sentence whose only mark is a weak word is cut around it too; one with no mark at all is cut at its start.
-    const weak = plainWords(`${lead}\n${'Word '.repeat(80)}only a rename ${'after '.repeat(80)}end.`, 900);
+    const weak = plainWords(`${lead}\n${'Word '.repeat(80)}only a rename ${'after '.repeat(80)}end.`, 1000);
     should(weak).containEql('only a rename');
   });
   it('should leave a name or a path as it is in a long text, and cut nothing in a word', () => {

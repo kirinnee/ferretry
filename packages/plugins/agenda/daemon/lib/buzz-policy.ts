@@ -1,4 +1,5 @@
 import {
+  AGENDA_PUSH_KIND,
   type AskRow,
   askBuzzPath,
   type BuzzWords,
@@ -57,6 +58,7 @@ export function stopBuzzWords(
     tag,
     title: `${shown} is stopped · ${count === 1 ? '1 needs you' : `${count} need you`}`,
     body: buzzBody(first.title),
+    kind: AGENDA_PUSH_KIND,
     url,
     eventKey,
   };

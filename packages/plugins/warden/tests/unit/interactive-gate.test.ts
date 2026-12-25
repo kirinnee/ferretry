@@ -37,6 +37,7 @@ describe('the table', () => {
     const by = (rule: string): string[] => CHECKS.filter(check => check.driven === rule).map(check => check.id);
     should(by('runs')).eql([
       'move-off-login',
+      'go-on-at-reset',
       'own-unsent-text',
       'stuck-queue',
       'known-screens',
@@ -53,13 +54,7 @@ describe('the table', () => {
       'unanswered-question',
       'leftover-browsers',
     ]);
-    should(by('later')).eql([
-      'go-on-at-reset',
-      'go-on-after-signin',
-      'trust-folder',
-      'press-enter-no-choice',
-      'circles-cut-internet',
-    ]);
+    should(by('later')).eql(['go-on-after-signin', 'trust-folder', 'press-enter-no-choice', 'circles-cut-internet']);
   });
 
   it('should run every check for an autonomous ferret, and only a `runs` row for a driven one, a missing mode included', () => {

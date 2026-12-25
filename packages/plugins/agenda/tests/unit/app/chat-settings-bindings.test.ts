@@ -83,7 +83,7 @@ describe('the kinds of notice', () => {
     const { bindings } = rig();
     // True words: only the system notification stops; the ask is still in Agenda, under Needs you.
     expect(bindings['notify.needs-you']?.warning?.('off')).toBe(
-      'This device will show no notification when a ferret is waiting for you. You still see it under Needs you in Agenda.',
+      'This device will not ring for plans, questions and results any more; only a request still rings. You still see all of them under Needs you in Agenda.',
     );
     expect(bindings['notify.needs-you']?.warning?.('on')).toBeUndefined();
     expect(bindings['notify.finished']?.warning?.('off')).toBeUndefined();
