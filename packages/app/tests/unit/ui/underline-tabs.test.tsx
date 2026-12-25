@@ -8,6 +8,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
+import { rememberOwn } from '@ferretry/std/testing/own-property';
 import { centredScrollLeft, stripOverflow, UnderlineTabs } from '../../../src/ui/underline-tabs.tsx';
 import { interact, type Mounted, mount, must } from '../../support/dom.ts';
 
@@ -36,7 +37,6 @@ const geometry = {
 const originals = {
   matchMedia: window.matchMedia,
   ResizeObserver: globalThis.ResizeObserver,
-  scrollTo: HTMLElement.prototype.scrollTo,
   clientWidth: Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth'),
   scrollWidth: Object.getOwnPropertyDescriptor(Element.prototype, 'scrollWidth'),
   offsetLeft: Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetLeft'),
@@ -52,9 +52,11 @@ const tabOf = (element: HTMLElement): TabId | undefined =>
   (element.getAttribute('data-test-tab') ?? undefined) as TabId | undefined;
 
 let scrolls: ScrollToOptions[];
+let putScrollToBack: () => void = () => {};
 let mounted: Mounted | undefined;
 
 beforeEach(() => {
+  putScrollToBack = rememberOwn(HTMLElement.prototype, 'scrollTo');
   scrolls = [];
   geometry.strip = { clientWidth: 100, scrollWidth: 300 };
   Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
@@ -95,7 +97,7 @@ afterEach(async () => {
   mounted = undefined;
   window.matchMedia = originals.matchMedia;
   globalThis.ResizeObserver = originals.ResizeObserver;
-  HTMLElement.prototype.scrollTo = originals.scrollTo;
+  putScrollToBack();
   restore(HTMLElement.prototype, 'clientWidth', originals.clientWidth);
   restore(Element.prototype, 'scrollWidth', originals.scrollWidth);
   restore(HTMLElement.prototype, 'offsetLeft', originals.offsetLeft);
