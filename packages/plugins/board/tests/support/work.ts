@@ -20,6 +20,7 @@ import { ProveService } from '../../daemon/lib/work/prove-service.ts';
 import { RoundOutcomeService } from '../../daemon/lib/work/round-outcome-service.ts';
 import { WorkService } from '../../daemon/lib/work/stage-service.ts';
 import { boardTask, MemoryBoardStore, NOW, world } from './board.ts';
+import { MemoryReviewMarks } from './review-marks.ts';
 
 /** A stored `work` block: a make task at `work`, no extras. */
 export const workBlock = (overrides: Partial<WorkBlock> = {}): WorkBlock => ({
@@ -56,6 +57,8 @@ export const workWorld = (
     readonly pause?: (ids: readonly TaskId[]) => Promise<void>;
     /** Told when a task a helper holds under his ask could not start after the triage (the holder and why). */
     readonly startRefused?: (task: Task, holder: string, sentence: string) => Promise<void>;
+    /** What is asked before a move is written (the wiring's `beforeMove`); absent: nothing. */
+    readonly beforeMove?: ConstructorParameters<typeof WorkService>[3];
   } = {},
 ) => {
   const store = new MemoryBoardStore(tasks);
@@ -66,6 +69,7 @@ export const workWorld = (
     ...(options.moving === undefined ? {} : { moving: options.moving }),
     ...(options.archived === undefined ? {} : { archived: options.archived }),
   });
+  const reviews = new MemoryReviewMarks();
   const workPorts = {
     store,
     clock: ports.clock,
@@ -76,6 +80,7 @@ export const workWorld = (
     ...(options.archived === undefined ? {} : { archived: options.archived }),
     valid: requireValidTask,
     actorOf: (caller: BoardCaller) => actorOf(caller, ports.names),
+    reviews,
   };
   const prove = new ProveService(workPorts, board);
   const rounds = new RoundOutcomeService(workPorts, board);
@@ -150,8 +155,8 @@ export const workWorld = (
     options.pause === undefined ? {} : { pause: options.pause },
   );
   // As the daemon wires it: work starting on a topic asks the topic's word once, whichever way the task got there.
-  const work = new WorkService(workPorts, board, options.startRefused);
-  return { store, ports, board, work, prove, rounds, spec, raised };
+  const work = new WorkService(workPorts, board, options.startRefused, options.beforeMove);
+  return { store, ports, board, work, prove, rounds, spec, raised, reviews };
 };
 
 /** A spec that holds the owner's yes: what a task needs to leave spec (the gate out of it is `stagedWork`'s). */
