@@ -480,7 +480,12 @@ test('dominik 1 against the REAL Asks store: the second blind time is a second o
   const store = new StubAsksV2Store();
   const asks = store.view('loops');
   const w = await moneyWorld();
-  w.deps.warn = () => {};
+  // A timer that never fires: the item's own limit must not cut a store that needs a few turns of the loop.
+  w.deps.after = () => () => {};
+  const said: string[] = [];
+  w.deps.warn = (what: string, detail?: unknown) => {
+    said.push(what + JSON.stringify(detail));
+  };
   (w.deps as unknown as { raise: (item: BlindItem) => Promise<void> }).raise = async item => {
     await asks.raise(
       { kind: 'reply', title: item.title, why: item.why, context: item.context, urgency: 2, raisedBy: 'daemon' },
@@ -497,6 +502,7 @@ test('dominik 1 against the REAL Asks store: the second blind time is a second o
   await w.money.tick();
   await w.add('builder', 0.5);
   await blindTime(w);
+  expect(said.filter(each => each.includes('raise')).join('\n')).toBe('');
   expect([...store.raiseKeys.keys()]).toHaveLength(2);
   expect(store.asks.size).toBe(2);
 });
