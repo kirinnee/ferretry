@@ -337,6 +337,77 @@ describe('a tiny ask decided loop yes is not quick', () => {
   });
 });
 
+describe('once a round has run, the ferret does not switch the review off (dominik, 25 Dec)', () => {
+  const NO = { loop: { answer: 'no', why: 'I think it is fine' } } as const;
+  const atWork = (work: Partial<WorkBlock> = {}) =>
+    fresh({ stage: 'work', triage: triage({ size: 'small' }), ...work });
+  const decidedYes = () => {
+    const loops = new MemoryLoopDecisions('on');
+    loops.rows.set('F12', ferretSaid('yes'));
+    return loops;
+  };
+
+  it('should refuse its no after a run, also when the run is over, and leave the answer yes', async () => {
+    const loops = decidedYes();
+    const world = workWorld([atWork()], { loops });
+    await world.rounds.running([F12]);
+    should((await refusalOf(world.work.triage(F12, NO, LEAD))).code).equal('forbidden');
+
+    await world.rounds.running([]);
+    const refused = await refusalOf(world.work.triage(F12, NO, LEAD));
+
+    should(refused.code).equal('forbidden');
+    should(refused.message).containEql('a round has already run on this task').and.containEql('--said');
+    should(loops.rows.get('F12')?.loop).equal('yes');
+    should(world.loopNotes).eql([]);
+  });
+
+  it('should refuse it from the trip on the task alone, as after a restart, and at a second triage too', async () => {
+    const loops = decidedYes();
+    const world = workWorld([atWork({ roundTrips: ['loops.trip:F12:g1:3'] })], { loops });
+    should((await refusalOf(world.work.triage(F12, NO, LEAD))).code).equal('forbidden');
+    should((await refusalOf(world.work.triage(F12, { triage: triage(), ...NO }, LEAD))).code).equal('forbidden');
+    should(loops.rows.get('F12')?.loop).equal('yes');
+  });
+
+  it('should refuse a first answer no as well: a task with no answer is reviewed', async () => {
+    const loops = new MemoryLoopDecisions('on');
+    const world = workWorld([atWork()], { loops });
+    await world.rounds.running([F12]);
+    should((await refusalOf(world.work.triage(F12, NO, LEAD))).code).equal('forbidden');
+    should(loops.rows.size).equal(0);
+  });
+
+  it('should take the owner’s word at any time: his own, and his words brought by the ferret', async () => {
+    for (const [caller, said] of [
+      [OWNER, undefined],
+      [LEAD, 'stop looping on this'],
+    ] as const) {
+      const loops = decidedYes();
+      const world = workWorld([atWork()], { loops });
+      await world.rounds.running([F12]);
+      await world.work.triage(
+        F12,
+        { loop: { answer: 'no', why: 'enough', ...(said === undefined ? {} : { said }) } },
+        caller,
+      );
+      should(loops.rows.get('F12')).containEql({ loop: 'no', by: 'owner' });
+    }
+  });
+
+  it('should let it change its mind while no round has run, and from no to yes always', async () => {
+    const loops = decidedYes();
+    const world = workWorld([atWork()], { loops });
+    await world.rounds.running(['F99' as TaskId]);
+    await world.work.triage(F12, NO, LEAD);
+    should(loops.rows.get('F12')?.loop).equal('no');
+
+    await world.rounds.running([F12]);
+    await world.work.triage(F12, { loop: { answer: 'yes', why: 'it hurts' } }, LEAD);
+    should(loops.rows.get('F12')?.loop).equal('yes');
+  });
+});
+
 describe('where a loop stopped, the answer can still be asked', () => {
   it('should take an answer for a make task that stalled', async () => {
     const loops = new MemoryLoopDecisions('on');

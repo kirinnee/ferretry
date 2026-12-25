@@ -29,12 +29,15 @@ export type LoopChange =
 /**
  * What an answer does to the decision already there. The owner's word stands: a ferret that gives the OTHER answer without new words of his is
  * refused. The same answer again changes nothing (the first row, with its first words, stays). `now` is the instant the row is stamped.
+ * `ran`: a round of the task has run already. From then on a ferret's own yes is no longer its to take back: the ferret whose work a round
+ * sent back would switch the review off. No to yes stays free, and the owner's word counts at any time.
  */
 export const loopChange = (
   prior: LoopDecision | undefined,
   answer: LoopAnswer,
   caller: 'ferret' | 'owner',
   now: string,
+  ran = false,
 ): LoopChange => {
   const fromOwner = caller === 'owner' || answer.said !== undefined;
   if (prior !== undefined && prior.loop === answer.answer && (prior.by === 'owner' || !fromOwner))
@@ -43,6 +46,12 @@ export const loopChange = (
     return {
       ok: false,
       words: `the owner decided "loop: ${prior.loop}"${prior.words === undefined ? '' : ` (his words: "${prior.words}")`}: only new words of his turn it round, so add --loop-said "<his own words>" if he said it again`,
+    };
+  if (ran && answer.answer === 'no' && !fromOwner)
+    return {
+      ok: false,
+      words:
+        'a round has already run on this task, so its review is not yours to switch off: fix what the round found. If the owner said no loop, add the owner’s own words (--said on `fy task loop`, --loop-said on `fy task triage`)',
     };
   const words = answer.said ?? (caller === 'owner' ? answer.why : undefined);
   const decision: LoopDecision = {
