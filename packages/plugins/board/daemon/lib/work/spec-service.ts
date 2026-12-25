@@ -56,7 +56,8 @@ import type { BoardWrite, WriteStamp } from '../board/ports.ts';
 import { requireStanding, withEvent } from '../board/task-actions.ts';
 import { openWorking, writeStamp } from '../board/working-index.ts';
 import { cycleCheck } from './blocks-service.ts';
-import { FitsGate, fitsAsked } from './fits-gate.ts';
+import { type FitsChecked, FitsGate, fitsAsked } from './fits-gate.ts';
+import type { FitsLine } from '../../../contract/work/fits.ts';
 import { waitingOn } from './dependencies.ts';
 import {
   approvalAnswer,
@@ -226,10 +227,12 @@ export class SpecService {
         ...work,
         spec: workSpecOf({ version, markdown, boundCrossed: work.spec?.boundCrossed }),
       };
-      const decided = await this.decide({ ...held, work: next }, markdown);
+      // `waits for` lines are real waits from this write on: a plan that needs no yes is approved just below and must find them.
+      const waiting = this.withFitsWaits(held, fitted.lines, context);
+      const decided = await this.decide({ ...waiting, work: next }, markdown);
       const free = decided.approver === 'none';
       const written = withEvent(
-        { ...held, work: next },
+        { ...waiting, work: next },
         { type: 'spec-written', version, bytes: next.spec?.bytes ?? 0, approver: decided.approver },
         context,
       );
@@ -246,7 +249,7 @@ export class SpecService {
   async openWork(id: TaskId, options: { readonly all?: boolean } = {}): Promise<OpenWorkWire | undefined> {
     const task = await this.ports.store.get(id);
     if (task === undefined || !fitsAsked(task)) return undefined;
-    const list = await new FitsGate(this.ports.store).list(task, options);
+    const list = await new FitsGate(this.ports.store, this.ports.machineId).list(task, options);
     return { lines: [...list.lines], total: list.total, cut: list.cut };
   }
 
@@ -416,7 +419,7 @@ export class SpecService {
         .join('; ');
       const written = withEvent(
         withEvent(
-          { ...held, work: next, laneId: lane },
+          { ...this.withFitsWaits(held, fitted?.lines ?? [], context), work: next, laneId: lane },
           {
             type: 'superseded',
             fromVersion: old.version,
@@ -634,13 +637,29 @@ export class SpecService {
    * How the plan fits the open work (`## Fits with the open work`): the plan as it is to be stored and every fault of the section. A make
    * task that is not quick and not tiny is asked; a plan that joins or replaces a task must go to the owner, since only his yes does that.
    */
-  private async fitted(
-    held: Task,
-    markdown: string,
-  ): Promise<{ readonly markdown: string; readonly faults: readonly string[] }> {
-    if (!fitsAsked(held)) return { markdown, faults: [] };
+  private async fitted(held: Task, markdown: string): Promise<FitsChecked> {
+    if (!fitsAsked(held)) return { markdown, lines: [], faults: [] };
     const decided = await this.decide(held, markdown);
-    return await new FitsGate(this.ports.store).check(held, markdown, decided.approver === 'owner');
+    return await new FitsGate(this.ports.store, this.ports.machineId).check(
+      held,
+      markdown,
+      decided.approver === 'owner',
+    );
+  }
+
+  /** The `waits for` lines of a plan as waits of the task: the Board's own dependency (`fy task depend`, `shipped`), once for each task. */
+  private withFitsWaits(task: Task, lines: readonly FitsLine[], context: Context): Task {
+    return lines.reduce((current, line) => {
+      if (line.kind !== 'waits' || line.task === undefined) return current;
+      const target = { id: line.task as TaskId };
+      if (current.dependsOn.some(dependency => dependency.task.id === target.id && dependency.freedAt === undefined))
+        return current;
+      return withEvent(
+        { ...current, dependsOn: [...current.dependsOn, { task: target, until: 'shipped' }] },
+        { type: 'depended', task: target, until: 'shipped' },
+        context,
+      );
+    }, task);
   }
 
   /** WHO may say yes: the model's approver, decided from the stored spec. A helper never does. */

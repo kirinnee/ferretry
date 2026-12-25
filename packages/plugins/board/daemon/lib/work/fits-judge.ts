@@ -53,6 +53,8 @@ export interface FitsContext {
   readonly found: ReadonlyMap<string, Task | undefined>;
   /** The plan will go to the owner for his yes (only then may it join or replace a task). */
   readonly ownerSaysYes: boolean;
+  /** The loop a wait of the subject on this task would close (`&F1 -> &F7 -> &F1`), or `null`; absent when the board cannot say. */
+  readonly cycle?: (id: string) => string | null;
 }
 
 /** The ways a line may not name its task, one sentence each, in the order the lines were written. */
@@ -77,6 +79,13 @@ export const judgeFits = (lines: readonly FitsLine[], context: FitsContext): rea
     if (isFinished(task)) {
       faults.push(
         `${formatTaskRef(task)} is finished: there is nothing left to ${verbOf(line)} (it is not in the open-work list)`,
+      );
+      continue;
+    }
+    const loop = line.kind === 'waits' ? (context.cycle?.(line.task) ?? null) : null;
+    if (loop !== null) {
+      faults.push(
+        `${formatTaskRef(task)} already waits for this task, directly or through others: waiting for it would close a loop (${loop})`,
       );
       continue;
     }

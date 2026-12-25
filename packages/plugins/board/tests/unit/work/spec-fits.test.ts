@@ -87,7 +87,7 @@ describe('a make plan and the open work', () => {
       '- joins &F1: itself',
       '- waits for &F2: finished',
       'random words',
-    ]).replace('## Goal\n\nsomething said\n', '');
+    ]).replace('## Goal\nsomething said\n', '');
     const said = await refusalOf(world.spec.write(F1, { markdown: bad }, LEAD));
     should(said).containEql('the spec lacks "Goal"');
     should(said).containEql('&F99 is not a task of this board');
@@ -169,3 +169,39 @@ const stored = (world: ReturnType<typeof workWorld>, id: TaskId): Task => {
   if (task === undefined) throw new Error(`no task ${id}`);
   return task;
 };
+
+describe('waits for is a real wait', () => {
+  it('is on the task the moment the plan is written, once, with the Board’s own words in its history', async () => {
+    const record = triage();
+    const world = workWorld([atSpec(record), other('F2')]);
+    await world.spec.write(F1, { markdown: plan(record, ['- waits for &F2: it needs its types']) }, LEAD);
+    const task = stored(world, F1);
+    should(task.dependsOn.map(dependency => [dependency.task.id, dependency.until])).deepEqual([['F2', 'shipped']]);
+    should(task.history.some(event => event.type === 'depended')).equal(true);
+    // A second version of the plan does not wait twice.
+    await world.spec.write(F1, { markdown: plan(record, ['- waits for &F2: still true']) }, LEAD);
+    should(stored(world, F1).dependsOn).have.length(1);
+  });
+
+  it('is refused when it would close a loop, naming the loop, with no wait written', async () => {
+    const record = triage();
+    const world = workWorld([
+      atSpec(record),
+      other('F2', {}, { dependsOn: [{ task: { id: 'F1' as TaskId }, until: 'shipped' }] }),
+    ]);
+    const said = await refusalOf(world.spec.write(F1, { markdown: plan(record, ['- waits for &F2: x']) }, LEAD));
+    should(said).containEql('would close a loop');
+    should(said).containEql('&F1 -> &F2 -> &F1');
+    should(stored(world, F1).dependsOn).have.length(0);
+  });
+
+  it('holds a plan that needs no yes at its spec until the task it waits for is done', async () => {
+    const record = triage();
+    const free = workWorld([atSpec(record, { askedBy: 'agent' }), other('F4')], {
+      topics: { A7: { autonomy: 'own', pinned: [] } },
+    });
+    const answer = await free.spec.write(F1, { markdown: plan(record, ['- waits for &F4: needs it first']) }, LEAD);
+    should(answer.approval.state).equal('approved');
+    should(stored(free, F1).work?.stage).equal('spec');
+  });
+});

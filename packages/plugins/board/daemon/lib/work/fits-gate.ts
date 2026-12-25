@@ -26,7 +26,9 @@ import {
   alikeScores,
   openWorkList,
 } from '../../../contract/work/open-work.ts';
+import { BoardIndex } from '../board/graph.ts';
 import type { BoardStore } from '../board/ports.ts';
+import { type CycleCheck, cycleCheck } from './blocks-service.ts';
 import { type FitsStill, isFinished, judgeFits, lookAgain, stateWords } from './fits-judge.ts';
 
 /** Whether a task's plan is asked for its fit: a make task that is not quick and not tiny. Specs written before this stay valid. */
@@ -61,7 +63,10 @@ export interface FitsChecked {
 }
 
 export class FitsGate {
-  constructor(private readonly store: Pick<BoardStore, 'read' | 'many'>) {}
+  constructor(
+    private readonly store: Pick<BoardStore, 'read' | 'many'>,
+    private readonly machineId: () => string | undefined = () => undefined,
+  ) {}
 
   /** The open tasks of the subject's project, the subject itself left out. */
   private async openOf(subject: Pick<Task, 'id' | 'projectId'>): Promise<readonly Task[]> {
@@ -116,7 +121,20 @@ export class FitsGate {
     open: readonly Task[],
     ownerSaysYes: boolean,
   ): Promise<readonly string[]> {
-    return judgeFits(lines, { subject, found: await this.found(lines, open), ownerSaysYes });
+    const cycle = lines.some(line => line.kind === 'waits') ? await this.cycleRule() : undefined;
+    return judgeFits(lines, {
+      subject,
+      found: await this.found(lines, open),
+      ownerSaysYes,
+      ...(cycle === undefined ? {} : { cycle: id => cycle(subject.id, { id: id as TaskId }) }),
+    });
+  }
+
+  /** The Board's own cycle rule over the open board: the loop a wait of the subject on a task would close. */
+  private async cycleRule(): Promise<CycleCheck | undefined> {
+    const machine = this.machineId();
+    if (machine === undefined) return undefined;
+    return cycleCheck(new BoardIndex((await this.store.read('open')).cards, machine));
   }
 
   /** The task behind each id a line names: from the open set, else read by id (a finished one is still a task, so it is told so). */

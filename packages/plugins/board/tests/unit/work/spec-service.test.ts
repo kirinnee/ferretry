@@ -34,6 +34,10 @@ const spec = (record: TriageRecord, over: Readonly<Record<string, string>> = {})
       over[name] ?? (name === 'Decisions' ? '- keep it as it is [rule]' : 'something said'),
       '',
     ]),
+    // A make plan says how it fits the open work: these tasks stand beside others that have nothing to do with them.
+    '## Fits with the open work',
+    '- nothing fits: the other tasks here are about other things',
+    '',
   ].join('\n');
 
 /** A stored spec: its text with the size the schema wants, at a version, with its yes if it has one. */
