@@ -19,8 +19,10 @@ export const courseSource = (
   open: watched,
   holds: async tasks => {
     const held = new Map<string, CourseHold>();
-    for (const { task } of tasks)
-      if ((await runs.get(task))?.state === 'active') held.set(task, { why: loopHasIt(task) });
+    for (const { task } of tasks) {
+      const run = await runs.get(task);
+      if (run?.state === 'active') held.set(task, { why: loopHasIt(task), key: `run-${String(run.generation)}` });
+    }
     return held;
   },
   workers: async roster => {

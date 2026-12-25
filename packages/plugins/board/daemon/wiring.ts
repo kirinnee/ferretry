@@ -99,6 +99,7 @@ import { type LeadLinesWiring, leadLinesWiring } from './lead-lines-wiring.ts';
 import { specWiring } from './spec-wiring.ts';
 import { startWiring } from './start-wiring.ts';
 import { reviewStandingOf } from './lib/work/review-marks.ts';
+import { unseenRead } from './lib/work/unseen.ts';
 import { builtFirstWiring } from './built-first-wiring.ts';
 import { changeOf, unreviewedWiring } from './unreviewed-wiring.ts';
 import { githubWatchJob, type GithubWatch } from './lib/github/index.ts';
@@ -281,7 +282,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   // Whether Loops is on: the ONE fact behind every word of a loop, a round or a second look.
   const loopsOn = (): boolean => needs.roundRoles().length > 0;
   const rounds = new RoundRuns(loopsOn);
-  const course = readCourse(needs.course);
+  const course = readCourse(needs.course, async (ms, stop) => await kernel.clock.sleep(milliseconds(ms), stop));
   const store = new SqliteTaskStore({
     db: cardsDb,
     serial,
@@ -345,6 +346,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const names = new FerretsNames(ferrets);
   // Loop or no loop, decided at triage (`state/board/loops.json`): a task decided no loop is held back by nothing.
   const loops = new KernelLoopDecisions(kernel.state, defs.loops, loopsOn, diagnostics);
+  // One of the four and nobody to look: every way to the end asks this one question.
+  const unseen = unseenRead({ loopsOn, kept: async id => await loops.kept(id), get: async id => await store.get(id) });
   // Which tasks a round passed (`state/board/reviews.json`); with Loops off it holds nobody (there are no rounds).
   const reviews = new KernelReviewMarks(
     kernel.state,
@@ -354,6 +357,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     diagnostics,
     async id => await unreviewed.owned(id),
     loops,
+    unseen,
   );
   const service = new BoardService({
     store,
@@ -365,6 +369,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     liveness,
     asks: askLinks,
     reviews,
+    unseen,
     loopsOn,
     rounds,
     changes: {
@@ -626,7 +631,9 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     unreviewed,
     standing: async task => await reviewStandingOf(task, reviews),
     repairer: () => needs.resultRepairs()[0],
-    resultTold: async id => await service.resultTold(id),
+    resultTold: async id => {
+      if (!(await unreviewed.askedInstead(id))) await service.resultTold(id);
+    },
     // The result item also comes for a bigger task decided no loop (`loops.json`): nobody else will look at it, so the item is the report.
     withoutLoop: async task => await loops.withoutLoop(task.id),
     ownerAskedLoop: async task => {
