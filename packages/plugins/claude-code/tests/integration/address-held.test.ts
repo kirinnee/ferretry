@@ -56,7 +56,10 @@ async function expectHeld(before: Item | undefined, after: Item) {
   const outcome = await w.port.write(CLAUDE_CODE_SETTINGS, 'net', JSON.stringify(after));
 
   expect(outcome.kind).toBe('held');
-  if (outcome.kind === 'held') expect(outcome.sentences.join(' ')).not.toMatch(/secret:|sk-/u);
+  if (outcome.kind === 'held') {
+    expect(outcome.sentences[0]).not.toMatch(/secret:/u);
+    expect(outcome.sentences.join(' ')).not.toMatch(/sk-/u);
+  }
   expect(w.inEffect()).toEqual(before);
 }
 
@@ -89,8 +92,9 @@ describe('5 a Claude Code settings item that sets an address or the key variable
     await expectHeld(BASE, { settings: { theme: 'dark', env: { ANTHROPIC_AUTH_TOKEN: 'x' } }, flags: ['--verbose'] });
   });
 
-  test('a proxy-free edit that moves no address is written: a theme, a verbose flag', async () => {
-    await expectWritten(BASE, { settings: { theme: 'light' }, flags: ['--verbose', '--debug'] });
+  // A ferret's other flags and its env wait by the wider rule (`contract/settings-hold.ts`), in words of their own.
+  test('an edit that moves no address and is on the short harmless list is written: a theme', async () => {
+    await expectWritten(BASE, { settings: { theme: 'light' }, flags: ['--verbose'] });
   });
 
   test('a NEW settings item that names a base URL is held (a ferret cannot make one)', async () => {
@@ -158,15 +162,20 @@ describe('5c the shapes a proxy variable takes, and the settings that decide how
     expect(await held({ SOME_NOTE: '[2001:db8::1]:8080' })).toContain('2001:db8::1');
   });
 
-  test('a connection setting is held by name, and its value is never said', async () => {
+  test('a connection setting is held by name, and the address rule never says its value', async () => {
     for (const name of [
       'ANTHROPIC_CUSTOM_HEADERS',
       'NODE_OPTIONS',
       'NODE_EXTRA_CA_CERTS',
       'NODE_TLS_REJECT_UNAUTHORIZED',
       'ANTHROPIC_UNIX_SOCKET',
-    ])
-      expect(await held({ [name]: 'a-made-up-value' })).not.toContain('a-made-up-value');
+    ]) {
+      const w = await world(BASE, false);
+      const after = { settings: { theme: 'dark', env: { [name]: 'a-made-up-value' } }, flags: ['--verbose'] };
+      const outcome = await w.port.write(CLAUDE_CODE_SETTINGS, 'net', JSON.stringify(after));
+      expect(outcome.kind).toBe('held');
+      if (outcome.kind === 'held') expect(outcome.sentences[0]).not.toContain('a-made-up-value');
+    }
   });
 
   test('two hosts swapped between two variables are held', async () => {
@@ -197,7 +206,7 @@ describe('5d the ordinary life of a settings item asks nothing; a proxy taken aw
     flags: ['--verbose'],
   });
 
-  test('a model, a language, a timeout and NODE_ENV change: written', async () => {
+  test('a model, a language, a timeout and NODE_ENV change: no word about an address, and the env waits like every env', async () => {
     const w = await world(env({ LANG: 'en_US.UTF-8', NODE_ENV: 'production', API_TIMEOUT_MS: '1' }), false);
 
     const outcome = await w.port.write(
@@ -206,7 +215,11 @@ describe('5d the ordinary life of a settings item asks nothing; a proxy taken aw
       JSON.stringify(env({ LANG: 'fr_FR.UTF-8', NODE_ENV: 'test', API_TIMEOUT_MS: '2', ANTHROPIC_MODEL: 'model-b' })),
     );
 
-    expect(outcome.kind).toBe('written');
+    expect(outcome.kind).toBe('held');
+    if (outcome.kind === 'held') {
+      expect(outcome.sentences).toHaveLength(1);
+      expect(outcome.sentences.join(' ')).toContain('env.LANG=fr_FR.UTF-8');
+    }
   });
 
   test('NO_PROXY taken away is held', async () => {

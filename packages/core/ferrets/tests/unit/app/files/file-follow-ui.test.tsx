@@ -372,10 +372,11 @@ describe('the reading view follows the file', () => {
 });
 
 describe('a file being edited follows the file', () => {
-  // The editor and the merge code are lazy chunks (`lazy(() => import('./file-editor.tsx'))`; `DraftRegistry.#take` awaits the merge). Run
-  // alone, the first case below paid both loads inside its short waits (3.4 s of them), and the unit-real-guard stopped it at 2 s of real
-  // waiting; in a suite another file had already loaded them. Loading them here is what a page does once its chunks are in: no wait is
-  // raised and the cases still wait for the same turns.
+  // The editor is a lazy chunk (`lazy(() => import('./file-editor.tsx'))`). Run alone, the first case below waits for `.cm-content`
+  // in short polls while it loads, and those polls add up to 3.4 s of real waiting: over the unit-real-guard's 2 s, which fails the
+  // case after it has run. In a suite another file has already loaded the chunk. The merge code (`DraftRegistry.#take` awaits it) is a
+  // lazy chunk too and is loaded here with it; only the editor half is measured. Loading them is what a page does once its chunks are
+  // in: no wait is raised and the cases still wait for the same turns.
   beforeAll(async () => {
     await Promise.all([
       import('../../../../app/features/files/file-editor.tsx'),

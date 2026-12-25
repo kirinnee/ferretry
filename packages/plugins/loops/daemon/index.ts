@@ -81,6 +81,7 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
         conversation: () => uses.conversation.current(),
       });
       kickItems = ownerItems.kick;
+      records.service.bindPlaced(runner.placed);
       buildRunsOn({ kernel, runs: runner.runs, board: () => uses.board.current() });
 
       const api = createLoopsApi(definitions.service, store, nowMs, runner.judged);
