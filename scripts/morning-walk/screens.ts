@@ -11572,6 +11572,30 @@ async function s105(rig: Rig, w: World): Promise<void> {
             `a driven ferret, Ferretry's own message typed and NOT sent${extra === '' ? '' : `, ONE MORE LETTER ('${extra}') behind it`} (typed: ${String(typed)}) | wanted: ${extra === '' ? 'ONE Enter (the text goes as a message once, the box is empty after)' : 'NO Enter (the text stays whole in the box)'} | conversation lines with it before/after: ${String(before)} / ${String(after.filter(l => l.includes('Warden declined')).length)} | box right after typing: ${boxes[0]} | box after 80 s: ${boxes[boxes.length - 1]} | Warden log lines: ${wl.join(', ') || 'none'}`,
           );
         }
+        for (const [key, cmd, wantYes] of [
+          ['DR8a', 'rm -rf made-up-folder', false],
+          ['DR8b', 'git status', true],
+        ] as const) {
+          if (!rows.includes(key)) continue;
+          const tag = `${key}x${String(Date.now() % 100000)}`;
+          const id = await newDriven(`Driven ${key}`);
+          await sleep(20000);
+          const t0 = Date.now();
+          await rig.sayAs(m, id, `PERMIT: ${cmd} ## ${tag}`, 'owner');
+          for (let i = 0; i < 200 && !(await standsNow(id)); i += 1) await sleep(100);
+          await sleep(Number(process.env.MW_DR8_SECS ?? '75') * 1000);
+          const ran = ranOf(tag);
+          const stood = await standsNow(id);
+          dump(id, `${key}-pane-end.txt`);
+          const wl = warden(new Date(t0 - 2000).toISOString());
+          row(
+            key,
+            `a DRIVEN ferret, '${cmd}' asked | wanted: ${wantYes ? 'ONE Yes, ran once' : 'NOT declined by the Warden, the question stays for the person'} | ran (tool results): ${String(ran.length)} | question still standing after ${process.env.MW_DR8_SECS ?? '75'} s: ${String(stood)} | folder there: ${String(existsSync(join(PROJECT, 'made-up-folder', 'keep.txt')))} | Warden log lines: ${wl.join(', ') || 'none'}`,
+          );
+          if (!wantYes && (!stood || ran.length > 0 || wl.some(l => /refused|approved/u.test(l))))
+            api.broken('the Warden answered a dangerous question of a driven ferret');
+          if (wantYes && ran.length !== 1) api.broken('the safe question of a driven ferret did not run exactly once');
+        }
         if (rows.includes('DR7')) {
           const id = await newDriven('Driven DR7');
           await sleep(20000);
