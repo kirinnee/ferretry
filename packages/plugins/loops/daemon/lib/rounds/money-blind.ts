@@ -98,7 +98,7 @@ export class BlindWatch {
   #lastBeatAt: number | undefined;
   #unfinishedMs = 0;
   #blind = false;
-  #episode: { readonly key: string; raised: boolean } | undefined;
+  #episode: { readonly key: string; raised: boolean; readonly runs: ReadonlyMap<string, KnownRun> } | undefined;
   /** The moment that names a blind time without any good look before it: fixed until a look finishes, so its item keeps ONE key. */
   #blindSince: number | undefined;
   readonly #pending = new Map<string, PendingStop>();
@@ -220,32 +220,29 @@ export class BlindWatch {
     await this.stopAll(members, BLIND_STOP_SENTENCE);
     // Nothing carries the loop stamp: nothing was stopped, so nothing is told.
     if (members.every(each => each.loopRun === undefined)) return;
-    const runs = new Map<string, KnownRun>();
-    for (const each of members) {
-      const stamp = each.loopRun;
-      if (stamp === undefined) continue;
-      const id = `${stamp.task}:${String(stamp.generation)}`;
-      runs.set(id, known.get(id) ?? { task: stamp.task, generation: stamp.generation, project: '', folder: '' });
-    }
+    // The runs of the item are only the real ones: in the last good read, or with a member that is not stopped. A run that waits for
+    // Kirin at its limit keeps its stamps and is not named (nor can it be the first name of the key). They are kept with the episode,
+    // so a repeated raise names the same ones.
+    const runs = new Map<string, KnownRun>(this.#episode?.runs ?? []);
+    if (this.#episode === undefined)
+      for (const each of members) {
+        const stamp = each.loopRun;
+        if (stamp === undefined) continue;
+        const id = `${stamp.task}:${String(stamp.generation)}`;
+        if (each.state === 'stopped' && !known.has(id)) continue;
+        runs.set(id, known.get(id) ?? { task: stamp.task, generation: stamp.generation, project: '', folder: '' });
+      }
     const first = [...runs.keys()].sort()[0];
     // A NEW episode needs a run that is really working: one in the last good read or a member that is not stopped. A run that waits for
     // Kirin at its limit keeps its stamps and is no reason for an item. (An episode that exists goes on, so an item is tried again.)
-    if (
-      this.#episode === undefined &&
-      !members.some(
-        each =>
-          each.loopRun !== undefined &&
-          (each.state !== 'stopped' || known.has(`${each.loopRun.task}:${String(each.loopRun.generation)}`)),
-      )
-    )
-      return;
+    if (this.#episode === undefined && runs.size === 0) return;
     if (this.#episode === undefined) {
       // One episode, one key: the first affected run and the moment its first member stood stopped. Another blind time of the SAME run
       // is another episode with another key (so it is another item and another stop). After a restart the moment is read from the
       // stopped member again (money-service.ts), so the same episode stays one item.
       // The moment is the last good look: the same before and after a restart (it is stored), and new for the next blindness.
       this.#blindSince ??= this.#deps.nowMs();
-      this.#episode = { key: blindKey(first ?? 'machine', goodLookAt ?? this.#blindSince), raised: false };
+      this.#episode = { key: blindKey(first ?? 'machine', goodLookAt ?? this.#blindSince), raised: false, runs };
     }
     const key = this.#episode.key;
     const task = first?.split(':')[0];
