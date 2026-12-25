@@ -6,7 +6,7 @@ import {
   splitHighlighted,
 } from '../../../../app/features/files/diff-syntax.ts';
 import { parseUnifiedDiff } from '../../../../app/features/files/files-model.ts';
-import { highlightToHtml } from '../../../../app/features/files/seams.tsx';
+import { highlightToHtml } from '@ferretry/app';
 
 const rows = (diff: string, lang: string | undefined) => {
   const { lines } = parseUnifiedDiff(diff);
