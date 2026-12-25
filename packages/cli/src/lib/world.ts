@@ -83,6 +83,8 @@ export interface CliWorld {
    * back for how this program was installed, or `undefined` when the home is fine. Reads only. Absent in a world that has no home to look at.
    */
   foreignHome?(options?: { readonly actsHere: boolean }): Promise<string | undefined>;
+  /** What the last start said about the copy of the data (refused, or went on without one), or `undefined`. Reads only. */
+  lastStart?(): Promise<string | undefined>;
   /**
    * The daemon's process control (`fy daemon stop|restart|install|uninstall|logs|which|reset`), built (and loaded) for one verb.
    * The verb hands in the two reads that need a connection; this world opens none of its own for them.

@@ -9,16 +9,23 @@ const HELD_POLL_MS = 500;
 
 const realSleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
-/** The first file still held after the wait, or `undefined` (free, or this host cannot tell). */
+/** What the wait found: the first file still held (or none), and whether it had to wait at all. */
+export interface HeldOutcome {
+  readonly held: HeldFile | undefined;
+  /** True when somebody held a file at the first look: what the home holds may have changed since it was listed. */
+  readonly waited: boolean;
+}
+
 export async function stillHeld(
   disk: CopyDisk,
   paths: readonly string[],
   sleep: (ms: number) => Promise<void> = realSleep,
-): Promise<HeldFile | undefined> {
+): Promise<HeldOutcome> {
   let held = await disk.heldOpen(paths);
-  for (let waited = 0; held !== undefined && held.length > 0 && waited < HELD_WAIT_MS; waited += HELD_POLL_MS) {
+  const waited = held !== undefined && held.length > 0;
+  for (let spent = 0; held !== undefined && held.length > 0 && spent < HELD_WAIT_MS; spent += HELD_POLL_MS) {
     await sleep(HELD_POLL_MS);
     held = await disk.heldOpen(paths);
   }
-  return held?.[0];
+  return { held: held?.[0], waited };
 }
