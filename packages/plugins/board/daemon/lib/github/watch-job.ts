@@ -108,7 +108,7 @@ export const githubWatchJob = (needs: GithubWatchNeeds): GithubWatch => {
         const recipient = noticeRecipient(await needs.roster(), task);
         const ferret = recipient?.ferret ?? (await nudgeTarget(needs.helpers, alertFallback(task, reason)));
         // A task still in New is told to whoever holds it, an interactive session too: nothing else will move it.
-        if (reason === 'merged-held') await needs.alerts.send(ferret, message);
+        if (reason === 'merged-held') await needs.alerts.send(ferret, message, { task: task.id, start: true });
         else await alerts.send(ferret, message, task.id);
       },
     },

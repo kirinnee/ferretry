@@ -5,7 +5,7 @@ import { type DiffHunk, parsePatch, takeLines } from '../../../contract/diff-hun
 import { type HunkColour, hunkColour } from './block-colour.ts';
 import { safeGithubUrl } from '../threads/place.ts';
 import { type LineExtras, SplitHunk, UnifiedHunk } from './diff-rows.tsx';
-import { langFromPath } from '@ferretry/app';
+import { langFromPath, useHighlight } from '@ferretry/app';
 import { RenderedFile } from './rendered-file.tsx';
 import type { ContentOf } from './use-pull-content.ts';
 import { useWide } from './use-wide.ts';
@@ -70,6 +70,7 @@ function DiffBody({
   const [budget, setBudget] = useState(FIRST_LINES);
   const visible = useMemo(() => takeLines(parsed.hunks, budget), [parsed, budget]);
   const lang = langFromPath(path);
+  const highlight = useHighlight(lang);
   // Colour is worked out for a hunk WHOLE and kept while the window grows: "Show more" only draws more rows. Cutting the
   // hunk at the window would recolour the lines already shown (and drop it all once the text passes the highlighter's limit).
   const colourOfHunk = useMemo(() => {
@@ -79,11 +80,11 @@ function DiffBody({
       if (whole === undefined) return undefined;
       const known = held.get(whole);
       if (known !== undefined) return known;
-      const made = hunkColour(whole, lang);
+      const made = hunkColour(whole, lang, highlight);
       held.set(whole, made);
       return made;
     };
-  }, [parsed, lang]);
+  }, [parsed, lang, highlight]);
   return (
     <>
       <div className="overflow-x-auto" data-diff-body={split ? 'split' : 'unified'}>

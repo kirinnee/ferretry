@@ -101,6 +101,15 @@ describe('FerretBudgetSessions', () => {
     should(actual).eql([{ id: 'a', name: 'hadi', agent: 'liftoff' }]);
   });
 
+  it('should stop a running ferret under the login it runs on, whatever login its runtime’s name is on by now', async () => {
+    // The runtime `home` was on `liftoff` when this one started; its name says nothing about whose money it spends.
+    const running = ferret({ id: 'f', login: 'liftoff', runtime: 'home', name: 'ada' });
+    const sessions = new FerretBudgetSessions(new FakeFerrets([running]));
+
+    should(await sessions.live(new Set(['liftoff']))).eql([{ id: 'f', name: 'ada', agent: 'liftoff' }]);
+    should(await sessions.live(new Set(['home']))).eql([]);
+  });
+
   it('should find the ferret most recently active on a login, running or not', async () => {
     const sessions = new FerretBudgetSessions(new FakeFerrets(fleet));
 
