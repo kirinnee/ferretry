@@ -57,7 +57,11 @@ function core(): ClaudeCore {
       check: (_ferret, path) => ok(path as never),
     }),
   );
-  return { deps: { roots, warn: (message: string) => warnings.push(message) } as never, delivered: new Set() };
+  return {
+    deps: { roots, warn: (message: string) => warnings.push(message) } as never,
+    delivered: new Set(),
+    typed: new Map(),
+  };
 }
 
 const spec = (content?: boolean): LaunchSpec =>

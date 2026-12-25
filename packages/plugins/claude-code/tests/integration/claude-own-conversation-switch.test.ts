@@ -558,6 +558,82 @@ describe('Claude switches conversation inside a running ferret', () => {
     });
   });
 
+  describe('a /clear by a Claude that writes no lineage is proved by the message Ferretry itself typed', () => {
+    const THIRD_ID = '55555555-5555-4555-8555-555555555555';
+    const soon = () => new Date(Date.now() + 5_000).toISOString();
+    const userRecord = (text: string, at = soon(), id = NEW_ID) => ({
+      type: 'user',
+      uuid: `u-${text.length}`,
+      sessionId: id,
+      timestamp: at,
+      message: { role: 'user', content: text },
+    });
+    const typeInto = async (harness: ClaudeHarness, id: string, text: string) =>
+      await harness.deliver('mover' as FerretId, '%7' as never, { id, text } as never);
+
+    test('the new file holds the text typed since: proved, and a clear', async () => {
+      const harness = await resumedFerret();
+      await typeInto(harness, 'm1', 'hello after the clear');
+      await writeConversation(NEW_ID, [userRecord('hello after the clear')]);
+      expect(await proof(harness, NEW_ID)).toMatchObject({ proved: true, cleared: true });
+    });
+
+    test('a file with no text of ours, an empty new conversation, or only a part of our text is not proved', async () => {
+      const harness = await resumedFerret();
+      await typeInto(harness, 'm1', 'hello after the clear');
+      await writeConversation(NEW_ID, [userRecord('typed by hand at the keyboard')]);
+      expect(await proof(harness, NEW_ID)).toMatchObject(refused);
+      await writeConversation(NEW_ID, [userRecord('hello after the clear, and more')]);
+      expect(await proof(harness, NEW_ID)).toMatchObject(refused);
+      await writeConversation(NEW_ID, [{ type: 'system', subtype: 'x', sessionId: NEW_ID, timestamp: soon() }]);
+      expect(await proof(harness, NEW_ID)).toMatchObject(refused);
+    });
+
+    test('nothing typed lately (a daemon restart empties the memory, or the text is older than ten minutes) proves nothing, and the next typed text does', async () => {
+      const first = await resumedFerret();
+      await typeInto(first, 'm1', 'before the restart');
+      await writeConversation(NEW_ID, [userRecord('before the restart')]);
+      const restarted = build();
+      await restarted.resume(spec({ account: A }), runner(), { names: [] } as never, SOURCE);
+      expect(await proof(restarted, NEW_ID)).toMatchObject(refused);
+      await typeInto(restarted, 'm2', 'after the restart');
+      await writeConversation(NEW_ID, [userRecord('before the restart'), userRecord('after the restart')]);
+      expect(await proof(restarted, NEW_ID)).toMatchObject({ proved: true, cleared: true });
+      nowMs += 11 * 60 * 1000;
+      expect(await proof(restarted, NEW_ID)).toMatchObject(refused);
+    });
+
+    test('a file that began BEFORE the held conversation stopped growing is not proved: both are alive', async () => {
+      const harness = await resumedFerret();
+      await typeInto(harness, 'm1', 'hello after the clear');
+      await writeConversation(NEW_ID, [
+        userRecord('hello after the clear', new Date(Date.now() - 60_000).toISOString()),
+      ]);
+      expect(await proof(harness, NEW_ID)).toMatchObject(refused);
+    });
+
+    test('two newer files nobody holds: none is proved; one that ANOTHER ferret’s home holds does not count', async () => {
+      const harness = await resumedFerret();
+      await typeInto(harness, 'm1', 'hello after the clear');
+      await writeConversation(NEW_ID, [userRecord('hello after the clear')]);
+      await writeConversation(THIRD_ID, [userRecord('written by a Claude started by hand', soon(), THIRD_ID)]);
+      expect(await proof(harness, NEW_ID)).toMatchObject(refused);
+      await mkdir(homeOf('other'), { recursive: true });
+      await writeFile(join(homeOf('other'), 'conversation.json'), homeConversationRecord(THIRD_ID, FOLDER));
+      expect(await proof(harness, NEW_ID)).toMatchObject({ proved: true, cleared: true });
+    });
+
+    test('the lineage still decides first: a file that names another origin is refused though it holds our text', async () => {
+      const harness = await resumedFerret();
+      await typeInto(harness, 'm1', 'hello after the clear');
+      await writeConversation(NEW_ID, [
+        derived(NEW_ID, [{ id: THIRD_ID, via: 'clear' }]),
+        userRecord('hello after the clear'),
+      ]);
+      expect(await proof(harness, NEW_ID)).toMatchObject(refused);
+    });
+  });
+
   test("Claude's hooks tell the daemon which conversation it is in", () => {
     const start = CLAUDE_SIGNAL_HOOKS.SessionStart as readonly { readonly matcher?: string }[];
     expect(start.some(group => group.matcher !== 'compact')).toBe(true);

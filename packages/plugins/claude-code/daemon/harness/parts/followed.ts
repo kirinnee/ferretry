@@ -1,11 +1,18 @@
 import type { ConversationFollowProof } from '@ferretry/core-ferrets/contract';
 import type { FerretId, RootHandle } from '@ferretry/kernel/contract';
 import { claudeTranscriptPath, isConversationId } from '../../lib/harness/claude-path.ts';
+import { judgeFollowedByTyped, TYPED_TEXT_TTL_MS } from '../../lib/harness/followed-by-typed.ts';
 import { judgeFollowed, windowRecords } from '../../lib/harness/followed-conversation.ts';
 import { homeConversationRecord } from '../../lib/harness/run.ts';
 import { HOME_FILES } from '../../lib/harness/launch.ts';
 import { type ClaudeCore, claudeHome, fenced, type Serves } from './core.ts';
-import { forgetTranscriptBinding, type HomeConversation, homeConversation, projectsRoot } from './transcript.ts';
+import {
+  forgetTranscriptBinding,
+  type HomeConversation,
+  homeConversation,
+  newerConversations,
+  projectsRoot,
+} from './transcript.ts';
 
 /**
  * How much of the front of a reported conversation's file is read. A real one is over a gigabyte, so never the whole file:
@@ -48,6 +55,33 @@ async function wentBack(root: RootHandle, named: HomeConversation, reported: str
 }
 
 /**
+ * Whether a file that names no origin is this ferret's own, from what Ferretry itself typed (`lib/harness/followed-by-typed.ts`):
+ * the text of a message typed lately stands in its records, the held conversation stopped growing before it began, and it is the
+ * ONLY newer conversation of this ferret's folder that no other ferret's home holds. Any doubt is false.
+ */
+async function ownByTyped(
+  core: ClaudeCore,
+  ferret: FerretId,
+  root: RootHandle,
+  named: HomeConversation,
+  reported: string,
+  records: readonly Record<string, unknown>[],
+): Promise<boolean> {
+  const now = core.deps.clock.nowMs();
+  const typed = (core.typed.get(ferret) ?? []).filter(entry => now - entry.at <= TYPED_TEXT_TTL_MS);
+  if (typed.length === 0) return false;
+  const held = root.resolve(claudeTranscriptPath(named.cwd, named.id, named.project));
+  if (!held.ok) return false;
+  const stat = await root.stat(held.value);
+  if (stat?.kind !== 'file') return false;
+  const heldModifiedMs = Date.parse(stat.modified);
+  if (!judgeFollowedByTyped({ records, typed, heldModifiedMs }).proved) return false;
+  const since = new Date(heldModifiedMs - 1_000).toISOString();
+  const others = await newerConversations(core, ferret, since as never);
+  return others.length === 1 && others[0] === reported;
+}
+
+/**
  * Follows the conversation Claude itself went on in (`Harness.followedConversation` and `followConversation`; the judgment is
  * `lib/harness/followed-conversation.ts`). The file is looked at through the root the transcript reader uses, in the project
  * folder of the conversation the ferret's home names, as a plain file and never as a link.
@@ -69,6 +103,9 @@ export const followedPart = (core: ClaudeCore): Serves<'followedConversation' | 
       // What was said in the held conversation since then is not in the older one, so an earlier conversation is not counted.
       if (judged.unnamed === true && (await wentBack(root, named, reported, bound)))
         return { proved: true, cleared: true, back: true, size: front.size };
+      // No lineage and no mark at all (a Claude that writes none): the message Ferretry typed itself stands in the file.
+      if (judged.pending === true && (await ownByTyped(core, ferret as FerretId, root, named, reported, front.records)))
+        return { proved: true, cleared: true, size: front.size };
       // A file with no complete record yet, or with no word yet on where it came from, is still being started: looked at again,
       // not refused for good. A file longer than the window has its front written for good, so waiting changes nothing there.
       return refused(judged.why, (judged.pending === true || front.records.length === 0) && front.whole);

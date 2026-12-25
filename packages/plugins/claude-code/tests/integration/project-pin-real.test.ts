@@ -302,7 +302,7 @@ async function launchPinned(options: { readonly folder: string; readonly marker:
         content: options.trusted,
       },
     ];
-    const core = { deps: { roots }, delivered: new Set<string>() } as never;
+    const core = { deps: { roots }, delivered: new Set<string>(), typed: new Map() } as never;
     const home = claudeHome(core, 'f1' as FerretId);
     await materializeRepoContent(core, home, { ferret: 'f1', folder: options.folder, parts } as unknown as LaunchSpec);
     const overlay = JSON.parse(
