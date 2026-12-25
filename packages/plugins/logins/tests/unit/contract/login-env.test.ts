@@ -403,6 +403,8 @@ describe('R8: an env that is not a map of strings is withheld, never skipped or 
     const { fs, files, agent } = await world();
     fs.seed(`${HOME}/config/logins/${path}.yaml`, GOOD);
     await files.reload();
+    // A login file that reached the disk by hand waits for the owner like any unacknowledged text: the owner confirms this one.
+    for (const item of files.status().held) await files.confirm(item.id);
     return { fs, files, agent };
   };
 

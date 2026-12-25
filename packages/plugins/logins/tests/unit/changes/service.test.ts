@@ -716,7 +716,24 @@ describe('LoginChangeService: what a variables change tells the person', () => {
 
     should(view.consequences).deepEqual([
       'alpha starts with the new variables next launch. Running sessions keep the old ones until restarted.',
+      'ANTHROPIC_BASE_URL is taken out (it was “http://localhost:4000”).',
+      'TZ is added: “UTC”.',
     ]);
+  });
+
+  it('should show a changed address whole, old and new, so a person applying a staged change reads it', async () => {
+    const { service, setFiles } = world({ usedBy: async () => [] });
+    setFiles(gate());
+
+    const view = await service.stage({
+      kind: 'login.env',
+      id: 'gate',
+      env: { ANTHROPIC_BASE_URL: 'http://localhost:4001' },
+    });
+
+    should(view.consequences).containEql(
+      'ANTHROPIC_BASE_URL changes from “http://localhost:4000” to “http://localhost:4001”.',
+    );
   });
 
   it('should name several runtimes in the plural', async () => {

@@ -16,6 +16,7 @@ import {
 import type { AuthorizedOutcome, CredentialPlacement, OutboundHttpRequest } from '@ferretry/core-vault/contract';
 import type { Result } from '@ferretry/std';
 import { z } from 'zod';
+import { loginFileAgentHeld } from './agent-hold.ts';
 import { configDef } from './config-def.ts';
 import { modelCatalogLoosens } from './model-loosening.ts';
 import type { RenewNowAnswer, RenewNowOptions } from './renew-now.ts';
@@ -427,6 +428,8 @@ export const LOGINS_CONFIG = configDef(
     schema: LoginFileSchema,
     axis: 'configure',
     loosens: loginFileLoosens,
+    // A ferret's change of a login waits for the owner (every key but `label` and a lower `budget`); the old text stays in effect.
+    heldForAgents: loginFileAgentHeld,
     // A limit written in a login file is measured by nobody (Usage reads config/usage.yaml only): a new one is refused, an old one warns.
     refuses: (before, after, name) => budgetRefusal(before, after, name),
     notes: (written, name) => budgetNote(written, name),

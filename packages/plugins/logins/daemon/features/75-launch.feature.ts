@@ -57,8 +57,13 @@ export default {
             : planProvider(id, login);
         },
         // Read live from each login's own file, kept nowhere: Runtimes asks on every read of its model.
+        // A change that waits for the owner leaves the version IN EFFECT in charge: a launch (a new ferret, a restart, a renewal) reads
+        // that old text, so what waits is never started on. A login with nothing in effect has no entry in `files()` at all.
         environmentTemplates: async () =>
-          environmentTemplates(files(), id => kernel.config.fileState(LOGINS_CONFIG, id).state),
+          environmentTemplates(files(), id => {
+            const file = kernel.config.fileState(LOGINS_CONFIG, id);
+            return file.state === 'held' && file.inEffect ? 'valid' : file.state;
+          }),
         // The stores a person-run wrapper signs in through: the one projection a ferret's launch also uses.
         launchStores: () => built(late.credentials, 'credentials service').launchStores(),
       },

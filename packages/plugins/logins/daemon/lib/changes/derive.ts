@@ -277,6 +277,25 @@ function addLogin(
   return { writes: [{ id: change.id, patch: candidate }], summary, consequences, orphanedSecrets: [] };
 }
 
+/**
+ * One line per variable an edit changes, adds or takes out, with its WHOLE old and new value (a `${secret:NAME}` stands by its name;
+ * nothing is cut or counted). A raw key never reaches here: a login file refuses one and an edit that types one is refused.
+ */
+function variableChanges(
+  was: Readonly<Record<string, string>>,
+  now: Readonly<Record<string, string>>,
+): readonly string[] {
+  const names = [...new Set([...Object.keys(was), ...Object.keys(now)])];
+  return names.flatMap(name => {
+    const before = was[name];
+    const after = now[name];
+    if (before === after) return [];
+    if (before === undefined) return [`${name} is added: “${after as string}”.`];
+    if (after === undefined) return [`${name} is taken out (it was “${before}”).`];
+    return [`${name} changes from “${before}” to “${after}”.`];
+  });
+}
+
 /** The environment an edit asks for, with every "keep" resolved against what the login has. */
 function resolvedEnv(
   input: Readonly<Record<string, string | { readonly keep: true }>>,
@@ -404,6 +423,9 @@ function changeEnvironment(
       users.length === 0
         ? ENVIRONMENT_CONSEQUENCE
         : `${listed(users)} ${users.length === 1 ? 'starts' : 'start'} with the new variables next launch. Running sessions keep the old ones until restarted.`,
+      // What the person is asked to apply stands on the card whole: each variable that changes, its old and its new value (a
+      // secret by its name). A change a ferret staged is applied by a person, who reads this and nothing else.
+      ...variableChanges(credentialVariables(credential), env),
     ],
     orphanedSecrets: [],
   };

@@ -47,11 +47,15 @@ test('a patch that adds or changes one is refused too; an untouched one and a re
   const { files, fs } = make();
   fs.seed(`${HOME}/config/logins/walk.yaml`, LOGIN + LIMITS);
   await files.reload();
+  // A login file written by hand waits for the owner like any unacknowledged text; the owner confirms this one.
+  for (const item of files.status().held) await files.confirm(item.id);
   expect(
     (await files.write('logins', LOGINS_CONFIG, 'walk', { patch: { budget: { daily: { hard: 99 } } } })).kind,
   ).toBe('refused');
-  expect((await files.write('logins', LOGINS_CONFIG, 'walk', { patch: { label: 'Walk' } })).kind).toBe('applied');
-  expect((await files.write('logins', LOGINS_CONFIG, 'walk', LOGIN)).kind).toBe('applied');
+  expect(
+    (await files.write('logins', LOGINS_CONFIG, 'walk', { patch: { label: 'Walk' } }, { byPerson: true })).kind,
+  ).toBe('applied');
+  expect((await files.write('logins', LOGINS_CONFIG, 'walk', LOGIN, { byPerson: true })).kind).toBe('applied');
   expect(fs.snapshot().get(`${HOME}/config/logins/walk.yaml`)).toBe(LOGIN);
 });
 
@@ -59,6 +63,8 @@ test('a file that already has one loads, everything else in it is in effect, and
   const { files, fs } = make();
   fs.seed(`${HOME}/config/logins/walk.yaml`, LOGIN + LIMITS);
   await files.reload();
+  // A login file written by hand waits for the owner like any unacknowledged text; the owner confirms this one.
+  for (const item of files.status().held) await files.confirm(item.id);
   expect(files.status().files).toContainEqual(expect.objectContaining({ path: 'logins/walk.yaml', state: 'ok' }));
   expect(files.status().issues).toEqual([
     expect.objectContaining({

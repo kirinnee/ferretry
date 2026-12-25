@@ -390,9 +390,11 @@ describe("deriveLoginChange: login.env (today's credential.env, owned here)", ()
       env: { ANTHROPIC_AUTH_TOKEN: '${secret:ZAI_API_KEY}', API_TIMEOUT_MS: '600000' },
     });
     should(edit.summary).equal('Change the variables of login glm');
-    should(edit.consequences).deepEqual([
+    should(edit.consequences[0]).equal(
       'alpha starts with the new variables next launch. Running sessions keep the old ones until restarted.',
-    ]);
+    );
+    // What the person applies stands on the card whole: the one variable that was added.
+    should(edit.consequences).containEql('API_TIMEOUT_MS is added: “600000”.');
   });
 
   it('should say the secret is put in at launch when no runtime is known to use it', () => {
