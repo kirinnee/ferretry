@@ -26,7 +26,7 @@ import type { WardenAutoMoveLogins } from '../../../contract/one-press.ts';
 import { useDaemonReach, useWardenClientFactory, type WardenClientFactory } from '../../lib/warden-client-context.tsx';
 import type { WardenClient } from '../../lib/warden-client.ts';
 import { WardenSettingsForm } from './warden-settings-form.tsx';
-import { markNames, marksChange, unfinishedLine } from './warden-marks-model.ts';
+import { marksChange, savePlan, unfinishedLine } from './warden-marks-model.ts';
 import {
   hasWardenFormErrors,
   type JevKeyStatus,
@@ -132,7 +132,9 @@ export function WardenConfigCard({
   const patch = wardenConfigPatchFrom(view.config, draft);
   const change = marks === undefined || markOn === undefined ? undefined : marksChange(marks, markOn);
   const dirty = Object.keys(patch).length > 0 || change !== undefined;
-  const unfinished = unfinishedLine(view.onePress);
+  const unfinished = unfinishedLine(view.onePress, marks);
+  const plan = dirty ? savePlan(view.config, draft, patch, marks ?? [], change) : [];
+  const confirms = change !== undefined && change.allow.length > 0;
   return (
     <section
       aria-label="Warden settings"
@@ -179,25 +181,24 @@ export function WardenConfigCard({
           {...(onUseStoredKey === undefined ? {} : { onUseStoredKey })}
           namingKey={namingKey}
           recommended
+          savedConfig={view.config}
           {...(marks === undefined ? {} : { marks })}
           {...(markOn === undefined ? {} : { markOn })}
           {...(onMarkChange === undefined ? {} : { onMarkChange })}
         />
       </SettingFieldset>
-      {change === undefined || marks === undefined ? null : (
-        <p className="m-0 text-ui text-fg-soft" data-warden-marks-saving="">
-          {[
-            change.allow.length === 0
-              ? ''
-              : `Saving also lets ${markNames(marks, change.allow)} move ferrets by itself. This asks for your passkey once.`,
-            change.stop.length === 0
-              ? ''
-              : `Saving also stops ${markNames(marks, change.stop)} moving ferrets by itself.`,
-          ]
-            .filter(line => line !== '')
-            .join(' ')}
-        </p>
-      )}
+      <div className={plan.length === 0 ? undefined : 'sticky bottom-0 z-10 bg-bg'} data-warden-save-foot="">
+        {plan.length === 0 ? null : (
+          <div className="px-panel pt-2 text-meta text-fg" data-warden-save-plan="">
+            <p className="m-0 font-semibold">{`Save changes ${plan.length === 1 ? '1 thing' : `${plan.length} things`}:`}</p>
+            <ul className="m-0 list-disc pl-5">
+              {plan.map(line => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+            {confirms ? <p className="m-0 text-fg-soft">You confirm once with your passkey.</p> : null}
+          </div>
+        )}
       <SettingSaveBar
         dirty={dirty}
         saving={saving}
@@ -215,6 +216,7 @@ export function WardenConfigCard({
         onSave={() => onSave(patch, change)}
         onDiscard={() => (onDiscard === undefined ? onChange(view.config) : onDiscard())}
       />
+      </div>
       {heldSentences.map((sentence, index) => (
         <p key={sentence} className="m-0 text-ui text-warn">
           {`Held for your approval: ${sentence}`}

@@ -26,6 +26,7 @@ describe('storage parity', () => {
       ['remembered', 'remembered.json', 'json', 1],
       ['dialog-frames', 'dialog-frames/*', 'opaque', 1],
       ['episode-key', 'episode-key.json', 'json', 1],
+      ['one-press', 'one-press.json', 'json', 1],
     ]);
     expect([WARDEN_STATE.path, WARDEN_REPORTS.path, WARDEN_JEV_CHECKS.path]).toEqual([
       'state.json',
