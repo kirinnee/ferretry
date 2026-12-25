@@ -456,6 +456,7 @@ export class GenericRuntimes {
       profile: file.profile,
       ...(file.channel === undefined ? {} : { channel: file.channel }),
       ...(file.label === undefined ? {} : { label: file.label }),
+      ...(file.shell === undefined ? {} : { shell: file.shell }),
       launch,
     };
     const view: RuntimeView = {
@@ -559,6 +560,7 @@ export class GenericRuntimes {
         ...(await base.list()).filter(row => !this.nativeFile(row.id)),
         ...generic.map(row => {
           const channel = this.file(row.name)?.channel;
+          const shell = this.file(row.name)?.shell;
           return {
             ...(row.label === undefined ? {} : { label: row.label }),
             id: row.name as RuntimeId,
@@ -566,6 +568,7 @@ export class GenericRuntimes {
             login: row.credential.id,
             profile: row.profile,
             ...(channel === undefined ? {} : { channel }),
+            ...(shell === undefined ? {} : { shell }),
             launch: row.launch,
           };
         }),
@@ -593,6 +596,7 @@ export class GenericRuntimes {
             harness: file.harness ?? '',
             login: file.login,
             profile: file.profile,
+            ...(file.shell === undefined ? {} : { shell: file.shell }),
             launch: { available: false, reason: `${label}: discovery must be checked before launch` },
           });
         }

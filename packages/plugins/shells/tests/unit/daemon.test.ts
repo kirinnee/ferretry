@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { device, ferret, testHost } from '@ferretry/kernel/testing';
-import type { DaemonContext } from '@ferretry/kernel/manifest';
-import type { LaunchPartSource } from '@ferretry/core-ferrets/contract';
+import { definePlugin, implementDaemon, type DaemonContext } from '@ferretry/kernel/manifest';
+import { LaunchParts, type LaunchPartSource } from '@ferretry/core-ferrets/contract';
 import { NixFactsSchema, SHELL_CODES, SHELLS_LOCKS, ShellsPort, ShellListSchema } from '../../contract/index.ts';
 import daemon from '../../daemon/index.ts';
 import { shellsRoutes } from '../../daemon/lib/routes.ts';
@@ -86,7 +86,7 @@ describe('shells on the test host', () => {
     const half = daemon.build?.({
       manifest,
       needs: {},
-      uses: {},
+      uses: { runtimes: { enabled: () => false, current: () => undefined } },
       hooks: {} as never,
       kernel: {
         config: {
@@ -238,4 +238,78 @@ test('a refusal from the service comes back as its status and code, not as a thr
   const response = await routes['POST /v1/shells/:name/build'](call(undefined, { name: 'web' }));
   expect(response.status).toBe(404);
   expect(json(response).code).toBe(SHELL_CODES.unknown);
+});
+
+/**
+ * A runtime's shell is learned from Runtimes' own answer. Shells' settings port hands it only the files it declared itself, so reading a
+ * runtime's file from here would throw INSIDE the start of every ferret. These rows run on the kernel's real config port, with the
+ * hook's owner stood in by a plugin that only keeps the hooks it is given.
+ */
+describe('which shell a runtime names, on the real config port', () => {
+  const launchOwner = (keep: (hooks: DaemonContext<typeof manifest>['hooks']) => void) =>
+    implementDaemon(
+      definePlugin({
+        id: 'ferrets',
+        title: 'Launch parts owner',
+        version: '5.0.0',
+        api: 5,
+        core: true,
+        kinds: [],
+        hooks: { offers: [{ hook: LaunchParts }] },
+      }),
+      {
+        build: ctx => {
+          keep(ctx.hooks as never);
+          return {};
+        },
+      },
+    );
+  const partsOf = async (
+    uses: Record<string, unknown>,
+    runtime: string,
+    config: Record<string, unknown> = { shells: { web: { flake: `github:me/shells/${REV_A}#web` } } },
+  ) => {
+    let hooks: DaemonContext<typeof manifest>['hooks'] | undefined;
+    const host = await testHost({
+      plugins: [launchOwner(each => (hooks = each)), daemon],
+      uses,
+      config,
+      spawn: (_program, args) => nixPresent(args),
+    });
+    try {
+      const [contribution] = (hooks as unknown as { contributions(hook: unknown): { item: LaunchPartSource }[] }).contributions(
+        LaunchParts,
+      );
+      return await (contribution?.item as LaunchPartSource).parts({ runtime } as never);
+    } finally {
+      await host.stop();
+    }
+  };
+
+  test('a runtime whose file names a shell: Runtimes says which, and the start is not refused', async () => {
+    const runtimes = { get: async (id: string) => ({ id, shell: 'web' }) };
+    const parts = await partsOf({ runtimes }, 'night-owl');
+    // the shell is there but has no lock yet: said in words, a start never fails on it
+    expect(parts).toHaveLength(1);
+    expect(parts[0]).toMatchObject({ kind: 'instruction' });
+  });
+
+  test('Runtimes answering with an error never refuses the start: one sentence says a shell may have been meant', async () => {
+    const runtimes = {
+      get: async () => {
+        throw new Error('runtimes is not answering');
+      },
+    };
+    const parts = await partsOf({ runtimes }, 'night-owl');
+    expect(parts).toHaveLength(1);
+    expect(parts[0]).toMatchObject({ kind: 'instruction', id: 'shell-lookup' });
+  });
+
+  test('without Runtimes, the shell called by the runtime’s own name is the one it enters, as before', async () => {
+    const parts = await partsOf({}, 'web');
+    expect(parts).toHaveLength(1);
+    expect(parts[0]).toMatchObject({ kind: 'instruction' });
+    // a runtime that no shell is called after enters no shell (what else is said is the lookup sentence, never a shell)
+    expect((await partsOf({}, 'night-owl')).some(part => part.kind === 'shell')).toBe(false);
+  });
 });
