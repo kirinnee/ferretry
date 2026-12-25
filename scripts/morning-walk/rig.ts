@@ -39,6 +39,13 @@ import { type Browser, type BrowserContext, type CDPSession, type Page, chromium
 import { buildSite, serveSite } from './site.ts';
 
 /** The production app origin (build = normal). The preview build uses PREVIEW_APP. */
+/** A PATH the product's test guard can search: absolute folders only, no empty entry, no repeats, at most 60 folders (the first ones win). */
+function cleanPath(path: string): string {
+  const seen = new Set<string>();
+  for (const p of path.split(':')) if (p.startsWith('/') && !seen.has(p) && seen.size < 60) seen.add(p);
+  return [...seen].join(':');
+}
+
 export const APP = 'https://ferretry.pages.dev';
 export const PREVIEW_APP = 'https://ferretry-v5.pages.dev';
 export type BuildKind = 'preview' | 'normal';
@@ -628,7 +635,7 @@ export async function startRig(options: RigOptions): Promise<Rig> {
       mkdirSync(join(parent, 'user-home'), { recursive: true });
       const env: Record<string, string> = {
         // the stand-in `claude` first; then the ordinary tools (tmux, sh, bun)
-        PATH: `${shimDir}:${runBin}:${dirname(process.execPath)}:${process.env.PATH ?? '/usr/bin:/bin'}`,
+        PATH: cleanPath(`${shimDir}:${runBin}:${dirname(process.execPath)}:${process.env.PATH ?? '/usr/bin:/bin'}`),
         HOME: join(parent, 'user-home'),
         FY_HOME: home,
         // the preview build boots only on port 7457 with its marker (docs/grants.md: Test builds ask no passkey)
