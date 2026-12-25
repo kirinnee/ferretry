@@ -356,22 +356,22 @@ type Ran = Awaited<ReturnType<typeof idle>>;
 /** Every panel of the registry, mounted alone and left idle once; the rows below read these runs. */
 const ran = new Map<string, Ran>();
 /**
- * WHAT THE CHAT PAGE ASKS BY ITSELF, at phone width with a side column: the lines EVERY run has, each up to the MOST any run asked it. A
+ * WHAT THE CHAT PAGE ASKS BY ITSELF, at phone width with a side column: the lines MOST runs have, each up to the MOST any run asked it. A
  * page with no column at all is another page (it does not mount the phone workspace) and asks other things, so it is no baseline. A panel's
  * own asks are what its run holds beyond this.
  *
  * WHY THE MOST AND NOT THE LEAST: how often the chat asks one of its own lines in a window depends on when each answer lands, and under a
  * loaded machine that differs from run to run (18 against 2 times in 30 s of the same line). With the LEAST as the baseline, ONE quiet
- * run lowered it for every panel and many rows turned red at once, for the chat's own asks. A line only SOME runs have is a panel's, and
+ * run lowered it for every panel and many rows turned red at once, for the chat's own asks. A line only A FEW runs have is a panel's, and
  * counts in full; so does a panel that asks one more line of its own, however seldom (see the rows on this baseline below).
  */
 const common = (runs: readonly (readonly string[])[]): string[] => {
   const counted = runs.map(count);
   const most = new Map<string, number>();
-  for (const [line, times] of counted[0] ?? []) most.set(line, times);
-  for (const [line] of most) {
-    if (counted.some(run => !run.has(line))) most.delete(line);
-    else most.set(line, Math.max(...counted.map(run => run.get(line) ?? 0)));
+  for (const line of new Set(runs.flat())) {
+    const having = counted.filter(run => run.has(line));
+    // The chat's line when MOST runs have it: one anomalously quiet run that never asked it must not turn it into a panel's line for the rest.
+    if (having.length * 2 > counted.length) most.set(line, Math.max(...having.map(run => run.get(line) ?? 0)));
   }
   return [...most].flatMap(([line, times]) => Array.from({ length: times }, () => line));
 };
@@ -647,6 +647,12 @@ describe('the baseline of what the chat asks by itself', () => {
   test('it still sees a panel that asks ONE line of its own, once', () => {
     const panel = [...(runs[0] ?? []), 'GET /v1/a-panel-line'];
     expect([...beyond(panel, common([...runs, panel]))]).toEqual([['GET /v1/a-panel-line', 1]]);
+  });
+
+  test("it keeps a line of the chat that one anomalously quiet run never asked: that run must not make it a panel's line", () => {
+    const quiet: string[] = [];
+    const baseline = common([...runs, quiet]);
+    for (const run of runs) expect([...beyond(run, baseline)]).toEqual([]);
   });
 
   test('it counts a line only some of the runs have in full, as a panel line', () => {
