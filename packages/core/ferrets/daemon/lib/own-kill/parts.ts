@@ -3,10 +3,12 @@ import {
   AGENT_SCOPE_STEM,
   FLEET_SLICE_STEM,
   OWN_KILL_ENV,
+  OWN_KILL_LOOK_ENV,
   type LaunchPart,
   type LaunchPartSource,
 } from '../../../contract/index.ts';
 import { ownFyGoneScript, ownFyScript } from './fy-script.ts';
+import { killLookScript } from './look.ts';
 import { ownKillScript, type OwnKillSeams } from './script.ts';
 
 const PLUGIN = 'ferrets';
@@ -18,6 +20,18 @@ export const OWN_KILL_PAIR = ['pkill', 'killall'] as const;
  * preview with another name stays right.
  */
 export const ownKillNames = (client: string): readonly string[] => [...OWN_KILL_PAIR, client];
+/** The one file a ferret's plain `kill` asks (its own folder, never the `PATH` one). */
+export const KILL_LOOK_NAME = 'kill-look';
+
+/** A second private folder of our own, beside the `PATH` one: it holds only {@link KILL_LOOK_NAME}. */
+export interface KillLookPorts {
+  /** The absolute folder, inside the state home. */
+  readonly folder: string;
+  readonly publish: (name: string, text: string, mode: number) => Promise<void>;
+  readonly isPrivate: () => Promise<boolean>;
+  /** Whether the file is there as a plain file. */
+  readonly present: () => Promise<boolean>;
+}
 
 /** What the part needs from its composition: one private folder it may write in, and who this daemon is. */
 export interface OwnKillPorts {
@@ -45,6 +59,8 @@ export interface OwnKillPorts {
   /** This daemon's pid and start time (field 22 of its stat), or `undefined` when they cannot be read. */
   readonly daemon: () => Promise<OwnKillSeams['daemon']>;
   readonly warn: (message: string, fields: Record<string, string>) => void;
+  /** Where the look for a ferret's plain `kill` goes. Without it no `kill` is changed and the pair above is as it was. */
+  readonly look?: KillLookPorts;
 }
 
 /** The part, and the boot write that gives the files this daemon's own number before any launch (a restarted daemon is a new number). */
@@ -72,6 +88,29 @@ export function ownKillLaunchParts(ports: OwnKillPorts): OwnKillSource {
     }
   };
   /** Writes the files when their text changed or one is gone; throws when it cannot. */
+  let publishedLook: string | undefined;
+  /** Writes the look when its text changed or the file is gone; throws when it cannot. */
+  const writeLook = async (): Promise<void> => {
+    const look = ports.look;
+    if (look === undefined) throw new Error('no folder for the look');
+    if (!(await look.isPrivate())) throw new Error('the folder is not private');
+    const text = killLookScript({ stem: FLEET_SLICE_STEM, daemon: await ports.daemon() });
+    if (publishedLook === text && (await look.present())) return;
+    await look.publish(KILL_LOOK_NAME, text, 0o755);
+    publishedLook = text;
+  };
+  /** Whether the look is there: said once per try when it is not (the pair and the launch go on without a `kill`). */
+  const lookReady = async (message: string): Promise<boolean> => {
+    if (ports.look === undefined) return false;
+    try {
+      await writeLook();
+      return true;
+    } catch (error) {
+      publishedLook = undefined;
+      ports.warn(message, { reason: error instanceof Error ? error.message : 'unknown' });
+      return false;
+    }
+  };
   const write = async (): Promise<void> => {
     if (!(await ports.isPrivate())) throw new Error('the folder is not private');
     const text = ownKillScript({
@@ -110,6 +149,7 @@ export function ownKillLaunchParts(ports: OwnKillPorts): OwnKillSource {
   return {
     refresh: async () => {
       await guarded("Ferretry's pkill and killall could not be written at boot");
+      await lookReady("Ferretry's kill look could not be written at boot");
     },
     folder: async () =>
       (await guarded("a terminal opens without Ferretry's pkill and killall")) ? ports.folder : undefined,
@@ -120,7 +160,16 @@ export function ownKillLaunchParts(ports: OwnKillPorts): OwnKillSource {
         return [];
       }
       if (!(await guarded("a ferret starts without Ferretry's pkill and killall"))) return [];
-      return [{ kind: 'pane-env', plugin: PLUGIN, env: { [OWN_KILL_ENV]: ports.folder }, pathPrepend: [ports.folder] }];
+      // A look that cannot be written leaves its variable out: the hook then writes no `kill` and the plain one is untouched.
+      const look = (await lookReady("a ferret starts without Ferretry's kill look")) ? ports.look : undefined;
+      return [
+        {
+          kind: 'pane-env',
+          plugin: PLUGIN,
+          env: { [OWN_KILL_ENV]: ports.folder, ...(look === undefined ? {} : { [OWN_KILL_LOOK_ENV]: look.folder }) },
+          pathPrepend: [ports.folder],
+        },
+      ];
     },
   };
 }
