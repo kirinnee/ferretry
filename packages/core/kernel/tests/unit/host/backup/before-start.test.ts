@@ -22,7 +22,7 @@ import {
   serializeLastBuild,
 } from '../../../../host/backup/before-start.ts';
 import type { CopyDisk } from '../../../../host/backup/disk.ts';
-import { COPY_LIST_NAME, type Build, CopyListSchema } from '../../../../host/backup/records.ts';
+import { COPY_LIST_NAME, type Build, CopyListSchema } from '../../../../contract/copies.ts';
 import { nodeCopyDisk } from '../../../../host/adapters/copy-disk.ts';
 import type { CopySkip } from '../../../../manifest/copy-skips.ts';
 

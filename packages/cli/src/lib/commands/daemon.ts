@@ -108,9 +108,10 @@ export const daemonStatus: ShellVerb = async ctx => {
     );
     return probe.state === 'down' ? EXIT.failure : EXIT.ok;
   }
+  const lastStart = await ctx.world.lastStart?.();
   if (probe.state === 'down') {
     io.err(
-      `daemon  not running at ${probe.baseUrl} (${probe.why})\n${downLines(supervisor, identity.binary).join('\n')}\nstart it with \`${identity.binary} daemon start\`\n`,
+      `daemon  not running at ${probe.baseUrl} (${probe.why})\n${downLines(supervisor, identity.binary).join('\n')}\n${lastStart === undefined ? '' : `${lastStart}\n`}start it with \`${identity.binary} daemon start\`\n`,
     );
     return EXIT.failure;
   }
@@ -138,6 +139,7 @@ export const daemonStatus: ShellVerb = async ctx => {
     lines.push(`plugins  not read: ${error instanceof Error ? error.message : String(error)}`);
   }
   lines.push(...(await limitsLines(ctx)));
+  if (lastStart !== undefined) lines.push(`start    ${lastStart}`);
   lines.push(...(await startLineLines(ctx)));
   const { lines: supervised, remedy } = supervisorLines(supervisor, identity.binary, await readTunnel(ctx));
   io.out(`${[...lines, ...supervised].join('\n')}\n`);

@@ -14,6 +14,7 @@
  *
  * Pure and total. A place is HOME-relative (`state/<plugin>/<path>`); a `*` segment stands for any one segment.
  */
+import { placeCovers } from '../contract/copies.ts';
 import type { StateFileDef } from '../contract/define.ts';
 import { poolStateFolder } from './history-pool.ts';
 import { privatePlaces } from './privacy.ts';
@@ -63,25 +64,32 @@ export function composeCopySkips(manifests: readonly SkipInput[]): readonly Copy
   return [...found.entries()].map(([place, why]) => ({ place, why })).sort((a, b) => (a.place < b.place ? -1 : 1));
 }
 
-const segmentMatches = (pattern: string, segment: string): boolean => {
-  if (!pattern.includes('*')) return pattern === segment;
-  const expression = pattern.split('*').map(part => part.replaceAll(/[.+?^${}()|[\]\\]/gu, '\\$&'));
-  return new RegExp(`^${expression.join('[^/]+')}$`, 'u').test(segment);
-};
-
-/**
- * Whether `place` is `path` or a folder `path` is inside. Both home-relative. A `*` in the place matches one segment (or
- * part of one), never an empty one, so `state/ferrets/sessions/*\/environment.json` covers each ferret's file and not
- * the folder around it.
- */
-export function placeCovers(place: string, path: string): boolean {
-  const wanted = place.split('/');
-  const given = path.split('/');
-  if (given.length < wanted.length) return false;
-  return wanted.every((segment, at) => segmentMatches(segment, given[at] as string));
-}
-
 /** The first skip that covers `path`, or `undefined` when the copy may take it. */
 export function skipFor(skips: readonly CopySkip[], path: string): CopySkip | undefined {
   return skips.find(skip => placeCovers(skip.place, path));
+}
+
+/** A private file this build reads in exactly one `format`, and where it lies (home-relative; a `*` segment matches one). */
+export interface PrivateFormat {
+  readonly place: string;
+  readonly format: number;
+}
+
+/**
+ * The private files whose form this build knows: a copy never holds them, so a way back cannot bring back an old form of
+ * one, and the build that goes back must find out BEFORE it moves anything that a newer build wrote one in a form it
+ * cannot read. Only `json` and `jsonl` files say their format in their first bytes; a private database says it through
+ * its own schema, which the build that opens it checks and refuses untouched.
+ */
+export function privateFormats(manifests: readonly SkipInput[]): readonly PrivateFormat[] {
+  const found: PrivateFormat[] = [];
+  for (const manifest of manifests) {
+    const places = privatePlaces(manifest);
+    for (const def of manifest.data?.state ?? []) {
+      if (def.store !== 'json' && def.store !== 'jsonl') continue;
+      const place = placeOfDef(manifest.id, def);
+      if (places.some(declared => placeCovers(declared, place))) found.push({ place, format: def.format });
+    }
+  }
+  return found.sort((a, b) => (a.place < b.place ? -1 : 1));
 }
