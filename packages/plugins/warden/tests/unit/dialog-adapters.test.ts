@@ -11,7 +11,7 @@ import {
 } from '@ferretry/kernel/contract';
 import { type DialogRule, DialogProposalSchema, WARDEN_DIALOG_RULES } from '../../contract/dialog-rules.ts';
 import { agendaDialogNotices } from '../../daemon/dialogs.ts';
-import { dialogRuleSource, ferretClearPane } from '../../daemon/dialog-clear.ts';
+import { dialogRuleSource, ferretClearPane, hintSendId } from '../../daemon/dialog-clear.ts';
 import { knownWords, UNREADABLE } from '../../daemon/lib/dialog-clear.ts';
 import { dialogLearnService, dialogRulesView } from '../../daemon/dialog-learn.ts';
 import { wardenRoutes } from '../../daemon/routes.ts';
@@ -115,7 +115,7 @@ describe('a ferret’s own pane', () => {
     await settle();
 
     // Assert: the same question is the same send id (the ledger drops the repeat), another question another id
-    should(said.map(each => each.sendId)).eql(['warden-hint-f1-q1', 'warden-hint-f1-q1', 'warden-hint-f1-q2']);
+    should(said.map(each => each.sendId)).eql([hintSendId('f1', 'q1'), hintSendId('f1', 'q1'), hintSendId('f1', 'q2')]);
     should(said.map(each => each.text)).eql(['one', 'one', 'two']);
   });
 

@@ -2874,3 +2874,77 @@ describe('a hint is said through the verified send under ONE key per question', 
     should(run.nudgeKeys[0]).match(/^hint-.+/u);
   });
 });
+
+describe('a question handed back after our key is later seen gone: the log says so, once', () => {
+  const lateRows = (run: ReturnType<typeof stand>) =>
+    run.acts.filter(each => /seen (?:gone )?late/u.test(String(each.detail ?? '')));
+
+  it('a late No: one row "Declined … seen late", no hint, and the No count is not reset', async () => {
+    const run = stand({ stuck: true, command: 'rm -rf x' });
+    for (let at = 0; at < 4; at += 1) await run.prompts.handle([watched()]);
+    should(lateRows(run)).have.length(0);
+    run.setup.gone = true;
+    await run.prompts.handle([]);
+    await run.prompts.handle([]);
+    await run.prompts.handle([]);
+    should(lateRows(run)).have.length(1);
+    should(lateRows(run)[0]?.action).equal('refuse_command');
+    should(lateRows(run)[0]?.outcome).equal('done');
+    should(run.nudges).eql([]);
+  });
+
+  it('a late Yes: one row "Pressed Yes … seen gone late"', async () => {
+    const run = stand({ stuck: true, command: 'ls' });
+    for (let at = 0; at < 4; at += 1) await run.prompts.handle([watched()]);
+    run.setup.gone = true;
+    await run.prompts.handle([]);
+    await run.prompts.handle([]);
+    await run.prompts.handle([]);
+    should(lateRows(run)).have.length(1);
+    should(lateRows(run)[0]?.action).equal('approve_command');
+  });
+
+  it('the same after a restart between the handback and the sighting', async () => {
+    const store = (() => {
+      let kept: Record<string, readonly string[]> = {};
+      return { read: async () => kept, write: async (next: Record<string, readonly string[]>) => { kept = next; } };
+    })();
+    const first = stand({ stuck: true, command: 'rm -rf x' }, { memory: store });
+    for (let at = 0; at < 4; at += 1) await first.prompts.handle([watched()]);
+    const second = stand({ gone: true, command: 'rm -rf x' }, { memory: store });
+    await second.prompts.handle([]);
+    await second.prompts.handle([]);
+    await second.prompts.handle([]);
+    should(lateRows(second)).have.length(1);
+  });
+});
+
+describe('the hint key holds the moment: the same command refused again later is a NEW hint', () => {
+  it('the same question asked again after it was gone says its hint again (another key), and one look twice says it once', async () => {
+    const run = stand({ command: 'rm -rf x' });
+    await run.prompts.handle([watched()]);
+    run.setup.now += 3_600_000;
+    await run.prompts.handle([]);
+    await run.prompts.handle([]);
+    await run.prompts.handle([watched()]);
+    console.log('DBG2', JSON.stringify({ keys: run.nudgeKeys, pressed: run.pressed, mem: run.memory(), n: run.nudges.length }));
+    should(run.nudgeKeys).have.length(2);
+    should(run.nudgeKeys[0]).not.equal(run.nudgeKeys[1]);
+  });
+
+  it('a late No keeps ITS moment in the receipt: the owed hint carries the key of when the question was first answered, also after a restart', async () => {
+    const store = (() => {
+      let kept: Record<string, readonly string[]> = {};
+      return { read: async () => kept, write: async (next: Record<string, readonly string[]>) => { kept = next; } };
+    })();
+    const first = stand({ stuck: true, command: 'rm -rf x' }, { memory: store });
+    const answeredAt = first.setup.now;
+    await first.prompts.handle([watched()]);
+    first.setup.now += 60_000;
+    const second = stand({ gone: true, command: 'rm -rf x', now: first.setup.now }, { memory: store });
+    await second.prompts.handle([]);
+    await second.prompts.handle([]);
+    should(second.nudgeKeys).have.length(1);
+    should(second.nudgeKeys[0]).match(new RegExp(`-${answeredAt}$`, 'u'));
+  });
+});
