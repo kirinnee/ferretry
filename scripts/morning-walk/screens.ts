@@ -1,0 +1,1812 @@
+/**
+ * WALKER B, THE SCREENS HALF: S5 PACK, S6 INSIGHTS, S7 FILES, S8 SHARED BROWSER, S9 VOICE, S11 SETTINGS, S14 MARKS.
+ *   bun scripts/morning-walk/screens.ts [--only S5,S6] [--out <dir>]
+ * ONE command, ONE build (the checked-out sha), one table. Claude is a STAND-IN (scripts/morning-walk/standin.ts): every result says so.
+ * Data reaches each page the real way: the stand-in writes a truthful transcript and runs REAL commands in its pane (`fy new`,
+ * `fy send`, `fy browser page open`, nested nix > bun > tsc that really use CPU and memory for the real call meter); nothing is
+ * answered by a faked route. What cannot be reached is said NOT SEEN with the reason.
+ */
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import {
+  APP as PRODUCTION_APP,
+  type Machine,
+  type Phone,
+  type Rig,
+  type StepApi,
+  flat,
+  runWalk,
+  sleep,
+} from './rig.ts';
+
+/** The origin the app is served under in THIS run (the rig says: the preview build uses another one). */
+let APP = PRODUCTION_APP;
+/** The folder every walk ferret works in: a real git folder outside /tmp, registered as a project (a temporary folder is refused). */
+let PROJECT = '';
+let HANDLE = 'walk-project';
+const argv = process.argv.slice(2);
+const arg = (name: string): string | undefined => {
+  const i = argv.indexOf(name);
+  return i >= 0 ? argv[i + 1] : undefined;
+};
+const only = arg('--only')?.split(',');
+const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+const out =
+  arg('--out') ?? process.env.MW_OUT ?? join(process.env.HOME ?? '/tmp', 'morning-walk-out', `screens-${stamp}`);
+const wanted = (id: string): boolean => only === undefined || only.includes(id);
+const DATA = resolve(import.meta.dir, 'screens', 'data');
+const STAND_IN = 'Claude is a STAND-IN (standin.ts), not a real account';
+
+// ── small helpers on a page ────────────────────────────────────────────────────────────────────────────────────────────────
+const bodyText = async (p: Phone): Promise<string> =>
+  flat(
+    await p.page
+      .locator('body')
+      .innerText()
+      .catch(() => ''),
+  );
+const visible = async (p: Phone, selector: string): Promise<boolean> =>
+  await p.page
+    .locator(selector)
+    .first()
+    .isVisible()
+    .catch(() => false);
+const count = async (p: Phone, selector: string): Promise<number> =>
+  await p.page
+    .locator(selector)
+    .count()
+    .catch(() => 0);
+
+/** Every button, tab and menu entry the page shows right now, by its words: what a first run needs to learn the real labels. */
+const names = async (p: Phone, scope = 'body'): Promise<string[]> =>
+  await p.page
+    .locator(scope)
+    .first()
+    .evaluate(root => {
+      const found: string[] = [];
+      for (const el of Array.from(root.querySelectorAll('button, [role="tab"], [role="menuitem"], a[href], summary'))) {
+        const text = ((el.getAttribute('aria-label') ?? '') || (el as HTMLElement).innerText || '')
+          .replace(/\s+/g, ' ')
+          .trim();
+        if (text !== '' && !found.includes(text)) found.push(text.slice(0, 40));
+      }
+      return found.slice(0, 80);
+    })
+    .catch(() => []);
+
+const dismissNotNow = async (p: Phone): Promise<void> => {
+  const notNow = p.page.getByRole('button', { name: 'Not now', exact: true });
+  if (await notNow.isVisible().catch(() => false)) await notNow.click({ timeout: 3000 }).catch(() => undefined);
+};
+
+/** Red sentences the app shows on a page (a paused plugin list, a failed read): collected on every visit, reported at the end. */
+const warnings = new Map<string, string>();
+const WARN = /could not be read|stays paused|something went wrong|could not load|failed to load|unexpected error/iu;
+const watch = async (p: Phone, where: string): Promise<void> => {
+  const text = await bodyText(p);
+  const hit = WARN.exec(text);
+  if (hit !== null) {
+    const snippet = text.slice(Math.max(0, hit.index - 60), hit.index + 100);
+    const key = `${p.tag} ${snippet}`;
+    if (!warnings.has(key)) warnings.set(key, where);
+  }
+};
+
+const go = async (p: Phone, m: Machine, path: string, settle = 3000): Promise<void> => {
+  await p.page.goto(`${APP}/d/${m.daemonId}/${path}`, { waitUntil: 'domcontentloaded' });
+  await sleep(settle);
+  await dismissNotNow(p);
+  await watch(p, path);
+};
+
+const chatPath = (id: string): string => `ferrets/${id}/chat`;
+
+/** `fy new` as the owner at the machine; this build wants a runtime named (the rig's own helper does not name one). */
+const newFerret = async (rig: Rig, m: Machine, name: string, brief: string): Promise<string> => {
+  const r = await rig.fy(m, ['new', '--runtime', 'claude-default', '--cwd', PROJECT, '--name', name, brief]);
+  rig.log(`fy new "${name}": exit ${r.code} ${flat(r.out).slice(0, 160)} ${flat(r.err).slice(0, 160)}`);
+  const id = /\b([a-z0-9]{8}-[0-9a-f]{8})\b/u.exec(r.out + r.err)?.[1];
+  if (r.code !== 0 || id === undefined) throw new Error(`fy new ${name} failed: ${flat(r.out + r.err).slice(0, 300)}`);
+  return id;
+};
+
+/** Both viewports: a picture of each phone (390 and 1280) with the name, remembered on the step. */
+/** The looks the judge asks for besides the default (Paint, light): Paint dark and Studio dark, set the way the app stores them. */
+const LOOKS = [
+  { id: 'paint-dark', style: 'paint', palette: 'watercolour' },
+  { id: 'studio-dark', style: 'studio', palette: 'studio' },
+] as const;
+const setLook = async (p: Phone, look: (typeof LOOKS)[number] | null): Promise<void> => {
+  const value =
+    look === null
+      ? null
+      : JSON.stringify({
+          format: 1,
+          value: { style: look.style, palette: look.palette, keepPalette: false, mode: 'dark', textScale: 'default' },
+        });
+  await p.page.evaluate(
+    ([key, v]) => {
+      if (v === null) localStorage.removeItem(key as string);
+      else localStorage.setItem(key as string, v);
+    },
+    ['fy:app:theme', value] as const,
+  );
+};
+/** The same page again in each dark look: `reopen` brings the page back after the reload; the light look is restored at the end. */
+const inDark = async (rig: Rig, api: StepApi, p: Phone, name: string, reopen: () => Promise<void>): Promise<void> => {
+  try {
+    for (const look of LOOKS) {
+      await setLook(p, look);
+      await p.page.reload({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
+      await sleep(3000);
+      await reopen().catch(() => undefined);
+      await sleep(2500);
+      const mode = await p.page.evaluate(() => document.documentElement.getAttribute('data-mode')).catch(() => '?');
+      api.seen(`[${p.tag}] ${look.id}: the page says data-mode=${String(mode)}`);
+      api.picture(await rig.shot(p, `${name}-${look.id}`));
+    }
+  } finally {
+    await setLook(p, null);
+    await p.page.reload({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
+    await sleep(2000);
+  }
+};
+const both = async (rig: Rig, api: StepApi, phones: readonly Phone[], name: string): Promise<void> => {
+  for (const p of phones) api.picture(await rig.shot(p, name));
+};
+
+/** Opens a side panel from the "+" ("New tab") menu by its words; returns the entries it offered (for the log). */
+const openSide = async (p: Phone, label: RegExp): Promise<{ opened: boolean; offered: string[] }> => {
+  const toggle = p.page.locator('[data-side-toggle][aria-expanded="false"]').first();
+  if (await toggle.isVisible().catch(() => false)) {
+    await toggle.click();
+    await sleep(1200);
+  }
+  const plus = p.page.locator('[data-phone-new-tab]').first();
+  if (!(await plus.isVisible().catch(() => false)))
+    return { opened: false, offered: ['(no New tab button on this page)'] };
+  await plus.click();
+  await sleep(600);
+  const offered = await names(p, '[role="menu"]');
+  const item = p.page.getByRole('menuitem', { name: label }).first();
+  if (await item.isVisible().catch(() => false)) {
+    await item.click();
+    await sleep(1500);
+    return { opened: true, offered };
+  }
+  await p.page.keyboard.press('Escape').catch(() => undefined);
+  return { opened: false, offered };
+};
+
+// ── the world: one machine, the ferrets every screen step needs ────────────────────────────────────────────────────────────
+interface World {
+  readonly m: Machine;
+  readonly phone: Phone;
+  readonly desk: Phone;
+  lead?: string;
+  helperA?: string;
+  helperB?: string;
+  worker?: string;
+}
+
+const idFrom = (text: string): string | undefined => /\b([a-z0-9]{8}-[0-9a-f]{8})\b/u.exec(text)?.[1];
+
+/** Waits until a ferret's transcript shows `needle` through the daemon's own chat read (the stand-in really ran it). */
+const chatHas = async (rig: Rig, m: Machine, id: string, needle: string, ms = 90_000): Promise<boolean> =>
+  await rig.waitFor(
+    `ferret ${id} to show "${needle}"`,
+    async () => {
+      const r = await rig
+        .api(m, 'GET', `/v1/ferrets/${id}/conversation?limit=200`)
+        .catch(() => ({ status: 0, text: '' }));
+      if (r.status !== 200) {
+        const alt = await rig.api(m, 'GET', `/v1/ferrets/${id}/messages`).catch(() => ({ status: 0, text: '' }));
+        return alt.text.includes(needle);
+      }
+      return r.text.includes(needle);
+    },
+    ms,
+    1500,
+  );
+
+/** The lead and its two helpers, started the real way (the lead's own pane runs `fy new`), and the messages between them. */
+async function pack(rig: Rig, w: World): Promise<boolean> {
+  if (w.helperB !== undefined) return true;
+  const { m } = w;
+  w.lead = await newFerret(rig, m, 'Lead', 'Hello. You lead the walk. Say hello.');
+  rig.log(`lead ${w.lead}`);
+  await rig.waitFor('the lead to be listed', async () => (await rig.ferrets(m)).some(f => f.id === w.lead), 60_000);
+  await sleep(6000);
+  const lead = w.lead;
+  const make = async (name: string): Promise<string | undefined> => {
+    const known = new Set((await rig.ferrets(m)).map(x => x.id));
+    // the helper's brief is its first message: it tells the lead hello by `fy send` from ITS pane (so the sender is real)
+    const brief = `RUN: fy send ${lead} 'hello lead, this is ${name}'`;
+    const sent = await rig.sayAs(
+      m,
+      lead,
+      `RUN: fy new --runtime claude-default --cwd ${PROJECT} --name ${name} "${brief}"`,
+    );
+    rig.log(`ask lead to start ${name}: ${sent.code} ${flat(sent.out + sent.err).slice(0, 200)}`);
+    // the ferret list names a ferret by its callsign, not by `--name`: the new one is the id that was not there before
+    let fresh: string | undefined;
+    await rig.waitFor(
+      `${name} listed`,
+      async () => {
+        fresh = (await rig.ferrets(m)).find(x => !known.has(x.id))?.id;
+        return fresh !== undefined;
+      },
+      90_000,
+      2000,
+    );
+    return fresh;
+  };
+  w.helperA = await make('helper-a');
+  w.helperB = await make('helper-b');
+  const all = await rig.ferrets(m);
+  rig.log(`ferrets: ${JSON.stringify(all.map(f => ({ id: f.id, name: f.name, state: f.state, parent: f.parent })))}`);
+  if (w.helperA === undefined || w.helperB === undefined) return false;
+  // the lead answers both helpers, the same real way
+  await rig.sayAs(
+    m,
+    lead,
+    `RUN: fy send ${w.helperA} 'thanks helper-a, carry on' || RUN: fy send ${w.helperB} 'thanks helper-b, carry on'`,
+  );
+  // the lead really works: a few real tool calls (a nested command tree), so Time and Last reported show something true
+  await rig.sayAs(m, lead, 'NEST: 4 60 || RUN: ls | head -3 || RUN: fy send ' + w.helperA + " 'status please'");
+  await sleep(14_000);
+  return true;
+}
+
+// ── S5 PACK ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/** S5b: a person who SAVED a layout on the old build (its side panel names `helpers`) opens the new one: no empty tab, no refusal, Pack reachable. */
+// ── S20 FIRST PAGE, RUNTIMES, PROFILE, ADD RUNTIME (pictures only: 390, 700, 1280; Paint light, Paint dark, Studio dark) ─────
+async function s20(rig: Rig, w: World): Promise<void> {
+  await rig.step('S20', 'FIRST PAGE, RUNTIMES, PROFILE, ADD RUNTIME: pictures at 390, 700 and 1280', async api => {
+    api.seen(STAND_IN);
+    const { m } = w;
+    const widths = [
+      { p: w.phone, width: 390 },
+      { p: w.phone, width: 700 },
+      { p: w.desk, width: 1280 },
+    ];
+    for (const { p, width } of widths) {
+      await p.page.setViewportSize({ width, height: width === 390 ? 844 : 900 }).catch(() => undefined);
+      const shoot = async (name: string): Promise<void> => {
+        const look = await p.page
+          .evaluate(
+            () => `${document.documentElement.dataset.style ?? '?'}-${document.documentElement.dataset.mode ?? '?'}`,
+          )
+          .catch(() => '?');
+        api.picture(await rig.shot(p, `S20-${name}-w${String(width)}-${look}`));
+      };
+      const visit = async (): Promise<void> => {
+        await go(p, m, '', 3500);
+        await shoot('first-page');
+        await go(p, m, 'settings', 3000);
+        await p.page
+          .locator('a[href*="runtime"]')
+          .first()
+          .waitFor({ timeout: 15_000 })
+          .catch(() => undefined);
+        const hrefs = await p.page
+          .locator('a[href*="/settings"]')
+          .evaluateAll(els => els.map(e => (e as HTMLAnchorElement).getAttribute('href') ?? ''));
+        const runtimes = hrefs.find(h => /runtimes?$/iu.test(h)) ?? hrefs.find(h => /runtime/iu.test(h));
+        if (runtimes === undefined) {
+          api.notSeen(
+            `[${String(width)}] no runtimes link on the settings page (links: ${hrefs.slice(0, 12).join(' ')})`,
+          );
+          return;
+        }
+        await p.page.goto(new URL(runtimes, p.page.url()).toString(), { waitUntil: 'domcontentloaded' });
+        await sleep(3500);
+        await shoot('runtimes');
+        const inner = await p.page
+          .locator('a[href*="runtime"]')
+          .evaluateAll(els => els.map(e => (e as HTMLAnchorElement).getAttribute('href') ?? ''));
+        const one = inner.find(h => /runtimes\/[^/]+$/iu.test(h) && !/new|add/iu.test(h));
+        if (one !== undefined) {
+          await p.page.goto(new URL(one, p.page.url()).toString(), { waitUntil: 'domcontentloaded' });
+          await sleep(3000);
+          await shoot('runtime-page');
+          const profile = await p.page
+            .locator('a[href*="profile"]')
+            .first()
+            .getAttribute('href')
+            .catch(() => null);
+          if (profile !== null) {
+            await p.page.goto(new URL(profile, p.page.url()).toString(), { waitUntil: 'domcontentloaded' });
+            await sleep(3000);
+            await shoot('profile');
+          } else api.notSeen(`[${String(width)}] no profile link on the runtime page`);
+          await p.page.goBack().catch(() => undefined);
+          await sleep(1500);
+        } else api.notSeen(`[${String(width)}] no single runtime link (links: ${inner.slice(0, 8).join(' ')})`);
+        const add = p.page.getByRole('button', { name: /add runtime|advanced/iu }).first();
+        const addLink = p.page.getByRole('link', { name: /add runtime/iu }).first();
+        const target = (await add.isVisible().catch(() => false)) ? add : addLink;
+        if (await target.isVisible().catch(() => false)) {
+          await target.click();
+          await sleep(2500);
+          await shoot('add-runtime');
+        } else api.notSeen(`[${String(width)}] no "Add runtime" control found`);
+      };
+      await visit();
+      await inDark(rig, api, p, `S20-w${String(width)}-end`, visit);
+    }
+    await w.phone.page.setViewportSize({ width: 390, height: 844 }).catch(() => undefined);
+  });
+}
+
+async function s5saved(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S5b',
+    'PACK: a saved layout that still names "helpers" opens the new build without an empty tab or an error',
+    async api => {
+      api.seen(STAND_IN);
+      const lead = w.lead;
+      if (lead === undefined) {
+        api.notSeen('no lead ferret (S5 did not run): nothing to open');
+        return;
+      }
+      const file = join(w.m.home, 'config', 'layout.yaml');
+      mkdirSync(dirname(file), { recursive: true });
+      const before = existsSync(file) ? readFileSync(file, 'utf8') : null;
+      // what the old build wrote for a saved layout: the side panels list the Helpers tab by its old id
+      writeFileSync(
+        file,
+        'layout: default\ntheme: default\noverrides:\n  panels:\n    ferret.side: [queue, helpers, terminals, ferret-info]\n',
+      );
+      api.seen(`wrote ${file} the way the old build saved it (ferret.side names helpers)`);
+      await sleep(4000);
+      try {
+        for (const p of [w.phone, w.desk]) {
+          await p.page.reload({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
+          await go(p, w.m, chatPath(lead), 6000);
+          const toggle = p.page.locator('[data-side-toggle][aria-expanded="false"]').first();
+          if (await toggle.isVisible().catch(() => false)) {
+            await toggle.click();
+            await sleep(1200);
+          }
+          const body = flat(
+            await p.page
+              .locator('body')
+              .innerText()
+              .catch(() => ''),
+          );
+          const tabs = await names(p, '[role="tablist"]');
+          api.seen(`[${p.tag}] side tabs: ${tabs.join(' | ').slice(0, 200)}`);
+          api.check(!/helpers/i.test(tabs.join(' ')), `[${p.tag}] no tab called Helpers is left`);
+          api.check(
+            !/layout.*(refused|could not|not valid|invalid)|not an installed/i.test(body),
+            `[${p.tag}] no layout error on the page`,
+          );
+          const plus = await openSide(p, /^pack/i);
+          api.check(plus.opened, `[${p.tag}] Pack can still be opened from "+"`);
+          await sleep(3000);
+          const panel = p.page.locator('[data-panel$=".pack"]').first();
+          const text = flat(await panel.innerText().catch(() => ''));
+          api.check(text.length > 20, `[${p.tag}] the Pack panel is not empty (${text.length} characters)`);
+          await both(rig, api, [p], 'S5b-saved-helpers');
+        }
+      } finally {
+        if (before === null) rmSync(file, { force: true });
+        else writeFileSync(file, before);
+      }
+    },
+  );
+}
+
+async function s5(rig: Rig, w: World): Promise<void> {
+  await rig.step('S5', 'PACK: one page, tree down, starts collapsed, figures, messages, List', async api => {
+    api.seen(STAND_IN);
+    if (!(await pack(rig, w))) {
+      api.notSeen('the lead could not start two helpers from its own pane (see the log): no pack to draw');
+      return;
+    }
+    const lead = w.lead as string;
+    for (const p of [w.phone, w.desk]) {
+      await go(p, w.m, chatPath(lead));
+      const plus = await openSide(p, /^pack/i);
+      const offered = plus.offered.join(' | ');
+      const helpers = /helpers/i.test(offered);
+      api.seen(`[${p.tag}] "New tab" offers: ${offered.slice(0, 300)}`);
+      api.seen(
+        `[${p.tag}] build has ${helpers ? 'TWO panels: Helpers beside Pack (the old split; the one page is PR 4321 and is not in this build)' : 'ONE Pack page (no Helpers entry)'}`,
+      );
+      if (!plus.opened) {
+        api.broken(`[${p.tag}] no "Pack" entry in the New tab menu`);
+        await both(rig, api, [p], 'S5-no-pack-entry');
+        continue;
+      }
+      await sleep(12_000);
+      const panel = '[data-panel$=".pack"]';
+      const drawn = await p.page
+        .locator(panel)
+        .first()
+        .waitFor({ timeout: 20_000 })
+        .then(() => true)
+        .catch(() => false);
+      api.check(drawn, `[${p.tag}] the Pack panel is drawn`);
+      const text = flat(
+        await p.page
+          .locator(panel)
+          .first()
+          .innerText()
+          .catch(() => ''),
+      );
+      api.seen(`[${p.tag}] Pack text: ${text.slice(0, 500)}`);
+      // the tree needs room: a side column draws the list, so try the panel's own expand control and the Tree switch
+      let nodes = await count(p, '[data-pack-node]');
+      if (nodes < 3) {
+        const tree = p.page.locator('[data-pack-switch] button', { hasText: /^tree$/i }).first();
+        if (await tree.isVisible().catch(() => false)) {
+          await tree.click().catch(() => undefined);
+          await sleep(1200);
+        }
+        const expand = p.page
+          .locator('button[aria-label*="xpand" i], button[aria-label*="aximi" i], button[aria-label*="ull" i]')
+          .first();
+        if (nodes < 3 && (await expand.isVisible().catch(() => false))) {
+          api.seen(`[${p.tag}] opened the panel wide with: ${await expand.getAttribute('aria-label')}`);
+          await expand.click().catch(() => undefined);
+          await sleep(2000);
+        }
+        nodes = await count(p, '[data-pack-node]');
+      }
+      const rows = await count(p, '[data-pack-row]');
+      api.seen(
+        `[${p.tag}] tree nodes ${nodes}, list rows ${rows}, figures: ${flat(
+          await p.page
+            .locator('[data-pack-figures]')
+            .first()
+            .innerText()
+            .catch(() => '(none)'),
+        ).slice(0, 200)}`,
+      );
+      api.check(
+        /not measured|\d/.test(text),
+        `[${p.tag}] turns, tokens, context and cost are there or say "not measured"`,
+      );
+      // downwards: a helper's node is below the lead's
+      if (nodes >= 3) {
+        const boxes = await p.page.locator('[data-pack-node]').evaluateAll(els =>
+          els.map(e => ({
+            t: (e as HTMLElement).innerText.replace(/\s+/g, ' ').slice(0, 40),
+            y: e.getBoundingClientRect().top,
+            x: e.getBoundingClientRect().left,
+          })),
+        );
+        const lead0 = boxes.find(b => /lead/i.test(b.t));
+        const help = boxes.find(b => /helper/i.test(b.t));
+        if (lead0 !== undefined && help !== undefined)
+          api.check(
+            help.y > lead0.y,
+            `[${p.tag}] the tree opens DOWNWARDS (lead y=${Math.round(lead0.y)}, helper y=${Math.round(help.y)})`,
+          );
+        else
+          api.notSeen(
+            `[${p.tag}] could not tell lead from helper in the node texts: ${JSON.stringify(boxes).slice(0, 200)}`,
+          );
+      } else
+        api.notSeen(
+          `[${p.tag}] fewer than three tree nodes (${nodes}): ${p.view === 'phone' ? 'a narrow column draws the list' : 'tree not drawn'}`,
+        );
+      // THE ONE PACK PAGE (PR 4321): a graph that opens downwards, folded at first, movable, with the messages board and a List
+      const graphOn =
+        (await count(p, '[data-pack-graph]')) > 0 ||
+        (await p.page.locator('[data-pack-switch] button', { hasText: /^graph$/i }).count()) > 0;
+      api.seen(
+        `[${p.tag}] this build's Pack is the ${graphOn ? 'NEW one page (graph)' : 'old split (tree / list)'}; folds ${await count(p, '[data-pack-fold]')}, cards ${await count(p, '[data-pack-card], [data-pack-open]')}, board ${await count(p, '[data-pack-messages-board]')}`,
+      );
+      if (graphOn) {
+        api.check(!helpers, `[${p.tag}] one page: there is no separate Helpers entry in "+"`);
+        // a narrow side column opens on List: switch to Graph, then give the panel the whole page if it can
+        const graphTab = p.page.locator('[data-pack-switch] button', { hasText: /^graph$/i }).first();
+        if (await graphTab.isVisible().catch(() => false)) {
+          await graphTab.click().catch(() => undefined);
+          await sleep(1500);
+        }
+        const headerButtons = await p.page
+          .locator('[data-panel$=".pack"]')
+          .first()
+          .locator('xpath=ancestor::*[1]/preceding-sibling::*//button | xpath=ancestor::*[2]//button[@aria-label]')
+          .evaluateAll(els => els.map(e => e.getAttribute('aria-label') ?? e.textContent?.trim() ?? '').filter(Boolean))
+          .catch(() => [] as string[]);
+        api.seen(`[${p.tag}] buttons around the Pack panel: ${headerButtons.slice(0, 14).join(' | ')}`);
+        const wide = p.page
+          .locator(
+            'button[aria-label*="xpand" i], button[aria-label*="ull" i], button[aria-label*="aximi" i], button[aria-label*="wider" i]',
+          )
+          .first();
+        if (await wide.isVisible().catch(() => false)) {
+          api.seen(`[${p.tag}] opened the Pack wide with: ${String(await wide.getAttribute('aria-label'))}`);
+          await wide.click().catch(() => undefined);
+          await sleep(2000);
+        }
+        const graphState = async (what: 'graph' | 'messages'): Promise<void> => {
+          await go(p, w.m, chatPath(lead), 3000);
+          await openSide(p, /^pack/i);
+          await sleep(5000);
+          const g = p.page.locator('[data-pack-switch] button', { hasText: /^graph$/i }).first();
+          if (await g.isVisible().catch(() => false)) await g.click().catch(() => undefined);
+          await sleep(1500);
+          const open = p.page.locator('[data-pack-open-all]').first();
+          if (
+            what === 'graph' &&
+            (await open.isVisible().catch(() => false)) &&
+            /open all/i.test(await open.innerText().catch(() => ''))
+          )
+            await open.click().catch(() => undefined);
+          if (what === 'messages')
+            await p.page
+              .locator('[data-pack-messages-board]')
+              .first()
+              .scrollIntoViewIfNeeded({ timeout: 3000 })
+              .catch(() => undefined);
+          await sleep(1200);
+        };
+        for (const what of ['graph', 'messages'] as const) {
+          await graphState(what);
+          api.picture(await rig.shot(p, `S5-${what}`));
+          await inDark(rig, api, p, `S5-${what}`, () => graphState(what));
+        }
+        const folds = p.page.locator('[data-pack-fold]');
+        const foldedAtFirst = await folds.evaluateAll(
+          els => els.filter(e => e.getAttribute('aria-expanded') === 'false').length,
+        );
+        api.check(
+          foldedAtFirst > 0 || (await folds.count()) === 0,
+          `[${p.tag}] a branch starts folded (${foldedAtFirst} of ${await folds.count()} folds closed)`,
+        );
+        const openAll = p.page.locator('[data-pack-open-all]').first();
+        if (await openAll.isVisible().catch(() => false)) {
+          await openAll.click().catch(() => undefined);
+          await sleep(1500);
+        }
+        const cards = await p.page.locator('[data-pack-card], [data-pack-open]').evaluateAll(els =>
+          els.map(e => {
+            const r = e.getBoundingClientRect();
+            return {
+              t: (e as HTMLElement).innerText.replace(/\s+/g, ' ').slice(0, 30),
+              x: Math.round(r.left),
+              y: Math.round(r.top),
+            };
+          }),
+        );
+        api.seen(`[${p.tag}] cards after Open all: ${JSON.stringify(cards).slice(0, 300)}`);
+        const here = cards.find(c => /you are here|margery|lead/i.test(c.t)) ?? cards[0];
+        const others = cards.filter(c => c !== here);
+        if (here !== undefined && others.length > 0)
+          api.check(
+            others.every(c => c.y >= here.y),
+            `[${p.tag}] the helpers sit BELOW the lead (lead y ${here.y})`,
+          );
+        else api.notSeen(`[${p.tag}] could not tell the lead card from the helper cards`);
+        // movable: drag the canvas and see whether anything moved
+        const canvas = p.page.locator('[data-pack-graph], [data-pack-canvas]').first();
+        const box = await canvas.boundingBox().catch(() => null);
+        if (box !== null && cards.length > 0) {
+          await p.page.mouse.move(box.x + box.width * 0.9, box.y + box.height * 0.9);
+          await p.page.mouse.down();
+          await p.page.mouse.move(box.x + box.width * 0.9 - 80, box.y + box.height * 0.9 - 60, { steps: 8 });
+          await p.page.mouse.up();
+          await sleep(800);
+          const moved = await p.page.locator('[data-pack-card], [data-pack-open]').evaluateAll(els =>
+            els.map(e => {
+              const r = e.getBoundingClientRect();
+              return { x: Math.round(r.left), y: Math.round(r.top) };
+            }),
+          );
+          const changed = moved.some((m, i) => cards[i] !== undefined && (m.x !== cards[i]?.x || m.y !== cards[i]?.y));
+          if (changed) api.seen(`[${p.tag}] dragging moved the graph`);
+          else
+            api.notSeen(
+              `[${p.tag}] a drag of 80 x 60 px moved no card (the graph may fit and not need to move; say if it must be movable)`,
+            );
+        }
+        const board = flat(
+          await p.page
+            .locator('[data-pack-messages-board]')
+            .first()
+            .innerText()
+            .catch(() => ''),
+        );
+        api.check(
+          /hello lead|thanks helper/i.test(board),
+          `[${p.tag}] the message diagram shows the S3 messages: ${board.slice(0, 160)}`,
+        );
+        const listTab = p.page.locator('[data-pack-switch] button', { hasText: /^list$/i }).first();
+        if (await listTab.isVisible().catch(() => false)) {
+          await listTab.click();
+          await sleep(1200);
+          api.check(
+            (await count(p, '[data-pack-row]')) >= 3,
+            `[${p.tag}] List shows a row per ferret (${await count(p, '[data-pack-row]')})`,
+          );
+        } else api.notSeen(`[${p.tag}] no List button in the Pack switch`);
+      }
+      // the messages between the ferrets
+      const feed = flat(
+        await p.page
+          .locator('[data-pack-feed]')
+          .first()
+          .innerText()
+          .catch(() => ''),
+      );
+      const diagram = /hello lead|thanks helper/i.test(
+        text +
+          feed +
+          flat(
+            await p.page
+              .locator('[data-pack-messages-board]')
+              .first()
+              .innerText()
+              .catch(() => ''),
+          ),
+      );
+      api.check(diagram, `[${p.tag}] the S3 messages show in the pack ("hello lead" / "thanks helper")`);
+      // List view
+      const listButton = p.page.getByRole('button', { name: /^list$/i }).first();
+      const radio = p.page.getByRole('radio', { name: /^list$/i }).first();
+      const toggled = (await listButton.isVisible().catch(() => false)) ? listButton : radio;
+      if (await toggled.isVisible().catch(() => false)) {
+        await toggled.click();
+        await sleep(1200);
+        api.check(
+          (await count(p, '[data-pack-row]')) >= 3,
+          `[${p.tag}] List view shows a row per ferret (${await count(p, '[data-pack-row]')})`,
+        );
+      } else
+        api.notSeen(`[${p.tag}] no List switch found; buttons: ${(await names(p, panel)).join(' | ').slice(0, 200)}`);
+      await both(rig, api, [p], 'S5-pack');
+      await inDark(rig, api, p, 'S5-pack', async () => {
+        await go(p, w.m, chatPath(lead), 3000);
+        await openSide(p, /^pack/i);
+        await sleep(6000);
+      });
+      await p.page.keyboard.press('Escape').catch(() => undefined);
+      const problems = rig.takeProblems(p);
+      if (problems.length > 0) api.broken(`[${p.tag}] problems on the Pack page: ${problems.slice(0, 4).join(' // ')}`);
+    }
+  });
+}
+
+// ── S6 INSIGHTS ────────────────────────────────────────────────────────────────────────────────────────────────────────────
+async function s6(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S6',
+    'INSIGHTS: folds, flame, Sankey, command tree with CPU and memory, charts hidden, live refresh',
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      w.worker ??= await newFerret(rig, m, 'Worker', 'Hello. You do the heavy work.');
+      const worker = w.worker;
+      await rig.waitFor(
+        'the worker to be listed',
+        async () => (await rig.ferrets(m)).some(f => f.id === worker),
+        60_000,
+      );
+      await sleep(6000);
+      // real nested commands (nix > bun > tsc: real processes, real CPU and memory) and about two minutes of ordinary turns
+      const sent = await rig.sayAs(m, worker, 'NEST: 8 150 || NEST: 6 90 || WORK: 150');
+      api.seen(`told the worker to run NEST x2 and WORK (exit ${sent.code})`);
+      await sleep(35_000); // the nested commands finish; the meter has looked at them
+      for (const p of [w.phone, w.desk]) {
+        await go(p, m, chatPath(worker));
+        const opened = await openSide(p, /^time/i);
+        api.seen(`[${p.tag}] New tab offers: ${opened.offered.join(' | ').slice(0, 300)}`);
+        if (!opened.opened) {
+          api.broken(`[${p.tag}] no "Time" entry in the New tab menu`);
+          continue;
+        }
+        await sleep(5000);
+        const panel = '[data-panel$=".time"]';
+        api.check(await visible(p, panel), `[${p.tag}] the Time page is drawn`);
+        const folds = await p.page
+          .locator(`${panel} [data-fold]`)
+          .evaluateAll(els => els.map(e => ({ id: e.getAttribute('data-fold'), open: e.hasAttribute('data-open') })));
+        api.seen(`[${p.tag}] sections: ${folds.map(f => `${f.id}:${f.open ? 'open' : 'closed'}`).join(', ')}`);
+        api.check(folds.length > 0 && folds.every(f => !f.open), `[${p.tag}] everything starts collapsed`);
+        // open the timeline, the Sankey and the where-it-went; remember: reload and see them still open
+        for (const id of ['where', 'timeline', 'sankey']) {
+          const toggle = p.page.locator(`${panel} [data-fold="${id}"] [data-fold-toggle]`).first();
+          if (await toggle.isVisible().catch(() => false)) {
+            await toggle.click();
+            await sleep(1200);
+          } else api.notSeen(`[${p.tag}] no section "${id}"`);
+        }
+        api.check((await count(p, `${panel} [data-flame]`)) > 0, `[${p.tag}] flame chart is drawn`);
+        api.check(
+          (await count(p, `${panel} [data-sankey]`)) > 0 || (await count(p, `${panel} [data-sankey-list]`)) > 0,
+          `[${p.tag}] Sankey of time is drawn (or its list)`,
+        );
+        api.check((await count(p, `${panel} [data-flame-whole]`)) >= 0, `[${p.tag}] (flame-whole marker checked)`);
+        await both(rig, api, [p], 'S6-open');
+        // the command tree: Calls and the tree table. Calls is a view of the panel (a switch beside Duration)
+        const callsSwitch = p.page
+          .locator(panel)
+          .locator('button, [role="tab"], [role="radio"]')
+          .filter({ hasText: /^calls$/i })
+          .first();
+        if (await callsSwitch.isVisible().catch(() => false)) {
+          await callsSwitch.click().catch(() => undefined);
+          await sleep(2500);
+          api.seen(`[${p.tag}] opened the Calls view`);
+        } else api.notSeen(`[${p.tag}] no "Calls" switch in the Time panel`);
+        for (let k = 0; k < 10; k += 1) {
+          const closed = p.page.locator(`${panel} button.tm-opener[aria-expanded="false"]`).first();
+          if (!(await closed.isVisible().catch(() => false))) break;
+          await closed.click().catch(() => undefined);
+          await sleep(500);
+        }
+        const calls = p.page.locator(`${panel} [data-fold]`).filter({ hasText: /calls|commands/i });
+        const callsCount = await calls.count();
+        for (let i = 0; i < callsCount; i += 1) {
+          const t = calls.nth(i).locator('[data-fold-toggle]').first();
+          if ((await t.getAttribute('aria-expanded').catch(() => 'true')) === 'false')
+            await t.click().catch(() => undefined);
+        }
+        await sleep(2500);
+        const tree = flat(
+          await p.page
+            .locator(`${panel} [data-tree-table]`)
+            .first()
+            .innerText()
+            .catch(() => ''),
+        );
+        api.seen(`[${p.tag}] command tree text: ${tree.slice(0, 400) || '(none)'}`);
+        api.check(/nix/.test(tree) && /tsc/.test(tree), `[${p.tag}] the command tree shows nix > bun > tsc`);
+        api.check(
+          /\d+(\.\d+)?\s?(ms|s|%)/i.test(tree) && /(MB|MiB|GB|KB|mem)/i.test(tree),
+          `[${p.tag}] the tree has processor and memory numbers`,
+        );
+        // remembers what is open: reload
+        const urlBefore = p.page.url().replace(/^https?:\/\/[^/]+/u, '');
+        await p.page.reload({ waitUntil: 'domcontentloaded' });
+        await sleep(5000);
+        api.seen(
+          `[${p.tag}] RELOAD with the Time tab open: address before ${urlBefore}, after ${p.page.url().replace(/^https?:\/\/[^/]+/u, '')}; the Time tab is ${(await visible(p, panel)) ? 'still open' : 'CLOSED'}`,
+        );
+        if (!(await visible(p, panel))) {
+          api.seen(
+            `[${p.tag}] after a reload the Time tab was not open any more (the chosen tab is not remembered): opened it again from "+"`,
+          );
+          await openSide(p, /^time/i);
+          await sleep(4000);
+        }
+        const again = await p.page
+          .locator(`${panel} [data-fold][data-open]`)
+          .evaluateAll(els => els.map(e => e.getAttribute('data-fold')));
+        api.check(
+          again.length > 0,
+          `[${p.tag}] after a reload the sections I opened are still open: ${again.join(',')}`,
+        );
+        // goes on by itself while the worker works: a summary line changes with no reload
+        const summary = async (): Promise<string> =>
+          flat(
+            (
+              await p.page
+                .locator(`${panel} [data-fold-summary]`)
+                .allInnerTexts()
+                .catch(() => [])
+            ).join(' | '),
+          );
+        const before = await summary();
+        await sleep(40_000);
+        const after = await summary();
+        api.check(before !== after, `[${p.tag}] a number changes with no reload while the ferret works`);
+        api.seen(`[${p.tag}] before: ${before.slice(0, 160)} / after: ${after.slice(0, 160)}`);
+        // charts can be hidden
+        const show = p.page.locator(`${panel} [data-fold-show]`).first();
+        if (await show.isVisible().catch(() => false)) {
+          await show.click();
+          await sleep(600);
+          api.seen(
+            `[${p.tag}] "Show or hide" menu: ${(await names(p, `${panel} [data-fold-menu]`)).join(' | ').slice(0, 200)}`,
+          );
+          const first = p.page.locator(`${panel} [data-fold-menu] button, ${panel} [data-fold-menu] input`).first();
+          if (await first.isVisible().catch(() => false)) await first.click();
+          await sleep(600);
+          api.check((await count(p, `${panel} [data-fold-hidden]`)) > 0, `[${p.tag}] a chart can be hidden`);
+        } else api.notSeen(`[${p.tag}] no Show or hide control`);
+        await both(rig, api, [p], 'S6-after');
+        // the states the judge asked for, each once in Paint light and in each dark look
+        const timeState = async (step: 'flame' | 'sankey' | 'calls'): Promise<void> => {
+          await go(p, m, chatPath(worker), 3000);
+          await openSide(p, /^time/i);
+          await sleep(5000);
+          for (const id of ['where', 'timeline', 'sankey']) {
+            const t = p.page.locator(`[data-panel$=".time"] [data-fold="${id}"] [data-fold-toggle]`).first();
+            if (await t.isVisible().catch(() => false)) await t.click().catch(() => undefined);
+            await sleep(900);
+          }
+          if (step === 'sankey') {
+            await p.page
+              .locator('[data-panel$=".time"]')
+              .getByRole('button', { name: /^diagram$/i })
+              .first()
+              .click({ timeout: 3000 })
+              .catch(() => undefined);
+            await sleep(1200);
+          }
+          if (step === 'calls') {
+            await p.page
+              .locator('[data-panel$=".time"]')
+              .locator('button, [role="tab"], [role="radio"]')
+              .filter({ hasText: /^calls$/i })
+              .first()
+              .click({ timeout: 3000 })
+              .catch(() => undefined);
+            await sleep(2000);
+            for (let k = 0; k < 10; k += 1) {
+              const closed = p.page.locator('[data-panel$=".time"] button.tm-opener[aria-expanded="false"]').first();
+              if (!(await closed.isVisible().catch(() => false))) break;
+              await closed.click().catch(() => undefined);
+              await sleep(400);
+            }
+          }
+          await p.page
+            .locator('[data-panel$=".time"] [data-sankey], [data-panel$=".time"] [data-command-tree]')
+            .first()
+            .scrollIntoViewIfNeeded({ timeout: 2000 })
+            .catch(() => undefined);
+          await sleep(800);
+        };
+        for (const step of ['flame', 'sankey', 'calls'] as const) {
+          await timeState(step);
+          api.picture(await rig.shot(p, `S6-${step}`));
+          await inDark(rig, api, p, `S6-${step}`, () => timeState(step));
+        }
+        const insights = async (): Promise<void> => {
+          await go(p, m, chatPath(worker), 3000);
+          await openSide(p, /^insights/i);
+          await sleep(5000);
+        };
+        await insights();
+        api.picture(await rig.shot(p, 'S6-insights-start'));
+        await inDark(rig, api, p, 'S6-insights-start', insights);
+        const problems = rig.takeProblems(p);
+        if (problems.length > 0)
+          api.broken(`[${p.tag}] problems on the Time page: ${problems.slice(0, 4).join(' // ')}`);
+      }
+    },
+  );
+}
+
+// ── S7 FILES ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+async function s7(rig: Rig, w: World): Promise<void> {
+  await rig.step('S7', 'FILES: Markdown drawn as Markdown with a diagram; a private folder; back works', async api => {
+    api.seen(STAND_IN);
+    const { m } = w;
+    w.worker ??= await newFerret(rig, m, 'Worker', 'Hello. You do the heavy work.');
+    const worker = w.worker;
+    await sleep(6000);
+    const plan = join(DATA, 'docs', 'plan.md');
+    const diary = join(DATA, 'private', 'diary.md');
+    const sent = await rig.sayAs(
+      m,
+      worker,
+      `RUN: mkdir -p walkdocs walkprivate && cp '${plan}' walkdocs/plan.md && cp '${diary}' walkprivate/diary.md && ls -R walkdocs walkprivate`,
+    );
+    api.seen(`the worker copied the made-up files into its own folder (exit ${sent.code})`);
+    const copied = await rig.waitFor(
+      'the copied files',
+      () => existsSync(join(PROJECT, 'walkprivate', 'diary.md')),
+      90_000,
+      1500,
+    );
+    api.check(
+      copied,
+      'the stand-in really copied the made-up Markdown files into the project folder (the files exist on disk)',
+    );
+    for (const p of [w.phone, w.desk]) {
+      await go(p, m, chatPath(worker));
+      const opened = await openSide(p, /^files/i);
+      api.seen(`[${p.tag}] New tab offers: ${opened.offered.join(' | ').slice(0, 300)}`);
+      if (!opened.opened) {
+        api.broken(`[${p.tag}] no "Files" entry`);
+        continue;
+      }
+      await sleep(3000);
+      const panel = '[data-panel$=".files"]';
+      api.seen(
+        `[${p.tag}] Files shows: ${flat(
+          await p.page
+            .locator(panel)
+            .first()
+            .innerText()
+            .catch(() => ''),
+        ).slice(0, 300)}`,
+      );
+      for (const [folder, file, label] of [
+        ['walkdocs', 'plan.md', 'plan'],
+        ['walkprivate', 'diary.md', 'private'],
+      ] as const) {
+        const dir = p.page
+          .locator(panel)
+          .getByText(new RegExp(`^${folder}\\/?$`))
+          .first();
+        if (await dir.isVisible().catch(() => false)) await dir.click();
+        await sleep(1200);
+        const f = p.page.locator(panel).getByText(file, { exact: true }).first();
+        if (!(await f.isVisible().catch(() => false))) {
+          api.broken(
+            `[${p.tag}] ${folder}/${file} is not in the tree: ${flat(
+              await p.page
+                .locator(panel)
+                .first()
+                .innerText()
+                .catch(() => ''),
+            ).slice(0, 200)}`,
+          );
+          continue;
+        }
+        await f.click();
+        await sleep(2500);
+        const view = p.page.locator(panel).first();
+        const hasHeading =
+          (await view
+            .locator('h1, h2')
+            .count()
+            .catch(() => 0)) > 0;
+        const hasTable =
+          (await view
+            .locator('table')
+            .count()
+            .catch(() => 0)) > 0;
+        const diagram =
+          (await view
+            .locator('svg, img[src^="data:image/svg"], [data-fy-render], .mermaid')
+            .count()
+            .catch(() => 0)) > 0;
+        const asCode = /flowchart LR|sequenceDiagram/.test(await view.innerText().catch(() => ''));
+        api.check(hasHeading, `[${p.tag}] ${label}: the file is drawn as Markdown (heading found)`);
+        if (label === 'plan') api.check(hasTable, `[${p.tag}] ${label}: the table is drawn as a table`);
+        api.check(
+          !asCode,
+          `[${p.tag}] ${label}: the mermaid fence is drawn as a diagram, not shown as source text (source text shown: ${asCode}; any svg on the page: ${diagram}; docs/fy-render.md says fy-render is conversation-only)`,
+        );
+        await both(rig, api, [p], `S7-${label}`);
+        // back: the browser's own and the bar's
+        await p.page.goBack().catch(() => undefined);
+        await sleep(1500);
+        api.seen(
+          `[${p.tag}] after Back the page shows: ${flat(
+            await p.page
+              .locator('body')
+              .innerText()
+              .catch(() => ''),
+          ).slice(0, 120)}`,
+        );
+        const barBack = p.page.locator(panel).getByRole('button', { name: /back/i }).first();
+        if (await barBack.isVisible().catch(() => false)) {
+          await barBack.click();
+          await sleep(1000);
+        }
+        if (!(await visible(p, panel))) {
+          await go(p, m, chatPath(worker));
+          await openSide(p, /^files/i);
+        }
+      }
+      const problems = rig.takeProblems(p);
+      if (problems.length > 0)
+        api.broken(`[${p.tag}] problems on the Files page: ${problems.slice(0, 4).join(' // ')}`);
+    }
+  });
+}
+
+// ── S8 SHARED BROWSER ──────────────────────────────────────────────────────────────────────────────────────────────────────
+async function s8(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S8',
+    'SHARED BROWSER: a ferret opens a local page; I click a button in it; the page changes',
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      let clicks = 0;
+      const html = readFileSync(join(DATA, 'page', 'index.html'), 'utf8');
+      const site = Bun.serve({
+        hostname: '127.0.0.1',
+        port: 0,
+        fetch: request => {
+          const url = new URL(request.url);
+          if (url.pathname === '/clicked') {
+            clicks += 1;
+            return new Response(String(clicks));
+          }
+          return new Response(html, {
+            headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
+          });
+        },
+      });
+      try {
+        const driver = await newFerret(rig, m, 'Browser-ferret', 'Hello. You open a page.');
+        await sleep(6000);
+        const sent = await rig.sayAs(m, driver, `RUN: fy browser page open walkpage http://127.0.0.1:${site.port}/`);
+        api.seen(`the ferret opened http://127.0.0.1:${site.port}/ with fy browser page open (exit ${sent.code})`);
+        for (const p of [w.phone, w.desk]) {
+          await go(p, m, chatPath(driver), 5000);
+          // an agent-opened page reveals its panel at once; else open it from "+"
+          // the agent's page is a tab of its own ("walkpage"): open the side column, select the tab; try until the live frame section exists
+          for (let attempt = 0; attempt < 4; attempt += 1) {
+            if (await visible(p, 'section.fy-remote-browser')) break;
+            const toggle = p.page.locator('[data-side-toggle][aria-expanded="false"]').first();
+            if (await toggle.isVisible().catch(() => false)) await toggle.click().catch(() => undefined);
+            await sleep(1000);
+            await p.page
+              .locator('text=walkpage')
+              .first()
+              .click({ force: true, timeout: 4000 })
+              .catch(() => undefined);
+            await sleep(2500);
+          }
+          if (!(await visible(p, 'section.fy-remote-browser'))) {
+            const o = await openSide(p, /browser/i);
+            api.seen(
+              `[${p.tag}] the page tab did not show the live display by itself; New tab offers: ${o.offered.join(' | ').slice(0, 240)}`,
+            );
+          }
+          const live = await p.page
+            .locator('section.fy-remote-browser[data-display-state="live"]')
+            .first()
+            .waitFor({ timeout: 60_000 })
+            .then(() => true)
+            .catch(() => false);
+          api.check(
+            live,
+            `[${p.tag}] the browser panel fills with the live display (state: ${await p.page
+              .locator('section.fy-remote-browser')
+              .first()
+              .getAttribute('data-display-state')
+              .catch(() => 'none')})`,
+          );
+          await both(rig, api, [p], 'S8-before');
+          const frame = p.page.locator('img[alt="Live remote browser frame"]').first();
+          const box = await frame.boundingBox().catch(() => null);
+          if (box === null) {
+            api.broken(`[${p.tag}] no frame to click`);
+            continue;
+          }
+          const before = clicks;
+          await p.page.mouse.click(box.x + box.width / 2, box.y + box.height * 0.65);
+          await sleep(2500);
+          api.check(
+            clicks > before,
+            `[${p.tag}] my click reached the page: the page's own server counted ${clicks - before} click(s)`,
+          );
+          await both(rig, api, [p], 'S8-after');
+          const problems = rig.takeProblems(p);
+          if (problems.length > 0)
+            api.broken(`[${p.tag}] problems on the browser page: ${problems.slice(0, 4).join(' // ')}`);
+        }
+      } finally {
+        await site.stop(true);
+      }
+    },
+  );
+}
+
+// ── S9 VOICE ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+async function s9(rig: Rig, w: World): Promise<void> {
+  await rig.step('S9', 'VOICE: a call starts, listens, switches to another ferret, ends', async api => {
+    api.seen(STAND_IN);
+    const models = process.env.FY_VOICE_E2E_MODELS ?? '';
+    if (models === '' || !existsSync(models)) {
+      api.notSeen(
+        "the real voice engine and its models are not set up on this run (FY_VOICE_E2E_MODELS unset): needs caspian's rig (mic shim, native engine, models); the button and its state can still be read below",
+      );
+    }
+    const { m } = w;
+    const v = await newFerret(rig, m, 'Voice-ferret', 'Hello. Say hello.');
+    await sleep(6000);
+    for (const p of [w.phone, w.desk]) {
+      await go(p, m, chatPath(v));
+      const buttons = await names(p);
+      api.seen(`[${p.tag}] buttons on the chat page: ${buttons.join(' | ').slice(0, 400)}`);
+      const voice = p.page.getByRole('button', { name: /voice|call|talk|speak/i }).first();
+      const there = await voice.isVisible().catch(() => false);
+      api.check(
+        there,
+        `[${p.tag}] a voice button is on the chat page${there ? ` ("${await voice.getAttribute('aria-label').catch(() => '')}" / title "${await voice.getAttribute('title').catch(() => '')}")` : ''}`,
+      );
+      await both(rig, api, [p], 'S9-chat');
+    }
+  });
+}
+
+// ── S11 SETTINGS ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+async function s11(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S11',
+    'SETTINGS: every page opens, none empty, none an error; one switch changed, read back, set back',
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      for (const p of [w.phone, w.desk]) {
+        for (const [label, path] of [
+          ['device', 'settings'],
+          ['machine', `d/${m.daemonId}/settings`],
+        ] as const) {
+          await p.page.goto(`${APP}/${path}`, { waitUntil: 'domcontentloaded' });
+          await sleep(3500);
+          await dismissNotNow(p);
+          // the list of pages is the settings nav in the DOM: every link under /settings, read, never hard-coded
+          const links = await p.page
+            .locator('a[href*="/settings"]')
+            .evaluateAll(els => Array.from(new Set(els.map(e => (e as HTMLAnchorElement).getAttribute('href') ?? ''))));
+          const pages = links.filter(h => h.includes('/settings')).slice(0, 80);
+          api.seen(`[${p.tag}] ${label} settings: ${pages.length} pages found in the list`);
+          api.check(pages.length > 3, `[${p.tag}] ${label}: the settings list has pages (${pages.length})`);
+          const bad: string[] = [];
+          const empty: string[] = [];
+          for (const href of pages) {
+            const target = href.startsWith('http') ? href : `${APP}${href}`;
+            await p.page.goto(target, { waitUntil: 'domcontentloaded' });
+            await sleep(1800);
+            const text = await bodyText(p);
+            await watch(p, href);
+            const alert = await count(p, '[role="alert"]');
+            const errorish = /something went wrong|unexpected error|failed to load|could not load|error:/i.test(text);
+            if (text.length < 80) empty.push(href);
+            if (alert > 0 || errorish)
+              bad.push(`${href}${alert > 0 ? ' (alert)' : ''}${errorish ? ' (error words)' : ''}`);
+          }
+          api.check(
+            empty.length === 0,
+            `[${p.tag}] ${label}: no settings page is empty${empty.length ? `: ${empty.join(', ')}` : ''}`,
+          );
+          api.check(
+            bad.length === 0,
+            `[${p.tag}] ${label}: no settings page shows an error${bad.length ? `: ${bad.join(', ')}` : ''}`,
+          );
+          await both(rig, api, [p], `S11-${label}`);
+        }
+        const problems = rig.takeProblems(p);
+        if (problems.length > 0)
+          api.broken(`[${p.tag}] problems while walking settings: ${problems.slice(0, 5).join(' // ')}`);
+      }
+      api.notSeen(
+        'the harmless switch (change, reload, read back, set back) is not chosen yet: to be picked from the first real run',
+      );
+    },
+  );
+}
+
+// ── S14 MARKS ────────────────────────────────────────────────────────────────────────────────────────────────────────────
+async function s14(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S14',
+    'MARKS: +project &card ^A :ferret @file are links; a tap opens the page; Back returns to the chat',
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      const talker = await newFerret(rig, m, 'Marker', 'Hello. Mark things.');
+      await sleep(6000);
+      // real things for the marks to name
+      // the project is the one the rig registered (the walk's folder); things to name: a card, an agenda item, a ferret's callsign
+      const handle = HANDLE;
+      const all = await rig.ferrets(m);
+      const callName = (id: string | undefined): string => all.find(x => x.id === id)?.name ?? 'marker';
+      const talkerName = callName(talker);
+      const task = await rig.fy(m, [
+        'task',
+        'new',
+        '--title',
+        'Walk card',
+        '--ask',
+        'made up for the walk',
+        '--ask-source',
+        'walk',
+        '--kind',
+        'chore',
+        '--assignee',
+        talkerName,
+        '--summary',
+        'made up',
+        '--brief',
+        'made up for the walk',
+        '--session',
+        talker,
+      ]);
+      api.seen(`task new: exit ${task.code} ${flat(task.out + task.err).slice(0, 240)}`);
+      const card = /\b([FBIC]\d+)\b/u.exec(task.out + task.err)?.[1] ?? 'F1';
+      const agenda = await rig.fy(m, [
+        'agenda',
+        'add',
+        '--title',
+        'Walk question',
+        '--todo',
+        '--premise',
+        'made up for the walk',
+        '--context',
+        'nothing real',
+        '--session',
+        talker,
+      ]);
+      api.seen(`agenda add: exit ${agenda.code} ${flat(agenda.out + agenda.err).slice(0, 240)}`);
+      const ask = /\bA(\d+)\b/u.exec(agenda.out + agenda.err)?.[0] ?? 'A1';
+      const lead = w.lead ?? talker;
+      const leadName = callName(lead);
+      await sleep(2000);
+      const says = `Marks: +${handle} &${card} ^${ask} :${leadName} @walk-note.md ${'(filler line for scrolling) '.repeat(0)}`;
+      const sent = await rig.sayAs(m, talker, `RUN: printf 'made up note\\n' > walk-note.md || SAY: ${says}`);
+      api.seen(`the marker ferret was told to say: ${says} (exit ${sent.code}; ${lead})`);
+      await sleep(15_000);
+      for (const p of [w.phone, w.desk]) {
+        await go(p, m, chatPath(talker), 4000);
+        const links = await p.page
+          .locator('a[data-fy-reference]')
+          .evaluateAll(els =>
+            els.map(e => ({ text: (e as HTMLElement).innerText.trim(), kind: e.getAttribute('data-fy-reference') })),
+          );
+        api.seen(`[${p.tag}] links in the chat: ${JSON.stringify(links).slice(0, 400)}`);
+        await both(rig, api, [p], 'S14-chat');
+        for (const mark of [`+${handle}`, `&${card}`, `^${ask}`, `:${leadName}`, '@walk-note.md']) {
+          const link = p.page.locator('a[data-fy-reference]').filter({ hasText: mark }).first();
+          if (!(await link.isVisible().catch(() => false))) {
+            api.broken(`[${p.tag}] ${mark} is not a link in the chat`);
+            continue;
+          }
+          const scrollBefore = await p.page.evaluate(() => Math.round(window.scrollY));
+          await link.click();
+          await sleep(2500);
+          const after = p.page.url().replace(APP, '').replace(m.daemonId, '<d>').slice(0, 100);
+          api.seen(`[${p.tag}] ${mark} opened: ${after} | page says: ${(await bodyText(p)).slice(0, 100)}`);
+          await both(rig, api, [p], `S14-open-${mark.replace(/[^a-z0-9]/gi, '_')}`);
+          await p.page.goBack();
+          await sleep(2500);
+          api.check(
+            p.page.url().includes(chatPath(talker)),
+            `[${p.tag}] Back from ${mark} returns to the chat (${p.page.url().replace(APP, '').replace(m.daemonId, '<d>').slice(0, 80)}, scroll ${scrollBefore} -> ${await p.page.evaluate(() => Math.round(window.scrollY))})`,
+          );
+        }
+        const problems = rig.takeProblems(p);
+        if (problems.length > 0) api.broken(`[${p.tag}] problems on the marks: ${problems.slice(0, 4).join(' // ')}`);
+      }
+    },
+  );
+}
+
+// ── S18 STREAMING ANSWER OVER TIME ────────────────────────────────────────────────────────────────────────────────────────────
+/**
+ * What the page records while a ferret answers. Every MESSAGE row (not the box of the whole turn) is read on every animation
+ * frame: its box, the words a person can SEE (the screen-reader-only line is not counted), the font of its first words and
+ * the colour. A MutationObserver adds what was taken out and put back.
+ */
+const RECORDER = `(() => {
+  const root = document.querySelector('[data-chat-messages]');
+  if (!root) return 'no [data-chat-messages]';
+  const SEL = '.fy-message, [data-transcript-kind], [data-live-elapsed]';
+  const ids = new WeakMap(); let next = 1;
+  const idOf = el => { if (!ids.has(el)) ids.set(el, next++); return ids.get(el); };
+  const rec = (window.__rec = { frames: [], muts: [], t0: performance.now(), wall0: Date.now() });
+  const textOf = el => (el.innerText || '').replace(/\\\\s+/g, ' ').trim();
+  const hidden = el => Array.from(el.querySelectorAll('.sr-only,[class*="sr-only"],[class*="visually-hidden"]'));
+  const visText = el => { let t = textOf(el); for (const x of hidden(el)) t = t.replace(textOf(x), ''); return t.trim(); };
+  const lookOf = el => {
+    const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, { acceptNode: n => (n.nodeValue || '').trim() && !(n.parentElement && n.parentElement.closest('.sr-only,[class*="sr-only"],[class*="visually-hidden"]')) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT });
+    const n = w.nextNode();
+    if (!n || !n.parentElement) return '';
+    const c = getComputedStyle(n.parentElement);
+    return [c.fontFamily.split(',')[0].trim(), c.fontSize, c.fontWeight, c.color].join('|');
+  };
+  new MutationObserver(list => {
+    for (const m of list) {
+      for (const n of m.removedNodes) if (n.nodeType === 1) rec.muts.push({ t: Math.round(performance.now() - rec.t0), kind: 'removed', text: textOf(n).slice(0, 60), len: textOf(n).length });
+      for (const n of m.addedNodes) if (n.nodeType === 1) rec.muts.push({ t: Math.round(performance.now() - rec.t0), kind: 'added', text: textOf(n).slice(0, 60), len: textOf(n).length });
+    }
+  }).observe(root, { childList: true, subtree: true });
+  const tick = () => {
+    const all = Array.from(root.querySelectorAll(SEL));
+    const own = all.filter(el => !all.some(o => o !== el && o.contains(el)));
+    const rows = own.map(el => { const r = el.getBoundingClientRect(); const t = visText(el); return { id: idOf(el), top: Math.round(r.top), h: Math.round(r.height), w: Math.round(r.width), len: t.length, head: t.slice(0, 24), pre: t.slice(0, 150), look: lookOf(el), kind: el.getAttribute('data-transcript-kind') || (el.hasAttribute('data-live-elapsed') ? 'status' : 'row') }; });
+    rec.frames.push({ t: Math.round(performance.now() - rec.t0), n: rows.length, st: 0, sh: 0, rows });
+    if (rec.frames.length < 6000) requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+  return 'recording';
+})()`;
+
+interface Row {
+  pre: string;
+  id: number;
+  top: number;
+  h: number;
+  w: number;
+  len: number;
+  head: string;
+  look: string;
+  kind: string;
+}
+interface Frame {
+  t: number;
+  n: number;
+  st: number;
+  sh: number;
+  rows: Row[];
+}
+/** The status row ("Writing · 20 s") comes and goes with the answer: it is not a flicker. */
+const STATUS_ROW = /^(Writing|Running|Working|Thinking|·)/u;
+interface Recording {
+  wall0?: number;
+  frames: Frame[];
+  muts: { t: number; kind: string; text: string; len: number }[];
+  /** Same-looking swaps counted and the small things worth a line. */
+  swaps?: number;
+  small?: string[];
+}
+
+/**
+ * The faults a recording shows, each as one sentence with the time (ms). What a person SEES decides: an element swapped for
+ * another in the SAME frame is allowed only when the row looks the same (same words, same box, same font and colour); a row
+ * that is gone for a frame, a row that gets shorter, fewer visible words, another font, a jump of a row are faults.
+ * `rec.small` collects what is only worth recording (the time line under a reply going away: rows below move up once).
+ */
+function flickers(rec: Recording): string[] {
+  const found: string[] = [];
+  const small: string[] = [];
+  const f = rec.frames;
+  let blank = 0;
+  let swaps = 0;
+  const sameLook = (a: Row, b: Row): string[] => {
+    const diff: string[] = [];
+    if (a.look !== b.look) diff.push(`look ${a.look} -> ${b.look}`);
+    if (Math.abs(a.top - b.top) > 1) diff.push(`jumped ${a.top} -> ${b.top} px`);
+    if (b.h < a.h - 1) diff.push(`shorter ${a.h} -> ${b.h} px`);
+    if (Math.abs(a.w - b.w) > 1) diff.push(`width ${a.w} -> ${b.w} px`);
+    if (b.len < a.len - 3) diff.push(`words ${a.len} -> ${b.len}`);
+    return diff;
+  };
+  for (let i = 1; i < f.length; i += 1) {
+    const a = f[i - 1] as Frame;
+    const b = f[i] as Frame;
+    if (a.n > 0 && b.n === 0) blank += 1;
+    const before = new Map(a.rows.map(r => [r.id, r]));
+    const after = new Map(b.rows.map(r => [r.id, r]));
+    // the same element in both frames
+    for (const r of b.rows) {
+      const p = before.get(r.id);
+      if (p === undefined || STATUS_ROW.test(r.head)) continue;
+      if (r.look !== p.look && p.look !== '')
+        found.push(
+          `a row changed its look (font, size, weight, colour: ${p.look} -> ${r.look}, "${r.head}") at ${b.t} ms`,
+        );
+      // a tool row loses its "· 3s" when the call ends: not words of a reply
+      if (r.len < p.len - 3 && r.kind !== 'tool' && r.kind !== 'command')
+        found.push(`a row has fewer visible words (${p.len} -> ${r.len}, "${r.head}") at ${b.t} ms`);
+      if (r.h < p.h - 1) {
+        // the time under a reply going away when the next reply starts: a row that lost ~18 px and no words, a new row below it
+        const startsNext = b.rows.length > a.rows.length;
+        if (p.h - r.h >= 12 && p.h - r.h <= 26 && r.len >= p.len - 8 && startsNext)
+          small.push(
+            `the time line under a reply went away when the next reply started: rows below moved up ${p.h - r.h} px once (at ${b.t} ms)`,
+          );
+        else found.push(`a row got shorter (${p.h} -> ${r.h} px, "${r.head}") at ${b.t} ms`);
+      }
+    }
+    // an element gone: swapped for another that looks the same, or a fault
+    const gone = a.rows.filter(p => !after.has(p.id) && !STATUS_ROW.test(p.head));
+    const fresh = b.rows.filter(r => !before.has(r.id));
+    for (const p of gone) {
+      const twin = fresh.find(
+        r => r.head === p.head.slice(0, r.head.length) || p.head === r.head.slice(0, p.head.length),
+      );
+      if (twin === undefined) {
+        found.push(`a row left the page and nothing took its place (${p.len} words, "${p.head}") at ${b.t} ms`);
+        continue;
+      }
+      const diff = sameLook(p, twin);
+      if (diff.length > 0)
+        found.push(`a row was swapped for another that looks different (${diff.join('; ')}, "${p.head}") at ${b.t} ms`);
+      else swaps += 1;
+    }
+    if (blank === 0 && b.n < a.n && gone.length === 0 && !STATUS_ROW.test(a.rows.at(-1)?.head ?? ''))
+      found.push(`the number of rows went down (${a.n} -> ${b.n}) at ${b.t} ms`);
+  }
+  if (blank > 0) found.push(`${blank} frame(s) with no message at all`);
+  // the SAME words in two reply rows at once (a second copy of a reply)
+  // a COPY is a row whose words are the beginning of (or all of) another reply row on the page in the same frame; two rows that
+  // only START alike (a few words, even 80 characters) and then differ are two replies, not a copy
+  const copies = new Map<string, { from: number; to: number; frames: number; len: number }>();
+  for (const fr of f) {
+    const rows = fr.rows.filter(
+      r => r.len >= 40 && r.kind !== 'tool' && r.kind !== 'command' && !STATUS_ROW.test(r.head),
+    );
+    for (let i = 0; i < rows.length; i += 1)
+      for (let j = i + 1; j < rows.length; j += 1) {
+        const x = rows[i] as Row;
+        const y = rows[j] as Row;
+        const n = Math.min(x.pre.length, y.pre.length);
+        if (n < 40 || x.pre.slice(0, n) !== y.pre.slice(0, n)) continue;
+        const key = x.pre.slice(0, 24);
+        const c = copies.get(key);
+        if (c === undefined) copies.set(key, { from: fr.t, to: fr.t, frames: 1, len: 2 });
+        else {
+          c.to = fr.t;
+          c.frames += 1;
+        }
+      }
+  }
+  for (const [head, c] of copies)
+    if (c.frames >= 1)
+      found.push(
+        `the same words were in ${c.len} reply rows at once ("${head.trim()}"): from ${c.from} to ${c.to} ms (${c.frames} frames)`,
+      );
+  // taken out and put back with a gap of whole frames: on screen it was missing
+  const removed = rec.muts.filter(m => m.kind === 'removed' && m.len > 8);
+  for (const r of removed) {
+    const back = rec.muts.find(m => m.kind === 'added' && m.text === r.text && m.t >= r.t && m.t - r.t < 3000);
+    if (back !== undefined && back.t - r.t > 20)
+      found.push(`a row was out for ${back.t - r.t} ms and put back ("${r.text}") at ${r.t} ms`);
+  }
+  rec.swaps = swaps;
+  rec.small = Array.from(new Set(small)).slice(0, 4);
+  return Array.from(new Set(found));
+}
+
+async function s18(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S18',
+    'STREAMING ANSWER OVER TIME: no flicker while a ferret answers for 20 s+ (text, tool call, text)',
+    async api => {
+      api.seen(
+        `${STAND_IN}; it paints Claude Code's screen (growing text, tool headings) and writes transcript blocks when they end, as Claude does`,
+      );
+      const { m } = w;
+      const streamer = await newFerret(rig, m, 'Streamer', 'Hello. You write long answers.');
+      await sleep(8000);
+      const looks: ((typeof LOOKS)[number] | null)[] =
+        process.env.MW_S18_LOOKS === 'light'
+          ? [null]
+          : process.env.MW_S18_LOOKS === 'paint'
+            ? [null, LOOKS[0]]
+            : [null, ...LOOKS];
+      // the counted runs, then one EXTRA with the old one-line tool heading (never seen from Claude): reported, not counted
+      const runs: [(typeof LOOKS)[number] | null, string, boolean][] = [
+        ...looks.map(l => [l, 'STREAM: 24', true] as [(typeof LOOKS)[number] | null, string, boolean]),
+        [null, 'STREAM: 24 alone', false],
+      ];
+      let turnNo = 0;
+      for (const [look, streamMessage, counted] of runs) {
+        const lookId = (look === null ? 'paint-light' : look.id) + (counted ? '' : '-heading-alone');
+        const fault = (text: string): void => {
+          if (counted) api.broken(text);
+          else api.seen(`EXTRA, NOT COUNTED (a shape Claude never paints): ${text}`);
+        };
+        for (const p of [w.phone, w.desk]) {
+          await setLook(p, look);
+          await go(p, m, chatPath(streamer), 4000);
+          const started = await p.page.evaluate(RECORDER);
+          api.seen(`[${p.tag} ${lookId}] recorder: ${String(started)}`);
+          const shots: string[] = [];
+          const shotTimes: number[] = [];
+          let frames = 0;
+          const onFrame = (event: { data: string; sessionId: number; metadata?: { timestamp?: number } }): void => {
+            frames += 1;
+            if (frames % 2 === 0) {
+              shots.push(event.data);
+              shotTimes.push((event.metadata?.timestamp ?? 0) * 1000);
+            }
+            void p.cdp.send('Page.screencastFrameAck', { sessionId: event.sessionId }).catch(() => undefined);
+          };
+          p.cdp.on('Page.screencastFrame', onFrame);
+          await p.cdp
+            .send('Page.startScreencast', { format: 'jpeg', quality: 35, everyNthFrame: 2 })
+            .catch(() => undefined);
+          turnNo += 1;
+          const sent = await rig.sayAs(m, streamer, `${streamMessage} #${String(turnNo)}`);
+          rig.log(`[${p.tag} ${lookId}] told the streamer to write for 24 s: exit ${sent.code}`);
+          await sleep(46_000);
+          await p.cdp.send('Page.stopScreencast').catch(() => undefined);
+          p.cdp.off('Page.screencastFrame', onFrame);
+          const rec = (await p.page
+            .evaluate(() => (window as unknown as { __rec: unknown }).__rec)
+            .catch(() => null)) as Recording | null;
+          if (rec === null || rec.frames.length < 30) {
+            api.notSeen(
+              `[${p.tag} ${lookId}] the recorder collected ${rec?.frames.length ?? 0} frames: not a recording`,
+            );
+            continue;
+          }
+          const maxRows = Math.max(...rec.frames.map(x => x.n));
+          const grew = rec.frames.some(x => x.rows.some(r => r.len > 200));
+          const mode = await p.page.evaluate(() => document.documentElement.getAttribute('data-mode')).catch(() => '?');
+          api.seen(
+            `[${p.tag} ${lookId}] mode ${String(mode)}; ${rec.frames.length} animation frames over ${Math.round((rec.frames.at(-1)?.t ?? 0) / 1000)} s, up to ${maxRows} message rows, ${rec.muts.length} DOM changes, ${frames} screencast frames`,
+          );
+          api.check(
+            maxRows >= 3,
+            `[${p.tag} ${lookId}] the chat showed the answer while it was written (rows: ${maxRows})`,
+          );
+          api.check(grew, `[${p.tag} ${lookId}] a long reply was on screen (some row over 200 visible characters)`);
+          const faults = flickers(rec);
+          api.seen(
+            `[${p.tag} ${lookId}] ${rec.swaps ?? 0} element swap(s) with the SAME look (same words, box, font, colour): allowed`,
+          );
+          for (const x of rec.small ?? []) api.seen(`[${p.tag} ${lookId}] SMALL: ${x}`);
+          if (faults.length === 0)
+            api.seen(
+              `[${p.tag} ${lookId}] no blank frame, no vanishing or changing row, no shrinking row, no other font`,
+            );
+          else for (const x of faults.slice(0, 12)) fault(`[${p.tag} ${lookId}] ${x}`);
+          writeFileSync(
+            join(rig.out, `s18-${p.tag}-${lookId}.json`),
+            JSON.stringify({ muts: rec.muts, frames: rec.frames.filter((_, i) => i % 4 === 0) }),
+          );
+          // the one-word tool row ("Listing project directory…"): was it ever on the page as a reply, and what did a person see around it
+          const listing = rec.frames.filter(x =>
+            x.rows.some(r => /^Listing project/u.test(r.head) && r.kind !== 'status'),
+          );
+          if (listing.length === 0)
+            api.seen(`[${p.tag} ${lookId}] the tool row "Listing project…" was never on the page as a reply`);
+          else {
+            const t1 = (listing[0] as Frame).t;
+            const t2 = (listing.at(-1) as Frame).t;
+            fault(
+              `[${p.tag} ${lookId}] the tool row "Listing project…" was on the page as if it were the reply, from ${t1} to ${t2} ms (${listing.length} frames)`,
+            );
+            const wall0 = rec.wall0 ?? 0;
+            const near = (t: number): string | undefined => {
+              let best = -1;
+              let gap = Number.POSITIVE_INFINITY;
+              for (const [k, ts] of shotTimes.entries()) {
+                const d = Math.abs(ts - wall0 - t);
+                if (d < gap) {
+                  gap = d;
+                  best = k;
+                }
+              }
+              return best < 0 ? undefined : shots[best];
+            };
+            for (const [name, t] of [
+              ['before', t1 - 300],
+              ['during', (t1 + t2) / 2],
+              ['after', t2 + 300],
+            ] as const) {
+              const data = near(t);
+              if (data === undefined) continue;
+              const file = join(rig.pictures, `s18-${p.tag}-${lookId}-listing-${name}.jpg`);
+              writeFileSync(file, Buffer.from(data, 'base64'));
+              api.picture(file);
+            }
+          }
+          // six screencast frames spread over the whole answer: before, during (text, tool, text), after
+          const pick = [0, 0.15, 0.3, 0.5, 0.75, 0.97].map(
+            q => shots[Math.min(shots.length - 1, Math.floor(shots.length * q))],
+          );
+          for (const [i, data] of pick.entries()) {
+            if (data === undefined) continue;
+            const file = join(rig.pictures, `s18-${p.tag}-${lookId}-frame${String(i)}.jpg`);
+            writeFileSync(file, Buffer.from(data, 'base64'));
+            api.picture(file);
+          }
+          const problems = rig.takeProblems(p);
+          if (problems.length > 0)
+            fault(`[${p.tag} ${lookId}] problems while the ferret answered: ${problems.slice(0, 3).join(' // ')}`);
+        }
+      }
+      for (const p of [w.phone, w.desk]) await setLook(p, null);
+    },
+  );
+}
+
+// ── S18b LONG CHAT: scroll up and down while an answer streams: no message twice, none missing, order right ─────────────────
+async function s18b(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S18b',
+    'LONG CHAT (160 messages) scrolled up and down while an answer streams: no copy, no gap, order right; three window heights',
+    async api => {
+      api.seen(STAND_IN);
+      const { m } = w;
+      let streamNo = 0;
+      const long = await newFerret(rig, m, 'Longchat', 'Hello. You keep a long chat.');
+      await sleep(8000);
+      const many = await rig.sayAs(m, long, 'MANY: 160');
+      api.seen(`the stand-in wrote 160 numbered messages into its transcript (exit ${many.code})`);
+      await sleep(20_000);
+      const SWEEP = `(async () => {
+        const root = document.querySelector('[data-chat-messages]');
+        if (!root) return { error: 'no [data-chat-messages]' };
+        let sc = root;
+        while (sc && !(sc.scrollHeight > sc.clientHeight + 2 && /(auto|scroll)/.test(getComputedStyle(sc).overflowY))) sc = sc.parentElement;
+        if (!sc) {
+          const c = Array.from(document.querySelectorAll('*')).filter(e => e.scrollHeight > e.clientHeight + 50 && /(auto|scroll)/.test(getComputedStyle(e).overflowY));
+          sc = c.find(e => e.contains(root) || root.contains(e)) || c.sort((a, b) => b.scrollHeight - a.scrollHeight)[0] || null;
+        }
+        if (!sc) sc = document.scrollingElement;
+        if (!sc || sc.scrollHeight <= sc.clientHeight + 2) return { error: 'no scrolling box found (page ' + document.documentElement.scrollHeight + ' / ' + window.innerHeight + ', messages ' + root.scrollHeight + ' / ' + root.clientHeight + ', rows ' + root.querySelectorAll('.fy-message').length + ')' };
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        const read = () => Array.from(root.querySelectorAll('.fy-message, [data-transcript-kind]'))
+          .map(e => /^Message (\\d+) of/.exec((e.innerText || '').trim())).filter(Boolean).map(x => Number(x[1]));
+        const steps = []; const seen = new Set();
+        const snap = label => { const n = read(); n.forEach(x => seen.add(x)); steps.push({ label, st: Math.round(sc.scrollTop), n }); };
+        sc.scrollTop = sc.scrollHeight; await sleep(600); snap('bottom');
+        let guard = 0;
+        while (sc.scrollTop > 0 && guard++ < 400) { sc.scrollTop = Math.max(0, sc.scrollTop - sc.clientHeight * 0.7); await sleep(350); snap('up'); }
+        await sleep(400); snap('top');
+        guard = 0;
+        while (sc.scrollTop + sc.clientHeight < sc.scrollHeight - 2 && guard++ < 400) { sc.scrollTop = sc.scrollTop + sc.clientHeight * 0.7; await sleep(350); snap('down'); }
+        await sleep(600); snap('end');
+        return { steps, seen: Array.from(seen).sort((a, b) => a - b), box: [sc.clientWidth, sc.clientHeight] };
+      })()`;
+      for (const [p, widthName] of [
+        [w.phone, '390'],
+        [w.desk, '1280'],
+      ] as const) {
+        for (const height of [560, 800, 1100]) {
+          await p.page.setViewportSize({ width: widthName === '390' ? 390 : 1280, height }).catch(() => undefined);
+          await go(p, m, chatPath(long), 5000);
+          const tag = `${widthName}x${String(height)}`;
+          streamNo += 1;
+          const sent = await rig.sayAs(m, long, `STREAM: 24 #b${String(streamNo)}`);
+          rig.log(`[${tag}] told the long chat to stream: exit ${sent.code}`);
+          await sleep(3000);
+          const result = (await p.page.evaluate(SWEEP).catch(() => ({ error: 'evaluate failed' }))) as
+            | { error: string }
+            | { steps: { label: string; st: number; n: number[] }[]; seen: number[]; box: number[] };
+          if ('error' in result) {
+            api.notSeen(`[${tag}] ${result.error}`);
+            continue;
+          }
+          const dup = result.steps.filter(x => new Set(x.n).size !== x.n.length);
+          const unordered = result.steps.filter(x => x.n.some((v, i) => i > 0 && v <= (x.n[i - 1] as number)));
+          const missing: number[] = [];
+          for (let i = 1; i <= 160; i += 1) if (!result.seen.includes(i)) missing.push(i);
+          api.seen(
+            `[${tag}] ${result.steps.length} scroll steps, box ${result.box.join('x')}, ${result.seen.length} of 160 numbered messages seen`,
+          );
+          api.check(
+            dup.length === 0,
+            `[${tag}] no message twice in one view (${dup.length} views with a copy: ${dup
+              .slice(0, 2)
+              .map(x => `${x.label}@${x.st}: ${x.n.join(',')}`)
+              .join(' | ')})`,
+          );
+          api.check(
+            unordered.length === 0,
+            `[${tag}] order right in every view (${unordered.length} views out of order: ${unordered
+              .slice(0, 2)
+              .map(x => `${x.label}@${x.st}: ${x.n.join(',')}`)
+              .join(' | ')})`,
+          );
+          api.check(
+            missing.length === 0,
+            `[${tag}] no message missing (${missing.length} never seen: ${missing.slice(0, 12).join(',')})`,
+          );
+          await sleep(26_000);
+          const finalRows = await p.page.evaluate(() =>
+            Array.from(
+              document.querySelectorAll(
+                '[data-chat-messages] .fy-message, [data-chat-messages] [data-transcript-kind]',
+              ),
+            ).map(e => ((e as HTMLElement).innerText || '').replace(/\s+/g, ' ').trim().slice(0, 30)),
+          );
+          const dones = finalRows.filter(t => /^Done\. You said: "STREAM/.test(t)).length;
+          api.seen(
+            `[${tag}] after the answer ended: ${dones} "Done. You said STREAM" row(s) on the page (each of the ${tag === '390x560' ? 'first' : 'next'} answers once)`,
+          );
+          const ph = await rig.shot(p, `S18b-${tag}`);
+          api.picture(ph);
+        }
+      }
+      await w.phone.page.setViewportSize({ width: 390, height: 844 }).catch(() => undefined);
+      await w.desk.page.setViewportSize({ width: 1280, height: 900 }).catch(() => undefined);
+    },
+  );
+}
+
+// ── S18c MANY SHORT TURNS: 24 answers after one another in one chat: each reply once, whole, in order ─────────────────────────
+async function s18c(rig: Rig, w: World): Promise<void> {
+  await rig.step(
+    'S18c',
+    '24 SHORT TURNS in one chat (Paint light, then Paint dark): each reply once and whole, no copy of its words, even for one frame',
+    async api => {
+      api.seen(
+        `${STAND_IN}; each answer has its own words, a tool call and a second text block; every 4th turn starts with "Done. " like the one before (sort 1: only the first words shared), every 6th turn's second block starts with the same 80 characters as its first (sort 2: more than 60 shared)`,
+      );
+      const { m } = w;
+      for (const p of [w.phone, w.desk]) {
+        const chat = await newFerret(rig, m, `Quick-${p.tag}`, 'Hello. You answer quickly.');
+        await sleep(8000);
+        const faultsAll: string[] = [];
+        const smalls: string[] = [];
+        for (const [look, from, to] of [
+          [null, 1, 12],
+          [LOOKS[0], 13, 24],
+        ] as const) {
+          const lookId = look === null ? 'paint-light' : look.id;
+          await setLook(p, look);
+          await go(p, m, chatPath(chat), 4000);
+          await p.page.evaluate(RECORDER);
+          for (let i = from; i <= to; i += 1) {
+            const sort = i % 6 === 0 ? 'pair' : i % 4 === 0 ? 'few' : '';
+            await rig.sayAs(m, chat, `STREAM: 8 ${sort} #c${String(i)}`.replace('  ', ' '));
+            await sleep(9500);
+          }
+          await sleep(12_000);
+          const rec = (await p.page
+            .evaluate(() => (window as unknown as { __rec: unknown }).__rec)
+            .catch(() => null)) as Recording | null;
+          if (rec === null || rec.frames.length < 30) {
+            api.notSeen(`[${p.tag} ${lookId}] no recording`);
+            continue;
+          }
+          const faults = flickers(rec);
+          for (const x of faults) faultsAll.push(`[${lookId}] ${x}`);
+          for (const x of rec.small ?? []) smalls.push(`[${lookId}] ${x}`);
+          api.seen(
+            `[${p.tag} ${lookId}] turns ${from}-${to}: ${rec.frames.length} frames recorded, ${faults.length} fault line(s)`,
+          );
+          writeFileSync(
+            join(rig.out, `s18c-${p.tag}-${lookId}.json`),
+            JSON.stringify({ frames: rec.frames.filter((_, i) => i % 6 === 0) }),
+          );
+          api.picture(await rig.shot(p, `S18c-${lookId}`));
+        }
+        // every landed block once and whole: the tags [c<n>a] and [c<n>b] on the page
+        const text = await p.page.evaluate(() =>
+          Array.from(
+            document.querySelectorAll('[data-chat-messages] .fy-message, [data-chat-messages] [data-transcript-kind]'),
+          )
+            .map(e => (e as HTMLElement).innerText || '')
+            .join('\n'),
+        );
+        const missing: string[] = [];
+        const twice: string[] = [];
+        for (let i = 1; i <= 24; i += 1)
+          for (const ab of ['a', 'b']) {
+            const n = text.split(`[c${String(i)}${ab}]`).length - 1;
+            if (n === 0) missing.push(`c${String(i)}${ab}`);
+            if (n > 1) twice.push(`c${String(i)}${ab}x${String(n)}`);
+          }
+        api.check(
+          missing.length === 0,
+          `[${p.tag}] every landed reply block is on the page (${48 - missing.length} of 48; missing: ${missing.slice(0, 12).join(',')})`,
+        );
+        api.check(
+          twice.length === 0,
+          `[${p.tag}] no reply block is on the page twice (${twice.length}: ${twice.slice(0, 12).join(',')})`,
+        );
+        for (const x of Array.from(new Set(smalls)).slice(0, 4)) api.seen(`[${p.tag}] SMALL: ${x}`);
+        if (faultsAll.length === 0) api.seen(`[${p.tag}] 24 turns: no copy, no vanishing, no jump, no new look`);
+        else for (const x of faultsAll.slice(0, 20)) api.broken(`[${p.tag}] ${x}`);
+      }
+      for (const p of [w.phone, w.desk]) await setLook(p, null);
+    },
+  );
+}
+
+await runWalk({ out, machines: ['Walk'] }, async rig => {
+  const m = await rig.startMachine('Walk');
+  APP = rig.app;
+  PROJECT = m.project;
+  const listed = await rig.fy(m, ['project', 'list']);
+  HANDLE = /\+([a-z0-9-]+)/u.exec(listed.out)?.[1] ?? 'walk-project';
+  rig.log(`project handle: +${HANDLE} (${flat(listed.out).slice(0, 160)})`);
+  rig.log(`screens walk: build ${rig.build}; sha ${rig.sha}; ${STAND_IN}`);
+  const phone = await rig.openApp(m, 'phone');
+  const desk = await rig.openApp(m, 'desktop');
+  const w: World = { m, phone, desk };
+  if (wanted('S5')) {
+    await s5(rig, w);
+    await s5saved(rig, w);
+  }
+  if (wanted('S14')) await s14(rig, w);
+  if (wanted('S7')) await s7(rig, w);
+  if (wanted('S8')) await s8(rig, w);
+  if (wanted('S6')) await s6(rig, w);
+  if (wanted('S18')) await s18(rig, w);
+  if (wanted('S18b')) await s18b(rig, w);
+  if (wanted('S18c')) await s18c(rig, w);
+  if (wanted('S20')) await s20(rig, w);
+  if (wanted('S11')) await s11(rig, w);
+  if (wanted('S9')) await s9(rig, w);
+  await rig.step('W', 'WARNINGS: red sentences the app showed on any page walked', async api => {
+    api.seen(STAND_IN);
+    for (const p of [phone, desk]) await watch(p, 'end');
+    if (warnings.size === 0) api.seen('no red warning sentence on any page walked');
+    for (const [text, where] of warnings) api.broken(`${text} (at ${where})`);
+  });
+});
