@@ -530,6 +530,20 @@ describe('fy plugin on|off writes plugins.yaml and restarts the daemon', () => {
     const install = world({});
     should(await runFy(['plugin', 'add', './x'], install.world)).equal(69);
   });
+
+  it('refuses to turn topics off, in one sentence, and writes nothing; turning them on is not refused', async () => {
+    const off = world({ 'GET /v1/config/file': [FILE('')] });
+    should(await runFy(['plugin', 'off', 'topics'], off.world)).equal(1);
+    should(off.io.stderr()).containEql(
+      'Topics cannot be turned off yet: Agenda and Board still read them, and this switch opens once they work without them.',
+    );
+    should(puts(off.transport)).have.length(0);
+    should(off.restarts).deepEqual([]);
+    const on = world({ 'GET /v1/config/file': [FILE('plugins:\n  topics: off\n')], 'PUT /v1/config/file': [APPLIED] }, [
+      'topics',
+    ]);
+    should(await runFy(['plugin', 'on', 'topics'], on.world)).equal(0);
+  });
 });
 
 describe('fy daemon status says why Board and Agenda are off, from what plugins.yaml says', () => {
