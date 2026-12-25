@@ -182,8 +182,11 @@ export const toldEarlier = (id: TaskId, room: string, item: OwnItem): boolean =>
 const RESULT = 'result:';
 /** One item per finish: a job that was opened again and finished again has a new result. */
 export const resultEntry = (id: TaskId, finish: Finish): string => `${RESULT}${id}:${String(Date.parse(finish.at))}`;
+/** The item that comes back when an answer to a result reached nobody; one per answer. */
+export const unheardEntry = (id: TaskId, finish: Finish | undefined, answerId: string): string =>
+  `${finish === undefined ? `${RESULT}${id}:0` : resultEntry(id, finish)}:${answerId.replace(/[^A-Za-z0-9]/gu, '').slice(0, 40)}`;
 export const parseResultEntry = (entry: string): TaskId | undefined =>
-  /^result:([A-Za-z0-9]+):[0-9]+$/u.exec(entry)?.[1] as TaskId | undefined;
+  /^result:([A-Za-z0-9]+):[0-9]+(?::[A-Za-z0-9]*)?$/u.exec(entry)?.[1] as TaskId | undefined;
 
 /** What the ferret said last: with its done, else in the chat (`last`), else as the reason of its move. */
 export const closingWords = (task: Pick<Task, 'history'>, finish: Finish, last: string | undefined): string => {

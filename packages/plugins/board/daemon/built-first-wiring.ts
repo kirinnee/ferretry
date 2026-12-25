@@ -77,6 +77,7 @@ export interface BuiltFirstNeeds {
   readonly note: (id: TaskId, text: string, requestId: string) => Promise<void>;
   /** Whether the ferret was stopped, so the words were not delivered: `'stopped'`. */
   readonly tell: (ferret: string, text: string, key: string, about: AlertAbout) => Promise<'stopped' | undefined>;
+  readonly deaf?: ResultNeeds['deaf'];
   readonly warn: (message: string) => void;
 }
 
@@ -240,9 +241,8 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
   /** The other end of a job: the one item that tells the owner it is finished. */
   const results = resultWiring({
     ...{ store: needs.store, ferrets: needs.ferrets, tail: needs.tail, warn: needs.warn },
-    tell: async (ferret, text, key, about) => {
-      await needs.tell(ferret, text, key, about);
-    },
+    tell: needs.tell,
+    ...(needs.deaf === undefined ? {} : { deaf: needs.deaf }),
     now: () => needs.kernel.clock.nowMs(),
     standing: needs.standing,
     find: needs.asks,

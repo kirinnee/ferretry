@@ -343,7 +343,11 @@ const rig = (task: Task | undefined = job()) => {
           return true;
         },
       },
-      tell: async (_task, text) => void world.told.push(text),
+      tell: async (_task, text) => {
+        world.told.push(text);
+        return undefined;
+      },
+      unheard: async () => undefined,
       warn: message => void world.warned.push(message),
     });
   return { world, service: make(), make };
