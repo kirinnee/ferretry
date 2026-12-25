@@ -38,7 +38,8 @@ function register({
           ? {}
           : { endpoint: settings.endpoint, hosts: [new URL(settings.endpoint).hostname] }),
       }),
-    decisionsOnItsWay: () => stop?.onItsWay() ?? 0,
+    // The stop is built below, from the asker this object builds: asked for later, never now.
+    spend: { claim: async chars => await stop.claim(chars) },
     redactor: maskedRedactor(kernel.redaction),
     state: new StateWardenStateStore(kernel.state, late.leadMemory),
     config: configStore,
@@ -49,7 +50,6 @@ function register({
   const stop = new SpendStop({
     day: async () => await stuckAsker.day(),
     write: async costUsd => await late.loop.exclusive(async () => await stuckAsker.noteSpend(costUsd)),
-    others: () => stuckAsker.onItsWay(),
   });
   // ONE daily dollar stop for every ask to Jev: the decision API (Work's waits, the command prompts) asks through the same day's dollars.
   // It does not wait for the sweep's section: the cost is counted at once and stored when the section is free (`spend-stop.ts`).
