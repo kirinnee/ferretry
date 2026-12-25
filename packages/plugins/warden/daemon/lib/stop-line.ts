@@ -11,7 +11,7 @@ import { isTerminalStatus, type WardenSessionView } from './types.ts';
 const MAX_GENERATIONS = 16;
 
 /** A ferret's name for a person: its callsign, else its bare id. */
-export const ferretNameOf = (view: WardenSessionView): string => view.config.teammate ?? view.config.id;
+export const ferretNameOf = (view: WardenSessionView): string => (view.config.teammate || view.config.id).slice(0, 80);
 
 /** What a ferret is, to the ladder: only a `ready` one is asked. */
 export function parentStateOf(view: WardenSessionView, inThisStop: ReadonlySet<string>): StopParentState {

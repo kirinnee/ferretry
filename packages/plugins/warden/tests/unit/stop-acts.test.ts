@@ -1,6 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { StopSchema, type StopInput } from '../../contract/stops.ts';
-import { endOwnStop, ownStopOf, recordOwnStop, type OwnStopPorts } from '../../daemon/lib/stop-acts.ts';
+import {
+  endOwnStop,
+  notRestartedWords,
+  ownStopOf,
+  recordOwnStop,
+  type OwnStopPorts,
+} from '../../daemon/lib/stop-acts.ts';
 
 const NOW = Date.parse('2026-12-24T20:00:00.000Z');
 
@@ -52,12 +58,33 @@ describe('the Warden’s own stops as open points', () => {
       'Worker',
       NOW,
     );
-    expect(died.stop.sentence).toBe('Worker died because it ran out of memory; the Warden did not start it again.');
+    expect(died.stop.sentence).toBe('Worker died because it ran out of memory');
     // told again at the next look, it is the same point
     expect(died.key).toBe('warden:died:w1:death-1');
     expect(ownStopOf({ ferret: 'w1', kind: 'died', reason: 'x', onceKey: 'death-1' }, 'Worker', NOW + 60_000).key).toBe(
       died.key,
     );
+  });
+  test('say why a ferret that died was not started again, in words', () => {
+    for (const code of [
+      'hourly_cap',
+      'breaker_open',
+      'cooldown',
+      'too_old',
+      'held_too_long',
+      'parent_stopped',
+      'crash_repeat',
+      'lease_held',
+      'switched_off',
+      'revive_off',
+      'resume_not_allowed',
+    ])
+      expect(notRestartedWords({ code }).length).toBeGreaterThan(10);
+    expect(notRestartedWords({ code: 'refused', reason: 'its folder is gone' })).toBe('its folder is gone');
+    expect(notRestartedWords({ code: 'refused' })).toBe('the start was refused');
+    expect(notRestartedWords({ code: 'something_new' })).toBe('the start was refused');
+    const own = ownStopOf({ ferret: 'w1', kind: 'died', reason: 'x', canDo: ['look at it'] }, 'Worker', NOW);
+    expect(own.stop.canDo).toEqual(['look at it']);
   });
   test('are written before the act, with the callsign, or the id when the callsign cannot be read', async () => {
     const rig = ports();

@@ -7,6 +7,7 @@ import {
   EMPTY_STOPS,
   isLive,
   markAsked,
+  isolateBadPoints,
   markPassedOver,
   parseStopsMemory,
   planLadder,
@@ -22,6 +23,7 @@ import {
 } from '../../daemon/lib/stop-points.ts';
 import type { WardenSessionView } from '../../daemon/lib/types.ts';
 import { session } from './sweep-harness.ts';
+import { StopsFileSchema } from '../../contract/stops-state.ts';
 
 const MIN = 60_000;
 const T0 = Date.parse('2026-12-24T20:00:00.000Z');
@@ -582,6 +584,8 @@ interface Rig {
   fail: {
     ask?: boolean;
     mask?: boolean;
+    strict?: boolean;
+    item?: 'closed' | 'unread';
     write?: boolean;
     emit?: boolean;
     list?: boolean;
@@ -618,6 +622,10 @@ function rig(fleet: ReadonlyMap<string, WardenSessionView> = LINE): Rig {
       if (state.fail.list === true) throw new Error('agenda down');
       listed.push(stops.map(each => ({ number: each.number, line: each.line })));
     },
+    ownerItem: async () => {
+      if (state.fail.item === 'unread') throw new Error('unreadable');
+      return { raised: true, open: state.fail.item !== 'closed' };
+    },
     cardOpen: async () => {
       if (state.fail.card === 'unread') throw new Error('unreadable');
       return state.fail.card === 'open';
@@ -640,6 +648,8 @@ function rig(fleet: ReadonlyMap<string, WardenSessionView> = LINE): Rig {
       read: async () => store.memory,
       write: async memory => {
         if (state.fail.write === true) throw new Error('disk full');
+        if (state.fail.strict === true && !StopsFileSchema.safeParse(memory).success)
+          throw new Error('refused by the store');
         store.writes += 1;
         store.memory = memory;
       },
@@ -658,6 +668,56 @@ function rig(fleet: ReadonlyMap<string, WardenSessionView> = LINE): Rig {
     store,
   }) as Rig;
 }
+
+describe('a line of many parents', () => {
+  const chain = (count: number, name: (index: number) => string) =>
+    fleetOf(
+      { id: 'worker', parent: 'p0', status: 'stopped' },
+      { id: 'other', parent: 'lead' },
+      { id: 'lead', teammate: 'Lead' },
+      ...Array.from({ length: count }, (_, index) => ({
+        id: `p${String(index)}`,
+        ...(index + 1 < count ? { parent: `p${String(index + 1)}` } : {}),
+        status: 'stopped' as const,
+        teammate: name(index),
+      })),
+    );
+  test('keeps the first ten and every point writable, whatever the line: one stop does not hold another', () => {
+    const second = open(
+      { key: 'second', ferrets: [{ id: 'other', name: 'other' }], sentence: 'other was stuck.' },
+      open(),
+    );
+    const plan = planLadder(
+      second,
+      lookOf(
+        chain(12, index => `Parent ${String(index)}`),
+        T0 + MIN,
+      ),
+    );
+    expect(StopsFileSchema.safeParse(plan.memory).success).toBe(true);
+    const long = plan.memory.points['warden:stuck:worker']!;
+    expect(long).toMatchObject({ state: 'needs-owner' });
+    expect(long.needsOwner).toMatchObject({ by: 'nobody-can' });
+    expect(plan.questions.map(question => question.parent.id)).toEqual(['lead']);
+  });
+  test('holds one entry per parent, with its newest state, not one per state', () => {
+    const plan = planLadder(
+      open(),
+      lookOf(
+        chain(12, () => 'Lead the same'),
+        T0 + MIN,
+      ),
+    );
+    expect(point(plan.memory).needsOwner).toEqual({
+      by: 'nobody-can',
+      passedOver: [{ name: 'Lead the same', state: 'stopped' }],
+    });
+  });
+  test('cuts a long name so no write is refused', () => {
+    expect(ferretNameOf(fleetOf({ id: 'a', teammate: 'x'.repeat(200) }).get('a')!)).toHaveLength(80);
+  });
+  const point = (memory: StopsMemory) => memory.points['warden:stuck:worker']!;
+});
 
 describe('the service', () => {
   test('writes the point before the act, masked, and answers the same number twice', async () => {
@@ -717,7 +777,7 @@ describe('the service', () => {
     await r.service.tick();
     expect(r.asked).toHaveLength(1);
     expect(r.asked[0]?.parent).toBe('lead');
-    expect(r.asked[0]?.message).toContain('Lead: 2 stops to take over.');
+    expect(r.asked[0]?.message).toContain('Lead: 2 stops need your answer.');
     expect(r.asked[0]?.message).toContain('*** stopped it');
     expect(r.asked[0]?.message).toContain('fy warden ack 1 2 "<what happens now>"');
     expect(r.asked[0]?.sendId).toMatch(/^warden-stop-[0-9a-f]{64}$/u);
@@ -838,7 +898,7 @@ describe('the service', () => {
     await r.service.tick();
     expect(r.asked).toEqual([]);
     expect(r.listed.at(-1)).toHaveLength(2);
-    expect(r.listed.at(-1)?.[0]?.line).toContain('worker was stopped by Warden: worker was stuck for an hour.');
+    expect(r.listed.at(-1)?.[0]?.line).toContain('worker was stuck for an hour.');
     expect(r.listed.at(-1)?.[1]?.line).toContain('the nightly loop was paused by Loops');
     expect(r.listed.at(-1)?.[1]?.line).toContain('it has no parent to ask');
     expect(r.needs.map(each => each.key)).toEqual(['warden:stuck:worker', 'two']);
@@ -890,6 +950,102 @@ describe('the service', () => {
     ordinary.fail.ask = false;
     await ordinary.service.tick();
     expect(ordinary.asked.map(each => each.parent)).toEqual(['lead']);
+  });
+  test('Mark as done on the owner item answers its stops as the owner: they are not asked again and do not come back', async () => {
+    const r = rig(fleetOf({ id: 'worker', status: 'stopped' }));
+    await r.service.report(stopOf());
+    r.clock.now = T0 + MIN;
+    await r.service.tick();
+    expect(r.listed.at(-1)).toHaveLength(1);
+    // the item cannot be read: nothing is decided
+    r.fail.item = 'unread';
+    await r.service.tick();
+    expect(parseStopsMemory(r.store.memory).points['warden:stuck:worker']?.state).toBe('needs-owner');
+    // the owner closes it
+    r.fail.item = 'closed';
+    await r.service.tick();
+    expect(parseStopsMemory(r.store.memory).points['warden:stuck:worker']).toMatchObject({
+      state: 'acked',
+      by: 'owner',
+      byName: 'you',
+      words: 'you closed the item',
+    });
+    expect(r.listed.at(-1)).toEqual([]);
+    // only a stop that was LISTED is answered by it: a new one is not
+    await r.service.report(stopOf({ key: 'second' }));
+    await r.service.tick();
+    expect(parseStopsMemory(r.store.memory).points['second']?.state).toBe('needs-owner');
+    // the Warden's old message for a finished ferret stays quiet only where its point exists
+    expect(await r.service.hasPoint('warden:stuck:worker')).toBe(true);
+    expect(await r.service.hasPoint('warden:finished:worker:')).toBe(false);
+  });
+  test('the next one up sees why the one before passed the stop up', async () => {
+    const r = rig();
+    await r.service.report(stopOf());
+    r.clock.now = T0 + MIN;
+    await r.service.tick();
+    await r.service.ack(
+      { numbers: [1], outcome: 'needs-owner', words: 'only you can raise it' },
+      { kind: 'ferret', id: 'lead' },
+    );
+    expect(
+      await r.service.ack({ numbers: [1], outcome: 'needs-owner', words: 'again' }, { kind: 'ferret', id: 'lead' }),
+    ).toMatchObject({
+      passedUp: [1],
+    });
+    r.clock.now = T0 + 2 * MIN;
+    await r.service.tick();
+    expect(r.asked.at(-1)?.parent).toBe('boss');
+    expect(r.asked.at(-1)?.message).toContain('Lead passed it up: "again"');
+  });
+  test('a stored point the schema refuses is read as a point for the owner alone, and the others are kept', () => {
+    const both = open({ key: 'second', sentence: 'worker was stuck again.' }, open());
+    const bad = both.points['warden:stuck:worker']!;
+    const names = Array.from({ length: 11 }, (_, index) => ({
+      name: `parent ${String(index)}`,
+      state: 'ended' as const,
+    }));
+    const raw = { ...both, points: { ...both.points, 'warden:stuck:worker': { ...bad, passedOver: names } } };
+    const read = parseStopsMemory(raw);
+    expect(read.points['warden:stuck:worker']).toMatchObject({ state: 'needs-owner', needsOwner: { by: 'no-parent' } });
+    expect(read.points['second']?.state).toBe('open');
+    expect(read.next).toBe(both.next);
+    // nothing readable at all is the empty file; a point that cannot be cut down is dropped, the rest stays
+    expect(parseStopsMemory('rubbish')).toEqual(EMPTY_STOPS);
+    expect(parseStopsMemory({ ...raw, points: null })).toEqual(EMPTY_STOPS);
+    const hopeless = parseStopsMemory({ ...both, points: { ...both.points, junk: { number: 'x' } } });
+    expect(Object.keys(hopeless.points)).toEqual(['warden:stuck:worker', 'second']);
+    // the write isolates what the store would refuse, and keeps what it would not
+    const worse = {
+      ...both,
+      points: { ...both.points, 'warden:stuck:worker': { ...bad, passedOver: names } },
+    } as never;
+    expect(isolateBadPoints(worse, T0).points['warden:stuck:worker']).toMatchObject({ state: 'needs-owner' });
+    expect(isolateBadPoints(worse, T0).points['second']).toEqual(both.points['second']);
+  });
+  test('one point the store refuses goes to the owner alone: the others are still asked, and nothing is held', async () => {
+    const r = rig();
+    const first = open();
+    const both = open({ key: 'second', sentence: 'worker was stuck again.' }, first);
+    const bad = both.points['warden:stuck:worker']!;
+    const names = Array.from({ length: 11 }, (_, index) => ({
+      name: `parent ${String(index)}`,
+      state: 'ended' as const,
+    }));
+    r.store.memory = { ...both, points: { ...both.points, 'warden:stuck:worker': { ...bad, passedOver: names } } };
+    expect(StopsFileSchema.safeParse(r.store.memory).success).toBe(false);
+    r.fail.strict = true;
+    r.clock.now = T0 + MIN;
+    await r.service.tick();
+    const stored = StopsFileSchema.safeParse(r.store.memory);
+    expect(stored.success).toBe(true);
+    const points = parseStopsMemory(r.store.memory).points;
+    expect(points['warden:stuck:worker']).toMatchObject({ state: 'needs-owner', needsOwner: { by: 'no-parent' } });
+    expect(points['second']?.asked).toHaveLength(1);
+    expect(r.asked).toHaveLength(1);
+    expect(r.asked[0]?.message).toContain('stuck again');
+    // a point that is fine is not touched, and a memory with nothing refused is the same memory
+    expect(isolateBadPoints(both, T0)).toBe(both);
   });
   test('raises a plain item under the plugin card key only when the card is not open after two looks', async () => {
     const r = rig(fleetOf({ id: 'worker', status: 'stopped' }));

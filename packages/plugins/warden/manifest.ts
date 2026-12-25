@@ -180,8 +180,10 @@ export default definePlugin({
           { name: 'numbers', help: 'the number or numbers of the stops, then the words in quotes', variadic: true },
         ],
         options: [
-          { flag: '--needs-owner', help: 'the owner gets the item at once; the words say why' },
-          { flag: '--usd <amount>', help: 'with --needs-owner, a money stop: how much you ask for' },
+          {
+            flag: '--needs-owner',
+            help: 'you cannot take it: it goes UP to the next above, and the program raises the owner item when none is left; the words say why',
+          },
           { flag: '--json', help: 'print the answer instead of the sentence' },
         ],
       }),

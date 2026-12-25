@@ -30,6 +30,7 @@ import {
 } from '../../contract/stops.ts';
 import {
   EMPTY_STOPS,
+  StopPointSchema,
   StopsFileSchema,
   type StopAsked,
   type StopPoint,
@@ -48,7 +49,38 @@ export const STOP_POINTS_MAX = 500;
 /** The stored memory, or the empty one when it is missing or damaged: a damaged file is the narrower reading, no point is open. */
 export function parseStopsMemory(raw: unknown): StopsMemory {
   const parsed = StopsFileSchema.safeParse(raw);
-  return parsed.success ? parsed.data : EMPTY_STOPS;
+  if (parsed.success) return parsed.data;
+  // One point the schema refuses must not erase the others: each is read on its own, and a bad one goes to the owner alone.
+  const file = raw as { next?: unknown; points?: unknown } | null | undefined;
+  if (
+    typeof file !== 'object' ||
+    file === null ||
+    typeof file.points !== 'object' ||
+    file.points === null ||
+    typeof file.next !== 'number'
+  )
+    return EMPTY_STOPS;
+  const points: Record<string, StopPoint> = {};
+  for (const [key, each] of Object.entries(file.points)) {
+    const kept = StopPointSchema.safeParse(each);
+    if (kept.success) {
+      points[key] = kept.data;
+      continue;
+    }
+    const bad = each as { asked?: unknown; openedAt?: unknown };
+    const cut = StopPointSchema.safeParse({
+      ...(each as object),
+      asked: Array.isArray(bad.asked) ? bad.asked.slice(0, 3) : [],
+      passedOver: undefined,
+      state: 'needs-owner',
+      outcome: 'needs-owner',
+      needsOwner: { by: 'no-parent' },
+      at: bad.openedAt,
+    });
+    if (cut.success) points[key] = cut.data;
+  }
+  const salvaged = StopsFileSchema.safeParse({ format: 1, next: file.next, points });
+  return salvaged.success ? salvaged.data : EMPTY_STOPS;
 }
 
 const nowIso = (nowMs: number) => isoFromMs(nowMs) as StopPoint['openedAt'];
@@ -180,6 +212,42 @@ export interface LadderPlan {
   readonly questions: readonly StopQuestion[];
 }
 
+/** How many parents a point remembers it passed over (the stores and the owner's reason both hold at most this many). */
+const PASSED_OVER_MAX = 10;
+
+type PassedOver = NonNullable<StopPoint['passedOver']>;
+
+/**
+ * One entry PER PARENT, with its newest state; the first ten are kept. A line of sixteen generations, or one lead that changes its state
+ * again and again, can never make a write the store refuses (which would stop the ladder for every stop).
+ */
+function withPassed(list: PassedOver, entry: PassedOver[number]): PassedOver {
+  const at = list.findIndex(each => each.name === entry.name);
+  if (at >= 0) return list.map((each, index) => (index === at ? entry : each));
+  return list.length >= PASSED_OVER_MAX ? list : [...list, entry];
+}
+
+/**
+ * A point the store would refuse (whatever made it so) goes straight to the owner with the words "no parent", cut down to what always
+ * fits, so one bad point never holds the others: every point that is fine is kept as it is. `memory` itself when none is bad.
+ */
+export function isolateBadPoints(memory: StopsMemory, nowMs: number): StopsMemory {
+  let next = memory;
+  for (const point of Object.values(memory.points)) {
+    if (StopPointSchema.safeParse(point).success) continue;
+    next = withPoint(next, {
+      ...point,
+      asked: point.asked.slice(0, 3),
+      passedOver: undefined,
+      state: 'needs-owner',
+      needsOwner: { by: 'no-parent' },
+      outcome: 'needs-owner',
+      at: nowIso(nowMs),
+    });
+  }
+  return next;
+}
+
 /** What the last asked one that passed the stop UP said, as the owner's reason: it is what the program shows, the ferret never reaches the owner itself. */
 function passedUpWhy(point: StopPoint): NeedsOwnerWhy | undefined {
   const passed = [...point.asked].reverse().find(each => each.passedUp !== undefined);
@@ -235,7 +303,7 @@ export function planLadder(memory: StopsMemory, look: LadderLook): LadderPlan {
       continue;
     }
     if (line === undefined) continue; // not readable now: the next look decides
-    const passed = [...(point.passedOver ?? [])];
+    let passed: PassedOver = [...(point.passedOver ?? [])];
     const pending = point.asked.at(-1);
     if (pending !== undefined && pending.passedUp === undefined && !stopStepIsOver(instantMs(pending.at) ?? 0, nowMs)) {
       // The asked parent still has its step; but one that can no longer read (ended, limited, waiting) is passed over at once.
@@ -257,8 +325,7 @@ export function planLadder(memory: StopsMemory, look: LadderLook): LadderPlan {
         target = parent;
         break;
       }
-      if (!passed.some(each => each.name === parent.name && each.state === parent.state))
-        passed.push({ name: parent.name, state: parent.state as Exclude<StopParentState, 'ready'> });
+      passed = withPassed(passed, { name: parent.name, state: parent.state as Exclude<StopParentState, 'ready'> });
     }
     if (target === undefined) {
       const settleAfterTold = finished;
@@ -283,7 +350,8 @@ export function planLadder(memory: StopsMemory, look: LadderLook): LadderPlan {
       );
       continue;
     }
-    if (passed.length !== (point.passedOver ?? []).length) next = withPoint(next, { ...point, passedOver: passed });
+    if (JSON.stringify(passed) !== JSON.stringify(point.passedOver ?? []))
+      next = withPoint(next, { ...point, passedOver: passed });
     // Stops of one moment are ONE message: it is put once the oldest of them is a minute old.
     if (nowMs - (instantMs(point.openedAt) ?? nowMs) < STOP_ONE_MESSAGE_WINDOW_MS && point.asked.length === 0) continue;
     const slot = wanted.get(target.id) ?? { parent: target, numbers: [] };
@@ -302,10 +370,12 @@ function whyNobody(point: StopPoint, line: ParentLine | undefined): NeedsOwnerWh
   const passed = point.passedOver ?? [];
   if (passed.length > 0) return { by: 'nobody-can', passedOver: passed };
   if (line === undefined || line.parents.length === 0) return { by: 'no-parent' };
-  const cannot = line.parents.flatMap(parent =>
-    parentCanBeAsked(parent.state)
-      ? []
-      : [{ name: parent.name, state: parent.state as Exclude<StopParentState, 'ready'> }],
+  const cannot = line.parents.reduce<PassedOver>(
+    (list, parent) =>
+      parentCanBeAsked(parent.state)
+        ? list
+        : withPassed(list, { name: parent.name, state: parent.state as Exclude<StopParentState, 'ready'> }),
+    [],
   );
   // A parent could have been asked but the stop was found past its hard end (reported late): nobody took it in time.
   return cannot.length < line.parents.length
@@ -323,7 +393,7 @@ export function markPassedOver(memory: StopsMemory, question: StopQuestion): Sto
     if (passed.some(each => each.name === question.parent.name)) continue;
     next = withPoint(next, {
       ...point,
-      passedOver: [...passed, { name: question.parent.name, state: 'waiting-for-an-answer' }],
+      passedOver: withPassed(passed, { name: question.parent.name, state: 'waiting-for-an-answer' }),
     });
   }
   return next;
@@ -347,6 +417,12 @@ export function markAsked(memory: StopsMemory, question: StopQuestion, nowMs: nu
 }
 
 /** The items of the question a parent gets, for {@link stopQuestion}. */
+/** What the one asked before said when it passed the stop UP, for the next one's question. */
+function passedUpOf(point: StopPoint): { passedUp?: { name: string; words: string } } {
+  const passed = [...point.asked].reverse().find(each => each.passedUp !== undefined);
+  return passed?.passedUp === undefined ? {} : { passedUp: { name: passed.name, words: passed.passedUp.words } };
+}
+
 export function questionItems(memory: StopsMemory, numbers: readonly number[]): readonly StopQuestionItem[] {
   return numbers.flatMap(number => {
     const point = pointOf(memory, number);
@@ -364,6 +440,7 @@ export function questionItems(memory: StopsMemory, numbers: readonly number[]): 
         canDo: stop.canDo,
         ...(stop.finished === true ? { finished: true } : {}),
         ...(stop.ownerOnly === true ? { ownerOnly: true } : {}),
+        ...passedUpOf(point),
         ...(stop.ownerCard === undefined ? {} : { aboutMoney: true }),
       },
     ];
@@ -392,6 +469,8 @@ export interface StopAck {
 export interface StopAckResult {
   readonly memory: StopsMemory;
   readonly taken: readonly number[];
+  /** The numbers of `taken` that were only passed UP. */
+  readonly passedUp: readonly number[];
   readonly refused: readonly { readonly id: number; readonly why: string }[];
 }
 
@@ -404,6 +483,7 @@ export interface StopAckResult {
 export function ackStops(memory: StopsMemory, ack: StopAck, who: StopAnswerer, nowMs: number): StopAckResult {
   let next = memory;
   const taken: number[] = [];
+  const passedUpNumbers: number[] = [];
   const refused: { id: number; why: string }[] = [];
   for (const number of ack.numbers) {
     const point = pointOf(next, number);
@@ -451,6 +531,7 @@ export function ackStops(memory: StopsMemory, ack: StopAck, who: StopAnswerer, n
           ? point.asked.map((each, at) => (at === index ? { ...each, passedUp } : each))
           : [{ ferret: who.id as StopAsked['ferret'], name: who.name, at: nowIso(nowMs), passedUp }];
       next = withPoint(next, { ...point, asked });
+      passedUpNumbers.push(number);
     } else {
       next = withPoint(next, {
         ...base,
@@ -463,5 +544,5 @@ export function ackStops(memory: StopsMemory, ack: StopAck, who: StopAnswerer, n
     }
     taken.push(number);
   }
-  return { memory: next, taken, refused };
+  return { memory: next, taken, passedUp: passedUpNumbers, refused };
 }

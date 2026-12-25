@@ -60,22 +60,26 @@ function register({
       await machineNotices.raiseOrUpdate(
         STOPS_ITEM_REF,
         {
-          subject: stops.length === 1 ? 'A stop nobody took over' : `${String(stops.length)} stops nobody took over`,
-          why: clipAtWord(`${String(stops.length)} waiting for you`, NOTICE_LINE_LENGTH),
+          subject: stops.length === 1 ? 'A stop needs you' : `${String(stops.length)} stops need you`,
+          why: clipAtWord(stops[0]?.line ?? 'a stop needs you', NOTICE_LINE_LENGTH),
           context: lines.join('\n'),
-          howToResolve: `Say what happens now, by its number: ${STOP_ACK_COMMAND} <number> "<what happens now>".`,
+          howToResolve: `To leave them stopped: Mark as done. To start one again: fy resume <name>. Or say what happens now: ${STOP_ACK_COMMAND} <number> "<what happens now>".`,
           needsOwner: true,
         },
         stops.map(stop => stop.key),
       );
     },
     cardOpen: async key => await agenda.raiseKeyOpen(key),
+    ownerItem: async () => {
+      const standing = await machineNotices.standing(STOPS_ITEM_REF);
+      return { raised: standing.raised, open: standing.open };
+    },
     plainItem: async (key, stop) => {
       await agenda.raiseOnce(key, {
         subject: 'A stop needs you',
         why: clipAtWord(stop.line, NOTICE_LINE_LENGTH),
         context: stop.line,
-        howToResolve: `Say what happens now: ${STOP_ACK_COMMAND} ${String(stop.number)} "<what happens now>".`,
+        howToResolve: `To leave it stopped: Mark as done. To start it again: fy resume <name>. Or say what happens now: ${STOP_ACK_COMMAND} ${String(stop.number)} "<what happens now>".`,
         needsOwner: true,
       });
     },

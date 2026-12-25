@@ -16,8 +16,6 @@ import {
   needsOwnerWords,
   pluginName,
   STOP_OWNER_CARD_LOOKS,
-  STOP_REACHES_OWNER_WITHIN_MS,
-  stopMinutes,
   stopQuestion,
   StopSchema,
   type NeedsOwnerWhy,
@@ -27,10 +25,12 @@ import {
   type StopQuestionItem,
 } from '../../contract/stops.ts';
 import type { StopPoint } from '../../contract/stops-state.ts';
+import { isoFromMs } from './time.ts';
 import { ferretNameOf, ferretsNow, isAncestorOf, parentLine } from './stop-line.ts';
 import {
   ackStops,
   isLive,
+  isolateBadPoints,
   markAsked,
   markPassedOver,
   parseStopsMemory,
@@ -67,6 +67,8 @@ export interface StopLadderPorts {
   ownerList(stops: readonly OwnerListedStop[]): Promise<void>;
   /** Whether the raise key of a plugin's own card is open: `undefined` when it cannot be read. */
   cardOpen(key: string): Promise<boolean | undefined>;
+  /** Where the owner's ONE item stands (raised, and still open?). THROWS when it cannot be read. */
+  ownerItem?(): Promise<{ readonly raised: boolean; readonly open: boolean }>;
   /** The plain item under a plugin's own card key, when the card did not appear. */
   plainItem(key: string, stop: OwnerListedStop): Promise<void>;
   /** The two events, published to whoever subscribes. */
@@ -169,7 +171,11 @@ export class StopLadderService {
       readonly amountUsd?: number;
     },
     caller: StopCaller,
-  ): Promise<{ readonly taken: readonly number[]; readonly refused: StopAckResult['refused'] }> {
+  ): Promise<{
+    readonly taken: readonly number[];
+    readonly passedUp?: readonly number[];
+    readonly refused: StopAckResult['refused'];
+  }> {
     const fleet = await this.fleetMap();
     return await this.exclusive(async () => {
       const memory = await this.load();
@@ -194,7 +200,11 @@ export class StopLadderService {
         taken: done.taken.join(','),
         refused: done.refused.length,
       });
-      return { taken: done.taken, refused: done.refused };
+      return {
+        taken: done.taken,
+        ...(done.passedUp.length === 0 ? {} : { passedUp: done.passedUp }),
+        refused: done.refused,
+      };
     });
   }
 
@@ -232,16 +242,15 @@ export class StopLadderService {
       lineOf: point => (fleet === undefined ? undefined : parentLine(point, fleet)),
       ferretsNow: point => (fleet === undefined ? 'mixed' : ferretsNow(point, fleet)),
     });
-    if (plan.memory !== memory) await this.ports.memory.write(plan.memory);
-    memory = plan.memory;
+    if (plan.memory !== memory) memory = await this.put(plan.memory, nowMs);
+    else memory = plan.memory;
     for (const question of plan.questions) {
       try {
         const items = questionItems(memory, question.numbers);
         if (items.length === 0) continue;
         const message = await this.ports.mask(stopQuestion(items as readonly StopQuestionItem[], question.parent.name));
         await this.ports.ask(question.parent.id, message, sendIdOf(question.parent.id, question.numbers, memory));
-        memory = markAsked(memory, question, this.ports.nowMs());
-        await this.ports.memory.write(memory);
+        memory = await this.put(markAsked(memory, question, this.ports.nowMs()), nowMs);
       } catch (error) {
         this.ports.journal.record('fleet.warden_stop_question_unsent', {
           parent: question.parent.id,
@@ -257,6 +266,13 @@ export class StopLadderService {
     memory = await this.tellEvents(memory);
     memory = await this.tellOwner(memory);
     await this.ports.memory.write(pruneStops(memory, nowMs));
+  }
+
+  /** Writes what the look made; a point the store refuses goes to the owner alone, and the rest is kept (never every stop held by one). */
+  private async put(memory: StopsMemory, nowMs: number): Promise<StopsMemory> {
+    const safe = isolateBadPoints(memory, nowMs);
+    await this.ports.memory.write(safe);
+    return safe;
   }
 
   private eventsDue(point: StopPoint): boolean {
@@ -324,9 +340,42 @@ export class StopLadderService {
    * The owner's items: ONE joint item with a line per waiting stop that has no card of its own, closed when none waits; and for a stop that
    * names a card (`ownerCard`) the plain item under the same key when the card is still not open after {@link STOP_OWNER_CARD_LOOKS} looks.
    */
-  private async tellOwner(memory: StopsMemory): Promise<StopsMemory> {
+  /** What `Mark as done` on the owner's item means: they leave the stops it listed as they are. Each is answered as the owner. */
+  private async ownerClosedItem(memory: StopsMemory, nowMs: number): Promise<StopsMemory> {
+    const listed = Object.values(memory.points).filter(point => point.state === 'needs-owner' && point.listed === true);
+    if (listed.length === 0 || this.ports.ownerItem === undefined) return memory;
+    const standing = await this.ports.ownerItem().catch(() => undefined);
+    if (standing?.raised !== true || standing.open) return memory;
+    const at = isoFromMs(nowMs) as StopPoint['openedAt'];
     let next = memory;
-    const waiting = Object.values(memory.points).filter(point => point.state === 'needs-owner');
+    for (const point of listed)
+      next = {
+        ...next,
+        points: {
+          ...next.points,
+          [point.stop.key]: {
+            ...point,
+            state: 'acked',
+            outcome: 'handled',
+            by: 'owner',
+            byName: 'you',
+            words: 'you closed the item',
+            at,
+            closedAt: at,
+          },
+        },
+      };
+    return next;
+  }
+
+  /** Whether any point (live or not) was opened for the keys that start like this: the Warden's old message for it then stays quiet. */
+  async hasPoint(prefix: string): Promise<boolean> {
+    return Object.keys((await this.load()).points).some(key => key.startsWith(prefix));
+  }
+
+  private async tellOwner(memory: StopsMemory): Promise<StopsMemory> {
+    let next = await this.ownerClosedItem(memory, this.ports.nowMs());
+    const waiting = Object.values(next.points).filter(point => point.state === 'needs-owner');
     const own = waiting.filter(point => point.stop.ownerCard !== undefined && point.needsOwnerSent === true);
     for (const point of own) {
       const key = point.stop.ownerCard as string;
@@ -372,11 +421,11 @@ function ownerLine(point: StopPoint): OwnerListedStop {
       ? (point.stop.subject ?? 'Something')
       : point.stop.ferrets.map(each => each.name).join(', ');
   const why = point.needsOwner === undefined ? 'it needs you' : needsOwnerWords(point.needsOwner);
-  return {
-    number: point.number,
-    key: point.stop.key,
-    line: `${subject} ${point.stop.kind === 'stopped' ? 'was stopped' : point.stop.kind === 'paused' ? 'was paused' : 'was closed'} by ${pluginName(point.stop.by)}: ${point.stop.sentence} (${why}; ${stopMinutes(STOP_REACHES_OWNER_WITHIN_MS)} at the longest)`,
-  };
+  const head =
+    point.stop.by === 'warden'
+      ? point.stop.sentence
+      : `${subject} ${point.stop.kind === 'stopped' ? 'was stopped' : point.stop.kind === 'paused' ? 'was paused' : 'was closed'} by ${pluginName(point.stop.by)}: ${point.stop.sentence}`;
+  return { number: point.number, key: point.stop.key, line: `${head} (${why})` };
 }
 
 /** The id one question is stored under for one parent: a replay after a restart finds the same receipt, never a second message. */
