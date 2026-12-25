@@ -14,7 +14,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { ApiError, type ApiRequest, headersFrom, queryFrom } from '@ferretry/kernel/contract';
-import { config, currentActor, currentStanding, runInCall, scopedLog, state } from '@ferretry/kernel/host';
+import { config, runInCall, scopedLog, state } from '@ferretry/kernel/host';
 import { fixedClock } from '@ferretry/kernel/testing';
 import { instantFromEpochMs } from '@ferretry/std';
 import { toBase64Url } from '../../../../../plugins/access/daemon/lib/proof/binary.ts';

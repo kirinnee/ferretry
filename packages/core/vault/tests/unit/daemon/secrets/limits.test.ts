@@ -875,7 +875,7 @@ describe('the limits file adapter: what the config service can answer', () => {
     new ConfigSecretLimits({
       collection: () => new Map() as never,
       fileState: fileState as never,
-      write: (async () => write()) as never,
+      writeAsOwner: (async () => write()) as never,
     });
 
   it('says a concurrent edit changed the limits, naming the scoped secret', async () => {

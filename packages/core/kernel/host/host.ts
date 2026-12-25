@@ -92,7 +92,7 @@ import type { HostFs } from './adapters/node-fs.ts';
 import { bindDirectory } from './bound-directory.ts';
 import { bindProgram, checkDirectory, gatedOverrides, gatedPaths, gatedWhich, stateHomeHolding } from './paths.ts';
 import { type ExecutableProbe, handleReaders, locateCommand, whichCommand, whichForCommand } from './which.ts';
-import { currentActor, currentStanding, runInCall } from './call-scope.ts';
+import { runInCall } from './call-scope.ts';
 import { mayWritePin } from './pin-authority.ts';
 import { loadDataPlugins } from './data-plugins.ts';
 import { configOwnedKinds, type InstalledItems, installedItemReach, itemReach } from './items.ts';

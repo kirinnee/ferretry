@@ -71,6 +71,15 @@ const pathOfSave = (def: AnyConfigDef, name: string | undefined): string =>
 const personIsCalling = (): boolean =>
   currentStanding() !== undefined && currentActor() !== 'ferret' && currentActor() !== 'warden';
 
+/**
+ * The version that waits after a save. Also when only an EARLIER edit still waits: the save is in that version too, so it is
+ * a new one, and not nobody's.
+ */
+function waitingAfter(outcome: ConfigWriteOutcome | undefined): string | undefined {
+  if (outcome?.kind === 'held') return outcome.etag;
+  return outcome?.kind === 'written' && outcome.stillHeld !== undefined ? outcome.etag : undefined;
+}
+
 /** A plugin's config port whose own saves claim themselves as the person's while they run. */
 export function claimedOwnSaves(port: ConfigPort, held: Pick<HeldRequests, 'writing'>): ConfigPort {
   const claimed = async (path: string, save: () => Promise<ConfigWriteOutcome>): Promise<ConfigWriteOutcome> => {
@@ -82,9 +91,7 @@ export function claimedOwnSaves(port: ConfigPort, held: Pick<HeldRequests, 'writ
       outcome = await save();
       return outcome;
     } finally {
-      // Also when only an EARLIER edit still waits: the save is in that version too, so it is a new one, and not nobody's.
-      const waits = outcome?.kind === 'held' || (outcome?.kind === 'written' && outcome.stillHeld !== undefined);
-      settle(waits ? outcome?.etag : undefined);
+      settle(waitingAfter(outcome));
     }
   };
   return {

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import type { Admission, CallStanding, ConfigAccessVerdict } from '../../../contract/bound.ts';
+import type { Admission, ConfigAccessVerdict } from '../../../contract/bound.ts';
 import { errorResponse, jsonResponse } from '../../../contract/http.ts';
+import type { CallStanding } from '../../../contract/route.ts';
 import { type CallScope, runInCall } from '../../../host/call-scope.ts';
 import { claimedOwnSaves, configWriteJudge, PasskeyAsked } from '../../../host/config/own-save.ts';
 import { createConfigFiles } from '../../../host/config/service.ts';
