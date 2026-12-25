@@ -156,6 +156,58 @@ describe('a plugin that is off is not talked about', () => {
     should((await runWith(false, ['--help'])).out).match(/\bround\b/u);
   });
 
+  it('should say what is off, and list nothing to choose from, when every sub-verb of a command is gone', async () => {
+    /** A command with two sub-verbs that both speak of Loops, or of no other plugin. */
+    const crate = (withPlugin?: string) => {
+      const speaks = withPlugin === undefined ? {} : { withPlugin };
+      const manifest = definePlugin({
+        id: 'crate',
+        title: 'Crate',
+        version: '1.0.0',
+        api: 5,
+        kinds: [],
+        actions: {
+          cli: [
+            verb('crate', { summary: 'the crate', args: [] }),
+            verb('crate open', { summary: 'open it', args: [], ...speaks }),
+            verb('crate close', { summary: 'close it', args: [], ...speaks }),
+          ],
+        },
+      } as never);
+      const done = async () => 0;
+      const verbs = { crate: done, 'crate open': done, 'crate close': done };
+      return entry(
+        manifest as never,
+        'c',
+        implementCli(manifest as never, { build: () => ({ verbs }) } as never) as never,
+      );
+    };
+    const typo = async (withPlugin: string | undefined, on: { readonly crate: boolean; readonly loops: boolean }) => {
+      const { world, io } = fakeWorld({
+        registry: registryOf(crate(withPlugin), loops()),
+        inventory: inventoryOf(
+          { id: 'crate', on: on.crate, contract: 'c' },
+          { id: 'loops', on: on.loops, contract: 'l' },
+        ),
+      });
+      return { code: await runFy(['crate', 'zap'], world), err: io.stderr() };
+    };
+    // All of them speak of Loops: Loops is named, not the plugin they belong to.
+    const spoken = await typo('loops', { crate: true, loops: false });
+    should(spoken.code).equal(69);
+    should(spoken.err).containEql('Loops is turned off');
+    should(spoken.err).not.match(/Crate|sub-verb/u);
+    // They speak of no other plugin: the one they belong to is named.
+    const owned = await typo(undefined, { crate: false, loops: true });
+    should(owned.code).equal(69);
+    should(owned.err).containEql('Crate is turned off');
+    should(owned.err).not.match(/Loops|sub-verb/u);
+    // With both on it is a slip of the pen, and the list is there.
+    const slip = await typo('loops', { crate: true, loops: true });
+    should(slip.code).equal(2);
+    should(slip.err).containEql('fy crate open');
+  });
+
   it('should list everything, and start nothing, when no daemon answers or its plugins cannot be read', async () => {
     const down = { probe: { state: 'down', baseUrl: 'http://127.0.0.1:7431', why: 'refused' } } as const;
     should((await run(false, ['job', 'size', '--help'], down)).out).containEql('--loop');
