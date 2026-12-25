@@ -361,7 +361,7 @@ the script's own cgroup, never from an environment variable. What it leaves, it 
 went out, none failed and nothing was left; with no match it is silent and 1, like the real one (`killall` says
 `<name>: no process found`, silent with `-q`).
 
-**How they come first.** Two small `sh` files in one folder inside the state home (`state/agent-homes/own-kill`, never on the daemon's
+**How they come first.** Three small `sh` files (`pkill`, `killall`, and `fy`: see below) in one folder inside the state home (`state/agent-homes/own-kill`, never on the daemon's
 own `PATH`), written by Ferrets at boot (so a daemon restarted from inside a ferret has a fresh number in them) and at a launch when
 their text changed or a file is gone, and put first on every pane's `PATH` by a launch part. For
 Claude a `SessionStart` hook also appends two shell functions (`function pkill { …; }`, written that way because an alias of
@@ -454,7 +454,7 @@ them); zsh as the login shell on Debian (zsh ignores the variable and its start 
 folder keeps what it has. An agent a person starts by hand with a runtime's command in their own terminal is refused `pkill` and
 `killall` there, because the runtime's own settings keep the ban and that agent is not a ferret, so it has no Ferretry `pkill` to use.
 
-**A start never gets a poorer `PATH` because of this.** The part puts our folder first and the daemon's own search path behind it. When the daemon's own search path cannot be read or is empty, the part is left out (no `PATH` is set by it, one log line says so) and the ferret starts exactly as it would without this feature, with the real `pkill`. The terminals and jobs a ferret opens follow the same rule: with no `PATH` to put behind our folder, nothing is put first. The folder holds the two programs and nothing else.
+**A start never gets a poorer `PATH` because of this.** The part puts our folder first and the daemon's own search path behind it. When the daemon's own search path cannot be read or is empty, the part is left out (no `PATH` is set by it, one log line says so) and the ferret starts exactly as it would without this feature, with the real `pkill`. The terminals and jobs a ferret opens follow the same rule: with no `PATH` to put behind our folder, nothing is put first. The folder holds `pkill`, `killall` and `fy` and nothing else. The third file is named by the identity's client name (`fy`) and is two lines that `exec` the client this daemon belongs to by its absolute path: the one BESIDE the running daemon, the install's link and not the store path behind it, and never one found on a `PATH` (a computer with version 4 beside 5.0 would give the wrong one, and a daemon started inside a ferret has our own folder on its `PATH`). A ferret therefore never runs another client that stands earlier on its `PATH`. It is written at boot and at each launch, so a ferret that lives on follows an update. Where no client lies beside the daemon (one run from source), the two others only are written, with one log line; where a file of ours already stands, it says on standard error that the client is not installed beside the daemon any more and ends 127 (never a dead path, never another client).
 
 **What is ours and what is not, behind another `procps` (a Nix wrapper's, a project's through direnv, or a person's start file).**
 
