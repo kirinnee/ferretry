@@ -206,7 +206,7 @@ describe('what a wish asks to be done', () => {
 
   test.each([
     ['Please keep people signed in for a month.', 'the sign-in', 'signed in'],
-    ['The yearly plan should cost 40 euros.', 'money', 'cost 40'],
+    ['The yearly plan should cost 40 euros.', 'money', '40 euros'],
     ['Wipe the old accounts of last year', 'deleting something', 'Wipe the old accounts'],
     ['It is ready. Publish it.', 'going live', 'Publish it'],
   ] as const)('%s', (wish, what, words) => {
@@ -365,13 +365,21 @@ describe('a ferret does not call such a task tiny, low risk or without a loop', 
 
   test('an emergency is not held up: the harm is stopped first', async () => {
     expect((await triaged({ emergency: true, risk: low }, yes)).refused).toBeUndefined();
+    const stop = {
+      kind: 'act',
+      stage: 'triage',
+      emergency: true,
+      origin: { kind: 'mitigation', of: 'F7' as TaskId },
+    } as const;
+    const first = wish({ title: 'Mitigate: Login is down', work: stop });
+    expect((await triaged({ kind: 'act', risk: low }, undefined, first)).refused).toBeUndefined();
   });
 
   test('an act is held to it too, with a command that asks for no loop', async () => {
-    const shop = wish({ title: 'Put the new shop live tonight', ask: { text: 'Tonight, please.', source: 'owner' } });
+    const shop = wish({ title: 'Put the shop live tonight', ask: { text: 'Tonight, please.', source: 'owner' } });
     const { refused, stored } = await triaged({ kind: 'act', size: 'tiny', risk: low }, undefined, shop);
     expect(refused?.message).toStartWith(
-      '&F8 is about going live ("Put the new shop live"), which always gets a plan first: run `fy task triage F8 --kind act --size small --risk medium` and write the plan',
+      '&F8 is about going live ("Put the shop live"), which always gets a plan first: run `fy task triage F8 --kind act --size small --risk medium` and write the plan',
     );
     expect(stored?.work.stage).toBe('triage');
     expect((await triaged({ kind: 'act', risk: medium }, undefined, shop)).refused).toBeUndefined();

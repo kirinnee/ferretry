@@ -20,15 +20,16 @@ const about = (task: Wish & Pick<Task, 'id'>, found: { readonly what: NeverTiny;
 
 /** The sentence a refused triage shows, with the command to run; `undefined` when nothing is refused. */
 export const neverTinyRefusal = (
-  task: Wish & Pick<Task, 'id'>,
+  task: Wish & Pick<Task, 'id' | 'work'>,
   record: Pick<TriageRecord, 'kind' | 'size' | 'risk' | 'emergency'>,
   /** Whether loop or no loop is asked at all (Loops is live). */
   loops: boolean,
   /** The title this triage gives the task: a new name neither hides what it asks for nor may ask for more. */
   title?: string,
 ): string | undefined => {
-  // In an emergency the harm is stopped first; it is never quick, so its plan comes to the owner as ever.
-  if (record.emergency || (record.kind !== 'make' && record.kind !== 'act')) return undefined;
+  // In an emergency the harm is stopped first, and the task made to stop it ("Mitigate: Login is down") is no wish of its own.
+  if (record.emergency || task.work.origin?.kind === 'mitigation') return undefined;
+  if (record.kind !== 'make' && record.kind !== 'act') return undefined;
   if (record.size !== 'tiny' && record.risk.level !== 'low') return undefined;
   const found = neverTiny(task) ?? (title === undefined ? undefined : neverTinyIn(title));
   if (found === undefined) return undefined;
