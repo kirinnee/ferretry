@@ -58,6 +58,8 @@ export type BeforeStart =
       readonly files: number;
       readonly bytes: number;
       readonly from: Build | undefined;
+      /** Whether the build the copy was made from ever SERVED: a copy of a home that never served is not the good one. */
+      readonly fromServed: boolean;
     }
   /** No room, same forms: it starts, and says so (log line and doctor). */
   | { readonly kind: 'without-copy'; readonly note: string }
@@ -158,6 +160,19 @@ async function removeSamePair(
   }
 }
 
+async function readCopyList(disk: CopyDisk, home: string, name: string): Promise<CopyList | undefined> {
+  const text = await disk
+    .readText(`${home}/${BACKUPS_FOLDER}/${name}/${COPY_LIST_NAME}`, COPY_LIST_LIMIT)
+    .catch(() => undefined);
+  if (text === undefined) return undefined;
+  try {
+    const parsed = CopyListSchema.safeParse(JSON.parse(text));
+    return parsed.success ? parsed.data : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** A half copy of a start that died is removed: it was never judged, and nothing reads it. */
 async function removePartials(disk: CopyDisk, home: string): Promise<void> {
   for (const name of await disk.list(`${home}/${BACKUPS_FOLDER}`))
@@ -178,31 +193,46 @@ async function copyStep(input: BeforeStartInput): Promise<BeforeStart> {
 
   await removePartials(disk, home);
 
-  let made: Plan;
-  try {
-    made = await plan(disk, home, skips);
-  } catch (error) {
-    return refusal(
-      `Ferretry could not read your data to copy it before starting (${codeOf(error)}), so it did not start. Nothing was changed.`,
-    );
-  }
-  const need = spaceNeeded(made.size);
   const sameForms = record !== undefined && record.build.forms === build.forms;
-  const room = decideSpace({ need, free: await disk.freeBytes(home), sameForms });
-  if (room.kind === 'refuse') return refusal(room.sentence);
-  if (room.kind === 'without-copy') return { kind: 'without-copy', note: room.note };
+  const planned = async (): Promise<
+    { readonly made: Plan; readonly need: number } | { readonly stop: BeforeStart }
+  > => {
+    let made: Plan;
+    try {
+      made = await plan(disk, home, skips);
+    } catch (error) {
+      return {
+        stop: refusal(
+          `Ferretry could not read your data to copy it before starting (${codeOf(error)}), so it did not start. Nothing was changed.`,
+        ),
+      };
+    }
+    const need = spaceNeeded(made.size);
+    const room = decideSpace({ need, free: await disk.freeBytes(home), sameForms });
+    if (room.kind === 'refuse') return { stop: refusal(room.sentence) };
+    if (room.kind === 'without-copy') return { stop: { kind: 'without-copy', note: room.note } };
+    return { made, need };
+  };
+  let first = await planned();
+  if ('stop' in first) return first.stop;
 
   // Nobody else may have a database open: a copy of a file somebody is writing is not a copy.
-  const databases = made.files.map(file => file.path).filter(path => DATABASE.test(path.replace(SIDECAR, '')));
-  const first = await stillHeld(
+  const databases = (files: Plan['files']): string[] =>
+    files.map(file => file.path).filter(path => DATABASE.test(path.replace(SIDECAR, '')));
+  const waitedFor = await stillHeld(
     disk,
-    databases.map(path => `${home}/${path}`),
+    databases(first.made.files).map(path => `${home}/${path}`),
     input.sleep,
   );
-  if (first !== undefined)
+  if (waitedFor.held !== undefined)
     return refusal(
-      `${first.program} (process ${first.pid}) has ${first.path.slice(home.length + 1)} open, so Ferretry cannot make a safe copy of your data and did not start. End that program and start Ferretry again. Nothing was changed.`,
+      `${waitedFor.held.program} (process ${waitedFor.held.pid}) has ${waitedFor.held.path.slice(home.length + 1)} open, so Ferretry cannot make a safe copy of your data and did not start. End that program and start Ferretry again. Nothing was changed.`,
     );
+  // A holder that let go closed its database properly: its -wal was written into the file and removed. The names and sizes
+  // listed before the wait are no longer true, so the home is listed again, and the room counted again.
+  if (waitedFor.waited) first = await planned();
+  if ('stop' in first) return first.stop;
+  const { made, need } = first;
 
   const backups = `${home}/${BACKUPS_FOLDER}`;
   const partial = `${backups}/${PARTIAL}${stamp(nowMs)}`;
@@ -239,7 +269,6 @@ async function copyStep(input: BeforeStartInput): Promise<BeforeStart> {
       );
     await disk.rename(partial, `${backups}/${name}`);
     await disk.syncFolder(backups);
-    await removeSamePair(disk, home, from, build, name);
   } catch (error) {
     if (codeOf(error) === 'ENOSPC') {
       await disk.removeTree(partial).catch(() => undefined);
@@ -258,6 +287,7 @@ async function copyStep(input: BeforeStartInput): Promise<BeforeStart> {
     files: made.files.length,
     bytes: made.size.bytes,
     from,
+    fromServed: record?.servedAt !== undefined,
   };
 }
 
@@ -279,10 +309,18 @@ export async function copyBeforeStart(input: BeforeStartInput): Promise<BeforeSt
       0o600,
     );
   } catch (error) {
+    // Nothing opened the home, so the copy made for this start is taken away again: under a supervisor that restarts a
+    // refused start, copies would otherwise fill the disk one by one.
+    if (outcome.kind === 'copied')
+      await input.disk.removeTree(`${input.home}/${BACKUPS_FOLDER}/${outcome.name}`).catch(() => undefined);
     return refusal(
-      `Ferretry could not record which build is starting (${codeOf(error)}), so it did not start. Your data was copied first and nothing else was changed.`,
+      `Ferretry could not record which build is starting (${codeOf(error)}), so it did not start. Nothing was changed.`,
     );
   }
+  // An older copy of the same pair goes only when this one is of a home that SERVED: otherwise the older one may be the
+  // only copy of a good home (a start that died half way, an older build that started on what it left, never served).
+  if (outcome.kind === 'copied' && outcome.fromServed)
+    await removeSamePair(input.disk, input.home, outcome.from, input.build, outcome.name).catch(() => undefined);
   return outcome;
 }
 
@@ -325,8 +363,17 @@ export async function markServedAndPrune(
 ): Promise<LastBuild> {
   const served: LastBuild = { ...record, servedAt: record.servedAt ?? nowMs };
   const names = (await disk.list(`${home}/${BACKUPS_FOLDER}`)).filter(name => FINAL_NAME.test(name)).sort();
+  // The newest copy made from a home that SERVED is the one good way back: the program never removes it.
+  let good: string | undefined;
+  for (const name of [...names].reverse()) {
+    const list = await readCopyList(disk, home, name);
+    if (list?.fromServed === true) {
+      good = name;
+      break;
+    }
+  }
   for (const name of names.slice(0, Math.max(0, names.length - COPIES_KEPT)))
-    await disk.removeTree(`${home}/${BACKUPS_FOLDER}/${name}`);
+    if (name !== good) await disk.removeTree(`${home}/${BACKUPS_FOLDER}/${name}`);
   await removePartials(disk, home);
   return served;
 }
