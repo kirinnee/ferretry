@@ -50,10 +50,12 @@ export interface SnoozeKeeperPorts {
   /** What the ends of this task's snooze are judged by. */
   readonly factsFor: (task: Task) => Promise<Omit<SnoozeFacts, 'now'>>;
   readonly alive: (ferret: string) => Promise<boolean>;
-  /** One line to a live ferret. The same id is delivered once, however often it is sent. */
-  readonly say: (ferret: string, line: string, sendId: string) => Promise<void>;
-  /** Asks the owner what becomes of a task whose wait can never end and that no live ferret holds. The same key asks once. */
-  readonly ask?: (task: Task, reasons: readonly string[], key: string) => Promise<void>;
+  /** One line to a live ferret; `false` when it was held back (the owner's own chat). The same id is delivered once, however often it is sent. */
+  readonly say: (ferret: string, line: string, sendId: string) => Promise<boolean>;
+  /** Asks the owner what becomes of a task whose wait can never end and that no live ferret holds, once per snooze; `false`: nowhere to ask. */
+  readonly ask: (task: Task, snooze: WorkSnooze, reasons: readonly string[]) => Promise<boolean>;
+  /** That question is over: the task does not sleep on that snooze any more. */
+  readonly settle: (task: TaskId, since: string) => Promise<void>;
   readonly diagnostics: BoardDiagnostics;
 }
 
@@ -65,12 +67,17 @@ export interface SnoozeReport {
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 export class SnoozeKeeper {
+  /** The snoozes somebody was told can never end, as the last tick saw them: one that is gone from the board closes its question. */
+  private told = new Map<TaskId, string>();
+
   constructor(private readonly ports: SnoozeKeeperPorts) {}
 
   async tick(signal?: AbortSignal): Promise<SnoozeReport> {
     const woke: TaskId[] = [];
     const never: TaskId[] = [];
-    for (const task of await this.ports.candidates()) {
+    const tasks = await this.ports.candidates();
+    await this.settleGone(tasks);
+    for (const task of tasks) {
       signal?.throwIfAborted();
       const { snooze } = task.work;
       if (snooze === undefined) continue;
@@ -89,6 +96,23 @@ export class SnoozeKeeper {
       }
     }
     return { woke, never };
+  }
+
+  private async settleGone(tasks: readonly Task[]): Promise<void> {
+    const told = new Map(
+      tasks.flatMap(({ id, work: { snooze } }) => (snooze?.toldAt === undefined ? [] : [[id, snooze.since] as const])),
+    );
+    for (const [id, since] of this.told) {
+      if (told.get(id) === since) continue;
+      try {
+        await this.ports.settle(id, since);
+      } catch (error) {
+        // Kept, so the next tick tries again.
+        if (!told.has(id)) told.set(id, since);
+        this.ports.diagnostics.warn(`could not close the question about &${id}: ${messageOf(error)}`);
+      }
+    }
+    this.told = told;
   }
 
   private async wake(task: Task, snooze: WorkSnooze, reason: string): Promise<void> {
@@ -113,15 +137,15 @@ export class SnoozeKeeper {
     const ferret = effectiveAssignee(task);
     const key = `board-snooze:${task.id}:${snooze.since}:never`;
     const ref = formatTaskRef(task);
-    if (await this.ports.alive(ferret))
-      await this.ports.say(
+    const heard =
+      (await this.ports.alive(ferret)) &&
+      (await this.ports.say(
         ferret,
         `${ref} waits for something that can never come: ${reasons.join('; ')}. It stays asleep. Give it another wait with fy task snooze, wake it with fy task wake, or drop it.`,
         key,
-      );
-    // Nobody to tell: it is not marked as told, so a ferret that takes the task later hears it.
-    else if (this.ports.ask === undefined) return false;
-    else await this.ports.ask(task, reasons, key);
+      ));
+    // Nobody heard it and nowhere to ask: it is not marked as told, so the next look tries again.
+    if (!heard && !(await this.ports.ask(task, snooze, reasons))) return false;
     await this.change(task, snooze, current => ({
       ...current,
       work: { ...current.work, snooze: { ...snooze, toldAt: this.ports.now() } },

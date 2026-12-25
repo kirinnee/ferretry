@@ -90,7 +90,7 @@ function TableRow({ row, env }: RowProps) {
       </span>
     );
   };
-  const extras = segments.filter(entry => entry.key === 'blocked' || entry.key === 'subs' || entry.key === 'shipped');
+  const extras = segments.filter(entry => ['snooze', 'blocked', 'subs', 'shipped'].includes(entry.key));
   return (
     <li
       className="fy-board-table__row"
@@ -191,7 +191,7 @@ function SummaryRowView({ entry, env }: { readonly entry: SummaryRow; readonly e
   const preview = plainPreview(task.summary);
   const href = env.hrefFor(boardTask);
   const extras = taskSegments(task, { names: env.names, now: env.now, category: row.category, machine: null }).filter(
-    segment => segment.key === 'blocked' || segment.key === 'subs',
+    segment => segment.key === 'snooze' || segment.key === 'blocked' || segment.key === 'subs',
   );
   return (
     <li
