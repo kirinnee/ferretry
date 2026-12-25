@@ -329,9 +329,18 @@ describe('what a lead is told about a ferret that cannot be moved', () => {
     });
 
     // Assert
-    // A lead is a ferret and may not sign a login in: it is told to ask the owner, and is given no command to run.
-    should(leadMessage(named)).containEql('Ask the owner to sign login-a in again');
+    // A lead is a ferret and may not sign a login in, and asks the owner nothing (Logins raises that item itself): it is told so, with no command
+    // to run and no "just wait" behind it.
+    should(leadMessage(named)).containEql('Do not ask them yourself');
+    should(leadMessage(named)).not.containEql('Ask the owner');
+    should(leadMessage(named)).not.containEql('just wait');
     should(leadMessage(named)).not.containEql('fy login signin');
+    // The same options go to the OWNER when no lead can take the report: Kirin is the one to sign it in, and gets the command.
+    const owner = leadOwnerNotice(named).why;
+    should(owner).containEql('Sign login-a in again');
+    should(owner).containEql('`fy login signin login-a`');
+    should(owner).not.containEql('Ask the owner');
+    should(owner).not.containEql('Do not ask them yourself');
     should(leadMessage(named)).containEql('resumes it by itself');
     should(leadMessage(unnamed)).containEql('`fy login ls`');
     should(leadMessage(unnamed)).not.containEql('resumes it by itself');
