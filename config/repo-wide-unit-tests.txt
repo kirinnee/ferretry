@@ -12,6 +12,7 @@ packages/core/asks/tests/unit/notice-raisers.test.ts
 packages/core/ferrets/tests/unit/daemon/ferrets/deliver-turns.test.ts
 packages/core/ferrets/tests/unit/daemon/moves/harness-shell-classifier.test.ts
 packages/core/ferrets/tests/unit/daemon/session/filesystem/index.test.ts
+packages/core/ferrets/tests/unit/daemon/session/session-files.test.ts
 packages/core/ferrets/tests/unit/fleet-write-capability.test.ts
 packages/core/ferrets/tests/unit/transcript-bytes-consumers.test.ts
 packages/core/gate/tests/unit/daemon/api/admission-app-session.test.ts

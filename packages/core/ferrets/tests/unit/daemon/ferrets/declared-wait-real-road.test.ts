@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import type { Instant } from '@ferretry/std';
 import { ferretsPort } from '../../../../daemon/lib/ferrets/port.ts';
 import { parseSessionId } from '../../../../daemon/lib/session-id.ts';
 import type { RunnerHandle } from '../../../../contract/index.ts';
@@ -23,8 +24,9 @@ const settledWithWait = async (declare: boolean, clearedBy?: 'clock' | 'ferret')
   const handle = world.registry.get(world.id)?.handle as RunnerHandle | undefined;
   if (handle === undefined) throw new Error('the started ferret has no handle');
   if (declare) {
-    const since = new Date(Date.now() - 60_000).toISOString();
-    world.registry.putWaiting(world.id, { since, until: new Date(Date.now() + 4 * 3_600_000).toISOString() });
+    const since = new Date(Date.now() - 60_000).toISOString() as Instant;
+    const until = new Date(Date.now() + 4 * 3_600_000).toISOString() as Instant;
+    world.registry.putWaiting(world.id, { since, until });
     await world.ports.history?.(world.id, 'session.waiting', { reason: 'a long test run' });
   }
   if (clearedBy !== undefined)
