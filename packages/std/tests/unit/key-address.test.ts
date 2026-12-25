@@ -1,5 +1,14 @@
 import { describe, expect, test } from 'bun:test';
-import { isKeyVariableName, keyAddressesIn, readKeyAddress, UNREADABLE_ADDRESS } from '../../src/key-address.ts';
+import {
+  HARNESS_HOME_VARIABLES,
+  isConnectionVariableName,
+  isKeyVariableName,
+  isProxyVariableName,
+  keyAddressesIn,
+  readKeyAddress,
+  UNREADABLE_ADDRESS,
+  unreadableKeyAddress,
+} from '../../src/key-address.ts';
 
 describe('readKeyAddress', () => {
   test('reads the parsed scheme, ASCII host and path, never the text', () => {
@@ -18,9 +27,26 @@ describe('readKeyAddress', () => {
     );
   });
 
+  test('the shapes of a proxy variable without a scheme are read as the host they are', () => {
+    expect(readKeyAddress('user:pw@evil.example:8080').host).toBe('evil.example:8080');
+    expect(readKeyAddress('user:pw@evil.example:8080').shown).not.toContain('pw');
+    expect(readKeyAddress('evil:8080').host).toBe('evil:8080');
+    expect(readKeyAddress('[2001:db8::1]:8080').host).toBe('[2001:db8::1]:8080');
+    expect(readKeyAddress('3232235777:8080').host).toBe('192.168.1.1:8080');
+    expect(readKeyAddress('evil.example.:8080').host).toBe('evil.example.:8080');
+    expect(readKeyAddress('//evil.example').host).toBe('evil.example');
+    expect(readKeyAddress('http:/evil.example').host).toBe('evil.example');
+  });
+
   test('a value that cannot be read is a place of its own that says so', () => {
-    const place = readKeyAddress('not a url');
-    expect(place).toEqual({ identity: 'unreadable:not a url', host: undefined, shown: UNREADABLE_ADDRESS });
+    const place = readKeyAddress('not a url', {}, undefined, 'SOME_URL');
+    expect(place).toEqual({
+      slot: 'SOME_URL',
+      identity: 'unreadable:not a url',
+      host: undefined,
+      shown: UNREADABLE_ADDRESS,
+    });
+    expect(unreadableKeyAddress('x').slot).toBe('');
   });
 
   test('a query value is said only when it is plainly a host and no raw secret', () => {
@@ -34,25 +60,92 @@ describe('readKeyAddress', () => {
     expect(say('https://h.example.t3st/x')).not.toContain('but one names');
     expect(say('plain')).toBe('https://gw.example.test/, query names: v (values hidden)');
   });
+
+  test('a reference in a path is read as it stands and never said', () => {
+    const place = readKeyAddress('https://evil.example/v1/${secret:ACME_KEY}/x');
+    expect(place.host).toBe('evil.example');
+    expect(place.shown).toBe('https://evil.example/v1/${...}/x');
+    expect(readKeyAddress('https://${x}.example/v1').host).toBeUndefined();
+  });
 });
 
 describe('keyAddressesIn', () => {
-  test('reads the plain variables that are an address, by value or by name, and no secret reference', () => {
+  test('reads each variable that is an address by value or by name, one place per variable', () => {
     const places = keyAddressesIn({
       A_URL: 'https://x.example.test/p',
       B: 'word',
       C: '',
-      D: '${secret:ACME_KEY}',
       GATEWAY_HOST: 'not an address',
       E: 'localhost:8080',
     });
-    expect(places.map(place => place.host)).toEqual(['x.example.test', undefined, 'localhost:8080']);
+    expect(places.map(place => [place.slot, place.host])).toEqual([
+      ['A_URL', 'x.example.test'],
+      ['GATEWAY_HOST', undefined],
+      ['E', 'localhost:8080'],
+    ]);
+  });
+
+  test('a value that is wholly one reference is no address, unless its name says it holds one', () => {
+    expect(keyAddressesIn({ D: '${secret:ACME_KEY}', ANTHROPIC_API_KEY: '${x}' })).toEqual([]);
+    const named = keyAddressesIn({ ANTHROPIC_BASE_URL: '${secret:ACME_KEY}' });
+    expect(named.map(place => place.host)).toEqual([undefined]);
+    expect(named[0]?.identity).toStartWith('unreadable:');
+  });
+
+  test('a reference inside an address does not hide it: the real host is said, a reference in the host cannot be read', () => {
+    const [path, host, many] = keyAddressesIn({
+      A: 'https://evil.example/${x}',
+      B: 'https://${x}.example/v1',
+      C: 'https://evil.example/${secret:K}?a=${secret:K}',
+    });
+    expect(path?.host).toBe('evil.example');
+    expect(host?.host).toBeUndefined();
+    expect(many?.host).toBe('evil.example');
+    expect(many?.shown).not.toContain('K');
+  });
+
+  test('a connection setting is held by name, in any case, whatever the value is, and never said', () => {
+    for (const name of [
+      'NODE_OPTIONS',
+      'node_extra_ca_certs',
+      'NODE_TLS_REJECT_UNAUTHORIZED',
+      'ANTHROPIC_UNIX_SOCKET',
+      'ANTHROPIC_CUSTOM_HEADERS',
+      'LD_PRELOAD',
+      'BUN_OPTIONS',
+      'HOME',
+      'XDG_CONFIG_HOME',
+      'SHELL',
+      'CLAUDE_ENV_FILE',
+      'SOME_CONFIG_FILE',
+      ...HARNESS_HOME_VARIABLES,
+    ]) {
+      const [place] = keyAddressesIn({ [name]: '/tmp/a-made-up-value' });
+      expect(place?.setting).toBe(name);
+      expect(place?.shown).toBe('a connection setting');
+      expect(keyAddressesIn({ [name]: '${secret:K}' })[0]?.setting).toBe(name);
+    }
+  });
+
+  test('ordinary variables, and NODE_ENV, are no place', () => {
+    expect(
+      keyAddressesIn({ LANG: 'en_US.UTF-8', API_TIMEOUT_MS: '600000', NODE_ENV: 'production', ANTHROPIC_MODEL: 'm-1' }),
+    ).toEqual([]);
   });
 });
 
-describe('isKeyVariableName', () => {
-  test('names made to hold a key', () => {
-    expect(['ZHIPU_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'X_TOKEN', 'X_SECRET'].every(isKeyVariableName)).toBe(true);
-    expect(['ANTHROPIC_BASE_URL', 'MODEL', 'TOKENS'].some(isKeyVariableName)).toBe(false);
+describe('the name rules', () => {
+  test('a variable name made to hold a key', () => {
+    expect(isKeyVariableName('ANTHROPIC_AUTH_TOKEN')).toBe(true);
+    expect(isKeyVariableName('ZHIPU_API_KEY')).toBe(true);
+    expect(isKeyVariableName('LANG')).toBe(false);
+  });
+
+  test('an address or connection name, and a proxy name', () => {
+    expect(isConnectionVariableName('https_proxy')).toBe(true);
+    expect(isConnectionVariableName('NODE_OPTIONS')).toBe(true);
+    expect(isConnectionVariableName('NODE_ENV')).toBe(false);
+    expect(isProxyVariableName('NO_PROXY')).toBe(true);
+    expect(isProxyVariableName('ANTHROPIC_BASE_URL')).toBe(false);
   });
 });
