@@ -239,12 +239,12 @@ describe('the answer: fy warden ack', () => {
       WardenAckAnswerSchema.safeParse({ taken: [3], refused: [{ id: 4, why: 'it was not asked of you' }] }).success,
     ).toBe(true);
   });
-  test('has the lines a question ends with: --usd only where the stop is about money', () => {
+  test('has the lines a question ends with: "how much" only where the stop is about money, and no flag for it', () => {
     expect(STOP_ACK_COMMAND).toBe('fy warden ack');
     expect(ackLine([3])).toBe('fy warden ack 3 "<what happens now>"');
     expect(ackLine([3, 4, 5])).toBe('fy warden ack 3 4 5 "<what happens now>"');
     expect(needsOwnerLine([3])).toBe('fy warden ack 3 --needs-owner "<why>"');
-    expect(needsOwnerLine([3], true)).toBe('fy warden ack 3 --needs-owner "<why, how much>" --usd <amount>');
+    expect(needsOwnerLine([3], true)).toBe('fy warden ack 3 --needs-owner "<why, how much>"');
   });
 });
 
@@ -322,7 +322,7 @@ describe('the words of the question a parent gets', () => {
     expect(text).toContain('"handled" does not take it from the owner');
     // the answer lines name only the stops that need an answer
     expect(text).toContain('fy warden ack 3 5 "<what happens now>"');
-    expect(text).toContain('fy warden ack 3 5 --needs-owner "<why, how much>" --usd <amount>');
+    expect(text).toContain('fy warden ack 3 5 --needs-owner "<why, how much>"');
   });
   test('say, for finished work only, that no answer is needed and offer no ack line', () => {
     const text = stopQuestion([{ ...item, finished: true }], 'lead');

@@ -28,6 +28,29 @@ export function notRestartedWords(why: { readonly code: string; readonly reason?
   return words[why.code] ?? 'the start was refused';
 }
 
+/**
+ * Whether a death the Warden did NOT start again is a stop that needs somebody to decide. Not where the Warden starts it again by itself
+ * (the brake after a restart of the computer, the hourly cap, the machine busy, the internet down: the revive service says so with
+ * `ownerFallback: false`, ONE list for these codes), not where somebody stopped it on purpose, and not where it is unknown whether it runs.
+ */
+export function diedNeedsDecision(request: {
+  readonly ownerFallback?: boolean;
+  readonly cause: {
+    readonly kind: string;
+    readonly doubt?: string;
+    readonly outcome?: { readonly status: string; readonly why?: { readonly code: string } };
+  };
+}): boolean {
+  const { cause } = request;
+  return (
+    cause.kind === 'died' &&
+    cause.outcome?.status === 'left' &&
+    cause.doubt === undefined &&
+    request.ownerFallback !== false &&
+    cause.outcome.why?.code !== 'stopped'
+  );
+}
+
 export type OwnStopKind = 'stuck' | 'finished' | 'judge' | 'died';
 
 /** What the Warden is about to do to which ferret, and why, in its own words. */

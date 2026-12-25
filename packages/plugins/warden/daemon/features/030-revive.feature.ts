@@ -6,9 +6,11 @@ import { harnessOfFerret, reviveMoveLogin } from '../revive-move.ts';
 import { spendHeldReason } from '../lib/revive-spend.ts';
 import { reviveEventsOf, wardenFleetSession } from '../fleet.ts';
 import { maskedRedactor } from '../lib/masked-redactor.ts';
+import { StateMachineMembers } from '../adapters/state-store.ts';
+import { LeftDownList } from '../lib/left-down-list.ts';
 import { WardenReviveService } from '../lib/revive-service.ts';
 import { reviveNoticeWords } from '../lib/revive-notice.ts';
-import { notRestartedWords, recordOwnStop } from '../lib/stop-acts.ts';
+import { diedNeedsDecision, notRestartedWords, recordOwnStop } from '../lib/stop-acts.ts';
 import { type WardenContext, type WardenBindings, scalars } from './shared.ts';
 import type { WardenFeature } from './types.ts';
 
@@ -43,7 +45,9 @@ function register({
   // It revives only a ferret that DIED (status `failed`, its last terminal event an abnormal exit: `classifyEnd`). What
   // the session journal said is now Ferrets' own `FerretSummary.cause`, read back as that one event (`reviveEventsOf`).
   // The breaker, the per-day caps and the owner's `mayActAlone.resume` govern it as before.
+  const leftList = new LeftDownList(ref => new StateMachineMembers(kernel.state, ref), machineNotices);
   const revive = new WardenReviveService({
+    leftList,
     events: {
       read: async ferret => reviveEventsOf(await ferrets.get(ferret as FerretId)),
       emit: async (ferret, type, data) => kernel.log.info(type, { ferret, ...scalars(data) }),
@@ -131,19 +135,19 @@ function register({
       // death). Not those that start by themselves (machine busy, internet down), not a stop somebody made on purpose, and not one where
       // it is not known whether it runs: the old notice stays for those. Where a point is open, only the ladder speaks.
       const { cause } = request;
-      if (
-        cause.kind === 'died' &&
-        cause.outcome.status === 'left' &&
-        cause.doubt === undefined &&
-        !['machine_busy', 'internet_down', 'stopped'].includes(cause.outcome.why.code)
-      ) {
+      if (cause.kind === 'died' && cause.outcome.status === 'left' && diedNeedsDecision(request)) {
         const lease = cause.outcome.why.code === 'lease_held';
         const key = await recordOwnStop(ownStops, {
           ferret: request.sessionId,
           kind: 'died',
           reason: `${cause.dying}; it was not started again because ${notRestartedWords(cause.outcome.why)}`,
           onceKey: request.causeKey,
-          ...(lease ? { canDo: ['look at it, then at the other writer that holds its conversation'] } : {}),
+          canDo: lease
+            ? ['look at it, then at the other writer that holds its conversation']
+            : [
+                `start it again: fy resume ${request.sessionId}`,
+                `or move it to another runtime: fy ferret move ${request.sessionId} -a <runtime>`,
+              ],
         });
         if (key !== undefined) return 'already';
       }

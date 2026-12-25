@@ -31,7 +31,7 @@ export interface LeadFerret {
 /** Why a dead ferret was not started again. Each is a sentence the Warden already holds. */
 export type LeftWhy =
   | { readonly code: 'stopped' }
-  | { readonly code: 'hourly_cap'; readonly times: number; readonly cap: number }
+  | { readonly code: 'hourly_cap'; readonly times: number; readonly cap: number; readonly restart?: true }
   | { readonly code: 'breaker_open'; readonly until?: string }
   | { readonly code: 'cooldown' }
   | { readonly code: 'too_old' }
@@ -272,6 +272,8 @@ const refusal = (why: LeftWhy): string => {
     case 'stopped':
       return 'It was stopped on purpose (a person or a stop command), not by a crash, and the Warden never undoes a stop.';
     case 'hourly_cap':
+      if (why.restart === true)
+        return `The computer restarted, and the Warden had already started it again after a restart ${why.times} times in the last hour; it does that at most ${why.cap} times an hour, so a ferret that takes the computer down cannot loop.`;
       return `It was already started again ${why.times} times in the last hour; the Warden starts one ferret at most ${why.cap} times an hour so a crash cannot become a loop.`;
     case 'breaker_open': {
       const until = when(why.until);

@@ -70,10 +70,8 @@ function register({
       );
     },
     cardOpen: async key => await agenda.raiseKeyOpen(key),
-    ownerItem: async () => {
-      const standing = await machineNotices.standing(STOPS_ITEM_REF);
-      return { raised: standing.raised, open: standing.open };
-    },
+    // The item is raised under its own ref (not an episode key): ask the agenda for exactly that key. Only listed points look at it.
+    ownerItem: async () => ({ raised: true, open: await agenda.raiseKeyOpen(STOPS_ITEM_REF) }),
     plainItem: async (key, stop) => {
       await agenda.raiseOnce(key, {
         subject: 'A stop needs you',
@@ -107,9 +105,10 @@ function register({
     port: { stops: ladder },
     lifecycleOrder: 3,
     arm: (stopped: () => boolean) => {
-      const looking = kernel.clock.every(milliseconds(STOP_LADDER_TICK_SECONDS * 1000), () => {
+      const stopLadderTick = (): void => {
         if (!stopped()) void ladder.tick();
-      });
+      };
+      const looking = kernel.clock.every(milliseconds(STOP_LADDER_TICK_SECONDS * 1000), stopLadderTick);
       return { stopTick: looking };
     },
   };

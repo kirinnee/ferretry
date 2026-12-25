@@ -687,16 +687,16 @@ export class AsksWardenAgenda implements WardenAgendaPort {
     );
   }
 
+  /** Whether the card under this raise key is open right now (the owner's stops item, or a plugin's own card for a stop). Throws when it cannot be read. */
+  async raiseKeyOpen(ref: string): Promise<boolean> {
+    return (await this.openByKey(RaiseKeySchema.parse(ref))).length > 0;
+  }
+
   /**
    * The ONE notice for `ref`, for life (a raise key without `mode: 'standing'`): the key keeps naming the first ask, even after the
    * owner closed it, so a retry or a restart says nothing a second time. The request id is the key's AND the words', so a retry of the
    * same words is a replay and a changed wording is never mistaken for one.
    */
-  /** Whether the card under this raise key is open right now (a plugin's own card for a stop). Throws when it cannot be read. */
-  async raiseKeyOpen(ref: string): Promise<boolean> {
-    return (await this.openByKey(RaiseKeySchema.parse(ref))).length > 0;
-  }
-
   async raiseOnce(ref: string, request: MachineRaise): Promise<void> {
     const key = RaiseKeySchema.parse(ref);
     await this.asks.raise(this.machineInput(request), {
