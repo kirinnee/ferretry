@@ -1,0 +1,533 @@
+import { describe, it } from 'bun:test';
+import should from 'should';
+import { MAX_AGENDA_DETAIL_LENGTH } from '../../daemon/lib/protocol.ts';
+import { stuckItem } from '../../daemon/lib/stuck-item.ts';
+import {
+  FIRST_LOOK_GRACE_MS,
+  ITEM_PERIOD_MS,
+  planStuckWork,
+  stuckTitle,
+  type RestingItem,
+  type StuckMemory,
+  type StuckPlanInput,
+} from '../../daemon/lib/stuck-work.ts';
+import { taskView } from './board-fixtures.ts';
+import { session } from './sweep-harness.ts';
+
+const T0 = Date.parse('2026-07-31T00:00:00.000Z');
+const at = (minutes: number): string => new Date(T0 + minutes * 60_000).toISOString();
+/** A `doing` task is stale after two hours: that is one reminder period for it. */
+const PERIOD = 120;
+
+const lead = session({ id: 'lead', status: 'running' });
+const withParent = (parent: string, over: Parameters<typeof session>[0] = { id: 'worker' }) => {
+  const base = session(over);
+  return { ...base, config: { ...base.config, parent } };
+};
+
+const stale = (id = 'F1', over: Parameters<typeof taskView>[0] = {}) =>
+  taskView(
+    { owner: 'worker', assignee: 'worker', ...over, id: id as never },
+    { activity: 'stale', lastTouchedAt: at(0) as never },
+  );
+
+const memoryOf = (things: StuckMemory['things'], firstLook = at(0)): StuckMemory => ({ firstLook, things });
+
+const plan = (over: Partial<StuckPlanInput> & { readonly minutes: number }) =>
+  planStuckWork({
+    tasks: [],
+    items: [],
+    fleet: [withParent('lead'), lead],
+    memory: undefined,
+    now: at(over.minutes),
+    enabled: true,
+    clientName: 'fy',
+    ...over,
+  });
+
+describe('stuck work: the way up for work its ferret did not move', () => {
+  it('should only remember the first look, and tell nobody, however stale things already are', () => {
+    // Arrange
+    const tasks = Array.from({ length: 60 }, (_, index) => stale(`F${index + 1}`));
+
+    // Act
+    const first = plan({ minutes: 0, tasks });
+
+    // Assert
+    should(first.tell).be.empty();
+    should(first.list).be.empty();
+    should(first.memory.firstLook).equal(at(0));
+    should(Object.keys(first.memory.things)).have.length(60);
+    should(first.memory.things['task:F1']).eql({ since: at(0) });
+  });
+
+  it('should tell and list nothing inside the first hour, even for a thing seen long ago', () => {
+    // Arrange
+    const memory = memoryOf({ 'task:F1': { since: at(0) } });
+
+    // Act
+    const early = plan({ minutes: FIRST_LOOK_GRACE_MS / 60_000 - 1, tasks: [stale()], memory });
+
+    // Assert
+    should(early.tell).be.empty();
+    should(early.list).be.empty();
+  });
+
+  it('should tell the ferret’s lead once, after two reminder periods past its first look', () => {
+    // Arrange
+    const memory = memoryOf({ 'task:F1': { since: at(0) } });
+
+    // Act
+    const soon = plan({ minutes: 2 * PERIOD - 1, tasks: [stale()], memory });
+    const due = plan({ minutes: 2 * PERIOD, tasks: [stale()], memory });
+
+    // Assert
+    should(soon.tell).be.empty();
+    should(due.tell).have.length(1);
+    should(due.tell[0]?.keys).eql(['task:F1']);
+    should(due.tell[0]?.sessionId).equal('lead');
+    should(due.tell[0]?.message).containEql('&F1');
+    should(due.tell[0]?.message).startWith('One thing under you is stuck:');
+    should(due.tell[0]?.message).containEql('(id worker)');
+    should(due.tell[0]?.message).containEql('fy send <id>');
+    should(due.list).be.empty();
+    should(due.tell[0]?.fallbacks.map(row => row.key)).eql(['task:F1']);
+  });
+
+  it('should not tell the lead again once it was told, and list the task one period later', () => {
+    // Arrange
+    const told = memoryOf({ 'task:F1': { since: at(0), lead: at(2 * PERIOD) } });
+
+    // Act
+    const waiting = plan({ minutes: 3 * PERIOD - 1, tasks: [stale()], memory: told });
+    const due = plan({ minutes: 3 * PERIOD, tasks: [stale()], memory: told });
+
+    // Assert
+    should(waiting.tell).be.empty();
+    should(waiting.list).be.empty();
+    should(due.tell).be.empty();
+    should(due.list).have.length(1);
+    should(due.list[0]?.line).containEql('&F1');
+    should(due.list[0]?.line).containEql(
+      'a ferret without a name has not moved it since Jul 30, 5:00 PM PDT (in Doing).',
+    );
+    should(due.list[0]?.line).containEql('Its lead a ferret without a name was told at Jul 30, 9:00 PM PDT.');
+    should(due.list[0]?.line).not.containEql('worker');
+    should(due.list[0]?.since).equal(at(0));
+  });
+
+  it('should keep a listed task listed while it stays stuck, and drop it the moment it moves', () => {
+    // Arrange
+    const listed = memoryOf({ 'task:F1': { since: at(0), lead: at(2 * PERIOD), listed: at(3 * PERIOD) } });
+
+    // Act
+    const still = plan({ minutes: 5 * PERIOD, tasks: [stale()], memory: listed });
+    const moved = plan({ minutes: 5 * PERIOD, tasks: [], memory: listed });
+
+    // Assert
+    should(still.list.map(row => row.key)).eql(['task:F1']);
+    should(moved.list).be.empty();
+    should(moved.memory.things).eql({});
+  });
+
+  it('should list a task at once when nobody above its ferret can be told, and again at the next look if the item was refused', () => {
+    // Arrange
+    const loner = session({ id: 'worker', status: 'running' });
+    const memory = memoryOf({ 'task:F1': { since: at(0) } });
+
+    // Act
+    const stepped = plan({ minutes: 2 * PERIOD, tasks: [stale()], memory, fleet: [loner] });
+    const retried = plan({
+      minutes: 2 * PERIOD + 5,
+      tasks: [stale()],
+      memory: stepped.memory,
+      fleet: [loner],
+    });
+
+    // Assert
+    should(stepped.tell).be.empty();
+    should(stepped.list.map(row => row.key)).eql(['task:F1']);
+    should(stepped.memory.things['task:F1']).eql({ since: at(0), lead: at(2 * PERIOD) });
+    should(retried.list.map(row => row.key)).eql(['task:F1']);
+  });
+
+  it('should never type into a lead the owner drives: straight to the item', () => {
+    // Arrange
+    const chat = session({ id: 'lead', status: 'running', mode: 'interactive' });
+    const memory = memoryOf({ 'task:F1': { since: at(0) } });
+
+    // Act
+    const due = plan({ minutes: 2 * PERIOD, tasks: [stale()], memory, fleet: [withParent('lead'), chat] });
+
+    // Assert
+    should(due.tell).be.empty();
+    should(due.list.map(row => row.key)).eql(['task:F1']);
+  });
+
+  it('should send a task whose ferret has ended straight up after the first hour, to its lead', () => {
+    // Arrange
+    const ended = withParent('lead', { id: 'worker', status: 'stopped' });
+    const memory = memoryOf({ 'task:F1': { since: at(0) } });
+
+    // Act
+    const early = plan({ minutes: 59, tasks: [stale()], memory, fleet: [ended, lead] });
+    const due = plan({ minutes: 61, tasks: [stale()], memory, fleet: [ended, lead] });
+
+    // Assert
+    should(early.tell).be.empty();
+    should(due.tell.map(message => message.sessionId)).eql(['lead']);
+  });
+
+  it('should list a task whose ended ferret has no lead at once', () => {
+    // Arrange
+    const ended = session({ id: 'worker', status: 'stopped' });
+    const memory = memoryOf({ 'task:F1': { since: at(0) } });
+
+    // Act
+    const due = plan({ minutes: 61, tasks: [stale()], memory, fleet: [ended] });
+
+    // Assert
+    should(due.tell).be.empty();
+    should(due.list.map(row => row.key)).eql(['task:F1']);
+    should(due.memory.things['task:F1']?.lead).equal(at(61));
+  });
+
+  it('should treat a ferret gone from the machine like an ended one', () => {
+    // Arrange
+    const memory = memoryOf({ 'task:F1': { since: at(0) } });
+
+    // Act
+    const due = plan({ minutes: 61, tasks: [stale()], memory, fleet: [] });
+
+    // Assert
+    should(due.list.map(row => row.key)).eql(['task:F1']);
+  });
+
+  it('should tell and list nothing while the Warden is off, but still remember what it sees', () => {
+    // Arrange
+    const memory = memoryOf({ 'task:F1': { since: at(0) } });
+
+    // Act
+    const off = plan({ minutes: 10 * PERIOD, tasks: [stale()], memory, enabled: false });
+
+    // Assert
+    should(off.tell).be.empty();
+    should(off.list).be.empty();
+    should(off.memory.things['task:F1']).eql({ since: at(0) });
+  });
+
+  it('should ignore a task the board calls anything but stale, and a lane that is never stale', () => {
+    // Arrange
+    const idle = taskView({ owner: 'worker', assignee: 'worker' }, { activity: 'idle' });
+    const proving = taskView(
+      { owner: 'worker', assignee: 'worker', id: 'F2' as never, laneId: 'proving' },
+      {
+        activity: 'stale',
+        lane: 'proving',
+      },
+    );
+
+    // Act
+    const result = plan({ minutes: 10 * PERIOD, tasks: [idle, proving] });
+
+    // Assert
+    should(result.memory.things).eql({});
+  });
+
+  it('should name a task for its owner when nobody is assigned', () => {
+    // Arrange
+    const unassigned = taskView(
+      { owner: 'worker', assignee: null, id: 'F3' as never },
+      { activity: 'stale', lane: 'doing', lastTouchedAt: at(0) as never },
+    );
+    const memory = memoryOf({ 'task:F3': { since: at(0) } });
+
+    // Act
+    const due = plan({ minutes: 2 * PERIOD, tasks: [unassigned], memory });
+
+    // Assert
+    should(due.tell.map(message => message.sessionId)).eql(['lead']);
+  });
+
+  it('should send a resting agenda item up on the same steps, one item period apart', () => {
+    // Arrange
+    const items: RestingItem[] = [{ id: 'a1', ref: '^A1', title: 'Which port?', ferret: 'worker' }];
+    const memory = memoryOf({ 'item:a1': { since: at(0) } });
+    const two = (2 * ITEM_PERIOD_MS) / 60_000;
+
+    // Act
+    const early = plan({ minutes: two - 1, items, memory });
+    const toldLead = plan({ minutes: two, items, memory });
+    const listed = plan({
+      minutes: two + ITEM_PERIOD_MS / 60_000,
+      items,
+      memory: memoryOf({ 'item:a1': { since: at(0), lead: at(two) } }),
+    });
+
+    // Assert
+    should(early.tell).be.empty();
+    should(toldLead.tell).have.length(1);
+    should(toldLead.tell[0]?.message).containEql('^A1');
+    should(listed.list).have.length(1);
+    should(listed.list[0]?.line).containEql(
+      '^A1 “Which port?”: you replied, and a ferret without a name has not gone on with it since at least Jul 30, 5:00 PM PDT.',
+    );
+  });
+
+  it('should name a task without a last touch by how long it has stood since it was made', () => {
+    // Arrange
+    const untouched = taskView(
+      { owner: 'worker', assignee: 'worker', id: 'F4' as never },
+      { activity: 'stale', lastTouchedAt: null },
+    );
+    const memory = memoryOf({ 'task:F4': { since: at(0) } });
+    const ended = session({ id: 'worker', status: 'stopped' });
+
+    // Act
+    const due = plan({ minutes: 61, tasks: [untouched], memory, fleet: [ended] });
+
+    // Assert
+    should(due.list[0]?.line).containEql('&F4');
+  });
+
+  it('should keep the plan deterministic: rows come oldest first', () => {
+    // Arrange
+    const memory = memoryOf({
+      'task:F1': { since: at(10), lead: at(1), listed: at(11) },
+      'task:F2': { since: at(5), lead: at(1), listed: at(11) },
+    });
+
+    // Act
+    const result = plan({ minutes: 10 * PERIOD, tasks: [stale('F1'), stale('F2')], memory });
+
+    // Assert
+    should(result.list.map(row => row.key)).eql(['task:F2', 'task:F1']);
+  });
+});
+
+/** A session with a callsign, the way the fleet knows its ferrets by name. */
+const named = (base: ReturnType<typeof session>, teammate: string) => ({
+  ...base,
+  config: { ...base.config, teammate },
+});
+
+describe('stuck work: what a lead is told, and what the owner reads', () => {
+  it('should tell a lead ONE message for thirty finished helpers, naming ten and counting the rest', () => {
+    // Arrange
+    const ended = withParent('lead', { id: 'worker', status: 'stopped' });
+    const ids = Array.from({ length: 30 }, (_, index) => `F${index + 1}`);
+    const memory = memoryOf(Object.fromEntries(ids.map(id => [`task:${id}`, { since: at(0) }])));
+
+    // Act
+    const due = plan({ minutes: 61, tasks: ids.map(id => stale(id)), memory, fleet: [ended, lead] });
+
+    // Assert
+    should(due.tell).have.length(1);
+    should(due.tell[0]?.keys).have.length(30);
+    should(due.tell[0]?.fallbacks).have.length(30);
+    const lines = due.tell[0]?.message.split('\n') ?? [];
+    should(lines.filter(line => line.startsWith('- '))).have.length(10);
+    should(lines).containEql('…and 20 more.');
+    should(lines[0]).equal('Things under you are stuck:');
+  });
+
+  it('should tell each lead one message of its own', () => {
+    // Arrange
+    const left = withParent('lead-a', { id: 'worker-a', status: 'stopped' });
+    const right = withParent('lead-b', { id: 'worker-b', status: 'stopped' });
+    const memory = memoryOf({ 'task:F1': { since: at(0) }, 'task:F2': { since: at(0) } });
+
+    // Act
+    const due = plan({
+      minutes: 61,
+      tasks: [
+        stale('F1', { owner: 'worker-a', assignee: 'worker-a' }),
+        stale('F2', { owner: 'worker-b', assignee: 'worker-b' }),
+      ],
+      memory,
+      fleet: [left, right, session({ id: 'lead-a' }), session({ id: 'lead-b' })],
+    });
+
+    // Assert
+    should(due.tell.map(message => message.sessionId)).eql(['lead-a', 'lead-b']);
+    should(due.tell.map(message => message.keys)).eql([['task:F1'], ['task:F2']]);
+  });
+
+  it('should name the ferret by its callsign and say when the lead was really told', () => {
+    // Arrange
+    const worker = named(withParent('lead', { id: 'worker' }), 'alvina');
+    const boss = named(lead, 'bob');
+    const told = memoryOf({ 'task:F1': { since: at(0), lead: at(2 * PERIOD) } });
+
+    // Act
+    const row = plan({
+      minutes: 3 * PERIOD,
+      tasks: [stale('F1', { title: 'Ship it' })],
+      memory: told,
+      fleet: [worker, boss],
+    }).list[0];
+
+    // Assert
+    should(row?.line).equal(
+      '&F1 “Ship it”: :alvina has not moved it since Jul 30, 5:00 PM PDT (in Doing). Its lead :bob was told at Jul 30, 9:00 PM PDT.',
+    );
+  });
+
+  it('should say an ended ferret has ended, for a task and for an agenda item, and never claim a lead was told where none was', () => {
+    // Arrange
+    const worker = named(session({ id: 'worker', status: 'stopped' }), 'alvina');
+    const items: RestingItem[] = [{ id: 'a1', ref: '^A1', title: 'Which port?', ferret: 'worker' }];
+    const memory = memoryOf({ 'task:F1': { since: at(0) }, 'item:a1': { since: at(0) } }, at(-600));
+
+    // Act
+    const rows = plan({ minutes: 61, tasks: [stale('F1', { title: 'Ship it' })], items, memory, fleet: [worker] }).list;
+
+    // Assert
+    should(rows.map(row => row.line)).eql([
+      '^A1 “Which port?”: you replied, but :alvina has ended.',
+      '&F1 “Ship it”: :alvina has ended, and nobody has worked on it since Jul 30, 5:00 PM PDT (in Doing).',
+    ]);
+  });
+
+  it('should make an agenda item of an ended ferret wait one hour from the first sight, then tell the lead in its own words', () => {
+    // Arrange
+    const worker = named(withParent('lead', { id: 'worker', status: 'stopped' }), 'alvina');
+    const items: RestingItem[] = [{ id: 'a1', ref: '^A1', title: 'Which port?', ferret: 'worker' }];
+    const memory = memoryOf({ 'item:a1': { since: at(0) } }, at(-600));
+
+    // Act
+    const early = plan({ minutes: 59, items, memory, fleet: [worker, lead] });
+    const due = plan({ minutes: 60, items, memory, fleet: [worker, lead] });
+
+    // Assert
+    should(early.tell).be.empty();
+    should(early.list).be.empty();
+    should(due.tell).have.length(1);
+    should(due.tell[0]?.message).containEql(
+      '^A1 “Which port?”: your ferret :alvina (id worker) has ended, and the owner’s answer waits for it.',
+    );
+  });
+
+  it('should tell a lead of a live ferret that an item has waited since at least the first sight', () => {
+    // Arrange
+    const worker = named(withParent('lead', { id: 'worker' }), 'alvina');
+    const items: RestingItem[] = [{ id: 'a1', ref: '^A1', title: 'Which port?', ferret: 'worker' }];
+    const memory = memoryOf({ 'item:a1': { since: at(0) } }, at(-600));
+    const two = (2 * ITEM_PERIOD_MS) / 60_000;
+
+    // Act
+    const due = plan({ minutes: two, items, memory, fleet: [worker, lead] });
+
+    // Assert
+    should(due.tell[0]?.message).containEql(
+      'your ferret :alvina (id worker) has not gone on with it since at least Jul 30, 5:00 PM PDT, and reminders did not help.',
+    );
+  });
+
+  it('should word a task for its lead as ended or not moving', () => {
+    // Arrange
+    const ended = named(withParent('lead', { id: 'worker', status: 'stopped' }), 'alvina');
+    const alive = named(withParent('lead', { id: 'worker' }), 'alvina');
+    const memory = memoryOf({ 'task:F1': { since: at(0) } });
+
+    // Act
+    const gone = plan({ minutes: 61, tasks: [stale()], memory, fleet: [ended, lead] });
+    const idle = plan({ minutes: 2 * PERIOD, tasks: [stale()], memory, fleet: [alive, lead] });
+
+    // Assert
+    should(gone.tell[0]?.message).containEql('your ferret :alvina (id worker) has ended, and the task is still open.');
+    should(idle.tell[0]?.message).containEql(
+      'your ferret :alvina (id worker) has not moved it since Jul 30, 5:00 PM PDT, and reminders did not help.',
+    );
+  });
+
+  it('should cut only the title of a long row, keeping its closing quote and its facts', () => {
+    // Arrange
+    const listed = memoryOf({ 'task:F1': { since: at(0), lead: at(PERIOD), listed: at(3 * PERIOD) } });
+
+    // Act
+    const row = plan({ minutes: 5 * PERIOD, tasks: [stale('F1', { title: 'word '.repeat(120) })], memory: listed })
+      .list[0];
+
+    // Assert
+    should(row?.line.length).be.belowOrEqual(300);
+    should(row?.line).match(/^&F1 “word( word)*…”: /u);
+    should(row?.line).containEql('(in Doing).');
+  });
+
+  it('should drop what was listed while the Warden is off, so the item comes back for it when the Warden is on', () => {
+    // Arrange
+    const listed = memoryOf({ 'task:F1': { since: at(0), lead: at(2 * PERIOD), listed: at(3 * PERIOD) } });
+
+    // Act
+    const off = plan({ minutes: 5 * PERIOD, tasks: [stale()], memory: listed, enabled: false });
+    const on = plan({ minutes: 6 * PERIOD, tasks: [stale()], memory: off.memory });
+
+    // Assert
+    should(off.list).be.empty();
+    should(off.memory.things['task:F1']).eql({ since: at(0), lead: at(2 * PERIOD) });
+    should(on.list.map(row => row.key)).eql(['task:F1']);
+  });
+
+  it('should say a time that cannot be read as a while ago', () => {
+    // Arrange
+    const items: RestingItem[] = [{ id: 'a1', ref: '^A1', title: 'Which port?', ferret: 'worker' }];
+    const listed = memoryOf({ 'item:a1': { since: 'not a time', lead: at(1), listed: at(2) } });
+
+    // Act
+    const row = plan({ minutes: 5 * PERIOD, items, memory: listed }).list[0];
+
+    // Assert
+    should(row?.line).containEql('since at least a while ago.');
+  });
+});
+
+describe('the "Stuck work" item', () => {
+  const row = (key: string, since: string, line = `${key} is stuck.`) => ({ key, line, since });
+
+  it('should close when nothing is stuck', () => {
+    should(stuckItem([])).be.undefined();
+  });
+
+  it('should say one thing in the singular and name its row', () => {
+    // Act
+    const item = stuckItem([row('task:F1', at(0), '&F1 “A” is stuck.')]);
+
+    // Assert
+    should(item?.subject).equal('One thing is stuck');
+    should(item?.why).equal('Nobody below you moved it on. The line says who has it and since when.');
+    should(item?.context).equal('- &F1 “A” is stuck.');
+  });
+
+  it('should count several, oldest first, and say how many are not shown', () => {
+    // Arrange
+    const rows = Array.from({ length: 15 }, (_, index) => row(`task:F${index + 1}`, at(15 - index)));
+
+    // Act
+    const item = stuckItem(rows);
+
+    // Assert
+    should(item?.subject).equal(stuckTitle(15));
+    should(item?.why).equal('Nobody below you moved them on. Each line says who has it and since when.');
+    should(item?.howToResolve).containEql('tell it to go on, or that it can drop it');
+    should(item?.howToResolve).not.containEql('close it');
+    const lines = item?.context.split('\n') ?? [];
+    should(lines[0]).containEql('task:F15');
+    should(lines.at(-1)).equal('…and 3 more.');
+    should(lines).have.length(13);
+  });
+
+  it('should drop whole rows, never cut one, when the body would not fit', () => {
+    // Arrange
+    const rows = Array.from({ length: 12 }, (_, index) =>
+      row(`task:F${index + 1}`, at(index), `${'word '.repeat(60)}${index}`),
+    );
+
+    // Act
+    const item = stuckItem(rows);
+
+    // Assert
+    should((item?.context ?? '').length).be.belowOrEqual(MAX_AGENDA_DETAIL_LENGTH);
+    should(item?.context).containEql('more.');
+  });
+});
