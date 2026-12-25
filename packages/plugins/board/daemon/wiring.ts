@@ -20,6 +20,7 @@ import {
   type TaskView,
   type ResultRepairTaker,
   type RoundRolesSource,
+  type TaskCourse,
   type FocusTask,
   type OrphanedTasks,
   BoardQuerySchema,
@@ -88,6 +89,7 @@ import {
 import type { ArchivedBoards } from './lib/board/archived.ts';
 import { admitNamedTask } from './lib/board/start-hooks.ts';
 import { sitrepLines } from './lib/board/sitrep-lines.ts';
+import { readCourse } from './lib/work/course.ts';
 import { RoundRuns } from './lib/work/round-runs.ts';
 import { WorkOutcomes } from './lib/work/work-outcomes.ts';
 import { StackKeeper } from './lib/work/index.ts';
@@ -136,6 +138,8 @@ export interface BoardWiringNeeds {
   readonly product: string;
   /** Whoever runs the rounds (Loops); empty while it is off. */
   readonly roundRoles: () => readonly RoundRolesSource[];
+  /** Whoever takes part in a task beside its own ferret (`board.course`); empty: nobody. */
+  readonly course: () => readonly TaskCourse[];
   readonly resultRepairs: () => readonly ResultRepairTaker[]; // Loops repairs small notes; empty while it is off
   readonly defs: BoardDefs;
   /** Told after every board write that published `board.changed`: the planner is kicked to look again. */
@@ -277,6 +281,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   // Whether Loops is on: the ONE fact behind every word of a loop, a round or a second look.
   const loopsOn = (): boolean => needs.roundRoles().length > 0;
   const rounds = new RoundRuns(loopsOn);
+  const course = readCourse(needs.course);
   const store = new SqliteTaskStore({
     db: cardsDb,
     serial,
@@ -399,6 +404,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     valid: requireValidTask,
     actorOf: (caller: BoardCaller) => actorOf(caller, names),
     reviews,
+    course,
     rounds,
     loops,
     loopNote: async (task: TaskId, text: string, requestId: string) => await note(task, text, requestId),
@@ -613,6 +619,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       conversation: needs.conversation,
       tail: tailEvents,
       roundRoles: needs.roundRoles,
+      openOn: course.open,
       tell: tellFerret,
       warn: diagnostics.warn,
     },
@@ -659,6 +666,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     bin: 'fy',
     tell: tellFerret,
     reviews,
+    course,
     loopsOn,
     unreviewed: unreviewed.afterDone,
   });

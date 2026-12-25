@@ -69,6 +69,7 @@ import {
 } from './loop-decisions.ts';
 import { neverTinyNoLoop, neverTinyRefusal } from './never-tiny.ts';
 import type { LoopAnswer, LoopDecision } from '../../../contract/loops-file.ts';
+import { type CourseRead, courseUnreadWords } from './course.ts';
 import { type ReviewMarks, reviewStandingOf } from './review-marks.ts';
 import type { RoundRuns } from './round-runs.ts';
 import { planBeforeOwner } from './spec-rules.ts';
@@ -117,6 +118,8 @@ export type WorkPorts = Pick<
   readonly actorOf: (caller: BoardCaller) => Promise<Task['createdBy']>;
   /** Which tasks a round passed: read by a ferret's move to built, written by the rounds' pass. */
   readonly reviews: ReviewMarks;
+  /** Whoever takes part in a task beside its own ferret: asked before a FERRET calls it built. Absent: nobody. */
+  readonly course?: Pick<CourseRead, 'hold'>;
   /** Which tasks have a round run now (`round-runs.ts`): the lane of a task at work. Absent in a board with no Loops. */
   readonly rounds?: RoundRuns;
   /** Loop or no loop (`loops.json`): asked at the triage of a make task while Loops is live. Absent: no such question (tests, Loops off). */
@@ -489,6 +492,12 @@ export class WorkService {
     return started;
   }
 
+  /** The lock of `board.course`: a task somebody still holds is not built, and neither is one where that cannot be read. */
+  private async requireNothingHolds(task: Task): Promise<void> {
+    const hold = await this.ports.course?.hold(task).catch(() => ({ why: courseUnreadWords(task.id) }));
+    if (hold !== undefined) throw new BoardError('blocked-by', hold.why);
+  }
+
   /** `fy task stage`: moves the task to `request.stage` by part A's table, or records what discovery found. */
   async move(
     id: TaskId,
@@ -546,6 +555,7 @@ export class WorkService {
               ? startedOnHisWord(held, request.reason, now, waiting, holds)
               : stagedWork(held, request, now, waiting, holds, caller.kind === 'owner', review);
           if (!decided.ok) throw refusal(decided.error);
+          if (review !== undefined) await this.requireNothingHolds(held);
           const { work, from, to, reason } = decided.value;
           const lane = workLaneOfTask({ work, assignee: held.assignee });
           const actor = await this.ports.actorOf(caller);

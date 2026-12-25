@@ -1,5 +1,5 @@
 /** W4: simulate a shaped intent on a full board copy, then diff the canonical rules' answers. */
-import type { RoundRole, TaskId, WorkBlock } from '../../../contract/index.ts';
+import type { TaskWorker, TaskId, WorkBlock } from '../../../contract/index.ts';
 import type {
   WorkJoinImpact,
   WorkJoinInvalidation,
@@ -8,7 +8,7 @@ import type {
 } from '../../../contract/work-join.ts';
 import { claimsClash } from '../board/clash-queue.ts';
 import { BoardError } from '../board/errors.ts';
-import { type BoardIndex } from '../board/graph.ts';
+import type { BoardIndex } from '../board/graph.ts';
 import { copyBoard, joinCycles, joinQueue, joinWaits, retarget } from './join-copy.ts';
 import { joinFinished, joinMembers, joinPlacement } from './join-shaping.ts';
 import { deriveUnits, unitTasksOf } from './units.ts';
@@ -31,7 +31,7 @@ export interface JoinInput {
   readonly intent: TaskId;
   readonly board: JoinBoard;
   readonly running: ReadonlySet<string>;
-  readonly roles?: readonly RoundRole[];
+  readonly roles?: readonly TaskWorker[];
   readonly replaces: readonly WorkJoinReplacement[];
   readonly now: string;
 }

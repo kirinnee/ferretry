@@ -1,6 +1,6 @@
 /** The actual SQLite snapshot and async W3 read; the database version must never change during previews. */
 import { afterEach, describe, expect, test } from 'bun:test';
-import type { RoundRole, Task } from '../../../contract/index.ts';
+import type { TaskWorker, Task } from '../../../contract/index.ts';
 import { BoardService } from '../../../daemon/lib/board/service.ts';
 import { workJoinRead } from '../../../daemon/work-join-wiring.ts';
 import { workJoinRoutes } from '../../../daemon/routes/work-join.ts';
@@ -12,7 +12,7 @@ const rigs: BoardDbRig[] = [];
 afterEach(async () => {
   for (const rig of rigs.splice(0)) await rig.dispose();
 });
-async function stored(tasks: readonly Task[], roles: readonly RoundRole[] = []) {
+async function stored(tasks: readonly Task[], roles: readonly TaskWorker[] = []) {
   const rig = await boardDbRig();
   rigs.push(rig);
   for (const task of tasks) await rig.store.write(task.id, async () => ({ task, result: null }));
@@ -24,7 +24,7 @@ async function stored(tasks: readonly Task[], roles: readonly RoundRole[] = []) 
     machineId: () => MACHINE,
     now: () => JOIN_AT,
     running: async () => new Set(['worker', 'round-reviewer']),
-    roundRoles: () => [{ liveRoles: async live => roles.filter(row => live.has(row.ferret)) }],
+    course: () => [{ workers: async live => roles.filter(row => live.has(row.ferret)) }],
     standing: (caller, task) => service.standing(caller, task),
   });
   return { rig, reader };
