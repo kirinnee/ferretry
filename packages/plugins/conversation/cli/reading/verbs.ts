@@ -131,6 +131,7 @@ export function readingVerbs({ client, io, clock, readText }: Context) {
     return new Date(clock.nowMs() - ago).toISOString();
   };
   const guarded =
+    // biome-ignore lint/suspicious/noConfusingVoidType: a verb returns an exit code, or nothing for 0
     (run: (invocation: VerbInvocation) => Promise<number | void>): VerbHandler =>
     async invocation => {
       try {
