@@ -46,6 +46,7 @@ import {
   ciChecksOf,
   LONG_SPACE_RUN,
   LONG_SPACE_RUN_SENTENCE,
+  NO_LOOP_REASON,
   readyForRounds,
   shapeMakeSpec,
   validateSpec,
@@ -110,6 +111,8 @@ export interface SpecApprovalDraft {
   readonly fits?: string;
   /** The decision is "no loop": no rounds build it, so nothing on the item may promise another ferret's check or name when rounds stop. */
   readonly noLoop?: true;
+  /** The item of this same version that was taken back because the loop answer turned: this one takes its place. */
+  readonly after?: string;
 }
 
 /** The once-per-topic word: its words are the topic's alone and name no task, so every task that needs it raises the same agenda. */
@@ -134,6 +137,11 @@ export interface SpecAsks {
   raised(entry: string): Promise<boolean>;
   /** The id of the OPEN agenda an entry raised, when there is one: the one agenda that is the owner's yes to that version of that spec. */
   open(entry: string): Promise<string | undefined>;
+  /**
+   * Takes the entry's open agenda back, so that no yes can be given to it any more, and answers its id; `undefined` when none is open.
+   * `'busy'`: the owner is answering it, or it was changed just now, and it was left as it is.
+   */
+  takeBack(entry: string, note: string): Promise<{ readonly id: string } | 'busy' | undefined>;
 }
 
 /** What stopping running work needs: E6's pause at the end of the round. Absent until E6 lands: the note names who to stop. */
@@ -179,7 +187,8 @@ export interface SpecTold {
   readonly requestId?: string;
 }
 
-const SPEC_ENTRY = /^spec:([A-Za-z0-9]+):v([1-9][0-9]*)$/u;
+/** With `:after-A12` when the item took the place of an earlier one of the same version ({@link SpecApprovalDraft.after}). */
+const SPEC_ENTRY = /^spec:([A-Za-z0-9]+):v([1-9][0-9]*)(?::after-A[1-9][0-9]*)?$/u;
 export const parseSpecEntry = (entry: string): { readonly id: TaskId; readonly version: number } | undefined => {
   const found = SPEC_ENTRY.exec(entry);
   return found?.[1] === undefined || found[2] === undefined
@@ -434,7 +443,7 @@ export class SpecService {
       state: answer.state,
       approver: answer.approver,
       canApprove,
-      reasons: answer.reasons,
+      reasons: [...answer.reasons, ...(await this.noLoopReason(held.id, answer.state === 'waiting-owner'))],
       ...(agenda === undefined ? {} : { agenda }),
     };
   }
@@ -1029,7 +1038,11 @@ export class SpecService {
    * A task with no topic has no agenda to ask on: its decision block stands and `fy task approve` as the owner says the yes. A
    * question that cannot be raised never takes the spec down with it: the spec is written, so a note on the task says what failed.
    */
-  private async ensureAsks(task: Task, caller: BoardCaller): Promise<void> {
+  private async ensureAsks(
+    task: Task,
+    caller: BoardCaller,
+    again?: { readonly after: string; readonly teller?: string },
+  ): Promise<void> {
     const spec = task.work?.spec;
     if (spec === undefined) return;
     if (task.work?.stage !== 'spec' || spec.approved !== undefined) return;
@@ -1059,8 +1072,9 @@ export class SpecService {
           version: spec.version,
           markdown: spec.markdown ?? '',
           reasons: decided.reasons.map(reason => reason.code),
-          ...(loop === undefined ? {} : { loop: loopLine(loop) }),
+          ...(loop === undefined ? {} : { loop: loopLine(loop, again?.teller) }),
           ...(loop?.loop === 'no' ? { noLoop: true as const } : {}),
+          ...(again === undefined ? {} : { after: again.after }),
           ...(await this.fitsText(task, spec.markdown ?? '')),
         });
       }
@@ -1071,6 +1085,52 @@ export class SpecService {
         `the owner’s question about spec version ${String(spec.version)} could not be raised: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
+  }
+
+  /**
+   * Runs `write`, which turns the loop answer of a task round. While its plan waits for the owner, the item says the old answer ("No other
+   * ferret checks it"), and a yes to that would start what it does not say. So the item is taken back FIRST, and asked anew with the new
+   * line: never two, and never a yes to the old one. While the owner is just answering, nothing is changed and the caller is told so. One
+   * turn at a time for a task: the last one's words are the ones on the item.
+   */
+  async turnLoop(id: TaskId, caller: BoardCaller, write: () => Promise<void>): Promise<void> {
+    await this.ports.serial.run(`board:loop:${id}`, async () => await this.turnedLoop(id, caller, write));
+  }
+
+  private async turnedLoop(id: TaskId, caller: BoardCaller, write: () => Promise<void>): Promise<void> {
+    const work = (await this.ports.store.get(id))?.work;
+    const { spec } = work ?? {};
+    const taken =
+      work?.stage === 'spec' && spec !== undefined && spec.approved === undefined
+        ? await this.asks.takeBack(
+            specEntry(id, spec.version),
+            'The loop answer changed: the plan is asked about again.',
+          )
+        : undefined;
+    if (taken === 'busy')
+      throw new BoardError(
+        'blocked-by',
+        `the owner is just answering the plan of ${formatTaskRef({ id })}, so the loop answer was not changed: look at the answer, then run it again if it is still true`,
+      );
+    let written = false;
+    try {
+      await write();
+      written = true;
+    } finally {
+      // Also when the write failed: the plan still waits for its yes, with the answer that stands.
+      const task = taken === undefined ? undefined : await this.ports.store.get(id);
+      if (taken !== undefined && task !== undefined) {
+        const actor = await this.ports.actorOf(caller);
+        const teller = written && actor.kind === 'ferret' ? { teller: actor.name } : {};
+        await this.ensureAsks(task, caller, { after: taken.id, ...teller });
+      }
+    }
+  }
+
+  /** "Loop: no …" beside why a yes is needed, so the task's page names no stops of rounds for a plan no rounds build. */
+  private async noLoopReason(id: TaskId, waits: boolean): Promise<readonly { code: string; text: string }[]> {
+    const loop = waits ? await this.loopDecisionOf(id) : undefined;
+    return loop?.loop === 'no' ? [{ code: NO_LOOP_REASON, text: loopLine(loop) }] : [];
   }
 
   /** The loop decision for the plan item, or `undefined` (none made, or the file cannot be read: the item says nothing by guess). */

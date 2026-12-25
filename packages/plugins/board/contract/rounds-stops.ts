@@ -5,3 +5,13 @@
  * reviewer gets are a project setting, so none is said.
  */
 export const ROUNDS_STOPS = 'Rounds stop after 6 rounds, or after 2 that did not finish.';
+
+/** The code of the line "Loop: no …" among the reasons of a waiting plan: no rounds build it, so nothing beside its Approve names their stops. */
+export const NO_LOOP_REASON = 'no-loop';
+
+/** What stands beside the Approve of a plan: {@link ROUNDS_STOPS} for a make task that rounds build. */
+export const stopsBesideApprove = (
+  kind: string | undefined,
+  reasons: readonly { readonly code: string }[],
+): string | undefined =>
+  kind === 'make' && !reasons.some(reason => reason.code === NO_LOOP_REASON) ? ROUNDS_STOPS : undefined;
