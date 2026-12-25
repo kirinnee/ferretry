@@ -3,7 +3,7 @@ import should from 'should';
 import type { Task } from '../../../contract/index.ts';
 import type { LoopDecision } from '../../../contract/loops-file.ts';
 import { reviewRefusal, unreviewedDoneWords } from '../../../daemon/lib/work/review-gate.ts';
-import { unseenRead } from '../../../daemon/lib/work/unseen.ts';
+import { unseenRead, wholeOfTheFour } from '../../../daemon/lib/work/unseen.ts';
 import { boardTask } from '../../support/board.ts';
 import { APPROVED_SPEC } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
@@ -29,6 +29,44 @@ const asked = async (
   })(held);
 
 describe('one of the four that nobody else has looked at', () => {
+  it('should count a plan whose own Risk part names one of the four, only together with risk high', async () => {
+    // The wish names no sign-in: a guest who lost the paper with the code gets a new one.
+    const garden = (level: 'low' | 'medium' | 'high', risk: string, over: Partial<Task['work']> = {}): Task =>
+      task(
+        {
+          triage: triage({ risk: { level, tags: [] } }),
+          spec: { ...APPROVED_SPEC, markdown: `## Goal\n\nA new code for a guest.\n\n## Risk\n\n${risk}\n` },
+          ...over,
+        },
+        { title: 'New code for guests' },
+      );
+    const own = 'This is the sign-in. A mistake could lock guests out or keep an old pass alive.';
+    should(await asked(garden('high', own))).be.true();
+    should(await asked(garden('low', own))).be.false();
+    should(await asked(garden('medium', own))).be.false();
+    should(await asked(garden('high', 'The list can be slow for a large garden.'))).be.false();
+    // A word outside the Risk part says nothing, and neither does a plan nobody approved.
+    const elsewhere = '## Goal\n\nLike the sign-in.\n\n## Risk\n\nIt can be slow.\n';
+    should(await asked(garden('high', '', { spec: { ...APPROVED_SPEC, markdown: elsewhere } }))).be.false();
+    const { approved: _none, ...waiting } = garden('high', own).work.spec ?? APPROVED_SPEC;
+    should(await asked(garden('high', own, { spec: waiting }))).be.false();
+  });
+
+  it('should ask about the whole alone, also when only its plan says what it is about', async () => {
+    const whole = task(
+      {
+        triage: triage({ risk: { level: 'high', tags: [] } }),
+        spec: { ...APPROVED_SPEC, markdown: '## Risk\n\nThis is the sign-in.\n' },
+      },
+      { id: 'F2' as never, title: 'New code for guests' },
+    );
+    const part = task({}, { parent: { id: 'F2' } as never });
+    should(await asked(part, { others: [whole] })).be.false();
+    should(await asked(whole)).be.true();
+    // At the start the plan's risk counts for nothing: no yes more than before.
+    should(await wholeOfTheFour(part, async () => whole)).be.undefined();
+  });
+
   it('should be asked for a make and an act at work, tiny or not, and for no other wish, kind or stage', async () => {
     should(await asked(task())).be.true();
     should(await asked(task({ kind: 'act' }))).be.true();
