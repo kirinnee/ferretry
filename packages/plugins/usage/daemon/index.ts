@@ -235,7 +235,13 @@ export default implementDaemon(manifest, {
     const budget = new BudgetService({
       config: async () => {
         const file = kernel.config.file(USAGE_CONFIG);
+        // A file that is broken with no version ever accepted reads as "no budgets": that is not the owner's word, and it would switch
+        // every limit off. The service then skips the tick and keeps what it holds (the port's own promise).
+        if (file === undefined && kernel.config.fileState(USAGE_CONFIG).state === 'invalid')
+          throw new Error('usage.yaml is broken and no version of it was ever accepted');
         return {
+          // No file in effect says nothing about the owner's limits: no notice is closed on it (the notices' own rule).
+          known: file !== undefined,
           ...(file?.timeZone === undefined ? {} : { timeZone: file.timeZone }),
           logins: budgetedLogins(file?.budgets ?? {}),
         };
@@ -298,7 +304,11 @@ export default implementDaemon(manifest, {
           stopped: notice.stopped.map(({ id, name }) => ({ id, name })),
         });
       },
-      notices: budgetNoticesOnAsks(() => uses.asks.current()),
+      notices: {
+        ...budgetNoticesOnAsks(() => uses.asks.current()),
+        // A short roster of ferrets reads as "nothing spent": nothing is closed for that unless every record was read.
+        complete: async () => (await needs.ferrets.rosterComplete?.()) === true,
+      },
       remember: async holds => {
         await pauses.write(holds);
         pauseRecordDamaged = false;

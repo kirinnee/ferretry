@@ -29,13 +29,13 @@ describe('budgetZoneWords', () => {
 
   it('should say the zone usage.yaml names when the file sets one', () => {
     expect(budgetZoneWords(budget({ timeZoneSet: true }), 'Europe/London', 'Asia/Singapore', false, WINTER)).toBe(
-      'The day ends at 4:00 PM. Days reset at midnight, weeks on Monday, in Asia/Singapore (written in usage.yaml).',
+      'The day ends at 4:00 PM. Days are counted in Asia/Singapore (written in usage.yaml); weeks start on Monday.',
     );
   });
 
   it('should say the zone usage.yaml names even for a login with no budget yet', () => {
     expect(budgetZoneWords(undefined, 'Europe/London', 'Asia/Tokyo', false, WINTER)).toBe(
-      'The day ends at 3:00 PM. Days reset at midnight, weeks on Monday, in Asia/Tokyo (written in usage.yaml).',
+      'The day ends at 3:00 PM. Days are counted in Asia/Tokyo (written in usage.yaml); weeks start on Monday.',
     );
   });
 
@@ -46,7 +46,7 @@ describe('budgetZoneWords', () => {
 
   it('should say it is the machine’s own zone, and what saving here would write, when the file sets none', () => {
     expect(budgetZoneWords(budget({ timeZoneSet: false }), 'Europe/London', undefined, false, WINTER)).toMatch(
-      /^The day ends at 4:00 PM\. Days reset at midnight, weeks on Monday, in Asia\/Singapore — this machine’s own zone\. Saving here writes yours \((?:GMT|BST|GMT\+1), Europe\/London\)\.$/u,
+      /^The day ends at 4:00 PM\. Days are counted in Asia\/Singapore, this machine’s own zone; weeks start on Monday\. Saving here writes yours \((?:GMT|BST|GMT\+1), Europe\/London\)\.$/u,
     );
   });
 });
@@ -61,9 +61,11 @@ describe('budgetZoneWords: the hour the day ends, in the reader’s own zone', (
         false,
         WINTER,
       ),
-    ).toMatch(/^The day ends at midnight\. Days reset at midnight/u);
+    ).toMatch(
+      /^The day ends at midnight\. Days are counted in Europe\/London, this machine’s own zone; weeks start on Monday\./u,
+    );
     expect(budgetZoneWords(undefined, 'America/Los_Angeles', undefined, false, WINTER)).toMatch(
-      /^The day ends at midnight\. Days reset at midnight, weeks on Monday — counted in your zone/u,
+      /^The day ends at midnight\. Days are counted in your zone \(.+\) once you save, weeks start on Monday;/u,
     );
   });
 
@@ -75,10 +77,10 @@ describe('budgetZoneWords: the hour the day ends, in the reader’s own zone', (
     expect(budgetZoneWords(utc, 'America/Los_Angeles', 'UTC', false, WINTER)).toMatch(/^The day ends at 4:00 PM\. /u);
     // A time zone that is only WAITING for the owner: the days are still counted in the machine's, and the hour is said first.
     expect(budgetZoneWords(utc, 'America/Los_Angeles', undefined, true, WINTER)).toMatch(
-      /^The day ends at 4:00 PM\. Days reset at midnight, weeks on Monday, in UTC — this machine’s own zone\. A time zone is waiting for you\.$/u,
+      /^The day ends at 4:00 PM\. Days are counted in UTC, this machine’s own zone; weeks start on Monday\. A time zone is waiting for you\.$/u,
     );
     expect(budgetZoneWords(undefined, 'America/Los_Angeles', undefined, true, WINTER)).toBe(
-      'The day ends at midnight. Days reset at midnight, weeks on Monday. A time zone is waiting for you.',
+      'The day ends at midnight. Weeks start on Monday. A time zone is waiting for you.',
     );
   });
 
@@ -113,7 +115,7 @@ describe('budgetZoneWords: the hour the day ends, in the reader’s own zone', (
       WINTER,
     );
     expect(words).not.toContain('The day ends');
-    expect(words).toContain('Days reset at midnight, weeks on Monday');
+    expect(words).toContain('weeks start on Monday');
   });
 
   it('should leave the sentence out too when the reader’s own zone is not one the browser knows', () => {
@@ -125,7 +127,7 @@ describe('budgetZoneWords: the hour the day ends, in the reader’s own zone', (
       WINTER,
     );
     expect(words).not.toContain('The day ends');
-    expect(words).toContain('Days reset at midnight, weeks on Monday, in UTC');
+    expect(words).toContain('Days are counted in UTC, this machine’s own zone; weeks start on Monday');
   });
 });
 

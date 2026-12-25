@@ -46,6 +46,11 @@ import {
 
 /** What the configuration says about budgets now. */
 export interface BudgetConfig {
+  /**
+   * `false` when usage.yaml is not in effect (no file, or one that is broken and has no last good version): "no budgets" is then
+   * not something the owner decided, so no notice is closed on it. Absent means known.
+   */
+  readonly known?: boolean;
   /** The zone written in machine.yaml, or `undefined` for the host's own. */
   readonly timeZone?: string;
   readonly logins: readonly BudgetedLogin[];
@@ -118,6 +123,11 @@ export interface BudgetServicePorts {
   readonly notices?: {
     open(): Promise<readonly { readonly ref: string; readonly id: string }[]>;
     close(id: string): Promise<void>;
+    /**
+     * Whether what was SPENT is known whole (every ferret's record read). Absent or `false`: nothing is closed for being "no longer past
+     * the limit", because a short list reads as nothing spent; what the clock and the configuration know (a reset, a changed limit) still closes.
+     */
+    complete?(): Promise<boolean>;
   };
   /** The (login, period, period start, hard limit) keys the owner was already told about. */
   readonly told: { read(): Promise<readonly string[]>; write(keys: readonly string[]): Promise<void> };
@@ -126,10 +136,6 @@ export interface BudgetServicePorts {
 /** One per hard limit: after a raise, a second hit of the NEW limit in the same period is a new notice (the date stays the third part). */
 const toldKey = (login: string, period: BudgetPeriod, startMs: number, hardUsd: number): string =>
   `${login}|${period}|${instantFromEpochMs(startMs)}|${String(hardCents(hardUsd))}`;
-
-/** What an earlier build wrote, without the limit: it covers the limit the login is past when this build first sees it. */
-const legacyToldKey = (login: string, period: BudgetPeriod, startMs: number): string =>
-  `${login}|${period}|${instantFromEpochMs(startMs)}`;
 
 export class BudgetService {
   #states: ReadonlyMap<string, LoginBudgetState> = new Map();
@@ -236,7 +242,25 @@ export class BudgetService {
         if (state.level === 'over_hard') await this.#enforce(state, holds).catch(() => undefined);
       }
     }
-    await this.#settleNotices(states).catch(() => undefined);
+    // OUTSIDE the tick: a slow or stuck Asks must never hold the hard limit (the next tick would join it and stop nothing).
+    if (config.known !== false) this.#settleLater(states);
+  }
+
+  /** The closing of notices that is running, if one is: only ONE at a time, and never awaited by a tick. */
+  #settling: Promise<void> | undefined;
+
+  /** Waits for the closing of notices that a tick started (tests, and a shutdown that wants it done). */
+  async idle(): Promise<void> {
+    await this.#settling;
+  }
+
+  #settleLater(states: ReadonlyMap<string, LoginBudgetState>): void {
+    if (this.ports.notices === undefined || this.#settling !== undefined) return;
+    this.#settling = this.#settleNotices(states)
+      .catch(() => undefined)
+      .finally(() => {
+        this.#settling = undefined;
+      });
   }
 
   /**
@@ -248,11 +272,13 @@ export class BudgetService {
     if (notices === undefined) return;
     const open = await notices.open();
     if (open.length === 0) return;
+    const whole = this.ports.meter.measured && (notices.complete === undefined ? true : await notices.complete());
     const stale = new Set(
       staleNoticeRefs(
         open.map(row => row.ref),
         states,
-        this.ports.meter.measured,
+        whole,
+        this.ports.nowMs(),
       ),
     );
     for (const row of open) if (stale.has(row.ref)) await notices.close(row.id).catch(() => undefined);
@@ -284,13 +310,6 @@ export class BudgetService {
     const told = await this.ports.told.read().catch((): readonly string[] => []);
     if (told.includes(key)) {
       this.#told.add(key);
-      return;
-    }
-    // Told by an earlier build, which kept no limit in the key: that notice is the one for the limit the login is past now, so it is
-    // NOT said twice at an update. The record is carried over with the new key beside the old one, and a later, different limit is new.
-    if (told.includes(legacyToldKey(state.id, period, over.span.startMs))) {
-      this.#told.add(key);
-      await this.ports.told.write([...told, key]).catch(() => undefined);
       return;
     }
     // What an earlier tick of this period stopped, when its notice did not go: a ferret stopped then is no longer running

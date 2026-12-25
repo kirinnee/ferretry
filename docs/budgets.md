@@ -249,7 +249,7 @@ effect, was removed, the period reset, or the login has no budget any more. Pass
 Nothing is closed on missing data: a login not measured completely (a ferret not read, a pause restored after a restart, no read yet),
 a configuration that cannot be read, or Asks being off leaves the notice as it is, and an item the owner answered or dismissed is never
 touched. A raise that still waits for the owner's confirmation changes nothing here. Told keys written before the limit was part of
-the key (`login|period|start`) count as told for the limit the login is past when it is first seen, so an update raises nothing twice.
+the key (`login|period|start`) are not carried over (the owner is told once more at an update, at worst, and the file is never reset), so an old key never hides a later, different limit; an open item of an earlier build (no amount in its key) closes as soon as the item of this build stands for the same period. A usage.yaml that is not in effect (no file) closes nothing, and one that is broken with no version ever accepted skips the tick (the budget keeps what it holds).
 Known limit: raising a limit and then going back to the earlier one in the same period does not tell the earlier hit again.
 
 **What each lead is told, once.** The Warden hears `usage.budget-reached` and tells every stopped ferret's live autonomous
