@@ -28,6 +28,7 @@ import {
   type VerdictRow,
   checkName,
   dampen,
+  DEFAULT_ROUND_CAP,
   evaluateBreaker,
   evaluateStepBack,
   bringsNewProof,
@@ -352,7 +353,7 @@ export const judgeRound = (input: JudgementInput): Judgement => {
   const needs = input.ledger.open;
   const trip = evaluateBreaker({
     rounds: input.ledger.rounds.map(round => [...round.needs]),
-    roundCap: input.roundCap ?? 5,
+    roundCap: input.roundCap ?? DEFAULT_ROUND_CAP,
     missedRounds: input.missedRounds,
     ...(input.deadlineMs === undefined ? {} : { deadlineMs: input.deadlineMs }),
     nowMs: input.nowMs,

@@ -52,6 +52,7 @@ import {
   type BreakerTrip,
   BREAKER_MESSAGES,
   OWNER_CHOICES,
+  DEFAULT_ROUND_CAP,
   evaluateBreaker,
   readMakeSpec,
   smallNotesOf,
@@ -1277,7 +1278,7 @@ export class RoundRunner {
       const ledger = await this.ledgerOf(run, facts);
       const trip = evaluateBreaker({
         rounds: ledger.rounds.map(each => [...each.needs]),
-        roundCap: 5,
+        roundCap: DEFAULT_ROUND_CAP,
         missedRounds: ledger.missed,
         ...(facts.deadlineMs === undefined ? {} : { deadlineMs: facts.deadlineMs }),
         nowMs: this.deps.nowMs(),
