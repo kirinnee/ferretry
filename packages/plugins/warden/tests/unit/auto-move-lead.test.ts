@@ -11,7 +11,9 @@ import {
   recordMove,
 } from '../../daemon/lib/auto-move.ts';
 import { WardenAutoMoveService } from '../../daemon/lib/auto-move-service.ts';
+import type { LimitStopPort } from '../../daemon/lib/auto-move-limit-stop.ts';
 import type { LeadOutcome, LeadRequest } from '../../daemon/lib/lead-teller.ts';
+import type { StopInput } from '../../contract/stops.ts';
 import type { MoveProposal } from '../../daemon/lib/move-proposal.ts';
 import type { WardenSessionView } from '../../daemon/lib/types.ts';
 import { credential, facts, runtime, tool } from '../support/pack.ts';
@@ -102,6 +104,8 @@ interface Options {
   readonly ledger?: unknown;
   readonly hold?: string;
   readonly noLead?: boolean;
+  /** The stops ladder's door: a ferret cut at its limit that no login can take is reported there first. */
+  readonly stops?: LimitStopPort;
   readonly agentOf?: (sessionId: string) => string | undefined;
   /** The owner already holds an open approval ("A1") for claude-a: what an approved move is answering. */
   readonly approved?: boolean;
@@ -172,6 +176,7 @@ function rig(options: Options = {}) {
     },
     emit: async () => undefined,
     journal: { record: () => undefined },
+    ...(options.stops === undefined ? {} : { stops: options.stops }),
     ...(options.noLead === true
       ? {}
       : {
@@ -833,5 +838,94 @@ describe('a verdict’s move (an investigation named a login)', () => {
     // Assert
     should((refused as Error).message).equal('no usage feed');
     should(r.told).have.length(0);
+  });
+});
+
+describe('a ferret cut at its limit that no login can take: the stops ladder', () => {
+  /** A door that remembers what it was handed, and fails when told to. */
+  function door(failing = false) {
+    const reports: StopInput[] = [];
+    const settled: { readonly key: string; readonly why: string }[] = [];
+    const port: LimitStopPort = {
+      report: async stop => {
+        if (failing) throw new Error('the ladder is off');
+        reports.push(stop);
+        return { id: reports.length };
+      },
+      settle: async (key, why) => {
+        settled.push({ key, why });
+      },
+    };
+    return { port, reports, settled };
+  }
+  const named = (resetAt?: number): WardenSessionView => {
+    const view = limited(resetAt);
+    return { ...view, config: { ...view.config, teammate: 'ada' } } as WardenSessionView;
+  };
+
+  it('should report ONE stop through the door before anybody is told, and tell the lead nothing by the old route', async () => {
+    const door1 = door();
+    const r = rig({ facts: async () => nowhere, stops: door1.port });
+
+    await r.run([named(NOW + 2 * HOUR)]);
+    await r.run([named(NOW + 2 * HOUR)], config(), NOW + MINUTE);
+
+    should(new Set(door1.reports.map(stop => stop.key)).size).equal(1);
+    const [stop] = door1.reports;
+    should(stop?.key.startsWith('warden.limit:s1:')).equal(true);
+    should(stop).containEql({ kind: 'paused', by: 'warden' });
+    should(stop?.ferrets).eql([{ id: 's1', name: 'ada' }]);
+    should(stop?.sentence)
+      .containEql('ada is at the limit of claude-a-wrapper')
+      .and.containEql('No other login can take it');
+    should(stop?.canDo.some(line => line.startsWith('Wait until '))).equal(true);
+    should(stop?.canDo).containEql('Stop it: fy stop s1');
+    should(stop?.canDo.some(line => line.includes('fy ferret move s1 -a <runtime>'))).equal(true);
+    should(r.told).have.length(0);
+  });
+
+  it('should say the Warden resumes it by itself when it will, and say no reset time when none was shown', async () => {
+    const withReset = door();
+    await rig({ facts: async () => nowhere, stops: withReset.port }).run([named(NOW + HOUR)], config({}, true));
+    should(withReset.reports[0]?.canDo[0]).containEql('the Warden resumes it by itself');
+
+    const noReset = door();
+    await rig({ facts: async () => nowhere, stops: noReset.port }).run([named()]);
+    should(noReset.reports[0]?.sentence).containEql('No reset time was shown.');
+    should(noReset.reports[0]?.canDo.some(line => line.startsWith('Wait until '))).equal(false);
+  });
+
+  it('should tell the lead the old way when no door is there, or the report fails: a stop is never left unheard', async () => {
+    const none = rig({ facts: async () => nowhere });
+    await none.run([named()]);
+    should(none.told).have.length(1);
+
+    const broken = door(true);
+    const failing = rig({ facts: async () => nowhere, stops: broken.port });
+    await failing.run([named()]);
+    should(failing.told).have.length(1);
+    should(why(failing.told[0])).containEql({ code: 'no_login' });
+  });
+
+  it('should settle the stop when the limit is over, once the ferret works again', async () => {
+    const door1 = door();
+    const r = rig({ facts: async () => nowhere, stops: door1.port });
+    await r.run([named(NOW + HOUR)]);
+    should(door1.settled).have.length(0);
+
+    await r.run([{ ...named(), state: { status: 'running' } } as WardenSessionView], config(), NOW + 2 * MINUTE);
+
+    should(door1.settled.map(each => each.key)).eql([door1.reports[0]?.key]);
+    should(door1.settled[0]?.why).containEql('its limit is over');
+  });
+
+  it('should keep the stop for the same limit, and make a new one for a new limit', async () => {
+    const door1 = door();
+    const r = rig({ facts: async () => nowhere, stops: door1.port });
+    await r.run([named(NOW + HOUR)]);
+    await r.run([{ ...named(), state: { status: 'running' } } as WardenSessionView], config(), NOW + 2 * MINUTE);
+    await r.run([named(NOW + 3 * HOUR)], config(), NOW + 3 * MINUTE);
+
+    should(new Set(door1.reports.map(stop => stop.key)).size).equal(2);
   });
 });

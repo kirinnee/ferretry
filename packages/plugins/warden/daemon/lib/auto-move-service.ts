@@ -9,6 +9,7 @@ import {
   settle,
   observeStay,
 } from './auto-move-memory.ts';
+import { reportLimitStop, settleLimitStops } from './auto-move-limit-stop.ts';
 import { OfflineRefusedError } from './offline-guard.ts';
 import type {
   Wave,
@@ -134,6 +135,7 @@ export class WardenAutoMoveService {
       const endedIds = new Set(ended.map(subject => subject.id));
       const subjects = [...ended, ...limited.filter(subject => !endedIds.has(subject.id))];
       let memory = pruneAutoMoveMemory(settle(read, subjects, opened.unread, loginOf, nowMs), live, nowMs);
+      await settleLimitStops(this.ports.stops, read, memory);
       if (opened.wave !== undefined) memory = await this.closeIntents(memory);
       if (!sameMemory(memory, stored)) await this.ports.ledger.write(memory);
       const actions: WardenAction[] = [];
@@ -1437,6 +1439,24 @@ export class WardenAutoMoveService {
         failedMove ? { kind: 'failed', episode } : { ...(await this.limitFacts(subject, config, cause)), episode },
       );
     else if (failedMove) await this.listFailed(subject.id, detail);
+    // A ferret CUT at its limit that no login can take is one open stop of the ladder (lead, the next above, the ferret the owner
+    // drives, then one item); only without the ladder, or when its report fails, is the lead told the old way.
+    if (cause.kind === 'cannot_move' && cause.why.code === 'no_login') {
+      const stop = await reportLimitStop(
+        this.ports.stops,
+        {
+          ferret: { id: subject.id, ...(subject.name === undefined ? {} : { name: subject.name }) },
+          login: subject.agent,
+          because: cause.because,
+          tried: cause.why.tried,
+          episode,
+          nowMs,
+          ...resetFacts(subject, config, nowMs),
+        },
+        this.ports.mask,
+      );
+      if (stop === 'reported') return next;
+    }
     if (this.ports.lead === undefined) return next;
     await this.ports
       .lead({ sessionId: subject.id, causeKey: `exhausted|${episode}`, cause, ownerFallback: false, leadOnly: true })

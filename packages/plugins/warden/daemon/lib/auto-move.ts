@@ -74,6 +74,8 @@ export interface AutoMoveSubject {
   readonly model?: string;
   readonly effort?: string;
   readonly mode: 'auto' | 'interactive';
+  /** The ferret's callsign, when it has one (what a person reads instead of its id). */
+  readonly name?: string;
   readonly trigger: WardenAutoMoveTrigger;
   /** When the limit it sits on resets (epoch ms), as the ferret's state records it. Absent: no reset time was shown. */
   readonly resetAt?: number;
@@ -111,6 +113,7 @@ export function subjectOf(view: WardenSessionView, trigger: WardenAutoMoveTrigge
     harness,
     ...(view.config.model === undefined ? {} : { model: view.config.model }),
     mode: view.config.mode,
+    ...(view.config.teammate === undefined ? {} : { name: view.config.teammate }),
     trigger,
     ...(resetAt === undefined ? {} : { resetAt }),
   };
