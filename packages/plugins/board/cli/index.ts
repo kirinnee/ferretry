@@ -77,7 +77,9 @@ export default implementCli(manifest, {
       output,
       files: filesOf(extras),
       binary: BINARY,
-      ...(pluginOff === undefined ? {} : { loopsOff: async () => await pluginOff('loops') }),
+      ...(pluginOff === undefined
+        ? {}
+        : { loopsOff: async () => await pluginOff('loops'), agendaOff: async () => await pluginOff('agenda') }),
     });
     const spec = new SpecController({
       gateway: new ClientSpecGateway(client),

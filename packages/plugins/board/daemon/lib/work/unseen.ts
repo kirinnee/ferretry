@@ -7,22 +7,38 @@
  */
 import type { Task, TaskId } from '../../../contract/index.ts';
 import type { LoopDecision } from '../../../contract/loops-file.ts';
-import { neverTiny } from './never-tiny.ts';
+import { fourAtTheEnd, neverTiny } from './never-tiny.ts';
 import { isQuick } from './quick-path.ts';
 
-/** Whether the task does something about one of the four. In an emergency the harm is stopped first. */
-const oneOfTheFour = (task: Task): boolean =>
+/** Whether the task does something about one of the four, as `found` reads it. In an emergency the harm is stopped first. */
+const oneOfTheFour = (task: Task, found: (task: Task) => unknown): boolean =>
   task.dropped === null &&
   (task.work.kind === 'make' || task.work.kind === 'act') &&
   task.work.triage?.emergency !== true &&
   task.work.origin?.kind !== 'mitigation' &&
-  neverTiny(task) !== undefined;
+  found(task) !== undefined;
 
 /** Work goes on without an approved plan only on the owner's own word; a quick task never had one. */
 const onHisWord = (task: Task): boolean => task.work.spec?.approved === undefined && !isQuick(task);
 
 const ENDED: ReadonlySet<string> = new Set(['built', 'proven', 'done', 'superseded', 'dropped']);
 const MAX_CLIMB = 32;
+
+/** The nearest task above it (at any depth) that is about one of the four and has not ended: such a part is judged with the whole, whatever its own title says. */
+export const wholeOfTheFour = async (
+  task: Task,
+  get: (task: TaskId) => Promise<Task | undefined>,
+  /** Its wish alone, or at the end its plan's own risk too. */
+  found: (task: Task) => unknown = neverTiny,
+): Promise<Task | undefined> => {
+  for (let at = task, climbed = 0; at.parent !== null && climbed < MAX_CLIMB; climbed += 1) {
+    const parent = await get(at.parent.id as TaskId);
+    if (parent === undefined) return undefined;
+    if (oneOfTheFour(parent, found) && !ENDED.has(parent.work.stage)) return parent;
+    at = parent;
+  }
+  return undefined;
+};
 
 export interface UnseenPorts {
   readonly loopsOn: () => boolean;
@@ -34,18 +50,12 @@ export interface UnseenPorts {
 export const unseenRead =
   (ports: UnseenPorts) =>
   async (task: Task): Promise<boolean> => {
-    if (task.work.stage !== 'work' || !oneOfTheFour(task) || onHisWord(task)) return false;
+    if (task.work.stage !== 'work' || !oneOfTheFour(task, fourAtTheEnd) || onHisWord(task)) return false;
     const kept = await ports.kept(task.id);
     const decision = kept === 'unreadable' ? undefined : kept;
     if (decision?.loop === 'no') {
       if (decision.by === 'owner') return false;
     } else if (ports.loopsOn()) return false;
     // A helper's part of such a task is looked at with the whole: the owner is asked once, at the end of the task it belongs to.
-    for (let at = task, climbed = 0; at.parent !== null && climbed < MAX_CLIMB; climbed += 1) {
-      const parent = await ports.get(at.parent.id as TaskId);
-      if (parent === undefined) break;
-      if (oneOfTheFour(parent) && !ENDED.has(parent.work.stage)) return false;
-      at = parent;
-    }
-    return true;
+    return (await wholeOfTheFour(task, ports.get, fourAtTheEnd)) === undefined;
   };
