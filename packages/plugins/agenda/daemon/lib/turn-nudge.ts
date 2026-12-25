@@ -115,7 +115,7 @@ const isBoardSendBack = (text: string, sends: readonly NudgeSend[]): boolean => 
       : pointer?.kind === 'turn'
         ? sends.findLast(send => !send.agenda && send.turn === pointer.turn)
         : undefined;
-  return pointer === undefined ? sendBackWords(text) : sent !== undefined && sendBackWords(sent.message);
+  return pointer === null ? sendBackWords(text) : sent !== undefined && sendBackWords(sent.message);
 };
 
 /** The items an owner chat message was about: the opener the daemon words for one, `[re ^A5 «title», ^A7 «title»] …`. */
