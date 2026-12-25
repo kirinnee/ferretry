@@ -1147,6 +1147,7 @@ export class InputRequestService {
       // A Send in flight (or one that ended while this waited for the lock) is not redrawn under itself.
       if (held.request.state !== 'pending') return;
       const { request } = held;
+      if (request.target.kind === 'secrets') return void (await rows.reobserveSet(this, held));
       const gone = (): ObserveResult => ({ ok: false, reason: 'target_gone' });
       const looked = await this.deps.target
         .observe(sessionId, request.target, request.fields.map(pointerOf))

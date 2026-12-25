@@ -153,6 +153,15 @@ const placeOf = (row: SecretRowOf): Extract<InputTarget, { readonly kind: 'secre
   ...(row.scope === undefined ? {} : { scope: row.scope }),
 });
 
+/** The card looks at its rows' places again (the owner's "look again", a stale card opened): it redraws from the facts, empty. */
+export async function reobserveSet(host: SetHost, held: Held): Promise<void> {
+  const { request } = held;
+  if (request.target.kind !== 'secrets') return;
+  const looked = await observeSet(host.deps.target, request.sessionId, request.target.rows).catch(() => undefined);
+  if (looked?.ok !== true) return;
+  held.request = { ...request, observed: looked.facts, observedDigest: digestFacts(looked.facts) };
+}
+
 /** THE ONE RAISE of a card of rows. Nothing in `raise` was observed; the card shows what the daemon looked at. */
 export async function raiseSet(host: SetHost, sessionId: string, raise: InputRaise): Promise<InputAgentView> {
   const target = raise.target;

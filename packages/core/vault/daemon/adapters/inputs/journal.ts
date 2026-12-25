@@ -3,6 +3,7 @@ import {
   type InputRaise,
   InputRequestFiles,
   type InputRequestRecord,
+  InputSetFiles,
   InputRequestRecordSchema,
 } from '../../../contract/index.ts';
 import type { InputJournal } from '../../lib/inputs/ports.ts';
@@ -55,6 +56,9 @@ function raiseOf(request: InputRequest): InputRaise {
   };
 }
 
+/** A card of rows is kept in its own folder: a build that does not know the kind never reads it. */
+const filesOf = (raise: InputRaise) => (raise.target.kind === 'secrets' ? InputSetFiles : InputRequestFiles);
+
 export class InputStateJournal implements InputJournal {
   readonly #cards = new Map<string, InputCardState>();
   readonly #requestOfCard = new Map<AgendaId, string>();
@@ -96,7 +100,7 @@ export class InputStateJournal implements InputJournal {
       expiresAt: (event.expiresAt ?? current?.expiresAt ?? event.at) as InputRequestRecord['expiresAt'],
       ...(card === undefined ? {} : { card }),
     };
-    await this.state.write(InputRequestFiles, InputRequestRecordSchema.parse(record), event.requestId);
+    await this.state.write(filesOf(raise), InputRequestRecordSchema.parse(record), event.requestId);
     this.#cards.delete(event.requestId);
     if (card !== undefined && record.state !== 'pending') this.#requestOfCard.delete(card.id as AgendaId);
     // Every way a request ends is journalled here, so the one-off agenda is reconciled for each (an owner's dismissal closes no card of
@@ -152,7 +156,7 @@ export class InputStateJournal implements InputJournal {
     const current = await this.record(state.card.requestId);
     if (current !== undefined)
       await this.state.write(
-        InputRequestFiles,
+        filesOf(current.raise),
         {
           ...current,
           card: {
@@ -213,16 +217,20 @@ export class InputStateJournal implements InputJournal {
 
   /** The boot-only producer-record stream, shared by history replay and desired-key reconciliation. */
   private async *records(): AsyncGenerator<InputRequestRecord> {
-    for (const name of await this.state.list(InputRequestFiles)) {
-      const record = await this.record(name);
-      if (record !== undefined) yield record;
-    }
+    for (const files of [InputRequestFiles, InputSetFiles])
+      for (const name of await this.state.list(files)) {
+        const record = await this.record(name);
+        if (record !== undefined) yield record;
+      }
   }
 
   private async record(id: string): Promise<InputRequestRecord | undefined> {
     const read = await this.state.read(InputRequestFiles, id);
     if (!read.ok) throw new Error('input request record cannot be read');
-    return read.value;
+    if (read.value !== undefined) return read.value;
+    const set = await this.state.read(InputSetFiles, id);
+    if (!set.ok) throw new Error('input request record cannot be read');
+    return set.value;
   }
 }
 

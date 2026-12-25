@@ -10,6 +10,7 @@ import {
   InputSecureCopies,
   type InputTargetAdapter,
   InputRequestFiles,
+  InputSetFiles,
   InputTargets,
   PHONE_APPROVAL_KEY,
   type PhoneApprovalProvider,
@@ -305,6 +306,11 @@ async function ferretsWithRequests(state: InputsContext['kernel']['state']): Pro
   const ferrets: string[] = [];
   for (const name of await state.list(InputRequestFiles)) {
     const read = await state.read(InputRequestFiles, name);
+    if (!read.ok || read.value === undefined) throw new Error('input request record cannot be read');
+    ferrets.push(read.value.ferret);
+  }
+  for (const name of await state.list(InputSetFiles)) {
+    const read = await state.read(InputSetFiles, name);
     if (!read.ok || read.value === undefined) throw new Error('input request record cannot be read');
     ferrets.push(read.value.ferret);
   }

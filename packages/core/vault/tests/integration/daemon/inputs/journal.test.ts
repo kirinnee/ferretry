@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
-import { InputRequestFiles } from '../../../../contract/index.ts';
+import { InputRequestFiles, InputSetFiles } from '../../../../contract/index.ts';
 import { InputStateJournal } from '../../../../daemon/adapters/inputs/journal.ts';
 import {
   type AgendaId,
@@ -17,7 +17,7 @@ const ALL = () => true;
 function fixture() {
   const folder = new MemoryStateFolder();
   const journal = new InputStateJournal(
-    folder.port([InputRequestFiles]),
+    folder.port([InputRequestFiles, InputSetFiles]),
     async () => undefined,
     () => new Date(0).toISOString(),
   );
@@ -67,7 +67,7 @@ describe('the request records', () => {
   function withCards(cards: Record<string, string>) {
     const folder = new MemoryStateFolder();
     const journal = new InputStateJournal(
-      folder.port([InputRequestFiles]),
+      folder.port([InputRequestFiles, InputSetFiles]),
       async id => cards[id] as AgendaId | undefined,
       () => new Date(0).toISOString(),
     );

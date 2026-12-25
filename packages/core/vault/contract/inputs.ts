@@ -210,6 +210,21 @@ export const InputRequestFiles = defineState({
 });
 
 /**
+ * `state/vault/input-set-requests/<id>.json`: the records of the cards of many secrets, KEPT APART from `input-requests/`.
+ * A build that does not know this target kind lists and reads only `input-requests/`, so a home that holds an open card of rows
+ * never makes it fail closed on a record it cannot read: such a card is simply not its own (the one-folder promise of the
+ * stored shape, owner-ordered MUST 4 of the security read).
+ */
+export const InputSetFiles = defineState({
+  name: 'input-set-requests',
+  path: 'input-set-requests/*.json',
+  store: 'json',
+  format: 1,
+  schema: InputRequestRecordSchema,
+  mode: 0o600,
+});
+
+/**
  * `state/vault/script-record.json`: WHERE PAGE SCRIPTS RAN on this machine, by host, and when one ran where its origin
  * could not be read (`everywhere`). Times are epoch milliseconds. Host names only, never a page, a value or a URL.
  * It is what a standing sign-in rule is held to across a daemon restart.

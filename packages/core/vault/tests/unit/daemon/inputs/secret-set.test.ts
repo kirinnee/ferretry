@@ -244,6 +244,78 @@ describe('a card of many secrets', () => {
     should(w.writes.length).equal(0);
   });
 
+  it('should leave no typed value in any event, audit line, card, note, message, result or error, on the good way or a failing one', async () => {
+    const w = world({ facts: storeFacts });
+    await w.service.raise(SESSION, RAISE);
+    const request = await w.pending();
+    const seen: unknown[] = [];
+
+    // A failing way first: the store cannot take the first row; then a 400 on a bad ordinary answer; then the store changed.
+    w.state.typedQueue.push('target_gone');
+    seen.push(
+      await w.service.deliver(
+        SESSION,
+        request.id,
+        w.send(request, { submit: false, fields: [{ field: 'a', padded: padded(VALUES.a) }] }),
+        OWNER,
+      ),
+    );
+    const bad = await refusal(
+      w.service.deliver(
+        SESSION,
+        request.id,
+        w.send(request, {
+          submit: false,
+          fields: [
+            { field: 'b', padded: padded(VALUES.b) },
+            { field: 'region', padded: padded('MOON') },
+          ],
+        }),
+        OWNER,
+      ),
+    );
+    seen.push(bad.message, bad.code);
+    EXISTING.add('DEMO_BRAVO');
+    try {
+      const rebound = await refusal(
+        w.service.deliver(
+          SESSION,
+          request.id,
+          w.send(request, { submit: false, fields: [{ field: 'b', padded: padded(VALUES.b) }] }),
+          OWNER,
+        ),
+      );
+      seen.push(rebound.message);
+    } finally {
+      EXISTING.delete('DEMO_BRAVO');
+    }
+    // The good way: the card looks again (as the owner's app does), then everything settles.
+    await w.service.reobserve(SESSION, request.id, OWNER);
+    const again = await w.pending();
+    seen.push(
+      await w.service.deliver(
+        SESSION,
+        again.id,
+        w.send(again, {
+          submit: false,
+          fields: [
+            { field: 'a', padded: padded(VALUES.a) },
+            { field: 'b', padded: padded(VALUES.b) },
+            { field: 'e', padded: padded(VALUES.e) },
+            { field: 'note', padded: padded('plain answer') },
+          ],
+        }),
+        OWNER,
+      ),
+    );
+    seen.push(await w.service.list(OWNER, SESSION));
+
+    const everything = JSON.stringify([seen, w.events, w.audits, w.cards, w.notes, w.closed, w.told, w.toldAs]);
+    for (const value of [VALUES.a, VALUES.b, VALUES.e]) should(everything).not.containEql(value);
+    // The only thing the ferret reads of the typed words is the ordinary answer, which is plain by design.
+    should(w.told.join(' ')).containEql('plain answer');
+  });
+
   it('should refuse a raise that mixes the rows with a sensitivity, and one with no secret row', () => {
     const mixed = InputRaiseSchema.safeParse({ ...RAISE, sensitivity: 'secret' });
     const none = InputRaiseSchema.safeParse({
