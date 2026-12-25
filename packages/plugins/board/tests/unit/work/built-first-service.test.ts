@@ -355,6 +355,7 @@ describe('a task that stands still', () => {
     expect(w.heard.told[0]).toContain('has no plan yet, and your turn ended without one');
     expect(w.heard.told[0]).toContain('fy task spec --template make');
     expect(w.heard.told[0]).toContain('fy task block');
+    expect(w.heard.told[0]).not.toContain('stage F1 built');
     expect(w.keys).toEqual(['stand-still-F1']);
     expect(w.heard.raised).toEqual([]);
   });
@@ -364,10 +365,13 @@ describe('a task that stands still', () => {
     act.now.tail = [person('delete the old badges')];
     await act.service.turnEnded('f1');
     expect(act.heard.told[0]).toContain('fy task spec --template act');
+    // An act has no "built": it is done.
+    expect(act.heard.told[0]).not.toContain('built');
     const findOut = world({ kind: 'find-out', stage: 'triage', triage: triage({ size: 'small' }) } as never);
     const tiny = still({}, [] as never, { triage: triage({ size: 'tiny' }) });
     const discovery = still({}, [] as never, { stage: 'discovery' });
-    for (const w of [findOut, tiny, discovery]) {
+    const askedDiscovery = still({}, [] as never, { triage: triage({ size: 'small', discovery: ['facts'] } as never) });
+    for (const w of [findOut, tiny, discovery, askedDiscovery]) {
       w.now.tail = [person('x')];
       await w.service.turnEnded('f1');
       expect(w.heard).toEqual(QUIET);

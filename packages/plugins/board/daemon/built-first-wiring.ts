@@ -163,11 +163,27 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
     },
     nowMs: () => needs.kernel.clock.nowMs(),
     // Whether an open question of the task waits for the owner; a read that fails says yes, so nothing is said then.
-    asked: async task =>
-      await new AsksTaskAskReader(needs.asks)
+    asked: async task => {
+      // The old form: an ask the ferret raised ABOUT this task.
+      const named = await new AsksTaskAskReader(needs.asks)
         .mentioned()
         .then(found => found.some(ask => ask.cardId === task.id))
-        .catch(() => true),
+        .catch(() => true);
+      if (named) return true;
+      // The agenda's form (`fy agenda add --file`) names no task: an open item of THIS ferret that asks something (not a Got it) is a question too.
+      const ferret = task.assignee ?? task.owner;
+      try {
+        const page = await needs.asks.find({ in: `ferret:${ferret}`, state: ['open'], sort: '-at', limit: 50 });
+        for (const row of page.rows) {
+          if (row.raiser !== ferret) continue;
+          const read = await needs.asks.readAgenda?.(row.id);
+          if (read === undefined || read.agenda.rounds.at(-1)?.action.type !== 'got-it') return true;
+        }
+        return false;
+      } catch {
+        return true;
+      }
+    },
     cases: async () => (await needs.store.read('all')).cards,
     skipped: async ferret => (await needs.focus.skipOf(ferret)) !== null,
     tail: needs.tail,
@@ -212,7 +228,7 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
           context: (still
             ? [
                 `${name} sized it as work that needs a plan, and its turn ended without one.`,
-                `The Board asked ${name} once to write it. Nothing was changed.`,
+                `The Board asked ${name} once to write it, and it is still not there.`,
               ]
             : [
                 plan

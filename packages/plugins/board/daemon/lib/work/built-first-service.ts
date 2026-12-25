@@ -383,7 +383,7 @@ export class BuiltFirstService {
     const ref = formatTaskRef(task);
     const lead = task.assignee ?? task.owner;
     const key = `built-first-${answerId}`;
-    const off = (await this.ports.standing(task)).kind === 'off';
+    const off = asked.still === true || (await this.ports.standing(task)).kind === 'off';
     if (choice === LEAVE_OPEN) {
       const seen = off ? 'it has no plan' : 'nobody else has looked at it';
       await this.ports.note(task.id, `the owner leaves it as it is: ${seen}`, `board.${key}`);

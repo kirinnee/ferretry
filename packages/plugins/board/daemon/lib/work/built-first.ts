@@ -41,6 +41,8 @@ export const standStillOf = (task: Pick<Task, 'work' | 'dropped'>): 'make' | 'ac
   // Discovery is the phase of a task that is still finding out, often with parts running: it has no plan on purpose.
   if (
     stage === 'discovery' ||
+    // A triage that asked for discovery leaves the task at 'triage' until the move to discovery: the plan waits for what it finds out.
+    (stage === 'triage' && triage?.discovery != null) ||
     !BEFORE_WORK.has(stage) ||
     spec !== undefined ||
     triage === undefined ||
@@ -206,11 +208,13 @@ const planSteps = (task: Task, facts: CaseFacts): string => {
       : [`\`fy task stage ${task.id} spec --reason "the plan comes before the code"\``]),
     `\`fy task spec --template ${task.work.kind ?? 'make'} > ${file}\`, then fill that file in${facts.still === true ? '' : ': what you built already, and what is still missing'}.${marks}`,
     `\`fy task spec ${task.id} --file ${file}\` (the owner is asked by itself; ask nothing about it yourself).`,
-    facts.noLoop === true || facts.noRounds === 'off'
-      ? `${wait} Then build it, run its checks, and run \`fy task stage ${task.id} built --reason "…"\`.${facts.noLoop === true ? ' No rounds: it was decided no loop.' : ''}`
-      : facts.noRounds === undefined
-        ? `${wait} Then start its rounds: \`${facts.roundStart}\` ${OTHER_REVIEWER}`
-        : `${wait} No review can run here (${noRoundsWords(facts.noRounds)}), so after the yes you finish it yourself and run \`fy task stage ${task.id} built --reason "…"\`.`,
+    task.work.kind === 'act'
+      ? `${wait} Then do it, and run \`fy task stage ${task.id} done --reason "…"\`.`
+      : facts.noLoop === true || facts.noRounds === 'off'
+        ? `${wait} Then build it, run its checks, and run \`fy task stage ${task.id} built --reason "…"\`.${facts.noLoop === true ? ' No rounds: it was decided no loop.' : ''}`
+        : facts.noRounds === undefined
+          ? `${wait} Then start its rounds: \`${facts.roundStart}\` ${OTHER_REVIEWER}`
+          : `${wait} No review can run here (${noRoundsWords(facts.noRounds)}), so after the yes you finish it yourself and run \`fy task stage ${task.id} built --reason "…"\`.`,
   ]
     .map((words, index) => step(index, words))
     .join('\n');

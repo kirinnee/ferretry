@@ -257,6 +257,44 @@ describe('a lead that builds before its task is at work', () => {
     await w.host.stop();
   });
 
+  test('an open item of the ferret that asks something (no task named) keeps the line and the question away', async () => {
+    const w = await world({ stage: 'triage', triage: triage() });
+    const raised = await w.host.request('POST', '/v1/agendas', {
+      body: {
+        agenda: {
+          title: 'Blue or green?',
+          topic: TOPIC.id,
+          premise: 'Which colour should the card be?',
+          context: 'Both work.',
+          whereWeAre: 'Waiting for your pick.',
+          rounds: [
+            {
+              action: {
+                type: 'choice',
+                options: [
+                  { id: 'blue', label: 'Blue', detail: 'Calm.' },
+                  { id: 'green', label: 'Green', detail: 'Fresh.' },
+                ],
+                recommended: 'blue',
+                why: 'It matches the page.',
+              },
+              after: 'The card gets that colour.',
+            },
+          ],
+          links: { tasks: [], artifacts: [] },
+        },
+        urgency: 1,
+      },
+      headers: as('ferret:f1'),
+    });
+    expect(raised.status).toBeLessThan(300);
+    await w.turn(WISH, [{ kind: 'message', role: 'assistant', text: 'Blue or green?' } as Event]);
+    expect(await w.read()).toEqual([]);
+    await w.turn(WISH, []);
+    expect(w.items()).toHaveLength(0);
+    await w.host.stop();
+  });
+
   test('the rehearsal’s own events: the Board’s line about the new task comes after the wish and opens the turn', async () => {
     const w = await world();
     const line = `&${w.id} is the owner's own ask, so it is triaged before a helper starts on it: run \`fy task triage &${w.id} --kind <find-out|make|act|watch>\``;
