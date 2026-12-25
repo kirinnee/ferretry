@@ -232,7 +232,7 @@ describe('"Repair them all"', () => {
             } as never,
           };
         },
-        land: async (_tryRun, sha) => (seen.landed.push(sha), { ok: true as const, value: world.land }),
+        land: async (_tryRun, sha) => { seen.landed.push(sha); return { ok: true as const, value: world.land }; },
         close: async tryRun => {
           seen.closed.push({ generation: tryRun.generation, repair: tryRun.repair });
           return { ok: true as const, value: { kept: 'refs/ferretry/loops/F1/repair-2000/try-end' } };
@@ -248,7 +248,7 @@ describe('"Repair them all"', () => {
             : { ok: false as const, error: { why: 'no room', kind: world.startRefusal } };
         },
         look: async () => ({ standing: world.standing, waitsFor: world.waitsFor }),
-        stopAll: async ferret => (seen.stopped.push(ferret), world.stopLeft),
+        stopAll: async ferret => { seen.stopped.push(ferret); return world.stopLeft; },
         leadStanding: async () => world.lead,
       },
       commands: {
@@ -256,9 +256,7 @@ describe('"Repair them all"', () => {
         open: async () => ({
           ok: true as const,
           value: {
-            run: async ({ command }) => (
-              seen.ranOn.push(command), { exitCode: world.redChecks ? 1 : 0, timedOut: false, tail: '' }
-            ),
+            run: async ({ command }) => { seen.ranOn.push(command); return { exitCode: world.redChecks ? 1 : 0, timedOut: false, tail: '' }; },
             close: async () => undefined,
           },
         }),
@@ -270,9 +268,9 @@ describe('"Repair them all"', () => {
         },
       },
       tellLead: async (_run, kind, text) => void seen.told.push({ kind, text }),
-      endedTasks: async () => ((seen.endedAsked += 1), ['F1']),
+      endedTasks: async () => { seen.endedAsked += 1; return ['F1']; },
       nowMs: () => world.now,
-      kick: () => void (seen.kicked += 1),
+      kick: () => { seen.kicked += 1; },
       warn: what => void seen.warned.push(what),
     };
     return { seen, world, deps, held: () => held, make: () => new RepairAll(deps) };

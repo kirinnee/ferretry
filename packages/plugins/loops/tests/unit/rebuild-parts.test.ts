@@ -88,22 +88,22 @@ describe('putting a task on the rebuild loop', () => {
   });
 
   it.each<[string, Parameters<typeof rebuildRig>[0], number, string]>([
-    ['a task of another kind', f => void (f.task = facts({ kind: 'act' })), 422, 'a loop builds make tasks'],
-    ['a task that is not in work', f => void (f.task = facts({ stage: 'spec' })), 422, 'work stage'],
-    ['a plan without a yes', f => void (f.task = facts({ specApproved: false })), 422, 'no yes'],
+    ['a task of another kind', f => { f.task = facts({ kind: 'act' }); }, 422, 'a loop builds make tasks'],
+    ['a task that is not in work', f => { f.task = facts({ stage: 'spec' }); }, 422, 'work stage'],
+    ['a plan without a yes', f => { f.task = facts({ specApproved: false }); }, 422, 'no yes'],
     [
       'a task with no plan',
-      f => void (f.task = facts({ specMarkdown: undefined, specDigest: undefined })),
+      f => { f.task = facts({ specMarkdown: undefined, specDigest: undefined }); },
       422,
       'no plan',
     ],
-    ['a plan that cannot be read', f => void (f.task = facts({ specMarkdown: '# nothing' })), 422, 'Done when'],
-    ['a task that is not there', f => void (f.task = undefined), 404, 'no task'],
-    ['a task the owner wants built without a loop', f => void (f.loop = 'no'), 422, 'fy task loop F12 yes'],
+    ['a plan that cannot be read', f => { f.task = facts({ specMarkdown: '# nothing' }); }, 422, 'Done when'],
+    ['a task that is not there', f => { f.task = undefined; }, 404, 'no task'],
+    ['a task the owner wants built without a loop', f => { f.loop = 'no'; }, 422, 'fy task loop F12 yes'],
     ['a runtime nobody made', f => void f.noRuntime.add('codex-review'), 422, 'there is no runtime codex-review'],
-    ['the brake', f => void (f.gateRefusal = 'all loops are halted'), 409, 'all loops are halted'],
+    ['the brake', f => { f.gateRefusal = 'all loops are halted'; }, 409, 'all loops are halted'],
     ['a lead that is gone', f => void f.leads.clear(), 422, 'does not exist'],
-    ['a task somebody else holds', f => void (f.task = facts({ holder: undefined })), 403, 'held by nobody'],
+    ['a task somebody else holds', f => { f.task = facts({ holder: undefined }); }, 403, 'held by nobody'],
     [
       'ferrets that are still loading',
       f => {

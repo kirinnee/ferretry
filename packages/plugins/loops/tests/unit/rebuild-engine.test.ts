@@ -420,17 +420,17 @@ describe('an error that waiting does not cure', () => {
   it.each([
     [
       'the work folder',
-      (r: RebuildRig) => void (r.fakes.folderError = 'the disk is full'),
+      (r: RebuildRig) => { r.fakes.folderError = 'the disk is full'; },
       'the work folder: the disk is full',
     ],
     [
       'the base',
-      (r: RebuildRig) => void (r.fakes.head = { ok: false, error: 'no commit' }),
+      (r: RebuildRig) => { r.fakes.head = { ok: false, error: 'no commit' }; },
       'the work folder: no commit',
     ],
     [
       'a start',
-      (r: RebuildRig) => void (r.fakes.refusal = { kind: 'error', why: 'no such program' }),
+      (r: RebuildRig) => { r.fakes.refusal = { kind: 'error', why: 'no such program' }; },
       'the start of the builder: no such program',
     ],
   ])('should say %s once and stop the loop after ten minutes', async (_name, breakIt, words) => {
@@ -646,14 +646,14 @@ describe('an end from outside', () => {
     ['the lead stops it', async r => await r.stop('enough'), 'stopped'],
     [
       'the plan changes',
-      r => void (r.fakes.task = facts({ specMarkdown: `${SPEC}\nmore`, specDigest: digestOf(`${SPEC}\nmore`) })),
+      r => { r.fakes.task = facts({ specMarkdown: `${SPEC}\nmore`, specDigest: digestOf(`${SPEC}\nmore`) }); },
       'stopped',
     ],
-    ['the yes is taken back', r => void (r.fakes.task = facts({ specApproved: false })), 'stopped'],
-    ['the owner wants no loop', r => void (r.fakes.loop = 'no'), 'stopped'],
-    ['the task is built elsewhere', r => void (r.fakes.task = facts({ stage: 'built' })), 'completed'],
+    ['the yes is taken back', r => { r.fakes.task = facts({ specApproved: false }); }, 'stopped'],
+    ['the owner wants no loop', r => { r.fakes.loop = 'no'; }, 'stopped'],
+    ['the task is built elsewhere', r => { r.fakes.task = facts({ stage: 'built' }); }, 'completed'],
     ['the lead is gone', r => void r.fakes.leads.clear(), 'stopped'],
-    ['the deadline passes', r => void (r.fakes.task = facts({ deadlineMs: 1 })), 'tripped'],
+    ['the deadline passes', r => { r.fakes.task = facts({ deadlineMs: 1 }); }, 'tripped'],
   ])('should stop everybody it started when %s', async (_name, happens, state) => {
     const r = await rebuildRig();
     await r.tick();

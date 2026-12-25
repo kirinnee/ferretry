@@ -19,7 +19,7 @@ export const ROUND_RUN_STATES = ['active', 'passed', 'completed', 'tripped', 'st
 export const RoundRunStateSchema = z.enum(ROUND_RUN_STATES);
 export type RoundRunState = z.infer<typeof RoundRunStateSchema>;
 
-const NO_CONTROL = /^[^\u0000-\u001F\u007F-\u009F\u2028\u2029]+$/u;
+const NO_CONTROL = new RegExp('^[^\\u0000-\\u001F\\u007F-\\u009F\\u2028\\u2029]+$', 'u');
 const Path = z
   .string()
   .max(1000)
