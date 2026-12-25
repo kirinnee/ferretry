@@ -9,6 +9,25 @@
  */
 import type { StopInput } from '../../contract/stops.ts';
 
+/** Why a ferret that died was NOT started again, in words (only the cases where nobody started it and somebody has to decide). */
+export function notRestartedWords(why: { readonly code: string; readonly reason?: string }): string {
+  const words: Readonly<Record<string, string>> = {
+    hourly_cap: 'it already died and was restarted too often this hour',
+    breaker_open: 'restarting is paused after repeated failures',
+    cooldown: 'it died again soon after a restart',
+    too_old: 'it ended too long ago',
+    held_too_long: 'a hold on it lasted too long',
+    parent_stopped: 'its parent is stopped',
+    crash_repeat: 'it keeps crashing',
+    lease_held: 'another writer holds its conversation',
+    switched_off: 'automatic restart is switched off',
+    revive_off: 'automatic restart is switched off',
+    resume_not_allowed: 'the Warden may not start it again',
+  };
+  if (why.code === 'refused') return why.reason ?? 'the start was refused';
+  return words[why.code] ?? 'the start was refused';
+}
+
 export type OwnStopKind = 'stuck' | 'finished' | 'judge' | 'died';
 
 /** What the Warden is about to do to which ferret, and why, in its own words. */
@@ -19,6 +38,8 @@ export interface OwnStop {
   readonly reason: string;
   /** The launch the stop is about (when known): a retry of the same launch is another attempt, not the same point. */
   readonly launch?: string;
+  /** What can be done instead of the usual "start it again" (a ferret whose conversation another writer holds is not started by `fy resume`). */
+  readonly canDo?: readonly string[];
   /** What tells this stop from another of the same ferret, kept the same across looks: the point is then ONE, however often it is told. */
   readonly onceKey?: string;
 }
@@ -33,9 +54,9 @@ export interface OwnStopPorts {
 
 const SENTENCE: Readonly<Record<OwnStopKind, (name: string, reason: string) => string>> = {
   stuck: (name, reason) => `${name} was stuck, so the Warden stopped it: ${reason}`,
-  finished: (name, reason) => `${name} had finished its work and was stopped: ${reason}`,
+  finished: (name, reason) => `${name} looked done and did not answer, so the Warden stopped it: ${reason}`,
   judge: (name, reason) => `${name} was stopped on the judge's word: ${reason}`,
-  died: (name, reason) => `${name} ${reason}; the Warden did not start it again.`,
+  died: (name, reason) => `${name} ${reason}`,
 };
 
 /** The open point of one act of the Warden's, as the ladder takes it. Pure. */
@@ -57,7 +78,7 @@ export function ownStopOf(
       at: new Date(nowMs).toISOString(),
       ferrets: [{ id: what.ferret, name }],
       sentence: SENTENCE[what.kind](name, what.reason),
-      canDo: [`start it again: fy resume ${what.ferret}`],
+      canDo: what.canDo === undefined ? [`start it again: fy resume ${what.ferret}`] : [...what.canDo],
       ...(what.kind === 'finished' ? { finished: true } : {}),
     } as StopInput,
   };

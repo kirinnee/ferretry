@@ -35,7 +35,7 @@ const StopPassedOverSchema = z.strictObject({
   state: StopParentStateSchema.exclude(['ready']),
 });
 
-const StopPointSchema = z.strictObject({
+export const StopPointSchema = z.strictObject({
   /** The number the ack names; never used again, also not after a restart. */
   number: StopNumberSchema,
   stop: StopSchema,
