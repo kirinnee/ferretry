@@ -41,8 +41,7 @@ export class RunsService {
     if (row === undefined) throw new ApiError(404, `${task} has no rounds`, 'not-found');
     if (caller.kind === 'ferret' && caller.ferret !== row.lead)
       throw forbidden(`only ${row.lead}, the lead of ${task}'s rounds, or the owner stops them`);
-    if (row.state === 'active')
-      await this.deps.stopRun(row, request.reason ?? `stopped by ${callerKey(caller)}`);
+    if (row.state === 'active') await this.deps.stopRun(row, request.reason ?? `stopped by ${callerKey(caller)}`);
     const after = await this.deps.runs.get(task);
     return after ?? row;
   }

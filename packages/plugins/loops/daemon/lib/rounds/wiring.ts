@@ -136,7 +136,10 @@ export function buildRounds(input: {
     setReason: async (run, reason, requestId) => await runs.setReason(run, reason, requestId),
     warn,
   });
-  const rebuild = buildRebuild({ ...input, parts: { runs, ledger, board, git, commands, limits, ferrets, family, still } });
+  const rebuild = buildRebuild({
+    ...input,
+    parts: { runs, ledger, board, git, commands, limits, ferrets, family, still },
+  });
   const asks = () => uses.asks.current();
   // The item's title names the task by its own title (the owner reads only the agenda); a Board that is off leaves the plain sentence.
   const titleOf = async (task: string): Promise<string | undefined> => (await board.facts(task))?.title;
@@ -170,7 +173,14 @@ export function buildRounds(input: {
     id: ROUNDS_JOB,
     schedule: { every: seconds(ROUNDS_TICK_SECONDS) },
     run: async () => {
-      await lookAfterTheLoops({ delivery, family, rounds: input.rounds, ferrets, nowMs: () => kernel.clock.nowMs(), warn });
+      await lookAfterTheLoops({
+        delivery,
+        family,
+        rounds: input.rounds,
+        ferrets,
+        nowMs: () => kernel.clock.nowMs(),
+        warn,
+      });
       // The owner's items never stand in the way of the messages: one pass at a time, not awaited by the look.
       if (itemsRunning) return;
       itemsRunning = true;

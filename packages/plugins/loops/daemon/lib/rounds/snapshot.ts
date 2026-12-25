@@ -42,4 +42,3 @@ export const readRoundLedger = async (
     rulings: rulings.length,
   };
 };
-

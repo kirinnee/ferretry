@@ -203,7 +203,11 @@ export async function rig(config: RoundRunConfig = CONFIG, setup?: (fakes: Fakes
       nowMs,
       warn,
     });
-    return { family, delivery, look: async () => await lookAfterTheLoops({ family, delivery, rounds, ferrets: fakes.ferrets, nowMs, warn }) };
+    return {
+      family,
+      delivery,
+      look: async () => await lookAfterTheLoops({ family, delivery, rounds, ferrets: fakes.ferrets, nowMs, warn }),
+    };
   };
   let around = build();
   const start = async (id = 'start-1', at = config) =>
@@ -264,11 +268,21 @@ export async function rig(config: RoundRunConfig = CONFIG, setup?: (fakes: Fakes
       passWords = words;
     },
     /** The run passes on this commit, with this many findings nobody proved. */
-    pass: async (sha: string, over: { readonly unverified?: number; readonly pr?: string | null; readonly prLinks?: number } = {}) =>
+    pass: async (
+      sha: string,
+      over: { readonly unverified?: number; readonly pr?: string | null; readonly prLinks?: number } = {},
+    ) =>
       await decide(
         'passed',
         'pass',
-        { type: 'pass', sha, spec: (await fakes.board.facts('F12'))?.specDigest ?? 'none', unverified: 0, pr: null, ...over },
+        {
+          type: 'pass',
+          sha,
+          spec: (await fakes.board.facts('F12'))?.specDigest ?? 'none',
+          unverified: 0,
+          pr: null,
+          ...over,
+        },
         'the round passed',
       ),
     /** The loop stops and asks the owner; a passed deadline fails the task instead. */
@@ -299,7 +313,12 @@ export async function rig(config: RoundRunConfig = CONFIG, setup?: (fakes: Fakes
 export type Rig = Awaited<ReturnType<typeof rig>>;
 
 /** One step of the open round, as the loop writes it: only while the round is where it was read. */
-const step = async (r: Rig, kind: string, patch: Parameters<Ledger['step']>[2], outbox: readonly OutboxEntry[] = []): Promise<void> => {
+const step = async (
+  r: Rig,
+  kind: string,
+  patch: Parameters<Ledger['step']>[2],
+  outbox: readonly OutboxEntry[] = [],
+): Promise<void> => {
   const round = await r.round();
   if (round === undefined) throw new Error('no round is open');
   const epoch = { task: 'F12', generation: round.generation, n: round.n, rev: round.rev, spec: round.specDigest ?? '' };

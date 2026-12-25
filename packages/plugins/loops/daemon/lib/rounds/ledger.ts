@@ -471,12 +471,7 @@ export class Ledger {
    * active at its generation and the round is not closed. `false` says it was not (the caller stops the ferret it started,
    * which nothing else knows).
    */
-  async launched(
-    intent: StartSeat,
-    ferret: string,
-    lead: string,
-    at: number,
-  ): Promise<boolean> {
+  async launched(intent: StartSeat, ferret: string, lead: string, at: number): Promise<boolean> {
     const open = `${RUN_ACTIVE} AND EXISTS (SELECT 1 FROM rounds WHERE task = ? AND n = ? AND generation = ? AND state != 'closed')`;
     const where = [intent.task, intent.generation, intent.task, intent.round, intent.generation];
     const written = await this.store.write(

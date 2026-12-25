@@ -315,7 +315,10 @@ describe('a ferret’s merge, decided over the real Board, Asks, Loops and state
     await loops.look(2);
     // Passed here, but GitHub has reported nothing on the commit yet, then red: no merge, and the owner is not asked for one.
     for (const status of [undefined, 'fail'] as const) {
-      loops.fakes.checks = { kind: 'read', checks: status === undefined ? [] : [{ name: 'lint', sha: HEAD_A, status }] };
+      loops.fakes.checks = {
+        kind: 'read',
+        checks: status === undefined ? [] : [{ name: 'lint', sha: HEAD_A, status }],
+      };
       expect(await consent.decide(target())).toMatchObject({ allowed: false, reason: 'unreviewed' });
     }
     expect(await mergeQuestions()).toEqual([]);

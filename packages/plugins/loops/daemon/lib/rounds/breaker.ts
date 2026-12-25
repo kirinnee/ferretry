@@ -5,12 +5,7 @@
  * offered.
  */
 import { clipAtWord, NOTICE_LINE_LENGTH, NOTICE_TITLE_LENGTH } from '@ferretry/core-asks/contract/v2';
-import {
-  BREAKER_MESSAGES,
-  type BreakerReason,
-  heldAskKey,
-  type OwnerChoice,
-} from '../../../contract/index.ts';
+import { BREAKER_MESSAGES, type BreakerReason, heldAskKey, type OwnerChoice } from '../../../contract/index.ts';
 import { SHOWN_COMMANDS } from '../../../contract/shown-commands.ts';
 
 type TripStage = 'stalled' | 'failed';

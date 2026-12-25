@@ -3,10 +3,7 @@ import { type Ruling } from '../../contract/index.ts';
 import { needsLedger } from '../../daemon/lib/rounds/assess.ts';
 import { CHOICE_WORDS, OFFERED_CHOICES } from '../../daemon/lib/rounds/breaker.ts';
 import { projectRoundDetail } from '../../daemon/lib/rounds/detail.ts';
-import {
-  currentVerdicts,
-  readRoundLedger,
-} from '../../daemon/lib/rounds/snapshot.ts';
+import { currentVerdicts, readRoundLedger } from '../../daemon/lib/rounds/snapshot.ts';
 import {
   STALLED_TRIP,
   TRIP,
@@ -168,11 +165,7 @@ describe('E17 review probes: the authoritative round detail', () => {
     const note = finding({ severity: 'low', evidence: [] });
     const verify = finding({ id: 'v', issue: 'iv', evidence: [{ kind: 'code-reading', detail: 'read the path' }] });
     const loaded = ledger([note, verify]);
-    expect(
-      projectRoundDetail(
-        detailFacts({ ledger: loaded, judgement: 'the head moved' }),
-      ),
-    ).toMatchObject({
+    expect(projectRoundDetail(detailFacts({ ledger: loaded, judgement: 'the head moved' }))).toMatchObject({
       judge: { outcome: 'waiting' },
       notes: [note, verify],
     });
@@ -186,7 +179,6 @@ describe('E17 review probes: the authoritative round detail', () => {
     await readRoundLedger(store, RUN, facts({ performance: { params: ['latency'], mode: 'felt' } }));
     await readRoundLedger(store, RUN, facts({ performance: { params: [''], mode: 'felt' } }));
   });
-
 });
 
 describe('a run the Board completed from outside', () => {

@@ -225,4 +225,3 @@ export const ownerWordsBlock = (
     dutyOf(role, task),
   ].join('\n\n');
 };
-

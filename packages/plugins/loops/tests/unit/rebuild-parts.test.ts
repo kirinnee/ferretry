@@ -482,6 +482,33 @@ describe('the engine’s ferrets', () => {
       expect(look).toMatchObject({ stop: { by: 'other', why: 'it gave up and said so: read what it said last' } });
     });
 
+    it('should read a dead program as another end whatever stopped it before', async () => {
+      const look = await reading(stopped({ kind: 'terminal_gone' }), {
+        kind: 'read',
+        causes: [
+          line('start', { kind: 'owner' }),
+          line('stop', { kind: 'plugin', id: 'usage' }),
+          line('revive', { kind: 'plugin', id: 'loops' }),
+        ],
+      });
+
+      expect(look).toMatchObject({ stop: { by: 'other' } });
+    });
+
+    it('should look past the loop’s own wake and its own stop after it', async () => {
+      const look = await reading(stopped({ kind: 'stopped' }), {
+        kind: 'read',
+        causes: [
+          line('start', { kind: 'owner' }),
+          line('stop', { kind: 'plugin', id: 'usage' }),
+          line('revive', { kind: 'ferret', id: 'x' }),
+          line('stop', { kind: 'plugin', id: 'loops' }),
+        ],
+      });
+
+      expect(look).toMatchObject({ stop: { by: 'limit' } });
+    });
+
     it('should know when it was last started or brought back', async () => {
       const later = '2026-12-25T15:00:00.000Z';
       const { loop } = port({

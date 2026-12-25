@@ -54,8 +54,7 @@ const standingAway = (dead: readonly DeadKey[], written: unknown, defaults: unkn
     .map(({ words }) => words);
 
 const INSTEAD_MACHINE = 'What holds today: how many runs may be alive at once on the machine (concurrentRuns).';
-const INSTEAD_PROJECT =
-  'What holds today: how many runs of the project may be alive at once (concurrentRuns).';
+const INSTEAD_PROJECT = 'What holds today: how many runs of the project may be alive at once (concurrentRuns).';
 
 export const machineCeilingNotes = (written: unknown) =>
   notInEffectYet(standingAway(MACHINE_DEAD_KEYS, written, DEFAULT_MACHINE_LOOP_CEILING), INSTEAD_MACHINE);

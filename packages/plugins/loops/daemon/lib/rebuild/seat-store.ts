@@ -5,7 +5,7 @@
  * ferrets of a finished round are still to be stopped.
  */
 import { SELF_CALLER, type WorkerDb } from '@ferretry/kernel/worker-db';
-import { loopRoleOf } from '../../../contract/index.ts';
+import { BUILDER_SEAT, loopRoleOf } from '../../../contract/index.ts';
 import { type LoopsStore, unwrap } from '../store.ts';
 import type { StartSeat } from '../rounds/ledger.ts';
 
@@ -128,6 +128,21 @@ export class SeatStore {
                  WHERE task = r.task AND round = r.round AND ferret = r.ferret AND request_id LIKE 'rebuild:%')
           ORDER BY r.started_at LIMIT ?`,
         [PAGE],
+      ),
+    );
+  }
+
+  /**
+   * The builders of the CLOSED rounds of this run, those seen ended too: the owner may bring one back later (run-family.ts leaves that alone on
+   * purpose), and then it works in a folder where a newer builder works. Few rows: a run has a handful of rounds.
+   */
+  async buildersOfClosedRounds(task: string, generation: number): Promise<readonly UnendedSeat[]> {
+    return unwrap(
+      await this.db.page<UnendedSeat>(
+        `SELECT r.task AS task, r.round AS round, r.ferret AS ferret, r.generation AS generation, r.lead AS lead
+           FROM round_roles r JOIN rounds d ON d.task = r.task AND d.n = r.round
+          WHERE r.task = ? AND r.generation = ? AND d.state = 'closed' AND r.slot = ? ORDER BY r.round, r.started_at LIMIT ?`,
+        [task, generation, BUILDER_SEAT, PAGE],
       ),
     );
   }

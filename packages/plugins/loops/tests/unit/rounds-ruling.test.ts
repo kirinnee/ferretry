@@ -111,7 +111,6 @@ describe('fy round rule', () => {
   });
 });
 
-
 describe('the rule route', () => {
   test('a ruling on a task with no rounds is a 404 and a bad body a 400, before anything is written', async () => {
     const w = await world();
@@ -249,4 +248,3 @@ describe('buildRuling: the sibling proof it copies is bounded', () => {
     expect(ruling.evidenceSeen.slice(0, 10)).toEqual([...heavy.evidence, ...given]);
   });
 });
-

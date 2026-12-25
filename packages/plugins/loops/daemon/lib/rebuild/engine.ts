@@ -190,7 +190,10 @@ export class RebuildEngine {
    * What the login limit did to the builder of a turn: when it last ended, what stood in its folder then, how many ends in a row left it
    * unchanged, and how long it really ran in all (the minutes of a turn count over all its wakes). Only clocks: after a restart they begin again.
    */
-  private readonly limitStops = new Map<string, { endedAt: number; tree: string; same: number; ranMs: number }>();
+  private readonly limitStops = new Map<
+    string,
+    { endedAt: number; tree: string; same: number; ranMs: number; failed: boolean }
+  >();
   /** The runs whose last step met a trouble. */
   private readonly troubled = new Set<string>();
   /** The runs that do not move, by their last step: a trouble, a lead nobody can read, no room on the computer. */
@@ -330,6 +333,7 @@ export class RebuildEngine {
       book: await books.read(run.task),
       of: (await this.history.before(run)) + settings.rounds,
     };
+    await this.noSecondBuilder(step);
     switch (round.state) {
       case 'building':
         return await this.building(step);
@@ -341,6 +345,34 @@ export class RebuildEngine {
         return await this.designing(step);
       case 'closed':
         return await this.afterUnfinished(step);
+    }
+  }
+
+  /**
+   * A builder of a round that is over, which the owner brought back while a newer round works in the same folder, is stopped, and the lead is told
+   * once why and where its files are: two builders never write in one folder. Asked at each look, the seats seen ended included.
+   */
+  private async noSecondBuilder(step: Step): Promise<void> {
+    const { run, round } = step;
+    if (round.state === 'closed') return;
+    for (const seat of await this.deps.seats.buildersOfClosedRounds(run.task, run.generation)) {
+      if ((await this.deps.ferrets.look(seat.ferret)).standing !== 'live') continue;
+      const left = await this.deps.ferrets
+        .stopAll(seat.ferret, 'a newer builder works in the same folder')
+        .catch(() => 1);
+      if (left > 0) {
+        this.deps.warn('a builder of an earlier round cannot be stopped', {
+          task: run.task,
+          round: seat.round,
+          ferret: seat.ferret,
+        });
+        continue;
+      }
+      await this.tell(
+        step,
+        `second-builder:${String(seat.round)}:${seat.ferret}`,
+        `The builder of round ${String(seat.round)} was started again while a newer one works in the same folder, so it was stopped; what it wrote is kept in its folder.`,
+      );
     }
   }
 
@@ -464,7 +496,11 @@ export class RebuildEngine {
     const key = this.stopKey(step, turn);
     let seen = this.limitStops.get(key);
     // Looked at once per stop: the folder is read whole, and a limit may wait for days.
-    if (seen?.endedAt !== stop.atMs) {
+    if (seen !== undefined && seen.failed && seen.endedAt !== stop.atMs) {
+      // The end after a wake that failed (it was stopped again by the loop) is no new end: nothing ran, nothing changed.
+      seen = { ...seen, endedAt: stop.atMs, failed: false };
+      this.limitStops.set(key, seen);
+    } else if (seen?.endedAt !== stop.atMs) {
       const tree = await folder.snapshot();
       if (!tree.ok) return await this.trouble(step, 'the work folder', tree.error);
       const since = await this.clockOf(row, ended.ferret);
@@ -473,6 +509,7 @@ export class RebuildEngine {
         tree: tree.value,
         same: seen !== undefined && seen.tree === tree.value ? seen.same + 1 : 0,
         ranMs: (seen?.ranMs ?? 0) + Math.max(0, stop.atMs - since),
+        failed: false,
       };
       this.limitStops.set(key, seen);
     }
@@ -488,7 +525,18 @@ export class RebuildEngine {
     const shut = await this.place(step, folder.path).shut();
     if (shut !== undefined) return await this.waitsFor(step, 'builder', shut);
     const woken = await this.deps.ferrets.wake(ended.ferret, LOGIN_BACK_WORDS);
-    if (!woken.ok) return await this.waitsFor(step, 'builder', `its login has to start again first (${woken.error})`);
+    if (!woken.ok) {
+      // Ferrets leaves a ferret alive when its words cannot be typed: it would sit idle for its whole time, so it is stopped, and the wake is
+      // tried again at the next look. That end is no new end of the builder.
+      seen.failed = true;
+      if ((await this.deps.ferrets.stopAll(ended.ferret, 'it could not be woken')) > 0)
+        return await this.trouble(
+          step,
+          'the wake of the builder',
+          `it still runs and cannot be stopped: ${woken.error}`,
+        );
+      return await this.waitsFor(step, 'builder', `its login has to start again first (${woken.error})`);
+    }
     if (!(await this.deps.seats.resumed(row, ended.ferret, this.deps.nowMs())))
       await this.deps.ferrets.stopAll(ended.ferret, 'the loop ended while it was woken');
     return 'waits';
@@ -574,6 +622,9 @@ export class RebuildEngine {
       if (held === 'held') return await this.keeper.launch(place, row);
       const words = await this.deps.ledger.promptOf(row);
       if (words === undefined || !(await this.holds(step))) return { kind: 'moved' } as const;
+      // A halt of all loops stops a wake as it stops a start.
+      const shut = await place.shut();
+      if (shut !== undefined) return { kind: 'waits', why: shut } as const;
       // One that still runs is stopped first: Ferrets would say the wake went out and type nothing.
       if (
         (await this.deps.ferrets.look(before)).standing === 'live' &&

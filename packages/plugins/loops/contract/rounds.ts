@@ -220,4 +220,3 @@ export const VerdictAnswerSchema = z.strictObject({
   verdict: VerdictRowSchema,
 });
 export type VerdictAnswer = z.infer<typeof VerdictAnswerSchema>;
-

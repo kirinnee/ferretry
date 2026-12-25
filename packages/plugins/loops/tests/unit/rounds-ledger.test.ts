@@ -9,7 +9,17 @@ import { describe, expect, test } from 'bun:test';
 import { HEAD_0, HEAD_A, HEAD_B, SPEC, digestOf } from '../support/rounds-facts.ts';
 import { RoundStore } from '../../daemon/lib/round-store.ts';
 import { LoopsStore } from '../../daemon/lib/store.ts';
-import { CONFIG, NEED, type Rig, openRound, review, rig, toHead, toReviewing, visitWith } from '../support/rounds-rig.ts';
+import {
+  CONFIG,
+  NEED,
+  type Rig,
+  openRound,
+  review,
+  rig,
+  toHead,
+  toReviewing,
+  visitWith,
+} from '../support/rounds-rig.ts';
 import { world } from '../support/world.ts';
 
 describe('what closes a need, and what does not', () => {
@@ -211,7 +221,6 @@ describe('a verdict addresses open needs by finding id (the route and the store)
     await w.host.stop();
   });
 });
-
 
 describe('the ledger’s guard, in the transaction', () => {
   const epochOf = async (r: Rig) => {

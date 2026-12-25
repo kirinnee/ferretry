@@ -4,13 +4,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { helpersLines } from '../../daemon/lib/rounds/ended-helpers.ts';
-import {
-  LEAD_MESSAGE_MAX,
-  clip,
-  forLead,
-  passWords,
-  tripWords,
-} from '../../daemon/lib/rounds/lead-words.ts';
+import { LEAD_MESSAGE_MAX, clip, forLead, passWords, tripWords } from '../../daemon/lib/rounds/lead-words.ts';
 
 const LONG = 'a reason that goes on and on without any end because somebody wrote a whole paragraph into it '.repeat(
   12,
@@ -108,7 +102,11 @@ describe('the words to a lead are short', () => {
     };
     expect(said([])).toBe('');
     expect(said(['oak', 'elm'])).toContain('oak, elm');
-    for (const names of [['oak'], Array<string>(9).fill('a-long-name-of-a-helper'), Array<string>(60).fill('x'.repeat(200))]) {
+    for (const names of [
+      ['oak'],
+      Array<string>(9).fill('a-long-name-of-a-helper'),
+      Array<string>(60).fill('x'.repeat(200)),
+    ]) {
       const text = said(names);
       expect(text).toContain('fy resume');
       expect(forLead('F123456789', text)).toBe(`F123456789: ${text}`);
