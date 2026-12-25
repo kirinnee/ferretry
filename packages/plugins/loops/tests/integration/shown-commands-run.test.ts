@@ -262,9 +262,13 @@ const filled = (key: ShownCommand, task: string, digest?: string): string => {
  * Types the shown line for `key` as the one the table says it is FOR (`SHOWN_FOR`), records that it ran, and answers what the CLI said.
  * `refusal` names a sentence that is itself the right answer (exit 1) for a state that cannot be seeded; none is the default.
  */
-async function type(key: ShownCommand, task: string, options: { digest?: string; refusal?: RegExp } = {}) {
+async function type(
+  key: ShownCommand,
+  task: string,
+  options: { digest?: string; refusal?: RegExp; also?: string } = {},
+) {
   RAN.add(key);
-  const line = filled(key, task, options.digest);
+  const line = `${filled(key, task, options.digest)}${options.also ?? ''}`;
   const answer = await fy(words(line).slice(1), ACTOR_OF[SHOWN_FOR[key]]);
   const said = `${line} (as ${SHOWN_FOR[key]}) exited ${String(answer.code)}: ${answer.err}${answer.out}`;
   if (options.refusal !== undefined && answer.code !== 0) {
@@ -401,7 +405,12 @@ describe('every command Loops shows runs against a real daemon', () => {
   }, 90_000);
 
   test('task loop: a task decided to go without a loop is not put on rounds until its holder turns that round', async () => {
-    const say = async () => await fy(['task', 'loop', ids.round, 'no', '--why', 'one wording, easy to undo'], 'lead');
+    // The owner approved its plan, so the answer is the owner's from then on: the holder alone is refused, with the owner's words it is taken.
+    const no1 = ['task', 'loop', ids.round, 'no', '--why', 'one wording, easy to undo'];
+    const alone = await fy(no1, 'lead');
+    expect(alone.code, `${alone.err}${alone.out}`).toBe(1);
+    expect(`${alone.err}${alone.out}`).toContain('it is not yours to change now');
+    const say = async () => await fy([...no1, '--said', 'no loop for this one'], 'lead');
     let no = await say();
     // Just after a start the Board does not know the runs yet and says so: the ferret asks again, as told.
     for (
@@ -414,7 +423,7 @@ describe('every command Loops shows runs against a real daemon', () => {
     const refused = await fy(words(filled('roundStart', ids.round)).slice(1), 'lead');
     expect(refused.code).toBe(1);
     expect(`${refused.err}${refused.out}`).toContain(SHOWN_COMMANDS.taskLoop(ids.round));
-    await type('taskLoop', ids.round);
+    await type('taskLoop', ids.round, { also: ' --said "loop it after all"' });
   }, 90_000);
 
   test('round start: the lead puts the task at work on rounds', async () => {

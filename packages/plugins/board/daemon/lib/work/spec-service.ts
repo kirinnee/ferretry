@@ -72,6 +72,7 @@ import { loopLine } from './loop-decisions.ts';
 import { asksMergedGreen } from './github-moves.ts';
 import {
   approvalAnswer,
+  changesAskedNote,
   freeSpecDecision,
   ideaOf,
   specEntry,
@@ -574,7 +575,7 @@ export class SpecService {
         held,
         {
           type: 'note',
-          text: `the owner asked for changes to spec version ${String(request.version)}${words}`.slice(0, 2000),
+          text: `${changesAskedNote(request.version)}${words}`.slice(0, 2000),
         },
         context,
       );

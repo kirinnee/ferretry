@@ -84,5 +84,30 @@ export const freeSpecDecision = (task: Task, now: string): Task =>
         ),
       };
 
+/** The note the owner's "Change" on spec version `version` leaves on the task. */
+export const changesAskedNote = (version: number): string =>
+  `the owner asked for changes to spec version ${String(version)}`;
+
+/**
+ * Whether a plan of the task was put before the owner: a `decision` block, open or freed (a later version that needs no yes does not take back what
+ * the owner approved), or the owner's yes with no block (a press on the ferret's own item). False before a plan is written, for one that never needed
+ * the owner, and after the owner's "Change" on the version that stands, until the next one is raised.
+ */
+export const planBeforeOwner = (task: Pick<Task, 'work' | 'worldBlocks' | 'history'>): boolean => {
+  const spec = task.work?.spec;
+  if (spec === undefined) return false;
+  if (spec.approved?.via === 'owner') return true;
+  if (!(task.worldBlocks ?? []).some(isSpecDecision)) return false;
+  if (spec.approved !== undefined) return true;
+  const note = changesAskedNote(spec.version);
+  // Only the owner's own act counts: a ferret can write a note with the same words.
+  return !task.history.some(
+    event =>
+      event.type === 'note' &&
+      event.actor.kind === 'owner' &&
+      (event.text === note || event.text.startsWith(`${note}: `)),
+  );
+};
+
 /** `spec:<task id>:v<version>`: the entry of the owner's yes to one version of one spec (the raise key is `board.<entry>`). */
 export const specEntry = (id: Task['id'], version: number): string => `spec:${id}:v${String(version)}`;

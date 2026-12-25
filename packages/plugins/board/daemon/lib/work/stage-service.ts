@@ -62,6 +62,7 @@ import { type LoopDecisions, LOOP_ASKED_WORDS, loopChange } from './loop-decisio
 import type { LoopAnswer, LoopDecision } from '../../../contract/loops-file.ts';
 import { type ReviewMarks, reviewStandingOf } from './review-marks.ts';
 import type { RoundRuns } from './round-runs.ts';
+import { planBeforeOwner } from './spec-rules.ts';
 import {
   NEEDS_UNBLOCKED,
   stagedWork,
@@ -320,7 +321,8 @@ export class WorkService {
     const rounds = this.ports.rounds;
     const known = (task.work.roundTrips?.length ?? 0) > 0 || rounds?.ran(task.id) === true;
     const ran = !known && rounds?.settling() === true ? 'not-known' : known;
-    return loopChange(prior, answer, caller.kind === 'owner' ? 'owner' : 'ferret', this.ports.clock.now(), ran);
+    const who = caller.kind === 'owner' ? 'owner' : 'ferret';
+    return loopChange(prior, answer, who, this.ports.clock.now(), ran, planBeforeOwner(task));
   }
 
   /**
