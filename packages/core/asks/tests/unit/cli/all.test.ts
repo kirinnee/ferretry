@@ -31,12 +31,21 @@ interface Item {
 function world(
   topics: Fake['topics'],
   board: Fake['board'] = snapshot([], { sessionId: ME }),
+  /** What the owner was asked about this ferret's tasks (`GET /v1/questions?ferret=`); absent: the daemon has no such route. */
+  questions?: { id: string; title: string; tasks: string[]; lead?: string }[],
 ): { client: AllClient; calls: string[] } {
   const calls: string[] = [];
   const client: AllClient = {
     call: async (route, request) => {
       calls.push(route);
       if (route === 'GET /v1/ferrets/:ferretId/agenda') return board;
+      if (route === 'GET /v1/questions' && questions !== undefined)
+        return {
+          questions: questions.map(each => ({
+            read: { id: each.id, lead: each.lead, agenda: { title: each.title, links: { tasks: each.tasks } } },
+          })),
+          more: false,
+        };
       if (route === 'GET /v1/topics')
         return {
           rows: topics.map(topic => ({ id: topic.id, title: topic.title, state: 'open', raiser: topic.from ?? ME })),
@@ -212,6 +221,53 @@ describe('fy agenda all', () => {
     for (const id of ['A311', 'A312', 'A313', 'A314', 'A315', 'A9']) expect(both).toContain(id);
     expect(both.indexOf('A315')).toBeLessThan(both.indexOf('Old-kind items (no topic):'));
     expect(both.indexOf('A9  approve')).toBeGreaterThan(both.indexOf('Old-kind items (no topic):'));
+  });
+
+  test('a question the owner was asked about the ferret’s task stands on the page, once, with nothing to press', async () => {
+    const { client, calls } = world([], snapshot([], { sessionId: ME }), [
+      { id: 'A5', title: 'Approve the plan: show the time first', tasks: ['F7'] },
+    ]);
+    const page = await agendaAll(client, options());
+    expect(calls).toContain('GET /v1/questions');
+    expect(page).toContain(
+      'The Board has asked the owner: Approve the plan: show the time first (your task &F7). Raise nothing for it.',
+    );
+    expect(page.split('Approve the plan: show the time first')).toHaveLength(2);
+  });
+
+  test('without such a question, with a daemon that has no such route, or with one the ferret raised itself, the page is as it was', async () => {
+    const none = await agendaAll(world([], snapshot([], { sessionId: ME }), []).client, options());
+    const noRoute = await agendaAll(world([], snapshot([], { sessionId: ME })).client, options());
+    const lead = await agendaAll(
+      world([], snapshot([], { sessionId: ME }), [{ id: 'A6', title: 'its own', tasks: ['F7'], lead: ME }]).client,
+      options(),
+    );
+    const noTask = await agendaAll(
+      world([], snapshot([], { sessionId: ME }), [{ id: 'A7', title: 'on no task', tasks: [] }]).client,
+      options(),
+    );
+    for (const page of [none, noRoute, lead, noTask]) expect(page).not.toContain('The Board has asked the owner');
+    expect(noRoute).toBe(none);
+  });
+
+  test('more questions than fit are counted, and an item already listed under a topic is not told twice', async () => {
+    const many = Array.from({ length: 8 }, (_, index) => ({ id: `A${60 + index}`, title: `q${index}`, tasks: ['F7'] }));
+    const page = await agendaAll(world([], snapshot([], { sessionId: ME }), many).client, options());
+    expect(page.match(/The Board has asked the owner/gu)).toHaveLength(5);
+    expect(page).toContain('…and 3 more the owner was asked about your tasks.');
+    const topic = world(
+      [
+        {
+          id: 'A1',
+          title: 'A topic',
+          at: '2026-12-23T21:00:00.000Z',
+          items: [{ id: 'A9', title: 'listed', waiting: 'owner' }],
+        },
+      ],
+      snapshot([], { sessionId: ME }),
+      [{ id: 'A9', title: 'listed', tasks: ['F7'] }],
+    );
+    expect(await agendaAll(topic.client, options())).not.toContain('The Board has asked the owner');
   });
 
   test('lists only the ferret’s own topics', async () => {

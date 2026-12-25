@@ -129,9 +129,15 @@ describe('GET /v1/questions', () => {
     expect(await older.titles({ ferret: 'f1' })).toEqual([]);
   });
 
-  it('is the owner’s alone: a ferret is told it is not there', async () => {
-    const w = await world();
+  it('is the owner’s, and a ferret’s only for its own tasks: any other asking is told it is not there', async () => {
+    const w = await world(async task => (task === 'F12' ? ['f1'] : ['f3']));
     await w.ask('the plan', 'F12');
+    await w.ask('the result', 'F13');
     expect((await w.list({}, ferretStanding('f1' as never))).status).toBe(404);
+    expect((await w.list({ ferret: 'f3' }, ferretStanding('f1' as never))).status).toBe(404);
+    expect((await w.list({ task: 'F12' }, ferretStanding('f1' as never))).status).toBe(404);
+    const own = await w.list({ ferret: 'f1' }, ferretStanding('f1' as never));
+    expect(own.status).toBe(200);
+    expect(own.json<OpenQuestions>().questions.map(each => each.read.agenda.title)).toEqual(['the plan']);
   });
 });

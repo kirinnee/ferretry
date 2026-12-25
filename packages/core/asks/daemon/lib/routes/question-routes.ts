@@ -25,7 +25,8 @@ export interface QuestionReads {
 }
 
 /**
- * `GET /v1/questions[?ferret=<id>|?task=F12]`: the open agendas that wait on the owner, whole (`contract/v2/questions.ts`). A ferret's are those it
+ * `GET /v1/questions[?ferret=<id>|?task=F12]`: the open agendas that wait on the owner, whole (`contract/v2/questions.ts`); the owner's, and a ferret's
+ * own (`?ferret=` its own id). A ferret's are those it
  * leads and those about a task of its own: a plugin asks about the task, not about the ferret.
  */
 export function questionRoutes(reads: QuestionReads) {
@@ -60,8 +61,11 @@ export function questionRoutes(reads: QuestionReads) {
   };
   return {
     'GET /v1/questions': (async call => {
-      if (!isOwner(actorId(call))) throw new NoEffectError(404, 'not found', 'not-found');
       const ferret = queryValue(call.request, 'ferret');
+      // The owner reads every question; a ferret reads only ITS OWN (`?ferret=<its own id>`): what `fy agenda all` tells it the owner was asked.
+      const caller = actorId(call);
+      if (!isOwner(caller) && (ferret === undefined || ferret !== caller))
+        throw new NoEffectError(404, 'not found', 'not-found');
       const task = queryValue(call.request, 'task');
       const page = await reads.find({ type: ['agenda'], in: 'me', limit: OPEN_QUESTIONS_LIMIT });
       // One that was answered between the list and its read waits no more.

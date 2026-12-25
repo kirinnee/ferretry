@@ -41,6 +41,8 @@ const ITEMS_PER_TOPIC = 6;
 /** Answered items listed under a topic that also has open ones: the rest are counted, so the open ones stay on the page. */
 const ANSWERED_PER_TOPIC = 4;
 const OLD_ITEMS = 12;
+/** Questions the owner was asked about this ferret's tasks that the page lists; the rest are counted. */
+const ASKED_LISTED = 5;
 const OLD_ANSWERED = 5;
 /** Kept back from the budget for the footer lines (about 1,100 bytes when every one appears, and the ids of unread topics). */
 const FOOTER_BYTES = 1_300;
@@ -57,6 +59,15 @@ interface AllClient {
       readonly signal?: AbortSignal;
     },
   ): Promise<unknown>;
+}
+
+/** One question that waits on the owner (`GET /v1/questions`), as far as this page reads it. */
+interface AskedQuestion {
+  readonly read: {
+    readonly id: string;
+    readonly lead?: string;
+    readonly agenda: { readonly title: string; readonly links: { readonly tasks: readonly string[] } };
+  };
 }
 
 interface TopicRow {
@@ -318,6 +329,12 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
     .call('GET /v1/ferrets/:ferretId/agenda', { params: { ferretId: ferret }, signal })
     .then(answer => AgendaListSnapshotSchema.parse(answer))
     .catch(() => undefined);
+  // What the Board and other plugins asked the owner about this ferret's tasks: not on its own topics, so the page would say "0 open items" and the
+  // ferret would ask the same thing again. Read-only: the title and the task, never what waits behind it.
+  const asked = client
+    .call('GET /v1/questions', { query: { ferret }, signal })
+    .then(answer => (answer as { questions?: readonly AskedQuestion[] }).questions ?? [])
+    .catch(() => [] as readonly AskedQuestion[]);
   const mine: TopicRow[] = [];
   let listIncomplete = false;
   let cursor: string | undefined;
@@ -440,6 +457,12 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
   const rank = (view: TopicView): number => (view.answered > 0 ? 0 : view.open > 0 ? 1 : 2);
   topics.sort((left, right) => rank(left) - rank(right) || (left.at < right.at ? 1 : left.at > right.at ? -1 : 0));
 
+  // What stands on the owner's list for this ferret's tasks and is not its own item: one line each, nothing to press or close.
+  const own = new Set(topics.flatMap(view => view.items.map(item => item.id)));
+  const questions = (await Promise.race([asked, aborted.then(() => [] as readonly AskedQuestion[])])).filter(
+    question =>
+      question.read.lead !== ferret && !own.has(question.read.id) && question.read.agenda.links.tasks.length > 0,
+  );
   const ruleLines = rulePage(await ruleRows);
   const lines: string[] = [head, RECORD_SENTENCE, ...ruleLines, ...(signal.aborted ? [TIME_SENTENCE] : [])];
   let used = Buffer.byteLength(lines.join('\n')) + FOOTER_BYTES;
@@ -464,6 +487,12 @@ export async function agendaAll(client: AllClient, options: AllOptions): Promise
     `${oldAnswered.length === 0 ? '' : `; ${plural(oldAnswered.length, 'old-kind item')} he answered`}.`;
   lines.push(summary);
   used += Buffer.byteLength(`\n${summary}`);
+  for (const question of questions.slice(0, ASKED_LISTED))
+    fit([
+      `The Board has asked the owner: ${plain(question.read.agenda.title, 120)} (your task &${plain(question.read.agenda.links.tasks[0] ?? '', 30)}). Raise nothing for it.`,
+    ]);
+  if (questions.length > ASKED_LISTED)
+    fit([`…and ${questions.length - ASKED_LISTED} more the owner was asked about your tasks.`]);
 
   // What he answered on the old board stands before the topics: it is what a ferret most needs to see.
   let oldAnsweredShown = 0;
