@@ -264,7 +264,7 @@ describe('a builder the owner brings back while a newer one works', () => {
     await r.tick();
     await r.tick();
 
-    expect(old.state).toBe('ended');
+    expect<string>(old.state).toBe('ended');
     expect(r.fakes.stopped).toContain(old.ferret);
     expect(newer?.state).toBe('live');
     expect((await r.told()).filter(text => text.includes('was started again while a newer one works'))).toHaveLength(1);
