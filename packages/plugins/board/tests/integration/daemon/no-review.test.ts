@@ -143,7 +143,12 @@ describe('the one item about a task of the four, with Loops on and no loop on it
   test('Leave it open keeps the task at work and the item open; a new commit asks in its place, once', async () => {
     const w = await world();
     await w.build();
-    await expect(w.press('leave-open', 'click-1')).rejects.toThrow('It stays open, and this stays here.');
+    // Taken with `then`: `expect(…).rejects` holds the loop the press itself needs, and the row never ends.
+    const said = await w.press('leave-open', 'click-1').then(
+      () => 'taken',
+      (error: unknown) => String(error),
+    );
+    expect(said).toContain('It stays open, and this stays here.');
     const left = await w.task();
     expect(left?.work?.stage).toBe('work');
     expect(JSON.stringify(left?.history)).toContain('the owner leaves it open');
