@@ -20,5 +20,11 @@ export interface OpenQuestions {
   readonly more: boolean;
 }
 
+/** An open item a plugin raised in which the owner DECIDES about a task (a plan to approve, work nobody else has seen), never one that only wants to be read. */
+export interface OwnerDecision {
+  /** The ferret of the task, in whose chat the question stands while no plugin draws it; absent when it cannot be told. */
+  readonly ferret?: string;
+}
+
 /** The most questions one answer holds. */
 export const OPEN_QUESTIONS_LIMIT = 100;
