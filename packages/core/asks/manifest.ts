@@ -1,7 +1,7 @@
 import { GatePort } from '@ferretry/core-gate/contract';
 import { SyncObjects } from '@ferretry/kernel/contract';
 import { definePlugin, route } from '@ferretry/kernel/manifest';
-import { AgendaContext, AskDeliveries } from './contract/index.ts';
+import { AgendaContext, AskDeliveries, Places } from './contract/index.ts';
 import {
   AskAnsweredV2,
   AskArchivedV2,
@@ -50,7 +50,7 @@ export default definePlugin({
   },
   hooks: {
     // `topic.activity`: what still runs on a topic, provided by Board (open tasks; Loops joins with its watches); read when a topic is pruned.
-    offers: [{ hook: AskDeliveries }, { hook: AgendaContext }, { hook: TopicActivity }],
+    offers: [{ hook: AskDeliveries }, { hook: AgendaContext }, { hook: TopicActivity }, { hook: Places }],
     takes: [{ hook: SyncObjects }],
   },
   actions: {
