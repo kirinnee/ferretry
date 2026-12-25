@@ -532,7 +532,7 @@ describe('a chat opened again on a slow link: what came after the kept rows is a
   /** A history whose page reads are answered by hand. */
   const asked = () => {
     const queries: unknown[] = [];
-    const answers: { give(value: ReturnType<typeof page>): Promise<void>; refuse(): Promise<void> }[] = [];
+    const answers: { give(value: ConversationPage): Promise<void>; refuse(): Promise<void> }[] = [];
     const history = new ConversationHistory({
       page: async query => {
         queries.push(query);
