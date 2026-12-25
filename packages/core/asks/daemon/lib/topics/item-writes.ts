@@ -46,13 +46,14 @@ import {
 } from './item.ts';
 import { clipAtWord } from './clip-at-word.ts';
 import { idText } from '../store/rows.ts';
-import { clipText, storableText, UNSTORABLE_TEXT_MESSAGE } from '../../../contract/v2/text.ts';
+import { storableText, UNSTORABLE_TEXT_MESSAGE } from '../../../contract/v2/text.ts';
 import { MAX_OPEN_PER_FERRET } from '../store/statements.ts';
 import { type ObjectWrite, tickPage, wordingOfObject } from './statements.ts';
 import {
   reused,
   FINISHED_LEAD,
   UNANSWERED_LEAD,
+  RESULT_TAIL,
   mark,
   numberOf,
   type Who,
