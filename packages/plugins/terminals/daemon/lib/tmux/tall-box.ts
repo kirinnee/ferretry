@@ -10,8 +10,11 @@
  *  - what stands between the box's two rules is the end of exactly this payload, whole, with nothing after it,
  *  - that tail is long enough to be nobody else's,
  *  - the rows hidden above plus the rows shown are exactly the rows THIS payload takes at the box's width, and each shown
- *    row is the row ours takes there: words typed in FRONT of ours move the breaks, so they usually fail this. Two or three
- *    letters ("hi ", "ok ") typed in the moment between the empty box and our typing can still pass; no screen shows that, and
+ *    row is the row ours takes there: words typed in FRONT of ours move the breaks, so in one long paragraph they usually
+ *    fail this, and only two or three letters ("hi ", "ok ") can still pass. In a message of SEVERAL lines any words in
+ *    front pass while the first line has room and is folded away, since later lines do not move. Both need a person to type
+ *    in the moment between our last look at the empty box and our first key; no screen shows that, the words are sent and
+ *    not lost, and without this reading a tall message is never sent. And
  *  - the box is not scrolled up (`↓ N more` under it): then it shows the middle of the draft, not its end.
  */
 
@@ -112,7 +115,8 @@ export function tallTailEndsPayload(visible: string, text: string): boolean {
   if (shown.length < TALL_TAIL_MIN_CHARS || wanted.length <= shown.length || !wanted.endsWith(shown)) return false;
   // The rows themselves, not only their number: a few words typed in FRONT of ours usually leave the count as it was (the
   // last row has room) and move every break, so each shown row must be the row ours takes at that place. Two or three
-  // letters ("hi ", "ok ") that move no break can still pass; no screen can tell them apart from our own typing.
+  // letters ("hi ", "ok ") that move no break can still pass, and in a message of several lines any words in front of a first
+  // line that is folded away; no screen can tell them apart from our own typing, so this stays a declared limit.
   const ours = rowsOf(text, box.columns);
   if (box.hiddenRows + box.shownRows !== ours.length) return false;
   const tail = ours.slice(box.hiddenRows);
