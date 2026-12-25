@@ -120,9 +120,12 @@ import type {
   SitrepLine,
   TurnUsage,
   SitrepLineSource,
+  ModelCheckNote,
+  StartCheckInput,
   StartChoice,
   StartChooseInput,
   StartPreview,
+  StartVerdict,
   StartDecideInput,
   StartFailure,
   LaunchRecord,
@@ -278,6 +281,12 @@ export interface FerretsPorts {
   chooseStart?(input: StartChooseInput): Promise<StartChoice>;
   /** The sentence shown BEFORE such a start (Packs' `start.choose`, `preview`): reads only, from the same reading as the choice. */
   previewStart?(input: StartChooseInput): Promise<StartPreview>;
+  /**
+   * The model check of a FERRET's start (Packs' `start.choose`, `check`): the recommendation is advice, so a start that names no model
+   * or one that does not fit is answered with the recommended command, and goes on with `--bypass "<reason>"`. Unbound in a unit
+   * fixture, and with no provider, a late or a throwing one: no check (a ferret is never stopped by a check that could not be read).
+   */
+  checkStart?(input: StartCheckInput): Promise<StartVerdict>;
   /**
    * Whether a login named WITHOUT a runtime (`--login`, or the one a stored record holds) may be spent now (Runtimes'
    * `runtime.start`, `login`): switched off or over its budget is refused. Unbound only in a unit fixture.
@@ -1145,6 +1154,10 @@ export class FerretsService
     if (request.parent !== undefined && this.registry.get(request.parent) === undefined)
       return failed('refused', `no ferret ${request.parent} to be the lead of this one`);
     const replay = admission.ferret !== undefined && this.registry.get(admission.ferret) !== undefined;
+    // The ONE model check: before anything is queued, reserved or written; a caller's own `modelCheck` is never believed.
+    const checked = await this.modelCheck(request, origin, replay);
+    if (!checked.ok) return checked;
+    request = checked.value;
     const busy = machineStartRefusal(origin, replay, this.ports.machineHold);
     // A helper an agent asked for waits in the line instead of being refused; everything else keeps today's refusal.
     // While anyone is already waiting the new start waits behind them even with room (first come, first served).
@@ -1434,9 +1447,17 @@ export class FerretsService
           if (!opening.ok) return opening;
           if (request.options !== undefined) {
             // The opening attachments are this start's request alone: their bytes are never written into `details.json`.
-            const { title, initialAttachments: _attached, allowScratch: _scratch, ...options } = request.options;
+            const {
+              title,
+              initialAttachments: _attached,
+              allowScratch: _scratch,
+              bypass: _reason,
+              modelCheck,
+              ...options
+            } = request.options;
             await this.saveDetails(id, {
               ...(notice === undefined ? {} : { notice }),
+              ...(modelCheck === undefined ? {} : { modelCheck }),
               ...(Object.keys(options).length === 0 ? {} : { options }),
               ...(title === undefined ? {} : { title, titleSource: 'owner' as const }),
             });
@@ -3407,6 +3428,55 @@ export class FerretsService
       cancel();
     }
   }
+  /**
+   * THE MODEL CHECK (one place): a start by a FERRET (an agent's credential, never the owner or the daemon itself) that is not a resume,
+   * a restart or a copy of a running conversation, and did not ask Ferretry to choose (`--auto` always fits), is read against `fy
+   * recommend` by Packs. It stops with the recommended command, or goes on with `--bypass "<reason>"` and the reason kept beside the new
+   * ferret (`details.json`). The reason is passed to nobody else; the money limits, budgets, quota, a limited device and ferret
+   * limits judge the start as before. A caller's own `modelCheck` is dropped, `bypass` never reaches the stored options, and a check
+   * that cannot be read (no provider, late, throwing) lets the start through.
+   */
+  private async modelCheck(
+    request: StartRequest,
+    origin: LaunchOrigin,
+    replay: boolean,
+  ): Promise<Result<StartRequest, StartFailure>> {
+    const { bypass, modelCheck: _claimed, ...rest } = request.options ?? {};
+    const clean: StartRequest =
+      request.options === undefined || (bypass === undefined && _claimed === undefined)
+        ? request
+        : { ...request, options: rest };
+    const ask = this.ports.checkStart;
+    const checks =
+      ask !== undefined &&
+      !replay &&
+      origin.kind === 'agent' &&
+      request.by === 'ferret' &&
+      request.options?.auto !== true &&
+      request.harnessConversation === undefined &&
+      request.conversationSource === undefined &&
+      request.machine === undefined;
+    if (!checks) return ok(clean);
+    const verdict = await this.withinDeadline(
+      ask({
+        by: request.by,
+        ...(request.parent === undefined ? {} : { parent: request.parent }),
+        ...(rest.model === undefined ? {} : { model: rest.model }),
+        ...(request.runtime === undefined ? {} : { runtime: request.runtime }),
+        ...(request.harness === undefined ? {} : { harness: request.harness }),
+        ...(rest.effort === undefined ? {} : { effort: rest.effort }),
+        ...(bypass === undefined ? {} : { bypass }),
+      }).catch((): StartVerdict => ({ ok: true })),
+      { ok: true } as StartVerdict,
+    );
+    if (!verdict.ok) return failed('refused', verdict.sentence);
+    if (verdict.bypassed === undefined) return ok(clean);
+    return ok({
+      ...clean,
+      options: { ...rest, modelCheck: { ...verdict.bypassed, at: this.ports.now() as ModelCheckNote['at'] } },
+    });
+  }
+
   /**
    * The sentence `fy new --auto` shows BEFORE it starts anything: read only, from the same reading the start chooses from.
    * No provider, Packs off, late or throwing is one plain line and the start still goes on to refuse for itself.

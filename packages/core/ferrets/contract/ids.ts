@@ -24,6 +24,21 @@ export const FerretIdSchema = z
   .regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u, 'a ferret id is letters, digits, - and _')
   .transform(value => value as FerretId);
 
+/**
+ * What the model check kept about a start that went past the advice with `--bypass "<reason>"`: the model it asked for, the one the
+ * rule recommended, the reason in the caller's own words, and when. One quiet line on the ferret's page and in the pack view reads it
+ * ("Opus 5.6 instead of Sonnet 5.5: <reason>"); the words are never judged.
+ */
+export const ModelCheckNoteSchema = z.strictObject({
+  /** The model the start named (absent: it named none). */
+  asked: z.string().min(1).max(200).optional(),
+  /** The model the routing rule recommended at that moment (absent: nothing named was ready). */
+  recommended: z.string().min(1).max(200).optional(),
+  reason: z.string().min(1).max(2_000),
+  at: InstantSchema,
+});
+export type ModelCheckNote = z.infer<typeof ModelCheckNoteSchema>;
+
 /** A ferret's name as the owner reads it (`:name` references it). */
 export const FerretNameSchema = z
   .string()
@@ -361,6 +376,8 @@ export const FerretSummarySchema = FerretRecordSchema.omit({ format: true, handl
   title: FerretTitleSchema.optional(),
   /** Who chose `title`; present exactly when `title` is. */
   titleSource: FerretTitleSourceSchema.optional(),
+  /** Present when this ferret was started past the model advice with `--bypass "<reason>"` (read from its own small file, never the record). */
+  modelCheck: ModelCheckNoteSchema.optional(),
   pinnedAt: InstantSchema.optional(),
   quota: FerretQuotaSchema.optional(),
   /** Present exactly while the ferret has a declared wait (`signal waiting`); `signal working` clears it. */
