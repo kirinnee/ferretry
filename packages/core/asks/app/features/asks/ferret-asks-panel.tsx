@@ -23,7 +23,9 @@ import {
 } from '../../../contract/v2/index.ts';
 import type { WaitingAsk } from './asks-model.ts';
 import { RulesPanel } from './rules-panel.tsx';
+import { QuestionList } from './question-list.tsx';
 import { useAsks } from './use-asks.ts';
+import { useQuestions } from './use-questions.ts';
 
 export interface FerretAsksPanelProps {
   readonly client: AsksClient;
@@ -59,6 +61,7 @@ function Waiting({
       unread: read.unreadable === 0 ? [] : [`${String(read.unreadable)} items this app cannot read`],
     };
   });
+  const questions = useQuestions(client, { ferret });
   // A ferret parked on a permission prompt or a harness dialog has that card in its chat while the card is shown there; its
   // ask stays in the Inbox, and stays here whenever the card is not shown (plugin off or blocked, prompt unreadable).
   const shown = (asks: readonly WaitingAsk[]): readonly WaitingAsk[] =>
@@ -67,11 +70,20 @@ function Waiting({
         !harnessCardShowsAsk({ kind: harnessPromptKindOfAsk(ask.item), id: harnessPromptIdOfAsk(ask.item) }, cards),
     );
   // Nothing to answer: the chat is the chat, with no empty box above its composer.
-  if (view.read.status === 'ready' && shown(view.read.asks).length === 0 && view.read.unread.length === 0) return null;
-  if (view.read.status === 'loading') return null;
+  const { read } = view;
+  const noAsks =
+    read.status === 'loading' || (read.status === 'ready' && shown(read.asks).length === 0 && read.unread.length === 0);
+  const noQuestions =
+    questions.read.status === 'loading' || (questions.read.status === 'ready' && questions.read.questions.length === 0);
+  if (noAsks && noQuestions) return null;
   return (
-    <section aria-label="Waiting on you" className="max-h-[40vh] min-w-0 overflow-y-auto p-4" data-ferret-asks={ferret}>
-      <AsksList asks={shown} empty="" view={view} />
+    <section
+      aria-label="Waiting on you"
+      className="flex max-h-[40vh] min-w-0 flex-col gap-3 overflow-y-auto p-4"
+      data-ferret-asks={ferret}
+    >
+      <QuestionList asksToo={read.status === 'confirm'} view={questions} />
+      {noAsks ? null : <AsksList asks={shown} empty="" view={view} />}
     </section>
   );
 }

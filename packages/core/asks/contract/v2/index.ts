@@ -23,6 +23,7 @@ export * from './state.ts';
 export * from './requests.ts';
 export * from './changes.ts';
 export * from './topics.ts';
+export * from './questions.ts';
 
 // Snapshot-folder constants plugins still need (A1 decides whether they survive). Re-exported, never copied.
 export {

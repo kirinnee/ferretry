@@ -99,7 +99,7 @@ export const rmWaiverApplies = (dangerousRmWaiver: boolean, permissionMode: Harn
 export function fixedLayer(
   permissionMode: HarnessConfig['permissionMode'],
   cwd: string,
-  compaction?: CompactionExtras,
+  compaction?: readonly CompactionExtras[],
 ) {
   const skip = permissionMode === 'skip';
   const settings = {

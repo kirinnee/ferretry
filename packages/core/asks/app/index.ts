@@ -12,6 +12,7 @@ type Surfaces = {
   readonly asks: AppComponent<ScreenProps>;
   readonly 'ferret-asks': AppComponent<PanelProps>;
   readonly 'home-needs': AppComponent<PanelProps>;
+  readonly 'task-questions': AppComponent<PanelProps>;
 };
 
 /**
@@ -27,8 +28,8 @@ const requestsHost = lazyComponent<BackgroundViewProps>(
 
 /**
  * Asks' app half (§2.2): where the owner answers an ask when the Agenda plugin is off — a "Waiting on you" screen across the
- * machine's ferrets, and each ferret's own open asks above its composer. Both read and answer through the core per-ferret
- * routes `fy ask` calls, and neither draws when Agenda is on (Agenda is then how the owner sees asks).
+ * machine's ferrets, each ferret's own open asks above its composer, and what a task asks on the task's page. They read and answer
+ * through the core routes, and none draws when Agenda is on (Agenda is then how the owner sees asks).
  *
  * It also owns the one Requests modal (`shell.background`, once per paired machine): the queue, the seat, the tap that names an
  * ask (`notificationOpened`, `openRequest`) and the dialog. Plugins give it cards through the shell's request seam.
@@ -48,6 +49,7 @@ export default provideToShell(
         panels: {
           'ferret-asks': lazyComponent<PanelProps>(async () => (await surfacesOf())['ferret-asks']),
           'home-needs': lazyComponent<PanelProps>(async () => (await surfacesOf())['home-needs']),
+          'task-questions': lazyComponent<PanelProps>(async () => (await surfacesOf())['task-questions']),
         },
       };
     },

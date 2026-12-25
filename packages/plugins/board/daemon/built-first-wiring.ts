@@ -63,6 +63,8 @@ export interface BuiltFirstNeeds {
   readonly ownerAskedLoop?: ResultNeeds['ownerAskedLoop'];
   readonly whyNoRounds?: ResultNeeds['whyNoRounds'];
   readonly roundRoles: () => readonly RoundRolesSource[];
+  /** The tasks something still runs on (`board.course`); it throws when a source cannot say. */
+  readonly openOn: () => Promise<readonly string[]>;
   /** The other rule about work nobody looked at: its item, its topic, its look at the rounds, and its step before a move. */
   readonly unreviewed: {
     readonly asks: Pick<UnreviewedAsks, 'raise' | 'state' | 'openUnder' | 'raisedSince'>;
@@ -235,7 +237,7 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
           tinyDone: {
             heldBy: needs.heldBy,
             finish: needs.resultTold,
-            watched: async () => await needs.roundRoles()[0]?.watched?.(),
+            watched: needs.openOn,
           },
         }),
     asks: needs.unreviewed.asks,
