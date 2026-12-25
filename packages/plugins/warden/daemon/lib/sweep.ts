@@ -414,6 +414,8 @@ export interface WardenAgentInventory {
   currentName(reference: string): Promise<string | undefined>;
   /** The machine's default runtime, read fresh: the investigation login when the owner chose none. */
   defaultRuntime(): Promise<string | undefined>;
+  /** The sign-in (credential) a runtime runs on, or `undefined` when it is not known: two runtimes on one sign-in share its limit. */
+  loginOf?(runtime: string): Promise<string | undefined>;
 }
 
 interface WardenUsageReader {
@@ -695,6 +697,21 @@ interface TriageBudget {
 
 /** How many logins one spawn tries before it waits for the next sweep. */
 const MAX_SPAWN_ATTEMPTS = 3;
+
+/** The account and model the last look ran on, read from the records the Warden keeps anyway (no new fact is stored). */
+export function lastLookOf(state: WardenRuntimeState): {
+  readonly last?: { readonly agent: string; readonly model?: string };
+} {
+  const latest = (state.investigations ?? [])
+    .filter(record => record.agent !== undefined)
+    .reduce<WardenInvestigationRecord | undefined>(
+      (best, record) => (best === undefined || record.startedAt > best.startedAt ? record : best),
+      undefined,
+    );
+  return latest?.agent === undefined
+    ? {}
+    : { last: { agent: latest.agent, ...(latest.model === undefined ? {} : { model: latest.model }) } };
+}
 
 /** The one field the run view carries that is not an anomaly list. */
 interface EscalationOutcome {
@@ -1666,6 +1683,10 @@ export class WardenSweepService {
           stopCapability: capability,
         },
         { targetId },
+        // A second look on a ferret: never on its own login, never on the account or model of the last look.
+        {
+          ownLogins: await this.runtimesOnLoginOf(target.config.agent, input.login.accounts),
+        },
       );
       state = result.state;
       if (result.started === undefined) {
@@ -3729,6 +3750,7 @@ export class WardenSweepService {
     state: WardenRuntimeState,
     request: Omit<WardenSpawnRequest, 'agent' | 'model'>,
     context: Readonly<Record<string, unknown>>,
+    rotation?: { readonly ownLogins?: readonly string[] },
   ): Promise<{
     readonly state: WardenRuntimeState;
     readonly started?: {
@@ -3756,7 +3778,7 @@ export class WardenSweepService {
     let investigator = issued.name;
     if (investigator === undefined) return { state: next, exhausted: false, error: NO_INVESTIGATOR_NAME };
     for (let attempt = 0; attempt < attempts; attempt += 1) {
-      const picked = await this.pickAccount(accounts, config, next, tried);
+      const picked = await this.pickAccount(accounts, config, next, tried, rotation);
       next = picked.state;
       if (this.ports.investigationsHeld?.() === true) return { state: next, exhausted: false, held: true };
       if (picked.account === undefined) return { state: next, exhausted: attempt === 0, error };
@@ -3837,11 +3859,32 @@ export class WardenSweepService {
    * whose cause has passed. Exhaustion is reported EDGE-triggered: one event per
    * episode, not one per sweep, or the journal would fill with the same fact.
    */
+  /**
+   * The configured runtimes that run on the SAME sign-in as a ferret's runtime, the runtime itself included: two runtimes on one login
+   * share its limit, so a look on either would land on the login that just ran dry. Unknown sign-ins compare by runtime name alone.
+   */
+  private async runtimesOnLoginOf(
+    runtime: string | undefined,
+    accounts: readonly WardenAccount[],
+  ): Promise<readonly string[]> {
+    if (runtime === undefined) return [];
+    const loginOf = this.ports.agents.loginOf?.bind(this.ports.agents);
+    const own = await loginOf?.(runtime).catch(() => undefined);
+    if (own === undefined || loginOf === undefined) return [runtime];
+    const same: string[] = [runtime];
+    for (const account of accounts) {
+      if (account.agent === runtime) continue;
+      if ((await loginOf(account.agent).catch(() => undefined)) === own) same.push(account.agent);
+    }
+    return same;
+  }
+
   private async pickAccount(
     accounts: readonly WardenAccount[],
     config: WardenConfig,
     state: WardenRuntimeState,
     tried: ReadonlySet<string> = new Set(),
+    rotation?: { readonly ownLogins?: readonly string[] },
   ): Promise<{
     readonly state: WardenRuntimeState;
     readonly account?: WardenAccount;
@@ -3869,6 +3912,14 @@ export class WardenSweepService {
       state: reconciled.state,
       nowMs,
       excluded: tried,
+      ...(rotation === undefined
+        ? {}
+        : {
+            rotation: {
+              ...(rotation.ownLogins === undefined ? {} : { ownLogins: rotation.ownLogins }),
+              ...lastLookOf(state),
+            },
+          }),
     });
 
     // Every login left has failed to start this spawn: that is not exhaustion, and nothing is recorded.
@@ -3901,6 +3952,10 @@ export class WardenSweepService {
         reason: 'preferred account unhealthy',
       });
     }
+    // A preference that could not be kept is said once in the journal: the look still runs, on the best that is left.
+    for (const sentence of selection.relaxed ?? [])
+      this.ports.journal.record('fleet.warden_rotation_relaxed', { agent: selection.account.agent, sentence });
+    const relaxedNote = selection.relaxed?.[0];
     return {
       state: { ...state, failover: selection.state },
       account: selection.account,
@@ -3908,7 +3963,7 @@ export class WardenSweepService {
         policy,
         selection: selection.reason,
         configuredFirst: configuredFirst === '' ? selection.account.agent : configuredFirst,
-        skipped: selection.skipped,
+        skipped: relaxedNote === undefined ? selection.skipped : { ...selection.skipped, rotation: relaxedNote },
       },
     };
   }
