@@ -5,6 +5,7 @@
  *
  *   ?fixture=<name>   a Durian fixture, `format/<file>` or `hostile/<file>`, as the server names it
  *   ?text=<message>   the message itself, instead of a fixture
+ *   ?composer=1       a box of the composer's kind under the conversation, as a chat has one
  *   ?theme=<family>-<mode>
  *   ?palette=<id>     the palette (default `studio`)
  *
@@ -42,6 +43,11 @@ const view = (text: string) => (
           <Transcript agentName="Zoe" daemonId="daemon-h4" entries={entriesOf(text)} sessionId="mvh4scene-5e7d0b1e" />
         </div>
       </div>
+      {params.get('composer') === null ? null : (
+        <div className="fy-composer" style={{ padding: 12 }}>
+          <textarea aria-label="Message" rows={5} />
+        </div>
+      )}
     </div>
   </ReferenceSurfaceProvider>
 );

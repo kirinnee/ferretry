@@ -10,12 +10,20 @@ import { type MouseEvent, useCallback } from 'react';
 
 const PART_LINK = ':is(.refs, .dh-pop) a[href]';
 
+/** The id an `#anchor` names; one with a broken `%` escape is taken as it stands, and names nothing. */
+function decoded(fragment: string): string {
+  try {
+    return decodeURIComponent(fragment);
+  } catch {
+    return fragment;
+  }
+}
+
 /** Scrolls to the element of the same document an `#anchor` names; does nothing for a click that asks for a new tab. */
 export function jumpToAnchor(event: MouseEvent<HTMLElement>, anchor: Element, block: 'start' | 'center'): void {
   if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
     return;
-  const id = decodeURIComponent((anchor.getAttribute('href') ?? '').slice(1));
-  const target = id === '' ? null : anchor.ownerDocument.getElementById(id);
+  const target = anchor.ownerDocument.getElementById(decoded((anchor.getAttribute('href') ?? '').slice(1)));
   if (target === null) return;
   event.preventDefault();
   target.scrollIntoView({ block });

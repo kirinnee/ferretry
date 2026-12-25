@@ -21,6 +21,8 @@ const STEP = /^\s*%%\s*@step\b(.*)$/u;
 const DIRECTIVE = /^\s*%%\s*\{/u;
 /** Every step is a box on the page, so a diagram of more is one frame. Durian's own cap for a stepped part. */
 const MAX_STEPS = 200;
+/** Each step draws the text of the ones before it again, so a stepped diagram is that much text in all. Durian's cap on it was the same. */
+const MAX_STEPPED_CHARACTERS = 1_000_000;
 
 export function readMermaid(body: string): Omit<MermaidData, 'generated'> {
   const kept = body.split('\n').filter(line => !DIRECTIVE.test(line));
@@ -31,7 +33,8 @@ export function readMermaid(body: string): Omit<MermaidData, 'generated'> {
     if (step !== null) steps.push({ title: (step[1] ?? '').trim(), lines: [] });
     else (steps.at(-1)?.lines ?? head).push(line);
   }
-  if (steps.length > MAX_STEPS) return { head: kept.join('\n'), steps: [] };
+  if (steps.length > MAX_STEPS || steps.length * body.length > MAX_STEPPED_CHARACTERS)
+    return { head: kept.join('\n'), steps: [] };
   return { head: head.join('\n'), steps: steps.map(({ title, lines }) => ({ title, added: lines.join('\n') })) };
 }
 

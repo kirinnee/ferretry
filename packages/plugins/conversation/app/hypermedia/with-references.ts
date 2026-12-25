@@ -195,17 +195,27 @@ interface Container {
   readonly body?: readonly Container[];
   readonly items?: readonly { readonly body: readonly Container[] }[];
   readonly ref?: { readonly text: string };
+  /** An error's part and words. */
+  readonly part?: unknown;
+  readonly message?: string;
+}
+
+/** The `[[type:name]]` a block stands for, as written: one nobody resolves, or one Durian refuses for its name (its words begin with it). */
+function writtenReference({ type, ref, part, message = '' }: Container): string | undefined {
+  if (type === 'reference') return ref?.text ?? '';
+  return type === 'error' && part === 'reference' ? message.slice(0, message.indexOf(']]') + 2) : undefined;
 }
 
 /** Durian cuts a Markdown text at a `[[type:name]]` on a line of its own; put back as a paragraph, the pieces are one text again. */
 function rejoined(blocks: readonly Container[]): readonly Container[] {
-  if (!blocks.some(block => block.type === 'reference')) return blocks;
+  if (!blocks.some(block => writtenReference(block) !== undefined)) return blocks;
   const out: Container[] = [];
   let open = false;
   for (const block of blocks) {
-    const cut = block.type === 'reference';
+    const written = writtenReference(block);
+    const cut = written !== undefined;
     const md: readonly MdBlock[] | undefined = cut
-      ? [{ t: 'p', c: [{ t: 'text', v: block.ref?.text ?? '' }] }]
+      ? [{ t: 'p', c: [{ t: 'text', v: written }] }]
       : block.type === 'markdown'
         ? block.md
         : undefined;

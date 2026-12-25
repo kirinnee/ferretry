@@ -101,6 +101,24 @@ describe('a message that cites its list', () => {
     }
   });
 
+  it('an #anchor with a broken escape does nothing on a click, and throws nothing', async () => {
+    const mounted = await mount(inShell(<HypermediaProse text={text} />) as ReactNode as never);
+    await interact(() => Promise.resolve());
+    const failures: unknown[] = [];
+    const seen = (event: ErrorEvent): void => {
+      failures.push(event.message);
+      event.preventDefault();
+    };
+    window.addEventListener('error', seen);
+    const back = mounted.container.querySelector<HTMLAnchorElement>('.refs a[href^="#"]');
+    back?.setAttribute('href', '#%');
+    await interact(() => back?.click());
+    window.removeEventListener('error', seen);
+    expect(back).not.toBeNull();
+    expect(failures).toEqual([]);
+    await mounted.unmount();
+  });
+
   it('is code and words when the list is not cited, or cannot be read', () => {
     for (const plain of [text.replaceAll('[@smith2020]', '[@else]'), text.replace('  year: 2020', '  year: [2020]')]) {
       expect(drawn(plain).map(block => block.type)).toEqual(['markdown']);

@@ -33,6 +33,15 @@ describe('readMermaid', () => {
     ];
     expect(readMermaid(body.join('\n'))).toEqual({ head: body.join('\n'), steps: [] });
   });
+
+  it('is one frame when its steps would draw more text than a page should hold', () => {
+    const body = [
+      'flowchart LR',
+      `  A["${'a'.repeat(19_000)}"]`,
+      ...Array.from({ length: 60 }, () => '%% @step more'),
+    ].join('\n');
+    expect(readMermaid(body)).toEqual({ head: body, steps: [] });
+  });
 });
 
 describe('a mermaid fence in a message', () => {

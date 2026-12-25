@@ -460,6 +460,75 @@ describe('a cited list of references, under the real policy', () => {
   }, 60_000);
 });
 
+describe('the card of a citation in a chat with a composer (phone)', () => {
+  const FENCE = '`'.repeat(3);
+  const rows = Array.from({ length: 60 }, (_, at) => `Row ${String(at)} says so [@smith2020].`).join('\n\n');
+  const text = `${rows}\n\n${FENCE}references\n- id: smith2020\n  author: Smith, Jane\n  title: A study of marks\n  year: 2020\n${FENCE}`;
+
+  it('is whole and on top wherever the mark stands: no ancestor cuts it, and the composer is not over it', async () => {
+    const visit = await open(`composer=1&text=${encodeURIComponent(text)}`);
+    try {
+      const seen = await visit.page.evaluate(() => {
+        const list = (document.querySelector('.fy-transcript') as HTMLElement).getBoundingClientRect();
+        const marks = [...document.querySelectorAll('.dh-doc .cite-mark')];
+        const inView = marks.flatMap((mark, at) => {
+          const box = mark.getBoundingClientRect();
+          return box.top >= list.top && box.bottom <= list.bottom ? [at] : [];
+        });
+        return { inView, listBottom: list.bottom, high: window.innerHeight };
+      });
+      // The conversation ends well above the screen's own bottom, so a card at the bottom lies over the composer.
+      expect(seen.high - seen.listBottom).toBeGreaterThan(80);
+      expect(seen.inView.length).toBeGreaterThan(4);
+      for (const at of [seen.inView[0], seen.inView[Math.floor(seen.inView.length / 2)], seen.inView.at(-1)]) {
+        await visit.page
+          .locator('.dh-doc .cite-mark')
+          .nth(at as number)
+          .tap();
+        expect(await until(visit.page, "document.querySelector('.cite-card') !== null", 5_000)).toBe(true);
+        const card = await visit.page.evaluate(async () => {
+          const element = document.querySelector('.cite-card') as HTMLElement;
+          await Promise.all(element.getAnimations().map(animation => animation.finished));
+          const box = element.getBoundingClientRect();
+          const cutBy: string[] = [];
+          for (let up = element.parentElement; up !== null; up = up.parentElement) {
+            const style = getComputedStyle(up);
+            if (
+              style.maskImage !== 'none' ||
+              style.transform !== 'none' ||
+              style.filter !== 'none' ||
+              style.clipPath !== 'none' ||
+              style.contentVisibility === 'auto' ||
+              /paint|strict|content/u.test(style.contain)
+            )
+              cutBy.push(up.className);
+          }
+          const corners = [
+            [box.left + 12, box.top + 12],
+            [box.right - 12, box.top + 12],
+            [box.left + 12, box.bottom - 12],
+            [box.right - 12, box.bottom - 12],
+          ] as const;
+          return {
+            cutBy,
+            covered: corners.filter(([x, y]) => document.elementFromPoint(x, y)?.closest('.cite-card') !== element),
+            inside: box.left >= 0 && box.right <= window.innerWidth && box.top >= 0 && box.bottom <= window.innerHeight,
+          };
+        });
+        expect({ at, ...card }).toEqual({ at, cutBy: [], covered: [], inside: true });
+        await visit.page.keyboard.press('Escape');
+        expect(await until(visit.page, "document.querySelector('.cite-card') === null", 5_000)).toBe(true);
+        const mask = await visit.page.evaluate(
+          () => getComputedStyle(document.querySelector('.fy-transcript') as HTMLElement).maskImage,
+        );
+        expect(mask, 'the fade is back when no card is open').toContain('linear-gradient');
+      }
+    } finally {
+      await visit.close();
+    }
+  }, 60_000);
+});
+
 describe('a message is read in the Durian worker, under the real policy', () => {
   /** Records every animation frame and a 10 ms timer on the MAIN thread, from before the page's own script. */
   const PROBE = `(() => {

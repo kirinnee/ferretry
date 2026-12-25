@@ -1,3 +1,5 @@
+import { REFERENCE_LIST_LIMITS } from '../../contract/cited-references.ts';
+
 /**
  * THE SIZE A MESSAGE MAY BE AND STILL BE PARSED AS HYPERMEDIA. Durian's own cap is 1 MB; its Markdown reader (markdown-it since 0.6.2, linear in the text) is still
  * the dearest part of a parse, and the transcript tail the daemon hands the app is 512 KiB, so a message over 300,000 bytes is a log pasted whole, not prose
@@ -18,18 +20,6 @@ export const MESSAGE_LIMITS = { maxInputBytes: MAX_MESSAGE_BYTES } as const;
  * the text it is ({@link exceedsParserBudget}), never as that error.
  */
 export const PARSER_LIMITS = { maxInputBytes: 1_000_000 } as const;
-/**
- * The YAML caps of a read, above Durian's for text nobody reviewed. The one YAML text of a message is its references list, which our own
- * linear reader reads (`contract/cited-references.ts`, at most 24,000 characters of it), and Durian reads it twice; the smaller caps are
- * sized for a parser whose work grows faster than the text. A chart's YAML never gets here.
- */
-const REFERENCE_LIST_LIMITS = {
-  maxYamlChars: 64_000,
-  maxPageYamlChars: 128_000,
-  maxYamlNodes: 20_000,
-  maxPageYamlNodes: 40_000,
-} as const;
-
 /**
  * The step caps of a read. Durian counts one step for every character it offers to each reader of marks in prose (the word list, the
  * citations) and draws them from the budget of a chart's formulas, 300,000 a page, so a long text would lose its marks half way. No

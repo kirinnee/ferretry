@@ -80,3 +80,25 @@ export function plainFences(lines: string[], also: (open: number, word: string) 
 
 /** The language a code block was written with. */
 export const writtenLanguage = (lang: string): string => (lang.startsWith(AS_CODE) ? lang.slice(AS_CODE.length) : lang);
+
+/**
+ * Whether {@link writtenBack} is due: `read` holds words {@link plainFences} renamed, and `written`, the message itself, has none that look
+ * the same (then only a code block's language is given back, by {@link writtenLanguage}).
+ */
+export const holdsRenamed = (read: string, written: string): boolean =>
+  read.includes(AS_CODE) && !written.includes(AS_CODE);
+
+/** `text` with every renamed fence word as it was written. */
+export const writtenText = (text: string): string => text.replaceAll(AS_CODE, '');
+
+/**
+ * What was read, with {@link writtenText} in every string of it. DURIAN'S LINE SCAN AND MARKDOWN DISAGREE ABOUT WHAT A FENCE IS: a fence
+ * line indented by four, right under a line of text or inside an HTML block is a fence to Durian, so it is renamed, and then code, words
+ * or raw text to Markdown. The new word can so stand in any string of a document, not only as a language, and no reader may see it.
+ */
+export function writtenBack<Read>(read: Read): Read {
+  if (typeof read === 'string') return writtenText(read) as Read;
+  if (Array.isArray(read)) return read.map(writtenBack) as Read;
+  if (read === null || typeof read !== 'object') return read;
+  return Object.fromEntries(Object.entries(read).map(([key, value]) => [key, writtenBack(value)])) as Read;
+}

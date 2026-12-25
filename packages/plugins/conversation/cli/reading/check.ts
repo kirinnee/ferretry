@@ -17,8 +17,8 @@
  */
 import { readConfigText } from '@ferretry/std/yaml';
 import { check, type ParseOptions, type Problem, setYamlParser, UNTRUSTED_LIMITS } from 'durian-markdown';
-import { citedReferencesFence } from '../../contract/cited-references.ts';
-import { plainFences } from '../../contract/durian-fences.ts';
+import { citedReferencesFence, REFERENCE_LIST_LIMITS } from '../../contract/cited-references.ts';
+import { plainFences, writtenText } from '../../contract/durian-fences.ts';
 import { FY_RENDER_LIMITS } from '../../contract/fy-render-caps.ts';
 import { parseFyRenderHeaders, validateHtml, validateSvg } from '../../contract/fy-render.ts';
 
@@ -242,16 +242,16 @@ function asRead(text: string): { readonly text: string; readonly cited: boolean 
 function durianFindings(text: string): Finding[] {
   configureYaml();
   // `engine: 'old'`: an animation is checked by the rules it always was; the app draws none until it takes the new engine.
+  const read = asRead(text);
   const options: ParseOptions = {
     frontMatter: false,
-    limits: { ...UNTRUSTED_LIMITS, ...CHECK_LIMITS },
+    limits: { ...UNTRUSTED_LIMITS, ...CHECK_LIMITS, ...(read.cited ? REFERENCE_LIST_LIMITS : {}) },
     blocks: [{ name: 'mermaid' }],
     engine: 'old',
   };
-  const read = asRead(text);
   return check(read.text, options)
     .filter(({ message }) => !UNDRAWN_MARK.test(message) && (read.cited || !CITATION.test(message)))
-    .map((problem: Problem) => ({ line: problem.line, level: problem.level, message: problem.message }));
+    .map((problem: Problem) => ({ line: problem.line, level: problem.level, message: writtenText(problem.message) }));
 }
 
 /**

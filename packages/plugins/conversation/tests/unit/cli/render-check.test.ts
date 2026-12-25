@@ -196,6 +196,40 @@ describe('fy render check: parts the app does not draw, and the parts it does', 
   });
 });
 
+describe('fy render check: a cited list of references', () => {
+  const list = (count: number): string =>
+    [
+      'As shown [@r1].',
+      '',
+      `${'`'.repeat(3)}references`,
+      ...Array.from({ length: count }, (_, at) =>
+        [
+          `- id: r${String(at + 1)}`,
+          '  author: Smith, Jane; Lee, Kim',
+          '  title: A study of marks',
+          '  in: Journal of Studies',
+          '  year: 2020',
+          '  volume: 4',
+          '  pages: 10-20',
+          '  publisher: Example Press',
+          '  doi: 10.1234/jbs.2020.4',
+        ].join('\n'),
+      ),
+      '`'.repeat(3),
+    ].join('\n');
+
+  it('a long list the app draws is no error here', () => {
+    expect(checkMessage(list(90)).filter(({ level }) => level === 'error')).toEqual([]);
+  });
+
+  it('a list the app shows as code is not read as one, and our own fence word is in no finding', () => {
+    const said = checkMessage(
+      [list(2).replace('[@r1]', 'here'), '', `${'`'.repeat(3)}diff`, '- never closed'].join('\n'),
+    );
+    expect(JSON.stringify(said)).not.toContain('fy-as-code');
+  });
+});
+
 describe('fy render check: a mermaid diagram’s steps', () => {
   // The pinned parser reads `%% @step <title>` as a step (two make a stepped diagram); a bare `@step` line is one frame.
   test('a bare @step inside a mermaid fence is a warning that names the real marker; `%% @step` is clean', async () => {

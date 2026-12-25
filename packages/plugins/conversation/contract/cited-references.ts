@@ -14,6 +14,18 @@ const MAX_LIST_CHARS = 24_000;
 /** Durian's own cap for text nobody reviewed (`referencesEntries`). */
 const MAX_ENTRIES = 100;
 
+/**
+ * The YAML caps a message is read with, above Durian's for text nobody reviewed. The one YAML text of a message is its references list,
+ * which {@link readReferenceList} reads in one pass, and Durian reads it twice; the smaller caps are sized for a parser whose work grows
+ * faster than the text. The app and `fy render check` use the same ones, so a list one of them draws is no error to the other.
+ */
+export const REFERENCE_LIST_LIMITS = {
+  maxYamlChars: 64_000,
+  maxPageYamlChars: 128_000,
+  maxYamlNodes: 20_000,
+  maxPageYamlNodes: 40_000,
+} as const;
+
 type Entry = Record<string, string>;
 
 const refuse = (line: number): never => {

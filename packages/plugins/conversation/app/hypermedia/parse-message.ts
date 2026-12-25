@@ -1,4 +1,5 @@
 import { type Block, type Document, parse, UNTRUSTED_LIMITS } from 'durian-markdown';
+import { holdsRenamed, writtenBack } from '../../contract/durian-fences.ts';
 import { configureDurian } from './durian.ts';
 import { type SettledFences, settleFences } from './fence-boundaries.ts';
 import type { DrawableFyRenderBodiesMap } from './fy-render-data.ts';
@@ -112,7 +113,8 @@ function readDocument(
     ...(words.length === 0 ? {} : { glossary: words }),
   });
   // OVER ONE OF DURIAN'S SIX SIZE CAPS (`over-caps.ts`): its error block is not drawn, the message is shown as the text it is.
-  return hasCapErrorBlock(doc.blocks) ? null : withReferences(doc);
+  if (hasCapErrorBlock(doc.blocks)) return null;
+  return withReferences(holdsRenamed(text, settled.text) ? writtenBack(doc) : doc);
 }
 
 /** Whether a references list came out empty: Durian could not read what our reader could, so its source must be shown instead. */

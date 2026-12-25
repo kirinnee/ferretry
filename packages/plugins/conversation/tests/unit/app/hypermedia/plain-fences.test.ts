@@ -106,6 +106,12 @@ describe('marks in prose that Durian reads since stay words', () => {
       'Two.',
     ]);
   });
+
+  for (const line of ['[[class:My Class]]', '[[terminal:a/b "a label"]]'])
+    it(`${line} on a line of its own is words too, not the error Durian makes of its name`, () => {
+      expect(blocksOf(`One.\n\n${line}\n\nTwo.`).map(block => block.type)).toEqual(['markdown']);
+      expect(mdOf(`One.\n\n${line}\n\nTwo.`).map(node => wordsOf(node.c ?? []))).toEqual(['One.', line, 'Two.']);
+    });
 });
 
 describe('a long plain text', () => {
