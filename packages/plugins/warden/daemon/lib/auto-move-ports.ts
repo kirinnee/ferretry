@@ -6,6 +6,7 @@ import type { WardenSessionView } from './types.ts';
 import type { MoveProposal } from './move-proposal.ts';
 import type { TellLead } from './lead-teller.ts';
 import type { FailedFacts } from './auto-move-failures.ts';
+import type { DrivenKeys } from './driven-keys.ts';
 
 /** What stopping a ferret's own jobs did: what was stopped, and what is somehow still running. */
 export interface StoppedAgentJobs {
@@ -67,6 +68,14 @@ export interface WardenAutoMovePorts {
    * starts on it). Throws when Ferrets refused it, with the reason.
    */
   resume(sessionId: string, message: string): Promise<void>;
+  /**
+   * What the ferret's NEWEST turn failed on, as Ferrets proves it from the transcript right now (`FerretPrompt.failedTurn`): a
+   * ferret the owner drives is told to go on only when it says `login-ended`. `undefined` when it is not proved or cannot be
+   * read: nothing is typed then. Absent: no driven ferret is resumed.
+   */
+  failedTurn?(sessionId: string): Promise<'limit' | 'login-ended' | undefined>;
+  /** The gate every key in a driven ferret passes: the screen proof, said-once, the mode (`driven-keys.ts`). Absent: none is pressed. */
+  readonly driven?: DrivenKeys;
   /**
    * The login the ferret is on NOW, read inside the mover's lock — a sweep and a budget stop may both have meant to
    * move it, and the second must see that the first already did. `undefined` when it cannot be read or is gone.

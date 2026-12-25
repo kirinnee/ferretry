@@ -92,6 +92,16 @@ export interface FerretPrompt {
    */
   readonly limit?: { readonly notice: string; readonly spend: boolean; readonly retryAt?: number };
   /**
+   * What the ferret's NEWEST turn FAILED on (additive): `limit` (the login's usage limit) or `login-ended` (its sign-in
+   * expired, was revoked or was rejected), proved from the ferret's own transcript by the two readers Ferrets already
+   * uses for its status (one source), at the moment of THIS read. Absent unless that proof holds: a turn that ended any
+   * other way (a question to the person, an answer), one still running, a later turn, message or tool call after the
+   * failure, a limit of ONE model, or a transcript that cannot be read. It is a fact about the turn, never about the
+   * login file or the status: a reader that must go on after a failure (the Warden) may type only on it. `at` is when the
+   * harness wrote the failure, epoch milliseconds, when its record carried a time.
+   */
+  readonly failedTurn?: { readonly kind: 'limit' | 'login-ended'; readonly at?: number };
+  /**
    * Present (`true`) ONLY when the ferret's recorded state could NOT be read: such a prompt shows nothing and proves nothing, so a
    * reader that must tell "no dialog" from "could not look" (a Warden that keeps a receipt of a key it pressed) takes this as an
    * UNKNOWN, never as an empty screen. A successful read of a ferret that asks nothing is `{}`, without this.

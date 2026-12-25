@@ -17,8 +17,8 @@ built yet, so it runs for nobody driven: the table never says yes where the code
 | Check                                                                                                                                                                        | A driven ferret  |
 | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
 | Move off a login at its limit or signed out; known dialogs with one safe answer; a safe command question; start a dead ferret again                                          | runs             |
-| Ferretry's own message typed and not sent; messages stuck in Ferretry's queue                                                                                                | runs (this page) |
-| Going on at a limit's reset or after a sign-in; "Trust this folder?"; "Press Enter to continue"; dead monitors, waits, wreckage; no sign of life; circles and a cut internet | later            |
+| Ferretry's own message typed and not sent; messages stuck in Ferretry's queue; going on after a sign-in (only on Ferrets' proof, below)                                         | runs (this page) |
+| Going on at a limit's reset; "Trust this folder?"; "Press Enter to continue"; dead monitors, waits, wreckage; no sign of life; circles and a cut internet | later            |
 | Idle, "are you done?", coaching, an overdue report, an unanswered question as "nobody looks", leftover browsers                                                              | never            |
 
 ## What every key in a driven ferret must pass
@@ -56,17 +56,16 @@ The tokens of a ferret that is no longer in the fleet are dropped with it.
   (`pending-tool-use.ts`, on purpose): a call that is the first model message reads as "from the pane", which the rules
   refuse. A real-daemon SIT (`driven-ferret-safe-command.sit.test.ts`) shows both modes get ONE Yes with an earlier message, and
   neither without. A question left for this or any other reason journals `fleet.warden_command_left` with the reason.
-- **Going on at a limit's reset or after a sign-in is NOT built** (both rows are `later`; the Warden types nothing there). The
-  owner said yes, and security's read of 24 Dec showed what it needs first: proof that the ferret's NEWEST TURN failed on the
-  limit or on the ended login, because a turn that ended normally also ends on the agent's own message (a question to the owner
-  would read as a yes to "go on"). Conversation's transcript port carries no turn boundary and no error, and Ferrets' own
-  reading of them (`transcriptUsageLimit`, `transcriptLoginEnded`) is not exposed to the Warden, so the proof does not exist
-  yet. The first try (commits `09f59b384f` and `64724390e5`) is reverted in this branch; `quietSinceCut` proved only that
-  nobody wrote since, which is not a cut.
+- **Going on after a sign-in runs only on a PROOF; going on at a limit's reset is NOT built.** The proof is Ferrets' `failedTurn`
+  (`FerretsApi.prompt`): `login-ended` or `limit`, read from the transcript's tail by the two readers that set Ferrets' own
+  status, at the moment of the read, and absent unless the ferret's NEWEST turn failed on it (a turn that ended with a question,
+  a later person's message, tool call or turn, a limit of one model, or an unreadable tail is absent). The Warden reads it
+  again right before the key, so a login that ended while the turn ended normally types nothing. The reset row stays `later`
+  (below). The first try (`09f59b384f`, `64724390e5`) proved only that nobody wrote since, which is not a failure.
   **Seen on a real Claude (2.1.353, a made-up login at its 5-hour limit, 25 Dec walk on `d5d4f96650`):** at the reset Claude
   itself wrote "Usage limit reset · Continuing automatically" and finished its turn alone, with nothing typed by Ferretry. So
   a go-on at the reset must first look whether Claude already did it (a new turn since the reset); its use is an older
-  Claude, a restarted ferret or Codex. The sign-in half is built first when it comes; the reset half only once a case is
+  Claude, a restarted ferret or Codex. The sign-in half is built; the reset half only once a case is
   shown where Claude does not go on.
 - **No line in the ferret's own chat yet.** Every key is in Activity; the chat line is its own piece, for everything the Warden
   types, driven or not.
