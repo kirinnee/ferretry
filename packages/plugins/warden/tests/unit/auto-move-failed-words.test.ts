@@ -125,6 +125,19 @@ describe('the one notice of ferrets that wait for a login', () => {
     should(request.why).equal('It stays where it is. Switch it with the command below, or wait.');
   });
 
+  it('should keep the move command for a helper that may still run: it can move when the helper has finished', async () => {
+    const { failures, raised } = list({ a: { agent: 'claude-a', name: 'willow' } }, { a: 'claude-b' });
+    const sentence =
+      'this conversation started 1 helper that may still be running (no finished notice is in it yet), so it was not copied to the other Claude account; it can move when it has finished (or stop it), so move it again then.';
+
+    await failures.note('a', 'Not moved although x: ' + sentence, false, { kind: 'failed' });
+
+    const request = raised.at(-1)!.request;
+    should(request.context).containEql('it can move when it has finished');
+    should(request.context).containEql('Switch it now: `fy ferret move a -a claude-b`');
+    should(request.why).equal('It stays where it is. Switch it with the command below, or wait.');
+  });
+
   it('should say a spend budget is what it waits on, when that is the matter', async () => {
     const { failures, raised } = list({ a: { agent: 'claude-a', name: 'willow' } });
     await failures.note('a', 'x', false, waiting({ trigger: 'budget_exceeded' }));

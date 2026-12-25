@@ -11,7 +11,7 @@ import {
   recordMove,
 } from '../../daemon/lib/auto-move.ts';
 import { WardenAutoMoveService } from '../../daemon/lib/auto-move-service.ts';
-import { MovePreflightRefusal } from '../../daemon/lib/move-retry.ts';
+import { MovePreflightRefusal, moveNeverSucceeds, retryableMoveRefusal } from '../../daemon/lib/move-retry.ts';
 import { reportLimitStop, type LimitStopPort } from '../../daemon/lib/auto-move-limit-stop.ts';
 import type { LeadOutcome, LeadRequest } from '../../daemon/lib/lead-teller.ts';
 import type { StopInput } from '../../contract/stops.ts';
@@ -648,6 +648,27 @@ describe('a ferret that cannot be moved: the lead hears why', () => {
     should(why(r.told[0])).containEql({ code: 'move_refused', never: true, reason: sentence });
     should(r.notices).have.length(1);
     should(r.notices[0]).equal(sentence);
+  });
+
+  it('should not call a helper that may still run, or a helper file that changed, for good: the retry and the command stay', async () => {
+    const sentences = [
+      'this conversation started 1 helper that may still be running (no finished notice is in it yet), so it was not copied to the other Claude account; it can move when it has finished (or stop it), so move it again then. Nothing was changed.',
+      "a helper's transcript of this conversation changed or could not be read while it was being copied, so nothing was written; try the move again in a moment. Nothing was changed.",
+    ];
+    for (const sentence of sentences) {
+      const r = rig({
+        move: async () => {
+          throw new MovePreflightRefusal({ code: 'unresumable', reason: sentence });
+        },
+      });
+
+      await r.run([limited(NOW + HOUR)], config({}, true));
+
+      should(why(r.told[0])).not.have.property('never');
+      should(why(r.told[0])).containEql({ code: 'move_refused', reason: sentence });
+      should(moveNeverSucceeds(new MovePreflightRefusal({ code: 'unresumable', reason: sentence }))).equal(false);
+      should(retryableMoveRefusal(new MovePreflightRefusal({ code: 'unresumable', reason: sentence }))).equal(true);
+    }
   });
 
   it('should not call it for good when the harness could not even check: the old words and the command stay', async () => {
