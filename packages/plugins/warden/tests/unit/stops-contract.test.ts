@@ -193,6 +193,13 @@ describe('what a plugin reports through the door', () => {
     expect(StopSchema.parse(parsed)).toEqual(parsed);
     expect(StopSchema.parse(stop).moreFerrets).toBeUndefined();
   });
+  test('never shows half a command: a long line that begins with fy becomes "see the ferret", other long lines are clipped', () => {
+    const command = `fy resume ${'abc'.repeat(100)}`;
+    const parsed = StopSchema.parse({ ...stop, canDo: [command, `${'word '.repeat(80)}end`, 'fy resume abc'] });
+    expect(parsed.canDo[0]).toBe('see the ferret');
+    expect(parsed.canDo[1]?.endsWith('…')).toBe(true);
+    expect(parsed.canDo[2]).toBe('fy resume abc');
+  });
   test('folds a line and drops hidden characters, with a run of spaces made one', () => {
     expect(foldLine('  a \n\n b\u200b  c ')).toBe('a b c');
     expect(foldLine('')).toBe('');
@@ -335,6 +342,7 @@ describe('the words of the question a parent gets', () => {
         ],
       }),
     ).toBe('nobody could be asked (lead: ended; boss: at its limit)');
+    expect(needsOwnerWords({ by: 'nobody-acked', asked: [] })).toBe('nobody took it over within 30 minutes');
     expect(needsOwnerWords({ by: 'no-parent' })).toBe('it has no parent to ask');
   });
   test('say, on a page, whether a stop is open, taken over, or settled, with no time in the sentence', () => {
