@@ -200,6 +200,10 @@ describe('the runner on rows that are not what it wrote', () => {
     const told = r.fakes.sent.find(each => each.sendId === 'round:F12:g1:1:pass');
     expect(told?.message).toContain('1 small note(s) were written down and not fixed');
     expect(told?.message).toContain('fy round show F12');
+    // The count is made when it is told: the stored pass message has no key an older build does not know (it would refuse the row).
+    const stored = (await r.ledger.outboxOf('F12')).find(row => row.kind === 'pass');
+    expect(stored?.message.type).toBe('pass');
+    expect(Object.keys(stored?.message ?? {})).not.toContain('small');
   });
 
   describe('what the pass notice says of the pull request', () => {
