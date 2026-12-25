@@ -13,6 +13,8 @@ import { BookStore } from '../../daemon/lib/rebuild/book-store.ts';
 import { RebuildEngine } from '../../daemon/lib/rebuild/engine.ts';
 import { History } from '../../daemon/lib/rebuild/history.ts';
 import { NowSource } from '../../daemon/lib/rebuild/now.ts';
+import { EndedRuns } from '../../daemon/lib/rounds/ended-runs.ts';
+import { type RoundFamily, RunFamily } from '../../daemon/lib/rounds/run-family.ts';
 import type { LoopFerrets, SeatRefusal, Tries } from '../../daemon/lib/rebuild/ports.ts';
 import { SeatStore } from '../../daemon/lib/rebuild/seat-store.ts';
 import { createSeatWords } from '../../daemon/lib/rebuild/words.ts';
@@ -93,6 +95,24 @@ export class LoopFakes extends Fakes {
     return value;
   }
 
+  /** Ferrets a seat started: who their parent is, and whether they still run. */
+  helpers = new Map<string, { readonly parent: string; state: 'live' | 'ended' }>();
+  override family: RoundFamily = {
+    living: async () =>
+      [...this.seated.map(each => [each.ferret, each.state] as const), ...[...this.helpers].map(([id, { state }]) => [id, state] as const)]
+        .filter(([, state]) => state === 'live')
+        .map(([id]) => ({ id, name: id, folder: `/work/${id}`, person: this.persons.has(id) })),
+    below: (root, ferret) => root === ferret || this.helpers.get(ferret)?.parent === root,
+    lastStart: async ferret => this.starts.get(ferret) ?? { kind: 'known', at: 0, by: { ferret: 'fy-lead' } },
+    stop: async (ferret, _reason, still) => {
+      if (this.stubborn.has(ferret) || !(await still())) return false;
+      const seen = this.helpers.get(ferret) ?? this.of(ferret);
+      seen.state = 'ended';
+      this.stopped.push(ferret);
+      return this.after(true);
+    },
+  };
+
   loopFerrets: LoopFerrets = {
     start: async request => {
       if (this.refusal !== undefined) return err(this.refusal);
@@ -134,7 +154,7 @@ export class LoopFakes extends Fakes {
       }
       return this.after(0);
     },
-    living: async ferret => (this.seated.find(each => each.ferret === ferret)?.state === 'live' ? 1 : 0),
+    living: async ferret => (await this.family.living()).filter(each => this.family.below(ferret, each.id)).length,
     leadStanding: async lead => await this.ferrets.leadStanding(lead),
     missing: async names => names.filter(name => this.noRuntime.has(name)),
   };
@@ -222,6 +242,18 @@ export async function rebuildRig(setup?: (fakes: LoopFakes) => void, config: Rou
   const settings = () => fakes.settings;
   const whyWaits = (task: string): string | undefined => engine.whyWaits(task);
   const now = new NowSource({ runs, rounds, seats, books, ferrets: fakes.loopFerrets, settings, whyWaits, nowMs, warn });
+  const family = new RunFamily({
+    ended: new EndedRuns(db),
+    active: async () => await runs.active(),
+    family: fakes.family,
+    nowMs,
+    after: (_ms, fire) => {
+      fakes.timers.add(fire);
+      return () => fakes.timers.delete(fire);
+    },
+    info: (what, detail) => void fakes.said.push(`${what} ${JSON.stringify(detail)}`),
+    warn,
+  });
   const build = () =>
     new RebuildEngine({
       rounds,
@@ -233,6 +265,7 @@ export async function rebuildRig(setup?: (fakes: LoopFakes) => void, config: Rou
       choice: { loopOf: async () => fakes.loop },
       ferrets: fakes.loopFerrets,
       git: fakes.git,
+      family,
       leadFolder: { uncommitted: async () => fakes.uncommitted },
       commands: {
         reaches: () => true,
@@ -269,6 +302,8 @@ export async function rebuildRig(setup?: (fakes: LoopFakes) => void, config: Rou
   await start();
   /** One look, until nobody has anything more to do at once. */
   const tick = async (): Promise<void> => {
+    // Today's runner looks at the ferrets of ended runs at each of its own ticks.
+    await family.look();
     await engine.tick();
     await engine.idle();
   };
