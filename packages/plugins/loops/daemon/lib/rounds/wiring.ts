@@ -95,10 +95,7 @@ export function buildRounds(input: {
     kernel.log.warn(`loops: ${what}`, detail);
   const runs = new RunStore(input.store, input.db);
   const board = boardAdapter(() => uses.board.current());
-  const ferrets = ferretsAdapter(needs.ferrets, {
-    nowMs: () => kernel.clock.nowMs(),
-    isMember: async ferret => (await input.rounds.isActiveMember(ferret)) || (await rebuild.repairs(ferret)),
-  });
+  const ferrets = ferretsAdapter(needs.ferrets);
   const limits = limitsAdapter({
     reconciler: input.reconciler,
     machine: () => kernel.config.file(LOOP_CEILING_CONFIG),
