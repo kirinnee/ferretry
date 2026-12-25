@@ -558,7 +558,7 @@ describe('a chat opened again on a slow link: what came after the kept rows is a
     const { history, queries, answers } = asked();
     history.accept(kept(['a', 'b']));
     expect(queries).toEqual([{ afterId: 'b', max: AHEAD_ROWS }]);
-    expect(AHEAD_ROWS).toBe(20);
+    expect(AHEAD_ROWS).toBe(10);
     await answers[0]?.give(page(['c', 'd']));
     expect(ids(history)).toEqual(['a', 'b', 'c', 'd']);
     expect(history.get()).toMatchObject({ status: 'stale', heldAt: 100, error: null });
@@ -597,9 +597,8 @@ describe('a chat opened again on a slow link: what came after the kept rows is a
     expect(history.get().holes.size).toBe(0);
   });
 
-  test('more than one page, another epoch, rows out of order, an empty page and a refusal leave the chat as it was', async () => {
+  test('another epoch, rows out of order, an empty page and a refusal leave the chat as it was', async () => {
     const answered: ConversationPage[] = [
-      page(['c', 'd'], '1.100'),
       { ...page(['c']), head: { epoch: 2, seq: 9 } },
       { ...page(['c']), head: null },
       page(['d', 'c']),
@@ -644,5 +643,107 @@ describe('a chat opened again on a slow link: what came after the kept rows is a
     live.history.accept(view(['a']));
     live.history.accept(kept(['a', 'b']));
     expect(live.queries).toEqual([]);
+  });
+
+  /** Live rows whose version is that of the last one, as a stream that catches up says it. */
+  const live = (ids: string[]): ObjectView => view(ids, (ids.at(-1) as string).charCodeAt(0));
+  const drawn = (history: ConversationHistory) => history.get().rows.map(row => (row.kind === 'gap' ? '|' : row.id));
+  /** A chat with more new rows than one ask brings: the newest two are drawn behind a gap. */
+  const busy = async () => {
+    const chat = asked();
+    chat.history.accept(kept(['a', 'b']));
+    await chat.answers[0]?.give(page(['c', 'd'], '1.100'));
+    await chat.answers[1]?.give(page(['m', 'n'], '1.109'));
+    const gap = chat.history.get().rows.find(row => row.kind === 'gap')?.id as string;
+    return { ...chat, gap };
+  };
+
+  test('more new rows than that lead to exactly one second ask, for the newest, which stand behind a gap', async () => {
+    const { history, queries, gap } = await busy();
+    expect(queries).toEqual([{ afterId: 'b', max: AHEAD_ROWS }, { max: AHEAD_ROWS }]);
+    expect(drawn(history)).toEqual(['a', 'b', '|', 'm', 'n']);
+    expect(history.get()).toMatchObject({ status: 'stale', heldAt: 100, error: null });
+    // Near the screen a gap asks for itself: not while the live rows are on their way.
+    await history.fillGap(gap);
+    history.accept({ ...kept(['a', 'b']), asOf: 200 });
+    expect(queries).toHaveLength(2);
+    expect(history.get().holes.get(gap)).toEqual({ loading: false });
+  });
+
+  test('live rows that catch up one by one close the gap, and nothing is asked for it', async () => {
+    const { history, queries } = await busy();
+    history.accept(live(['a', 'b', 'c']));
+    expect(drawn(history)).toEqual(['a', 'b', 'c', '|', 'm', 'n']);
+    history.accept(live(['a', 'b', 'c', 'l', 'm']));
+    history.accept(live(['a', 'b', 'c', 'l', 'm', 'n', 'o']));
+    expect(drawn(history)).toEqual(['a', 'b', 'c', 'l', 'm', 'n', 'o']);
+    expect(history.get().holes.size).toBe(0);
+    expect(queries).toHaveLength(2);
+  });
+
+  test('a live window that starts behind the kept rows leaves the gap, and then it is asked for', async () => {
+    const { history, queries, answers } = await busy();
+    history.accept(live(['l', 'm', 'n']));
+    expect(drawn(history)).toEqual(['a', 'b', '|', 'l', 'm', 'n']);
+    expect(queries.slice(2)).toEqual([{ afterId: 'b' }]);
+    await answers[2]?.give(page(['c', 'k', 'l']));
+    expect(drawn(history)).toEqual(['a', 'b', 'c', 'k', 'l', 'm', 'n']);
+  });
+
+  test('a person may fill the gap before the live rows come', async () => {
+    const { history, queries, answers, gap } = await busy();
+    const filled = history.fillGap(gap, { quiet: false });
+    expect(queries.slice(2)).toEqual([{ afterId: 'b' }]);
+    await answers[2]?.give(page(['c', 'l', 'm']));
+    await filled;
+    expect(drawn(history)).toEqual(['a', 'b', 'c', 'l', 'm', 'n']);
+  });
+
+  test('results of tools whose call is behind the gap are left out', async () => {
+    const result = (id: string) => ({ ...row(id), kind: 'tool-result' as const });
+    for (const [rows, shown] of [
+      [
+        [result('k'), result('l'), row('m'), result('n')],
+        ['a', 'b', '|', 'm', 'n'],
+      ],
+      [
+        [result('m'), result('n')],
+        ['a', 'b'],
+      ],
+    ] as const) {
+      const { history, answers } = asked();
+      history.accept(kept(['a', 'b']));
+      await answers[0]?.give(page(['c'], '1.99'));
+      await answers[1]?.give({ ...page([], '1.107'), rows: [...rows] });
+      expect(drawn(history)).toEqual([...shown]);
+    }
+  });
+
+  test('live rows that come before the second ask, or before its answer, end it', async () => {
+    const before = asked();
+    before.history.accept(kept(['a', 'b']));
+    before.history.accept(live(['a', 'b', 'c']));
+    await before.answers[0]?.give(page(['c'], '1.99'));
+    expect(before.queries).toHaveLength(1);
+    const between = asked();
+    between.history.accept(kept(['a', 'b']));
+    await between.answers[0]?.give(page(['c'], '1.99'));
+    between.history.accept(live(['a', 'b', 'c']));
+    const seen = between.history.get();
+    await between.answers[1]?.give(page(['m', 'n'], '1.109'));
+    expect(between.history.get()).toBe(seen);
+    expect(between.queries).toHaveLength(2);
+  });
+
+  test('a second ask that is refused, or answers from another log, leaves the chat as it was', async () => {
+    for (const answer of [undefined, { ...page(['m'], '1.109'), head: { epoch: 2, seq: 9 } }]) {
+      const { history, queries, answers } = asked();
+      history.accept(kept(['a', 'b']));
+      const seen = history.get();
+      await answers[0]?.give(page(['c'], '1.99'));
+      await (answer === undefined ? answers[1]?.refuse() : answers[1]?.give(answer));
+      expect(history.get()).toBe(seen);
+      expect(queries).toHaveLength(2);
+    }
   });
 });
