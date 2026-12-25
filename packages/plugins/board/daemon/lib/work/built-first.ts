@@ -12,6 +12,7 @@ import { posix } from 'node:path';
 import { formatTaskRef, type Task } from '../../../contract/index.ts';
 import type { TranscriptEvent } from '../board/transcript-events.ts';
 import { commandOf, EDIT_TOOLS, type Turn } from '../board/turn-check.ts';
+import type { HisPress } from './his-press.ts';
 import { needsRounds } from './needs-rounds.ts';
 import { NO_ROUNDS_REASON, type NoRoundsWhy } from './review-gate.ts';
 
@@ -117,6 +118,8 @@ export interface CaseFacts {
   /** Why no review can run for the task here; `undefined` when one can, or nobody can say. */
   readonly noRounds?: NoRoundsWhy | 'off';
   readonly roundStart: string;
+  /** His "Build it" on an item, when it is the yes to a small plan of exactly that. */
+  readonly press?: Pick<HisPress, 'item' | 'words'>;
 }
 
 /** Why no review runs here, in a few words. */
@@ -134,6 +137,16 @@ const step = (index: number, words: string): string => `${String(index + 1)}. ${
  */
 const planSteps = (task: Task, facts: CaseFacts): string => {
   const file = `/tmp/plan-${task.id}.md`;
+  const { press } = facts;
+  // With his press behind it the plan may be approved at once; the answer of `fy task spec` says which.
+  const wait =
+    press === undefined
+      ? "Wait for the owner's yes."
+      : "If the answer says approved, go on at once; else wait for the owner's yes.";
+  const marks =
+    press === undefined
+      ? ''
+      : ` He said "${press.words}" on ^${press.item}: a small plan of what that item showed him needs no second yes. So end each line under Decisions with its mark: (owner) for what stood on the item, (new) for what you added. A (new) asks him again, so add nothing you do not need.`;
   return [
     ...(task.work.triage === undefined
       ? [
@@ -143,11 +156,11 @@ const planSteps = (task: Task, facts: CaseFacts): string => {
     ...(task.work.stage === 'spec'
       ? []
       : [`\`fy task stage ${task.id} spec --reason "the plan comes before the code"\``]),
-    `\`fy task spec --template make > ${file}\`, then fill that file in: what you built already, and what is still missing.`,
-    `\`fy task spec ${task.id} --file ${file}\` (the owner gets it by itself; raise no item).`,
+    `\`fy task spec --template make > ${file}\`, then fill that file in: what you built already, and what is still missing.${marks}`,
+    `\`fy task spec ${task.id} --file ${file}\` (${press === undefined ? 'the owner gets it by itself; raise no item' : 'raise no item'}).`,
     facts.noRounds === undefined
-      ? `Wait for the owner's yes. Then start its rounds: \`${facts.roundStart}\` ${OTHER_REVIEWER}`
-      : `Wait for the owner's yes. No review can run here (${noRoundsWords(facts.noRounds)}), so after the yes you finish it yourself and run \`fy task stage ${task.id} built --reason "…"\`.`,
+      ? `${wait} Then start its rounds: \`${facts.roundStart}\` ${OTHER_REVIEWER}`
+      : `${wait} No review can run here (${noRoundsWords(facts.noRounds)}), so after the yes you finish it yourself and run \`fy task stage ${task.id} built --reason "…"\`.`,
   ]
     .map((words, index) => step(index, words))
     .join('\n');
