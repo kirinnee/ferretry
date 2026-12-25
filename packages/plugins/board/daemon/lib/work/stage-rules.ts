@@ -287,7 +287,7 @@ export const stagedWork = (
   const to = moved.value;
   const planned = from === 'work' && to === 'spec';
   if (planned && (reason ?? '').trim() === '')
-    return refuse(`say why &${task.id} needs a plan after all: fy task stage &${task.id} spec --reason "…"`);
+    return refuse(`say why &${task.id} needs a plan after all: fy task stage ${task.id} spec --reason "…"`);
   const unreviewed = review === undefined ? null : reviewRefusal(task, to, review);
   if (unreviewed !== null) return refuse(unreviewed, 'blocked-by');
   // The yes is the gate out of spec: a task reaches plans or work only with an approved spec (`fy task approve`, or the rule that says it needs none).

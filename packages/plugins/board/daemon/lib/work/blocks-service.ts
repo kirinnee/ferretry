@@ -192,7 +192,7 @@ export const freeDependency = (
   if (factsOf(task).claimWaits.some(wait => sameTask(wait, on, machineId)))
     throw new BoardError(
       'invalid',
-      `${ref(task)}'s wait on ${formatTaskRef(on)} came from a file claim, so unblock cannot free it: waive it with undepend (\`fy task undepend ${ref(task)} ${formatTaskRef(on)}\`)`,
+      `${ref(task)}'s wait on ${formatTaskRef(on)} came from a file claim, so unblock cannot free it: waive it with undepend (\`fy task undepend ${task.id} ${on.id}\`)`,
     );
   return task.dependsOn.filter(dependency => dependency !== target);
 };
