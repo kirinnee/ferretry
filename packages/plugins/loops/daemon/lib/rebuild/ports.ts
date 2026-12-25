@@ -8,6 +8,7 @@ import type { Finding, OpenNeed, RedesignRequest, ReviewSeat, RoundRunRow } from
 import type { LeadStanding } from '../lead-standing.ts';
 import type { Ledger, PendingEntry } from '../rounds/ledger.ts';
 import type { RoundBoard, RoundCommands, RoundFerrets, RoundGit, RoundLimits } from '../rounds/ports.ts';
+import type { RunFamily } from '../rounds/run-family.ts';
 import type { RunStore } from '../rounds/run-store.ts';
 
 // ── the seam with today's loop ──────────────────────────────────────────────────────────────────────────────────────────
@@ -34,6 +35,8 @@ export interface LoopParts {
   readonly limits: RoundLimits;
   /** Asked whether a ferret still runs: the one place that knows a restart's ferret on its way back is not dead. */
   readonly ferrets: Pick<RoundFerrets, 'standing' | 'leadStanding'>;
+  /** Stops what an ENDED run leaves behind, its seats and their helpers; this loop stops only what a finished round of a running one left. */
+  readonly family: Pick<RunFamily, 'look' | 'helpersOf'>;
 }
 
 // ── tries in git (`tries.ts`) ───────────────────────────────────────────────────────────────────────────────────────────
