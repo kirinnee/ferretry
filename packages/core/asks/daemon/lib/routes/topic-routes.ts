@@ -161,7 +161,19 @@ export function topicRoutes(
         const caller = ferretOf(call);
         if (caller !== undefined && caller !== ferret)
           throw new NoEffectError(403, 'a ferret reads only its own items', 'forbidden');
-        return jsonResponse({ agendas: await service.ownAgendas(ferret) });
+        const [agendas, own] = await Promise.all([service.ownAgendas(ferret), service.ownTopics(ferret)]);
+        // The ferret's own open topics, each as a topic read gives it, so a page that lists them needs no route of the Topics plugin.
+        // While topics are off the field is left out and `topicsOff` says why (an older daemon says nothing).
+        return jsonResponse({
+          agendas,
+          ...(own === undefined
+            ? { topicsOff: true }
+            : {
+                topics: own.topics,
+                ...(own.unread.length === 0 ? {} : { topicsUnread: own.unread }),
+                ...(own.more ? { topicsMore: true } : {}),
+              }),
+        });
       }
       if (topic === undefined) throw new NoEffectError(400, 'name the topic: ?topic=A12', 'invalid');
       const parsed = AskIdSchema.safeParse(topic);

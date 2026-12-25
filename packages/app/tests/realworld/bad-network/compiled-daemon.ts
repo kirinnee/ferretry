@@ -111,7 +111,13 @@ export const startCompiledDaemon = async (options: CompiledDaemonOptions): Promi
         await halt(full.child);
       }
     }
-    const second = await boot();
+    let second = await boot();
+    // Test support: the same home started again on the same port, so the app's links go on.
+    (globalThis as { againHome?: () => Promise<void> }).againHome = async () => {
+      environment.FY_PORT = new URL(second.url).port;
+      await halt(second.child);
+      second = await boot();
+    };
     return {
       home,
       url: second.url,
