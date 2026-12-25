@@ -1,19 +1,22 @@
 /**
  * THE ITEM'S PARTS ON THE ASK'S PAGE: mounts {@link ItemParts} for a round that carries an item page, wired to the machine. A tick goes to the
  * ticks route; the round is read again when Asks says this ask changed (a tick moves no version, so a second device only learns of his ticks
- * this way) and after any refused tick; a `from-topic` tab draws the topic's page whole (`TopicTabBody`), found in the topic the agenda is on.
+ * this way) and after any refused tick; a `from-topic` tab shows the topic's page whole, found in the topic the agenda is on and drawn by Topics (its panel in this page's slot).
  * The page draws this after the round's own words, so no part is drawn twice.
  */
 
 import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
+import {
+  ITEM_TOPIC_PAGE_SLOT,
+  type ItemTopicPageSlotProps,
+  readTopic,
+  type TopicReadView,
+} from '@ferretry/plugin-topics/contract';
 import { type ReactNode, useEffect, useRef } from 'react';
-import { useTopic } from '../../../hooks/use-topic.ts';
 import type { AgendaRound, AgendaRoundReply } from '../../../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../../../lib/agenda-runtime.ts';
 import { itemPageOf, tickItem, topicOf } from '../../../lib/item-page.ts';
-import type { TopicReadView } from '../../../lib/topic-read.ts';
-import { Button } from '../../../shell.ts';
-import { TopicTabBody } from '../topic-tab-body.tsx';
+import { Button, PanelSlot, useLiveRead, useSlotHasUsablePanels } from '../../../shell.ts';
 import { ItemParts } from './item-parts.tsx';
 
 /** How often the round is read again when the client has no event stream to say something moved. */
@@ -61,23 +64,40 @@ function useRoundRefresh(runtime: AgendaRuntime, onRefresh: () => void): void {
 
 /** The parts, with the topic's pages found in the topic the item is on. Read only when the item has a `from-topic` tab. */
 function WithTopic({ topic, ...props }: ItemRoundProps & { readonly topic: string }) {
-  const { state, reload } = useTopic(props.runtime, topic);
+  const daemon = props.runtime.connection.daemonId;
+  const { state, reload } = useLiveRead(props.runtime.client, topic, readTopic, AsksChangedV2);
+  const drawn = useSlotHasUsablePanels(daemon, ITEM_TOPIC_PAGE_SLOT);
   // The page that was there stays while a read fails: one lost read must never replace a page he is reading with a false statement.
   const last = useRef<TopicReadView | undefined>(undefined);
-  if (state.kind === 'ready') last.current = state.topic;
-  const pages = (state.kind === 'ready' ? state.topic : last.current)?.topic.tabs ?? [];
+  if (state.kind === 'ready') last.current = state.value;
+  const pages = (state.kind === 'ready' ? state.value : last.current)?.topic.tabs ?? [];
   return (
     <Parts
       {...props}
       renderTopicTab={tabId => {
         const page = pages.find(each => each.id === tabId);
-        if (page !== undefined)
-          return <TopicTabBody docKey={`item:${props.read.id}:topic:${tabId}`} tab={page} tabs={pages} />;
+        if (page !== undefined && drawn)
+          return (
+            <PanelSlot
+              daemon={daemon}
+              key={tabId}
+              props={{
+                ...({
+                  tab: page,
+                  tabs: pages,
+                  docKey: `item:${props.read.id}:topic:${tabId}`,
+                } satisfies ItemTopicPageSlotProps),
+              }}
+              slot={ITEM_TOPIC_PAGE_SLOT}
+              subject={topic}
+            />
+          );
         if (state.kind === 'reading') return <p role="status">Reading…</p>;
-        if (state.kind === 'gone')
+        // Topics are off here (its page would be drawn by nobody), or the topic itself is gone.
+        if (state.kind === 'gone' || page !== undefined)
           return (
             <p className="fy-item__line" role="status">
-              This topic is not on this machine any more.
+              This topic can’t be shown here: it is gone, or topics are switched off on this machine.
             </p>
           );
         if (state.kind === 'failed')

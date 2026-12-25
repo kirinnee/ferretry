@@ -1,16 +1,14 @@
 /**
- * The `agenda-topic` screen (`topic/:topic` under its machine): one topic's page (`features/agenda/topic-page.tsx`). The tab is the
- * address's `?tab=`; a malformed topic in the address is the Agenda list, not an empty page.
+ * The `topic` screen (`topic/:topic` under its machine): one topic's page (`features/topic-page.tsx`). The tab is the address's `?tab=`;
+ * a malformed topic in the address is the Agenda list, not an empty page.
  */
 
-import type { ScreenProps } from '@ferretry/kernel/manifest';
+import type { PluginClient, ScreenProps } from '@ferretry/kernel/manifest';
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import { AskIdSchema } from '@ferretry/core-asks/contract/v2';
-import { TopicPage } from '../features/agenda/topic-page.tsx';
-import { AgendaClientContext } from '../lib/agenda-client-context.tsx';
-import { useAgendaLinks } from '../lib/agenda-links.ts';
-import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
-import { useRouter } from '../shell.ts';
+import { TopicPage } from '../features/topic-page.tsx';
+import { topicRuntime } from '../lib/topic-runtime.ts';
+import { daemonHomeHref, useRouter, useScreenHref } from '../shell.ts';
 
 /** The history entry the list of pages added, so "All pages" can go BACK to it instead of adding a second. */
 const FROM_LIST = 'fyTopicFromList';
@@ -63,14 +61,19 @@ const subscribeSearch = (listener: () => void): (() => void) => {
 };
 const readSearch = (): string => globalThis.location?.search ?? '';
 
-export function createAgendaTopicScreen(runtime: AgendaRuntime) {
-  const daemon = runtime.connection.daemonId;
-  return function AgendaTopicScreen({ params }: ScreenProps) {
+export function createTopicScreen(client: PluginClient) {
+  const runtime = topicRuntime(client);
+  const { daemon } = runtime;
+  return function TopicScreen({ params }: ScreenProps) {
     const { navigate } = useRouter();
-    const links = useAgendaLinks();
+    const href = useScreenHref();
     const search = useSyncExternalStore(subscribeSearch, readSearch, readSearch);
     const topic = AskIdSchema.safeParse(params.topic);
-    const back = useCallback(() => navigate(links.agenda(daemon)), [navigate, links]);
+    // Back is the Agenda, where a topic is opened from; a machine without it goes to its first page.
+    const back = useCallback(
+      () => navigate(href(daemon, 'agenda', 'agenda') ?? daemonHomeHref(daemon)),
+      [navigate, href],
+    );
     const goBack = useRef(back);
     goBack.current = back;
     useEffect(() => {
@@ -78,10 +81,6 @@ export function createAgendaTopicScreen(runtime: AgendaRuntime) {
     }, [topic.success]);
     if (!topic.success) return null;
     const tab = new URLSearchParams(search).get('tab');
-    return (
-      <AgendaClientContext.Provider value={runtime.client}>
-        <TopicPage onBack={back} onTab={writeTab} runtime={runtime} tab={tab} topic={topic.data} />
-      </AgendaClientContext.Provider>
-    );
+    return <TopicPage onBack={back} onTab={writeTab} runtime={runtime} tab={tab} topic={topic.data} />;
   };
 }

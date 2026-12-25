@@ -1,5 +1,6 @@
 /** The panels Agenda mounts on other surfaces: the composer's agenda line, the nav's needs-you list, the device mute. */
 import { manifestFragment, panel } from '@ferretry/kernel/manifest';
+import { TOPIC_DECISIONS_SLOT, TOPIC_LOG_SLOT } from '@ferretry/plugin-topics/contract';
 
 export default manifestFragment({
   ui: {
@@ -11,6 +12,9 @@ export default manifestFragment({
       panel('nav', { id: 'needs-you', order: 10 }),
       // What waits on the owner, as lines of a computer's first page (`docs/home-page.md`): one per ferret that asks, then the machine's own.
       panel('home.needs', { id: 'home-needs', order: 10 }),
+      // Two tabs of a topic's page (Topics'): what waits on the owner, and what happened.
+      panel(TOPIC_DECISIONS_SLOT, { id: 'topic-decisions', order: 10 }),
+      panel(TOPIC_LOG_SLOT, { id: 'topic-log', order: 10 }),
       // Settings › This device: one Mute per machine, right after Access's Notifications (order 30).
       panel('device.settings', { id: 'notification-mute', order: 31 }),
     ],

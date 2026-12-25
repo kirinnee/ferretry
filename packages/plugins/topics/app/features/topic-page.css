@@ -43,11 +43,15 @@
   gap: var(--gap-md);
   min-width: 0;
 }
-.fy-topic__now,
-.fy-topic__log {
+.fy-topic__now {
   display: flex;
   flex-direction: column;
   gap: var(--gap-md);
+}
+/* A panel another plugin draws in a tab stands in the page's own column, as if it were drawn here: the slot's two boxes are no boxes. */
+.fy-topic__panel > .fy-slot:is([data-slot='topics.decisions'], [data-slot='topics.log']),
+.fy-topic__panel > .fy-slot:is([data-slot='topics.decisions'], [data-slot='topics.log']) > .fy-panel {
+  display: contents;
 }
 .fy-topic__section {
   display: flex;
@@ -62,55 +66,10 @@
   text-transform: uppercase;
   margin: 0;
 }
-.fy-topic__list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--gap-sm);
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.fy-topic__decision,
-.fy-topic__log-row {
-  display: flex;
-  flex-direction: column;
-  gap: var(--gap-xs);
-  padding: var(--gap-sm);
-  min-width: 0;
-}
-.fy-topic__decision-head {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--gap-sm);
-  align-items: baseline;
-}
-.fy-topic__decision-title {
-  font-size: var(--text-md);
-  font-weight: var(--weight-strong);
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.fy-topic__why,
 .fy-topic__muted {
   color: var(--muted);
   font-size: var(--text-sm);
   margin: 0;
-}
-.fy-topic__answers {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--gap-sm);
-}
-.fy-topic__error {
-  color: var(--err);
-  font-size: var(--text-sm);
-  margin: 0;
-}
-@media (max-width: 640px) {
-  .fy-topic__answers .kt-btn {
-    flex: 1 1 100%;
-    min-height: var(--control-h);
-  }
 }
 /* A quiet Back sits at the start of the line, not stretched across the page. */
 .fy-topic > .kt-btn:first-child {
@@ -129,13 +88,6 @@
     padding-inline: 6px;
   }
 }
-/* A task's title in the Log opens that task: a tap target of the floor's height (the phone's 44 px; no change where the floor is 0). */
-.fy-topic__log-row a {
-  display: inline-flex;
-  align-items: center;
-  min-height: var(--target-floor);
-}
-
 /* THE TOPIC'S PAGES. A wide screen: each page is a tab of its own and the one "Pages" tab is hidden. A phone (640 px and under): the pages
    are ONE tab, "Pages", that opens a list; "All pages" goes back to it. The same breakpoint the rest of this page uses. */
 .fy-topic__tabs .fy-topic__pages-tab,

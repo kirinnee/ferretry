@@ -4,8 +4,9 @@
  * its own: it stands as well inside the topic page as inside an item's page.
  */
 
-import { isDataTab, type PageTab, splitViews } from '../../lib/topic-pages.ts';
-import { WorkProse } from '../../shell.ts';
+import type { PageTab } from '../../contract/index.ts';
+import { isDataTab, splitViews } from '../lib/topic-pages.ts';
+import { WorkProse } from '../shell.ts';
 import { DataPage, TopicDataView } from './topic-data-view.tsx';
 
 /** One whole tab of a topic. A data page draws its views; any other page is words, with `:::view <id>` lines drawn in place. */
