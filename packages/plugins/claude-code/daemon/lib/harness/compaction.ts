@@ -68,33 +68,36 @@ export const CLAUDE_KEEP_COMMAND = print(CLAUDE_KEEP_LINES, '');
 const PAGE_WAIT_SECONDS = 4;
 
 /**
- * The text after a compaction when Ferretry can print the ferret's topics and items: it asks `fy agenda all`, and prints
+ * The text after a compaction. While the agenda is on, Ferretry can print the ferret's topics and items: it asks `fy agenda all`, and prints
  * the re-read lines around the page. A page that is empty, an `fy` that fails or does not answer in
  * {@link PAGE_WAIT_SECONDS} prints today's sentence instead ({@link compactionReabsorbTemplate}). The hook always exits 0, so it
  * never blocks the ferret, and what it prints is plain text (the page's own control characters are already replaced).
  */
-const reabsorbCommand = (extras?: CompactionExtras, cause: ContextLoss = 'compact'): string => {
-  const { before, after } = compactionPageTemplate(extras, cause);
-  const [head, tail, plain] = [before, after, compactionReabsorbTemplate(extras, cause)].map(spell);
+const reabsorbCommand = (extras?: readonly CompactionExtras[], cause: ContextLoss = 'compact'): string => {
+  const page = compactionPageTemplate(extras, cause);
+  const plain = spell(compactionReabsorbTemplate(extras, cause));
+  const sentence = `printf '${plain.format}\\n' ${plain.args}; exit 0`;
+  if (page === undefined) return sentence;
+  const [head, tail] = [spell(page.before), spell(page.after)];
   return [
     // No `timeout` program is needed (a Mac has none): the command runs in the background and a second background job stops it.
     `page=""; out="$(mktemp 2>/dev/null)"; if [ -n "$out" ]; then fy agenda all >"$out" 2>/dev/null & job=$!; ( trap 'kill $nap; exit' TERM; sleep ${PAGE_WAIT_SECONDS} & nap=$!; wait $nap && kill $job ) >/dev/null 2>&1 & dog=$!; if wait $job; then page="$(cat "$out")"; fi; kill $dog >/dev/null 2>&1; rm -f "$out"; fi`,
-    `if [ -n "$page" ]; then printf '${head?.format}\\n' ${head?.args}; printf '%s\\n' "$page"; printf '${tail?.format}\\n' ${tail?.args}; exit 0; fi`,
-    `printf '${plain?.format}\\n' ${plain?.args}; exit 0`,
+    `if [ -n "$page" ]; then printf '${head.format}\\n' ${head.args}; printf '%s\\n' "$page"; printf '${tail.format}\\n' ${tail.args}; exit 0; fi`,
+    sentence,
   ].join('; ');
 };
 
-/** The re-read hook with nothing added: the page when `fy agenda all` answers, today's sentence when it does not. */
+/** The re-read hook with nothing added. */
 export const CLAUDE_REABSORB_COMMAND = reabsorbCommand();
 
-/** The same page after a `/clear`, opening with the sentence that is true for it. */
+/** The same after a `/clear`, opening with the sentence that is true for it. */
 export const CLAUDE_CLEAR_COMMAND = reabsorbCommand(undefined, 'clear');
 
 /**
- * The two hooks for ONE launch: with a plugin's `extras` (Board's task lines while Board is on) the payloads carry them,
- * without any they name core's verbs only. The hooks are the same two commands either way, so only their text differs.
+ * The two hooks for ONE launch: the payloads carry what each plugin adds (Board's task, the agenda's items); with none they name no plugin, and
+ * without the agenda no page is asked for.
  */
-export const claudeCompactionHooks = (extras?: CompactionExtras) => ({
+export const claudeCompactionHooks = (extras?: readonly CompactionExtras[]) => ({
   PreCompact: [{ hooks: [{ type: 'command', command: print(compactionKeepLines(extras), '') }] }],
   SessionStart: [
     {

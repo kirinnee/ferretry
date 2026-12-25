@@ -342,7 +342,7 @@ describe('the Codex harness', () => {
       await harness.start(spec, runner, ENV);
       await harness.resume(spec, runner, ENV, 'conv-1');
 
-      const prompt = codexCompactPrompt(FERRET, extras);
+      const prompt = codexCompactPrompt(FERRET, [extras]);
       should(written.get(file)).equal(prompt);
       should(seen).have.length(2);
       for (const { call, spec: run } of seen) {
