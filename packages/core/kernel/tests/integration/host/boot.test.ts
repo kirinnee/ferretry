@@ -182,10 +182,10 @@ const quiet = implementDaemon(
   { build: () => ({}) },
 );
 
-async function turnWorkOn(host: RunningHost): Promise<{ outcome: string; confirmed: boolean }> {
+async function turnWorkOn(host: RunningHost, file = 'work: on\n'): Promise<{ outcome: string; confirmed: boolean }> {
   const put = body(
     await host.dispatch(
-      request('PUT', '/v1/config/file', { body: JSON.stringify({ path: 'plugins.yaml', text: 'work: on\n' }) }),
+      request('PUT', '/v1/config/file', { body: JSON.stringify({ path: 'plugins.yaml', text: file }) }),
     ),
   ) as { outcome: string; etag: string };
   if (put.outcome === 'applied') return { outcome: put.outcome, confirmed: true };
@@ -564,11 +564,18 @@ describe('config/plugins.yaml `work`: the one switch for Board and Agenda (O8-14
      * A daemon on a home that carries a pre-P2 accepted graph (Board and Agenda in it) and a plugins.yaml that strands
      * an UNRELATED plugin (Pulls needs Accounts, which the file turns off), so boot takes the recovery path.
      */
-    async function recovering(yaml: string, confirmedWorkOn = false, withTopics = false, namedInSet = false) {
+    async function recovering(
+      yaml: string,
+      confirmedWorkOn = false,
+      withTopics = false,
+      namedInSet = false,
+      quietConfirmed = false,
+    ) {
       const home = await freshHome();
       // a home is only made by a boot, so it is booted bare once and then given the pre-P2 files
       const bare = await bootRaw(home, ownerJudge(), []);
-      if (confirmedWorkOn) await turnWorkOn(bare);
+      // `quietConfirmed`: the owner's line `quiet: on` is confirmed first (the hold is lifted), as a start of an ordinary home would have it
+      if (confirmedWorkOn) await turnWorkOn(bare, quietConfirmed ? 'work: on\nplugins:\n  quiet: on\n' : undefined);
       await bare.stop();
       await mkdir(`${home}/config`, { recursive: true });
       await mkdir(`${home}/state/kernel`, { recursive: true });
@@ -711,6 +718,11 @@ describe('config/plugins.yaml `work`: the one switch for Board and Agenda (O8-14
       expect([plain.topics, plain.quiet]).toEqual(['serving', 'off']);
       const topicsOff = await recovering('work: on\nplugins:\n  accounts: off\n  topics: off\n', true, true);
       expect([topicsOff.topics, topicsOff.quiet]).toEqual(['off', 'off']);
+    });
+
+    test('one fall back, the third rule: a plugin that starts off and has its own CONFIRMED `on` line comes on, with topics', async () => {
+      const both = await recovering('work: on\nplugins:\n  accounts: off\n  quiet: on\n', true, true, false, true);
+      expect([both.topics, both.quiet]).toEqual(['serving', 'serving']);
     });
 
     test('simple mode keeps only the chat set: topics are no longer in it, so they are off on the recovered set', async () => {
