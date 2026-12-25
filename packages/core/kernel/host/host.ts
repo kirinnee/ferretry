@@ -595,6 +595,7 @@ async function bootLocked(
         `made a copy of your data before this start: ${copied.files} files, ${copied.bytes} bytes, in backups/${copied.name}`,
       );
     if (copied.kind === 'without-copy') log.warn(copied.note);
+    for (const note of bootCopy.notes) log.warn(note);
     for (const line of await bootCopy.afterOpen()) log.warn(line);
   }
   // From here the log is written: a folder made or tightened now is the first thing it says.
@@ -1626,6 +1627,9 @@ async function bootLocked(
           elapsedSeconds: seconds(boot?.bootElapsedMs ?? 0),
         },
         eventLoop: loop.view(),
+        // A number only, never a name: how many stored files this start found damaged and left as they were. The updater
+        // reads it to judge a new build: more than the old one had means it did not come up whole.
+        refusedStores: [...records.values()].reduce((sum, record) => sum + record.damage.length, 0),
       };
     },
   };

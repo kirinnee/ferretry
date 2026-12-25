@@ -11,7 +11,13 @@ const LIVENESS_PATH = '/healthz';
  * the protocol is the guard's job, not this read's.
  */
 export const ServingSchema = z
-  .object({ protocol: z.number().int(), version: z.string(), pid: z.number().int().min(2) })
+  .object({
+    protocol: z.number().int(),
+    version: z.string(),
+    pid: z.number().int().min(2),
+    /** How many stores the daemon refused to open (a plain number, never a name): a build before the field says none. */
+    refusedStores: z.number().int().nonnegative().optional(),
+  })
   .strip();
 
 /**

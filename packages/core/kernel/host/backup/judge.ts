@@ -1,5 +1,5 @@
 /** Judging a copy WHOLE: the same words and the same checks before it is named and before a put-back trusts it. */
-import { COPY_LIST_NAME } from './records.ts';
+import { COPY_LIST_NAME } from '../../contract/copies.ts';
 import type { CopyDisk, DiskEntry } from './disk.ts';
 
 export const DATABASE = /\.(sqlite3?|db)$/u;
@@ -17,6 +17,8 @@ export async function judge(
     if (entry.kind !== 'file') continue;
     // Opening a copied database to check it makes its -shm (an index SQLite rebuilds): not something the copy lacked.
     if (entry.path.endsWith('-shm') && !listed.has(entry.path)) continue;
+    // ... and, for a database that was closed cleanly (so the copy has no -wal), an empty -wal that the same open made.
+    if (entry.path.endsWith('-wal') && entry.size === 0 && !listed.has(entry.path)) continue;
     found.set(entry.path, entry);
   }
   found.delete(COPY_LIST_NAME);
