@@ -19,6 +19,7 @@ import {
   WARDEN_REMEMBERED,
   WARDEN_REPORTS,
   WARDEN_STATE,
+  WARDEN_STOPS,
 } from '../../contract/index.ts';
 
 const WARDEN_STATE_FILES: readonly StateFileDef[] = [
@@ -29,6 +30,7 @@ const WARDEN_STATE_FILES: readonly StateFileDef[] = [
   WARDEN_JEV_CHECKS,
   WARDEN_REMEMBERED,
   WARDEN_EPISODE_KEY,
+  WARDEN_STOPS,
 ];
 
 /**
