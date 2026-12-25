@@ -19,6 +19,16 @@ import { fakeKernel, wardenConfig } from '../support/kernel.ts';
 
 const TICK = 30_000;
 
+/** What the Kernel says of the machine (`MachineHold`). */
+interface Hold {
+  readonly shedOptional: boolean;
+  readonly holdStarts: boolean;
+  readonly reason: 'healthy' | 'delay' | 'memory' | 'daemon-memory' | 'load' | 'disk';
+}
+const CALM: Hold = { shedOptional: false, holdStarts: false, reason: 'healthy' };
+const LOAD: Hold = { shedOptional: true, holdStarts: true, reason: 'load' };
+const LATE: Hold = { shedOptional: true, holdStarts: false, reason: 'delay' };
+
 function world(
   options: {
     readonly config?: unknown;
@@ -27,6 +37,8 @@ function world(
     readonly restartRefusal?: 'machine' | 'login' | 'folder' | 'unreadable' | 'cause' | 'owner-stop' | 'start-fails';
     /** Something of the owner's is open on the ferret. */
     readonly held?: boolean;
+    /** What the Kernel says of the machine from the start (it is read live at every look and can be set later: `world.machine`). */
+    readonly machine?: Hold;
     /** The ferret has a lead; `false`: it is a top-level ferret and the owner is told instead. */
     readonly lead?: boolean;
     /** Mailbox answers `ok` but the harness withheld the key (a dialog on screen): nothing was pressed. */
@@ -152,10 +164,12 @@ function world(
   const hold = { held: options.held ?? false };
   const { asks } = wardenAsks();
   const runtimes = fakeRuntimes();
+  const machine: { hold: Hold } = {
+    hold: options.machine ?? { ...CALM, holdStarts: options.restartRung === true && options.restartRefusal === 'machine' },
+  };
+  if (options.restartRung || options.machine !== undefined)
+    Object.assign(fake.kernel, { loop: { machineHold: () => machine.hold, machineStrain: () => ({}) } });
   if (options.restartRung) {
-    Object.assign(fake.kernel, {
-      loop: { machineHold: () => ({ shedOptional: false, holdStarts: options.restartRefusal === 'machine' }) },
-    });
     runtimes.setCatalog([
       {
         name: 'test-runtime',
@@ -240,6 +254,8 @@ function world(
       ).filter(key => key.includes('warden-lead-report.unanswered')),
     pressed,
     hold,
+    /** The machine as the Kernel reports it: set `hold` to change what the next look reads. */
+    machine,
     asked,
     modelWrote,
     panes,
@@ -584,3 +600,68 @@ it.each(['page', 'terminals-fail'] as const)(
     should(w.ferrets.stops).eql([]);
   },
 );
+
+describe('a silent ferret on a busy machine', () => {
+  const nudgesTo = async (w: ReturnType<typeof world>): Promise<string[]> =>
+    (await w.typedTo('f1')).filter(text => text === REFLEX_NUDGE_MESSAGE);
+  const delays = async (w: ReturnType<typeof world>): Promise<unknown> =>
+    (((await w.state()).recoveryDelays ?? {}) as Record<string, unknown>).f1;
+
+  it('should nudge it at the first look although the machine is held for load: a nudge is one typed line, needed most then', async () => {
+    // Arrange
+    const w = world({ machine: LOAD });
+
+    // Act: past the nudge (5 min of silence), well before the frozen verdict (15 min)
+    await w.pass(8 * 60);
+
+    // Assert
+    should(await nudgesTo(w)).have.length(1);
+    should(await delays(w)).equal(undefined);
+    // Only the nudge: no Escape is pressed (that is the interrupt, still shed for load)
+    should(w.pressed).eql([]);
+  });
+
+  it('should hold the nudge while the daemon itself is late, count no try, and send it at the very next look when it is not', async () => {
+    // Arrange: the loop is late for longer than the whole back-off of an old refusal would last
+    const w = world({ machine: LATE });
+
+    // Act
+    await w.pass(8 * 60);
+    const waiting = { nudges: await nudgesTo(w), delay: await delays(w) };
+    w.machine.hold = CALM;
+    await w.pass(60);
+
+    // Assert: nothing was typed and no try or delay was spent while it waited; one look after, it is typed once
+    should(waiting).eql({ nudges: [], delay: undefined });
+    should(await nudgesTo(w)).have.length(1);
+  });
+
+  it('should send ONE nudge, never two, when the hold flickers between looks', async () => {
+    // Arrange
+    const w = world({ machine: LATE });
+
+    // Act: ten minutes, the daemon late at every other look
+    for (let look = 0; look < 20; look += 1) {
+      w.machine.hold = look % 2 === 0 ? LATE : CALM;
+      await w.pass(30);
+    }
+
+    // Assert
+    should(await nudgesTo(w)).have.length(1);
+  });
+
+  it('should keep the interrupt and the stop shed for load as before, and spend no try on them', async () => {
+    // Arrange
+    const w = world({ machine: LOAD });
+
+    // Act: past the nudge and the frozen verdict (15 min): the interrupt is due and refused for load
+    await w.pass(20 * 60);
+    const loaded = { pressed: [...w.pressed], stops: [...w.ferrets.stops], delay: await delays(w) };
+    w.machine.hold = CALM;
+    await w.pass(60);
+
+    // Assert: nothing was pressed or stopped while it was held, no delay was spent, and it is pressed at the next look
+    should(loaded).eql({ pressed: [], stops: [], delay: undefined });
+    should(w.pressed).eql(['f1']);
+  });
+});
