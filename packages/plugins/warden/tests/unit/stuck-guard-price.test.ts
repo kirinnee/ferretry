@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import feature from '../../daemon/features/060-stuck-ladder.feature.ts';
 import { CallBudget, WardenDecisions } from '../../daemon/lib/decisions.ts';
+import { SpendStop, type SpendStopDay } from '../../daemon/lib/spend-stop.ts';
 import { STUCK_QUESTION, type StuckLook, stuckSnapshot, WardenStuckAsker } from '../../daemon/lib/index.ts';
 import { enabled, harness, NOW, session, triageable } from './sweep-harness.ts';
 
@@ -229,7 +230,14 @@ describe('ONE daily dollar stop for every ask to Jev', () => {
   } as const;
 
   /** The stuck question's guard and the decision API over ONE state: the decision API asks through the stop the feature binds. */
-  const rigOneStop = (jevUsdPerDay: number, outcome: unknown = decisionReply) => {
+  const rigOneStop = (
+    jevUsdPerDay: number,
+    outcome: unknown = decisionReply,
+    options: {
+      readonly day?: () => Promise<SpendStopDay>;
+      readonly exclusive?: <T>(work: () => Promise<T>) => Promise<T>;
+    } = {},
+  ) => {
     const rig = wired(withoutUsage);
     const subject = harness({
       config: enabled({
@@ -256,18 +264,23 @@ describe('ONE daily dollar stop for every ask to Jev', () => {
       budget: new CallBudget(() => NOW),
       warn: () => undefined,
     });
-    decisions.bindSpend({ room: async () => await asker.room(), note: async cost => await asker.noteSpend(cost) });
+    const stop = new SpendStop({
+      day: options.day ?? (async () => await asker.day()),
+      write: async cost => await (options.exclusive ?? (async work => await work()))(async () => await asker.noteSpend(cost)),
+    });
+    decisions.bindSpend(stop);
     const ask = async () =>
       await decisions.decide({ case: 'watch', text: 'build', context: { question: 'Wake the lead?', facts: {} } });
-    return { rig, subject, asker, sentByDecisions, ask };
+    return { rig, subject, asker, sentByDecisions, ask, stop };
   };
 
   it('should charge a decision at the price in effect: the length of what was sent, at that price', async () => {
     // Arrange
-    const { subject, sentByDecisions, ask } = rigOneStop(100);
+    const { subject, sentByDecisions, ask, stop } = rigOneStop(100);
 
     // Act
     await ask();
+    await stop.idle();
 
     // Assert
     expect(sentByDecisions).toHaveLength(1);
@@ -290,11 +303,12 @@ describe('ONE daily dollar stop for every ask to Jev', () => {
 
   it('should count a decision that timed out after sending, and stop the next one', async () => {
     // Arrange
-    const { subject, sentByDecisions, ask } = rigOneStop(0.01, { kind: 'timeout' });
+    const { subject, sentByDecisions, ask, stop } = rigOneStop(0.01, { kind: 'timeout' });
 
     // Act
     await ask();
     await ask();
+    await stop.idle();
 
     // Assert
     expect(sentByDecisions).toHaveLength(1);
@@ -316,6 +330,76 @@ describe('ONE daily dollar stop for every ask to Jev', () => {
     expect(sentByDecisions).toHaveLength(0);
     expect(decision).toBeNull();
     expect(stuckAgain).toEqual({ verdict: 'unavailable' });
+  });
+
+  it('should ask nothing when the stored day cannot be read: a day that cannot be read is closed', async () => {
+    // Arrange
+    const { sentByDecisions, ask } = rigOneStop(100, decisionReply, {
+      day: async () => {
+        throw new Error('state damaged');
+      },
+    });
+
+    // Act
+    const answer = await ask();
+
+    // Assert
+    expect(answer).toBeNull();
+    expect(sentByDecisions).toHaveLength(0);
+  });
+
+  it('should answer at once while a look holds the sweep’s section, and the next ask already sees the charge', async () => {
+    // Arrange: the section is held until the test lets go (a look after a restart can hold it for minutes)
+    let release: () => void = () => undefined;
+    const held = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const { subject, sentByDecisions, ask, stop } = rigOneStop(0.01, decisionReply, {
+      exclusive: async work => {
+        await held;
+        return await work();
+      },
+    });
+
+    // Act: the first answer must not wait for the section
+    await ask();
+    const second = await ask();
+
+    // Assert: the second ask sees the first one's cost although nothing is stored yet
+    expect(second).toBeNull();
+    expect(sentByDecisions).toHaveLength(1);
+    expect(subject.state().triageDay?.jevUsd ?? 0).toBe(0);
+    release();
+    await stop.idle();
+    expect(subject.state().triageDay?.jevUsd ?? 0).toBeGreaterThan(0.01 * 0.5);
+  });
+
+  it('should keep the charge when the write fails, so the stop still bites', async () => {
+    // Arrange
+    const { sentByDecisions, ask } = rigOneStop(0.01, decisionReply, {
+      exclusive: async () => {
+        throw new Error('write refused');
+      },
+    });
+
+    // Act
+    await ask();
+    const second = await ask();
+
+    // Assert
+    expect(second).toBeNull();
+    expect(sentByDecisions).toHaveLength(1);
+  });
+
+  it('should make one call when five ask at the same moment with room for one', async () => {
+    // Arrange
+    const { sentByDecisions, ask } = rigOneStop(0.01);
+
+    // Act
+    await Promise.all([ask(), ask(), ask(), ask(), ask()]);
+
+    // Assert
+    expect(sentByDecisions).toHaveLength(1);
   });
 
   it('should be bound by the feature: the decision API asks through the stuck asker’s own day', () => {
@@ -340,6 +424,6 @@ describe('ONE daily dollar stop for every ask to Jev', () => {
 
     // Assert
     expect(bound).toHaveLength(1);
-    expect(Object.keys(bound[0] as object).sort()).toEqual(['note', 'room']);
+    expect(typeof (bound[0] as { claim?: unknown }).claim).toBe('function');
   });
 });

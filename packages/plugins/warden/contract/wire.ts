@@ -376,9 +376,15 @@ export function wardenLoosens(before: WardenFile | undefined, after: WardenFile)
       `Jev’s word that a ferret can be left alone, or is stuck, counts from ${percent(now.guard.threshold)} sure (was ${percent(was.guard.threshold)})`,
     );
   if (jevAddress(now.guard.endpoint) !== jevAddress(was.guard.endpoint))
-    out.push(`Jev checks may go to another address: ${hostOf(now.guard.endpoint)}`);
+    out.push(
+      hostOf(now.guard.endpoint) === hostOf(was.guard.endpoint)
+        ? `Jev checks may go to another path on ${hostOf(now.guard.endpoint)}`
+        : `Jev checks may go to ${hostOf(now.guard.endpoint)}, which then gets your Jev key and the end of ferrets’ screens`,
+    );
   if (now.guard.model !== was.guard.model)
-    out.push(`Jev checks may ask this model: ${now.guard.model} (was ${was.guard.model})`);
+    out.push(
+      `Jev checks may ask the model ${now.guard.model}, which can cost more than Ferretry counts (was ${was.guard.model})`,
+    );
   if (!was.autoMove.enabled && now.autoMove.enabled) out.push(AUTO_MOVE_WORDS);
   if (now.autoMove.maxMovesPerHour > was.autoMove.maxMovesPerHour)
     out.push(
