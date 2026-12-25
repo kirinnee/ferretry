@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { TranscriptEvent } from '../../contract/index.ts';
 import { openWorkIn } from '../../daemon/reader/lib/open-work.ts';
 
-const WINDOW = 2_000;
+const WHOLE = true;
 const answer = (text = 'Done. Everything is merged.'): TranscriptEvent => ({
   kind: 'message',
   role: 'assistant',
@@ -36,7 +36,7 @@ const endNotice = (taskId: string, exit = 0): TranscriptEvent =>
 
 describe('whether a ferret at rest still has work of its own open (openWorkIn)', () => {
   test('is none when it only answered, with no tool call at all', () => {
-    expect(openWorkIn([asked(), answer()], WINDOW)).toBe('none');
+    expect(openWorkIn([asked(), answer()], WHOLE)).toBe('none');
   });
 
   test('is none after file and search tools and a foreground shell command, each answered', () => {
@@ -52,20 +52,20 @@ describe('whether a ferret at rest still has work of its own open (openWorkIn)',
           back('b', 'On branch main'),
           answer(),
         ],
-        WINDOW,
+        WHOLE,
       ),
     ).toBe('none');
   });
 
   test('is open when a background command was started and no end was reported', () => {
-    expect(openWorkIn([asked(), ...started('b1', 'bx1'), answer('Waiting for the tests.')], WINDOW)).toBe('open');
+    expect(openWorkIn([asked(), ...started('b1', 'bx1'), answer('Waiting for the tests.')], WHOLE)).toBe('open');
   });
 
   test('is none when the background command was started and its end was reported', () => {
     expect(
       openWorkIn(
         [asked(), ...started('b1', 'bx1'), answer('Waiting.'), endNotice('bx1'), answer('Tests passed.')],
-        WINDOW,
+        WHOLE,
       ),
     ).toBe('none');
   });
@@ -74,7 +74,7 @@ describe('whether a ferret at rest still has work of its own open (openWorkIn)',
     expect(
       openWorkIn(
         [asked(), ...started('b1', 'bx1'), ...started('b2', 'bx2'), endNotice('bx1'), answer('One is done.')],
-        WINDOW,
+        WHOLE,
       ),
     ).toBe('open');
   });
@@ -83,7 +83,7 @@ describe('whether a ferret at rest still has work of its own open (openWorkIn)',
     expect(
       openWorkIn(
         [asked(), ...started('b1', 'bx1'), call('k', 'KillShell', { shell_id: 'bx1' }), back('k', 'killed'), answer()],
-        WINDOW,
+        WHOLE,
       ),
     ).toBe('none');
   });
@@ -92,7 +92,7 @@ describe('whether a ferret at rest still has work of its own open (openWorkIn)',
     expect(
       openWorkIn(
         [asked(), call('b', 'Bash', { command: 'make', run_in_background: true }), back('b', 'started'), answer()],
-        WINDOW,
+        WHOLE,
       ),
     ).toBe('open');
   });
@@ -107,42 +107,66 @@ describe('whether a ferret at rest still has work of its own open (openWorkIn)',
       'mcp__ferretry__terminal_open',
       'exec_command',
     ])
-      expect(openWorkIn([asked(), call('x', name, { any: 'thing' }), back('x', 'ok'), answer()], WINDOW)).toBe('open');
+      expect(openWorkIn([asked(), call('x', name, { any: 'thing' }), back('x', 'ok'), answer()], WHOLE)).toBe('open');
   });
 
   test('is open while a call has no result yet: the turn is mid-way', () => {
-    expect(openWorkIn([asked(), call('b', 'Bash', { command: 'sleep 9' }), answer()], WINDOW)).toBe('open');
+    expect(openWorkIn([asked(), call('b', 'Bash', { command: 'sleep 9' }), answer()], WHOLE)).toBe('open');
   });
 
   test("is open when the newest event is somebody else's, or a result, or a call, or nothing", () => {
-    expect(openWorkIn([answer(), asked('and the other thing?')], WINDOW)).toBe('open');
-    expect(openWorkIn([answer(), endNotice('bx1')], WINDOW)).toBe('open');
-    expect(openWorkIn([call('r', 'Read', {}), back('r', 'x')], WINDOW)).toBe('open');
-    expect(openWorkIn([answer(), call('r', 'Read', {})], WINDOW)).toBe('open');
-    expect(openWorkIn([], WINDOW)).toBe('open');
+    expect(openWorkIn([answer(), asked('and the other thing?')], WHOLE)).toBe('open');
+    expect(openWorkIn([answer(), endNotice('bx1')], WHOLE)).toBe('open');
+    expect(openWorkIn([call('r', 'Read', {}), back('r', 'x')], WHOLE)).toBe('open');
+    expect(openWorkIn([answer(), call('r', 'Read', {})], WHOLE)).toBe('open');
+    expect(openWorkIn([], WHOLE)).toBe('open');
   });
 
   test("is open when the newest line is the harness's own (a limit line, an API error), which is no answer: that turn was cut", () => {
-    expect(openWorkIn([asked(), harnessLine("You've hit your limit · resets 3pm")], WINDOW)).toBe('open');
-    expect(openWorkIn([asked(), harnessLine('API Error: 529 overloaded')], WINDOW)).toBe('open');
-    expect(openWorkIn([asked(), harnessLine('No response requested.')], WINDOW)).toBe('open');
+    expect(openWorkIn([asked(), harnessLine("You've hit your limit · resets 3pm")], WHOLE)).toBe('open');
+    expect(openWorkIn([asked(), harnessLine('API Error: 529 overloaded')], WHOLE)).toBe('open');
+    expect(openWorkIn([asked(), harnessLine('No response requested.')], WHOLE)).toBe('open');
   });
 
   test('is open when an answer reads like a limit or API error sentence even if the harness did not flag it', () => {
-    expect(openWorkIn([asked(), answer("You've hit your limit · resets 3pm")], WINDOW)).toBe('open');
-    expect(openWorkIn([asked(), answer('API Error: Request timed out')], WINDOW)).toBe('open');
-    expect(openWorkIn([asked(), answer('Claude usage limit reached. Your limit will reset at 3pm.')], WINDOW)).toBe(
+    expect(openWorkIn([asked(), answer("You've hit your limit · resets 3pm")], WHOLE)).toBe('open');
+    expect(openWorkIn([asked(), answer('API Error: Request timed out')], WHOLE)).toBe('open');
+    expect(openWorkIn([asked(), answer('Claude usage limit reached. Your limit will reset at 3pm.')], WHOLE)).toBe(
       'open',
     );
   });
 
   test('is open when the answer is empty', () => {
-    expect(openWorkIn([asked(), answer('   ')], WINDOW)).toBe('open');
+    expect(openWorkIn([asked(), answer('   ')], WHOLE)).toBe('open');
   });
 
-  test('is open when the window is full: a start outside it cannot be seen', () => {
-    const filler = Array.from({ length: 9 }, () => answer('step'));
-    expect(openWorkIn([...filler, answer()], 10)).toBe('open');
-    expect(openWorkIn([...filler.slice(1), answer()], 10)).toBe('none');
+  test('is open when the transcript is not the whole one (the read was cut): a start outside it cannot be seen', () => {
+    expect(openWorkIn([asked(), answer()], false)).toBe('open');
+    expect(openWorkIn([asked(), answer()], true)).toBe('none');
   });
+
+  test('is open for a command Claude itself moved to the background, until its end is reported (a message arrived, or its own timeout)', () => {
+    const movedBy = (id: string, text: string): TranscriptEvent[] => [call(id, 'Bash', { command: 'make' }), back(id, text)];
+    const message = 'Command was moved to the background (ID: bx9) so that a message that arrived while it was running can reach you.';
+    const timeout = 'Command did not complete within its 120s timeout and was moved to the background (ID: bx8).';
+    expect(openWorkIn([asked(), ...movedBy('m1', message), answer()], WHOLE)).toBe('open');
+    expect(openWorkIn([asked(), ...movedBy('m2', timeout), answer()], WHOLE)).toBe('open');
+    expect(openWorkIn([asked(), ...movedBy('m1', message), endNotice('bx9'), answer()], WHOLE)).toBe('none');
+    expect(openWorkIn([asked(), ...movedBy('m2', timeout), endNotice('bx8'), answer()], WHOLE)).toBe('none');
+    expect(openWorkIn([asked(), ...movedBy('m1', message), endNotice('bx8'), answer()], WHOLE)).toBe('open');
+  });
+
+  test('is open for any shell result whose first lines say background but name no task', () => {
+    expect(
+      openWorkIn(
+        [asked(), call('b', 'Bash', { command: 'x' }), back('b', 'Started in the background; check later.'), answer()],
+        WHOLE,
+      ),
+    ).toBe('open');
+  });
+
+  test('is open after a skill: it can run in the background and report later', () => {
+    expect(openWorkIn([asked(), call('s', 'Skill', { skill: 'x' }), back('s', 'loaded'), answer()], WHOLE)).toBe('open');
+  });
+
 });
