@@ -843,7 +843,9 @@ export class WardenAutoMoveService {
         reading = noFreshReading(target, wave.facts);
       } else return picked;
     } else {
-      facts = wave?.facts ?? (await this.factsOfThisLook());
+      // The facts of THIS look: the ones a ferret's ask already refreshed (every later ferret of the look sees them too, with or without a
+      // wave), else the wave's, else one read.
+      facts = this.lookFacts ?? wave?.facts ?? (await this.factsOfThisLook());
       const rank = (known: PackFleetFacts) =>
         rankMoveTargets({
           source: subject,
@@ -856,7 +858,7 @@ export class WardenAutoMoveService {
       if (asked.facts !== undefined) {
         facts = asked.facts;
         ranked = rank(facts);
-        if (wave === undefined) this.lookFacts = asked.facts;
+        this.lookFacts = asked.facts;
       }
       const ready =
         subject.near === undefined ? ranked.ready : nearTargets(ranked.ready, facts, subject, config, this.nearPlaced);

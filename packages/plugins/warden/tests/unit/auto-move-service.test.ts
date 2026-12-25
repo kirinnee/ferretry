@@ -3926,6 +3926,26 @@ describe('the fresh number a move to a marked login is judged on', () => {
     should(rig.recorded.proposed).have.length(0);
   });
 
+  it('should keep the refreshed numbers for the whole look, also with the ended-login trigger on: three marked ferrets, an old number = three moves, no question', async () => {
+    let t = NOW;
+    let readAt = NOW - 5 * MINUTE;
+    const rig = subject({
+      facts: async () => aging(t, readAt, 10),
+      refresh: () => {
+        readAt = t;
+      },
+    });
+    for (const id of ['f1', 'f2', 'f3']) rig.recorded.agents.set(id, 'claude-a-wrapper');
+    t = NOW;
+    await rig.sweep(
+      t,
+      config({ when: ['rate_limited', 'login_ended'] }),
+      ['f1', 'f2', 'f3'].map(id => limited(id, 'rate_limited', 'claude-a-wrapper')),
+    );
+    should(rig.recorded.moves).have.length(3);
+    should(rig.recorded.proposed).have.length(0);
+  });
+
   it('should ask no question in two hours at a limit when the numbers said none has room, and ask at most three times', async () => {
     let t = NOW;
     let readAt = NOW - 5 * MINUTE;
