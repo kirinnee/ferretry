@@ -215,19 +215,19 @@ export class NoReviewService {
     } catch (error) {
       throw this.notNow(
         task,
-        `${why === 'unseen' ? 'nobody else has looked at it yet' : 'no review can run for it'}, and the owner's item about it could not be raised`,
+        `${why === 'unseen' ? 'nobody else has looked at it yet' : 'no review can run for it'}, and the owner could not be asked about it`,
         error,
       );
     }
     if (state === 'answered' && why === 'unseen')
       throw new BoardError(
         'blocked-by',
-        `nobody else has looked at ${formatTaskRef(task)} yet, and the owner has answered that already: it stays at work. Raise no item; ${asksAgainWords(parseNoReviewEntry(first)?.at ?? NO_COMMIT)}`,
+        `nobody else has looked at ${formatTaskRef(task)} yet, and the owner has answered that already: it stays at work. Ask nothing about it yourself; ${asksAgainWords(parseNoReviewEntry(first)?.at ?? NO_COMMIT)}`,
       );
     if (state === 'answered')
       throw new BoardError(
         'blocked-by',
-        `no review can run for ${formatTaskRef(task)} (${NO_ROUNDS_REASON[why as NoRoundsWhy]}), and the owner has answered that already: it stays at work. Raise no item; ${asksAgainWords(parseNoReviewEntry(first)?.at ?? NO_COMMIT)}${why === 'no-plan' ? `. To have it reviewed it needs a plan first: \`fy task stage ${task.id} spec --reason "…"\`` : ''}`,
+        `no review can run for ${formatTaskRef(task)} (${NO_ROUNDS_REASON[why as NoRoundsWhy]}), and the owner has answered that already: it stays at work. Ask nothing about it yourself; ${asksAgainWords(parseNoReviewEntry(first)?.at ?? NO_COMMIT)}${why === 'no-plan' ? `. To have it reviewed it needs a plan first: \`fy task stage ${task.id} spec --reason "…"\`` : ''}`,
       );
     return why;
   }
@@ -397,7 +397,7 @@ export class NoReviewService {
     );
     await this.ports.tell(
       task,
-      `The owner leaves ${formatTaskRef(task)} open: it stays at work. Raise no item about it. Later ${asksAgainWords(asked.at)}${asked.why === 'unseen' ? '' : '; once a review can run here, start its rounds'}.`,
+      `The owner leaves ${formatTaskRef(task)} open: it stays at work. Ask nothing about it yourself. Later ${asksAgainWords(asked.at)}${asked.why === 'unseen' ? '' : '; once a review can run here, start its rounds'}.`,
       `no-review-${answerId}`,
       false,
     );

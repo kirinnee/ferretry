@@ -112,19 +112,35 @@ describe('board-app: the card’s Agenda asks (v4 parity)', () => {
     expect(opened).toEqual([`${LEAD}/A2`]);
   });
 
+  it('AsksList draws plain words, with nothing to open, where the Agenda is not offered', async () => {
+    view = await mount(
+      <AsksList
+        asks={{
+          open: [{ ferret: LEAD, id: 'A1', blocking: false, item: null }],
+          resolved: [],
+          reading: false,
+        }}
+        names={names}
+      />,
+    );
+    expect(view.container.querySelector('button')).toBeNull();
+    expect(view.container.querySelector('[data-ask-open]')).toBeNull();
+    expect(view.container.querySelector('li')?.textContent).toContain('Open · A1 from');
+  });
+
   it('AsksList says when none was raised or when it is still reading', async () => {
     view = await mount(
       <AsksList asks={{ open: [], resolved: [], reading: false }} names={names} onOpen={() => undefined} />,
     );
-    expect(view.container.textContent).toBe('No asks have been raised.');
+    expect(view.container.textContent).toBe('No questions yet.');
     await view.unmount();
     view = await mount(
       <AsksList asks={{ open: [], resolved: [], reading: true }} names={names} onOpen={() => undefined} />,
     );
-    expect(view.container.textContent).toBe('Reading the asks…');
+    expect(view.container.textContent).toBe('Reading the questions…');
   });
 
-  it('the card page draws an "Agenda asks" section read from the ferret’s agenda, and none for a card with no asks', async () => {
+  it('the card page draws a "Questions" section read from the ferret’s agenda, and none for a card with no asks', async () => {
     const asked = boardTask('F3', { openAsks: [{ ferret: LEAD, id: 'A1' }], owner: LEAD, assignee: null });
     const quiet = boardTask('F4', { owner: LEAD, assignee: null });
     const reads: string[] = [];
@@ -150,8 +166,8 @@ describe('board-app: the card’s Agenda asks (v4 parity)', () => {
     };
     view = await mount(<BoardDetail {...props} taskId="F3" />);
     await flush();
-    const section = must(view.container.querySelector('[data-section="asks"]'), 'the Agenda asks section');
-    expect(section.querySelector('h3')?.textContent).toBe('Agenda asks2');
+    const section = must(view.container.querySelector('[data-section="asks"]'), 'the Questions section');
+    expect(section.querySelector('h3')?.textContent).toBe('Questions2');
     expect([...section.querySelectorAll('li')].map(row => row.textContent)).toEqual([
       'Blocking · Ask A1',
       'Answered · Done A7',
@@ -178,7 +194,7 @@ describe('board-app: the card’s Agenda asks (v4 parity)', () => {
       'Answered · Done A8',
       'Answered · Done A7',
     ]);
-    expect(live.querySelector('h3')?.textContent).toBe('Agenda asks3');
+    expect(live.querySelector('h3')?.textContent).toBe('Questions3');
     // Unmounting lets go of the watch: a later change reads nothing.
     await view.unmount();
     store.noteAsksChanged(laptop.daemonId);
