@@ -15,7 +15,8 @@ const TYPES = await read('packages/plugins/conversation/contract/face/types.ts')
 const DTS = await read('packages/plugins/conversation/contract/face/face.d.ts');
 const SHIPPED = await read('packages/plugins/conversation/cli/reading/guide-face-text.ts');
 const STARTERS = new Map<string, string>();
-for (const name of ['single', 'today', 'garden'])
+const LISTED = (await read('packages/app/src/face/kit/starters/starters.txt')).split(/\s+/u).filter(word => word !== '');
+for (const name of LISTED)
   STARTERS.set(name, await read(`packages/app/src/face/kit/starters/${name}.html`));
 
 describe('the shipped face guide equals its sources', () => {
@@ -33,6 +34,14 @@ describe('the shipped face guide equals its sources', () => {
     const edited = DOC.replace('A face that works', 'A face that worked');
     expect(edited).not.toBe(DOC);
     expect(faceGuideModule({ guide: edited, types: TYPES, dts: DTS, starters: STARTERS })).not.toBe(SHIPPED);
+  });
+});
+
+describe('the one list of starters (starters.txt)', () => {
+  test('the guide names exactly the starters on the list, and the examples hold exactly those', () => {
+    const named = /has ([^\n]*)\./u.exec(DOC.slice(DOC.indexOf('## Starters')))?.[1] ?? '';
+    expect([...named.matchAll(/`([a-z]+)` \(/gu)].map(one => one[1])).toEqual(LISTED);
+    expect([...FACE_EXAMPLES_TEXT.matchAll(/^## ([a-z]+)\.html$/gmu)].map(one => one[1])).toEqual(LISTED);
   });
 });
 
