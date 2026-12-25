@@ -852,6 +852,28 @@ describe('the service', () => {
     expect(r.listed.at(-1)).toEqual([]);
     expect((await r.service.read(['warden:stuck:worker']))[0]).toMatchObject({ state: 'acked', byName: 'Lead' });
   });
+  test('masks the words of an answer, and keeps none that cannot be checked', async () => {
+    const r = rig();
+    await r.service.report(stopOf());
+    r.clock.now = T0 + MIN;
+    await r.service.tick();
+    await r.service.ack(
+      { numbers: [1], outcome: 'handled', words: 'used sk-secret to start it' },
+      { kind: 'ferret', id: 'lead' },
+    );
+    await r.service.tick();
+    expect(r.acked[0]).toMatchObject({ words: 'used *** to start it' });
+    const other = rig();
+    await other.service.report(stopOf());
+    other.clock.now = T0 + MIN;
+    await other.service.tick();
+    other.fail.mask = true;
+    await other.service.ack({ numbers: [1], outcome: 'handled', words: 'sk-secret' }, { kind: 'ferret', id: 'lead' });
+    other.fail.mask = false;
+    await other.service.tick();
+    expect(JSON.stringify(other.acked)).not.toContain('sk-secret');
+    expect(JSON.stringify(other.acked)).toContain('words withheld');
+  });
   test('answers one above the asked ferret, by the fleet; an unreadable fleet answers only the owner and the asked', async () => {
     const r = rig();
     await r.service.report(stopOf());
