@@ -13,7 +13,6 @@ import { MemoryStateFolder } from '@ferretry/kernel/testing';
 import { err, ok } from '@ferretry/std';
 import { REBUILD_BOOKS } from '../../contract/index.ts';
 import { takeWeighing } from '../../daemon/lib/rebuild/answers.ts';
-import { buildRebuild } from '../../daemon/lib/rebuild/wiring.ts';
 import { buildRoundRecords } from '../../daemon/lib/round-records.ts';
 import { buildRounds } from '../../daemon/lib/rounds/wiring.ts';
 import { LoopsStore } from '../../daemon/lib/store.ts';
@@ -163,36 +162,32 @@ async function whole() {
   const needs = { ferrets: ferrets as never };
   const records = buildRoundRecords({ db, store, ferrets: ferrets as never, nowMs: () => now });
   const placement = { place: async (_ferret: string, argv: readonly string[]) => ok(argv) };
+  const off = { current: () => undefined };
   const wiring = buildRounds({
     kernel: kernel as never,
     db,
     store,
     rounds: records.rounds,
-    ferrets: ferrets as never,
+    needs,
     watch: { show: async () => undefined } as never,
     reconciler: { startGate: async () => ({ open: true }) } as never,
-    board: () => board as never,
-    asks: () => undefined,
-    pulls: () => undefined,
-    runtimes: () => undefined,
-    placement: () => placement as never,
-    conversation: () =>
-      ({
-        send: async (_to: string, _by: unknown, { message }: { message: string }) => {
-          sent.push(message);
-          return ok({});
-        },
-      }) as never,
-    rebuild: parts =>
-      buildRebuild({
-        kernel: kernel as never,
-        db,
-        store,
-        rounds: records.rounds,
-        needs,
-        uses: { board: { current: () => board as never }, placement: { current: () => placement as never } },
-        parts,
-      }),
+    uses: {
+      board: { current: () => board as never },
+      placement: { current: () => placement as never },
+      asks: off,
+      pulls: off,
+      runtimes: off,
+      usage: off,
+      conversation: {
+        current: () =>
+          ({
+            send: async (_to: string, _by: unknown, { message }: { message: string }) => {
+              sent.push(message);
+              return ok({});
+            },
+          }) as never,
+      },
+    },
   });
 
   const tick = async (): Promise<void> => {

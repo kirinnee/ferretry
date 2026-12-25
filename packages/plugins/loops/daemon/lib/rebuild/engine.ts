@@ -91,6 +91,8 @@ const BUILT_STAGES = ['built', 'proven', 'done'];
 const MAX_STEPS = 60;
 /** An error that waiting does not cure is tried again this long; then the loop stops and says it, so nothing stands still unseen. */
 const TROUBLE_MS = 10 * 60_000;
+/** A run that ended this long ago has given its folder back. */
+const FOLDER_LOOK_MS = 24 * 60 * 60_000;
 /** A seat other than the builder's gets one more ferret when the first never answers. */
 const SEAT_ATTEMPTS = 2;
 
@@ -141,6 +143,8 @@ export class RebuildEngine {
   /** The runs a step is under way for, and whether somebody asked again meanwhile. */
   private readonly driving = new Map<string, { again: boolean; readonly done: Promise<void> }>();
   private sweeping: Promise<void> | undefined;
+  /** The finished runs whose folder is gone; after a restart each is asked for once more, which changes nothing. */
+  private readonly emptied = new Set<string>();
   /** What goes wrong for a run right now, and since when. Only a clock: after a restart it begins again. */
   private readonly troubles = new Map<string, { readonly what: string; readonly since: number; now: boolean }>();
 
@@ -625,7 +629,8 @@ export class RebuildEngine {
         message: { type: 'pass', sha, spec: plan.digest, unverified: 0, pr: null },
       },
     ]);
-    await this.cleared(run);
+    await this.sweep();
+    this.deps.changed(run.task);
     return 'waits';
   }
 
@@ -894,15 +899,9 @@ export class RebuildEngine {
   ): Promise<Went> {
     const epoch = step === undefined ? undefined : epochOf(step);
     await this.deps.ledger.decide(run, epoch, { ...outcome, at: this.deps.nowMs() }, [entry]);
-    await this.cleared(run);
-    return 'waits';
-  }
-
-  /** The run is over: everybody it started is stopped. One nobody was started for has only its folder to give back. */
-  private async cleared(run: RoundRunRow): Promise<void> {
     await this.sweep();
-    if (!(await this.deps.seats.leftOver()).some(seat => seat.task === run.task)) await this.deps.tries.close(tryRunOf(run));
     this.deps.changed(run.task);
+    return 'waits';
   }
 
   /** The lead's or the owner's stop. The lead who asked is not woken about it. */
@@ -911,20 +910,21 @@ export class RebuildEngine {
   }
 
   /**
-   * Every ferret of a finished round, and the helpers it started, is asked to stop and then forgotten; when the last one of a finished run
-   * is gone its folder goes too. The rows say who is left, so a restart finds them. The lead is no seat and is never touched.
+   * Every ferret of a finished round, and the helpers it started, is asked to stop and then forgotten; when nobody of a finished run is
+   * left its folder goes too. The rows say who is left, so a restart finds them. The lead is no seat and is never touched.
    */
   private async sweep(): Promise<void> {
     const { seats, ferrets, runs, tries, nowMs } = this.deps;
-    const left = new Set(await seats.leftOver());
-    for (const seat of left) {
-      if ((await ferrets.stopAll(seat.ferret, 'its round of the loop is over')) > 0) continue;
-      const run = await runs.get(seat.task);
-      left.delete(seat);
-      const last = ![...left].some(other => other.task === seat.task && other.generation === seat.generation);
-      if (last && run !== undefined && (run.state !== 'active' || run.generation !== seat.generation))
-        await tries.close({ ...tryRunOf(run), generation: seat.generation });
-      await seats.ended(seat, nowMs());
+    const still = new Set<string>();
+    for (const seat of await seats.leftOver())
+      if ((await ferrets.stopAll(seat.ferret, 'its round of the loop is over')) > 0) still.add(seat.task);
+      else await seats.ended(seat, nowMs());
+    for (const { task, generation } of await seats.endedSince(nowMs() - FOLDER_LOOK_MS)) {
+      const key = `${task}:${String(generation)}`;
+      if (still.has(task) || this.emptied.has(key)) continue;
+      const run = await runs.get(task);
+      if (run?.generation === generation && run.state !== 'active' && RebuildEngine.owns(run)) await tries.close(tryRunOf(run));
+      this.emptied.add(key);
     }
   }
 }

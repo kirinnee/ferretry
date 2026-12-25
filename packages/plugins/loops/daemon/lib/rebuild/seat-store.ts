@@ -154,14 +154,13 @@ export class SeatStore {
     return rows.length > 0;
   }
 
-  /** The tasks whose run ended after `since`, the newest first. */
-  async endedSince(since: number): Promise<readonly string[]> {
-    const rows = unwrap(
-      await this.db.page<{ readonly task: string }>(
-        `SELECT task FROM round_runs WHERE state != 'active' AND ended_at >= ? ORDER BY ended_at DESC LIMIT ?`,
+  /** The runs that ended after `since`, the newest first. */
+  async endedSince(since: number): Promise<readonly { readonly task: string; readonly generation: number }[]> {
+    return unwrap(
+      await this.db.page<{ readonly task: string; readonly generation: number }>(
+        `SELECT task, generation FROM round_runs WHERE state != 'active' AND ended_at >= ? ORDER BY ended_at DESC LIMIT ?`,
         [since, PAGE],
       ),
     );
-    return rows.map(row => row.task);
   }
 }

@@ -34,8 +34,10 @@ import { RoundDetailService } from './detail-service.ts';
 import { RunStore } from './run-store.ts';
 import { RoundRunner } from './runner.ts';
 import { RunsService } from './runs-service.ts';
-import type { LoopParts } from '../rebuild/ports.ts';
-import type { RebuildWiring } from '../rebuild/wiring.ts';
+import type { LoopReadService } from '../rebuild/loop-read-service.ts';
+import { buildLoopRead } from '../rebuild/loop-read-wiring.ts';
+import { type RebuildWiring, buildRebuild } from '../rebuild/wiring.ts';
+import type { UsageApi } from '@ferretry/plugin-usage/contract';
 
 /** How often the runner looks at its runs. A step is one row; a kick (a start, a verdict) makes it look now. */
 const ROUNDS_TICK_SECONDS = 15;
@@ -50,6 +52,12 @@ export interface RoundsWiring {
   /** The runs the runner keeps: read by the board's scheduler orders (`board.work-dispatch`). */
   readonly runs: RunStore;
   readonly rebuild: RebuildWiring;
+  readonly loopRead: LoopReadService;
+}
+
+/** A plugin that may be off, or come later: asked at each use. */
+interface Late<Api> {
+  current(): Api | undefined;
 }
 
 export function buildRounds(input: {
@@ -58,23 +66,24 @@ export function buildRounds(input: {
   readonly db: WorkerDb;
   readonly store: LoopsStore;
   readonly rounds: RoundStore;
-  readonly ferrets: FerretsApi;
   readonly reconciler: Reconciler;
-  readonly board: () => BoardApi | undefined;
-  readonly asks: () => AsksApiV2 | undefined;
-  readonly pulls: () => PullsApi | undefined;
-  readonly conversation: () => ConversationApi | undefined;
-  readonly placement: () => PlacementApi | undefined;
-  readonly runtimes: () => RuntimesApi | undefined;
-  /** Builds the rebuild loop over the same rows; the runs it owns are never stepped here. */
-  readonly rebuild: (parts: LoopParts) => RebuildWiring;
+  readonly needs: { readonly ferrets: FerretsApi };
+  readonly uses: {
+    readonly board: Late<BoardApi>;
+    readonly asks: Late<AsksApiV2>;
+    readonly pulls: Late<PullsApi>;
+    readonly conversation: Late<ConversationApi>;
+    readonly placement: Late<PlacementApi>;
+    readonly runtimes: Late<RuntimesApi>;
+    readonly usage: Late<UsageApi>;
+  };
 }): RoundsWiring {
-  const { kernel } = input;
+  const { kernel, needs, uses } = input;
   const warn = (what: string, detail: Readonly<Record<string, string | number | boolean | null | undefined>>): void =>
     kernel.log.warn(`loops: ${what}`, detail);
   const runs = new RunStore(input.store, input.db);
-  const board = boardAdapter(input.board);
-  const ferrets = ferretsAdapter(input.ferrets);
+  const board = boardAdapter(() => uses.board.current());
+  const ferrets = ferretsAdapter(needs.ferrets);
   const limits = limitsAdapter({
     reconciler: input.reconciler,
     machine: () => kernel.config.file(LOOP_CEILING_CONFIG),
@@ -84,13 +93,14 @@ export function buildRounds(input: {
     spawn: kernel.spawn,
     clock: kernel.clock,
     work: (ferret: FerretId) => kernel.roots.root('work', { ferret }),
-    placement: input.placement,
+    placement: () => uses.placement.current(),
   };
   const commands = commandsAdapter(host);
   const ledger = new Ledger(input.store, input.db);
   const git = gitAdapter(host);
-  const ci = ciAdapter(input.pulls);
-  const rebuild = input.rebuild({ runs, ledger, board, git, commands, limits, ferrets });
+  const ci = ciAdapter(() => uses.pulls.current());
+  // The rebuild loop over the same rows: the runs it owns are never stepped by the runner below.
+  const rebuild = buildRebuild({ ...input, parts: { runs, ledger, board, git, commands, limits, ferrets } });
   const runner = new RoundRunner({
     rounds: input.rounds,
     runs,
@@ -100,7 +110,7 @@ export function buildRounds(input: {
     git,
     ci,
     commands,
-    wake: wakeAdapter(input.conversation, warn),
+    wake: wakeAdapter(() => uses.conversation.current(), warn),
     limits,
     elsewhere: rebuild.elsewhere,
     nowMs: () => kernel.clock.nowMs(),
@@ -113,7 +123,7 @@ export function buildRounds(input: {
     ferrets,
     limits,
     commands,
-    makers: makersAdapter(input.runtimes),
+    makers: makersAdapter(() => uses.runtimes.current()),
     runner,
     nowMs: () => kernel.clock.nowMs(),
     kick: () => kernel.jobs.kick(ROUNDS_JOB),
@@ -137,8 +147,16 @@ export function buildRounds(input: {
     nowMs: () => kernel.clock.nowMs(),
     watch: task => input.watch.show(task),
     ask: async key =>
-      (await input.asks()?.find({ key, state: ['open', 'answered', 'dismissed', 'archived'], limit: 1 }))?.rows[0]
+      (await uses.asks.current()?.find({ key, state: ['open', 'answered', 'dismissed', 'archived'], limit: 1 }))?.rows[0]
         ?.ref ?? null,
   });
-  return { service, runner, detail, runs, rebuild, judged: judgePassedOn({ runs, rounds: input.rounds, board, ledger }) };
+  const loopRead = buildLoopRead({
+    kernel,
+    runner: { runs },
+    records: { rounds: input.rounds },
+    needs,
+    uses,
+    waitsFor: rebuild.waitsFor,
+  });
+  return { service, runner, detail, runs, rebuild, loopRead, judged: judgePassedOn({ runs, rounds: input.rounds, board, ledger }) };
 }

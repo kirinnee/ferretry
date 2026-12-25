@@ -54,6 +54,8 @@ export interface RebuildWiring {
   readonly answers: LoopAnswers;
   /** Why a run of this loop is over, in its own words. */
   readonly stopWords: (run: RoundRunRow) => Promise<string | undefined>;
+  /** What a ferret in the machine's start line waits for. */
+  readonly waitsFor: (ferret: string) => Promise<string | undefined>;
   /** Contributed to the Board (`board.loop-now`). */
   readonly now: NowSource;
   /** Something was said or somebody ended: look now. Never throws, never waits. */
@@ -150,6 +152,7 @@ export function buildRebuild(input: {
       nowMs,
     },
     stopWords: async run => stopWords(run, await books.read(run.task)),
+    waitsFor: async ferret => (await ferrets.look(ferret)).waitsFor,
     now,
     kick,
     idle: async () => await engine.idle(),

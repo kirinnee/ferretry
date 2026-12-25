@@ -45,7 +45,7 @@ export class NowSource implements LoopNowSource {
     const { runs, seats, nowMs } = this.deps;
     const active = await runs.active();
     const ended = await Promise.all(
-      (await seats.endedSince(nowMs() - TOLD_AFTER_END_MS)).map(async task => await runs.get(task)),
+      (await seats.endedSince(nowMs() - TOLD_AFTER_END_MS)).map(async ({ task }) => await runs.get(task)),
     );
     const mine = [...active, ...ended].filter((run): run is RoundRunRow => run?.config.loop === 'rebuild');
     return await Promise.all(mine.map(async run => await this.of(run)));

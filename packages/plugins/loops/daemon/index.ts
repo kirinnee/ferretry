@@ -7,8 +7,6 @@ import { createLoopsApi } from './lib/api.ts';
 import { buildDefinitions } from './lib/definitions/wiring.ts';
 import { buildHooks } from './lib/hooks.ts';
 import { lazyDb } from './lib/lazy-db.ts';
-import { buildLoopRead } from './lib/rebuild/loop-read-wiring.ts';
-import { buildRebuild } from './lib/rebuild/wiring.ts';
 import { buildRoundRecords } from './lib/round-records.ts';
 import { boardAdapter, ferretsAdapter } from './lib/rounds/adapters.ts';
 import { buildRounds } from './lib/rounds/wiring.ts';
@@ -62,15 +60,9 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
         db,
         store,
         rounds: records.rounds,
-        ferrets: needs.ferrets,
         reconciler,
-        board: () => uses.board.current(),
-        asks: () => uses.asks.current(),
-        pulls: () => uses.pulls.current(),
-        conversation: () => uses.conversation.current(),
-        placement: () => uses.placement.current(),
-        runtimes: () => uses.runtimes.current(),
-        rebuild: parts => buildRebuild({ kernel, db, store, rounds: records.rounds, needs, uses, parts }),
+        needs,
+        uses,
       });
 
       const ownerItems = buildOwnerItems({
@@ -94,7 +86,7 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
           rounds: records.service,
           roundRuns: runner.service,
           detail: runner.detail,
-          loopRead: buildLoopRead({ kernel, runner, records, needs, uses }),
+          loopRead: runner.loopRead,
           watches: watches.service,
           rebuild: runner.rebuild,
         }),
