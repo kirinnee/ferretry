@@ -2,6 +2,7 @@ import { describe, it } from 'bun:test';
 import { definePlugin, implementCli, verb } from '@ferretry/kernel/manifest';
 import should from 'should';
 import { runFy } from '../../src/lib/run.ts';
+import { offAmong } from '../../src/lib/unsaid-plugins.ts';
 import { entry, fakeWorld, type FakeWorldOptions, inventoryOf, registryOf } from './fakes.ts';
 
 /** A plugin that speaks of another one (`loops`): one whole verb, one option, and one option whose sentence alone does. */
@@ -105,6 +106,21 @@ describe('a plugin that is off is not talked about', () => {
     const on = await run(true, ['job', 'size', 'J1', '--size', 'small', '--loop', 'yes']);
     should(on.err).equal('');
     should(on.seen).eql([{ size: 'small', loop: 'yes', off: false }]);
+  });
+
+  it('should ask nothing of the daemon for a typed command that speaks of no plugin, and ask the owners only for help', async () => {
+    let reads = 0;
+    const inventory = async () => ({
+      current: async () => {
+        reads += 1;
+        return { plugins: [{ id: 'work', on: false }] } as never;
+      },
+    });
+    const typed = [{ owner: 'work', verb: 'job size' }] as never;
+    should([...(await offAmong(typed, inventory))]).eql([]);
+    should(reads).equal(0);
+    should([...(await offAmong(typed, inventory, true))]).eql(['work']);
+    should(reads).equal(1);
   });
 
   it('should list no verb of a plugin that is off, whatever else speaks of it', async () => {
