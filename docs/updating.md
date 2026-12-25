@@ -510,16 +510,29 @@ The waiting state is still shown if the installed daemon cannot answer `--versio
 **First upgrade from a build without this journal:** that first update runs the older updater, so it has none of the transaction or recovery guarantees above. Stop the daemon and worker, install one complete matching release with the installer, then restart them. Later updates run this journal-aware updater and have the guarantee described here.
 
 **No key, no self-update.** A build that carries no release key refuses the standalone update and
-prints the `install.sh` command, which verifies checksums only. Signing is set up once by the owner:
+prints the `install.sh` command, which verifies checksums only. 5.0.0 is the first release that carries one.
+
+**The release key** was made on 2026-12-24 in memory and put straight into the `DAEMON_RELEASE_SIGNING_KEY` secret of the
+`daemon-release` environment. It was never written to a disk, **there is no copy**, and nobody has seen it. Only a run of a tag
+`v*.*.*` can use that environment. Its public half is in `DAEMON_RELEASE_KEYS` (`packages/plugins/updates/contract/keys.ts`).
+`cd.yaml` signs each release with it; `scripts/ci/sign-daemon-release.sh` refuses a key whose public half is not listed.
+
+**The key is lost** (the secret was deleted or overwritten): nothing is unsafe, but no new release can be signed for the builds already
+installed. Make a new key, put its public half in the list, and release. A standalone install that knows only the old key refuses that
+release and prints the install line; its owner runs that line **once**, and from then on updates work again.
+
+**The key has leaked:** first delete the secret (`gh secret delete DAEMON_RELEASE_SIGNING_KEY --env daemon-release`). A thief also needs to
+put files on this repository's GitHub release before the key is of use to them, so check who can. Then the same steps as for a lost key, and take the old public half **out** of the list. A build that still lists it goes on trusting
+it, so say in the release notes that every standalone install must run the install line once.
+
+To make a new one, in memory only (the secret takes the private key as a PKCS#8 PEM; the public half is printed only when the secret was stored):
 
 ```bash
-openssl genpkey -algorithm ed25519 -out daemon-release-key.pem
-openssl pkey -in daemon-release-key.pem -pubout -outform DER | openssl base64 -A | tr '+/' '-_' | tr -d '='
+key="$(openssl genpkey -algorithm ed25519)"
+printf '%s\n' "$key" | gh secret set DAEMON_RELEASE_SIGNING_KEY --env daemon-release &&
+  printf '%s\n' "$key" | openssl pkey -pubout -outform DER | openssl base64 -A | tr '+/' '-_' | tr -d '='
+unset key
 ```
-
-Put the private PEM in the `DAEMON_RELEASE_SIGNING_KEY` secret of the `daemon-release` environment,
-add the printed public key to `DAEMON_RELEASE_KEYS` in `packages/plugins/updates/contract/keys.ts`, and delete the local PEM. `cd.yaml` signs when the
-secret is present; `scripts/ci/sign-daemon-release.sh` refuses a key whose public half is not listed.
 
 ## Safety
 
@@ -700,7 +713,8 @@ around either. The agent hands the person the command instead:
 ## Declared GAPs
 
 - Homebrew updates cannot be rolled back automatically (Homebrew keeps no previous cask).
-- The standalone path refuses until the owner sets up the release key above.
+- The release key has no copy: if its secret is lost, every standalone install needs the install line once (above).
+- A preview or `-rc` build is not signed: a standalone install takes it only through the installer.
 - `apt`/`dnf` and module installs show steps; they never self-update.
 
 ## Updating Claude Code and Codex
@@ -834,6 +848,6 @@ The Updates plugin (`packages/plugins/updates`) owns `/v1/daemon/update` (view, 
   write door. Without the first, the routes answer `503 update_host_unavailable` instead of guessing a version; without
   the second, changing the setting answers `503 update_config_unavailable`. `fy update --run` (the transaction that
   restarts the daemon) likewise needs the `fy` shell's machine ports and exits `69` without them.
-- **Release signing.** `DAEMON_RELEASE_KEYS` (empty until the owner sets up signing) and
+- **Release signing.** `DAEMON_RELEASE_KEYS` (the key made for 5.0.0) and
   `DAEMON_RELEASE_SIGNATURE_CONTEXT` are exported by the plugin's contract; `scripts/ci/sign-daemon-release.sh` finds
   each by name and refuses to sign with a key that is not listed.
