@@ -420,6 +420,52 @@ describe('a slow launch wrapper is not a stray', () => {
     should(w.ran).deepEqual([]);
   });
 
+  it('waits while the pane still carries the name of tmux itself, then env, then systemd-run: no move, no word', async () => {
+    // Arrange: tmux: server, then env, then systemd-run, and only then the harness in its own scope
+    const w = world({
+      atWrapperWait: count => {
+        if (count === 1) w.procs.set(PANE, { ppid: 4000, start: '900', comm: 'env' });
+        if (count === 2) w.procs.set(PANE, { ppid: 4000, start: '900', comm: 'systemd-run' });
+        if (count === 3) {
+          w.procs.set(PANE, { ppid: 4000, start: '900', comm: 'claude' });
+          w.cgroupOf.set(PANE, OURS);
+        }
+      },
+    });
+    w.procs.set(PANE, { ppid: 4000, start: '900', comm: 'tmux: server' });
+    w.cgroupOf.set(PANE, TMUX);
+
+    // Act
+    const outcome = await w.guard.check(w.start);
+
+    // Assert
+    should(outcome).deepEqual({ kind: 'ours' });
+    should(w.ran).deepEqual([]);
+  });
+
+  it('reads the program again at the second look: systemd-run again past the 1.5 s is waited for, never moved', async () => {
+    // Arrange: the first read says the harness; 1.5 s later the pane is systemd-run again in tmux's scope
+    const w = world({
+      atSecondLook: () => {
+        w.procs.set(PANE, { ppid: 4000, start: '900', comm: 'systemd-run' });
+        w.cgroupOf.set(PANE, TMUX);
+      },
+      atWrapperWait: count => {
+        if (count === 2) {
+          w.procs.set(PANE, { ppid: 4000, start: '900', comm: 'claude' });
+          w.cgroupOf.set(PANE, OURS);
+        }
+      },
+    });
+
+    // Act
+    const outcome = await w.guard.check(w.start);
+
+    // Assert
+    should(outcome).deepEqual({ kind: 'ours' });
+    should(w.ran).deepEqual([]);
+  });
+
   it('still moves the ordinary stray after the wrapper became the harness', async () => {
     // Arrange
     const w = world({
