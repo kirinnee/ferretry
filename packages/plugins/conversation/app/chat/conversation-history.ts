@@ -307,7 +307,10 @@ export class ConversationHistory {
     const next = await this.#ahead({ afterId: newest.id, max: AHEAD_ROWS });
     if (next === undefined) return;
     // The kept row goes with them: the machine said that they follow it, also where a version between them has no row.
-    if (next.below !== 'more') return this.#addAhead([newest, ...next.rows]);
+    if (next.below !== 'more') {
+      if (next.rows.length > 0) this.#addAhead([newest, ...next.rows]);
+      return;
+    }
     const last = await this.#ahead({ max: AHEAD_ROWS });
     if (last === undefined) return;
     // A tool's result whose call is behind the gap says nothing yet.
