@@ -368,7 +368,40 @@ takes the spec. Anything else takes the normal spec and his yes. Its intent stan
 `TINY_ASK_PATH` (`daemon/lib/work/triage-first.ts`) is the one constant that turns the tiny path off: with `false` every ask of his
 gets a spec and his yes first. A task already at work before this rule keeps its mark and goes on to built and done as before.
 
-**Not covered:** a tiny ask that grows is **not stopped yet** (a second task under it, or a new triage that no longer says tiny; a
+**A tiny task is judged by its real change** (`daemon/lib/work/tiny-change.ts`, `tiny-service.ts`). A ferret's word makes his ask tiny; the Board decides from what git says was committed, when the
+ferret asks for the stage, says done, or its turn ends (the last one catches a change nobody says done about). It is judged until it is done, at work and at built, so what a ferret changes after the
+owner answered in words is judged like the first change. A task the owner himself moved to built is left alone.
+
+- **Not tiny:** more than `TINY_LINES` (10) lines or `TINY_FILES` (2) files outside tests, or anything that touches sign-in, money, stored data or the deploy. That is told by the words of a file's path
+  **and by the changed lines with the function they stand in** (a small project has its sign-in in `server.js`); only the matched word is ever shown, never the line. `tiny-limits.ts` is the one list; it
+  errs on the side of asking. Renames count as files, not lines; pictures, style sheets and prose are no kind of their own.
+  **What runs on the owner's computer or tells ferrets what to do is never tiny, in tests and prose too:** package and lock files, build files, scripts, hooks, `.github/`, `CLAUDE.md`, `AGENTS.md`,
+  skills, `.mcp.json`. Neither is what nobody can read: a binary that is no picture, a submodule, a line of more than `TINY_LINE_LENGTH` (500) characters.
+  The task goes back to its spec in one write (quick mark off, `small`, a `make` task, the kind as its risk tag) and the ferret reads why, then the numbered steps to a plan of "Built before the task is
+  at work". The rounds build from the plan, so the words say to take its own commits back first with `git revert`: the command is filled in only with commits LINKED to the task (others made in the folder
+  may be the owner's), never a reset, and a revert that clashes is aborted and said. From there the review gate below holds it.
+- **Not committed:** not finished, no built and no done, one line. The folder may be the owner's own, so the words are "commit the ones YOU changed, by name, and leave the others", and
+  `--reason "not mine"` is the way out. Uncommitted files are only named, never judged.
+- **More lies beside a small commit** (not committed, or commits not linked while others are): the ferret is asked ONCE whose it is (a line in the task's history remembers it). With no answer the item names it.
+- **Nothing of it is here** (a `make` task with no change in its folder, or an `act` whose ferret was seen working): it is asked to link the commits, which are then judged. A linked commit made in another
+  folder (a worktree) stands for its whole branch since the task began, because a ferret links the last one. `--reason "nothing changed"` is the way out, and the owner's item says that this is only the
+  ferret's word, recommends nothing and offers no review.
+- **`fy signal done` takes the same way**, so no `make` task the owner asked for comes to done on the bare word: it needs the item or a passed round. A done while the task waits on another one is not taken,
+  and one by a ferret that does not hold the task is noted and finishes nothing.
+- **Tiny and committed:** it stands at Built with ONE item from the Board, "Small change done": the lines, the files, the commit, "Nobody else looked at it." **Got it** finishes it. **Have it
+  reviewed** sends it back to its spec as above; the press says so before it is pressed. Where no review can run (rounds off, one runtime), or nothing is committed, there is only Got it. The ferret's own done waits for the owner.
+- **More work after the item:** an item belongs to the newest commit it was raised about, and the newest beside it that is not linked. A Got it for less than what stands there is refused with the reason, its ferret is told to say built again, and the
+  new item takes the old one's place. Past the limits the item closes itself and the task goes back to its spec.
+- **Nothing changed by an answer or a look-up:** as before, no item. An `act` that changed files is a `make` task from then on.
+- **Git cannot say:** a timeout moves nothing ("say it again"). No git and an edit seen in its tool calls: finished with an item that says nobody can say what changed.
+- `fy task stage F1 spec` by its ferret is the way back when it meets a choice the owner could want differently.
+- **The one switch** is `TINY_JOB` in `tiny-limits.ts`: `note` (the default, all of the above) or `review` (a small change goes to a plan and the rounds like every other).
+
+Only his own top ask that a triage called tiny is judged: a helper's task and one a ferret started without triage carry the same mark and go on as before. Nothing new is stored for any of this.
+**Declared gaps:** a line that touches sign-in or money and says no word of it; files that were only deleted and not committed; a merged green pull request finishes a tiny task as before, whatever its
+size; in a folder several share, everybody's commits since the task began count unless some are linked to the task.
+
+**Not covered:** a tiny ask that grows by other work is **not stopped yet** (a second task under it, or a new triage that no longer says tiny; a
 done said before the triage is not kept either: the ferret says it again; both are a separate change); a ferret that changes the work without a new triage; a plain
 `fy new` under a quick ask; the children of a bigger ask before his yes (a triaged `medium` ask holds nothing under it, which needs a
 rule for find-out children first: Work 5).
@@ -924,6 +957,10 @@ What becomes of a message to a ferret that is **stopped**:
 | A reminder, or a turn check (about no single task)                                                                                                                  | Dropped, and said in the log. The next look makes a new one.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
 **One start per set of words:** words that already reached the ferret once (a start, then the words) and find it ended again, with the task's stage unchanged, are one note on the task and never a second start (done, woken, done, woken would be a circle); the key of the words, which names the task and what it waits for, is what remembers it.
+
+**The words about work nobody else has looked at** follow the same table. Handing work over: a `done` the review gate leaves at work, "have it reviewed", what the owner wrote instead of pressing, "a review can run now",
+"more was committed since he was asked". A mere word: "accepted", "leave it", and what a ferret reads at the end of its own turn. A `done` about which the owner is asked instead starts nobody: it waits for him. A `done` on
+a tiny task that finished nothing says so each time, so its key is new each time; it starts its ferret **twice at most until the task moves**, counted from the dones in the task's history, and then its words are a note.
 
 Two alerts for one ended ferret at the same moment start it once; the second is an ordinary send. A reminder still finds the reminders of the task that were sent as the owner before this rule (it finds them by their send id). A message that is already queued when its ferret stops is refused by the queue and starts nobody; nobody is told yet (on the list).
 
@@ -1969,7 +2006,32 @@ in New for good. So the end of a LEAD's turn is read first by this rule (`daemon
   what was taken for his leave. GAP: "just fix it" about another thing, written to the same ferret after the task was made, counts for it too.
   It replaces the plan, not the look of somebody else, and a high-risk task takes the same way: no round can run without a plan (`no-plan`), so built raises the item of
   `no-review-service.ts`, with **Accept without a review** and **Have it reviewed** (his ferret writes the plan after all: the task may go
-  back to `spec`). GAP: what he typed straight into the ferret's own terminal is in no ledger, so it is not found.
+  back to `spec`). His answers on the agenda count too (`adapters/owner-answers.ts`),
+  read from what Asks stored and never from a message about it: a text he typed, a form field he filled, and the LABEL of the option he pressed (its
+  id is the ferret's word). The words have to stand there themselves, so a bare "Yes" is no "no plan"; an item that names another task or lies on
+  another topic opens nothing here, and a lead's answer for its helper is not his. A plan that still waited for his yes stops asking once the work
+  begins. GAP: what he typed straight into the ferret's own terminal is in no ledger, so it is not found; and only the 200 newest items of the
+  ferret and of the task are looked at.
+- **His press is the yes** (`his-press.ts`). A ferret answers his question with one item that shows what it would build; he presses "Build it".
+  When its plan is written, that press is his yes to it: no second item, the task goes to work, and its history says "the owner's yes to this
+  plan: "Build it" on ^A2", with the text of the option as he pressed it. The press is read from what Asks stored, and counts only when ALL of this holds, else he is asked as ever:
+  - The whole label says BUILD: "Build it", "Yes, build it". Not "Build it later", and not "Go ahead", which may answer "May I delete the old
+    branch?". Typed instead of pressed, on an item with that option, "go ahead" counts too; a bare "Yes" never.
+  - The item was raised by this ferret after the task was made, is not withdrawn, and names no other task. When it names none (or was rewritten
+    since), no other `make` task of this ferret was going since it was raised, ended ones too, and it lies on the task's own topic, or on one no other task lies on.
+  - It is the only such press, it was not used for another plan, and he wrote nothing beside it or after it, on the item or in the chat.
+  - It showed him the work: at least one sentence in the text of that option, and two with the item's body while nobody rewrote it since. The
+    line that says how to answer ("What I need from you") does not count. And no other question came on the item after it, waiting or not.
+  - The triage says tiny or small, low risk with no tag, and nothing open that blocks; it is the plan's first version; and nothing but "it was
+    his wish" makes the plan his to approve. A decision marked `(new)` asks him.
+  - Neither what he pressed nor the plan's Goal, Done when or files speak of sign-in, money, stored data or going live, whatever risk the
+    ferret wrote down (the words are the tiny task's, `tiny-limits.ts`).
+
+  GAP: that an item was used for another plan is read from the newest line of that task's history, so a later line there hides it; the rules
+  above cover the ordinary ways. GAP: what he writes on the topic after the press, and not on the item or in the chat, is not seen.
+  GAP: no program can see whether the plan goes further than the item showed. The ferret marks what it added, and that asks him. GAP: the ferret
+  puts the plan on the answered item itself (`fy task spec` answers with the commands): the Board has no way to rewrite an item in Asks.
+
 - **Whoever opened the turn.** A turn that changed files counts after a message of Ferretry's too: the Board's own line about a new task
   (`it is triaged before a helper starts on it`) opens most of them. A turn OUR message opened counts without an edit, also when the harness
   wrapped it as a paste or was only handed a file to read. There is no loop: two messages at most, then one item.

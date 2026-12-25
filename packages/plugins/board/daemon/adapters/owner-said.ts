@@ -2,6 +2,7 @@ import { type FerretId, FerretIdSchema } from '@ferretry/core-ferrets/contract';
 import { type ConversationApi, parseHandoffPointer } from '@ferretry/plugin-conversation/contract';
 import type { Task } from '../../contract/index.ts';
 import { ownerWordsMatch } from '../lib/board/index.ts';
+import type { OwnerAnswers } from './owner-answers.ts';
 
 type Ledger = Pick<ConversationApi, 'sends' | 'ownerWords'>;
 type Sent = Awaited<ReturnType<ConversationApi['sends']>>['sends'][number];
@@ -11,13 +12,13 @@ const MAX_PAGES = 50;
 
 /**
  * A message the owner wrote himself. Not his: what the ledger says another sent, one of the Board's (their send ids start with
- * `board`), and what Asks delivers in his name (`deliver:`, `tell:`): the title and the questions in those are the ferret's words.
+ * `board`, `work-next:` or `work-lead:`), and what Asks delivers in his name (`deliver:`, `tell:`): the title and the questions in those are the ferret's words.
  */
 const isHis = (sent: Sent): boolean =>
   (sent.senderKind ?? 'human') === 'human' &&
   sent.from === undefined &&
   (sent.by === undefined || sent.by.kind === 'owner') &&
-  !/^(?:board|deliver:|tell:)/u.test(sent.sendId);
+  !/^(?:board|work-next:|work-lead:|deliver:|tell:)/u.test(sent.sendId);
 
 const folded = (text: string): string => text.replace(/\s+/gu, ' ').trim();
 /** A chat message about agenda items names them in front, by titles a ferret wrote: `[re ^A5 «title»] his words`. */
@@ -28,7 +29,11 @@ const withoutTitles = (text: string): string => text.replace(/^\s*\[re .*?»\]\s
  * time. Read late, so Conversation turned on or off is followed without a restart.
  */
 export class ConversationLedger {
-  constructor(private readonly conversation: () => Ledger | undefined) {}
+  constructor(
+    private readonly conversation: () => Ledger | undefined,
+    /** What he wrote on his agenda, too; absent: the chat alone. */
+    private readonly answers?: Pick<OwnerAnswers, 'to'>,
+  ) {}
 
   private async sends(conversation: Ledger, ferret: FerretId): Promise<readonly Sent[]> {
     const found: Sent[] = [];
@@ -58,8 +63,17 @@ export class ConversationLedger {
     );
   }
 
+  /** Whether he wrote to this ferret since a moment. Throws when it cannot be read. */
+  async wroteSince(ferret: string, since: string): Promise<boolean> {
+    const conversation = this.conversation();
+    if (conversation === undefined) throw new Error('Conversation is off, so what the owner said cannot be read');
+    const sends = await this.sends(conversation, FerretIdSchema.parse(ferret));
+    return sends.some(sent => isHis(sent) && Date.parse(sent.acceptedAt) >= Date.parse(since));
+  }
+
   /**
-   * What the OWNER wrote to this ferret about this task: his messages since the task was made, and the one it was made from. A
+   * What the OWNER wrote to this ferret about this task: his messages since the task was made, the one it was made from, and his
+   * answers on the agenda ({@link OwnerAnswers}). A
    * ferret's message, a notice and an answer Asks delivered are never among them, and only his own message says when he wrote it.
    * Throws when it cannot be read: that is no "he said nothing".
    */
@@ -67,9 +81,10 @@ export class ConversationLedger {
     const id = FerretIdSchema.parse(ferret);
     const conversation = this.conversation();
     if (conversation === undefined) throw new Error('Conversation is off, so what the owner said cannot be read');
-    const [said, sends] = await Promise.all([
+    const [said, sends, answered] = await Promise.all([
       conversation.ownerWords(id, { strict: true }),
       this.sends(conversation, id),
+      this.answers?.to(id, task) ?? [],
     ]);
     if (!said.ok) throw new Error(said.error.message);
     const { words } = said.value;
@@ -88,6 +103,6 @@ export class ConversationLedger {
     const asked = words.filter(
       each => (standsIn(each, his) || !standsIn(each, others)) && ownerWordsMatch(task.ask.text, [each]),
     );
-    return [...new Set([...later, ...asked])].map(withoutTitles);
+    return [...new Set([...[...later, ...asked].map(withoutTitles), ...answered])];
   }
 }
