@@ -3,6 +3,7 @@
  * folder. When the wait is over it is stopped first and only then called ended, or Ferretry would bring the old one back beside the new one.
  */
 import { describe, expect, test } from 'bun:test';
+import { RESUME_LEFT_TO_WARDEN } from '@ferretry/core-ferrets/contract';
 import { ferretsAdapter } from '../../daemon/lib/rounds/adapters.ts';
 import { RESTART_GRACE_MS, standingAfterRestart, waitsForRestart } from '../../daemon/lib/rounds/restart-wait.ts';
 import { HEAD_A } from '../support/rounds-facts.ts';
@@ -16,7 +17,7 @@ const world = (
   agoMs: number,
   skipped: readonly string[] = [],
   bootAgoMs = 120_000,
-  options: { readonly reportAgoMs?: number; readonly stopThrows?: boolean; readonly member?: boolean } = {},
+  options: { readonly reportAgoMs?: number; readonly stopThrows?: boolean; readonly member?: boolean; readonly why?: string } = {},
 ) => {
   let now = T0 - bootAgoMs;
   const stops: unknown[][] = [];
@@ -25,7 +26,7 @@ const world = (
     lastAutoResume: async () => ({
       at: new Date(T0 - (options.reportAgoMs ?? 0)).toISOString(),
       resumed: 0,
-      skipped: skipped.map(sessionId => ({ sessionId, reason: 'no' })),
+      skipped: skipped.map(sessionId => ({ sessionId, reason: options.why ?? 'no' })),
     }),
     stop: async (...args: unknown[]) => {
       stops.push(args);
@@ -54,6 +55,14 @@ describe('standing of a stopped member', () => {
   test('the resume said a final no for it: ended at once', async () => {
     expect(await world({ kind: 'terminal_gone' }, 60_000, ['b']).standing('b')).toBe('ended');
     expect(await world({ kind: 'terminal_gone' }, 60_000, ['other']).standing('b')).toBe('live');
+  });
+  test('the resume left it to the Warden, which brings it back a moment later: still waited for, and not stopped', async () => {
+    const handed = world({ kind: 'terminal_gone' }, 60_000, ['b'], 120_000, { why: RESUME_LEFT_TO_WARDEN });
+    expect(await handed.standing('b')).toBe('live');
+    expect(handed.stops).toEqual([]);
+    const tooLong = world({ kind: 'terminal_gone' }, RESTART_GRACE_MS, ['b'], RESTART_GRACE_MS, { why: RESUME_LEFT_TO_WARDEN });
+    expect(await tooLong.standing('b')).toBe('ended');
+    expect(tooLong.stops).toHaveLength(1);
   });
   test('one terminal that dies in the middle of the day is ended at once: nothing of ours waits for it', async () => {
     // The daemon started three hours ago; the terminal died one minute ago.
