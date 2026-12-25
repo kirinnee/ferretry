@@ -26,7 +26,7 @@ describe('the Loop part of a task', () => {
           for (const name of ['Time', 'Tokens', 'Money', 'Most context']) expect(totals).toContain(name);
           expect(totals).toContain('at least');
           expect(await page.locator('[data-loop-why]').textContent()).toBe(
-            'The real figures are higher: the usage of one reviewer is not known.',
+            'The real figures may be higher: the usage of one reviewer is not known.',
           );
           expect(
             await page

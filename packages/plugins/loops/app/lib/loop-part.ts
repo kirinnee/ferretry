@@ -274,7 +274,7 @@ export const loopPartModel = (read: LoopRead, now: number): LoopPartModel => {
             ),
           ),
     context: fullest === null ? NOT_KNOWN : atLeast(whole(knownContext), contextText(fullest)),
-    why: reasons.length === 0 ? null : `The real figures are higher: ${reasons.join(' and ')}.`,
+    why: reasons.length === 0 ? null : `The real figures may be higher: ${reasons.join(' and ')}.`,
   };
   return { headline: headlineOf(read, newestFirst[0]), totals, groups, notes: read.notes };
 };
