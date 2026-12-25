@@ -32,12 +32,6 @@ export const TOPIC_PAGE_SLOTS = [
   TOPIC_LOG_SLOT,
 ] as const;
 
-/** What the page hands every panel in its slots, besides the shell's `subject` (the topic's ask id). */
-export interface TopicSlotProps {
-  /** The topic's ask id (`A12`): the same text as the slot's `subject`. */
-  readonly topic: string;
-}
-
 /** What the page hands the Decisions panel: the items it has read already, so no panel reads the topic a second time. */
 export interface TopicDecisionsSlotProps {
   /** The topic's ask id (`A12`): the same text as the slot's `subject`. */
