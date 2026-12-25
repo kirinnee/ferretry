@@ -12,10 +12,11 @@
  */
 
 import { type ClosedCursor, closedCursorBefore } from '@ferretry/core-asks/contract/v2';
+import type { AgendaSummaryRead } from '@ferretry/plugin-topics/contract';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
 import { closedPlace } from '../lib/topic-model.ts';
-import { type AgendaSummaryRead, readClosedAgendas } from '../lib/topic-read.ts';
+import { readClosedAgendas } from '../lib/topic-read.ts';
 
 /** How many closed agendas one read of the loaded interval asks for (Asks serves at most this many). */
 const RECONCILE_PAGE = 50;

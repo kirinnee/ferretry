@@ -1,6 +1,7 @@
 import { describe, it } from 'bun:test';
 import { definePlugin, implementCli, verb } from '@ferretry/kernel/manifest';
 import should from 'should';
+import { registry } from '../../src/generated/commands.ts';
 import { runFy } from '../../src/lib/run.ts';
 import { offAmong } from '../../src/lib/unsaid-plugins.ts';
 import { entry, fakeWorld, type FakeWorldOptions, inventoryOf, registryOf } from './fakes.ts';
@@ -154,6 +155,75 @@ describe('a plugin that is off is not talked about', () => {
     }
     // Loops' own verbs stay while Loops is on, whatever Work does.
     should((await runWith(false, ['--help'])).out).match(/\bround\b/u);
+  });
+
+  it('should say what is off, and list nothing to choose from, when every sub-verb of a command is gone', async () => {
+    /** A command with two sub-verbs that both speak of Loops, or of no other plugin. */
+    const crate = (withPlugin?: string) => {
+      const speaks = withPlugin === undefined ? {} : { withPlugin };
+      const manifest = definePlugin({
+        id: 'crate',
+        title: 'Crate',
+        version: '1.0.0',
+        api: 5,
+        kinds: [],
+        actions: {
+          cli: [
+            verb('crate', { summary: 'the crate', args: [] }),
+            verb('crate open', { summary: 'open it', args: [], ...speaks }),
+            verb('crate close', { summary: 'close it', args: [], ...speaks }),
+          ],
+        },
+      } as never);
+      const done = async () => 0;
+      const verbs = { crate: done, 'crate open': done, 'crate close': done };
+      return entry(
+        manifest as never,
+        'c',
+        implementCli(manifest as never, { build: () => ({ verbs }) } as never) as never,
+      );
+    };
+    const typo = async (withPlugin: string | undefined, on: { readonly crate: boolean; readonly loops: boolean }) => {
+      const { world, io } = fakeWorld({
+        registry: registryOf(crate(withPlugin), loops()),
+        inventory: inventoryOf(
+          { id: 'crate', on: on.crate, contract: 'c' },
+          { id: 'loops', on: on.loops, contract: 'l' },
+        ),
+      });
+      return { code: await runFy(['crate', 'zap'], world), err: io.stderr() };
+    };
+    // All of them speak of Loops: Loops is named, not the plugin they belong to.
+    const spoken = await typo('loops', { crate: true, loops: false });
+    should(spoken.code).equal(69);
+    should(spoken.err).containEql('Loops is turned off');
+    should(spoken.err).not.match(/Crate|sub-verb/u);
+    // They speak of no other plugin: the one they belong to is named.
+    const owned = await typo(undefined, { crate: false, loops: true });
+    should(owned.code).equal(69);
+    should(owned.err).containEql('Crate is turned off');
+    should(owned.err).not.match(/Loops|sub-verb/u);
+    // With both on it is a slip of the pen, and the list is there.
+    const slip = await typo('loops', { crate: true, loops: true });
+    should(slip.code).equal(2);
+    should(slip.err).containEql('fy crate open');
+  });
+
+  it('should name the Agenda, never Asks that lends it most of its verbs, for every agenda command while the Agenda is off', async () => {
+    for (const words of [
+      ['agenda', 'ls'],
+      ['agenda', 'all'],
+      ['agenda', 'ls', '--help'],
+      ['agenda', '--help'],
+      ['agenda', 'zap'],
+      ['agenda', '--json', 'zap'],
+    ]) {
+      const { world, io } = fakeWorld({ registry, inventory: inventoryOf({ id: 'agenda', on: false, contract: 'a' }) });
+      const code = await runFy(words, world);
+      should(io.stderr()).containEql('Agenda is turned off');
+      should(io.stderr()).not.containEql('Asks');
+      should(code).equal(69);
+    }
   });
 
   it('should list everything, and start nothing, when no daemon answers or its plugins cannot be read', async () => {

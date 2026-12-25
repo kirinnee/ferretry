@@ -17,6 +17,8 @@ export interface ScreenRef {
   readonly label: string;
   readonly icon?: string;
   readonly navOrder?: number;
+  /** The plugin whose place stands for this one while it is on (`nav.insteadOf`). */
+  readonly insteadOf?: string;
   /** `none`: drawn without the shell's chrome (`ScreenDecl.chrome`). */
   readonly chrome?: 'none';
 }
@@ -54,6 +56,7 @@ export function viewsOf(surfaces: readonly SurfaceEntry[]): Views {
         label: screen.nav?.label ?? screen.title ?? entry.title,
         ...(screen.nav?.icon === undefined ? {} : { icon: screen.nav.icon }),
         ...(screen.nav === undefined ? {} : { navOrder: screen.nav.order }),
+        ...(screen.nav?.insteadOf === undefined ? {} : { insteadOf: screen.nav.insteadOf }),
         ...(screen.chrome === undefined ? {} : { chrome: screen.chrome }),
       };
       screens.set(`${entry.id}.${screen.id}`, ref);
@@ -79,6 +82,18 @@ export function viewsOf(surfaces: readonly SurfaceEntry[]): Views {
     },
   };
 }
+
+/**
+ * Whether `screen` is a place of `daemon`: that machine has its plugin on (a `/` path is no machine's, so always), and the plugin it
+ * stands in for is off there. The plan lists what ANY paired machine has; the nav and the command bar ask this for the one on screen.
+ */
+export const isPlaceOf = (
+  screen: ScreenRef,
+  daemon: string | undefined,
+  offeredOn: (daemon: string | undefined, plugin: string) => boolean,
+): boolean =>
+  (screen.path.startsWith('/') || offeredOn(daemon, screen.plugin)) &&
+  (screen.insteadOf === undefined || !offeredOn(daemon, screen.insteadOf));
 
 export type NavEntry =
   | { readonly kind: 'screen'; readonly screen: ScreenRef }
@@ -149,6 +164,13 @@ export function navCatalogEntries(views: Views): readonly NavEntry[] {
 }
 
 /**
+ * The places that stand in for `screen`'s plugin (`nav.insteadOf`): they stand where it stands, so no layout has to name them and a list
+ * saved before they existed still gives a machine without that plugin its own way there. Which of the two is drawn is {@link isPlaceOf}'s.
+ */
+const standInsFor = (screen: ScreenRef, views: Views): readonly NavEntry[] =>
+  navCatalogEntries(views).filter(entry => entry.kind === 'screen' && entry.screen.insteadOf === screen.plugin);
+
+/**
  * The nav's entries. A layout that never names `hidden` lists exactly its `items` (as layouts did before the field). One
  * that names it (even empty) gives `items` as an ORDER: those places first, then every other installed nav place by its
  * declared order, minus whatever is hidden, so a plugin installed later shows up without anyone editing the layout.
@@ -161,7 +183,7 @@ function navEntries(nav: ResolvedLayout['nav'], views: Views): readonly NavEntry
     if (shellNav.includes(item)) listed.push({ kind: 'shell', item: item as (typeof SHELL_ITEMS.nav)[number] });
     else {
       const screen = views.screens.get(item);
-      if (screen !== undefined) listed.push({ kind: 'screen', screen });
+      if (screen !== undefined) listed.push({ kind: 'screen', screen }, ...standInsFor(screen, views));
     }
   }
   if (nav.hidden === undefined) return withSettings(listed);

@@ -248,7 +248,7 @@ describe('the start text, with the real CLI and a real daemon', () => {
     expect(refused.code).not.toBe(0);
     expect(words).toContain('Not written:');
     // The refusal prints the command: typed as it stands (its file in place of "--file f"), it writes the item.
-    const printed = /`(fy topic agenda put [^\s`]+ --file f --still-true [^\s`]+)`/u.exec(words)?.[1] ?? '';
+    const printed = /`(fy agenda doc put [^\s`]+ --file f --still-true [^\s`]+)`/u.exec(words)?.[1] ?? '';
     expect(printed).not.toBe('');
     const again = await daemon.fy(
       'fx-lead',
@@ -259,7 +259,7 @@ describe('the start text, with the real CLI and a real daemon', () => {
   });
 
   it('tells a ferret with no topic of its own how to make one', async () => {
-    const quiet = await bootRealDaemon([{ id: 'fx-new', mode: 'auto' }]);
+    const quiet = await bootRealDaemon([{ id: 'fx-new', mode: 'auto' }], {}, { workOn: true });
     try {
       const ran = await quiet.fy('fx-new', ['topic', 'ls']);
       expect(ran.code).toBe(0);

@@ -30,6 +30,12 @@ const STATES: readonly { readonly id: SearchState; readonly label: string }[] = 
   { id: 'closed', label: 'Closed' },
 ];
 
+/** What the box says it searches: only what this machine has switched on. */
+const boxWords = (topicsOff: boolean, tasksOff: boolean): string => {
+  const kinds = ['agendas', ...(topicsOff ? [] : ['topics']), ...(tasksOff ? [] : ['tasks'])];
+  return `Search ${kinds.length === 1 ? kinds[0] : `${kinds.slice(0, -1).join(', ')} and ${kinds.at(-1)}`}`;
+};
+
 /** What a tap on a result opens. */
 export type SearchOpen =
   | { readonly kind: 'ask'; readonly ask: string; readonly ferret: string }
@@ -42,6 +48,7 @@ export function PlaceSearch({
   client,
   topics,
   topicsOff = false,
+  tasksOff = false,
   onOpen,
   children,
 }: {
@@ -50,13 +57,16 @@ export function PlaceSearch({
   readonly topics: readonly { readonly id: string; readonly title: string }[];
   /** Topics are switched off on this machine: the box does not speak of them. */
   readonly topicsOff?: boolean;
+  /** Tasks are switched off on this machine: the box does not speak of them, and asks for none. */
+  readonly tasksOff?: boolean;
   readonly onOpen: (target: SearchOpen) => void;
   /** The place's own list: shown while the box is empty. */
   readonly children: ReactNode;
 }) {
   const { search, view } = usePlacesSearch(client);
   const [text, setText] = useState('');
-  const [kind, setKind] = useState<SearchKind>('any');
+  const [picked, setKind] = useState<SearchKind>('any');
+  const kind = tasksOff ? 'ask' : picked;
   const [state, setState] = useState<SearchState>('all');
   const [topic, setTopic] = useState<string | undefined>();
   const filters: SearchFilters = { kind, state, ...(topic === undefined ? {} : { topic }) };
@@ -71,18 +81,20 @@ export function PlaceSearch({
           className="fy-places__input"
           maxLength={PLACES_SEARCH_MAX_LENGTH}
           onChange={event => setText(event.target.value)}
-          placeholder={topicsOff ? 'Search agendas and tasks' : 'Search agendas, topics and tasks'}
+          placeholder={boxWords(topicsOff, tasksOff)}
           type="search"
           value={text}
         />
         {searching ? (
           <div className="fy-places__filters" data-search-filters="">
-            <FilterGroup
-              label="Kind"
-              onPick={setKind}
-              options={topicsOff ? KINDS_WITHOUT_TOPICS : KINDS}
-              value={kind}
-            />
+            {tasksOff ? null : (
+              <FilterGroup
+                label="Kind"
+                onPick={setKind}
+                options={topicsOff ? KINDS_WITHOUT_TOPICS : KINDS}
+                value={kind}
+              />
+            )}
             <FilterGroup label="State" onPick={setState} options={STATES} value={state} />
             {topics.length === 0 ? null : (
               <SelectBox
