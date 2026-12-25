@@ -208,7 +208,9 @@ describe('runtime.put', () => {
   });
 
   it('should say a change of profile alone as a change, and a change of login as a move naming both logins', () => {
-    const same = derive(put({ credential: 'claude-a', profile: 'plain' }));
+    const same = derive(
+      put({ name: 'claude-default', create: false, credential: 'claude-a', profile: 'plain', addAnother: true }),
+    );
     should(same.summary).equal('Change runtime claude-default');
   });
 

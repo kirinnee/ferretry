@@ -12,6 +12,7 @@ import {
   type AskPasskey,
   HeldChangeCard,
   HeldChangeSource,
+  heldChangeAct,
   heldChangeCard,
   heldChangeKind,
   EDITED_WORDS,
@@ -178,8 +179,8 @@ describe('the card of one held change', () => {
       },
       pending,
       {
-        askPasskey: async path => {
-          order.push(`passkey ${path}`);
+        askPasskey: async held => {
+          order.push(`passkey ${held.path}`);
           return true;
         },
       },
@@ -205,8 +206,8 @@ describe('the card of one held change', () => {
   it('Refuse asks for no passkey', async () => {
     const asked: string[] = [];
     const w = card(() => ({ path: 'voice.yaml', discarded: true }), pending, {
-      askPasskey: async path => {
-        asked.push(path);
+      askPasskey: async held => {
+        asked.push(held.path);
         return true;
       },
     });
@@ -569,7 +570,10 @@ describe('Allow from a paired device', () => {
   it('asks the shell for the passkey of this machine and this file, then puts the change into effect', async () => {
     const { asked, sent, said } = await allowThrough(async () => true);
     expect(asked).toEqual([
-      [{ daemonId: 'daemon-1' }, { actId: 'loosen-config', act: 'put the change to voice.yaml into effect' }],
+      [
+        { daemonId: 'daemon-1' },
+        { actId: 'loosen-config', act: 'put this change into effect: raises the limit from 5 to 50' },
+      ],
     ]);
     expect(sent).toEqual(['POST /v1/config/confirm']);
     expect(said).toBeUndefined();
@@ -594,5 +598,35 @@ describe('a change whose etag looks like a removal', () => {
     const view = await mount(card(() => ({}), { path: 'limits.yaml', etag: 'absent', changes: ['lifts it'] }).element);
     expect(view.container.textContent ?? '').toContain('A change to limits.yaml');
     await view.unmount();
+  });
+});
+
+describe('the words of the passkey prompt for a held change', () => {
+  const held = (changes: string[]) => ({ ...pending, changes });
+
+  it("says the card's own sentences and no path; an address says the new host first as the daemon wrote it", () => {
+    const act = heldChangeAct(held(['this login would send its key to https://new.example (now https://old.example)']));
+    expect(act).toBe(
+      'put this change into effect: this login would send its key to https://new.example (now https://old.example)',
+    );
+    expect(act).not.toContain('voice.yaml');
+  });
+
+  it('puts two sentences one after the other, a line break inside one taken out', () => {
+    expect(heldChangeAct(held(['raises the limit\nfrom 1 to 2', 'adds the host x']))).toBe(
+      'put this change into effect: raises the limit from 1 to 2 adds the host x',
+    );
+  });
+
+  it('keeps whole sentences up to 256 characters; one that alone is too long is cut with an ellipsis', () => {
+    const second = 'z'.repeat(250);
+    expect(heldChangeAct(held(['first sentence', second]))).toBe('put this change into effect: first sentence');
+    const act = heldChangeAct(held(['a'.repeat(400)]));
+    expect(act.length).toBe(256);
+    expect(act.endsWith('…')).toBe(true);
+  });
+
+  it('never says "exactly": this prompt is not bound to an id', () => {
+    expect(heldChangeAct(held(['x']))).not.toContain('exactly');
   });
 });
