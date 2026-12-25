@@ -355,3 +355,86 @@ describe('screen-only looks between whole ones (a look every 15 s, the whole loo
     expect(await service.look({ id: 'a' }, { pane: 'y' }, T0 + 45_000, false)).toBe(false);
   });
 });
+
+describe('a command put in the background ends the turn it began in', () => {
+  /** Claude Code 2.1.353: a command over 2 minutes goes to the background, the turn ends and the screen says other words (jayde's walk). */
+  const turnScreen = 'running tests\n* Cogitating... (esc to interrupt)';
+  const restScreen = 'Running in the background (1 shell still running)\n> ';
+  const walk = (screenAt: (minute: number) => string, cpu: (minute: number) => number) => {
+    let state: LongState | undefined;
+    const at = (minute: number, phase: string) => {
+      const step = stepLongProcess({
+        state,
+        key: 'pid:1276175',
+        nowMs: T0 + minute * MIN,
+        facts: { cpuSeconds: cpu(minute), screen: screenAt(minute) },
+        argv: 'sleep',
+        declared: false,
+        phase,
+      });
+      state = step.state;
+      return step;
+    };
+    return at;
+  };
+  it('a dead sleep: the baseline is taken again at the turn end, look 1 reads dead and the word comes at look 2 (45 min)', () => {
+    const at = walk(
+      minute => (minute < 2 ? turnScreen : restScreen),
+      () => 1,
+    );
+    at(0, 'working');
+    at(2, 'your-turn');
+    const first = at(15, 'your-turn');
+    expect(first.kind === 'looked' && first.reading).toBe('dead');
+    expect(at(45, 'your-turn').kind).toBe('sure');
+  });
+  it('a command that prints after the turn ended is still real', () => {
+    const at = walk(
+      minute => (minute < 2 ? turnScreen : `compiling module-${String(minute)}\n[${String(minute)}/900] building`),
+      () => 1,
+    );
+    at(0, 'working');
+    at(2, 'your-turn');
+    const first = at(15, 'your-turn');
+    expect(first.kind === 'looked' && first.reading).toBe('real');
+  });
+  it('a command that works at the processor is real, whatever the screen', () => {
+    const at = walk(
+      minute => (minute < 2 ? turnScreen : restScreen),
+      minute => minute * 3,
+    );
+    at(0, 'working');
+    at(2, 'your-turn');
+    const first = at(15, 'your-turn');
+    expect(first.kind === 'looked' && first.reading).toBe('real');
+  });
+  it('the turn state changing AFTER the first look does not take the baseline again', () => {
+    const at = walk(
+      minute => (minute < 20 ? turnScreen : restScreen),
+      () => 1,
+    );
+    at(0, 'working');
+    at(15, 'working');
+    at(16, 'your-turn');
+    const second = at(45, 'your-turn');
+    expect(second.kind === 'looked' && second.reading).toBe('real');
+  });
+});
+
+describe('a command that only waits for something far away', () => {
+  const quiet = () => ({ cpuSeconds: 1, screen: 'waiting for the run to finish\n> ' });
+  it('a program named watch keeps the longer window: nothing is told at 45 minutes, the word comes at 90', () => {
+    const steps = run([0, 30, 90], quiet, 'watch');
+    expect(steps.map(({ step }) => step.kind)).toEqual(['waiting', 'looked', 'sure']);
+  });
+  it('gh (a CI run of an hour is ordinary) has the longer window too: nothing at 45 minutes', () => {
+    const steps = run([0, 30, 90], quiet, 'gh');
+    expect(steps.map(({ step }) => step.kind)).toEqual(['waiting', 'looked', 'sure']);
+  });
+  it('a far wait of an ordinary program (ssh to a slow job) is told at 45 minutes, saying it may only wait elsewhere', () => {
+    const steps = run([0, 15, 45], quiet, 'ssh');
+    const last = steps[2]?.step;
+    expect(steps.map(({ step }) => step.kind)).toEqual(['waiting', 'looked', 'sure']);
+    expect(last?.kind === 'sure' && last.sentence).toContain('it only waits for something elsewhere');
+  });
+});
