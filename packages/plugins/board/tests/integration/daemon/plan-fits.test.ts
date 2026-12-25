@@ -88,6 +88,14 @@ describe('board daemon half: a plan and the open work', () => {
     expect(list?.lines[0]).toContain('Badge colour');
     await world.host.request('POST', `/v1/board/tasks/${id}/stage`, { body: { stage: 'spec' }, ...owner });
 
+    // The same list on request, whole: the command every ferret is told to run (`fy task spec <id> --open-work all`).
+    const again = await world.host.request('GET', `/v1/board/tasks/${id}/spec`, {
+      query: { openWork: 'all' },
+      ...owner,
+    });
+    expect(again.status).toBe(200);
+    expect(again.json<{ openWork: { total: number } }>().openWork.total).toBe(1);
+
     // No section: refused in one answer, with the lines to copy.
     const refused = await world.host.request('PUT', `/v1/board/tasks/${id}/spec`, {
       body: { markdown: plan() },
