@@ -1,7 +1,7 @@
 /** How the one result item of a job meets the board's ports (`lib/work/job-result-service.ts`, docs/board.md "A job ends on one result item"). */
 import { type ApplyingAnswer, type AsksApiV2, ASK_STATES } from '@ferretry/core-asks/contract/v2';
 import { type FerretsApi, FerretIdSchema } from '@ferretry/core-ferrets/contract';
-import type { RepairPressed, Task, TaskId } from '../contract/index.ts';
+import type { ResultRepairTaker, Task, TaskId } from '../contract/index.ts';
 import type { UnreviewedAsks } from './adapters/unreviewed-asks.ts';
 import type { AlertAbout, TranscriptEvent } from './lib/board/index.ts';
 import { GOT_IT, type OwnItem, parsePassEntry, REPAIR_ALL, resultPresses, resultWords } from './lib/work/job-result.ts';
@@ -28,8 +28,8 @@ export interface ResultNeeds {
   readonly tail: (ferret: string, limit: number) => Promise<readonly TranscriptEvent[]>;
   readonly find: Pick<AsksApiV2, 'find' | 'readAgenda'>;
   readonly asks: Pick<UnreviewedAsks, 'raise' | 'state' | 'raisedSince'>;
-  /** Whoever repairs the small notes of a loop's result (Loops, through `board.result-repair`); absent: the press does nothing. */
-  readonly repair?: (task: TaskId, at: number) => Promise<RepairPressed | undefined>;
+  /** Whoever repairs the small notes of a loop's result NOW (Loops, through `board.result-repair`); nobody: the press is not offered. */
+  readonly repairer?: () => ResultRepairTaker | undefined;
   /** A note on the task's own page (its history): where a press that came to nothing says why. */
   readonly note: (task: TaskId, text: string, requestId: string) => Promise<void>;
   readonly topicOf: (task: Task) => Promise<string>;
@@ -86,7 +86,7 @@ export function resultWiring(needs: ResultNeeds) {
       return last?.kind === 'message' ? last.text : undefined;
     },
     repair: async (task, at) =>
-      (await needs.repair?.(task, at)) ?? { kind: 'nothing', why: 'nobody repairs small notes on this machine' },
+      (await needs.repairer?.()?.repair(task, at)) ?? { kind: 'nothing', why: 'nobody repairs small notes on this machine' },
     note: needs.note,
     items: {
       own,
@@ -99,7 +99,7 @@ export function resultWiring(needs: ResultNeeds) {
           about: 'Done',
           ...resultWords(record),
           whereWeAre: `${inWords(record.task)} is finished.`,
-          presses: resultPresses(record),
+          presses: resultPresses(record, needs.repairer?.() !== undefined),
           recommended: GOT_IT,
           why: 'It only wants to be read.',
           after: 'Got it puts this away. Write here if something is not right: its ferret reads it.',
