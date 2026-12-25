@@ -16,6 +16,7 @@ import {
   guardHealthAfter,
   jevWithinBudget,
   recordGuardDecision,
+  recordJevSpend,
   redactTriageSnapshot,
   triageDayFor,
 } from './triage.ts';
@@ -98,6 +99,25 @@ export class WardenStuckAsker {
       ...(judgement.failure === undefined ? {} : { failure: judgement.failure.code }),
     });
     return { verdict, judgement };
+  }
+
+  /** Whether the day's and this hour's dollars still have room for one more call to Jev, and the price a call is charged at. */
+  async room(): Promise<{ readonly open: boolean; readonly usdPerMillionInputTokens: number }> {
+    const config = parseStoredWardenConfig(await this.ports.config.read()).config;
+    const nowMs = this.ports.nowMs();
+    const state = parseWardenRuntimeState(await this.ports.state.read());
+    return {
+      open: jevWithinBudget(triageDayFor(state.triageDay, nowMs), config.caps, nowMs),
+      usdPerMillionInputTokens: config.guard.usdPerMillionInputTokens,
+    };
+  }
+
+  /** Count what a call of ANOTHER asker (the decision API) cost into the same day's dollars. The caller holds the sweep's exclusive section. */
+  async noteSpend(costUsd: number): Promise<void> {
+    if (!(costUsd > 0)) return;
+    const nowMs = this.ports.nowMs();
+    const state = parseWardenRuntimeState(await this.ports.state.read());
+    await this.ports.state.write({ ...state, triageDay: recordJevSpend(triageDayFor(state.triageDay, nowMs), costUsd, nowMs) });
   }
 
   /**

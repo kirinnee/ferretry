@@ -472,6 +472,14 @@ export function recordGuardDecision(
   };
 }
 
+/**
+ * Count what ONE call to Jev cost into today's dollars and this hour's, and nothing else: it is no decision of the Warden's sweep and
+ * no health signal of its guard (the decision API may ask another endpoint). The one stop of the day's amount counts every ask.
+ */
+export function recordJevSpend(today: WardenTriageDay, costUsd: number, nowMs: number): WardenTriageDay {
+  return { ...today, jevUsd: today.jevUsd + costUsd, jevHour: utcHour(nowMs), jevHourUsd: jevUsdThisHour(today, nowMs) + costUsd };
+}
+
 /** Count one act Jev carried out alone into today's counters. */
 export function recordJevAction(today: WardenTriageDay): WardenTriageDay {
   return { ...today, jevActions: (today.jevActions ?? 0) + 1 };
