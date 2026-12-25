@@ -194,6 +194,8 @@ export {
 export { answeredNow, staleAfterGap, useComputerBack } from './home/computer-back.ts';
 export { isOfNow, useAnswersSince } from './home/returned-at.ts';
 export { type JustAsked, type JustAskedRow, useFerretJustAsked, useFerretsAsking } from './home/just-asked.ts';
+/** @public docs/fy-face.md: the made-up ferrets of a face's preview, its tests and the runs that measure it (`face/kit/made-up.ts`). */
+export { MADE_UP_COUNTS, MADE_UP_LAPTOP, MADE_UP_PHONE, type MadeUpView, madeUpWorld } from './face/kit/made-up.ts';
 export { FRAME_SLOTS, isFrameSlot, isSlotName, PANEL_SLOTS, SHELL_ITEMS } from './layout/slots.ts';
 /** @public Layouts' Settings tab reads and writes this device's own layout choice (§5.3: the app's saved data, no route). */
 export { type DeviceLayout, useDeviceLayout, useDeviceViewport } from './shell/use-device-layout.ts';
@@ -609,6 +611,10 @@ export {
   RELAY_MEMBER_DEADLINE_MS,
 } from './connect/member.ts';
 
+// ─── a face (docs/fy-face.md): the one part that draws a ferret's face, in its sealed frame; Conversation's preview and the app's own layer use it ───
+export { FaceFrame, type FaceFrameProps, facePaint } from './face/frame/face-frame.tsx';
+export type { FacePaint } from './face/frame/port.ts';
+
 // ─── plugin loading (docs/plugin-loading.md): the Settings › Plugins page, drawn by Plugin Host's app half ───────────────
 export { PluginsSettings } from './loading/plugins-settings.tsx';
 
@@ -619,3 +625,9 @@ export { usePluginMenuItems } from './hooks/use-plugin-menu.ts';
 
 // ─── the one "this machine is offline" line a settings page shows (the shell draws it over machine pages; a device page draws its own) ───
 export { MachineOfflineLine, useMachineAway, useMachineBack } from './shell/settings-offline-line.tsx';
+
+// ─── a face in the app (docs/fy-face.md, piece 7 lane B): the two presses of the line under a preview, and what a `face.feed` panel tells the app ───
+/** @public docs/fy-face.md: Conversation's button calls `chooseFace` and `undoFace`, from a person's press and nowhere else; its preview line reads `useActiveFace` (is this file the look in use). */
+export { chooseFace, undoFace, useActiveFace } from './face/app/look.ts';
+/** @public docs/fy-face.md: what Ferrets and Asks hand the face's world: no title, no folder, no word a person typed (`face/app/feed.ts`). */
+export { type FaceFeed, type FaceFeedFerret, isFaceFeed } from './face/app/feed.ts';
