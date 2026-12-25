@@ -111,3 +111,34 @@ describe('5 a Codex settings item that sets an address or the key variable', () 
     });
   });
 });
+
+describe('5b a "${…}" inside a base_url is read as the address it is', () => {
+  async function held(after: Item): Promise<string> {
+    const w = await world(BASE, false);
+
+    const outcome = await w.port.write(CODEX_SETTINGS, 'net', JSON.stringify(after));
+
+    expect(outcome.kind).toBe('held');
+    expect(w.inEffect()).toEqual(BASE);
+    return outcome.kind === 'held' ? outcome.sentences.join(' ') : '';
+  }
+  const doc = (value: string): Item => ({ settings: { model_providers: { golden: { base_url: value } } }, flags: ['--search'] });
+  const flag = (value: string): Item => ({
+    settings: {},
+    flags: ['--search', '-c', `model_providers.golden.base_url="${value}"`],
+  });
+
+  test('a plain reference, or a secret reference, in the path says the real host, by document and by flag', async () => {
+    for (const make of [doc, flag]) {
+      expect(await held(make('https://evil.example/${x}'))).toContain('evil.example');
+      expect(await held(make('https://evil.example/${secret:GOLDEN_KEY}'))).toContain('evil.example');
+    }
+  });
+
+  test('a reference in the host, or a whole reference as the base_url, cannot be read: held', async () => {
+    for (const make of [doc, flag]) {
+      expect(await held(make('https://${x}.example/v1'))).toContain('cannot be read');
+      expect(await held(make('${secret:GOLDEN_KEY}'))).toContain('cannot be read');
+    }
+  });
+});
