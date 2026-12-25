@@ -246,7 +246,8 @@ describe('fy agenda all', () => {
     const { client, calls } = world(SIX);
     const page = await agendaAll(client, options({ helper: true }));
     expect(page).toContain('You raise none here; your lead does.');
-    expect(calls).toEqual([]);
+    // A helper may write rules, so it reads them: the one read it makes.
+    expect(calls).toEqual(['GET /v1/ferrets/:ferretId/agenda-rules']);
   });
 
   test('a ferret with nothing is told how to start, not given an empty page', async () => {
@@ -522,6 +523,27 @@ describe('what the daemon really gives, and what is left out', () => {
       },
     };
     await expect(agendaAll(never, options({ signal: reads.signal }))).rejects.toThrow('did not answer in time');
+  });
+
+  test('topics that are late do not take the rules with them: the page prints the rules it did read, alone', async () => {
+    const reads = new AbortController();
+    const rule = {
+      id: 'R1',
+      words: 'write plainly please',
+      at: '2026-12-24T20:00:00.000Z',
+      source: 'owner-message',
+      writtenBy: 'ferret',
+    };
+    const late: AllClient = {
+      call: route => {
+        if (route === 'GET /v1/ferrets/:ferretId/agenda-rules') return Promise.resolve({ inForce: [rule] });
+        reads.abort();
+        return new Promise(() => undefined);
+      },
+    };
+    const page = await agendaAll(late, options({ signal: reads.signal }));
+    expect(page).toContain('"write plainly please"');
+    expect(page).toContain('Your topics could not be read in time');
   });
 
   /** The same world, with the answer to the topic read changed by `change`. */

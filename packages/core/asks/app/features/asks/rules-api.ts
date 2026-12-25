@@ -7,7 +7,8 @@
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { z } from 'zod';
 
-export type RulesClient = Pick<PluginClient, 'call'>;
+/** `subscribe` is for one thing: the panel reads the rules again when the ferret's asks change (`AsksChangedV2`). */
+export type RulesClient = Pick<PluginClient, 'call' | 'subscribe'>;
 
 const RULES_ROUTE = 'GET /v1/ferrets/:ferretId/agenda-rules';
 const CHANGE_ROUTE = 'POST /v1/ferrets/:ferretId/agenda-rules';

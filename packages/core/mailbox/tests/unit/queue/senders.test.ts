@@ -59,6 +59,21 @@ describe('the producers that put a message in the queue', () => {
     should(queued.sender).equal('daemon');
   });
 
+  it('should say which part of Ferretry sends in the owner’s name, and keep it the owner’s lane', async () => {
+    for (const feature of ['Board', 'Asks', 'Lessons', 'Writing']) {
+      const queued = await queuedFrom({ by: { kind: 'owner', feature }, unnamedAgent: false });
+
+      should(queued).eql({ by: { kind: 'owner', feature }, sender: 'human' });
+    }
+  });
+
+  it('should not name the owner speaking: no feature, no name', async () => {
+    should(await queuedFrom({ by: { kind: 'owner' }, unnamedAgent: false })).eql({
+      by: { kind: 'owner' },
+      sender: 'human',
+    });
+  });
+
   it('should leave the owner’s own words the owner’s', async () => {
     const queued = await queuedFrom({ unnamedAgent: false });
 

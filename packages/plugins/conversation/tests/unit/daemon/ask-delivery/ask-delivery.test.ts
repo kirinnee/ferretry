@@ -22,7 +22,21 @@ describe('B3 R-0334 ask.delivery:ferret over Conversation', () => {
   test('types the answer as a queued, non-interrupting message under its send id, as the owner', async () => {
     const { api, sent } = apiOf();
     await askDeliveryOf(api).send(FERRET, 'yes, go', 'send-1');
-    expect(sent).toEqual([[FERRET, { kind: 'owner' }, { message: 'yes, go', sendId: 'send-1' }]]);
+    // Asks names itself: the delivery's words ("[answer to ^A5 …]") are not what the owner typed.
+    expect(sent).toEqual([[FERRET, { kind: 'owner', feature: 'Asks' }, { message: 'yes, go', sendId: 'send-1' }]]);
+  });
+
+  test('a ferret that is stopped is not started by an answer that asks to hold: nothing is typed, the drainer retries', async () => {
+    const { api, sent } = apiOf();
+    const stopped = async () => true;
+    await expect(askDeliveryOf(api, stopped).send(FERRET, 'x', 's', { holdWhileStopped: true })).rejects.toBeInstanceOf(
+      AskNotTypedError,
+    );
+    expect(sent).toEqual([]);
+    // Without the ask to hold it is sent as it always was, and a running ferret is sent either way.
+    await askDeliveryOf(api, stopped).send(FERRET, 'x', 's');
+    await askDeliveryOf(api, async () => false).send(FERRET, 'y', 't', { holdWhileStopped: true });
+    expect(sent).toHaveLength(2);
   });
 
   test('a draft in the way, or a ferret still starting, is "not typed, retry"', async () => {

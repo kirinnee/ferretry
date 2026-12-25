@@ -30,6 +30,7 @@ import { withTopics } from './lib/retention/topics-archivable.ts';
 import { RequestsService } from './lib/requests/service.ts';
 import { TopicFieldsService } from './lib/topics/fields.ts';
 import { TopicsService, type TopicsServiceDeps } from './lib/topics/service.ts';
+import { ownerAnswerReadsOf, ownerTypedAnswers } from './lib/rules/owner-answers.ts';
 import { RulesService } from './lib/rules/service.ts';
 import { ruleRoutes } from './lib/routes/rule-routes.ts';
 import { requestRoutes } from './lib/routes/request-routes.ts';
@@ -226,13 +227,20 @@ export default implementDaemon(manifest, {
             // A rule that would write a saved secret's value into the owner's page is refused: the vault's redaction says whether the words change when masked.
             holdsSecret: async (words: string) =>
               await kernel.redaction.read(async scope => scope.text(words) !== words),
-            // Read late, so Conversation turned on or off later is followed; unprovided, no rule is confirmed.
+            // What the owner said to a ferret: their typed chat messages (Conversation, read late so it turned on or off later is followed) and
+            // what they typed in an answer on one of its items (Asks' own store). Either read failing throws: nothing is then confirmed.
             ownerSaid: () => {
               const found = hooks.provider(OwnerWordsReads, OWNER_WORDS_KEY);
-              return found === 'unavailable' ? undefined : async (ferret: string) => await found.said(ferret);
+              const asked = ownerAnswerReadsOf(v2.view('asks'));
+              return async (ferret: string) => [
+                ...(found === 'unavailable' ? [] : await found.said(ferret)),
+                ...(await ownerTypedAnswers(ferret, asked)),
+              ];
             },
             notices: {
-              toFerret: async (ferret, text, sendId) => void (await v2.tell('asks', ferret, text, sendId)),
+              // A notice about a rule is not an act of the owner's: it never starts a stopped ferret (it is typed once the ferret runs).
+              toFerret: async (ferret, text, sendId) =>
+                void (await v2.tell('asks', ferret, text, sendId, { holdWhileStopped: true })),
               toOwner: async notice =>
                 void (await v2.raise(
                   'asks',

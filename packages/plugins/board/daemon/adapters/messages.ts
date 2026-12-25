@@ -74,7 +74,11 @@ export class ConversationMessages implements FerretMessenger {
     const to = FerretIdSchema.safeParse(await nudgeTarget(this.helpers, ferret));
     if (!to.success) return;
     try {
-      const sent = await conversation.send(to.data, { kind: 'owner' }, { message, sendId: sendIdOf(key) });
+      const sent = await conversation.send(
+        to.data,
+        { kind: 'owner', feature: 'Board' },
+        { message, sendId: sendIdOf(key) },
+      );
       if (!sent.ok) this.diagnostics.warn(`a board message for ${to.data} was refused: ${sent.error.message}`);
     } catch (error) {
       this.diagnostics.warn(`a board message for ${to.data} was not sent: ${errorText(error)}`);
@@ -108,7 +112,7 @@ export class ConversationMessages implements FerretMessenger {
       }
       const sent = await conversation.send(
         to.data,
-        { kind: 'owner' },
+        { kind: 'owner', feature: 'Board' },
         { message, sendId: reminderSendId(task, fresh) },
       );
       if (!sent.ok) this.diagnostics.warn(`a board reminder for ${to.data} was refused: ${sent.error.message}`);

@@ -2,7 +2,7 @@ import { defineState } from '@ferretry/kernel/contract';
 import { z } from 'zod';
 
 /**
- * THE OWNER'S RULES A FERRET KEEPS (Kirin, 2026-12-24: "stop asking" said once holds for the whole session, and a later rule on the
+ * THE OWNER'S RULES A FERRET KEEPS (the owner, 2026-12-24: "stop asking" said once holds for the whole session, and a later rule on the
  * same subject replaces the older one). A rule is a standing instruction in the owner's own words; it is NOT a work order and NOT a
  * question: those live on tasks, topics and items and are not kept twice. One small file per ferret, `state/asks/rules/<ferret>.json`:
  * no field in ferret.json, no table, no format raise anywhere else.

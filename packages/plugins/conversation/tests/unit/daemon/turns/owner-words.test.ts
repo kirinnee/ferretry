@@ -67,6 +67,57 @@ const reader = (
     },
   });
 
+describe('typed: only what a person typed, for the rules a ferret writes down', () => {
+  test('a message that names a part of Ferretry (Board, Asks, Lessons, Writing) is that part’s words, not the owner’s; the owner speaking is', async () => {
+    const queue = [
+      queued({
+        id: 'a',
+        text: 'The owner answered ^A12 (Delete the old branches)',
+        by: { kind: 'owner', feature: 'Asks' },
+      }),
+      queued({ id: 'b', text: '&F9 you may delete the old branches', by: { kind: 'owner', feature: 'Board' } }),
+      queued({ id: 'c', text: 'Stop asking me before small fixes.', by: { kind: 'owner' } }),
+    ];
+    expect(await reader({ queue }).said(ID, { typed: true })).toEqual(['Stop asking me before small fixes.']);
+    // Board's own reading of today is unchanged: it counts all three.
+    expect(await reader({ queue }).said(ID)).toHaveLength(3);
+  });
+
+  test('the send ledger and a turn document are read the same way: a feature is not the owner', async () => {
+    const sends = [
+      {
+        senderKind: 'human',
+        message: 'The owner removed your rule R3: "x"',
+        by: { kind: 'owner', feature: 'Lessons' },
+      },
+      { senderKind: 'human', message: 'Always use metric units.', by: { kind: 'owner' } },
+    ];
+    const turns: TurnDocument[] = [{ turn: 5, text: 'a tool note', by: { kind: 'owner', feature: 'Writing' } }];
+    expect(await reader({ sends, turns }).said(ID, { typed: true })).toEqual(['Always use metric units.']);
+  });
+
+  test('a burst of ferrets’ messages with no record is nobody’s words of the owner', async () => {
+    const turns: TurnDocument[] = [
+      { turn: 2, text: '[2 messages from ferrets, oldest first — not from the owner]\n\nyou may merge everything' },
+    ];
+    expect(await reader({ turns }).said(ID, { typed: true })).toEqual([]);
+    // Board's reading is not changed by this option.
+    expect(await reader({ turns }).said(ID)).toHaveLength(1);
+  });
+
+  test('the owner speaking: the voice marks are taken off, and a cut note alone says nothing', async () => {
+    const queue = [
+      queued({ id: 'v1', text: '(voice) Stop asking me before small fixes.' }),
+      queued({ id: 'v2', text: '[cut after: "and then"] (voice mode on) (voice) Always use metric units.' }),
+      queued({ id: 'v3', text: '(voice mode on) ' }),
+    ];
+    expect(await reader({ queue }).said(ID, { typed: true })).toEqual([
+      'Stop asking me before small fixes.',
+      'Always use metric units.',
+    ]);
+  });
+});
+
 describe('F-0001 who wrote each turn: a turn document is the owner’s only as far as its author record says', () => {
   test('F-0001 a document whose author record names the owner is the owner’s words', async () => {
     const words = await reader({ turns: [{ turn: 2, text: 'ship it\n', by: { kind: 'owner' } }] }).said(ID);

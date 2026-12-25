@@ -54,3 +54,16 @@ it before trusting a new version.
 
 The page `fy agenda all` hands over after a compaction also holds the owner's rules first (`docs/agenda.md`, "The owner's rules a
 ferret keeps"): they are never the part the 8 KB limit cuts, and a daemon without the route gives the page as it was.
+
+## The texts after a compaction name the owner's rules
+
+The three texts a ferret reads after it loses its context (the summary request, the re-read list and the page the hook prints) name the
+owner's standing rules beside its topics and items, so a ferret that holds a rule and no topic still knows to look:
+
+- **The summary is asked to keep them**: "the rules in force from the owner (their ids and words)" sits in the keep text, and the re-read sentence
+  says the ferret will read "the agenda, the rules and the owed messages" again.
+- **The re-read list** (Codex always; Claude when the page cannot be had) names `fy agenda all`, which prints the rules first, and
+  `fy agenda rules` for the rules alone.
+- **The page** (Claude) opens its third item with "Your rules, topics and open agenda items are printed below".
+
+What the page prints when the topics are late is not in this text: `fy agenda all` itself decides it (`packages/core/asks/cli/lib/all.ts`).

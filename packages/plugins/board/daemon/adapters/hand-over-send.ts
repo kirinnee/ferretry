@@ -58,7 +58,7 @@ export class HandOverSender implements HandOver {
     if (api === undefined) return { fate: 'unknown' };
     if (!id.success) return { fate: 'exhausted' };
     try {
-      const sent = await api.send(id.data, { kind: 'owner' }, { message, sendId: sendIdOf(key) });
+      const sent = await api.send(id.data, { kind: 'owner', feature: 'Board' }, { message, sendId: sendIdOf(key) });
       if (!sent.ok && sent.error.code === 'not_found') return { fate: 'exhausted' };
     } catch (error) {
       this.diagnostics.warn(`a hand-over for ${ferret} was not sent: ${wordsOf(error)}`);

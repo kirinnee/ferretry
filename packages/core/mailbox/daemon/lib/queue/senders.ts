@@ -15,6 +15,8 @@ export interface SenderFlags {
   readonly terminals?: true | undefined;
   /** The session monitor is waking a ferret whose declared wait ended. */
   readonly monitor?: true | undefined;
+  /** Who the request says it is: a part of Ferretry sending in the owner's name (`{ kind: 'owner', feature }`) is a person's send that says so. */
+  readonly by?: { readonly kind: string; readonly feature?: string | undefined } | undefined;
   /** An agent's credential that names no ferret: the daemon's, never a person's. */
   readonly unnamedAgent: boolean;
 }
@@ -39,7 +41,10 @@ export class Senders {
    */
   private readonly unnamed: QueueingSends;
 
-  constructor(ports: QueueingSendsPorts) {
+  /** The owner's lane for each part of Ferretry that sends in the owner's name (Board, Asks…): the same lane, its author named. */
+  private readonly named = new Map<string, QueueingSends>();
+
+  constructor(private readonly ports: QueueingSendsPorts) {
     this.owner = new QueueingSends(ports, 'human');
     this.warden = new QueueingSends(ports, 'daemon', 'Warden');
     this.agenda = new QueueingSends(ports, 'daemon', 'Agenda');
@@ -58,6 +63,11 @@ export class Senders {
     if (flags.monitor === true) return this.monitor;
     if (flags.terminals === true) return this.terminals;
     if (flags.notice === true) return this.notice;
-    return flags.unnamedAgent ? this.unnamed : this.owner;
+    if (flags.unnamedAgent) return this.unnamed;
+    const feature = flags.by?.kind === 'owner' ? flags.by.feature : undefined;
+    if (feature === undefined) return this.owner;
+    const known = this.named.get(feature) ?? new QueueingSends(this.ports, 'human', feature);
+    this.named.set(feature, known);
+    return known;
   }
 }

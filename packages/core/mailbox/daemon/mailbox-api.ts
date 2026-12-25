@@ -93,6 +93,10 @@ export function sendApi({
             ...(caller.kind === 'warden'
               ? { warden: true as const, ...(caller.delivery === 'live-lead' ? { liveLead: true as const } : {}) }
               : {}),
+            // A part of Ferretry sending in the owner's name says so: the ledger and the queue then record who it was.
+            ...(caller.kind === 'owner' && caller.feature !== undefined
+              ? { by: { kind: 'owner' as const, feature: caller.feature } }
+              : {}),
             ...(caller.kind === 'agenda' ? { agenda: true as const } : {}),
             ...(caller.kind === 'loops' ? { loops: true as const } : {}),
             // Terminals' one notice rides the daemon-notice path (the failed-send notice's), recorded as the daemon's and chipped Terminals.

@@ -25,6 +25,8 @@ export const retryAfterMs = (attempts: number): number =>
 interface Delivered {
   readonly ferret: string;
   readonly text: string;
+  /** A notice that must not start a stopped ferret (see `AskSendOptions`). */
+  readonly hold?: true;
 }
 
 /**
@@ -66,7 +68,9 @@ export class OutboxDrainer {
       return false;
     }
     try {
-      await delivery.send(target.ferret, target.text, effect.effectId);
+      if (target.hold === true)
+        await delivery.send(target.ferret, target.text, effect.effectId, { holdWhileStopped: true });
+      else await delivery.send(target.ferret, target.text, effect.effectId);
     } catch (error) {
       if (!(error instanceof AskNotTypedError)) warn(`asks: delivering ${effect.effectId} failed: ${String(error)}`);
       await this.#release(effect, nowMs() + retryAfterMs(effect.attempts));

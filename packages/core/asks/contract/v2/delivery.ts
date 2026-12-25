@@ -29,12 +29,20 @@ export type AskReceipt =
  * Conversation's, so Conversation provides it under `ask.delivery:ferret`. Unprovided, answers stay held in the
  * ferret's outbox exactly as when nothing could be typed.
  */
+/**
+ * How one send differs from an owner's answer. `holdWhileStopped`: a notice, not an act of the owner's: while the ferret is stopped it must NOT be
+ * started by it (reject with {@link AskNotTypedError}: the drainer tries again later and types it once the ferret runs).
+ */
+export interface AskSendOptions {
+  readonly holdWhileStopped?: true;
+}
+
 export interface AskDelivery {
   /**
    * Resolves once the send path has ACCEPTED the message — not once it arrived. Rejects with {@link AskNotTypedError}
    * when nothing was typed and it may be tried again, and with any other error when the send was refused outright.
    */
-  send(ferret: string, message: string, sendId: string): Promise<void>;
+  send(ferret: string, message: string, sendId: string, options?: AskSendOptions): Promise<void>;
   /** Read before anything is typed; absent, the composer is taken as empty. */
   composer?(ferret: string): Promise<AskComposerState>;
   /** Delivered only when the transcript holds it; absent, an accepted send counts as delivered. */

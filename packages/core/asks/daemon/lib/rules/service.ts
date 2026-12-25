@@ -17,7 +17,7 @@ import { changedByOwnerText, ferretChangedNotice, removedByOwnerText, type RuleN
 export class RuleRefusal extends Error {
   constructor(
     message: string,
-    readonly status: 400 | 403 | 404 | 409 | 503,
+    readonly status: 400 | 403 | 404 | 409 | 429 | 503,
   ) {
     super(message);
   }
@@ -29,12 +29,25 @@ export type RuleActor = 'ferret' | 'owner';
 /** The same words again, spaces and capitals ignored. */
 const normal = (words: string): string => words.toLowerCase().replaceAll(/\s+/gu, ' ').trim();
 
-/** Control, line and paragraph separators, bidi and zero-width characters: words are data, never a second line or a heading. */
-const HIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+/**
+ * Words are data, never a second line or a heading: no control, format, private-use or unassigned character, no line or paragraph
+ * separator, nothing that renders as nothing (the empty braille cell, Hangul fillers, every default-ignorable one) and no blank but the plain space.
+ */
+const HIDDEN =
+  /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800\u3164\uFFA0]|(?!\u0020)\p{Zs}/u;
+
+/** The most changes a ferret makes to its rules in an hour: a ferret in a loop must not push the ended rules out of the record. */
+const FERRET_CHANGES_PER_HOUR = 20;
+
+/** The words as stored: one line, single spaces, and no `"` (a `"` inside the words would end the quote they are shown in). */
+const cleaned = (words: string): string => words.trim().replaceAll(/\s+/gu, ' ').replaceAll('"', "'");
 
 /** The sentence for words that hold a key or secret: the rule says what to do, never the value. */
 const SECRET_REFUSAL =
   'a rule cannot hold a key or secret: say what to do and name the secret, never its value (the vault holds the value)';
+
+const UNREADABLE_FILE =
+  'the rules file could not be read (it is damaged, or newer than this program) and was left as it is';
 
 const TOO_LONG = `a rule is one sentence, ${String(RULE_MAX_CHARACTERS)} characters at most: the owner's own words, only the part that is the rule`;
 
@@ -44,7 +57,7 @@ const inForceOf = (file: RulesFile): Rule[] => file.rules.filter(rule => rule.en
 export class RulesService {
   constructor(
     private readonly deps: {
-      readonly state: Pick<StatePort, 'read' | 'update'>;
+      readonly state: Pick<StatePort, 'read' | 'update' | 'version'>;
       readonly now: () => string;
       /** Who is told when a rule changes. Absent: nobody (a bare rig). A failed notice never undoes the change. */
       readonly notices?: RuleNotices;
@@ -59,6 +72,8 @@ export class RulesService {
   async read(ferret: string, all: boolean): Promise<RulesRead> {
     const read = await this.deps.state.read(AsksRulesFile, ferret);
     if (!read.ok) return { inForce: [], damaged: read.error.sentence };
+    // The real state port answers a damaged or newer file (`narrower`) with NO value and no error: a file that is there but gives nothing is said.
+    if (read.value === undefined && (await this.fileIsThere(ferret))) return { inForce: [], damaged: UNREADABLE_FILE };
     const file = read.value ?? { last: 0, rules: [] };
     return {
       inForce: inForceOf(file),
@@ -72,7 +87,7 @@ export class RulesService {
     if (action.action !== 'drop') {
       if (HIDDEN.test(action.words))
         throw new RuleRefusal('a rule is one plain line: no line break, control or invisible character', 400);
-      const words = action.words.trim().replaceAll(/\s+/gu, ' ');
+      const words = cleaned(action.words);
       if (words === '') throw new RuleRefusal('a rule needs its words', 400);
       if (words.length > RULE_MAX_CHARACTERS) throw new RuleRefusal(TOO_LONG, 400);
     }
@@ -88,10 +103,26 @@ export class RulesService {
         const file: RulesFile = current ?? { last: 0, rules: [] };
         const inForce = inForceOf(file);
         const at = this.deps.now();
+        // Checked after the plain refusals (unknown id, a full list, the owner's rule): they say more.
+        const tooMany = (): boolean => {
+          if (by !== 'ferret' || changesInTheLastHour(file, at) < FERRET_CHANGES_PER_HOUR) return false;
+          outcome.refusal = new RuleRefusal(
+            `a ferret may change its rules ${String(FERRET_CHANGES_PER_HOUR)} times an hour: wait, or ask the owner on the agenda`,
+            429,
+          );
+          return true;
+        };
         if (action.action === 'add') {
-          const words = action.words.trim().replaceAll(/\s+/gu, ' ');
+          const words = cleaned(action.words);
           const twin = inForce.find(rule => normal(rule.words) === normal(words));
           if (twin !== undefined) {
+            // The same words again, now in the owner's own message: the note is raised to the owner's word (same id, nothing new).
+            if (twin.source === 'ferret-note' && twin.writtenBy === 'ferret' && source === 'owner-message') {
+              const raised: Rule = { ...twin, source: 'owner-message' };
+              const next: RulesFile = { ...file, rules: file.rules.map(rule => (rule.id === twin.id ? raised : rule)) };
+              outcome.done = { rule: raised, same: true, inForce: inForceOf(next) };
+              return next;
+            }
             outcome.done = { rule: twin, same: true, inForce };
             return current ?? file;
           }
@@ -102,6 +133,7 @@ export class RulesService {
             );
             return current ?? file;
           }
+          if (tooMany()) return current ?? file;
           const rule: Rule = {
             id: `R${String(file.last + 1)}`,
             words,
@@ -125,6 +157,19 @@ export class RulesService {
           );
           return current ?? file;
         }
+        if (
+          by === 'ferret' &&
+          action.action === 'replace' &&
+          target.source === 'owner-message' &&
+          source !== 'owner-message'
+        ) {
+          outcome.refusal = new RuleRefusal(
+            `${target.id} stands in the owner's own words: replace it only with their newer words, or add yours as your own note`,
+            409,
+          );
+          return current ?? file;
+        }
+        if (tooMany()) return current ?? file;
         outcome.before = target;
         const ended = { endedAt: at, endedBy: by } as const;
         if (action.action === 'drop') {
@@ -137,7 +182,7 @@ export class RulesService {
           outcome.done = { rule: next.rules.find(rule => rule.id === target.id) as Rule, inForce: inForceOf(next) };
           return next;
         }
-        const words = action.words.trim().replaceAll(/\s+/gu, ' ');
+        const words = cleaned(action.words);
         const fresh: Rule = {
           id: `R${String(file.last + 1)}`,
           words,
@@ -162,6 +207,14 @@ export class RulesService {
     if (outcome.done === undefined) throw new RuleRefusal('the rule could not be written', 503);
     await this.told(ferret, by, action.action, outcome.done, outcome.before);
     return outcome.done;
+  }
+
+  private async fileIsThere(ferret: string): Promise<boolean> {
+    try {
+      return (await this.deps.state.version(AsksRulesFile, ferret)) !== undefined;
+    } catch {
+      return true;
+    }
   }
 
   /** A check that fails refuses the rule (fail closed): the owner's words are not worth a leaked value. */
@@ -219,6 +272,19 @@ export class RulesService {
       this.deps.warn?.(`a rule notice could not be delivered (${String(error)}); the change stands`);
     }
   }
+}
+
+/** How many changes the ferret itself made in the hour before `now`: rules it wrote (an add or a replace) and rules it dropped. */
+function changesInTheLastHour(file: RulesFile, now: string): number {
+  const since = Date.parse(now) - 3_600_000;
+  if (Number.isNaN(since)) return 0;
+  const recent = (stamp: string | undefined): boolean => stamp !== undefined && Date.parse(stamp) >= since;
+  // Two counts, not one filter: a rule the ferret wrote and then dropped is two changes.
+  const written = file.rules.filter(rule => rule.writtenBy === 'ferret' && recent(rule.at)).length;
+  const dropped = file.rules.filter(
+    rule => rule.dropped === true && rule.endedBy === 'ferret' && recent(rule.endedAt),
+  ).length;
+  return written + dropped;
 }
 
 /** The newest {@link RULES_ENDED_KEPT} ended rules stay; every one in force stays. */

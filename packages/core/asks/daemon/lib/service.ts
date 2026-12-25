@@ -347,7 +347,7 @@ export class AsksService {
         this.child(ref, which, query)) as AsksApiV2['child'],
     };
     return this.#deps.tellers.has(caller)
-      ? { ...api, tell: (ferret, text, sendId) => this.tell(caller, ferret, text, sendId) }
+      ? { ...api, tell: (ferret, text, sendId, options) => this.tell(caller, ferret, text, sendId, options) }
       : api;
   }
 
@@ -1021,13 +1021,25 @@ export class AsksService {
     return found;
   }
 
-  async tell(caller: string, ferret: string, text: string, sendId: string): Promise<'queued' | 'known'> {
+  async tell(
+    caller: string,
+    ferret: string,
+    text: string,
+    sendId: string,
+    options?: { readonly holdWhileStopped?: true },
+  ): Promise<'queued' | 'known'> {
     const digest = digestOf('tell', [ferret, text]);
     const done = unwrap(
       await this.#deps.store.commit({
         request: { caller, requestId: `tell:${sendId}`, digest, result: '"queued"' },
         statements: [],
-        outbox: [{ effectId: `tell:${caller}:${sendId}`, kind: 'deliver', payload: JSON.stringify({ ferret, text }) }],
+        outbox: [
+          {
+            effectId: `tell:${caller}:${sendId}`,
+            kind: 'deliver',
+            payload: JSON.stringify({ ferret, text, ...(options?.holdWhileStopped === true ? { hold: true } : {}) }),
+          },
+        ],
       }),
     );
     return done.replayed ? 'known' : 'queued';

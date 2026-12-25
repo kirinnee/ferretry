@@ -59,7 +59,8 @@ describe('the hand-over message of a unit’s next step: a thin port over the Ma
     expect(calls.sends[0]?.id).toBe(FERRET);
     expect(calls.sends[0]?.request.sendId).toBe(sendIdOf(KEY));
     expect(calls.sends[0]?.request.message).toBe('take F5');
-    expect(calls.sends[0]?.caller).toEqual({ kind: 'owner' });
+    // The Board names itself: its words are the Board's, never the owner's.
+    expect(calls.sends[0]?.caller).toEqual({ kind: 'owner', feature: 'Board' });
   });
 
   test('reads the fate Ferrets recorded: delivered ends it, accepted and queued are pending, none is none', async () => {

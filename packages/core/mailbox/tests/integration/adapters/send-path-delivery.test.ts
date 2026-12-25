@@ -12,6 +12,7 @@ import type { QueueDelivery } from '../../../daemon/lib/queue/deliverer.ts';
 import { SessionSendError } from '../../../daemon/lib/delivery/mounts/session-send.ts';
 import type { LedgerRecord, QueuedMessage, SendResult, SendTarget } from '../../../contract/index.ts';
 import { NOT_READY_SENTENCES, UnreadableComposer } from '../../../contract/lib/send/harness-seam.ts';
+import { typingSenderOf } from '../../../contract/lib/queue/delivery.ts';
 import { parseSessionId } from '../../../contract/index.ts';
 import { at } from '../../support/instant.ts';
 
@@ -314,6 +315,21 @@ describe('typedRequestOf', () => {
     should(wake).containEql({ notice: true, monitor: true });
     should(board).containEql({ notice: true });
     should(board).not.have.property('monitor');
+  });
+
+  it('should carry the part of Ferretry that sent in the owner’s name, and leave the owner speaking unnamed', () => {
+    const board = typedRequestOf(one(message({ sender: 'human', by: { kind: 'owner', feature: 'Board' } })));
+    const own = typedRequestOf(one(message({ sender: 'human', by: { kind: 'owner' } })));
+
+    should(board).containEql({ by: { kind: 'owner', feature: 'Board' } });
+    should(board).not.have.property('notice');
+    should(own).not.have.property('by');
+  });
+
+  it('should hold a part of Ferretry sending in the owner’s name to the person’s typing rule, and a daemon’s to the daemon’s', () => {
+    should(typingSenderOf({ by: { kind: 'owner', feature: 'Asks' } })).equal('human');
+    should(typingSenderOf({ by: { kind: 'ferretry', feature: 'Board' } })).equal('daemon');
+    should(typingSenderOf({})).equal('human');
   });
 
   it('should keep a Terminals notice’s chip, as a notice that never names a ferret', () => {

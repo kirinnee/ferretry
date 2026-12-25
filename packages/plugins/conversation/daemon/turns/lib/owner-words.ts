@@ -1,4 +1,5 @@
 import type { QueueAuthor, QueuedMessage } from '@ferretry/core-mailbox/contract';
+import { readVoiceMessage } from '../../../contract/voice-markers.ts';
 import type { SessionId } from '../../seams/ferret-id.ts';
 import type { SendRecord } from '../../seams/ledger-types.ts';
 
@@ -28,6 +29,9 @@ export const NO_TURN_DOCUMENTS: TurnDocuments = { list: async () => [] };
 
 /** The first line of a ferret's message, as it is wrapped for the agent: everything under it is the ferret's. */
 const FROM_FERRET = /^\[(?:message|reply|question) from ferret\b/u;
+
+/** A burst of ferrets' messages, as the mailbox heads it: "[2 messages from ferrets, oldest first …". */
+const FROM_FERRETS_BURST = /^\[\d+ messages? from ferrets?\b/u;
 
 /**
  * The first lines that mark a paragraph as Ferretry's own notice when nothing recorded who sent it: the board's, the
@@ -63,17 +67,37 @@ export const ownerPartOf = (text: string): string | null => {
   return kept.length === 0 ? null : kept.join('\n\n').trim();
 };
 
-/** What of a message is the owner's: all of it when the record says they sent it, else {@link ownerPartOf}. */
-const ownerPart = (by: QueueAuthor | undefined, text: string): string | null =>
-  by === undefined ? ownerPartOf(text) : by.kind === 'owner' ? text : null;
+/**
+ * What of a message is the owner's: all of it when the record says they sent it, else {@link ownerPartOf}.
+ * `typed` is the stricter reading the rules a ferret writes down are checked against: only what a person TYPED. A send that names a
+ * part of Ferretry (`by.feature`: Board, Asks, Lessons, Writing) is that part's words, not the owner's, and so is a burst of ferrets'
+ * messages no record heads; the owner speaking (Voice names none) keeps the words only, its marks off.
+ */
+const ownerPart = (by: QueueAuthor | undefined, text: string, typed = false): string | null => {
+  if (typed) {
+    if (by !== undefined && (by.kind !== 'owner' || by.feature !== undefined)) return null;
+    if (FROM_FERRETS_BURST.test(firstLine(text))) return null;
+    const part = by === undefined ? ownerPartOf(text) : text;
+    if (part === null) return null;
+    const spoken = readVoiceMessage(part);
+    const words = (spoken === null ? part : spoken.words).trim();
+    return words === '' ? null : words;
+  }
+  return by === undefined ? ownerPartOf(text) : by.kind === 'owner' ? text : null;
+};
 
 /** A person's message in the queue (one a ferret or Ferretry sent says so), as far as it is the owner's. */
-const queuedByOwner = (message: QueuedMessage): string | null =>
-  message.sender === 'human' ? ownerPart(message.by, message.text) : null;
+const queuedByOwner = (message: QueuedMessage, typed = false): string | null =>
+  message.sender === 'human' ? ownerPart(message.by, message.text, typed) : null;
 
 /** A person's send (no sending ferret; a ferret's or Ferretry's says so), as far as it is the owner's. */
-const sentByOwner = (record: Pick<SendRecord, 'senderKind' | 'from' | 'by' | 'message'>): string | null =>
-  (record.senderKind ?? 'human') === 'human' && record.from === undefined ? ownerPart(record.by, record.message) : null;
+const sentByOwner = (
+  record: Pick<SendRecord, 'senderKind' | 'from' | 'by' | 'message'>,
+  typed = false,
+): string | null =>
+  (record.senderKind ?? 'human') === 'human' && record.from === undefined
+    ? ownerPart(record.by, record.message, typed)
+    : null;
 
 export interface OwnerWordsSources {
   readonly queue: { list(id: SessionId): Promise<readonly QueuedMessage[]> };
@@ -106,11 +130,14 @@ export interface OwnerWordsSources {
 export class OwnerWordsReader {
   constructor(private readonly sources: OwnerWordsSources) {}
 
-  async said(id: SessionId, { strict = false }: { readonly strict?: boolean } = {}): Promise<readonly string[]> {
+  async said(
+    id: SessionId,
+    { strict = false, typed = false }: { readonly strict?: boolean; readonly typed?: boolean } = {},
+  ): Promise<readonly string[]> {
     const words: string[] = [];
     try {
       for (const message of await this.sources.queue.list(id)) {
-        const part = queuedByOwner(message);
+        const part = queuedByOwner(message, typed);
         if (part !== null) words.push(part);
       }
     } catch (error) {
@@ -122,7 +149,7 @@ export class OwnerWordsReader {
     try {
       for (const record of await this.sources.sends.list(id)) {
         if (record.turn !== undefined) accounted.add(record.turn);
-        const part = sentByOwner(record);
+        const part = sentByOwner(record, typed);
         if (part !== null) words.push(part);
       }
     } catch (error) {
@@ -134,7 +161,7 @@ export class OwnerWordsReader {
       const documents = [...(await this.sources.turns.list(id, { strict }))].sort((a, b) => a.turn - b.turn);
       for (const document of documents) {
         if (accounted.has(document.turn) || (document.turn === 1 && fromFerret)) continue;
-        const part = ownerPart(document.by, document.text.trimEnd());
+        const part = ownerPart(document.by, document.text.trimEnd(), typed);
         if (part !== null) words.push(part);
       }
     } catch (error) {

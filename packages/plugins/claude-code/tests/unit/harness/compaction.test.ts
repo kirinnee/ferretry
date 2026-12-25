@@ -1,5 +1,6 @@
 import { describe, it } from 'bun:test';
 import { join } from 'node:path';
+import { compactionPageTemplate } from '@ferretry/core-ferrets/contract';
 import should from 'should';
 import { fixedLayer } from '../../../daemon/lib/harness/fixed-layer.ts';
 import {
@@ -79,6 +80,12 @@ describe('the compaction hooks in the fixed layer', () => {
     should(CLAUDE_COMPACTION_HOOKS.SessionStart).have.length(1);
   });
 
+  it('holds no quote, backslash or stray percent sign: the Claude hook prints these lines through a single-quoted printf', () => {
+    const page = compactionPageTemplate();
+    for (const line of [...CLAUDE_REABSORB_LINES, ...CLAUDE_KEEP_LINES, ...page.before, ...page.after])
+      should(line.replaceAll('%s', '')).not.match(/['\\%]/u);
+  });
+
   it('names only verbs the 5.0 manifests declare, and exactly the ones it should', async () => {
     const declared = await declaredVerbs();
     for (const real of [
@@ -86,6 +93,7 @@ describe('the compaction hooks in the fixed layer', () => {
       'board status',
       'agenda all',
       'agenda ls',
+      'agenda rules',
       'agenda show',
       'topic ls',
       'topic show',
@@ -101,6 +109,7 @@ describe('the compaction hooks in the fixed layer', () => {
     should(found).eql([
       'agenda all',
       'agenda ls',
+      'agenda rules',
       'agenda show',
       'logs',
       'reply',

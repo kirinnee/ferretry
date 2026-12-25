@@ -156,7 +156,9 @@ export function typedRequestOf(delivery: QueueDelivery): QueuedSend {
                 : { notice: true as const }),
           ...(feature === 'Monitor' ? { monitor: true as const } : {}),
         }
-      : {}),
+      : first?.sender === 'human' && first.by?.kind === 'owner' && first.by.feature !== undefined
+        ? { by: first.by }
+        : {}),
   };
 }
 

@@ -35,6 +35,8 @@ const line = (rule: Rule): string =>
 const COMPARE =
   'Same subject as an older one? `fy agenda rule replace <id> "<words>"`; two that clash and it is not clear which wins: ask on the agenda.';
 const HOLDS = 'It holds for this session; your helpers do not see it: tell them.';
+const NOTE_ONLY =
+  'Kept as your own note, NOT confirmed by the owner: these words are not one whole sentence the owner sent you. If the owner said it, write their sentence exactly, whole; an own note allows nothing.';
 
 /** `fy agenda rule add|replace|drop` and `fy agenda rules`: what the daemon decided, said back in plain words. */
 export class RulesController {
@@ -61,6 +63,7 @@ export class RulesController {
         done.same === true ? `Already in force as ${rule.id}: nothing new was made.` : `Rule ${rule.id} written down.`,
         `Rules in force now (${String(done.inForce.length)}):`,
         ...done.inForce.map(each => `  ${line(each)}`),
+        ...(rule.source === 'ferret-note' && rule.writtenBy === 'ferret' ? [NOTE_ONLY] : []),
         COMPARE,
         HOLDS,
         '',
@@ -70,9 +73,11 @@ export class RulesController {
 
   async replace(id: string, words: string): Promise<void> {
     const done = await this.send({ action: 'replace', id, words });
+    const fresh = done.rule as Rule;
     this.io.out(
       [
-        `${id} is replaced by ${(done.rule as Rule).id}; only the new one is in force.`,
+        `${id} is replaced by ${fresh.id}; only the new one is in force.`,
+        ...(fresh.source === 'ferret-note' && fresh.writtenBy === 'ferret' ? [NOTE_ONLY] : []),
         `Rules in force now (${String(done.inForce.length)}):`,
         ...done.inForce.map(each => `  ${line(each)}`),
         '',

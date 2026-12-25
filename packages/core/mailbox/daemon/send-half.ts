@@ -1037,6 +1037,9 @@ export function buildSendHalf(deps: SendHalfDeps) {
       ferret,
       text,
       ferretryAuthor(request) ??
+        (request.by?.kind === 'owner' && request.by.feature !== undefined
+          ? { kind: 'owner', feature: request.by.feature }
+          : undefined) ??
         (request.senderSessionId === undefined
           ? undefined
           : { kind: 'ferret', ...(fromName === undefined ? {} : { name: fromName }) }),

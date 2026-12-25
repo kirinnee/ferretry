@@ -194,15 +194,17 @@ export default {
           clearSentDraft: sentDraftClearer(built(f.late.drafts, 'shared draft')),
         };
         return {
-          'ask.delivery:ferret': askDeliveryOf(api),
+          'ask.delivery:ferret': askDeliveryOf(api, async ferret => {
+            const id = tryParseSessionId(ferret);
+            return id !== undefined && (await ferrets.get(id))?.state === 'stopped';
+          }),
           // What the owner said to a ferret, for the rules a ferret writes down: strict, so a read that fails throws and nothing is confirmed.
           'ask.owner-words:ferret': {
             said: async (ferret: string): Promise<readonly string[]> => {
               const id = tryParseSessionId(ferret);
               if (id === undefined) throw new Error(`${ferret} is not a ferret id`);
-              const read = await api.ownerWords(id, { strict: true });
-              if (read.ok) return read.value.words;
-              throw new Error(read.error.message);
+              // Typed words only: a send that names a part of Ferretry, a burst of ferrets' messages and the voice marks are not what the owner said.
+              return await ownerWords.said(id, { strict: true, typed: true });
             },
           },
           // Where the Mailbox keeps a ferret's queue and send ledger: the files stay in this plugin's folder.
