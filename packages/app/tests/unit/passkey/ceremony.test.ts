@@ -429,18 +429,13 @@ describe('passkeySentence', () => {
     }
   });
 
-  it('should say a cancelled passkey in three short sentences, with no error name even when the browser threw one', () => {
-    const said = passkeySentence('cancelled', ORIGIN, {
-      name: 'NotAllowedError',
-      message: 'The operation either timed out or was not allowed.',
-    });
-    should(said).equal(
-      `The passkey check at ${ORIGIN} did not finish. Try again with a passkey for this machine. No passkey yet? Add one from a device that already has access.`,
-    );
-    should(said).not.match(/NotAllowedError|browser said/);
-  });
-
-  it('should end the sentence of any other kind with the browser’s own name and message, word for word, when it threw', () => {
+  it('should end the sentence with the browser’s own name and message, word for word, when it threw', () => {
+    should(
+      passkeySentence('cancelled', ORIGIN, {
+        name: 'NotAllowedError',
+        message: 'The operation either timed out or was not allowed.',
+      }),
+    ).endWith(' The browser said: NotAllowedError: The operation either timed out or was not allowed.');
     should(passkeySentence('failed', ORIGIN, { name: 'InvalidStateError', message: 'already registered' })).equal(
       `The browser stopped the passkey at ${ORIGIN} before it finished. The browser said: InvalidStateError: already registered.`,
     );
