@@ -317,7 +317,7 @@ describe('Warden reads the current launch through the composed Ferrets port', ()
     const failed = (await daemonNotices(w.asks)).filter(item => item.key === 'warden:auto-move-failed');
     const details = JSON.stringify(await Promise.all(failed.map(item => w.asks.show(item.id as AskRef))));
     should(details).containEql('Switch it now');
-    should(details).containEql('fy move f1 -a claude-c-wrapper');
+    should(details).containEql('fy ferret move f1 -a claude-c-wrapper');
     should(details).not.containEql('when its login resets');
   });
 });
@@ -844,8 +844,8 @@ describe('composed move effort eligibility and typed preflight recovery', () => 
     await w.sweep();
     const notices = (await daemonNotices(w.asks)).filter(item => item.key === 'warden:auto-move-failed');
     const details = JSON.stringify(await Promise.all(notices.map(item => w.asks.show(item.id as AskRef))));
-    should(details).containEql('fy move f1 -a claude-c-wrapper');
-    should(details).not.containEql('fy move f1 -a claude-b-wrapper');
+    should(details).containEql('fy ferret move f1 -a claude-c-wrapper');
+    should(details).not.containEql('fy ferret move f1 -a claude-b-wrapper');
   });
 
   for (const code of ['keep_changed', 'unusable']) {
