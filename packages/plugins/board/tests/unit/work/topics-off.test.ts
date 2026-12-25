@@ -96,7 +96,11 @@ describe('the result item of a job', () => {
       ferrets: { get: async () => undefined },
       tail: async () => [],
       find: { find: async () => ({ rows: [], nextCursor: null }) },
-      asks: { state: async () => 'none', raisedSince: async () => false, raise: async (_entry: string, each: UnreviewedItem) => void items.push(each) },
+      asks: {
+        state: async () => 'none',
+        raisedSince: async () => false,
+        raise: async (_entry: string, each: UnreviewedItem) => void items.push(each),
+      },
       topicOf: wiringWith(undefined).topicOf,
       tell: async () => undefined,
       warn: () => undefined,

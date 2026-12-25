@@ -204,7 +204,12 @@ export function resultWiring(needs: ResultNeeds) {
       await needs.asks.raise(entry, {
         ...{ task, topic: await needs.topicOf(task), about: 'Not heard' },
         premise: `${name} has stopped and did not start again, so your answer did not reach it.${said.commit ? ` ${NOT_COMMITTED}` : ''}`,
-        context: said.repair === true ? 'You pressed: Repair them all' : said.words === undefined ? '' : `You wrote: ${said.words}`,
+        context:
+          said.repair === true
+            ? 'You pressed: Repair them all'
+            : said.words === undefined
+              ? ''
+              : `You wrote: ${said.words}`,
         whereWeAre: `${inWords(task)} is finished.`,
         ...(said.commit
           ? {

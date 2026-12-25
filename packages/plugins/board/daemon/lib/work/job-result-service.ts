@@ -103,11 +103,7 @@ export interface ResultPorts {
   /** `'stopped'`: nobody read it. */
   readonly tell: (task: Task, text: string, key: string) => Promise<'stopped' | undefined>;
   /** Tells the owner that his answer reached nobody, on one item. */
-  readonly unheard: (
-    task: Task,
-    entry: string,
-    said: Unheard,
-  ) => Promise<void>;
+  readonly unheard: (task: Task, entry: string, said: Unheard) => Promise<void>;
   readonly warn: (message: string) => void;
 }
 
@@ -365,7 +361,8 @@ export class ResultService {
   ): Promise<boolean> {
     const { task, answerId, byFerret, ...unheard } = said;
     if ((await this.ports.tell(task, text, `result-${answerId}`)) !== 'stopped') return true;
-    if (byFerret === true) this.ports.warn(`the words of another ferret about ${task.id} reached nobody: its ferret is stopped`);
+    if (byFerret === true)
+      this.ports.warn(`the words of another ferret about ${task.id} reached nobody: its ferret is stopped`);
     else await this.ports.unheard(task, unheardEntry(task.id, finishOf(task), answerId), unheard);
     return false;
   }
