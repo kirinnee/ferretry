@@ -161,6 +161,14 @@ describe('the refusal', () => {
     );
   });
 
+  it('should name no agenda and no way to ask through it while the Agenda is off, whatever approval was named', () => {
+    const words =
+      'The ferretry board is off, so this work needs no task: do it, and tell the owner in the chat. Tasks are made here once the owner turns this board on.';
+    should(offBoardRefusal('ferretry', undefined, false)).equal(words);
+    should(offBoardRefusal('ferretry', 'the owner did not answer Yes to ^A12', false)).equal(words);
+    should(words).not.match(/agenda|ask first|--approval/iu);
+  });
+
   it('should say why a named approval did not count', () => {
     should(offBoardRefusal('ferretry', 'the owner did not answer Yes to ^A12')).containEql(
       'The approval does not count: the owner did not answer Yes to ^A12.',

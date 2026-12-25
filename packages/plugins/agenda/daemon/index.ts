@@ -28,7 +28,7 @@ import { StateForgetter } from './adapters/state-forget.ts';
 import { StateModeStore, StateNudgeStore, StateRestNudgeStore, StateSeenStore } from './adapters/state-stores.ts';
 import { AgendaModeService, adoptAgendaDefault } from './lib/agenda-mode.ts';
 import { agendaArchiveKeeps } from './lib/archive-keeps.ts';
-import { agendaLaunchPart } from './lib/launch-parts.ts';
+import { agendaCompactionParts, agendaLaunchPart } from './lib/launch-parts.ts';
 import { stopBuzzKey, stopBuzzWords, waitingOnOwner } from './lib/buzz-policy.ts';
 import { BuzzService } from './lib/buzz-service.ts';
 import { AgendaAgentClearer } from './lib/clear-agents.ts';
@@ -347,12 +347,14 @@ export default implementDaemon(manifest, {
         // age; a board that cannot be read keeps that ferret live.
         'session.archive-keeps': () => [{ id: 'agenda', item: agendaArchiveKeeps(asks) }],
         // What a launch says about agenda mode: FY_AGENDA follows the ferret's switch (or the machine default).
-        'launch.parts': () => [
-          {
-            id: 'agenda',
-            item: agendaLaunchPart(async ferret => (await modeStore.recorded(ferret)) ?? config().agendaMode),
-          },
-        ],
+        'launch.parts': () => {
+          const enabled = async (ferret: string) => (await modeStore.recorded(ferret)) ?? config().agendaMode;
+          return [
+            { id: 'agenda', item: agendaLaunchPart(enabled) },
+            // What the ferret reads again after a compaction: its rules, and a lead its topics and items.
+            { id: 'agenda-compaction', item: agendaCompactionParts(enabled) },
+          ];
+        },
         // A ferret's round ended: only one that finished its work is checked (an interrupted or failed round said nothing).
         'turn.ended': ({ ferret, outcome }) => {
           if (outcome !== 'completed') return;

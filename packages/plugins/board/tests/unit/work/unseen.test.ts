@@ -65,7 +65,7 @@ describe('one of the four that nobody else has looked at', () => {
   it('should say who finishes it, for built and for done, with no word of a loop or a round', () => {
     const unseen = { kind: 'none', noRounds: 'unseen' } as const;
     const words =
-      'nobody else has looked at &F12 yet, so only the owner finishes it. The owner gets an item to accept it: raise none';
+      'nobody else has looked at &F12 yet, so only the owner finishes it. The owner is asked by itself to accept it: ask nothing about it yourself';
     should(reviewRefusal(task(), 'built', unseen)).equal(words);
     should(reviewRefusal(task({ kind: 'act' }), 'done', unseen)).equal(words);
     should(unreviewedDoneWords(task({ kind: 'act' }), unseen)).equal(words);

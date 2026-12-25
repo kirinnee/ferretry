@@ -105,10 +105,11 @@ export class AsksOptIn {
   }
 
   /** Composes the switch/name half (from the lanes) with the answered-ask half (from Asks). */
-  with(board: Pick<BoardOptIn, 'isOn' | 'nameOf'>): BoardOptIn {
+  with(board: Pick<BoardOptIn, 'isOn' | 'nameOf' | 'agendaOn'>): BoardOptIn {
     return {
       isOn: async project => await board.isOn(project),
       nameOf: async project => await board.nameOf(project),
+      ...(board.agendaOn === undefined ? {} : { agendaOn: () => board.agendaOn?.() ?? true }),
       answered: async (ferret, id) => await this.answered(ferret, id),
     };
   }
