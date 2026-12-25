@@ -13,7 +13,7 @@ import { CORE, FakeTransport, inventoryOf, json, surface } from './fixtures.ts';
 
 const { wait, until } = holdPageTime();
 
-const board = surface('board', { routes: ['GET /v1/board'], sockets: ['GET /v1/board/stream'] });
+const board = surface('board', { routes: ['GET /v1/board', 'POST /v1/board'], sockets: ['GET /v1/board/stream'] });
 const compiled = [...CORE, board];
 const lost = (): never => {
   throw new RelaySessionError('the connection was lost', 1006);
@@ -118,14 +118,14 @@ describe('a plugin list that was read, while a later read gets no answer', () =>
     ['session limit reached', 'Too many pages of this machine are open'],
     ['too many connections', 'was lost before it answered'],
   ])(
-    'a list only remembered stays while the relay refuses the page (%s): rows and calls go on, sockets wait',
+    'a list only remembered stays while the relay refuses the page (%s): the rows stand, reads and sockets wait, a press is answered',
     async (reason, sentence) => {
       const full = (): never => {
         throw new RelaySessionError(reason, RELAY_CLOSE_CODES.rendezvousBusy);
       };
       let list: () => TransportAnswer = full;
       const transport = new FakeTransport((request: TransportRequest) =>
-        request.path === '/v1/plugins' ? list() : request.path === '/v1/board' ? full() : json({}, 404),
+        request.path === '/v1/plugins' || request.path === '/v1/board' ? list() : json({}, 404),
       );
       const remembered = inventoryFromAnswer({ status: 200, body: inventoryOf(compiled) });
       if (remembered.kind !== 'read') throw new Error('not a list');
@@ -133,18 +133,30 @@ describe('a plugin list that was read, while a later read gets no answer', () =>
       const told: (string | undefined)[] = [];
       client.onChange(() => told.push(client.inventory?.kind));
       void client.start();
+      // What a page asks once, as it opens: failed now, its error would stand there for good.
+      const once = client.forPackage('board').call('GET /v1/board');
+      const early = client.forPackage('board').call('POST /v1/board');
+      const pressed = early.then(
+        () => 'sent',
+        (error: Error) => error.message,
+      );
       await wait(40_000);
       expect(told).toEqual([]);
       expect(client.standing('board').state).toBe('allowed');
-      // A call is answered at once, not held until a page closes.
-      await expect(client.forPackage('board').call('GET /v1/board')).rejects.toThrow(sentence);
-      expect(transport.requests.filter(sent => sent.path === '/v1/board')).toHaveLength(1);
+      // A press is not held until a page closes: neither the one that waited nor a new one.
+      expect(await pressed).toContain(sentence);
+      await expect(client.forPackage('board').call('POST /v1/board')).rejects.toThrow(sentence);
+      expect(transport.requests.filter(sent => sent.path === '/v1/board').map(sent => sent.method)).toEqual([
+        'POST',
+        'POST',
+      ]);
       client.forPackage('board').socket('GET /v1/board/stream', {}, { onFrame: () => {}, onClose: () => {} });
       await wait(1_000);
       expect(transport.sockets).toHaveLength(0);
       list = () => json(inventoryOf(compiled));
       await until(() => transport.sockets.length === 1, 'the stream, once the list was read', 40_000);
       expect(client.inventory?.kind).toBe('read');
+      expect(await once).toEqual(inventoryOf(compiled));
       client.stop();
     },
     60_000,
@@ -170,6 +182,21 @@ describe('a plugin list that was read, while a later read gets no answer', () =>
     expect(transport.sockets).toHaveLength(0);
     answer(json(inventoryOf(compiled)));
     await until(() => transport.sockets.length === 1, 'the stream');
+    client.stop();
+  }, 60_000);
+
+  test('and stays when the machine then goes away too', async () => {
+    let failure = (): never => {
+      throw new RelaySessionError('too many connections', RELAY_CLOSE_CODES.rendezvousBusy);
+    };
+    const remembered = inventoryFromAnswer({ status: 200, body: inventoryOf(compiled) });
+    if (remembered.kind !== 'read') throw new Error('not a list');
+    const client = new DaemonClient({ transport: new FakeTransport(() => failure()), surfaces: compiled, remembered });
+    void client.start();
+    await wait(12_000);
+    failure = lost;
+    await wait(60_000);
+    expect(client.inventory?.kind).toBe('read');
     client.stop();
   }, 60_000);
 
