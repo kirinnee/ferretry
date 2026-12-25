@@ -74,7 +74,9 @@ const otherLogins = (facts: LimitStopFacts): readonly MoveTargetTried[] =>
   );
 
 /** `No other login can take it (claude-b 0% left, claude-c signed out, and 2 more).`, or that there is none at all. */
-function otherLoginsWords(facts: LimitStopFacts): string {
+function otherLoginsWords(facts: LimitStopFacts, withLogins = true): string {
+  // Without the names (they could not be masked) nothing is claimed about how many logins there are.
+  if (!withLogins) return 'No other login can take it.';
   const others = otherLogins(facts);
   if (others.length === 0) return 'There is no other login of this kind.';
   const named = others.slice(0, NAMED_LOGINS).map(entry => `${entry.runtime} ${leftOf(entry.why)}`);
@@ -83,14 +85,14 @@ function otherLoginsWords(facts: LimitStopFacts): string {
 }
 
 /** The one line: what happened, when it comes back, what the other logins said. */
-function limitStopSentence(facts: LimitStopFacts): string {
+function limitStopSentence(facts: LimitStopFacts, withLogins = true): string {
   const name = facts.ferret.name ?? 'A ferret';
   const when = facts.resetAt === undefined ? undefined : pacificOf(facts.resetAt);
   const head =
     facts.reason === 'spend'
       ? `${name} stands still: ${facts.login} passed the spend limit the owner set for this computer${when === undefined ? '' : `, new money at ${when}`}.`
       : `${name} stands still: ${facts.login} hit its usage limit${when === undefined ? ', and nobody can say when it is back' : `, back at ${when}`}.`;
-  return `${head} ${otherLoginsWords(facts)}`;
+  return `${head} ${otherLoginsWords(facts, withLogins)}`;
 }
 
 /** The choices, as commands where there is one. */
@@ -141,7 +143,7 @@ export async function reportLimitStop(
     const sentence = limitStopSentence(facts);
     // Text that cannot be masked is dropped, never sent raw: the sentence then says only what is known without the logins.
     const safe = mask === undefined ? sentence : await mask(sentence).catch(() => undefined);
-    await port.report(limitStop(facts, safe ?? limitStopSentence({ ...facts, tried: [] })));
+    await port.report(limitStop(facts, safe ?? limitStopSentence(facts, false)));
     return 'reported';
   } catch {
     return 'failed';

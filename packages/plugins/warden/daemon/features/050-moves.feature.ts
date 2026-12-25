@@ -9,7 +9,6 @@ import { AUTO_MOVE_FAILED_REF, AutoMoveFailures, type FailedFacts } from '../lib
 import { WARDEN_SWEEP_ORIGIN } from '../lib/remedy.ts';
 import { EMPTY_AUTO_MOVE_MEMORY, parseAutoMoveMemory, waitingFerrets } from '../lib/auto-move.ts';
 import { WardenAutoMoveService } from '../lib/auto-move-service.ts';
-import type { LimitStopPort } from '../lib/auto-move-limit-stop.ts';
 import { gated } from '../lib/offline-guard.ts';
 import { stopJobsNotBuilt } from '../lib/auto-move-ports.ts';
 import { parseStoredWardenConfig } from '../lib/config.ts';
@@ -42,7 +41,7 @@ function register({
   | 'configStore'
   | 'remedies'
   | 'ladderHeld'
-> & { readonly late: Pick<WardenBindings, 'leadMemory' | 'leadTeller' | 'outage'> }) {
+> & { readonly late: Pick<WardenBindings, 'leadMemory' | 'leadTeller' | 'outage' | 'stopLadder'> }) {
   // ── auto-move: a ferret on a login that hit its limit goes to one with room (`auto-move-service.ts`) ────────────────
   // No Jev, no investigation, no spend: a rule over recorded facts and the owner's `autoMove` setting. The act is
   // Ferrets' own move (same session, same conversation), under its own safety check and NEVER forced; the Warden only
@@ -65,12 +64,6 @@ function register({
       new Map((await ferrets.list({ live: true })).map(ferret => [ferret.id as string, ferret.stateAt] as const)),
   );
   const moveLedger = new StateAutoMoveLedger(kernel.state, late.leadMemory);
-  /** The stops ladder (`late.stopLadder`, set by 056-stops): read when it is called, never when this feature registers. */
-  const ladder = (): LimitStopPort => {
-    const found = (late as unknown as { readonly stopLadder?: LimitStopPort }).stopLadder;
-    if (found === undefined) throw new Error('the stops ladder is not there');
-    return found;
-  };
   /** The ferrets the mover remembers waiting for a limit to reset: read again once Ferrets stops showing the limit. */
   const waitingForReset = async (): Promise<readonly string[]> => {
     try {
@@ -148,8 +141,13 @@ function register({
     // A ferret CUT at its limit that no login can take is one open stop of the ladder (056-stops registers after this one, so the
     // ladder is read at CALL time; absent or off it throws, and the old lead telling stands).
     stops: {
-      report: async stop => await ladder().report(stop),
-      settle: async (key, why) => await ladder().settle(key, why),
+      report: async stop => {
+        const ladder = late.stopLadder;
+        if (ladder === undefined) throw new Error('the stops ladder is not there');
+        return await ladder.report(stop);
+      },
+      // Without a ladder there is nothing to settle (a throwing settle would put the ferret's old episode back at every sweep).
+      settle: async (key, why) => await late.stopLadder?.settle(key, why),
     },
     approvals: async (sessionId, from, sinceMs, askId) => await agenda.moveApprovals(sessionId, from, sinceMs, askId),
     facts: async () => await facts.facts(),

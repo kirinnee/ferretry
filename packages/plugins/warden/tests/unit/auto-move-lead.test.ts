@@ -953,6 +953,20 @@ describe('a ferret cut at its limit that no login can take: the stops ladder', (
     should(spend.reports[0]?.sentence).not.containEql('usage limit');
   });
 
+  it('should say only that no login can take it, never "no other login of this kind", when the logins cannot be masked', async () => {
+    const door1 = door();
+    await rig({
+      facts: async () => nowhere,
+      stops: door1.port,
+      mask: async () => {
+        throw new Error('masking is down');
+      },
+    }).run([named(NOW + HOUR)]);
+    const sentence = door1.reports[0]?.sentence ?? '';
+    should(sentence).containEql('No other login can take it.');
+    should(sentence).not.containEql('of this kind');
+  });
+
   it('should keep the sentence whole and in order with five other logins: the reset first, three named, the rest counted', async () => {
     const others = ['b', 'c', 'd', 'e', 'f'];
     const many = facts({
