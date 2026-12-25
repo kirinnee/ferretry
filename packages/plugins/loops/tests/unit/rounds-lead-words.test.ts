@@ -5,7 +5,14 @@
 import { describe, expect, test } from 'bun:test';
 import { HEAD_A } from '../support/rounds-facts.ts';
 import { review, rig } from '../support/rounds-rig.ts';
-import { LEAD_MESSAGE_MAX, clip, forLead, passWords, tripWords } from '../../daemon/lib/rounds/lead-words.ts';
+import {
+  LEAD_MESSAGE_MAX,
+  clip,
+  forLead,
+  helpersWords,
+  passWords,
+  tripWords,
+} from '../../daemon/lib/rounds/lead-words.ts';
 import { busyToLead, startedToLead } from '../../daemon/lib/rounds/step-failing.ts';
 
 const LONG = 'a reason that goes on and on without any end because somebody wrote a whole paragraph into it '.repeat(
@@ -97,6 +104,19 @@ describe('the words to a lead are short', () => {
     const cut = forLead('F1', LONG);
     expect(cut.length).toBeLessThanOrEqual(LEAD_MESSAGE_MAX);
     expect(cut.endsWith('fy round show F1')).toBe(true);
+  });
+
+  test('the helpers that stop: all names when they fit, else a count, and always how to go on with one', () => {
+    expect(helpersWords('F1', ['oak', 'elm'])).toContain('stop too: oak, elm. ');
+    for (const count of [1, 9, 60])
+      for (const name of ['oak', 'a-long-name-of-a-helper', 'x'.repeat(200)]) {
+        const text = helpersWords('F123456789', Array<string>(count).fill(name));
+        expect(forLead('F123456789', text)).toBe(`F123456789: ${text}`);
+        expect(text).toContain('fy resume <name>');
+        expect(text).toContain('the folders are in the notes of F123456789');
+      }
+    expect(helpersWords('F1', Array<string>(60).fill('maple'))).toMatch(/maple and \d+ more\./u);
+    expect(helpersWords('F1', ['x'.repeat(200), 'oak'])).toContain('stop too: 2. ');
   });
 
   test('clip cuts at a word and never makes a part longer', () => {
