@@ -196,6 +196,13 @@ export default implementCli(manifest, {
             loopSaid: text(invocation, 'loopSaid'),
           });
         }),
+        'task loop': verb(async invocation => {
+          await work.loop(first(invocation), invocation.args[1] ?? '', {
+            json: json(invocation),
+            why: text(invocation, 'why'),
+            said: text(invocation, 'said'),
+          });
+        }),
         'task stage': verb(async invocation => {
           await work.stage(first(invocation), invocation.args[1] ?? '', {
             json: json(invocation),

@@ -47,6 +47,13 @@ export class ClientWorkGateway implements WorkGateway {
   }
 }
 
+/** `fy task loop`'s flags. */
+export interface LoopFlags {
+  readonly json?: boolean | undefined;
+  readonly why?: string | undefined;
+  readonly said?: string | undefined;
+}
+
 export interface TriageFlags {
   readonly json?: boolean | undefined;
   readonly file?: string | undefined;
@@ -178,6 +185,22 @@ export interface WorkDeps {
 
 export class WorkController {
   constructor(private readonly deps: WorkDeps) {}
+
+  /** `fy task loop F12 yes|no --why "<line>" [--said "<his words>"]`: the loop answer alone, for a make task past triage (the plan item shows it; the owner answers there). */
+  async loop(idText: string, answerText: string, flags: LoopFlags): Promise<void> {
+    const ref = requireTaskRef(idText);
+    if (answerText !== 'yes' && answerText !== 'no')
+      refuse(`say yes or no: fy task loop ${idText} yes|no --why "<one line>"`);
+    if ((flags.why ?? '').trim() === '') refuse('say why: --why "<one line>" (does a mistake here hurt?)');
+    const request = {
+      loop: { answer: answerText, why: flags.why ?? '', ...(flags.said === undefined ? {} : { said: flags.said }) },
+    } as WorkTriageRequestInput;
+    const response = await explainingRefusals(async () => await this.deps.gateway.triage(ref.id, request));
+    if (flags.json === true) return this.deps.output.success(asJson(workWire(response)));
+    this.deps.output.success(
+      `${formatTaskRef(response.card)}: loop ${answerText}${flags.said === undefined ? '' : ' (his words kept)'}.`,
+    );
+  }
 
   async triage(idText: string, flags: TriageFlags): Promise<void> {
     const ref = requireTaskRef(idText);

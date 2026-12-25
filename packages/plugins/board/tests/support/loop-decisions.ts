@@ -15,6 +15,10 @@ export class MemoryLoopDecisions implements LoopDecisions {
     return this.mode === 'unreadable' ? 'unreadable' : this.rows.get(task);
   }
 
+  async withoutLoop(task: TaskId): Promise<boolean> {
+    return this.mode !== 'unreadable' && this.rows.get(task)?.loop === 'no';
+  }
+
   async decide(task: TaskId, decision: LoopDecision): Promise<void> {
     this.rows.set(task, decision);
   }

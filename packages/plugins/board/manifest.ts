@@ -709,6 +709,20 @@ export default definePlugin({
           },
         ],
       }),
+      verb('task loop', {
+        summary:
+          'loop or no loop for a make task that is past triage: yes = rounds build it, no = its ferret builds it and reports',
+        args: [
+          { name: 'id', help: 'the task id: &F21 (or F21)' },
+          { name: 'answer', help: 'yes or no' },
+        ],
+        options: [
+          { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
+          { flag: '--json', help: 'print the daemon response as JSON' },
+          { flag: '--why <text>', help: 'one line: why that answer' },
+          { flag: '--said <text>', help: "the owner's own words, when he said it: his word wins from then on" },
+        ],
+      }),
       verb('task stage', {
         summary:
           'move a task to another stage (triage, discovery, spec, plans, work, built, proven, done, parked, stalled)',

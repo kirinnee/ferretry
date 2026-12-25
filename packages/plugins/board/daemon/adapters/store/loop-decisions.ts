@@ -29,6 +29,11 @@ export class KernelLoopDecisions implements LoopDecisions {
     return read === 'unreadable' ? 'unreadable' : read(task);
   }
 
+  async withoutLoop(task: TaskId): Promise<boolean> {
+    const decision = await this.of(task);
+    return decision !== 'unreadable' && decision?.loop === 'no';
+  }
+
   /** The file read ONCE, asked as many times as needed. `unreadable` is said once, here. */
   async snapshot(): Promise<LoopDecisionRead | 'unreadable'> {
     const read = await this.state.read(this.file);

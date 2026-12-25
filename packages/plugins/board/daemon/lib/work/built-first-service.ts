@@ -165,6 +165,8 @@ export class BuiltFirstService {
   /** What the words need, or `undefined` when this is no case after all: it was reviewed, rounds were started, or nobody can say. */
   private async factsOf(task: Task, kind: BuiltFirst, who: TurnFerret): Promise<CaseFacts | undefined> {
     const standing = await this.ports.standing(task);
+    // Decided no loop: nobody has to start rounds, so there is nothing to ask the owner and no `fy round start` to tell.
+    if (standing.kind === 'no-loop') return undefined;
     // The merge builds such a plan, a pass is a pass, and an unreadable file is the gate's to say.
     if (kind === 'work' && standing.kind !== 'none') return undefined;
     const here = standing.kind === 'off' ? undefined : await this.ports.rounds(task);

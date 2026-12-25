@@ -150,7 +150,7 @@ const planSteps = (task: Task, facts: CaseFacts): string => {
   return [
     ...(task.work.triage === undefined
       ? [
-          `\`fy task triage ${task.id} --kind make --size small --risk low\` (say the true size and risk: tiny, small, medium or large; low, medium or high). When the answer says it is at work, skip steps 2 to 4.`,
+          `\`fy task triage ${task.id} --kind make --size small --risk low --loop yes|no --loop-why "<one line>"\` (say the true size and risk: tiny, small, medium or large; low, medium or high; and whether a mistake here hurts: loop yes, else no). When the answer says it is at work, skip steps 2 to 4.`,
         ]
       : []),
     ...(task.work.stage === 'spec'

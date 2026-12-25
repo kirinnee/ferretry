@@ -18,11 +18,15 @@ import { CardStageSchema } from './work/phases.ts';
 import { TRIAGE_ROUTES, TriageRecordSchema } from './work/triage.ts';
 
 /** `fy task triage`: the record, whole. The six clarity answers are fixed questions, so a record is never half-given. */
-export const WorkTriageRequestSchema = z.strictObject({
-  triage: TriageRecordSchema,
-  /** Loop or no loop (`loops-file.ts`): a make task is triaged with it while Loops is live; the daemon says what is missing. */
-  loop: LoopAnswerSchema.optional(),
-});
+export const WorkTriageRequestSchema = z
+  .strictObject({
+    triage: TriageRecordSchema.optional(),
+    /** Loop or no loop (`loops-file.ts`): a make task is triaged with it while Loops is live; the daemon says what is missing. Alone (no record) it is `fy task loop`: the answer of a make task that is past triage. */
+    loop: LoopAnswerSchema.optional(),
+  })
+  .refine(request => request.triage !== undefined || request.loop !== undefined, {
+    message: 'a triage request carries the triage record, the loop answer, or both',
+  });
 export type WorkTriageRequest = z.infer<typeof WorkTriageRequestSchema>;
 export type WorkTriageRequestInput = z.input<typeof WorkTriageRequestSchema>;
 

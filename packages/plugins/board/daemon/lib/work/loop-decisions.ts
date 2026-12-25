@@ -11,6 +11,8 @@ export interface LoopDecisions {
   of(task: TaskId): Promise<LoopDecision | 'unreadable' | undefined>;
   /** Writes (or replaces) the decision of `task`. Throws when it cannot be written. */
   decide(task: TaskId, decision: LoopDecision): Promise<void>;
+  /** True when the decision says no loop (none, `yes`, or an unreadable file: false, so a review is asked for as before). */
+  withoutLoop(task: TaskId): Promise<boolean>;
   /** Whether a triage of a make task must carry the answer: true while Loops is live (without rounds there is nothing to decide). */
   asked(): boolean;
 }
@@ -50,7 +52,7 @@ export const loopChange = (
     ...(words === undefined ? {} : { words }),
     at: now,
   };
-  return { ok: true, decision, changed: prior?.loop !== answer.answer };
+  return { ok: true, decision, changed: prior?.loop !== answer.answer || prior.by !== decision.by };
 };
 
 /** The line the task's page and the plan item show: "Loop: no. A mistake here is easy to see and to undo." */

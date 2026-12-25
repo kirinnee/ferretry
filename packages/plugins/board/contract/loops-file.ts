@@ -16,7 +16,7 @@ export const LoopAnswerSchema = z.strictObject({
 export type LoopAnswer = z.infer<typeof LoopAnswerSchema>;
 
 /** One task's decision: loop or no loop, who decided it and why. */
-export const LoopDecisionSchema = z.strictObject({
+const LoopDecisionSchema = z.strictObject({
   loop: z.enum(['yes', 'no']),
   why: z.string().min(1).max(WHY_MAX),
   by: z.enum(['ferret', 'owner']),
