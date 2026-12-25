@@ -34,7 +34,13 @@ const owner = { headers: as('owner') };
 /** The yes a task needs to leave spec: a spec with every section its depth asks for, then the owner's approval (which moves it on). */
 const yes = async (host: Awaited<ReturnType<typeof boot>>['host'], id: string): Promise<void> => {
   const sections = requiredSections('make', triageDepth(CLEAR as unknown as TriageRecord));
-  const markdown = ['# Spec', ...sections.flatMap(name => [`## ${name}`, 'said', ''])].join('\n');
+  const markdown = [
+    '# Spec',
+    ...sections.flatMap(name => [`## ${name}`, 'said', '']),
+    '## Fits with the open work',
+    '- nothing fits: these tests are about something else',
+    '',
+  ].join('\n');
   expect((await host.request('PUT', `/v1/board/tasks/${id}/spec`, { body: { markdown }, ...owner })).status).toBe(200);
   expect((await host.request('POST', `/v1/board/tasks/${id}/spec/approve`, { body: {}, ...owner })).status).toBe(200);
 };

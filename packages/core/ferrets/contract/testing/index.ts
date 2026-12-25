@@ -606,6 +606,8 @@ export class FakeHarness implements Harness {
   inject: Harness['inject'];
   /** Whether the conversation a resume names is in the ferret's home (`Harness.hasConversation`); absent until a test sets one. */
   declare hasConversation: Harness['hasConversation'];
+  /** The harness's own refusal of the resume a move makes (`Harness.resumeRefusal`); absent until a test sets one. */
+  declare resumeRefusal: Harness['resumeRefusal'];
   /** The conversation this fake PROVES its last launch wrote (`Harness.provedConversation`); absent until a test sets one. */
   declare provedConversation: Harness['provedConversation'];
   /** The proof that the conversation a running ferret says it is in is its own (`Harness.followedConversation`); absent until a test sets one. */

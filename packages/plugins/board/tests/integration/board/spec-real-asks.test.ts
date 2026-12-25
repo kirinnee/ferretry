@@ -27,6 +27,7 @@ import { OwnerAnswers } from '../../../daemon/adapters/owner-answers.ts';
 import { hisPressFor } from '../../../daemon/lib/work/his-press.ts';
 import { specWiring } from '../../../daemon/spec-wiring.ts';
 import { boardTask, PROJECT } from '../../support/board.ts';
+import { MemoryLoopDecisions } from '../../support/loop-decisions.ts';
 import { workTask, workWorld } from '../../support/work.ts';
 import { triage } from '../../unit/work/fixtures.ts';
 
@@ -64,6 +65,9 @@ const spec = (record: TriageRecord = triage()): string =>
       name === 'Decisions' ? '- as it was [rule]' : 'said',
       '',
     ]),
+    '## Fits with the open work',
+    '- nothing fits: these tests are about something else',
+    '',
   ].join('\n');
 
 /** The same plan with its goals and checks the way the rounds read them: with Loops on, a plan they cannot read is refused when it is written. */
@@ -121,6 +125,8 @@ const rigged = async (
     readonly dispatching?: boolean;
     readonly tellFails?: { left: number };
     readonly rounds?: boolean;
+    /** What was decided: loop or no loop. */
+    readonly loops?: MemoryLoopDecisions;
     /** How every ferret of these tasks stands; it runs when a test says nothing. */
     ferret?: Extract<LineFacts['lead'], object> | 'running';
     /** The records of the ferrets are not all read yet: nobody is found. */
@@ -203,6 +209,7 @@ const rigged = async (
       valid: (task: never) => task,
       actorOf: async () => ({ kind: 'owner' }) as never,
       reviews: world.reviews,
+      ...(options.loops === undefined ? {} : { loops: options.loops }),
     } as never,
     host: world.board,
     asks: view,
@@ -377,6 +384,39 @@ describe('a spec’s yes, through real Asks', () => {
     expect(changed?.work?.stage).toBe('spec');
     expect(changed?.history.filter(event => event.type === 'note')).toHaveLength(1);
     expect(JSON.stringify(changed?.history.filter(event => event.type === 'note'))).toContain('make it smaller');
+  });
+
+  test('the item shows exactly the stored text its yes is for, and a rewritten plan is a new item with the new text', async () => {
+    const { world, wiring, drain, reply, agendaOf } = await rigged([{ id: id(8), askedBy: 'person' }]);
+    const text = (colour: string) =>
+      spec().replace('## Done when\nsaid', `## Done when\n- G1: the badge is ${colour} in badge_list_`);
+    const read = async (version: number) => {
+      const found = await topics.readAgenda((await agendaOf(`board.spec:F8:v${String(version)}`)) as never, {
+        existing: false,
+      });
+      const page = (found as { page?: { tabs: { id: string; title: string; body: string }[] } } | undefined)?.page;
+      return { id: found?.id, state: found?.state, where: found?.agenda.whereWeAre, tab: page?.tabs[0] };
+    };
+    await wiring.service.write(id(8), { markdown: text('green') }, OWNER);
+    const first = await read(1);
+    expect(first.where).toContain('- the badge is green in badge_list\\_');
+    expect(first.tab).toMatchObject({ id: 'plan', title: 'Plan' });
+    expect(first.tab?.body).toContain('the badge is green in badge_list\\_');
+
+    await wiring.service.write(id(8), { markdown: text('blue') }, OWNER);
+
+    // The old item still says what it said, and is no longer open; the yes to the new one is for the new words.
+    const old = await topics.readAgenda(first.id as never, { existing: false });
+    expect(old?.state).not.toBe('open');
+    expect(old?.agenda.whereWeAre).toContain('the badge is green');
+    const second = await read(2);
+    expect(second.state).toBe('open');
+    expect(second.where).toContain('the badge is blue');
+    expect(second.tab?.body).not.toContain('green');
+    await reply(second.id as string, 'approve');
+    await drain();
+    expect(world.store.cards.get(id(8))?.work?.spec).toMatchObject({ version: 2, approved: { via: 'owner' } });
+    expect(world.store.cards.get(id(8))?.work?.stage).toBe('work');
   });
 
   test('a yes to a version the lead has since replaced moves nothing', async () => {
@@ -944,13 +984,56 @@ describe('what the owner decided about a plan is told to the task’s lead, thro
       ],
       { rounds: true },
     );
-    await set.wiring.service.write(id(332), { markdown: roundsSpec() }, OWNER);
+    const fits = '## Fits with the open work\n\n- nothing fits: another place, with words of its own\n';
+    await set.wiring.service.write(id(332), { markdown: `${roundsSpec()}\n${fits}` }, OWNER);
     await set.reply(await set.agendaOf('board.spec:F332:v1'), 'approve');
     await set.drain();
     const [told] = await toldAbout(id(332));
     expect(told?.text).toStartWith(
       'The owner approved the spec of &F332 (version 1): it still waits for &F333. When it is free, start the rounds of &F332',
     );
+  });
+
+  test('a plan approved with "no loop" never orders rounds: its ferret builds it, also when the task still waits', async () => {
+    const decided = (task: TaskId, loop: 'yes' | 'no', mode: 'on' | 'unreadable' = 'on') => {
+      const loops = new MemoryLoopDecisions(mode);
+      loops.rows.set(task, { loop, why: 'easy to see', by: 'ferret', at: NOW });
+      return loops;
+    };
+    const lineOf = async (task: TaskId, loops: MemoryLoopDecisions, waitsOn: readonly TaskId[] = []) => {
+      const owner = `lead-${task.slice(1)}`;
+      const set = await rigged(
+        [
+          { id: task, askedBy: 'person', owner, waitsOn },
+          ...waitsOn.map(on => ({ id: on, askedBy: 'person' as const })),
+        ],
+        { rounds: true, loops },
+      );
+      // A plan beside other open work says what it fits with, or it is refused when it is written.
+      const fits = '## Fits with the open work\n\n- nothing fits: another place, with words of its own\n';
+      await set.wiring.service.write(task, { markdown: `${roundsSpec()}\n${fits}` }, OWNER);
+      await set.reply(await set.agendaOf(`board.spec:${task}:v1`), 'approve');
+      await set.drain();
+      const lines = await toldAbout(task);
+      expect(lines).toHaveLength(1);
+      return lines[0]?.text ?? '';
+    };
+    expect(await lineOf(id(370), decided(id(370), 'no'))).toBe(
+      'The owner approved the spec of &F370 (version 1), with no loop: now build it yourself, run its checks and report.',
+    );
+    const waits = await lineOf(id(371), decided(id(371), 'no'), [id(372)]);
+    expect(waits).toStartWith(
+      'The owner approved the spec of &F371 (version 1), with no loop: it still waits for &F372. When it is free, build it yourself, run its checks and report.',
+    );
+    expect(waits).not.toContain('round');
+    // "Loop: yes", and a decision that cannot be read: the order is as before.
+    for (const [task, loops] of [
+      [id(373), decided(id(373), 'yes')],
+      [id(374), decided(id(374), 'no', 'unreadable')],
+    ] as const)
+      expect(await lineOf(task, loops)).toStartWith(
+        `The owner approved the spec of &${task} (version 1): now start the rounds of &${task} and build nothing yourself`,
+      );
   });
 
   test('the question shows the way by its page, starts nothing and does not come back after "Got it"; a second stop is a new one', async () => {
