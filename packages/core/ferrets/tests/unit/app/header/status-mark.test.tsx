@@ -51,7 +51,9 @@ describe('statusMark', () => {
       waiting: { since: WAIT_SINCE, condition: 'waits for memory, 2 ahead of it, starts by itself' },
     });
     expect(info).toMatchObject({ shape: 'diamond', klass: 'waiting', tone: 'warn', live: false });
-    expect(info.label).toBe('waits for memory, 2 ahead of it, starts by itself');
+    // the accessible name keeps its class first, and what follows the dash is the line's words as the daemon wrote them
+    expect(info.label).toBe('waiting — waits for memory, 2 ahead of it, starts by itself');
+    expect(info.label.split(' — ')[1]).toBe('waits for memory, 2 ahead of it, starts by itself');
     // a plain starting ferret is still live work
     expect(statusMark({ state: 'starting' })).toMatchObject({ klass: 'active', live: true });
   });

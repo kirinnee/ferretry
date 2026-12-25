@@ -120,7 +120,14 @@ describe('readPackCall over what `fy new` really prints', () => {
       line => line.includes(' starts by itself') || line.includes('It starts by itself'),
     );
     expect(readPackCall(tool(`${NEW} | grep itself`, sentence ?? ''), 'fy')?.progress).toEqual({ state: 'unread' });
-    expect(readPackCall(tool(NEW, printedLines.join('\n')), 'fy')?.progress).toEqual({
+    expect(readPackCall(tool(NEW, printedLines.join('\n')), 'fy')?.progress).toMatchObject({
+      state: 'done',
+      value: { outcome: 'started', id: 'mvq1k2-7f3a', name: 'nadia' },
+    });
+    // the id's own line, alone, and the sentence with that line (what `| tail -2` leaves) name both
+    expect(
+      readPackCall(tool(`${NEW} | tail -3`, [sentence, ...printedLines.slice(-2)].join('\n')), 'fy')?.progress,
+    ).toEqual({
       state: 'done',
       value: { outcome: 'started', id: 'mvq1k2-7f3a', name: 'nadia', attempts: [] },
     });

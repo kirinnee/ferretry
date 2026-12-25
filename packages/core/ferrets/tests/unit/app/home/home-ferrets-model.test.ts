@@ -196,12 +196,21 @@ describe('the line under the title', () => {
       const queued = ferret('q', { state: 'starting', parent: 'lead', waiting: { condition } });
       expect(parkedOnPerson(queued), condition).toBe(false);
       expect(homeFerrets([queued], nobody, new Map(), NOW).counts, condition).toMatchObject({ needYou: 0 });
-      expect(lineOf(queued, 'nova', nobody, undefined), condition).toBe(`Waiting: ${condition}`);
+      // its own words, first letter large, never "Waiting: waits …"
+      expect(lineOf(queued, 'nova', nobody, undefined), condition).toBe(condition.replace(/^w/u, 'W'));
     }
     // The words it had before, which this row would have counted as a wait for the owner.
     expect(
       parkedOnPerson(ferret('q', { state: 'starting', waiting: { condition: 'waiting for memory: 2 ahead of you' } })),
     ).toBe(true);
+  });
+
+  it('keeps "Waiting: …" for a DECLARED wait, which says nothing of itself', () => {
+    const declared = ferret('d', { waiting: { peerName: 'freddie', condition: 'CI to go green' } });
+    expect(lineOf(declared, 'ledger', nobody, undefined)).toBe('Waiting for freddie: CI to go green');
+    expect(lineOf(ferret('d', { waiting: { condition: 'CI to go green' } }), 'ledger', nobody, undefined)).toBe(
+      'Waiting: CI to go green',
+    );
   });
 
   it('wants a doing line for a working ferret, lead or helper, that does not need the person', () => {
