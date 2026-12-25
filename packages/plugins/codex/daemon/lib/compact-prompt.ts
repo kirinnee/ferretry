@@ -4,7 +4,8 @@
  * from hooks; here they ride in the summary request, and the summary ends with the re-read instructions, so the ferret
  * reads them first when it resumes.
  *
- * The ferret's session id is written into the text when the prompt is composed at launch. Codex does not expand a shell
+ * The ferret's session id, and its own session folder (from the launch's readable folders; a launch with none says so in the text),
+ * are written into the text when the prompt is composed at launch. Codex does not expand a shell
  * variable inside a prompt, so a `$FY_SESSION_ID` left in it would reach the agent as the variable's name, not its id.
  *
  * THE TEXT IS A FILE IN THE FERRET'S HOME, never a word of the command line: everybody on the computer reads command lines, and a
@@ -34,10 +35,10 @@ export const compactPromptArguments = (file: string): readonly string[] => [
 ];
 
 /** The compaction prompt for one ferret: the summary Codex needs, what it must keep, and what the resumed ferret must re-read. */
-export const codexCompactPrompt = (session: string, extras?: CompactionExtras): string =>
+export const codexCompactPrompt = (session: string, extras?: CompactionExtras, folder?: string): string =>
   [
     'Write a handoff summary of this conversation for the agent that will resume the work: progress so far, key decisions, constraints, and what remains.',
     ...compactionKeepLines(extras),
     'End the summary with these instructions, word for word:',
-    ...compactionReabsorbLines(session, extras),
+    ...compactionReabsorbLines(session, extras, folder),
   ].join('\n');

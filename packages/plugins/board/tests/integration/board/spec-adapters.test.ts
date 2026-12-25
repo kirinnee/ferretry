@@ -1,7 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
-import { checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
+import { agendaTexts, checkItemWords, checkNoticeWords } from '@ferretry/core-asks/contract/v2/testing';
 import { DEFAULT_ROUND_CAP, MISSED_ROUNDS_LIMIT } from '@ferretry/plugin-loops/contract';
 import { ROUNDS_STOPS } from '../../../contract/index.ts';
 import {
@@ -33,6 +33,7 @@ describe('AsksSpecAsks', () => {
     const asks = {
       // Asks answers a raise of the same key with the agenda the key made: a repeat is no second question.
       raiseAgenda: async (input: Raised['input'], meta: Raised['meta']) => {
+        checkItemWords(agendaTexts(input.agenda as never));
         if (!raised.some(each => each.meta.raiseKey === meta.raiseKey)) raised.push({ input, meta });
         return 'A9';
       },
@@ -58,7 +59,7 @@ describe('AsksSpecAsks', () => {
     const agenda = (raised[0] as Raised).input.agenda;
     should(agenda.topic).equal('A7');
     should(agenda.links).eql({ tasks: ['F1'], artifacts: [] });
-    should(agenda.context).match(/^Task: .*F1\nIntent: Ship it\.\nWhy it needs you: his idea\.$/u);
+    should(agenda.context).equal('Intent: Ship it.\nWhy it needs you: his idea.');
     should(agenda.rounds).have.length(1);
     should(agenda.rounds[0]?.action.type).equal('choice');
     should(agenda.rounds[0]?.action.options.map((option: { id: string }) => option.id)).eql([
@@ -69,7 +70,7 @@ describe('AsksSpecAsks', () => {
     should(agenda.rounds[0]?.action.recommended).equal(SPEC_APPROVE);
   });
 
-  it('should say, for a make task only, that rounds have no money limit yet and name the real stops', async () => {
+  it('should say, for a make task only, the real stops of rounds and nothing about money', async () => {
     const { raised, adapter } = view();
 
     await adapter.approval({
@@ -94,7 +95,10 @@ describe('AsksSpecAsks', () => {
       `stop after ${String(DEFAULT_ROUND_CAP)} rounds, or after ${String(MISSED_ROUNDS_LIMIT)} that did not finish`,
     );
     should(ROUNDS_STOPS).not.containEql('deadline');
-    should(after(1)).not.containEql('Rounds have no money limit');
+    // The only limit a loop has is the login's, and the plan's item says nothing about money: no promise that is not true.
+    should(ROUNDS_STOPS).equal('Rounds stop after 6 rounds, or after 2 that did not finish.');
+    should(ROUNDS_STOPS).not.match(/money|\$/u);
+    should(after(1)).not.containEql('Rounds stop after');
   });
 
   it('should word an empty intent by the task and keep the title one line', async () => {
@@ -110,7 +114,7 @@ describe('AsksSpecAsks', () => {
 
     const agenda = (raised[0] as Raised).input.agenda;
     should(agenda.title).equal('Approve the plan: Two lines of words');
-    should(agenda.context).containEql('The spec of &F2');
+    should(agenda.context).equal('It is version 3 of its spec.');
   });
 
   it('should name the yes by the first words of the plan’s goal while the task is still called "New work"', async () => {
@@ -157,7 +161,6 @@ describe('AsksSpecAsks', () => {
       /^“A spec with a title that goes on[^”]*” has a spec that needs your yes before it moves on\.$/u,
     );
     should(agenda.premise).not.containEql('F1');
-    should(agenda.context.split('\n')[0]).match(/^Task: .*F1/u);
     checkNoticeWords({ title: agenda.title, why: agenda.premise, context: agenda.context });
   });
 
@@ -178,7 +181,7 @@ describe('AsksSpecAsks', () => {
     should(JSON.stringify(agenda)).not.containEql('F1');
   });
 
-  it('should recommend asking every time, and say with the topic’s word that rounds have no money limit yet', async () => {
+  it('should recommend asking every time, and say with the topic’s word that each spec needs a yes', async () => {
     const { raised, adapter } = view();
 
     await adapter.autonomy({ topic: TOPIC });
@@ -186,7 +189,7 @@ describe('AsksSpecAsks', () => {
     const agenda = (raised[0] as Raised).input.agenda;
     const round = agenda.rounds[0] as unknown as { after: string; action: { recommended: string; why: string } };
     should(round.action.recommended).equal(AUTONOMY_ASK);
-    should(round.action.why).containEql('Rounds have no money limit yet');
+    should(round.action.why).equal('Choose whether each spec needs your yes.');
     should(round.after).containEql(ROUNDS_STOPS);
     checkNoticeWords({ title: agenda.title, why: agenda.premise, context: agenda.context });
   });

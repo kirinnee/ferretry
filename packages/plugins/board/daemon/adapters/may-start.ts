@@ -14,7 +14,7 @@ const STOP_STAYS = 'it was stopped on purpose, or its cause cannot be read, so i
  * for a money limit): a limit that a message could lift would be no limit. The owner may still overrule those; the Board may not.
  */
 export const startRefusal = async (
-  ferrets: Pick<FerretsApi, 'list' | 'get' | 'causes'>,
+  ferrets: Pick<FerretsApi, 'list' | 'get' | 'causes' | 'rosterComplete'>,
   ferret: string,
 ): Promise<string | undefined> => {
   const lead = await stoppedLead(ferrets, ferret);

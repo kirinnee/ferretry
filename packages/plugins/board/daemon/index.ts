@@ -18,6 +18,7 @@ import {
 import type { BoardConfig, TaskId } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { boardArchiveKeeps } from './adapters/archive-keeps.ts';
+import { projectRepository } from './adapters/project-repository.ts';
 import { ScheduledFerrets } from './adapters/scheduled-ferrets.ts';
 import { startRefusal } from './adapters/may-start.ts';
 import { BOARD_DB_WORKER_URL } from './adapters/store/lazy-db.ts';
@@ -86,6 +87,8 @@ export default implementDaemon(manifest, {
       boards: stateOf('boards') as BoardDefs['boards'],
       sweep: stateOf('sweep') as BoardDefs['sweep'],
       answers: stateOf('answers') as BoardDefs['answers'],
+      heldLines: stateOf('held-lines') as BoardDefs['heldLines'],
+      reviews: stateOf('reviews') as BoardDefs['reviews'],
       config: manifest.data.config[0] as unknown as ConfigFileDef<BoardConfig>,
     };
     // The planner is built after the world (it reads its store); a write before then has nothing to wake.
@@ -101,9 +104,15 @@ export default implementDaemon(manifest, {
       moving: async ({ card: task, ...rest }) => await ctx.hooks.decide(CardMoving, { task: task, ...rest }),
       moved: ({ card: task, ...rest }) => kernel.events.publish(CardMoved, { task: task, ...rest }),
       product: 'ferretry',
+      roundRoles: () => ctx.hooks.contributions(RoundRoles).map(contribution => contribution.item),
       defs,
       // Any board write wakes the planner: a freed block or a new task may let something start.
       onChanged: () => kickPlanner(),
+      // Rounds are in use while Loops contributes its live round ferrets through `board.round-roles` (the same question as the gate of a skipped review asks): only then is a make spec refused for what the rounds cannot read.
+      rounds: {
+        inUse: () => ctx.hooks.contributions(RoundRoles).length > 0,
+        repositoryOf: projectRepository(() => ctx.uses.projects.current(), kernel),
+      },
     });
     const { service } = world;
     // An owner's answer to an ask the board raised (a spec's yes, a topic's word) reaches the board BEFORE Asks marks it answered;
@@ -248,6 +257,8 @@ export default implementDaemon(manifest, {
       id: WORK_PLAN_JOB,
       schedule: { every: milliseconds(WORK_PLAN_INTERVAL_MS) },
       run: async () => {
+        // A ferret that runs again gets what the owner decided meanwhile.
+        await world.leadLines.look();
         const line = dispatchLine((await planner.tick()).dispatch);
         if (line !== undefined) kernel.log.info(line);
       },

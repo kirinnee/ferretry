@@ -19,6 +19,7 @@ import {
   needsQueueKey,
   queuedWhere,
   readComposer,
+  slashMenuOtherCommand,
   type TmuxController,
 } from '../../lib/tmux/index.ts';
 import {
@@ -112,6 +113,13 @@ export class TmuxPaneQueue {
     if (blockedByDialog(before.visible))
       throw new ComposerUnconfirmedError(
         `the message was typed into tmux session ${session}, and a prompt came up on screen before Enter; Enter was not pressed`,
+        1,
+      );
+    // Enter runs the LIT ROW of an open slash menu, not the words typed: a half-typed `/cl` would run `/clear`.
+    const otherCommand = slashMenuOtherCommand(before.visible, text);
+    if (otherCommand !== undefined)
+      throw new ComposerUnconfirmedError(
+        `the message was typed into tmux session ${session}, and a menu is open whose lit row is ${otherCommand}, not the command written; Enter was not pressed`,
         1,
       );
     // &B153: except the countless chip (`[Pasted text #30]`) Claude draws a one-line paste as, carrying the counter the
