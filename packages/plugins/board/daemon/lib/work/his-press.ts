@@ -63,7 +63,7 @@ const sentencesIn = (text: string): number =>
   text.split(/[.!?…]+(?=\s|$)|\n+/u).filter(part => (part.match(/[\p{L}\p{N}]+/gu) ?? []).length >= 3).length;
 
 /** The rules that ask the owner only because the wish was his. Any other rule that fired is a question he has not seen. */
-const ONLY_HIS_WISH: ReadonlySet<string> = new Set(['owner-idea', 'topic-asks']);
+const ONLY_HIS_WISH: ReadonlySet<string> = new Set(['owner-idea', 'topic-asks', 'tiny-with-loop']);
 
 /** Whether the triage is one a press can stand for: tiny or small, low risk with no tag, nothing open that blocks. */
 export const smallAndSafe = (task: Pick<Task, 'work'>): boolean => {

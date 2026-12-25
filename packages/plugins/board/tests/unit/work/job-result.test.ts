@@ -103,6 +103,19 @@ describe('the words', () => {
     });
     should(JSON.stringify(resultWords(record))).not.match(/review|nobody|looked/iu);
   });
+  it('should say, when the owner asked for a loop and none could run, why, and not only that it finished without one', () => {
+    const base: ResultRecord = { task: job(), by: 'Nova', words: 'Done.', reviewed: false };
+    should(resultWords({ ...base, askedLoopNone: 'one-runtime' }).premise).equal(
+      'You asked for a loop. None could run: this computer has only one runtime.',
+    );
+    should(resultWords({ ...base, askedLoopNone: 'no-git' }).premise).equal(
+      'You asked for a loop. None could run: the folder has no git.',
+    );
+    // A round that passed it says that, whatever was once asked.
+    should(resultWords({ ...base, reviewed: true, askedLoopNone: 'no-git' }).premise).equal(
+      'One other ferret reviewed it.',
+    );
+  });
   it('should show the beginning of a very long last line', () => {
     const words = 'word '.repeat(2_000);
     const { context } = resultWords({ task: job(), by: 'Nova', words, reviewed: false });
