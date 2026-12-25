@@ -57,6 +57,7 @@ function register({
         throw new StopQuestionKept('the question is kept in its queue, not delivered yet');
       throw new Error('the question has no confirmed delivery');
     },
+    offline: () => late.outage?.offlineKnown() === true,
     mask: async text => await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(text)),
     wardenOn: async () => (await currentConfig()).enabled,
     ownerList: async stops => {
