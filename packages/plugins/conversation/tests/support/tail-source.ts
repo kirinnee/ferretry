@@ -3,9 +3,12 @@ import feature from '../../daemon/features/tail.feature.ts';
 import type { ConversationContext } from '../../daemon/features/types.ts';
 
 /** What the `tail` feature contributes to `sync.objects`, built the way the composition builds it: id and source. */
-export function contributions(tailView: unknown): readonly { readonly id: string; readonly item: SyncSource }[] {
+export function contributions(
+  tailView: unknown,
+  tailHost?: unknown,
+): readonly { readonly id: string; readonly item: SyncSource }[] {
   const contribution = feature.register({
-    ferrets: { tailView },
+    ferrets: { tailView, tailHost },
     kernel: {
       redaction: {
         read: async (fn: (scope: { text: (s: string) => string }) => unknown) => await fn({ text: s => s }),

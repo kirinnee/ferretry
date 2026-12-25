@@ -49,6 +49,7 @@ export {
   PAIRING_CLEARED_REASON,
   PREFERENCE_CHANGED_REASON,
   STALE_WALK_REASON,
+  RELAY_PLACES_TAKEN,
 } from './session/session-error.ts';
 export { directDial, type DirectDialOptions, directSessionUrl, type SocketLike } from './session/direct-dial.ts';
 export {
@@ -139,6 +140,7 @@ export {
   isCarrierOutage,
   type SocketListeners,
   type TransportSocket,
+  isCarrierDrop,
 } from './client/transport.ts';
 export type { View } from './surfaces/halves.ts';
 export type { GeneratedSurfaces, SurfaceEntry } from './surfaces/registry.ts';
@@ -180,13 +182,7 @@ export {
   type Viewport,
 } from './layout/layout.ts';
 /** @public docs/home-page.md: the parts and the count a plugin draws its place on a computer's first page with (`home/home-page.tsx`). */
-export {
-  FactRow,
-  HomeCard,
-  NeedLine,
-  QuietFact,
-  WeekBars,
-} from './home/home-parts.tsx';
+export { FactRow, HomeCard, NeedLine, QuietFact, WeekBars } from './home/home-parts.tsx';
 export {
   NeedsBoard,
   type NeedsAnswer,
@@ -199,6 +195,7 @@ export {
 /** @public docs/home-page.md: a place on the first page reads again when its computer comes back (`home/computer-back.ts`). */
 export { answeredNow, staleAfterGap, useComputerBack } from './home/computer-back.ts';
 export { isOfNow, useAnswersSince } from './home/returned-at.ts';
+export { type JustAsked, type JustAskedRow, useFerretJustAsked, useFerretsAsking } from './home/just-asked.ts';
 export { FRAME_SLOTS, isFrameSlot, isSlotName, PANEL_SLOTS, SHELL_ITEMS } from './layout/slots.ts';
 /** @public Layouts' Settings tab reads and writes this device's own layout choice (§5.3: the app's saved data, no route). */
 export { type DeviceLayout, useDeviceLayout, useDeviceViewport } from './shell/use-device-layout.ts';

@@ -700,7 +700,19 @@ export class ShellRuntime {
     if (connection?.kind !== 'connected') return false;
     // A LOCKED machine is reachable (A555 r7): it answered, and refuses its live feed (`GET /v1/bus` is not
     // unlock-exempt) only until the unlock. A 401 is not a lost connection, so it never reads "Offline".
-    return connection.client.feedLive || this.isLocked(daemon) || connection.client.unaskedNeed()?.kind === 'unlock';
+    // So is one whose relay has no place left for this page: it answers the other pages.
+    return (
+      connection.client.feedLive ||
+      this.isLocked(daemon) ||
+      connection.client.unaskedNeed()?.kind === 'unlock' ||
+      this.crowded(daemon)
+    );
+  }
+
+  /** Whether too many pages of this machine are open for this one to have its requests, news and rows. */
+  crowded(daemon: string): boolean {
+    const connection = this.#connections.get(daemon);
+    return connection?.kind === 'connected' && connection.transport.crowded?.() === true;
   }
 
   /** What this device may do with (capability, axis) on this daemon, from the one grants cache. */
@@ -759,7 +771,11 @@ export class ShellRuntime {
    */
   unaskedNeed(daemon: string): PasskeyNeed | undefined {
     const connection = this.#connections.get(daemon);
-    return connection?.kind === 'connected' ? connection.client.unaskedNeed() : undefined;
+    if (connection?.kind !== 'connected') return undefined;
+    // A machine whose list names nothing offers no Gate either: the press would confirm nothing (`machine-stop.ts` says what helps).
+    const { inventory } = connection.client;
+    if (inventory?.kind === 'unreadable' && inventory.empty === true) return undefined;
+    return connection.client.unaskedNeed();
   }
 
   /**
@@ -946,6 +962,7 @@ export class ShellRuntime {
       if (live) this.#grants.refresh(paired.daemon);
       this.#changed();
     });
+    transport.onCrowded?.(() => this.#changed());
     // Best effort: the handler's own change (a prompt settled) re-reads the machines that wait on their unlock.
     if (handler !== undefined && !this.#handlerWatched) {
       this.#handlerWatched = true;
