@@ -197,6 +197,8 @@ export interface CommandPromptInput {
 export interface CommandPromptPorts {
   /** Fresh connectivity check at the act boundary; unknown preserves the existing behavior. */
   offlineNow?(): Promise<boolean>;
+  /** WHY a command question was left unpressed this look (journal only; said once per change, never one per look). */
+  left?(sessionId: string, why: string): void;
   /** The shared connectivity verdict read synchronously, at its true age: no probe, no I/O inside the key's confirmation budget. Unknown is false. */
   offlineKnown?(): boolean;
   readonly overrule?: {
@@ -554,6 +556,17 @@ export class WardenCommandPrompts {
    * the SECOND look in a row for the same question, never on the first.
    */
   private readonly firstUnread = new Map<string, string>();
+  /** The last reason a question was left unpressed, per ferret: one journal line per change, never one per look. */
+  private readonly lastLeft = new Map<string, string>();
+
+  /** Says WHY a command question was not pressed this look (journal only, no behaviour), then hands back the answer unchanged. */
+  private left<T>(sessionId: string, why: string, answer: T): T {
+    if (this.lastLeft.get(sessionId) !== why) {
+      this.lastLeft.set(sessionId, why);
+      this.ports.left?.(sessionId, why);
+    }
+    return answer;
+  }
 
   constructor(private readonly ports: CommandPromptPorts) {}
 
@@ -670,7 +683,7 @@ export class WardenCommandPrompts {
     const { sessionId } = watched;
     const mine = { tell: false, pressed: 0 };
     if (shellToolOf(watched.harness) === undefined || watched.dialog.kind !== 'permission')
-      return { ...mine, tell: true };
+      return this.left(sessionId, 'not-a-shell-question', { ...mine, tell: true });
     // A saved attempt count survives any look that cannot judge the prompt (an unreadable record or pane, a mismatched frame).
     const keepAttempts = (): void => {
       if (kept?.[1] === 'failed')
@@ -683,11 +696,14 @@ export class WardenCommandPrompts {
     // Not a shell prompt of this harness, or the record is of another prompt than the look saw: the notice's, or the next look's.
     if (read === undefined || read.tool !== shellToolOf(watched.harness)) {
       keepAttempts();
-      return { ...mine, tell: true };
+      return this.left(sessionId, read === undefined ? 'no-record-read' : 'record-of-another-tool', {
+        ...mine,
+        tell: true,
+      });
     }
     if (read.id !== watched.dialog.id) {
       keepAttempts();
-      return mine;
+      return this.left(sessionId, 'record-of-another-question', mine);
     }
     if (read.toolUseId !== undefined) requests.set(sessionId, read.toolUseId);
     const episode = await episodeOf(read, this.ports.fingerprint);
@@ -699,7 +715,7 @@ export class WardenCommandPrompts {
     // lead): never parked on in silence. A ferret the owner drives is not read at all, as before.
     if (frame === undefined) {
       keepAttempts();
-      return driven ? mine : { ...mine, tell: true };
+      return this.left(sessionId, 'pane-unreadable', driven ? mine : { ...mine, tell: true });
     }
     // A Bash record the frame does not show (a title or rule in the command, a changed pane) is never parked on in silence:
     // the notice path says so, as it does for any prompt Warden leaves alone.
@@ -715,7 +731,7 @@ export class WardenCommandPrompts {
           // The first look that cannot read it: maybe a race. Nothing is written yet.
           this.firstUnread.set(sessionId, episode);
           keepAttempts();
-          return { ...mine, tell: true };
+          return this.left(sessionId, 'frame-not-known-first-look', { ...mine, tell: true });
         }
         this.firstUnread.delete(sessionId);
         if (!told) this.ports.acted(sessionId, 'refuse_command', 'held', UNREAD_QUESTION_NOTE);
@@ -725,7 +741,10 @@ export class WardenCommandPrompts {
         this.firstUnread.delete(sessionId);
         keepAttempts();
       }
-      return { ...mine, tell: true };
+      return this.left(sessionId, cannotRead(frame, read) ? 'frame-not-known' : 'frame-does-not-show-the-command', {
+        ...mine,
+        tell: true,
+      });
     }
     this.firstUnread.delete(sessionId);
     const owner =
@@ -753,16 +772,21 @@ export class WardenCommandPrompts {
       judgeCommand(read.command, judgedDetail(frame, read), 'transcript').safe
     ) {
       next[sessionId] = [episode, 'waiting'];
-      return mine;
+      return this.left(sessionId, 'command-from-pane-waiting-for-transcript', mine);
     }
     if (driven) {
       // Held or typing: a person has the screen, nothing pressed, nothing said. Unknown: told, never pressed.
       const verdict = stateAllows(await this.screenStateOf(sessionId));
       if (verdict === 'tell') {
         next[sessionId] = [episode, TOLD];
-        return { ...mine, tell: true };
+        return this.left(sessionId, 'screen-unknown', { ...mine, tell: true });
       }
-      if (verdict === 'wait') return toldBefore ? this.stillTold(sessionId, episode, next) : mine;
+      if (verdict === 'wait')
+        return this.left(
+          sessionId,
+          'screen-held-or-typing',
+          toldBefore ? this.stillTold(sessionId, episode, next) : mine,
+        );
     }
     if ((await this.ports.offlineNow?.().catch(() => false)) === true) return mine;
     const judged: PromptJudgement =
