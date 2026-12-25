@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { AsksWardenAgenda, FERRET_NOTICES_MAX, NoticeEntries } from '../../daemon/asks.ts';
+import { AsksWardenAgenda, FERRET_NOTICES_MAX, NoticeEntries, ferretNoticeFields } from '../../daemon/asks.ts';
 import { wardenEscalationSourceRef } from '../../daemon/lib/escalation.ts';
 import { WardenStatusViewSchema } from '../../contract/wire.ts';
 import { refusingFinds, wardenAsks } from '../support/asks.ts';
@@ -18,22 +18,22 @@ const flag = wardenEscalationSourceRef('dead_monitor');
 describe('the open notices about ferrets', () => {
   test('should name the ferret and hold only what is open', async () => {
     const { agenda } = rig();
-    expect(await agenda.openFerretNotices()).toEqual([]);
+    expect((await agenda.openFerretNotices()).notices).toEqual([]);
     await agenda.notice('zoe', {
       sourceRef: 'warden-dialog:d1',
       subject: 'Zoe waits for your answer in its terminal',
       ...words,
     });
-    const open = await agenda.openFerretNotices();
+    const open = (await agenda.openFerretNotices()).notices;
     expect(open).toMatchObject([{ ferret: 'zoe', title: 'Zoe waits for your answer in its terminal', why: words.why }]);
     await agenda.closeNotice('zoe', 'warden-dialog:d1');
-    expect(await agenda.openFerretNotices()).toEqual([]);
+    expect((await agenda.openFerretNotices()).notices).toEqual([]);
   });
 
   test('should find one whose reference did not fit a key', async () => {
     const { agenda } = rig();
     await agenda.notice('zoe', { sourceRef: `warden-dialog:${'x'.repeat(300)}`, subject: 'A long one', ...words });
-    expect((await agenda.openFerretNotices()).map(each => each.title)).toEqual(['A long one']);
+    expect((await agenda.openFerretNotices()).notices.map(each => each.title)).toEqual(['A long one']);
   });
 
   test('should hold an escalation too, and one about several ferrets: a flag is no proof a page says it', async () => {
@@ -44,13 +44,13 @@ describe('the open notices about ferrets', () => {
       subject: '3 ferrets wait for the same service',
       ...words,
     });
-    expect((await agenda.openFerretNotices()).map(each => each.title).sort()).toEqual([
+    expect((await agenda.openFerretNotices()).notices.map(each => each.title).sort()).toEqual([
       '3 ferrets wait for the same service',
       'Zoe looks stuck',
     ]);
   });
 
-  test('should carry the newest twenty, and the older ones as those are closed', async () => {
+  test('should carry the newest twenty, say how many more there are, and bring the older ones up as those are closed', async () => {
     const { agenda } = rig();
     for (let n = 0; n < FERRET_NOTICES_MAX + 2; n += 1)
       await agenda.notice(`f${String(n)}`, {
@@ -59,9 +59,14 @@ describe('the open notices about ferrets', () => {
         ...words,
       });
     const open = await agenda.openFerretNotices();
-    expect(open).toHaveLength(FERRET_NOTICES_MAX);
-    for (const each of open) await agenda.closeNotice(each.ferret, 'warden-revive-cap');
-    expect(await agenda.openFerretNotices()).toHaveLength(2);
+    expect(open.notices).toHaveLength(FERRET_NOTICES_MAX);
+    expect(open.more).toBe(2);
+    expect(ferretNoticeFields(open).ferretNoticesMore).toBe(2);
+    for (const each of open.notices) await agenda.closeNotice(each.ferret, 'warden-revive-cap');
+    const rest = await agenda.openFerretNotices();
+    expect(rest.notices).toHaveLength(2);
+    expect(rest.more).toBe(0);
+    expect(ferretNoticeFields(rest)).not.toHaveProperty('ferretNoticesMore');
   });
 
   test('should leave out one the owner snoozed, and keep one that rests on somebody else', async () => {
@@ -81,9 +86,9 @@ describe('the open notices about ferrets', () => {
         new NoticeEntries(),
       );
     await agenda('owner').notice('zoe', { sourceRef: 'warden-dialog:d1', subject: 'Zoe waits', ...words });
-    expect(await agenda('owner').openFerretNotices()).toHaveLength(1);
-    expect(await agenda('ferret').openFerretNotices()).toHaveLength(1);
-    expect(await agenda('snoozed').openFerretNotices()).toEqual([]);
+    expect((await agenda('owner').openFerretNotices()).notices).toHaveLength(1);
+    expect((await agenda('ferret').openFerretNotices()).notices).toHaveLength(1);
+    expect((await agenda('snoozed').openFerretNotices()).notices).toEqual([]);
   });
 
   test('should throw, never say none, when Asks cannot be read', async () => {
@@ -94,5 +99,8 @@ describe('the open notices about ferrets', () => {
 
   test('should be optional in the status, so "not read" is told from "none"', () => {
     expect(WardenStatusViewSchema.shape.ferretNotices.safeParse(undefined).success).toBe(true);
+    expect(WardenStatusViewSchema.shape.ferretNoticesMore.safeParse(undefined).success).toBe(true);
+    expect(WardenStatusViewSchema.shape.ferretNoticesMore.safeParse(3).success).toBe(true);
+    expect(WardenStatusViewSchema.shape.ferretNoticesMore.safeParse(0).success).toBe(false);
   });
 });

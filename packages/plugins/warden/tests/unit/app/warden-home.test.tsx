@@ -335,6 +335,16 @@ describe('a notice about a ferret on the first page', () => {
     expect(lines.some(line => line.kind === 'more')).toBe(false);
   });
 
+  it('says how many more notices about ferrets the daemon left out, so none is missing without a word', () => {
+    const many = wardenHomeNeeds(wardenStatus({ ferretNotices: [notice], ferretNoticesMore: 3 } as never));
+    const last = many.at(-1);
+    expect(last?.kind).toBe('more');
+    expect(last?.key).toBe('ferret-notices-more');
+    expect(last?.title).toBe('3 more notices about ferrets');
+    const one = wardenHomeNeeds(wardenStatus({ ferretNotices: [notice], ferretNoticesMore: 1 } as never));
+    expect(one.at(-1)?.title).toBe('1 more notice about ferrets');
+  });
+
   it('is headed by the title the ferret list shows, with the Warden’s sentence under it', async () => {
     const asked: string[] = [];
     const client = {

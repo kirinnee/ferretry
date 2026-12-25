@@ -812,6 +812,8 @@ export const WardenStatusViewSchema = z.looseObject({
    * for `notices`. Every reader of this answer reads it loosely, so an app from before this field passes it over.
    */
   ferretNotices: z.array(WardenFerretNoticeSchema).optional(),
+  /** How many MORE open notices about ferrets the daemon left out of `ferretNotices` (it carries the newest 20). Absent: none left out. */
+  ferretNoticesMore: z.number().int().positive().optional(),
 });
 /** `POST /v1/warden/run`: `spawn` also starts a warden for what the sweep found; default off. */
 export const WardenRunRequestSchema = z.strictObject({ spawn: z.boolean().default(false) });

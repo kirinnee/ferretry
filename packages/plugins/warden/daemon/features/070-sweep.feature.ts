@@ -1,5 +1,6 @@
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { milliseconds } from '@ferretry/std';
+import { ferretNoticeFields } from '../asks.ts';
 import { boardReader } from '../board.ts';
 import { StateMachineMembers, StateOutageStore, StateWardenJevCheckLog } from '../adapters/index.ts';
 import { exchangeSends, limitedFerrets, withLiveness, withRateLimited } from '../fleet.ts';
@@ -212,7 +213,7 @@ function register({
       const seen = {
         ...view,
         ...(notices === undefined ? {} : { notices: [...notices] }),
-        ...(ferretNotices === undefined ? {} : { ferretNotices: [...ferretNotices] }),
+        ...(ferretNotices === undefined ? {} : ferretNoticeFields(ferretNotices)),
       };
       return armed
         ? {

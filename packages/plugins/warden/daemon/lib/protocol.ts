@@ -516,6 +516,7 @@ export const WardenStatusViewSchema = z.object({
   selfWatch: WardenSelfWatchSchema.optional(),
   notices: z.array(WardenOpenNoticeSchema).optional(),
   ferretNotices: z.array(WardenFerretNoticeSchema).optional(),
+  ferretNoticesMore: z.number().int().positive().optional(),
 });
 export type WardenStatusView = z.infer<typeof WardenStatusViewSchema>;
 const WardenRunViewSchema = z.object({

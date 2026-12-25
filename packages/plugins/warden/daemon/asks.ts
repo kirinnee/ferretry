@@ -126,8 +126,22 @@ const FERRET_KEYS = [
   RaiseKeySchema.parse('warden:ask:fleet:'),
 ] as const;
 
-/** The most ferret notices the status carries: the newest. As he closes them the older ones come up, so none is lost and the read stays small. */
+/** The most ferret notices the status carries: the newest, so the read stays small. The status says how many more there are (`ferretNoticesMore`). */
 export const FERRET_NOTICES_MAX = 20;
+
+/** The newest open notices about ferrets, and how many MORE there are that the status leaves out of its list (no ferret goes missing without a word). */
+export interface OpenFerretNotices {
+  readonly notices: readonly OpenFerretNotice[];
+  readonly more: number;
+}
+
+/** The status fields for the ferret notices: the list, and `ferretNoticesMore` only when the list left some out. */
+export const ferretNoticeFields = (
+  open: OpenFerretNotices,
+): { readonly ferretNotices: OpenFerretNotice[]; readonly ferretNoticesMore?: number } => ({
+  ferretNotices: [...open.notices],
+  ...(open.more > 0 ? { ferretNoticesMore: open.more } : {}),
+});
 
 /** The urgency of a notice that does not ask for the phone: one below the line Access buzzes from. */
 const QUIET_NOTICE_URGENCY = NOTICE_BUZZ_URGENCY - 1;
@@ -657,22 +671,23 @@ export class AsksWardenAgenda implements WardenAgendaPort {
   }
 
   /**
-   * The Warden's own open notices that sit on a ferret, read from Asks now, newest first ({@link FERRET_NOTICES_MAX}). EVERY one, an
+   * The Warden's own open notices that sit on a ferret, read from Asks now, newest first ({@link FERRET_NOTICES_MAX} of them, and `more`
+   * counts the rest, so the page can say "and N more"). EVERY one, an
    * escalation too: a flag in the status is no proof that a page says it (one that is queued or left alone is not drawn), and a sweep closes
    * an escalation by itself once its flag is cleared, left alone or looked into, so an open one is the owner's. The page leaves out a notice
    * about a ferret it already has a line for. THROWS when Asks cannot be read, as {@link openMachineNotices} does.
    */
-  async openFerretNotices(): Promise<readonly OpenFerretNotice[]> {
-    const rows = (
+  async openFerretNotices(): Promise<OpenFerretNotices> {
+    const all = (
       await Promise.all(FERRET_KEYS.map(async keyPrefix => await findAll(this.asks, { keyPrefix, state: ['open'] })))
     )
       .flat()
       // One he snoozed is quiet because he said so, until it comes back; any other open one is said.
       .filter(row => row.type === 'notice' && row.waiting !== 'snoozed')
       .flatMap(row => (row.about.kind === 'ferret' ? [{ ...row, ferret: row.about.ref }] : []))
-      .sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id))
-      .slice(0, FERRET_NOTICES_MAX);
-    return await Promise.all(
+      .sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id));
+    const rows = all.slice(0, FERRET_NOTICES_MAX);
+    const notices = await Promise.all(
       rows.map(async (row): Promise<OpenFerretNotice> => {
         const full = await this.asks.show(row.id);
         if (full === undefined) throw new Error('an open notice could not be read back');
@@ -685,6 +700,7 @@ export class AsksWardenAgenda implements WardenAgendaPort {
         };
       }),
     );
+    return { notices, more: all.length - rows.length };
   }
 
   /**
