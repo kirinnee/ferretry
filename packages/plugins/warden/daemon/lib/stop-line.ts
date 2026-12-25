@@ -93,7 +93,8 @@ export function ferretsNow(
   const states = point.stop.ferrets.map(each => {
     const view = fleet.get(each.id);
     if (view === undefined) return 'unknown' as const;
-    return isTerminalStatus(view.state.status) || view.state.status === 'login_ended'
+    // A ferret that stands still on a usage limit is not running either: it is SEEN so, and the limit's end is its going on again.
+    return isTerminalStatus(view.state.status) || view.state.status === 'login_ended' || view.state.status === 'rate_limited'
       ? ('stopped' as const)
       : ('running' as const);
   });

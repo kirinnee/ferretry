@@ -197,6 +197,8 @@ export interface LadderLook {
   lineOf(point: StopPoint): ParentLine | undefined;
   /** What the stop's ferrets are now: all stopped, all running, or neither (or none named). */
   ferretsNow(point: StopPoint): 'stopped' | 'running' | 'mixed';
+  /** Its ferrets were read running at two looks in a row (a ferret that only blinks for one look closes nothing). Absent: yes. */
+  runningSteady?(point: StopPoint): boolean;
 }
 
 // ── the ladder ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -273,6 +275,15 @@ export function planLadder(memory: StopsMemory, look: LadderLook): LadderPlan {
   const { nowMs } = look;
   let next = memory;
   const wanted = new Map<string, { parent: ParentLook; numbers: number[] }>();
+  // A stop that has already reached the owner closes too when its ferret was SEEN stopped and runs again: the owner's item loses its line.
+  for (const waiting of Object.values(memory.points)) {
+    if (waiting.state !== 'needs-owner' || waiting.stop.kind !== 'stopped') continue;
+    if (waiting.stop.finished === true || waiting.stop.ownerCard !== undefined) continue;
+    const now = look.ferretsNow(waiting);
+    if (now === 'running' && waiting.sawStopped === true && look.runningSteady?.(waiting) !== false)
+      next = withPoint(next, { ...waiting, state: 'settled', settled: 'it runs again', closedAt: nowIso(nowMs) });
+    else if (now === 'stopped' && waiting.sawStopped !== true) next = withPoint(next, { ...waiting, sawStopped: true });
+  }
   for (const original of Object.values(memory.points)) {
     if (original.state !== 'open') continue;
     let point = original;
@@ -286,7 +297,11 @@ export function planLadder(memory: StopsMemory, look: LadderLook): LadderPlan {
     } else if (point.stop.kind === 'stopped') {
       const now = look.ferretsNow(point);
       // Starting or moving the ferret again IS taking it over, but only once it was seen stopped (the act may still be under way).
-      if (now === 'running' && point.sawStopped === true) {
+      if (
+        now === 'running' &&
+        point.sawStopped === true &&
+        look.runningSteady?.(point) !== false
+      ) {
         next = withPoint(next, { ...point, state: 'settled', settled: 'it runs again', closedAt: nowIso(nowMs) });
         continue;
       }
