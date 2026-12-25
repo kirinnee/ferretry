@@ -20,6 +20,7 @@ import {
   buildPluginGraph,
   type GraphSubject,
   inEffectSays,
+  offNotYetSentence,
   PLUGIN_SWITCH_NEEDS_CONFIRM,
   PluginSwitchBodySchema,
   type PluginSwitchAnswer,
@@ -90,6 +91,7 @@ export function pluginSwitchRoute(sources: PluginSwitchSources): {
             `${refusal.title} is a core piece; core pieces cannot be turned on or off`,
             'core_plugin',
           );
+        if (refusal.kind === 'not-yet') throw new ApiError(409, offNotYetSentence(refusal.title), 'plugin_off_not_yet');
         const names = titleList(manifests, refusal.ids);
         return jsonResponse(
           {

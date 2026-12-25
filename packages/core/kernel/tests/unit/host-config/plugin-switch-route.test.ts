@@ -28,6 +28,7 @@ const MANIFESTS: readonly SwitchableManifest[] = [
   { id: 'combo', title: 'Combo', core: false, needs: { ...port('speech'), ...port('base') } },
   { id: 'board', title: 'Board', core: false },
   { id: 'agenda', title: 'Agenda', core: false },
+  { id: 'topics', title: 'Topics', core: false },
 ];
 
 type Judge = (input: ConfigAccessJudgement) => ConfigAccessVerdict;
@@ -140,6 +141,19 @@ describe('what a switch is refused for, before anything is read or written', () 
       'core_plugin',
       'Gate is a core piece; core pieces cannot be turned on or off',
     ]);
+  });
+
+  test('topics cannot be turned off yet: a 409 with one sentence, nothing read or written, even when confirmed', async () => {
+    const w = world();
+    for (const confirmed of [{}, { withDependents: true, withNeeds: true }]) {
+      const refused = await refusal(() => w.post({ id: 'topics', to: 'off', ...confirmed }));
+      expect([refused.status, refused.code, refused.message]).toEqual([
+        409,
+        'plugin_off_not_yet',
+        'Topics cannot be turned off yet: Agenda and Board still read them, and this switch opens once they work without them.',
+      ]);
+    }
+    expect(w.asked).toEqual([]);
   });
 
   test('turning one off names what needs it and writes nothing until it is confirmed; the confirmation takes them along', async () => {
