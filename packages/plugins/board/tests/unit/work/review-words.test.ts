@@ -22,7 +22,7 @@ const task = (id: string, work: Partial<WorkBlock>, over: Partial<Task> = {}): T
 const MARK = { specVersion: 1, sha: 'a'.repeat(40), at: NOW };
 
 describe('what the pages say of a built task nobody else looked at', () => {
-  it('should say "not reviewed" for a built make task no round passed, "nobody looked" for a quick one, nothing for a reviewed one', async () => {
+  it('should say "not reviewed" for a built make task no round passed, nothing for a quick one or a reviewed one', async () => {
     const marks = new MemoryReviewMarks('on');
     marks.rows.set('F2', MARK);
     const words = await reviewWordsOf(
@@ -38,7 +38,7 @@ describe('what the pages say of a built task nobody else looked at', () => {
 
     should(words.get('F1' as TaskId)).equal('not-reviewed');
     should(words.has('F2' as TaskId)).be.false();
-    should(words.get('F3' as TaskId)).equal('nobody-looked');
+    should(words.has('F3' as TaskId)).be.false(); // quick: tiny IS tiny, no word
     should(words.get('F4' as TaskId)).equal('not-reviewed');
     should(words.has('F5' as TaskId)).be.false();
   });
@@ -96,7 +96,6 @@ describe('what the pages say of a built task nobody else looked at', () => {
       asksOwner: false,
     } as const;
     should(workBadges({ ...base, review: 'not-reviewed' })).eql(['not-reviewed']);
-    should(workBadges({ ...base, stage: 'done', review: 'nobody-looked' })).eql(['nobody-looked']);
     should(workBadges(base)).eql([]);
   });
 });

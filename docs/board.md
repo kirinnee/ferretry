@@ -1046,11 +1046,11 @@ A task may carry one optional `work` block (Work 5.0). It holds the facts the ta
   (`round-runs.ts`), a copy of Loops' own truth rebuilt within one tick of a boot; with Loops off it is empty and a task reads as
   today, never as Doing by guess. A lane change a hold on the move refuses is left for the next tick.
 - **Badges, not lanes:** a view carries `badges` (`blocked`, `stalled`, `needs-you`, `deadline`, `not-reviewed`,
-  `nobody-looked`, `failed`, `superseded`, `dropped`) beside its `lane`. `not-reviewed` ("Built, not reviewed") is worn by a
+  `failed`, `superseded`, `dropped`) beside its `lane`. `not-reviewed` ("Built, not reviewed") is worn by a
   built, proven or done make task that no round passed for the plan that stands (a merge or a hand move built it, or it was
-  built before the gate); `nobody-looked` ("Nobody else looked at it.") by a quick one, whatever Loops does (no round could have looked at it). A helper's task (a sub-task) wears neither: the review of its parent task judges its work. Both are derived at read time from
+  built before the gate). A quick task wears no such word (owner, 24 Dec 9:47 PM: a task that is tiny IS tiny), and neither does a helper's task (a sub-task): the review of its parent task judges its work. It is derived at read time from
   `state/board/reviews.json` (`review-words.ts`, the one place that decides it) and never stored; with Loops off or the marks
-  unreadable a task that needs rounds wears neither, because whether anybody looked is then not known and the pages do not guess.
+  unreadable a task that needs rounds wears no word, because whether anybody looked is then not known and the pages do not guess.
 - **The spec's text has its own table** (`work_specs`, keyed by the task id, written in the same mutation as the row). The
   row, a page, a lane, a ferret's tasks and a child read carry only the summary (`version`, `bytes`, `approved`); a point
   read of one task adds `markdown`, read in the SAME statement as the row (one snapshot), and a task whose summary and text

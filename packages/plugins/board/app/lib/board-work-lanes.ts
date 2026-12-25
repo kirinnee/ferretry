@@ -150,7 +150,6 @@ export const BADGE_TEXT: Readonly<
     title: 'Nobody else has looked at it: no round passed it, it was merged or moved by hand',
     tone: 'warn',
   },
-  'nobody-looked': { text: 'Nobody else looked at it.', title: 'A quick task: nobody else looked at it', tone: 'warn' },
   failed: { text: 'failed', title: 'It failed, and the history says why', tone: 'err' },
   superseded: { text: 'superseded', title: 'A newer spec replaced it', tone: 'quiet' },
   dropped: { text: 'dropped', title: 'It was dropped', tone: 'quiet' },

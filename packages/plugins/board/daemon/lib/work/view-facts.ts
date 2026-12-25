@@ -36,7 +36,7 @@ export interface WorkViewInputs {
   readonly dangling: boolean;
   readonly openAsks: TaskView['openAsks'];
   /** Whether the built task was looked at by somebody else (`review-words.ts`); absent: nothing to say. */
-  readonly review?: 'not-reviewed' | 'nobody-looked' | undefined;
+  readonly review?: 'not-reviewed' | undefined;
   /** A round run is on it now (`round-runs.ts`): at work it stands under Doing. */
   readonly onRounds?: boolean | undefined;
 }
