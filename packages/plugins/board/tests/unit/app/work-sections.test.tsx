@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { ensureDom, interact, type Mounted, mount, must, WithAppHooks } from '@ferretry/app/testing';
+import { ensureDom, interact, type Mounted, mount, must, WithViewPlace } from '@ferretry/app/testing';
 import { ROUNDS_STOPS } from '../../../contract/index.ts';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { ferretNamer } from '../../../app/lib/board-present.ts';
@@ -23,10 +23,25 @@ afterEach(async () => {
 
 const NOW = Date.parse('2026-08-01T10:00:00.000Z');
 
+/**
+ * The view place of ONE real machine (its paired id is not the board's own 'this'): it answers for what this device may change there, and
+ * says `unknown` for every other capability, as the shell's grants cache does for a machine it has not read.
+ */
+const placeAnswering = (change: { readonly kind: string; readonly refusal?: string }) =>
+  ({
+    daemon: 'fy_daemon_paired_1',
+    machine: 'Laptop',
+    online: true,
+    authority: (capability: string, axis: string) =>
+      capability === 'fleet' && axis === 'configure' ? change : { kind: 'unknown' },
+    authorityOf: () => ({ kind: 'unknown' }),
+    press: async <T,>(act: () => Promise<T>) => await act(),
+  }) as never;
+
 const open = async (
   task: ReturnType<typeof boardTask>,
   port: Partial<BoardPort> = {},
-  authority?: Parameters<typeof WithAppHooks>[0]['authority'],
+  authority?: { readonly kind: string; readonly refusal?: string },
 ): Promise<HTMLElement> => {
   const store = new DaemonBoardStore(
     fakePort({
@@ -37,7 +52,7 @@ const open = async (
     fakeEnvironment(),
   );
   view = await mount(
-    <WithAppHooks authority={authority} provided={{}}>
+    <WithViewPlace place={authority === undefined ? null : placeAnswering(authority)}>
       <BoardDetail
         machine={{ connection: laptop, name: 'Laptop' }}
         names={ferretNamer(new Map())}
@@ -50,7 +65,7 @@ const open = async (
         store={store}
         taskId={task.id}
       />
-    </WithAppHooks>,
+    </WithViewPlace>,
   );
   await flush();
   await flush();
@@ -77,7 +92,7 @@ describe('a Work task’s detail', () => {
     const limited = await open(specTask(), {}, { kind: 'refused', refusal: 'device-not-granted' });
     expect(approveButtons(limited)).toHaveLength(0);
     expect(limited.querySelector('[data-ask-limited]')?.textContent).toBe(
-      'This device can read and chat. Answer on another one.',
+      'This device can read and chat. Answer on another one, or at the computer.',
     );
     await view?.unmount();
     const full = await open(specTask(), {}, { kind: 'open' });
@@ -86,6 +101,10 @@ describe('a Work task’s detail', () => {
     await view?.unmount();
     const unknown = await open(specTask(), {}, { kind: 'unknown' });
     expect(approveButtons(unknown)).toHaveLength(1);
+    await view?.unmount();
+    // Outside a per-daemon view (no place at all) nothing is known, so the button stays as before.
+    const none = await open(specTask());
+    expect(approveButtons(none)).toHaveLength(1);
   });
 
   it('draws the triage, and the spec with its versions, in shared badges', async () => {

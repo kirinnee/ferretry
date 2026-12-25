@@ -98,7 +98,7 @@ import type { AskDeckSeam, LaterAct } from '../deck/deck-seam.ts';
 import { AgendaRoundForm, AgendaRoundWords, roundChoices, roundIsOpen, useAgendaRound } from './agenda-round.tsx';
 import { AskHead } from './ask-head.tsx';
 import { ChangeWords } from './change-words.tsx';
-import { type AskChoice, AskNeed } from './ask-need.tsx';
+import { type AskChoice, AskNeed, LimitedOptions } from './ask-need.tsx';
 import { askFormFor, askFromOf } from './ask-renderers.tsx';
 import { currentRound, itemDraftKey, itemPageOf } from '../../lib/item-page.ts';
 import { ItemRound } from './item/item-round.tsx';
@@ -639,7 +639,14 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
       : askFormFor(daemon, shown, from ?? { ferret: '', ferretName: '' });
   // A closed approval of repository files (or of a Loops watch or stopped loop) is a record: what was asked about, never the live card, which could approve what is there now.
   const forms: ReturnType<typeof askFormFor> =
-    !open && (shown?.raiser === 'mcp' || shown?.raiser === 'loops') && drawn.planForm !== undefined ? {} : drawn;
+    !open && (shown?.raiser === 'mcp' || shown?.raiser === 'loops') && drawn.planForm !== undefined
+      ? {}
+      : limited && open
+        ? // A device that reads and chats answers nothing: another plugin's live card (More rounds, Approve, Reject) is not drawn, its words are.
+          drawn.details === undefined
+          ? {}
+          : { details: drawn.details }
+        : drawn;
   /** Another plugin draws this ask's own part: it says the background itself. */
   const owned = forms.planForm !== undefined || forms.inputForm !== undefined || forms.details !== undefined;
   /** The plugin that owns the answer draws its own controls: a generic button or box beside them would answer past it. */
@@ -795,6 +802,35 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
     roundIsOpen(readyRound) &&
     readyRound.action.type === 'choice' &&
     readyRound.action.options.some(option => asksForWords(subject, option.id));
+  /** What the page says about the last press: a hint, "Sending…", "Sent", or the machine's own refusal. A limited device draws them too. */
+  const statusLines = (
+    <>
+      {hint === null ? null : (
+        <p className="fy-ask-page__line" data-ask-hint="" role="status">
+          {hint}
+        </p>
+      )}
+      {phase.kind === 'sending' ? (
+        <p className="fy-ask-page__line" role="status">
+          Sending…
+        </p>
+      ) : null}
+      {phase.kind === 'sent' ? (
+        <p className="fy-ask-page__sent" data-ask-sent="" role="status">
+          {phase.maybe
+            ? 'Sent — the machine may already have had it.'
+            : pressed === 'not-needed'
+              ? 'Closed as not needed.'
+              : 'Sent'}
+        </p>
+      ) : null}
+      {phase.kind === 'refused' ? (
+        <p className="fy-ask-page__error" data-ask-refused="" role="alert">
+          {phase.message}
+        </p>
+      ) : null}
+    </>
+  );
   const note = (
     <>
       {/* Directly above the box, next to the buttons that were pressed: below it the question would sit under the edge of a phone. */}
@@ -916,30 +952,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
           {laterNote}
         </p>
       )}
-      {hint === null ? null : (
-        <p className="fy-ask-page__line" data-ask-hint="" role="status">
-          {hint}
-        </p>
-      )}
-      {phase.kind === 'sending' ? (
-        <p className="fy-ask-page__line" role="status">
-          Sending…
-        </p>
-      ) : null}
-      {phase.kind === 'sent' ? (
-        <p className="fy-ask-page__sent" data-ask-sent="" role="status">
-          {phase.maybe
-            ? 'Sent — the machine may already have had it.'
-            : pressed === 'not-needed'
-              ? 'Closed as not needed.'
-              : 'Sent'}
-        </p>
-      ) : null}
-      {phase.kind === 'refused' ? (
-        <p className="fy-ask-page__error" data-ask-refused="" role="alert">
-          {phase.message}
-        </p>
-      ) : null}
+      {statusLines}
     </>
   );
   const slot: AgendaConversationSlotProps | undefined =
@@ -954,12 +967,12 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
           topic: plainTitle(subject.title),
           onReplied: () => {
             setHint(
-              `Sent${who === undefined ? '' : ` to ${who}`}. ${open ? 'This stays open until you answer it.' : ''}`.trim(),
+              `Sent${who === undefined ? '' : ` to ${who}`}. ${open && !limited ? 'This stays open until you answer it.' : ''}`.trim(),
             );
           },
           // Send is the answer until the ask is closed: while one is on its way, or sent, another press is never a second message.
           // Before the whole ask is read nobody knows whether Send answers it: it waits, rather than go out as the wrong one.
-          ...((inWords !== undefined || (open && shown === undefined)) && !asking
+          ...((inWords !== undefined || (open && shown === undefined)) && !asking && !limited
             ? {
                 answerForm: () => {
                   if (inWords === undefined)
@@ -1130,9 +1143,16 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
                   <AskSection docKey={`agenda:${id}:need`} label="What I needed from you" part="needed" text={need} />
                 )}
                 {limited && open ? (
-                  <p className="fy-ask-page__line" data-ask-limited="" role="status">
-                    {LIMITED_DEVICE_LINE}
-                  </p>
+                  <>
+                    <LimitedOptions
+                      choices={choices}
+                      why={readyRound?.action.type === 'choice' ? readyRound.action.why : recommended.why}
+                    />
+                    <p className="fy-ask-page__line" data-ask-limited="" role="status">
+                      {LIMITED_DEVICE_LINE}
+                    </p>
+                    {statusLines}
+                  </>
                 ) : (
                   <div className="fy-ask-page__after">{note}</div>
                 )}
@@ -1244,7 +1264,7 @@ export function AskPage({ runtime, ask: id, onBack, onSkip, closeLabel = 'Back t
                 )}
               </AskNeed>
             )}
-            {after === undefined ? null : (
+            {after === undefined || (limited && open) ? null : (
               <p className="fy-ask-page__line" data-agenda-after="">
                 After you reply: {after}
               </p>

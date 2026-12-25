@@ -15,7 +15,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { z } from 'zod';
 import { daemonOfClient } from '../connect/daemon-of.ts';
 import { useOptionalShell } from '../shell/context.tsx';
-import type { Authority } from '../shell/view-place.tsx';
+import { type Authority, useViewPlace } from '../shell/view-place.tsx';
 
 /** Gate's route. The shell's client sends it as it sends every route key, under the caller's own session. */
 export const GRANTS_ROUTE = 'GET /v1/grants' as const;
@@ -158,7 +158,7 @@ export function useChangeAuthority(client: Pick<PluginClient, 'call'>): ChangeAu
  * The one line a LIMITED device (one that holds no right to change the machine) reads where the answer buttons would stand. A limited
  * device reads and chats; it never answers, puts off, dismisses, stops or resumes, and the daemon refuses those acts with the same words.
  */
-export const LIMITED_DEVICE_LINE = 'This device can read and chat. Answer on another one.';
+export const LIMITED_DEVICE_LINE = 'This device can read and chat. Answer on another one, or at the computer.';
 
 /**
  * Whether the answer buttons are NOT drawn: only when the authority was READ and says `refused`. Still loading (`null`), unreadable and a
@@ -168,17 +168,10 @@ export const LIMITED_DEVICE_LINE = 'This device can read and chat. Answer on ano
 export const answersRefused = (authority: ChangeAuthority | null): boolean => authority?.kind === 'refused';
 
 /**
- * The same authority for a machine named by its daemon id, for a half that holds no client of its own (the Board draws its Approve from a
- * store). Inside an app shell it is a thin read of the shell's one per-daemon grants cache; outside one, or with no daemon, `null`
- * (unknown: the buttons stay as before).
+ * The authority for the machine THIS VIEW is drawn for, read from the view's own place (the shell's per-daemon view, which knows the real paired id
+ * of the machine and what this device may do on it); `null` outside a per-daemon view. For a view whose store has no client of its own (the Board's).
  */
-export function useDaemonChangeAuthority(daemon: string | undefined): ChangeAuthority | null {
-  const runtime = useOptionalShell()?.runtime;
-  const cached = runtime !== undefined && daemon !== undefined;
-  const read = useCallback(
-    () => (runtime === undefined || daemon === undefined ? null : runtime.authority(daemon, 'fleet', 'configure')),
-    [runtime, daemon],
-  );
-  const authority = useSyncExternalStore(cached ? runtime.subscribe : noSubscription, read, read);
-  return authority === null ? null : changeAuthorityFrom(authority);
+export function useViewChangeAuthority(): ChangeAuthority | null {
+  const place = useViewPlace();
+  return place === null ? null : changeAuthorityFrom(place.authority('fleet', 'configure'));
 }

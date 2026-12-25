@@ -17,6 +17,7 @@ import type { AgendaRound, AgendaRoundReply } from '../../../lib/agenda-round.ts
 import { currentRound, type ItemTab, itemPageOf, partShown, type Tick } from '../../../lib/item-page.ts';
 import { PanelSlot, useSlotHasUsablePanels, WorkProse } from '../../../shell.ts';
 import { AskSection } from '../ask-section.tsx';
+import { ItemSectionsRead, ItemStepsRead } from './item-read-only.tsx';
 import { ItemSections } from './item-sections.tsx';
 import { ItemTodo } from './item-todo.tsx';
 import { useItemTicks } from './use-item-ticks.ts';
@@ -46,7 +47,7 @@ export interface ItemPartsProps {
   readonly wordsStay?: boolean | undefined;
   /** Puts a quote of a part into the composer; absent: no Ask. */
   readonly onAsk?: ((label: string, text: string) => void) | undefined;
-  /** A limited device (it reads and chats): the tabs and what is needed are read whole, and no step, field or answer button is drawn. */
+  /** A limited device (it reads and chats): the item is read whole (needs, tabs, steps with their ticks, the questions and texts of a form), and nothing in it can be pressed. */
   readonly limited?: boolean | undefined;
   /** One page of the topic, drawn whole (`TopicTabBody`). */
   readonly renderTopicTab: (topicTab: string) => ReactNode;
@@ -205,7 +206,11 @@ export function ItemParts(props: ItemPartsProps) {
                 text={page.need}
               />
             ) : null}
-            {limited === true ? null : page.type === 'todo' ? (
+            {limited === true && page.type === 'todo' ? (
+              <ItemStepsRead isDone={ticks.isDone} page={page} read={read} />
+            ) : limited === true && page.type === 'long-form' ? (
+              <ItemSectionsRead page={page} read={read} />
+            ) : limited === true ? null : page.type === 'todo' ? (
               <ItemTodo
                 canTick={canTick}
                 disabled={sendDisabled ?? disabled}

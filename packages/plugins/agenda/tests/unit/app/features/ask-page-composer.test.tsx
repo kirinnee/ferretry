@@ -21,6 +21,8 @@ ensureDom();
 
 /** One frozen reading, as the shell's grants cache hands one back: a stub that made a new object per read would never settle. */
 const UNKNOWN_AUTHORITY = Object.freeze({ kind: 'unknown' });
+/** What the cache says of a LIMITED device: it may not change the machine. */
+const REFUSED_AUTHORITY = Object.freeze({ kind: 'refused', refusal: 'device-not-granted' });
 
 interface Box {
   draft: string;
@@ -52,6 +54,7 @@ const open = async (
     usable = true,
     renderers = {},
     before,
+    limited = false,
     table = tableOf(askWorld()),
   }: {
     /** What the composer says of itself; `null`: it never says anything. */
@@ -60,6 +63,8 @@ const open = async (
     /** The same device, to open a page again. */
     table?: ReturnType<typeof tableOf>;
     before?: (table: ReturnType<typeof tableOf>) => unknown;
+    /** The device may not change the machine: what the shell's grants cache says for it. */
+    limited?: boolean;
   } = {},
 ) => {
   const { world } = table;
@@ -90,7 +95,7 @@ const open = async (
       ],
       uiHidden: () => false,
       appHook: () => undefined,
-      authority: () => UNKNOWN_AUTHORITY,
+      authority: () => (limited ? REFUSED_AUTHORITY : UNKNOWN_AUTHORITY),
       subscribe: () => () => undefined,
       version: () => 0,
       titleOf: (plugin: string) => plugin,
@@ -244,6 +249,16 @@ describe('the composer under an open ask', () => {
     await click(root, '[data-recommended]');
     expect(root.querySelector('[data-ask-refused]')?.textContent).toBe('That ask has changed.');
     expect(box.draft).toBe('start tonight');
+  });
+
+  it('on a LIMITED device the composer’s Send is a message, never the answer: no answer form, no "stays open until you answer" line', async () => {
+    const { root, box, posts } = await open({ type: 'reply' }, undefined, { limited: true });
+    expect(box.props.answerForm).toBeUndefined();
+    expect(root.querySelector('[data-ask-limited]')?.textContent).toBe(
+      'This device can read and chat. Answer on another one, or at the computer.',
+    );
+    expect(root.querySelector('[data-agenda-after]')).toBeNull();
+    expect(posts().filter(each => each.route.includes('answer'))).toEqual([]);
   });
 
   it('answers a question with the composer’s own Send, once, and refuses an empty one', async () => {
