@@ -44,17 +44,26 @@ const DRAWN = '[data-runtime-tile], [data-none], input#agent-fallback, [role="co
 /** The REAL clock in ms: the page clock moves with every `settle`, so a real wait is measured with this. */
 const realNow = (): bigint => process.hrtime.bigint() / 1_000_000n; // not-a-budget: the end of a wait for a lazy panel, not a speed limit
 
+/** What the panel draws while its first read is on its way: the loading bar. A row that holds that read open waits for THIS. */
+const LOADING = '[data-loading]';
+
+/** The longest a wait may take: well under the test's own 5 s limit, so a wait that never ends fails by SAYING so, before it. */
+const WAIT_MS = 2_500n;
+
 /**
- * Waits until the panel has drawn something, one turn of 1 ms at a time (the real-wait guard counts only waits over 1 ms), and
- * gives up after 5 s on the real clock: a panel's lazy import is later than any fixed number of turns on a full server, and
- * each turn is its own `act`, because React hands a resolved import to the tree only when an `act` ends.
+ * Waits until `selector` is on the page, one turn of 1 ms at a time (the real-wait guard counts only waits over 1 ms), and
+ * says what it was waiting for if it gives up after `WAIT_MS` on the real clock: a panel's lazy import is later than any fixed
+ * number of turns on a full server, and each turn is its own `act`, because React hands a resolved import to the tree only when
+ * an `act` ends. It stops at once when the view is unmounted (the test ended or timed out), so no turn goes on over a page that is gone.
  */
-const untilDrawn = async (view: Mounted): Promise<void> => {
-  const end = realNow() + 5_000n;
-  while (view.container.querySelector(DRAWN) === null && realNow() < end)
+const untilDrawn = async (view: Mounted, selector: string): Promise<void> => {
+  const end = realNow() + WAIT_MS;
+  while (mounted.includes(view) && view.container.querySelector(selector) === null && realNow() < end)
     await interact(async () => {
       await new Promise(resolve => setTimeout(resolve, 1));
     });
+  if (mounted.includes(view) && view.container.querySelector(selector) === null)
+    throw new Error(`the panel drew nothing matching ${selector} in ${String(WAIT_MS)} ms: ${view.container.innerHTML.slice(0, 200)}`);
 };
 
 const READS = {
@@ -106,7 +115,12 @@ const props = (page: Page, extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
-const draw = async (panel: (props: unknown) => unknown, page: Page, extra: Record<string, unknown> = {}) => {
+const draw = async (
+  panel: (props: unknown) => unknown,
+  page: Page,
+  extra: Record<string, unknown> = {},
+  until: string = DRAWN,
+) => {
   const Panel = panel as unknown as ComponentType<Record<string, unknown>>;
   const element = (
     <Suspense fallback={null}>
@@ -115,7 +129,7 @@ const draw = async (panel: (props: unknown) => unknown, page: Page, extra: Recor
   );
   const view = await mount(element);
   mounted.push(view);
-  await untilDrawn(view);
+  await untilDrawn(view, until);
   await settle();
   // The page re-renders with the draft the panel proposed, as a real page does.
   await view.render(
@@ -240,6 +254,9 @@ describe('the new-ferret account slot, Usage on', () => {
       const view = await draw(
         panelFor(NEW_FERRET_ACCOUNT_SLOT, { ...READS, 'GET /v1/usage': () => new Promise(() => undefined) }),
         page,
+        {},
+        // The usage read never answers and its 3 s timer is held below: the page is the loading bar until the test lets it go.
+        LOADING,
       );
       expect(tilesOf(view.container), 'while the first read is on its way nothing is drawn from nothing').toHaveLength(
         0,
