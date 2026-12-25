@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { implementApp } from '@ferretry/kernel/manifest';
 import { storedOverrides } from '../../../src/layout/device-layout.ts';
+import { useEffect } from 'react';
 import { FerretWorkspace } from '../../../src/shell/ferret-workspace.tsx';
 import { PanelSlot } from '../../../src/shell/views.tsx';
 import { useViewPlace } from '../../../src/shell/view-place.tsx';
@@ -9,7 +10,7 @@ import { forgetSideTabs } from '../../../src/shell/side-tab-row.tsx';
 import { APP_STORAGE } from '../../../src/storage/names.ts';
 import { memoryStore, writeRecord } from '../../../src/storage/records.ts';
 import { interact, type Mounted } from '../../support/dom.ts';
-import { bootApp, entryOf, manifestOf, settle } from '../shell/frame-fixtures.tsx';
+import { bootApp, entryOf, manifestOf, pass, route, settle } from '../shell/frame-fixtures.tsx';
 import { entry as listEntry, hex, makeDaemon, type TestDaemon, withClient } from './support.ts';
 
 /**
@@ -346,5 +347,59 @@ describe('a slot the layout does not name', () => {
       panel.getAttribute('data-panel'),
     );
     expect(drawn).toEqual(['hello.first', 'hello.second']);
+  });
+});
+
+describe('when the signed list is asked for', () => {
+  const LIST = 'GET /v1/plugins/list';
+  const ROWS = 'GET /v1/reader/rows';
+  const readerManifest = manifestOf('reader', {
+    actions: { routes: [route(ROWS)] },
+    ui: { screens: [{ id: 'page', path: 'page', nav: { label: 'Page', order: 1 } }] },
+  });
+  /** A page that reads its rows as it opens. */
+  const reader = entryOf(
+    readerManifest,
+    implementApp(readerManifest, {
+      build: ({ client }) => ({
+        screens: {
+          page: () => {
+            useEffect(() => void client.call(ROWS).catch(() => undefined), []);
+            return <p>rows</p>;
+          },
+        },
+      }),
+    }),
+  );
+  const boot = async (holdReads: Promise<unknown>) => {
+    const { daemonId } = await makeDaemon();
+    const app = await bootApp({ surfaces: [reader], machines: [daemonId], path: `/d/${daemonId}/page`, holdReads });
+    view = app.view;
+    const { transport } = app.machine(daemonId);
+    return { transport, lists: () => transport.paths().filter(path => path === LIST).length };
+  };
+
+  test('the first one of a page goes after what the page itself reads, and a later one goes at once', async () => {
+    let answer!: () => void;
+    const { transport, lists } = await boot(
+      new Promise<void>(resolve => {
+        answer = resolve;
+      }),
+    );
+    expect(transport.paths()).toContain(ROWS);
+    expect(lists()).toBe(0);
+    answer();
+    await settle();
+    expect(lists()).toBe(1);
+    transport.reconnect();
+    await settle();
+    expect(lists()).toBe(2);
+  });
+
+  test('a read that is never answered does not keep it away', async () => {
+    const { lists } = await boot(new Promise(() => undefined));
+    expect(lists()).toBe(0);
+    await pass(1_000);
+    expect(lists()).toBe(1);
   });
 });

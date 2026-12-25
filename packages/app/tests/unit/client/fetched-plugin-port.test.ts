@@ -35,6 +35,46 @@ describe('the plugin list and client-half reads', () => {
   });
 });
 
+describe('what is heavy goes after the first answers', () => {
+  test('it waits for a request sent in this turn of the page, answered or refused', async () => {
+    for (const end of ['answered', 'refused'] as const) {
+      let answer!: () => void;
+      const transport = new FakeTransport(
+        async () =>
+          await new Promise((resolve, reject) => {
+            answer = () => (end === 'answered' ? resolve(json({ entries: [] })) : reject(new Error('invented loss')));
+          }),
+      );
+      const client = new DaemonClient({ transport, surfaces: CORE });
+      let over = false;
+      const waited = client.firstAnswers().then(() => {
+        over = true;
+      });
+      const first = client.readPluginList().catch(() => undefined);
+      await Bun.sleep(20);
+      expect(over).toBe(false);
+      answer();
+      await first;
+      await waited;
+      expect(over).toBe(true);
+    }
+  });
+
+  test('with nothing on its way it ends at once, and one answer that never comes holds it no longer than the link explains', async () => {
+    const idle = daemon();
+    await idle.client.firstAnswers();
+    const stuck = new DaemonClient({
+      transport: new FakeTransport(async () => await new Promise(() => undefined)),
+      surfaces: CORE,
+    });
+    void stuck.readPluginList();
+    const began = performance.now();
+    await stuck.firstAnswers();
+    expect(performance.now() - began).toBeGreaterThan(400);
+    expect(performance.now() - began).toBeLessThan(5_000);
+  });
+});
+
 describe('fetchedPort', () => {
   test('caller headers stay on the closed SDK list, and the caller signal reaches the transport', async () => {
     const { transport, client } = daemon({ 'GET /v1/hello/time': () => json({ now: 'x' }) });
