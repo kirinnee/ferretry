@@ -175,9 +175,12 @@ export function builtFirstWiring(needs: BuiltFirstNeeds) {
       try {
         const page = await needs.asks.find({ in: `ferret:${ferret}`, state: ['open'], sort: '-at', limit: 50 });
         for (const row of page.rows) {
-          if (row.raiser !== ferret) continue;
+          // Its topics and notices are no question (every item file names a topic the ferret made).
+          if (row.raiser !== ferret || row.type === 'topic' || row.type === 'notice') continue;
           const read = await needs.asks.readAgenda?.(row.id);
-          if (read === undefined || read.agenda.rounds.at(-1)?.action.type !== 'got-it') return true;
+          // An item that cannot be read is an old-form question; a to-do is a Got it underneath, but the owner has something to do.
+          if (read === undefined || (read.page?.type ?? read.agenda.rounds.at(-1)?.action.type) !== 'got-it')
+            return true;
         }
         return false;
       } catch {

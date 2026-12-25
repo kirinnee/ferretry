@@ -295,6 +295,38 @@ describe('a lead that builds before its task is at work', () => {
     await w.host.stop();
   });
 
+  test('a ferret that holds an open topic and an open Got it asks nothing: the line comes', async () => {
+    const w = await world({ stage: 'triage', triage: triage() });
+    const topic = await w.host.request('POST', '/v1/topics', {
+      body: { topic: { title: 'Pebble garden', premise: 'The made-up shop.', tabs: [] }, urgency: 1 },
+      headers: as('ferret:f1'),
+    });
+    expect(topic.status).toBeLessThan(300);
+    const made = (topic.json() as { id?: string }).id ?? TOPIC.id;
+    const gotIt = await w.host.request('POST', '/v1/agendas', {
+      body: {
+        agenda: {
+          title: 'The card shows the time',
+          topic: made,
+          premise: 'It is done.',
+          context: 'Look when you can.',
+          whereWeAre: 'Finished.',
+          rounds: [{ action: { type: 'got-it' }, after: 'Nothing else happens.' }],
+          links: { tasks: [], artifacts: [] },
+        },
+        urgency: 1,
+      },
+      headers: as('ferret:f1'),
+    });
+    expect(gotIt.status).toBeLessThan(300);
+    await w.turn(WISH, [
+      { kind: 'message', role: 'assistant', text: 'It is small: the card shows the time.' } as Event,
+    ]);
+    const [line] = await w.read();
+    expect(line).toStartWith(`&${w.id} has no plan yet, and your turn ended without one`);
+    await w.host.stop();
+  });
+
   test('the rehearsal’s own events: the Board’s line about the new task comes after the wish and opens the turn', async () => {
     const w = await world();
     const line = `&${w.id} is the owner's own ask, so it is triaged before a helper starts on it: run \`fy task triage &${w.id} --kind <find-out|make|act|watch>\``;
