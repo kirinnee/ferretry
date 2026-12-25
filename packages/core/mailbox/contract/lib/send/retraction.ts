@@ -148,11 +148,12 @@ export interface SendInterruptCauses {
   /** Whose the newest stop of this session's turn made at or after `sinceMs` was; `undefined` when none was recorded. */
   stoppedSince(id: SessionId, sinceMs: number): StopCause | undefined;
   /**
-   * Whether a SEND-NOW stopped this session's turn after `sinceMs` over a box that was EMPTY when it was pressed. Whatever the
-   * box holds afterwards is the message that stop cut off, rewound by the harness: it is cleared or left, and Enter is never
-   * pressed on it (the new message is the one to go). A harness or a log that cannot say leaves the method out.
+   * The id of the send a SEND-NOW's stop cut off, when that stop came after `sinceMs` over a box that was EMPTY when it was pressed:
+   * the newest message typed then (`cutOffCandidate`). What the box holds afterwards is that message, rewound by the harness: Enter is
+   * never pressed on it and the daemon never types it again by itself (the new message is the one to go). A harness or a log that
+   * cannot say leaves the method out.
    */
-  sendNowStoppedSince?(id: SessionId, sinceMs: number): boolean;
+  cutOffSince?(id: SessionId, sinceMs: number): string | undefined;
 }
 
 /** Whose a stop was: a machine rule's that named itself, or a person's (every stop that named no cause). */
@@ -162,8 +163,8 @@ export type StopCause = InterruptCause | 'person';
 export interface RecordedStop {
   readonly atMs: number;
   readonly cause: StopCause;
-  /** A send-now's stop, pressed while the box held nothing. */
-  readonly sendNowOverEmptyBox?: boolean;
+  /** The send this send-now's stop cut off (the box held nothing when it was pressed). */
+  readonly cutOffSendId?: string;
 }
 
 /** The record of the daemon's own turn stops, newest per session: written by every stop, read by the send path. */
@@ -178,19 +179,20 @@ export class InterruptCauseLog implements SendInterruptCauses {
     id: SessionId,
     atMs: number,
     cause: InterruptCause | undefined,
-    sendNowOverEmptyBox?: boolean,
+    cutOffSendId?: string,
   ): RecordedStop | undefined {
     const before = this.last.get(id);
     this.last.set(id, {
       atMs,
       cause: cause ?? 'person',
-      ...(sendNowOverEmptyBox === true ? { sendNowOverEmptyBox } : {}),
+      ...(cutOffSendId === undefined ? {} : { cutOffSendId }),
     });
     return before;
   }
 
-  /** Puts back the stop recorded before one that was refused. */
-  restore(id: SessionId, before: RecordedStop | undefined): void {
+  /** Puts back the stop recorded before one that was refused, unless a newer stop has been recorded since (`ownAtMs` is the refused one's). */
+  restore(id: SessionId, before: RecordedStop | undefined, ownAtMs?: number): void {
+    if (ownAtMs !== undefined && this.last.get(id)?.atMs !== ownAtMs) return;
     if (before === undefined) this.last.delete(id);
     else this.last.set(id, before);
   }
@@ -201,8 +203,8 @@ export class InterruptCauseLog implements SendInterruptCauses {
   }
 
   /** Strictly after `sinceMs`: a stop in the same millisecond as a send's typing is not read as made after it. */
-  sendNowStoppedSince(id: SessionId, sinceMs: number): boolean {
+  cutOffSince(id: SessionId, sinceMs: number): string | undefined {
     const stop = this.last.get(id);
-    return stop?.sendNowOverEmptyBox === true && stop.atMs > sinceMs;
+    return stop !== undefined && stop.atMs > sinceMs ? stop.cutOffSendId : undefined;
   }
 }

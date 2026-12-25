@@ -4,6 +4,7 @@ import { parseSessionId } from '../../../contract/index.ts';
 import type { ObservedHumanInput } from '../../../contract/index.ts';
 import type { LedgerRecord as SendRecord } from '../../../contract/index.ts';
 import {
+  cutOffCandidate,
   EntriesRetractionProof,
   harnessEntries,
   InterruptCauseLog,
@@ -307,16 +308,26 @@ describe('InterruptCauseLog: who stopped the turn since a send was typed', () =>
     should(log.stoppedSince(ID, 500)).equal('person');
   });
 
-  it('says a send-now stopped the turn only over an empty box, and only strictly after the instant', () => {
+  it('names the send a send-now cut off, only strictly after the instant, and nothing for a stop that named none', () => {
     const log = new InterruptCauseLog();
-    should(log.sendNowStoppedSince(ID, 0)).equal(false);
-    log.stopped(ID, 2_000, undefined, true);
-    should(log.sendNowStoppedSince(ID, 1_999)).equal(true);
-    should(log.sendNowStoppedSince(ID, 2_000)).equal(false);
-    log.stopped(ID, 3_000, undefined, false);
-    should(log.sendNowStoppedSince(ID, 0)).equal(false);
-    log.stopped(ID, 4_000, undefined);
-    should(log.sendNowStoppedSince(ID, 0)).equal(false);
+    should(log.cutOffSince(ID, 0)).be.undefined();
+    log.stopped(ID, 2_000, undefined, 'send-0');
+    should(log.cutOffSince(ID, 1_999)).equal('send-0');
+    should(log.cutOffSince(ID, 2_000)).be.undefined();
+    log.stopped(ID, 3_000, undefined);
+    should(log.cutOffSince(ID, 0)).be.undefined();
+  });
+
+  it('puts a refused stop’s predecessor back only while the refused stop is still the newest', () => {
+    const log = new InterruptCauseLog();
+    log.stopped(ID, 1_000, 'speech-wins');
+    const refused = log.stopped(ID, 2_000, undefined, 'send-0');
+    log.stopped(ID, 3_000, undefined, 'send-1');
+    log.restore(ID, refused, 2_000);
+    should(log.cutOffSince(ID, 0)).equal('send-1');
+    const before = log.stopped(ID, 4_000, undefined, 'send-2');
+    log.restore(ID, before, 4_000);
+    should(log.cutOffSince(ID, 0)).equal('send-1');
   });
 
   it('puts the earlier stop back when a stop was refused, so a refused one never stands in for the one that rewound', () => {
@@ -327,5 +338,42 @@ describe('InterruptCauseLog: who stopped the turn since a send was typed', () =>
     should(log.stoppedSince(ID, 0)).equal('speech-wins');
     log.restore(ID, undefined);
     should(log.stoppedSince(ID, 0)).be.undefined();
+  });
+});
+
+describe('cutOffCandidate: the one message a send-now’s stop cut off', () => {
+  const typed = (sendId: string, secondsAgo: number, overrides: Partial<SendRecord> = {}): SendRecord =>
+    ({
+      sendId,
+      acceptedAt: at('2026-08-01T11:59:00.000Z'),
+      acceptedTurn: 1,
+      path: 'direct',
+      message: `words of ${sendId}`,
+      fate: 'accepted',
+      attempt: 1,
+      attemptAt: at(new Date(Date.parse('2026-08-01T12:00:00.000Z') - secondsAgo * 1_000).toISOString()),
+      ...overrides,
+    }) as SendRecord;
+
+  it('is the newest message typed, accepted or delivered', () => {
+    should(cutOffCandidate([typed('older', 60), typed('newer', 10)])).equal('newer');
+    should(
+      cutOffCandidate([typed('older', 60, { fate: 'delivered' }), typed('newer', 10, { fate: 'unaccounted' })]),
+    ).equal('newer');
+    should(cutOffCandidate([])).be.undefined();
+  });
+
+  it('leaves out a message that was never typed, held, passive, or ridden in Claude’s own queue', () => {
+    const base = typed('older', 60);
+    for (const other of [
+      typed('a', 10, { untyped: true }),
+      typed('b', 10, { held: true }),
+      typed('c', 10, { passive: true }),
+      typed('d', 10, { fate: 'queued' }),
+      typed('e', 10, { busyTyped: true }),
+      typed('f', 10, { path: 'native-inline' }),
+      typed('g', 10, { fate: 'timed_out' }),
+    ])
+      should(cutOffCandidate([base, other])).equal('older');
   });
 });

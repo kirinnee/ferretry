@@ -2,6 +2,7 @@ import { sameTypedText } from '@ferretry/std';
 import { parseHandoffPointer } from '../../turn-handoff.ts';
 import { composerTransport, lonePasteOf } from './composer.ts';
 import type { SendPath, SendRecord } from '../../stores.ts';
+import { typedIntoBusyPane } from './policy.ts';
 
 /**
  * Recognising a POINTER THE DAEMON ITSELF TYPED, left sitting in the composer because its Enter never
@@ -73,6 +74,22 @@ export function strandablePointer(record: SendRecord): string | undefined {
 /** When a send was last typed: its current attempt, else its acceptance. */
 export function lastTypedMs(record: SendRecord): number {
   return Date.parse(record.attemptAt ?? record.acceptedAt);
+}
+
+/**
+ * The one send a send-now's stop cut off: the NEWEST message typed (not kept untyped, held for a revive, passive or ridden in Claude's own
+ * queue: those were never being answered) among the ones still open or delivered. Answers its id, or `undefined` when none was.
+ * Decided once, at the stop, from the ledger as it stood: an older message keeps today's rules.
+ */
+export function cutOffCandidate(records: readonly SendRecord[]): string | undefined {
+  let newest: SendRecord | undefined;
+  for (const record of records) {
+    if (record.passive === true || record.untyped === true || record.held === true) continue;
+    if (record.fate !== 'accepted' && record.fate !== 'delivered' && record.fate !== 'unaccounted') continue;
+    if (typedIntoBusyPane(record)) continue;
+    if (newest === undefined || lastTypedMs(record) >= lastTypedMs(newest)) newest = record;
+  }
+  return newest?.sendId;
 }
 
 /** What a delivered send typed that the harness could have put back: its pointer, or its own text when long enough to claim. */

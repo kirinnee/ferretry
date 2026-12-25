@@ -1,6 +1,7 @@
 import { ApiError, type KernelPorts } from '@ferretry/kernel/contract';
 import {
   type AttachmentSource,
+  cutOffCandidate,
   EntriesRetractionProof,
   harnessEntries,
   type InterruptCause,
@@ -675,10 +676,14 @@ export function buildSendHalf(deps: SendHalfDeps) {
     if (pane.startupParked === true) throw new SessionSendError('pending', startupParkedPending(ferret).message);
     if (!pane.activeWork || pane.blockingPrompt !== undefined) return;
     // A send-now is a person (or a ferret) choosing to stop the turn: what it rewinds is never finished for them.
-    const before = stops.stopped(ferret, Date.parse(clock.now()), undefined, pane.draft === undefined);
-    // A stop that was refused stopped nothing: it leaves no mark, or a message whose Enter was swallowed is never finished.
+    // Over an empty box, the stop cuts off the newest message typed: whatever the box holds afterwards is that one, rewound.
+    const cutOff = pane.draft === undefined ? cutOffCandidate(await ledger.list(ferret)) : undefined;
+    const at = Date.parse(clock.now());
+    const before = stops.stopped(ferret, at, undefined, cutOff);
+    // A stop that was refused stopped nothing: it leaves no mark (unless a newer stop has been recorded), or a message whose Enter
+    // was swallowed is never finished.
     await bound.stopActive().catch((error: unknown) => {
-      stops.restore(ferret, before);
+      stops.restore(ferret, before, at);
       throw error;
     });
   };

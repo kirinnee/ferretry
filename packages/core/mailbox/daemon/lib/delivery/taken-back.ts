@@ -51,7 +51,6 @@ export async function provablyStranded(ports: TakenBackPorts, id: SessionId, rec
   // A send-now cut this message off over an empty box: what the box holds is the message that was just stopped, which nothing
   // presses Enter on, not the queue, not the Warden (the new message is the one to go). A box that held it BEFORE the stop is
   // another case: that stop was not over an empty box, and today's Enter stays.
-  // A message that went to Claude's OWN queue (`queued`, or typed into a busy pane) was never started, so nobody stopped it: it keeps today's rule.
   if (await cutOffBySendNow(ports, id, record)) return false;
   // A repaired retraction the tracker has not yet settled on its new user record is OPEN WITH EVIDENCE — no other
   // send ever is (`reopenedRetraction`). Nothing proves the box's text is still ours then, so no path presses it.
@@ -62,17 +61,11 @@ export async function provablyStranded(ports: TakenBackPorts, id: SessionId, rec
   return (record.retractionRepairs ?? 0) < RETRACTION_REPAIR_LIMIT && (await oursInTheBox(ports, id, record));
 }
 
-/** Whether a send-now stopped the turn this send was answering (over an empty box) after it was typed, and it was not in Claude's own queue. */
+/** Whether a send-now's stop (over an empty box) cut this very send off: it was the newest one typed, and typed before that stop. */
 export async function cutOffBySendNow(ports: TakenBackPorts, id: SessionId, record: SendRecord): Promise<boolean> {
-  return (
-    record.fate !== 'queued' &&
-    record.busyTyped !== true &&
-    // A message that was never typed (kept untyped, or held for a revive) was not cut off by anything: the daemon's retype is the
-    // road that types it later, and it must stay open.
-    record.untyped !== true &&
-    record.held !== true &&
-    ports.interruptCauses?.sendNowStoppedSince?.(id, lastTypedMs(record)) === true
-  );
+  // The stop named the one message it cut off (the newest typed; never one kept untyped, held, or ridden in Claude's own queue), so
+  // every other message, older or never typed, keeps today's rules, and the daemon's retype can still type a message nothing cut off.
+  return ports.interruptCauses?.cutOffSince?.(id, lastTypedMs(record)) === record.sendId;
 }
 
 /** One change to a send's {@link SendRecord.rewind} mark that a look at the box makes. */
