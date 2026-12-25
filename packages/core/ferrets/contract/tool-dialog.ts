@@ -30,7 +30,7 @@
  * or such a header itself, so more than two fences, a second header, or a row after the header that is none of the known lines is
  * not understood. A long value Claude breaks over rows quoted by a bar is never joined (nobody can tell its breaks from the pane's): its
  * rows stand as they are drawn, under a name Claude wrote above them, and the card says before its button that line breaks may differ
- * from what is sent. A value whose name is or ends in command, cmd, script, code or sql, or whose name cannot be read, is not known
+ * from what is sent. A value whose name runs or queries what it gets (RUNS_NAME), or whose name cannot be read, is not known
  * whole.
  *
  * PURE AND TOTAL: rows in, a reading out.
@@ -246,7 +246,8 @@ export function readToolUse(rawRows: readonly string[]): ToolDialogReading {
   const broken = brokenValues(shown);
   // A value of several rows that is not allowed (its name cannot be read, or it is the name of a program that runs it): only Deny,
   // and the card says the true reason. The call and its arguments are what is allowed: they are the rows kept, whole.
-  if (broken === undefined) return { sure: false, mcp, raw: [call, ...shown.filter(row => !blank(row))], severalLines: true };
+  if (broken === undefined)
+    return { sure: false, mcp, raw: [call, ...shown.filter(row => !blank(row))], severalLines: true };
   const what = [name, ...shown].join('\n');
   const detail = noteOf(said, harness, fenced, claudeCut, broken ? BREAKS_NOTE : undefined);
   if (detail === null || what.length > WHAT_LIMIT || (detail?.length ?? 0) > DETAIL_LIMIT) return unsure(mcp, rows);

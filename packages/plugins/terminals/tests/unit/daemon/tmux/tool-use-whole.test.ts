@@ -221,7 +221,8 @@ describe('the real Claude Code 2.1.353 MCP screens (made-up server "demo")', () 
     should(request?.detail).startWith(
       'This value has several lines, and Ferretry cannot tell yet if they are shown exactly: allow it in the terminal, or deny it here.',
     );
-    for (const row of ['title: "three lines"', 'query:', 'line one', 'line two', 'line three']) should(request?.detail).containEql(row);
+    for (const row of ['title: "three lines"', 'query:', 'line one', 'line two', 'line three'])
+      should(request?.detail).containEql(row);
     should(request?.detail).not.containEql('hidden');
     should(request?.detail).not.containEql('╌');
     should(allowed(pane)).be.false();
