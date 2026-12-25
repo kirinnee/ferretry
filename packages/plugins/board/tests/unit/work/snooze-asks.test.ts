@@ -36,7 +36,11 @@ const rig = (over: Partial<SnoozeAsksPorts> = {}) => {
       raiseAgenda: async (input: unknown, meta: { raiseKey?: string }) => (
         raised.push({ input, key: meta.raiseKey }), 'A9'
       ),
-      find: async () => ({ rows: [{ id: 'A9' }] }),
+      find: async (query: { key?: string }) => ({
+        rows: [{ id: 'A9', raiseKey: `board.${ENTRY}` }, { id: 'A4', raiseKey: 'board.spec:F1:v1' }, { id: 'A3' }].filter(
+          row => query.key === undefined || row.raiseKey === query.key,
+        ),
+      }),
       close: async (id: string) => void closed.push(id),
     } as never,
     standing: async () => ({ ferret: 'board', id: 'A7' }),
@@ -62,8 +66,9 @@ describe('raising it', () => {
     expect(await rig({ standing: async () => undefined }).asks.raise(task, snooze, REASONS)).toBe(false);
   });
 
-  test('a question that is over is closed', async () => {
+  test('a question that is over is closed; the open ones are found again after a restart', async () => {
     const { asks, closed } = rig();
+    expect(await asks.open()).toEqual(new Map([['F1' as TaskId, NOW]]));
     await asks.settle('F1' as TaskId, NOW);
     expect(closed).toEqual(['A9']);
   });

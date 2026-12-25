@@ -19,7 +19,7 @@ import {
   type WorkSnooze,
 } from '../../contract/index.ts';
 import { BoardError, BoardUnavailableError } from '../lib/board/errors.ts';
-import { boardKeyOf } from './asks.ts';
+import { allRows, boardKeyOf, entryOfKey } from './asks.ts';
 
 const WAKE = 'wake';
 const DROP = 'drop';
@@ -83,6 +83,17 @@ export class SnoozeAsks {
       { requestId: requestIdOf('snooze', key), raiseKey: key },
     );
     return true;
+  }
+
+  /** The questions still open, by task, with the start of the snooze each is about. */
+  async open(): Promise<ReadonlyMap<TaskId, string>> {
+    const rows = await allRows(this.ports.asks, { in: 'machine', state: ['open'] });
+    return new Map(
+      rows.flatMap(row => {
+        const named = ENTRY.exec(entryOfKey(row.raiseKey ?? ''));
+        return named?.[1] === undefined || named[2] === undefined ? [] : [[named[1], named[2]] as const];
+      }),
+    );
   }
 
   /** The question is over: the task woke, was put off again or ended without the owner's answer. */

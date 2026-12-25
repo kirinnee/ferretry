@@ -40,6 +40,7 @@ const world = (task: Task, over: Partial<SnoozeKeeperPorts> = {}) => {
       return true;
     },
     ask: async () => false,
+    questions: async () => new Map(),
     settle: async () => undefined,
     diagnostics: { warn: text => void warned.push(text) },
     ...over,
@@ -177,6 +178,22 @@ describe('when nothing can wake it any more', () => {
       await w.keeper.tick();
       expect(settled).toEqual(['F1']);
     }
+  });
+
+  test('the question closes too when the task woke before the next look, and when it woke while the daemon was off', async () => {
+    const settled: string[] = [];
+    const settle = async (id: string, since: string) => void settled.push(`${id} ${since}`);
+    const w = world(asleep([PR]), { alive: async () => false, ask: async () => true, settle });
+    w.seen.learn('o/r', answer('closed'));
+    await w.keeper.tick();
+    w.store.cards.set('F1' as TaskId, boardTask());
+    await w.keeper.tick();
+    await w.keeper.tick();
+    expect(settled).toEqual([`F1 ${NOW}`]);
+    const after = world(boardTask(), { settle, questions: async () => new Map([['F1' as TaskId, NOW]]) });
+    await after.keeper.tick();
+    await after.keeper.tick();
+    expect(settled).toHaveLength(2);
   });
 
   test('when nobody can be asked either it is not marked as told, and is tried again', async () => {
