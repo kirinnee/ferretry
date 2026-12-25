@@ -1583,6 +1583,11 @@ nothing, and a try that finds nobody is neither a retry nor a failure anybody is
 the machine one of the unproved arrivals it takes a minute from one address, so tries never overlap, and one that opened
 and proved nothing is the last of its absence.
 
+A browser knows of an absence only when a whole walk has ended with nothing, and a relay that opens and says nothing holds
+one for its 45 seconds. So a page that had a session, has none, and has heard nothing for ten seconds tries the tunnel in the
+same way beside that relay. It does not call the machine away for it: a slow link's relay may still speak, its dial goes on,
+and what speaks first carries the session. If the tunnel does, the machine was away, and the rule above begins there.
+
 Direct before relay is the protocol's rule. **Within a kind, the daemon's order is the operator's
 preference**, which is the right authority, and a client that re-sorted it would be substituting its
 own. There is **no latency race and no scoring**: a race makes the winner nondeterministic, and a
@@ -3537,6 +3542,15 @@ under Tunnel only with the switch off nothing the preference allows could carry 
 it on, and switching a tunnel off over itself would end the connection carrying the answer. It remembers
 no winner, and a passkey it needs is asked for exactly as for any press. A daemon older than the switch
 answers `404`, and its tunnel was never opt-in, so nothing is offered.
+
+**Unlocking is carrier control only while the lock is what keeps the carrier away.** A locked machine refuses the
+WebRTC offer and `GET /v1/tunnel` (`401 unlock_required`), so under WebRTC only and Tunnel only an unlock would wait
+for the carrier that waits for the unlock. After such a refusal what an unlock needs, and nothing else,
+rides the introducers: `GET /v1/plugins`, `GET /v1/security`, `GET` and `POST /v1/passkeys`, `POST /v1/passkeys/options`,
+`POST /v1/passkeys/failure`, `POST /v1/unlock/options` and `POST /v1/unlock`. The machine already answers each of
+them before an unlock, so nothing new is opened on it. Once it confirms the unlock, or answers an introducer
+request, they ride the chosen carrier like everything else. Auto, Relay only and the default carry an unlock
+themselves and are unchanged.
 
 **A device keeps the tunnel it was told, and asks the daemon when that is not enough.** The tunnel is
 learned the way every carrier is — from the daemon's published set, at pairing and on each

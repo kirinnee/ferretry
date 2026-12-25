@@ -32,6 +32,7 @@ import {
 import { SpeedupsSurface } from './features/speedups/speedups-surface.tsx';
 import { useDeviceVoiceSettingsStore, useLiveVoiceSettings } from './hooks/use-live-voice-settings.ts';
 import type { SpeechAssets } from './lib/stt/on-device-voices.ts';
+import type { LiveVoiceSettingsStore } from './lib/voice-chat/live-settings.ts';
 import { createVoiceModeStore, useVoiceMode } from './lib/voice-mode/voice-mode-store.ts';
 import { createVoiceStore, StoreProvider, type VoiceStore } from './lib/voice-store.tsx';
 import { DictationPanelBody, DictationSettingsBody } from './surfaces-dictation.tsx';
@@ -48,6 +49,8 @@ const THIS_DAEMON = daemonConnection({
 export interface VoiceSurfaceOptions {
   /** The page's call board, shared by every machine's surfaces and its call host; absent (a suite), one of their own. */
   readonly board?: CallBoard;
+  /** The page's one store of this device's voice settings (`features/chat-settings` writes it too); absent (a suite), their own. */
+  readonly liveVoice?: LiveVoiceSettingsStore;
   /** Where the build put each on-device engine's worker and binary; absent, every on-device engine reads "built without". */
   readonly speechAssets?: SpeechAssets | null;
   /**
@@ -70,7 +73,10 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
   let held: VoiceStore | undefined;
   let loading: Promise<VoiceStore> | undefined;
   const build = (speechAssets: SpeechAssets | null | undefined): VoiceStore => {
-    held ??= createVoiceStore(speechAssets === undefined ? {} : { speechAssets });
+    held ??= createVoiceStore({
+      ...(speechAssets === undefined ? {} : { speechAssets }),
+      ...(options.liveVoice === undefined ? {} : { liveVoice: options.liveVoice }),
+    });
     return held;
   };
   /** The page's store at once when its assets are in hand; `undefined` while they are still being loaded. */

@@ -40,6 +40,8 @@ export interface FerretRowProps {
   readonly helperOf?: string;
   /** Open items waiting on the owner (`ferrets.needs-you`): a bold name, a count and the ask. Absent: none. */
   readonly needsYou?: FerretNeedsYou;
+  /** The ferret just asked a question that has no line yet: it waits for the owner. */
+  readonly asking?: true;
   readonly onNavigate?: (to: string) => void;
   /** The daemon's client, which keys what "Restart outdated" last answered (`restart-outdated/restart-overlay.ts`). */
   readonly overlayKey?: object;
@@ -61,6 +63,7 @@ function FerretRowView({
   groupPath,
   helperOf,
   needsYou,
+  asking,
   onNavigate,
   overlayKey,
   onPin,
@@ -124,6 +127,17 @@ function FerretRowView({
                 <span className="fy-sbar__name">{title}</span>
                 {/* The question it waits on is an icon here, never a second line: the words are on hover (and in the row's own
                     tooltip), the open item itself is in the Inbox. */}
+                {asking === undefined || (needsYou !== undefined && needsYou.ask !== '') ? null : (
+                  <span
+                    aria-label="Waits for you"
+                    className="fy-sbar__ask-mark"
+                    data-sbar-asking=""
+                    role="img"
+                    title="Waits for you"
+                  >
+                    <CircleHelp aria-hidden="true" size={14} />
+                  </span>
+                )}
                 {needsYou === undefined || needsYou.ask === '' ? null : (
                   <span
                     aria-label={`Waiting on you: ${needsYou.ask}`}
@@ -255,6 +269,7 @@ export function sameRow(before: FerretRowProps, after: FerretRowProps): boolean 
     before.groupPath === after.groupPath &&
     before.helperOf === after.helperOf &&
     before.needsYou === after.needsYou &&
+    before.asking === after.asking &&
     before.overlayKey === after.overlayKey &&
     (before.onPin === undefined) === (after.onPin === undefined) &&
     (before.onNavigate === undefined) === (after.onNavigate === undefined) &&

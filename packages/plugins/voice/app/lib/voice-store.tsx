@@ -50,7 +50,7 @@ interface StorageLike {
 }
 
 /** Resolves the browser store, treating denial as an ordinary condition: reading `localStorage` throws in some privacy modes. */
-const browserStorage = (): StorageLike | null => {
+export const browserStorage = (): StorageLike | null => {
   try {
     const candidate = (globalThis as { localStorage?: StorageLike }).localStorage;
     return candidate && typeof candidate.getItem === 'function' && typeof candidate.setItem === 'function'
@@ -82,6 +82,8 @@ export interface VoiceStore {
 export type AppStore = VoiceStore;
 
 export interface VoiceStoreOptions {
+  /** The page's one store of this device's voice settings, shared by every machine's surfaces; absent, one of its own. */
+  readonly liveVoice?: LiveVoiceSettingsStore;
   readonly voices?: OnDeviceVoices;
   readonly speechAssets?: SpeechAssets | null;
   readonly speedupKeys?: DeviceSpeedupKeys;
@@ -94,7 +96,7 @@ export interface VoiceStoreOptions {
 export function createVoiceStore(options: VoiceStoreOptions = {}): VoiceStore {
   const storage = browserStorage();
   const stt = new SttSettingsStore(storage);
-  const liveVoice = new LiveVoiceSettingsStore(storage);
+  const liveVoice = options.liveVoice ?? new LiveVoiceSettingsStore(storage);
   const speedupKeys =
     options.speedupKeys ??
     new DeviceSpeedupKeys(

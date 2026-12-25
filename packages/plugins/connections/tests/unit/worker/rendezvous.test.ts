@@ -33,6 +33,7 @@ import {
   type SessionId,
   sessionIdFromBytes,
 } from '../../../worker/src/lib/index.ts';
+import { RELAY_PLACES_TAKEN } from '@ferretry/app';
 import should from 'should';
 import { BUSY_RETRIES_MAX, busyRetryDelayMs } from '../../../app/lib/keepalive-timing.ts';
 import { guarantee } from '../../support/guarantee.ts';
@@ -592,7 +593,8 @@ describe('rendezvous: sessions', () => {
         sessionId: sessionId(200),
         at: 2_100,
       });
-      should(closures(overflowing.effects)[0]?.reason).match(/session limit/u);
+      // The words the app tells "every place is taken" by.
+      should(closures(overflowing.effects)[0]?.reason).equal(RELAY_PLACES_TAKEN);
     },
   );
 });
