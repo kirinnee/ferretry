@@ -49,6 +49,7 @@ function register({
       );
       if (!sent.ok || sent.value.fate !== 'delivered') throw new Error('the question has no confirmed delivery');
     },
+    offline: () => late.outage?.offlineKnown() === true,
     mask: async text => await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(text)),
     wardenOn: async () => (await currentConfig()).enabled,
     ownerList: async stops => {

@@ -492,6 +492,26 @@ describe('the answer', () => {
     expect(stranger.taken).toEqual([]);
     expect(stranger.refused).toEqual([{ id: 1, why: 'it was not asked of you' }]);
   });
+  test('a late "needs the owner" of one not asked gets its own entry; the step of the one still asked stays and he can take it', () => {
+    const memory = markAsked(
+      open({ lead: 'boss' }),
+      { parent: { id: 'lead', name: 'Lead', state: 'ready' }, numbers: [1] },
+      T0 + MIN,
+    );
+    const late = ackStops(
+      memory,
+      { numbers: [1], outcome: 'needs-owner', words: 'cannot decide' },
+      ferret('boss'),
+      T0 + 2 * MIN,
+    );
+    const asked = late.memory.points['warden:stuck:worker']!.asked;
+    expect(asked.map(each => each.name)).toEqual(['boss', 'Lead']);
+    expect(asked[0]?.passedUp).toMatchObject({ words: 'cannot decide' });
+    expect(asked[1]?.passedUp).toBeUndefined();
+    expect(asked[1]?.at).toBe(iso(T0 + MIN));
+    const taken = ackStops(late.memory, ack, ferret('lead'), T0 + 3 * MIN);
+    expect(taken.memory.points['warden:stuck:worker']).toMatchObject({ state: 'acked', by: 'lead' });
+  });
   test('is taken from the lead a plugin named, even before anybody was asked', () => {
     const memory = open({ lead: 'boss' });
     expect(ackStops(memory, ack, ferret('boss'), T0).taken).toEqual([1]);
@@ -831,9 +851,66 @@ describe('the service', () => {
     r.clock.now = T0 + 13 * MIN;
     await r.service.tick();
     expect(r.asked.map(each => each.parent)).toEqual(['boss']);
-    expect(parseStopsMemory(r.store.memory).points['warden:stuck:worker']?.passedOver?.[0]).toMatchObject({
-      name: 'Lead',
-    });
+    const asked = parseStopsMemory(r.store.memory).points['warden:stuck:worker']?.asked ?? [];
+    expect(asked.map(each => each.name)).toEqual(['Lead', 'Boss']);
+    // his late answer still counts: the one passed over is in the stop as asked
+    const late = await r.service.ack({ numbers: [1], outcome: 'handled', words: 'on it' }, { kind: 'ferret', id: 'lead' });
+    expect(late.taken).toEqual([1]);
+  });
+  test('finished work keeps trying: twelve minutes of failures write nothing into the stop, and it is told when the parent can be asked', async () => {
+    const r = rig();
+    await r.service.report(stopOf({ finished: true }));
+    r.fail.ask = true;
+    for (const minute of [1, 5, 12, 13]) {
+      r.clock.now = T0 + minute * MIN;
+      await r.service.tick();
+    }
+    expect(parseStopsMemory(r.store.memory).points['warden:stuck:worker']?.asked).toEqual([]);
+    r.fail.ask = false;
+    r.clock.now = T0 + 14 * MIN;
+    await r.service.tick();
+    expect(r.asked.map(each => each.parent)).toEqual(['lead']);
+  });
+  test('a new stop after a give-up asks the same lead again', async () => {
+    const r = rig();
+    await r.service.report(stopOf());
+    r.fail.ask = true;
+    for (const minute of [1, 12]) {
+      r.clock.now = T0 + minute * MIN;
+      await r.service.tick();
+    }
+    r.fail.ask = false;
+    await r.service.report(stopOf({ key: 'other', at: iso(T0 + 12 * MIN) }));
+    r.clock.now = T0 + 14 * MIN;
+    await r.service.tick();
+    // the first stop goes up to boss; the new one is asked of the lead again (not given up for)
+    expect(r.asked.map(each => each.parent).sort()).toEqual(['boss', 'lead']);
+  });
+  test('a failed send is forgotten when its point closed another way: two single failures two days apart give nobody up', async () => {
+    const r = rig();
+    await r.service.report(stopOf());
+    r.clock.now = T0 + MIN;
+    r.fail.ask = true;
+    await r.service.tick();
+    await r.service.ack({ numbers: [1], outcome: 'handled', words: 'done' }, { kind: 'owner' });
+    r.clock.now = T0 + 2 * MIN;
+    await r.service.tick();
+    const later = T0 + 2 * 24 * 60 * MIN;
+    r.clock.now = later;
+    await r.service.report(stopOf({ key: 'later', at: iso(later) }));
+    r.clock.now = later + 61_000;
+    await r.service.tick();
+    r.fail.ask = false;
+    r.clock.now = later + 122_000;
+    await r.service.tick();
+    expect(r.asked.map(each => each.parent)).toEqual(['lead']);
+  });
+  test('masks a secret with a hidden character inside: the schema drops it, so the second mask finds the whole', async () => {
+    const r = rig();
+    await r.service.report(stopOf({ sentence: 'the key sk-sec\u200Bret leaked' }));
+    const stored = JSON.stringify(parseStopsMemory(r.store.memory));
+    expect(stored).not.toContain('sk-secret');
+    expect(stored).toContain('***');
   });
   test('an old closed point of the same ferret silences nothing: the old message reaches the lead for a new hang', async () => {
     const r = rig();
