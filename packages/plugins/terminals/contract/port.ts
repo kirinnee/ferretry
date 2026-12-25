@@ -31,6 +31,13 @@ export interface LivenessSample {
   readonly subprocessKey?: string;
   /** A top-level browser the agent launched (not a helper's) still runs under the pane. */
   readonly leftoverBrowser?: boolean;
+  /**
+   * Processor time (user + system) of that tool command and everything under it, in milliseconds, summed over the same tree the look
+   * already read. Absent when any row of the tree could not report it (a host that cannot read it): then it is no evidence either way.
+   */
+  readonly treeCpuMs?: number;
+  /** The PROGRAM name of that tool command (`bun`, `cargo`), never its command line: a secret can stand in an argument. */
+  readonly subprocessName?: string;
 }
 
 /**
