@@ -263,6 +263,12 @@ export interface ReviveSessionRecord {
    * these. Absent in a document written before the cap existed, which reads as its one `revivedAt`.
    */
   readonly recent?: readonly string[];
+  /**
+   * When it was started again AFTER A COMPUTER RESTART, newest last, kept for the last {@link REVIVE_CAP_WINDOW_MS}: its own
+   * list, counted against {@link REVIVE_RESTART_CAP} and never against the crash cap, so a restart leaves a trace and a ferret
+   * that fills the memory and takes the computer down again and again still ends. Absent until the first one.
+   */
+  readonly restarts?: readonly string[];
   /** When the owner was told it hit the cap, so one capped ferret raises one sentence an hour and not one per death. */
   readonly capNoticedAt?: string;
 }
@@ -345,6 +351,11 @@ const MINUTE_MS = 60_000;
 
 /** A ferret is revived at most this many times in any rolling hour; the next death inside it is left dead. */
 export const REVIVE_HOURLY_CAP = 3;
+/**
+ * A ferret is started again after a computer restart at most this many times in any rolling hour; the next one is left down and
+ * said so. Higher than the crash cap because a restart is mostly the machine's own doing, and counted apart from it.
+ */
+export const REVIVE_RESTART_CAP = 6;
 /** A ferret waits at most this long for a busy computer (time awake with starts held) before it is left, and the lead told. */
 export const HELD_BUSY_CAP_MS = 120 * MINUTE_MS;
 /** Time nobody looked (daemon down, machine asleep) is taken off a death's age up to this much; beyond it the death is too old. */
@@ -357,6 +368,22 @@ export const REVIVE_CAP_WINDOW_MS = 60 * MINUTE_MS;
 export function revivesInCapWindow(record: ReviveSessionRecord | undefined, nowMs: number): readonly string[] {
   if (record === undefined) return [];
   return (record.recent ?? [record.revivedAt]).filter(at => nowMs - (instantMs(at) ?? 0) < REVIVE_CAP_WINDOW_MS);
+}
+
+/** The starts after a computer restart of one ferret that still count toward {@link REVIVE_RESTART_CAP} at `nowMs`, oldest first. */
+export function restartsInCapWindow(record: ReviveSessionRecord | undefined, nowMs: number): readonly string[] {
+  return (record?.restarts ?? []).filter(at => nowMs - (instantMs(at) ?? 0) < REVIVE_CAP_WINDOW_MS);
+}
+
+/** The restart starts that count after a start at `at`: the ones still in the window, and this one when it follows a restart. */
+export function restartsAfter(
+  record: ReviveSessionRecord | undefined,
+  subject: ReviveSubject,
+  nowMs: number,
+  at: string,
+): readonly string[] {
+  const kept = restartsInCapWindow(record, nowMs);
+  return byRestart(subject) ? [...kept, at] : kept;
 }
 
 /**
@@ -562,7 +589,11 @@ export function planRevives(
             ? 'breaker_open'
             : ancestorStopped(subject.id, byId)
               ? 'parent_stopped'
-              : revivesInCapWindow(record, nowMs).length >= REVIVE_HOURLY_CAP
+              : (
+                    byRestart(subject)
+                      ? restartsInCapWindow(record, nowMs).length >= REVIVE_RESTART_CAP
+                      : revivesInCapWindow(record, nowMs).length >= REVIVE_HOURLY_CAP
+                  )
                 ? 'hourly_cap'
                 : undefined;
     if (why !== undefined) {

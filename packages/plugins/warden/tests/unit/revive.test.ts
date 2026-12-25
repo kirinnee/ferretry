@@ -15,6 +15,9 @@ import {
   type ReviveState,
   type ReviveSubject,
   reviveMessage,
+  restartsAfter,
+  restartsInCapWindow,
+  REVIVE_RESTART_CAP,
   revivesAfter,
   revivesInCapWindow,
   REVIVE_HOURLY_CAP,
@@ -795,6 +798,36 @@ describe('the hourly cap and a computer restart', () => {
     // Assert: the restarts never reach the cap; the crashes reach it
     should(restartsInHour).equal(0);
     should(crashesInHour).be.aboveOrEqual(REVIVE_HOURLY_CAP);
+  });
+});
+
+describe('the list of starts after a computer restart', () => {
+  const at = (secondsAgo: number): string => ago(secondsAgo);
+
+  it('should add a start that follows a restart, whenever the ferret died, and keep only the last hour', () => {
+    // Arrange
+    const record = { revivedAt: at(600), attempts: 2, crashRevives: 0, restarts: [at(4000), at(600)] };
+
+    // Act
+    const restarts = restartsAfter(record, subject('a', { cause: { kind: 'reboot' }, diedAt: at(60) }), NOW, at(0));
+
+    // Assert: the one 4000 s (66 minutes) ago rolled out
+    should(restarts).deepEqual([at(600), at(0)]);
+    should(restartsInCapWindow(record, NOW)).deepEqual([at(600)]);
+  });
+
+  it('should not add a crash revive, and should start no list for a ferret that never restarted', () => {
+    // Act / Assert
+    should(restartsAfter(undefined, subject('a', { diedAt: at(60) }), NOW, at(0))).deepEqual([]);
+    should(
+      restartsAfter(
+        { revivedAt: at(600), attempts: 1, crashRevives: 0, restarts: [at(600)] },
+        subject('a', { diedAt: at(60) }),
+        NOW,
+        at(0),
+      ),
+    ).deepEqual([at(600)]);
+    should(REVIVE_RESTART_CAP).equal(6);
   });
 });
 

@@ -57,6 +57,9 @@ import {
   REVIVE_BATCH_LIMIT,
   REVIVE_CAP_WINDOW_MS,
   REVIVE_HOURLY_CAP,
+  REVIVE_RESTART_CAP,
+  restartsAfter,
+  restartsInCapWindow,
   revivesAfter,
   revivesInCapWindow,
   type ReviveCause,
@@ -338,7 +341,7 @@ export class WardenReviveService {
         await this.bootRecovery.end(subject.recovery, 'plan', `it cannot be revived: ${why}`);
       if (state.refused[deathKey(subject)] === undefined) {
         await this.refuse(subject.id, why);
-        if (!bootEnd) await this.tellDied(subject, { status: 'left', why: leftWhy(why, state, subject.id, nowMs) });
+        if (!bootEnd) await this.tellDied(subject, { status: 'left', why: leftWhy(why, state, subject, nowMs) });
       }
       state = { ...state, refused: { ...state.refused, [deathKey(subject)]: at } };
       if (why === 'hourly_cap') state = await this.tellCapped(subject, state, nowMs);
@@ -689,8 +692,14 @@ export class WardenReviveService {
     if (record === undefined) return state;
     const told = record.capNoticedAt === undefined ? undefined : instantMs(record.capNoticedAt);
     if (told !== undefined && nowMs - told < REVIVE_CAP_WINDOW_MS) return state;
-    const times = revivesInCapWindow(record, nowMs).length;
-    await this.ports.notifyOwner({ kind: 'cap', sessionId: subject.id, times });
+    const restart = byRestart(subject);
+    const times = (restart ? restartsInCapWindow(record, nowMs) : revivesInCapWindow(record, nowMs)).length;
+    await this.ports.notifyOwner({
+      kind: 'cap',
+      sessionId: subject.id,
+      times,
+      ...(restart ? { restart: true as const } : {}),
+    });
     return { ...state, sessions: { ...state.sessions, [subject.id]: { ...record, capNoticedAt: isoFromMs(nowMs) } } };
   }
 
@@ -875,6 +884,7 @@ export class WardenReviveService {
             recent: revivesAfter(previous, planned, nowMs, at),
             crashRevives: previous?.crashRevives ?? 0,
             ...streakAfter(previous, planned, at),
+            ...restartsField(previous, planned, nowMs, at),
             ...(previous?.capNoticedAt === undefined ? {} : { capNoticedAt: previous.capNoticedAt }),
           },
         },
@@ -953,6 +963,7 @@ export class WardenReviveService {
             attempts,
             recent: revivesAfter(previous, planned, nowMs, at),
             ...streakAfter(previous, planned, at),
+            ...restartsField(previous, planned, nowMs, at),
             crashRevives: (previous?.crashRevives ?? 0) + (planned.cause.kind === 'agent_crashed' ? 1 : 0),
             // The cap notice is once per ferret per hour: a revive that rolls the cap window forward must not forget it.
             ...(previous?.capNoticedAt === undefined ? {} : { capNoticedAt: previous.capNoticedAt }),
@@ -980,17 +991,37 @@ function sameEnd(planned: ReviveCause, now: ReviveCause): boolean {
 const failureText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /** A planner refusal as the lead reads it: the same reason, with the facts that make its sentence. */
-function leftWhy(why: ReviveRefusal, state: ReviveState, sessionId: string, nowMs: number): LeftWhy {
-  if (why === 'hourly_cap')
+function leftWhy(why: ReviveRefusal, state: ReviveState, subject: ReviveSubject, nowMs: number): LeftWhy {
+  const sessionId = subject.id;
+  if (why === 'hourly_cap') {
+    if (byRestart(subject))
+      return {
+        code: 'hourly_cap',
+        times: restartsInCapWindow(state.sessions[sessionId], nowMs).length,
+        cap: REVIVE_RESTART_CAP,
+        restart: true,
+      };
     return {
       code: 'hourly_cap',
       times: revivesInCapWindow(state.sessions[sessionId], nowMs).length,
       cap: REVIVE_HOURLY_CAP,
     };
+  }
   if (why === 'breaker_open')
     return { code: 'breaker_open', ...(state.breaker === undefined ? {} : { until: state.breaker.until }) };
   if (why.startsWith('refused:')) return { code: 'refused', reason: why.slice('refused:'.length) };
   return { code: why as Exclude<ReviveRefusal, 'hourly_cap' | 'breaker_open' | `refused:${string}`> };
+}
+
+/** The list of starts after a computer restart this start leaves: the old ones still in the hour, and this one if it follows a restart. */
+function restartsField(
+  previous: ReviveSessionRecord | undefined,
+  planned: ReviveSubject,
+  nowMs: number,
+  at: string,
+): Pick<ReviveSessionRecord, 'restarts'> {
+  const restarts = restartsAfter(previous, planned, nowMs, at);
+  return restarts.length === 0 ? {} : { restarts };
 }
 
 /**
