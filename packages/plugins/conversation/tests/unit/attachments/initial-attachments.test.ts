@@ -300,6 +300,12 @@ describe('withoutAttachmentSection', () => {
     );
     should(withoutAttachmentSection('Fix the layout.')).equal('Fix the layout.');
   });
+
+  it('should stop at the very start of a message that opens with the heading and the lead but not with a real section', () => {
+    // The lead stands at position 0 and its line is no "one file" / "N files" line: nothing is cut, and the search ends there.
+    const text = '\n## Attachments\n\nThis assignment came with the owner’s notes.';
+    should(withoutAttachmentSection(text)).equal(text);
+  });
 });
 
 describe('renderInitialAttachmentSection', () => {
