@@ -518,7 +518,9 @@ whose idle write answers `busy` goes to the harness's own queue, once, as a firs
 - the answer is `busy` (a dialog, a composer that holds text or cannot be read, an exited pane still wait or refuse);
 - the pane is not mid-turn (nothing is queued behind a running turn by this road);
 - the body would not ride the queue as a pointer to a file (`isFileBackedQueue`: over `nativeQueueInlineMaxChars`,
-  1,000), because the tracker could not prove that copy.
+  500 characters, or over 5 lines), because the tracker could not prove that copy — except that a retry which would need
+  the file WRITES it first and names it in the row (`native-file`, `matchText` = the pointer, `payloadFile`), as a first send
+  does; a file that could not be written types nothing and the retry waits.
 
 `busyTyped` is marked in the ledger BEFORE the keys go out, as for a first queued send, so from then on the mid-turn
 guard below and the tracker know it went to a queue whatever the attempt answers. A send that already went anywhere
@@ -790,7 +792,7 @@ typed.
 
 - **The paste is the same one the busy path already uses.** Text with a line break (or over 240 characters) is
   sent with tmux's bracketed paste (`paste-buffer -p`), so Claude takes the lines as text, not as Enter. A busy
-  pane is unchanged: up to `nativeQueueInlineMaxChars` (1,000) is typed into the harness's own queue
+  pane is unchanged: up to `nativeQueueInlineMaxChars` (500 characters and 5 lines) is typed into the harness's own queue
   (`native-inline`), longer is a pointer (`native-file`).
 - **The landing proof is B144's.** A paste is proven by the characters appearing in the composer or by a
   collapsed chip — `[Pasted text #N +M lines]` — whose line count matches the message's line breaks
@@ -1211,7 +1213,7 @@ its receipt and never reaches the outbox, so it never flushes a reply queued sin
   write clears `untyped`; the queue road marks `busyTyped` a moment later, before any key. A daemon that dies between
   the two leaves a record that is neither `untyped` nor marked, so no retry is queued again and the send ends
   `unconfirmed` although nothing was sent. A rare window, declared rather than closed.
-- **A never-typed Codex retry over 1,000 characters is held back.** The file-backed check withholds it
-  (`busy`) although `codex queue` could carry it whole. Not a regression: it was never sent before either.
+- **A never-typed Codex retry over 500 characters or 5 lines goes by file.** It writes `channel/queued-<send id>.md`, revises
+  the row to `native-file` and queues the pointer (it used to be withheld for ever above 1,000 characters).
 - **Rows older than the two-hour ceiling are not re-examined.** A row stuck before this fix stays stuck
   until a person cancels it — which is what Cancel and Clear stuck messages are for.
