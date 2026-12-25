@@ -225,9 +225,16 @@ describe('a plugin one machine serves', () => {
     await interact(async () =>
       app.machine(a.daemonId).transport.emit({ name: 'plugin-host.list-changed', payload: { generation: 2 } }),
     );
-    // The new half is hashed on the crypto threads: as many settles as that takes, and the assertion says what must be there.
-    for (let round = 0; round < 50 && app.runtime.loading.plugins(a.daemonId)[0]?.entry.version !== '1.1.0'; round += 1)
+    // The list is checked and the half is hashed on the crypto threads, which a busy machine keeps waiting: each round gives them
+    // real time too, not only turns of the event loop. The assertion says what must be there.
+    for (
+      let round = 0;
+      round < 200 && app.runtime.loading.plugins(a.daemonId)[0]?.entry.version !== '1.1.0';
+      round += 1
+    ) {
       await settle();
+      await interact(() => Bun.sleep(5));
+    }
     expect(
       app.runtime.loading.plugins(a.daemonId).map(p => [p.entry.version, (p.resolution as { hash: string }).hash]),
     ).toEqual([['1.1.0', second]]);
