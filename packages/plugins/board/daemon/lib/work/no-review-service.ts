@@ -11,7 +11,7 @@
  * stored here: said again, the same case finds its item. "Leave it open" is an answer to that case only: a new commit or another
  * reason brings the question back, once. When a review has become possible meanwhile, the open item closes itself.
  */
-import { formatTaskRef, type Task, type TaskId, type WorkStageRequest } from '../../../contract/index.ts';
+import { formatTaskRef, type Task, type TaskId, tinyAndClear, type WorkStageRequest } from '../../../contract/index.ts';
 import { type BoardCaller, BoardError, BoardUnavailableError } from '../board/index.ts';
 import type { RoundsHere } from './no-rounds.ts';
 import { type RealChange, shortSha } from './real-change.ts';
@@ -169,6 +169,9 @@ export class NoReviewService {
     }
     if (here.kind === 'unknown') return await this.unknown(task, here);
     const { why, change } = here;
+    // A tiny, clear task decided "loop: yes" where no review can run goes straight on, with no loop (the brief: never stuck): the gate
+    // learns the reason from here, raises no item, and its result item says "Finished without a loop."
+    if (tinyAndClear(task.work.triage)) return why;
     // The owner is asked only when his yes would build it: until then the ferret reads what is really in the way.
     const other = await this.ports.otherwiseRefused(task);
     if (other !== undefined) throw other;

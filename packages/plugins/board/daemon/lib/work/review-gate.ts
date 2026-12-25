@@ -6,7 +6,7 @@
  *
  * Pure: the standing is read by the caller (one read of the mark file) and handed in. `unreadable` is never taken for a pass.
  */
-import type { CardStage, Task, TaskId } from '../../../contract/index.ts';
+import { type CardStage, type Task, type TaskId, tinyAndClear } from '../../../contract/index.ts';
 import { needsRounds } from './needs-rounds.ts';
 
 /** Why no review can run for a task on this machine: only one runtime, a folder with no git, a part of a split plan that is empty, or no plan to review against (the owner let it begin without one). */
@@ -64,7 +64,8 @@ export const reviewRefusal = (task: Task, to: CardStage, standing: ReviewStandin
   if (standing.kind === 'merge-built') return standing.merged ? null : mergeBuildsWords(task.id);
   if (standing.kind === 'unreadable')
     return `whether &${task.id} was reviewed cannot be read: the board's file state/board/reviews.json is unreadable, so ask the owner to look at it`;
-  if (standing.kind === 'none' && standing.noRounds !== undefined) return noRoundsWords(task.id, standing.noRounds);
+  if (standing.kind === 'none' && standing.noRounds !== undefined)
+    return tinyAndClear(task.work.triage) ? null : noRoundsWords(task.id, standing.noRounds);
   return passedFor(task, standing) ? null : nobodyLookedWords(task.id);
 };
 
@@ -74,7 +75,8 @@ export const unreviewedDoneWords = (task: Task, standing: ReviewStanding): strin
   if (standing.kind === 'merge-built') return standing.merged ? null : mergeBuildsWords(task.id);
   if (standing.kind === 'unreadable')
     return `whether &${task.id} was reviewed cannot be read: the board's file state/board/reviews.json is unreadable, so ask the owner to look at it`;
-  if (standing.kind === 'none' && standing.noRounds !== undefined) return noRoundsWords(task.id, standing.noRounds);
+  if (standing.kind === 'none' && standing.noRounds !== undefined)
+    return tinyAndClear(task.work.triage) ? null : noRoundsWords(task.id, standing.noRounds);
   return passedFor(task, standing) ? null : nobodyLookedWords(task.id);
 };
 

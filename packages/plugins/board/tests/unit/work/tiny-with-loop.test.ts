@@ -35,7 +35,8 @@ const THREE_LINES = [
   '## Done when',
   'G1: `fy task --help` prints the word right',
   '## Built check',
-  'bun test packages/cli/tests/unit/help.test.ts',
+  '- G1: the help line prints the word right',
+  '- run: bun test packages/cli/tests/unit/help.test.ts (proves G1)',
   '',
 ].join('\n');
 
@@ -77,7 +78,7 @@ describe('tinyAndClear: the one test of "tiny, low risk, all clear"', () => {
 
 describe('the spec of a tiny make task with "loop: yes"', () => {
   it('should be approved at once: no yes, no question, no item, and the task goes on to work with rounds', async () => {
-    const world = workWorld([atSpec(tiny())], { loops: decidedAs('on', said('yes')) });
+    const world = workWorld([atSpec(tiny())], { loops: decidedAs('on', said('yes')), roundsInUse: true });
 
     const answer = await world.spec.write(F1, { markdown: THREE_LINES }, LEAD);
 
@@ -114,7 +115,7 @@ describe('what keeps the plan and the yes as they were', () => {
     return { answer, world };
   };
 
-  it('should ask the owner when the decision is "no", turned round by him, missing, unreadable, or Loops is off', async () => {
+  it('should ask the owner when the decision is "no", turned round by him, missing or unreadable, and with no decision store at all', async () => {
     for (const loops of [
       decidedAs('on', said('no')),
       decidedAs('on', said('no', 'owner')),
@@ -129,6 +130,12 @@ describe('what keeps the plan and the yes as they were', () => {
       should(world.raised.approvals).have.length(1);
       should((world.store.cards.get(F1) as Task).work?.stage).equal('spec');
     }
+  });
+
+  it('should take the plan at once when a stored "loop: yes" stands and Loops is switched off later: the gate is off then, nothing stands still', async () => {
+    const { answer, world } = await asked(tiny(), decidedAs('off', said('yes')));
+    should(answer.approval).containEql({ state: 'approved', approver: 'none' });
+    should((world.store.cards.get(F1) as Task).work?.stage).equal('work');
   });
 
   it('should ask the owner when the task is not tiny, even with "loop: yes" (plan, yes, loop as ever)', async () => {

@@ -15,6 +15,7 @@ import type { RoundsHere } from '../../../daemon/lib/work/no-rounds.ts';
 import type { RealChange } from '../../../daemon/lib/work/real-change.ts';
 import type { NoRoundsWhy, ReviewStanding } from '../../../daemon/lib/work/review-gate.ts';
 import { APPROVED_SPEC, workTask } from '../../support/work.ts';
+import { triage } from './fixtures.ts';
 
 const SHA = 'a'.repeat(40);
 const LATER = 'b'.repeat(40);
@@ -116,6 +117,26 @@ describe('no review can run here: what the owner is asked', () => {
       should(world.raised).deepEqual([{ entry: `no-review:F1:v1:${why}:aaaaaaaaaa`, why }]);
       should(service.owned(id)).equal(why);
     }
+  });
+
+  it('should ask nobody for a tiny, clear task: it goes straight on, and the gate learns the reason', async () => {
+    for (const why of ['one-runtime', 'no-git', 'empty-part'] as const) {
+      const { world, service } = rig({
+        work: { ...workTask({ spec: APPROVED_SPEC }).work, triage: triage({ size: 'tiny' }) },
+      });
+      world.here = none(why);
+      should(await service.beforeRefusal(id)).be.true();
+      should(world.raised).be.empty();
+      should(service.owned(id)).equal(why);
+    }
+  });
+
+  it('should ask for a small task as before, with one runtime', async () => {
+    const { world, service } = rig({
+      work: { ...workTask({ spec: APPROVED_SPEC }).work, triage: triage({ size: 'small' }) },
+    });
+    await service.beforeRefusal(id);
+    should(world.raised).have.length(1);
   });
 
   it('should ask nothing where a review can run, or the gate does not hold the task', async () => {

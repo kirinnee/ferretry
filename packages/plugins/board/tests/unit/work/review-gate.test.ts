@@ -272,6 +272,26 @@ describe('when it is known that no review can run here', () => {
   });
 });
 
+describe('a tiny, clear task where no review can run goes straight on, with no loop', () => {
+  const tiny = (): Task => make({ triage: triage({ size: 'tiny' }) });
+  it('should let a tiny and clear task through for every reason, in a move and in a done, and say nothing', () => {
+    for (const noRounds of ['one-runtime', 'no-git', 'empty-part'] as const) {
+      should(reviewRefusal(tiny(), 'built', { kind: 'none', noRounds })).equal(null);
+      should(unreviewedDoneWords(tiny(), { kind: 'none', noRounds })).equal(null);
+    }
+  });
+  it('should hold a small task as before, and a tiny one when a review is possible or nobody knows', () => {
+    const small = make({ triage: triage({ size: 'small' }) });
+    should(reviewRefusal(small, 'built', { kind: 'none', noRounds: 'one-runtime' })).containEql('raise none');
+    should(reviewRefusal(tiny(), 'built', { kind: 'none' })).equal(nobodyLookedWords('F12'));
+    should(unreviewedDoneWords(tiny(), { kind: 'none' })).equal(nobodyLookedWords('F12'));
+  });
+  it('should hold a tiny task that carries a risk tag: it is not clear', () => {
+    const tagged = make({ triage: triage({ size: 'tiny', risk: { level: 'low', tags: ['data'] } }) });
+    should(reviewRefusal(tagged, 'built', { kind: 'none', noRounds: 'no-git' })).containEql('raise none');
+  });
+});
+
 describe('a plan the merge builds: no round reads it, so no revert and no rounds line', () => {
   const merged = (): Task =>
     make({
